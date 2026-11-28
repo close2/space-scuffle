@@ -1212,3 +1212,69 @@ fn an_illegal_first_pull_does_not_end_the_search() -> Result<(), MapError> {
     );
     Ok(())
 }
+
+/// The flat map of rows `rows`, north row first, `#` a blocked cell and `.` open ground.
+fn map_of_rows(rows: &[&str; SIDE as usize]) -> Result<GameMap, TestCaseError> {
+    let blocked: Vec<bool> = rows
+        .iter()
+        .rev()
+        .flat_map(|row| row.bytes().map(|cell| cell == b'#'))
+        .collect();
+    build_map(&blocked)
+}
+
+/// B-255, `funnel_paths_are_legal_and_no_shorter_than_a_straight_line`'s shrunk case of CI run
+/// 46190767125 (present since plan `2026-11-19-partial-knowledge-funnel` WP3, `619b5eb2`): a
+/// disc of radius 1.0 starts in a three-wide corridor on an unknown 3 x 3 structure at (12, 1)
+/// and must pass the exact-fit corridor x 13..15 (rows 5 to 10). D-3 keeps a circle of `rho` at
+/// the free interior vertex (14, 3), 1.0 from (15, 3), the structure's interior cell line where
+/// it meets the corridor's straight east wall; that phantom corner blocks the exact fit, every
+/// retry fails and the route falls back to portal midpoints from a fitting start. With D-3 off
+/// the route is the structure-free map's: zero-room, 11.125, no fallback. Red on `main` until a
+/// plan amendment changes D-3's reach.
+#[test]
+#[ignore = "B-255: red on main until plan 2026-11-19-partial-knowledge-funnel D-3 is amended"]
+fn an_unknown_footprint_beside_a_straight_wall_does_not_force_a_fallback(
+) -> Result<(), TestCaseError> {
+    let mut map = map_of_rows(&[
+        "################",
+        "################",
+        "############...#",
+        "############...#",
+        "############...#",
+        "#############..#",
+        "#############..#",
+        "#############...",
+        "#############...",
+        "#############..#",
+        "###########.#...",
+        "###########....#",
+        "###########....#",
+        "############...#",
+        "############...#",
+        "############...#",
+    ])?;
+    map.place_structure(
+        sim_types::EntityId(60_000),
+        (12, 1),
+        sim_map::StructureFootprint::square(3, 3),
+    )
+    .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let known = vec![false; CELLS];
+    let request = PathRequestWithVision {
+        known_structures: Some(known.as_slice()),
+        ..mesh_request(centre(13, 1), centre(13, 12), LARGE_RADIUS)
+    };
+    let mut pathfinder = Pathfinder::new(&map);
+    prop_assert!(pathfinder.segment_is_passable(&map, &request, request.start, request.start));
+    let route = pathfinder
+        .find_route_mesh(&map, &request)
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    prop_assert!(!route.fallback, "fallback from a fitting start: {:?}", route);
+    prop_assert!(
+        route_is_legal(&mut pathfinder, &map, &request, &route.waypoints),
+        "an illegal leg: {:?}",
+        route
+    );
+    Ok(())
+}
