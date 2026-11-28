@@ -70,20 +70,12 @@ impl GameMap {
         }
         // PERFORMANCE RATIONALE:
         // Why: Body pairs, steering and locomotion ask this tens of thousands of times a tick,
-        // mostly for short moves inside one cell of flat ground.
-        // What: Each endpoint's cell is asked for its cut once (`diagonal_cut` rejects a level-0
-        // cell from one read, inlined); a segment that ends in its start cell reuses the start
-        // cell's answer.
-        // Trade-off: Two branches for the shared cell, against a second lookup per segment.
-        let start_cut = self.diagonal_cut(current.0, current.1);
-        let end_cut = if goal == current {
-            start_cut
-        } else {
-            self.diagonal_cut(goal.0, goal.1)
-        };
-        if start_cut.is_some_and(|cut| cut.beyond(start))
-            || end_cut.is_some_and(|cut| cut.beyond(end))
-        {
+        // mostly on maps or ground without a diagonal cut; the endpoint test cost 1.2 % of the
+        // 64x64, 400-unit throughput row inlined here.
+        // What: A map proved free of cuts skips it on one flag; otherwise the out-of-line
+        // `endpoint_beyond_a_foot` asks each endpoint's cell once, a shared cell once.
+        // Trade-off: A call on maps with cuts, against code in this hot body.
+        if !self.proved_cut_free() && self.endpoint_beyond_a_foot((current, start), (goal, end)) {
             return false;
         }
 
@@ -123,6 +115,21 @@ impl GameMap {
             current = next;
         }
         current == goal
+    }
+
+    /// Whether either endpoint of a segment lies beyond the foot of its cell's diagonal cut, in
+    /// the cut cell's outer triangle (module docs, "Diagonal cuts"). Each endpoint is given with
+    /// its cell; an end in the start's cell reuses the start cell's cut.
+    #[inline(never)]
+    fn endpoint_beyond_a_foot(&self, start: (Cell, SimVec2), end: (Cell, SimVec2)) -> bool {
+        let start_cut = self.diagonal_cut(start.0 .0, start.0 .1);
+        let end_cut = if end.0 == start.0 {
+            start_cut
+        } else {
+            self.diagonal_cut(end.0 .0, end.0 .1)
+        };
+        start_cut.is_some_and(|cut| cut.beyond(start.1))
+            || end_cut.is_some_and(|cut| cut.beyond(end.1))
     }
 
     fn cardinal_edge_is_connected(&self, from: Cell, to: Cell) -> bool {
