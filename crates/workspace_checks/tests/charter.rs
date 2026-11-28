@@ -51,9 +51,10 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_types/src/snapshot.rs",
-        count: 33,
+        count: 34,
         reason: "presentation: `RenderSnapshot` is the documented fixed-point to GPU boundary, \
-                 including a foundation's damage-look ratio (B-210)",
+                 including a foundation's damage-look ratio (B-210) and a thrown missile's \
+                 drawn bend (plan `2026-11-27-missile-throws-and-escorts` D-6)",
     },
     FloatAllowance {
         path: "crates/sim_types/src/player_view.rs",
@@ -111,10 +112,10 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/combat_resolution.rs",
-        count: 4,
+        count: 6,
         reason: "a decimal constant converted once with `SimScalar::from_num`, and the \
-                 presentation-only flight time of a projectile visual event and zone radii of \
-                 a splash visual event",
+                 presentation-only flight time and bend point of a projectile visual event and \
+                 zone radii of a splash visual event",
     },
     FloatAllowance {
         path: "crates/sim_core/src/world.rs",
