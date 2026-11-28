@@ -554,12 +554,16 @@
 // hangar's auto-build switch encoded; with the schema at 62 and the field unhashed every checkpoint
 // reproduced. Behaviour: none in these worlds (no hangar command). Proved on native debug and release
 // and wasm32-wasip1 release and debug, each in a fresh target directory.
-// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 63 -> 64): missile
-// throws and turn rates encoded; with the schema at 63 and the fields unhashed every checkpoint reproduced.
+// Re-recorded for plan 2026-12-03-movement-work-on-solver WP-T1 (checksum schema 63 -> 64, the next free
+// at merge): the `LoadUnit` order's tag (23) and passenger encoded; unreachable in these worlds. With the order
+// present and its arm unencoded at schema 63 every checkpoint reproduced. Behaviour: none (no transport is
+// told to pick a unit up). Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 64 -> 65): missile
+// throws and turn rates encoded; with the schema at 64 and the fields unhashed every checkpoint reproduced.
 // Behaviour: none (no throw row releases in these worlds). Proved on native debug and release and wasm32-wasip1
 // release and debug, each in a fresh target directory.
 (
-    checksum_schema: 64,
+    checksum_schema: 65,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -585,25 +589,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x9f9ebe0d0528e983,
-        0xfecbc17a994ca968,
-        0xadfffd7b52ee1640,
-        0x3f6f37af7f7c838a,
-        0x3ff6be9a4481bd79,
-        0xd5502f2c3bd013b8,
-        0x49ed4def3ea5a0b8,
-        0x9ae8e45eba38db45,
-        0x234568da554dc66c,
-        0x9aeb0104f3b6687a,
-        0xf664039b7745ba27,
-        0xe09a851062692379,
-        0xe434b7eed76ab436,
-        0x68a3d6b5b5165759,
-        0xfd1070b5ef508a51,
-        0x7d45944ea41522b4,
-        0xac0efe78a886a58f,
-        0xb9a90e9ebecd9152,
-        0xfc264917c9209abe,
-        0xe4edea5d3f5f263a,
+        0x4e9495894b2fa51f,
+        0xd5d8e36a4b27b66e,
+        0x0f4b2bdca4178df4,
+        0x3c08adb06a4d2320,
+        0xf5241d1176fabb18,
+        0x61168074dabce813,
+        0xd6a3519fb232a8ff,
+        0x5b39fe22d932aed6,
+        0x26b88ea0238c7465,
+        0xd1dd4923152e9817,
+        0xf2145972f2562757,
+        0x6b710ef011fe2124,
+        0x127f943c57be3699,
+        0x3ff13ed34e4ec1b9,
+        0x92228a897d0bdb97,
+        0x656c426f73e907c2,
+        0x9ce72f4b566db4c8,
+        0xea640f5530164e96,
+        0xd307da715098876a,
+        0x1708a6b0b89ebfc9,
     ],
 )
