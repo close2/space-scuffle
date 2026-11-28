@@ -159,8 +159,10 @@ const MOUND_MIN_PIXELS: usize = 40;
 /// The ground ring round a burrowed body, in radii, whose share the looks change is checked
 /// (WP8 review 2, B2-1).
 const MOUND_GROUND_RING: (f32, f32) = (1.05, 1.6);
-/// The looks change at least this share of that ring where it shows beside the body.
-const MOUND_RING_SHARE: f64 = 0.5;
+/// The looks change at least this share of [`MOUND_GROUND_RING`] beside a small (`0.375` radius,
+/// `clip: false`) plain burrower (`178/402 = 44.3%` measured on `lavapipe`; `MOUND_RING_SHARE`
+/// `0.5` was calibrated on the `0.9375`-radius `burrow_scorpion`).
+const PLAIN_MOUND_RING_SHARE: f64 = 0.40;
 /// Reach of a shimmer's bend in pixels: its colours must already be on the ground this near
 /// (the largest bend, lens plus noise, is about 3 px at the default zoom).
 const SHIMMER_REACH_PX: i64 = 6;
@@ -311,8 +313,10 @@ struct PoseReport {
     siege: UnitView,
     /// The burrowing unit burrowed, its disc where its shallow sink draws it.
     burrowed: UnitView,
-    /// The unit without a burrowed clip of its own.
+    /// The unit without a burrowed clip of its own, upright.
     plain: UnitView,
+    /// The unit without a burrowed clip of its own, burrowed (lowered center and visible cap).
+    plain_burrowed: UnitView,
     /// A unit of the viewer's with a neutral shell, away from the staged units: its shadow
     /// must be the same while a burrowed unit's shell moves its own (review 2, S-2).
     neutral: UnitView,
@@ -461,17 +465,17 @@ fn concealment_and_stance_poses_read_as_the_plan_asks() -> TestResult {
         (sunk as f64) >= BURROW_AREA_FLOOR * plain_standing as f64,
         "its owner still sees the burrowed unit: {sunk} of {plain_standing}"
     );
-    // The mound: every pixel the looks change lies inside its ring on the ground, and they
-    // change most of the ground round the body that shows beside it (review 2, B2-1: the
-    // ground, not only the body, reads as dug in).
+    // The mound (clip: false): every pixel the looks change lies inside its ring on the ground,
+    // and they change most of the ground round the body that shows beside it (review 2, B2-1:
+    // the ground, not only the body, reads as dug in).
     let mound = mound_changes(
-        &shot(Shot::BurrowedBare)?,
-        &shot(Shot::Burrowed)?,
+        &shot(Shot::PlainBurrowedBare)?,
+        &shot(Shot::PlainBurrowed)?,
         &report.camera,
-        unit,
+        report.plain_burrowed,
     );
     eprintln!(
-        "driver {driver}: the burrowed looks change {} pixels, {} beyond the ring; farthest at \
+        "driver {driver}: plain burrowed looks change {} pixels, {} beyond the ring; farthest at \
          {:.2} radii; they change {:.1} % of the ground between {} and {} radii beside the body",
         mound.changed,
         mound.outside,
@@ -487,9 +491,28 @@ fn concealment_and_stance_poses_read_as_the_plan_asks() -> TestResult {
     );
     assert_eq!(mound.outside, 0, "the mound stays inside its ring");
     assert!(
-        mound.ring_share >= MOUND_RING_SHARE,
+        mound.ring_share >= PLAIN_MOUND_RING_SHARE,
         "the mound changes {:.1} % of the ground round the body",
         100.0 * mound.ring_share
+    );
+
+    // Clip-driven burrowed unit (`clip: true`, flat disc): zero dirt decals/clods and zero
+    // surrounding drop shadow or brown mound ring.
+    let burrowed_shot = shot(Shot::Burrowed)?;
+    let clip_decal_changes =
+        disc_patch_changes(&burrowed_bare, &burrowed_shot, report.burrowed, 2.0);
+    let clip_ring_changes = annulus_changes(&empty, &burrowed_shot, report.burrowed, 1.15, 1.8);
+    eprintln!(
+        "driver {driver}: clip burrowed unit: {clip_decal_changes} px changed vs bare; \
+         {clip_ring_changes} px changed in [1.15, 1.8] ring vs empty"
+    );
+    assert!(
+        clip_decal_changes <= TOLERATED_PIXELS,
+        "clip burrowed unit draws dirt decals/clods: {clip_decal_changes} px"
+    );
+    assert!(
+        clip_ring_changes <= TOLERATED_PIXELS,
+        "clip burrowed unit changes [1.15, 1.8] surrounding ring: {clip_ring_changes} px"
     );
 
     // Undetected cloaked enemy: only a bend of what is behind it, and nothing without it.
@@ -747,6 +770,27 @@ fn ring_changes_outside(
             .any(|other| at.distance(Vec2::from_array(other.centre_px)) <= other.radius_px + 1.0);
         if !on_other
             && at.distance(Vec2::new(cx, cy)) > unit.radius_px * SHADOW_FROM_RADII
+            && change(a.get_pixel(x, y).0, b.get_pixel(x, y).0) > CHANGE_LEVEL
+        {
+            changed += 1;
+        }
+    });
+    changed
+}
+
+/// Pixels within `[inner, outer]` screen radii of `unit`'s body that differ between `a` and `b`.
+fn annulus_changes(
+    a: &image::RgbImage,
+    b: &image::RgbImage,
+    unit: UnitView,
+    inner: f32,
+    outer: f32,
+) -> usize {
+    let [cx, cy] = unit.centre_px;
+    let mut changed = 0;
+    for_disc(a, unit, outer, |x, y| {
+        let distance = Vec2::new(x as f32 + 0.5 - cx, y as f32 + 0.5 - cy).length();
+        if distance >= inner * unit.radius_px
             && change(a.get_pixel(x, y).0, b.get_pixel(x, y).0) > CHANGE_LEVEL
         {
             changed += 1;
@@ -1679,6 +1723,25 @@ fn record_pose(
                 .is_some_and(|mode| registry.get_mode(bubble.0.unit_type, mode).is_some());
         }
         4 if shot == Shot::PlainUpright => staging.report.plain = view,
+        4 if shot == Shot::PlainBurrowedBare => {
+            let sink = materials
+                .get(&material.0)
+                .map_or(0.0, |material| material.shell.shape.x);
+            let lowered = BubbleInstance(BubbleRenderInstance {
+                world_pos: [
+                    bubble.0.world_pos[0],
+                    bubble.0.world_pos[1],
+                    bubble.0.world_pos[2] - sink,
+                ],
+                ..bubble.0.clone()
+            });
+            let mut sunk_view = unit_view(&lowered, camera);
+            // Only the top cap of a deeply sunk sphere shows above ground.
+            let offset_ratio =
+                ((sink - bubble.0.radius) / bubble.0.radius.max(1e-4)).clamp(0.0, 1.0);
+            sunk_view.radius_px *= (1.0 - offset_ratio * offset_ratio).sqrt();
+            staging.report.plain_burrowed = sunk_view;
+        }
         1 => staging.report.shimmer = view,
         2 => {
             staging.report.siege = view;
@@ -1834,6 +1897,8 @@ struct Sample {
     at: f32,
     /// The bubble's sink, world units.
     sink: f32,
+    /// The bubble's flat-disc share in `[0, 1]`.
+    flat: f32,
     /// Whether the simulation still publishes the switch.
     channelling: bool,
     /// The published concealment.
@@ -2106,6 +2171,9 @@ fn sample(
         sink: materials
             .get(&material.0)
             .map_or(0.0, |material| material.shell.shape.x),
+        flat: materials
+            .get(&material.0)
+            .map_or(0.0, |material| material.shell.driven.w),
         channelling: bubble.0.stance.transition.is_some(),
         concealment: bubble.0.concealment,
         progress: track
@@ -2564,6 +2632,10 @@ fn a_burrow_settles_after_its_channel_and_stances_follow_their_switches() -> Tes
             pair[1].sink + 1e-4 >= pair[0].sink,
             "the digging body rose: {pair:?}"
         );
+        assert!(
+            pair[1].flat + 1e-4 >= pair[0].flat,
+            "the digging disc un-flattened: {pair:?}"
+        );
     }
     let ended = dig
         .iter()
@@ -2571,18 +2643,27 @@ fn a_burrow_settles_after_its_channel_and_stances_follow_their_switches() -> Tes
         .expect("the channel ends inside the act");
     let at_end = dig[ended];
     eprintln!(
-        "driver {driver}: the burrow's channel ended at {:.2} s with the body {:.0} % sunk",
+        "driver {driver}: the burrow's channel ended at {:.2} s with the body {:.0} % sunk, flat {:.2}",
         at_end.at,
-        100.0 * at_end.sink / full
+        100.0 * at_end.sink / full,
+        at_end.flat
     );
     assert!(
         at_end.sink < full - 1e-3,
         "the dig settles after the channel: {at_end:?}"
     );
+    assert!(
+        at_end.flat < 1.0 - 1e-3,
+        "the flat disc settles after the channel: {at_end:?}"
+    );
     let settled = dig
         .iter()
         .find(|sample| sample.sink >= full - 1e-3)
         .expect("the body ends fully sunk");
+    assert!(
+        dig.last().is_some_and(|sample| sample.flat >= 1.0 - 1e-3),
+        "the dig ends fully flattened: {dig:?}"
+    );
     assert!(settled.at > at_end.at, "{settled:?} after {at_end:?}");
     assert!(
         (settled.at - at_end.at) < 1.0,
@@ -2596,9 +2677,15 @@ fn a_burrow_settles_after_its_channel_and_stances_follow_their_switches() -> Tes
             pair[1].sink <= pair[0].sink + 1e-4,
             "the emerging body sank: {pair:?}"
         );
+        assert!(
+            pair[1].flat <= pair[0].flat + 1e-4,
+            "the emerging disc re-flattened: {pair:?}"
+        );
     }
     assert!(
-        emerge.last().is_some_and(|sample| sample.sink == 0.0),
+        emerge
+            .last()
+            .is_some_and(|sample| sample.sink == 0.0 && sample.flat == 0.0),
         "{emerge:?}"
     );
 

@@ -74,7 +74,7 @@ struct ShellUniform {
     tint: vec4<f32>,             // linear RGB, share of the media replaced
     rim: vec4<f32>,              // linear RGB of the outline light, strength
     shape: vec4<f32>,            // sink (world units), veil (0..1), soil height (world units), ground y
-    driven: vec4<f32>,           // x = 1 when effects drive the concealment look; y = matte; z = shadow taken away (bubble_shadow.wgsl)
+    driven: vec4<f32>,           // x = 1 when effects drive the concealment look; y = matte; z = shadow taken away (bubble_shadow.wgsl); w = flat disc share (0..1)
 };
 
 @group(2) @binding(4) var<uniform> shell: ShellUniform;
@@ -113,6 +113,15 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #endif
     return out;
 }
+
+// Owner-tuned bubble optical constants (plan 2026-11-28-bubble-optics-and-burrowed-disc D-2).
+const TEAM_HUE_LOCK: f32 = 0.42;
+const TEAM_MENISCUS_STRENGTH: f32 = 0.26;
+const IRIDESCENCE_STRENGTH: f32 = 1.04;
+const IRIDESCENCE_EDGE_START: f32 = 0.78;
+const SOAP_SWIRL_SPEED: f32 = 0.06;
+const INNER_BOUNCE_STRENGTH: f32 = 0.38;
+const MIST_CORONA_STRENGTH: f32 = 0.48;
 
 // Modular Feature Bitflags
 const FLAG_CLOAKED: u32 = 1u;         // 1 << 0
@@ -231,6 +240,23 @@ fn hash2(p: vec2<f32>) -> vec2<f32> {
     return fract(sin(q) * 43758.5453);
 }
 
+// Pure WGSL 2D value noise in [0, 1] for organic soap-film swirl.
+fn value_noise_2d(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash2(i).x;
+    let b = hash2(i + vec2<f32>(1.0, 0.0)).x;
+    let c = hash2(i + vec2<f32>(0.0, 1.0)).x;
+    let d = hash2(i + vec2<f32>(1.0, 1.0)).x;
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 2-octave FBM soap-film swirl in [0, 1].
+fn soap_swirl_fbm(p: vec2<f32>) -> f32 {
+    return 0.65 * value_noise_2d(p) + 0.35 * value_noise_2d(p * 2.13 + vec2<f32>(5.2, 1.3));
+}
+
 // Computes Voronoi fracture distance
 fn voronoi_cracks(uv: vec2<f32>) -> f32 {
     let g = floor(uv * 8.0);
@@ -306,14 +332,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let disk_dir = select(vec2<f32>(1.0, 0.0), disk / max(length(disk), 0.0001), length(disk) > 0.0001);
+    let flat = select(0.0, clamp(shell.driven.w, 0.0, 1.0), bubble.shape_kind == 0u);
 
     // Optical glass lens refraction and magnification
     let z_lens = sqrt(max(1.0 - r2, 0.0));
     // With FLAG_INNER_WARP the media magnifies toward the centre like a spherical lens; without it
-    // the media maps flat across the disc.
+    // (or when flattened into a burrowed disc) the media maps flat across the disc.
     var lens_scale = 0.48;
     if ((bubble.feature_flags & FLAG_INNER_WARP) != 0u) {
-        lens_scale = mix(0.48, 0.35, z_lens);
+        lens_scale = mix(mix(0.48, 0.35, z_lens), 0.48, flat);
     }
     var lens_uv = vec2<f32>(0.5, 0.5) + disk * lens_scale;
 
@@ -324,8 +351,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Lens aperture vignette & edge depth darkening (kicks in only near glass rim r > 0.85)
-    let lens_mask = 1.0 - smoothstep(0.88, 0.99, r);
-    let glass_depth_tint = 1.0 - smoothstep(0.80, 0.99, r) * 0.40;
+    let lens_mask = mix(1.0 - smoothstep(0.88, 0.99, r), 1.0, flat);
+    let glass_depth_tint = mix(1.0 - smoothstep(0.80, 0.99, r) * 0.40, 1.0, flat);
 
     // Damage look: scanlines on a worn bubble, and below the critical health the brown-out of
     // the media's own colours (B-120), multiplied into the media's light.
@@ -376,6 +403,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
+    let swirl_phase = hash_unit(bubble.seed) * 19.3;
+    let swirl_t = globals.time * SOAP_SWIRL_SPEED + swirl_phase;
+    let swirl = soap_swirl_fbm(disk * 2.4 + vec2<f32>(swirl_t, -swirl_t * 0.7));
+
     // Linear-light reflection/transmission budget. Hardware sRGB texture sampling
     // already decoded the video; no second gamma lift is applied to the media.
     let view_cosine = sqrt(max(1.0 - r2, 0.0));
@@ -383,20 +414,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         * pow(1.0 - view_cosine, bubble.optics_media.z);
     var F = 0.0;
     var rim_color = vec3<f32>(0.0);
+    var team_irid = bubble.team_color.rgb;
+    var inner_sheen = 0.0;
     if ((bubble.feature_flags & FLAG_FRESNEL) != 0u) {
-        // Spectral reflection is confined to the grazing contour. Interior media
-        // retains its authored color instead of being washed by a whole-shell dye.
-        F = fresnel * smoothstep(0.93, 0.985, r);
-        // Optical thickness varies around the shell, so neighboring grazing angles
-        // reflect different wavelengths instead of producing a uniform colored border.
+        let rim_gate = smoothstep(IRIDESCENCE_EDGE_START, 0.985, r);
+        F = fresnel * rim_gate * (1.0 - flat);
+        // Optical thickness varies around the shell with slow organic swirl, so neighboring
+        // grazing angles reflect team-biased dichroic wavelengths.
         let film_phase = (1.0 - view_cosine) * 5.4
             + dot(normal, bubble.optics_light.xyz) * 2.8
-            + dot(normal, screen_up) * 1.4;
-        let iridescence = 0.5 + 0.5 * cos(vec3<f32>(0.0, 2.0944, 4.1888) + film_phase);
-        let film_color = mix(vec3<f32>(0.78, 0.86, 0.94), mix(bubble.team_color.rgb, iridescence, 0.55), 0.38);
-        rim_color = mix(film_color, vec3<f32>(0.85, 0.93, 1.0),
-            pow(max(dot(normal, bubble.optics_light.xyz), 0.0), 6.0) * 0.35)
-            * bubble.optics_media.w;
+            + dot(normal, screen_up) * 1.4
+            + swirl * 3.2;
+        let rainbow = 0.5 + 0.5 * cos(vec3<f32>(0.0, 2.0944, 4.1888) + film_phase);
+        team_irid = mix(rainbow, bubble.team_color.rgb * (0.45 + 0.75 * rainbow), TEAM_HUE_LOCK);
+        rim_color = mix(
+            mix(vec3<f32>(0.78, 0.86, 0.94), team_irid, 0.68),
+            vec3<f32>(0.85, 0.93, 1.0),
+            pow(max(dot(normal, bubble.optics_light.xyz), 0.0), 6.0) * 0.25,
+        ) * bubble.optics_media.w * IRIDESCENCE_STRENGTH;
+        inner_sheen = 0.045 * smoothstep(0.45, 0.92, r);
     }
 
     // Compact glossy reflection responds to the actual scene light. The lobe is
@@ -409,7 +445,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             * bubble.optics_glare.y * bubble.optics_light.w;
         // The effect shell's matte lane: a burrowed dome loses its highlight, which would
         // otherwise make the sunk cap read as a whole ball (WP8 review 1, B-1).
-        specular *= 1.0 - clamp(shell.driven.y, 0.0, 1.0);
+        specular *= (1.0 - clamp(shell.driven.y, 0.0, 1.0)) * (1.0 - flat);
     }
 
     // 4. Directional Indicator: Sleek Rim Arc Confined Strictly to Outer Fresnel Annulus [0.86, 0.98]
@@ -507,13 +543,55 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // 10. Final Composite & Cloak Interference
-    let signals = direction_stripe + aim_glow + crack_glow + shield_surge + hull_surge
+    let signals = direction_stripe * (1.0 - flat) + aim_glow + crack_glow + shield_surge + hull_surge
         + boost_glow + selection_glow;
     let signal_peak = max(signals.r, max(signals.g, signals.b));
     let bounded_signals = signals / (1.0 + signal_peak);
-    var final_rgb = video_color * (1.0 - F) + rim_color * F
+
+    let corona_band = smoothstep(0.84, 0.92, r) * (1.0 - smoothstep(0.94, 1.0, r));
+    let mist_corona = mix(bubble.team_color.rgb, vec3<f32>(0.85, 0.93, 1.0), 0.45)
+        * MIST_CORONA_STRENGTH * corona_band * (0.78 + 0.22 * swirl) * (1.0 - flat);
+
+    let meniscus_mask = smoothstep(-0.15, 0.85, disk.y)
+        * smoothstep(0.55, 0.95, r)
+        * (1.0 - smoothstep(0.97, 1.0, r));
+    let team_meniscus = bubble.team_color.rgb * TEAM_MENISCUS_STRENGTH * meniscus_mask * (1.0 - flat);
+
+    let light_dir = select(
+        vec3<f32>(0.0, 1.0, 0.0),
+        normalize(bubble.optics_light.xyz),
+        length(bubble.optics_light.xyz) > 0.0001,
+    );
+    let opp_dot = max(dot(normal, -light_dir), 0.0);
+    let bounce_mask = pow(opp_dot, 3.0)
+        * smoothstep(0.55, 0.92, r)
+        * (1.0 - smoothstep(0.95, 1.0, r));
+    let inner_bounce = mix(vec3<f32>(0.75, 0.88, 1.0), team_irid, 0.45)
+        * INNER_BOUNCE_STRENGTH * bubble.optics_light.w * bounce_mask * (1.0 - flat);
+
+    let bubble_rgb = video_color * (1.0 - F) + rim_color * F
+        + team_irid * inner_sheen * (1.0 - flat)
+        + team_meniscus + inner_bounce + mist_corona
         + vec3<f32>(specular) + bounded_signals;
-    var final_alpha = mix(bubble.optics_signals.y, 1.0, F);
+    let bubble_alpha = clamp(
+        mix(bubble.optics_signals.y, 1.0, F) + corona_band * MIST_CORONA_STRENGTH * 0.35 * (1.0 - flat),
+        0.0,
+        1.0,
+    );
+
+    let edge_fade = 1.0 - smoothstep(0.94, 1.0, r);
+    let media_alpha = (1.0 - smoothstep(0.82, 0.96, r)) * edge_fade;
+    let ao_mask = exp(-pow((r - 0.87) / 0.09, 2.0)) * edge_fade * 0.26;
+    let team_glow_gauss = exp(-pow((r - 0.85) / 0.12, 2.0)) * edge_fade;
+    let washed_team = mix(bubble.team_color.rgb, vec3<f32>(0.78, 0.82, 0.86), 0.38);
+    let flat_alpha = clamp(media_alpha + (1.0 - media_alpha) * (ao_mask + team_glow_gauss * 0.28), 0.0, 1.0);
+    let premul_flat = video_color * media_alpha
+        + vec3<f32>(0.01) * ao_mask * (1.0 - media_alpha)
+        + washed_team * (team_glow_gauss * 0.26);
+    let flat_rgb = premul_flat / max(flat_alpha, 0.0001) + bounded_signals * edge_fade;
+
+    var final_rgb = mix(bubble_rgb, flat_rgb, flat);
+    var final_alpha = mix(bubble_alpha, flat_alpha, flat);
 
     // The shell's veil and outline light: a veiled bubble keeps only its glass (Fresnel edge,
     // glare and signals) and a soft outline light, so its owner sees a clear, hollow shape.

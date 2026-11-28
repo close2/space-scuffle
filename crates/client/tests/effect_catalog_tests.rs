@@ -2785,3 +2785,55 @@ fn a_snapshot_look_must_be_one_held_shell_layer() {
         assert_names(&error, &["vocabulary.ron", "'dim'"]);
     }
 }
+
+#[test]
+fn shell_flat_and_clip_overrides_and_layer_when_clip_resolve_and_validate() {
+    let (dir, manifest) = fixture();
+    let layer = r"(
+        block: Shell(
+            sink: 0.92,
+            clip_sink: Some(0.12),
+            flat: 0.0,
+            clip_flat: Some(1.0),
+            soil: 0.25,
+            clip_soil: Some(0.0),
+            rim: (0.4, 0.3, 0.2, 0.25),
+            clip_rim: Some((0.0, 0.0, 0.0, 0.0)),
+        ),
+        duration: 0.5,
+        held: true,
+        when_clip: Some(false),
+    )";
+    let effect = format!(r#""burrow": (class: Minor, event: Mode, layers: [ {layer} ])"#);
+    let catalog = load(dir.path(), &vocabulary(&manifest, "", &effect, ""))
+        .expect("flat and clip_* fields resolve");
+    let id = catalog.effect_id("burrow").expect("burrow");
+    let resolved = &catalog.effect(id).expect("effect").layers[0];
+    assert_eq!(resolved.when_clip, Some(false));
+    assert!(!resolved.matches_clip(true));
+    assert!(resolved.matches_clip(false));
+    let Block::Shell(look) = &resolved.block else {
+        panic!("expected Shell block");
+    };
+    assert_eq!(look.flat, 0.0);
+    assert_eq!(look.clip_flat, Some(1.0));
+    assert_eq!(look.clip_soil, Some(0.0));
+    assert_eq!(look.clip_rim, Some(bevy::math::Vec4::ZERO));
+
+    for bad in [
+        "flat: 1.2",
+        "clip_flat: Some(-0.1)",
+        "clip_soil: Some(1.5)",
+        "clip_rim: Some((0.0, 1.1, 0.0, 0.0))",
+    ] {
+        let bad_effect = format!(
+            r#""burrow": (class: Minor, event: Mode, layers: [ (block: Shell({bad}), duration: 0.5, held: true) ])"#
+        );
+        let err = load(dir.path(), &vocabulary(&manifest, "", &bad_effect, ""))
+            .expect_err("out-of-range shell field must fail");
+        assert!(
+            matches!(err, EffectCatalogError::InvalidValue { .. }),
+            "{bad}: {err}"
+        );
+    }
+}

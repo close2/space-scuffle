@@ -227,6 +227,7 @@ impl TestStream {
             bound,
             line,
             delay: 0.0,
+            clip: false,
         };
         let handle = runtime.spawn(&self.catalog, &request, now);
         if kind == Some(EventKind::Line) {
@@ -346,6 +347,7 @@ const fn request(
         bound,
         line,
         delay: 0.0,
+        clip: false,
     }
 }
 

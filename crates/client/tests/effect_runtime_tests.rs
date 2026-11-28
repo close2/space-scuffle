@@ -830,6 +830,7 @@ fn thrown_particles_leave_their_landing_effect_where_they_land() {
         bound: BoundValues::default(),
         line: None,
         delay: 0.0,
+        clip: false,
     };
     runtime.spawn(&catalog, &request, 0.0);
     let buffers = runtime.frame.buffers();
@@ -878,6 +879,7 @@ fn line_clipped_cards_and_particles_carry_the_line_window() {
             .with(Binding::LineLength, 4.0),
         line: Some(line),
         delay: 0.0,
+        clip: false,
     };
     runtime.spawn(&catalog, &request, 0.0);
     runtime.build_frame(&catalog, 0.0, None);
@@ -1252,6 +1254,7 @@ fn a_status_look_held_settled_draws_as_one_that_came_in() {
             .with(Binding::BarrierRatio, 1.0),
         line: None,
         delay: 0.0,
+        clip: false,
     };
     let strongest = |settled: bool| {
         let mut runtime = EffectRuntime::new(&catalog);

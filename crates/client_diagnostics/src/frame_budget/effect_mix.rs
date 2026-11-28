@@ -750,6 +750,7 @@ fn keep_unit_looks(mix: &mut EffectMix, bubbles: &[BubbleRenderInstance], keep: 
                 bound,
                 line: None,
                 delay: 0.0,
+                clip: false,
             },
             keep.now,
             false,

@@ -1,0 +1,1073 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Space Scuffle — Bubble &amp; Team ID Effects Lab</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    input[type="range"] { height: 4px; cursor: pointer; }
+    canvas { display: block; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-3 h-screen overflow-hidden flex flex-col gap-3">
+  <!-- Header -->
+  <header class="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
+    <div class="min-w-0">
+      <h1 class="text-base font-semibold tracking-tight truncate">Space Scuffle — Bubble, Rainbow &amp; Team ID Test Bench</h1>
+      <p class="text-xs text-[var(--muted-foreground)] truncate">
+        WebGL2 mirror of <code class="text-[var(--code-foreground)]">bubble_dome.wgsl</code> + <code class="text-[var(--code-foreground)]">selection_ring.wgsl</code>
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+      <button id="btnViewGrid" class="px-2.5 py-1 rounded text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">Compare Grid</button>
+      <button id="btnViewFocus" class="px-2.5 py-1 rounded text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Focus Inspector</button>
+      <button id="btnSkirmish" class="px-2.5 py-1 rounded text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">P1 vs P2 Pair: OFF</button>
+      <button id="btnPause" class="px-2.5 py-1 rounded text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Pause</button>
+    </div>
+  </header>
+
+  <div id="glError" class="hidden shrink-0 p-3 rounded border border-[var(--error)] bg-[var(--card)] text-[var(--error)] text-xs font-mono"></div>
+
+  <!-- Split Workspace: two independent scrollbars at every viewport width -->
+  <div class="flex-1 min-h-0 flex flex-col sm:grid sm:grid-cols-12 gap-3">
+    <!-- Left Pane: Bubbles & WGSL Readout (Independent Scrollbar) -->
+    <div class="h-[54%] sm:h-full sm:col-span-7 lg:col-span-8 min-h-0 overflow-y-auto pr-1.5 space-y-3">
+      <div id="gridPanel" class="grid grid-cols-2 xl:grid-cols-3 gap-2.5"></div>
+
+      <div id="focusPanel" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg overflow-hidden">
+        <div class="flex items-center justify-between px-3 py-2 border-b border-[var(--border)] text-xs">
+          <span id="focusTitle" class="font-medium">Focus View</span>
+          <span id="focusSubtitle" class="text-[var(--muted-foreground)] truncate ml-2">Click any preset card to inspect</span>
+        </div>
+        <div class="relative w-full aspect-[16/10] bg-black/40">
+          <canvas id="focusCanvas" class="w-full h-full"></canvas>
+        </div>
+      </div>
+
+      <!-- WGSL / Rust Parameter Readout -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium">WGSL Shader Uniform Preview (<code class="text-[var(--code-foreground)]">bubble_dome.wgsl</code>)</span>
+          <button id="btnCopyParams" class="px-2.5 py-1 rounded text-xs bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90">Copy Snippet</button>
+        </div>
+        <pre id="wgslReadout" class="text-xs font-mono text-[var(--code-foreground)] overflow-x-auto p-2 rounded bg-[var(--background)] border border-[var(--border)] leading-relaxed"></pre>
+      </div>
+    </div>
+
+    <!-- Right Pane: Battle Context & Sliders (Independent Scrollbar) -->
+    <aside class="h-[46%] sm:h-full sm:col-span-5 lg:col-span-4 min-h-0 overflow-y-auto pr-1.5 space-y-3">
+        <!-- Battle Context -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-3">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Battle Context</h2>
+
+          <div class="grid grid-cols-3 gap-2 text-xs">
+            <label class="space-y-1">
+              <span class="text-[var(--muted-foreground)] block">Unit Inside</span>
+              <select id="unitSelect" class="w-full px-2 py-1.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">
+                <option value="marine">Pulse Bot</option>
+                <option value="tripod">Tripod (Colossus)</option>
+                <option value="scorpion">Burrow Scorpion</option>
+                <option value="interceptor">Interceptor</option>
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="text-[var(--muted-foreground)] block">Camera Scale</span>
+              <select id="zoomSelect" class="w-full px-2 py-1.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">
+                <option value="1.0">Hero (1.0x)</option>
+                <option value="0.58">Mid (0.58x)</option>
+                <option value="0.38">Battle (0.38x)</option>
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="text-[var(--muted-foreground)] block">Terrain Floor</span>
+              <select id="terrainSelect" class="w-full px-2 py-1.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">
+                <option value="0">Metal Deck</option>
+                <option value="1">Warm Earth</option>
+                <option value="2">Pale Stone</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <div class="space-y-1">
+              <span class="text-[var(--muted-foreground)] block">Player 1 Color</span>
+              <div id="team1Swatches" class="flex items-center gap-1.5"></div>
+            </div>
+            <div class="space-y-1">
+              <span class="text-[var(--muted-foreground)] block">Player 2 (VS Mode)</span>
+              <div id="team2Swatches" class="flex items-center gap-1.5"></div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 pt-1 text-xs">
+            <label class="flex items-center justify-between gap-2">
+              <span class="text-[var(--muted-foreground)]">Hull HP</span>
+              <span id="hpVal" class="font-mono tabular-nums">100%</span>
+            </label>
+            <input id="hpSlider" type="range" min="0.15" max="1.0" step="0.01" value="1.0" class="w-full accent-[var(--primary)]" />
+          </div>
+
+          <div class="flex flex-wrap gap-3 pt-1 text-xs">
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="chkMoving" type="checkbox" checked class="accent-[var(--primary)]" />
+              <span>Moving Wake</span>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="chkSelected" type="checkbox" class="accent-[var(--primary)]" />
+              <span>Selected</span>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="chkAttacking" type="checkbox" class="accent-[var(--primary)]" />
+              <span>Attacking</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Optical, Rainbow & Team ID Tuning -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Optics &amp; Team ID</h2>
+            <select id="presetSelect" class="px-2 py-1 rounded text-xs bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] max-w-[190px]"></select>
+          </div>
+          <div id="slidersBox" class="space-y-2 text-xs"></div>
+        </div>
+
+        <!-- Observations -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-1.5 text-xs text-[var(--muted-foreground)]">
+          <div class="font-semibold text-[var(--foreground)]">Why Current Team ID Is Subtle</div>
+          <ul class="list-disc pl-4 space-y-1">
+            <li><code class="text-[var(--code-foreground)]">selection_ring.wgsl</code> discards the ground ring completely when unselected.</li>
+            <li>In <code class="text-[var(--code-foreground)]">bubble_dome.wgsl</code>, <code class="text-[var(--code-foreground)]">team_color</code> is diluted to ~17% in the outer 7% rim, so rainbow bands can mask ownership.</li>
+            <li>Toggle <strong class="text-[var(--foreground)]">P1 vs P2 Pair</strong> + <strong class="text-[var(--foreground)]">RTS Battle Zoom</strong> to see how <strong class="text-[var(--foreground)]">Team Collar + Dichroic Bias + Ground Base Ring</strong> solve both at once.</li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+
+<script>
+(() => {
+  'use strict';
+
+  const PRESETS = [
+    {
+      id: 'baseline',
+      name: '0. Current Baseline',
+      tag: 'Current',
+      desc: 'Narrow rim, static 21% iridescence, unselected ring off. Hard to spot team at RTS zoom.',
+      params: {
+        iridStrength: 0.22,
+        iridSpread: 0.08,
+        swirlSpeed: 0.0,
+        swirlScale: 1.0,
+        dispersion: 0.0,
+        innerBounce: 0.0,
+        mistCorona: 0.10,
+        rimSharpness: 0.85,
+        teamCollar: 0.0,
+        teamHueLock: 0.0,
+        teamMeniscus: 0.0,
+        baseTeamRing: 0.0,
+        burrowedMode: 0.0
+      }
+    },
+    {
+      id: 'dichroic_collar',
+      name: '1. Team Bezel + Dichroic Film',
+      tag: 'Sharp Team ID',
+      desc: 'Crisp inner team glass bezel + team-biased rainbow shimmer so colors never clash.',
+      params: {
+        iridStrength: 0.78,
+        iridSpread: 0.40,
+        swirlSpeed: 0.50,
+        swirlScale: 2.2,
+        dispersion: 0.30,
+        innerBounce: 0.45,
+        mistCorona: 0.30,
+        rimSharpness: 0.82,
+        teamCollar: 0.85,
+        teamHueLock: 0.72,
+        teamMeniscus: 0.35,
+        baseTeamRing: 0.55,
+        burrowedMode: 0.0
+      }
+    },
+    {
+      id: 'full_rainbow_collar',
+      name: '2. Full Rainbow + Ground Anchor',
+      tag: 'Prismatic',
+      desc: 'Full-spectrum soap swirl on outer glass, anchored by glowing team collar & always-on base ring.',
+      params: {
+        iridStrength: 0.95,
+        iridSpread: 0.48,
+        swirlSpeed: 0.65,
+        swirlScale: 2.5,
+        dispersion: 0.55,
+        innerBounce: 0.50,
+        mistCorona: 0.45,
+        rimSharpness: 0.80,
+        teamCollar: 0.90,
+        teamHueLock: 0.15,
+        teamMeniscus: 0.25,
+        baseTeamRing: 0.85,
+        burrowedMode: 0.0
+      }
+    },
+    {
+      id: 'meniscus_corona',
+      name: '3. Team Meniscus + Mist Halo',
+      tag: 'Atmospheric',
+      desc: 'Team-tinted lower glass meniscus & outer mist aura combined with rainbow specular.',
+      params: {
+        iridStrength: 0.62,
+        iridSpread: 0.35,
+        swirlSpeed: 0.42,
+        swirlScale: 1.9,
+        dispersion: 0.35,
+        innerBounce: 0.65,
+        mistCorona: 0.85,
+        rimSharpness: 0.78,
+        teamCollar: 0.45,
+        teamHueLock: 0.50,
+        teamMeniscus: 0.85,
+        baseTeamRing: 0.60,
+        burrowedMode: 0.0
+      }
+    },
+    {
+      id: 'showcase_plus',
+      name: '4. Showcase Glass+ (Your Tuned Pick)',
+      tag: 'Balanced',
+      desc: 'Team-biased rainbow iridescence + lower team meniscus + inner bounce + mist corona.',
+      params: {
+        iridStrength: 1.04,
+        iridSpread: 0.48,
+        swirlSpeed: 0.06,
+        swirlScale: 2.1,
+        dispersion: 0.00,
+        innerBounce: 0.38,
+        mistCorona: 0.48,
+        rimSharpness: 0.82,
+        teamCollar: 0.00,
+        teamHueLock: 0.42,
+        teamMeniscus: 0.26,
+        baseTeamRing: 0.00,
+        burrowedMode: 0.0
+      }
+    },
+    {
+      id: 'burrowed_crater',
+      name: '5. Burrowed Flat Disc (No Glass)',
+      tag: 'Subterranean',
+      desc: 'Clean 1:1 flat video feathered straight into any terrain + soft washed-out team glow.',
+      params: {
+        iridStrength: 0.0,
+        iridSpread: 0.0,
+        swirlSpeed: 0.0,
+        swirlScale: 1.0,
+        dispersion: 0.0,
+        innerBounce: 0.0,
+        mistCorona: 0.0,
+        rimSharpness: 0.0,
+        teamCollar: 0.0,
+        teamHueLock: 0.0,
+        teamMeniscus: 0.0,
+        baseTeamRing: 0.80,
+        burrowedMode: 1.0
+      }
+    }
+  ];
+
+  const TEAM_COLORS = [
+    { name: 'Cobalt Blue', rgb: [0.22, 0.58, 1.0] },
+    { name: 'Crimson Red', rgb: [1.0, 0.24, 0.28] },
+    { name: 'Cyber Teal', rgb: [0.16, 0.92, 0.78] },
+    { name: 'Enclave Violet', rgb: [0.76, 0.38, 1.0] },
+    { name: 'Solar Amber', rgb: [1.0, 0.72, 0.16] }
+  ];
+
+  const SLIDERS = [
+    { key: 'teamCollar', label: 'Team Inner Bezel Ring', min: 0, max: 1.2, step: 0.02, group: 'Team ID' },
+    { key: 'teamHueLock', label: 'Team Hue Bias (0=Full Rainbow, 1=Team)', min: 0, max: 1.0, step: 0.02, group: 'Team ID' },
+    { key: 'teamMeniscus', label: 'Lower Glass Team Meniscus', min: 0, max: 1.0, step: 0.02, group: 'Team ID' },
+    { key: 'baseTeamRing', label: 'Unselected Ground Team Ring', min: 0, max: 1.0, step: 0.02, group: 'Team ID' },
+    { key: 'iridStrength', label: 'Rainbow / Iridescence Intensity', min: 0, max: 1.4, step: 0.02, group: 'Optics' },
+    { key: 'iridSpread', label: 'Inner Film Reach (Edge -> Core)', min: 0, max: 1.0, step: 0.02, group: 'Optics' },
+    { key: 'swirlSpeed', label: 'Soap-Film Swirl Speed', min: 0, max: 1.8, step: 0.02, group: 'Optics' },
+    { key: 'swirlScale', label: 'Soap-Film Band Frequency', min: 0.5, max: 4.5, step: 0.1, group: 'Optics' },
+    { key: 'dispersion', label: 'Chromatic Rim Dispersion', min: 0, max: 1.0, step: 0.02, group: 'Optics' },
+    { key: 'innerBounce', label: 'Inner Bounce & Glass Depth', min: 0, max: 1.0, step: 0.02, group: 'Optics' },
+    { key: 'mistCorona', label: 'Atmospheric Mist Corona', min: 0, max: 1.0, step: 0.02, group: 'Optics' },
+    { key: 'rimSharpness', label: 'Specular / Rim Crispness', min: 0.3, max: 1.0, step: 0.02, group: 'Optics' }
+  ];
+
+  const state = {
+    viewMode: 'grid',
+    skirmishPair: false,
+    activePresetId: 'showcase_plus',
+    customParams: { ...PRESETS[4].params },
+    unit: 'marine',
+    zoom: 1.0,
+    terrain: 0,
+    team1: TEAM_COLORS[0].rgb,
+    team2: TEAM_COLORS[1].rgb,
+    hp: 1.0,
+    moving: true,
+    selected: false,
+    attacking: false,
+    paused: false,
+    time: 0
+  };
+
+  // ---------- Procedural Unit Sprite Generator ----------
+  function makeSpriteCanvas() {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    return c;
+  }
+  const sprite1 = makeSpriteCanvas();
+  const sprite2 = makeSpriteCanvas();
+
+  function drawUnitSprite(canvas, unitKind, t, teamRgb, attacking, burrowed, facingSign) {
+    const ctx = canvas.getContext('2d');
+    const w = 256, h = 256;
+    ctx.clearRect(0, 0, w, h);
+
+    const bg = ctx.createRadialGradient(128, 118, 18, 128, 128, 130);
+    if (burrowed) {
+      bg.addColorStop(0, '#2a1d14');
+      bg.addColorStop(0.7, '#19110c');
+      bg.addColorStop(1, '#0d0907');
+    } else {
+      bg.addColorStop(0, '#1e2838');
+      bg.addColorStop(0.65, '#10151f');
+      bg.addColorStop(1, '#07090e');
+    }
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const teamCss = `rgb(${Math.round(teamRgb[0]*255)},${Math.round(teamRgb[1]*255)},${Math.round(teamRgb[2]*255)})`;
+    const bob = Math.sin(t * 4.5 + (facingSign < 0 ? 1.5 : 0.0)) * 4.0;
+    const stride = Math.sin(t * 7.5);
+
+    ctx.save();
+    ctx.translate(128, 128 + bob);
+    ctx.scale(facingSign, 1);
+
+    if (unitKind === 'marine') {
+      ctx.fillStyle = '#3c485c';
+      ctx.beginPath(); ctx.ellipse(-10, 12, 34, 42, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#5a6a82';
+      ctx.beginPath(); ctx.ellipse(-20, -10, 26, 20, -0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = teamCss;
+      ctx.fillRect(-30, -14, 18, 7);
+      ctx.fillStyle = '#73859f';
+      ctx.beginPath(); ctx.arc(0, -28, 20, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#5ce6ff';
+      ctx.beginPath(); ctx.ellipse(8, -28, 10, 6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#242c38';
+      ctx.fillRect(6, -2, 64, 14);
+      ctx.fillStyle = '#9aa8bd';
+      ctx.fillRect(14, 1, 40, 4);
+      if (attacking && Math.sin(t * 28.0) > 0.0) {
+        const mg = ctx.createRadialGradient(74, 5, 2, 74, 5, 28);
+        mg.addColorStop(0, '#fff7cc');
+        mg.addColorStop(0.4, '#ffaa33');
+        mg.addColorStop(1, 'rgba(255,100,20,0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath(); ctx.arc(74, 5, 28, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (unitKind === 'tripod') {
+      ctx.strokeStyle = '#9e8248';
+      ctx.lineWidth = 7;
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * 14, 0);
+        ctx.lineTo(i * 42 + stride * (i === 0 ? -8 : 8), 68);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#d6b467';
+      ctx.beginPath(); ctx.ellipse(0, -26, 44, 24, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = teamCss;
+      ctx.beginPath(); ctx.ellipse(0, -32, 22, 9, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff8822';
+      ctx.beginPath(); ctx.arc(-18, -14, 7, 0, Math.PI * 2); ctx.arc(20, -14, 7, 0, Math.PI * 2); ctx.fill();
+      if (attacking) {
+        ctx.strokeStyle = '#ff9d3b';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(20, -14); ctx.lineTo(75, 55 + Math.sin(t * 8) * 18); ctx.stroke();
+      }
+    } else if (unitKind === 'scorpion') {
+      ctx.fillStyle = '#4a3228';
+      ctx.beginPath(); ctx.ellipse(0, 8, 48, 34, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 3;
+      for (let k = -2; k <= 2; k++) {
+        ctx.beginPath(); ctx.arc(k * 12, 8, 22 - Math.abs(k) * 3, -0.9, 0.9); ctx.stroke();
+      }
+      ctx.fillStyle = '#6b4738';
+      ctx.beginPath(); ctx.ellipse(38, -6, 16, 9, 0.4, 0, Math.PI * 2); ctx.ellipse(34, 22, 16, 9, -0.4, 0, Math.PI * 2); ctx.fill();
+      const tailY = attacking ? -22 + Math.sin(t * 14) * 10 : -34;
+      ctx.strokeStyle = teamCss;
+      ctx.lineWidth = 8;
+      ctx.beginPath(); ctx.moveTo(-28, 6); ctx.quadraticCurveTo(-48, -28, -4, tailY); ctx.stroke();
+    } else {
+      ctx.fillStyle = '#4f637d';
+      ctx.beginPath(); ctx.moveTo(64, 0); ctx.lineTo(-32, -46); ctx.lineTo(-18, 0); ctx.lineTo(-32, 46); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = teamCss;
+      ctx.beginPath(); ctx.moveTo(32, 0); ctx.lineTo(-10, -22); ctx.lineTo(-10, 22); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#8ef5ff';
+      ctx.beginPath(); ctx.ellipse(16, 0, 14, 6, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ---------- WebGL2 Shaders ----------
+  const VS_SRC = `#version 300 es
+  in vec2 a_pos;
+  out vec2 v_uv;
+  void main() {
+    v_uv = a_pos * 0.5 + 0.5;
+    gl_Position = vec4(a_pos, 0.0, 1.0);
+  }`;
+
+  const FS_SRC = `#version 300 es
+  precision highp float;
+  in vec2 v_uv;
+  out vec4 fragColor;
+
+  uniform vec2 u_res;
+  uniform float u_time;
+  uniform float u_zoom;
+  uniform float u_terrain;
+  uniform vec3 u_team1;
+  uniform vec3 u_team2;
+  uniform float u_skirmish;
+  uniform float u_hp;
+  uniform float u_moving;
+  uniform float u_selected;
+  uniform float u_attacking;
+  uniform sampler2D u_unitTex1;
+  uniform sampler2D u_unitTex2;
+
+  uniform float u_iridStrength;
+  uniform float u_iridSpread;
+  uniform float u_swirlSpeed;
+  uniform float u_swirlScale;
+  uniform float u_dispersion;
+  uniform float u_innerBounce;
+  uniform float u_mistCorona;
+  uniform float u_rimSharpness;
+  uniform float u_teamCollar;
+  uniform float u_teamHueLock;
+  uniform float u_teamMeniscus;
+  uniform float u_baseTeamRing;
+  uniform float u_burrowedMode;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+    for (int i = 0; i < 4; i++) {
+      v += a * noise2(p);
+      p = rot * p * 2.05;
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  float voronoi_cracks(vec2 uv) {
+    vec2 g = floor(uv * 7.5);
+    vec2 f = fract(uv * 7.5);
+    float md = 1.0;
+    for (int y = -1; y <= 1; y++) {
+      for (int x = -1; x <= 1; x++) {
+        vec2 nb = vec2(float(x), float(y));
+        vec2 pt = vec2(hash21(g + nb), hash21(g + nb + 19.7));
+        md = min(md, length(nb + pt - f));
+      }
+    }
+    return 1.0 - smoothstep(0.015, 0.055, md);
+  }
+
+  vec3 thin_film_spectrum(float phase) {
+    return 0.5 + 0.5 * cos(vec3(0.0, 2.0944, 4.1888) + phase);
+  }
+
+  // Dichroic thin-film: when teamHueLock > 0, shifts spectrum gently around the player's team hue
+  // so rainbow soap-film iridescence never turns a Red bubble Blue or vice versa.
+  vec3 dichroic_film(float phase, vec3 team_rgb, float lock_amt) {
+    vec3 full = thin_film_spectrum(phase);
+    vec3 warm_shift = clamp(team_rgb * 1.15 + vec3(0.28, 0.14, 0.05) * sin(phase), 0.0, 1.0);
+    vec3 cool_shift = clamp(team_rgb.brg * 0.45 + team_rgb * 0.75 + vec3(0.10, 0.22, 0.28) * cos(phase), 0.0, 1.0);
+    vec3 biased = mix(warm_shift, cool_shift, 0.5 + 0.5 * sin(phase));
+    return mix(full, biased, lock_amt);
+  }
+
+  vec3 eval_unit(vec3 ground, vec2 p, vec3 team, float facing, sampler2D tex, float unit_seed) {
+    float r = length(p);
+
+    // Drop shadow
+    float shadow_d = length((p - vec2(0.05, -0.14)) * vec2(1.0, 1.35));
+    float shadow = (1.0 - smoothstep(0.55, 1.15, shadow_d)) * 0.45 * (1.0 - u_burrowedMode);
+    ground *= (1.0 - shadow);
+
+    // Trailing mist wake
+    vec2 p_wake = p - vec2(-0.55 * facing, 0.0);
+    float wake_dist = length(p_wake * vec2(0.45, 1.05));
+    float wake_noise = fbm(p * 2.8 - vec2(u_time * 1.4 * facing, unit_seed) + vec2(0.0, sin(p.x * 3.0 + u_time) * 0.3));
+    float wake_mask = (1.0 - smoothstep(0.25, 1.45, wake_dist)) * smoothstep(0.28, 0.85, wake_noise) * u_moving * (1.0 - u_burrowedMode);
+    vec3 wake_irid = dichroic_film(wake_noise * 5.0 + u_time * 0.8, team, u_teamHueLock);
+    vec3 wake_col = mix(team * 1.15, wake_irid, 0.28 * u_iridStrength);
+    ground = mix(ground, ground + wake_col * 0.48, wake_mask * 0.85);
+
+    // Atmospheric mist corona
+    if (u_mistCorona > 0.01 && u_burrowedMode < 0.5) {
+      float halo_band = smoothstep(0.88, 1.01, r) * (1.0 - smoothstep(1.01, 1.38, r));
+      float halo_wisp = fbm(p * 3.5 + vec2(-u_time * 0.45 * facing, u_time * 0.25 + unit_seed));
+      float halo_phase = atan(p.y, p.x) * 2.0 + halo_wisp * 4.2 + u_time * u_swirlSpeed;
+      vec3 halo_rgb = mix(team, dichroic_film(halo_phase, team, u_teamHueLock), clamp(u_iridStrength * 0.65, 0.0, 1.0));
+      ground += halo_rgb * halo_band * (0.35 + 0.85 * halo_wisp) * u_mistCorona * 0.42;
+    }
+
+    // Unselected ground ownership collar (always-on subtle team ring on terrain)
+    if (u_baseTeamRing > 0.01) {
+      float gr_r = length((p - vec2(0.0, -0.08)) * vec2(1.0, 1.22));
+      float base_ring = 1.0 - smoothstep(0.018, 0.055, abs(gr_r - 1.04));
+      float base_fill = (1.0 - smoothstep(0.85, 1.06, gr_r)) * 0.14;
+      ground += team * (base_ring * 0.72 + base_fill) * u_baseTeamRing;
+    }
+
+    // Active selection reticle
+    if (u_selected > 0.5) {
+      float ring_r = length((p - vec2(0.0, -0.08)) * vec2(1.0, 1.22));
+      float sel_ring = 1.0 - smoothstep(0.014, 0.042, abs(ring_r - 1.16));
+      ground += mix(team, vec3(0.45, 0.95, 1.0), 0.35) * sel_ring * 0.95;
+    }
+
+    // Burrowed flat disc mode: clean 1:1 round flat video feathered directly into whatever
+    // terrain sits underneath (no painted dirt, no glass sphere, soft washed-out team glow)
+    if (u_burrowedMode > 0.5) {
+      // Soft neutral AO dip near the perimeter so it feels recessed in metal, earth, or stone alike
+      float ao_band = exp(-pow((r - 0.88) / 0.24, 2.0));
+      ground *= (1.0 - 0.32 * ao_band);
+
+      // Soft washed-out team glow (Gaussian falloff, zero hard border)
+      float pulse = 0.82 + 0.18 * sin(u_time * 2.6);
+      float soft_wash = exp(-pow((r - 0.94) / 0.22, 2.0)) * 0.42 * pulse;
+      ground += team * soft_wash;
+
+      if (r > 1.0) {
+        return ground;
+      }
+
+      // Flat UV mapping (no spherical bulge) feathered smoothly into the underlying terrain
+      vec2 flat_uv = vec2(0.5, 0.5) + vec2(p.x, -p.y) * 0.46;
+      vec3 media = texture(tex, flat_uv).rgb;
+      float disc_alpha = 1.0 - smoothstep(0.68, 0.98, r);
+      return mix(ground, media * 1.08, disc_alpha);
+    }
+
+    if (r > 1.0) {
+      return ground;
+    }
+
+    float r2 = r * r;
+    float z = sqrt(max(1.0 - r2, 0.0));
+    vec3 normal = normalize(vec3(p.x, p.y, z));
+    vec3 view_dir = vec3(0.0, 0.0, 1.0);
+    vec3 light_dir = normalize(vec3(-0.45, 0.68, 0.58));
+
+    float lens_scale = mix(0.48, 0.35, z);
+    vec2 lens_uv = vec2(0.5, 0.5) + vec2(p.x, -p.y) * lens_scale;
+
+    vec3 media;
+    if (u_dispersion > 0.01) {
+      float disp_amt = u_dispersion * 0.014 * smoothstep(0.55, 0.98, r);
+      vec2 radial = normalize(vec2(p.x, -p.y) + vec2(1e-4));
+      media.r = texture(tex, lens_uv + radial * disp_amt).r;
+      media.g = texture(tex, lens_uv).g;
+      media.b = texture(tex, lens_uv - radial * disp_amt).b;
+    } else {
+      media = texture(tex, lens_uv).rgb;
+    }
+
+    float lens_mask = 1.0 - smoothstep(0.88, 0.99, r);
+    float glass_depth_tint = 1.0 - smoothstep(0.80, 0.99, r) * 0.40;
+
+    float scanline_mult = 1.0;
+    if (u_hp < 0.50) {
+      scanline_mult *= 0.86 + 0.14 * sin(lens_uv.y * 200.0);
+    }
+    if (u_hp < 0.35) {
+      float beat = floor(u_time * 7.0);
+      scanline_mult *= mix(0.45, 0.92, hash21(vec2(beat, 7.3 + unit_seed)));
+    }
+    vec3 video_color = media * 1.25 * scanline_mult * lens_mask * glass_depth_tint;
+
+    // Fresnel & Thin-Film Rainbow
+    float view_cosine = z;
+    float fresnel = 0.04 + 0.96 * pow(1.0 - view_cosine, 2.7);
+    float edge_reach = mix(0.93, 0.62, u_iridSpread);
+    float F = fresnel * smoothstep(edge_reach, 0.985, r);
+
+    vec2 swirl_uv = normal.xy * u_swirlScale + vec2(u_time * u_swirlSpeed * 0.35, -u_time * u_swirlSpeed * 0.22 + unit_seed);
+    float film_swirl = (fbm(swirl_uv) - 0.5) * 4.8 * step(0.01, u_iridStrength);
+    float film_phase = (1.0 - view_cosine) * 6.4 + dot(normal, light_dir) * 3.0 + normal.y * 1.6 + film_swirl;
+
+    vec3 irid_rgb = dichroic_film(film_phase, team, u_teamHueLock);
+    float inner_film = smoothstep(0.55, 0.95, r) * (1.0 - smoothstep(0.95, 1.0, r)) * u_iridSpread * u_iridStrength * 0.15;
+
+    vec3 film_color = mix(
+      vec3(0.78, 0.86, 0.94),
+      mix(team, irid_rgb, clamp(u_iridStrength, 0.0, 1.0)),
+      clamp(0.38 + 0.52 * u_iridStrength, 0.0, 0.95)
+    );
+    vec3 rim_color = mix(film_color, vec3(0.90, 0.96, 1.0), pow(max(dot(normal, light_dir), 0.0), 6.0) * 0.35) * 1.15;
+
+    // Team Identification #1: Crisp Inner Team Bezel Filament (distinct radius band r ~ 0.90)
+    vec3 collar_col = vec3(0.0);
+    if (u_teamCollar > 0.01) {
+      float collar_band = smoothstep(0.855, 0.895, r) * (1.0 - smoothstep(0.915, 0.948, r));
+      float bottom_boost = mix(0.55, 1.25, smoothstep(0.5, -0.8, normal.y));
+      collar_col = team * collar_band * bottom_boost * u_teamCollar * 1.15;
+    }
+
+    // Team Identification #2: Lower Glass Meniscus (translucent team energy pool in bottom arc)
+    vec3 meniscus_col = vec3(0.0);
+    if (u_teamMeniscus > 0.01) {
+      float lower_arc = smoothstep(-0.10, -0.85, normal.y) * smoothstep(0.35, 0.92, r);
+      meniscus_col = team * lower_arc * u_teamMeniscus * 0.52;
+    }
+
+    // Specular & opposite-side inner glass bounce
+    vec3 halfway = normalize(view_dir + light_dir);
+    float rough = mix(0.24, 0.08, u_rimSharpness);
+    float exponent = max(2.0 / (rough * rough) - 2.0, 1.0);
+    float spec_primary = pow(max(dot(normal, halfway), 0.0), exponent) * 1.55;
+    vec3 spec_col = vec3(spec_primary);
+    if (u_dispersion > 0.01) {
+      spec_col += irid_rgb * pow(max(dot(normal, halfway), 0.0), exponent * 0.35) * u_dispersion * 0.22;
+    }
+
+    vec3 bounce_col = vec3(0.0);
+    if (u_innerBounce > 0.01) {
+      vec3 bounce_dir = normalize(vec3(0.55, -0.60, 0.45));
+      float b_lobe = pow(max(dot(normal, normalize(view_dir + bounce_dir)), 0.0), 14.0);
+      float arc = smoothstep(0.68, 0.95, r) * (1.0 - smoothstep(0.96, 1.0, r));
+      bounce_col = mix(team, irid_rgb, 0.35) * (b_lobe * 0.45 + arc * 0.25) * u_innerBounce;
+    }
+
+    // Facing stripe & attack aperture
+    float rim_annulus = smoothstep(0.92, 0.96, r) * (1.0 - smoothstep(0.98, 0.998, r));
+    float align = normalize(p + vec2(1e-4)).x * facing;
+    float angular_arc = smoothstep(0.65, 0.96, align);
+    vec3 direction_stripe = mix(team, vec3(1.0), 0.4) * angular_arc * rim_annulus * 0.6;
+
+    vec3 aim_glow = vec3(0.0);
+    if (u_attacking > 0.5) {
+      float aim_dot = dot(normal, normalize(vec3(0.92 * facing, 0.0, 0.38)));
+      float ring_ap = 1.0 - smoothstep(0.01, 0.04, abs(aim_dot - 0.72));
+      float core_ap = smoothstep(0.94, 0.99, aim_dot);
+      aim_glow = vec3(1.0, 0.35, 0.15) * (ring_ap + core_ap * 0.45) * 0.85;
+    }
+
+    // Cracks
+    vec3 crack_glow = vec3(0.0);
+    if (u_hp < 0.75) {
+      float cmask = voronoi_cracks(p * 1.4 + unit_seed);
+      if (u_hp < 0.35) {
+        float flicker = 0.5 + 0.5 * sin(u_time * 55.0 + unit_seed);
+        crack_glow = vec3(1.0, 0.25, 0.05) * cmask * (0.35 + 0.45 * flicker);
+      } else {
+        video_color *= (1.0 - cmask * 0.7);
+      }
+    }
+
+    vec3 final_rgb = video_color * (1.0 - F)
+      + rim_color * F
+      + irid_rgb * inner_film
+      + collar_col
+      + meniscus_col
+      + spec_col
+      + bounce_col
+      + direction_stripe
+      + aim_glow
+      + crack_glow;
+
+    float alpha = mix(0.94, 1.0, max(F, clamp(u_teamCollar * 0.35, 0.0, 0.5)));
+    return mix(ground, final_rgb, alpha);
+  }
+
+  void main() {
+    float aspect = u_res.x / max(u_res.y, 1.0);
+    vec2 p = (v_uv * 2.0 - 1.0) * vec2(aspect, 1.0) / (0.62 * u_zoom);
+
+    vec2 world_p = p * 2.4;
+    float terrain_n = fbm(world_p * 1.15);
+    vec3 ground;
+    if (u_terrain < 0.5) {
+      // Metal deck
+      ground = mix(vec3(0.075, 0.088, 0.115), vec3(0.115, 0.135, 0.165), terrain_n);
+      float grid_x = smoothstep(0.96, 1.0, abs(cos(world_p.x * 3.14159)));
+      float grid_y = smoothstep(0.96, 1.0, abs(cos(world_p.y * 3.14159)));
+      ground += vec3(0.02, 0.03, 0.045) * max(grid_x, grid_y);
+    } else if (u_terrain < 1.5) {
+      // Warm Earth
+      ground = mix(vec3(0.11, 0.075, 0.05), vec3(0.19, 0.13, 0.085), terrain_n);
+    } else {
+      // Pale Stone / Ice
+      ground = mix(vec3(0.24, 0.27, 0.31), vec3(0.35, 0.39, 0.44), terrain_n);
+    }
+
+    vec3 col;
+    if (u_skirmish > 0.5) {
+      float sep = 1.22;
+      col = eval_unit(ground, p - vec2(-sep, 0.10), u_team1, 1.0, u_unitTex1, 0.0);
+      col = eval_unit(col, p - vec2(sep, -0.10), u_team2, -1.0, u_unitTex2, 3.7);
+    } else {
+      col = eval_unit(ground, p, u_team1, 1.0, u_unitTex1, 0.0);
+    }
+
+    fragColor = vec4(pow(max(col, 0.0), vec3(1.0 / 2.2)), 1.0);
+  }`;
+
+  // ---------- WebGL2 Helpers ----------
+  function createRenderer(canvas) {
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    if (!gl) return null;
+
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    };
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS_SRC));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS_SRC));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    const makeTex = () => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+
+    const tex1 = makeTex();
+    const tex2 = makeTex();
+
+    const uniforms = {};
+    for (const name of [
+      'u_res', 'u_time', 'u_zoom', 'u_terrain', 'u_team1', 'u_team2', 'u_skirmish',
+      'u_hp', 'u_moving', 'u_selected', 'u_attacking', 'u_unitTex1', 'u_unitTex2',
+      'u_iridStrength', 'u_iridSpread', 'u_swirlSpeed', 'u_swirlScale', 'u_dispersion',
+      'u_innerBounce', 'u_mistCorona', 'u_rimSharpness',
+      'u_teamCollar', 'u_teamHueLock', 'u_teamMeniscus', 'u_baseTeamRing', 'u_burrowedMode'
+    ]) {
+      uniforms[name] = gl.getUniformLocation(prog, name);
+    }
+
+    return { gl, prog, vao, tex1, tex2, uniforms, canvas };
+  }
+
+  function renderView(r, params, time) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = r.canvas.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width * dpr));
+    const h = Math.max(1, Math.round(rect.height * dpr));
+    if (r.canvas.width !== w || r.canvas.height !== h) {
+      r.canvas.width = w;
+      r.canvas.height = h;
+    }
+
+    const gl = r.gl;
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(r.prog);
+    gl.bindVertexArray(r.vao);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, r.tex1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sprite1);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, r.tex2);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sprite2);
+
+    const u = r.uniforms;
+    gl.uniform1i(u.u_unitTex1, 0);
+    gl.uniform1i(u.u_unitTex2, 1);
+    gl.uniform2f(u.u_res, w, h);
+    gl.uniform1f(u.u_time, time);
+    gl.uniform1f(u.u_zoom, state.skirmishPair ? state.zoom * 0.72 : state.zoom);
+    gl.uniform1f(u.u_terrain, state.terrain);
+    gl.uniform3f(u.u_team1, state.team1[0], state.team1[1], state.team1[2]);
+    gl.uniform3f(u.u_team2, state.team2[0], state.team2[1], state.team2[2]);
+    gl.uniform1f(u.u_skirmish, state.skirmishPair ? 1.0 : 0.0);
+    gl.uniform1f(u.u_hp, state.hp);
+    gl.uniform1f(u.u_moving, state.moving ? 1.0 : 0.0);
+    gl.uniform1f(u.u_selected, state.selected ? 1.0 : 0.0);
+    gl.uniform1f(u.u_attacking, state.attacking ? 1.0 : 0.0);
+
+    gl.uniform1f(u.u_iridStrength, params.iridStrength);
+    gl.uniform1f(u.u_iridSpread, params.iridSpread);
+    gl.uniform1f(u.u_swirlSpeed, params.swirlSpeed);
+    gl.uniform1f(u.u_swirlScale, params.swirlScale);
+    gl.uniform1f(u.u_dispersion, params.dispersion);
+    gl.uniform1f(u.u_innerBounce, params.innerBounce);
+    gl.uniform1f(u.u_mistCorona, params.mistCorona);
+    gl.uniform1f(u.u_rimSharpness, params.rimSharpness);
+    gl.uniform1f(u.u_teamCollar, params.teamCollar);
+    gl.uniform1f(u.u_teamHueLock, params.teamHueLock);
+    gl.uniform1f(u.u_teamMeniscus, params.teamMeniscus);
+    gl.uniform1f(u.u_baseTeamRing, params.baseTeamRing);
+    gl.uniform1f(u.u_burrowedMode, params.burrowedMode);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // ---------- Build UI ----------
+  const gridPanel = document.getElementById('gridPanel');
+  const focusPanel = document.getElementById('focusPanel');
+  const focusCanvas = document.getElementById('focusCanvas');
+  const slidersBox = document.getElementById('slidersBox');
+  const presetSelect = document.getElementById('presetSelect');
+  const team1Swatches = document.getElementById('team1Swatches');
+  const team2Swatches = document.getElementById('team2Swatches');
+  const wgslReadout = document.getElementById('wgslReadout');
+
+  const cardRenderers = [];
+  let focusRenderer = null;
+
+  try {
+    for (const preset of PRESETS) {
+      const card = document.createElement('div');
+      card.className = 'bg-[var(--card)] border border-[var(--border)] rounded-lg overflow-hidden cursor-pointer hover:border-[var(--primary)] transition-colors';
+      card.innerHTML = `
+        <div class="px-2.5 py-2 border-b border-[var(--border)] flex items-center justify-between gap-2">
+          <span class="text-xs font-medium truncate">${preset.name}</span>
+          <span class="text-xs px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] shrink-0">${preset.tag}</span>
+        </div>
+        <div class="w-full aspect-square bg-black/40">
+          <canvas class="w-full h-full"></canvas>
+        </div>
+        <div class="px-2.5 py-1.5 text-xs text-[var(--muted-foreground)] leading-snug">${preset.desc}</div>
+      `;
+      gridPanel.appendChild(card);
+
+      const renderer = createRenderer(card.querySelector('canvas'));
+      if (!renderer) throw new Error('WebGL2 is unavailable.');
+      cardRenderers.push({ preset, renderer, card });
+
+      card.addEventListener('click', () => {
+        selectPreset(preset.id);
+        setViewMode('focus');
+      });
+
+      const opt = document.createElement('option');
+      opt.value = preset.id;
+      opt.textContent = preset.name;
+      presetSelect.appendChild(opt);
+    }
+
+    focusRenderer = createRenderer(focusCanvas);
+  } catch (err) {
+    const el = document.getElementById('glError');
+    el.textContent = `Shader initialization failed: ${err.message}`;
+    el.classList.remove('hidden');
+  }
+
+  function makeSwatches(container, initialIdx, onPick) {
+    TEAM_COLORS.forEach((tc, idx) => {
+      const btn = document.createElement('button');
+      btn.title = tc.name;
+      btn.className = 'w-5 h-5 rounded-full border-2 ' + (idx === initialIdx ? 'border-[var(--foreground)]' : 'border-transparent');
+      btn.style.backgroundColor = `rgb(${Math.round(tc.rgb[0]*255)}, ${Math.round(tc.rgb[1]*255)}, ${Math.round(tc.rgb[2]*255)})`;
+      btn.addEventListener('click', () => {
+        onPick(tc.rgb);
+        Array.from(container.children).forEach((c, i) => {
+          c.classList.toggle('border-[var(--foreground)]', i === idx);
+          c.classList.toggle('border-transparent', i !== idx);
+        });
+      });
+      container.appendChild(btn);
+    });
+  }
+  makeSwatches(team1Swatches, 0, (rgb) => { state.team1 = rgb; });
+  makeSwatches(team2Swatches, 1, (rgb) => { state.team2 = rgb; });
+
+  const sliderRefs = {};
+  let lastGroup = '';
+  for (const s of SLIDERS) {
+    if (s.group !== lastGroup) {
+      lastGroup = s.group;
+      const hdr = document.createElement('div');
+      hdr.className = 'text-xs font-semibold text-[var(--foreground)] pt-1 border-t border-[var(--border)]';
+      hdr.textContent = s.group;
+      slidersBox.appendChild(hdr);
+    }
+    const row = document.createElement('div');
+    row.className = 'space-y-0.5';
+    row.innerHTML = `
+      <div class="flex items-center justify-between">
+        <span class="text-[var(--muted-foreground)]">${s.label}</span>
+        <span id="val_${s.key}" class="font-mono tabular-nums">0.00</span>
+      </div>
+      <input id="rng_${s.key}" type="range" min="${s.min}" max="${s.max}" step="${s.step}" class="w-full accent-[var(--primary)]" />
+    `;
+    slidersBox.appendChild(row);
+    const input = row.querySelector('input');
+    const valSpan = row.querySelector(`#val_${s.key}`);
+    sliderRefs[s.key] = { input, valSpan };
+
+    input.addEventListener('input', () => {
+      state.customParams[s.key] = parseFloat(input.value);
+      valSpan.textContent = state.customParams[s.key].toFixed(2);
+      updateWgslReadout();
+    });
+  }
+
+  function syncSliders() {
+    for (const s of SLIDERS) {
+      const v = state.customParams[s.key];
+      sliderRefs[s.key].input.value = v;
+      sliderRefs[s.key].valSpan.textContent = v.toFixed(2);
+    }
+    updateWgslReadout();
+  }
+
+  function selectPreset(id) {
+    const p = PRESETS.find(x => x.id === id) || PRESETS[4];
+    state.activePresetId = p.id;
+    state.customParams = { ...p.params };
+    presetSelect.value = p.id;
+    document.getElementById('focusTitle').textContent = p.name;
+    document.getElementById('focusSubtitle').textContent = p.desc;
+    cardRenderers.forEach(c => {
+      c.card.classList.toggle('ring-2', c.preset.id === p.id);
+      c.card.classList.toggle('ring-[var(--primary)]', c.preset.id === p.id);
+    });
+    syncSliders();
+  }
+
+  function setViewMode(mode) {
+    state.viewMode = mode;
+    const isGrid = mode === 'grid';
+    gridPanel.classList.toggle('hidden', !isGrid);
+    focusPanel.classList.toggle('hidden', isGrid);
+    document.getElementById('btnViewGrid').className = isGrid
+      ? 'px-3 py-1.5 rounded text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]'
+      : 'px-3 py-1.5 rounded text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]';
+    document.getElementById('btnViewFocus').className = !isGrid
+      ? 'px-3 py-1.5 rounded text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]'
+      : 'px-3 py-1.5 rounded text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]';
+  }
+
+  function updateWgslReadout() {
+    const p = state.customParams;
+    const edgeStart = (0.93 - p.iridSpread * 0.31).toFixed(2);
+    wgslReadout.textContent =
+`// Proposed bubble_dome.wgsl + selection_ring.wgsl parameters (preset: ${state.activePresetId})
+const TEAM_COLLAR_STRENGTH: f32 = ${p.teamCollar.toFixed(2)};   // Crisp inner bezel r in [0.86, 0.94]
+const TEAM_HUE_LOCK: f32 = ${p.teamHueLock.toFixed(2)};         // 0 = full rainbow, 1 = team-biased dichroic
+const TEAM_MENISCUS_STRENGTH: f32 = ${p.teamMeniscus.toFixed(2)}; // Lower hemisphere team glow
+const UNSELECTED_BASE_RING: f32 = ${p.baseTeamRing.toFixed(2)};   // Always-on terrain ownership ring
+const IRIDESCENCE_STRENGTH: f32 = ${p.iridStrength.toFixed(2)};
+const IRIDESCENCE_EDGE_START: f32 = ${edgeStart};
+const SOAP_SWIRL_SPEED: f32 = ${p.swirlSpeed.toFixed(2)};
+const CHROMATIC_DISPERSION: f32 = ${p.dispersion.toFixed(2)};
+const INNER_BOUNCE_STRENGTH: f32 = ${p.innerBounce.toFixed(2)};
+const MIST_CORONA_STRENGTH: f32 = ${p.mistCorona.toFixed(2)};`;
+  }
+
+  document.getElementById('btnViewGrid').addEventListener('click', () => setViewMode('grid'));
+  document.getElementById('btnViewFocus').addEventListener('click', () => setViewMode('focus'));
+  document.getElementById('btnSkirmish').addEventListener('click', (e) => {
+    state.skirmishPair = !state.skirmishPair;
+    e.target.textContent = state.skirmishPair ? 'P1 vs P2 Pair: ON' : 'P1 vs P2 Pair: OFF';
+  });
+  document.getElementById('btnPause').addEventListener('click', (e) => {
+    state.paused = !state.paused;
+    e.target.textContent = state.paused ? 'Resume' : 'Pause';
+  });
+  presetSelect.addEventListener('change', (e) => selectPreset(e.target.value));
+  document.getElementById('unitSelect').addEventListener('change', (e) => { state.unit = e.target.value; });
+  document.getElementById('zoomSelect').addEventListener('change', (e) => { state.zoom = parseFloat(e.target.value); });
+  document.getElementById('terrainSelect').addEventListener('change', (e) => { state.terrain = parseInt(e.target.value, 10); });
+  document.getElementById('hpSlider').addEventListener('input', (e) => {
+    state.hp = parseFloat(e.target.value);
+    document.getElementById('hpVal').textContent = Math.round(state.hp * 100) + '%';
+  });
+  document.getElementById('chkMoving').addEventListener('change', (e) => { state.moving = e.target.checked; });
+  document.getElementById('chkSelected').addEventListener('change', (e) => { state.selected = e.target.checked; });
+  document.getElementById('chkAttacking').addEventListener('change', (e) => { state.attacking = e.target.checked; });
+  document.getElementById('btnCopyParams').addEventListener('click', (e) => {
+    navigator.clipboard?.writeText(wgslReadout.textContent);
+    e.target.textContent = 'Copied!';
+    setTimeout(() => { e.target.textContent = 'Copy Snippet'; }, 1200);
+  });
+
+  selectPreset('showcase_plus');
+
+  let lastTs = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - lastTs) / 1000, 0.05);
+    lastTs = now;
+    if (!state.paused) state.time += dt;
+
+    const isBurrowed = state.activePresetId === 'burrowed_crater';
+    drawUnitSprite(sprite1, state.unit, state.time, state.team1, state.attacking, isBurrowed, 1);
+    if (state.skirmishPair) {
+      drawUnitSprite(sprite2, state.unit, state.time, state.team2, state.attacking, isBurrowed, -1);
+    }
+
+    if (state.viewMode === 'grid') {
+      for (const item of cardRenderers) {
+        const p = (item.preset.id === state.activePresetId) ? state.customParams : item.preset.params;
+        renderView(item.renderer, p, state.time);
+      }
+    } else if (focusRenderer) {
+      renderView(focusRenderer, state.customParams, state.time);
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

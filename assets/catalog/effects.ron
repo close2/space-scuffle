@@ -1786,13 +1786,15 @@
             span: Some(1.8),
             layers: [
                 (
-                    block: Shell(sink: 0.92, clip_sink: 0.12, tint: (0.055, 0.033, 0.017, 0.0), soil: 0.25,
+                    block: Shell(sink: 0.92, clip_sink: Some(0.12), clip_flat: Some(1.0),
+                        clip_soil: Some(0.0), clip_rim: Some((0.0, 0.0, 0.0, 0.0)),
+                        tint: (0.055, 0.033, 0.017, 0.0), soil: 0.25,
                         rim: (0.40, 0.30, 0.20, 0.25), matte: 1.0, shadow: 1.0, progress: true),
                     duration: 1.0, curve: "dig_sink", priority: Critical,
                 ),
-                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 1.0), start: 0.05),
-                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 0.95), start: 0.55),
-                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 0.9), start: 1.1),
+                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 1.0), start: 0.05, when_clip: Some(false)),
+                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 0.95), start: 0.55, when_clip: Some(false)),
+                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 0.9), start: 1.1, when_clip: Some(false)),
                 (
                     // Dust rising off the rim while the shell pushes into the soil.
                     block: Sprite(texture: "smoke_puff", ramp: "dig_dust", soft_depth: 0.3, rotation: Random,
@@ -1800,7 +1802,7 @@
                         breakup: (noise: "noise_tile", scale: 1.2, amount: 0.45, softness: 0.2, shade: 0.45)),
                     placement: Disc(count: 7, radius: (bind: UnitRadius, scale: 1.05)),
                     size: (bind: UnitRadius, scale: 0.5), size_jitter: 0.3, size_curve: "dust_grow",
-                    start: 0.05, duration: 1.3, curve: "puff_fade",
+                    start: 0.05, duration: 1.3, curve: "puff_fade", when_clip: Some(false),
                 ),
                 (
                     // A last, lower puff as the body settles into its hole.
@@ -1809,7 +1811,7 @@
                         breakup: (noise: "noise_tile", scale: 1.2, amount: 0.45, softness: 0.2, shade: 0.45)),
                     placement: Disc(count: 5, radius: (bind: UnitRadius, scale: 1.0)),
                     size: (bind: UnitRadius, scale: 0.42), size_jitter: 0.3, size_curve: "dust_grow",
-                    start: 1.35, duration: 0.8, curve: "puff_fade",
+                    start: 1.35, duration: 0.8, curve: "puff_fade", when_clip: Some(false),
                 ),
                 (
                     // Loose earth heaping up round the hole, handing over to the mound: round,
@@ -1821,7 +1823,7 @@
                         breakup: (noise: "noise_tile", scale: 1.6, amount: 0.45, softness: 0.2, shade: 0.3)),
                     placement: Circle(count: 12, radius: (bind: UnitRadius, scale: 1.2), spread: 0.06),
                     size: (bind: UnitRadius, scale: 0.42), size_jitter: 0.15, size_curve: "dust_grow",
-                    start: 0.2, duration: 2.0, curve: "soil_hand_over",
+                    start: 0.2, duration: 2.0, curve: "soil_hand_over", when_clip: Some(false),
                 ),
                 (
                     // The hollow opening round the body as it goes down, handing over to the
@@ -1830,6 +1832,7 @@
                         outline: (edge_noise: 0.15, fill: 0.9),
                         breakup: (noise: "noise_tile", scale: 1.4, amount: 0.4, softness: 0.25)),
                     size: (bind: UnitRadius, scale: 1.4), start: 0.5, duration: 1.6, curve: "soil_hand_over",
+                    when_clip: Some(false),
                 ),
             ],
         ),
@@ -1845,7 +1848,9 @@
             event: Mode,
             layers: [
                 (
-                    block: Shell(sink: 0.92, clip_sink: 0.12, tint: (0.055, 0.033, 0.017, 0.0), soil: 0.25,
+                    block: Shell(sink: 0.92, clip_sink: Some(0.12), clip_flat: Some(1.0),
+                        clip_soil: Some(0.0), clip_rim: Some((0.0, 0.0, 0.0, 0.0)),
+                        tint: (0.055, 0.033, 0.017, 0.0), soil: 0.25,
                         rim: (0.40, 0.30, 0.20, 0.25), matte: 1.0, shadow: 1.0),
                     duration: 0.01, held: true, priority: Critical,
                 ),
@@ -1854,6 +1859,7 @@
                         outline: (edge_noise: 0.15, fill: 0.9),
                         breakup: (noise: "noise_tile", scale: 1.4, amount: 0.4, softness: 0.25)),
                     size: (bind: UnitRadius, scale: 1.4), duration: 0.5, curve: "soil_in", held: true,
+                    when_clip: Some(false),
                 ),
                 (
                     block: Decal(texture: "smoke_puff", ramp: "mound", depth: 0.6, darken: true,
@@ -1861,14 +1867,14 @@
                         breakup: (noise: "noise_tile", scale: 1.6, amount: 0.45, softness: 0.2, shade: 0.3)),
                     placement: Circle(count: 12, radius: (bind: UnitRadius, scale: 1.2), spread: 0.06),
                     size: (bind: UnitRadius, scale: 0.42), size_jitter: 0.15,
-                    duration: 0.5, curve: "soil_in", held: true,
+                    duration: 0.5, curve: "soil_in", held: true, when_clip: Some(false),
                 ),
                 (
                     // Clods lying on the heaped earth.
                     block: Sprite(texture: "debris_atlas", ramp: "clod", rotation: Random, lift: 0.5),
                     placement: Circle(count: 10, radius: (bind: UnitRadius, scale: 1.3), spread: 0.12),
                     size: (bind: UnitRadius, scale: 0.11), size_jitter: 0.4,
-                    duration: 0.4, curve: "come_in", held: true,
+                    duration: 0.4, curve: "come_in", held: true, when_clip: Some(false),
                 ),
             ],
         ),
@@ -1880,19 +1886,21 @@
             event: Mode,
             layers: [
                 (
-                    block: Shell(sink: 0.92, clip_sink: 0.12, tint: (0.055, 0.033, 0.017, 0.0), soil: 0.25,
+                    block: Shell(sink: 0.92, clip_sink: Some(0.12), clip_flat: Some(1.0),
+                        clip_soil: Some(0.0), clip_rim: Some((0.0, 0.0, 0.0, 0.0)),
+                        tint: (0.055, 0.033, 0.017, 0.0), soil: 0.25,
                         rim: (0.40, 0.30, 0.20, 0.25), matte: 1.0, shadow: 1.0, progress: true),
                     duration: 1.0, curve: "emerge_sink", priority: Critical,
                 ),
-                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 1.0)),
-                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 0.85), start: 0.2),
+                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 1.0), when_clip: Some(false)),
+                (block: Particles(emitter: "burrow_clods"), size: (bind: UnitRadius, scale: 0.85), start: 0.2, when_clip: Some(false)),
                 (
                     block: Sprite(texture: "smoke_puff", ramp: "dig_dust", soft_depth: 0.3, rotation: Random,
                         erosion: "erode_rise", lift: 0.35, spread: 0.5,
                         breakup: (noise: "noise_tile", scale: 1.2, amount: 0.45, softness: 0.2, shade: 0.45)),
                     placement: Disc(count: 7, radius: (bind: UnitRadius, scale: 1.0)),
                     size: (bind: UnitRadius, scale: 0.5), size_jitter: 0.3, size_curve: "dust_grow",
-                    start: 0.02, duration: 1.0, curve: "puff_fade",
+                    start: 0.02, duration: 1.0, curve: "puff_fade", when_clip: Some(false),
                 ),
                 (
                     block: Decal(texture: "smoke_puff", ramp: "mound", erosion: "erode_tail", depth: 0.6,
@@ -1900,13 +1908,14 @@
                         breakup: (noise: "noise_tile", scale: 1.6, amount: 0.45, softness: 0.2, shade: 0.3)),
                     placement: Circle(count: 12, radius: (bind: UnitRadius, scale: 1.2), spread: 0.06),
                     size: (bind: UnitRadius, scale: 0.42), size_jitter: 0.15,
-                    duration: 3.0, curve: "soil_linger",
+                    duration: 3.0, curve: "soil_linger", when_clip: Some(false),
                 ),
                 (
                     block: Decal(texture: "smoke_puff", ramp: "hollow", erosion: "erode_tail", depth: 0.6, darken: true,
                         outline: (edge_noise: 0.15, fill: 0.9),
                         breakup: (noise: "noise_tile", scale: 1.4, amount: 0.4, softness: 0.25)),
                     size: (bind: UnitRadius, scale: 1.4), duration: 2.5, curve: "soil_linger",
+                    when_clip: Some(false),
                 ),
             ],
         ),
