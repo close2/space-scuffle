@@ -2,8 +2,8 @@
 
 Measurements of plan [`2026-12-02-diagonal-cliff-walkability`](../plans/2026-12-02-diagonal-cliff-walkability.md):
 the census of WP0, the red runs of every new test, the WP1 proof that the predicate moved without change, and WP2's
-green runs (§4), measured worlds (§5), latent proof and re-record (§6), throughput (§7) and four builds (§8). Scratch material
-(logs, the census probe) is under `~/scratch/diagonal-walk/`; none of it is committed.
+green runs (§4), measured worlds (§5), latent proof and re-record (§6), throughput (§7) and four builds (§8).
+Scratch material (logs, the census probe) is under `~/scratch/diagonal-walk/`; none of it is committed.
 
 ## 1. WP0: the census (§7.4)
 
