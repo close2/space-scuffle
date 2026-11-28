@@ -70,12 +70,15 @@ impl GameMap {
         }
         // PERFORMANCE RATIONALE:
         // Why: Body pairs, steering and locomotion ask this tens of thousands of times a tick,
-        // mostly on maps or ground without a diagonal cut; the endpoint test cost 1.2 % of the
-        // 64x64, 400-unit throughput row inlined here.
-        // What: A map proved free of cuts skips it on one flag; otherwise the out-of-line
-        // `endpoint_beyond_a_foot` asks each endpoint's cell once, a shared cell once.
+        // mostly on ground without a diagonal cut; the endpoint test cost 1.2 % of the 64x64,
+        // 400-unit throughput row inlined here, and 5.5 % of the canyon row out of line.
+        // What: The map's summary of cut cells clears both endpoint cells from one bit each;
+        // otherwise the out-of-line `endpoint_beyond_a_foot` asks each endpoint's cell once, a
+        // shared cell once.
         // Trade-off: A call on maps with cuts, against code in this hot body.
-        if !self.proved_cut_free() && self.endpoint_beyond_a_foot((current, start), (goal, end)) {
+        if (self.may_be_cut(current.0, current.1) || self.may_be_cut(goal.0, goal.1))
+            && self.endpoint_beyond_a_foot((current, start), (goal, end))
+        {
             return false;
         }
 
