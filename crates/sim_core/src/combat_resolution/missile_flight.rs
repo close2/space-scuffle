@@ -1064,18 +1064,15 @@ mod tests {
             scalar(0.25),
             125,
         );
-        let bend = plan
-            .bend
-            .expect("invariant: the throw ends before the landing");
+        let rise = (SimScalar::ONE - half * half).sqrt().ok();
         assert_eq!(
-            bend.at,
-            SimVec2::new(SimScalar::ZERO, -half),
-            "clockwise, half way"
+            plan.bend,
+            rise.map(|rise| ThrowBend {
+                at: SimVec2::new(SimScalar::ZERO, -half),
+                height: scalar(0.25) * rise * 4,
+            }),
+            "clockwise, half way, rising by the share's complement"
         );
-        let rise = (SimScalar::ONE - half * half)
-            .sqrt()
-            .expect("invariant: 0.75 is positive");
-        assert_eq!(bend.height, scalar(0.25) * rise * 4);
     }
 
     /// D-6: no bend without a throw (a constant missile, a mover that only guides, a mover that
