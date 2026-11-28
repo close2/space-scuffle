@@ -2453,6 +2453,24 @@
             effects: (
                 weapons: [(weapon: Primary, travel: Some("lance_beam"), impact: Some("lance_burn"), splash: Some("lance_sweep"))],
             ),
+            // Presentation (plan 2026-11-28-raised-bubble-mist-pillar D-1): drawn raised on a mist pillar; owner-tuned
+            // values from the 2026-11-28 lab (docs/evidence/raised-bubble-glass-lab/).
+            raised_body: Some((
+                hover_height: 3.0,      // bubble centre above the body ground, world units
+                glide_radius: 1.6,      // half-width of the ramp the body glides over a cliff on, world units
+                pillar: (
+                    top_radius: 1.0,    // under the bubble, world units
+                    foot_radius: 0.85,  // at the ground, world units
+                    spread: 1.45,       // ground sheet radius as a multiple of foot_radius
+                    flow_speed: 1.8,    // downward scroll, world units per second
+                    density: 1.2,       // extinction scale
+                    noise_scale: 3.7,   // noise cells per world unit
+                    lean_seconds: 0.35, // the foot trails velocity × this
+                    lean_limit: 0.8,    // the largest trail, world units
+                    ripple_speed: 7.5,  // a foot hit's ripple up the column, world units per second
+                ),
+                muzzle: (drop: 0.8, reach: 0.35), // a shot leaves the underside: × drawn radius down and towards the target
+            )),
             veo_prompts: {
                 Idle: "Thermal Tripod: Towering slender tripod walker standing high above the battlefield with dual thermal emitters.",
                 Walk: "Thermal Tripod: High-stepping graceful tripod stride stepping effortlessly over cliffs and barricades.",

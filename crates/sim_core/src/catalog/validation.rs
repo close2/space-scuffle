@@ -742,6 +742,19 @@ impl UnitArchetypeDef {
 
     /// Checks the hull rate, the stationary hull rate when authored, and `turn_before_move`
     /// against both. Runs after `max_speed` is checked nonnegative.
+    /// Checks `raised_body` against the archetype's shape and `drawn_radius` (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1). Runs after `collision_radius` is validated.
+    fn validate_raised_body(&self) -> SimResult<()> {
+        let Some(raised_body) = &self.raised_body else {
+            return Ok(());
+        };
+        let drawn_radius = match self.shape {
+            ShapeKind::BuildingDome { shape, .. } => shape.inscribed_half_extent(),
+            ShapeKind::UnitSphere => SimScalar::from_f32_lossy(self.collision_radius),
+        };
+        raised_body.validate(&self.slug, self.shape, drawn_radius)
+    }
+
     fn validate_hull_turning(&self) -> SimResult<()> {
         let hull_rate = self.turn_rate_deg_per_tick;
         rate_per_tick(&self.slug, "turn_rate_deg_per_tick", hull_rate)?;
@@ -865,6 +878,7 @@ impl UnitArchetypeDef {
             f64::from(self.energy_regen_per_tick),
         )?;
         self.validate_terrain_radius()?;
+        self.validate_raised_body()?;
         self.validate_hull_turning()?;
         self.validate_regeneration_delays()?;
         self.validate_weapons()?;
@@ -1768,6 +1782,12 @@ impl StructureArchetypeDef {
 
     pub(super) fn validate(&self) -> SimResult<()> {
         validate_slug(&self.slug)?;
+        if self.raised_body.is_present() {
+            return Err(CatalogError::RaisedBodyRequiresUnitSphere {
+                definition: self.slug.clone(),
+            }
+            .into());
+        }
         structure_attributes(&self.slug, &self.attributes)?;
         self.validate_auto_rally()?;
         self.validate_rally()?;
