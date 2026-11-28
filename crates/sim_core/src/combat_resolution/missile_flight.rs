@@ -17,8 +17,10 @@
 //! ([`displacement`]), when its next phase starts ([`enter_due_phases`], or
 //! [`Course::enter_due_phases`] for a missile that steers, after each step and once at the
 //! release, so a missile released inside a target-relative end starts in the next phase), what
-//! its banded throw draws ([`draw_throw`]), and how many ticks the renderer event lasts
-//! ([`flight_ticks`]). A constant missile never reaches this module's integration: [`super`]
+//! its banded throw draws ([`draw_throw`]), and how many ticks the renderer event lasts and
+//! where its drawn path bends ([`flight_plan`]: the point where the still-target prediction
+//! leaves its last throw, its height the throw's rise less its fall, plan
+//! `2026-11-27-missile-throws-and-escorts` D-6). A constant missile never reaches this module's integration: [`super`]
 //! keeps its old step, so every weapon without movers flies byte for byte as before.
 //!
 //! ## Invariants
@@ -37,6 +39,8 @@
 //!    throws or turn rates flies byte for byte as before; its frame, heading and draw stay zero.
 //! 6. A throw's `travelled` grows by the whole step (the path along its line, plan rule 3)
 //!    while the missile moves only the step's horizontal share in the plane.
+//! 7. A bend ([`ThrowBend`]) is presentation: the flight never reads it, and it exists only for a
+//!    mover with a throw whose prediction leaves its last throw before it lands.
 
 use crate::entity::ThrowDraw;
 use sim_types::{MissileMover, MissilePhase, PhaseEnd, SimAngle, SimScalar, SimVec2, ThrowSpec};
@@ -271,95 +275,178 @@ pub(super) fn current_phase(mover: &MissileMover, phase: u8) -> Option<&MissileP
         .or_else(|| mover.phases.last())
 }
 
+/// Where a steering missile's predicted path leaves its last throw phase (plan
+/// `2026-11-27-missile-throws-and-escorts` D-6), for the renderer event's `bend`; presentation
+/// only, never read by the flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ThrowBend {
+    /// The point, world units, in the release's frame: +x towards the aim point, +y a quarter
+    /// turn counter-clockwise of it, from the missile's start.
+    pub(super) at: SimVec2,
+    /// Its height above the start, world units: each throw tick's step times its phase's rise
+    /// (the vertical share of its line), less the fall its gravity has built up by then.
+    pub(super) height: SimScalar,
+}
+
+/// What [`flight_plan`] predicts for a release against a still target: the flight in ticks
+/// and, for a steering mover whose throw ends before it lands, where it bends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FlightPlan {
+    /// Ticks to the impact, the tick that covers the rest of the path included.
+    pub(super) ticks: u32,
+    /// Where the path leaves its last throw phase; `None` without a throw, or when the missile
+    /// lands inside it.
+    pub(super) bend: Option<ThrowBend>,
+}
+
+/// The vertical share of the line `phase` throws along: the throw's own rise, or, for a banded
+/// throw that drew its share `h`, `√(1 − h²)` (the drawn pitch read upward: the draw keeps the
+/// pitch's magnitude only, D-3; presentation); zero for a guidance phase.
+fn throw_rise(phase: &MissilePhase, draw: Option<ThrowDraw>) -> SimScalar {
+    let Some(throw) = phase.throw else {
+        return SimScalar::ZERO;
+    };
+    match draw.filter(|_| throw.pitch_band.is_some()) {
+        Some(drawn) => (SimScalar::ONE - drawn.horizontal * drawn.horizontal)
+            .sqrt()
+            .unwrap_or(SimScalar::ZERO),
+        None => throw.rise,
+    }
+}
+
 /// Ticks a missile of `profile` takes to land on an aim point `path` world units away whose
-/// surface lies `radius` short of it, for the renderer event's flight time (presentation only;
-/// the launch passes the edge distance and a zero radius). A constant missile takes
-/// `ceil(path / speed)`, `main`'s value exactly; a mover missile steps the same integration as
-/// its flight towards a target that stands still (the path left is `path` less the path flown
-/// and `radius`), its phase ends checked once before the first tick and after each step, the
-/// tick that covers the rest of the path included, at most `max_ticks` (its lifetime). A mover
-/// that steers ([`steers`]) steps its course in the plane ([`steered_flight_ticks`]).
+/// surface lies `radius` short of it ([`flight_plan`]'s ticks): the tests' reading of the plan.
+#[cfg(test)]
 pub(super) fn flight_ticks(
     profile: FlightProfile<'_>,
     path: SimScalar,
     radius: SimScalar,
     max_ticks: u16,
 ) -> u32 {
+    flight_plan(profile, path, radius, max_ticks).ticks
+}
+
+/// The flight a missile of `profile` takes to land on an aim point `path` world units away whose
+/// surface lies `radius` short of it, for the renderer event's flight time (presentation only;
+/// the launch passes the edge distance and a zero radius). A constant missile takes
+/// `ceil(path / speed)`, `main`'s value exactly; a mover missile steps the same integration as
+/// its flight towards a target that stands still (the path left is `path` less the path flown
+/// and `radius`), its phase ends checked once before the first tick and after each step, the
+/// tick that covers the rest of the path included, at most `max_ticks` (its lifetime). A mover
+/// that steers ([`steers`]) steps its course in the plane ([`steered_flight`]), and only such
+/// a flight bends.
+pub(super) fn flight_plan(
+    profile: FlightProfile<'_>,
+    path: SimScalar,
+    radius: SimScalar,
+    max_ticks: u16,
+) -> FlightPlan {
+    let straight = |ticks| FlightPlan { ticks, bend: None };
     match profile {
-        FlightProfile::Constant(speed) => (path / speed).saturating_ceil().saturating_to_u32(),
+        FlightProfile::Constant(speed) => {
+            straight((path / speed).saturating_ceil().saturating_to_u32())
+        }
         FlightProfile::Mover(mover, draw) if steers(mover) => {
-            steered_flight_ticks(mover, draw, path, radius, max_ticks)
+            steered_flight(mover, draw, path, radius, max_ticks)
         }
         FlightProfile::Mover(mover, _) => {
-            let mut speed = launch_speed(mover);
-            let mut phase = 0;
-            let mut travelled = SimScalar::ZERO;
-            enter_due_phases(mover, &mut phase, travelled, path - radius, &mut speed);
-            for tick in 1..=u32::from(max_ticks) {
-                let Some(current) = current_phase(mover, phase) else {
-                    return tick;
-                };
-                let flown = MoverTick::of(current, speed);
-                if path - travelled <= flown.step + radius {
-                    return tick;
-                }
-                travelled += flown.step;
-                speed = flown.next;
-                enter_due_phases(
-                    mover,
-                    &mut phase,
-                    travelled,
-                    path - travelled - radius,
-                    &mut speed,
-                );
-            }
-            u32::from(max_ticks)
+            straight(homing_flight_ticks(mover, path, radius, max_ticks))
         }
     }
 }
 
-/// [`flight_ticks`] of a steering mover: the missile starts at the origin and the aim point
+/// [`flight_plan`]'s ticks of a mover that does not steer: the speed integration alone, today's
+/// count exactly (invariant 5).
+fn homing_flight_ticks(
+    mover: &MissileMover,
+    path: SimScalar,
+    radius: SimScalar,
+    max_ticks: u16,
+) -> u32 {
+    let mut speed = launch_speed(mover);
+    let mut phase = 0;
+    let mut travelled = SimScalar::ZERO;
+    enter_due_phases(mover, &mut phase, travelled, path - radius, &mut speed);
+    for tick in 1..=u32::from(max_ticks) {
+        let Some(current) = current_phase(mover, phase) else {
+            return tick;
+        };
+        let flown = MoverTick::of(current, speed);
+        if path - travelled <= flown.step + radius {
+            return tick;
+        }
+        travelled += flown.step;
+        speed = flown.next;
+        enter_due_phases(
+            mover,
+            &mut phase,
+            travelled,
+            path - travelled - radius,
+            &mut speed,
+        );
+    }
+    u32::from(max_ticks)
+}
+
+/// [`flight_plan`] of a steering mover: the missile starts at the origin and the aim point
 /// stands at `(path, 0)`, so the frame is zero; each tick tests the impact as the flight does
 /// (the centre distance at most the step plus `radius`), then moves by [`displacement`] and
 /// enters due phases on its [`Course`] (plan `2026-11-27-missile-throws-and-escorts` D-3 step 5).
-fn steered_flight_ticks(
+/// Each throw tick also raises the height by its step times the phase's rise ([`throw_rise`])
+/// less the fall its gravity has built up, `g` per tick (D-6); the first tick that ends past
+/// the mover's last throw phase records the [`ThrowBend`].
+fn steered_flight(
     mover: &MissileMover,
     draw: Option<ThrowDraw>,
     path: SimScalar,
     radius: SimScalar,
     max_ticks: u16,
-) -> u32 {
+) -> FlightPlan {
+    let last_throw = mover.phases.iter().rposition(|phase| phase.throw.is_some());
     let aim = SimVec2::new(path, SimScalar::ZERO);
     let mut at = SimVec2::ZERO;
     let mut course = Course::new(SimAngle::ZERO, draw);
     let mut speed = launch_speed(mover);
     let mut phase = 0;
     let mut travelled = SimScalar::ZERO;
+    let (mut height, mut falling) = (SimScalar::ZERO, SimScalar::ZERO);
+    let mut bend = None;
     course.aim_throw(mover, phase);
     course.enter_due_phases(mover, &mut phase, travelled, path - radius, &mut speed);
     for tick in 1..=u32::from(max_ticks) {
         let Some(current) = current_phase(mover, phase) else {
-            return tick;
+            return FlightPlan { ticks: tick, bend };
         };
         let flown = MoverTick::of(current, speed);
         let delta = aim - at;
         if delta.length() <= flown.step + radius {
-            return tick;
+            return FlightPlan { ticks: tick, bend };
         }
         at += displacement(current, course.draw, &mut course.heading, delta, flown.step);
+        if let Some(throw) = current.throw {
+            falling += throw.gravity;
+            height += flown.step * throw_rise(current, course.draw) - falling;
+        }
         travelled += flown.step;
         speed = flown.next;
         let remaining = (aim - at).length() - radius;
         course.enter_due_phases(mover, &mut phase, travelled, remaining, &mut speed);
+        let past_throws = last_throw.is_some_and(|last| usize::from(phase) > last);
+        if bend.is_none() && past_throws {
+            bend = Some(ThrowBend { at, height });
+        }
     }
-    u32::from(max_ticks)
+    FlightPlan {
+        ticks: u32::from(max_ticks),
+        bend,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        banded_throw, choose_mover, displacement, draw_throw, enter_due_phases, flight_ticks,
-        steers, Course, FlightProfile, MoverTick,
+        banded_throw, choose_mover, displacement, draw_throw, enter_due_phases, flight_plan,
+        flight_ticks, steers, Course, FlightProfile, MoverTick, ThrowBend,
     };
     use sim_types::{
         AngleBand, MissileMover, MissilePhase, PhaseEnd, SimAngle, SimScalar, SimVec2, ThrowSpec,
@@ -898,5 +985,138 @@ mod tests {
                 assert!(ticks(&sideways) > ticks(&plain), "{path:?}");
             }
         }
+    }
+
+    /// A mover of a throw from 0.25 (constant) to `Flown(1.0)` at `yaw` with share `horizontal`,
+    /// vertical share `rise` and gravity `gravity` (per tick squared), then guidance at 0.25.
+    fn bend_mover(
+        yaw: SimAngle,
+        horizontal: SimScalar,
+        rise: SimScalar,
+        gravity: SimScalar,
+    ) -> MissileMover {
+        let mut first = phase(Some(0.25), 0.0, 0.25, Some(1.0));
+        first.throw = Some(ThrowSpec {
+            rise,
+            gravity,
+            ..throw(yaw, horizontal)
+        });
+        MissileMover {
+            up_to_range: None,
+            phases: vec![first, phase(None, 0.0, 0.25, None)],
+        }
+    }
+
+    /// T-14's simulation side (plan `2026-11-27-missile-throws-and-escorts` D-6): a steering
+    /// flight's plan names where its path leaves its last throw phase, in the release's frame
+    /// (forward +x), exactly: four ticks of 0.25 thrown at 90° end at `(0, 1)`; its height is
+    /// the throw's rise per path flown less its fall, `n × step × rise − g × n(n + 1) / 2` over the
+    /// `n` throw ticks; the plan's ticks are [`flight_ticks`]'.
+    #[test]
+    fn a_flight_plan_names_where_its_last_throw_ends() {
+        let (rise, gravity) = (scalar(0.5), scalar(0.015_625));
+        let mover = bend_mover(SimAngle::DEG_90, SimScalar::ONE, rise, gravity);
+        let profile = FlightProfile::Mover(&mover, None);
+        let plan = flight_plan(profile, scalar(4.0), scalar(0.25), 125);
+        assert_eq!(
+            plan.ticks,
+            flight_ticks(profile, scalar(4.0), scalar(0.25), 125)
+        );
+        let n = 4;
+        let expected = scalar(0.25) * rise * n - gravity * (n * (n + 1) / 2);
+        assert_eq!(
+            plan.bend,
+            Some(ThrowBend {
+                at: SimVec2::new(SimScalar::ZERO, SimScalar::ONE),
+                height: expected,
+            })
+        );
+    }
+
+    /// D-6: a banded throw's bend follows its draw: the drawn yaw turns it and the drawn share
+    /// shortens it, and its rise is the share's complement `√(1 − h²)` (the pitch drawn upward).
+    #[test]
+    fn a_drawn_throw_bends_where_its_draw_points() {
+        let mut mover = bend_mover(
+            SimAngle::ZERO,
+            SimScalar::ONE,
+            SimScalar::ZERO,
+            SimScalar::ZERO,
+        );
+        if let Some(throw) = mover.phases[0].throw.as_mut() {
+            throw.yaw_band = Some(AngleBand {
+                inner: SimAngle::DEG_90,
+                outer: SimAngle::DEG_90,
+            });
+            throw.pitch_band = Some(AngleBand {
+                inner: SimAngle::from_raw(10_923),
+                outer: SimAngle::from_raw(10_923),
+            });
+        }
+        let half = scalar(0.5);
+        let draw = crate::entity::ThrowDraw {
+            yaw: -SimAngle::DEG_90,
+            horizontal: half,
+        };
+        let plan = flight_plan(
+            FlightProfile::Mover(&mover, Some(draw)),
+            scalar(4.0),
+            scalar(0.25),
+            125,
+        );
+        let rise = (SimScalar::ONE - half * half).sqrt().ok();
+        assert_eq!(
+            plan.bend,
+            rise.map(|rise| ThrowBend {
+                at: SimVec2::new(SimScalar::ZERO, -half),
+                height: scalar(0.25) * rise * 4,
+            }),
+            "clockwise, half way, rising by the share's complement"
+        );
+    }
+
+    /// D-6: no bend without a throw (a constant missile, a mover that only guides, a mover that
+    /// only limits its turn), and none for a missile predicted to land inside its throw.
+    #[test]
+    fn a_flight_without_a_finished_throw_has_no_bend() {
+        let guided = MissileMover {
+            up_to_range: None,
+            phases: vec![phase(Some(0.25), 0.0, 0.25, None)],
+        };
+        let mut turning = guided.clone();
+        turning.phases[0].turn_rate = Some(SimAngle::from_raw(1_000));
+        let thrown = bend_mover(
+            SimAngle::ZERO,
+            SimScalar::ONE,
+            SimScalar::ZERO,
+            SimScalar::ZERO,
+        );
+        for profile in [
+            FlightProfile::Constant(scalar(0.25)),
+            FlightProfile::Mover(&guided, None),
+            FlightProfile::Mover(&turning, None),
+        ] {
+            assert_eq!(
+                flight_plan(profile, scalar(4.0), scalar(0.25), 125).bend,
+                None
+            );
+        }
+        let short = flight_plan(
+            FlightProfile::Mover(&thrown, None),
+            scalar(0.5),
+            scalar(0.25),
+            125,
+        );
+        assert_eq!(short.bend, None, "it lands inside its throw");
+        let long = flight_plan(
+            FlightProfile::Mover(&thrown, None),
+            scalar(4.0),
+            scalar(0.25),
+            125,
+        );
+        assert_eq!(
+            long.bend.map(|bend| bend.at),
+            Some(SimVec2::new(SimScalar::ONE, SimScalar::ZERO))
+        );
     }
 }
