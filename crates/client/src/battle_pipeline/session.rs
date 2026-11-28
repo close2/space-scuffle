@@ -131,6 +131,8 @@ pub struct BattleSession {
     pub outcome_count: u64,
     /// Cached last authoritative outcome summary, changed only by new evidence.
     pub outcome_status: String,
+    /// Pre-converted raised-body looks built once from this session's unit catalog.
+    pub(super) raised_looks: crate::raised::RaisedLooks,
     pub(super) input: TickBundle,
     pub(super) sequences: Vec<SubmissionSequence>,
     pub(super) ready: bool,
@@ -153,6 +155,7 @@ impl Default for BattleSession {
             unmatched_outcomes: Vec::new(),
             outcome_count: 0,
             outcome_status: String::new(),
+            raised_looks: crate::raised::RaisedLooks::default(),
             input: TickBundle {
                 tick: Tick(0),
                 commands: Vec::new(),
@@ -191,7 +194,10 @@ impl BattleSession {
             ..Self::default()
         };
         session.commands.activate(generation)?;
-        world.write_render_snapshot(session.frames.initialize(generation)?);
+        session.raised_looks = crate::raised::RaisedLooks::from_catalog(&world.catalog);
+        let initial = session.frames.initialize(generation)?;
+        world.write_render_snapshot(initial);
+        crate::raised::lift_raised_records(&mut initial.bubbles, &session.raised_looks, &world.map);
         session.frames.finish_initialization()?;
         Ok(session)
     }
@@ -199,11 +205,20 @@ impl BattleSession {
     /// Hands the candidate world to this session and publishes its first presentation state.
     #[must_use]
     pub fn with_world(mut self, world: SimWorld) -> Self {
+        if self.commands.generation().is_none() {
+            self.raised_looks = crate::raised::RaisedLooks::from_catalog(&world.catalog);
+        }
         let mut published = PublishedBattleState::default();
         published.refresh(&world);
         self.published = Some(published);
         self.world = Some(world);
         self
+    }
+
+    /// The pre-converted raised-body table built from this session's unit catalog.
+    #[must_use]
+    pub fn raised_looks(&self) -> &crate::raised::RaisedLooks {
+        &self.raised_looks
     }
 
     /// Drops the committed world, which leaves the session with nothing to present.

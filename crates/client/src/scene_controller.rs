@@ -35,9 +35,10 @@ use crate::flipbook_clock::{
     battle_uniform, displayed_action, elapsed_clock, scene_lanes, shown_stance, FlipbookPhase,
 };
 use crate::indicators::{
-    attach_bubble_indicators, IndicatorAssets, IndicatorPose, IndicatorWriter,
+    attach_bubble_indicators_with_looks, IndicatorAssets, IndicatorPose, IndicatorWriter,
     SelectionRingMaterial,
 };
+use crate::raised::RaisedLooks;
 use crate::lab_ui::{LabState, LabTab};
 use crate::selection::{HeroLineupIndex, SelectionState};
 use crate::CatalogResource;
@@ -761,6 +762,7 @@ type LiveBattleItem<'a> = (
 pub struct BubbleSceneAssets<'w> {
     shared_meshes: Res<'w, BubbleSharedMeshes>,
     indicator_assets: Res<'w, IndicatorAssets>,
+    raised_looks: Option<Res<'w, RaisedLooks>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
     bubble_materials: ResMut<'w, Assets<BubbleDomeMaterial>>,
     ring_materials: ResMut<'w, Assets<SelectionRingMaterial>>,
@@ -801,7 +803,7 @@ impl BubbleSceneAssets<'_> {
                 components,
             ))
             .id();
-        attach_bubble_indicators(
+        attach_bubble_indicators_with_looks(
             commands,
             entity,
             instance,
@@ -809,6 +811,7 @@ impl BubbleSceneAssets<'_> {
             &mut self.materials,
             &mut self.ring_materials,
             style,
+            self.raised_looks.as_deref(),
         );
         entity
     }
@@ -986,7 +989,7 @@ fn reuse_live_instance(
     if let Ok(children) = children.get(entity) {
         indicators.restyle(
             children,
-            &IndicatorPose::of(&instance, style),
+            &IndicatorPose::of(&instance, style, assets.raised_looks.as_deref()),
             &mut assets.materials,
             &mut assets.ring_materials,
         );
