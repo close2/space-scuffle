@@ -268,6 +268,7 @@ pub fn spawn_request_struck(
                         from: anchor,
                         to,
                         seen: 1 << line.index.min(63),
+                        control: None,
                     })
                 }
                 _ => None,
@@ -334,7 +335,8 @@ const SHOT_FOG_HALF_WIDTH: f32 = 0.35;
 const SHOT_FOG_MARGIN: f32 = 0.05;
 
 /// The travel spawn of an admitted weapon `event`, if its source unit's block names a `travel`
-/// effect for the weapon (plan WP11): the shot along a line from the muzzle to where it lands.
+/// effect for the weapon (plan WP11): the shot along a line from the muzzle to where it lands,
+/// bent through a thrown missile's `bend` ([`WorldLine::bent`]).
 ///
 /// A tracer's or a beam's line starts where the shot leaves its source's bubble (the event
 /// publishes the source's centre; the bubble's radius comes from the catalog, at most
@@ -347,7 +349,7 @@ pub fn travel_request(
     tables: &UnitEffectTables,
     catalog: &EffectCatalog,
 ) -> Option<SpawnRequest> {
-    let (from, to, flight, source) = match event {
+    let (line, flight, source) = match event {
         CombatEventVisual::HitscanTracer {
             from, to, source, ..
         }
@@ -358,18 +360,26 @@ pub fn travel_request(
             let length = from.distance(to);
             let muzzle = tables.muzzle(source.unit_type).min(0.8 * length);
             let from = from + (to - from).normalize_or_zero() * muzzle;
-            (from, to, 0.0, source)
+            (WorldLine::whole(from, to), 0.0, source)
         }
         CombatEventVisual::ProjectileVisual {
             pos,
             vel,
             duration_secs,
             source,
+            bend,
             ..
         } => {
             let flight = duration_secs.unwrap_or(0.0).max(0.0);
             let from = world(*pos);
-            (from, from + world(*vel) * flight, flight, source)
+            let to = from + world(*vel) * flight;
+            // A thrown missile's travel bends through where its throw ends (plan
+            // `2026-11-27-missile-throws-and-escorts` D-6).
+            let line = bend.map_or_else(
+                || WorldLine::whole(from, to),
+                |bend| WorldLine::bent(from, world(bend), to),
+            );
+            (line, flight, source)
         }
         CombatEventVisual::MeleeSlashVisual { .. }
         | CombatEventVisual::SplashVisual { .. }
@@ -380,11 +390,11 @@ pub fn travel_request(
     catalog.effect(effect)?;
     Some(SpawnRequest {
         effect,
-        anchor: from,
+        anchor: line.from,
         bound: BoundValues::default()
-            .with(Binding::LineLength, from.distance(to))
+            .with(Binding::LineLength, line.path_length())
             .with(Binding::FlightTime, flight),
-        line: Some(WorldLine::whole(from, to)),
+        line: Some(line),
         delay: 0.0,
     })
 }
@@ -406,6 +416,9 @@ pub fn travel_request(
 /// fog of that moment (at most a second or so; recorded in Amendment 25, E1-2 (c)).
 #[must_use]
 pub fn shot_clip(line: WorldLine, reach: ShotReach, sees: impl Fn(f32, f32) -> bool) -> LineClip {
+    if line.control.is_some() {
+        return bent_shot_clip(line, reach, sees);
+    }
     let along = Vec2::new(line.to.x - line.from.x, line.to.z - line.from.z);
     let length = along.length();
     if length <= SHOT_FOG_STEP {
@@ -453,6 +466,82 @@ pub fn shot_clip(line: WorldLine, reach: ShotReach, sees: impl Fn(f32, f32) -> b
             let cut = (distance + SHOT_FOG_STEP + SHOT_FOG_MARGIN).min(length);
             let origin = axis.dot(start);
             return [axis.x, axis.y, origin + cut, origin + length + 1.0e3];
+        }
+    }
+    NO_CLIP
+}
+
+/// Whether map point `point` is seen at `half` world units either side of a shot whose
+/// horizontal direction there is `axis` ([`shot_clip`]'s samples across the path: every half
+/// cell out to `half`, at least [`SHOT_FOG_HALF_WIDTH`]).
+fn seen_across(point: Vec2, axis: Vec2, half: f32, sees: &impl Fn(f32, f32) -> bool) -> bool {
+    let half = half.max(SHOT_FOG_HALF_WIDTH);
+    let normal = Vec2::new(-axis.y, axis.x);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a reach of a few world units over half a cell"
+    )]
+    let across = (half / 0.5).ceil() as i32;
+    (-across..=across).all(|step| {
+        #[expect(clippy::cast_precision_loss, reason = "a step below a few dozen")]
+        let offset = (step as f32 / across.max(1) as f32) * half;
+        let sample = point + normal * offset;
+        sees(sample.x, sample.y)
+    })
+}
+
+/// [`shot_clip`] of a bent shot (a thrown missile's travel, plan
+/// `2026-11-27-missile-throws-and-escorts` D-6): the fog is asked every [`SHOT_FOG_STEP`] of
+/// the path from the landing point back towards the muzzle, on the path and across it at the
+/// curve's own direction, as for a straight shot. The window still runs along the chord, so at
+/// the first unseen sample it starts [`SHOT_FOG_STEP`] and [`SHOT_FOG_MARGIN`] past the farthest
+/// point along the chord of the whole path up to that sample: everything flown before it is cut,
+/// and a seen stretch after it that doubles back along the chord is cut with it (fail closed).
+/// A bent shot whose chord has no horizontal length is not cut, as a vertical straight one.
+fn bent_shot_clip(line: WorldLine, reach: ShotReach, sees: impl Fn(f32, f32) -> bool) -> LineClip {
+    let chord = Vec2::new(line.to.x - line.from.x, line.to.z - line.from.z);
+    let chord_length = chord.length();
+    let length = line.path_length();
+    if chord_length <= SHOT_FOG_STEP || length <= SHOT_FOG_STEP {
+        return NO_CLIP;
+    }
+    let axis = chord / chord_length;
+    let origin = axis.dot(Vec2::new(line.from.x, line.from.z));
+    let flat = |t: f32| {
+        let point = line.point_at(t);
+        Vec2::new(point.x, point.z)
+    };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a shot of at most a few dozen world units over a step of 0.05"
+    )]
+    let steps = (length / SHOT_FOG_STEP).ceil() as u32;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a step count below a few thousand is exact in f32"
+    )]
+    let at = |step: u32| step as f32 / steps as f32;
+    for step in (0..=steps).rev() {
+        let t = at(step);
+        let direction = line.direction_at(t);
+        let tangent = Vec2::new(direction.x, direction.z).normalize_or(axis);
+        let half = if t * length <= reach.muzzle {
+            reach.muzzle.max(reach.path)
+        } else {
+            reach.path
+        };
+        if !seen_across(flat(t), tangent, half, &sees) {
+            let farthest = (0..=step)
+                .map(|back| axis.dot(flat(at(back))) - origin)
+                .fold(f32::MIN, f32::max);
+            let cut = farthest + SHOT_FOG_STEP + SHOT_FOG_MARGIN;
+            return [
+                axis.x,
+                axis.y,
+                origin + cut,
+                origin + cut.max(length) + 1.0e3,
+            ];
         }
     }
     NO_CLIP
@@ -1038,6 +1127,60 @@ mod tests {
         assert_eq!(
             shot_clip(line, ShotReach::uniform(0.0), |_, _| false),
             NO_CLIP
+        );
+    }
+
+    /// A shot along `shot` bent through map `(4.0, 8.5)`, 1 unit above it.
+    fn bent_shot() -> WorldLine {
+        WorldLine::bent(
+            Vec3::new(1.5, 0.5, 5.5),
+            Vec3::new(4.0, 1.5, 8.5),
+            Vec3::new(9.5, 0.5, 5.5),
+        )
+    }
+
+    /// T-14 (plan `2026-11-27-missile-throws-and-escorts` D-6): a bent shot seen whole is not
+    /// cut.
+    #[test]
+    fn a_bent_shot_seen_whole_is_not_cut() {
+        assert_eq!(
+            shot_clip(bent_shot(), ShotReach::uniform(0.0), |_, _| true),
+            NO_CLIP
+        );
+    }
+
+    /// T-14: the fog over a bent shot's bend (map y above 7.5) leaves its chord seen, so the
+    /// straight shot is not cut, but the bent one is, fail closed: every point of its path up
+    /// to the last unseen one lies before the drawn window, and its landing point inside it.
+    #[test]
+    fn a_bent_shot_is_cut_behind_the_fog_over_its_bend() {
+        let sees = |_: f32, y: f32| y <= 7.5;
+        assert_eq!(shot_clip(shot(), ShotReach::uniform(0.0), sees), NO_CLIP);
+        let line = bent_shot();
+        let clip = shot_clip(line, ShotReach::uniform(0.0), sees);
+        assert_ne!(clip, NO_CLIP, "the bend is in the fog");
+        let axis = Vec2::new(clip[0], clip[1]);
+        let along = |t: f32| {
+            let point = line.point_at(t);
+            (
+                axis.dot(Vec2::new(point.x, point.z)),
+                sees(point.x, point.z),
+            )
+        };
+        let samples: Vec<f32> = (0..=1000_u16).map(|k| f32::from(k) / 1000.0).collect();
+        let last_unseen = samples
+            .iter()
+            .copied()
+            .filter(|&t| !along(t).1)
+            .fold(0.0_f32, f32::max);
+        assert!(last_unseen > 0.0, "some of the path is unseen");
+        for &t in samples.iter().filter(|&&t| t <= last_unseen) {
+            assert!(along(t).0 < clip[2], "{t} is drawn: {clip:?}");
+        }
+        let (landing, _) = along(1.0);
+        assert!(
+            landing >= clip[2] && landing <= clip[3],
+            "the landing is drawn: {landing} in {clip:?}"
         );
     }
 }

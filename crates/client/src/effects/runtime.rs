@@ -1347,7 +1347,7 @@ impl Writer<'_> {
         // A ribbon is as large on screen as its line is long, however thin it is; a card drawn
         // out along its line (a needle in flight) as large as its length.
         let lod_extent = match (&layer.block, context.instance.line) {
-            (Block::Ribbon(_), Some(line)) => extent.max(0.5 * line.from.distance(line.to)),
+            (Block::Ribbon(_), Some(line)) => extent.max(0.5 * line.path_length()),
             (Block::Sprite(look), Some(_)) => extent * look.stretch,
             _ => extent,
         };
@@ -1440,10 +1440,13 @@ impl Writer<'_> {
             self.frame.darkening_cards += 1;
         }
         let line = context.instance.line;
-        let line_axis = line.map_or(Vec3::ZERO, |line| (line.to - line.from).normalize_or_zero());
-        // A riding card is carried along its line with its life (a projectile, plan WP11).
+        // A riding card is carried along its line with its life (a projectile, plan WP11), along
+        // a bent line's curve, and drawn out along the curve where it rides (plan
+        // `2026-11-27-missile-throws-and-escorts` D-6); any other card along the line's start.
+        let along = if look.ride { life } else { 0.0 };
+        let line_axis = line.map_or(Vec3::ZERO, |line| line.direction_at(along));
         let position = match line {
-            Some(line) if look.ride => position + (line.to - line.from) * life,
+            Some(line) if look.ride => position + line.offset_at(life),
             _ => position,
         };
         let stretched = look.stretch > 1.0 && line_axis != Vec3::ZERO;
@@ -1584,8 +1587,8 @@ impl Writer<'_> {
         if self.frame.cards.len() == self.frame.cards.capacity() {
             return Written::Full;
         }
-        let length = line.from.distance(line.to);
-        let direction = (line.to - line.from).normalize_or_zero();
+        let length = line.path_length();
+        let direction = line.direction_at(0.0);
         let (tail, head) = ribbon_span(look, length, age, life);
         if head - tail <= RIBBON_MIN_LENGTH || direction == Vec3::ZERO || extent <= 0.0 {
             return Written::Skipped;
@@ -1615,12 +1618,13 @@ impl Writer<'_> {
         let (layer_a, layer_b, frame_mix) = variant_frame(&look.element, context.instance.seed)
             .unwrap_or_else(|| flipbook_frame(&look.element, None, age, life, true));
         let drawn = head - tail;
-        let center = line.from + direction * f32::midpoint(tail, head) + Vec3::Y * look.height;
+        let (center, axis, span) = ribbon_card(line, direction, length, (tail, head));
+        let center = center + Vec3::Y * look.height;
         let card = SpriteInstance {
             center: center.to_array(),
             half_size: extent,
-            axis: direction.to_array(),
-            stretch: 0.5 * drawn / extent,
+            axis: axis.to_array(),
+            stretch: 0.5 * span / extent,
             layer_a,
             layer_b,
             frame_mix,
@@ -2247,6 +2251,35 @@ pub fn ribbon_span(look: &RibbonLook, length: f32, age: f32, life: f32) -> (f32,
         (look.travel * (age - delay)).clamp(0.0, length)
     });
     (tail.min(head), head)
+}
+
+/// The card of a ribbon spanning `(tail, head)` world units of `line`'s path, whose length is
+/// `length` and whose direction at its start is `direction`: its centre, axis and drawn length.
+/// On a straight line the span lies along `direction` from `from`; on a bent one (plan
+/// `2026-11-27-missile-throws-and-escorts` D-6) it is the chord between the curve's points at
+/// those shares of its path, one card as on a straight line (a trail short against the curve's
+/// bend cuts it by little).
+fn ribbon_card(
+    line: WorldLine,
+    direction: Vec3,
+    length: f32,
+    span: (f32, f32),
+) -> (Vec3, Vec3, f32) {
+    let (tail, head) = span;
+    if line.control.is_none() || length <= f32::EPSILON {
+        return (
+            line.from + direction * f32::midpoint(tail, head),
+            direction,
+            head - tail,
+        );
+    }
+    let (start, end) = (line.point_at(tail / length), line.point_at(head / length));
+    let chord = end - start;
+    (
+        start.midpoint(end),
+        chord.normalize_or(line.direction_at(head / length)),
+        chord.length(),
+    )
 }
 
 /// The clip window of `line`: its XZ direction and the range of `dot(xz, direction)` from its
@@ -2884,6 +2917,7 @@ mod tests {
                 from,
                 to: from + Vec3::new(angle.cos(), 0.0, angle.sin()) * length,
                 seen,
+                control: None,
             };
             let whole = line_clip_window(line);
             #[expect(

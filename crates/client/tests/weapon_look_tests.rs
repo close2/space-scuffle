@@ -27,6 +27,7 @@ use client::effects::areas::{
 };
 use client::effects::catalog::schema::{Binding, EventKind, Priority};
 use client::effects::catalog::{EffectCatalog, EffectId, UnitEffectTables, EFFECTS_CATALOG_PATH};
+use client::effects::placement::WorldLine;
 use client::effects::runtime::EffectRuntime;
 use client::effects::systems::{replaces_legacy, spawn_request, travel_request};
 use client::ResolvedAssetsRoot;
@@ -134,6 +135,7 @@ fn a_projectile_flies_its_path_for_its_flight_and_ends_with_it() {
         duration_secs: Some(flight),
         source: primary(unit),
         ends: None,
+        bend: None,
     };
     let request = travel_request(&event, &tables, &catalog).expect("the unit names a travel");
     assert_eq!(request.effect, effect);
@@ -177,6 +179,69 @@ fn a_projectile_flies_its_path_for_its_flight_and_ends_with_it() {
         0,
         "the effect ends with its flight"
     );
+}
+
+/// T-14 (plan `2026-11-27-missile-throws-and-escorts` D-6): a projectile event with a `bend`
+/// asks for its travel along a path from where it leaves to where it lands through the bend,
+/// at the bend's share of the two legs, and binds the path's length; its riding body passes
+/// over the bend at that share of its flight, and its trailing ribbon's head follows the path
+/// at a quarter of the flight; an event without a bend asks for today's straight line, field
+/// for field.
+#[test]
+fn a_thrown_projectile_flies_through_its_bend() {
+    let (catalog, units, tables) = shipped();
+    let (unit, _, _) = unit_with_travel(&catalog, &units, flies);
+    let flight = 0.8;
+    let shot = |bend| CombatEventVisual::ProjectileVisual {
+        pos: [4.0, 4.0, 0.5],
+        vel: [5.0, 0.0, 0.0],
+        owner: PlayerId(0),
+        duration_secs: Some(flight),
+        source: primary(unit),
+        ends: None,
+        bend,
+    };
+    let straight = travel_request(&shot(None), &tables, &catalog).expect("a travel");
+    let (from, to) = (Vec3::new(4.0, 0.5, 4.0), Vec3::new(8.0, 0.5, 4.0));
+    assert_eq!(straight.line, Some(WorldLine::whole(from, to)));
+    assert_eq!(straight.bound.get(Binding::LineLength), from.distance(to));
+    let request =
+        travel_request(&shot(Some([5.0, 6.0, 1.5])), &tables, &catalog).expect("a bent travel");
+    let line = request.line.expect("a shot has a line");
+    let bend = Vec3::new(5.0, 1.5, 6.0);
+    assert!(line.control.is_some(), "{line:?}");
+    let share = from.distance(bend) / (from.distance(bend) + bend.distance(to));
+    for (t, want) in [(0.0, from), (share, bend), (1.0, to)] {
+        assert!(
+            line.point_at(t).distance(want) < 1e-4,
+            "{t}: {:?}",
+            line.point_at(t)
+        );
+    }
+    assert_eq!(request.anchor, from);
+    assert_eq!(request.bound.get(Binding::LineLength), line.path_length());
+    let mut runtime = EffectRuntime::new(&catalog);
+    runtime.set_only(Some(Priority::Critical));
+    runtime
+        .spawn(&catalog, &request, 0.0)
+        .expect("the pool takes it");
+    for share in [share, 0.25, 0.75] {
+        runtime.build_frame(&catalog, f64::from(share * flight), None);
+        let expected = line.point_at(share);
+        assert!(
+            runtime.frame.sorted.iter().any(|card| {
+                let centre = Vec3::from_array(card.center);
+                Vec2::new(centre.x - expected.x, centre.z - expected.z).length() < 1e-3
+            }),
+            "at {share} of the flight the body flies over {expected:?}: {:?}",
+            runtime
+                .frame
+                .sorted
+                .iter()
+                .map(|card| card.center)
+                .collect::<Vec<_>>()
+        );
+    }
 }
 
 #[test]
@@ -443,7 +508,7 @@ fn an_unseen_missile_is_not_drawn_and_lands_no_impact() {
 /// the target, less one.
 /// The furthest a riding strip of `runtime`'s frame reaches along `line` from its start, world
 /// units: the head of a slug, the far end of a beam. `None` when no strip is drawn.
-fn strip_head(runtime: &EffectRuntime, line: client::effects::placement::WorldLine) -> Option<f32> {
+fn strip_head(runtime: &EffectRuntime, line: WorldLine) -> Option<f32> {
     use client::effects::instances::{ORIENT_RIBBON, ORIENT_RIBBON_GROUND};
     let direction = (line.to - line.from).normalize_or_zero();
     runtime
@@ -673,10 +738,7 @@ fn keep_at(
 }
 
 /// The live line of the held beam `handle`.
-fn held_line(
-    runtime: &EffectRuntime,
-    handle: client::effects::pool::EffectHandle,
-) -> client::effects::placement::WorldLine {
+fn held_line(runtime: &EffectRuntime, handle: client::effects::pool::EffectHandle) -> WorldLine {
     runtime
         .held(handle)
         .and_then(|instance| instance.line)
@@ -1263,6 +1325,7 @@ fn a_mover_weapons_projectile_flies_its_travel_and_lands_its_impact_after_the_fl
                 duration_secs: Some(flight),
                 source,
                 ends: None,
+                bend: None,
             };
             let travel = travel_request(&event, &tables, &catalog)
                 .unwrap_or_else(|| panic!("{} names a travel", archetype.slug));

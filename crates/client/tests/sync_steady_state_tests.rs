@@ -190,6 +190,8 @@ struct AssetEventTally {
     counts: BTreeMap<(&'static str, EventKind), u64>,
     /// Combat events the client published, so a window can end before contact.
     combat_events: u64,
+    /// Of them, missile events with a `bend` (plan `2026-11-27-missile-throws-and-escorts` D-6).
+    bent_events: u64,
     /// Combat effect entities spawned, counted when their [`CombatLightEffect`] is added.
     effects_spawned: u64,
 }
@@ -227,7 +229,15 @@ fn count_combat_events(
     mut events: EventReader<'_, '_, CombatVisualEvent>,
     mut tally: ResMut<'_, AssetEventTally>,
 ) {
-    tally.combat_events += events.read().count() as u64;
+    for event in events.read() {
+        tally.combat_events += 1;
+        if matches!(
+            event.0,
+            sim_types::CombatEventVisual::ProjectileVisual { bend: Some(_), .. }
+        ) {
+            tally.bent_events += 1;
+        }
+    }
 }
 
 /// Counts the combat effect entities spawned since the last frame.
@@ -1984,6 +1994,46 @@ fn broodlings_cycling_create_and_remove_no_bubble_material() {
     assert_cycling_window_is_steady(&mut harness, stage.lifetime, &mut drive, &|bubble| {
         bubble.unit_type == spawned
     });
+}
+
+/// WP3 of plan `2026-11-27-missile-throws-and-escorts` (D-6, §5 "client steady state"): R-1's
+/// battle, whose Brood Lord analogue throws its escorts, so every missile event carries a `bend`
+/// and its travel is drawn along a bent line. Once the render pool has reached its regime, a
+/// window of three Broodling lives draws bent travels and keeps every effect buffer, the decal
+/// table and the spawn-path indices at their address and capacity, and spawns no entity.
+#[test]
+fn bent_missile_travels_keep_every_effect_buffer() {
+    let mut harness = Harness::battle();
+    settle(&mut harness, true);
+    let stage = unit_cycling::stage_brood(harness.world_mut());
+    harness.resume();
+    let mut drive = |_: &mut Harness| {};
+    warm_to_regime(&mut harness, stage.lifetime, &mut drive);
+    let entities = census(&harness);
+    let runtime = harness.app.world().resource::<EffectRuntime>();
+    let buffers = (
+        runtime.frame.buffers(),
+        runtime.decal_table().buffers(),
+        runtime.index_buffers(),
+    );
+    reset(&mut harness);
+    harness.step(3 * stage.lifetime as usize);
+    assert!(
+        tallies(&harness).bent_events >= 2,
+        "the window drew bent travels: {:?}",
+        tallies(&harness)
+    );
+    let runtime = harness.app.world().resource::<EffectRuntime>();
+    assert_eq!(
+        (
+            runtime.frame.buffers(),
+            runtime.decal_table().buffers(),
+            runtime.index_buffers()
+        ),
+        buffers,
+        "an effect buffer, the decal table or a spawn-path index moved or grew"
+    );
+    assert_eq!(census(&harness), entities, "entities spawned or despawned");
 }
 
 /// R-2 (plan `2026-11-29-render-entity-pool` §6.1): an unarmed air unit with media of each
