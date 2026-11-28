@@ -447,8 +447,11 @@ fn b3_an_idle_spell_refills_the_magazine() -> TestResult {
     Ok(())
 }
 
-/// B-4: each impact creates `strikes × per_strike` units at the target's position, owned by the
-/// missile's owner, facing the throw, each ordered to attack the target (`Explicit`).
+/// B-4: each impact creates `strikes × per_strike` units beside the target, owned by the
+/// missile's owner, facing the throw, each ordered to attack the target (`Explicit`). The target
+/// stands on the finish point, so the units take the nearest ring points clear of it and of each
+/// other within the search range (plan `2026-11-27-missile-throws-and-escorts` Amendment 1,
+/// Q0145 (c); before it they were created on the target's own point).
 #[test]
 fn b4_an_impact_creates_one_unit_per_strike_at_the_target() -> TestResult {
     let mut nest = nest()?;
@@ -464,7 +467,15 @@ fn b4_an_impact_creates_one_unit_per_strike_at_the_target() -> TestResult {
     for id in mites {
         let mite = &nest.world.entities[&id];
         assert_eq!(mite.owner, ME, "the missile's owner owns it");
-        assert_eq!(mite.position, target_pos, "created at the target");
+        assert!(
+            mite.position.distance(target_pos) <= SimScalar::from_i32(5),
+            "created beside the target, within the search range"
+        );
+        assert_eq!(
+            overlaps_a_unit(&nest.world, id)?,
+            None,
+            "overlapping neither the target nor the other unit"
+        );
         assert_eq!(mite.heading, heading, "facing the throw");
         assert_eq!(
             mite.order_queue.front(),
@@ -489,7 +500,8 @@ enum Loss {
 }
 
 /// B-5: a target that dies, cloaks undetected or teleports while the missile flies takes no
-/// strike; the units are created where the missile finished and attack-move there.
+/// strike; the units are created at or beside where the missile finished (clear of the units
+/// there, Amendment 1) and attack-move there.
 #[test]
 fn b5_a_lost_target_still_yields_units_that_attack_move_to_the_finish() -> TestResult {
     for loss in [Loss::Dies, Loss::CloaksUndetected, Loss::Teleports] {
@@ -514,7 +526,11 @@ fn b5_a_lost_target_still_yields_units_that_attack_move_to_the_finish() -> TestR
         assert_eq!(mites.len(), 2, "{loss:?}: the units are still created");
         for id in mites {
             let mite = &nest.world.entities[&id];
-            assert_eq!(mite.position, point, "{loss:?}: at the finish point");
+            assert!(
+                mite.position.distance(point) <= SimScalar::from_i32(5),
+                "{loss:?}: at or beside the finish point"
+            );
+            assert_eq!(overlaps_a_unit(&nest.world, id)?, None, "{loss:?}: clear");
             assert_eq!(
                 mite.order_queue.front(),
                 Some(&UnitOrder::AttackMove { target: point }),
@@ -1043,5 +1059,127 @@ fn b15_spawns_capture_no_supply() -> TestResult {
         "Broodlings came and went: {}",
         created.len()
     );
+    Ok(())
+}
+
+/// Whether `mite` overlaps any other living, shown unit of its collision layer at the sum of the
+/// two collision radii (plan `2026-11-27-missile-throws-and-escorts` Amendment 1, Q0145 (c)): the
+/// rule a placement among units keeps. Every unit these tests place shares the ground class.
+fn overlaps_a_unit(world: &SimWorld, mite: EntityId) -> Result<Option<EntityId>, Box<dyn Error>> {
+    let unit = &world.entities[&mite];
+    let radius = world.catalog.get(unit.unit_type_id)?.collision_radius;
+    for other in world.entities.values() {
+        if other.id == mite || !other.is_alive() || other.is_hidden() {
+            continue;
+        }
+        let other_arch = world.catalog.get(other.unit_type_id)?;
+        if other_arch.mover_type != MoverType::Ground
+            || other_arch.attributes.contains(AttributeFlags::STRUCTURE)
+        {
+            continue;
+        }
+        if unit.position.distance(other.position) < radius + other_arch.collision_radius {
+            return Ok(Some(other.id));
+        }
+    }
+    Ok(None)
+}
+
+/// B-16 (Amendment 1, Q0145 (c)): an impact onto a packed group of held units creates its units
+/// beside the group, within the search range of the finish point, overlapping no unit (the
+/// target, the group or each other) on the tick they appear.
+#[test]
+fn b16_an_impact_onto_a_packed_group_lands_beside_it_with_no_overlap() -> TestResult {
+    let mut nest = nest()?;
+    let (lord, target) = nest.engaged(at(20, 32), at(26, 32))?;
+    let point = nest.world.entities[&target].position;
+    let gap = nest.world.catalog.get(nest.dummy)?.collision_radius * SimScalar::from_i32(2);
+    for (dx, dy) in [
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+        (-1, 0),
+        (1, 0),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+    ] {
+        let offset = SimVec2::new(gap * SimScalar::from_i32(dx), gap * SimScalar::from_i32(dy));
+        let guard = nest.world.spawn_unit(nest.dummy, FOE, point + offset)?;
+        nest.world
+            .entities
+            .get_mut(&guard)
+            .ok_or("guard")?
+            .issue_order(UnitOrder::HoldPosition, false)?;
+    }
+    nest.until_release(lord, 60)?;
+    for _ in 0..40 {
+        nest.step();
+        if !nest.mites().is_empty() {
+            break;
+        }
+    }
+    let mites = nest.mites();
+    assert_eq!(mites.len(), 2, "both units created on the impact tick");
+    let finish = nest.world.entities[&target].position;
+    for id in mites {
+        let place = nest.world.entities[&id].position;
+        assert!(
+            place.distance(finish) <= SimScalar::from_i32(5),
+            "within the search range: {place:?}"
+        );
+        assert_eq!(
+            overlaps_a_unit(&nest.world, id)?,
+            None,
+            "{id:?} at {place:?} overlaps no unit on its creation tick"
+        );
+    }
+    Ok(())
+}
+
+/// B-17 (Amendment 1): a spawn whose every ring point within its search range is covered by a
+/// unit behaves as the bound already defines for terrain: it creates nothing and reports
+/// `ImpactSpawnBlocked` once per unit not created. A range of 0.5 tries the finish point and the
+/// eight points 0.5 from it, all inside the target's disc plus the created unit's.
+#[test]
+fn b17_a_spawn_with_no_free_point_in_range_is_reported_blocked() -> TestResult {
+    let mut nest = nest()?;
+    let arch = nest.world.catalog.get_mut(nest.lord)?;
+    for weapon in [&mut arch.weapon, &mut arch.ground_weapon]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(spawn) = weapon.impact_spawn.as_mut() {
+            spawn.search_range = SimScalar::HALF;
+        }
+    }
+    let reach = nest.world.catalog.get(nest.dummy)?.collision_radius
+        + nest.world.catalog.get(nest.mite)?.collision_radius;
+    assert!(
+        reach > SimScalar::HALF,
+        "premise: the target covers the ring"
+    );
+    let (lord, _) = nest.engaged(at(20, 32), at(26, 32))?;
+    nest.until_release(lord, 60)?;
+    let mut blocked = 0;
+    for _ in 0..40 {
+        nest.step();
+        blocked += nest
+            .world
+            .diagnostics()
+            .iter()
+            .filter(|d| matches!(d, SimulationDiagnostic::ImpactSpawnBlocked { .. }))
+            .count();
+        if !nest
+            .world
+            .projectiles
+            .iter()
+            .any(|p| p.attacker_id == Some(lord))
+        {
+            break;
+        }
+    }
+    assert!(nest.mites().is_empty(), "nothing created on the target");
+    assert_eq!(blocked, 2, "each blocked unit reported");
     Ok(())
 }
