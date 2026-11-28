@@ -913,8 +913,9 @@ fn initial_orders_without_a_target_or_combatants_are_refused() {
     ));
 }
 
-/// A cell order whose cell is off the map or not free ground is refused with the order's slot and
-/// cell; a standable cell is accepted up to the combatant check.
+/// A cell order whose cell is off the map, not free ground, or cut by a diagonal cliff (whose centre
+/// lies on the cut's foot; plan `2026-12-02-diagonal-cliff-walkability` D-6 item 4) is refused with
+/// the order's slot and cell; a standable cell is accepted up to the combatant check.
 #[test]
 fn cell_orders_refuse_cells_where_no_ground_unit_can_stand() {
     let scenario = Path::new("scenarios/skirmish.ron");
@@ -948,15 +949,20 @@ fn cell_orders_refuse_cells_where_no_ground_unit_can_stand() {
         .iter()
         .find(|&&cell| flags(cell).contains(CellFlags::OCCUPIED_BY_STRUCTURE))
         .expect("the town halls cover cells");
+    let cut = *cells
+        .iter()
+        .find(|&&(x, y)| world.map.diagonal_cut(x, y).is_some())
+        .expect("the skirmish map has diagonal cuts");
     let free = *cells
         .iter()
         .find(|&&cell| {
             flags(cell).contains(CellFlags::GROUND_PATHABLE)
                 && !flags(cell)
                     .intersects(CellFlags::OCCUPIED_BY_STRUCTURE | CellFlags::UNPASSABLE_CLIFF)
+                && world.map.diagonal_cut(cell.0, cell.1).is_none()
         })
         .expect("the skirmish map has free ground");
-    for refused in [blocked, structure] {
+    for refused in [blocked, structure, cut] {
         assert!(matches!(
             apply_initial_orders(&mut world, &document, &manifest.players, &[order(refused)]),
             Err(ScenarioError::OrderCellNotStandable { slot: 0, cell }) if cell == refused

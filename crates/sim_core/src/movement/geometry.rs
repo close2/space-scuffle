@@ -6,6 +6,12 @@
 //! model of contact and routes, so a point placement admits is one the contact rule holds. It is
 //! used for production egress and endpoint-only placement; only producer egress may explicitly
 //! exempt its own foundation, never terrain.
+//!
+//! A cell with a diagonal cut (`sim_map::diagonal`) is terrain only behind its foot: the open
+//! outer triangle `T(X)` beyond it is a wall for every ground body (plan
+//! `2026-12-02-diagonal-cliff-walkability` D-2, D-6). The square envelope meets `T(X)` exactly
+//! when the segment meets the open hexagon `T(X) ⊕ (−r, r)²`, the cell's expanded box cut by the
+//! foot moved `2r` along its normal towards the plateau; tangency is not overlap.
 
 use sim_map::{CellFlags, FootprintOccupant, GameMap};
 use sim_types::{EntityId, SimScalar, SimVec2};
@@ -42,7 +48,9 @@ pub(crate) fn ground_footprint_connected(
     // segment/cell intersection without sampling, division or temporary buffers.
     // Trade-off: Against terrain cells a conservative square envelope covers the circular
     // collider, and its integer cell coverage is independent of step length or origin;
-    // structures are tested by the exact disc against their shape after the loop.
+    // structures are tested by the exact disc against their shape after the loop. A touched
+    // cell's diagonal cut costs five cell reads on flat ground (`GameMap::diagonal_cut`'s
+    // early-out) and the hexagon test only on a cut cell.
     let touches = |x: u32, y: u32| {
         let x0 = i128::from(x) << 32;
         let y0 = i128::from(y) << 32;
@@ -80,6 +88,12 @@ pub(crate) fn ground_footprint_connected(
             if !allowed || !map.terrain_step_is_connected(cell, cell) {
                 return false;
             }
+            if map
+                .diagonal_cut(cell.0, cell.1)
+                .is_some_and(|cut| segment_meets_outer_triangle(&cut, (sx, sy), (ex, ey), r))
+            {
+                return false;
+            }
             for neighbor in [
                 (cell.0.checked_sub(1), Some(cell.1)),
                 (Some(cell.0), cell.1.checked_sub(1)),
@@ -97,6 +111,101 @@ pub(crate) fn ground_footprint_connected(
             exempt.map(FootprintOccupant::Structure) != Some(occupant)
                 && footprint.capsule_meets(start, end, radius)
         })
+}
+
+/// Whether the segment from `start` to `end` (raw Q32.32 world coordinates) meets the open hexagon
+/// `T(X) ⊕ (−r, r)²` of cut `cut`, with `r` the raw half-side of the square envelope: the open
+/// box of cell `X` widened by `r` on every side, intersected with the open half-plane
+/// `dx·x + dy·y > k − 2r` (raw units). Tangency is not overlap.
+///
+/// The caller bounds both full-radius endpoints inside the map, so raw endpoints lie in
+/// `[r, M]` with `M = i64::MAX`, as for [`segment_overlaps_open_box`].
+fn segment_meets_outer_triangle(
+    cut: &sim_map::DiagonalCut,
+    start: (i128, i128),
+    end: (i128, i128),
+    r: i128,
+) -> bool {
+    let unit = 1_i128 << 32;
+    let (x0, y0) = (i128::from(cut.cell.0) * unit, i128::from(cut.cell.1) * unit);
+    let normal = (i128::from(cut.dir.0), i128::from(cut.dir.1));
+    let threshold = i128::from(cut.foot_constant()) * unit - 2 * r;
+    segment_overlaps_open_cut_box(
+        start,
+        end,
+        (x0 - r, y0 - r, x0 + unit + r, y0 + unit + r),
+        normal,
+        threshold,
+    )
+}
+
+/// Whether the closed segment from `start` to `end` meets the open convex polygon
+/// `P = box ∩ {n·p > threshold}`, with `bounds` an open box `(x_min, y_min, x_max, y_max)` and
+/// `normal` a diagonal `(±1, ±1)`. Exact, by separating axes: the segment misses the open `P`
+/// exactly when the projections of the segment and of `P`'s closure onto one of `P`'s edge
+/// normals (the two axes and `normal`) or onto the segment's own normal overlap at most in a
+/// point.
+///
+/// Overflow: `P`'s vertices lie on the box boundary, so with raw endpoints in `[r, M]` and
+/// `M = i64::MAX` every coordinate is at most `M + r + 2U` in magnitude (`U = 2³²`) and every
+/// segment delta at most `M − r`; a projection onto `normal` is a sum of two coordinates, below
+/// `2⁶⁵`, and a projection onto the segment's normal a sum of two products below `2¹²⁶`, so
+/// below `2¹²⁷`.
+fn segment_overlaps_open_cut_box(
+    start: (i128, i128),
+    end: (i128, i128),
+    bounds: (i128, i128, i128, i128),
+    normal: (i128, i128),
+    threshold: i128,
+) -> bool {
+    let (x_min, y_min, x_max, y_max) = bounds;
+    let corners = [
+        (x_min, y_min),
+        (x_max, y_min),
+        (x_max, y_max),
+        (x_min, y_max),
+    ];
+    let side = |p: (i128, i128)| normal.0 * p.0 + normal.1 * p.1 - threshold;
+    if corners.iter().all(|&p| side(p) <= 0) {
+        // The open box holds no point beyond the line: `P` is empty.
+        return false;
+    }
+    // The closure of `P`: the box clipped to `side >= 0` (Sutherland and Hodgman). A crossing of
+    // an axis-aligned box edge by a diagonal line lies on the integer grid, since `normal` is
+    // `(±1, ±1)`: on `y = c`, `x = normal.0 · (threshold − normal.1 · c)`, and symmetrically.
+    let mut vertices = [(0_i128, 0_i128); 6];
+    let mut count = 0;
+    for (i, &a) in corners.iter().enumerate() {
+        let b = corners[(i + 1) % 4];
+        let (fa, fb) = (side(a), side(b));
+        if fa >= 0 {
+            vertices[count] = a;
+            count += 1;
+        }
+        if (fa > 0 && fb < 0) || (fa < 0 && fb > 0) {
+            vertices[count] = if a.1 == b.1 {
+                (normal.0 * (threshold - normal.1 * a.1), a.1)
+            } else {
+                (a.0, normal.1 * (threshold - normal.0 * a.0))
+            };
+            count += 1;
+        }
+    }
+    let polygon = &vertices[..count];
+    let separated = |project: &dyn Fn((i128, i128)) -> i128| {
+        let (s, e) = (project(start), project(end));
+        let (lo, hi) = polygon
+            .iter()
+            .map(|&v| project(v))
+            .fold((i128::MAX, i128::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        s.max(e) <= lo || s.min(e) >= hi
+    };
+    let delta = (end.0 - start.0, end.1 - start.1);
+    let axes_separate = separated(&|p| p.0)
+        || separated(&|p| p.1)
+        || separated(&|p| normal.0 * p.0 + normal.1 * p.1)
+        || (delta != (0, 0) && separated(&|p| p.1 * delta.0 - p.0 * delta.1));
+    !axes_separate
 }
 
 /// Exact open-interior slab intersection; mere tangency is not footprint overlap.
@@ -213,7 +322,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "diagonal-walk WP2 (B-251): red until the footprint test clips the outer triangle"]
     fn swept_bodies_refuse_the_outer_triangle() -> Result<(), sim_map::MapError> {
         // Terrain radii in sixteenths of a cell: every distinct value of the shipped catalog's
         // ground bodies (0.3125 to 1.0) and the smallest and largest admissible quarters.

@@ -308,6 +308,22 @@ pub struct GameMap {
     /// Counts mutable accesses to cells. Derived state, neither saved nor hashed.
     #[serde(skip)]
     cell_revision: u64,
+    /// Which cells have a diagonal cut (`crate::diagonal`), one bit per cell in row-major order:
+    /// established by a scan when the map is constructed, and dropped by every mutable access to
+    /// cells, after which [`Self::diagonal_cut`] evaluates the rule for every cell. Derived state,
+    /// neither saved nor hashed; it only ever skips work whose answer it knows, so it cannot go
+    /// stale.
+    #[serde(skip)]
+    cut_summary: Option<CutSummary>,
+}
+
+/// The cells of a map that have a diagonal cut, as a bit set (see [`GameMap::diagonal_cut`]).
+#[derive(Debug, Clone, Default)]
+struct CutSummary {
+    /// Whether any cell has a cut.
+    any: bool,
+    /// Bit `i % 64` of word `i / 64` is set when cell `i` (row-major) has a cut.
+    cells: Vec<u64>,
 }
 
 impl GameMap {
@@ -331,7 +347,9 @@ impl GameMap {
             resources: Vec::new(),
             watchtowers: Vec::new(),
             cell_revision: 0,
-        })
+            cut_summary: None,
+        }
+        .with_cut_summary())
     }
 
     /// Constructs a game map from an existing collection of cells and entities.
@@ -356,7 +374,9 @@ impl GameMap {
             resources,
             watchtowers,
             cell_revision: 0,
-        })
+            cut_summary: None,
+        }
+        .with_cut_summary())
     }
 
     /// Width of the map in 1x1 grid cells.
@@ -385,7 +405,54 @@ impl GameMap {
     #[inline]
     pub fn cells_mut(&mut self) -> &mut [MapCell] {
         self.cell_revision = self.cell_revision.wrapping_add(1);
+        self.cut_summary = None;
         &mut self.cells
+    }
+
+    /// `self` with its cut summary established: which cells have a diagonal cut.
+    fn with_cut_summary(mut self) -> Self {
+        let mut summary = CutSummary {
+            any: false,
+            cells: vec![0; self.cells.len().div_ceil(64)],
+        };
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if self.diagonal_cut(x, y).is_some() {
+                    let index = y as usize * self.width as usize + x as usize;
+                    summary.cells[index / 64] |= 1 << (index % 64);
+                    summary.any = true;
+                }
+            }
+        }
+        self.cut_summary = Some(summary);
+        self
+    }
+
+    /// Whether the map is proved to have no diagonal cut (plan
+    /// `2026-12-02-diagonal-cliff-walkability` D-9): `true` from construction on a map without
+    /// one, until the first mutable access to its cells. `false` decides nothing. Read by the
+    /// unit tests of the summary.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn proved_cut_free(&self) -> bool {
+        self.cut_summary
+            .as_ref()
+            .is_some_and(|summary| !summary.any)
+    }
+
+    /// Whether cell `(x, y)`, on the map, may have a diagonal cut: `false` only when the summary
+    /// built with the map proves it has none.
+    #[must_use]
+    #[inline]
+    pub(crate) fn may_be_cut(&self, x: u32, y: u32) -> bool {
+        self.cut_summary.as_ref().is_none_or(|summary| {
+            let index = y as usize * self.width as usize + x as usize;
+            summary.any
+                && summary
+                    .cells
+                    .get(index / 64)
+                    .is_some_and(|word| word & (1 << (index % 64)) != 0)
+        })
     }
 
     /// Changes whenever cells may have been edited, so derived data knows to rebuild.
@@ -476,6 +543,7 @@ impl GameMap {
             return Err(self.out_of_bounds(x, y));
         }
         self.cell_revision = self.cell_revision.wrapping_add(1);
+        self.cut_summary = None;
         let idx = (y as usize) * (self.width as usize) + (x as usize);
         Ok(&mut self.cells[idx])
     }
@@ -651,6 +719,8 @@ impl GameMap {
     /// - Footprint extends outside map bounds.
     /// - Any cell is not walkable ground (plan `2026-11-18-contour-footprints` D-5), is marked
     ///   unbuildable, or overlaps a ramp.
+    /// - Any cell has a diagonal cut (plan `2026-12-02-diagonal-cliff-walkability` D-6): its
+    ///   outer triangle is no ground, and a footprint there would cross the cut's foot.
     /// - Any cell is already occupied by another structure.
     /// - Cells in the footprint straddle multiple cliff elevation plateaus.
     pub fn can_place_building(&self, cell_x: u32, cell_y: u32, w: u8, h: u8) -> Result<()> {
@@ -715,6 +785,14 @@ impl GameMap {
                         cell_x,
                         cell_y,
                         reason: PlacementFailureReason::OverlapsRamp,
+                    });
+                }
+
+                if self.diagonal_cut(cx, cy).is_some() {
+                    return Err(MapError::PlacementBlocked {
+                        cell_x,
+                        cell_y,
+                        reason: PlacementFailureReason::DiagonalCliff,
                     });
                 }
 
@@ -922,6 +1000,9 @@ impl GameMap {
                 && cell.ramp.is_none();
             if !open {
                 return Err(ResourceFootprintFailure::NotOpenGround { x, y });
+            }
+            if self.diagonal_cut(x, y).is_some() {
+                return Err(ResourceFootprintFailure::DiagonalCliff { x, y });
             }
             if cell.cliff_level != anchor_level {
                 return Err(ResourceFootprintFailure::CliffLevelMismatch { x, y });
