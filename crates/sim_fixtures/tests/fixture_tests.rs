@@ -172,7 +172,11 @@ use std::path::PathBuf;
 /// 63): each hangar encodes its auto-build switch; with the field left out at schema 62 a copy of
 /// the WPB1 tree reproduces `2_323_604_560_490_998_891` on all four builds. Behaviour: none (no
 /// hangar command is given). (63 is provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 7_726_200_156_173_230_158;
+/// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP1/WP4 (checksum schema 63 -> 64):
+/// each unit encodes `MovementMemory::side_pref` (`i16`, initially `0` at tick 0) after `side_left`;
+/// tick-0 spawn placement is unchanged, only schema 64 and the 2-byte `0_i16` per unit move the
+/// tick-0 digest from `7_726_200_156_173_230_158` to `11_439_890_791_408_444_366`.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 11_439_890_791_408_444_366;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

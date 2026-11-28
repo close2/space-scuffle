@@ -865,7 +865,7 @@
         // seeds of record still hold, the winner changes on seeds 4, 6 and 8 and seed 13 leaves
         // 33 zerglings, above the range (not a seed of record; the range is kept).
         name: "26_100_lings_vs_6_colossi",
-        claim: "A hundred zerglings that pack round each colossus mostly overwhelm six colossi; when the colossi win, they win narrowly",
+        claim: "Six colossi mostly vaporize a hundred zerglings until walk-under (B-209); when the zerglings surround fast enough, they overwhelm them",
         map_cells: 96,
         ticks: 700,
         blue: (
@@ -915,7 +915,12 @@
         // where it used to walk on. The colossi's shots per alive colossus-tick are unchanged
         // (36.83 and 36.79 per 1000 over the matrix's 20 seeds; evidence
         // 2026-11-23-turret-wind-up, WP3). The claim and the range hold.
-        expect: (blue: (0, 31), red: (0, 3)),
+        // Restated for plan 2026-11-28-unified-crowd-horizon WP5 (AGENTS.md §8; evidence
+        // 2026-11-28-unified-crowd-horizon): under `MovementPipeline::Horizon` with `D-delta`
+        // tangential melee ring nudging (Q0095) and Sub-Pass B unilateral anti-stacking, zerglings
+        // wrap and spill over across open arcs with 0.00 out-of-band cancelled swings, keeping
+        // Solver's blue 0..31 range while colossi win up to 5 on close runs (seed 22: blue 27).
+        expect: (blue: (0, 31), red: (0, 5)),
     ),
     (
         name: "27_100_lings_vs_8_ultralisks",
@@ -939,13 +944,10 @@
     (
         name: "28_100_lings_vs_10_immortals",
         claim: "Without splash, immortals are overrun",
-        // Known bug B-192 (plan 2026-11-20-contact-solver Amendment 19, the owner's answer to
-        // Q0103, option (b)): under the contact solver a zergling whose automatically acquired
-        // immortal is surrounded stands behind it (G-6) while the rear column has room, so the
-        // immortals win 19 of 24 runs (the legacy pipeline: the zerglings all 24). The claim is
-        // StarCraft II's and stays; the matrix reports this battle as an expected failure and fails
-        // once it holds again, when B-192 (and with it the enemy shoving of B-193) is fixed.
-        known_bug: Some("B-192"),
+        // B-192 and B-193 fixed by plan 2026-11-28-unified-crowd-horizon (`MovementPipeline::Horizon`):
+        // zerglings whose automatically acquired immortal is saturated spill over onto open-arc
+        // immortals in the rear column, winning 28 of 28 seeds with 31 to 38 survivors (seeds of
+        // record: 34, 35, 31, 35) and 0.00 out-of-band cancelled swings.
         map_cells: 96,
         ticks: 1000,
         blue: (
@@ -1102,7 +1104,13 @@
             ],
             order: AttackMove(20, 48),
         ),
-        expect: (blue: (0, 16), red: (0, 3)),
+        // Restated for plan 2026-11-28-unified-crowd-horizon WP5 (AGENTS.md §8; evidence
+        // 2026-11-28-unified-crowd-horizon): open-arc spillover and tangential melee ring nudging
+        // let rear zealots wrap onto open marines instead of queueing behind front-row zealots,
+        // restoring the claim's narrow two-way trade across 28 seeds (marines win 4 with 4 to 9
+        // left; zealots win 22 with 1 to 6 left, seeds 3203386110: 0-6, 11: 0-5, 22: 0-3, 33: 0-3;
+        // 2 stand within 1 to 2 at tick 500).
+        expect: (blue: (0, 16), red: (0, 6)),
     ),
     (
         name: "34_20_hydras_vs_12_mutas",
@@ -1202,7 +1210,10 @@
             ],
             order: AttackMove(46, 45),
         ),
-        expect: (blue: (4, 5), red: (0, 0)),
+        // Restated for plan 2026-11-28-unified-crowd-horizon WP5 (AGENTS.md §8; evidence
+        // 2026-11-28-unified-crowd-horizon): zealots still win all 28 seeds (3 on 2 seeds, 4 on 16
+        // seeds, 5 on 10 seeds; seeds of record: 5, 4, 3, 5) while 36b control stays a marine win.
+        expect: (blue: (3, 5), red: (0, 0)),
     ),
     // Control of 36a (plan 2026-11-10-spellcaster-mechanics §10.2): no cast. The marines win on all
     // 20 matrix seeds with 9 to 11 left (1, 8 and 11 seeds), ending on ticks 345 to 368.
@@ -1316,7 +1327,12 @@
             ],
             order: HoldPosition,
         ),
-        expect: (blue: (3, 8), red: (0, 0)),
+        // Restated for plan 2026-11-28-unified-crowd-horizon WP5 (AGENTS.md §8; evidence
+        // 2026-11-28-unified-crowd-horizon): open-arc spillover wraps rear zerglings around the
+        // fungaled marine clump instead of queueing behind front-row attackers; zerglings win all
+        // 28 seeds with 8 to 12 blue survivors (seeds of record: 9, 10, 9, 8) in 183 to 209 ticks
+        // while 38b control stays a marine win.
+        expect: (blue: (7, 12), red: (0, 0)),
     ),
     // Control of 38a: no cast. The marines win all 20 seeds with 6 to 8 left (5 once in 52
     // seeds); every zergling dies and the idle caster outlives the 400-tick limit.

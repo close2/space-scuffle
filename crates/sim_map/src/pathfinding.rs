@@ -28,7 +28,7 @@ use crate::error::{MapError, Result};
 use crate::grid::{GameMap, PlacedStructure};
 use crate::navmesh::lanes::{LaneCuts, LaneWord};
 use crate::navmesh::search::{LaneRestriction, MeshRoute, MeshSearch};
-use crate::navmesh::segment::WallContact;
+use crate::navmesh::segment::{WallContact, WallSegment};
 use crate::navmesh::{self, NavMesh};
 use crate::vision::PlayerVisionMap;
 use sim_types::{SimScalar, SimVec2};
@@ -627,6 +627,73 @@ impl Pathfinder {
     ) -> Option<WallContact> {
         let mesh = self.navmesh.as_ref()?;
         navmesh::search::wall_contact_exhaustive(mesh, map, request, point)
+    }
+
+    /// Collects one [`WallContact`] per blocking triangle edge within `request.radius` world units
+    /// of `point` reachable across open portals within `request.radius`, sorted and deduplicated
+    /// by wall point so results are deterministic and independent of triangulation numbering.
+    ///
+    /// Uses the mesh's reusable flood buffers and writes into `out` without allocating once `out`
+    /// has capacity. Clears `out` when `point` is off the mesh, in a closed triangle, or no
+    /// blocking edge lies within `request.radius`.
+    pub fn blocking_contacts_within(
+        &mut self,
+        map: &GameMap,
+        request: &PathRequestWithVision<'_>,
+        point: SimVec2,
+        out: &mut Vec<WallContact>,
+    ) {
+        out.clear();
+        let Some(mesh) = self.navmesh.as_ref() else {
+            return;
+        };
+        navmesh::search::blocking_contacts_within(
+            mesh,
+            &mut self.mesh_search,
+            map,
+            request,
+            point,
+            out,
+        );
+    }
+
+    /// Unpruned fixed-point reference of [`Self::blocking_contacts_within`], for tests and
+    /// diagnostic tools.
+    #[must_use]
+    pub fn blocking_contacts_within_exhaustive(
+        &self,
+        map: &GameMap,
+        request: &PathRequestWithVision<'_>,
+        point: SimVec2,
+    ) -> Vec<WallContact> {
+        let Some(mesh) = self.navmesh.as_ref() else {
+            return Vec::new();
+        };
+        navmesh::search::blocking_contacts_within_exhaustive(mesh, map, request, point)
+    }
+
+    /// Collects every blocking mesh edge segment within `request.radius` world units of `point`
+    /// reachable across open portals within `request.radius`, carrying canonical endpoints and
+    /// [`WallContact`] in deterministic order without allocating once `out` has capacity.
+    pub fn blocking_segments_within(
+        &mut self,
+        map: &GameMap,
+        request: &PathRequestWithVision<'_>,
+        point: SimVec2,
+        out: &mut Vec<WallSegment>,
+    ) {
+        out.clear();
+        let Some(mesh) = self.navmesh.as_ref() else {
+            return;
+        };
+        navmesh::search::blocking_segments_within(
+            mesh,
+            &mut self.mesh_search,
+            map,
+            request,
+            point,
+            out,
+        );
     }
 
     /// Finds the world point closest to `request.goal` that a disc of `request.radius` can reach

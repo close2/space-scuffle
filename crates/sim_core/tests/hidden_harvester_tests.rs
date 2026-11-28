@@ -967,7 +967,11 @@ fn crossing(pipeline: MovementPipeline, housing: Housing) -> Result<Vec<SimVec2>
 /// the same worker as a plain body moves them.
 #[test]
 fn a_housed_worker_is_no_body_in_either_pipeline() -> TestResult {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         let reference = crossing(pipeline, Housing::AsHarvested)?;
         assert_ne!(
             crossing(pipeline, Housing::Body)?,

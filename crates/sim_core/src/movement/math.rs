@@ -3,7 +3,7 @@
 //! Domain admission validates identities/rates once; data-dependent operations still
 //! return explicit errors when their required final values cannot be represented.
 
-use sim_types::{PlayerId, SimScalar, SimVec2};
+use sim_types::{PlayerId, SimAngle, SimScalar, SimVec2};
 
 /// Invalid movement input or a required result outside deterministic Q32.32 range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -219,6 +219,25 @@ fn raw_norm(a: SimVec2, b: SimVec2) -> u128 {
     low
 }
 
+/// Exact fixed-point inverse-sine `arcsin(clamp(num / den, 0, 1))` in binary angle units
+/// (`0..=16_384`, where `16_384` is 90°).
+///
+/// Uses `u128::isqrt` on `den² - num²` followed by [`SimAngle::atan2`], avoiding floating-point
+/// instructions and division overflow across the entire positive `SimScalar` range.
+#[must_use]
+pub(crate) fn asin_half_angle(num: SimScalar, den: SimScalar) -> u16 {
+    if num <= SimScalar::ZERO {
+        return 0;
+    }
+    let n = u128::try_from(num.raw().max(0)).unwrap_or(0);
+    let d = u128::try_from(den.raw().max(1)).unwrap_or(1);
+    if n >= d {
+        return SimAngle::DEG_90.raw();
+    }
+    let adj_raw = i64::try_from((d * d - n * n).isqrt()).unwrap_or(i64::MAX);
+    SimAngle::atan2(num, SimScalar::from_raw(adj_raw)).raw()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +284,33 @@ mod tests {
             Ok(SimVec2::X_AXIS)
         );
         Ok(())
+    }
+
+    #[test]
+    fn asin_half_angle_is_monotonic_and_matches_sine_lut() {
+        assert_eq!(asin_half_angle(SimScalar::ZERO, SimScalar::ONE), 0);
+        assert_eq!(asin_half_angle(SimScalar::from_num(-1), SimScalar::ONE), 0);
+        assert_eq!(
+            asin_half_angle(SimScalar::ONE, SimScalar::ONE),
+            SimAngle::DEG_90.raw()
+        );
+        assert_eq!(
+            asin_half_angle(SimScalar::from_num(3), SimScalar::from_num(2)),
+            SimAngle::DEG_90.raw()
+        );
+        let den = SimScalar::from_num(10);
+        let mut prev = 0_u16;
+        for step in 0..=1_000_i32 {
+            let num = SimScalar::from_num(step) / 100;
+            let angle = asin_half_angle(num, den);
+            assert!(angle >= prev, "step {step}: {angle} < {prev}");
+            prev = angle;
+            let reconstructed = SimAngle::from_raw(angle).sin() * den;
+            let diff = (reconstructed - num).abs();
+            assert!(
+                diff <= SimScalar::from_raw(1_i64 << 22),
+                "step {step}: angle {angle}, diff {diff:?}"
+            );
+        }
     }
 }

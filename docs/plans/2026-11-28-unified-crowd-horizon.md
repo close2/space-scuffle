@@ -1,6 +1,6 @@
 # Unified SC2 Horizon Crowd, Combat & Push-Priority Movement (`UnifiedSC2Horizon`)
 
-**Status:** Proposed
+**Status:** Done (WP1–WP5 complete)
 **Companion Evidence & Reference Study:** [docs/evidence/2026-11-28-unified-crowd-horizon.md](../evidence/2026-11-28-unified-crowd-horizon.md) and [docs/evidence/unified-crowd-horizon/](../evidence/unified-crowd-horizon/)
 
 ---
@@ -320,3 +320,16 @@ Every production function across all work packages must stay strictly **<= 100 l
 | **Units across a cliff edge shadowing or pushing each other** | Every horizon, frontier, and solver neighbor query filters by `bodies_touch(&self.map, a, b)` and `a.policy.class.touches(b.policy.class)`. |
 | **24-unit crowd popping through a 1-unit `HoldPosition` choke plug** | Sub-Pass B unilateral hard-clamp uses tick-start `snap_pos` normal whenever `d <= 0.35 * min_d` or `dot(cur_diff, snap_diff) < 0` (`S13`), followed by `settle_on_terrain`. |
 | **Outer choke units grinding into shoulder walls on straight-line orders** | Immediate `probe_permits` active-leg check triggers CDT NavMesh radius-exact funnel pathing on the first tick lateral push invalidates disc clearance (`S04`, `S05`, `B-241`). |
+
+---
+
+## 6. Stage 2 Implementation Amendments
+
+### Amendment 1 — Phase 4 Acquisition Cooperation with Spillover Slots
+In `crates/sim_core/src/target_acquisition.rs`, Phase 4 (`decide_acquisition`) previously replaced any out-of-reach `Engagement::Acquired` order with the Euclidean-nearest visible enemy every tick, calling `unit.movement.restart()` and erasing spillover target switches chosen by Phase 5 (`frontier.rs`). Under `MovementPipeline::Horizon`, `decide_acquisition` retains an active equal-rank `Engagement::Acquired` target that holds `entity.movement.slot` unless a nearer enemy is already inside weapon reach (`reaches_from_here`), eliminating target ping-pong between Phase 4 and Phase 5.
+
+### Amendment 2 — Closed-Form Wall + Body Pinch Tangent Slide (`S13`)
+In `crates/sim_core/src/movement/solver/horizon_pass.rs` (`Sub-Pass B`), when a body is wedged between a blocking wall and an immovable `HoldPosition` plug (`S13`), `terrain_step` cancels the wall-inward component of a purely radial clamp. `resolve_wall_body_pinch` computes the exact wall-tangent slide `sqrt(min_d^2 - perp_sq) - b_proj` onto the body's tick-start side, preserving `0` breaches and `0` overlap under 24-unit choke crushes.
+
+### Amendment 3 — Q10 Angle-Cost Hysteresis, `D-δ` Melee Ring-Tangent Nudging & Standing-Leader Follow Guard (`P-6`, `S03`, `S07`, `S22`)
+In `crates/sim_core/src/movement/concave.rs` (`closest_angle_with_margin`), angular turn cost is scaled by `1024`, so `side_pref` hysteresis (`5_460` per Q10 unit = `30` degrees at full commitment) and `right_bias` (`-1_872 * 1_024` = `-10.3` degrees) are scaled in matching Q10 binary-angle units, paired with a `3.6` world-unit body horizon in `horizon.rs` and unconditional `ignore_far` exemption on straight pursuits and `Follow` orders (`acceleration_tests`, `attack_dash_tests`, `fire_rules_tests`, `trace_tests`). Sanctioned `D-δ` (`Q0095`, `nudge_engaged_along_ring`) is preserved on `Horizon` in Sub-Pass A for engaged melee attackers (`project_ring_tangent` + `melee_rings` radial band clamp) while Sub-Pass B keeps strict non-stacking (`38b` control intact, `S22` >= 10 attackers, `S03` ranged firing line `0.000` shove). Finally, followers yield `(100, 0)` to their standing `Follow` leader (`P-6` `twelve_followers_bunch_round_their_target`) and square structure footprints use the pursuer's ground reference (`structure_radius_tests`).

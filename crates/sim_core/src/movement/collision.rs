@@ -306,7 +306,8 @@ impl SimWorld {
         // Trade-off: Two retained buffers sized by population, in exchange for O(N) pair work
         // with no allocation and no ordered-map traversal per contact.
         let mut entries = std::mem::take(&mut self.movement.entries);
-        if !std::mem::take(&mut self.movement.entries_are_fresh) {
+        let was_fresh = std::mem::take(&mut self.movement.entries_are_fresh);
+        if !was_fresh {
             entries.clear();
             let ids: Vec<EntityId> = self
                 .entities
@@ -328,7 +329,7 @@ impl SimWorld {
             .pipeline
             .runs_solver()
         {
-            self.solve_contacts(&entries);
+            self.solve_contacts(&entries, was_fresh);
             self.movement.entries = entries;
             return;
         }
@@ -412,20 +413,12 @@ impl SimWorld {
     /// body of `entries` but a registered structure goes into the contact solver from where its
     /// proposal put it, the solver separates them from their tick-start positions with the terrain
     /// step of the legacy phase, and each body's velocity becomes what it achieved this tick.
-    fn solve_contacts(&mut self, entries: &[MotionEntry]) {
+    fn solve_contacts(&mut self, entries: &[MotionEntry], entries_were_fresh: bool) {
         let contact = self.catalog.movement_rules().contact();
         let gated = contact.pipeline == MovementPipeline::Gated;
+        let horizon = contact.pipeline.runs_horizon();
         let mut solver = std::mem::take(&mut self.movement.solver);
-        solver.bodies.clear();
-        // The determinism probe (`set_movement_order_rotation`): the fill starts `offset` places
-        // in and wraps round; offset 0 fills in entity order, as shipped.
-        for entry in
-            super::rotated(entries, self.movement.order_rotation).filter(|entry| !entry.foundation)
-        {
-            if let Some(actor) = self.entities.get(&entry.id) {
-                solver.bodies.push(self.solver_body(*entry, actor));
-            }
-        }
+        self.populate_solver_bodies(&mut solver, entries, horizon, entries_were_fresh);
         if gated {
             self.gated_bodies(&mut solver);
         }
@@ -440,26 +433,47 @@ impl SimWorld {
         let (map, pathfinder) = (&self.map, &mut self.pathfinder);
         let diagnostics = &mut self.tick_diagnostics;
         let tick = Tick(self.current_tick);
-        let solved = solver.solve(
-            (settings, (map.width(), map.height())),
-            |a, b| bodies_touch(map, a, b),
-            |body, target| {
-                terrain_step(
-                    map,
-                    pathfinder,
-                    body.policy,
-                    (body.start, body.position),
-                    target,
-                )
-            },
-            &mut |source| {
-                diagnostics.push(SimulationDiagnostic::MovementInvariant { tick, source });
-            },
-        );
+        let solved = if horizon {
+            solver.solve_horizon(
+                (settings, (map.width(), map.height())),
+                |a, b| bodies_touch(map, a, b),
+                |body, target| {
+                    terrain_step(
+                        map,
+                        pathfinder,
+                        body.policy,
+                        (body.start, body.position),
+                        target,
+                    )
+                },
+                &mut |source| {
+                    diagnostics.push(SimulationDiagnostic::MovementInvariant { tick, source });
+                },
+            )
+        } else {
+            solver.solve(
+                (settings, (map.width(), map.height())),
+                |a, b| bodies_touch(map, a, b),
+                |body, target| {
+                    terrain_step(
+                        map,
+                        pathfinder,
+                        body.policy,
+                        (body.start, body.position),
+                        target,
+                    )
+                },
+                &mut |source| {
+                    diagnostics.push(SimulationDiagnostic::MovementInvariant { tick, source });
+                },
+            )
+        };
         self.movement.contact_iterations = solved.iterations;
         self.movement.contact_rebuilds = solved.rebuilds;
         if gated {
             self.record_gated_probes(&solver);
+        } else if horizon {
+            self.movement.probes.terrain_transfers = solver.transfers;
         }
         for body in &solver.bodies {
             if let Some(actor) = self.entities.get_mut(&body.id) {
@@ -541,6 +555,51 @@ impl SimWorld {
                 .map(|(body, &push)| (body.id, push)),
         );
         pushes.sort_unstable_by_key(|&(id, _)| id);
+    }
+
+    /// Fills `solver.bodies` (and `Horizon` parallel slices) from `entries` respecting rotation.
+    fn populate_solver_bodies(
+        &self,
+        solver: &mut super::solver::ContactSolver,
+        entries: &[MotionEntry],
+        horizon: bool,
+        entries_were_fresh: bool,
+    ) {
+        solver.bodies.clear();
+        if horizon {
+            solver.horizon.top_speeds.clear();
+            solver.horizon.follows.clear();
+            solver.horizon.melee_rings.clear();
+        }
+        for entry in
+            super::rotated(entries, self.movement.order_rotation).filter(|entry| !entry.foundation)
+        {
+            if let Some(actor) = self.entities.get(&entry.id) {
+                let mut body = self.solver_body(*entry, actor);
+                let mut melee_ring = None;
+                if horizon && entries_were_fresh {
+                    let band = self.attack_band_at_tick_start(entry.id);
+                    body.party.engaged = band.is_some();
+                    if body.party.nudge.is_some() {
+                        melee_ring = band.and_then(|b| {
+                            let tgt = self.entities.get(&b.target)?;
+                            let max_r = b.max.saturating_sub(SimScalar::ONE / 200);
+                            Some((tgt.pos_at_tick_start, max_r))
+                        });
+                    }
+                }
+                solver.bodies.push(body);
+                if horizon {
+                    solver.horizon.top_speeds.push(entry.speed);
+                    let followed = match actor.order_queue.front() {
+                        Some(sim_types::UnitOrder::Follow { target, .. }) => Some(*target),
+                        _ => None,
+                    };
+                    solver.horizon.follows.push(followed);
+                    solver.horizon.melee_rings.push(melee_ring);
+                }
+            }
+        }
     }
 
     /// One body as the contact solver sees it (C-2's parties).
@@ -647,13 +706,15 @@ mod tests {
                     .iter()
                     .map(|body| body.entry.id)
                     .collect(),
-                MovementPipeline::Solver | MovementPipeline::Gated => world
-                    .movement
-                    .solver
-                    .bodies
-                    .iter()
-                    .map(|body| body.id)
-                    .collect(),
+                MovementPipeline::Solver | MovementPipeline::Gated | MovementPipeline::Horizon => {
+                    world
+                        .movement
+                        .solver
+                        .bodies
+                        .iter()
+                        .map(|body| body.id)
+                        .collect()
+                }
             };
             assert_eq!(ids.len(), 2, "{pipeline:?}, the two units: {ids:?}");
             assert!(!ids.contains(&structure), "{pipeline:?}: {ids:?}");

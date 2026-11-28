@@ -12,9 +12,11 @@ pub(crate) mod collision;
 pub(crate) mod concave;
 pub(crate) mod contact;
 mod flee;
+pub(crate) mod frontier;
 pub(crate) mod geometry;
 mod grid;
 pub mod groups;
+pub(crate) mod horizon;
 pub(crate) mod intent;
 mod locomotion;
 pub(crate) mod math;
@@ -287,6 +289,12 @@ pub(crate) struct MovementWorkspace {
     tick_start: Vec<(EntityId, SimVec2, SimVec2)>,
     /// The ring rule's blocked arcs, cleared per chase (Amendment 7, item 2).
     ring_intervals: Vec<concave::ArcInterval>,
+    /// Overflow segment buffer for [`concave::FreeArcList::subtract_intervals`].
+    arc_scratch: Vec<(u32, u32)>,
+    /// Retained entity-id buffer for `frontier.rs` spillover candidate scans.
+    frontier_ids: Vec<EntityId>,
+    /// Retained scratch buffers for `horizon.rs` polar-horizon steering.
+    horizon_scratch: horizon::HorizonScratch,
     /// P8 (plan Amendment 11): this tick's rings already scanned, the first `ring_cache_used`
     /// of them, each with its span of `ring_tagged`.
     ring_cache: Vec<RingCacheEntry>,

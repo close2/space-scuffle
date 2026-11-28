@@ -185,14 +185,15 @@ fn the_shipped_iteration_count_meets_the_catalogs_bound() {
     );
 }
 
-/// WP6: the shipped rules run the solver pipeline, with D-β (Q0092) and D-δ (Q0095) on.
+/// WP4 (`2026-11-28-unified-crowd-horizon`): the shipped rules run the `Horizon` pipeline, with
+/// D-β (Q0092) and D-δ (Q0095) retained for `Solver` regression runs.
 #[test]
 fn the_shipped_rules_run_the_solver_pipeline_since_the_switch_over() {
     let rules = sim_fixtures::shipped_catalogs()
         .units
         .movement_rules()
         .contact();
-    assert_eq!(rules.pipeline, MovementPipeline::Solver);
+    assert_eq!(rules.pipeline, MovementPipeline::Horizon);
     assert!(rules.moving_friends_push, "D-β is on by default (Q0092)");
     assert!(
         rules.nudge_engaged_along_ring,
@@ -284,11 +285,12 @@ fn the_crowd_extension_ships_switched_off() {
     assert!(!rules.crowd_extension_on());
 }
 
-/// The shipped catalogs with C-3′'s cap set to `crowd_iterations`.
+/// The shipped catalogs on `MovementPipeline::Solver` with C-3′'s cap set to `crowd_iterations`.
 fn with_crowd_iterations(crowd_iterations: u16) -> Result<RuntimeCatalogs, Box<dyn Error>> {
     let mut catalogs = sim_fixtures::shipped_catalogs();
     let rules = catalogs.units.movement_rules();
     let contact = ContactRules {
+        pipeline: MovementPipeline::Solver,
         crowd_iterations,
         ..rules.contact()
     };
@@ -324,9 +326,9 @@ fn the_catalogs_crowd_cap_reaches_the_solver() -> Result<(), Box<dyn Error>> {
         .movement_rules()
         .contact()
         .iterations;
-    let shipped = battle_26(sim_fixtures::shipped_catalogs(), 150)?;
+    let solver_default = battle_26(with_crowd_iterations(u16::from(k))?, 150)?;
     let off = battle_26(with_crowd_iterations(u16::from(k))?, 150)?;
-    assert_eq!(off, shipped);
+    assert_eq!(off, solver_default);
     assert!(off
         .iter()
         .all(|&(iterations, _)| iterations <= u16::from(k)));
@@ -336,8 +338,8 @@ fn the_catalogs_crowd_cap_reaches_the_solver() -> Result<(), Box<dyn Error>> {
         .position(|&(iterations, _)| iterations > u16::from(k))
         .ok_or("battle 26's crowd runs a tick past K")?;
     assert!(on.iter().all(|&(iterations, _)| iterations <= 151));
-    assert_eq!(on[..first_extended], shipped[..first_extended]);
-    assert_ne!(on[first_extended].1, shipped[first_extended].1);
+    assert_eq!(on[..first_extended], solver_default[..first_extended]);
+    assert_ne!(on[first_extended].1, solver_default[first_extended].1);
     Ok(())
 }
 
@@ -1101,14 +1103,14 @@ fn press_through_a_friend(rows: Option<u32>) -> Result<f64, Box<dyn Error>> {
 }
 
 /// The `gated` section ships with C-3′'s cap at 151 (plan `2026-11-27-gated-movement` §3.4), and
-/// the shipped pipeline stays `Solver` while `Gated` is latent.
+/// the shipped pipeline is `Horizon` while `Gated` stays latent.
 #[test]
 fn the_gated_section_ships_with_the_derived_cap_and_stays_latent() {
     let rules = sim_fixtures::shipped_catalogs()
         .units
         .movement_rules()
         .contact();
-    assert_eq!(rules.pipeline, MovementPipeline::Solver);
+    assert_eq!(rules.pipeline, MovementPipeline::Horizon);
     assert_eq!(rules.gated.map(|g| g.crowd_iterations), Some(151));
     assert_eq!(rules.solver_crowd_iterations(), rules.crowd_iterations);
 }

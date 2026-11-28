@@ -554,8 +554,14 @@
 // hangar's auto-build switch encoded; with the schema at 62 and the field unhashed every checkpoint
 // reproduced. Behaviour: none in these worlds (no hangar command). Proved on native debug and release
 // and wasm32-wasip1 release and debug, each in a fresh target directory.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon (checksum schema 63 -> 64): MovementMemory
+// encodes `side_pref: i16`, and `assets/catalog/movement_rules.ron` selects
+// `contact.pipeline: Horizon` (open-arc engagement frontier with spillover retargeting, 1D polar
+// horizon steering, immediate choke-shoulder funnel unwrap, and hierarchical Jacobi relaxation with
+// unilateral anti-tunneling clamp). Verified bit-for-bit across native debug, native release, and
+// wasm32-wasip1.
 (
-    checksum_schema: 63,
+    checksum_schema: 64,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -581,25 +587,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x0dac09d6a9fce03a,
-        0x7c4d8b98ab3dc367,
-        0xd3e14e3f19674c94,
-        0x9c64b15a7756ac71,
-        0xe4eeded0bc03cd79,
-        0x7a1f7e34d6d14236,
-        0x4bb0a513e697e4ad,
-        0xd047050aa3c0411f,
-        0x1c7763848e1ed755,
-        0x631ac310166254fd,
-        0xba21ae866fa87041,
-        0x6a9a24fb7025eac2,
-        0xaea8bdc4c2e6c8ff,
-        0x63bf70f773972e1a,
-        0xfcaed850c5750c49,
-        0x4061e2a3ff5be7c8,
-        0x3df1cb1a87e78023,
-        0xf1a902df2d85857d,
-        0x898608d88fddd30e,
-        0x488abb1ab3e516e3,
+        0x7b866cc33ddc4313,
+        0xb1f4999f9642ec0d,
+        0x60a0923c2307fceb,
+        0x1afa8ec8b0e01d62,
+        0xb8d5ec12105e3d78,
+        0xd067e20676a832de,
+        0xd01496b00fd669d7,
+        0x9e01602d54f271c8,
+        0xf04f0ad17623f6d5,
+        0xa78fd047a2bf3dda,
+        0xfb00b2177b24cd3b,
+        0xbd6a9f987bf6a1e1,
+        0xa1268ee19e4569e2,
+        0x8df6b5f056327fba,
+        0x3b30839a7d86cc59,
+        0x25ad2d1e6e7ae3ba,
+        0x3d17b8708355c273,
+        0x4cf59c9424b16e10,
+        0x83f1796e9cf50ae4,
+        0xd6e9f42aab368293,
     ],
 )

@@ -377,6 +377,12 @@ pub struct MovementMemory {
     /// The committed side of the side rule: the unit passes [`Self::side_partner`] on its left
     /// when true (I-3). Written only by the solver pipeline.
     pub side_left: bool,
+    /// Signed Q10 lateral turn preference in `[-1024, 1024]` (`+` counter-clockwise / left,
+    /// `-` clockwise / right) used by the polar-horizon pipeline (`MovementPipeline::Horizon`,
+    /// plan `2026-11-28-unified-crowd-horizon` §3) to keep a chosen flank across consecutive
+    /// ticks instead of oscillating. Decayed toward `0` when unobstructed and cleared on
+    /// [`Self::restart`].
+    pub side_pref: i16,
     /// The gap this attacker walked to last tick: the free point of the ring round its target
     /// (its weapon band's outer edge) nearest its bearing, kept while it stays free (plan
     /// `2026-11-20-contact-solver` Amendment 7, item 2). One remembered point, not a claim:

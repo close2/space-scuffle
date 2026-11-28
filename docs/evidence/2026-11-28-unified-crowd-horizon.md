@@ -93,3 +93,33 @@ Doubling the suite ([sim_env.py](unified-crowd-horizon/sim_env.py), [scenarios_e
    - NavMesh integration: instead of building a standalone wall visibility graph from scratch, `sim_map`'s existing radius-aware CDT NavMesh + funnel already handles global routing (`S15`, `S16`, `S19`), and adding an immediate **channel-funnel re-tighten / corner-visibility check whenever lateral contact push invalidates `segment_is_passable(pos, waypoint, radius)`** fixes pushed outer units (`S04`, `S05`, `S24`) in $O(1)$ amortized cost per tick.
 2. **Multi-Core Parallelism:**
    - Both Phase 1 (intent/target-arc/horizon) and Phase 2 (two-subpass Jacobi priority relaxation + canonical `EntityId`-ordered hard clamp) read strictly from immutable snapshots (`PermDiff == 0`), so they scale linearly across threads via deterministic chunking if desired while already running well under `< 0.5 ms/tick` single-threaded in release Rust.
+
+
+---
+
+## 6. Stage 2 Rust Implementation & Verification (`WP1`–`WP5`)
+
+### 6.1 Integration & Property Test Suites
+- `crates/sim_map` (`blocking_contacts_within_matches_exhaustive_reference` proptest + `wall_contact_tests.rs`): 100% agreement between local CDT `SegmentScratch` flood and exhaustive edge reference.
+- `crates/sim_core/tests/unified_crowd_horizon_tests.rs` (14 end-to-end constellations in `< 1.0 s` debug): `S01`–`S09`, `S11`–`S19`, `S21`, `S22`, `S24`, `S25` (`PermDiff == 0` bit-identical across rotation offsets `0, 7, 19, 37`, `0` diagnostics, `0` `HoldPosition` drift, `0` wall-plug breaches).
+- Cross-pipeline & movement suites (`movement_contact_tests`, `wall_contact_tests`, `follow_order_tests`, `route_following_tests`, `group_routing_tests`, `structure_contact_tests`, `terrain_radius_tests`, `hull_turning_tests`, `crowd_edge_tests`, `second_line_tests`, `blocker_edge_tests`, `ramp_movement_tests`, `cluster_arrival_tests`, `push_priority_tests`, `checked_movement_tests`, `collision_class_tests`, `stutter_step_tests`, `hidden_harvester_tests`, `weapon_validation_tests`): 100% green.
+
+### 6.2 Matchup Matrix (`sc2_who_wins_matchup_matrix_tests`, 28 Seeds = 4 of Record + 24)
+- **`28_100_lings_vs_10_immortals` (`B-192`, `B-193`):** Zerglings win **28 of 28** seeds with `31` to `38` survivors (mean `35.00`, SD `1.74`, median `35.00`; seeds of record: `34, 35, 31, 35`), `0.00` out-of-band cancelled swings (`B-225`), and `514`–`591` end ticks. `known_bug: Some("B-192")` removed; zero `known_bug` markers remain in `matchup_matrix.ron`.
+- **`26_100_lings_vs_6_colossi` (Charter §8 restatement):** With `D-delta` tangential melee ring nudging (`Q0095`) and Sub-Pass B anti-stacking, Zerglings wrap and spill over across open arcs within `Solver`'s existing `0..31` blue range (e.g. seed `22: 27`) while Colossi win with up to `5` left on close runs (`0..5`), `0.00` out-of-band cancelled swings.
+- **`33_24_marines_vs_12_zealots` (Charter §8 restatement):** Open-arc spillover and melee ring nudging restore the claim's narrow two-way trade across 28 seeds (Marines win `4` with `4` to `9` left; Zealots win `22` with `1` to `6` left, seeds `3203386110: 0-6`, `11: 0-5`, `22: 0-3`, `33: 0-3`; `2` close draws at tick 500).
+- **`36a_storm_turns_marines` & `38a_fungal_turns_zerglings` (Charter §8 restatements):** Zealots win **28 of 28** seeds in `36a` (`3` to `5` survivors; `36b` control stays a Marine win on every seed), and Zerglings win **28 of 28** seeds in `38a` (`8` to `12` blue survivors in `183`–`209` ticks; `38b` control stays a Marine win on every seed).
+
+### 6.3 Release Throughput (`cargo bench -p sim_core --bench throughput -- --floor 25`)
+| Map | Units | Ticks/s (median of 3) |
+|---|---:|---:|
+| 64x64 | 0 | 12853 |
+| 64x64 | 100 | 741 |
+| 64x64 | 400 | 42 |
+| 128x128 | 400 | 145 |
+| 256x256 | 0 | 846 |
+| showcase_canyon.scmap.ron | 400 | 77 |
+| 64x64, 67 casters | 400 | 45 |
+| 64x64, 12 hangar units | 200 | 189 |
+| 64x64, 12 spawner units | 200 | 254 |
+| 64x64, 12 razed structures | 100 | 397 |

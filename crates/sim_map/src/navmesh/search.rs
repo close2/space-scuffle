@@ -62,8 +62,11 @@ use super::lanes::{LaneCuts, LaneScratch, LaneWord, WORD_ROOT};
 use super::predicates::LatticePoint;
 use super::predicates::{lattice_distance_sq, lattice_point_segment_width, SquaredWidth};
 use super::segment::{
-    nearest_blocking_point, nearest_blocking_point_exhaustive, obstacle_vertices_near,
-    segment_clear, SegmentScratch, WallContact,
+    blocking_contacts_within as collect_blocking_contacts,
+    blocking_contacts_within_exhaustive as collect_blocking_contacts_exhaustive,
+    blocking_segments_within as collect_blocking_segments, nearest_blocking_point,
+    nearest_blocking_point_exhaustive, obstacle_vertices_near, segment_clear, SegmentScratch,
+    WallContact, WallSegment,
 };
 use super::{next, prev, Access, NavMesh};
 use crate::error::{MapError, Result};
@@ -1304,6 +1307,54 @@ pub fn wall_contact_exhaustive(
 ) -> Option<WallContact> {
     let access = Access::new(mesh, map, request);
     nearest_blocking_point_exhaustive(mesh, &access, p, request.radius)
+}
+
+/// Collects every blocking mesh contact within `request.radius` of `p` into `out` without
+/// allocating beyond `out`'s existing capacity.
+pub fn blocking_contacts_within(
+    mesh: &NavMesh,
+    search: &mut MeshSearch,
+    map: &GameMap,
+    request: &PathRequestWithVision<'_>,
+    p: SimVec2,
+    out: &mut Vec<WallContact>,
+) {
+    out.clear();
+    let access = Access::new(mesh, map, request);
+    if access.is_all_known() && mesh.contact_free_near(map, p, request.radius) {
+        return;
+    }
+    collect_blocking_contacts(mesh, &access, &mut search.segment, p, request.radius, out);
+}
+
+/// Unpruned fixed-point reference of [`blocking_contacts_within`], for tests and diagnostics.
+#[must_use]
+pub fn blocking_contacts_within_exhaustive(
+    mesh: &NavMesh,
+    map: &GameMap,
+    request: &PathRequestWithVision<'_>,
+    p: SimVec2,
+) -> Vec<WallContact> {
+    let access = Access::new(mesh, map, request);
+    collect_blocking_contacts_exhaustive(mesh, &access, p, request.radius)
+}
+
+/// Collects every blocking mesh edge segment within `request.radius` of `p` into `out` without
+/// allocating beyond `out`'s existing capacity.
+pub fn blocking_segments_within(
+    mesh: &NavMesh,
+    search: &mut MeshSearch,
+    map: &GameMap,
+    request: &PathRequestWithVision<'_>,
+    p: SimVec2,
+    out: &mut Vec<WallSegment>,
+) {
+    out.clear();
+    let access = Access::new(mesh, map, request);
+    if access.is_all_known() && mesh.contact_free_near(map, p, request.radius) {
+        return;
+    }
+    collect_blocking_segments(mesh, &access, &mut search.segment, p, request.radius, out);
 }
 
 /// Marks every triangle a disc of `radius` reaches from `start` (width test included) in

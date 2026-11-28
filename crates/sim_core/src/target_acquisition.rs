@@ -929,6 +929,26 @@ impl SimWorld {
         if reachable_current.is_some() && !outranked {
             return None;
         }
+        // Under `MovementPipeline::Horizon`, an out-of-range automatic chase with an active
+        // frontier slot keeps its valid equal-rank target unless `best` is already inside weapon
+        // reach, so Phase 5 (`frontier.rs`) owns open-arc spillover retargeting without Phase 4
+        // resetting `MovementMemory` each tick.
+        if self
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_horizon()
+            && matches!(engagement, Engagement::Acquired(_))
+            && !outranked
+            && current.is_some_and(|cur| entity.movement.slot.is_some_and(|s| s.target == cur))
+            && self
+                .entities
+                .get(&best.entity_id)
+                .is_none_or(|cand| !self.reaches_from_here(entity, arch, cand))
+        {
+            return None;
+        }
         Some(Acquisition::Engage(best.entity_id))
     }
 

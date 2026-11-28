@@ -985,7 +985,8 @@ mod tests {
         assert!(!Verdict::StaleKnownBug("B-192".to_owned()).passes());
     }
 
-    /// The fixture may mark a battle with a known bug and leaves the rest unmarked.
+    /// The fixture may mark a battle with a known bug and leaves the shipped matrix clean once
+    /// all known bugs (`B-192`) are resolved.
     #[test]
     fn the_fixture_reads_a_known_bug_marker() -> Result<(), MatchupError> {
         let matrix = Matrix::from_ron_str(MATRIX_RON)?;
@@ -994,7 +995,32 @@ mod tests {
             .iter()
             .filter_map(|b| b.known_bug.as_deref().map(|bug| (b.name.as_str(), bug)))
             .collect();
-        assert_eq!(marked, [("28_100_lings_vs_10_immortals", "B-192")]);
+        assert!(
+            marked.is_empty(),
+            "shipped matrix has no open known_bug: {marked:?}"
+        );
+
+        let sample = r#"(
+            seeds: [1],
+            spawn_jitter: 0.0,
+            battles: [(
+                name: "sample_bugged",
+                claim: "sample",
+                map_cells: 64,
+                ticks: 10,
+                known_bug: Some("B-192"),
+                blue: (squads: [], order: HoldPosition),
+                red: (squads: [], order: HoldPosition),
+                expect: (blue: (1, 1), red: (0, 0)),
+            )],
+        )"#;
+        let parsed = Matrix::from_ron_str(sample)?;
+        let sample_marked: Vec<_> = parsed
+            .battles
+            .iter()
+            .filter_map(|b| b.known_bug.as_deref().map(|bug| (b.name.as_str(), bug)))
+            .collect();
+        assert_eq!(sample_marked, [("sample_bugged", "B-192")]);
         Ok(())
     }
 
