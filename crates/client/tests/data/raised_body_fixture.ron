@@ -1,0 +1,13 @@
+// Test-only fixture configuration for raised-body visual, steady-state, render-pool and GPU
+// pixel tests (plan docs/plans/2026-11-28-raised-bubble-mist-pillar.md §6).
+//
+// The Thermal Tripod (`tripod_annihilator`) has no baked Veo media (Q0153, closed), so tests read
+// its authored `raised_body` block from `assets/catalog/units.ron` and attach it to a mobile
+// archetype with installed media inside a temporary catalog copy. This is test data, never
+// production media (charter §1.2).
+(
+    source_slug: "tripod_annihilator",
+    host_slug: "shock_golem",
+    small_slug: "brood_mite",
+    ground_attacker_slug: "rhino_beetle",
+)

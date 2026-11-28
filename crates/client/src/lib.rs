@@ -495,6 +495,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
         .add_plugins(CombatFxPlugin)
         .add_plugins(effects::EffectsPlugin)
+        .add_plugins(raised::MistPillarPlugin)
         .add_plugins(MaterialPlugin::<SmogVolumeMaterial>::default())
         .add_plugins(SmogPlugin)
         .add_plugins(battle_input::BattleInputPlugin)
@@ -902,6 +903,9 @@ fn insert_headless_resources(app: &mut App) -> Result<(), String> {
     app.init_resource::<Assets<BubbleDomeMaterial>>();
     app.init_resource::<flipbook_clock::FlipbookClock>();
     app.init_resource::<Assets<SelectionRingMaterial>>();
+    app.init_resource::<Assets<raised::MistPillarMaterial>>();
+    app.init_resource::<raised::RaisedLooks>();
+    app.init_resource::<raised::StrikePlanes>();
     app.init_resource::<Assets<CombatFxMaterial>>();
     app.init_resource::<CombatFxMaterialPool>();
     app.init_resource::<Assets<SmogVolumeMaterial>>();
@@ -962,6 +966,8 @@ fn add_headless_systems(app: &mut App) {
     app.add_systems(
         Startup,
         (
+            raised::sync_raised_looks,
+            raised::sync_strike_planes,
             setup_bubble_assets_system,
             setup_indicator_assets_system,
             setup_vfx_assets_system,
@@ -977,6 +983,7 @@ fn add_headless_systems(app: &mut App) {
         (
             camera_control_system,
             update_indicators_system,
+            raised::update_pillars_system,
             update_projectiles_system,
             update_beams_system,
             update_melee_slashes_system,

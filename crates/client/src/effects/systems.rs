@@ -492,7 +492,7 @@ pub fn replaces_shatter(
     tables.is_some_and(|tables| tables.death(unit_type).is_some())
 }
 
-/// Raised-body and strike-plane resources plus live bubble ripple state read by
+/// Raised-body and strike-plane resources plus live bubble ripple and lean state read by
 /// [`spawn_effects_from_events`].
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct RaisedStrikeContext<'w, 's> {
@@ -506,8 +506,40 @@ pub struct RaisedStrikeContext<'w, 's> {
             &'static crate::scene_controller::LiveBattleBubble,
             Option<&'static crate::bubble_shader::BubbleInstance>,
             &'static mut crate::raised::FootRippleState,
+            Option<&'static crate::raised::RaisedPillarState>,
         ),
     >,
+}
+
+/// Returns the live leaned foot offset `[dx, dy]` of `target` from [`RaisedPillarState`], or
+/// `[0.0, 0.0]` when the target has no live pillar state.
+fn live_foot_lean(
+    target: sim_types::EntityId,
+    render_entities: Option<&crate::render_pool::RenderEntityMap>,
+    ripples: &Query<
+        '_,
+        '_,
+        (
+            &'static crate::scene_controller::LiveBattleBubble,
+            Option<&'static crate::bubble_shader::BubbleInstance>,
+            &'static mut crate::raised::FootRippleState,
+            Option<&'static crate::raised::RaisedPillarState>,
+        ),
+    >,
+) -> [f32; 2] {
+    if let Some(map) = render_entities.filter(|map| !map.is_empty()) {
+        return map
+            .get(target)
+            .and_then(|entity| ripples.get(entity).ok())
+            .and_then(|(_, _, _, pillar)| pillar.map(crate::raised::RaisedPillarState::foot_lean))
+            .unwrap_or([0.0, 0.0]);
+    }
+    for (live, _, _, pillar) in ripples.iter() {
+        if live.entity_id == target {
+            return pillar.map_or([0.0, 0.0], crate::raised::RaisedPillarState::foot_lean);
+        }
+    }
+    [0.0, 0.0]
 }
 
 /// Records a foot-hit ripple on the live bubble entity struck by `event` when it hits a raised
@@ -526,6 +558,7 @@ fn record_foot_hit(
             &'static crate::scene_controller::LiveBattleBubble,
             Option<&'static crate::bubble_shader::BubbleInstance>,
             &'static mut crate::raised::FootRippleState,
+            Option<&'static crate::raised::RaisedPillarState>,
         ),
     >,
     presented: &[sim_types::BubbleRenderInstance],
@@ -548,7 +581,7 @@ fn record_foot_hit(
     };
     if let Some(map) = render_entities.filter(|map| !map.is_empty()) {
         if let Some(entity) = map.get(ends.target) {
-            if let Ok((_, bubble, mut ripple)) = ripples.get_mut(entity) {
+            if let Ok((_, bubble, mut ripple, _)) = ripples.get_mut(entity) {
                 if unit_type_of(bubble).is_some_and(|unit_type| looks.is_raised(unit_type)) {
                     ripple.record_hit(battle_time);
                 }
@@ -556,7 +589,7 @@ fn record_foot_hit(
         }
         return;
     }
-    for (live, bubble, mut ripple) in ripples.iter_mut() {
+    for (live, bubble, mut ripple, _) in ripples.iter_mut() {
         if live.entity_id != ends.target {
             continue;
         }
@@ -596,13 +629,22 @@ fn dispatch_combat_event(
     previous: Option<&[sim_types::BubbleRenderInstance]>,
     looks: Option<&crate::raised::RaisedLooks>,
     planes: Option<&crate::raised::StrikePlanes>,
+    foot_lean_of: impl FnMut(sim_types::EntityId) -> [f32; 2],
     view: Option<Vec3>,
     now: f64,
     delta: f64,
     battle_now: f64,
 ) {
-    let (event, struck_radius) =
-        super::struck::on_bubbles_with_raised(event, struck, presented, previous, looks, planes, view);
+    let (event, struck_radius) = super::struck::on_bubbles_with_raised_lean(
+        event,
+        struck,
+        presented,
+        previous,
+        looks,
+        planes,
+        view,
+        foot_lean_of,
+    );
     let shot = travel_request(&event, tables, catalog);
     let held = beams.as_deref_mut().is_some_and(|beams| {
         let mut context = super::beams::BeamContext {
@@ -733,6 +775,7 @@ pub fn spawn_effects_from_events(
             &mut raised.ripples,
             presented,
         );
+        let render_entities = raised.render_entities.as_deref();
         dispatch_combat_event(
             &event.0,
             &catalog,
@@ -746,6 +789,7 @@ pub fn spawn_effects_from_events(
             previous,
             looks,
             planes,
+            |target| live_foot_lean(target, render_entities, &raised.ripples),
             view,
             now,
             delta,

@@ -56,7 +56,7 @@ use crate::battle_pipeline::fog::{presence_of, BattleFog, Presence};
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_shader::FlipbookRegistry;
 use crate::bubble_shader::{
-    sync_bubble_shell, BubbleDomeMaterial, BubbleInstance, ShellUniformGpu,
+    sync_bubble_stance_shell, BubbleDomeMaterial, BubbleInstance, ShellUniformGpu,
 };
 use crate::scene_controller::LiveBattleBubble;
 use bevy::ecs::component::ComponentId;
@@ -838,6 +838,7 @@ impl ShellSum {
                 if soil > 0.0 { ground } else { 0.0 },
             ),
             driven: Vec4::new(1.0, self.matte, self.shadow, self.flat),
+            body: Vec4::ZERO,
         }
     }
 }
@@ -957,7 +958,7 @@ pub fn present_stances(
             commands.entity(entity).insert(track);
             shell
         };
-        sync_bubble_shell(&mut materials, &material.0, &shell);
+        sync_bubble_stance_shell(&mut materials, &material.0, &shell);
         match (casts_own_shadow(&shell), unbatched) {
             (true, false) => {
                 commands.entity(entity).insert(NoAutomaticBatching);

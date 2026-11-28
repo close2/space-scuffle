@@ -78,6 +78,7 @@ use client::effects::systems::{EffectCatalogSource, EffectLightPool};
 use client::flipbook_clock::{battle_uniform, FlipbookClock, FlipbookPhase};
 use client::indicators::SelectionRingMaterial;
 use client::player_presentation::PlayerStyle;
+use client::raised::MistPillarMaterial;
 use client::runtime_battle::{MapPresentation, SKIRMISH_SCENARIO};
 use client::smog::SmogVolumeMaterial;
 use client::terrain::material::TerrainMaterial;
@@ -112,6 +113,13 @@ mod attack_snapshot_stage;
 )]
 #[path = "support/unit_cycling.rs"]
 mod unit_cycling;
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/raised_fixture.rs"]
+mod raised_fixture;
 
 use client::battle_hud::attack_snapshots::{AttackSnapshotBubble, AttackSnapshotPool};
 
@@ -261,6 +269,7 @@ macro_rules! watched_assets {
 watched_assets!(
     BubbleDomeMaterial,
     SelectionRingMaterial,
+    MistPillarMaterial,
     StandardMaterial,
     CombatFxMaterial,
     SmogVolumeMaterial,
@@ -2494,5 +2503,170 @@ fn the_minimap_keeps_its_buffers_through_ticks_selection_and_a_pan() {
         moved(&buffers, &retained_buffers(harness.app.world())),
         Vec::new(),
         "retained buffers that moved or grew"
+    );
+}
+
+/// S-1 (plan `2026-11-28-raised-bubble-mist-pillar` §6.3):
+/// 1. A standing raised unit writes no `MistPillarMaterial` after its first frame.
+/// 2. With two raised units walking, attacking and taking foot hits for 300 frames, no asset,
+///    entity or retained buffer is added or removed.
+#[test]
+fn raised_units_steady_state_and_standing_pillar_writes_nothing() {
+    let (temp_root, ids) = raised_fixture::stage_raised_assets_root(&battle_harness::assets())
+        .expect("stage raised assets root");
+    let mut harness = Harness::boot_root(
+        temp_root.path(),
+        ClientMode::LiveBattle,
+        client::runtime_battle::DEFAULT_BATTLE_SCENARIO,
+    );
+    settle(&mut harness, true);
+    unit_cycling::kill_mobile_units(harness.world_mut());
+    harness.resume();
+    run_ticks(&mut harness, 2);
+    harness.pause();
+
+    let centre = unit_cycling::map_centre(harness.world());
+    let spot = Vec2::new(centre.x.to_f32(), centre.y.to_f32());
+    let first = harness
+        .world_mut()
+        .spawn_unit(ids.host, LOCAL_PLAYER, battle_harness::sim_position(spot))
+        .expect("spawn standing raised unit");
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&first)
+        .expect("first unit")
+        .hp = sim_types::SimScalar::from_num(5000.0);
+    harness.resume();
+    run_ticks(&mut harness, 4);
+    harness.pause();
+
+    // Standing raised unit: after its first frame, running frames write zero pillar uniforms.
+    reset(&mut harness);
+    harness.resume();
+    harness.step(60);
+    harness.pause();
+    let pillar_mods = tallies(&harness).count(
+        type_name::<Assets<MistPillarMaterial>>(),
+        EventKind::Modified,
+    );
+    assert_eq!(
+        pillar_mods, 0,
+        "standing raised unit wrote MistPillarMaterial {pillar_mods} times after its first frame"
+    );
+    assert_eq!(
+        tallies(&harness).count(type_name::<Assets<MistPillarMaterial>>(), EventKind::Added),
+        0
+    );
+
+    // Two raised units walking, attacking and taking foot hits for 300 frames.
+    let enemy = sim_types::PlayerId(1);
+    let second = harness
+        .world_mut()
+        .spawn_unit(
+            ids.host,
+            enemy,
+            battle_harness::sim_position(spot + Vec2::new(4.5, 0.0)),
+        )
+        .expect("spawn second raised unit");
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&second)
+        .expect("second unit")
+        .hp = sim_types::SimScalar::from_num(5000.0);
+    // Ground-only attackers beside each raised unit so both take foot hits.
+    for (owner, offset) in [
+        (enemy, Vec2::new(1.2, 0.0)),
+        (LOCAL_PLAYER, Vec2::new(3.3, 0.0)),
+    ] {
+        let atk = harness
+            .world_mut()
+            .spawn_unit(
+                ids.ground_attacker,
+                owner,
+                battle_harness::sim_position(spot + offset),
+            )
+            .expect("spawn ground attacker");
+        harness
+            .world_mut()
+            .entities
+            .get_mut(&atk)
+            .expect("ground attacker")
+            .hp = sim_types::SimScalar::from_num(5000.0);
+    }
+    let _ = harness
+        .world_mut()
+        .entities
+        .get_mut(&first)
+        .expect("first unit")
+        .issue_order(
+            sim_types::UnitOrder::AttackMove {
+                target: battle_harness::sim_position(spot + Vec2::new(4.5, 0.0)),
+            },
+            false,
+        );
+    let _ = harness
+        .world_mut()
+        .entities
+        .get_mut(&second)
+        .expect("second unit")
+        .issue_order(
+            sim_types::UnitOrder::AttackMove {
+                target: battle_harness::sim_position(spot),
+            },
+            false,
+        );
+
+    harness.resume();
+    harness.step(30);
+    let entities_before = census(&harness);
+    let buffers_before = retained_buffers(harness.app.world());
+    reset(&mut harness);
+
+    for step in 0..300 {
+        if step % 100 == 50 {
+            let dir = if (step / 100) % 2 == 0 { -2.0 } else { 2.0 };
+            let _ = harness
+                .world_mut()
+                .entities
+                .get_mut(&first)
+                .expect("first unit")
+                .issue_order(
+                    sim_types::UnitOrder::AttackMove {
+                        target: battle_harness::sim_position(spot + Vec2::new(dir, 0.0)),
+                    },
+                    false,
+                );
+        }
+        harness.step(1);
+    }
+    harness.pause();
+
+    assert_eq!(
+        census(&harness),
+        entities_before,
+        "raised combat window spawned or despawned entities"
+    );
+    assert_eq!(
+        moved(&buffers_before, &retained_buffers(harness.app.world())),
+        Vec::new(),
+        "raised combat window grew or moved a retained buffer"
+    );
+    for asset in watched() {
+        assert_eq!(
+            tallies(&harness).count(asset, EventKind::Added),
+            0,
+            "{asset} added during raised combat steady state"
+        );
+        assert_eq!(
+            tallies(&harness).count(asset, EventKind::Removed),
+            0,
+            "{asset} removed during raised combat steady state"
+        );
+    }
+    assert!(
+        tallies(&harness).combat_events > 0,
+        "raised units and ground attackers must engage during the 300-frame window"
     );
 }

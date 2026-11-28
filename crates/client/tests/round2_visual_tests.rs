@@ -38,8 +38,8 @@ mod shader_ir;
 use asset_baker::FlipbookAtlasMeta;
 use bevy::prelude::*;
 use client::bubble_shader::{
-    BubbleUniformGpu, DEFAULT_FEATURE_FLAGS, FLAG_ATTACK_APERTURE, FLAG_CLOAKED, FLAG_CRACKS,
-    FLAG_CRT_GLITCH, FLAG_FACING_STRIPE, FLAG_FRAME_BLEND, FLAG_FRESNEL, FLAG_GLARE,
+    BubbleUniformGpu, ShellUniformGpu, DEFAULT_FEATURE_FLAGS, FLAG_ATTACK_APERTURE, FLAG_CLOAKED,
+    FLAG_CRACKS, FLAG_CRT_GLITCH, FLAG_FACING_STRIPE, FLAG_FRAME_BLEND, FLAG_FRESNEL, FLAG_GLARE,
     FLAG_INNER_WARP, FLAG_SELECTED, FLAG_SPEED_BOOSTED,
 };
 use client::camera::RtsCamera;
@@ -47,6 +47,7 @@ use client::indicators::{
     AirShadowMarker, AirTetherMarker, GroundRingMarker, SelectionRingMaterial,
     SelectionRingUniformGpu,
 };
+use client::raised::MistPillarUniformGpu;
 use client::resolve_assets_dir;
 use client::selection::ray_sphere_intersect;
 use client::vfx::{CombatFxMaterial, CombatFxUniformGpu};
@@ -102,7 +103,9 @@ fn test_every_shipped_shader_composes_and_validates_in_every_variant() {
     let files = shipped_shader_files();
     for required in [
         "bubble_dome.wgsl",
+        "bubble_shadow.wgsl",
         "combat_fx.wgsl",
+        "mist_pillar.wgsl",
         "selection_ring.wgsl",
         "smog_volume.wgsl",
         "terrain.wgsl",
@@ -211,6 +214,42 @@ fn test_shader_wgsl_syntax_and_uniform_alignment() {
     // Verify memory layout exactly equals 192 bytes and 16-byte alignment
     assert_eq!(size_of::<BubbleUniformGpu>(), 192);
     assert_eq!(align_of::<BubbleUniformGpu>(), 16);
+}
+
+#[test]
+fn test_mist_pillar_and_shell_uniform_naga_reflection() {
+    let pillar_shader = production_module("mist_pillar.wgsl");
+    assert_eq!(
+        pillar_shader.uniform_struct_at(2, 0),
+        (
+            "MistPillarUniform".to_owned(),
+            size_of::<MistPillarUniformGpu>()
+        )
+    );
+    assert_eq!(size_of::<MistPillarUniformGpu>(), 448);
+    assert_eq!(align_of::<MistPillarUniformGpu>(), 16);
+    let _ = pillar_shader.entry_point(ShaderStage::Vertex, "vertex");
+    let _ = pillar_shader.entry_point(ShaderStage::Fragment, "fragment");
+
+    let dome_shader = production_module("bubble_dome.wgsl");
+    assert_eq!(
+        dome_shader.uniform_struct_at(2, 4),
+        ("ShellUniform".to_owned(), size_of::<ShellUniformGpu>())
+    );
+    assert_eq!(size_of::<ShellUniformGpu>(), 80);
+    assert_eq!(align_of::<ShellUniformGpu>(), 16);
+    let dome_fragment = dome_shader.entry_point(ShaderStage::Fragment, "fragment");
+    assert!(
+        dome_shader.calls(dome_fragment, "lower_glass_hit_glow"),
+        "bubble_dome.wgsl fragment must call lower_glass_hit_glow"
+    );
+
+    let shadow_shader = production_module("bubble_shadow.wgsl");
+    assert_eq!(
+        shadow_shader.uniform_struct_at(2, 4),
+        ("ShellUniform".to_owned(), size_of::<ShellUniformGpu>())
+    );
+    let _ = shadow_shader.entry_point(ShaderStage::Vertex, "vertex");
 }
 
 /// A Rust flag that no fragment code reads is a material option with no visual effect.

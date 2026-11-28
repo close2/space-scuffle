@@ -721,6 +721,7 @@ type BattleBubbleData = (
     &'static MeshMaterial3d<BubbleDomeMaterial>,
     &'static mut FlipbookPhase,
     &'static mut crate::raised::FootRippleState,
+    &'static mut crate::raised::RaisedPillarState,
 );
 
 type LiveBattleQuery<'w, 's> = Query<'w, 's, BattleBubbleData, With<LiveBattleBubble>>;
@@ -754,6 +755,7 @@ type LiveBattleItem<'a> = (
     &'a MeshMaterial3d<BubbleDomeMaterial>,
     Mut<'a, FlipbookPhase>,
     Mut<'a, crate::raised::FootRippleState>,
+    Mut<'a, crate::raised::RaisedPillarState>,
 );
 
 /// Shared meshes and material stores a synchronizer needs to spawn or restyle a bubble.
@@ -768,6 +770,7 @@ pub struct BubbleSceneAssets<'w> {
     materials: ResMut<'w, Assets<StandardMaterial>>,
     bubble_materials: ResMut<'w, Assets<BubbleDomeMaterial>>,
     ring_materials: ResMut<'w, Assets<SelectionRingMaterial>>,
+    pillar_materials: Option<ResMut<'w, Assets<crate::raised::MistPillarMaterial>>>,
 }
 
 impl BubbleSceneAssets<'_> {
@@ -780,7 +783,8 @@ impl BubbleSceneAssets<'_> {
         }
     }
 
-    /// Spawns one bubble with its own material and indicators, and returns its entity.
+    /// Spawns one bubble with its own material, indicators, and hidden/active mist pillar
+    /// proxies, and returns its entity.
     ///
     /// `translation` is in Bevy world space, `instance.radius` scales the unit mesh, and
     /// `components` carries the scene's own markers and any extra components.
@@ -815,6 +819,22 @@ impl BubbleSceneAssets<'_> {
             style,
             self.raised_looks.as_deref(),
         );
+        if let Some(pillar_materials) = self.pillar_materials.as_deref_mut() {
+            let pillar_pose = crate::raised::PillarPose::of(
+                instance,
+                style,
+                self.raised_looks
+                    .as_deref()
+                    .and_then(|looks| looks.get(instance.unit_type)),
+            );
+            crate::raised::attach_pillar_children(
+                commands,
+                entity,
+                &self.indicator_assets.pillar_cylinder_mesh,
+                pillar_materials,
+                &pillar_pose,
+            );
+        }
         entity
     }
 }
@@ -909,7 +929,7 @@ fn update_live_instance(
     frame: LiveBubbleFrame<'_>,
     assets: &mut BubbleSceneAssets<'_>,
 ) {
-    let (_, mut transform, mut bubble, mut mesh, material, mut phase, _) = item;
+    let (_, mut transform, mut bubble, mut mesh, material, mut phase, _, _) = item;
     phase.set_if_neq(frame.phase);
     sync_bubble_material(
         &mut assets.bubble_materials,
@@ -952,7 +972,12 @@ fn spawn_live_instance(
         &instance,
         material,
         frame.translation,
-        (marker, frame.phase, crate::raised::FootRippleState::default()),
+        (
+            marker,
+            frame.phase,
+            crate::raised::FootRippleState::default(),
+            crate::raised::RaisedPillarState::default(),
+        ),
         style,
     )
 }
@@ -974,12 +999,14 @@ fn reuse_live_instance(
     frame: &LiveBubbleFrame<'_>,
     style: crate::player_presentation::PlayerStyle,
 ) {
-    let (entity, mut transform, mut bubble, mut mesh, material, mut phase, mut ripple) = item;
+    let (entity, mut transform, mut bubble, mut mesh, material, mut phase, mut ripple, mut pillar) =
+        item;
     let instance = BubbleRenderInstance {
         selected: frame.selected,
         ..frame.instance.clone()
     };
     ripple.reset();
+    pillar.reset();
     phase.set_if_neq(frame.phase);
     transform.set_if_neq(
         Transform::from_translation(frame.translation).with_scale(Vec3::splat(instance.radius)),
@@ -995,6 +1022,7 @@ fn reuse_live_instance(
             &IndicatorPose::of(&instance, style, assets.raised_looks.as_deref()),
             &mut assets.materials,
             &mut assets.ring_materials,
+            assets.pillar_materials.as_deref_mut(),
         );
     }
     let marker = LiveBattleBubble {

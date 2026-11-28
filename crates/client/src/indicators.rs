@@ -29,7 +29,10 @@
 
 use crate::bubble_shader::BubbleInstance;
 use crate::lab_ui::LabState;
-use crate::raised::RaisedLooks;
+use crate::raised::{
+    sync_pillar_child, MistPillarColumnMarker, MistPillarMaterial, MistPillarSheetMarker,
+    PillarPose, RaisedLooks,
+};
 use crate::render_pool::ParkedBattleBubble;
 use crate::scene_controller::LiveBattleBubble;
 use bevy::ecs::system::SystemParam;
@@ -139,6 +142,8 @@ pub struct IndicatorAssets {
     pub tether_line_mesh: Handle<Mesh>,
     /// Baseplate grid mesh for building domes.
     pub baseplate_mesh: Handle<Mesh>,
+    /// Shared unit cylinder mesh (`r = 1, h = 1`) for mist pillar column and ground-sheet proxies.
+    pub pillar_cylinder_mesh: Handle<Mesh>,
     // Overhead UI meshes
     /// Overhead bar background dark border quad.
     pub bar_bg_mesh: Handle<Mesh>,
@@ -209,6 +214,7 @@ pub fn setup_indicator_assets_system(
         shadow_disc_mesh: meshes.add(Cylinder::new(0.9, 0.02)),
         tether_line_mesh: meshes.add(Cylinder::new(0.02, 1.0)),
         baseplate_mesh: meshes.add(Cuboid::new(2.4, 0.1, 2.4)),
+        pillar_cylinder_mesh: meshes.add(Cylinder::new(1.0, 1.0)),
         bar_bg_mesh: meshes.add(Cuboid::new(1.04, 0.14, 0.02)),
         hp_bar_mesh: meshes.add(Cuboid::new(1.0, 0.07, 0.03)),
         shield_bar_mesh: meshes.add(Cuboid::new(1.0, 0.04, 0.03)),
@@ -358,6 +364,8 @@ pub struct IndicatorPose {
     pub tether_visibility: Visibility,
     /// The owner's colour, of the tether's team material.
     pub team_color: Color,
+    /// Initial pose and uniforms of the mist pillar's column and ground-sheet proxies.
+    pub pillar: PillarPose,
 }
 
 impl IndicatorPose {
@@ -375,6 +383,11 @@ impl IndicatorPose {
             Visibility::Hidden
         };
         let air = AirPose::of(instance, looks);
+        let pillar = PillarPose::of(
+            instance,
+            style,
+            looks.and_then(|looks| looks.get(instance.unit_type)),
+        );
         let inv_r = 1.0 / instance.radius.max(MIN_INDICATOR_RADIUS);
         Self {
             ring: Transform::from_xyz(0.0, ground_y_offset, 0.0)
@@ -395,6 +408,7 @@ impl IndicatorPose {
             shadow_visibility: air.shadow_visibility,
             tether_visibility: air.tether_visibility,
             team_color: style.color(),
+            pillar,
         }
     }
 }
@@ -459,6 +473,9 @@ pub fn attach_bubble_indicators_with_looks(
         base_color: Color::srgba(0.0, 0.0, 0.0, 0.6),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
+        // Sort the ground contact shadow before mist sheets/columns (`0.0` / `-1.5`) so it
+        // darkens terrain beneath the pillar without cutting across the mist above it.
+        depth_bias: -5.0,
         ..default()
     });
     let ring_mat_handle = ring_materials.add(SelectionRingMaterial {
@@ -540,11 +557,44 @@ type IndicatorPart = (
 /// `2026-11-29-render-entity-pool` D-5). Its query reaches indicator entities only: never a live
 /// or parked bubble, whose components the live synchroniser writes through its own queries.
 #[derive(SystemParam)]
+#[expect(
+    clippy::type_complexity,
+    reason = "a Bevy query declares its whole data access in one type"
+)]
 pub struct IndicatorWriter<'w, 's> {
     /// The shared indicator meshes and materials.
     assets: Res<'w, IndicatorAssets>,
     /// Indicator children and grandchildren.
-    parts: Query<'w, 's, IndicatorPart, (Without<LiveBattleBubble>, Without<ParkedBattleBubble>)>,
+    parts: Query<
+        'w,
+        's,
+        IndicatorPart,
+        (
+            Without<LiveBattleBubble>,
+            Without<ParkedBattleBubble>,
+            Without<MistPillarColumnMarker>,
+            Without<MistPillarSheetMarker>,
+        ),
+    >,
+    /// Mist pillar proxy children (disjoint from `parts`, live bubbles, and parked bubbles).
+    pillar_parts: Query<
+        'w,
+        's,
+        (
+            &'static mut Transform,
+            &'static mut Visibility,
+            &'static MeshMaterial3d<MistPillarMaterial>,
+        ),
+        (
+            Or<(With<MistPillarColumnMarker>, With<MistPillarSheetMarker>)>,
+            Without<LiveBattleBubble>,
+            Without<ParkedBattleBubble>,
+        ),
+    >,
+    /// Marker check for column vs. sheet child entities.
+    is_column: Query<'w, 's, (), With<MistPillarColumnMarker>>,
+    /// Marker check for sheet child entities.
+    is_sheet: Query<'w, 's, (), With<MistPillarSheetMarker>>,
 }
 
 /// Sets `value` to `target` only if it differs, so an equal write flags no change.
@@ -564,6 +614,7 @@ impl IndicatorWriter<'_, '_> {
         pose: &IndicatorPose,
         materials: &mut Assets<StandardMaterial>,
         ring_materials: &mut Assets<SelectionRingMaterial>,
+        mut pillar_materials: Option<&mut Assets<MistPillarMaterial>>,
     ) {
         for &child in children {
             let mut bar_children = [None; 3];
@@ -597,6 +648,26 @@ impl IndicatorWriter<'_, '_> {
                     .zip(grandchildren.into_iter().flatten())
                 {
                     *slot = Some(*grandchild);
+                }
+            } else if let Some(pillar_mats) = pillar_materials.as_deref_mut() {
+                if self.is_column.contains(child) {
+                    sync_pillar_child(
+                        &mut self.pillar_parts,
+                        pillar_mats,
+                        child,
+                        pose.pillar.column,
+                        pose.pillar.visibility,
+                        Some(pose.pillar.column_uniform),
+                    );
+                } else if self.is_sheet.contains(child) {
+                    sync_pillar_child(
+                        &mut self.pillar_parts,
+                        pillar_mats,
+                        child,
+                        pose.pillar.sheet,
+                        pose.pillar.visibility,
+                        Some(pose.pillar.sheet_uniform),
+                    );
                 }
             }
             for grandchild in bar_children.into_iter().flatten() {
