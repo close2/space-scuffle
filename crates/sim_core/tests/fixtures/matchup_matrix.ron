@@ -627,8 +627,10 @@
     // liberty AbilData:3808-3824: two at the start, one rebuilt per 45 ticks), thrown along
     // BroodLordWeaponRight (MoverData:44-69, 13 ticks of flight here), each landing as a
     // Broodling that turns the held roach (BroodlingEscortImpactA, EffectData:2684-2692); plan
-    // 2026-11-28-broodlings WP2 to WP4 (B-21, B-232, B-233). The roach dies on tick 163 to 167 of
-    // 400 (evidence docs/evidence/2026-11-28-broodlings.md); the outcome never moved.
+    // 2026-11-28-broodlings WP2 to WP4 (B-21, B-232, B-233). The roach dies on tick 166 to 170 of
+    // 400 since the escorts fly their throw and land beside the roach, never inside it (plan
+    // 2026-11-27-missile-throws-and-escorts WP2a and WP5, B-236; evidence
+    // docs/evidence/2026-11-27-missile-throws-and-escorts.md); the outcome never moved.
     (
         name: "20_brood_lord_vs_roach",
         claim: "A ground-only roach cannot answer a brood lord",

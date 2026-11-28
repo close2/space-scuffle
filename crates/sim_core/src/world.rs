@@ -28,7 +28,7 @@ mod commands;
 pub mod death_spawns;
 pub(crate) mod presentation;
 pub(crate) mod snapshot;
-mod spawns;
+pub(crate) mod spawns;
 pub mod tracked_targets;
 mod upgrade_stats;
 pub(crate) mod upkeep;
