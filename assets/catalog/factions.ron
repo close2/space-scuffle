@@ -34,6 +34,13 @@
             accent_srgb: (255, 120, 40),
             lore: "Bioluminescent predators, armoured beetles and corrosive bio-acid.",
         ),
+        (
+            faction_id: 4,
+            slug: "clockwork_artificers",
+            display_name: "Clockwork Artificers",
+            accent_srgb: (215, 165, 70),
+            lore: "Da Vinci wooden-and-brass ornithopters, wheeled war-wagons, steam-golems and star-fort bastions.",
+        ),
     ],
     weapon_classes: [
         (class_id: 0, slug: "directorate_infantry_weapons", faction: "automaton_directorate", display_name: "Infantry Weapons"),
@@ -44,6 +51,9 @@
         (class_id: 5, slug: "swarm_melee_attacks", faction: "sylvan_swarm", display_name: "Melee Attacks"),
         (class_id: 6, slug: "swarm_missile_attacks", faction: "sylvan_swarm", display_name: "Missile Attacks"),
         (class_id: 7, slug: "swarm_flyer_attacks", faction: "sylvan_swarm", display_name: "Flyer Attacks"),
+        (class_id: 11, slug: "artificer_infantry_weapons", faction: "clockwork_artificers", display_name: "Infantry Weapons"),
+        (class_id: 12, slug: "artificer_vehicle_weapons", faction: "clockwork_artificers", display_name: "Vehicle Weapons"),
+        (class_id: 13, slug: "artificer_ship_weapons", faction: "clockwork_artificers", display_name: "Ship Weapons"),
     ],
     armor_classes: [
         (class_id: 0, slug: "directorate_infantry_armor", faction: "automaton_directorate", display_name: "Infantry Armor"),
@@ -52,5 +62,7 @@
         (class_id: 3, slug: "enclave_air_armor", faction: "cosmic_enclave", display_name: "Air Armor"),
         (class_id: 4, slug: "swarm_ground_carapace", faction: "sylvan_swarm", display_name: "Ground Carapace"),
         (class_id: 5, slug: "swarm_flyer_carapace", faction: "sylvan_swarm", display_name: "Flyer Carapace"),
+        (class_id: 8, slug: "artificer_infantry_armor", faction: "clockwork_artificers", display_name: "Infantry Armor"),
+        (class_id: 9, slug: "artificer_vehicle_plating", faction: "clockwork_artificers", display_name: "Vehicle Plating"),
     ],
 )

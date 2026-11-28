@@ -50,5 +50,17 @@
             ],
             starting_resources: Some((minerals: 50, gas: 0)),
         ),
+        (
+            slug: "standard_clockwork_artificers",
+            display_name: "Clockwork Artificers — standard start",
+            town_hall: "artificer_guildhall",
+            units: [
+                (
+                    slug: "artificer_tinker",
+                    count: 6,
+                ),
+            ],
+            starting_resources: Some((minerals: 50, gas: 0)),
+        ),
     ],
 )
