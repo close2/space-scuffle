@@ -574,6 +574,7 @@ fn lab_request(
         bound: subject.bound,
         line,
         delay,
+        clip: false,
     })
 }
 

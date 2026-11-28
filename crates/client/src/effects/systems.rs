@@ -236,6 +236,7 @@ pub fn spawn_request_struck(
                 ),
             line: None,
             delay,
+            clip: false,
         })
     };
     match event {
@@ -278,6 +279,7 @@ pub fn spawn_request_struck(
                 bound,
                 line: world_line,
                 delay: 0.0,
+                clip: false,
             })
         }
         // An instant shot's impact waits for its slug to arrive (review 1, E1-1).
@@ -314,6 +316,7 @@ pub fn spawn_request_struck(
                 .with(Binding::UnitHeight, *radius * 2.0),
             line: None,
             delay: 0.0,
+            clip: false,
         }),
         // A spell missile's impact is the impact of its ability's missile look, laid by
         // `effects::areas::lay_spell_impact`, not by a weapon's tables: it asks for no weapon
@@ -386,6 +389,7 @@ pub fn travel_request(
             .with(Binding::FlightTime, flight),
         line: Some(WorldLine::whole(from, to)),
         delay: 0.0,
+        clip: false,
     })
 }
 
@@ -672,6 +676,7 @@ pub fn trail_request(
         bound: BoundValues::default().with(Binding::UnitRadius, bubble.radius),
         line: None,
         delay: 0.0,
+        clip: false,
     })
 }
 

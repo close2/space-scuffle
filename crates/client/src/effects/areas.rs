@@ -419,6 +419,7 @@ fn keep_area(looks: &mut AreaLooks, area: &AreaView, sight: AreaSight, keep: &mu
                 bound,
                 line: None,
                 delay: 0.0,
+                clip: false,
             };
             let Some(handle) = keep.runtime.hold(keep.catalog, &request, keep.now, !fresh) else {
                 return;
@@ -472,6 +473,7 @@ fn lay(
         bound,
         line: None,
         delay: 0.0,
+        clip: false,
     };
     if let Some(laid) = keep.runtime.spawn(keep.catalog, &request, keep.now) {
         slot.children[slot.next_child] = Some(laid);
@@ -537,6 +539,7 @@ fn keep_link(
                 bound,
                 line: Some(line),
                 delay: 0.0,
+                clip: false,
             };
             if let Some(handle) = keep.runtime.hold(keep.catalog, &request, keep.now, false) {
                 looks.links.insert(
@@ -782,6 +785,7 @@ pub fn keep_missiles_seen(
                     bound: BoundValues::default(),
                     line: None,
                     delay: 0.0,
+                    clip: false,
                 };
                 let Some(handle) = keep.runtime.hold(keep.catalog, &request, keep.now, false)
                 else {
@@ -832,6 +836,7 @@ fn shed(id: u32, effect: EffectId, anchor: Vec3, clip: LineClip, keep: &mut Keep
         bound: BoundValues::default(),
         line: None,
         delay: 0.0,
+        clip: false,
     };
     if let Some(laid) = keep.runtime.spawn(keep.catalog, &request, keep.now) {
         keep.runtime.set_fog_clip(laid, clip);
@@ -897,6 +902,7 @@ pub fn lay_spell_impact_seen(
             .with(Binding::AreaRemaining, extent.seconds),
         line: None,
         delay: 0.0,
+        clip: false,
     };
     let handle = keep.runtime.spawn(keep.catalog, &request, keep.now)?;
     keep.runtime.set_fog_clip(handle, clip);

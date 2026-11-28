@@ -85,6 +85,8 @@ pub struct EffectInstance {
     /// What its line gives every instance alike, kept in step with `line` (plan
     /// `2026-11-19-retained-effect-instances` D-3).
     pub line_frame: LineFrame,
+    /// Whether this instance's unit shows its own mode clip (`when_clip` filtering).
+    pub clip: bool,
     /// The decal slots its unended decal layers held at the last recount, and until when that
     /// count holds ([`MarksCache`]).
     pub marks: MarksCache,
@@ -358,6 +360,7 @@ mod tests {
             oneshot_end: 0.0,
             fog_clip: [0.0; 4],
             line_frame: LineFrame::of(None),
+            clip: false,
             marks: MarksCache::UNSET,
         }
     }

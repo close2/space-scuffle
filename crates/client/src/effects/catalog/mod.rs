@@ -248,6 +248,15 @@ pub struct ShellLook {
     pub progress: bool,
     /// The sink for a unit showing its own clip for the mode, if it differs from `sink`.
     pub clip_sink: Option<f32>,
+    /// Share flattening the sphere into a 1:1 round disc without glass optics.
+    pub flat: f32,
+    /// Flat-disc share for a unit showing its own clip for the mode, if it differs from `flat`.
+    pub clip_flat: Option<f32>,
+    /// Soil stain height for a unit showing its own clip for the mode, if it differs from `soil`.
+    pub clip_soil: Option<f32>,
+    /// Linear RGB rim light and strength for a unit showing its own clip, if it differs from
+    /// `rim`.
+    pub clip_rim: Option<Vec4>,
     /// Share of the glass's specular highlight taken away.
     pub matte: f32,
     /// Share of the unit's shadow taken away.
@@ -384,9 +393,20 @@ pub struct Layer {
     pub strength: Option<schema::StrengthDef>,
     /// The bound span of time the layer lasts, if any (see [`schema::LayerDef::lasts`]).
     pub lasts: Option<schema::Binding>,
+    /// Optional clip filter (`Some(true)` only with mode clip, `Some(false)` only without).
+    pub when_clip: Option<bool>,
 }
 
 impl Layer {
+    /// Whether this layer applies when the held effect's mode clip flag is `clip`.
+    #[must_use]
+    pub const fn matches_clip(&self, clip: bool) -> bool {
+        match self.when_clip {
+            Some(want) => want == clip,
+            None => true,
+        }
+    }
+
     /// The layer's life in seconds for an effect bound to `bound`: the value of the binding it
     /// lasts when that is positive (a projectile's `FlightTime`, plan WP11), and its `duration`
     /// otherwise.

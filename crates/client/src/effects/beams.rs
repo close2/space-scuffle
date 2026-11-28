@@ -351,6 +351,7 @@ impl HeldBeams {
                     bound: beam_bound(line),
                     line: Some(line),
                     delay: 0.0,
+                    clip: false,
                 };
                 let held = context
                     .runtime

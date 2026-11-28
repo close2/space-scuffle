@@ -638,6 +638,21 @@ pub enum BlockDef {
         /// little and stays readable (WP8 review 1, B-1). `None` uses `sink` for every unit.
         #[serde(default)]
         clip_sink: Option<f32>,
+        /// Share in [0, 1] flattening the sphere into a 1:1 round disc without glass optics when
+        /// no mode clip override applies.
+        #[serde(default)]
+        flat: f32,
+        /// Flat-disc share in [0, 1] used instead of `flat` for a unit showing its own mode clip.
+        #[serde(default)]
+        clip_flat: Option<f32>,
+        /// Soil stain height in [0, 1] used instead of `soil` for a unit showing its own mode
+        /// clip.
+        #[serde(default)]
+        clip_soil: Option<f32>,
+        /// Linear RGB outline light and strength, each in [0, 1], used instead of `rim` for a
+        /// unit showing its own mode clip.
+        #[serde(default)]
+        clip_rim: Option<(f32, f32, f32, f32)>,
         /// Share of the glass's specular highlight taken away, in [0, 1] (a highlight makes a
         /// sunk dome read as a whole ball).
         #[serde(default)]
@@ -945,6 +960,10 @@ pub struct LayerDef {
     /// a held layer cannot last a span.
     #[serde(default)]
     pub lasts: Option<Binding>,
+    /// Optional clip filter: `Some(true)` enables this layer only when the unit shows its own
+    /// mode clip, `Some(false)` only when it does not, and `None` enables it in both cases.
+    #[serde(default)]
+    pub when_clip: Option<bool>,
 }
 
 /// Default seconds a held layer takes to erode out once released.

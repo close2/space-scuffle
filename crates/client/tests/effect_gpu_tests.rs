@@ -414,6 +414,7 @@ fn spawn_effects(shot: Shot, catalog: &EffectCatalog, runtime: &mut EffectRuntim
             bound,
             line,
             delay: 0.0,
+            clip: false,
         };
         runtime
             .spawn(catalog, &request, now)

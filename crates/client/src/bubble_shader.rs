@@ -184,7 +184,8 @@ mod gpu_layout {
         /// x: 1 when effects drive this bubble's concealment look (the legacy cloak shimmer of
         /// `cloaked` is then off), else 0; y: share of the glass's specular highlight taken
         /// away; z: share of the bubble's shadow taken away (its shadow caster shrinks into the
-        /// body, `bubble_shadow.wgsl`); w: padding.
+        /// body, `bubble_shadow.wgsl`); w: share in [0, 1] flattening the sphere into a 1:1
+        /// round disc without glass optics (used for clip-driven burrowed units).
         pub driven: Vec4,
     }
 }
