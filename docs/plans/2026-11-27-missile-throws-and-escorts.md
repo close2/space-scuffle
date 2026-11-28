@@ -774,7 +774,10 @@ close B-231 (plan 2026-11-27-missile-throws-and-escorts WP6)`.
 - **The escort as the launched missile** (its slot as the launch point, A-7): the simulation launches from the
   centre; the drawn escort vanishes from its slot when thrown.
 - **Escort `Leash`, `Recall`** (broodlings plan A-7): escorts are not entities.
-- **Placement among units** (B-236): kept until Q0145; D-9's amendment path.
+- **Placement among units** (B-236): kept until Q0145; D-9's amendment path. *Carried out by WP5 under Amendment 1.
+  WP5 decision (recorded, Q0002): "placement enabled" is a search range above 0; a range of 0 is `Placement 0` (the
+  structure-death Broodlings, death-spawns plan S5) and still reads terrain only, so the death-spawn worlds Amendment 1
+  expected to move do not, and the "death spawn among units" test (DS-16) authors a positive range.*
 - **Anything in `movement/`, `steering.rs`, `movement_rules.ron` or acquisition admission** (Q0143): none needed.
 
 ---
