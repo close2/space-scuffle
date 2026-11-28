@@ -21,10 +21,13 @@
 //!   chamfer, never claim a disc that does not fit, and a full-box shape marks exactly its cells.
 //! - The mesh and the clearance field always describe the same map state, and `nav_version`
 //!   changes whenever either is rebuilt.
+//! - The diagonal cuts (plan `2026-12-02-diagonal-cliff-walkability` D-1) are built once from the
+//!   terrain, as the lane cuts are.
 //! - The lane cuts (plan `2026-11-10-group-routing`, D-2) are built once from the terrain and
 //!   kept across structure rebuilds; `K`, the most cuts any mesh edge crosses, is recomputed
 //!   with every mesh.
 
+use crate::diagonal::DiagonalCut;
 use crate::error::{MapError, Result};
 use crate::grid::{GameMap, PlacedStructure};
 use crate::navmesh::lanes::{LaneCuts, LaneWord};
@@ -343,6 +346,9 @@ pub struct Pathfinder {
     lane_cuts: LaneCuts,
     /// `K` of group-routing D-5 for the current mesh: the most cuts any of its edges crosses.
     lane_edge_bound: u32,
+    /// The map's diagonal cuts in row-major order (plan `2026-12-02-diagonal-cliff-walkability`
+    /// D-1): terrain only, so built once, as the lane cuts are.
+    diagonal_cuts: Vec<DiagonalCut>,
 }
 
 impl Pathfinder {
@@ -363,9 +369,21 @@ impl Pathfinder {
             mesh_search: MeshSearch::default(),
             lane_cuts: LaneCuts::build(map),
             lane_edge_bound: 0,
+            diagonal_cuts: (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .filter_map(|(x, y)| map.diagonal_cut(x, y))
+                .collect(),
         };
         pathfinder.recompute_clearance(map);
         pathfinder
+    }
+
+    /// The map's diagonal cuts in row-major order of their cells, as the pathfinder was built
+    /// with them (plan `2026-12-02-diagonal-cliff-walkability` D-1, §7.1). Terrain only, so they
+    /// do not change with structures; the checksum hashes them.
+    #[must_use]
+    pub fn diagonal_cuts(&self) -> &[DiagonalCut] {
+        &self.diagonal_cuts
     }
 
     /// Navigation version incremented on clearance changes.
