@@ -930,7 +930,10 @@ fn write_rows(
         let Block::Decal(_) = &layer.block else {
             continue;
         };
-        if layer.block.pool() != Pool::Decals || only.is_some_and(|only| only != layer.priority) {
+        if !layer.matches_clip(instance.clip)
+            || layer.block.pool() != Pool::Decals
+            || only.is_some_and(|only| only != layer.priority)
+        {
             continue;
         }
         let held = layer.held && instance.held;
@@ -1155,6 +1158,7 @@ mod tests {
                 control: None,
             }),
             delay: 0.0,
+            clip: false,
         }
     }
 

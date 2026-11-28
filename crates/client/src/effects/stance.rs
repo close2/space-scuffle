@@ -345,6 +345,7 @@ impl LookContext<'_> {
             bound,
             line: None,
             delay: 0.0,
+            clip: false,
         };
         self.runtime.spawn(self.catalog, &request, self.now);
     }
@@ -357,7 +358,7 @@ impl LookContext<'_> {
     }
 
     /// Keeps `slot` holding `wanted` (releasing what it held otherwise), anchored at `anchor`
-    /// with `bound`; a new look is held `settled` when asked.
+    /// with `bound` and `clip`; a new look is held `settled` when asked.
     fn keep(
         &mut self,
         slot: &mut Option<HeldLook>,
@@ -365,6 +366,7 @@ impl LookContext<'_> {
         anchor: Vec3,
         bound: BoundValues,
         settled: bool,
+        clip: bool,
     ) {
         if slot.map(|look| look.effect) != wanted {
             self.release(slot.take());
@@ -375,6 +377,7 @@ impl LookContext<'_> {
                     bound,
                     line: None,
                     delay: 0.0,
+                    clip,
                 };
                 let handle = self
                     .runtime
@@ -383,7 +386,10 @@ impl LookContext<'_> {
             });
         }
         if let Some(look) = *slot {
-            if !self.runtime.update_held(look.handle, anchor, bound) {
+            if !self
+                .runtime
+                .update_held_with_clip(look.handle, anchor, bound, clip)
+            {
                 *slot = None;
             }
         }
@@ -438,25 +444,32 @@ pub fn present_looks(
             context.release(slot.take().map(|(_, look)| look));
         }
         track.hit_seen = [false; STATUS_ORDER.len()];
-        context.keep(&mut track.cover, cover, body, unit, !track.seen);
+        context.keep(&mut track.cover, cover, body, unit, !track.seen, false);
         track.seen = false;
         return ShellUniformGpu::default();
     }
     let settled = !track.seen;
     let before = track.looks();
-    keep_morph(track, bubble, ground, unit, context);
     let in_mode = bubble.stance.mode.is_some() || bubble.stance.transition.is_some();
     track.clip = kept_clip(track.clip, clip, !in_mode && track.morph.is_some());
     let clip = track.clip;
+    keep_morph(track, bubble, ground, unit, clip, context);
     if track.morph.is_some() {
         context.release(track.stance.take());
     } else {
         let stance_settled = settled || std::mem::take(&mut track.settle_next);
         let wanted = stance_effect(context.tables, bubble);
         let bound = unit.with(Binding::ChannelProgress, 1.0);
-        context.keep(&mut track.stance, wanted, ground, bound, stance_settled);
+        context.keep(
+            &mut track.stance,
+            wanted,
+            ground,
+            bound,
+            stance_settled,
+            clip,
+        );
     }
-    context.keep(&mut track.cover, cover, body, unit, settled);
+    context.keep(&mut track.cover, cover, body, unit, settled, false);
     keep_statuses(track, bubble, (ground, body), unit, settled, context);
     keep_named_statuses(track, bubble, statuses, (ground, body), settled, context);
     track.seen = true;
@@ -514,7 +527,14 @@ fn keep_statuses(
         let wanted = status_shown(bubble, kind)
             .then(|| context.tables.status(bubble.unit_type, kind))
             .flatten();
-        context.keep(&mut track.status[index], wanted, body, bound, settled);
+        context.keep(
+            &mut track.status[index],
+            wanted,
+            body,
+            bound,
+            settled,
+            false,
+        );
         let hit = status_hit(bubble.status, kind);
         let was_hit = std::mem::replace(&mut track.hit_seen[index], hit);
         let Some(effect) = track.status[index].and_then(|look| context.catalog.effect(look.effect))
@@ -586,7 +606,7 @@ fn keep_named_statuses(
             continue;
         };
         let mut held = track.named[index].map(|(_, look)| look);
-        context.keep(&mut held, Some(effect), body, bound, settled);
+        context.keep(&mut held, Some(effect), body, bound, settled, false);
         track.named[index] = held.map(|look| (view.status, look));
         let Some(emit) = context
             .catalog
@@ -623,6 +643,7 @@ fn keep_morph(
     bubble: &BubbleRenderInstance,
     ground: Vec3,
     unit: BoundValues,
+    clip: bool,
     context: &mut LookContext<'_>,
 ) {
     if let Some(transition) = bubble.stance.transition {
@@ -643,7 +664,7 @@ fn keep_morph(
                 context.release(track.stance.take());
                 let bound = unit.with(Binding::ChannelProgress, progress_of(length));
                 let mut slot = None;
-                context.keep(&mut slot, Some(effect), ground, bound, false);
+                context.keep(&mut slot, Some(effect), ground, bound, false, clip);
                 track.morph = slot.map(|look| Morph {
                     look,
                     entering: transition.entering,
@@ -683,19 +704,21 @@ fn keep_morph(
         let bound = unit.with(Binding::ChannelProgress, morph.progress);
         if !context
             .runtime
-            .update_held(morph.look.handle, ground, bound)
+            .update_held_with_clip(morph.look.handle, ground, bound, clip)
         {
             track.morph = None;
         }
     }
 }
 
-/// The `Shell` layers of the looks held on one unit, summed: the deepest sink, veil and soil,
-/// the strongest tint and rim.
+/// The `Shell` layers of the looks held on one unit, summed: the deepest sink, flat share,
+/// veil and soil, the strongest tint and rim.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ShellSum {
     /// Share of the diameter sunk.
     pub sink: f32,
+    /// Share flattening the sphere into a 1:1 round disc without glass optics.
+    pub flat: f32,
     /// Tint colour and share.
     pub tint: Vec4,
     /// Rim colour and strength.
@@ -736,6 +759,9 @@ impl ShellSum {
             let Block::Shell(look) = &layer.block else {
                 continue;
             };
+            if !layer.matches_clip(clip) {
+                continue;
+            }
             if released && !layer.held {
                 continue;
             }
@@ -755,6 +781,9 @@ impl ShellSum {
             }
             if clip {
                 look.sink = look.clip_sink.unwrap_or(look.sink);
+                look.flat = look.clip_flat.unwrap_or(look.flat);
+                look.soil = look.clip_soil.unwrap_or(look.soil);
+                look.rim = look.clip_rim.unwrap_or(look.rim);
             }
             if released {
                 let Some(clock) = clock else {
@@ -762,6 +791,7 @@ impl ShellSum {
                 };
                 strength *= 1.0 - clock.exit;
                 look.sink = 0.0;
+                look.flat = 0.0;
                 look.soil = 0.0;
             }
             self.add_look(&look, strength);
@@ -774,6 +804,7 @@ impl ShellSum {
         self.matte = self.matte.max(look.matte * strength);
         self.shadow = self.shadow.max(look.shadow * strength);
         self.sink = self.sink.max(look.sink * strength);
+        self.flat = self.flat.max(look.flat * strength);
         self.veil = self.veil.max(look.veil * strength);
         self.soil = self.soil.max(look.soil * strength);
         if look.tint.w * strength > self.tint.w {
@@ -806,7 +837,7 @@ impl ShellSum {
                 soil,
                 if soil > 0.0 { ground } else { 0.0 },
             ),
-            driven: Vec4::new(1.0, self.matte, self.shadow, 0.0),
+            driven: Vec4::new(1.0, self.matte, self.shadow, self.flat),
         }
     }
 }
@@ -1337,6 +1368,10 @@ mod tests {
             soil: 0.0,
             progress: false,
             clip_sink: None,
+            flat: 0.0,
+            clip_flat: None,
+            clip_soil: None,
+            clip_rim: None,
             matte: 0.3,
             shadow: 0.0,
             pulse: Some(crate::effects::catalog::schema::PulseDef {
@@ -1460,6 +1495,10 @@ mod tests {
             soil: 0.4,
             progress: true,
             clip_sink: Some(0.1),
+            flat: 0.0,
+            clip_flat: Some(1.0),
+            clip_soil: Some(0.0),
+            clip_rim: Some(Vec4::ZERO),
             matte: 1.0,
             shadow: 1.0,
             pulse: None,
@@ -1472,6 +1511,10 @@ mod tests {
             soil: 0.0,
             progress: false,
             clip_sink: None,
+            flat: 0.0,
+            clip_flat: None,
+            clip_soil: None,
+            clip_rim: None,
             matte: 0.0,
             shadow: 0.6,
             pulse: None,
@@ -1507,5 +1550,75 @@ mod tests {
             0.0,
             "no ground lane without a stain"
         );
+    }
+
+    #[test]
+    fn clip_overrides_flatten_clear_soil_and_rim_and_release_zeros_flat() {
+        let (catalog, _, _) = shipped();
+        let look = ShellLook {
+            sink: 0.92,
+            tint: Vec4::new(0.055, 0.033, 0.017, 0.0),
+            rim: Vec4::new(0.40, 0.30, 0.20, 0.25),
+            veil: 0.0,
+            soil: 0.25,
+            progress: false,
+            clip_sink: Some(0.12),
+            flat: 0.0,
+            clip_flat: Some(1.0),
+            clip_soil: Some(0.0),
+            clip_rim: Some(Vec4::ZERO),
+            matte: 1.0,
+            shadow: 1.0,
+            pulse: None,
+        };
+        let mut plain = ShellSum::default();
+        plain.add_look(&look, 1.0);
+        assert!((plain.flat - 0.0).abs() < 1e-6);
+        assert!((plain.soil - 0.25).abs() < 1e-6);
+        assert!((plain.rim.w - 0.25).abs() < 1e-6);
+        assert!((plain.uniform(0.5, 0.0).driven.w - 0.0).abs() < 1e-6);
+
+        let mut clipped = ShellSum::default();
+        let mut runtime = EffectRuntime::new(&catalog);
+        let id = catalog
+            .effect_id("burrow_mound")
+            .expect("shipped burrow_mound");
+        let handle = runtime
+            .hold(
+                &catalog,
+                &SpawnRequest {
+                    effect: id,
+                    anchor: Vec3::ZERO,
+                    bound: BoundValues::default(),
+                    line: None,
+                    delay: 0.0,
+                    clip: true,
+                },
+                0.0,
+                true,
+            )
+            .expect("held");
+        let instance = runtime.held(handle).copied().expect("live held instance");
+        clipped.add(&catalog, &instance, 1.0, 1.0, false);
+        assert!((clipped.sink - 0.92).abs() < 1e-6);
+        assert!((clipped.soil - 0.25).abs() < 1e-6);
+
+        let mut with_clip = ShellSum::default();
+        with_clip.add(&catalog, &instance, 1.0, 1.0, true);
+        assert!((with_clip.sink - 0.12).abs() < 1e-6);
+
+        // Manually verify release zeroes flat along with sink and soil.
+        let mut released_sum = ShellSum::default();
+        runtime.release(handle, 1.0);
+        let released = runtime.held(handle).copied().expect("eroding");
+        let mut direct = look;
+        direct.flat = 1.0;
+        released_sum.add_look(&direct, 1.0);
+        assert!((released_sum.uniform(0.5, 0.0).driven.w - 1.0).abs() < 1e-6);
+        let mut after_release = ShellSum::default();
+        after_release.add(&catalog, &released, 1.05, 1.0, true);
+        assert_eq!(after_release.sink, 0.0);
+        assert_eq!(after_release.flat, 0.0);
+        assert_eq!(after_release.soil, 0.0);
     }
 }

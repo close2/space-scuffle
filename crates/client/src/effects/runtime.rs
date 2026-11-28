@@ -322,6 +322,8 @@ pub struct SpawnRequest {
     pub line: Option<WorldLine>,
     /// Extra delay before the effect starts, seconds (a projectile's flight).
     pub delay: f32,
+    /// Whether the unit shows its own mode clip (`when_clip` layer filtering).
+    pub clip: bool,
 }
 
 impl EffectRuntime {
@@ -446,10 +448,9 @@ impl EffectRuntime {
             line: request.line,
             seed: instance_seed(self.sequence, effect.salt),
             detail_retired_at: over_cap.then_some(birth),
-            has_detail: effect
-                .layers
-                .iter()
-                .any(|layer| layer.priority == Priority::Detail),
+            has_detail: effect.layers.iter().any(|layer| {
+                layer.matches_clip(request.clip) && layer.priority == Priority::Detail
+            }),
             fire_end: birth + f64::from(spans.fire),
             decal_end: birth + f64::from(spans.decal),
             decal_slots,
@@ -461,6 +462,7 @@ impl EffectRuntime {
             oneshot_end: birth,
             fog_clip: NO_CLIP,
             line_frame: LineFrame::of(request.line),
+            clip: request.clip,
             marks: MarksCache::UNSET,
         };
         self.place(&instance, effect.event == EventKind::Line)
@@ -555,6 +557,7 @@ impl EffectRuntime {
             oneshot_end: birth + f64::from(effect.lifetime),
             fog_clip: NO_CLIP,
             line_frame: LineFrame::of(request.line),
+            clip: request.clip,
             marks: MarksCache::UNSET,
         };
         self.place(&instance, effect.event == EventKind::Line)
@@ -571,6 +574,38 @@ impl EffectRuntime {
                 }
                 if instance.bound != bound {
                     instance.bound = bound;
+                    instance.marks.valid = false;
+                    self.table.mark(handle.index);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves the held effect `handle` to `anchor` (world space) with the values `bound` and
+    /// updates whether its unit shows its own mode clip (`clip`); a released or stale handle
+    /// does nothing. Returns whether the effect is still held.
+    pub fn update_held_with_clip(
+        &mut self,
+        handle: EffectHandle,
+        anchor: Vec3,
+        bound: BoundValues,
+        clip: bool,
+    ) -> bool {
+        match self.pool.get_mut(handle) {
+            Some(instance) if instance.held && instance.released_at.is_none() => {
+                if instance.anchor != anchor {
+                    instance.anchor = anchor;
+                    self.table.mark(handle.index);
+                }
+                if instance.bound != bound {
+                    instance.bound = bound;
+                    instance.marks.valid = false;
+                    self.table.mark(handle.index);
+                }
+                if instance.clip != clip {
+                    instance.clip = clip;
                     instance.marks.valid = false;
                     self.table.mark(handle.index);
                 }
@@ -830,6 +865,7 @@ impl EffectRuntime {
                 bound: BoundValues::default(),
                 line: None,
                 delay: 0.0,
+                clip: false,
             };
             self.spawn(catalog, &request, now);
         }
@@ -1041,7 +1077,11 @@ impl EffectRuntime {
             };
             for (index, layer) in effect.layers.iter().enumerate() {
                 let shown = only.is_none_or(|only| only == layer.priority);
-                if !matches!(layer.block, Block::Particles(_)) || layer.start > age || !shown {
+                if !layer.matches_clip(instance.clip)
+                    || !matches!(layer.block, Block::Particles(_))
+                    || layer.start > age
+                    || !shown
+                {
                     continue;
                 }
                 // Every burst of the layer fell due at or before `through`: none is due now
@@ -1232,7 +1272,10 @@ impl EffectRuntime {
                 continue;
             }
             for (layer_index, layer) in effect.layers.iter().enumerate() {
-                if layer.priority != priority || only.is_some_and(|only| only != priority) {
+                if !layer.matches_clip(instance.clip)
+                    || layer.priority != priority
+                    || only.is_some_and(|only| only != priority)
+                {
                     continue;
                 }
                 let frame = &writer.frame;
@@ -1942,7 +1985,7 @@ fn held_marks_until(
     for layer in effect
         .layers
         .iter()
-        .filter(|layer| layer.block.pool() == Pool::Decals)
+        .filter(|layer| layer.matches_clip(instance.clip) && layer.block.pool() == Pool::Decals)
     {
         if layer.held && instance.held {
             let counted = instance
@@ -1984,7 +2027,7 @@ fn held_marks(effect: &super::catalog::Effect, instance: &EffectInstance, now: f
     effect
         .layers
         .iter()
-        .filter(|layer| layer.block.pool() == Pool::Decals)
+        .filter(|layer| layer.matches_clip(instance.clip) && layer.block.pool() == Pool::Decals)
         .filter(|layer| {
             if layer.held && instance.held {
                 return instance
@@ -2029,6 +2072,9 @@ fn effect_spans(effect: &super::catalog::Effect, request: &SpawnRequest) -> Span
         held_decals: false,
     };
     for layer in &effect.layers {
+        if !layer.matches_clip(request.clip) {
+            continue;
+        }
         let end = layer.start
             + layer.span(&request.bound)
             + max_line_delay(std::slice::from_ref(layer), request.line);
@@ -3036,6 +3082,7 @@ mod tests {
             bound,
             line: None,
             delay: 0.0,
+            clip: false,
         };
         runtime.spawn(&catalog, &request, 0.0).expect("spawned");
         runtime.build_frame(&catalog, 0.0, None);
@@ -3082,6 +3129,10 @@ mod tests {
                 soil: 0.0,
                 progress: false,
                 clip_sink: None,
+                flat: 0.0,
+                clip_flat: None,
+                clip_soil: None,
+                clip_rim: None,
                 matte: 0.0,
                 shadow: 0.0,
                 pulse: None,
@@ -3104,6 +3155,7 @@ mod tests {
             exit: 0.3,
             strength,
             lasts: None,
+            when_clip: None,
         }
     }
 
@@ -3443,5 +3495,47 @@ mod tests {
             mirrored > 16 && mirrored < 48,
             "about half are mirrored: {mirrored}"
         );
+    }
+
+    #[test]
+    fn when_clip_filters_decals_and_sprites_and_updates_on_held_effects() {
+        use crate::effects::catalog::schema::Binding;
+        let mut catalog = shipped_catalog();
+        let effect = catalog.effect_id("burrow_mound").expect("burrow_mound");
+        let entry = &mut catalog.effects[usize::from(effect.0)];
+        for layer in &mut entry.layers {
+            match layer.block.pool() {
+                Pool::Decals => layer.when_clip = Some(false),
+                Pool::Sprites => layer.when_clip = Some(true),
+                _ => {}
+            }
+        }
+        let mut runtime = EffectRuntime::new(&catalog);
+        let handle = runtime
+            .hold(
+                &catalog,
+                &SpawnRequest {
+                    effect,
+                    anchor: Vec3::ZERO,
+                    bound: BoundValues::default().with(Binding::UnitRadius, 0.5),
+                    line: None,
+                    delay: 0.0,
+                    clip: true,
+                },
+                0.0,
+                true,
+            )
+            .expect("held");
+        runtime.build_frame(&catalog, 0.1, None);
+        assert_eq!(runtime.current_decals(&catalog).len(), 0, "decal skipped");
+        assert!(!runtime.frame.sorted.is_empty(), "clip sprite drawn");
+        assert!(runtime.update_held_with_clip(
+            handle,
+            Vec3::ZERO,
+            BoundValues::default().with(Binding::UnitRadius, 0.5),
+            false,
+        ));
+        runtime.build_frame(&catalog, 0.2, None);
+        assert_eq!(runtime.frame.sorted.len(), 0, "clip sprite skipped");
     }
 }

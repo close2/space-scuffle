@@ -1009,6 +1009,7 @@ impl Resolver<'_> {
             exit: layer.exit,
             strength: layer.strength,
             lasts: layer.lasts,
+            when_clip: layer.when_clip,
         })
     }
 
@@ -1538,6 +1539,10 @@ impl Resolver<'_> {
             soil,
             progress,
             clip_sink,
+            flat,
+            clip_flat,
+            clip_soil,
+            clip_rim,
             matte,
             shadow,
             pulse,
@@ -1549,9 +1554,17 @@ impl Resolver<'_> {
             self.positive_seconds(at, "pulse.period", pulse.period)?;
             self.unit_range(at, "pulse.depth", pulse.depth, 0.0)?;
         }
-        let fields: [(&'static str, f32); 14] = [
+        let clip_rim_vals = clip_rim.unwrap_or((0.0, 0.0, 0.0, 0.0));
+        let fields: [(&'static str, f32); 21] = [
             ("sink", sink),
             ("clip_sink", clip_sink.unwrap_or(0.0)),
+            ("flat", flat),
+            ("clip_flat", clip_flat.unwrap_or(0.0)),
+            ("clip_soil", clip_soil.unwrap_or(0.0)),
+            ("clip_rim", clip_rim_vals.0),
+            ("clip_rim", clip_rim_vals.1),
+            ("clip_rim", clip_rim_vals.2),
+            ("clip_rim", clip_rim_vals.3),
             ("matte", matte),
             ("shadow", shadow),
             ("tint", tint.0),
@@ -1576,6 +1589,10 @@ impl Resolver<'_> {
             soil,
             progress,
             clip_sink,
+            flat,
+            clip_flat,
+            clip_soil,
+            clip_rim: clip_rim.map(|(r, g, b, a)| bevy::math::Vec4::new(r, g, b, a)),
             matte,
             shadow,
             pulse,
