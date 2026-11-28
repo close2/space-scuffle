@@ -1,12 +1,13 @@
 # Evidence: Missile Throws and Escorts — Throw Phases Fly Their Authored Direction (B-231)
 
 Measurements of plan [`2026-11-27-missile-throws-and-escorts`](../plans/2026-11-27-missile-throws-and-escorts.md)
-(with its Amendment 1, the owner's answers to Q0144 and Q0145), packages WP0, WP1, WP2a, WP2b and WP3: the census,
-probe, positive control, close-battle list, four-build baseline and throughput (§7.1), and the red runs, proofs, world
-checks and throughput of the later packages. WP4 to WP6 are not built yet (WP4 waits for the escort's Veo clip, Q0144
-(b)). Scratch material (trees, binaries, worlds, the probe patch and its control, the census script, the proof copies'
-status files) is under `~/scratch/missile-throw-plan/` (WP0 to WP2a) and `~/scratch/missiles-2/` (WP2b, WP3), the red
-runs under `~/scratch/missiles/red/` and `~/scratch/missiles-2/red/`, never committed.
+(with its Amendment 1, the owner's answers to Q0144 and Q0145), packages WP0, WP1, WP2a, WP2b, WP3 and WP5: the
+census, probe, positive control, close-battle list, four-build baseline and throughput (§7.1), and the red runs, proofs,
+world checks and throughput of the later packages. WP4 and WP6 are not built yet (WP4 waits for the escort's Veo clip,
+Q0144 (b)). Scratch material (trees, binaries, worlds, the probe patch and its control, the census script, the proof
+copies' status files) is under `~/scratch/missile-throw-plan/` (WP0 to WP2a), `~/scratch/missiles-2/` (WP2b, WP3) and
+`~/scratch/missiles-wp5/` (WP5), the red runs under `~/scratch/missiles/red/`, `~/scratch/missiles-2/red/` and
+`~/scratch/missiles-wp5/red/`, never committed.
 
 ## WP0: census, probe, baseline and close battles
 
@@ -302,3 +303,86 @@ Callgrind measured the 64x64, 400-unit row (`~/scratch/missiles-2/cg-result-main
 
 WP3 costs 28,463 more instructions over the 300 measured ticks (+0.0002 %), within §5's +0.5 %. The row launches no
 throw, so it pays only the unthrown path's single `Option` check on the throw's end.
+
+## WP5: placement among units (`4ccf29cd`; Amendment 1, Q0145 (c), B-236)
+
+Built on `main` at `4644b3b7` (schema 65 unchanged), in the worktree `missiles-wp5`.
+
+**Red first** (`~/scratch/missiles-wp5/red/`). Three new tests fail on `main`'s code:
+- `red-run.log`: B-16 (`b16_an_impact_onto_a_packed_group_lands_beside_it_with_no_overlap`), whose Broodling is
+  created on the target's point inside it, and B-17 (`b17_a_spawn_with_no_free_point_in_range_is_reported_blocked`),
+  where both units are created on the target.
+- `red-ds16.log`: DS-16 (`ds16_a_death_spawn_among_units_places_every_unit_without_overlap`), where all nine units,
+  with a search range of 5, overlap each other and the held group.
+
+All pass on WP5's tree. B-4 and B-5 asserted the old rule (the units on the target's own point); they now assert a
+place within the range overlapping no unit. Four unit tests in `world/spawns.rs` cover the rest:
+- With no unit on the map, the search equals the terrain-only search exactly, for 256 centres around a structure and at
+  the edge, at ranges 0, 1 and 5. This is the "byte-identical with no units nearby" acceptance.
+- A unit on the centre moves the spawn to the first ring point clear of its disc: the first such ring, its +x
+  direction.
+- With a range of 0 the unit never blocks, and an air body never blocks a ground spawn.
+- A batch sees the units it created: eight in a row land pairwise clear.
+
+**The rule** (Amendment 1).
+- A spawn with placement enabled, meaning a search range above 0, refuses a ring point where its collision disc
+  overlaps a live, shown unit whose collision class its own touches (`collision_class_of`, as movement uses it).
+- The test is the production exit's, moved unchanged into `occupancy_overlaps` and shared by both.
+- The occupancy is rebuilt from the live units once per batch, on the batch's first search with placement enabled. Each
+  committed unit is then added to it, and each point reads only the buckets near it.
+- Candidate order and tie-breaks are unchanged, and a point is tested against terrain before units.
+- No file under `movement/` is edited, and hashed state and the checksum format are unchanged.
+
+**Decision (recorded in the plan's §14).** Amendment 1 expected death-spawn worlds to move. But the shipped structure
+deaths author `Placement 0` (search range 0; death-spawns plan S5), and the owner's answer covers spawns "with placement
+enabled". So they still appear together at the death point, and DS-16 authors a positive range to test a death spawn
+among units. DS-16's second half pins the shipped rule: with range 0, all nine units are created at the death point
+among the same units. Making them avoid units as well would also turn a structure death among units into a blocked
+spawn, since a range of 0 has only one point to try.
+
+**World check** (`~/scratch/missiles-wp5/compare-wp5.txt`, `matrixdiff-wp5.txt`; `main` `4644b3b7` against
+`4ccf29cd`, every world of §7.2, built from touched `git archive` copies). Of 566 files, 2 differ: `matrix.csv` and
+`matrix.md`. Only one battle moved:
+
+| Battle | Seeds whose row differs | First difference (20 runs traced, `firstdiff-wp5.txt`) | Class | Outcome |
+|---|---|---|---|---|
+| 20_brood_lord_vs_roach | 20 of 20 | tick 25 in every run: the roach's life | placement | Brood Lord wins 20 of 20 as before; end tick 166 to 170 in both, mean 167.35 → 167.45 |
+
+**The cause.** A scratch per-entity probe (`spawn_probe.rs`, battle 20's two units on a flat 64×64 map, seed 1,
+`probe-base.txt` and `probe-wp5.txt`) shows it. On `main`, the first escorts land on tick 19 as two Broodlings at the
+roach's own point (15, 32). On WP5, they land at (16, 32) and (15.707, 32.707): the first ring clear of the roach's
+disc, at +x and then 45°, the second clear of the first. The roach's life first differs when their claws arrive, on
+tick 25.
+
+The matrix meter agrees.
+
+| Battle 20 meter | `main` | WP5 |
+|---|---|---|
+| Enemy overlap, largest | 1.0 of the radius sum | 0.000002 |
+| Enemy overlap ticks, 20 runs | 80 | 0 |
+| Friend overlap, largest | 1.0 | 0.0044 |
+
+The Broodlings no longer start inside the roach or each other.
+
+No battle on the frozen close list (14, 26, 31, 33, 35, 38a, 38b) moved. Battle 19 is byte-identical: its Viking
+analogue kills the Brood Lord analogue without its escorts landing among units. Battles 31 and 33, the showcase,
+showcase effects and skirmish worlds, the goldens and the sandbox are byte-identical, so nothing is re-recorded and no
+claim is restated. Battle 20's fixture comment said the roach dies on tick 163 to 167, a figure from before WP2a. WP2a's
+world moved it to 166 to 170, `main`'s baseline here, and WP5 keeps that range. The comment now gives 166 to 170.
+
+**Throughput** (callgrind, `~/scratch/missiles-wp5/cg-result-base_wp5.txt` and `cg2-result-base_wp5.txt`). Both
+benches ran in one hold of the gate lock, at 0 and 300 measured ticks:
+
+| Row | Tree | Ir at 0 ticks | Ir at 300 ticks | Per measured tick |
+|---|---|---:|---:|---:|
+| 64x64, 400 units (§5's bar) | `main` | 129,188,299 | 16,539,838,168 | 54.702 M |
+| 64x64, 400 units (§5's bar) | WP5 | 129,188,235 | 16,539,838,348 | 54.702 M |
+| Brood (200 units, 12 spawner units, 250 warm) | `main` | 4,782,677,911 | 9,144,127,565 | 14.538 M |
+| Brood (200 units, 12 spawner units, 250 warm) | WP5 | 4,782,678,108 | 9,157,461,891 | 14.583 M |
+
+The 400-unit row creates no unit: +180 instructions over 300 ticks (+0.000 %). The brood row lands escorts on most
+measured ticks and pays for one occupancy rebuild on each such tick plus the bucket reads. Its cost rises by **+0.31 %**,
+within §5's +0.5 %. That figure also includes the moved fight: Broodlings placed beside their targets walk and push
+differently. At 14.6 M per tick the row stays far above the bar of 50 ticks per second (the 400-unit row's 54.7 M runs
+at about 100). Stop rule 5 holds.
+
