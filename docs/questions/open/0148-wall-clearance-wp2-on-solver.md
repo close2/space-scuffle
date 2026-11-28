@@ -49,3 +49,4 @@ neighbour, the kind of contact `Solver` makes everywhere today. The same answer 
 
 ## Answer
 
+- **Option (a): Judge the fix by its purpose.** Keep the two marching-column tests judging each unit's own steering turns (confirming the test-only change still catches the original canyon steering defect), and judge neighbour contact bumps through the 1,000-scene zig-zag suite instead. Apply the same principle to route-line following (`WP3`, `B-242`) if it meets those same two tests.
