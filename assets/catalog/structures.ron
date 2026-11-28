@@ -2576,5 +2576,986 @@
                 disabled_while_constructing: true)),
             veo_prompts: {},
         ),
+        (
+            structure_type_id: 146,
+            slug: "crypt_citadel",
+            name: "crypt_citadel",
+            faction: "nocturne_coven",
+            display_name: "Crypt Citadel",
+            lore_description: "Primordial bio-heart of the grove spawning larvae eggs and spreading creep moss.",
+            sc2_inspiration: Some("Hatchery"),
+            footprint: (5, 5),
+            // 5.0.14 Shape: Footprint6x5DropOffCreepSourceContour (liberty:8210), Footprint:2262 Offsets.
+            footprint_shape: (half_width: 2.5, half_height: 2.5, chamfer: 1.5),
+            // 5.0.14 PlacementFootprint Footprint6x5DropOffCreepSource (liberty:8211): its Check refuses NearResources (Footprint:2213).
+            placement_excludes: [NearResources],
+            // 5.0.14 engine radius 2.75 = max(Radius 2.0, liberty UnitData:8208; Footprint6x5DropOffCreepSourceContour Shape 2.6926, Footprint:2261).
+            radius: 2.75,
+            mineral_cost: 275, // 5.0.14 calibrated
+            gas_cost: 0,
+            build_time_ticks: 1786,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8232-8234).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 1500.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 12.0,
+            attack_target_priority: 11,
+            supply_provided: 6,
+            is_resource_dropoff: true,
+            // CommandStructureAutoRally (voidmulti EffectData:2507-2537), run by CCCreateSet,
+            // NexusCreateSet and HatcheryCreateSet: on creation, rally to the farthest harvestable
+            // resource within Radius 6.5 (cells) that passes the Minerals validator.
+            // The auto-rally fills RallyHatchery command 1, the worker rally (S7).
+            auto_rally: Some((radius: 6.5, kinds: [Mineral], slot: 1)),
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: [],
+            trains_units: ["ghoul_thrall", "vampire_matriarch", "soul_lantern"],
+            // RallyHatchery (liberty AbilData:885-897): InfoArray 0 for non-workers, refusing resources
+            // (NotResourcesOrEnemyTargetType, liberty ValidatorData:667-669); InfoArray 1 for workers,
+            // SetOnGround 0; NotQueen on both (liberty ValidatorData:1598-1601). InfoArray 2
+            // (SetValidators Failure) can never be set and is not authored. Waypoints: "up to four"
+            // (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [
+                (label: "Set Rally Point", used_by: NonWorkers, excludes: ["vampire_matriarch"], on_resources: false),
+                (label: "Set Worker Rally Point", used_by: Workers, excludes: ["vampire_matriarch"], smart_on_ground: false),
+            ])),
+            researches_upgrades: ["coven_pneumatized_carapace"],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies9 (liberty BehaviorData:1278-1285, DisableWhileUnderConstruction) on Hatchery
+            // (liberty UnitData:8251): ZergBuildingSpawnBroodling9Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1587-1592), ZergBuildingSpawnBroodling9 SpawnCount 9, Placement 0, TargetPoint, Caster
+            // (:2800-2808); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 9, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 147,
+            slug: "vampire_keep",
+            name: "vampire_keep",
+            faction: "nocturne_coven",
+            display_name: "Vampire Keep",
+            lore_description: "Tier-2 mutated tree canopy unlocking specialized biomorphic structures.",
+            sc2_inspiration: Some("Lair"),
+            footprint: (5, 5),
+            // 5.0.14 Shape: Footprint6x5DropOffCreepSourceContour (liberty:8292), Footprint:2262 Offsets.
+            footprint_shape: (half_width: 2.5, half_height: 2.5, chamfer: 1.5),
+            // 5.0.14 PlacementFootprint Footprint6x5DropOffCreepSource (liberty:8293): its Check refuses NearResources (Footprint:2213).
+            placement_excludes: [NearResources],
+            // 5.0.14 engine radius 2.75 = max(Radius 2.0, liberty UnitData:8290; Footprint6x5DropOffCreepSourceContour Shape 2.6926, Footprint:2261).
+            radius: 2.75,
+            mineral_cost: 150,
+            gas_cost: 100,
+            build_time_ticks: 1429,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8314-8316).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 2000.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 12.0,
+            attack_target_priority: 11,
+            supply_provided: 6,
+            is_resource_dropoff: true,
+            // CommandStructureAutoRally (voidmulti EffectData:2507-2537), run by CCCreateSet,
+            // NexusCreateSet and HatcheryCreateSet: on creation, rally to the farthest harvestable
+            // resource within Radius 6.5 (cells) that passes the Minerals validator.
+            // The auto-rally fills RallyHatchery command 1, the worker rally (S7).
+            auto_rally: Some((radius: 6.5, kinds: [Mineral], slot: 1)),
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["graveyard_pit"],
+            trains_units: ["ghoul_thrall", "vampire_matriarch", "soul_lantern"],
+            // RallyHatchery (liberty AbilData:885-897): InfoArray 0 for non-workers, refusing resources
+            // (NotResourcesOrEnemyTargetType, liberty ValidatorData:667-669); InfoArray 1 for workers,
+            // SetOnGround 0; NotQueen on both (liberty ValidatorData:1598-1601). InfoArray 2
+            // (SetValidators Failure) can never be set and is not authored. Waypoints: "up to four"
+            // (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [
+                (label: "Set Rally Point", used_by: NonWorkers, excludes: ["vampire_matriarch"], on_resources: false),
+                (label: "Set Worker Rally Point", used_by: Workers, excludes: ["vampire_matriarch"], smart_on_ground: false),
+            ])),
+            researches_upgrades: [],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies9 (liberty BehaviorData:1278-1285, DisableWhileUnderConstruction) on Lair
+            // (liberty UnitData:8333): ZergBuildingSpawnBroodling9Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1587-1592), ZergBuildingSpawnBroodling9 SpawnCount 9, Placement 0, TargetPoint, Caster
+            // (:2800-2808); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 9, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 148,
+            slug: "cathedral_of_night",
+            name: "cathedral_of_night",
+            faction: "nocturne_coven",
+            display_name: "Cathedral of Night",
+            lore_description: "Apex heart of the swarm unlocking Tier-3 apex mutations and level 3 bio-upgrades.",
+            sc2_inspiration: Some("Hive"),
+            footprint: (5, 5),
+            // 5.0.14 Shape: Footprint6x5DropOffCreepSourceContour (liberty:8372), Footprint:2262 Offsets.
+            footprint_shape: (half_width: 2.5, half_height: 2.5, chamfer: 1.5),
+            // 5.0.14 PlacementFootprint Footprint6x5DropOffCreepSource (liberty:8373): its Check refuses NearResources (Footprint:2213).
+            placement_excludes: [NearResources],
+            // 5.0.14 engine radius 2.75 = max(Radius 2.0, liberty UnitData:8370; Footprint6x5DropOffCreepSourceContour Shape 2.6926, Footprint:2261).
+            radius: 2.75,
+            mineral_cost: 200,
+            gas_cost: 150,
+            build_time_ticks: 1786,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8394-8396).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 2500.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 12.0,
+            attack_target_priority: 11,
+            supply_provided: 6,
+            is_resource_dropoff: true,
+            // CommandStructureAutoRally (voidmulti EffectData:2507-2537), run by CCCreateSet,
+            // NexusCreateSet and HatcheryCreateSet: on creation, rally to the farthest harvestable
+            // resource within Radius 6.5 (cells) that passes the Minerals validator.
+            // The auto-rally fills RallyHatchery command 1, the worker rally (S7).
+            auto_rally: Some((radius: 6.5, kinds: [Mineral], slot: 1)),
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["necromancy_sanctum"],
+            trains_units: ["ghoul_thrall", "vampire_matriarch", "soul_lantern"],
+            // RallyHatchery (liberty AbilData:885-897): InfoArray 0 for non-workers, refusing resources
+            // (NotResourcesOrEnemyTargetType, liberty ValidatorData:667-669); InfoArray 1 for workers,
+            // SetOnGround 0; NotQueen on both (liberty ValidatorData:1598-1601). InfoArray 2
+            // (SetValidators Failure) can never be set and is not authored. Waypoints: "up to four"
+            // (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [
+                (label: "Set Rally Point", used_by: NonWorkers, excludes: ["vampire_matriarch"], on_resources: false),
+                (label: "Set Worker Rally Point", used_by: Workers, excludes: ["vampire_matriarch"], smart_on_ground: false),
+            ])),
+            researches_upgrades: [],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies9 (liberty BehaviorData:1278-1285, DisableWhileUnderConstruction) on Hive
+            // (liberty UnitData:8412): ZergBuildingSpawnBroodling9Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1587-1592), ZergBuildingSpawnBroodling9 SpawnCount 9, Placement 0, TargetPoint, Caster
+            // (:2800-2808); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 9, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 149,
+            slug: "blood_well",
+            name: "blood_well",
+            faction: "nocturne_coven",
+            display_name: "Blood Well",
+            lore_description: "Organic bio-funnel filtering raw subterranean vespene spores.",
+            sc2_inspiration: Some("Extractor"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: FootprintGeyserRoundedBuilt (liberty:8151), Footprint:960 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.75),
+            // 5.0.14 PlacementFootprint Footprint3x3CappedGeyser (liberty:8152, Footprint:1515): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.6875 = max(Radius 1.5, liberty UnitData:8149; FootprintGeyserRoundedBuilt Shape 1.6772, Footprint:959).
+            radius: 1.6875,
+            mineral_cost: 25,
+            gas_cost: 0,
+            build_time_ticks: 536,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8167-8169).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 500.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: true,
+            // 5.0.14: the Extractor carries HarvestableVespeneGeyserGasZerg (liberty UnitData:8179), whose
+            // `Flags HideHarvesters 1` (liberty BehaviorData:848) hides its gatherer inside it while it
+            // gathers (plan 2026-11-24-hidden-harvesters D-1, S1, S2).
+            hides_harvesters: true,
+            requires_structures: [],
+            trains_units: [],
+            researches_upgrades: [],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 150,
+            slug: "graveyard_pit",
+            name: "graveyard_pit",
+            faction: "nocturne_coven",
+            display_name: "Graveyard Pit",
+            lore_description: "Living cavernous womb dome enabling razor mantis metamorphosis and speed evolution.",
+            sc2_inspiration: Some("Spawning Pool"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3CreepContour (liberty:8888), Footprint:2206 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:8889, Footprint:2146): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:8886; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
+            radius: 1.8125,
+            mineral_cost: 200,
+            gas_cost: 0,
+            build_time_ticks: 1161,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8904-8906).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 1000.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["crypt_citadel"],
+            trains_units: ["crypt_stalker"],
+            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
+            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: ["coven_metabolic_boost", "coven_adrenal_glands"],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on SpawningPool
+            // (liberty UnitData:8920): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 151,
+            slug: "alchemical_ossuary",
+            name: "alchemical_ossuary",
+            faction: "nocturne_coven",
+            display_name: "Alchemical Ossuary",
+            lore_description: "Genetic gestation organ researching melee talons, caustic spines, and hardened chitin carapace.",
+            sc2_inspiration: Some("Evolution Chamber"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3CreepContour (liberty:8446), Footprint:2206 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:8447, Footprint:2146): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:8444; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
+            radius: 1.8125,
+            mineral_cost: 75,
+            gas_cost: 0,
+            build_time_ticks: 625,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8462-8464).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 750.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["crypt_citadel"],
+            trains_units: [],
+            researches_upgrades: [
+                "coven_melee_attacks_1", "coven_melee_attacks_2", "coven_melee_attacks_3",
+                "coven_missile_attacks_1", "coven_missile_attacks_2", "coven_missile_attacks_3",
+                "coven_ground_carapace_1", "coven_ground_carapace_2", "coven_ground_carapace_3",
+            ],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on EvolutionChamber
+            // (liberty UnitData:8478): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 152,
+            slug: "bone_turret",
+            name: "bone_turret",
+            faction: "nocturne_coven",
+            display_name: "Bone Spine Turret",
+            lore_description: "Subterranean tentacle whipping massive armor-piercing spines against ground invaders.",
+            sc2_inspiration: Some("Spine Crawler"),
+            footprint: (2, 2),
+            // 5.0.14 Shape: Footprint2x2ZergSpineCrawler (liberty:8617), Footprint:5370 Offsets.
+            footprint_shape: (half_width: 1.0, half_height: 1.0, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint2x2Creep2 (liberty:8618): its Check refuses Fogged (Footprint:1217).
+            placement_excludes: [Fogged],
+            // 5.0.14 engine radius 1.125 = max(Radius 0.875, liberty UnitData:8615; Footprint2x2ZergSpineCrawler Shape 1.1181, Footprint:5369).
+            radius: 1.125,
+            mineral_cost: 100,
+            gas_cost: 0,
+            build_time_ticks: 893,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8640-8642).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 300.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 2.0,
+            shield_armor: 0.0,
+            sight_radius: 11.0,
+            scan_range: Some(7.0),
+            attack_target_priority: 20,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["graveyard_pit"],
+            trains_units: [],
+            researches_upgrades: [],
+            ground_weapon: Some((
+                name: "Impaler Spine",
+                // 5.0.14 ImpalerTentacle (liberty WeaponData:365-375) launches ImpalerTentacleLM (liberty
+                // EffectData:2151-2162), one missile, the tentacle, whose ImpalerTentacleU strike (25, +5
+                // armored) lands at its impact; its return deals nothing and is not modelled. Plan
+                // 2026-11-27-weapon-delivery D-1, D-3 (B-227).
+                visual_kind: Projectile,
+                target_flags: (bits: 255),
+                min_range: 0.0,
+                max_range: 7.0,
+                firing_arc_deg: 11.25,
+                acquire_arc_deg: 0.0,
+                has_turret: true,
+                turret_turn_rate_deg_per_tick: 20.16,
+                turret_idle: Hold,
+                base_damage: 25.0,
+                attribute_bonuses: [(Armored, 5.0)],
+                attacks_count: 1,
+                strike_interval_ticks: 0,
+                period_ticks: 33,
+                damage_point_ticks: 6,
+                backswing_ticks: 9,
+                random_delay_ticks: (-1.1161, 2.2321),
+                splash: None,
+                // The top speed of the movers below: MaxSpeed 200 x 0.056 (plan 2026-11-27-weapon-delivery D-5).
+                projectile_speed: Some(11.2),
+                // 5.0.14 ImpalerTentacleLM Movers (liberty EffectData:2156-2157): SpineCrawlerTentacleExtendShort
+                // IfRangeLTE 3 (liberty MoverData:243-265: Throw Speed 1, Acceleration 10, MaxSpeed 20 to Outro
+                // 0.2,0.4, switched at 0.3; then Guidance Acceleration 140 to MaxSpeed 200), then
+                // SpineCrawlerTentacleExtendLong IfRangeLTE 7 (:266-278: Guidance Speed 12, Acceleration 140,
+                // MaxSpeed 200), the weapon's range and the last band, so it admits any distance (its ammo unit
+                // SpineCrawlerWeapon has no mover). A Normal speed v is 0.056 v per tick, an acceleration a is
+                // 0.003136 a per tick squared. Plan 2026-11-27-weapon-delivery D-2, D-3 (B-52).
+                missile_movers: [
+                    (up_to_range: Some(3.0), phases: [(speed: Some(0.056), acceleration: 0.03136, max_speed: 1.12, ends: Some(Flown(0.3))), (speed: None, acceleration: 0.43904, max_speed: 11.2, ends: None)]),
+                    (up_to_range: None, phases: [(speed: Some(0.672), acceleration: 0.43904, max_speed: 11.2, ends: None)]),
+                ],
+                weapon_class: None,
+                upgrade_bonus_per_level: 0.0,
+                bonus_upgrade_per_level: 0.0,
+            )),
+            air_weapon: None,
+            abilities: [],
+            // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
+            effects: (
+                // The tentacle reaches out over its flight, then strikes (plan 2026-11-27-weapon-delivery D-8).
+                weapons: [(weapon: Ground, travel: Some("impaler_tentacle"), impact: Some("impaler_strike"))],
+            ),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 153,
+            slug: "gargoyle_perch",
+            name: "gargoyle_perch",
+            faction: "nocturne_coven",
+            display_name: "Gargoyle Perch",
+            lore_description: "Organic anti-air spire launching bio-acid spores at enemy aircraft with full detection.",
+            sc2_inspiration: Some("Spore Crawler"),
+            footprint: (2, 2),
+            // 5.0.14 Shape: Footprint2x2Contour2 (liberty:8751), Footprint:163 Offsets.
+            footprint_shape: (half_width: 0.5, half_height: 0.5, chamfer: 0.25),
+            // 5.0.14 PlacementFootprint Footprint2x2Creep2 (liberty:8752): its Check refuses Fogged (Footprint:1217).
+            placement_excludes: [Fogged],
+            // 5.0.14 engine radius 0.875 = max(Radius 0.875, liberty UnitData:8749; Footprint2x2Contour2 Shape 0.559, Footprint:162).
+            radius: 0.875,
+            mineral_cost: 75,
+            gas_cost: 0,
+            build_time_ticks: 536,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8772-8774).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 300.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 11.0,
+            scan_range: Some(7.0),
+            attack_target_priority: 19,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            // 5.0.14 Spore Crawler: Detector11 (liberty BehaviorData:1175-1178), linked at liberty UnitData:8787; Sight 11 (:8782): detection equals sight (plan 2026-11-23-vision-and-detection D-2).
+            detection_radius: Some(11.0),
+            requires_structures: ["graveyard_pit"],
+            trains_units: [],
+            researches_upgrades: [],
+            ground_weapon: None,
+            air_weapon: Some((
+                name: "Spore Volley",
+                visual_kind: Projectile,
+                target_flags: (bits: 255),
+                min_range: 0.0,
+                max_range: 7.0,
+                firing_arc_deg: 11.25,
+                acquire_arc_deg: 0.0,
+                has_turret: true,
+                turret_turn_rate_deg_per_tick: 20.16,
+                turret_idle: Hold,
+                base_damage: 20.0,
+                attribute_bonuses: [(Biological, 10.0)],
+                attacks_count: 1,
+                strike_interval_ticks: 0,
+                period_ticks: 15,
+                damage_point_ticks: 3,
+                backswing_ticks: 9,
+                random_delay_ticks: (-1.1161, 2.2321),
+                splash: None,
+                projectile_speed: Some(1.05),
+                weapon_class: None,
+                upgrade_bonus_per_level: 0.0,
+                bonus_upgrade_per_level: 0.0,
+            )),
+            abilities: [],
+            // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
+            effects: (
+                weapons: [(weapon: Air, travel: Some("spore_bolt"), impact: Some("acid_hit"))],
+            ),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 154,
+            slug: "flesh_forge",
+            name: "flesh_forge",
+            faction: "nocturne_coven",
+            display_name: "Flesh Forge",
+            lore_description: "Chitinous burrow mound enabling rhino-beetle metamorphosis and subterranean adaptations.",
+            sc2_inspiration: Some("Roach Warren"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3CreepContour (liberty:11767), Footprint:2206 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:11768, Footprint:2146): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:11765; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
+            radius: 1.8125,
+            mineral_cost: 150,
+            gas_cost: 0,
+            build_time_ticks: 982,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:11783-11785).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 850.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["graveyard_pit"],
+            trains_units: ["bone_juggernaut"],
+            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
+            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: ["coven_glial_reconstitution", "coven_tunneling_claws"],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on RoachWarren
+            // (liberty UnitData:11799): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 155,
+            slug: "plague_vat",
+            name: "plague_vat",
+            faction: "nocturne_coven",
+            display_name: "Plague Vat",
+            lore_description: "Volatile acid nursery enabling baneling tick incubation and Centrifugal Hooks.",
+            sc2_inspiration: Some("Baneling Nest"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3CreepContour (liberty:9968), Footprint:2206 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:9969, Footprint:2146): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:9966; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
+            radius: 1.8125,
+            mineral_cost: 100,
+            gas_cost: 50,
+            build_time_ticks: 1071,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9984-9986).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 850.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["graveyard_pit"],
+            trains_units: ["blighted_bloater"],
+            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
+            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: ["coven_centrifugal_hooks"],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on BanelingNest
+            // (liberty UnitData:10000): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 156,
+            slug: "gargoyle_rookery",
+            name: "gargoyle_rookery",
+            faction: "nocturne_coven",
+            display_name: "Gargoyle Rookery",
+            lore_description: "Deep thorn den enabling hydralisk metamorphosis and Nanomuscular Swell sprint.",
+            sc2_inspiration: Some("Hydralisk Den"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3CreepContour (liberty:8951), Footprint:2206 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:8952, Footprint:2146): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:8949; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
+            radius: 1.8125,
+            mineral_cost: 100,
+            gas_cost: 100,
+            build_time_ticks: 714,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8967-8969).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 850.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["vampire_keep"],
+            trains_units: ["blood_spitter"],
+            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
+            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: ["coven_muscular_augments", "coven_grooved_spines", "coven_nanomuscular_swell"],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on HydraliskDen
+            // (liberty UnitData:8983): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 157,
+            slug: "catacomb_shaft",
+            name: "catacomb_shaft",
+            faction: "nocturne_coven",
+            display_name: "Catacomb Shaft",
+            lore_description: "Subterranean spire enabling lurker metamorphosis and seismic wave tech.",
+            sc2_inspiration: Some("Lurker Den"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3CreepContour (liberty:678), Footprint:2206 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:679, Footprint:2146): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:676; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
+            radius: 1.8125,
+            mineral_cost: 150,
+            gas_cost: 150,
+            build_time_ticks: 1429,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:650-652).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 850.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["vampire_keep", "gargoyle_rookery"],
+            trains_units: ["grave_burrower"],
+            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
+            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: ["coven_adaptive_talons", "coven_seismic_spines"],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on LurkerDenMP
+            // (liberty UnitData:669): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 158,
+            slug: "belfry_spire",
+            name: "belfry_spire",
+            faction: "nocturne_coven",
+            display_name: "Belfry Spire",
+            lore_description: "Towering organic spire enabling mutalisk and corruptor flight, and flyer upgrades.",
+            sc2_inspiration: Some("Spire"),
+            // 5.0.14 footprint 2x2 cells (B-138): Footprint2x2CreepContour, liberty:9013.
+            footprint: (2, 2),
+            // 5.0.14 Shape: Footprint2x2CreepContour (liberty:9013), Footprint:2074 Offsets.
+            footprint_shape: (half_width: 1.0, half_height: 1.0, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint2x2Creep (liberty:9014, Footprint:1199): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.125 = max(Radius 1.0, liberty UnitData:9011; Footprint2x2CreepContour Shape 1.1181, Footprint:2073).
+            radius: 1.125,
+            mineral_cost: 200,
+            gas_cost: 200,
+            build_time_ticks: 1786,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9029-9031).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 850.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["vampire_keep"],
+            trains_units: ["vampire_bat_fiend", "dread_gargoyle"],
+            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
+            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: [
+                "coven_flyer_attacks_1", "coven_flyer_attacks_2", "coven_flyer_attacks_3",
+                "coven_flyer_carapace_1", "coven_flyer_carapace_2", "coven_flyer_carapace_3",
+            ],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on Spire
+            // (liberty UnitData:9046): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 159,
+            slug: "blood_belfry",
+            name: "blood_belfry",
+            faction: "nocturne_coven",
+            display_name: "Blood Belfry",
+            lore_description: "Colossal mutated spire enabling Brood Lord metamorphosis.",
+            sc2_inspiration: Some("Greater Spire"),
+            // 5.0.14 footprint 2x2 cells (B-138): Footprint2x2IgnoreCreepContour, liberty:9084.
+            footprint: (2, 2),
+            // 5.0.14 Shape: Footprint2x2IgnoreCreepContour (liberty:9084), Footprint:1239 Offsets.
+            footprint_shape: (half_width: 1.0, half_height: 1.0, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint2x2Creep (liberty:9085, Footprint:1199): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.125 = max(Radius 1.0, liberty UnitData:9082; Footprint2x2IgnoreCreepContour Shape 1.1181, Footprint:1238).
+            radius: 1.125,
+            mineral_cost: 100,
+            gas_cost: 150,
+            build_time_ticks: 1786,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9100-9102).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 1000.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["cathedral_of_night", "belfry_spire"],
+            trains_units: ["dread_nosferatu"],
+            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
+            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: [],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on GreaterSpire
+            // (liberty UnitData:9117): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 160,
+            slug: "necromancy_sanctum",
+            name: "necromancy_sanctum",
+            faction: "nocturne_coven",
+            display_name: "Necromancy Sanctum",
+            lore_description: "Burrowing spore nursery enabling infestors, Microbial Shroud, and Hive morph.",
+            sc2_inspiration: Some("Infestation Pit"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3CreepContour (liberty:2079), Footprint:2206 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:2080, Footprint:2146): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:2077; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
+            radius: 1.8125,
+            mineral_cost: 100,
+            gas_cost: 100,
+            build_time_ticks: 893,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:2046-2048).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 850.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["vampire_keep"],
+            trains_units: ["necro_acolyte"],
+            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
+            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: ["coven_microbial_shroud", "coven_neural_parasite"],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on InfestationPit
+            // (liberty UnitData:2070): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 161,
+            slug: "shadow_tunnel",
+            name: "shadow_tunnel",
+            faction: "nocturne_coven",
+            display_name: "Shadow Tunnel",
+            lore_description: "Global mycelial hub summoning Nydus Canals for instant subterranean army relocation.",
+            sc2_inspiration: Some("Nydus Network"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3CreepContour (liberty:9901), Footprint:2206 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:9902, Footprint:2146): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:9899; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
+            radius: 1.8125,
+            mineral_cost: 150,
+            gas_cost: 150,
+            build_time_ticks: 893,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9918-9920).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 850.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["vampire_keep"],
+            trains_units: [],
+            researches_upgrades: [],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on NydusNetwork
+            // (liberty UnitData:9936): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 162,
+            slug: "abomination_vault",
+            name: "abomination_vault",
+            faction: "nocturne_coven",
+            display_name: "Abomination Vault",
+            lore_description: "Cavernous den enabling ultralisk incubation, Chitinous Plating, and Anabolic Synthesis.",
+            sc2_inspiration: Some("Ultralisk Cavern"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3CreepContour (liberty:9217), Footprint:2206 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:9218, Footprint:2146): no modelled flag beyond the shared defaults.
+            placement_excludes: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:9215; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
+            radius: 1.8125,
+            mineral_cost: 150,
+            gas_cost: 200,
+            build_time_ticks: 1161,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9233-9235).
+            attributes: [Armored, Biological, Structure],
+            max_hp: 850.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            hp_regen_per_tick: 0.01531,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            requires_structures: ["cathedral_of_night"],
+            trains_units: ["abomination_behemoth"],
+            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
+            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: ["coven_chitinous_plating", "coven_anabolic_synthesis"],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on UltraliskCavern
+            // (liberty UnitData:9249): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
+            // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
+            // (:2791-2799); BroodlingTimedLife -> BroodlingFate Duration 8 = 143 ticks (liberty EffectData:772-775,
+            // BehaviorData:650-655), TimedLife DurationRandomMax 0.3 = 5 ticks (core BehaviorData:105-117);
+            // plan 2026-12-01-death-spawns-and-hangar-commands D-1 (B-234).
+            death_spawn: Some((unit: "blood_batling", count: 6, delay_ticks: 9, search_range: 0.0,
+                timed_life: Some((ticks: 143, random_extra_ticks: 5)),
+                disabled_while_constructing: true)),
+            veo_prompts: {},
+        ),
     ]
 )

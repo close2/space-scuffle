@@ -50,5 +50,17 @@
             ],
             starting_resources: Some((minerals: 50, gas: 0)),
         ),
+        (
+            slug: "standard_nocturne_coven",
+            display_name: "Nocturne Coven — standard start",
+            town_hall: "crypt_citadel",
+            units: [
+                (
+                    slug: "ghoul_thrall",
+                    count: 6,
+                ),
+            ],
+            starting_resources: Some((minerals: 50, gas: 0)),
+        ),
     ],
 )
