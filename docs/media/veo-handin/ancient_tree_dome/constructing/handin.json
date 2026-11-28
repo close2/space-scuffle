@@ -1,0 +1,57 @@
+{
+  "format_version": 1,
+  "slug": "ancient_tree_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "e4f90df8",
+      "operation": null,
+      "date_utc": "2026-11-28T11:30:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Ancient Tree Dome: a single large living hive mound like a squat hollow tree stump of ridged bark and dark brown chitin, amber egg sacs around its wide top, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: holographic wireframe scaffolding shimmering around it and welding sparks along its seams, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "ea79dba63586b189b921821aac8b12f10c29fe1f2b60a974f6d81285870b6c1b",
+      "negative_prompt": "",
+      "start_image_sha256": "29038cd93a9adbdb50415ddd398f2481ee5b5e9aa967613b805e5daf12200659",
+      "last_frame_sha256": "29038cd93a9adbdb50415ddd398f2481ee5b5e9aa967613b805e5daf12200659",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "a16f5ace83e57e8a686bdf2cee7693215fb673cc95ab49328da7803251c0dfeb",
+      "file_committed": false,
+      "verdict": "rejected",
+      "reason": "Used Terran wireframe scaffolding; regenerated with faction-appropriate construction effect."
+    },
+    {
+      "operation_stem": "e729881e",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Replaced Terran wireframe scaffolding with Sylvan Swarm pulsing amber bio-chrysalis.",
+      "prompt_sha256": "0d06b7313537500f7f292bfc3ca33c4ff2af01a9ddd60b0bfe329b56ff1e40ba",
+      "negative_prompt": "",
+      "start_image_sha256": "29038cd93a9adbdb50415ddd398f2481ee5b5e9aa967613b805e5daf12200659",
+      "last_frame_sha256": "29038cd93a9adbdb50415ddd398f2481ee5b5e9aa967613b805e5daf12200659",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "df2fe1d08648e6c995bf78d0b66e61a3571db9cef890f63cea8dec9f065a2000",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Replaced Terran wireframe scaffolding with Sylvan Swarm pulsing amber bio-chrysalis."
+}

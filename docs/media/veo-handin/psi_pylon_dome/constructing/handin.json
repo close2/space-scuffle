@@ -1,0 +1,57 @@
+{
+  "format_version": 1,
+  "slug": "psi_pylon_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "63a017f4",
+      "operation": null,
+      "date_utc": "2026-11-28T11:30:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Psi Pylon Dome: a single small alien power pylon, one large upright cyan crystal shard held in a squat round golden base by four short curved golden prongs, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: holographic wireframe scaffolding shimmering around it and welding sparks along its seams, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "c8807e75171e54f2d08288b3b47eff16f9edc3f0826cf5941e5606f0e2c1959a",
+      "negative_prompt": "",
+      "start_image_sha256": "2ac006f802cc1b5c4f4cf08c7157136ec4c54f81fc28b140df490a8367d4f36a",
+      "last_frame_sha256": "2ac006f802cc1b5c4f4cf08c7157136ec4c54f81fc28b140df490a8367d4f36a",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "da0a106a4e83bfc789ba7f29c3c2492cf0108207b594b59e7ebdac93c755f41e",
+      "file_committed": false,
+      "verdict": "rejected",
+      "reason": "Used Terran wireframe scaffolding; regenerated with faction-appropriate construction effect."
+    },
+    {
+      "operation_stem": "dbbb519a",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Replaced Terran wireframe scaffolding with Cosmic Enclave cyan/violet psi-warp rings.",
+      "prompt_sha256": "1f7a92e5368d9aa2cef2d6f61d1bfb2cb8effd8d4ce8d63974c443bd7b60b443",
+      "negative_prompt": "",
+      "start_image_sha256": "2ac006f802cc1b5c4f4cf08c7157136ec4c54f81fc28b140df490a8367d4f36a",
+      "last_frame_sha256": "2ac006f802cc1b5c4f4cf08c7157136ec4c54f81fc28b140df490a8367d4f36a",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "37adaf0e52e25c3d211d06fa53a719839eb47213f6f0e133c79544ca61da86b8",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Replaced Terran wireframe scaffolding with Cosmic Enclave cyan/violet psi-warp rings."
+}

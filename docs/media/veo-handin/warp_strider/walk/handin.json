@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "warp_strider",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "0510657f",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Phase Tripod: the same three-legged walker striding briskly, its three long legs stepping in turn. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the walker never turns, leans or steps toward the camera. It strides briskly on the spot as if on a treadmill: its three long legs lift and step in turn at an even pace from the first frame to the last, while its body keeps the same place, size and three-quarter facing in frame. Nothing else appears in the frame. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "ba8b6ee78f385011f820faa07edef037608c9296dfaf85d20f394976badc2597",
+      "negative_prompt": "",
+      "start_image_sha256": "8294ff4d718603e3d4efd98ac468dad4fe68ee2844569b69c29c683c8d53cf47",
+      "last_frame_sha256": "8294ff4d718603e3d4efd98ac468dad4fe68ee2844569b69c29c683c8d53cf47",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "7ca7fcb4674ff40fd5772543ee306c7fed50296b028c08ef5a43d6186aad9648",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with P1 keyframe pinned as Start and End."
+}

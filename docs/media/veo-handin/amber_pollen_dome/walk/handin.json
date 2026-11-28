@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "amber_pollen_dome",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "885fad8d",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Amber Spore Balloon: the same amber balloon creature drifting slowly forward in place, fully visible in the middle of the frame, no other creatures. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the creature glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its hanging tentacles sway back in slow even waves from the first frame to the last. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "86059d7de83045c149ac4c34ef836bcb5712c90fd7a540d514f114c32be37758",
+      "negative_prompt": "",
+      "start_image_sha256": "e1f7eb2fe2d7eaf7bf8f0343c7b02e7b827ca205103063980c0fa36c37462c97",
+      "last_frame_sha256": "e1f7eb2fe2d7eaf7bf8f0343c7b02e7b827ca205103063980c0fa36c37462c97",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "32f53fedc0a40d550ca25388fbd1902ae419b7c811f6ffd32991443b1874b502",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with P1 keyframe pinned as Start and End."
+}

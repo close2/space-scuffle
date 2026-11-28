@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "spawning_hollow_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "59772c74",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Used Sylvan Swarm pulsing amber bio-chrysalis instead of Terran scaffolding.",
+      "prompt_sha256": "ad90e6d93e567c5760fa9859d98b91ba525dc959d806e22faa4a61fa65079150",
+      "negative_prompt": "",
+      "start_image_sha256": "f8ee63275626261101e50678c216baf95be5056117f61d1aa705aad3606a8bda",
+      "last_frame_sha256": "f8ee63275626261101e50678c216baf95be5056117f61d1aa705aad3606a8bda",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "9e23a184b2378100cb24c5b9f15919dc7a439760dd9483520c45e50d8b2ea5fa",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Used Sylvan Swarm pulsing amber bio-chrysalis instead of Terran scaffolding."
+}

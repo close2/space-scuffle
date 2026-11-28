@@ -1,0 +1,57 @@
+{
+  "format_version": 1,
+  "slug": "citadel_nexus_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "6e3d6562",
+      "operation": null,
+      "date_utc": "2026-11-28T11:30:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Citadel Nexus Dome: a single large golden alien pyramid hub on a broad octagonal base, curved gold plates with violet seams, a huge cyan crystal in its apex, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: holographic wireframe scaffolding shimmering around it and welding sparks along its seams, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "6ccd148c1242ea4e92b7f9547e5dcb2f4c12e7054e66f528e77849dc31f2ba92",
+      "negative_prompt": "",
+      "start_image_sha256": "eed5b845c5e1472be12d8797cfbb419fe814bfde981c2aafccbda45bb6a44df8",
+      "last_frame_sha256": "eed5b845c5e1472be12d8797cfbb419fe814bfde981c2aafccbda45bb6a44df8",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "920126cbcaa6801ac8f407b227273cb116e8ceee7eeaeba0f4bdb23b576e4e3a",
+      "file_committed": false,
+      "verdict": "rejected",
+      "reason": "Used Terran wireframe scaffolding; regenerated with faction-appropriate construction effect."
+    },
+    {
+      "operation_stem": "1217ef04",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Replaced Terran wireframe scaffolding with Cosmic Enclave cyan/violet psi-warp rings.",
+      "prompt_sha256": "1f7a92e5368d9aa2cef2d6f61d1bfb2cb8effd8d4ce8d63974c443bd7b60b443",
+      "negative_prompt": "",
+      "start_image_sha256": "eed5b845c5e1472be12d8797cfbb419fe814bfde981c2aafccbda45bb6a44df8",
+      "last_frame_sha256": "eed5b845c5e1472be12d8797cfbb419fe814bfde981c2aafccbda45bb6a44df8",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "f80ccd2f4877447a4544d454959b26303544c16ab05edeccf29d9380ec1d009f",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Replaced Terran wireframe scaffolding with Cosmic Enclave cyan/violet psi-warp rings."
+}

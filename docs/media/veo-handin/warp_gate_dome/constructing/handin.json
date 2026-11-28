@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "warp_gate_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "73569030",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Used Cosmic Enclave cyan/violet psi-warp rings instead of Terran scaffolding.",
+      "prompt_sha256": "bbde94d0329a88d7666b437be79a7fae691a34cb2ad021c1cf7fb3ed63a3ae67",
+      "negative_prompt": "",
+      "start_image_sha256": "21077481727015b6713cefe9e240958462aa5b860f8535d21a87a2f5bd78826e",
+      "last_frame_sha256": "21077481727015b6713cefe9e240958462aa5b860f8535d21a87a2f5bd78826e",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "1317ecdb2042af66ba9e62631de30bf1b32a5e22bce5f5a08084e588ca672171",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Used Cosmic Enclave cyan/violet psi-warp rings instead of Terran scaffolding."
+}

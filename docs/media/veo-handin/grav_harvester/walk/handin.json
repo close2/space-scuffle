@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "grav_harvester",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "fc219b78",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Levitation Drone: the same small silver drone gliding level and forward, flying in place in the middle of the frame and fully visible, no other machines. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the drone flies forward in place, as if held in a wind tunnel, keeping the same size, pose and place in frame. From the first frame to the last the glow under it brightens and thin pale cyan light trails stream back from it toward the upper left, flickering at an even pace; no ground contact. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "4b9c13da6e180a03159b9257aa3fd3c96e837000423d011a93f165df7a66d94b",
+      "negative_prompt": "",
+      "start_image_sha256": "b909cdeb2d0779bd962927232ec966cee1560a45b0d6cbc777d18f128c3aef8e",
+      "last_frame_sha256": "b909cdeb2d0779bd962927232ec966cee1560a45b0d6cbc777d18f128c3aef8e",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "1afa7428ef5b8187ddb60b78e4b88f89d2a2762251b999238c03c8bc4b83fa89",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with P1 keyframe pinned as Start and End."
+}

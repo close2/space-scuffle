@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "grav_harvester",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "08ff1778",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Levitation Drone: the same small silver drone zaps a short bright cyan electric spark forward from its crystal eye. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the drone keeps its place in frame, hovering. A short bright cyan electric spark leaps from its crystal eye straight toward the lower right and out of the frame, then the spark fades and it hovers in its starting pose. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "0026e2f8f44ea6c647ebb61ba4f0698d0984b0963ba2cd98c28eb851912d166a",
+      "negative_prompt": "",
+      "start_image_sha256": "b909cdeb2d0779bd962927232ec966cee1560a45b0d6cbc777d18f128c3aef8e",
+      "last_frame_sha256": "b909cdeb2d0779bd962927232ec966cee1560a45b0d6cbc777d18f128c3aef8e",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "982459ac7162352fa225c47e7725274c0b0ef27681aad8ec9058139e84641cf1",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with P1 keyframe pinned as Start and End."
+}

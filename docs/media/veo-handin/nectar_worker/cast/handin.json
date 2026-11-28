@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "nectar_worker",
+  "state": "cast",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "d765cfba",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Forager Ant: the same large green worker ant works its mandibles at a point just outside the frame at the lower right. Cast animation, one static tripod shot: the camera never moves, zooms or pans, and the ant keeps the same size, pose and place in frame. Its mandibles open and close in a quick even rhythm at a point just outside the frame at the lower right, a soft amber glow between them, while its body, head and legs hold still. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "a5c90ff56de77cafb533444b8b8ef113f872cf542ff001162420c8c8b6b823ef",
+      "negative_prompt": "",
+      "start_image_sha256": "dc1ecfdc212fdcd674dbb5f7a88404f29ccac0609a9b04f1174b3b2947a1eea0",
+      "last_frame_sha256": "dc1ecfdc212fdcd674dbb5f7a88404f29ccac0609a9b04f1174b3b2947a1eea0",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "dede114c35786306bac43074e622fa6f1e2b7d5dbfdcbccd21c9fff54a6aa9cd",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with P1 keyframe pinned as Start and End."
+}

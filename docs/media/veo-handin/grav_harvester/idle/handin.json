@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "grav_harvester",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "14f13748",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Levitation Drone: a single small silver alien worker drone, a rounded teardrop body with one large cyan crystal eye at its front, two short golden grippers and a soft cyan glow under it, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole drone in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the drone keeps the same size and place in frame. The drone hangs still in the air: it never turns, tilts or bobs, and only its crystal eye and small golden lights glow and blink softly. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "11f36182c166dab12dea2e97578d9ec3c899dcf14fd84e79b9d56de0fe28146b",
+      "negative_prompt": "",
+      "start_image_sha256": "b909cdeb2d0779bd962927232ec966cee1560a45b0d6cbc777d18f128c3aef8e",
+      "last_frame_sha256": "b909cdeb2d0779bd962927232ec966cee1560a45b0d6cbc777d18f128c3aef8e",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "f4f3630de214abb794a9c7025ed40438de8daf5ba7af6d18396e4a1b9f64911f",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with P1 keyframe pinned as Start and End."
+}

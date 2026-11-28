@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "razor_mantis",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "84221a05",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Razor Mantis: a single small lean predatory mantis of emerald green chitin, two long serrated scythe forelegs folded in front, four thin legs, a narrow head with amber eyes, crouched, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the mantis keeps the same size, pose and place in frame. It crouches as still as a statue: its body, head, scythes and legs never move, turn or nod; only its amber eyes glow, and its colours never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "092ed7b828324f7f856e64eb0e21a10a81bb982e4dd5c9d0a6403e521d69412d",
+      "negative_prompt": "",
+      "start_image_sha256": "297f28ab621b3eb615114becbdfabdf71e121a378efe9fce33d66b3172c5150c",
+      "last_frame_sha256": "297f28ab621b3eb615114becbdfabdf71e121a378efe9fce33d66b3172c5150c",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "46518635d1eb1061f1994ad40475e7c23f5097a6ab456469f20d5ab9c5d8bd1a",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with P1 keyframe pinned as Start and End."
+}

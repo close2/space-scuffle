@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "amber_pollen_dome",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "7f74af8b",
+      "operation": null,
+      "date_utc": "2026-11-28T11:45:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Amber Spore Balloon: a single huge gas-sac creature, a round translucent amber balloon body with glowing veins, a small dark chitin head plate at its front and a fringe of short tentacles hanging below it, seen from above at a three-quarter angle, head toward the lower right, the whole creature in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the creature keeps the same size and place in frame. It holds still: it never turns, tilts or bobs and its tentacles hang still; only its veins glow softly. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "dc7cc62e285b4d58d5f737a73e295f01279b565f0ceed3c5ec97e51f3667d04f",
+      "negative_prompt": "",
+      "start_image_sha256": "e1f7eb2fe2d7eaf7bf8f0343c7b02e7b827ca205103063980c0fa36c37462c97",
+      "last_frame_sha256": "e1f7eb2fe2d7eaf7bf8f0343c7b02e7b827ca205103063980c0fa36c37462c97",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "91ed626423f9f2f1d5665bd05a3ceb42fb2b78fda10ab0cb58339346d748ea65",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with P1 keyframe pinned as Start and End."
+}
