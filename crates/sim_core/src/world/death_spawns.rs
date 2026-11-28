@@ -36,6 +36,7 @@
 //!   [`SimulationDiagnostic::ProductionInvariant`]. Neither is silent.
 
 use crate::weapon_timing::SimulationDiagnostic;
+use crate::world::spawns::SpawnOccupancy;
 use crate::world::SimWorld;
 use sim_types::{EntityId, PlayerId, SimAngle, SimVec2, Tick, UnitTypeId};
 
@@ -108,12 +109,13 @@ impl SimWorld {
             return;
         }
         let mut pending = std::mem::take(&mut self.pending_death_spawns);
+        let mut occupancy = SpawnOccupancy::default();
         let mut kept = 0;
         for index in 0..pending.len() {
             let mut entry = pending[index];
             entry.due_in = entry.due_in.saturating_sub(1);
             if entry.due_in == 0 {
-                self.create_death_spawn(entry);
+                self.create_death_spawn(&mut occupancy, entry);
             } else {
                 pending[kept] = entry;
                 kept += 1;
@@ -124,9 +126,11 @@ impl SimWorld {
     }
 
     /// Creates the units of `entry` (D-3): `count` units of its host's spawn archetype, each
-    /// placed by the shared search, faced as the host was and given its timed life, with no
-    /// order. A host whose archetype no longer has a death spawn creates nothing.
-    fn create_death_spawn(&mut self, entry: PendingDeathSpawn) {
+    /// placed by the shared search (with a search range above 0, clear of the units of
+    /// `occupancy`'s batch it collides with: plan `2026-11-27-missile-throws-and-escorts`
+    /// Amendment 1), faced as the host was and given its timed life, with no order. A host whose
+    /// archetype no longer has a death spawn creates nothing.
+    fn create_death_spawn(&mut self, occupancy: &mut SpawnOccupancy, entry: PendingDeathSpawn) {
         let Some(spec) = self
             .catalog
             .get(entry.host)
@@ -145,8 +149,17 @@ impl SimWorld {
                     continue;
                 }
             };
-            let Some(place) = self.spawn_place(&prepared.entity, entry.point, spec.search_range)
-            else {
+            let place =
+                match self.spawn_place(occupancy, &prepared.entity, entry.point, spec.search_range)
+                {
+                    Ok(place) => place,
+                    Err(source) => {
+                        self.tick_diagnostics
+                            .push(SimulationDiagnostic::ProductionInvariant { tick, source });
+                        continue;
+                    }
+                };
+            let Some(place) = place else {
                 self.tick_diagnostics
                     .push(SimulationDiagnostic::DeathSpawnBlocked {
                         tick,
@@ -161,7 +174,7 @@ impl SimWorld {
             unit.heading = entry.heading;
             unit.turret_angle = entry.heading;
             prepared.entity.timed_life = self.draw_timed_life(spec.timed_life);
-            self.commit_spawn(prepared);
+            self.commit_placed_spawn(occupancy, prepared);
         }
     }
 }
