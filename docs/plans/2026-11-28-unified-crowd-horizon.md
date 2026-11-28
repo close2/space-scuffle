@@ -1,6 +1,6 @@
 # Unified SC2 Horizon Crowd, Combat & Push-Priority Movement (`UnifiedSC2Horizon`)
 
-**Status:** Done (WP1–WP5 complete)
+**Status:** Active (WP1–WP5 built; Amendment 4 WP6–WP8 planned)
 **Companion Evidence & Reference Study:** [docs/evidence/2026-11-28-unified-crowd-horizon.md](../evidence/2026-11-28-unified-crowd-horizon.md) and [docs/evidence/unified-crowd-horizon/](../evidence/unified-crowd-horizon/)
 
 ---
@@ -333,3 +333,129 @@ In `crates/sim_core/src/movement/solver/horizon_pass.rs` (`Sub-Pass B`), when a 
 
 ### Amendment 3 — Q10 Angle-Cost Hysteresis, `D-δ` Melee Ring-Tangent Nudging & Standing-Leader Follow Guard (`P-6`, `S03`, `S07`, `S22`)
 In `crates/sim_core/src/movement/concave.rs` (`closest_angle_with_margin`), angular turn cost is scaled by `1024`, so `side_pref` hysteresis (`5_460` per Q10 unit = `30` degrees at full commitment) and `right_bias` (`-1_872 * 1_024` = `-10.3` degrees) are scaled in matching Q10 binary-angle units, paired with a `3.6` world-unit body horizon in `horizon.rs` and unconditional `ignore_far` exemption on straight pursuits and `Follow` orders (`acceleration_tests`, `attack_dash_tests`, `fire_rules_tests`, `trace_tests`). Sanctioned `D-δ` (`Q0095`, `nudge_engaged_along_ring`) is preserved on `Horizon` in Sub-Pass A for engaged melee attackers (`project_ring_tangent` + `melee_rings` radial band clamp) while Sub-Pass B keeps strict non-stacking (`38b` control intact, `S22` >= 10 attackers, `S03` ranged firing line `0.000` shove). Finally, followers yield `(100, 0)` to their standing `Follow` leader (`P-6` `twelve_followers_bunch_round_their_target`) and square structure footprints use the pursuer's ground reference (`structure_radius_tests`).
+
+---
+
+### Amendment 4 — Architectural Review Remediation, `>= 50 TPS` Speed & Full Acceptance Protocol (`WP6`–`WP8`)
+
+Architectural and acceptance review of `HEAD` (`ee83476e`) against the project's pre-registered movement acceptance contract ([2026-12-02-contact-layer-acceptance.md](2026-12-02-contact-layer-acceptance.md) §3–§4, [evidence](../evidence/2026-12-02-contact-layer-acceptance.md) §3 & §5.2) identified five exact root-cause items that `WP6`–`WP8` resolve cleanly before acceptance and held-out seed evaluation.
+
+#### 6.4.1 Root-Cause Review Diagnosis on `ee83476e`
+
+1. **Friendly Engaged Stacking (`98.8% / 99.3% / 99.6%` overlap in Battles 26/28/29 — `F-1'` & `F-2'`):**
+   - In `crates/sim_core/src/movement/solver/horizon_pass.rs:193–195`, `if a.party.engaged && b.party.engaged { return Ok(plain(0, 0)); }` assigned `(0, 0)` contact shares to any two equal-priority engaged friends (shadowing `nudge.is_some()` at lines `204–205`, while Sub-Pass B also skipped engaged pairs at line `768`). Whenever two chasers stepped into weapon range on the same coordinate, they remained `99.6%` stacked for the rest of the fight.
+   - In `crates/sim_core/src/movement/horizon.rs:270`, co-moving allies (`cos_align > 7/20`) were unconditionally ignored even at immediate bumper contact (`d < comb_r + 3/2 * step_budget`) while converging onto a target's engagement band.
+   - `HORIZON_JACOBI_ITERATIONS` (`horizon_pass.rs:38`) was hardcoded to `12` instead of reading `settings.iterations` (`21`) with C-3' adaptive crowd extension when max friend overlap exceeds `moving_overlap_permille` (`5%`).
+
+2. **29 Out-of-Band Attacker Ticks (`H-1b: attack_left_band_ticks == 0`) & `H-2` Enemy-Push Gaps (`E2-T5`):**
+   - `crates/sim_core/src/movement/collision.rs:583–589` and `horizon_pass.rs:554` populated `melee_rings` only for melee attackers (omitting ranged attackers), clamped against tick-start `tgt.pos_at_tick_start` instead of `target`'s end-of-tick position (whereas `sim_fixtures::trace::contact_checks::left_band` checks `in_band_at(start, target_end) && !in_band(end, target_end)`), and ran `terrain(&body, wanted)` *after* the radial pull without re-checking band membership or running end-of-solve `restore_bands`.
+   - `horizon_pass.rs:126–128` (`enemy_pair_action`) returned `plain(50, 50)` whenever `spd_a + spd_b <= EPSILON` (both Phase 5 `committed_steps` zero), so when a friendly walker pushed an idle friend into a standing enemy post (`E2-T5` and `enemy-press` `Stance::Idle`), the standing enemy post was displaced by `50%`, violating `H-2`; and `collision.rs:475` did not populate `solver.enemy_push` (`SimWorld::enemy_pair_push`) under `Horizon`.
+
+3. **Throughput Hotspots (`42 TPS` on `64x64/400` and `45 TPS` on `67-caster/400` vs `>= 50 TPS` native & `>= 55 TPS` callgrind `C-0`):**
+   - `crates/sim_map/src/navmesh/search.rs:1264` (`segment_is_passable`) lacked the $O(1)$ `NavMesh::contact_free_near` open-ground fast path that `wall_contact` already used, causing `~100,000` CDT triangle floods per tick across `disc_fits_at` and `probe_permits` on open `64x64` fields.
+   - `horizon.rs:346` invoked `cast_wall_shadows` for all 400 units whenever `!scratch.intervals.is_empty()` without a 1-byte `Pathfinder::clearance_at` pre-check.
+   - `frontier.rs:790–829` & `639` evaluated up to `8` spillover enemies × `40+` candidate ring angles × `chord_occlusion_cost` (`~6M` body-chord `isqrt` checks/tick) even when `current_target`'s direct bearing was unobstructed, without per-target ring caching or lower-bound angle pruning.
+   - `horizon_pass.rs:312 & 604–631` ran `run_horizon_subpass_b` interleaved 4 times per tick, rebuilding `BodyGrid` and running 400 per-body `Vec::sort_unstable_by_key` calls (`1,600` sorts/tick) instead of running once after Sub-Pass A over the already `(id_a, id_b)`-sorted `self.horizon.pairs`.
+
+4. **Charter Hygiene & `Q0149` (Battle 26):**
+   - Swallowed `unwrap_or` / `let Ok(...) else` math conversions in `frontier.rs`, `horizon.rs`, `horizon_pass.rs`, `concave.rs`, `math.rs`, and `sim_map/src/navmesh/segment.rs:635` must propagate `MovementMathError` via `?` (or use lossless bounded bitmasks `(x & 0xFFFF) as u16`).
+   - Inline tuning literals in `frontier.rs`, `horizon.rs`, and `horizon_pass.rs` belong as named constants in `crates/sim_core/src/movement/tuning.rs`.
+   - Performance data structures and fast paths require Charter §2.3 (`C11`) `// PERFORMANCE RATIONALE:` blocks (`Why:`, `What:`, `Trade-off:`).
+   - Battle `26_100_lings_vs_6_colossi` in `crates/sim_core/tests/fixtures/matchup_matrix.ron` must revert its `claim` and `expect` back to `origin/main`'s `(blue: (0, 31), red: (0, 3))` per [Q0149](../questions/open/0149-colossus-walk-under-without-crowd-fix.md) and [2026-12-02-contact-layer-acceptance.md](2026-12-02-contact-layer-acceptance.md) §4.5 (taking `known_bug: Some("B-209")` without rewriting the claim if a seed of record misses cleanly while `B-209` walk-under remains parked).
+
+5. **Proactive Zig-Zag (`T1`: `M1` & `M1-hi`) Audit Across All 13 Families, Battles 26–29 & Clashes:**
+   - **Full-ring queue-tail bounce (`corridor` & `deep-queue`):** `frontier.rs:585–607` (`standby_target_eval`) returned `FrontierAim::Gap` toward `standby_r` when `!chosen.open` and `actor_dist > standby_r + 0.4`, making queued rear ranks step into standing allies and bounce backward (`M1 > 0` against `Solver`'s `0.00`). Returning `FrontierAim::Stand` whenever `!chosen.open` and (`actor_dist <= standby_r` or a standing friendly body lies ahead within `lookahead` along `bearing`) eliminates queue-tail injection (`corridor M1 == 0.00`).
+   - **File-order lateral parity flip (`gap`, `hold-line`, `lanes`):** `horizon_pass.rs:249` broke dead-centre lateral-parting ties with `(mover.id.0 + yielder.id.0) & 1`, which alternated `+perp` / `-perp` as consecutive movers in a column met the same idle ally. Breaking ties by `yielder.id.0 & 1` alone keeps lateral parting strictly unidirectional.
+   - **Contact-caused reversal sloshing (`Battles 26–29 red`):** Interleaving Sub-Pass B inside Sub-Pass A caused Sub-Pass A <-> Sub-Pass B ping-pong; running Sub-Pass B strictly once after Sub-Pass A and keeping engaged ranged units (`nudge.is_none()`) firm `(0, 100)` against unengaged movers prevents `G`'s contact-reversal sloshing on Colossi, Immortals, and Stalkers while engaged-vs-engaged `(50, 50)` eliminates stacking.
+
+---
+
+### WP6 — Contact Layer Remediation (`F-1'`/`F-2'`, `H-1b == 0`, `H-2 == 0`, `T1` Guards, `tuning.rs` & Error Hygiene)
+
+**Goal:** Eliminate friendly engaged stacking (`F-1'`/`F-2'`), guarantee `attack_left_band_ticks == 0` (`H-1b`) and `shove_e_pair == 0` (`H-2` + `SimWorld::enemy_pair_push`), harden `T1` zig-zag guards, centralize all tuning constants in `tuning.rs`, and remove every swallowed `unwrap_or` math error.
+
+#### Files to Modify
+1. `crates/sim_core/src/movement/collision.rs` & `crates/sim_core/src/movement/solver/horizon_pass.rs` (keeping every function `<= 100` lines, splitting `crates/sim_core/src/movement/solver/horizon_band.rs` if needed):
+   - **Full `Ring` & `Walk` Attachment for All `attacking_at_start` Units:**
+     - Populate `solver.walks` (`Walk { committed: body.position, from }`) and `solver.rings` (`Option<Ring { target: target_slot, min: band.min, max: band.max }>`) for **every** non-holding `attacking_at_start` body (melee **and** ranged) under `Horizon`, alongside `body.party.nudge = self.nudge_radial(entry, actor)` (which remains `Some(radial)` for melee when `nudge_engaged_along_ring` is on and `None` for ranged).
+     - Wire `solver.enemy_push` and `self.record_gated_probes(&solver)` when `gated || horizon` so `SimWorld::enemy_pair_push(id)` reports exact L1 enemy-pair displacements under `Horizon` (`H-2`).
+   - **E-2 Enemy Gap-Closing Bound & `held_by_enemy` Transfer (`H-2`, `E2-T3`, `E2-T4`, `E2-T5`):**
+     - Run `place_committed` at the start of `solve_horizon` and `bound_enemy_steps` + `closes_too_far` in each application so no body closes on an enemy by more than its frozen Phase 5 gap share (`enemy_weights`: an enemy with zero Phase 5 walk has share `0` and allowance `0`, so standing/holding/attacking enemies move `0` raw units even when an idle friend is pushed into them!).
+     - In `enemy_pair_action`: compute shares strictly from Phase 5 closing speeds toward each other; if neither body walked toward the other in Phase 5 (`closing_a == 0 && closing_b == 0`), a body still at `body.start` (`position == start`) gets share `0` and a body displaced from `start` gets share `100` (falling back to `(50, 50)` only when both already overlapped at `start`, i.e. `FirstContactPairs` spawn overlap).
+     - **E-2 & Ring-Pin Share Transfer (`A-2` / `B-220`):** Track `held_by_enemy[slot]` (set when E-2 shortens a body's step to `< 50%`) and `pinned[slot]` (set when `ring_step` + `band_scale` + `terrain` admits `< 50%` of an engaged unit's friend correction). In `horizon_pair_action`, any friendly body with `held_by_terrain || held_by_enemy || pinned` counts as held and transfers `(0, 100)` to its movable friendly partner (`(0, 0)` if both are held or holding), resolving pressed queues behind enemies (`E2-T5`) and walls (`B-220`) without overlap buildup.
+   - **Corrected Friendly Engaged Shares (`F-1'` & `F-2'`):**
+     - Replace `if a.party.engaged && b.party.engaged { return Ok(plain(0, 0)); }` with:
+       - Two equal-priority engaged friends (`a.party.engaged && b.party.engaged`): **`(50, 50)`** (subject to `pinned` / `held` transfer above; never `(0, 0)` unless both are held/pinned!), with each body's friendly correction turned onto its target circle by `ring_step` and bounded inside its weapon band by `band_scale`.
+       - One engaged melee friend (`nudge.is_some()`) + one unengaged equal-priority friend: **`(50, 50)`** (with `ring_step` + `band_scale` on the engaged melee unit, transferring `(0, 100)` to the unengaged friend when `pinned`).
+       - One engaged ranged friend (`nudge.is_none()`) + one unengaged equal-priority friend: **`(0, 100)`** (ranged firing post stays firm with zero `T1` sloshing; `(100, 0)` only if the unengaged friend is held by terrain or E-2).
+   - **Exact End-of-Tick Weapon Band Preservation (`H-1b: attack_left_band_ticks == 0`):**
+     - Apply `keep_rings` -> `bound_enemy_steps` -> `keep_bands` (scaling steps via 16-step `band_scale` against `[target_at, target_ahead, target_walk_from, target_walk_committed]`), then two-stage `move_planned` (unringed bodies move first, `centres[slot] = bodies[ring.target].position` is snapshotted, then ringed bodies move only if `band_admits` holds after `terrain`!).
+     - Run `restore_bands` (`RESTORE_ROUNDS = 4`) at the very end of `solve_horizon` (after the final hard passes) against `bodies[ring.target].position` (the target's exact end-of-tick position!), guaranteeing `attack_left_band_ticks == 0` across all melee and ranged units.
+   - **Pass Order, `yielder.id` Tie-Break & C-3' Adaptive Extension:**
+     - Run averaged Jacobi iterations `1..=max_iters`, where base `K = u16::from(settings.iterations)` (`21`) and C-3' extends past `K` up to `horizon_crowd_iterations` (`64` default on `Horizon` when `settings.crowd_iterations == K`, or `settings.crowd_iterations` when explicitly raised via `with_crowd_iterations`) **only** on ticks where `max_friend_overlap > moving_overlap_permille` (`5%`, i.e. `excess > 0`) and `excess < last_excess`, breaking **immediately** as soon as `excess == 0` (`<= 5%`).
+     - Run one monotone `HardFriends` pass (`bound_summed_steps`) + one Sub-Pass B unilateral anti-tunneling hard clamp + `restore_bands` **once** after the averaged loop (never interleaved inside the loop).
+     - In `lateral_parting_impulse`, break dead-centre ties (`side.abs() <= eps`) using `yielder.id.0 & 1 == 1` (independent of `mover.id`).
+2. `crates/sim_core/src/movement/horizon.rs` & `crates/sim_core/src/movement/frontier.rs`:
+   - **Close Co-Moving Pursuit Bumper (`horizon.rs`):** In `cast_moving_ally_shadow`, before ignoring a co-moving peer (`cos_align > COMOVING_ALIGN_COS`), if `input.ignored.is_some()` (pursuing a target) and `d < comb_r + input.step_budget * 3 / 2` and `desired_angle.diff(phi).unsigned_abs() < 4_551` (`~25°`), cast a narrow bumper shadow (`asin_half_angle(comb_r * 4 / 5, d.max(comb_r)).min(5_461)`) so co-moving chasers fan out onto adjacent ring slots instead of stepping onto the exact same point when entering weapon range (leaving non-pursuit columns and non-overlapping `stutter` rows untouched).
+   - **Full-Ring Queue-Tail `Stand` (`frontier.rs`, `T1` fix for `corridor` & `deep-queue`):** When `!chosen.open` (target's engagement ring has zero admissible free angles), return `FrontierAim::Stand` immediately not only when `actor_dist <= standby_r`, but also whenever any friendly obstacle `other` ahead along `bearing` (`cos > 1/2`) within `query.entry.policy.radius * 4 + other.radius * 2 + query.entry.step` is standing (`other.is_standing()` or engaged), preventing queued rear ranks from stepping into a stationary queue and bouncing back.
+3. `crates/sim_core/src/movement/tuning.rs`, `concave.rs`, `math.rs`, `sim_map/src/navmesh/segment.rs`:
+   - Extract all inline tuning rationals, binary-angle thresholds, iteration counts, and hysteresis weights from `frontier.rs`, `horizon.rs`, and `horizon_pass.rs` into documented `pub(crate) const` items in `tuning.rs`.
+   - Replace every swallowed `unwrap_or` / `let Ok(...) else` math operation across `frontier.rs`, `horizon.rs`, `horizon_pass.rs`, `concave.rs`, `math.rs`, and `segment.rs:635` with `?` propagation (`MovementMathError` -> `SimulationDiagnostic::MovementInvariant`) or exact lossless bitmasks (`(x & 0xFFFF) as u16`).
+
+---
+
+### WP7 — Algorithmic Speedups (`>= 50 TPS` Native & `>= 55 TPS` Callgrind `C-0`) & `C11` Rationale Docs
+
+**Goal:** Eliminate redundant open-ground CDT floods, unoccluded spillover scans, and Sub-Pass B grid rebuilds/sorts so **every** row of `crates/sim_core/benches/throughput_scenarios.ron` projects `>= 55` ticks/s under Callgrind (`C-0`) and runs `>= 50` ticks/s natively, with `100%` deterministic bit-identity on the fast paths and full `// PERFORMANCE RATIONALE:` (`C11`) documentation.
+
+#### Files to Modify
+1. `crates/sim_map/src/navmesh/mod.rs`, `crates/sim_map/src/navmesh/search.rs`, `crates/sim_map/src/pathfinding.rs`:
+   - **Open-Ground Fast Path in `segment_is_passable` & Clearance Pre-Check:**
+     - Add `NavMesh::contact_free_box(&self, map: &GameMap, a: SimVec2, b: SimVec2, radius: SimScalar) -> bool` checking `[min(a.x, b.x) - radius, max(a.x, b.x) + radius] × [min(a.y, b.y) - radius, max(a.y, b.y) + radius]` against `self.contact_free`, accelerated when the box spans `> 4` cells by `Pathfinder::clearance_at` (`c = clearance_at(cx, cy)`: since `c` is the cell's maximum half-cell clearance in eighths and any point in cell `(cx, cy)` lies within `sqrt(2) + 1/4 < 2` world units = `16` eighths of the winning half-cell point and outside every marked wall/structure/resource half-cell, `i32::from(c) - 16 > ceil_eighths(reach)` guarantees zero blocking edges in `O(1)`!).
+     - Wire `if access.is_all_known() && mesh.contact_free_box(map, a, b, request.radius) { return true; }` at the top of `navmesh::search::segment_is_passable` (mirroring `wall_contact` at `search.rs:1294`), with a `// PERFORMANCE RATIONALE:` block and a property test in `crates/sim_map/tests/wall_contact_tests.rs` proving exact agreement with `segment_clear` across random segments, cliffs, structures, and resource nodes.
+2. `crates/sim_core/src/movement/horizon.rs`:
+   - **Clearance-Gated `cast_wall_shadows`:** Skip `blocking_segments_within` in `cast_wall_shadows` whenever `pathfinder.navmesh().is_none_or(|m| m.contact_free_box(input.map, origin, origin, max_reach))` (eliminating `~98%` of wall-shadow CDT queries on open `64x64` and `128x128` 400-unit clashes; bit-identical to running `blocking_segments_within`).
+3. `crates/sim_core/src/movement/frontier.rs` & `crates/sim_core/src/movement/mod.rs`:
+   - **1. Unobstructed Current-Target Fast Path:** Evaluate `current_target` first (before querying `spatial_hash` for spillover candidates). For `AttackOrigin::Acquired`, if `current_target` has an admissible open direct bearing (`free_arcs.contains_angle(bearing)`), non-pocketed ring (`open_units >= POCKET_OPEN_THRESHOLD`), and zero chord occlusion (`chord_occlusion_cost == SimScalar::ZERO`), return `FrontierAim::Straight` immediately without collecting or scoring 7 alternative spillover enemies.
+   - **2. Per-Tick `FrontierRingCache` in `MovementWorkspace`:** Mirroring `ring.rs:283` (`ring_intervals_of`), cache per-tick target ring data keyed by `(target_id, pred, actor_radius, terrain_radius, r_eng, is_melee, class)` in retained workspace buffers (`frontier_ring_cache`, `frontier_ring_tagged`, `frontier_terrain_blocked`, cleared each tick in `prepare_movement_snapshot`):
+     - Computes `TERRAIN_RING_SAMPLES` (`24` `disc_fits_at` checks) and raw body ring intervals **once per contested target per tick** instead of once per chaser (`50x–100x` reduction in `64x64/400` and Battles 26–29), then filters per-chaser `id != actor.id`, `push_priority`, and `fixed || ahead` in pure integer arithmetic. Add a toggleable unit test proving bit-identity with cache on vs off.
+   - **3. Exact Lower-Bound Branch-and-Bound in `evaluate_target_frontier`:** Compute the cheap geometric `base_score` (excluding `occ + pocket_spike`, which is strictly `>= 0`) for each candidate angle first, sort the stack array `[(base_score, cand_ang); 98]` ascending by `base_score`, and break out of the loop the instant `base_score >= best_total_score` (`100%` mathematically identical minimum to exhaustive evaluation, cutting `chord_occlusion_cost` grid scans by `20x–40x`).
+4. `crates/sim_core/src/movement/solver/horizon_pass.rs`:
+   - **Reuse Canonical `self.horizon.pairs` in Sub-Pass B & Dead-Band Early Exit:** Build a flat retained CSR adjacency slice `(nbr_offsets, nbr_slots)` directly from `self.horizon.pairs` (already filtered by `touches` + `connected` and sorted by `(id_a, id_b)`!), eliminating Sub-Pass B's `BodyGrid::rebuild`, `400` `for_each_near` scans, `400` `Vec::sort_unstable_by_key` calls, and redundant `connected` checks; skip Sub-Pass B completely when no pair in `self.horizon.pairs` violates its bound.
+   - Ensure every performance optimization in `concave.rs`, `horizon.rs`, `frontier.rs`, `horizon_pass.rs`, and `sim_map/src/navmesh/search.rs` carries a compliant `// PERFORMANCE RATIONALE:` block (`Why:`, `What:`, `Trade-off:`; Charter Check `C11`).
+
+---
+
+### WP8 — Automated Guards (`gated-wp2` Red3 + Battles 26–29), Battle 26 `Q0149` Restoration & Full Acceptance Verification
+
+**Goal:** Lock in automated tests for the 3 `gated-wp2` failure modes and Battles 26–29 contact invariants, restore Battle 26's claim/range per `Q0149`, and execute the binding three-stage `Development -> Acceptance -> Held-Out` verification protocol.
+
+#### Files to Create / Modify
+1. `crates/sim_core/tests/fixtures/matchup_matrix.ron`:
+   - Revert `26_100_lings_vs_6_colossi`'s `claim` and `expect` to `origin/main`'s `"A hundred zerglings that pack round each colossus mostly overwhelm six colossi; when the colossi win, they win narrowly"` and `expect: (blue: (0, 31), red: (0, 3))` ([Q0149](../questions/open/0149-colossus-walk-under-without-crowd-fix.md); per [2026-12-02-contact-layer-acceptance.md](2026-12-02-contact-layer-acceptance.md) §4.5, if a seed of record misses cleanly while all §4.1–§4.3 checks pass, mark `known_bug: Some("B-209")` without rewriting the claim).
+2. `crates/sim_core/tests/contact_solver_tests.rs` & `crates/sim_core/tests/stutter_step_tests.rs`:
+   - Add `_under_horizon` counterparts for all three `gated-wp2` red tests ([evidence](../evidence/2026-12-02-contact-layer-acceptance.md) §5.2) plus `A3-T1`:
+     - `contact_solver_tests::a_grazing_walker_slides_along_an_enemy_under_horizon` (`E2-T3`: walker clears `CENTRE.0 + sum`, post moves `0`, overlap `<= ROUNDING`).
+     - `contact_solver_tests::a_body_pressed_by_friends_stops_at_an_enemy_under_horizon` (`E2-T5`: both 2-cell corridor and open field; post moves `0`, idle friend touches post without stopping short, friend overlap bounded).
+     - `contact_solver_tests::an_attacker_whose_target_steps_away_is_not_pushed_out_of_its_band_under_horizon` (`A3-T1`, testing both melee and ranged attackers against `left_band`).
+     - `stutter_step_tests::a_move_order_steps_on_the_next_tick_under_horizon` and `stutter_step_tests::an_attack_order_resumes_fire_under_horizon` (`I2-T11` / `H-7`, including `movement_harness` `Family::Stutter` seed 1 asserting `stutter_lag_max == 1`, `stutter_short == 0`, `stutter_fire_late == 0`).
+3. **New Automated Battle Check Binary — `crates/sim_core/tests/horizon_battle_checks_tests.rs` + `crates/gate/suites.ron`:**
+   - Register `"sim_core/horizon_battle_checks_tests": (class: Slow),` in `crates/gate/suites.ron` (right beside `"sim_core/sc2_who_wins_matchup_matrix_tests": (class: Slow)` so `package`, `merge`, and `full` gates run it automatically).
+   - Plays Battles `26_100_lings_vs_6_colossi`, `27_100_lings_vs_8_ultralisks`, `28_100_lings_vs_10_immortals`, and `29_100_lings_vs_12_stalkers` across the 4 seeds of record under `BattleRun` + `ContactMeter`, asserting for every battle:
+     - `hold_moved_clean_ticks == 0` (`H-1`),
+     - `attack_left_band_ticks == 0` (`H-1b`),
+     - `shove_e_pair == 0.0` and `enemy_overlap <= 0.005` (`H-2`),
+     - `corrected_overlap <= 0.15` on every seed and mean across seeds `<= 0.10` (`F-2'`), and `corrected_overlap_ticks` at most `20%` of `MovementPipeline::Solver`'s on the same seeds (`F-1'`),
+     - `M1` and `M1-hi` per side within `Solver`'s bounds (`T1`).
+4. **Binding Three-Stage Measurement, Golden & Gate Protocol (`flock ~/scratch/gate.lock`, scratch under `~/scratch/horizon-acceptance/`):**
+   - **Stage 1 — Development Range (must pass 100% before touching Acceptance or Held-Out seeds):**
+     1. **`T1` (`M1` & `M1-hi`, first stop):** Measure `Solver` (`S`) vs `Horizon` (`H`) on all 13 `movement_harness` families (`seeds 1..=1000`), Battles 26–29 (`24` judging seeds, both sides + `trace::blocking` proposal/contact split), and both 400-unit clashes (`pulse_bot`, `razor_mantis`, seeds `7` and `1..=4`). Every `M1` and `M1-hi` must lie within `S`'s 95% bootstrap upper bound (2,000 resamples, seed 7) or `<= 1.0 / 0.25` where `S` meets that floor.
+     2. **Hard Checks (`H-1` to `H-7`):** `hold_moved_clean_ticks == 0` (`H-1`), `attack_left_band_ticks == 0` (`H-1b`), `shove_e_pair == 0` & `enemy_overlap <= 0.5%` (`H-2`), permutation offset `7` `0` differences across all 14,000 scenes (`H-3`), terrain penetration `<= 2^-10` (`H-5`), `stutter` `lag == 1` & `stutter_short == 0` & `stutter_fire_late == 0` (`H-7`).
+     3. **Crowd Overlap (`F-1'`, `F-2'`, `F-3'`):** Friend pair-ticks `> 5%` at most `20%` of `S`'s in Battles 26–29 and both clashes (`F-1'`); mean `corrected_overlap <= 10%` and max `<= 15%` (`F-2'`); harness `fo_move_max` not above `S` beyond noise (`F-3'`).
+     4. **Step Rule, Known Answers & Matrix (`B1`–`B9`, `T2`–`T9`, 24-seed matrix, Battles 31 & 33, showcases):** Verify Battle 28 (`B-192`) holds on all 24 seeds, Battle 26 follows §4.5 / `Q0149`, and any moved Class R survivor range has a clean trace (`AGENTS.md` §8).
+     5. **Throughput (`C-0` Callgrind + Native `>= 50 TPS`):** Run `valgrind --tool=callgrind` (0 vs 300 measured ticks) on all 10 rows of `throughput_scenarios.ron` for `S` and `H`; verify `P(H, row) >= 55` ticks/s on **every** row, plus native `cargo bench -p sim_core --bench throughput` `>= 50` ticks/s on every row (recorded when 1-minute host load `< 8`).
+   - **Stage 2 — Acceptance Range (`300,001..=301,000`, run ONCE only after Stage 1 passes completely):**
+     - Play all 13 harness families + mirror on `seeds 300,001..=301,000` for `S` and `H`; verify every judged check (`T1`, `H-1`..`H-7`, `F-1'`/`F-3'`, step rule, known answers) holds with zero re-tuning.
+   - **Stage 3 — Held-Out Range (`9,100,001..=9,101,000` + matrix 45th..68th non-record seeds, run ONCE) & Final Re-Record:**
+     - Confirm development directions on held-out harness and `>= 2/3` hold rate on restated Class R claims on held-out matrix seeds.
+     - Re-record `golden_replay.ron`, `golden_replay_orders.ron`, and `DEFAULT_SANDBOX_CHECKSUM` once on the final tree and verify 4-build determinism (`debug`, `release`, `wasm32-wasip1` debug & release, plus `wasm32-unknown-unknown` build check), RX 580 `showcase_storyboard_tests` / `showcase_tests` (`with-gpu-lock` per command), `sync_allocation_count_tests` / `sync_steady_state_tests`, full `S` vs `H` evidence tables in [docs/evidence/2026-11-28-unified-crowd-horizon.md](../evidence/2026-11-28-unified-crowd-horizon.md) and `DESIGN.md` §4–§5, and `cargo gate package`.
