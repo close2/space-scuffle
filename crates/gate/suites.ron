@@ -171,6 +171,14 @@ SuiteCatalog(
         // three shots.
         "client/mode_atlas_gpu_tests": (class: Gpu),
         "client/dome_fill_tests": (class: Gpu),
+        // Natural soap-film glass (plan 2026-11-28-natural-soap-film-glass §6.3 G-1, G-3):
+        // one offscreen child verifying clear glass on a matted fixture and slow swirl dispersion.
+        "client/soap_film_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{bubble_shader.rs,bubble_optics.rs}",
+            "assets/shaders/bubble_dome.wgsl",
+            "assets/catalog/{bubble_optics.ron,media_style.ron}",
+            "crates/asset_baker/src/matte.rs",
+        ]),
         // The low-health look (plan 2026-11-09-effect-visualization Amendment 33, B-120): one
         // child, fourteen shots of one bubble.
         "client/damage_look_gpu_tests": (class: Gpu),

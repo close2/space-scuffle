@@ -26,6 +26,7 @@ use sim_types::ids::UnitTypeId;
 use sim_types::snapshot::BubbleRenderInstance;
 use std::collections::BTreeMap;
 
+use crate::bubble_optics::{glass_style_buffer_asset, GLASS_STYLE_BUFFER};
 use crate::flipbook_clock::{FlipbookClockPlugin, FlipbookLanes, FLIPBOOK_CLOCK_BUFFER};
 
 /// ECS Component wrapping authoritative [`BubbleRenderInstance`] snapshot data.
@@ -132,11 +133,11 @@ mod gpu_layout {
         /// First `Texture2DArray` layer of the playing slice, or the layer shown in fixed mode
         /// (`FlipbookLanes::base`).
         pub frame_base: u32,
-        /// Media exposure stops, dielectric reflectance, Fresnel power, reflection strength.
+        /// x = media exposure stops; y..w = retired (0.0).
         pub optics_media: Vec4,
-        /// Glare roughness/strength, hit strength, hull hit angular width in radians.
+        /// x..y = retired (0.0); z = hit strength, w = hull hit angular width in radians.
         pub optics_glare: Vec4,
-        /// Selection strength, shell alpha, facing strength, attack strength.
+        /// x = selection strength, y = retired (0.0), z = facing strength, w = attack strength.
         pub optics_signals: Vec4,
         /// Direction toward the main light in world space; W is normalized illuminance.
         pub optics_light: Vec4,
@@ -472,13 +473,16 @@ pub struct BubbleDomeMaterial {
     /// effect system holds a look on the unit ([`crate::effects::stance`]).
     #[uniform(4)]
     pub shell: ShellUniformGpu,
+    /// The shared soap-film glass style buffer, always [`GLASS_STYLE_BUFFER`].
+    #[storage(5, read_only, visibility(fragment))]
+    pub glass_style: Handle<ShaderStorageBuffer>,
     /// Transparency blend mode.
     pub alpha_mode: AlphaMode,
 }
 
 impl BubbleDomeMaterial {
-    /// A blended bubble material showing `video_texture` with `uniform`, bound to the shared
-    /// flipbook clock, with a neutral shell.
+    /// A premultiplied-alpha bubble material showing `video_texture` with `uniform`, bound to
+    /// the shared flipbook clock and shared glass-style buffer, with a neutral shell.
     #[must_use]
     pub fn new(uniform: BubbleUniformGpu, video_texture: Option<Handle<Image>>) -> Self {
         Self {
@@ -486,7 +490,8 @@ impl BubbleDomeMaterial {
             video_texture,
             flipbook_clock: FLIPBOOK_CLOCK_BUFFER,
             shell: ShellUniformGpu::default(),
-            alpha_mode: AlphaMode::Blend,
+            glass_style: GLASS_STYLE_BUFFER,
+            alpha_mode: AlphaMode::Premultiplied,
         }
     }
 }
@@ -559,14 +564,20 @@ pub fn sync_bubble_body_glow(
     true
 }
 
-/// Registers [`BubbleDomeMaterial`] together with the flipbook clock it binds.
+/// Registers [`BubbleDomeMaterial`] together with the flipbook clock and glass style it binds.
 ///
 /// Every app that draws bubbles adds this plugin instead of the bare `MaterialPlugin`, so the
-/// clock buffer exists whenever a bubble material is prepared.
+/// clock and glass-style buffers exist whenever a bubble material is prepared.
 pub struct BubbleDomeMaterialPlugin;
 
 impl Plugin for BubbleDomeMaterialPlugin {
     fn build(&self, app: &mut App) {
+        if let Some(mut buffers) = app
+            .world_mut()
+            .get_resource_mut::<Assets<ShaderStorageBuffer>>()
+        {
+            buffers.insert(GLASS_STYLE_BUFFER.id(), glass_style_buffer_asset());
+        }
         app.add_plugins((
             MaterialPlugin::<BubbleDomeMaterial>::default(),
             FlipbookClockPlugin,

@@ -144,6 +144,16 @@
 //!   of the previous file, so no smog output changed. Old values: startup
 //!   `0xac23_14d4_13dd_e3ed`, Visual Lab `0x5150_d25b_ae37_bbfc`, swarm `0xb9ec_a555_c65c_d6cf`,
 //!   live battle `0xb986_235a_dab0_bdd5`.
+//! - Natural soap-film glass (plan `2026-11-28-natural-soap-film-glass` WP2, D-9, D-10, C-3)
+//!   re-recorded the four system goldens (`glibc` 2.41, `x86_64`) because `BubbleUniformGpu`
+//!   (still 192 bytes, offsets unchanged) zeroed the six retired glass-optics lanes
+//!   (`optics_media.y` offset 100: `0.04 -> 0.0`; `optics_media.z` offset 104: `5.0 -> 0.0`;
+//!   `optics_media.w` offset 108: `0.85 -> 0.0`; `optics_glare.x` offset 112: `0.22 -> 0.0`;
+//!   `optics_glare.y` offset 116: `1.5 -> 0.0`; `optics_signals.y` offset 132: `0.94 -> 0.0`),
+//!   and `BubbleDomeMaterial::alpha_mode` switched from `AlphaMode::Blend` to
+//!   `AlphaMode::Premultiplied`. The fluid, kinematics and noise goldens and the `libm` canary are
+//!   unchanged. Old values: startup `0xe8c4_a287_a561_ee4b`, Visual Lab `0xe693_e1e0_09cd_aba2`,
+//!   swarm `0x6d82_65a1_b8dd_97dd`, live battle `0x7054_6874_6ce7_4a47`.
 //! - A golden may only change together with a deliberate, documented change in smog output.
 
 #![allow(
@@ -1019,11 +1029,11 @@ fn require_smog_activity(app: &App) -> usize {
     stats.active_bubbles
 }
 
-const GOLDEN_SYSTEMS_STARTUP: u64 = 0xe8c4_a287_a561_ee4b;
+const GOLDEN_SYSTEMS_STARTUP: u64 = 0xe306_3311_e4b7_2b1f;
 const GOLDEN_SYSTEMS_NOISE: u64 = 0x1fe2_2cc0_e03e_f783;
-const GOLDEN_SYSTEMS_VISUAL_LAB: u64 = 0xe693_e1e0_09cd_aba2;
-const GOLDEN_SYSTEMS_SWARM: u64 = 0x6d82_65a1_b8dd_97dd;
-const GOLDEN_SYSTEMS_LIVE_BATTLE: u64 = 0x7054_6874_6ce7_4a47;
+const GOLDEN_SYSTEMS_VISUAL_LAB: u64 = 0x3e69_fe3f_c0d0_a966;
+const GOLDEN_SYSTEMS_SWARM: u64 = 0x4e63_dc9f_a116_8687;
+const GOLDEN_SYSTEMS_LIVE_BATTLE: u64 = 0xcb1f_9317_83b5_9e41;
 
 /// The headless Visual Lab app after its startup frame (the clock's first update has `dt = 0`).
 fn startup_app() -> Result<App, Box<dyn std::error::Error>> {

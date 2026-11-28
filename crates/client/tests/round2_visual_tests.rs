@@ -37,10 +37,11 @@ mod shader_ir;
 
 use asset_baker::FlipbookAtlasMeta;
 use bevy::prelude::*;
+use client::bubble_optics::GlassStyleGpu;
 use client::bubble_shader::{
-    BubbleUniformGpu, ShellUniformGpu, DEFAULT_FEATURE_FLAGS, FLAG_ATTACK_APERTURE, FLAG_CLOAKED,
-    FLAG_CRACKS, FLAG_CRT_GLITCH, FLAG_FACING_STRIPE, FLAG_FRAME_BLEND, FLAG_FRESNEL, FLAG_GLARE,
-    FLAG_INNER_WARP, FLAG_SELECTED, FLAG_SPEED_BOOSTED,
+    BubbleDomeMaterial, BubbleUniformGpu, ShellUniformGpu, DEFAULT_FEATURE_FLAGS,
+    FLAG_ATTACK_APERTURE, FLAG_CLOAKED, FLAG_CRACKS, FLAG_CRT_GLITCH, FLAG_FACING_STRIPE,
+    FLAG_FRAME_BLEND, FLAG_FRESNEL, FLAG_GLARE, FLAG_INNER_WARP, FLAG_SELECTED, FLAG_SPEED_BOOSTED,
 };
 use client::camera::RtsCamera;
 use client::indicators::{
@@ -243,6 +244,44 @@ fn test_mist_pillar_and_shell_uniform_naga_reflection() {
         dome_shader.calls(dome_fragment, "lower_glass_hit_glow"),
         "bubble_dome.wgsl fragment must call lower_glass_hit_glow"
     );
+    let glass_style = dome_shader.global_at(2, 5);
+    assert_eq!(
+        glass_style.space,
+        naga::AddressSpace::Storage {
+            access: naga::StorageAccess::LOAD
+        },
+        "@binding(5) must be a read-only storage buffer"
+    );
+    let naga::TypeInner::Struct {
+        span: glass_span, ..
+    } = dome_shader.module.types[glass_style.ty].inner
+    else {
+        panic!("@binding(5) must hold a struct");
+    };
+    assert_eq!(glass_span as usize, size_of::<GlassStyleGpu>());
+    assert_eq!(size_of::<GlassStyleGpu>(), 64);
+    assert_eq!(align_of::<GlassStyleGpu>(), 16);
+    for member in ["reflect_params", "cue_edge"] {
+        assert!(
+            dome_shader.reads_global_member(dome_fragment, member),
+            "bubble_dome.wgsl fragment must read glass_style.{member}"
+        );
+    }
+    let film_thickness_fn = dome_shader
+        .module
+        .functions
+        .iter()
+        .find(|(_, func)| func.name.as_deref() == Some("film_thickness"))
+        .map(|(_, func)| func)
+        .expect("bubble_dome.wgsl must define film_thickness");
+    for member in ["film_params", "swirl_pad"] {
+        assert!(
+            dome_shader.reads_global_member(film_thickness_fn, member),
+            "bubble_dome.wgsl film_thickness must read glass_style.{member}"
+        );
+    }
+    let bubble_mat = BubbleDomeMaterial::new(BubbleUniformGpu::default(), None);
+    assert_eq!(bubble_mat.alpha_mode(), AlphaMode::Premultiplied);
 
     let shadow_shader = production_module("bubble_shadow.wgsl");
     assert_eq!(
@@ -740,7 +779,7 @@ fn test_bevy_ecs_schedule_all_systems_no_conflicts() -> Result<(), Box<dyn std::
     app.init_resource::<Assets<Mesh>>();
     app.init_resource::<Assets<StandardMaterial>>();
     app.init_resource::<Assets<Image>>();
-    app.init_resource::<Assets<client::bubble_shader::BubbleDomeMaterial>>();
+    app.init_resource::<Assets<BubbleDomeMaterial>>();
     app.init_resource::<Assets<SelectionRingMaterial>>();
     app.init_resource::<Assets<CombatFxMaterial>>();
     app.init_resource::<client::vfx::CombatFxMaterialPool>();

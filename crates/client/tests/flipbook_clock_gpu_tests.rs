@@ -48,7 +48,9 @@ use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{
     Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
+use bevy::render::storage::ShaderStorageBuffer;
 use bevy::render::view::screenshot::ScreenshotCaptured;
+use client::bubble_optics::{GlassStyleGpu, GLASS_STYLE_BUFFER};
 use client::bubble_shader::{
     BubbleDomeMaterial, BubbleDomeMaterialPlugin, BubbleUniformGpu, FLAG_FRAME_BLEND,
 };
@@ -397,9 +399,9 @@ fn media_only_uniform(blend: bool) -> BubbleUniformGpu {
     BubbleUniformGpu {
         radius: 1.0,
         feature_flags: if blend { FLAG_FRAME_BLEND } else { 0 },
-        optics_media: Vec4::new(0.0, 0.04, 5.0, 0.0),
-        optics_glare: Vec4::new(0.3, 0.0, 0.0, 0.5),
-        optics_signals: Vec4::new(0.0, 1.0, 0.0, 0.0),
+        optics_media: Vec4::ZERO,
+        optics_glare: Vec4::new(0.0, 0.0, 0.0, 0.5),
+        optics_signals: Vec4::ZERO,
         ..default()
     }
     .with_flipbook_lanes(lanes(blend))
@@ -415,8 +417,17 @@ fn setup_stage(
     mut meshes: ResMut<'_, Assets<Mesh>>,
     mut images: ResMut<'_, Assets<Image>>,
     mut materials: ResMut<'_, Assets<BubbleDomeMaterial>>,
+    mut buffers: ResMut<'_, Assets<ShaderStorageBuffer>>,
     capture: Res<'_, CaptureTarget>,
 ) {
+    // Reflection strength moved from BubbleUniformGpu to GlassStyleGpu; zero it here so the
+    // media-only clock test measures atlas layers without soap-film reflection.
+    if let Some(style_buf) = buffers.get_mut(GLASS_STYLE_BUFFER.id()) {
+        let mut zero_reflection = GlassStyleGpu::default();
+        zero_reflection.reflect_params.z = 0.0;
+        zero_reflection.cue_edge.x = 0.0;
+        style_buf.set_data(zero_reflection);
+    }
     commands.spawn((
         Camera3d::default(),
         Camera {
