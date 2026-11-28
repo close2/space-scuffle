@@ -558,8 +558,13 @@
 // at merge): the `LoadUnit` order's tag (23) and passenger encoded; unreachable in these worlds. With the order
 // present and its arm unencoded at schema 63 every checkpoint reproduced. Behaviour: none (no transport is
 // told to pick a unit up). Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability WP2 (checksum schema 64 -> 66, provisional, the next
+// free at merge after the missiles package's 65): the checksum also encodes the map's diagonal cuts (empty on
+// this map), so every checkpoint changed. No behaviour did: with the section left out at schema 64, both fixtures
+// reproduce as recorded for plan 2026-12-03-movement-work-on-solver WP-T1. Proved on native debug and release
+// and wasm32-wasip1 release and debug.
 (
-    checksum_schema: 64,
+    checksum_schema: 66,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -585,25 +590,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x9f9ebe0d0528e983,
-        0xfecbc17a994ca968,
-        0xadfffd7b52ee1640,
-        0x3f6f37af7f7c838a,
-        0x3ff6be9a4481bd79,
-        0xd5502f2c3bd013b8,
-        0x49ed4def3ea5a0b8,
-        0x9ae8e45eba38db45,
-        0x234568da554dc66c,
-        0x9aeb0104f3b6687a,
-        0xf664039b7745ba27,
-        0xe09a851062692379,
-        0xe434b7eed76ab436,
-        0x68a3d6b5b5165759,
-        0xfd1070b5ef508a51,
-        0x7d45944ea41522b4,
-        0xac0efe78a886a58f,
-        0xb9a90e9ebecd9152,
-        0xfc264917c9209abe,
-        0xe4edea5d3f5f263a,
+        0xb8c0a3d7fff453a0,
+        0xf4062697ebbeb073,
+        0x07ac0351b220150d,
+        0x2b6cd95cd1886df1,
+        0x0168007ad08c8ac3,
+        0x9a96fde96dfbfa0c,
+        0x9d28b4e3ba407409,
+        0x89b8cacf8a007402,
+        0x28c461f9352676be,
+        0xfacc83a1ddd40d87,
+        0x4d677ccb7e1ea0ae,
+        0xb65d70617f946b73,
+        0x6e33940d98d09e9f,
+        0xa54c5969224d0d5a,
+        0x979ff00418ed8fb9,
+        0x842e2b49f69ad981,
+        0x6663f92e540726e8,
+        0x6f468c69165a5237,
+        0xe9d42ffb59671484,
+        0x732fbfe45f4dd373,
     ],
 )
