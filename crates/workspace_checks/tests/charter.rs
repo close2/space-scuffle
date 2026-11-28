@@ -74,7 +74,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 86,
+        count: 94,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
@@ -82,7 +82,9 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  `PhaseEndDef`: plan `2026-11-28-missile-movers-b52` D-2; an impact spawn's \
                  search range, `ImpactSpawnDef`: plan `2026-11-28-broodlings` D-4; a death \
                  spawn's search range, `DeathSpawnSpecDef`: plan \
-                 `2026-12-01-death-spawns-and-hangar-commands` D-1)",
+                 `2026-12-01-death-spawns-and-hangar-commands` D-1; a missile phase's throw \
+                 vector, bands, gravity and turn rate, `ThrowDef`, `AngleBandDef`: plan \
+                 `2026-11-27-missile-throws-and-escorts` D-1)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/strike_validation.rs",
@@ -93,11 +95,12 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/validation.rs",
-        count: 53,
+        count: 55,
         reason: "authoring: range checks on catalog decimals before their fixed-point conversion \
                  (the detection radius: plan `2026-11-23-vision-and-detection` D-2; missile \
                  movers' bounds and phase ends: plans `2026-11-27-weapon-delivery` D-4 and \
-                 `2026-11-28-missile-movers-b52` D-4)",
+                 `2026-11-28-missile-movers-b52` D-4; a throw's vector and a phase's turn rate: \
+                 plan `2026-11-27-missile-throws-and-escorts` D-1)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/placement_rules.rs",

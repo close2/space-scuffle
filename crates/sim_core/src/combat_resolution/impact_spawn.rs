@@ -269,6 +269,9 @@ mod tests {
             mover: None,
             phase: 0,
             travelled: SimScalar::ZERO,
+            frame: sim_types::SimAngle::ZERO,
+            heading: sim_types::SimAngle::ZERO,
+            throw_draw: None,
         };
         let spawn = sim_types::ImpactSpawn {
             unit,
