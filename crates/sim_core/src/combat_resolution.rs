@@ -76,6 +76,7 @@ use crate::world::presentation::{
 };
 use crate::world::SimWorld;
 use missile_flight::{FlightProfile, MoverTick};
+use rand::RngCore;
 use sim_map::{CliffSpan, PlayerVisionMap, SimMap};
 use sim_types::{
     AbilitySource, AttackVisibility, CombatEventVisual, EffectContext, EffectSource, EffectTarget,
@@ -1142,19 +1143,24 @@ impl SimWorld {
         let edge_distance = centre_distance - target_radius - attacker_radius;
         let mover = missile_flight::choose_mover(&shot.weapon.missile_movers, edge_distance);
         let chosen = mover.and_then(|index| shot.weapon.missile_movers.get(usize::from(index)));
-        let profile = chosen.map_or(FlightProfile::Constant(speed), FlightProfile::Mover);
+        let mut course = self.release_course(&shot, chosen, delta);
+        let profile = chosen.map_or(FlightProfile::Constant(speed), |mover| {
+            FlightProfile::Mover(mover, course.draw)
+        });
         // The renderer event's flight time over the range edges (a structure's engine radius);
         // presentation only.
         let ticks_to_impact = missile_flight::flight_ticks(
             profile,
             edge_distance.max(SimScalar::from_num(MIN_FLIGHT_DISTANCE)),
+            SimScalar::ZERO,
             shot.weapon.max_projectile_lifetime_ticks,
         )
         .max(1);
         let mut speed = chosen.map_or(speed, missile_flight::launch_speed);
         let mut phase = 0;
         if let Some(mover) = chosen {
-            missile_flight::enter_due_phases(
+            course.aim_throw(mover, phase);
+            course.enter_due_phases(
                 mover,
                 &mut phase,
                 SimScalar::ZERO,
@@ -1194,8 +1200,38 @@ impl SimWorld {
             mover,
             phase,
             travelled: SimScalar::ZERO,
+            frame: course.frame,
+            heading: course.heading,
+            throw_draw: course.draw,
         });
         self.record_attack_presentation(cause, aimed_at);
+    }
+
+    /// The course a release of `shot` flying `chosen` starts on (plan
+    /// `2026-11-27-missile-throws-and-escorts` D-3): for a mover that steers, the frame is the
+    /// bearing of `delta` (launch point to aim point), or the attacker's heading when the aim
+    /// point lies on the launch point, and a mover with a banded throw draws one word from the
+    /// world's seeded generator, in launch order. Any other missile keeps a zero course and
+    /// draws nothing, so its world's generator is untouched.
+    fn release_course(
+        &mut self,
+        shot: &PreparedShot,
+        chosen: Option<&sim_types::MissileMover>,
+        delta: SimVec2,
+    ) -> missile_flight::Course {
+        let Some(mover) = chosen.filter(|mover| missile_flight::steers(mover)) else {
+            return missile_flight::Course::new(SimAngle::ZERO, None);
+        };
+        let frame = if delta == SimVec2::ZERO {
+            self.entities
+                .get(&shot.attacker)
+                .map_or(SimAngle::ZERO, |attacker| attacker.heading)
+        } else {
+            SimAngle::atan2(delta.y, delta.x)
+        };
+        let draw = missile_flight::banded_throw(mover)
+            .map(|throw| missile_flight::draw_throw(&throw, self.rng.next_u32()));
+        missile_flight::Course::new(frame, draw)
     }
 
     /// Emits the renderer event of `shot`'s missile, flying along `dir` toward `target_pos` for
@@ -1962,27 +1998,38 @@ impl SimWorld {
             .and_then(|index| proj.weapon_spec.missile_movers.get(usize::from(index)))
             .and_then(|mover| {
                 missile_flight::current_phase(mover, proj.phase)
-                    .map(|phase| (mover, MoverTick::of(phase, proj.speed)))
+                    .map(|phase| (mover, phase, MoverTick::of(phase, proj.speed)))
             });
-        let step = flown.map_or(proj.speed, |(_, tick)| tick.step);
+        let step = flown.map_or(proj.speed, |(_, _, tick)| tick.step);
         if delta.length() <= step + target_radius {
             return ProjectileStep::Impact;
         }
-        proj.current_pos += delta.normalize_or_zero() * step;
-        if let Some((mover, tick)) = flown {
-            proj.travelled += tick.step;
-            proj.speed = tick.next;
-            // The path left after the move, to this tick's aim point (plan
-            // `2026-11-28-missile-movers-b52` D-2): a target-relative end follows the target.
-            let remaining = (proj.target_pos - proj.current_pos).length() - target_radius;
-            missile_flight::enter_due_phases(
-                mover,
-                &mut proj.phase,
-                proj.travelled,
-                remaining,
-                &mut proj.speed,
-            );
-        }
+        let Some((mover, phase, tick)) = flown else {
+            proj.current_pos += delta.normalize_or_zero() * step;
+            return ProjectileStep::Flying;
+        };
+        // A throw flies its line, a turn-limited phase turns towards the aim point, any other
+        // phase homes as it always has (plan `2026-11-27-missile-throws-and-escorts` D-4).
+        proj.current_pos +=
+            missile_flight::displacement(phase, proj.throw_draw, &mut proj.heading, delta, step);
+        proj.travelled += tick.step;
+        proj.speed = tick.next;
+        // The path left after the move, to this tick's aim point (plan
+        // `2026-11-28-missile-movers-b52` D-2): a target-relative end follows the target.
+        let remaining = (proj.target_pos - proj.current_pos).length() - target_radius;
+        let mut course = missile_flight::Course {
+            frame: proj.frame,
+            heading: proj.heading,
+            draw: proj.throw_draw,
+        };
+        course.enter_due_phases(
+            mover,
+            &mut proj.phase,
+            proj.travelled,
+            remaining,
+            &mut proj.speed,
+        );
+        proj.heading = course.heading;
         ProjectileStep::Flying
     }
 
@@ -2162,6 +2209,269 @@ mod tests {
         SimScalar, SimVec2,
     };
 
+    /// A throw phase of `speed` world units per tick ending after `flown`, along `vector`
+    /// (`ThrowVector`'s local axes, −y forward), resolved as the catalog resolves it.
+    fn thrown(
+        speed: f64,
+        flown: f64,
+        vector: (f64, f64, f64),
+        yaw_band: Option<(u16, u16)>,
+        pitch_band: Option<(u16, u16)>,
+    ) -> sim_types::MissilePhase {
+        use sim_types::{AngleBand, SimAngle, ThrowSpec};
+        let (x, y, z) = (
+            SimScalar::from_num(vector.0),
+            SimScalar::from_num(vector.1),
+            SimScalar::from_num(vector.2),
+        );
+        let elevation = SimAngle::atan2(z, SimVec2::new(x, y).length());
+        let band = |(inner, outer): (u16, u16)| AngleBand {
+            inner: SimAngle::from_raw(inner),
+            outer: SimAngle::from_raw(outer),
+        };
+        sim_types::MissilePhase {
+            speed: Some(SimScalar::from_num(speed)),
+            acceleration: SimScalar::ZERO,
+            max_speed: SimScalar::from_num(speed),
+            ends: Some(sim_types::PhaseEnd::Flown(SimScalar::from_num(flown))),
+            throw: Some(ThrowSpec {
+                yaw: SimAngle::atan2(x, -y),
+                horizontal: elevation.cos(),
+                yaw_band: yaw_band.map(band),
+                pitch_band: pitch_band.map(band),
+                rise: elevation.sin(),
+                gravity: SimScalar::ZERO,
+            }),
+            turn_rate: None,
+        }
+    }
+
+    /// A guidance phase from the speed carried in, accelerating by `acceleration` to `max`,
+    /// turning at most `turn` binary angle units per tick, and ending once `within` is left.
+    fn guided(
+        acceleration: f64,
+        max: f64,
+        turn: Option<u16>,
+        within: Option<f64>,
+    ) -> sim_types::MissilePhase {
+        sim_types::MissilePhase {
+            speed: None,
+            acceleration: SimScalar::from_num(acceleration),
+            max_speed: SimScalar::from_num(max),
+            ends: within.map(|w| sim_types::PhaseEnd::Remaining(SimScalar::from_num(w))),
+            throw: None,
+            turn_rate: turn.map(sim_types::SimAngle::from_raw),
+        }
+    }
+
+    /// T-7 (plan `2026-11-27-missile-throws-and-escorts` D-3 step 5): for every shipped mover
+    /// that steers and for scratch movers with the shapes of D-5 (a sideways pair of throws,
+    /// a forward drop, the Liberator analogue's banded throw and turn-limited guidance), over a
+    /// grid of release distances and seeds, `flight_ticks` of the release's draw over the centre
+    /// distance and the target's radius equals the tick the stepped missile lands on against a
+    /// target standing still on the shooter's +x axis (frame zero).
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one table of movers flown over one grid of distances and seeds"
+    )]
+    fn flight_ticks_equals_the_stepped_flight_of_a_steering_missile() {
+        use super::missile_flight::{flight_ticks, steers, FlightProfile};
+        use sim_types::{EffectSource, MissileMover};
+        let probe = world(
+            GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("flat map"),
+            1,
+        );
+        let mut movers: Vec<MissileMover> = probe
+            .catalog
+            .archetypes()
+            .flat_map(|arch| [&arch.weapon, &arch.ground_weapon, &arch.air_weapon])
+            .flatten()
+            .flat_map(|weapon| weapon.missile_movers.iter().cloned())
+            .filter(steers)
+            // Each is the scratch weapon's only mover, so it admits every distance.
+            .map(|mover| MissileMover {
+                up_to_range: None,
+                ..mover
+            })
+            .collect();
+        movers.extend([
+            MissileMover {
+                up_to_range: None,
+                phases: vec![
+                    thrown(0.336, 0.625, (1.75, -1.25, -0.7), None, None),
+                    sim_types::MissilePhase {
+                        speed: None,
+                        ..thrown(0.336, 1.25, (-0.75, -1.25, 0.2), None, None)
+                    },
+                    guided(0.18816, 2.24, None, None),
+                ],
+            },
+            MissileMover {
+                up_to_range: None,
+                phases: vec![
+                    thrown(
+                        0.448,
+                        3.0,
+                        (0.0, -1.0, 0.0),
+                        Some((11_832, 13_652)),
+                        Some((910, 8_192)),
+                    ),
+                    guided(0.0, 0.896, Some(3_663), Some(2.0)),
+                    guided(0.0, 0.896, None, None),
+                ],
+            },
+        ]);
+        let (weapon, shooter_kind, target_kind) = {
+            let arch = probe
+                .catalog
+                .archetypes()
+                .find(|arch| {
+                    arch.mover_type == MoverType::Ground
+                        && arch
+                            .weapon_against(MoverType::Ground, None)
+                            .is_some_and(|w| {
+                                w.projectile_speed.is_some() && w.missile_movers.is_empty()
+                            })
+                })
+                .expect("the shipped catalog has a ground missile weapon");
+            let weapon = arch
+                .weapon_against(MoverType::Ground, None)
+                .cloned()
+                .expect("chosen for it");
+            (weapon, arch.unit_type_id, arch.unit_type_id)
+        };
+        let mut checked = 0;
+        for mover in &movers {
+            // Within the shooter's sight, so the missile follows its target to the end.
+            for edge in [0.25, 0.5, 1.0, 2.0, 3.0, 4.5, 6.0] {
+                for seed in 1..=3 {
+                    let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))
+                        .expect("flat map");
+                    let mut world = world(map, seed);
+                    let radius = world
+                        .catalog
+                        .get(target_kind)
+                        .expect("listed")
+                        .collision_radius;
+                    let origin = SimVec2::from_i32(10, 30);
+                    let centre = SimScalar::from_num(edge) + radius + radius;
+                    let shooter = world
+                        .spawn_unit(shooter_kind, PlayerId(0), origin)
+                        .expect("free");
+                    let target = world
+                        .spawn_unit(
+                            target_kind,
+                            PlayerId(1),
+                            SimVec2::new(origin.x + centre, origin.y),
+                        )
+                        .expect("free");
+                    world.update_vision();
+                    let mut shot_weapon = weapon.clone();
+                    shot_weapon.missile_movers = vec![mover.clone()];
+                    shot_weapon.max_projectile_lifetime_ticks = 400;
+                    let speed = shot_weapon.projectile_speed.expect("a missile");
+                    world.launch_projectile(
+                        super::PreparedShot {
+                            attacker: shooter,
+                            target,
+                            weapon: shot_weapon,
+                            source_slug: String::new(),
+                            origin,
+                            owner: PlayerId(0),
+                            strikes: 1,
+                            source: EffectSource::default(),
+                        },
+                        speed,
+                    );
+                    let draw = world.projectiles[0].throw_draw;
+                    let mut landed = None;
+                    for tick in 1..=400_u32 {
+                        world.update_vision();
+                        world.advance_projectiles();
+                        if world.projectiles.is_empty() {
+                            landed = Some(tick);
+                            break;
+                        }
+                    }
+                    let expected =
+                        flight_ticks(FlightProfile::Mover(mover, draw), centre, radius, 400);
+                    assert_eq!(
+                        landed,
+                        Some(expected),
+                        "edge {edge}, seed {seed}, {mover:?}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 42, "every case ran: {checked}");
+    }
+
+    /// T-5, D-3 (plan `2026-11-27-missile-throws-and-escorts`): a steering release's frame is
+    /// the bearing of its delta, or the attacker's heading when the aim point lies on the launch
+    /// point; a mover that does not steer, and a constant missile, keep a zero course and draw
+    /// nothing from the world's generator.
+    #[test]
+    fn a_release_on_the_launcher_takes_the_launchers_heading() {
+        use rand::RngCore;
+        use sim_types::{EffectSource, MissileMover, SimAngle};
+        let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0))).expect("flat map");
+        let mut world = world(map, 9);
+        let arch = world
+            .catalog
+            .archetypes()
+            .find(|arch| arch.mover_type == MoverType::Ground && arch.weapon.is_some())
+            .cloned()
+            .expect("an armed ground unit");
+        let shooter = world
+            .spawn_unit_facing(
+                arch.unit_type_id,
+                PlayerId(0),
+                SimVec2::from_i32(8, 8),
+                SimAngle::from_raw(12_345),
+            )
+            .expect("free");
+        let shot = super::PreparedShot {
+            attacker: shooter,
+            target: shooter,
+            weapon: arch.weapon.clone().expect("armed"),
+            source_slug: String::new(),
+            origin: SimVec2::from_i32(8, 8),
+            owner: PlayerId(0),
+            strikes: 1,
+            source: EffectSource::default(),
+        };
+        let steering = MissileMover {
+            up_to_range: None,
+            phases: vec![
+                thrown(0.25, 1.0, (0.0, -1.0, 0.0), None, None),
+                guided(0.0, 0.5, Some(100), None),
+            ],
+        };
+        let course = world.release_course(&shot, Some(&steering), SimVec2::ZERO);
+        assert_eq!(
+            course.frame,
+            SimAngle::from_raw(12_345),
+            "the launcher's heading"
+        );
+        let course = world.release_course(&shot, Some(&steering), SimVec2::from_i32(0, 3));
+        assert_eq!(course.frame, SimAngle::DEG_90, "the bearing of the delta");
+        let plain = MissileMover {
+            up_to_range: None,
+            phases: vec![guided(0.0, 0.5, None, None)],
+        };
+        let mut before = world.rng.clone();
+        for chosen in [Some(&plain), None] {
+            let course = world.release_course(&shot, chosen, SimVec2::from_i32(0, 3));
+            assert_eq!(
+                (course.frame, course.heading, course.draw),
+                (SimAngle::ZERO, SimAngle::ZERO, None)
+            );
+        }
+        assert_eq!(world.rng.next_u32(), before.next_u32(), "nothing was drawn");
+    }
+
     /// T-M4 (plan `2026-11-11-contact-and-missiles` D-6): a weapon projectile and an effect
     /// missile with the same speed, start and target, the target receding 0.25 a tick, impact
     /// on the same step. Each step moves the target first, so both paths see the same aim.
@@ -2218,6 +2528,9 @@ mod tests {
             mover: None,
             phase: 0,
             travelled: SimScalar::ZERO,
+            frame: sim_types::SimAngle::ZERO,
+            heading: sim_types::SimAngle::ZERO,
+            throw_draw: None,
         });
         let unit = EffectTarget::Unit(target);
         world.effects.missiles.push(ActiveMissile {

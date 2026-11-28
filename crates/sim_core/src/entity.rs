@@ -305,6 +305,30 @@ pub struct ActiveProjectile {
     /// Path flown since the release, world units, which ends each phase (`Outro`); zero for a
     /// constant missile, whose flight reads no phase.
     pub travelled: SimScalar,
+    /// The release's forward, a binary angle: the bearing from the launch point to the aim point
+    /// at the release, or the launcher's heading for a target on the launcher (plan
+    /// `2026-11-27-missile-throws-and-escorts` D-2). Zero for a missile whose mover has neither
+    /// a throw nor a turn-limited phase.
+    pub frame: SimAngle,
+    /// The direction the missile flies now, a binary angle: the frame at the release, set to the
+    /// frame plus the throw's yaw on entering a throw phase, turned by a turn-limited guidance
+    /// phase; zero for a missile whose mover has neither.
+    pub heading: SimAngle,
+    /// The direction drawn at the release for its mover's banded throw phase, if it has one
+    /// (plan `2026-11-27-missile-throws-and-escorts` D-3).
+    pub throw_draw: Option<ThrowDraw>,
+}
+
+/// The direction one missile's banded throw phase flies, drawn once at its release from the
+/// world's seeded generator (plan `2026-11-27-missile-throws-and-escorts` D-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThrowDraw {
+    /// Yaw from the release's forward, a binary angle, counter-clockwise positive: the band's
+    /// drawn magnitude on the drawn side, or the throw's own yaw without a yaw band.
+    pub yaw: SimAngle,
+    /// Horizontal share of the path, in (0, 1]: the cosine of the drawn elevation, or the
+    /// throw's own share without a pitch band.
+    pub horizontal: SimScalar,
 }
 
 /// What a unit remembers about its movement order between ticks.

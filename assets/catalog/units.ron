@@ -31,7 +31,15 @@
 // `Flown(x)` once the path flown since the release reaches x (a positive `Outro`, its midpoint),
 // `Remaining(x)` once at most x is left to the impact (a negative `Outro`, its magnitude; plan
 // 2026-11-28-missile-movers-b52 D-2). With movers, `projectile_speed` is the missile's top speed.
-// Omitted: a constant `projectile_speed`.
+// Omitted: a constant `projectile_speed`. A phase may also shape its path in the plane (plan
+// 2026-11-27-missile-throws-and-escorts D-1): `throw: Some((vector: (x, y, z), yaw_band, pitch_band,
+// gravity))` flies a straight line along StarCraft II's `ThrowVector` (local axes: -y forward along the
+// bearing to the target at the release, +z up), covering the horizontal share of its path; a band
+// `Some((inner, outer))` draws a magnitude in degrees per missile on either side (`ThrowBandYaw`,
+// `ThrowBandPitch`), and `gravity` (world units per tick squared, `Gravity` x 0.003136) is drawn only.
+// A throw phase ends with `Flown` and is never the last. `turn_rate: Some(r)` limits a guidance
+// phase's turn to r degrees per tick (`YawPitchRoll` x 0.056, below 180); omitted, it re-aims every
+// tick. Both are omitted on a phase that neither throws nor limits its turn.
 //
 // `capabilities.strike_magazine` (plan 2026-11-28-broodlings D-3): StarCraft II's CAbilArmMagazine
 // whose members are never units of their own (the Brood Lord's escorts), `(capacity, start,
@@ -700,14 +708,23 @@
                 // 5.0.14 IonCannonsLMLeft and IonCannonsLMRight Movers (liberty EffectData:1973-1974,
                 // :1978-1979): MissileDefault IfRangeLTE 1 (core MoverData:13-25: Acceleration 3200 reaches
                 // MaxSpeed 18.75 within a tenth of a tick, a constant 1.05), then IonCannonsWeaponLeft or Right
-                // IfRangeLTE 6, the last band (liberty MoverData:446-484: Throw Speed 6, MaxSpeed 6 to Outro
-                // 0.4,0.85 and a second phase to Outro 1,1.5, merged and switched at 1.25; then Guidance
-                // Acceleration 60 to MaxSpeed 40). The Phoenix's range never exceeds 7, and its ammo unit's own
-                // mover IonCannonsWeapon has the same phases, so the last band admits any distance.
-                // Plan 2026-11-27-weapon-delivery D-2, D-3 (B-52).
+                // IfRangeLTE 6, the last band (liberty MoverData:446-484: Throw Speed 6, MaxSpeed 6 along
+                // ThrowVector 1.75,-1.25,-0.7 to Outro 0.4,0.85 (midpoint 0.625), then a second Throw carrying
+                // the speed along -0.75,-1.25,0.2 to Outro 1,1.5 (midpoint 1.25); then Guidance Acceleration 60
+                // to MaxSpeed 40, YawPitchRoll MAX: instant). The Phoenix's range never exceeds 7, and its ammo
+                // unit's own mover IonCannonsWeapon has the same phases, so the last band admits any distance.
+                // One projectile carries both strikes and flies Left's line (Right mirrors it, the same
+                // flight against a still target). Plan 2026-11-27-weapon-delivery D-2, D-3 (B-52); plan
+                // 2026-11-27-missile-throws-and-escorts D-5, S1 (B-231).
                 missile_movers: [
                     (up_to_range: Some(1.0), phases: [(speed: Some(1.05), acceleration: 0.0, max_speed: 1.05, ends: None)]),
-                    (up_to_range: None, phases: [(speed: Some(0.336), acceleration: 0.0, max_speed: 0.336, ends: Some(Flown(1.25))), (speed: None, acceleration: 0.18816, max_speed: 2.24, ends: None)]),
+                    (up_to_range: None, phases: [
+                        (speed: Some(0.336), acceleration: 0.0, max_speed: 0.336, ends: Some(Flown(0.625)),
+                            throw: Some((vector: (1.75, -1.25, -0.7)))),
+                        (speed: None, acceleration: 0.0, max_speed: 0.336, ends: Some(Flown(1.25)),
+                            throw: Some((vector: (-0.75, -1.25, 0.2)))),
+                        (speed: None, acceleration: 0.18816, max_speed: 2.24, ends: None),
+                    ]),
                 ],
                 weapon_class: Some("enclave_air_weapons"),
                 upgrade_bonus_per_level: 1.0,
@@ -1307,10 +1324,18 @@
                 // (merged, plan rule 2), switched at phase 1's Outro 0.625,0.75 (midpoint 0.6875); then
                 // Guidance from Speed 2 accelerating 56 to MaxSpeed 28, phase 3 carrying the
                 // acceleration on (the editor's carry-over rule, S11), so phases 2 and 3 merge. Speed 2 is
-                // 0.112 per tick, Acceleration 56 is 0.175616 per tick squared. Throw direction and
-                // gravity are not modelled (B-231). Plan 2026-11-28-missile-movers-b52 D-1, S2, S3 (B-52).
+                // 0.112 per tick, Acceleration 56 is 0.175616 per tick squared. Plan
+                // 2026-11-28-missile-movers-b52 D-1, S2, S3 (B-52). The throw drops straight forward along
+                // ThrowVector 0,-1,0 (both throw phases the same vector, so they stay merged) under phase 1's
+                // Gravity 30 (0.09408 per tick squared, drawn only); its YawPitchRoll 506.25 turns the
+                // missile's facing, not its line, and the guidance turns instantly (MAX, then 5568.75, above
+                // 180 per tick). Plan 2026-11-27-missile-throws-and-escorts D-5, S2 (B-231).
                 missile_movers: [
-                    (up_to_range: None, phases: [(speed: Some(0.112), acceleration: 0.0, max_speed: 0.112, ends: Some(Flown(0.6875))), (speed: Some(0.112), acceleration: 0.175616, max_speed: 1.568, ends: None)]),
+                    (up_to_range: None, phases: [
+                        (speed: Some(0.112), acceleration: 0.0, max_speed: 0.112, ends: Some(Flown(0.6875)),
+                            throw: Some((vector: (0.0, -1.0, 0.0), gravity: 0.09408))),
+                        (speed: Some(0.112), acceleration: 0.175616, max_speed: 1.568, ends: None),
+                    ]),
                 ],
                 weapon_class: Some("directorate_ship_weapons"),
                 upgrade_bonus_per_level: 1.0,
@@ -3905,11 +3930,15 @@
                 // EffectData:2664-2672), mirror images (MoverData:44-69, :620-644): Throw from Speed 5
                 // accelerating 3 to MaxSpeed 8 until Outro 1.5,4.5 (midpoint 3), then Guidance
                 // accelerating 20 to MaxSpeed 40, carrying the speed in; the top speed is 40 x 0.056.
-                // The throw's direction, gravity and wave are not modelled (B-231). Plan
-                // 2026-11-28-broodlings D-2 (B-232).
+                // Plan 2026-11-28-broodlings D-2 (B-232). The throw flies Right's ThrowVector 0.8,-1,0.75
+                // (Left mirrors it, the same flight against a still target) under Gravity 5 (0.01568 per
+                // tick squared, drawn only); the guidance turns instantly (YawPitchRoll MAX); the wave
+                // overlay moves what is drawn, not the flight. Plan 2026-11-27-missile-throws-and-escorts
+                // D-5, S5 (B-231).
                 projectile_speed: Some(2.24),
                 missile_movers: [(up_to_range: None, phases: [
-                    (speed: Some(0.28), acceleration: 0.009408, max_speed: 0.448, ends: Some(Flown(3.0))),
+                    (speed: Some(0.28), acceleration: 0.009408, max_speed: 0.448, ends: Some(Flown(3.0)),
+                        throw: Some((vector: (0.8, -1.0, 0.75), gravity: 0.01568))),
                     (speed: None, acceleration: 0.06272, max_speed: 2.24, ends: None),
                 ])],
                 // 5.0.14 BroodlingEscortImpactA (liberty EffectData:2684-2692): one Broodling per escort at
@@ -3960,11 +3989,15 @@
                 // EffectData:2664-2672), mirror images (MoverData:44-69, :620-644): Throw from Speed 5
                 // accelerating 3 to MaxSpeed 8 until Outro 1.5,4.5 (midpoint 3), then Guidance
                 // accelerating 20 to MaxSpeed 40, carrying the speed in; the top speed is 40 x 0.056.
-                // The throw's direction, gravity and wave are not modelled (B-231). Plan
-                // 2026-11-28-broodlings D-2 (B-232).
+                // Plan 2026-11-28-broodlings D-2 (B-232). The throw flies Right's ThrowVector 0.8,-1,0.75
+                // (Left mirrors it, the same flight against a still target) under Gravity 5 (0.01568 per
+                // tick squared, drawn only); the guidance turns instantly (YawPitchRoll MAX); the wave
+                // overlay moves what is drawn, not the flight. Plan 2026-11-27-missile-throws-and-escorts
+                // D-5, S5 (B-231).
                 projectile_speed: Some(2.24),
                 missile_movers: [(up_to_range: None, phases: [
-                    (speed: Some(0.28), acceleration: 0.009408, max_speed: 0.448, ends: Some(Flown(3.0))),
+                    (speed: Some(0.28), acceleration: 0.009408, max_speed: 0.448, ends: Some(Flown(3.0)),
+                        throw: Some((vector: (0.8, -1.0, 0.75), gravity: 0.01568))),
                     (speed: None, acceleration: 0.06272, max_speed: 2.24, ends: None),
                 ])],
                 // 5.0.14 BroodlingEscortImpactA (liberty EffectData:2684-2692): one Broodling per escort at

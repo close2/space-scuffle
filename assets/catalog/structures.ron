@@ -2007,9 +2007,13 @@
                 // SpineCrawlerTentacleExtendLong IfRangeLTE 7 (:266-278: Guidance Speed 12, Acceleration 140,
                 // MaxSpeed 200), the weapon's range and the last band, so it admits any distance (its ammo unit
                 // SpineCrawlerWeapon has no mover). A Normal speed v is 0.056 v per tick, an acceleration a is
-                // 0.003136 a per tick squared. Plan 2026-11-27-weapon-delivery D-2, D-3 (B-52).
+                // 0.003136 a per tick squared. Plan 2026-11-27-weapon-delivery D-2, D-3 (B-52). The short
+                // band's throw lifts the tentacle forward and up along ThrowVector 0,-1,0.6, and its guidance
+                // turns at most YawPitchRoll 180 x 0.056 = 10.08 degrees per tick (its YawPitchRollAccel 1440
+                // ramp not modelled: the throw points at the target). Plan
+                // 2026-11-27-missile-throws-and-escorts D-5, S4, D-11 A-5 (B-231).
                 missile_movers: [
-                    (up_to_range: Some(3.0), phases: [(speed: Some(0.056), acceleration: 0.03136, max_speed: 1.12, ends: Some(Flown(0.3))), (speed: None, acceleration: 0.43904, max_speed: 11.2, ends: None)]),
+                    (up_to_range: Some(3.0), phases: [(speed: Some(0.056), acceleration: 0.03136, max_speed: 1.12, ends: Some(Flown(0.3)), throw: Some((vector: (0.0, -1.0, 0.6)))), (speed: None, acceleration: 0.43904, max_speed: 11.2, ends: None, turn_rate: Some(10.08))]),
                     (up_to_range: None, phases: [(speed: Some(0.672), acceleration: 0.43904, max_speed: 11.2, ends: None)]),
                 ],
                 weapon_class: None,

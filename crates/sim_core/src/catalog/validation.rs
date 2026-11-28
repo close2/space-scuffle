@@ -13,7 +13,8 @@ use super::placement_rules::{
 use super::CatalogError;
 use super::{
     MissilePhaseDef, PhaseEndDef, PrimaryWeapon, SplashShapeDef, SplashSpecDef,
-    StructureArchetypeDef, TurretIdleDef, UnitArchetypeDef, UnitModeSpecDef, WeaponSpecDef,
+    StructureArchetypeDef, ThrowDef, TurretIdleDef, UnitArchetypeDef, UnitModeSpecDef,
+    WeaponSpecDef,
 };
 use crate::error::{SimCoreError, SimResult};
 use crate::movement::tuning::STALL_REPATH_TICKS;
@@ -77,9 +78,121 @@ fn validate_mover_phases(
             }
             (None, true) => {}
         }
+        validate_phase_shape(definition, &field, phase, index + 1 == phases.len())?;
         top = top.max(SimScalar::from_f32_lossy(phase.max_speed));
     }
+    let banded = phases
+        .iter()
+        .filter(|phase| {
+            phase
+                .throw
+                .is_some_and(|throw| throw.yaw_band.is_some() || throw.pitch_band.is_some())
+        })
+        .count();
+    if banded > 1 {
+        return Err(invalid(
+            definition,
+            &list,
+            "at most one phase draws a banded throw (one draw per missile)",
+        ));
+    }
     Ok(top)
+}
+
+/// Checks one phase's path shape under `field` (plan `2026-11-27-missile-throws-and-escorts`
+/// D-1): a throw has a `Flown` end, so it is never the last phase and never ends by nearing the
+/// target, a vector with a horizontal direction ([`validate_throw`]); a turn rate only on a
+/// phase without a throw, above zero and below 180° per tick (a faster turn is authored
+/// `None`: it re-aims at once).
+fn validate_phase_shape(
+    definition: &str,
+    field: &str,
+    phase: &MissilePhaseDef,
+    last: bool,
+) -> SimResult<()> {
+    if let Some(throw) = phase.throw {
+        let at = format!("{field}.throw");
+        if last {
+            return Err(invalid(
+                definition,
+                &at,
+                "a throw is never the last phase: a missile ends guided",
+            ));
+        }
+        if !matches!(phase.ends, Some(PhaseEndDef::Flown(_))) {
+            return Err(invalid(
+                definition,
+                &format!("{field}.ends"),
+                "a throw phase ends after a path flown",
+            ));
+        }
+        validate_throw(definition, &at, throw)?;
+    }
+    if let Some(rate) = phase.turn_rate {
+        let at = format!("{field}.turn_rate");
+        if phase.throw.is_some() {
+            return Err(invalid(
+                definition,
+                &at,
+                "a throw flies a straight line and does not turn",
+            ));
+        }
+        positive(definition, &at, rate)?;
+        if rate >= 180.0 {
+            return Err(invalid(
+                definition,
+                &at,
+                "must be below 180 degrees per tick (a faster turn is authored None)",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks a throw under `field`: every component finite, the vector's horizontal part not zero
+/// once quantized (a vertical throw has no direction in the plane: refused, not guessed), the
+/// gravity not negative, and each band `0 < inner ≤ outer ≤ 90` degrees.
+fn validate_throw(definition: &str, field: &str, throw: ThrowDef) -> SimResult<()> {
+    let (x, y, z) = throw.vector;
+    for (axis, value) in [("x", x), ("y", y), ("z", z)] {
+        scalar(
+            definition,
+            &format!("{field}.vector.{axis}"),
+            f64::from(value),
+        )?;
+    }
+    if SimScalar::from_f32_lossy(x) == SimScalar::ZERO
+        && SimScalar::from_f32_lossy(y) == SimScalar::ZERO
+    {
+        return Err(invalid(
+            definition,
+            &format!("{field}.vector"),
+            "must have a horizontal part (a vertical or zero throw has no direction)",
+        ));
+    }
+    nonnegative(
+        definition,
+        &format!("{field}.gravity"),
+        f64::from(throw.gravity),
+    )?;
+    for (name, band) in [
+        ("yaw_band", throw.yaw_band),
+        ("pitch_band", throw.pitch_band),
+    ] {
+        if let Some(band) = band {
+            let at = format!("{field}.{name}");
+            positive(definition, &format!("{at}.inner"), band.inner)?;
+            positive(definition, &format!("{at}.outer"), band.outer)?;
+            if band.inner > band.outer || band.outer > 90.0 {
+                return Err(invalid(
+                    definition,
+                    &at,
+                    "needs 0 < inner <= outer <= 90 degrees",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Checks one phase end under `field` against the previous phase's (plan
@@ -5025,7 +5138,8 @@ mod missile_mover_tests {
     //! a stale `ends_after` or any other unknown field of a mover or phase refused.
     use super::strike_delay_tests::refused_field;
     use crate::catalog::{
-        CatalogFile, MissileMoverDef, MissilePhaseDef, PhaseEndDef, WeaponSpecDef,
+        AngleBandDef, CatalogFile, MissileMoverDef, MissilePhaseDef, PhaseEndDef, ThrowDef,
+        WeaponSpecDef,
     };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -5045,6 +5159,8 @@ mod missile_mover_tests {
             acceleration,
             max_speed: max,
             ends: ends.map(PhaseEndDef::Flown),
+            throw: None,
+            turn_rate: None,
         }
     }
 
@@ -5159,6 +5275,145 @@ mod missile_mover_tests {
         for (expected, edit) in cases {
             let field = refused(edit)?;
             assert!(field.ends_with(expected), "{expected}: {field}");
+        }
+        Ok(())
+    }
+
+    /// A throw along `vector` with no bands and no gravity.
+    fn throw(vector: (f32, f32, f32)) -> ThrowDef {
+        ThrowDef {
+            vector,
+            yaw_band: None,
+            pitch_band: None,
+            gravity: 0.0,
+        }
+    }
+
+    /// A band from `inner` to `outer` degrees.
+    const fn band(inner: f32, outer: f32) -> AngleBandDef {
+        AngleBandDef { inner, outer }
+    }
+
+    /// T-8 of plan `2026-11-27-missile-throws-and-escorts` (D-1): a throw on a phase with a
+    /// `Flown` end that is not the last, with bands, gravity and a turn-limited guidance phase
+    /// after it, is accepted; each refusal names its field: a zero or vertical vector, an empty
+    /// or inverted band or one above 90°, a throw on the last phase, a throw with a `Remaining`
+    /// end, a turn rate on a throw, a turn rate of 180° or more or not above zero, and two
+    /// banded phases in one mover.
+    #[test]
+    fn every_throw_and_turn_rule_names_its_field() -> TestResult {
+        let accepted: [Edit; 2] = [
+            |l| {
+                l[1].phases[0].throw = Some(ThrowDef {
+                    yaw_band: Some(band(65.0, 75.0)),
+                    pitch_band: Some(band(5.0, 45.0)),
+                    gravity: 0.01568,
+                    ..throw((0.0, -1.0, 0.0))
+                });
+                l[1].phases[1].turn_rate = Some(20.12);
+            },
+            |l| {
+                l[1].phases[0].throw = Some(throw((1.75, -1.25, -0.7)));
+                l[1].phases[1].turn_rate = Some(179.9);
+            },
+        ];
+        for edit in accepted {
+            assert_eq!(refused(edit)?, "accepted");
+        }
+        let cases: [(&str, Edit); 14] = [
+            (".missile_movers[1].phases[0].throw.vector", |l| {
+                l[1].phases[0].throw = Some(throw((0.0, 0.0, 0.0)));
+            }),
+            (".missile_movers[1].phases[0].throw.vector", |l| {
+                l[1].phases[0].throw = Some(throw((0.0, 0.0, 1.0)));
+            }),
+            (".missile_movers[1].phases[0].throw.vector.y", |l| {
+                l[1].phases[0].throw = Some(throw((0.0, f32::NAN, 0.0)));
+            }),
+            (".missile_movers[1].phases[0].throw.yaw_band.inner", |l| {
+                l[1].phases[0].throw = Some(ThrowDef {
+                    yaw_band: Some(band(0.0, 10.0)),
+                    ..throw((0.0, -1.0, 0.0))
+                });
+            }),
+            (".missile_movers[1].phases[0].throw.yaw_band", |l| {
+                l[1].phases[0].throw = Some(ThrowDef {
+                    yaw_band: Some(band(20.0, 10.0)),
+                    ..throw((0.0, -1.0, 0.0))
+                });
+            }),
+            (".missile_movers[1].phases[0].throw.pitch_band", |l| {
+                l[1].phases[0].throw = Some(ThrowDef {
+                    pitch_band: Some(band(10.0, 91.0)),
+                    ..throw((0.0, -1.0, 0.0))
+                });
+            }),
+            (".missile_movers[1].phases[0].throw.gravity", |l| {
+                l[1].phases[0].throw = Some(ThrowDef {
+                    gravity: -1.0,
+                    ..throw((0.0, -1.0, 0.0))
+                });
+            }),
+            (".missile_movers[1].phases[1].throw", |l| {
+                l[1].phases[1].throw = Some(throw((0.0, -1.0, 0.0)));
+            }),
+            (".missile_movers[1].phases[0].ends", |l| {
+                l[1].phases[0] = phase_remaining(0.0, 0.25, 4.0);
+                l[1].phases[0].throw = Some(throw((0.0, -1.0, 0.0)));
+            }),
+            (".missile_movers[1].phases[0].turn_rate", |l| {
+                l[1].phases[0].throw = Some(throw((0.0, -1.0, 0.0)));
+                l[1].phases[0].turn_rate = Some(10.0);
+            }),
+            (".missile_movers[1].phases[1].turn_rate", |l| {
+                l[1].phases[1].turn_rate = Some(180.0);
+            }),
+            (".missile_movers[1].phases[1].turn_rate", |l| {
+                l[1].phases[1].turn_rate = Some(0.0);
+            }),
+            (".missile_movers[1].phases[1].turn_rate", |l| {
+                l[1].phases[1].turn_rate = Some(-5.0);
+            }),
+            (".missile_movers[1].phases", |l| {
+                let banded = Some(ThrowDef {
+                    yaw_band: Some(band(65.0, 75.0)),
+                    ..throw((0.0, -1.0, 0.0))
+                });
+                l[1].phases[0].throw = banded;
+                l[1].phases.insert(1, phase(None, 0.25, 2.0, Some(2.0)));
+                l[1].phases[1].throw = banded;
+            }),
+        ];
+        for (expected, edit) in cases {
+            let field = refused(edit)?;
+            assert!(field.ends_with(expected), "{expected}: {field}");
+        }
+        Ok(())
+    }
+
+    /// T-10 (D-1): a phase's throw and turn rate read in their RON forms, the throw's bands and
+    /// gravity optional, and an unknown field of a throw or band is refused.
+    #[test]
+    fn a_throw_reads_its_ron_forms_and_refuses_unknown_fields() -> TestResult {
+        let full = "(speed: Some(0.448), acceleration: 0.0, max_speed: 0.448, ends: Some(Flown(3.0)), \
+                    throw: Some((vector: (0.0, -1.0, 0.0), yaw_band: Some((inner: 64.995, outer: 74.9926)), \
+                    pitch_band: Some((inner: 4.9987, outer: 45.0)), gravity: 0.0)))";
+        let read: MissilePhaseDef = ron::from_str(full)?;
+        let thrown = read.throw.ok_or("the throw reads")?;
+        assert_eq!(thrown.vector, (0.0, -1.0, 0.0));
+        assert!(thrown.yaw_band.is_some() && thrown.pitch_band.is_some());
+        let short = "(speed: None, acceleration: 0.0, max_speed: 1.0, ends: Some(Flown(1.0)), \
+                     throw: Some((vector: (0.8, -1.0, 0.75))), turn_rate: Some(20.12))";
+        let read: MissilePhaseDef = ron::from_str(short)?;
+        assert_eq!(read.turn_rate, Some(20.12));
+        assert!(read
+            .throw
+            .is_some_and(|t| t.yaw_band.is_none() && t.gravity == 0.0));
+        for stale in [
+            "(speed: None, acceleration: 0.0, max_speed: 1.0, ends: None, throw: Some((vector: (0.0, -1.0, 0.0), yaw: 1.0)))",
+            "(speed: None, acceleration: 0.0, max_speed: 1.0, ends: None, throw: Some((vector: (0.0, -1.0, 0.0), yaw_band: Some((inner: 1.0, outer: 2.0, side: 1.0)))))",
+        ] {
+            assert!(ron::from_str::<MissilePhaseDef>(stale).is_err(), "{stale}");
         }
         Ok(())
     }

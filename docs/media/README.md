@@ -1,0 +1,124 @@
+# Media from an outside generator
+
+The owner has an agent outside this repository generate Veo clips and start pictures (pins) with its own free
+tokens. This page says how its work comes in, how `asset_baker` checks and records it, and how a clip then reaches
+the game. The requests themselves are in the request documents on the branch `veo-media-requests`, which the outside
+agent owns:
+
+- `docs/media/veo-video-requests.md` (batch 1): the shared request parameters (§2), the hand-in format (§4), the
+  acceptance criteria (§5) and the steps after hand-in (§6);
+- `docs/media/veo-video-requests-batch-2.md` (batch 2): the pins and clips of the Cosmic Enclave and the Sylvan
+  Swarm, the pin specification (§4) and the pin hand-in format (§7), with its machine-readable twin
+  `docs/media/veo-video-requests-batch-2.json`.
+
+Charter §1.2 applies unchanged: every clip is the untouched file the service returned, and every pin is the untouched
+output of an image model, its uniform scale and centre crop to 1280×720, or frame 0 of a real Veo clip.
+
+## 1. The hand-in
+
+The outside agent commits, on `veo-media-requests` and under `docs/media/veo-handin/` only:
+
+```text
+docs/media/veo-handin/<slug>/<state>/handin.json      every attempt of one clip, rejected ones included
+docs/media/veo-handin/<slug>/<state>/<stem>.mp4       each proposed attempt (1 to 3 files)
+docs/media/veo-handin/<slug>/pin/handin.json          every attempt of one start picture
+docs/media/veo-handin/<slug>/pin/<slug>_idle.png      the proposed pin, 1280x720
+docs/media/veo-handin/<slug>/pin/<slug>_idle.original.<ext>   an image model's original, if it was scaled and cropped
+docs/media/veo-handin/<slug>/pin/<stem>.mp4           a Veo seed clip whose frame 0 is the pin
+```
+
+The fields of `handin.json` are those of batch 1 §4.3 (clips) and batch 2 §7 (pins). The importer reads them
+strictly: an unknown or misspelt field is refused, so that no part of the record is silently ignored. It also reads
+two optional fields the request documents do not show:
+
+- **`prompt_variant`** (any attempt): one line saying why the prompt or negative prompt sent deliberately differs from
+  the requested text. Without it, any difference is refused. With it, the variant's text, its SHA-256 and the reason
+  are recorded, and `review` prints them in capitals beside the clip's contact sheets.
+- **`operation_stem`** (a pin attempt of method `veo_seed`): the seed clip's file stem. Without it, the stem is the
+  last segment of `operation`, else the `attempt_id`.
+
+## 2. What happens here
+
+Run from the repository root, on a tree with the hand-in merged in. Every command is free and offline: it reads local
+files, runs ffprobe and FFmpeg, and appends to the ledger.
+
+1. **Pins first.** For each identity whose pin was handed in:
+
+   ```text
+   asset_baker import-handin docs/media/veo-handin/<slug>/pin \
+       --ledger docs/evidence/veo/ledger.jsonl \
+       --requests docs/media/veo-video-requests-batch-2.json
+   ```
+
+   Review the picture against batch 2 §4.4, then install it:
+
+   ```text
+   asset_baker install-pin --unit <slug> --pin docs/media/veo-handin/<slug>/pin/<slug>_idle.png \
+       --ledger docs/evidence/veo/ledger.jsonl
+   ```
+
+   It becomes `assets/ai_keyframes/<slug>_idle.png`. Rerun `asset_baker generate-veo --unit <slug> --dry-run ...`: it
+   must show the pin as every clip's start and end.
+
+2. **Clips.** For each clip folder:
+
+   ```text
+   asset_baker import-handin docs/media/veo-handin/<slug>/<state> --ledger docs/evidence/veo/ledger.jsonl
+   ```
+
+   It imports the attempt marked `proposed` (else the one marked `best_effort`); `--attempt <operation_stem>`
+   imports a runner-up instead.
+
+3. **Review, install, bake, audit**, exactly as for a clip of the pipeline (`DESIGN.md` §2, `asset_baker`):
+   `asset_baker review --unit <slug> ...`, `asset_baker install-clip --unit <slug> --state <state> --clip
+   docs/media/veo-handin/<slug>/<state>/<stem>.mp4 --ledger docs/evidence/veo/ledger.jsonl`,
+   `asset_baker bake-unit-videos ... --ledger docs/evidence/veo/ledger.jsonl`, and
+   `asset_baker audit-media --strict --ledger docs/evidence/veo/ledger.jsonl --report <file>`. A rejection in review
+   is `asset_baker review --unit <slug> --reject <state> --reason "..."`, as for any download.
+
+4. **Evidence.** A batch file `docs/evidence/veo/<date>-batch-<name>.md` lists every attempt of every `handin.json`,
+   its verdict and reason, and that it came from an outside generator at no cost to the budget (batch 1 §6 step 7).
+
+## 3. What `import-handin` checks
+
+It refuses, with a typed error (`asset_baker::handin::HandinError`) and without writing anything, when:
+
+- the folder is not `<slug>/<state>` (or `<slug>/pin`) of the identity the record names, the slug is not an exact
+  catalog identity, or the identity does not publish the state;
+- the record says the work cost this project anything (`cost_to_this_project_usd` other than 0);
+- no attempt can be chosen, or the chosen one has no committed file;
+- a file the attempt names is missing, or its SHA-256 differs from the recorded one (checked before anything else);
+- a clip is not H.264, 1280×720, 24/1 fps, within 0.25 s of the requested duration (`media/veo_request.ron`), with a
+  sound track;
+- a pin is not a PNG of exactly 1280×720 that passes the pin rules (`check_pin`);
+- the recorded `prompt_sha256` is not the hash of the recorded prompt;
+- the prompt or negative prompt is not the one the pipeline would send, without a `prompt_variant`. For a clip and a
+  seed pin, the requested texts are composed from the catalog and `media_style.ron` at run time, as `generate-veo`
+  composes them (the seed's are the Idle clip's). For an image-model pin, the requested prompt is the pin entry of
+  the request list given with `--requests` (pin image prompts are request data, not catalog data); the negative
+  prompt may be absent, since an image model may take none;
+- a clip's start picture is not the identity's installed pin (or is one when the clip is text to video), or an end
+  picture was sent that is not that pin;
+- an image-model pin that was scaled and cropped is not the scale and centre crop of its committed original, whose
+  hash and size must be the recorded ones; or a seed pin is not frame 0 of its seed clip. Both are compared on a grid
+  of 64×36 cells, within 8 levels per channel, so that resampling passes and a painted, pasted or recoloured region
+  does not;
+- the ledger already records the same bytes for the identity and state.
+
+## 4. What is recorded
+
+One ledger line per accepted attempt, appended to `docs/evidence/veo/ledger.jsonl`:
+
+- **`external_downloaded`** (a clip): slug, state, model, prompt text and `prompt_sha256`, negative prompt,
+  `prompt_variant`, seed, operation (if any), attempt id, the generator's environment and agent, the generation date,
+  the request ID, the start and end pictures' SHA-256, the `handin.json` path and its SHA-256, `cost_usd_cents: 0`,
+  and the file's size, SHA-256, duration, frames, size and path.
+- **`external_pin_downloaded`** (a pin): the same fields of the request, the method (`image_model` or `veo_seed`), the
+  original file's SHA-256, path and size, the transform command, and the pin's size, SHA-256 and path.
+
+Neither is a start request, so neither counts against `assets/media/veo_budget.ron`. Rejected and failed attempts,
+which have no committed file, get no ledger line; the batch evidence file lists them from `handin.json`.
+
+A bake of an imported clip records its origin in `<slug>.provenance.ron` as `ExternalVeo` (model, operation, prompt
+hash, prompt variant, pictures, generator and the cited ledger line); `audit-media --strict` verifies every field
+against that line, as it verifies a `Veo` origin against its `downloaded` line.
