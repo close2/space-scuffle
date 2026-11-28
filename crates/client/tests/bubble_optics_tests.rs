@@ -4,8 +4,12 @@
 //! that the production configuration reaches materials without changing snapshot or media state.
 
 use bevy::prelude::*;
+use bevy::render::storage::ShaderStorageBuffer;
 use bevy::render::view::RenderLayers;
-use client::bubble_optics::{BubbleOptics, BubbleOpticsPlugin, OpticsError};
+use client::bubble_optics::{
+    BubbleOptics, BubbleOpticsPlugin, FilmOptics, GlassStyleGpu, OpticsError, GLASS_STYLE_BUFFER,
+};
+use client::bubble_shader::BubbleDomeMaterialPlugin;
 use client::{BubbleDomeMaterial, BubbleUniformGpu, ResolvedAssetsRoot};
 use std::mem::{align_of, offset_of, size_of};
 
@@ -30,6 +34,10 @@ fn shipped_style_and_exact_uniform_offsets_match() -> Result<(), Box<dyn std::er
             uniform.optics_signals
         ]
     );
+    // Retired glass lanes in BubbleUniformGpu are strictly zeroed (plan D-9, C-3).
+    assert_eq!(uniform.optics_media.yzw(), Vec3::ZERO);
+    assert_eq!(uniform.optics_glare.xy(), Vec2::ZERO);
+    assert_eq!(uniform.optics_signals.y, 0.0);
     assert_eq!(size_of::<BubbleUniformGpu>(), 192);
     assert_eq!(align_of::<BubbleUniformGpu>(), 16);
     assert_eq!(offset_of!(BubbleUniformGpu, anim_origin), 52);
@@ -49,12 +57,48 @@ fn shipped_style_and_exact_uniform_offsets_match() -> Result<(), Box<dyn std::er
 #[test]
 fn invalid_authored_settings_fail_explicitly() {
     let style = BubbleOptics {
-        reflectance: f32::NAN,
+        film: FilmOptics {
+            reflectance: f32::NAN,
+            ..default()
+        },
         ..default()
     };
     assert!(matches!(
         style.validate(),
-        Err(OpticsError::Invalid("reflectance"))
+        Err(OpticsError::Invalid("film.reflectance"))
+    ));
+    let style = BubbleOptics {
+        film: FilmOptics {
+            team_cue: 3.1,
+            ..default()
+        },
+        ..default()
+    };
+    assert!(matches!(
+        style.validate(),
+        Err(OpticsError::Invalid("film.team_cue"))
+    ));
+    let style = BubbleOptics {
+        film: FilmOptics {
+            lens_warp: 1.1,
+            ..default()
+        },
+        ..default()
+    };
+    assert!(matches!(
+        style.validate(),
+        Err(OpticsError::Invalid("film.lens_warp"))
+    ));
+    let style = BubbleOptics {
+        film: FilmOptics {
+            media_edge: (0.95, 0.85),
+            ..default()
+        },
+        ..default()
+    };
+    assert!(matches!(
+        style.validate(),
+        Err(OpticsError::Invalid("film.media_edge"))
     ));
     let style = BubbleOptics {
         hit_spread_radians: 0.0,
@@ -72,6 +116,26 @@ fn invalid_authored_settings_fail_explicitly() {
         Err(OpticsError::Read { .. })
     ));
     assert!(ron::from_str::<BubbleOptics>("(invented: 1.0)").is_err());
+    // Removed fields from the pre-soap-film schema must be refused by deny_unknown_fields.
+    let valid_film = "film: (thickness_nm: 380.0, variation: 0.5, drain_top: 0.45, drain_bottom: 1.5, reflectance: 0.04, gain: 4.0, reflection_strength: 1.65, back_reflection: 0.85, team_cue: 1.0, lens_warp: 0.1, media_edge: (0.86, 0.97), swirl_speeds: (0.05, 0.11))";
+    for removed in [
+        "reflectance: 0.04",
+        "fresnel_power: 2.7",
+        "reflection_strength: 1.15",
+        "glare_roughness: 0.1",
+        "glare_strength: 1.7",
+        "shell_alpha: 0.94",
+    ] {
+        let doc = format!(
+            "(media_exposure_stops: 0.35, hit_strength: 0.8, hit_spread_radians: 0.55, \
+             selection_strength: 0.7, facing_strength: 0.55, attack_strength: 0.7, \
+             {removed}, {valid_film})"
+        );
+        assert!(
+            ron::from_str::<BubbleOptics>(&doc).is_err(),
+            "removed field {removed} must be refused by deny_unknown_fields"
+        );
+    }
 }
 
 #[derive(Resource)]
@@ -316,5 +380,70 @@ fn shipped_wgsl_uniform_member_offsets_match_rust_layout() -> Result<(), Box<dyn
             "WGSL/Rust offset mismatch for {name}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn shipped_wgsl_glass_style_member_offsets_match_rust_layout(
+) -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(size_of::<GlassStyleGpu>(), 64);
+    assert_eq!(align_of::<GlassStyleGpu>(), 16);
+    let shader = std::fs::read_to_string(root()?.as_path().join("shaders/bubble_dome.wgsl"))?;
+    let (_, body) = shader
+        .split_once("struct GlassStyle {")
+        .ok_or("missing real GlassStyle declaration")?;
+    let (body, _) = body
+        .split_once("};")
+        .ok_or("unterminated real GlassStyle declaration")?;
+    let declaration = format!("struct GlassStyle {{ {body} }};");
+    let module = naga::front::wgsl::parse_str(&declaration)?;
+    let style_type = module
+        .types
+        .iter()
+        .find(|(_, ty)| ty.name.as_deref() == Some("GlassStyle"))
+        .ok_or("parsed GlassStyle declaration missing")?;
+    let naga::TypeInner::Struct { members, span } = &style_type.1.inner else {
+        return Err("GlassStyle is not a struct".into());
+    };
+    let expected = [
+        ("film_params", offset_of!(GlassStyleGpu, film_params)),
+        ("reflect_params", offset_of!(GlassStyleGpu, reflect_params)),
+        ("cue_edge", offset_of!(GlassStyleGpu, cue_edge)),
+        ("swirl_pad", offset_of!(GlassStyleGpu, swirl_pad)),
+    ];
+    assert_eq!(*span as usize, size_of::<GlassStyleGpu>());
+    assert_eq!(members.len(), expected.len());
+    for (member, (name, offset)) in members.iter().zip(expected) {
+        assert_eq!(member.name.as_deref(), Some(name));
+        assert_eq!(
+            member.offset as usize, offset,
+            "WGSL/Rust GlassStyle offset mismatch for {name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn glass_style_storage_buffer_is_registered_on_plugin_build(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .add_event::<AppExit>()
+        .insert_resource(root()?)
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<Shader>>()
+        .init_resource::<Assets<ShaderStorageBuffer>>()
+        .add_plugins((BubbleDomeMaterialPlugin, BubbleOpticsPlugin));
+    app.update();
+    let buffers = app.world().resource::<Assets<ShaderStorageBuffer>>();
+    assert!(
+        buffers.get(GLASS_STYLE_BUFFER.id()).is_some(),
+        "GLASS_STYLE_BUFFER must be inserted by BubbleDomeMaterialPlugin"
+    );
+    let style = app.world().resource::<BubbleOptics>();
+    let gpu = GlassStyleGpu::from(&style.film);
+    assert_eq!(gpu.film_params.x, 380.0);
+    assert_eq!(gpu.cue_edge.x, 1.0);
     Ok(())
 }
