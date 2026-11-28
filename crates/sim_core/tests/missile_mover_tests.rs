@@ -12,7 +12,13 @@
 //! (W-9). Plan `2026-11-28-missile-movers-b52` D-2 adds target-relative ends: a phase ends once
 //! the path left to the impact is within its end, checked after each step against the target
 //! where it now stands (M-2, M-3) and once at the release (M-4), and the renderer event
-//! integrates the same rule (M-7).
+//! integrates the same rule (M-7). Plan `2026-11-27-missile-throws-and-escorts` adds throws and
+//! turn rates (D-1 to D-4): a missile without either flies byte for byte as before (T-1, against
+//! a table recorded on the tree before it); a throw flies its line at its horizontal share
+//! (T-2, T-3); a turn-limited guidance turns by its rate (T-4); a turned scene turns the flight
+//! (T-5); a banded throw draws one word per missile (T-6); a turn-limited throw never circles
+//! its target (T-9); the four unbanded throw rows land on the `f64` oracle's tick (T-12) and the
+//! Viking analogue's drop flies the release's bearing against a walking target (T-13).
 //!
 //! # How it fits
 //! The weapon is a scratch copy of a shipped ground missile weapon found by property (a ground
@@ -22,7 +28,8 @@
 //! acceleration, never from the code under test.
 //!
 //! # Invariants
-//! - No unit is named: archetypes and weapons are found by their properties (charter §3.3).
+//! - No unit is named: archetypes and weapons are found by their properties (charter §3.3),
+//!   except in T-1's reference table, keyed by slug as the shipped-values tables are.
 //! - Every world is flat and every flight runs along the x axis, so fixed-point lengths and
 //!   directions are exact.
 
@@ -1716,8 +1723,9 @@ fn brood_lord(world: &SimWorld) -> Result<UnitArchetype, String> {
 
 /// B-11 (plan `2026-11-28-broodlings` D-2, §2.4): the Brood Lord analogue's missile flies
 /// `BroodLordWeaponRight` (S19: thrown from 0.28 accelerating 0.009408 to 0.448 for 3.0 of path,
-/// then accelerating 0.06272 to 2.24) and lands on §2.4's tick after its release over its radius
-/// 1.0, the release tick counted, at every edge distance of the table.
+/// then accelerating 0.06272 to 2.24; since plan `2026-11-27-missile-throws-and-escorts` package 2a
+/// thrown along its `ThrowVector`, S5) and lands on the table's tick after its release over its
+/// radius 1.0, the release tick counted, at every edge distance of the table.
 #[test]
 fn the_brood_lord_escorts_land_after_their_flight() -> TestResult {
     let world = sim_fixtures::world(
@@ -1727,18 +1735,20 @@ fn the_brood_lord_escorts_land_after_their_flight() -> TestResult {
     let lord = brood_lord(&world)?;
     assert_eq!(lord.collision_radius, scalar(1.0), "§2.4's attacker radius");
     let victim = missile_archetype(&world)?;
+    // Plan `2026-11-27-missile-throws-and-escorts` D-5 (WP2a): thrown along `0.8,-1,0.75`, the
+    // escorts pass beside a close target and turn back, so short flights lengthen most.
     let table = [
-        (0.5, 5),
-        (1.0, 7),
-        (2.0, 10),
-        (3.0, 12),
-        (4.0, 14),
-        (5.0, 16),
-        (6.0, 17),
-        (7.0, 18),
-        (8.0, 19),
-        (9.0, 20),
-        (10.0, 21),
+        (0.5, 13),
+        (1.0, 13),
+        (2.0, 14),
+        (3.0, 15),
+        (4.0, 16),
+        (5.0, 17),
+        (6.0, 19),
+        (7.0, 20),
+        (8.0, 21),
+        (9.0, 22),
+        (10.0, 22),
     ];
     for (seed, (edge, expected)) in (0x760_u64..).zip(table) {
         let mut bench = shipped_duel(seed, &lord, &victim, scalar(12.0), scalar(edge), seeing(12))?;
@@ -2509,5 +2519,293 @@ fn a_missile_without_throws_or_turns_flies_as_before_the_plan() -> TestResult {
         checked >= T1_REFERENCE.len() - 5,
         "every row without a throw was flown: {checked}"
     );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// The four unbanded throws (plan `2026-11-27-missile-throws-and-escorts` D-5, WP2a, T-12, T-13)
+// ---------------------------------------------------------------------------------------------
+
+/// One phase for [`throw_oracle`]: start speed, acceleration and top speed (world units per tick
+/// and per tick squared), end (`true` for a path flown, `false` for a path left, and its value),
+/// throw (`ThrowVector` as `(x, y, z)`), and turn rate (degrees per tick).
+type ThrowOraclePhase = (
+    Option<f64>,
+    f64,
+    f64,
+    Option<(bool, f64)>,
+    Option<(f64, f64, f64)>,
+    Option<f64>,
+);
+
+/// The planning script of plan `2026-11-27-missile-throws-and-escorts` §2.4 (`flight.py`)
+/// ported to `f64`: the tick on which a missile flying `phases` lands on a target standing still
+/// `centre` world units away along +x whose surface lies `radius` short of it. A throw flies
+/// its vector's yaw from the bearing (zero) at the cosine of its elevation; a guidance phase
+/// re-aims every tick, or turns at most its rate; ends are checked at the release and after each
+/// step, a throw's heading set on entering it. `None` if it does not land within 400 ticks.
+fn throw_oracle(phases: &[ThrowOraclePhase], centre: f64, radius: f64) -> Option<u32> {
+    let (tx, ty) = (centre, 0.0_f64);
+    let (mut px, mut py) = (0.0_f64, 0.0_f64);
+    let mut index = 0;
+    let mut speed = phases[0].0.unwrap_or(0.0);
+    let mut travelled = 0.0;
+    let line = |phase: &ThrowOraclePhase| {
+        phase.4.map(|(x, y, z)| {
+            let yaw = x.atan2(-y);
+            let share = z.atan2(x.hypot(y)).cos();
+            (yaw, share)
+        })
+    };
+    let mut heading = line(&phases[0]).map_or(0.0, |(yaw, _)| yaw);
+    let enter = |index: &mut usize,
+                 speed: &mut f64,
+                 heading: &mut f64,
+                 travelled: f64,
+                 px: f64,
+                 py: f64| {
+        while *index + 1 < phases.len() {
+            let Some((flown, end)) = phases[*index].3 else {
+                return;
+            };
+            let left = (tx - px).hypot(ty - py) - radius;
+            if !(if flown { travelled >= end } else { left <= end }) {
+                return;
+            }
+            *index += 1;
+            if let Some(start) = phases[*index].0 {
+                *speed = start;
+            }
+            if let Some((yaw, _)) = line(&phases[*index]) {
+                *heading = yaw;
+            }
+        }
+    };
+    enter(&mut index, &mut speed, &mut heading, travelled, px, py);
+    for tick in 1..=400 {
+        let phase = &phases[index];
+        let next = (speed + phase.1).min(phase.2);
+        let step = f64::midpoint(speed, next);
+        if (tx - px).hypot(ty - py) <= step + radius {
+            return Some(tick);
+        }
+        if let Some((_, share)) = line(phase) {
+            px += heading.cos() * step * share;
+            py += heading.sin() * step * share;
+        } else {
+            let bearing = (ty - py).atan2(tx - px);
+            match phase.5 {
+                None => heading = bearing,
+                Some(rate) => {
+                    let off = (bearing - heading + std::f64::consts::PI)
+                        .rem_euclid(std::f64::consts::TAU)
+                        - std::f64::consts::PI;
+                    heading += off.clamp(-rate.to_radians(), rate.to_radians());
+                }
+            }
+            px += heading.cos() * step;
+            py += heading.sin() * step;
+        }
+        travelled += step;
+        speed = next;
+        enter(&mut index, &mut speed, &mut heading, travelled, px, py);
+    }
+    None
+}
+
+/// The oracle phases of the Phoenix analogue's thrown band (D-5, S1).
+const PHOENIX_THROWN: [ThrowOraclePhase; 3] = [
+    (
+        Some(0.336),
+        0.0,
+        0.336,
+        Some((true, 0.625)),
+        Some((1.75, -1.25, -0.7)),
+        None,
+    ),
+    (
+        None,
+        0.0,
+        0.336,
+        Some((true, 1.25)),
+        Some((-0.75, -1.25, 0.2)),
+        None,
+    ),
+    (None, 0.18816, 2.24, None, None, None),
+];
+
+/// The oracle phases of the Viking analogue's torpedo (D-5, S2).
+const VIKING_THROWN: [ThrowOraclePhase; 2] = [
+    (
+        Some(0.112),
+        0.0,
+        0.112,
+        Some((true, 0.6875)),
+        Some((0.0, -1.0, 0.0)),
+        None,
+    ),
+    (Some(0.112), 0.175_616, 1.568, None, None, None),
+];
+
+/// The oracle phases of the Spine Crawler analogue's short band (D-5, S4).
+const SPINE_THROWN: [ThrowOraclePhase; 2] = [
+    (
+        Some(0.056),
+        0.031_36,
+        1.12,
+        Some((true, 0.3)),
+        Some((0.0, -1.0, 0.6)),
+        None,
+    ),
+    (None, 0.439_04, 11.2, None, None, Some(10.08)),
+];
+
+/// The oracle phases of the Brood Lord analogue's escort (D-5, S5).
+const BROOD_THROWN: [ThrowOraclePhase; 2] = [
+    (
+        Some(0.28),
+        0.009_408,
+        0.448,
+        Some((true, 3.0)),
+        Some((0.8, -1.0, 0.75)),
+        None,
+    ),
+    (None, 0.062_72, 2.24, None, None, None),
+];
+
+/// T-12 (D-5): each of the four unbanded throw rows, stepped against a still unarmed target at
+/// the edge distances of §2.4 inside its thrown band, lands on the tick the `f64` oracle of
+/// §2.4's script gives over the same radii (exactly, at every edge measured), and on the pinned
+/// tick of its row's table elsewhere in this file.
+#[test]
+fn each_unbanded_throw_row_lands_on_the_oracles_tick() -> TestResult {
+    let world = sim_fixtures::world(
+        GameMap::new(8, 8, MapCell::default_ground(CliffLevel(0)))?,
+        1,
+    );
+    let phoenix = air_mover_unit(&world)?;
+    let viking = viking(&world)?;
+    let spine = ground_mover_structure(&world)?;
+    let lord = brood_lord(&world)?;
+    let ground = missile_archetype(&world)?;
+    let rows: [(&UnitArchetype, &UnitArchetype, &[ThrowOraclePhase], &[f64]); 4] = [
+        (&phoenix, &phoenix, &PHOENIX_THROWN, &[2.0, 3.0, 4.0, 5.0]),
+        (
+            &viking,
+            &viking,
+            &VIKING_THROWN,
+            &[0.5, 2.0, 4.0, 6.0, 8.0, 9.0],
+        ),
+        (&spine, &ground, &SPINE_THROWN, &[0.5, 1.0, 2.0, 3.0]),
+        (
+            &lord,
+            &ground,
+            &BROOD_THROWN,
+            &[0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
+        ),
+    ];
+    let real = |x: SimScalar| value(x);
+    for (seed, (attacker, victim, phases, edges)) in (0x900_u64..).zip(rows) {
+        let mover = attacker
+            .weapon_against(victim.mover_type, None)
+            .and_then(|w| {
+                w.missile_movers
+                    .iter()
+                    .find(|mover| mover.phases.iter().any(|p| p.throw.is_some()))
+            })
+            .ok_or("the row's weapon has a thrown band")?;
+        assert!(
+            mover
+                .phases
+                .iter()
+                .all(|p| p.throw.is_none_or(|t| !t.is_banded())),
+            "{}: an unbanded throw",
+            attacker.slug
+        );
+        for (case, &edge) in (0_u64..).zip(edges) {
+            let mut bench = shipped_duel(
+                seed * 64 + case,
+                attacker,
+                victim,
+                scalar(12.0),
+                scalar(edge),
+                seeing(12),
+            )?;
+            let flight = bench.fly(|_| Ok(()))?;
+            let centre = real(attacker.collision_radius) + real(victim.collision_radius) + edge;
+            assert_eq!(
+                flight.ticks(),
+                throw_oracle(phases, centre, real(victim.collision_radius)),
+                "{} at edge {edge}",
+                attacker.slug
+            );
+        }
+    }
+    Ok(())
+}
+
+/// T-13 (D-2, D-4): against a target walking perpendicular to the line of fire at its top speed,
+/// the Viking analogue's torpedo drops along the release's bearing for its 0.6875 of path (each
+/// throw tick on that line, whatever the target does), then homes on the target and lands.
+#[test]
+fn the_viking_torpedo_drops_along_the_release_bearing_then_homes() -> TestResult {
+    let world = sim_fixtures::world(
+        GameMap::new(8, 8, MapCell::default_ground(CliffLevel(0)))?,
+        1,
+    );
+    let viking = viking(&world)?;
+    let mut bench = shipped_duel(
+        0x930,
+        &viking,
+        &viking,
+        scalar(12.0),
+        scalar(4.0),
+        seeing(12),
+    )?;
+    let at = bench.world.entities[&bench.target].position;
+    bench
+        .world
+        .entities
+        .get_mut(&bench.target)
+        .ok_or("spawned")?
+        .issue_order(
+            UnitOrder::Move {
+                target: SimVec2::new(at.x, at.y + SimScalar::from_i32(14)),
+            },
+            false,
+        )
+        .map_err(|error| format!("{error:?}"))?;
+    let flight = bench.fly(|_| Ok(()))?;
+    let first = flight.states.first().ok_or("the torpedo flew a tick")?;
+    let line = unit(first.frame);
+    let mut dropped = 0;
+    let mut homed = 0;
+    for pair in flight.states.windows(2) {
+        let (before, after) = (&pair[0], &pair[1]);
+        let step = after.travelled - before.travelled;
+        if before.phase == 0 {
+            assert_eq!(
+                after.current_pos,
+                before.current_pos + line * step,
+                "on the release's line"
+            );
+            dropped += 1;
+        } else {
+            // The aim point is refreshed to where the target walked before the step.
+            let homing = (after.target_pos - before.current_pos).normalize_or_zero() * step;
+            assert_eq!(after.current_pos, before.current_pos + homing, "homing");
+            homed += 1;
+        }
+    }
+    let last = flight.states.last().ok_or("flew")?;
+    assert!(
+        last.target_pos.y > first.target_pos.y,
+        "the target walked across"
+    );
+    assert!(
+        dropped >= 4 && homed >= 3,
+        "dropped {dropped}, homed {homed}"
+    );
+    assert!(flight.landed.is_some(), "it lands on the walking target");
     Ok(())
 }
