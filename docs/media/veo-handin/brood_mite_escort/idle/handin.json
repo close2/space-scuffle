@@ -1,0 +1,79 @@
+{
+  "format_version": 1,
+  "slug": "brood_mite_escort",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "f29511c7",
+      "operation": null,
+      "date_utc": "2026-11-28T10:21:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Brood Mite Escort: the same small pale segmented larva as the Brood Mite, dark chitin plates, short hooked legs and two curved needle claws, carried through the air in the crouched pose of the start picture, seen from above at a three-quarter angle, front toward the lower right, whole in the middle of the frame, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the larva keeps the same size, pose and place in frame. It floats in place with a slow, gentle, even bob, legs and claws held still; it never turns or tilts and its colours never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "0485a3020754b7926e9a45052f5a3811a7a8994bd91bedccca2925cfd6b2028b",
+      "negative_prompt": "",
+      "start_image_sha256": "46ce66af5f73a4f3c915fd34dedb3af69f5b1e98856ba365b1891db2b0539c8b",
+      "last_frame_sha256": "46ce66af5f73a4f3c915fd34dedb3af69f5b1e98856ba365b1891db2b0539c8b",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "fccaf853a62148e6368ea4d368e84a5a223a7a5b73e0d5b2fe5802ab46362cba",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Clearly airborne with a gentle vertical bob, static camera, keeps crouched pose and dark eyes, smooth return to start/end frame; 1280x720 24fps H.264 with AAC audio."
+    },
+    {
+      "operation_stem": "4838d74c",
+      "operation": null,
+      "date_utc": "2026-11-28T10:26:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Brood Mite Escort: the same small pale segmented larva as the Brood Mite, dark chitin plates, short hooked legs and two curved needle claws, carried through the air in the crouched pose of the start picture, seen from above at a three-quarter angle, front toward the lower right, whole in the middle of the frame, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the larva keeps the same size, pose and place in frame. It floats in place with a slow, gentle, even bob, legs and claws held still; it never turns or tilts and its colours never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "0485a3020754b7926e9a45052f5a3811a7a8994bd91bedccca2925cfd6b2028b",
+      "negative_prompt": "",
+      "start_image_sha256": "46ce66af5f73a4f3c915fd34dedb3af69f5b1e98856ba365b1891db2b0539c8b",
+      "last_frame_sha256": "46ce66af5f73a4f3c915fd34dedb3af69f5b1e98856ba365b1891db2b0539c8b",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 2,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "e27064856211b1a3f37e08747d0a7b71a38b21f6b46df1011a03bded3c547585",
+      "file_committed": false,
+      "verdict": "rejected",
+      "reason": "Criterion 6: barely lifts off the ground shadow, reads grounded rather than clearly airborne."
+    },
+    {
+      "operation_stem": "d1b2dec4",
+      "operation": null,
+      "date_utc": "2026-11-28T10:26:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Brood Mite Escort: the same small pale segmented larva as the Brood Mite, dark chitin plates, short hooked legs and two curved needle claws, carried through the air in the crouched pose of the start picture, seen from above at a three-quarter angle, front toward the lower right, whole in the middle of the frame, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the larva keeps the same size, pose and place in frame. It floats in place with a slow, gentle, even bob, legs and claws held still; it never turns or tilts and its colours never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "0485a3020754b7926e9a45052f5a3811a7a8994bd91bedccca2925cfd6b2028b",
+      "negative_prompt": "",
+      "start_image_sha256": "46ce66af5f73a4f3c915fd34dedb3af69f5b1e98856ba365b1891db2b0539c8b",
+      "last_frame_sha256": "46ce66af5f73a4f3c915fd34dedb3af69f5b1e98856ba365b1891db2b0539c8b",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 2,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "c3884faeb71c82db983c55051bdd82ca2f4d615353da9f37e2f2ddecb02ab87a",
+      "file_committed": true,
+      "verdict": "runner_up",
+      "reason": "Clearly airborne with smooth bob and loop, but adds brighter cyan glow on eyes and abdomen mid-clip compared to f29511c7."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with brood_mite_idle.png pinned as both Start and End frames. Google Flow web UI does not expose negativePrompt or seed fields, and does not return an API operation resource name (8-char hex stem taken from Flow's downloaded filename). Verified H.264 1280x720 24/1 fps with AAC audio via ffprobe."
+}
