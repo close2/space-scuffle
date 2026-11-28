@@ -1152,6 +1152,7 @@ mod tests {
                 from: anchor,
                 to: anchor + Vec3::X * 4.0,
                 seen,
+                control: None,
             }),
             delay: 0.0,
         }

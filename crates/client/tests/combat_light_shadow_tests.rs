@@ -35,6 +35,7 @@ fn combat_events(owner: PlayerId) -> [CombatEventVisual; 6] {
             duration_secs: Some(0.5),
             source: sim_types::EffectSource::default(),
             ends: None,
+            bend: None,
         },
         CombatEventVisual::BeamVisual {
             from,
@@ -215,6 +216,7 @@ fn projectile_cards_follow_their_flight_and_face_the_camera(
                 duration_secs: Some(1.0),
                 source: sim_types::EffectSource::default(),
                 ends: None,
+                bend: None,
             }));
         for _ in 0..2 {
             app.update();
