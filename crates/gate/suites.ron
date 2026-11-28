@@ -158,6 +158,15 @@ SuiteCatalog(
         "client/render_pool_gpu_tests": (class: Gpu, shard: Some(2), triggers: [
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
         ]),
+        // Raised units and ray-marched mist pillars (plan 2026-11-28-raised-bubble-mist-pillar §6.4
+        // G-1..G-8): one offscreen child capturing flat, cliff, flow, lean, ripple, presence, sort.
+        "client/raised_body_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/raised/**",
+            "crates/client/src/{bubble_shader.rs,indicators.rs,scene_controller.rs}",
+            "assets/shaders/{mist_pillar.wgsl,bubble_dome.wgsl,bubble_shadow.wgsl}",
+            "crates/client/tests/data/raised_body_fixture.ron",
+            "crates/client/tests/support/raised_fixture.rs",
+        ]),
         // Mode atlases in a real battle (plan 2026-11-09-effect-visualization WP13): one child,
         // three shots.
         "client/mode_atlas_gpu_tests": (class: Gpu),

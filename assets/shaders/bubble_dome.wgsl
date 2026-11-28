@@ -75,6 +75,7 @@ struct ShellUniform {
     rim: vec4<f32>,              // linear RGB of the outline light, strength
     shape: vec4<f32>,            // sink (world units), veil (0..1), soil height (world units), ground y
     driven: vec4<f32>,           // x = 1 when effects drive the concealment look; y = matte; z = shadow taken away (bubble_shadow.wgsl); w = flat disc share (0..1)
+    body: vec4<f32>,             // x = lower-glass hit glow g (0..1) from foot-hit ripple; y-w = reserved (0)
 };
 
 @group(2) @binding(4) var<uniform> shell: ShellUniform;
@@ -282,6 +283,13 @@ fn construction_height(world_y: f32, center_y: f32, radius: f32, shape_kind: u32
         return clamp(height, 0.0, 1.0);
     }
     return clamp(0.5 * (height + 1.0), 0.0, 1.0);
+}
+
+// Lower-glass hit glow arriving from a foot-hit ripple up the mist pillar (plan
+// 2026-11-28-raised-bubble-mist-pillar D-12, proto.wgsl line 276).
+fn lower_glass_hit_glow(g: f32, team: vec3<f32>, screen_down: f32, edge: f32) -> vec3<f32> {
+    let _edge = edge;
+    return team * (1.6 * g * smoothstep(-0.3, 0.9, screen_down));
 }
 
 @fragment
@@ -569,10 +577,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let inner_bounce = mix(vec3<f32>(0.75, 0.88, 1.0), team_irid, 0.45)
         * INNER_BOUNCE_STRENGTH * bubble.optics_light.w * bounce_mask * (1.0 - flat);
 
+    let body_hit_glow = lower_glass_hit_glow(shell.body.x, bubble.team_color.rgb, disk.y, r)
+        * (1.0 - flat);
     let bubble_rgb = video_color * (1.0 - F) + rim_color * F
         + team_irid * inner_sheen * (1.0 - flat)
         + team_meniscus + inner_bounce + mist_corona
-        + vec3<f32>(specular) + bounded_signals;
+        + vec3<f32>(specular) + bounded_signals
+        + body_hit_glow;
     let bubble_alpha = clamp(
         mix(bubble.optics_signals.y, 1.0, F) + corona_band * MIST_CORONA_STRENGTH * 0.35 * (1.0 - flat),
         0.0,

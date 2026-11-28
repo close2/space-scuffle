@@ -82,7 +82,7 @@ const KERNEL: [(f32, f32, f32); SAMPLE_COUNT] = [
 ];
 
 /// Converts `(x, y)` clamped inside `map`'s `[0, width) × [0, height)` bounds into a [`SimVec2`].
-fn clamped_sim_pos(map: &SimMap, x: f32, y: f32) -> SimVec2 {
+pub(crate) fn clamped_sim_pos(map: &SimMap, x: f32, y: f32) -> SimVec2 {
     let max_x = (f32::from(u16::try_from(map.width()).unwrap_or(u16::MAX)) - 1e-3).max(0.0);
     let max_y = (f32::from(u16::try_from(map.height()).unwrap_or(u16::MAX)) - 1e-3).max(0.0);
     let sx = if x.is_finite() {

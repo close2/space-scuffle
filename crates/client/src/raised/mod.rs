@@ -12,6 +12,11 @@
 //!   pillar foot (plan D-7).
 //! - [`ripple`]: [`FootRippleState`], [`ripple_age`] and [`lower_glass_hit_glow`], tracking the
 //!   latest foot-hit ripple on the presented battle clock (plan D-12).
+//! - [`pillar`]: [`MistPillarUniformGpu`], [`MistPillarMaterial`], [`MistPillarPlugin`],
+//!   [`RaisedPillarState`], [`RaisedPillarChildren`], [`PillarPose`] and
+//!   [`update_pillars_system`], owning the ray-marched column and ground-sheet proxies,
+//!   critically damped lean filter, `9 × 9` terrain height grid, presence scaling and shell glow
+//!   hook (plan D-6, D-8, D-9, D-10, D-12, D-14).
 //!
 //! # How it fits
 //! Simulation crates (`sim_types`, `sim_map`, `sim_core`) never lift raised records or read
@@ -26,11 +31,19 @@
 pub mod ground;
 pub mod lift;
 pub mod looks;
+pub mod pillar;
 pub mod planes;
 pub mod ripple;
 
 pub use ground::body_ground;
 pub use lift::{lift_attack_snapshots, lift_raised_records, lift_record};
 pub use looks::{sync_raised_looks, MuzzleLookF32, PillarLookF32, RaisedLook, RaisedLooks};
+pub use pillar::{
+    attach_pillar_children, column_axis_offset, sample_height_grid, sync_pillar_child,
+    target_foot_lean, update_pillars_system, MistPillarColumnMarker, MistPillarMaterial,
+    MistPillarPlugin, MistPillarSheetMarker, MistPillarUniformGpu, PillarPose,
+    RaisedPillarChildren, RaisedPillarState, CLOAK_PILLAR_SHARE, COLUMN_DEPTH_BIAS,
+    LEAN_SETTLE_HALF_LIFE,
+};
 pub use planes::{sync_strike_planes, StrikePlane, StrikePlanes};
 pub use ripple::{lower_glass_hit_glow, ripple_age, FootRippleState, NO_RIPPLE_AGE};

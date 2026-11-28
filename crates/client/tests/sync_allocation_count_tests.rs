@@ -106,6 +106,13 @@ mod attack_snapshot_stage;
 #[path = "support/unit_cycling.rs"]
 mod unit_cycling;
 
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/raised_fixture.rs"]
+mod raised_fixture;
+
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -181,6 +188,10 @@ enum Variant {
     RazingCycleLive,
     /// The battle driver and the razing driver alone on the same staged battle.
     RazingCycleBaseline,
+    /// Two raised units walking, attacking and taking foot hits with live pillar sync (S-2).
+    RaisedCombatLive,
+    /// The battle driver alone on the same staged raised battle.
+    RaisedCombatBaseline,
 }
 
 impl Variant {
@@ -202,7 +213,14 @@ impl Variant {
             Self::SmartMixedBaseline => "smart_mixed_baseline_frames",
             Self::RazingCycleLive => "razing_cycle_live_frames",
             Self::RazingCycleBaseline => "razing_cycle_baseline_frames",
+            Self::RaisedCombatLive => "raised_combat_live_frames",
+            Self::RaisedCombatBaseline => "raised_combat_baseline_frames",
         }
+    }
+
+    /// Whether the child stages two raised units walking, attacking and taking foot hits.
+    fn is_raised_combat(self) -> bool {
+        matches!(self, Self::RaisedCombatLive | Self::RaisedCombatBaseline)
     }
 
     /// Whether the child stages the Broodlings' battle, one 40 ms tick per frame.
@@ -250,6 +268,7 @@ impl Variant {
                 | Self::HangarCycleBaseline
                 | Self::SmartMixedBaseline
                 | Self::RazingCycleBaseline
+                | Self::RaisedCombatBaseline
         )
     }
 }
@@ -1086,25 +1105,152 @@ fn add_staged(app: &mut App, variant: Variant, staged: &Staged) {
             | Variant::HangarCycleBaseline
             | Variant::RazingCycleBaseline
             | Variant::SmartMixedBaseline
+            | Variant::RaisedCombatBaseline
     ) {
         app.add_systems(Update, advance_battle_ticks);
+    }
+}
+
+/// Keeps the staged raised-body temporary directory alive until the app drops.
+#[derive(Resource)]
+struct RaisedTempRoot(#[expect(dead_code, reason = "RAII guard")] tempfile::TempDir);
+
+/// Stages two raised units walking, attacking and taking foot hits from ground-only attackers.
+fn stage_raised_combat(
+    simulation: &mut sim_core::SimWorld,
+    ids: raised_fixture::RaisedFixtureIds,
+) -> TestResult {
+    unit_cycling::kill_mobile_units(simulation);
+    let centre = unit_cycling::map_centre(simulation);
+    let at = |dx: f32, dy: f32| {
+        sim_types::SimVec2::new(
+            sim_types::SimScalar::from_num(centre.x.to_f32() + dx),
+            sim_types::SimScalar::from_num(centre.y.to_f32() + dy),
+        )
+    };
+    let local = sim_types::PlayerId(0);
+    let enemy = sim_types::PlayerId(1);
+    let first = simulation
+        .spawn_unit(ids.host, local, at(0.0, 0.0))
+        .map_err(|e| format!("{e:?}"))?;
+    let second = simulation
+        .spawn_unit(ids.host, enemy, at(4.5, 0.0))
+        .map_err(|e| format!("{e:?}"))?;
+    for id in [first, second] {
+        simulation
+            .entities
+            .get_mut(&id)
+            .ok_or("spawned raised")?
+            .hp = sim_types::SimScalar::from_num(5000.0);
+    }
+    for (owner, dx) in [(enemy, 1.2), (local, 3.3)] {
+        let atk = simulation
+            .spawn_unit(ids.ground_attacker, owner, at(dx, 0.0))
+            .map_err(|e| format!("{e:?}"))?;
+        simulation
+            .entities
+            .get_mut(&atk)
+            .ok_or("spawned attacker")?
+            .hp = sim_types::SimScalar::from_num(5000.0);
+    }
+    let _ = simulation
+        .entities
+        .get_mut(&first)
+        .ok_or("first raised")?
+        .issue_order(
+            sim_types::UnitOrder::AttackMove {
+                target: at(4.5, 0.0),
+            },
+            false,
+        );
+    let _ = simulation
+        .entities
+        .get_mut(&second)
+        .ok_or("second raised")?
+        .issue_order(
+            sim_types::UnitOrder::AttackMove { target: at(0.0, 0.0) },
+            false,
+        );
+    Ok(())
+}
+
+struct StagedAssets {
+    guard: Option<RaisedTempRoot>,
+    ids: Option<raised_fixture::RaisedFixtureIds>,
+    root_path: std::path::PathBuf,
+}
+
+fn stage_assets_for_variant(
+    variant: Variant,
+    assets_dir: &Path,
+) -> Result<StagedAssets, Box<dyn std::error::Error>> {
+    if variant.is_raised_combat() {
+        let (temp, ids) = raised_fixture::stage_raised_assets_root(assets_dir)?;
+        let root_path = temp.path().to_path_buf();
+        Ok(StagedAssets {
+            guard: Some(RaisedTempRoot(temp)),
+            ids: Some(ids),
+            root_path,
+        })
+    } else {
+        Ok(StagedAssets {
+            guard: None,
+            ids: None,
+            root_path: assets_dir.to_path_buf(),
+        })
+    }
+}
+
+/// Registers the assets, resources and startup systems shared by every steady-state variant.
+fn init_common_app_resources(app: &mut App, guard: Option<RaisedTempRoot>) {
+    app.add_event::<AppExit>()
+        .add_event::<client::CombatVisualEvent>()
+        .init_asset::<Mesh>()
+        .init_asset::<Image>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<client::BubbleDomeMaterial>()
+        .init_asset::<client::SelectionRingMaterial>()
+        .init_asset::<client::raised::MistPillarMaterial>()
+        .init_resource::<client::raised::RaisedLooks>()
+        .init_resource::<client::raised::StrikePlanes>()
+        .init_resource::<client::RenderEntityMap>()
+        .init_resource::<client::flipbook_clock::FlipbookClock>()
+        .init_resource::<client::battle_selection::BattleSelection>()
+        .init_resource::<client::player_presentation::PresentationStatus>()
+        .add_systems(
+            Startup,
+            (
+                client::raised::sync_raised_looks,
+                client::raised::sync_strike_planes,
+                client::setup_bubble_assets_system,
+                client::setup_indicator_assets_system,
+            ),
+        );
+    if let Some(guard) = guard {
+        app.insert_resource(guard);
     }
 }
 
 /// Builds the app of `variant` with a fixed time step: on the real default battle, paused, or
 /// for a running variant on the shipped skirmish, resumed.
 fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>> {
-    let root = client::ResolvedAssetsRoot::from_directory(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
-    )?;
+    let assets_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let staged = stage_assets_for_variant(variant, &assets_dir)?;
+    let root = client::ResolvedAssetsRoot::from_directory(&staged.root_path)?;
     let scenario = if variant.is_running() || variant.clicks_smart_mixed() {
         SKIRMISH_SCENARIO
     } else {
         DEFAULT_BATTLE_SCENARIO
     };
-    let ticking = variant.is_running() || variant.cycles_units() || variant.clicks_smart_mixed();
+    let ticking = variant.is_running()
+        || variant.cycles_units()
+        || variant.clicks_smart_mixed()
+        || variant.is_raised_combat();
     let definition = BattleDefinition::load(root.as_path(), scenario.as_ref())?;
     let mut simulation = definition.instantiate()?;
+    if let Some(ids) = staged.ids {
+        stage_raised_combat(&mut simulation, ids)?;
+    }
     let (crew, brood, hangars, razing) = stage_variant(variant, &mut simulation)?;
     let mixed = if variant.clicks_smart_mixed() {
         Some(stage_mixed_group(&mut simulation, root.as_path())?)
@@ -1124,18 +1270,7 @@ fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>>
             ..default()
         },
     ))
-    .add_event::<AppExit>()
-    .add_event::<client::CombatVisualEvent>()
-    .init_asset::<Mesh>()
-    .init_asset::<Image>()
-    .init_asset::<StandardMaterial>()
-    .init_asset::<client::BubbleDomeMaterial>()
-    .init_asset::<client::SelectionRingMaterial>()
-    .init_resource::<client::RenderEntityMap>()
-    .init_resource::<client::flipbook_clock::FlipbookClock>()
-    .init_resource::<client::battle_selection::BattleSelection>()
     .insert_resource(definition.palette.clone())
-    .init_resource::<client::player_presentation::PresentationStatus>()
     .insert_resource(root)
     .insert_resource(client::CatalogResource(definition.catalogs.units.clone()))
     .insert_resource(session.with_world(simulation))
@@ -1147,14 +1282,8 @@ fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>>
     })
     .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
         Duration::from_millis(if variant.cycles_units() { 40 } else { 20 }),
-    ))
-    .add_systems(
-        Startup,
-        (
-            client::setup_bubble_assets_system,
-            client::setup_indicator_assets_system,
-        ),
-    );
+    ));
+    init_common_app_resources(&mut app, staged.guard);
     add_staged(&mut app, variant, &(crew, brood, hangars, razing));
     if let Some(group) = mixed {
         click_smart_mixed(&mut app, group)?;
@@ -1168,6 +1297,7 @@ fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>>
                 client::flipbook_clock::update_flipbook_clock_system,
                 client::sync_live_battle_system,
                 publish_combat_events,
+                client::raised::update_pillars_system,
             )
                 .chain(),
         );
@@ -1747,6 +1877,15 @@ fn requested_frames(variant: Variant) -> Result<Option<u32>, Box<dyn std::error:
     ))
 }
 
+fn check_raised_combat_ticks(frames: u32, before: u32, after: u32) -> TestResult {
+    if after - before != frames / 2 {
+        return Err(
+            format!("the raised battle ran {} ticks in {frames} frames", after - before).into(),
+        );
+    }
+    Ok(())
+}
+
 /// Runs one child: returns at once without `FRAMES_ENV`, otherwise warms the app of `variant`
 /// and runs the requested number of frames, paused or, for a running variant, ticking.
 fn run_child(variant: Variant) -> TestResult {
@@ -1799,6 +1938,10 @@ fn run_child(variant: Variant) -> TestResult {
     let after = tick(&app);
     if let Some(group) = app.world().get_resource::<MixedGroup>().copied() {
         return check_mixed_window(&app, group, after - before, frames);
+    }
+    if variant.is_raised_combat() {
+        // 20 ms frames: one 40 ms tick every other frame.
+        return check_raised_combat_ticks(frames, before, after);
     }
     if !variant.is_running() {
         if after != 0 {
@@ -2082,6 +2225,16 @@ fn razing_cycle_live_frames() -> TestResult {
 #[test]
 fn razing_cycle_baseline_frames() -> TestResult {
     run_child(Variant::RazingCycleBaseline)
+}
+
+#[test]
+fn raised_combat_live_frames() -> TestResult {
+    run_child(Variant::RaisedCombatLive)
+}
+
+#[test]
+fn raised_combat_baseline_frames() -> TestResult {
+    run_child(Variant::RaisedCombatBaseline)
 }
 
 /// The parts of a DHAT profile (`dhatFileVersion` 2, JSON) this test reads.
@@ -2678,6 +2831,54 @@ fn smart_mixed_frames_allocate_nothing() -> TestResult {
          orders running, beyond the tick driver's and Bevy's own work\n{report}",
         live - baseline,
         LONG_FRAMES - SHORT_FRAMES
+    );
+    Ok(())
+}
+
+/// S-2 under valgrind (plan `2026-11-28-raised-bubble-mist-pillar` §6.3): with two raised units
+/// walking, attacking and taking foot hits, the live synchroniser and pillar updater allocate
+/// nothing in windows of 150 and 300 frames beyond the battle driver's baseline.
+#[test]
+fn raised_combat_frames_allocate_nothing() -> TestResult {
+    const RAISED_SHORT: u32 = 150;
+    const RAISED_LONG: u32 = 300;
+    let runs: Vec<Run> = [Variant::RaisedCombatLive, Variant::RaisedCombatBaseline]
+        .into_iter()
+        .flat_map(|variant| {
+            [RAISED_SHORT, RAISED_LONG].map(|frames| Run {
+                variant,
+                frames,
+                repeat: 0,
+            })
+        })
+        .collect();
+    let directory = tempfile::tempdir()?;
+    let counts = count_all(&runs, directory.path())?;
+    let [live_short, live_long, base_short, base_long] = counts.as_slice() else {
+        return Err("invariant: count_all returns one count per run".into());
+    };
+    let report = format!(
+        "blocks allocated inside {WINDOW_FUNCTION} after {WARM_FRAMES} warm frames; windows of \
+         {RAISED_SHORT} and {RAISED_LONG} frames:\n  live {} (process {}), {} (process {})\n  \
+         baseline {} (process {}), {} (process {})",
+        live_short.window,
+        live_short.total,
+        live_long.window,
+        live_long.total,
+        base_short.window,
+        base_short.total,
+        base_long.window,
+        base_long.total
+    );
+    println!("{report}");
+    let live = i128::from(live_long.window) - i128::from(live_short.window);
+    let baseline = i128::from(base_long.window) - i128::from(base_short.window);
+    assert_eq!(
+        live - baseline,
+        0,
+        "the client's raised pillar sync allocated {} times over {} frames, beyond baseline\n{report}",
+        live - baseline,
+        RAISED_LONG - RAISED_SHORT
     );
     Ok(())
 }

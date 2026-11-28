@@ -161,13 +161,14 @@ mod gpu_layout {
 
     /// GPU uniform matching `struct ShellUniform` in `bubble_dome.wgsl`: the modulation of a
     /// bubble by the effects held on its unit (plan `2026-11-09-effect-visualization` §5.1
-    /// `Shell`, WP8).
+    /// `Shell`, WP8) and the lower-glass hit glow from its mist pillar (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-12).
     // PERFORMANCE RATIONALE:
-    // Why: The shell lanes change only when a unit's stance or concealment look changes, while
-    // `BubbleUniformGpu` is compared and rewritten for every bubble; and the smog goldens hash
-    // that uniform's bytes, which must not change for bubbles no effect touches.
-    // What: A separate 64-byte uniform at binding 4, four 16-byte rows, neutral (all zero)
-    // unless an effect is held on the unit.
+    // Why: The shell lanes change only when a unit's stance, concealment look or foot-hit glow
+    // changes, while `BubbleUniformGpu` is compared and rewritten for every bubble; and the smog
+    // goldens hash that uniform's bytes, which must not change for bubbles no effect touches.
+    // What: A separate 80-byte uniform at binding 4, five 16-byte rows, neutral (all zero)
+    // unless an effect or foot ripple is active on the unit.
     // Trade-off: One more binding per bubble material, in exchange for an unchanged main
     // uniform and no rewrite of it when only a shell lane moves.
     #[repr(C)]
@@ -187,6 +188,9 @@ mod gpu_layout {
         /// body, `bubble_shadow.wgsl`); w: share in [0, 1] flattening the sphere into a 1:1
         /// round disc without glass optics (used for clip-driven burrowed units).
         pub driven: Vec4,
+        /// x: lower-glass hit glow `g` in [0, 1] arriving from a foot-hit ripple up the mist
+        /// pillar (plan `2026-11-28-raised-bubble-mist-pillar` D-12); y–w: reserved (0).
+        pub body: Vec4,
     }
 }
 pub use gpu_layout::{BubbleUniformGpu, ShellUniformGpu};
@@ -198,6 +202,7 @@ impl Default for ShellUniformGpu {
             rim: Vec4::ZERO,
             shape: Vec4::ZERO,
             driven: Vec4::ZERO,
+            body: Vec4::ZERO,
         }
     }
 }
@@ -504,6 +509,53 @@ pub fn sync_bubble_shell(
         return false;
     };
     material.shell = *shell;
+    true
+}
+
+/// Writes the stance/effect lanes (`tint`, `rim`, `shape`, `driven`) of `shell` into `handle`
+/// while preserving `body`, only when those four lanes differ. Returns whether the material was
+/// modified.
+pub fn sync_bubble_stance_shell(
+    materials: &mut Assets<BubbleDomeMaterial>,
+    handle: &Handle<BubbleDomeMaterial>,
+    shell: &ShellUniformGpu,
+) -> bool {
+    if materials.get(handle).is_none_or(|material| {
+        material.shell.tint == shell.tint
+            && material.shell.rim == shell.rim
+            && material.shell.shape == shell.shape
+            && material.shell.driven == shell.driven
+    }) {
+        return false;
+    }
+    let Some(material) = materials.get_mut(handle) else {
+        return false;
+    };
+    material.shell.tint = shell.tint;
+    material.shell.rim = shell.rim;
+    material.shell.shape = shell.shape;
+    material.shell.driven = shell.driven;
+    true
+}
+
+/// Writes the lower-glass foot-hit glow `glow` into `ShellUniformGpu::body.x` (zeroing `y..w`)
+/// only when it differs. Returns whether the material was modified.
+pub fn sync_bubble_body_glow(
+    materials: &mut Assets<BubbleDomeMaterial>,
+    handle: &Handle<BubbleDomeMaterial>,
+    glow: f32,
+) -> bool {
+    let target = Vec4::new(glow, 0.0, 0.0, 0.0);
+    if materials
+        .get(handle)
+        .is_none_or(|material| material.shell.body == target)
+    {
+        return false;
+    }
+    let Some(material) = materials.get_mut(handle) else {
+        return false;
+    };
+    material.shell.body = target;
     true
 }
 

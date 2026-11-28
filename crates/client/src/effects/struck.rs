@@ -582,12 +582,45 @@ pub fn on_bubbles_with_raised(
     planes: Option<&StrikePlanes>,
     view: Option<Vec3>,
 ) -> (CombatEventVisual, Option<f32>) {
+    on_bubbles_with_raised_lean(
+        event,
+        struck,
+        presented,
+        previous,
+        looks,
+        planes,
+        view,
+        |_| [0.0, 0.0],
+    )
+}
+
+/// As [`on_bubbles_with_raised`], attaching each struck entity's live `foot_lean` `[dx, dy]`
+/// from its [`RaisedPillarState`](crate::raised::RaisedPillarState) before placing a foot strike.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches on_bubbles_with_raised plus the live foot-lean lookup"
+)]
+pub fn on_bubbles_with_raised_lean(
+    event: &CombatEventVisual,
+    struck: Option<&mut StruckBubbles>,
+    presented: &[BubbleRenderInstance],
+    previous: Option<&[BubbleRenderInstance]>,
+    looks: Option<&RaisedLooks>,
+    planes: Option<&StrikePlanes>,
+    view: Option<Vec3>,
+    mut foot_lean_of: impl FnMut(EntityId) -> [f32; 2],
+) -> (CombatEventVisual, Option<f32>) {
     let Some(struck) = struck else {
         return at_struck_surface_on_plane(event, |_| None, looks, planes, view);
     };
     let (mut moved, radius) = at_struck_surface_on_plane(
         event,
-        |id| struck.find(presented, previous, id),
+        |id| {
+            struck
+                .find(presented, previous, id)
+                .map(|bubble| bubble.with_foot_lean(foot_lean_of(id)))
+        },
         looks,
         planes,
         view,

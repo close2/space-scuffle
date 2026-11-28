@@ -49,6 +49,13 @@ mod reuse_stage;
 #[path = "support/unit_cycling.rs"]
 mod unit_cycling;
 
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/raised_fixture.rs"]
+mod raised_fixture;
+
 use std::time::Duration;
 
 use battle_harness::{sim_position, Harness, LOCAL_PLAYER};
@@ -65,6 +72,10 @@ use client::flipbook_clock::FlipbookPhase;
 use client::indicators::{
     AirShadowMarker, AirTetherMarker, GroundRingMarker, OverheadBarRootMarker, OverheadHpBarMarker,
     OverheadShieldBarMarker, SelectionRingMaterial, SelectionRingUniformGpu,
+};
+use client::raised::{
+    FootRippleState, MistPillarColumnMarker, MistPillarMaterial, MistPillarSheetMarker,
+    MistPillarUniformGpu, RaisedPillarState,
 };
 use client::scene_controller::{LiveBattleBubble, RenderEntityMap};
 use client::{ClientMode, LabTab, ParkedBattleBubble};
@@ -170,6 +181,8 @@ struct Child {
     ring: Option<SelectionRingUniformGpu>,
     /// A standard material's colour.
     colour: Option<(Color, LinearRgba)>,
+    /// A mist pillar material's uniform.
+    pillar: Option<MistPillarUniformGpu>,
 }
 
 /// The role of indicator entity `entity`.
@@ -187,6 +200,8 @@ fn role(world: &World, entity: Entity) -> &'static str {
         (std::any::TypeId::of::<OverheadShieldBarMarker>(), "shield"),
         (std::any::TypeId::of::<AirShadowMarker>(), "shadow"),
         (std::any::TypeId::of::<AirTetherMarker>(), "tether"),
+        (std::any::TypeId::of::<MistPillarColumnMarker>(), "pillar_column"),
+        (std::any::TypeId::of::<MistPillarSheetMarker>(), "pillar_sheet"),
     ]
     .into_iter()
     .find(|(id, _)| has(*id))
@@ -204,6 +219,15 @@ fn child(world: &World, entity: Entity) -> Child {
                 .expect("a ring material")
                 .uniform
         });
+    let pillar = world
+        .get::<MeshMaterial3d<MistPillarMaterial>>(entity)
+        .map(|handle| {
+            world
+                .resource::<Assets<MistPillarMaterial>>()
+                .get(&handle.0)
+                .expect("a pillar material")
+                .uniform
+        });
     Child {
         role: role(world, entity),
         transform: *world.get::<Transform>(entity).expect("a transform"),
@@ -212,6 +236,7 @@ fn child(world: &World, entity: Entity) -> Child {
         colour: world
             .get::<MeshMaterial3d<StandardMaterial>>(entity)
             .map(|handle| colour(world, &handle.0)),
+        pillar,
     }
 }
 
@@ -863,6 +888,9 @@ fn a_battle_beyond_its_bound_draws_every_unit_and_says_so_once(
     .init_asset::<StandardMaterial>()
     .init_asset::<BubbleDomeMaterial>()
     .init_asset::<SelectionRingMaterial>()
+    .init_asset::<MistPillarMaterial>()
+    .init_resource::<client::raised::RaisedLooks>()
+    .init_resource::<client::raised::StrikePlanes>()
     .init_resource::<RenderEntityMap>()
     .init_resource::<BattleSelection>()
     .insert_resource(definition.palette.clone())
@@ -1054,4 +1082,156 @@ fn a_tab_change_retires_every_bubble() {
     harness.step(2);
     assert!(map(&harness).bound().is_some(), "bound again");
     assert!(!map(&harness).is_empty(), "drawn again");
+}
+
+// --- I-5: raised-to-ground and ground-to-raised reuse resets pillar, lean and ripple -------------
+
+fn pillar_child_visibilities(world: &World, parent: Entity) -> [Visibility; 2] {
+    let children = world.get::<Children>(parent).expect("children");
+    let mut col = None;
+    let mut sheet = None;
+    for &c in children {
+        if world.get::<MistPillarColumnMarker>(c).is_some() {
+            col = world.get::<Visibility>(c).copied();
+        } else if world.get::<MistPillarSheetMarker>(c).is_some() {
+            sheet = world.get::<Visibility>(c).copied();
+        }
+    }
+    [
+        col.expect("pillar column child"),
+        sheet.expect("pillar sheet child"),
+    ]
+}
+
+#[test]
+fn i5_parked_raised_entity_reused_by_ground_hides_pillar_and_resets_state_and_reverse(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (temp_root, ids) = raised_fixture::stage_raised_assets_root(&battle_harness::assets())?;
+    let mut harness = Harness::boot_root(
+        temp_root.path(),
+        ClientMode::LiveBattle,
+        client::runtime_battle::DEFAULT_BATTLE_SCENARIO,
+    );
+    ready(&mut harness);
+    let kinds = Kinds::find(harness.world_mut(), temp_root.path());
+    unit_cycling::kill_mobile_units(harness.world_mut());
+    run_ticks(&mut harness, 2);
+
+    let spot = centre(&harness);
+    // 1. Spawn a raised unit, give it velocity and a foot hit so lean + ripple are dirty, then kill it.
+    let raised_id = harness
+        .world_mut()
+        .spawn_unit(ids.host, LOCAL_PLAYER, sim_position(spot))
+        .expect("spawn raised");
+    let _ = harness
+        .world_mut()
+        .entities
+        .get_mut(&raised_id)
+        .expect("raised unit")
+        .issue_order(
+            UnitOrder::Move {
+                target: sim_position(spot + Vec2::new(10.0, 0.0)),
+            },
+            false,
+        );
+    run_ticks(&mut harness, 8);
+    let raised_entity = entity_of(&harness, raised_id);
+    {
+        let world = harness.app.world_mut();
+        let mut ripple = world
+            .get_mut::<FootRippleState>(raised_entity)
+            .expect("FootRippleState");
+        ripple.record_hit(0.1);
+    }
+    harness.step(1);
+    assert_eq!(
+        pillar_child_visibilities(harness.app.world(), raised_entity),
+        [Visibility::Inherited, Visibility::Inherited],
+        "live raised unit shows both pillar children"
+    );
+    assert!(
+        harness
+            .app
+            .world()
+            .get::<RaisedPillarState>(raised_entity)
+            .expect("RaisedPillarState")
+            .lean_pos
+            .length()
+            > 1e-3,
+        "moving raised unit builds non-zero foot lean"
+    );
+
+    // Kill the raised unit and wait until its render entity parks.
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&raised_id)
+        .expect("raised unit")
+        .hp = sim_types::SimScalar::ZERO;
+    run_ticks(&mut harness, FRESH_LEAD_TICKS);
+    assert!(map(&harness).get(raised_id).is_none());
+
+    // 2. Ground arrival reuses that parked entity: pillar hides, lean & ripple & shell.body reset.
+    let ground_id = harness
+        .world_mut()
+        .spawn_unit(kinds.ground[0], LOCAL_PLAYER, sim_position(spot))
+        .expect("spawn ground");
+    step_until_presented(&mut harness, ground_id, None);
+    harness.step(1);
+    assert_eq!(entity_of(&harness, ground_id), raised_entity, "reused parked raised entity");
+    assert_eq!(
+        pillar_child_visibilities(harness.app.world(), raised_entity),
+        [Visibility::Hidden, Visibility::Hidden],
+        "ground arrival hides both pillar children"
+    );
+    let ripple = harness
+        .app
+        .world()
+        .get::<FootRippleState>(raised_entity)
+        .expect("FootRippleState");
+    assert_eq!(ripple.last_foot_hit, None, "ripple reset on reuse");
+    let pillar_state = harness
+        .app
+        .world()
+        .get::<RaisedPillarState>(raised_entity)
+        .expect("RaisedPillarState");
+    assert_eq!(pillar_state.lean_pos, Vec2::ZERO, "lean reset on reuse");
+    let mat_handle = harness
+        .app
+        .world()
+        .get::<MeshMaterial3d<BubbleDomeMaterial>>(raised_entity)
+        .expect("bubble material")
+        .0
+        .clone();
+    let shell_body = harness
+        .app
+        .world()
+        .resource::<Assets<BubbleDomeMaterial>>()
+        .get(&mat_handle)
+        .expect("bubble material asset")
+        .shell
+        .body;
+    assert_eq!(shell_body, Vec4::ZERO, "shell.body reset on reuse");
+
+    // 3. Kill the ground unit, park it, then spawn a raised arrival: pillar shows again.
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&ground_id)
+        .expect("ground unit")
+        .hp = sim_types::SimScalar::ZERO;
+    run_ticks(&mut harness, FRESH_LEAD_TICKS);
+    let raised2_id = harness
+        .world_mut()
+        .spawn_unit(ids.host, LOCAL_PLAYER, sim_position(spot))
+        .expect("spawn raised 2");
+    step_until_presented(&mut harness, raised2_id, None);
+    harness.step(1);
+    assert_eq!(entity_of(&harness, raised2_id), raised_entity, "reused parked ground entity");
+    assert_eq!(
+        pillar_child_visibilities(harness.app.world(), raised_entity),
+        [Visibility::Inherited, Visibility::Inherited],
+        "raised arrival shows both pillar children"
+    );
+    Ok(())
 }
