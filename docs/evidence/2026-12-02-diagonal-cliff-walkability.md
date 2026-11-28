@@ -1,8 +1,8 @@
 # Evidence: Diagonal Cliff Walkability, the Simulation Clipped to the Drawn Diagonal (B-251, Q0139)
 
 Measurements of plan [`2026-12-02-diagonal-cliff-walkability`](../plans/2026-12-02-diagonal-cliff-walkability.md):
-the census of WP0, the red runs of every new test, and the WP1 proof that the predicate moved without change. WP2's
-green runs, latent proof, re-records, measured worlds and throughput go in §3 to §5 when it lands. Scratch material
+the census of WP0, the red runs of every new test, the WP1 proof that the predicate moved without change, and WP2's
+green runs (§4), measured worlds (§5), latent proof and re-record (§6), throughput (§7) and four builds (§8). Scratch material
 (logs, the census probe) is under `~/scratch/diagonal-walk/`; none of it is committed.
 
 ## 1. WP0: the census (§7.4)
@@ -171,3 +171,50 @@ clearance field on `showcase_canyon`).
 - **Re-record:** both fixtures under the header the plan gives (schema 64 -> 66, every checkpoint changed, no
   behaviour), the sandbox constant `6_997_287_039_720_618_011`, the encoding unit tests' header byte 66 and
   `the_schema_is_66`.
+
+## 7. WP2: throughput (§7.5) and the mesh build time (T-P)
+
+`scripts/cg.sh`: one hold of the gate lock, release bench binaries of `main` (`ed47e1ea`) and the branch
+(`a5448821`), every row of `throughput_scenarios.ron` alone, `valgrind --tool=callgrind` instructions at 300 measured
+ticks less those at 0, over 300 (counts do not depend on load).
+
+| Row | `main` (M instr/tick) | branch | Change |
+|---|---:|---:|---:|
+| 64x64, 0 units | 2.100 | 2.100 | −0.003 % |
+| 64x64, 100 | 7.904 | 7.909 | +0.058 % |
+| **64x64, 400 (B1)** | 54.453 | 54.506 | **+0.097 %** |
+| 128x128, 400 | 35.960 | 35.971 | +0.030 % |
+| 256x256, 0 | 33.359 | 33.360 | +0.000 % |
+| **showcase_canyon 64x64, 400 (B3)** | 79.761 | 80.570 | **+1.013 %** |
+| 64x64, 400, spells | 28.203 | 28.226 | +0.082 % |
+| 64x64, 200, hangars | 15.002 | 15.016 | +0.095 % |
+| 64x64, 200, spawners | 14.436 | 14.450 | +0.093 % |
+| 64x64, 100, razed | 39.926 | 39.947 | +0.053 % |
+
+- **B1** (≤ 0.5 %) and **B2** (every flat row ≤ 0.5 %) hold; **B3** (≤ 2 %) holds, and the canyon row projects
+  5.55 G instr/s (the 400-unit row's 54.453 M × 102 ticks/s, `main`, the least loaded native round) / 80.570 M =
+  **69 ticks/s** (bar 50).
+- **B4:** native ticks/s, two interleaved rounds per tree in the same session, load average 9.8 to 121 (the machine
+  is shared): every row at least 38 (floor 25); the canyon row 38 to 76 on `main` and 65 to 72 on the branch.
+- **How the bars were met.** The plan's design put the endpoint test (D-5) and the cut predicate on the hot path
+  with a five-read early-out (D-9). Measured, that cost +4.1 % on the 100-unit row and +1.7 % on B1's, and +5.5 % on
+  the canyon row once flat rows were fixed. The branch's answer, in three steps (each commit's tree measured): the
+  predicate rejects a level-0, abyss or ramp cell from one read (`a_level_zero_cell_is_never_cut` proves no level-0
+  cell is ever cut); `GameMap` keeps a **summary of its cut cells, a bit per cell**, built with the map and dropped by
+  every mutable access to its cells (it only skips work whose answer it knows, so it cannot go stale:
+  `the_cut_summary_never_hides_a_cut`); the traversal predicate clears both endpoint cells from their bits inline and
+  runs the endpoint test out of line. No answer changed (the goldens, sandbox and pins reproduce, §6, §8). This
+  departs from D-1's "never cached in `GameMap`" by keeping a derived summary that cannot be stale; recorded as a
+  decision for the orchestrator. Stop rule 7's fallback (moving the test to callers) was not needed.
+- **T-P, `NavMesh::build` of `showcase_canyon`** (`navmesh_measure`, release, three interleaved rounds per tree in one
+  session at load 10, branch `7a2e2d0e`, whose mesh construction equals the final tree's): `main` 1,554 / 1,566 /
+  1,566 µs, branch 1,799 / 1,810 / 1,808 µs, **1.155×** (stop rule 7: 1.2×); 256 → 260 vertices, 494 → 502 triangles.
+  `default_arena`: 1,033 → 1,158 µs (1.12×; the cut table and contact-free scan run on every map). A repeat on the
+  final tree ran at load 190 to 210 and is not used.
+
+## 8. WP2: the four builds on the final tree
+
+`scripts/proof.sh final a5448821` (fresh target directory, `git archive` copy): both golden replays at schema 66
+reproduce every re-recorded checkpoint on native debug and release and `wasm32-wasip1` release and debug (8 of 8),
+the sandbox reproduces `6_997_287_039_720_618_011` on all four, and the re-pinned `sim_map` mesh and path digests
+agree on all four.
