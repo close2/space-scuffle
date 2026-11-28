@@ -608,3 +608,16 @@ WP3's dry-run over `assets/textures/` hit SR-3 and SR-2 and clarified the invent
    - `dome_fill_tests.rs`: added `TimeUpdateStrategy::ManualDuration(1/60s)` in `windowed_dome_child` so 4-shot soap-film swirl drift does not depend on wall-clock render speed, and raised `BUILT_LIMIT` `4.0 -> 6.5` (`4.88` measured at `dome share = 0.1` across clear-glass front+back swirls vs `19.49+` unbuilt).
    - `stance_gpu_tests.rs`: `BURROW_AREA_SHARE` `0.35 -> 0.40` (with matted clear glass, the small upright unit changes `263` pixels instead of the full disc, making the deeply-sunk cap `93/263 = 35.4%`).
    - `raised_body_gpu_tests.rs`: `verify_g1_raised` tolerance `10% -> 25%` plus `observed_lift_px > unraised_lift_px * 2.0` (`118.7 px` measured vs `147.7 px` sphere center because matted upper clear glass + `team_lower_glow` + mist pillar top inside `1.15 * br` shift the luminance centroid downward, still >3x `38.6 px` unraised).
+
+---
+
+## As built
+
+Built on branch `feat/raised-bubble-mist-pillar` across WP1–WP5 (with Amendment 1):
+
+- **WP1 (`49915b65`):** Added `crates/asset_baker/src/matte.rs` (quadratic border fit, 4-connected edge flood fill, island bridging, soft edge, boundary-band temporal median, despill, edge padding, quality gate), `MatteParams` in `assets/catalog/media_style.ron`, provenance v2 (`MatteRecord` / `MatteOutcome`), and unit/compatibility tests `B-1..B-7`, `B-11`.
+- **WP2 (`66830d34`):** Replaced the bubble glass in `assets/shaders/bubble_dome.wgsl` with natural soap-film interference and analytic front/back `env()` reflections, `AlphaMode::Premultiplied`, `FilmOptics` (`assets/catalog/bubble_optics.ron`) + 64 B `GlassStyleGpu` storage buffer at `@group(2) @binding(5)`, retired `BubbleUniformGpu` lanes zeroed at 192 B, `lower_glass_hit_glow` integration, smog golden re-record (`C-3`), `C-1`/`C-2`, and `crates/client/tests/soap_film_gpu_tests.rs` (`G-1`, `G-3`).
+- **WP3 (`253d7541`):** Re-baked all 36 provenance-tracked atlases (`92` states/morphs: `85` matted, `4` `burrow_scorpion-burrowed` `Off` overrides, `3` `mothership_carrier` quality-gate skips `43.8–49.6` milli RMS; 3 legacy/demo atlases `psi_grey`, `rhino_beetle`, `concept_video` untouched) under Amendment 1's `coverage_max: 0.985`, `quality_max_rms: 0.035`, and post-median padding fix; added `B-8..B-10` (`bake_integrity_tests.rs`) and `C-4` (`runtime_media_tests.rs`).
+- **WP4 (`a6923a0f`):** Added `assets/shaders/glass_shadow.wgsl`, `NotShadowCaster` for unit spheres, `GlassShadowMarker` render-pool child (`C-5`), steady-state & Valgrind allocation tests (`C-6`), and `G-5` (`glass_shadow_matches_spec`).
+- **WP5 (this commit):** Added `G-2` (`real_atlas_no_dark_interior_holes` on `specter_android`) and `G-6` (`team_readability_at_default_and_farthest_zoom` at shipped `team_cue = 1.00`, passing without triggering SR-4) in `crates/client/tests/soap_film_gpu_tests.rs`; updated `DESIGN.md`, `docs/plans/README.md`, and recorded full verification in [`docs/evidence/2026-11-28-natural-soap-film-glass.md`](../evidence/2026-11-28-natural-soap-film-glass.md).
+- **Pending main-machine gate:** Physical RX 580 `G-8` (200-unit `+2.0 ms` budget at 1920×1080) and `§6.4` visual captures were not run on this dev machine and remain for the main machine before merging.
