@@ -829,3 +829,12 @@ surround their target. WP5 changes from records to a simulation package:
 - Throughput by callgrind instructions against §5's bar (stop rule 5); the hashed state and checksum format are
   unchanged.
 - B-236 is closed by WP5 and Q0145 moves to `closed/` with its resolution.
+
+## Amendment 2 (orchestrator, 2026-11-28): WP5's death-spawn reading, accepted
+
+WP5 applies Q0145 (c) to spawns whose search range is above 0, the "placement enabled" of the owner's answer. The
+shipped structure deaths are authored with `Placement 0`: their Broodlings appear at the structure's own point, inside
+its footprint, where no unit stands, so they keep the terrain-only rule and no death-spawn world moves. Applying the
+unit check at range 0 would leave one candidate point and refuse most of a death's Broodlings among units, which the
+answer does not ask for. Accepted as recorded in §14, Q0145's Resolution and the evidence; a death spawn authored with
+a range above 0 follows the new rule (test DS-16).
