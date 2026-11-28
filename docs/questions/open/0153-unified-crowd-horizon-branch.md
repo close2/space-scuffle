@@ -43,3 +43,5 @@ not run yet. Q0147 (a) said "no further solver redesign rounds"; this branch is 
 Recommendation: (b) only if Horizon's direction is what you want long term, since it supersedes Q0147 (a); otherwise (a).
 
 ## Answer
+
+- **Option (a): Keep `Horizon` on its branch.** Continue movement work built on today's `Solver` (wall clearance WP2/WP3, Colossus walk-under, Interceptor strafing, deleting `Gated`). Another agent will take another look at the `unified-crowd-horizon` branch separately.
