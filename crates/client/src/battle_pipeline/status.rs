@@ -179,6 +179,7 @@ const fn placement_reason(reason: PlacementFailureReason) -> &'static str {
         PlacementFailureReason::OccupiedByStructure(_) => "a structure is in the way",
         PlacementFailureReason::OccupiedByResource(_) => "a resource node is in the way",
         PlacementFailureReason::OutOfBounds => "the site lies outside the map",
+        PlacementFailureReason::DiagonalCliff => "the site lies on a cliff edge",
     }
 }
 
