@@ -186,7 +186,7 @@ hashed state is added, so the schema stays at main's 48.
 Plan [`2026-12-03-movement-work-on-solver`](../plans/2026-12-03-movement-work-on-solver.md) WP-C1 (this plan's
 Amendment 1): the data line re-measured on today's movement, with §7.2's checks unchanged, the owner's contact rules
 H-S1 to H-S3 (that plan §4.2) and the held-out set HD. Only the shipped pipeline `Solver` is judged; Legacy is
-reported. Owner question [Q0149](../questions/open/0149-colossus-walk-under-without-crowd-fix.md) is unanswered, so
+reported. Owner question [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md) is unanswered, so
 its default (b) applies: the line merges only if every check holds.
 
 ### 5.1 Base, candidate and method
@@ -311,7 +311,114 @@ on HD. B1 to B3, B5, B8 and B9 hold, and every world without a colossus is byte-
   touched.
 - **What Q0149 (a) would need.** Under Q0149 (a), B4, B6 and B7′ would be traced to friend packing (B-219). But H-S2
   binds under (a) too, so the line could merge only once B-225's count beneath a colossus is back within the base, or
-  the owner answers [Q0152](../questions/open/0152-colossus-walk-under-attackers-pushed-out-of-band.md).
+  the owner answers [Q0152](../questions/closed/0152-colossus-walk-under-attackers-pushed-out-of-band.md).
 - **Re-base owed.** While this ran, `main` moved to `08d3d808` (minimap WP6: remembered structures in the player view,
   `world/vision.rs` and `player_view.rs`; wp-i0's docs). The worlds above were not re-measured on it. If an answer lets
   the line merge, §4.4 of the movement-on-Solver plan's single base re-measure comes first.
+
+## 6. Merged under Q0149 (a) and Q0152 (a) (WP-C1, 2026-11-28)
+
+The owner answered [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md) (a) and
+[Q0152](../questions/closed/0152-colossus-walk-under-attackers-pushed-out-of-band.md) (a). Plan
+[`2026-12-03-movement-work-on-solver`](../plans/2026-12-03-movement-work-on-solver.md) Amendment 2 item 2 makes these
+binding:
+- B8 (no unit stands while able to fight), B9 (no cross-class contact correction), and every world without a colossus
+  byte-identical, with H-S1 and H-S3 at 0;
+- B4, B6 and B7′ are recorded under B-219, and H-S2 under B-225.
+
+§5.5's owed re-base is this section.
+
+### 6.1 Base, candidate and method
+
+- **Base:** `main` `b28dc64c` (schema 64; WP-T1 and minimap WP6 merged since §5's `c0d17532`), a `git archive` copy
+  built in the fresh target directories `colossus-c1b-base` and `colossus-c1b-cand`.
+- **Candidate:** branch `colossus-c1b`: the base, merged with the plan's Amendment 2 (`1b885bde`), and `c43acf19`
+  cherry-picked (the data line, A-11 and A-12).
+- **Method:** §5.1's, unchanged: the same scripts by path (arm tags `c1bbase`, `c1bcand`;
+  `~/scratch/movement-on-solver/scripts/c1b_*.sh`), each measurement batch under one hold of `~/scratch/gate.lock`,
+  the 24 development seeds, then HD (seeds 144 to 167) once.
+- **Re-base during the package (§4.4 of the movement-on-Solver plan).** While it ran, `main` moved to `f212ec63`:
+  missiles WP0 to WP2a at schema 65, and the asset baker's hand-ins. The branch merged it, and the matrix was re-run
+  on `f212ec63` and on the merged candidate, 24 seeds and HD, both pipelines (arm tags `c1bmbase`, `c1bmcand`).
+  - Against `b28dc64c`, missiles moves only battles 20 and 35, as its merge states, on both arms alike.
+  - Between the merged base and the merged candidate only battle 26 differs. Its rows equal those of `c1bcand`, and
+    every check below reads the same on the merged pair.
+  - The worlds outside the matrix (battles 31 and 33, showcases, harness) were not re-run on `f212ec63`. They hold no
+    colossus, and the data line left them byte-identical on `b28dc64c`.
+
+### 6.2 What moves
+
+- **The same as §5, byte for byte.**
+  - Every world measured on `b28dc64c` (matrix, HD, battles 31 and 33, showcases, harness families, both pipelines)
+    is byte-identical to its §5 counterpart on `c0d17532`, on both arms (`compare.sh c1base c1bbase`,
+    `compare.sh c1cand c1bcand`).
+  - The first-difference traces are identical: seed 33 at tick 43, seed 1 at tick 41.
+- **Base against candidate.** Only battle 26 moves, under both pipelines, on the development seeds and on HD.
+  - Every other battle, battles 31 and 33, the showcases and the harness families are byte-identical.
+  - Probe (b) reads B9 = 0 everywhere.
+- **Goldens and sandbox.** No hashed state is added. `golden_replay_tests` and `fixture_tests` pass unchanged on the
+  candidate in `cargo gate quick`, so the schema stays at `main`'s 65.
+
+| Battle 26, Solver | Lings / colossi wins (24) | Mean end tick | Mean lings left | Lings left when they win |
+|---|---|---|---|---|
+| Base `b28dc64c` | 20 / 4 | 439 | 14.9 | 3 to 39 |
+| Candidate | 24 / 0 | 322 | 33.2 | 25 to 45 |
+| Base, HD | 16 / 8 | 432 | 16.0 | 5 to 43 |
+| Candidate, HD | 24 / 0 | 319 | 32.5 | 19 to 43 |
+
+### 6.3 Checks, battle 26, Solver against the base
+
+| Check | Development seeds (candidate; base 95 % interval) | HD | Under Amendment 2 |
+|---|---|---|---|
+| B1 | R10 free 710.5 (2,529.2 to 3,341.0); blocked 2,621.1 (3,759.0 to 4,600.2) | 677.8; 2,499.6 | ok |
+| B2 | D-SHOVE-E 0.000 both sides | 0.000 | ok |
+| B3 | largest enemy overlap 0.00 % (base 1.96 %) | 0.00 % (base 1.91 %) | ok |
+| B4 | unexplained target switches 3.58 / seed (1.50 to 3.04) | 4.04 (1.00 to 2.50) | fails; recorded under B-219 |
+| B5 | give-ups 0 | 0 | ok |
+| B6 | friend pair-ticks above 5 % 2,261.0 / seed (852.3 to 1,177.7); largest 40.20 % (base 43.63 %) | 2,304.2 (811.3 to 1,398.0) | fails; recorded under B-219 |
+| B7′ | zergling shots per engaged second 2.113 (2.122 to 2.138); colossi 1.030 (1.006 to 1.030) | 2.111 (2.127 to 2.145) | fails; recorded under B-219 |
+| **B8** | standing while able 0.0 / seed; none beside a body of another class | 0.0 | **holds** |
+| **B9** | 0 cross-class corrections | 0 | **holds** |
+| **H-S1** | Hold Position units moved 0 (base 0) | 0 | **holds** |
+| H-S2 | zerglings moved by allies out of their band: 43.79 unit-ticks / seed (base 21.12, 18.96 to 23.17), 0.105 % → 0.230 % of zergling-ticks | 43.96 (19.79 to 25.46), 0.112 % → 0.233 % | fails; recorded under B-225 |
+| **H-S3** | engaged units moved by enemy contact 0.000 (0.000 to 0.000) | 0.000 | **holds** |
+
+Legacy (reported) reads as in §5.3: the zerglings win 2 of 24 on the base and 0 on the candidate, B1 fails and H-S2
+reads 0.21 against 0.
+
+**B4, B6, B7′ and H-S2 trace to the denser crowd.**
+- Each is a crowd figure of the zerglings, and B3 (enemy overlap) and B2 (enemy shoves) fall to 0, because the
+  zerglings no longer meet the colossi's bodies.
+- B6 counts friend pairs, B4 target switches among packed zerglings, B7′ the zerglings' fire per engaged second, and
+  H-S2 allies moving attackers.
+- They rise because 100 zerglings now stand beneath and round six colossi, where they used to stand on rings round
+  them. That is the crowd overlap of B-219 and the band nudge of B-225, made denser by a correct StarCraft II rule.
+  Amendment 2 records them there.
+
+### 6.4 Throughput
+
+Callgrind instructions (`valgrind --tool=callgrind`, total `Collected`), Solver, both arms in one hold of the gate
+lock with nothing else running under it. The binaries are `build.sh`'s single-scenario throughput binaries: 400
+`pulse_bot` units, 300 ticks. Per tick is the total divided by 300, setup included.
+
+| Scenario | Base `b28dc64c` | Candidate | Per tick, base → candidate | Change |
+|---|---|---|---|---|
+| 64 × 64, 400 units | 16,468,765,311 | 16,472,566,136 | 54.896 M → 54.909 M | +0.023 % |
+| canyon, 400 units | 27,165,444,067 | 27,169,041,792 | 90.551 M → 90.563 M | +0.013 % |
+
+Neither scenario has a colossus, so the difference comes from the catalog naming a second ground class: parsed at
+setup and carried by the class lookups. It was not attributed further.
+It is within collision-classes §11's budget, as §5.4's +0.016 % and +0.009 % were, and the 50 ticks/s floor is
+untouched.
+
+### 6.5 Decision: merged
+
+- B8, B9, H-S1 and H-S3 hold on the development seeds and on HD, and every world without a colossus is
+  byte-identical. Under Amendment 2 item 2, WP-C1 merges.
+- B-209 is fixed. B-219's row gains B4, B6 and B7′, and B-225's row gains H-S2. Both stay open.
+- **Battle 26 is restated** in `crates/sim_core/tests/fixtures/matchup_matrix.ron`, with a reason line citing
+  AGENTS.md §8, Q0103, Q0149, Q0152 and this plan.
+  - The claim is now "A hundred zerglings walk beneath six colossi and overwhelm them".
+  - The range is `blue: (1, 45), red: (0, 0)`. The lower bound is the claim, and the upper bound is the largest count
+    over the 24 development seeds. Every HD run lies within it.
+- Scratch material is under `~/scratch/movement-on-solver/c1b/` and `~/scratch/collision-classes/{bin,worlds}/c1b*`.

@@ -1496,11 +1496,24 @@
                 // flies its ammo unit LiberatorDamageMissile's mover LiberatorMissile (UnitData:3411-3415;
                 // MoverData:384-422): a Throw reaching MaxSpeed 8 at Acceleration 3200 (within a tenth of
                 // a tick, so a constant 0.448 per tick) to Outro 2.5,3.5 (midpoint 3); then Guidance at
-                // MaxSpeed 16 (0.896), phase 2 carrying it on, so phase 1's Outro -2.5,-1.5 changes no
-                // speed and is not authored (plan rule 2). The throw's direction (ThrowBandYaw 65 to 75
-                // degrees) is not modelled (B-231). Plan 2026-11-28-missile-movers-b52 D-1, S4 to S6 (B-52).
+                // MaxSpeed 16 (0.896), phase 2 carrying it on. Plan 2026-11-28-missile-movers-b52 D-1, S4
+                // to S6 (B-52). The throw flies ThrowVector 0,-1,0 deflected per missile by ThrowBandYaw
+                // 74.9926,-74.9926,64.995,-64.995 (65 to 75 degrees either side) and ThrowBandPitch
+                // 45,-45,4.9987,-4.9987 (5 to 45 degrees up or down: its cosine is the share flown in the
+                // plane), one draw from the world's generator per missile; phase 1 turns at most
+                // YawPitchRoll 359.2968 x 0.056 = 20.12 degrees per tick until Outro -2.5,-1.5 (2 left,
+                // its midpoint), so phases 1 and 2 separate again; phase 2's YawPitchRoll 5759.6484 is
+                // above 180 per tick (instant). The Revolver overlay moves what is drawn, not the flight.
+                // Plan 2026-11-27-missile-throws-and-escorts D-5, S3 (B-231).
                 missile_movers: [
-                    (up_to_range: None, phases: [(speed: Some(0.448), acceleration: 0.0, max_speed: 0.448, ends: Some(Flown(3.0))), (speed: Some(0.896), acceleration: 0.0, max_speed: 0.896, ends: None)]),
+                    (up_to_range: None, phases: [
+                        (speed: Some(0.448), acceleration: 0.0, max_speed: 0.448, ends: Some(Flown(3.0)),
+                            throw: Some((vector: (0.0, -1.0, 0.0), yaw_band: Some((inner: 64.995, outer: 74.9926)),
+                                pitch_band: Some((inner: 4.9987, outer: 45.0))))),
+                        (speed: Some(0.896), acceleration: 0.0, max_speed: 0.896, ends: Some(Remaining(2.0)),
+                            turn_rate: Some(20.12)),
+                        (speed: None, acceleration: 0.0, max_speed: 0.896, ends: None),
+                    ]),
                 ],
                 weapon_class: Some("directorate_ship_weapons"),
                 upgrade_bonus_per_level: 1.0,
@@ -2380,6 +2393,10 @@
             separation_radius: 1.0,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
+            // Collision class (plan 2026-11-25-collision-classes D-2): bodies touch only bodies of the same class.
+            // 5.0.14 Colossus collides with Colossus, Structure and Flying only (liberty UnitData:4066-4068): small
+            // ground units walk beneath it. Structures meet it through footprints; air units do not (B-211).
+            collision_class: Some("tall_walker"),
             sight_radius: 10.0,
             scan_range: 7.5,
             attack_target_priority: 20,
