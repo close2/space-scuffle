@@ -308,6 +308,12 @@ pub struct GameMap {
     /// Counts mutable accesses to cells. Derived state, neither saved nor hashed.
     #[serde(skip)]
     cell_revision: u64,
+    /// Whether no cell is proved to have a diagonal cut (`crate::diagonal`): established by a
+    /// scan when the map is constructed, and cleared by every mutable access to cells, after
+    /// which [`Self::diagonal_cut`] evaluates the rule. Derived state, neither saved nor hashed;
+    /// it only ever skips work whose answer it knows, so it cannot go stale.
+    #[serde(skip)]
+    cut_free: bool,
 }
 
 impl GameMap {
@@ -331,7 +337,9 @@ impl GameMap {
             resources: Vec::new(),
             watchtowers: Vec::new(),
             cell_revision: 0,
-        })
+            cut_free: false,
+        }
+        .with_cut_summary())
     }
 
     /// Constructs a game map from an existing collection of cells and entities.
@@ -356,7 +364,9 @@ impl GameMap {
             resources,
             watchtowers,
             cell_revision: 0,
-        })
+            cut_free: false,
+        }
+        .with_cut_summary())
     }
 
     /// Width of the map in 1x1 grid cells.
@@ -385,7 +395,26 @@ impl GameMap {
     #[inline]
     pub fn cells_mut(&mut self) -> &mut [MapCell] {
         self.cell_revision = self.cell_revision.wrapping_add(1);
+        self.cut_free = false;
         &mut self.cells
+    }
+
+    /// `self` with its cut summary established: whether no cell has a diagonal cut.
+    fn with_cut_summary(mut self) -> Self {
+        let (width, height) = (self.width, self.height);
+        self.cut_free = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .all(|(x, y)| self.diagonal_cut(x, y).is_none());
+        self
+    }
+
+    /// Whether the map is proved to have no diagonal cut (plan
+    /// `2026-12-02-diagonal-cliff-walkability` D-9): `true` from construction on a map without
+    /// one, until the first mutable access to its cells. `false` decides nothing.
+    #[must_use]
+    #[inline]
+    pub(crate) fn proved_cut_free(&self) -> bool {
+        self.cut_free
     }
 
     /// Changes whenever cells may have been edited, so derived data knows to rebuild.
@@ -476,6 +505,7 @@ impl GameMap {
             return Err(self.out_of_bounds(x, y));
         }
         self.cell_revision = self.cell_revision.wrapping_add(1);
+        self.cut_free = false;
         let idx = (y as usize) * (self.width as usize) + (x as usize);
         Ok(&mut self.cells[idx])
     }
