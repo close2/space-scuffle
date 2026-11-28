@@ -181,7 +181,11 @@ use std::path::PathBuf;
 /// frame, heading and throw draw; with those left out at schema 64 a copy of the merged tree
 /// reproduces `5_660_790_611_332_926_540` on all four builds. Behaviour: none (no throw row appears in the
 /// sandbox). (65 is provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 2_003_385_666_676_532_727;
+/// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability WP2 (checksum schema 65 -> 66): the
+/// checksum encodes the map's diagonal cuts (none on this flat map); with the section left out at
+/// schema 65 a copy of the WP2 tree reproduces `2_003_385_666_676_532_727` on all four builds.
+/// Behaviour: none (Lemma L-2). (66 is provisional, the next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 6_997_287_039_720_618_011;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

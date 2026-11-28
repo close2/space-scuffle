@@ -20,7 +20,8 @@
 //!
 //! # Invariants
 //! - **Pure:** a cut is a function of the 3x3 block of cells around `X` alone, evaluated on
-//!   demand and never cached, so editing a cell can never leave a stale cut behind.
+//!   demand. The map keeps only a summary of which cells are cut, built with the map and dropped
+//!   by every mutable access to its cells, so editing a cell can never leave a stale cut behind.
 //! - **At most one cut per cell:** the directions are tried in one fixed order and the first that
 //!   holds is the cell's cut.
 //! - **No ramp in the block:** a block holding a ramp cell has no cut.
@@ -113,6 +114,7 @@ impl DiagonalCut {
     /// through `X`'s corners `P₁ = C − (0, dy)` and `P₂ = C − (dx, 0)`, where
     /// `C = X + ((dx > 0), (dy > 0))` is the corner on the low side.
     #[must_use]
+    #[inline]
     pub fn foot_constant(&self) -> i64 {
         let (dx, dy) = (i64::from(self.dir.0), i64::from(self.dir.1));
         let corner = (
@@ -128,6 +130,7 @@ impl DiagonalCut {
     /// Exact: evaluated as `dx·x_raw + dy·y_raw > k·2³²` on the raw Q32.32 coordinates in `i128`
     /// (each raw value is below `2⁶³` in magnitude, so the sum is below `2⁶⁵`).
     #[must_use]
+    #[inline]
     pub fn beyond(&self, p: SimVec2) -> bool {
         let (dx, dy) = (i128::from(self.dir.0), i128::from(self.dir.1));
         let side = dx * i128::from(p.x.raw()) + dy * i128::from(p.y.raw());
@@ -167,19 +170,33 @@ impl GameMap {
     /// `2026-12-02-diagonal-cliff-walkability` D-1): [`DiagonalCut::of_block`] on the 3x3 block
     /// around it, read through [`marching_level`]. `None` for a cell off the map.
     // PERFORMANCE RATIONALE:
-    // Why: The walkability rules ask this of cells on flat ground almost always, where no cut
-    // can hold, and the full rule reads nine cells.
-    // What: A cut needs `X` to be a plateau with both neighbours towards its corner lower and no
-    // ramp among them, so the cell and its four 4-neighbours are read first (five reads) and the
-    // 3x3 block is read only when some pair of perpendicular neighbours is lower.
-    // Trade-off: The pre-filter is a second statement of part of the rule; it only rejects blocks
-    // `of_block` rejects too, which the unit test `the_early_out_never_drops_a_cut` checks on
-    // every block of the fixture shapes.
+    // Why: The traversal predicate asks this of both ends of every ground segment, some twenty
+    // thousand times a tick; a five-read pre-filter cost 4 % of a flat 100-unit tick.
+    // What: Inlined: one bit of the map's cut summary (built with the map, dropped by every
+    // mutable access to its cells) answers an uncut cell; without it, one read rejects a cell
+    // at level 0 (never cut), abyss or ramp, then five reads, then the 3x3 block.
+    // Trade-off: A derived bit per cell and a scan when a map is built; the pre-filters restate
+    // part of the rule, checked by `the_early_out_never_drops_a_cut` and
+    // `a_level_zero_cell_is_never_cut`, the summary by `the_cut_summary_never_hides_a_cut`.
     #[must_use]
+    #[inline]
     pub fn diagonal_cut(&self, x: u32, y: u32) -> Option<DiagonalCut> {
-        if x >= self.width() || y >= self.height() {
+        if x >= self.width() || y >= self.height() || !self.may_be_cut(x, y) {
             return None;
         }
+        let cell = self
+            .cells()
+            .get(y as usize * self.width() as usize + x as usize)?;
+        if cell.cliff_level.0 == 0 || cell.terrain_kind == TerrainKind::Abyss || cell.ramp.is_some()
+        {
+            return None;
+        }
+        self.diagonal_cut_of_plateau(x, y)
+    }
+
+    /// [`Self::diagonal_cut`] of a plateau cell `(x, y)` on the map above level 0: the
+    /// five-read pre-filter, then the 3x3 block.
+    fn diagonal_cut_of_plateau(&self, x: u32, y: u32) -> Option<DiagonalCut> {
         let (cx, cy) = (i64::from(x), i64::from(y));
         let level = |a: i64, b: i64| marching_level(self, cx + a, cy + b);
         let la = level(0, 0).filter(|&l| l >= 0)?;
@@ -384,6 +401,66 @@ mod tests {
             assert!(cut.beyond(corner), "{dir:?}: the corner C");
             assert!(!cut.beyond(opposite), "{dir:?}: the opposite corner O");
         }
+    }
+
+    /// The cut summary only skips work it knows the answer to: a map built flat is proved free of
+    /// cuts, a mutable access to its cells withdraws the proof, and a cell then cut is found; a
+    /// map built with a cut is never proved free.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a failed fixture is a failed test")]
+    fn the_cut_summary_never_hides_a_cut() {
+        let mut map = GameMap::new(3, 3, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: 3x3 is a valid map size");
+        assert!(map.proved_cut_free());
+        let built = block_map(RUN_CELL, None);
+        assert!(!built.proved_cut_free(), "edited through cell_mut");
+        for (j, row) in (0_u32..).zip(RUN_CELL) {
+            for (i, level) in (0_u32..).zip(row) {
+                let level = u8::try_from(level).expect("invariant: RUN_CELL is ground");
+                map.cell_mut(i, j)
+                    .expect("invariant: on the 3x3 map")
+                    .cliff_level = CliffLevel(level);
+            }
+        }
+        assert!(!map.proved_cut_free());
+        assert!(
+            map.diagonal_cut(1, 1).is_some(),
+            "the edited step cell is cut"
+        );
+        let rebuilt = GameMap::from_cells(3, 3, map.cells().to_vec(), Vec::new(), Vec::new())
+            .expect("invariant: the cells fill the 3x3 map");
+        assert!(
+            !rebuilt.proved_cut_free(),
+            "a map built with a cut is never proved free"
+        );
+        assert_eq!(rebuilt.diagonal_cut(1, 1), map.diagonal_cut(1, 1));
+    }
+
+    /// No cell at level 0 is cut: on every block round a level-0 centre whose other cells take
+    /// the levels -1 (the void) to 2, no direction's cut holds, so the one-read early-out of
+    /// `GameMap::diagonal_cut` loses nothing.
+    #[test]
+    fn a_level_zero_cell_is_never_cut() {
+        let mut checked = 0_u32;
+        for code in 0..4_u32.pow(8) {
+            let mut block: BlockLevels = [[Some(0); 3]; 3];
+            let mut rest = code;
+            for k in 0..9 {
+                if k == 4 {
+                    continue;
+                }
+                let level = i8::try_from(rest % 4).unwrap_or(0) - 1;
+                rest /= 4;
+                block[k / 3][k % 3] = Some(level);
+            }
+            assert_eq!(
+                DiagonalCut::of_block((1, 1), &block),
+                None,
+                "block {block:?}"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 65_536);
     }
 
     /// The early-out of `GameMap::diagonal_cut` drops no cut: on every block of the T-D1 shapes,

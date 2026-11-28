@@ -518,13 +518,11 @@ fn assert_cut_cells_never_overstate_clearance(name: &str, map: &GameMap) {
 }
 
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until the clearance field marks each cut cell's centre"]
 fn cut_cells_never_overstate_clearance_diagonal_fixture() {
     assert_cut_cells_never_overstate_clearance("diagonal_fixture", &diagonal::diagonal_fixture());
 }
 
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until the clearance field marks each cut cell's centre"]
 fn cut_cells_never_overstate_clearance_showcase_canyon() {
     assert_cut_cells_never_overstate_clearance(
         "showcase_canyon",

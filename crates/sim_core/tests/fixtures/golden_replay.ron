@@ -562,8 +562,13 @@
 // throws and turn rates encoded; with the schema at 64 and the fields unhashed every checkpoint reproduced.
 // Behaviour: none (no throw row releases in these worlds). Proved on native debug and release and wasm32-wasip1
 // release and debug, each in a fresh target directory.
+// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability WP2 (checksum schema 65 -> 66, provisional, the next
+// free at merge): the checksum also encodes the map's diagonal cuts (empty on this map), so every checkpoint
+// changed. No behaviour did: with the section left out at schema 65, both fixtures reproduce as recorded for plan
+// 2026-11-27-missile-throws-and-escorts WP1. Proved on native debug and release and wasm32-wasip1 release and
+// debug.
 (
-    checksum_schema: 65,
+    checksum_schema: 66,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -589,25 +594,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x4e9495894b2fa51f,
-        0xd5d8e36a4b27b66e,
-        0x0f4b2bdca4178df4,
-        0x3c08adb06a4d2320,
-        0xf5241d1176fabb18,
-        0x61168074dabce813,
-        0xd6a3519fb232a8ff,
-        0x5b39fe22d932aed6,
-        0x26b88ea0238c7465,
-        0xd1dd4923152e9817,
-        0xf2145972f2562757,
-        0x6b710ef011fe2124,
-        0x127f943c57be3699,
-        0x3ff13ed34e4ec1b9,
-        0x92228a897d0bdb97,
-        0x656c426f73e907c2,
-        0x9ce72f4b566db4c8,
-        0xea640f5530164e96,
-        0xd307da715098876a,
-        0x1708a6b0b89ebfc9,
+        0xb8c0a3d7fff453a0,
+        0xf4062697ebbeb073,
+        0x07ac0351b220150d,
+        0x2b6cd95cd1886df1,
+        0x0168007ad08c8ac3,
+        0x9a96fde96dfbfa0c,
+        0x9d28b4e3ba407409,
+        0x89b8cacf8a007402,
+        0x28c461f9352676be,
+        0xfacc83a1ddd40d87,
+        0x4d677ccb7e1ea0ae,
+        0xb65d70617f946b73,
+        0x6e33940d98d09e9f,
+        0xa54c5969224d0d5a,
+        0x979ff00418ed8fb9,
+        0x842e2b49f69ad981,
+        0x6663f92e540726e8,
+        0x6f468c69165a5237,
+        0xe9d42ffb59671484,
+        0x732fbfe45f4dd373,
     ],
 )
