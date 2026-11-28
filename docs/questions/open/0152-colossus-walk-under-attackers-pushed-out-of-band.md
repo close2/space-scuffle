@@ -41,3 +41,4 @@ fight shows, made more frequent by a correct StarCraft II rule. Under Q0149 (b) 
 
 ## Answer
 
+- **Option (a): Treat `H-S2` in battle 26 like the crowd figures.** Record the denser-crowd band-nudge figure (`0.10 % → 0.23 %` of Zergling-ticks) in existing open bug `B-225`'s row so `B-209` (ground units walking under Colossi, approved in `Q0149 (a)`) can merge on today's `Solver`. `B-225` itself stays open.
