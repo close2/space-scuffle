@@ -55,9 +55,10 @@
 //!   ([`StruckBubbles::follow`], Amendment 3, review condition 3).
 
 use crate::battle_pipeline::commands::SessionGeneration;
+use crate::raised::{RaisedLooks, StrikePlane, StrikePlanes};
 use bevy::prelude::*;
 use sim_types::snapshot::{BubbleRenderInstance, CombatEventVisual};
-use sim_types::{EntityId, ShapeKind, StrikeEnds};
+use sim_types::{EntityId, ShapeKind, StrikeEnds, UnitTypeId};
 
 /// World units beyond the struck bubble's radius at which its hit shows, so it is drawn in
 /// front of the glass rather than on it.
@@ -74,6 +75,9 @@ pub const HIT_ELEVATION: f32 = std::f32::consts::FRAC_PI_4;
 /// none, so the flight leaves from the glass itself, where the drawn bubble's outline is (plan
 /// `2026-11-17-effect-snapshot-identity` Amendment 7, B-133).
 pub const LAUNCH_MARGIN: f32 = 0.0;
+/// Height above `ground_z` at which a strike in [`StrikePlane::Foot`] lands on a raised unit's
+/// mist pillar foot (plan `2026-11-28-raised-bubble-mist-pillar` D-7).
+pub const FOOT_HIT_HEIGHT: f32 = 0.5;
 
 /// The bubble a hit struck.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,6 +90,13 @@ pub struct StruckBubble {
     /// Whether it is a structure's dome: a half sphere standing on `height`, with nothing of
     /// it below (review 4, A4-1).
     pub dome: bool,
+    /// Unit archetype of the bubble, for raised-body and foot-strike lookups.
+    pub unit_type: UnitTypeId,
+    /// Authoritative terrain height beneath the bubble's centre, world units.
+    pub ground_z: f32,
+    /// Horizontal `[dx, dy]` offset of the leaned pillar foot axis from the bubble's centre in
+    /// map coordinates; `[0.0, 0.0]` when stationary or unavailable.
+    pub foot_lean: [f32; 2],
 }
 
 impl StruckBubble {
@@ -99,7 +110,17 @@ impl StruckBubble {
             radius: bubble.radius,
             height: bubble.world_pos[2] + if dome { 0.0 } else { bubble.radius },
             dome,
+            unit_type: bubble.unit_type,
+            ground_z: bubble.ground_z,
+            foot_lean: [0.0, 0.0],
         }
+    }
+
+    /// Returns a copy of this struck bubble with the leaned pillar foot offset `[dx, dy]`.
+    #[must_use]
+    pub const fn with_foot_lean(mut self, foot_lean: [f32; 2]) -> Self {
+        self.foot_lean = foot_lean;
+        self
     }
 }
 
@@ -344,21 +365,58 @@ fn onto_outline(
     point[2] = struck.height + offset.y;
 }
 
-/// `event` with its hit point on the struck bubble's glass: a tracer's or a beam's `to` moved
-/// back along the shot, a melee strike's `pos` along its published `angle_rad` (the direction
-/// from the struck unit towards its attacker), a projectile's arrival back along its flight
-/// (see [`projectile_onto_struck`]), and raised onto the bubble (see [`onto_glass`]; onto the
-/// bubble's outline as the camera looking along `view` sees it, when there is one, see
-/// [`onto_outline`]). `struck_by_id(id)` gives the bubble of the struck entity `id` the event
-/// names in its [`StrikeEnds`] (see [`StruckBubbles::find`]); it is not asked for an event that
-/// names none. Every other event is returned as it is. The struck bubble's radius is returned
-/// with the event, when it was found, for the impact to bind (`UnitRadius`); for an instant hit
-/// or a blow an unfound bubble counts as one of [`DEFAULT_STRUCK_RADIUS`] centred on the
-/// published point, and a projectile whose bubble is unfound keeps its published flight.
+/// Hit point on a raised unit's mist pillar foot circle, centred at `center + foot_lean` in
+/// map `(x, y)` coordinates, towards `towards_xy` (unit map vector) at `foot_radius +
+/// SURFACE_MARGIN` (capped by `max_pull`), at height `ground_z + FOOT_HIT_HEIGHT`.
+#[must_use]
+pub(crate) fn foot_hit_point(
+    center: Vec2,
+    foot_lean: [f32; 2],
+    ground_z: f32,
+    foot_radius: f32,
+    towards_xy: Vec2,
+    max_pull: f32,
+) -> [f32; 3] {
+    let foot_centre = center + Vec2::new(foot_lean[0], foot_lean[1]);
+    let across = (foot_radius + SURFACE_MARGIN).min(max_pull);
+    [
+        foot_centre.x + towards_xy.x * across,
+        foot_centre.y + towards_xy.y * across,
+        ground_z + FOOT_HIT_HEIGHT,
+    ]
+}
+
+/// [`at_struck_surface_on_plane`] without raised-body or strike-plane lookups (every found target
+/// lands on its bubble's glass).
 #[must_use]
 pub fn at_struck_surface(
     event: &CombatEventVisual,
+    struck_by_id: impl FnMut(EntityId) -> Option<StruckBubble>,
+    view: Option<Vec3>,
+) -> (CombatEventVisual, Option<f32>) {
+    at_struck_surface_on_plane(event, struck_by_id, None, None, view)
+}
+
+/// `event` with its hit point on the struck bubble's glass (or, for a raised target struck in
+/// [`StrikePlane::Foot`], on its mist pillar's foot circle towards the attacker at radius
+/// `foot_radius + SURFACE_MARGIN` about the leaned foot axis at height `ground_z +
+/// FOOT_HIT_HEIGHT`): a tracer's or a beam's `to` moved back along the shot, a melee strike's
+/// `pos` along its published `angle_rad` (the direction from the struck unit towards its
+/// attacker), a projectile's arrival back along its flight (see [`projectile_onto_struck`]), and
+/// raised onto the bubble (see [`onto_glass`]; onto the bubble's outline as the camera looking
+/// along `view` sees it, when there is one, see [`onto_outline`]). `struck_by_id(id)` gives
+/// the bubble of the struck entity `id` the event names in its [`StrikeEnds`] (see
+/// [`StruckBubbles::find`]); it is not asked for an event that names none. Every other event is
+/// returned as it is. The struck surface's radius is returned with the event, when it was found,
+/// for the impact to bind (`UnitRadius`); for an instant hit or a blow an unfound bubble counts
+/// as one of [`DEFAULT_STRUCK_RADIUS`] centred on the published point, and a projectile whose
+/// bubble is unfound keeps its published flight.
+#[must_use]
+pub fn at_struck_surface_on_plane(
+    event: &CombatEventVisual,
     mut struck_by_id: impl FnMut(EntityId) -> Option<StruckBubble>,
+    looks: Option<&RaisedLooks>,
+    planes: Option<&StrikePlanes>,
     view: Option<Vec3>,
 ) -> (CombatEventVisual, Option<f32>) {
     let mut moved = event.clone();
@@ -366,22 +424,63 @@ pub fn at_struck_surface(
         radius: DEFAULT_STRUCK_RADIUS,
         height: point[2],
         dome: false,
+        unit_type: UnitTypeId::default(),
+        ground_z: 0.0,
+        foot_lean: [0.0, 0.0],
     };
     let found = strike_ends(event).and_then(|ends| struck_by_id(ends.target));
+    let foot_radius = match (found, looks, planes) {
+        (Some(bubble), Some(looks), Some(planes))
+            if planes.for_event(event) == StrikePlane::Foot =>
+        {
+            looks.get(bubble.unit_type).map(|look| look.pillar.foot_radius)
+        }
+        _ => None,
+    };
     match &mut moved {
         CombatEventVisual::HitscanTracer { from, to, .. }
         | CombatEventVisual::BeamVisual { from, to, .. } => {
-            let back = Vec2::new(from[0] - to[0], from[1] - to[1]);
-            let length = back.length();
-            if length > f32::EPSILON {
-                let bubble = found.unwrap_or_else(|| assumed(to));
-                onto_struck_outline(to, bubble, back / length, length * MOST_PULL, view);
+            if let (Some(bubble), Some(foot_r)) = (found, foot_radius) {
+                let target_xy = Vec2::new(to[0], to[1]);
+                let foot_centre = target_xy + Vec2::new(bubble.foot_lean[0], bubble.foot_lean[1]);
+                let back = Vec2::new(from[0] - foot_centre.x, from[1] - foot_centre.y);
+                let length = back.length();
+                if length > f32::EPSILON {
+                    *to = foot_hit_point(
+                        target_xy,
+                        bubble.foot_lean,
+                        bubble.ground_z,
+                        foot_r,
+                        back / length,
+                        length * MOST_PULL,
+                    );
+                } else {
+                    *to = [foot_centre.x, foot_centre.y, bubble.ground_z + FOOT_HIT_HEIGHT];
+                }
+            } else {
+                let back = Vec2::new(from[0] - to[0], from[1] - to[1]);
+                let length = back.length();
+                if length > f32::EPSILON {
+                    let bubble = found.unwrap_or_else(|| assumed(to));
+                    onto_struck_outline(to, bubble, back / length, length * MOST_PULL, view);
+                }
             }
         }
         CombatEventVisual::MeleeSlashVisual { pos, angle_rad, .. } => {
-            let bubble = found.unwrap_or_else(|| assumed(pos));
             let towards = Vec2::from_angle(*angle_rad);
-            onto_struck_outline(pos, bubble, towards, f32::MAX, view);
+            if let (Some(bubble), Some(foot_r)) = (found, foot_radius) {
+                *pos = foot_hit_point(
+                    Vec2::new(pos[0], pos[1]),
+                    bubble.foot_lean,
+                    bubble.ground_z,
+                    foot_r,
+                    towards,
+                    f32::MAX,
+                );
+            } else {
+                let bubble = found.unwrap_or_else(|| assumed(pos));
+                onto_struck_outline(pos, bubble, towards, f32::MAX, view);
+            }
         }
         CombatEventVisual::ProjectileVisual {
             pos,
@@ -392,7 +491,7 @@ pub fn at_struck_surface(
             let Some(bubble) = found else {
                 return (moved, None);
             };
-            if !projectile_onto_struck(pos, vel, *duration_secs, bubble, view) {
+            if !projectile_onto_struck(pos, vel, *duration_secs, bubble, foot_radius, view) {
                 return (moved, None);
             }
         }
@@ -400,29 +499,23 @@ pub fn at_struck_surface(
         | CombatEventVisual::SplashVisual { .. }
         | CombatEventVisual::SpellImpact { .. } => return (moved, None),
     }
-    (moved, found.map(|bubble| bubble.radius))
+    (
+        moved,
+        foot_radius.or_else(|| found.map(|bubble| bubble.radius)),
+    )
 }
 
 /// Re-aims a projectile launched at `pos` with velocity `vel` (world units per second) for
 /// `duration_secs` so that it arrives on the glass of `struck`, its target's bubble (plan
-/// `2026-11-17-effect-snapshot-identity` Amendment 3, B-128). Returns whether it was re-aimed;
-/// a projectile without a positive flight time is left as it is.
-///
-/// The simulation publishes the arrival at the edge of the target's drawn bubble towards the
-/// shooter, `target - direction * drawn_radius`, at ground + 0.5 (`sim_core`'s
-/// `launch_projectile`; a structure's dome is drawn at half its footprint, not at its range
-/// radius, plan `2026-11-18-structure-radius` D-6). The bubble's radius in the snapshot is that
-/// same drawn radius, so the target's centre on the launch tick is the arrival moved on by
-/// `struck.radius` along the flight's horizontal direction. From that centre the arrival is put on the bubble's glass (its outline as the
-/// camera looking along `view` sees it, when there is one) towards the shooter, at the bubble's
-/// drawn height, as an instant hit's end is, at most [`MOST_PULL`] of the way back to the
-/// launch point. The flight time stays; the velocity is recomputed to reach the new arrival, so
-/// the travel and the impact (both derived from `pos + vel * duration_secs`) meet there.
+/// `2026-11-17-effect-snapshot-identity` Amendment 3, B-128), or on its pillar foot circle when
+/// `foot_radius` is `Some`. Returns whether it was re-aimed; a projectile without a positive
+/// flight time is left as it is.
 fn projectile_onto_struck(
     pos: &[f32; 3],
     vel: &mut [f32; 3],
     duration_secs: Option<f32>,
     struck: StruckBubble,
+    foot_radius: Option<f32>,
     view: Option<Vec3>,
 ) -> bool {
     let flight = duration_secs.unwrap_or(0.0);
@@ -433,23 +526,34 @@ fn projectile_onto_struck(
     let arrival = launch + Vec2::new(vel[0], vel[1]) * flight;
     let direction = (arrival - launch).normalize_or_zero();
     let centre = arrival + direction * struck.radius;
-    let back = launch - centre;
-    let length = back.length();
-    let towards = back.normalize_or_zero();
-    let mut point = [centre.x, centre.y, pos[2] + vel[2] * flight];
-    onto_struck_outline(&mut point, struck, towards, length * MOST_PULL, view);
+    let point = if let Some(foot_r) = foot_radius {
+        let foot_centre = centre + Vec2::new(struck.foot_lean[0], struck.foot_lean[1]);
+        let back = launch - foot_centre;
+        let length = back.length();
+        let towards = back.normalize_or_zero();
+        foot_hit_point(
+            centre,
+            struck.foot_lean,
+            struck.ground_z,
+            foot_r,
+            towards,
+            length * MOST_PULL,
+        )
+    } else {
+        let back = launch - centre;
+        let length = back.length();
+        let towards = back.normalize_or_zero();
+        let mut point = [centre.x, centre.y, pos[2] + vel[2] * flight];
+        onto_struck_outline(&mut point, struck, towards, length * MOST_PULL, view);
+        point
+    };
     for (axis, velocity) in vel.iter_mut().enumerate() {
         *velocity = (point[axis] - pos[axis]) / flight;
     }
     true
 }
 
-/// `event` with its hit point on its struck bubble ([`at_struck_surface`]) and, for a
-/// projectile, its flight started on its shooter's bubble ([`launch_from_shooter`]), both
-/// bubbles found by id through `struck` in `presented` (the presented frame) and `previous`
-/// (the previous snapshot), each slice in entity id order. Without `struck` (an app without the
-/// effect system's lookup) nothing is found, so a projectile keeps its published flight. Returns
-/// the struck bubble's radius with the event, as [`at_struck_surface`] does.
+/// [`on_bubbles_with_raised`] without raised-body or strike-plane lookups.
 #[must_use]
 pub fn on_bubbles(
     event: &CombatEventVisual,
@@ -458,45 +562,66 @@ pub fn on_bubbles(
     previous: Option<&[BubbleRenderInstance]>,
     view: Option<Vec3>,
 ) -> (CombatEventVisual, Option<f32>) {
+    on_bubbles_with_raised(event, struck, presented, previous, None, None, view)
+}
+
+/// `event` with its hit point on its struck bubble or pillar foot ([`at_struck_surface_on_plane`])
+/// and, for a projectile, its flight started on its shooter's bubble or raised muzzle
+/// ([`launch_from_shooter_with_looks`]), both bubbles found by id through `struck` in `presented`
+/// (the presented frame) and `previous` (the previous snapshot), each slice in entity id order.
+/// Without `struck` (an app without the effect system's lookup) nothing is found, so a projectile
+/// keeps its published flight. Returns the struck surface's radius with the event, as
+/// [`at_struck_surface_on_plane`] does.
+#[must_use]
+pub fn on_bubbles_with_raised(
+    event: &CombatEventVisual,
+    struck: Option<&mut StruckBubbles>,
+    presented: &[BubbleRenderInstance],
+    previous: Option<&[BubbleRenderInstance]>,
+    looks: Option<&RaisedLooks>,
+    planes: Option<&StrikePlanes>,
+    view: Option<Vec3>,
+) -> (CombatEventVisual, Option<f32>) {
     let Some(struck) = struck else {
-        return at_struck_surface(event, |_| None, view);
+        return at_struck_surface_on_plane(event, |_| None, looks, planes, view);
     };
-    let (mut moved, radius) =
-        at_struck_surface(event, |id| struck.find(presented, previous, id), view);
-    launch_from_shooter(
+    let (mut moved, radius) = at_struck_surface_on_plane(
+        event,
+        |id| struck.find(presented, previous, id),
+        looks,
+        planes,
+        view,
+    );
+    launch_from_shooter_with_looks(
         &mut moved,
         event,
         |id| struck.find_shooter(presented, previous, id),
+        looks,
         view,
     );
     (moved, radius)
 }
 
-/// `moved`, a projectile already aimed at its struck bubble ([`at_struck_surface`]), with its
-/// flight started on the glass of its shooter's bubble towards its target (plan
-/// `2026-11-17-effect-snapshot-identity` Amendment 7, B-133, the mirror of B-128's landing).
-/// `published` is the event as the simulation published it; `shooter_by_id(id)` gives the
-/// bubble of the shooter `id` its [`StrikeEnds`] name (see [`StruckBubbles::find_shooter`]).
-/// Returns whether the start was moved.
-///
-/// The simulation publishes the start at the edge of the shooter's drawn bubble towards the
-/// target, `shooter + direction * drawn_radius`, at ground + 0.5 (`sim_core`'s
-/// `launch_projectile`), so a flyer's projectile leaves from about 2.5 units below its bubble.
-/// The bubble's radius in the snapshot is that same drawn radius, so the shooter's centre on the
-/// launch tick is the published start moved back by `shooter.radius` along the published
-/// flight's horizontal direction. From that centre the start is put on the bubble's outline as
-/// the camera looking along `view` sees it (on its glass without a camera), towards the target,
-/// at its drawn height and [`LAUNCH_MARGIN`] out, the horizontal move at most [`MOST_PULL`] of
-/// the way to the arrival. The arrival and the flight time stay; the velocity is recomputed to
-/// reach the arrival from the new start.
-///
-/// Anything other than a projectile naming its shooter, a projectile without a positive flight
-/// time (neither asks for a lookup), and a projectile whose shooter is found nowhere (dead or
-/// unseen on the launch frame; the lookup counts it) keep their start.
+/// [`launch_from_shooter_with_looks`] without raised-body lookups.
 pub fn launch_from_shooter(
     moved: &mut CombatEventVisual,
     published: &CombatEventVisual,
+    shooter_by_id: impl FnMut(EntityId) -> Option<StruckBubble>,
+    view: Option<Vec3>,
+) -> bool {
+    launch_from_shooter_with_looks(moved, published, shooter_by_id, None, view)
+}
+
+/// `moved`, a projectile already aimed at its struck surface, with its flight started on the
+/// glass of its shooter's bubble towards its target (plan `2026-11-17-effect-snapshot-identity`
+/// Amendment 7, B-133) or, when the shooter has an entry in `looks`, from its raised underside
+/// muzzle `centre - up * muzzle.drop * R + towards_target * muzzle.reach * R` (plan
+/// `2026-11-28-raised-bubble-mist-pillar` D-13). Returns whether the start was moved.
+pub fn launch_from_shooter_with_looks(
+    moved: &mut CombatEventVisual,
+    published: &CombatEventVisual,
     mut shooter_by_id: impl FnMut(EntityId) -> Option<StruckBubble>,
+    looks: Option<&RaisedLooks>,
     view: Option<Vec3>,
 ) -> bool {
     let CombatEventVisual::ProjectileVisual {
@@ -532,12 +657,22 @@ pub fn launch_from_shooter(
         pos[2] + vel[2] * flight,
     ];
     let ahead = Vec2::new(arrival[0], arrival[1]) - centre;
-    let mut start = [centre.x, centre.y, published_pos[2]];
     let most = ahead.length() * MOST_PULL;
-    match view {
-        Some(view) => onto_outline(&mut start, shooter, direction, most, view, LAUNCH_MARGIN),
-        None => onto_glass(&mut start, shooter, direction, most, LAUNCH_MARGIN),
-    }
+    let start = if let Some(look) = looks.and_then(|looks| looks.get(shooter.unit_type)) {
+        let across = (look.muzzle.reach * shooter.radius).min(most);
+        [
+            centre.x + direction.x * across,
+            centre.y + direction.y * across,
+            shooter.height - look.muzzle.drop * shooter.radius,
+        ]
+    } else {
+        let mut start = [centre.x, centre.y, published_pos[2]];
+        match view {
+            Some(view) => onto_outline(&mut start, shooter, direction, most, view, LAUNCH_MARGIN),
+            None => onto_glass(&mut start, shooter, direction, most, LAUNCH_MARGIN),
+        }
+        start
+    };
     *pos = start;
     for (axis, velocity) in vel.iter_mut().enumerate() {
         *velocity = (arrival[axis] - start[axis]) / flight;
@@ -670,13 +805,21 @@ mod tests {
         (hit_point(&moved), radius)
     }
 
+    /// A plain non-raised test [`StruckBubble`] on ground 0.
+    fn simple_bubble(radius: f32, height: f32, dome: bool) -> StruckBubble {
+        StruckBubble {
+            radius,
+            height,
+            dome,
+            unit_type: UnitTypeId::default(),
+            ground_z: 0.0,
+            foot_lean: [0.0, 0.0],
+        }
+    }
+
     #[test]
     fn a_tracer_ends_on_the_struck_bubbles_glass_towards_its_muzzle_and_up() {
-        let bubble = StruckBubble {
-            radius: 0.5,
-            height: 0.5,
-            dome: false,
-        };
+        let bubble = simple_bubble(0.5, 0.5, false);
         let shot = tracer(
             [0.0, 0.0, 0.5],
             [4.0, 0.0, 0.5],
@@ -879,11 +1022,7 @@ mod tests {
 
     #[test]
     fn a_hit_on_a_flyer_rises_to_its_glass() {
-        let flyer = StruckBubble {
-            radius: 0.6,
-            height: 3.1,
-            dome: false,
-        };
+        let flyer = simple_bubble(0.6, 3.1, false);
         let shot = tracer(
             [0.0, 0.0, 0.5],
             [4.0, 0.0, 0.5],
@@ -899,11 +1038,7 @@ mod tests {
 
     #[test]
     fn a_shot_ends_on_the_outline_the_camera_sees() {
-        let bubble = StruckBubble {
-            radius: 0.5,
-            height: 0.5,
-            dome: false,
-        };
+        let bubble = simple_bubble(0.5, 0.5, false);
         let target = Some(EntityId(2));
         // A camera looking down at 58 degrees towards +z (the map's +y).
         let pitch = 58.0_f32.to_radians();
@@ -947,11 +1082,7 @@ mod tests {
     #[test]
     fn a_dome_is_struck_on_its_visible_outline_never_below_its_base() {
         // A dome of radius 2 standing on the floor at 0 (review 4, A4-1).
-        let dome = StruckBubble {
-            radius: 2.0,
-            height: 0.0,
-            dome: true,
-        };
+        let dome = simple_bubble(2.0, 0.0, true);
         let target = Some(EntityId(2));
         let pitch = 58.0_f32.to_radians();
         let view = Vec3::new(0.0, -pitch.sin(), pitch.cos());
@@ -992,21 +1123,13 @@ mod tests {
         };
         assert_eq!(
             StruckBubble::of(&presented),
-            StruckBubble {
-                radius: 2.0,
-                height: 0.3,
-                dome: true,
-            }
+            simple_bubble(2.0, 0.3, true),
         );
     }
 
     #[test]
     fn a_short_shot_is_never_pulled_past_its_muzzle() {
-        let bubble = StruckBubble {
-            radius: 2.0,
-            height: 0.5,
-            dome: false,
-        };
+        let bubble = simple_bubble(2.0, 0.5, false);
         let shot = tracer(
             [0.0, 0.0, 0.5],
             [0.5, 0.0, 0.5],
@@ -1374,5 +1497,276 @@ mod tests {
             near(facing, -std::f32::consts::FRAC_PI_2),
             "towards the muzzle"
         );
+    }
+
+    fn raised_test_look() -> crate::raised::RaisedLook {
+        use crate::raised::{MuzzleLookF32, PillarLookF32, RaisedLook};
+        RaisedLook {
+            hover_height: 3.0,
+            glide_radius: 1.6,
+            drawn_radius: 1.0,
+            sheet_radius: 0.85 * 1.45,
+            column_proxy_radius: 1.0 + 0.8 + 0.3,
+            sheet_proxy_radius: 0.85 * 1.45 + 0.8 + 0.3,
+            pillar: PillarLookF32 {
+                top_radius: 1.0,
+                foot_radius: 0.85,
+                spread: 1.45,
+                flow_speed: 1.8,
+                density: 1.2,
+                noise_scale: 3.7,
+                lean_seconds: 0.35,
+                lean_limit: 0.8,
+                ripple_speed: 7.5,
+            },
+            muzzle: MuzzleLookF32 {
+                drop: 0.8,
+                reach: 0.35,
+            },
+        }
+    }
+
+    fn u6_fixture() -> (UnitTypeId, UnitTypeId, UnitTypeId, RaisedLooks, StrikePlanes) {
+        let (raised_type, ground_shooter, air_shooter) =
+            (UnitTypeId(40), UnitTypeId(41), UnitTypeId(42));
+        let looks = RaisedLooks::from_entries([(raised_type, raised_test_look())]);
+        let planes = StrikePlanes::from_entries([
+            (
+                ground_shooter,
+                vec![
+                    (
+                        WeaponKey {
+                            slot: WeaponSlot::Primary,
+                            mode: None,
+                        },
+                        StrikePlane::Foot,
+                    ),
+                    (
+                        WeaponKey {
+                            slot: WeaponSlot::Ground,
+                            mode: None,
+                        },
+                        StrikePlane::Foot,
+                    ),
+                ],
+            ),
+            (
+                air_shooter,
+                vec![(
+                    WeaponKey {
+                        slot: WeaponSlot::Air,
+                        mode: None,
+                    },
+                    StrikePlane::Aloft,
+                )],
+            ),
+        ]);
+        (raised_type, ground_shooter, air_shooter, looks, planes)
+    }
+
+    #[test]
+    fn u6_foot_strike_lands_on_leaned_pillar_foot() {
+        let (raised_type, ground_shooter, _, looks, planes) = u6_fixture();
+        let mut target = bubble(20, [10.0, 5.0], 3.2, 1.0);
+        target.unit_type = raised_type;
+        target.ground_z = 1.2;
+        let struck_foot = StruckBubble::of(&target).with_foot_lean([-0.4, 0.2]);
+        let (foot_x, foot_y) = (10.0 - 0.4, 5.0 + 0.2);
+        let reach = 0.85 + SURFACE_MARGIN;
+
+        // Instant tracer in Foot plane lands on leaned foot circle at ground_z + 0.5.
+        let shot = CombatEventVisual::HitscanTracer {
+            from: [2.0, 5.2, 1.7],
+            to: [10.0, 5.0, 1.7],
+            owner: PlayerId(0),
+            source: EffectSource {
+                unit_type: ground_shooter,
+                weapon: WeaponKey {
+                    slot: WeaponSlot::Primary,
+                    mode: None,
+                },
+            },
+            ends: Some(StrikeEnds {
+                attacker: ATTACKER,
+                target: EntityId(20),
+            }),
+        };
+        let (moved, radius) = at_struck_surface_on_plane(
+            &shot,
+            |_| Some(struck_foot),
+            Some(&looks),
+            Some(&planes),
+            None,
+        );
+        assert_eq!(radius, Some(0.85));
+        let to = hit_point(&moved);
+        assert!(near(to[0], foot_x - reach) && near(to[1], foot_y), "{to:?}");
+        assert!(near(to[2], 1.2 + FOOT_HIT_HEIGHT), "{to:?}");
+
+        // Melee slash in Foot plane lands on leaned foot circle towards angle_rad.
+        let blow = CombatEventVisual::MeleeSlashVisual {
+            pos: [10.0, 5.0, 1.7],
+            angle_rad: std::f32::consts::FRAC_PI_2,
+            radius: 0.5,
+            owner: PlayerId(0),
+            source: EffectSource {
+                unit_type: ground_shooter,
+                weapon: WeaponKey {
+                    slot: WeaponSlot::Primary,
+                    mode: None,
+                },
+            },
+            ends: Some(StrikeEnds {
+                attacker: ATTACKER,
+                target: EntityId(20),
+            }),
+        };
+        let (moved_blow, radius_blow) = at_struck_surface_on_plane(
+            &blow,
+            |_| Some(struck_foot),
+            Some(&looks),
+            Some(&planes),
+            None,
+        );
+        assert_eq!(radius_blow, Some(0.85));
+        let pos_blow = hit_point(&moved_blow);
+        assert!(near(pos_blow[0], foot_x) && near(pos_blow[1], foot_y + reach), "{pos_blow:?}");
+        assert!(near(pos_blow[2], 1.2 + FOOT_HIT_HEIGHT), "{pos_blow:?}");
+    }
+
+    #[test]
+    fn u6_foot_projectile_aloft_strike_and_missing_target_fallback() {
+        let (raised_type, ground_shooter, air_shooter, looks, planes) = u6_fixture();
+        let mut target = bubble(20, [10.0, 5.0], 3.2, 1.0);
+        target.unit_type = raised_type;
+        target.ground_z = 1.2;
+        let struck_foot = StruckBubble::of(&target).with_foot_lean([-0.4, 0.2]);
+        let (foot_x, foot_y) = (10.0 - 0.4, 5.0 + 0.2);
+        let reach = 0.85 + SURFACE_MARGIN;
+
+        // Projectile in Foot plane lands on leaned foot circle at ground_z + 0.5.
+        let proj = CombatEventVisual::ProjectileVisual {
+            pos: [2.0, 5.0, 1.7],
+            vel: [9.0 - 2.0, 0.0, 0.0],
+            owner: PlayerId(0),
+            duration_secs: Some(1.0),
+            source: EffectSource {
+                unit_type: ground_shooter,
+                weapon: WeaponKey {
+                    slot: WeaponSlot::Ground,
+                    mode: None,
+                },
+            },
+            ends: Some(StrikeEnds {
+                attacker: ATTACKER,
+                target: EntityId(20),
+            }),
+        };
+        let (moved_proj, radius_proj) = at_struck_surface_on_plane(
+            &proj,
+            |_| Some(struck_foot),
+            Some(&looks),
+            Some(&planes),
+            None,
+        );
+        assert_eq!(radius_proj, Some(0.85));
+        let proj_to = arrival(&moved_proj);
+        assert!(near(proj_to[2], 1.2 + FOOT_HIT_HEIGHT), "{proj_to:?}");
+        assert!(near((proj_to[0] - foot_x).hypot(proj_to[1] - foot_y), reach), "{proj_to:?}");
+
+        // Air weapon against the same raised target lands Aloft on the bubble, not the foot.
+        let aa_shot = CombatEventVisual::HitscanTracer {
+            from: [2.0, 5.0, 1.7],
+            to: [10.0, 5.0, 1.7],
+            owner: PlayerId(0),
+            source: EffectSource {
+                unit_type: air_shooter,
+                weapon: WeaponKey {
+                    slot: WeaponSlot::Air,
+                    mode: None,
+                },
+            },
+            ends: Some(StrikeEnds {
+                attacker: ATTACKER,
+                target: EntityId(20),
+            }),
+        };
+        let (aa_moved, aa_radius) = at_struck_surface_on_plane(
+            &aa_shot,
+            |_| Some(struck_foot),
+            Some(&looks),
+            Some(&planes),
+            None,
+        );
+        assert_eq!(aa_radius, Some(1.0));
+        assert!(hit_point(&aa_moved)[2] > 4.0, "aloft: {aa_moved:?}");
+
+        // Missing target record falls back identically to today.
+        assert_eq!(
+            at_struck_surface_on_plane(&proj, |_| None, Some(&looks), Some(&planes), None),
+            at_struck_surface(&proj, |_| None, None),
+        );
+    }
+
+    #[test]
+    fn u10_raised_shooter_projectile_launches_from_underside_muzzle() {
+        let raised_type = UnitTypeId(40);
+        let looks = RaisedLooks::from_entries([(raised_type, raised_test_look())]);
+
+        let mut shooter = bubble(1, [2.0, 2.0], 2.0, 1.0);
+        shooter.unit_type = raised_type;
+        let target = bubble(2, [8.0, 2.0], 0.0, 0.5);
+        let presented = [shooter, target];
+
+        // Published projectile starts at shooter's collision edge (x = 3.0) at ground + 0.5.
+        let shot = projectile([3.0, 2.0, 0.5], [7.5, 2.0, 0.5], Some(EntityId(2)));
+        let mut struck = StruckBubbles::default();
+        let (mut moved, _) = at_struck_surface_on_plane(
+            &shot,
+            |id| struck.find(&presented, None, id),
+            Some(&looks),
+            None,
+            None,
+        );
+        let expected_arrival = arrival(&moved);
+        let started = launch_from_shooter_with_looks(
+            &mut moved,
+            &shot,
+            |id| struck.find_shooter(&presented, None, id),
+            Some(&looks),
+            None,
+        );
+        assert!(started);
+        let from = start(&moved);
+        // Raised shooter centre is (2.0, 2.0, 2.0 + 1.0 = 3.0); muzzle: drop 0.8*1.0, reach 0.35*1.0.
+        assert!(near(from[0], 2.0 + 0.35), "{from:?}");
+        assert!(near(from[1], 2.0), "{from:?}");
+        assert!(near(from[2], 3.0 - 0.8), "{from:?}");
+        let kept_arrival = arrival(&moved);
+        assert!(
+            (0..3).all(|axis| near(kept_arrival[axis], expected_arrival[axis])),
+            "{kept_arrival:?} vs {expected_arrival:?}"
+        );
+
+        // Non-raised shooter keeps the standard glass launch.
+        let mut plain_shooter = bubble(1, [2.0, 2.0], 2.0, 1.0);
+        plain_shooter.unit_type = UnitTypeId(45);
+        let plain_presented = [plain_shooter, bubble(2, [8.0, 2.0], 0.0, 0.5)];
+        let mut plain_moved = shot.clone();
+        let mut legacy_moved = shot.clone();
+        assert!(launch_from_shooter_with_looks(
+            &mut plain_moved,
+            &shot,
+            |id| struck.find_shooter(&plain_presented, None, id),
+            Some(&looks),
+            None,
+        ));
+        assert!(launch_from_shooter(
+            &mut legacy_moved,
+            &shot,
+            |id| struck.find_shooter(&plain_presented, None, id),
+            None,
+        ));
+        assert_eq!(plain_moved, legacy_moved);
     }
 }
