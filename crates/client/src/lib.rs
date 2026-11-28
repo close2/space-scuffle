@@ -456,6 +456,7 @@ impl ClientAppPlugin {
         app.insert_resource(media::MediaFailurePolicy::new(self.max_frames.is_some()))
             .init_resource::<RenderEntityMap>()
             .init_resource::<raised::RaisedLooks>()
+            .init_resource::<raised::StrikePlanes>()
             .insert_resource(lab_state)
             .init_resource::<SelectionState>()
             .init_resource::<player_presentation::PresentationStatus>()
@@ -520,6 +521,7 @@ fn add_battle_pipeline_systems(app: &mut App) {
         Update,
         (
             raised::sync_raised_looks.run_if(resource_exists_and_changed::<CatalogResource>),
+            raised::sync_strike_planes.run_if(resource_exists_and_changed::<CatalogResource>),
             runtime_battle::sync_scene_camera,
             runtime_battle::manage_battle_scene,
             apply_deferred,
@@ -568,6 +570,7 @@ fn add_presentation_systems(app: &mut App) {
             Startup,
             (
                 raised::sync_raised_looks,
+                raised::sync_strike_planes,
                 setup_bubble_assets_system,
                 setup_indicator_assets_system,
                 setup_vfx_assets_system,

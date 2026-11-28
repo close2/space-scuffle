@@ -133,6 +133,8 @@ pub struct BattleSession {
     pub outcome_status: String,
     /// Pre-converted raised-body looks built once from this session's unit catalog.
     pub(super) raised_looks: crate::raised::RaisedLooks,
+    /// Per-weapon strike plane table built once from this session's unit catalog.
+    pub(super) strike_planes: crate::raised::StrikePlanes,
     pub(super) input: TickBundle,
     pub(super) sequences: Vec<SubmissionSequence>,
     pub(super) ready: bool,
@@ -156,6 +158,7 @@ impl Default for BattleSession {
             outcome_count: 0,
             outcome_status: String::new(),
             raised_looks: crate::raised::RaisedLooks::default(),
+            strike_planes: crate::raised::StrikePlanes::default(),
             input: TickBundle {
                 tick: Tick(0),
                 commands: Vec::new(),
@@ -195,6 +198,7 @@ impl BattleSession {
         };
         session.commands.activate(generation)?;
         session.raised_looks = crate::raised::RaisedLooks::from_catalog(&world.catalog);
+        session.strike_planes = crate::raised::StrikePlanes::from_catalog(&world.catalog);
         let initial = session.frames.initialize(generation)?;
         world.write_render_snapshot(initial);
         crate::raised::lift_raised_records(&mut initial.bubbles, &session.raised_looks, &world.map);
@@ -207,6 +211,7 @@ impl BattleSession {
     pub fn with_world(mut self, world: SimWorld) -> Self {
         if self.commands.generation().is_none() {
             self.raised_looks = crate::raised::RaisedLooks::from_catalog(&world.catalog);
+            self.strike_planes = crate::raised::StrikePlanes::from_catalog(&world.catalog);
         }
         let mut published = PublishedBattleState::default();
         published.refresh(&world);
@@ -219,6 +224,12 @@ impl BattleSession {
     #[must_use]
     pub fn raised_looks(&self) -> &crate::raised::RaisedLooks {
         &self.raised_looks
+    }
+
+    /// The per-weapon strike-plane table built from this session's unit catalog.
+    #[must_use]
+    pub fn strike_planes(&self) -> &crate::raised::StrikePlanes {
+        &self.strike_planes
     }
 
     /// Drops the committed world, which leaves the session with nothing to present.

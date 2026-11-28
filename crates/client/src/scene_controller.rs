@@ -720,6 +720,7 @@ type BattleBubbleData = (
     &'static mut Mesh3d,
     &'static MeshMaterial3d<BubbleDomeMaterial>,
     &'static mut FlipbookPhase,
+    &'static mut crate::raised::FootRippleState,
 );
 
 type LiveBattleQuery<'w, 's> = Query<'w, 's, BattleBubbleData, With<LiveBattleBubble>>;
@@ -752,6 +753,7 @@ type LiveBattleItem<'a> = (
     Mut<'a, Mesh3d>,
     &'a MeshMaterial3d<BubbleDomeMaterial>,
     Mut<'a, FlipbookPhase>,
+    Mut<'a, crate::raised::FootRippleState>,
 );
 
 /// Shared meshes and material stores a synchronizer needs to spawn or restyle a bubble.
@@ -907,7 +909,7 @@ fn update_live_instance(
     frame: LiveBubbleFrame<'_>,
     assets: &mut BubbleSceneAssets<'_>,
 ) {
-    let (_, mut transform, mut bubble, mut mesh, material, mut phase) = item;
+    let (_, mut transform, mut bubble, mut mesh, material, mut phase, _) = item;
     phase.set_if_neq(frame.phase);
     sync_bubble_material(
         &mut assets.bubble_materials,
@@ -950,7 +952,7 @@ fn spawn_live_instance(
         &instance,
         material,
         frame.translation,
-        (marker, frame.phase),
+        (marker, frame.phase, crate::raised::FootRippleState::default()),
         style,
     )
 }
@@ -972,11 +974,12 @@ fn reuse_live_instance(
     frame: &LiveBubbleFrame<'_>,
     style: crate::player_presentation::PlayerStyle,
 ) {
-    let (entity, mut transform, mut bubble, mut mesh, material, mut phase) = item;
+    let (entity, mut transform, mut bubble, mut mesh, material, mut phase, mut ripple) = item;
     let instance = BubbleRenderInstance {
         selected: frame.selected,
         ..frame.instance.clone()
     };
+    ripple.reset();
     phase.set_if_neq(frame.phase);
     transform.set_if_neq(
         Transform::from_translation(frame.translation).with_scale(Vec3::splat(instance.radius)),

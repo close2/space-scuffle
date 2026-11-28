@@ -49,9 +49,10 @@ use super::catalog::{EffectCatalog, EffectId, ShotReach, UnitEffectTables};
 use super::placement::WorldLine;
 use super::pool::EffectHandle;
 use super::runtime::{EffectRuntime, NO_CLIP};
-use super::struck::{onto_struck_outline, StruckBubble, MOST_PULL};
+use super::struck::{foot_hit_point, onto_struck_outline, StruckBubble, MOST_PULL};
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::fog::BattleFog;
+use crate::raised::{RaisedLooks, StrikePlane, StrikePlanes};
 use bevy::prelude::*;
 use sim_types::snapshot::{BubbleRenderInstance, CombatEventVisual};
 use sim_types::{EffectSource, EntityId, PlayerId, StrikeEnds};
@@ -144,12 +145,7 @@ fn bubble_of(bubbles: &[BubbleRenderInstance], id: EntityId) -> Option<&BubbleRe
         .and_then(|index| bubbles.get(index))
 }
 
-/// The line of a beam from `attacker`'s bubble to `target`'s, in Bevy world space: it ends on
-/// the target's outline as the camera looking along `view` sees it (on its glass without a
-/// camera), facing the attacker, and starts where it leaves the attacker's bubble, `muzzle`
-/// world units from its drawn centre towards that end (at most 0.8 of the beam's length), as an
-/// instant shot's travel does. The two bubbles' drawn centres give the heights, so a flyer's
-/// beam leaves its own bubble, not the ground below it.
+/// [`beam_line_with_looks`] without raised-body lookups.
 #[must_use]
 pub fn beam_line(
     attacker: &BubbleRenderInstance,
@@ -157,25 +153,86 @@ pub fn beam_line(
     muzzle: f32,
     view: Option<Vec3>,
 ) -> WorldLine {
+    beam_line_for(attacker, target, muzzle, None, None, view)
+}
+
+/// The line of a beam from `attacker`'s bubble to `target`'s, in Bevy world space: when
+/// `attacker` has an entry in `looks`, the start is its raised underside muzzle
+/// `centre - up * muzzle.drop * R + towards_target * muzzle.reach * R` (plan
+/// `2026-11-28-raised-bubble-mist-pillar` D-13); otherwise it starts `muzzle` world units from its
+/// drawn centre towards the target end.
+#[must_use]
+pub fn beam_line_with_looks(
+    attacker: &BubbleRenderInstance,
+    target: &BubbleRenderInstance,
+    muzzle: f32,
+    looks: Option<&RaisedLooks>,
+    view: Option<Vec3>,
+) -> WorldLine {
+    beam_line_for(attacker, target, muzzle, looks, None, view)
+}
+
+/// Computes a beam's [`WorldLine`] with optional raised-shooter `looks` and optional
+/// `target_foot` `(foot_radius, foot_lean)` when the beam lands on a raised target's pillar foot.
+fn beam_line_for(
+    attacker: &BubbleRenderInstance,
+    target: &BubbleRenderInstance,
+    muzzle: f32,
+    looks: Option<&RaisedLooks>,
+    target_foot: Option<(f32, [f32; 2])>,
+    view: Option<Vec3>,
+) -> WorldLine {
     let from = StruckBubble::of(attacker);
     let [ax, ay, _] = attacker.world_pos;
     let [tx, ty, _] = target.world_pos;
-    let back = Vec2::new(ax - tx, ay - ty);
-    let length = back.length();
-    let mut end = [tx, ty, StruckBubble::of(target).height];
-    if length > f32::EPSILON {
-        onto_struck_outline(
-            &mut end,
-            StruckBubble::of(target),
-            back / length,
-            length * MOST_PULL,
-            view,
-        );
-    }
-    let start = Vec3::new(ax, from.height, ay);
+    let end = if let Some((foot_radius, foot_lean)) = target_foot {
+        let target_xy = Vec2::new(tx, ty);
+        let foot_centre = target_xy + Vec2::new(foot_lean[0], foot_lean[1]);
+        let back = Vec2::new(ax - foot_centre.x, ay - foot_centre.y);
+        let length = back.length();
+        if length > f32::EPSILON {
+            foot_hit_point(
+                target_xy,
+                foot_lean,
+                target.ground_z,
+                foot_radius,
+                back / length,
+                length * MOST_PULL,
+            )
+        } else {
+            [
+                foot_centre.x,
+                foot_centre.y,
+                target.ground_z + super::struck::FOOT_HIT_HEIGHT,
+            ]
+        }
+    } else {
+        let back = Vec2::new(ax - tx, ay - ty);
+        let length = back.length();
+        let target_bubble = StruckBubble::of(target);
+        let mut end = [tx, ty, target_bubble.height];
+        if length > f32::EPSILON {
+            onto_struck_outline(
+                &mut end,
+                target_bubble,
+                back / length,
+                length * MOST_PULL,
+                view,
+            );
+        }
+        end
+    };
+    let centre = Vec3::new(ax, from.height, ay);
     let end = Vec3::new(end[0], end[2], end[1]);
-    let span = start.distance(end);
-    let from = start + (end - start).normalize_or_zero() * muzzle.min(0.8 * span);
+    let from = if let Some(look) = looks.and_then(|looks| looks.get(attacker.unit_type)) {
+        let dir = Vec2::new(end.x - ax, end.z - ay).normalize_or_zero();
+        let towards_target = Vec3::new(dir.x, 0.0, dir.y);
+        let r = attacker.radius;
+        centre - Vec3::Y * (look.muzzle.drop * r) + towards_target * (look.muzzle.reach * r)
+    } else {
+        let span = centre.distance(end);
+        centre + (end - centre).normalize_or_zero() * muzzle.min(0.8 * span)
+    };
     WorldLine::whole(from, end)
 }
 
@@ -380,15 +437,29 @@ impl HeldBeams {
         }
     }
 
-    /// Keeps every held beam on its two bubbles in `presented` (the presented frame, in entity
-    /// id order), seen by the camera looking along `view`, and cut by `fog` where the viewer
-    /// does not see another player's beam; releases the beams whose attacker or target is not
-    /// presented or whose deadline has passed.
+    /// [`Self::keep_with_looks`] without raised-body or strike-plane lookups.
     pub fn keep(
         &mut self,
         presented: &[BubbleRenderInstance],
         fog: Option<&BattleFog>,
         view: Option<Vec3>,
+        context: &mut BeamContext<'_>,
+    ) {
+        self.keep_with_looks(presented, fog, view, None, None, context);
+    }
+
+    /// Keeps every held beam on its two bubbles in `presented` (the presented frame, in entity
+    /// id order), seen by the camera looking along `view`, and cut by `fog` where the viewer
+    /// does not see another player's beam; releases the beams whose attacker or target is not
+    /// presented or whose deadline has passed. Raised attackers use their underside muzzle from
+    /// `looks`; foot-plane beams against raised targets end on the pillar foot.
+    pub fn keep_with_looks(
+        &mut self,
+        presented: &[BubbleRenderInstance],
+        fog: Option<&BattleFog>,
+        view: Option<Vec3>,
+        looks: Option<&RaisedLooks>,
+        planes: Option<&StrikePlanes>,
         context: &mut BeamContext<'_>,
     ) {
         let (catalog, tables, now) = (context.catalog, context.tables, context.now);
@@ -408,7 +479,22 @@ impl HeldBeams {
                 fade((&mut *fading.0, fading.1), *slot, catalog, runtime, now);
                 return false;
             };
-            let line = beam_line(attacker, target, tables.muzzle(attacker.unit_type), view);
+            let target_foot = match (looks, planes) {
+                (Some(looks), Some(planes)) if planes.plane_for(slot.source) == StrikePlane::Foot => {
+                    looks
+                        .get(target.unit_type)
+                        .map(|look| (look.pillar.foot_radius, [0.0, 0.0]))
+                }
+                _ => None,
+            };
+            let line = beam_line_for(
+                attacker,
+                target,
+                tables.muzzle(attacker.unit_type),
+                looks,
+                target_foot,
+                view,
+            );
             if !runtime.update_held_line(slot.handle, line, beam_bound(line)) {
                 return false;
             }
@@ -504,12 +590,14 @@ fn fade(
     fading.push((slot.handle, now + f64::from(exit)));
 }
 
-/// What [`keep_beams`] reads to put the held beams on their bubbles: the battle, the fog and
-/// the battle camera (its view direction).
+/// What [`keep_beams`] reads to put the held beams on their bubbles: the battle, the fog,
+/// the battle camera (its view direction), and the raised-body and strike-plane tables.
 type BeamWorld<'w, 's> = (
     Option<Res<'w, crate::battle_pipeline::session::BattleSession>>,
     Option<Res<'w, BattleFog>>,
     Query<'w, 's, &'static GlobalTransform, With<crate::RtsCamera>>,
+    Option<Res<'w, RaisedLooks>>,
+    Option<Res<'w, StrikePlanes>>,
 );
 
 /// Keeps the held beams on their bubbles once a frame, after the frame's strikes.
@@ -523,7 +611,7 @@ pub fn keep_beams(
     tables: Option<Res<'_, UnitEffectTables>>,
     runtime: Option<ResMut<'_, EffectRuntime>>,
     time: Res<'_, Time<Virtual>>,
-    (session, fog, cameras): BeamWorld<'_, '_>,
+    (session, fog, cameras, raised_looks, strike_planes): BeamWorld<'_, '_>,
 ) {
     let (Some(mut beams), Some(catalog), Some(tables), Some(mut runtime)) =
         (beams, catalog, tables, runtime)
@@ -540,6 +628,16 @@ pub fn keep_beams(
     let battle_now = session.as_deref().map_or(0.0, |session| {
         battle_seconds(session.frames.presented_instant())
     });
+    let looks = session
+        .as_deref()
+        .map(crate::battle_pipeline::session::BattleSession::raised_looks)
+        .filter(|looks| !looks.is_empty())
+        .or(raised_looks.as_deref());
+    let planes = session
+        .as_deref()
+        .map(crate::battle_pipeline::session::BattleSession::strike_planes)
+        .filter(|planes| !planes.is_empty())
+        .or(strike_planes.as_deref());
     let mut context = BeamContext {
         catalog: &catalog,
         tables: &tables,
@@ -547,7 +645,7 @@ pub fn keep_beams(
         now: time.elapsed_secs_f64(),
         battle_now,
     };
-    beams.keep(presented, fog.as_deref(), view, &mut context);
+    beams.keep_with_looks(presented, fog.as_deref(), view, looks, planes, &mut context);
 }
 
 /// The most units of `archetype` one player fields at the standard supply cap
@@ -662,6 +760,56 @@ mod tests {
         let target = bubble(2, 2.0, 2.0, 0.0, 0.5);
         let line = beam_line(&attacker, &target, 0.5, None);
         assert!(line.from.is_finite() && line.to.is_finite());
+    }
+
+    #[test]
+    fn u10_raised_shooter_beam_starts_at_underside_and_others_unchanged() {
+        use crate::raised::{MuzzleLookF32, PillarLookF32, RaisedLook};
+        let raised_type = UnitTypeId(28);
+        let other_type = UnitTypeId(1);
+        let look = RaisedLook {
+            hover_height: 3.0,
+            glide_radius: 1.6,
+            drawn_radius: 1.0,
+            sheet_radius: 0.85 * 1.45,
+            column_proxy_radius: 1.0 + 0.8 + 0.3,
+            sheet_proxy_radius: 0.85 * 1.45 + 0.8 + 0.3,
+            pillar: PillarLookF32 {
+                top_radius: 1.0,
+                foot_radius: 0.85,
+                spread: 1.45,
+                flow_speed: 1.8,
+                density: 1.2,
+                noise_scale: 3.7,
+                lean_seconds: 0.35,
+                lean_limit: 0.8,
+                ripple_speed: 7.5,
+            },
+            muzzle: MuzzleLookF32 {
+                drop: 0.8,
+                reach: 0.35,
+            },
+        };
+        let looks = RaisedLooks::from_entries([(raised_type, look)]);
+
+        // Raised shooter at (1.0, 2.0), lifted bottom 2.0, radius 1.0 -> centre (1.0, 3.0, 2.0).
+        let mut raised = bubble(1, 1.0, 2.0, 2.0, 1.0);
+        raised.unit_type = raised_type;
+        let target = bubble(2, 1.0, 8.0, 0.0, 0.5);
+        let line = beam_line_with_looks(&raised, &target, 1.0, Some(&looks), None);
+        // Target is along +map_y (+Z in Bevy world space): start is (1.0, 3.0 - 0.8, 2.0 + 0.35).
+        assert!(
+            line.from.distance(Vec3::new(1.0, 2.2, 2.35)) < 1e-4,
+            "raised underside muzzle: {:?}",
+            line.from
+        );
+
+        // Non-raised shooter stays identical with or without RaisedLooks.
+        let mut plain = bubble(3, 1.0, 2.0, 0.0, 0.5);
+        plain.unit_type = other_type;
+        let expected = beam_line(&plain, &target, 0.5, None);
+        let with_looks = beam_line_with_looks(&plain, &target, 0.5, Some(&looks), None);
+        assert_eq!(with_looks, expected);
     }
 }
 

@@ -7,6 +7,11 @@
 //! - [`ground`]: [`body_ground`], the 25-sample smooth-kernel terrain average over `glide_radius`.
 //! - [`lift`]: [`lift_raised_records`] and [`lift_attack_snapshots`], the single per-snapshot pass
 //!   that raises `world_pos[2]` while preserving `ground_z`.
+//! - [`planes`]: [`StrikePlane`] and [`StrikePlanes`], classifying whether a strike against a
+//!   raised target lands [`StrikePlane::Aloft`] on the bubble or [`StrikePlane::Foot`] on the
+//!   pillar foot (plan D-7).
+//! - [`ripple`]: [`FootRippleState`], [`ripple_age`] and [`lower_glass_hit_glow`], tracking the
+//!   latest foot-hit ripple on the presented battle clock (plan D-12).
 //!
 //! # How it fits
 //! Simulation crates (`sim_types`, `sim_map`, `sim_core`) never lift raised records or read
@@ -21,7 +26,11 @@
 pub mod ground;
 pub mod lift;
 pub mod looks;
+pub mod planes;
+pub mod ripple;
 
 pub use ground::body_ground;
 pub use lift::{lift_attack_snapshots, lift_raised_records, lift_record};
 pub use looks::{sync_raised_looks, MuzzleLookF32, PillarLookF32, RaisedLook, RaisedLooks};
+pub use planes::{sync_strike_planes, StrikePlane, StrikePlanes};
+pub use ripple::{lower_glass_hit_glow, ripple_age, FootRippleState, NO_RIPPLE_AGE};
