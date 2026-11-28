@@ -176,7 +176,12 @@ use std::path::PathBuf;
 /// `LoadUnit` order encodes its tag and passenger; with its arm left unencoded at schema 63 a copy
 /// of the WP-T1 tree reproduces `7_726_200_156_173_230_158` on all four builds. Behaviour: none (no
 /// transport is told to pick a unit up). (64 is the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 5_660_790_611_332_926_540;
+/// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 64 -> 65, on
+/// merging `main`'s 64): each missile phase encodes its throw and turn rate, each projectile its
+/// frame, heading and throw draw; with those left out at schema 64 a copy of the merged tree
+/// reproduces `5_660_790_611_332_926_540` on all four builds. Behaviour: none (no throw row appears in the
+/// sandbox). (65 is provisional, the next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 2_003_385_666_676_532_727;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

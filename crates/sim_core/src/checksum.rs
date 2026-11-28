@@ -169,7 +169,13 @@ use std::collections::BTreeMap;
 /// D-7). The number is the next free at merge.
 /// Schema 64 adds the `UnitOrder` tag 23, `LoadUnit`, and its passenger's id (plan
 /// `2026-12-03-movement-work-on-solver` WP-T1, B-247). The number is the next free at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 64;
+/// Schema 65 adds each missile phase's throw and turn rate, `MissilePhase::{throw, turn_rate}`
+/// (option tags, then the throw's yaw, horizontal share, bands, rise and gravity, and the turn),
+/// after `ends`, and each projectile's frame, heading and throw draw,
+/// `ActiveProjectile::{frame, heading, throw_draw}`, after `travelled` (plan
+/// `2026-11-27-missile-throws-and-escorts` D-1, D-2). The number is provisional, the next free at
+/// merge (63 is the hangar commands', 64 the transport load's, on `main`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 65;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
