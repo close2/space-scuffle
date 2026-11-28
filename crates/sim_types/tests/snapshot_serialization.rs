@@ -218,6 +218,7 @@ fn test_render_snapshot_full_serialization() {
             duration_secs: Some(0.25),
             source: SOURCE,
             ends: None,
+            bend: None,
         },
         CombatEventVisual::BeamVisual {
             from: [12.5, 13.5, 0.7],
@@ -362,6 +363,7 @@ fn every_event_preserves_sparse_and_neutral_owner_and_rejects_legacy_team_keys(
                 duration_secs: Some(0.5),
                 source: SOURCE,
                 ends: None,
+                bend: None,
             },
             CombatEventVisual::BeamVisual {
                 from: [0.0; 3],
@@ -748,4 +750,37 @@ fn a_frame_without_the_new_facts_keeps_its_bytes() {
         text.ends_with(",statuses:[(entity:(8),status:(1))])"),
         "the statuses close the frame: {text}"
     );
+}
+
+/// T-14's event side (plan `2026-11-27-missile-throws-and-escorts` D-6): a projectile's `bend`,
+/// the point where its predicted path leaves its last throw, survives a RON round trip; a
+/// projectile without one writes no `bend` key, so every frame without a throw keeps its bytes,
+/// and a record written before the field existed reads as having none.
+#[test]
+fn a_projectiles_bend_round_trips_and_is_absent_without_a_throw(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let shot = |bend| CombatEventVisual::ProjectileVisual {
+        pos: [18.0, 22.0, 0.6],
+        vel: [5.0, 5.0, 0.0],
+        owner: PlayerId(2),
+        duration_secs: Some(0.25),
+        source: SOURCE,
+        ends: Some(ENDS),
+        bend,
+    };
+    let bent = shot(Some([19.5, 24.25, 1.75]));
+    let text = ron::to_string(&bent)?;
+    assert!(text.contains("bend:"), "{text}");
+    assert_eq!(ron::from_str::<CombatEventVisual>(&text)?, bent);
+    let straight = shot(None);
+    let text = ron::to_string(&straight)?;
+    assert!(!text.contains("bend"), "no key without a throw: {text}");
+    assert_eq!(ron::from_str::<CombatEventVisual>(&text)?, straight);
+    let older = "ProjectileVisual(pos:(1.0,2.0,0.5),vel:(1.0,0.0,0.0),owner:(1),\
+                 duration_secs:Some(0.5))";
+    let CombatEventVisual::ProjectileVisual { bend, .. } = ron::from_str(older)? else {
+        return Err("an older record reads as a projectile".into());
+    };
+    assert_eq!(bend, None);
+    Ok(())
 }

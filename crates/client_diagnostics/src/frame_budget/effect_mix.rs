@@ -446,6 +446,7 @@ pub fn shot_event(
                 duration_secs: Some(distance / speed),
                 source,
                 ends,
+                bend: None,
             }
         }
         Delivery::Tracer => CombatEventVisual::HitscanTracer {
