@@ -41,7 +41,7 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | Owner, 2026-11-20: no fitting to the test set; simpler deviations allowed; survey first | Standing | §3, §4.1 |
 | Owner, 2026-11-29: allies nudge attackers only within their band; Hold Position never moves; enemies never push | Standing; `Solver` breaks the first and third today (B-225, B-193) | §4.2 |
 | [Q0148](../questions/open/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the zig-zag guards split? | **Filed here**; default (b) | WP-W2, WP-W3 |
-| [Q0149](../questions/open/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
+| [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
 
 ---
@@ -744,7 +744,7 @@ branch is B-252.
 
 - [Q0148](../questions/open/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the
   zig-zag guards split by cause? Default (b): the original rules.
-- [Q0149](../questions/open/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix. Default (b):
+- [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix. Default (b):
   re-measure, merge only if clean.
 - [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline. Default (b):
   keep it latent, with its tests green.
@@ -855,3 +855,9 @@ records commit.
    still judged Carrier-to-member, as today. So a strafe pass that runs beyond 12 from the Carrier is never cut, and
    no `strafe_exit` exemption is needed. The leash check in `crates/sim_core/src/hangar/phase.rs` stays in WP-I1's
    file row. Tests I-A2 and I-A4 are re-read against this rule. WP-I1 closes Q0151.
+
+## As built
+
+| WP | State | Branch, evidence |
+|---|---|---|
+| WP-C1 | **Done** under Q0149 (a) and Q0152 (a) (Amendment 2 item 2). The data line (`c43acf19`: `tripod_annihilator`'s `tall_walker` class, A-11, A-12) was re-measured on `main` `b28dc64c`, and re-based on `f212ec63` (missiles) under §4.4. Only battle 26 moves, byte-identical to the measurement on `c0d17532`. B8, B9, H-S1 and H-S3 hold, every world without a colossus is byte-identical, and throughput is +0.023 % (64 × 64) and +0.013 % (canyon) in callgrind instructions. Battle 26 is restated (zerglings win 24 of 24). B4, B6 and B7′ go to B-219 and H-S2 to B-225. B-209 is fixed. No golden or sandbox changed, so the schema stays at 65. Q0149 and Q0152 are closed | branch `colossus-c1b`; evidence `2026-11-25-collision-classes` §6 |
