@@ -969,8 +969,8 @@ fn f32_to_u8_clamped(v: f32) -> u8 {
 }
 
 /// Unmixes backdrop colour into straight alpha for semi-transparent background pixels
-/// (`bg_mask && d > alpha_low && 0 < α < 255`) and dilates nearest unit RGB (`!bg_mask`) up to
-/// `pad_px` into transparent or pure-backdrop feathered pixels (`α == 0 || (bg_mask && d <= alpha_low)`).
+/// (`bg_mask && d > alpha_low && 0 < α < 255`) and dilates nearest visible RGB (`α > 0`) up to
+/// `pad_px` into fully transparent pixels (`α == 0`).
 fn despill_and_pad_frame(
     frame: &mut RgbaImage,
     fm: &FrameMatte,
@@ -980,7 +980,6 @@ fn despill_and_pad_frame(
 ) {
     let (width, height) = frame.dimensions();
     let w = width as usize;
-    let h = height as usize;
     for y in 0..height {
         for x in 0..width {
             let idx = y as usize * w + x as usize;
@@ -1009,16 +1008,15 @@ fn despill_and_pad_frame(
         }
     }
     if params.pad_px > 0 {
-        pad_transparent_pixels(frame, fm, w, h, params, scratch);
+        pad_transparent_pixels(frame, w, height as usize, params.pad_px, scratch);
     }
 }
 
 fn pad_transparent_pixels(
     frame: &mut RgbaImage,
-    fm: &FrameMatte,
     width: usize,
     height: usize,
-    params: &MatteParams,
+    pad_px: u32,
     scratch: &mut MatteScratch,
 ) {
     let count = width * height;
@@ -1026,14 +1024,14 @@ fn pad_transparent_pixels(
     scratch.pad_src.resize(count, (u32::MAX, Rgba([0, 0, 0, 0])));
     scratch.queue.clear();
     for (idx, pixel) in frame.pixels().enumerate() {
-        if !fm.bg_mask[idx] {
+        if pixel[3] > 0 {
             scratch.pad_src[idx] = (0, *pixel);
             scratch.queue.push_back(idx);
         }
     }
     while let Some(idx) = scratch.queue.pop_front() {
         let (dist, src) = scratch.pad_src[idx];
-        if dist >= params.pad_px {
+        if dist >= pad_px {
             continue;
         }
         let px = idx % width;
@@ -1056,11 +1054,10 @@ fn pad_transparent_pixels(
         }
     }
     for (idx, pixel) in frame.pixels_mut().enumerate() {
-        let needs_pad = pixel[3] == 0 || (fm.bg_mask[idx] && fm.dist[idx] <= params.alpha_low);
-        if needs_pad {
+        if pixel[3] == 0 {
             let (dist, src) = scratch.pad_src[idx];
-            if dist <= params.pad_px {
-                *pixel = Rgba([src[0], src[1], src[2], pixel[3]]);
+            if dist <= pad_px {
+                *pixel = Rgba([src[0], src[1], src[2], 0]);
             }
         }
     }
@@ -1425,6 +1422,26 @@ mod tests {
         let padded = *pad_frames[0].get_pixel(18, 32); // 2 px outside core (< pad_px = 4)
         assert_eq!(padded[3], 0);
         assert_eq!([padded[0], padded[1], padded[2]], [core_srgb[0], core_srgb[1], core_srgb[2]]);
+
+        // Test 3: a pixel restored to α == 255 by temporal median keeps its own RGB (not padded).
+        let mut f_unit = RgbaImage::from_pixel(size, size, bg_srgb);
+        for y in 20..44 {
+            for x in 20..44 {
+                f_unit.put_pixel(x, y, core_srgb);
+            }
+        }
+        let mut f_hole = f_unit.clone();
+        // Carve a 1px backdrop-coloured dip at the outer edge (20, 32) on the middle frame only.
+        f_hole.put_pixel(20, 32, bg_srgb);
+        let mut seq = vec![f_unit.clone(), f_hole, f_unit];
+        matte_state(&mut seq, &params, "fixture", "median-pad", false).expect("matte");
+        let restored = *seq[1].get_pixel(20, 32);
+        assert_eq!(restored[3], 255, "temporal median restores α = 255");
+        assert_eq!(
+            [restored[0], restored[1], restored[2]],
+            [bg_srgb[0], bg_srgb[1], bg_srgb[2]],
+            "temporal-median opaque pixel must not be overwritten by pad_transparent_pixels"
+        );
     }
 
     // B-4 temporal: one-frame alpha spike is removed; steady edge unchanged; loops wrap.

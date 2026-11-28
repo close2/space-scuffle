@@ -1,13 +1,13 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "cloak_gunship",
-    atlas_sha256: "75c782b3c3655a88142b28d4e359327f6551be021d5f3885a2dbb44d34dc4b5e",
+    atlas_sha256: "7a173fab293d6cf6451a2e48b4e9f3ae6a9b968d9e5feaebeaad475256147eb2",
     manifest_sha256: "01ff4633e4ffb97a9a7dbf9f1b3cbaa01d2b2e791497e8f6dcad27753ffc9c4f",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 10,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -32,6 +32,13 @@
                 scale_permille: 0,
                 crossfade_frames: 2,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 3,
+                    coverage_permille: 980,
+                ),
+            )),
         ),
         Walk: (
             clip: "cloak_gunship_walk.mp4",
@@ -52,6 +59,13 @@
                 scale_permille: 0,
                 crossfade_frames: 2,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 3,
+                    coverage_permille: 963,
+                ),
+            )),
         ),
         Attack: (
             clip: "cloak_gunship_attack.mp4",
@@ -67,6 +81,13 @@
                 ledger_line: 724,
             ),
             bar_rgb: Some((54, 68, 84)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 9,
+                    coverage_permille: 951,
+                ),
+            )),
         ),
     },
 )

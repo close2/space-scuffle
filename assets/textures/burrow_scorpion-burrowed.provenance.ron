@@ -1,13 +1,13 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "burrow_scorpion-burrowed",
-    atlas_sha256: "7ba1a2a41e29864be79812cd8edcd104052ea5d2f02dde06a227646f762f08d1",
+    atlas_sha256: "9dbdf8ed272e4a64fdb6c7e3ea9410d05c7de2161297691837f95de16a2ed4af",
     manifest_sha256: "838131d60b61592e21b299496111691d72e35b81dcfe543711cf6dad08bdec97",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 8,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -32,6 +32,12 @@
                 scale_permille: 0,
                 crossfade_frames: 0,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Skipped(
+                    reason: "override Off for \'burrow_scorpion-burrowed\'",
+                ),
+            )),
         ),
         Attack: (
             clip: "burrow_scorpion-burrowed_attack.mp4",
@@ -47,6 +53,12 @@
                 ledger_line: 1373,
             ),
             bar_rgb: Some((60, 59, 88)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Skipped(
+                    reason: "override Off for \'burrow_scorpion-burrowed\'",
+                ),
+            )),
         ),
     },
     morphs: {
@@ -64,6 +76,12 @@
                 ledger_line: 1387,
             ),
             bar_rgb: Some((69, 68, 87)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Skipped(
+                    reason: "override Off for \'burrow_scorpion-burrowed\'",
+                ),
+            )),
         ),
         Leave: (
             clip: "burrow_scorpion-burrowed_leave.mp4",
@@ -79,6 +97,12 @@
                 ledger_line: 1379,
             ),
             bar_rgb: Some((59, 56, 86)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Skipped(
+                    reason: "override Off for \'burrow_scorpion-burrowed\'",
+                ),
+            )),
         ),
     },
 )

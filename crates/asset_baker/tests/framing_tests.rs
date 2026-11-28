@@ -215,8 +215,28 @@ fn the_bars_are_the_recorded_colour_and_that_colour_is_the_backdrop() {
     let videos = root.path().join("videos");
     std::fs::create_dir_all(&videos).unwrap();
     let clip = edge_column_clip(&videos, &format!("{slug}_idle.mp4"), 192, 108);
+    // Disable the matte stage for this fixture so the opaque letterbox bars remain α = 255
+    // and can be verified directly against the recorded `bar_rgb`.
+    let bundle = bundle_with_style(|style| {
+        with_section_overrides(&style, "    matte: (", &format!("{{\"{slug}\": Off}}"))
+    });
     let textures = root.path().join("textures");
-    let atlas = bake_idle(&slug, &clip, &videos, &textures);
+    let output = baker_with_assets(bundle.path())
+        .args(["bake-unit-videos", "--unit", &slug, "--idle"])
+        .arg(&clip)
+        .arg("--videos-dir")
+        .arg(&videos)
+        .arg("--output-dir")
+        .arg(&textures)
+        .arg("--legacy-veo")
+        .arg(format!("idle={LEGACY_COMMIT}"))
+        .args(["--size", &SIZE.to_string(), "--fps", "8"])
+        .output()
+        .expect("run baker");
+    assert!(output.status.success(), "{}", text(&output));
+    let atlas = image::open(textures.join(format!("{slug}.png")))
+        .expect("atlas decodes")
+        .to_rgba8();
 
     let record = record(&textures, &slug);
     assert!(matches!(record.bake.framing, BakeFraming::Letterbox { .. }));

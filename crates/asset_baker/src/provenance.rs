@@ -516,6 +516,90 @@ pub fn bake_mode_with_provenance_with_matte(
     bake_named_slices(atlas, clips, names, output_dir, spec, (seams, reframe), matte)
 }
 
+/// Re-bakes an atlas described by `prior` from its recorded clips inside `videos_dir` into
+/// `output_dir`, preserving its frame size, fps, framing, reframe record, slice order, clip
+/// origins, and per-state seam-repair settings while applying `matte`
+/// (plan `docs/plans/2026-11-28-natural-soap-film-glass.md` D-7).
+///
+/// States whose prior `seam` was `None` keep no seam repair; states whose prior `seam` was `Some`
+/// keep their `crossfade_frames` and enable scale lock when `seam.scale_permille > 0` or
+/// `scale_locks` enables it for that state.
+///
+/// # Errors
+/// As [`bake_with_provenance_with_matte`] and [`bake_mode_with_provenance_with_matte`].
+pub fn rebake_from_provenance(
+    prior: &MediaProvenance,
+    videos_dir: &Path,
+    output_dir: &Path,
+    scale_locks: &BTreeMap<AnimState, bool>,
+    matte: &MatteParams,
+) -> Result<MediaProvenance, ProvenanceError> {
+    let videos = canonical(videos_dir)?;
+    let mut ordered: Vec<(u32, SliceKey, &StateProvenance)> = prior
+        .states
+        .iter()
+        .map(|(state, rec)| (rec.start_frame, SliceKey::Action(*state), rec))
+        .chain(
+            prior
+                .morphs
+                .iter()
+                .map(|(morph, rec)| (rec.start_frame, SliceKey::Morph(*morph), rec)),
+        )
+        .collect();
+    ordered.sort_by_key(|(start, slot, _)| (*start, *slot));
+
+    let mut clips = Vec::with_capacity(ordered.len());
+    let mut names = Vec::with_capacity(ordered.len());
+    for (_, slot, rec) in ordered {
+        let clip_path = videos_dir.join(&rec.clip);
+        let name = file_name_inside(&videos, &clip_path).ok_or_else(|| {
+            ProvenanceError::SliceOutsideVideos {
+                slot,
+                clip: clip_path.clone(),
+                videos: videos_dir.to_path_buf(),
+            }
+        })?;
+        names.push(name);
+        clips.push(SliceClip {
+            slot,
+            path: clip_path,
+            origin: rec.origin.clone(),
+        });
+    }
+
+    let seams: BTreeMap<AnimState, SeamRepair> = prior
+        .states
+        .iter()
+        .filter_map(|(state, rec)| {
+            let seam = rec.seam?;
+            let scale_lock =
+                seam.scale_permille > 0 || scale_locks.get(state).copied().unwrap_or(false);
+            Some((
+                *state,
+                SeamRepair {
+                    scale_lock,
+                    crossfade_frames: seam.crossfade_frames,
+                },
+            ))
+        })
+        .collect();
+
+    let spec = FrameSpec {
+        size: prior.bake.frame_size,
+        fps: prior.bake.fps,
+        framing: prior.bake.framing,
+    };
+    bake_named_slices(
+        &prior.name,
+        &clips,
+        names,
+        output_dir,
+        spec,
+        (&seams, prior.bake.reframe.clone()),
+        matte,
+    )
+}
+
 /// The shared bake of [`bake_with_provenance_with_matte`] and [`bake_mode_with_provenance_with_matte`]:
 /// `names` holds each clip's file name inside the videos directory, in the order of `clips`;
 /// the seam repairs and the reframe record (if any) come as one pair.

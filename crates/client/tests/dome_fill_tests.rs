@@ -104,10 +104,11 @@ const AZIMUTH_STEP_DEGREES: usize = 3;
 /// progress than this is neither built nor unbuilt.
 const SCAN_LINE_MARGIN: f32 = 0.05;
 /// Largest mean difference from the finished shot of a built ring, in levels of 255. Measured on
-/// lavapipe: at most 0.02 with the old shader, 2.37 at `share = 0.8` with natural soap-film glass
-/// (slow 3D film swirls evolve slightly between the `FINISHED` and `PRODUCING` shots), and 24 for
-/// the built rings the old `uv.y` fill left unbuilt. Still >6x below [`UNBUILT_FLOOR`] (25.64+).
-const BUILT_LIMIT: f32 = 4.0;
+/// lavapipe: at most 0.02 with the old shader, 2.37 at `share = 0.8` with opaque atlases, and
+/// 4.88 at `dome share = 0.1` with matted clear-glass atlases under 60 Hz manual stepping (where
+/// both front and back soap-film swirls evolve across the transparent border), against 24 for
+/// the built rings the old `uv.y` fill left unbuilt. Still ~3x below [`UNBUILT_FLOOR`] (19.49+).
+const BUILT_LIMIT: f32 = 6.5;
 /// Smallest mean difference from the finished shot of an unbuilt ring, in levels of 255. Measured
 /// on lavapipe: at least 56, and at most 2.2 for the unbuilt rings the old fill drew as built. On
 /// 2026-11-03 the gate measured at least 56.49 on radv and 56.43 on lavapipe.
@@ -655,7 +656,10 @@ fn windowed_client() -> TestResult<App> {
 fn windowed_dome_child() {
     let directory = std::env::var_os(CHILD_OUT_VAR).expect("the parent test names the directory");
     let mut app = windowed_client().expect("the shipped assets must start the client");
-    app.insert_resource(Stage {
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_secs_f64(1.0 / 60.0),
+    ))
+    .insert_resource(Stage {
         directory: directory.into(),
         ..default()
     })

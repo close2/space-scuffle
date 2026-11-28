@@ -824,3 +824,94 @@ fn a_hangar_unit_is_presentable_only_with_its_members_media() -> TestResult {
     }
     Ok(())
 }
+
+/// C-4 (plan `2026-11-28-natural-soap-film-glass.md` §6.2): every admitted unit atlas, mode
+/// atlas, and portrait image loads with `TextureFormat::Rgba8UnormSrgb` and alpha bytes matching
+/// its PNG on disk (never stripped or forced opaque).
+#[test]
+fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
+    use bevy::render::render_resource::TextureFormat;
+
+    let (app, catalog) = shipped_media()?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    let images = app.world().resource::<Assets<Image>>();
+    let textures_dir = root().join("textures");
+
+    let verify_image = |name: &str, handle: &Handle<Image>| -> TestResult {
+        let image = images
+            .get(handle)
+            .ok_or_else(|| format!("{name}: missing Image asset"))?;
+        assert_eq!(
+            image.texture_descriptor.format,
+            TextureFormat::Rgba8UnormSrgb,
+            "{name}: texture format must be Rgba8UnormSrgb"
+        );
+        let data = &image.data;
+        let png = image::open(textures_dir.join(format!("{name}.png")))?.to_rgba8();
+        let expected = png.as_raw();
+        assert_eq!(
+            data.len(),
+            expected.len(),
+            "{name}: GPU image byte length differs from PNG"
+        );
+        for (px_idx, (gpu_px, png_px)) in data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_chunks::<4>().0.iter())
+            .enumerate()
+        {
+            assert_eq!(
+                gpu_px[3], png_px[3],
+                "{name}: alpha mismatch at pixel {px_idx} (gpu={}, png={})",
+                gpu_px[3], png_px[3]
+            );
+        }
+        Ok(())
+    };
+
+    let mut checked_units = 0_usize;
+    let mut matted_with_transparency = 0_usize;
+    for arch in catalog.archetypes() {
+        let Some(handle) = registry.get_texture(arch.unit_type_id) else {
+            continue;
+        };
+        verify_image(&arch.slug, &handle)?;
+        let portrait = registry
+            .get_portrait_by_id(arch.unit_type_id)
+            .ok_or_else(|| format!("{}: missing portrait image", arch.slug))?;
+        verify_image(&arch.slug, &portrait)?;
+        let gpu_data = &images
+            .get(&handle)
+            .ok_or("admitted unit texture data")?
+            .data;
+        if gpu_data.as_chunks::<4>().0.iter().any(|px| px[3] == 0) {
+            matted_with_transparency += 1;
+        }
+        checked_units += 1;
+    }
+
+    let mut checked_modes = 0_usize;
+    for (slug, unit_type, mode_idx, atlas_name) in shipped_mode_atlases(&catalog) {
+        let mode_atlas = registry
+            .get_mode(unit_type, mode_idx)
+            .ok_or_else(|| format!("{slug}: missing mode atlas {atlas_name}"))?;
+        verify_image(&atlas_name, &mode_atlas.texture)?;
+        checked_modes += 1;
+    }
+
+    verify_image(
+        "concept_video",
+        &registry
+            .get_texture_by_name("concept_video")
+            .ok_or("concept_video texture")?,
+    )?;
+
+    assert!(checked_units >= 34, "expected all shipped unit atlases checked");
+    assert!(checked_modes >= 2, "expected shipped mode atlases checked");
+    assert!(
+        matted_with_transparency >= 30,
+        "expected re-baked matted atlases with α==0 pixels (got {matted_with_transparency})"
+    );
+    Ok(())
+}

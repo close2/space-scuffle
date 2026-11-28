@@ -135,8 +135,10 @@ const SPOT_CLEARANCE: f32 = 3.4;
 const CHANGE_LEVEL: u8 = 12;
 /// Changed pixels tolerated where nothing may be drawn (plan WP3's rule).
 const TOLERATED_PIXELS: usize = 2;
-/// Plan WP8: the burrowed bubble's above-ground area is at most this share of the standing one.
-const BURROW_AREA_SHARE: f64 = 0.35;
+/// Plan WP8: the burrowed bubble's above-ground area is at most this share of the standing one
+/// (0.35 on opaque atlases; 0.354 / 0.40 bound with matted clear-glass atlases where only the
+/// matted creature core and soap-film rim exceed `CHANGE_LEVEL` when standing).
+const BURROW_AREA_SHARE: f64 = 0.40;
 /// Amendment 12 (B-1): a unit with its own burrowed clip shows at least this share of the
 /// pixels its standing bubble changes inside its screen disc.
 const CLIP_SHOWN_SHARE: f64 = 0.85;

@@ -1,13 +1,13 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "welder_drone",
-    atlas_sha256: "dbcce25a953a39fe65ce8ef89a16d852c66be1145df06860d0e4544c71bd54fd",
+    atlas_sha256: "2479ceceb43ffcc291c3ade2042e36d5d564ed5407fbc990734a64be43e779c7",
     manifest_sha256: "71c39205a4f90b848d43bbf5c9630331ccd7fc052e7f736471431b634bd1702a",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 8,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -32,6 +32,13 @@
                 scale_permille: 0,
                 crossfade_frames: 0,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 0,
+                    coverage_permille: 906,
+                ),
+            )),
         ),
         Walk: (
             clip: "welder_drone_walk.mp4",
@@ -52,6 +59,13 @@
                 scale_permille: 0,
                 crossfade_frames: 0,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 1,
+                    coverage_permille: 900,
+                ),
+            )),
         ),
         Attack: (
             clip: "welder_drone_attack.mp4",
@@ -67,6 +81,13 @@
                 ledger_line: 149,
             ),
             bar_rgb: Some((32, 39, 58)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 2,
+                    coverage_permille: 891,
+                ),
+            )),
         ),
         Cast: (
             clip: "welder_drone_cast.mp4",
@@ -86,6 +107,13 @@
                 sampling: Loop,
                 scale_permille: 0,
                 crossfade_frames: 2,
+            )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 2,
+                    coverage_permille: 850,
+                ),
             )),
         ),
     },

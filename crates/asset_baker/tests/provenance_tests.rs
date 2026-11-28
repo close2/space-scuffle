@@ -1173,31 +1173,38 @@ fn a_strict_audit_fails_on_an_unverified_mode_atlas() {
     assert!(json.contains("\"slot\":\"enter\""), "{json}");
 }
 
-/// Committed provenance records written before letterboxing name no framing and no bar colour,
-/// and each loads as a centre crop without bars (plan `2026-11-04-veo-letterbox-bake.md`, D-5).
-/// Records baked since (batch 1 onwards) name their framing and are not checked here.
+/// Records written before letterboxing name no framing and no bar colour, and load as a centre
+/// crop without bars (plan `2026-11-04-veo-letterbox-bake.md`, D-5; moved to an in-test v1
+/// fixture after WP3 re-baked all provenance records to v2).
 #[test]
 fn committed_records_without_framing_load_as_centre_crops() {
-    let textures = shipped_assets().join("textures");
-    let mut records = 0;
-    for entry in std::fs::read_dir(&textures).unwrap() {
-        let path = entry.unwrap().path();
-        if !path.to_string_lossy().ends_with(".provenance.ron") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).unwrap();
-        if text.contains("framing") {
-            continue;
-        }
-        assert!(!text.contains("bar_rgb"), "{}", path.display());
-        let record = MediaProvenance::load(&path).expect("a version 1 record loads");
-        assert_eq!(record.format_version, 1);
-        assert_eq!(record.bake.framing, BakeFraming::CenterCrop);
-        assert!(record.states.values().all(|state| state.bar_rgb.is_none()));
-        assert!(record.states.values().all(|state| state.matte.is_none()));
-        records += 1;
-    }
-    assert!(records > 0, "the bundle has committed provenance records");
+    let v1_no_framing = r#"(
+    format_version: 1,
+    name: "fixture_v1_crop",
+    atlas_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    manifest_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    bake: (
+        frame_size: 512,
+        fps: 15,
+        max_frames_per_state: 10,
+        ffmpeg_version: "ffmpeg version 7.1.5",
+    ),
+    states: {
+        Idle: (
+            clip: "fixture_v1_crop_idle.mp4",
+            clip_sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            start_frame: 0,
+            frame_count: 10,
+            origin: LegacyVeo(commit: "3d9a9c4428803292e470bb339454c892566dd44f"),
+        ),
+    },
+)"#;
+    let record: MediaProvenance =
+        ron::from_str(v1_no_framing).expect("a version 1 record without framing loads");
+    assert_eq!(record.format_version, 1);
+    assert_eq!(record.bake.framing, BakeFraming::CenterCrop);
+    assert!(record.states.values().all(|state| state.bar_rgb.is_none()));
+    assert!(record.states.values().all(|state| state.matte.is_none()));
 }
 
 #[test]

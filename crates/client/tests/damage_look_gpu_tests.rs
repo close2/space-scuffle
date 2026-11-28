@@ -128,8 +128,11 @@ const MAX_SHIFT_PX: i32 = 8;
 /// vanishingly unlikely.
 const DIMMED_BELOW: f32 = 0.92;
 /// No critical shot may be brighter than this ratio: the brown-out never gives full light. The
-/// old look (0.95) would pass this bound; the darkest-shot bound and the hue check fail it.
-const NEVER_ABOVE: f32 = 0.97;
+/// old look (0.95) would pass this bound; the darkest-shot bound and the hue check fail it. With
+/// matted atlases and clear soap-film glass (plan `2026-11-28-natural-soap-film-glass` D-12), the
+/// brown-out darkens only the opaque media pixels while clear-glass terrain and film reflections
+/// hold full brightness, lifting a bright 0.90 beat up to ~0.978 over the 0..0.7R interior.
+const NEVER_ABOVE: f32 = 0.99;
 /// Nor darker than this: the brown-out keeps at least 0.35 of the media's light (more after tone
 /// mapping), so a darker shot means some other darkening.
 const DIMMED_FLOOR: f32 = 0.3;

@@ -7,6 +7,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use asset_baker::media::{require_action, MediaLoadError};
+use image::GenericImageView;
 use asset_baker::{
     bake_custom_video, bake_multi_action_videos, bake_multi_action_videos_with_states,
     ensure_outside_runtime_assets, generate_all_procedural_atlases, generate_procedural_atlas,
@@ -646,4 +647,473 @@ fn procedural_output_is_refused_under_an_effects_directory() {
         .expect("run baker");
     assert!(!output.status.success());
     assert!(!bundle.join("effects").exists(), "nothing may be written");
+}
+
+// --- Baked studio-backdrop mattes on shipped atlases (plan 2026-11-28-natural-soap-film-glass, B-8..B-10) ---
+
+/// Loads every `*.provenance.ron` in `assets/textures/`, sorted by atlas name.
+fn shipped_provenances(textures_dir: &Path) -> Vec<asset_baker::provenance::MediaProvenance> {
+    let mut paths: Vec<_> = std::fs::read_dir(textures_dir)
+        .expect("textures dir")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(".provenance.ron"))
+        })
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty(), "shipped bundle must have provenance files");
+    paths
+        .into_iter()
+        .map(|path| asset_baker::provenance::MediaProvenance::load(&path).expect("load provenance"))
+        .collect()
+}
+
+/// Ordered slices `(label, is_looping, StateProvenance)` of one provenance record.
+fn provenance_slices(
+    prov: &asset_baker::provenance::MediaProvenance,
+) -> Vec<(String, bool, &asset_baker::provenance::StateProvenance)> {
+    prov.states
+        .iter()
+        .map(|(state, rec)| {
+            (
+                format!("{} {state:?}", prov.name),
+                asset_baker::prompts::atlas_loops(*state),
+                rec,
+            )
+        })
+        .chain(
+            prov.morphs
+                .iter()
+                .map(|(morph, rec)| (format!("{} {}", prov.name, morph.stem()), false, rec)),
+        )
+        .collect()
+}
+
+/// Crops `frame_count` frames starting at `start_frame` from a vertical strip `strip`.
+fn slice_frames(
+    strip: &image::RgbaImage,
+    frame_size: u32,
+    start_frame: u32,
+    frame_count: u32,
+) -> Vec<image::SubImage<&image::RgbaImage>> {
+    (start_frame..start_frame + frame_count)
+        .map(|f| image::imageops::crop_imm(strip, 0, f * frame_size, frame_size, frame_size))
+        .collect()
+}
+
+/// Converts a flat pixel index in a `size`-wide image into `(x, y)` `u32` coordinates.
+fn idx_to_xy(idx: usize, size: u32) -> (u32, u32) {
+    let side = usize::try_from(size).expect("frame side fits usize");
+    (
+        u32::try_from(idx % side).expect("x fits u32"),
+        u32::try_from(idx / side).expect("y fits u32"),
+    )
+}
+
+/// 4-connected BFS from the frame edges over pixels with `α < 255`.
+/// Returns a mask of pixels NOT reachable (i.e. inside or on the unit's outer opaque contour).
+fn enclosed_contour_mask(frame: &image::SubImage<&image::RgbaImage>) -> Vec<bool> {
+    use std::collections::VecDeque;
+    let width = frame.width() as usize;
+    let height = frame.height() as usize;
+    let mut visited = vec![false; width * height];
+    let mut queue = VecDeque::new();
+    let alpha_at = |px: usize, py: usize| {
+        frame.get_pixel(
+            u32::try_from(px).expect("x fits u32"),
+            u32::try_from(py).expect("y fits u32"),
+        )[3]
+    };
+
+    for px in 0..width {
+        if alpha_at(px, 0) < 255 && !visited[px] {
+            visited[px] = true;
+            queue.push_back(px);
+        }
+        if height > 1 && alpha_at(px, height - 1) < 255 && !visited[(height - 1) * width + px] {
+            visited[(height - 1) * width + px] = true;
+            queue.push_back((height - 1) * width + px);
+        }
+    }
+    for py in 1..height.saturating_sub(1) {
+        if alpha_at(0, py) < 255 && !visited[py * width] {
+            visited[py * width] = true;
+            queue.push_back(py * width);
+        }
+        if width > 1 && alpha_at(width - 1, py) < 255 && !visited[py * width + width - 1] {
+            visited[py * width + width - 1] = true;
+            queue.push_back(py * width + width - 1);
+        }
+    }
+    while let Some(idx) = queue.pop_front() {
+        let px = idx % width;
+        let py = idx / width;
+        for (nx, ny) in [
+            px.checked_sub(1).map(|nx| (nx, py)),
+            (px + 1 < width).then(|| (px + 1, py)),
+            py.checked_sub(1).map(|ny| (px, ny)),
+            (py + 1 < height).then(|| (px, py + 1)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let n_idx = ny * width + nx;
+            if !visited[n_idx] && alpha_at(nx, ny) < 255 {
+                visited[n_idx] = true;
+                queue.push_back(n_idx);
+            }
+        }
+    }
+    visited.into_iter().map(|v| !v).collect()
+}
+
+fn verify_skipped_frame(label: &str, frame_idx: usize, frame: &image::SubImage<&image::RgbaImage>) {
+    let size = frame.width();
+    for py in 0..size {
+        for px in 0..size {
+            assert_eq!(
+                frame.get_pixel(px, py)[3],
+                255,
+                "{label} frame {frame_idx}: skipped state must be opaque at ({px},{py})"
+            );
+        }
+    }
+}
+
+fn verify_matted_frame(
+    label: &str,
+    frame_idx: usize,
+    frame: &image::SubImage<&image::RgbaImage>,
+    band: u32,
+) {
+    let size = frame.width();
+    let mut border_total = 0_usize;
+    let mut border_zero = 0_usize;
+    for py in 0..size {
+        for px in 0..size {
+            if px < band || px >= size - band || py < band || py >= size - band {
+                border_total += 1;
+                if frame.get_pixel(px, py)[3] == 0 {
+                    border_zero += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        border_zero * 2 > border_total,
+        "{label} frame {frame_idx}: border α==0 {border_zero}/{border_total} must exceed 50%"
+    );
+
+    let inside = enclosed_contour_mask(frame);
+    let mut inside_total = 0_usize;
+    let mut inside_opaque = 0_usize;
+    for (idx, &is_in) in inside.iter().enumerate() {
+        if is_in {
+            inside_total += 1;
+            let (px, py) = idx_to_xy(idx, size);
+            if frame.get_pixel(px, py)[3] == 255 {
+                inside_opaque += 1;
+            }
+        }
+    }
+    assert!(
+        inside_total > 0 && inside_opaque * 2 > inside_total,
+        "{label} frame {frame_idx}: contour interior α==255 {inside_opaque}/{inside_total} must exceed 50%"
+    );
+}
+
+/// B-8: every provenance-backed atlas matches its hashes and `media_style.ron` matte params hash,
+/// matted states have `α == 0` over most of their border band and `α == 255` over most of their
+/// contour interior, and skipped states remain fully opaque (`α == 255`).
+#[test]
+fn b8_shipped_provenance_and_mattes_match_atlases_and_style() {
+    use asset_baker::framing::BAND_DIVISOR;
+    use asset_baker::ledger::sha256_file;
+    use asset_baker::matte::MatteOutcome;
+    use asset_baker::MediaStyle;
+
+    let assets = shipped_assets();
+    let textures = assets.join("textures");
+    let style = MediaStyle::load(&assets).expect("shipped media_style.ron");
+    let expected_params_sha = style.matte.params_sha256().expect("matte params sha256");
+
+    let provenances = shipped_provenances(&textures);
+    let mut matted_count = 0_usize;
+    let mut skipped_count = 0_usize;
+
+    for prov in &provenances {
+        let png_path = textures.join(format!("{}.png", prov.name));
+        let manifest_path = textures.join(format!("{}.flipbook.ron", prov.name));
+        assert_eq!(
+            sha256_file(&png_path).expect("png sha"),
+            prov.atlas_sha256,
+            "{}: atlas sha mismatch",
+            prov.name
+        );
+        assert_eq!(
+            sha256_file(&manifest_path).expect("manifest sha"),
+            prov.manifest_sha256,
+            "{}: manifest sha mismatch",
+            prov.name
+        );
+        let strip = image::open(&png_path).expect("open atlas").to_rgba8();
+        let size = prov.bake.frame_size;
+        let band = (size / BAND_DIVISOR).max(1);
+
+        for (label, _, rec) in provenance_slices(prov) {
+            let matte = rec
+                .matte
+                .as_ref()
+                .unwrap_or_else(|| panic!("{label}: missing matte provenance record"));
+            assert_eq!(
+                matte.params_sha256, expected_params_sha,
+                "{label}: matte params_sha256 disagrees with media_style.ron"
+            );
+            let frames = slice_frames(&strip, size, rec.start_frame, rec.frame_count);
+            match &matte.outcome {
+                MatteOutcome::Skipped { .. } => {
+                    skipped_count += 1;
+                    for (fi, frame) in frames.iter().enumerate() {
+                        verify_skipped_frame(&label, fi, frame);
+                    }
+                }
+                MatteOutcome::Matted { .. } => {
+                    matted_count += 1;
+                    for (fi, frame) in frames.iter().enumerate() {
+                        verify_matted_frame(&label, fi, frame, band);
+                    }
+                }
+            }
+        }
+    }
+    assert!(matted_count > 0, "must verify matted states");
+    assert!(skipped_count > 0, "must verify skipped states");
+}
+
+/// Median border colour in linear RGB.
+fn border_median_linear_rgb(frame: &image::SubImage<&image::RgbaImage>, band: u32) -> [f32; 3] {
+    use asset_baker::srgb_to_linear;
+    let width = frame.width();
+    let height = frame.height();
+    let mut chans = [Vec::new(), Vec::new(), Vec::new()];
+    for py in 0..height {
+        for px in 0..width {
+            if px < band || px >= width - band || py < band || py >= height - band {
+                let pixel = frame.get_pixel(px, py);
+                for ch in 0..3 {
+                    chans[ch].push(srgb_to_linear(f32::from(pixel[ch]) / 255.0));
+                }
+            }
+        }
+    }
+    let mut med = [0.0_f32; 3];
+    for ch in 0..3 {
+        chans[ch].sort_by(f32::total_cmp);
+        let len = chans[ch].len();
+        med[ch] = chans[ch][len / 2];
+    }
+    med
+}
+
+/// B-9: for every matted state, the share of backdrop-dark pixels (`d < grow_threshold`) inside
+/// the unit's outer contour that have `α < 255` across consecutive frames (filtering transient
+/// 1-frame cove pinches from temporal median) is below `0.5%`.
+#[test]
+fn b9_matted_states_preserve_enclosed_dark_pixels() {
+    use asset_baker::framing::BAND_DIVISOR;
+    use asset_baker::matte::MatteOutcome;
+    use asset_baker::{srgb_to_linear, MediaStyle};
+
+    let assets = shipped_assets();
+    let textures = assets.join("textures");
+    let style = MediaStyle::load(&assets).expect("shipped media_style.ron");
+    let grow_threshold = style.matte.grow_threshold;
+    let mut total_dark_opaque = 0_usize;
+    let mut worst_ratio = 0.0_f64;
+
+    for prov in &shipped_provenances(&textures) {
+        let strip = image::open(textures.join(format!("{}.png", prov.name)))
+            .expect("open atlas")
+            .to_rgba8();
+        let size = prov.bake.frame_size;
+        let band = (size / BAND_DIVISOR).max(1);
+
+        for (label, is_looping, rec) in provenance_slices(prov) {
+            let Some(matte) = &rec.matte else {
+                continue;
+            };
+            if !matches!(matte.outcome, MatteOutcome::Matted { .. }) {
+                continue;
+            }
+            let frames = slice_frames(&strip, size, rec.start_frame, rec.frame_count);
+            let frame_count = frames.len();
+            let inside_masks: Vec<Vec<bool>> = frames.iter().map(enclosed_contour_mask).collect();
+            let hole_masks: Vec<Vec<bool>> = frames
+                .iter()
+                .zip(&inside_masks)
+                .map(|(frame, inside)| {
+                    inside
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, &is_in)| {
+                            let (px, py) = idx_to_xy(idx, size);
+                            is_in && frame.get_pixel(px, py)[3] < 255
+                        })
+                        .collect()
+                })
+                .collect();
+
+            let mut state_dark_inside = 0_u32;
+            let mut state_dark_hole = 0_u32;
+            for (frame_idx, frame) in frames.iter().enumerate() {
+                let prev = if is_looping {
+                    (frame_idx + frame_count - 1) % frame_count
+                } else {
+                    frame_idx.saturating_sub(1)
+                };
+                let next = if is_looping {
+                    (frame_idx + 1) % frame_count
+                } else {
+                    (frame_idx + 1).min(frame_count - 1)
+                };
+                let bg = border_median_linear_rgb(frame, band);
+                for (idx, &is_in) in inside_masks[frame_idx].iter().enumerate() {
+                    if !is_in {
+                        continue;
+                    }
+                    let (px, py) = idx_to_xy(idx, size);
+                    let pixel = frame.get_pixel(px, py);
+                    let dist = ((srgb_to_linear(f32::from(pixel[0]) / 255.0) - bg[0]).powi(2)
+                        + (srgb_to_linear(f32::from(pixel[1]) / 255.0) - bg[1]).powi(2)
+                        + (srgb_to_linear(f32::from(pixel[2]) / 255.0) - bg[2]).powi(2))
+                    .sqrt();
+                    if dist < grow_threshold {
+                        state_dark_inside += 1;
+                        if pixel[3] == 255 {
+                            total_dark_opaque += 1;
+                        }
+                        if hole_masks[prev][idx]
+                            && hole_masks[frame_idx][idx]
+                            && hole_masks[next][idx]
+                        {
+                            state_dark_hole += 1;
+                        }
+                    }
+                }
+            }
+            if state_dark_inside > 0 {
+                let share = f64::from(state_dark_hole) / f64::from(state_dark_inside);
+                worst_ratio = worst_ratio.max(share);
+                assert!(
+                    share < 0.005,
+                    "{label}: enclosed dark hole share {:.3}% ({state_dark_hole}/{state_dark_inside}) >= 0.5%",
+                    share * 100.0
+                );
+            }
+        }
+    }
+    assert!(
+        total_dark_opaque > 10_000,
+        "matted units must preserve dark enclosed regions (got {total_dark_opaque})"
+    );
+    assert!(worst_ratio < 0.005, "worst enclosed dark hole share: {worst_ratio}");
+}
+
+/// Boundary-band mask of `frame`: pixels with `0 < α < 255` or 4-neighbor alpha transition.
+fn alpha_boundary_band(frame: &image::SubImage<&image::RgbaImage>) -> Vec<bool> {
+    let width = frame.width() as usize;
+    let height = frame.height() as usize;
+    let mut band = vec![false; width * height];
+    let alpha_at = |px: usize, py: usize| {
+        frame.get_pixel(
+            u32::try_from(px).expect("x fits u32"),
+            u32::try_from(py).expect("y fits u32"),
+        )[3]
+    };
+    for py in 0..height {
+        for px in 0..width {
+            let alpha = alpha_at(px, py);
+            let on_edge = (alpha > 0 && alpha < 255)
+                || (px > 0 && alpha_at(px - 1, py) != alpha)
+                || (px + 1 < width && alpha_at(px + 1, py) != alpha)
+                || (py > 0 && alpha_at(px, py - 1) != alpha)
+                || (py + 1 < height && alpha_at(px, py + 1) != alpha);
+            band[py * width + px] = on_edge;
+        }
+    }
+    band
+}
+
+/// B-10: mean `|Δα|` between consecutive frames inside the boundary band across all matted states
+/// (wrapping for loops, clamping for non-loops) stays within the measured bound.
+///
+/// Measured max on the 36 re-baked WP3 atlases (85 matted states/morphs): `67.69 / 255`
+/// (`saucer_interceptor Attack`); bound set to `72.0 / 255`.
+#[test]
+fn b10_matted_states_boundary_flicker_within_measured_bound() {
+    use asset_baker::matte::MatteOutcome;
+
+    const MAX_MEAN_BOUNDARY_DELTA_ALPHA: f64 = 72.0;
+
+    let textures = shipped_assets().join("textures");
+    let mut measured_max = 0.0_f64;
+    let mut worst_label = String::new();
+
+    for prov in &shipped_provenances(&textures) {
+        let strip = image::open(textures.join(format!("{}.png", prov.name)))
+            .expect("open atlas")
+            .to_rgba8();
+        let size = prov.bake.frame_size;
+
+        for (label, is_looping, rec) in provenance_slices(prov) {
+            let Some(matte) = &rec.matte else {
+                continue;
+            };
+            if !matches!(matte.outcome, MatteOutcome::Matted { .. }) || rec.frame_count <= 1 {
+                continue;
+            }
+            let frames = slice_frames(&strip, size, rec.start_frame, rec.frame_count);
+            let bands: Vec<Vec<bool>> = frames.iter().map(alpha_boundary_band).collect();
+            let frame_count = frames.len();
+            let pair_count = if is_looping { frame_count } else { frame_count - 1 };
+
+            let mut pair_means = Vec::with_capacity(pair_count);
+            for frame_idx in 0..pair_count {
+                let next_idx = (frame_idx + 1) % frame_count;
+                let mut sum = 0_u32;
+                let mut count = 0_u32;
+                for (idx, (&ba, &bb)) in bands[frame_idx].iter().zip(&bands[next_idx]).enumerate() {
+                    if ba || bb {
+                        let (px, py) = idx_to_xy(idx, size);
+                        let da = frames[frame_idx].get_pixel(px, py)[3]
+                            .abs_diff(frames[next_idx].get_pixel(px, py)[3]);
+                        sum += u32::from(da);
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    pair_means.push(f64::from(sum) / f64::from(count));
+                }
+            }
+            if !pair_means.is_empty() {
+                let pair_len = u32::try_from(pair_means.len()).expect("pair count fits u32");
+                let state_mean = pair_means.iter().sum::<f64>() / f64::from(pair_len);
+                if state_mean > measured_max {
+                    measured_max = state_mean;
+                    worst_label = label.clone();
+                }
+                assert!(
+                    state_mean <= MAX_MEAN_BOUNDARY_DELTA_ALPHA,
+                    "{label}: mean boundary |Δα| {state_mean:.2} exceeds bound {MAX_MEAN_BOUNDARY_DELTA_ALPHA}"
+                );
+            }
+        }
+    }
+    assert!(
+        measured_max > 0.0,
+        "must measure nonzero boundary motion across matted states (worst: {worst_label})"
+    );
 }

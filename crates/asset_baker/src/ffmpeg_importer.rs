@@ -1179,7 +1179,7 @@ fn pack_strip(
     let mut packed_strip = RgbaImage::new(frame_size, strip_height);
     for (i, frame_img) in frames.iter().enumerate() {
         let y_offset = (i as u32).saturating_mul(frame_size);
-        image::imageops::overlay(&mut packed_strip, frame_img, 0, i64::from(y_offset));
+        image::imageops::replace(&mut packed_strip, frame_img, 0, i64::from(y_offset));
     }
     Ok(packed_strip)
 }

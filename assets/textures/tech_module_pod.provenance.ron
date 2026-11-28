@@ -1,13 +1,13 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "tech_module_pod",
-    atlas_sha256: "7c55deabf3d7685b2983471222d70b9e350572bf1a719ee7543f9db961690e3d",
+    atlas_sha256: "1f6865c512161446fee01d4660a96b79363c1ad479ebee3b72e6961ce96fe741",
     manifest_sha256: "566411020e774efe681c8ed89d700646bb288177e386bd2c0be963944a0c04d8",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 16,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -27,6 +27,13 @@
                 ledger_line: 106,
             ),
             bar_rgb: Some((37, 44, 65)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 3,
+                    coverage_permille: 881,
+                ),
+            )),
         ),
         Idle: (
             clip: "tech_module_pod_idle.mp4",
@@ -46,6 +53,13 @@
                 sampling: Loop,
                 scale_permille: 0,
                 crossfade_frames: 2,
+            )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 3,
+                    coverage_permille: 933,
+                ),
             )),
         ),
     },

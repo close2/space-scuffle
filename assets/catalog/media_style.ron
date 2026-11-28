@@ -500,7 +500,7 @@
     ),
 
     // Baked alpha matte parameters for studio-backdrop clips
-    // (docs/plans/2026-11-28-natural-soap-film-glass.md, D-2 to D-6). Linear-RGB distances.
+    // (docs/plans/2026-11-28-natural-soap-film-glass.md, D-2 to D-6, Amendment 1). Linear-RGB distances.
     matte: (
         grow_threshold: 0.14,
         alpha_low: 0.063,
@@ -509,11 +509,13 @@
         min_hole_px: 24,
         feather_px: 2,
         pad_px: 4,
-        quality_max_rms: 0.03,
+        quality_max_rms: 0.035,
         coverage_min: 0.10,
-        coverage_max: 0.95,
+        coverage_max: 0.985,
         // Exact atlas name -> Off, for a state whose clip has no clean backdrop by design.
-        overrides: {},
+        overrides: {
+            "burrow_scorpion-burrowed": Off,
+        },
     ),
 
     // Media of units' catalog modes (docs/plans/2026-11-09-effect-visualization.md WP13,

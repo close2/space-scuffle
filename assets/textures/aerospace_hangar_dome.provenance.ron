@@ -1,13 +1,13 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "aerospace_hangar_dome",
-    atlas_sha256: "187ded0fa1e752bb58dc0f7408d9e18db09ad3d044151abf440e689463740f52",
+    atlas_sha256: "542e4dee75fdb08fa3afc31246508671dedeebbcc311f0c8ff29074bd9eba86d",
     manifest_sha256: "51d3ed8ceb3a1c2db60e76e42295a5d9b28e6344b9e921d4103facfe5898caa1",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 16,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -27,6 +27,13 @@
                 ledger_line: 110,
             ),
             bar_rgb: Some((42, 49, 70)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 8,
+                    coverage_permille: 883,
+                ),
+            )),
         ),
         Idle: (
             clip: "aerospace_hangar_dome_idle.mp4",
@@ -46,6 +53,13 @@
                 sampling: Loop,
                 scale_permille: 0,
                 crossfade_frames: 2,
+            )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 7,
+                    coverage_permille: 933,
+                ),
             )),
         ),
     },
