@@ -170,25 +170,14 @@ impl GameMap {
     /// `2026-12-02-diagonal-cliff-walkability` D-1): [`DiagonalCut::of_block`] on the 3x3 block
     /// around it, read through [`marching_level`]. `None` for a cell off the map.
     // PERFORMANCE RATIONALE:
-    // Why: The walkability rules ask this of cells on flat ground almost always, where no cut
-    // can hold, and the full rule reads nine cells; the traversal predicate asks it of both
-    // endpoints of every ground segment (plan D-5, D-9), some twenty thousand times a tick with
-    // four hundred units, where a five-read pre-filter cost 4 % of a flat 100-unit tick and a
-    // one-read one still 1.4 % of the 400-unit row.
-    // What: Inlined. A map built with a summary of its cut cells (a bit per cell, dropped by every
-    // mutable access to its cells, `GameMap::may_be_cut`) answers an uncut cell from one bit.
-    // Without the summary, one read of the cell itself rejects the common case: a cut needs a
-    // plateau
-    // `X` at level 1 or more (at level 0 both neighbours towards `C` would be the void, and a
-    // concave corner counts only where its low cell is ground), not a ramp. Otherwise its four
-    // 4-neighbours are read (five reads) and the 3x3 block only when some pair of perpendicular
-    // neighbours is lower ([`Self::diagonal_cut_of_plateau`]).
-    // Trade-off: A derived bit per cell in the map, and a scan of every cell when a map is built
-    // (the 400-unit canyon row spent 5.5 % of a tick in the pre-filters without it). The
-    // pre-filters are a second statement of part of the rule; they only reject
-    // blocks `of_block` rejects too, which the unit tests `the_early_out_never_drops_a_cut` (every
-    // block of the fixture shapes) and `a_level_zero_cell_is_never_cut` (every block round a
-    // level-0 centre) check.
+    // Why: The traversal predicate asks this of both ends of every ground segment, some twenty
+    // thousand times a tick; a five-read pre-filter cost 4 % of a flat 100-unit tick.
+    // What: Inlined: one bit of the map's cut summary (built with the map, dropped by every
+    // mutable access to its cells) answers an uncut cell; without it, one read rejects a cell
+    // at level 0 (never cut), abyss or ramp, then five reads, then the 3x3 block.
+    // Trade-off: A derived bit per cell and a scan when a map is built; the pre-filters restate
+    // part of the rule, checked by `the_early_out_never_drops_a_cut` and
+    // `a_level_zero_cell_is_never_cut`, the summary by `the_cut_summary_never_hides_a_cut`.
     #[must_use]
     #[inline]
     pub fn diagonal_cut(&self, x: u32, y: u32) -> Option<DiagonalCut> {
