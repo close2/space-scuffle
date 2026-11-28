@@ -1149,13 +1149,13 @@ impl SimWorld {
         });
         // The renderer event's flight time over the range edges (a structure's engine radius);
         // presentation only.
-        let ticks_to_impact = missile_flight::flight_ticks(
+        let plan = missile_flight::flight_plan(
             profile,
             edge_distance.max(SimScalar::from_num(MIN_FLIGHT_DISTANCE)),
             SimScalar::ZERO,
             shot.weapon.max_projectile_lifetime_ticks,
-        )
-        .max(1);
+        );
+        let ticks_to_impact = plan.ticks.max(1);
         let mut speed = chosen.map_or(speed, missile_flight::launch_speed);
         let mut phase = 0;
         if let Some(mover) = chosen {
@@ -1173,6 +1173,7 @@ impl SimWorld {
             target_pos,
             delta.normalize_or_zero(),
             ticks_to_impact,
+            plan.bend,
         );
         self.presentation.record_projectile(id, shot.source);
 
@@ -1236,13 +1237,15 @@ impl SimWorld {
 
     /// Emits the renderer event of `shot`'s missile, flying along `dir` toward `target_pos` for
     /// `ticks_to_impact` ticks. Its ends lie on the drawn bubbles, so a projectile lands on a
-    /// dome's glass (plan `2026-11-18-structure-radius` D-6). Presentation only.
+    /// dome's glass (plan `2026-11-18-structure-radius` D-6); a thrown missile's predicted
+    /// `bend` ([`Self::bend_point`]) rides along. Presentation only.
     fn emit_projectile_visual(
         &mut self,
         shot: &PreparedShot,
         target_pos: SimVec2,
         dir: SimVec2,
         ticks_to_impact: u32,
+        bend: Option<missile_flight::ThrowBend>,
     ) {
         #[expect(
             clippy::cast_precision_loss,
@@ -1275,7 +1278,30 @@ impl SimWorld {
                     attacker: shot.attacker,
                     target: shot.target,
                 }),
+                bend: bend.map(|bend| Self::bend_point(bend, spawn_pos_2d, dir, z_spawn + 0.5)),
             });
+    }
+
+    /// The world point of a missile's predicted `bend` (plan `2026-11-27-missile-throws-and-escorts`
+    /// D-6), `[x, y, height]` like the event's `pos`: the bend's release-frame offset turned onto
+    /// the line of fire `dir` (its +y a quarter turn counter-clockwise of it) from the drawn start
+    /// `start`, at `launch_height` plus the bend's height. Every launcher's missile starts 0.5 above
+    /// the ground here, with no flight height, so a throw that falls (the Viking analogue's drop)
+    /// is drawn no lower than its launch: the height is at least zero (a presentation choice,
+    /// Q0020). Presentation only: floats on the way out (charter §3.2).
+    fn bend_point(
+        bend: missile_flight::ThrowBend,
+        start: SimVec2,
+        dir: SimVec2,
+        launch_height: f32,
+    ) -> [f32; 3] {
+        let across = SimVec2::new(-dir.y, dir.x);
+        let point = start + dir * bend.at.x + across * bend.at.y;
+        [
+            point.x.to_f32(),
+            point.y.to_f32(),
+            launch_height + bend.height.to_f32().max(0.0),
+        ]
     }
 
     /// Resolves a hitscan, beam or melee shot: direct strikes, then splash, then visuals.

@@ -1030,6 +1030,7 @@ mod tests {
                 attacker: ATTACKER,
                 target,
             }),
+            bend: None,
         }
     }
 
