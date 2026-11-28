@@ -29,3 +29,4 @@ also makes every remaining movement change smaller to test.
 
 ## Answer
 
+- **Option (a): Delete the unused `Gated` pipeline from `main`** (its variant, solver paths, `gated` catalog section, tests, and any `Gated`-only checksum fields) in one package, keeping `Legacy` as the test reference and relying on the kept branches and git history if ever revisited.
