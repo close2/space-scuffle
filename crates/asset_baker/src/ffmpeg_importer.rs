@@ -39,6 +39,7 @@ use crate::loop_metrics::{
     apply_scale_lock, crossfade_into_first, downsample_half, plan_scale_lock, SeamRepair,
 };
 use crate::manifest::{ActionSlice, FlipbookAtlasMeta, FlipbookLayout, SliceKey};
+use crate::matte::{matte_state, MatteParams, MatteRecord};
 use crate::prompts::{atlas_loops, MAX_ATLAS_STRIP_HEIGHT};
 use crate::provenance::{FrameSampling, SeamRecord};
 use image::RgbaImage;
@@ -567,6 +568,8 @@ pub struct FramedBake {
     pub bar_rgb: BTreeMap<AnimState, Option<[u8; 3]>>,
     /// What the seam repair did to each state's frames, `None` for a state baked without one.
     pub seam: BTreeMap<AnimState, Option<SeamRecord>>,
+    /// What the baked matte stage did to each state's frames.
+    pub matte: BTreeMap<AnimState, MatteRecord>,
 }
 
 /// Bakes the clips of explicit animation states into one vertical strip PNG and
@@ -596,7 +599,8 @@ pub fn bake_framed_action_videos<P: AsRef<Path>>(
 
 /// [`bake_framed_action_videos`] with a seam repair for each looping state `seams` names
 /// ([`decode_repaired_clip`]); the other states bake exactly as without it, and an entry for a
-/// state no clip shows is ignored.
+/// state no clip shows is ignored. Uses [`MatteParams::default`] for the matte stage; see
+/// [`bake_repaired_action_videos_with_matte`] for authored parameters.
 ///
 /// # Errors
 /// As [`bake_framed_action_videos`]; [`BakerError::ValidationFailed`] for a seam on a state
@@ -609,15 +613,40 @@ pub fn bake_repaired_action_videos<P: AsRef<Path>>(
     spec: FrameSpec,
     seams: &BTreeMap<AnimState, SeamRepair>,
 ) -> Result<FramedBake, BakerError> {
+    bake_repaired_action_videos_with_matte(
+        unit_name,
+        clips,
+        output_dir,
+        spec,
+        seams,
+        &MatteParams::default(),
+    )
+}
+
+/// [`bake_repaired_action_videos`] with explicit [`MatteParams`] for the baked alpha matte
+/// stage (plan `docs/plans/2026-11-28-natural-soap-film-glass.md` D-1 to D-6).
+///
+/// # Errors
+/// As [`bake_repaired_action_videos`], plus [`BakerError::Matte`] if `matte` parameters are
+/// invalid or backdrop fitting fails.
+pub fn bake_repaired_action_videos_with_matte<P: AsRef<Path>>(
+    unit_name: &str,
+    clips: &[(AnimState, P)],
+    output_dir: &Path,
+    spec: FrameSpec,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    matte: &MatteParams,
+) -> Result<FramedBake, BakerError> {
     let slices: Vec<(SliceKey, &Path)> = clips
         .iter()
         .map(|(state, path)| (SliceKey::Action(*state), path.as_ref()))
         .collect();
-    let baked = bake_slices(unit_name, &slices, output_dir, spec, seams)?;
+    let baked = bake_slices_with_matte(unit_name, &slices, output_dir, spec, seams, matte)?;
     Ok(FramedBake {
         meta: baked.meta,
         bar_rgb: by_state(baked.bar_rgb),
         seam: by_state(baked.seam),
+        matte: by_state(baked.matte),
     })
 }
 
@@ -641,15 +670,14 @@ pub struct SliceBake {
     pub bar_rgb: BTreeMap<SliceKey, Option<[u8; 3]>>,
     /// What the seam repair did to each slice's frames, as in [`FramedBake::seam`].
     pub seam: BTreeMap<SliceKey, Option<SeamRecord>>,
+    /// What the baked matte stage did to each slice's frames.
+    pub matte: BTreeMap<SliceKey, MatteRecord>,
 }
 
 /// Bakes one clip per slice into one vertical strip PNG and `.flipbook.ron` manifest: the
 /// states into `actions`, the morphs of a mode atlas into `morphs` (plan
-/// `2026-11-09-effect-visualization.md` WP13). This is [`bake_repaired_action_videos`] for any
-/// slice; a morph plays once and holds its last frame, and cannot have a seam repair.
-///
-/// The clips are packed in the order given, each keeping at most
-/// [`frames_per_state`]`(spec.size, clips.len())` frames.
+/// `2026-11-09-effect-visualization.md` WP13). Uses [`MatteParams::default`] for the matte
+/// stage; see [`bake_slices_with_matte`] for authored parameters.
 ///
 /// # Errors
 /// As [`bake_repaired_action_videos`], and [`BakerError::ValidationFailed`] for a slice given
@@ -661,6 +689,31 @@ pub fn bake_slices(
     spec: FrameSpec,
     seams: &BTreeMap<AnimState, SeamRepair>,
 ) -> Result<SliceBake, BakerError> {
+    bake_slices_with_matte(
+        unit_name,
+        clips,
+        output_dir,
+        spec,
+        seams,
+        &MatteParams::default(),
+    )
+}
+
+/// [`bake_slices`] with explicit [`MatteParams`] applied to each slice's kept square frames
+/// after `frame_to_square` and before strip assembly (D-1).
+///
+/// # Errors
+/// As [`bake_slices`], plus [`BakerError::Matte`] if `matte` parameters are invalid or
+/// backdrop fitting fails.
+pub fn bake_slices_with_matte(
+    unit_name: &str,
+    clips: &[(SliceKey, &Path)],
+    output_dir: &Path,
+    spec: FrameSpec,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    matte_params: &MatteParams,
+) -> Result<SliceBake, BakerError> {
+    matte_params.validate()?;
     let (output_png_path, output_meta_path) = atlas_output_paths(output_dir, unit_name)?;
     let ffmpeg_path = PathBuf::from("/usr/bin/ffmpeg");
     if !ffmpeg_path.exists() {
@@ -680,11 +733,11 @@ pub fn bake_slices(
     }
 
     let max_frames_per_clip = frames_per_state(spec.size, clips.len());
-
     let mut actions = BTreeMap::new();
     let mut morphs = BTreeMap::new();
     let mut bar_rgb = BTreeMap::new();
     let mut seam = BTreeMap::new();
+    let mut matte = BTreeMap::new();
     let mut all_frames: Vec<RgbaImage> = Vec::new();
     for (slot, video_path) in clips {
         if bar_rgb.contains_key(slot) {
@@ -693,40 +746,30 @@ pub fn bake_slices(
                 reason: format!("the {slot} slice is given twice"),
             });
         }
-        let repair = match slot {
-            SliceKey::Action(state) => seams.get(state).copied(),
-            SliceKey::Morph(_) => None,
-        };
-        // PERFORMANCE RATIONALE:
-        // Why: WebGPU limits 2D texture dimensions to 16384 pixels.
-        // What: We keep max_frames_per_clip = (16384 / frame_size) / K frames, sampled across each clip.
-        // Trade-off: Guarantees total strip height <= 16384 px across any number of action clips,
-        // at the cost of temporal resolution in clips that exceed their share.
-        let repaired = decode_repaired_clip(
+        let prepared = prepare_slice_frames(
             &ffmpeg_path,
+            unit_name,
+            *slot,
             video_path,
             spec,
             max_frames_per_clip,
-            &format!("{unit_name} {slot}"),
-            repair,
+            seams,
+            matte_params,
         )?;
-        bar_rgb.insert(*slot, repaired.framed.bar_rgb);
-        seam.insert(*slot, repaired.seam);
+        bar_rgb.insert(*slot, prepared.bar_rgb);
+        seam.insert(*slot, prepared.seam);
+        matte.insert(*slot, prepared.matte);
         let start = all_frames.len() as u32;
-        let frames = repaired.framed.frames;
-        let count = frames.len() as u32;
+        let count = prepared.frames.len() as u32;
         match slot {
             SliceKey::Action(state) => {
-                actions.insert(
-                    *state,
-                    pack_action(*state, start, count, repaired.duration_ms),
-                );
+                actions.insert(*state, pack_action(*state, start, count, prepared.duration_ms));
             }
             SliceKey::Morph(morph) => {
-                morphs.insert(*morph, pack_morph(start, count, repaired.duration_ms));
+                morphs.insert(*morph, pack_morph(start, count, prepared.duration_ms));
             }
         }
-        all_frames.extend(frames);
+        all_frames.extend(prepared.frames);
     }
 
     let meta = FlipbookAtlasMeta {
@@ -750,6 +793,60 @@ pub fn bake_slices(
         meta,
         bar_rgb,
         seam,
+        matte,
+    })
+}
+
+struct PreparedSlice {
+    frames: Vec<RgbaImage>,
+    bar_rgb: Option<[u8; 3]>,
+    seam: Option<SeamRecord>,
+    matte: MatteRecord,
+    duration_ms: Option<u32>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_slice_frames(
+    ffmpeg_path: &Path,
+    unit_name: &str,
+    slot: SliceKey,
+    video_path: &Path,
+    spec: FrameSpec,
+    max_frames_per_clip: usize,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    matte_params: &MatteParams,
+) -> Result<PreparedSlice, BakerError> {
+    let (repair, is_looping) = match slot {
+        SliceKey::Action(state) => (seams.get(&state).copied(), atlas_loops(state)),
+        SliceKey::Morph(_) => (None, false),
+    };
+    let label = format!("{unit_name} {slot}");
+    // PERFORMANCE RATIONALE:
+    // Why: WebGPU limits 2D texture dimensions to 16384 pixels.
+    // What: We keep max_frames_per_clip = (16384 / frame_size) / K frames, sampled across each clip.
+    // Trade-off: Guarantees total strip height <= 16384 px across any number of action clips,
+    // at the cost of temporal resolution in clips that exceed their share.
+    let mut repaired = decode_repaired_clip(
+        ffmpeg_path,
+        video_path,
+        spec,
+        max_frames_per_clip,
+        &label,
+        repair,
+    )?;
+    let matte = matte_state(
+        &mut repaired.framed.frames,
+        matte_params,
+        unit_name,
+        &label,
+        is_looping,
+    )?;
+    Ok(PreparedSlice {
+        frames: repaired.framed.frames,
+        bar_rgb: repaired.framed.bar_rgb,
+        seam: repaired.seam,
+        matte,
+        duration_ms: repaired.duration_ms,
     })
 }
 

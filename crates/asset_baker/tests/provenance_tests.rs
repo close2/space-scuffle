@@ -182,6 +182,7 @@ impl Fixture {
                         origin: self.origins[state].clone(),
                         bar_rgb: None,
                         seam: None,
+                        matte: None,
                     },
                 )
             })
@@ -1015,11 +1016,16 @@ fn a_record_written_before_seam_repair_existed_still_loads() {
         },
         bar_rgb: None,
         seam: None,
+        matte: None,
     };
     let text = ron::to_string(&record).unwrap();
     assert!(
         !text.contains("seam"),
         "no seam is written when none was done: {text}"
+    );
+    assert!(
+        !text.contains("matte"),
+        "no matte is written when none was done: {text}"
     );
     let loaded: StateProvenance = ron::from_str(&text).unwrap();
     assert_eq!(loaded, record);
@@ -1034,6 +1040,37 @@ fn a_record_written_before_seam_repair_existed_still_loads() {
     };
     let text = ron::to_string(&repaired).unwrap();
     assert_eq!(ron::from_str::<StateProvenance>(&text).unwrap(), repaired);
+}
+
+// B-11 provenance compatibility: format v1 reads as `matte: None`.
+#[test]
+fn b11_v1_provenance_deserializes_with_matte_none() {
+    let v1 = r#"(
+    format_version: 1,
+    name: "fixture_v1",
+    atlas_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    manifest_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    bake: (
+        frame_size: 512,
+        fps: 15,
+        max_frames_per_state: 10,
+        ffmpeg_version: "ffmpeg version 7.1.5",
+        framing: Letterbox(feather_permille: 30),
+    ),
+    states: {
+        Idle: (
+            clip: "fixture_v1_idle.mp4",
+            clip_sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            start_frame: 0,
+            frame_count: 10,
+            origin: LegacyVeo(commit: "3d9a9c4428803292e470bb339454c892566dd44f"),
+            bar_rgb: Some((11, 16, 27)),
+        ),
+    },
+)"#;
+    let loaded: MediaProvenance = ron::from_str(v1).expect("v1 provenance parses");
+    assert_eq!(loaded.format_version, 1);
+    assert!(loaded.states[&AnimState::Idle].matte.is_none());
 }
 
 // --- The shipped bundle -------------------------------------------------------------------
@@ -1154,9 +1191,10 @@ fn committed_records_without_framing_load_as_centre_crops() {
         }
         assert!(!text.contains("bar_rgb"), "{}", path.display());
         let record = MediaProvenance::load(&path).expect("a version 1 record loads");
-        assert_eq!(record.format_version, PROVENANCE_FORMAT_VERSION);
+        assert_eq!(record.format_version, 1);
         assert_eq!(record.bake.framing, BakeFraming::CenterCrop);
         assert!(record.states.values().all(|state| state.bar_rgb.is_none()));
+        assert!(record.states.values().all(|state| state.matte.is_none()));
         records += 1;
     }
     assert!(records > 0, "the bundle has committed provenance records");

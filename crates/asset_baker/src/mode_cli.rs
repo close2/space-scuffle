@@ -40,7 +40,7 @@ use asset_baker::prompts::{
     compose_negative_prompt, ComposedPrompt, DrawingKind, KeyframeSource, MEDIA_STYLE_FILE,
 };
 use asset_baker::provenance::{
-    bake_mode_with_provenance, veo_origin_of_mode_clip, ReframeRecord, SliceClip,
+    bake_mode_with_provenance_with_matte, veo_origin_of_mode_clip, ReframeRecord, SliceClip,
 };
 use asset_baker::veo_client::{
     VeoParameters, VeoRequestSettings, DEFAULT_VEO_MODEL, VEO_REQUEST_FILE,
@@ -807,7 +807,7 @@ fn run_bake(
         id.atlas_name(),
         dirs.output_dir
     );
-    let record = bake_mode_with_provenance(
+    let record = bake_mode_with_provenance_with_matte(
         &id.atlas_name(),
         &clips,
         &dirs.videos_dir,
@@ -815,6 +815,7 @@ fn run_bake(
         FrameSpec { size, fps, framing },
         &seams,
         reframe_record(spec, id, &dirs.keyframes_dir)?,
+        &style.matte,
     )?;
     println!(
         "    Wrote '{}': {} states and {} morphs at {}x{} @ {} fps, with its provenance record.",

@@ -579,7 +579,7 @@ fn a_reframed_clip_bakes_back_to_the_default_framing_and_keeps_the_room_above() 
     };
     let (default_atlas, mode_atlas) = (atlas(&default_dir), atlas(&mode_dir));
 
-    let red = |p: image::Rgba<u8>| p[0] > 150 && p[1] < 100 && p[2] < 100;
+    let red = |p: image::Rgba<u8>| p[3] >= 128 && p[0] > 150 && p[1] < 100 && p[2] < 100;
     let at_default = bounds(&default_atlas, red).expect("the default frame shows the subject");
     let at_mode = bounds(&mode_atlas, red).expect("the reframed frame shows the subject");
     for (side, (own, want)) in at_mode.iter().zip(at_default).enumerate() {
