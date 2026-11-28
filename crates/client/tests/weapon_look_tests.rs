@@ -508,7 +508,7 @@ fn an_unseen_missile_is_not_drawn_and_lands_no_impact() {
 /// the target, less one.
 /// The furthest a riding strip of `runtime`'s frame reaches along `line` from its start, world
 /// units: the head of a slug, the far end of a beam. `None` when no strip is drawn.
-fn strip_head(runtime: &EffectRuntime, line: client::effects::placement::WorldLine) -> Option<f32> {
+fn strip_head(runtime: &EffectRuntime, line: WorldLine) -> Option<f32> {
     use client::effects::instances::{ORIENT_RIBBON, ORIENT_RIBBON_GROUND};
     let direction = (line.to - line.from).normalize_or_zero();
     runtime
@@ -738,10 +738,7 @@ fn keep_at(
 }
 
 /// The live line of the held beam `handle`.
-fn held_line(
-    runtime: &EffectRuntime,
-    handle: client::effects::pool::EffectHandle,
-) -> client::effects::placement::WorldLine {
+fn held_line(runtime: &EffectRuntime, handle: client::effects::pool::EffectHandle) -> WorldLine {
     runtime
         .held(handle)
         .and_then(|instance| instance.line)
