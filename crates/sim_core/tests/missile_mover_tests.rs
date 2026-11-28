@@ -3073,3 +3073,104 @@ fn the_liberator_row_never_circles_its_target() -> TestResult {
     assert!(worst <= 30, "the longest flight is {worst} ticks");
     Ok(())
 }
+
+// ---------------------------------------------------------------------------------------------
+// The throw drawn (plan `2026-11-27-missile-throws-and-escorts` D-6, WP3, T-14's event side)
+// ---------------------------------------------------------------------------------------------
+
+/// Orders `bench`'s shooter to attack and returns the first missile event it publishes.
+fn first_missile_event(bench: &mut Bench) -> Result<CombatEventVisual, String> {
+    bench
+        .world
+        .entities
+        .get_mut(&bench.shooter)
+        .ok_or("the shooter exists")?
+        .issue_order(UnitOrder::attack(bench.target), false)
+        .map_err(|error| format!("{error:?}"))?;
+    for tick in 1..=80 {
+        let snapshot = bench.world.step(&bundle(tick));
+        if let Some(event) = snapshot
+            .combat_events
+            .iter()
+            .find(|event| matches!(event, CombatEventVisual::ProjectileVisual { .. }))
+        {
+            return Ok(event.clone());
+        }
+    }
+    Err("a missile was released within 80 ticks".to_owned())
+}
+
+/// T-14's event side (D-6): the Brood Lord analogue's escort event carries a `bend` where its
+/// predicted throw ends: from the event's start, its `ThrowVector` `0.8,-1,0.75`'s yaw (38.66°
+/// counter-clockwise of the line of fire) at the horizontal share of the path its throw flies
+/// (accelerating from 0.28 by 0.009408 to 0.448 until 3.0 is flown), and above the start by
+/// that path's rise less its fall under `Gravity 5` (0.01568 per tick squared), all from an
+/// `f64` oracle within 0.002 (the event is `f32`); the missiles of movers without a throw and
+/// constant missiles publish none.
+#[test]
+fn a_thrown_missiles_event_bends_where_its_throw_ends() -> TestResult {
+    let world = sim_fixtures::world(
+        GameMap::new(8, 8, MapCell::default_ground(CliffLevel(0)))?,
+        1,
+    );
+    let lord = brood_lord(&world)?;
+    let ground = missile_archetype(&world)?;
+    let mut bench = shipped_duel(0xD00, &lord, &ground, scalar(12.0), scalar(8.0), seeing(12))?;
+    let CombatEventVisual::ProjectileVisual { pos, vel, bend, .. } =
+        first_missile_event(&mut bench)?
+    else {
+        return Err("a missile event".into());
+    };
+    let bend = bend.ok_or("the escort's throw ends before it lands")?;
+    let (mut speed, mut flown, mut ticks) = (0.28_f64, 0.0_f64, 0_u32);
+    while flown < 3.0 {
+        let next = (speed + 0.009_408).min(0.448);
+        flown += f64::midpoint(speed, next);
+        speed = next;
+        ticks += 1;
+    }
+    let elevation = 0.75_f64.atan2(0.8_f64.hypot(1.0));
+    let yaw = 0.8_f64.atan2(1.0);
+    let plane = flown * elevation.cos();
+    let fall = 0.015_68 * f64::from(ticks * (ticks + 1) / 2);
+    let height = (flown * elevation.sin() - fall).max(0.0);
+    let along = f64::from(vel[0]).hypot(f64::from(vel[1]));
+    let (dx, dy) = (f64::from(vel[0]) / along, f64::from(vel[1]) / along);
+    let expected = [
+        f64::from(pos[0]) + plane * (yaw.cos() * dx - yaw.sin() * dy),
+        f64::from(pos[1]) + plane * (yaw.cos() * dy + yaw.sin() * dx),
+        f64::from(pos[2]) + height,
+    ];
+    for (axis, (got, want)) in bend.iter().zip(expected).enumerate() {
+        assert!(
+            (f64::from(*got) - want).abs() < 0.002,
+            "axis {axis}: {bend:?} against {expected:?}"
+        );
+    }
+    assert!(height > 0.5, "the escort is thrown up: {height}");
+    let banshee = banshee(&world)?;
+    let mut rockets = shipped_duel(
+        0xD01,
+        &banshee,
+        &ground,
+        scalar(12.0),
+        scalar(3.0),
+        seeing(12),
+    )?;
+    let constant = missile_archetype(&world)?;
+    let mut bolts = shipped_duel(
+        0xD02,
+        &constant,
+        &ground,
+        scalar(12.0),
+        scalar(3.0),
+        seeing(12),
+    )?;
+    for bench in [&mut rockets, &mut bolts] {
+        let CombatEventVisual::ProjectileVisual { bend, .. } = first_missile_event(bench)? else {
+            return Err("a missile event".into());
+        };
+        assert_eq!(bend, None, "no throw, no bend");
+    }
+    Ok(())
+}
