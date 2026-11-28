@@ -42,3 +42,4 @@ crowd behaviour every dense fight shows today.
 
 ## Answer
 
+- **Option (a): Switch ground units walking under Colossi (`B-209`) on.** Merge once re-measured on today's movement with the three stated checks holding (no unit stands while able to fight, no cross-class contact correction, every non-Colossus world byte-identical), restating Battle 26 (zerglings win every run) and attributing the denser-crowd overlap figures to existing open bug `B-219`.

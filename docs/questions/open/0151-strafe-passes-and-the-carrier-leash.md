@@ -43,3 +43,6 @@ one sentence we have, if you would rather follow it.
 
 ## Answer
 
+- **Option (a): Measure the leash from the Carrier to the target while an Interceptor is attacking** (disengaging when the Carrier moves more than `12` from the hangar's target; returning members still judged Carrier-to-member).
+
+**Reasoning:** Matches StarCraft II's actual Carrier leash behaviour (*"the Carrier can move back to a leash range of 12 before the Interceptors disengage"*) and avoids a structural flaw in Option (b): at attack range `8` (~`9.9` centre-to-centre), an outbound strafe pass finishes at `~14.7 > 12`, so checking Carrier-to-Interceptor between passes under (b) would recall the Interceptor back to the Carrier after every single outbound pass instead of looping cleanly.
