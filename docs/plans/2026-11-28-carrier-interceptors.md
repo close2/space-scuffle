@@ -495,7 +495,7 @@ stop WP5 and ask the owner (charter §1.2); the simulation packages still land, 
 | # | What | Ours | Game | Record |
 |---|---|---|---|---|
 | A-1 | Attack path | Hover in range 2 | Strafe (`CWeaponStrafe`) | **B-229**, Q0130 draft; after Gated WP4 |
-| A-2 | Hangar commands | None: auto-build only; no build button, no cancel, no auto-build toggle, no docked count on the card | Card buttons `CarrierHangar,Ammo1`, `HangarQueue5,CancelLast` (S14 :3521–3522) | **B-230**, deferred; data already allows `auto_build: false` |
+| A-2 | Hangar commands | None: auto-build only; no build button, no cancel, no auto-build toggle, no docked count on the card | Card buttons `CarrierHangar,Ammo1`, `HangarQueue5,CancelLast` (S14 :3521–3522) | **B-230**, deferred; data already allows `auto_build: false`. *Taken up by plan `2026-12-01-death-spawns-and-hangar-commands`* (part B, fixed) |
 | A-3 | Docked regeneration | Shields under the unit's rule; life none | Not in the data | **verify** (§2.3); no bug unless a source contradicts |
 | A-4 | Dock point | Contact with the Carrier's edge | The model's dock, inside the Carrier | Detail (≤ 1.25 units of flight); not a bug |
 | A-5 | Launch point | The Carrier's centre | The model's launch bay | Detail |
@@ -1038,3 +1038,10 @@ plan [`2026-11-29-render-entity-pool`](2026-11-29-render-entity-pool.md) WP4 wri
 
 **Owner questions.** Q0129 is closed on `main` with its resolution. Q0130 is open; its default (a), interceptors hover,
 is what is built (B-229). Q0131 is closed (answered (a) with a cap, then (b); the WP5 continuation).
+
+## Amendment 1 (orchestrator, 2026-11-28): the strafe (B-229) re-planned on `Solver`
+
+D-10's "after Gated WP4" no longer applies: the redesign ended (Q0143, Q0147). The strafe is planned in plan [`2026-12-03-movement-work-on-solver`](2026-12-03-movement-work-on-solver.md),
+WP-I0 (sources: `core` WeaponData:40–44 gives `CWeaponStrafe`'s `LoiterRadius` 4 and `LoiterInnerRadius` 2) and
+WP-I1 (`WeaponSpec::strafe`, a pursuit stage in `movement/strafe.rs`, one hashed pass point), after hangar commands
+and missiles WP1 merge. Q0130 (a), hovering, holds until then.

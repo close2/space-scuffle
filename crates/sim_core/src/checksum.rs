@@ -163,13 +163,16 @@ use std::collections::BTreeMap;
 /// `death-spawns`: its length, then each entry's countdown, host type, owner, point and heading),
 /// after the turret tracking (plan `2026-12-01-death-spawns-and-hangar-commands` D-2). The number
 /// is the next free at merge.
+/// Schema 63 adds each hangar's auto-build switch, `HangarState::auto_build` (a `bool`), after
+/// `channel`, and the `UnitOrder` tags 20 to 22 (`HangarBuild`, `HangarCancelLast`,
+/// `SetHangarAutoBuild` and its `bool`) (plan `2026-12-01-death-spawns-and-hangar-commands` D-6,
+/// D-7). The number is the next free at merge.
 /// Schema 64 adds each missile phase's throw and turn rate, `MissilePhase::{throw, turn_rate}`
 /// (option tags, then the throw's yaw, horizontal share, bands, rise and gravity, and the turn),
 /// after `ends`, and each projectile's frame, heading and throw draw,
 /// `ActiveProjectile::{frame, heading, throw_draw}`, after `travelled` (plan
 /// `2026-11-27-missile-throws-and-escorts` D-1, D-2). The number is provisional, the next free at
-/// merge: 63 is held for the hangar-commands package (plan
-/// `2026-12-01-death-spawns-and-hangar-commands` WPB1).
+/// merge (63 is the hangar commands', on `main`).
 pub const CHECKSUM_SCHEMA_VERSION: u32 = 64;
 
 // PERFORMANCE RATIONALE:

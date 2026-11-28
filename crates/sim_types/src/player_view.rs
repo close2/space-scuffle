@@ -12,9 +12,12 @@
 //! the simulation.
 //!
 //! # Invariants
-//! - Everything hidden from the viewer is absent by construction, so a reader cannot leak it.
+//! - Everything hidden from the viewer is absent by construction, so a reader cannot leak it. A
+//!   remembered structure is created only from the viewer's own sight and holds the pose that
+//!   sight showed, so it leaks nothing the viewer was not shown.
 //! - Integers and enums, except presentation output converted from fixed point on its way out
-//!   (charter §3.2): a rally's point and an attack snapshot's render record. Nothing here
+//!   (charter §3.2): a rally's point and the render records of attack snapshots and remembered
+//!   structures. Nothing here
 //!   flows back into the simulation.
 //! - Every list has a documented sort order, so equal worlds give equal views.
 //! - `visibility.len() == map_width * map_height`, in row-major order.
@@ -106,6 +109,20 @@ pub struct PlayerView {
     /// listed. Skipped when empty, so a record without snapshots keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attack_snapshots: Vec<AttackSnapshotView>,
+    /// The viewer's living hangar units outside any carrier, by entity ID (plan
+    /// `2026-12-01-death-spawns-and-hangar-commands` D-10): the card's hangar entries and the
+    /// focused unit's member line read them. Never holds another player's. Skipped when empty,
+    /// so a record without hangar units keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hangars: Vec<HangarView>,
+    /// Structures of other players the viewer was shown and does not see now, each as it last
+    /// saw it, sorted by entity (`StarCraft` II's `FogVisibility Snapshot`; plan
+    /// `2026-12-01-minimap` Amendment 1, D-16). An entry stays until the viewer sees its spot or
+    /// the structure itself elsewhere; never while the structure is shown, and never for an entity
+    /// listed in `attack_snapshots`. An image, never a target. Skipped when empty, so a record
+    /// without remembered structures keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remembered_structures: Vec<RememberedStructureView>,
 }
 
 impl PlayerView {
@@ -132,6 +149,8 @@ impl PlayerView {
         self.rallies.clear();
         self.attack_revealed.clear();
         self.attack_snapshots.clear();
+        self.hangars.clear();
+        self.remembered_structures.clear();
     }
 
     /// The jobs of `queue`, front of the queue first.
@@ -169,6 +188,21 @@ pub struct AttackSnapshotView {
     /// The image: the attacker's render record at that strike, still (zero velocity, idle,
     /// unselected, unconcealed, not housed, no hit flashes). Positions are world units, angles
     /// radians, as in every render record.
+    pub bubble: BubbleRenderInstance,
+}
+
+/// A structure of another player that the viewer was shown and does not see now, as it last saw
+/// it: a still image, never a target (`StarCraft` II's `FogVisibility Snapshot`; plan
+/// `2026-12-01-minimap` Amendment 1, D-16).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RememberedStructureView {
+    /// The structure. It may since have died or changed; the record says only what the viewer saw.
+    pub entity: EntityId,
+    /// The last tick on which the viewer was shown it.
+    pub seen: Tick,
+    /// The image: the structure's render record at that tick, still (as
+    /// [`AttackSnapshotView::bubble`]), with a foundation's progress and construction health
+    /// share as seen, and no queue progress. Positions are world units, angles radians.
     pub bubble: BubbleRenderInstance,
 }
 
@@ -237,6 +271,47 @@ pub struct CarrierView {
     pub slots_used: u32,
     /// Passenger slots in all.
     pub capacity: u32,
+}
+
+/// One of the viewer's hangar units (plan `2026-12-01-death-spawns-and-hangar-commands` D-10):
+/// its members by where they are, its build queue and its switch. Counts are members; ticks are
+/// simulation ticks (25 per second).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HangarView {
+    /// The hangar unit.
+    pub entity: EntityId,
+    /// Members docked inside.
+    pub docked: u8,
+    /// Members launched and alive in the world.
+    pub launched: u8,
+    /// Member builds queued and paid for, the one building included.
+    pub queued: u8,
+    /// Members the hangar holds at most, docked, launched and queued together.
+    pub max_count: u8,
+    /// Builds queued at most, the one building included.
+    pub queue_size: u8,
+    /// Ticks the build in progress has run; 0 when nothing is queued.
+    pub build_progress: u16,
+    /// Ticks one build takes.
+    pub build_ticks: u16,
+    /// Whether the hangar queues builds by itself now.
+    pub auto_build: bool,
+    /// Whether the player may switch `auto_build`.
+    pub auto_build_toggle: bool,
+}
+
+impl HangarView {
+    /// Members docked, launched and queued together, the count `max_count` bounds.
+    #[must_use]
+    pub fn total(&self) -> u32 {
+        u32::from(self.docked) + u32::from(self.launched) + u32::from(self.queued)
+    }
+
+    /// Whether one more build may be queued: room under both `max_count` and `queue_size`.
+    #[must_use]
+    pub fn has_room(&self) -> bool {
+        self.total() < u32::from(self.max_count) && self.queued < self.queue_size
+    }
 }
 
 /// The stance of one of the viewer's units whose archetype declares modes.
@@ -475,6 +550,23 @@ mod tests {
                 struck: Tick(88),
                 bubble: still_image(EntityId(30)),
             }],
+            hangars: vec![HangarView {
+                entity: EntityId(31),
+                docked: 6,
+                launched: 1,
+                queued: 1,
+                max_count: 8,
+                queue_size: 5,
+                build_progress: 40,
+                build_ticks: 214,
+                auto_build: true,
+                auto_build_toggle: true,
+            }],
+            remembered_structures: vec![RememberedStructureView {
+                entity: EntityId(40),
+                seen: Tick(70),
+                bubble: still_image(EntityId(40)),
+            }],
         }
     }
 
@@ -535,6 +627,64 @@ mod tests {
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
         assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-01-death-spawns-and-hangar-commands` D-10: a view without hangar units
+    /// serializes without the field, so its bytes are those of a view written before it, and
+    /// such a view reads the list as empty; a non-empty list round-trips.
+    #[test]
+    fn a_view_without_hangars_keeps_its_bytes() {
+        let mut view = populated();
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(with.contains("hangars"), "a non-empty list is written");
+        let back: PlayerView = ron::from_str(&with).expect("its own output parses");
+        assert_eq!(back, view);
+        view.hangars.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("hangars"),
+            "an empty list is skipped: {text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-01-minimap` D-16: a view without remembered structures serializes without
+    /// the field, so its bytes are those of a view written before the field existed.
+    #[test]
+    fn a_view_without_remembered_structures_keeps_its_bytes() {
+        let mut view = populated();
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            with.contains("remembered_structures"),
+            "a non-empty list is written"
+        );
+        view.remembered_structures.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("remembered_structures"),
+            "an empty list is skipped: {text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-01-death-spawns-and-hangar-commands` D-9: a hangar has room while its
+    /// total is under `max_count` and its queue under `queue_size`.
+    #[test]
+    fn a_hangar_has_room_under_both_bounds() {
+        let base = populated().hangars[0];
+        assert_eq!(base.total(), 8);
+        assert!(!base.has_room(), "8 of 8");
+        let room = HangarView { docked: 5, ..base };
+        assert!(room.has_room());
+        let queue_full = HangarView {
+            docked: 0,
+            launched: 0,
+            queued: 5,
+            ..base
+        };
+        assert!(!queue_full.has_room(), "5 of 5 queued");
     }
 
     #[test]

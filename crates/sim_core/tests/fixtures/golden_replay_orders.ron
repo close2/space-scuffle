@@ -442,9 +442,13 @@
 // checkpoint 0). Proof: the merged tree with main's locomotion (the rule off) plays the 26-unit script
 // identically to this list up to checkpoint 46 and first differs at checkpoint 47 (ticks 471 to 480),
 // where WP1 first acts (tick 474).
-// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 62 -> 64): missile
-// throws and turn rates encoded; with the schema at 62 and the fields unhashed every checkpoint reproduced.
-// Behaviour: none (no shipped throw yet). Proved on native debug and release and wasm32-wasip1
+// Re-recorded for plan 2026-12-01-death-spawns-and-hangar-commands WPB1 (checksum schema 62 -> 63): each
+// hangar's auto-build switch encoded; with the schema at 62 and the field unhashed every checkpoint
+// reproduced. Behaviour: none in these worlds (no hangar command). Proved on native debug and release
+// and wasm32-wasip1 release and debug, each in a fresh target directory.
+// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 63 -> 64): missile
+// throws and turn rates encoded; with the schema at 63 and the fields unhashed every checkpoint reproduced.
+// Behaviour: none (no throw row releases in these worlds). Proved on native debug and release and wasm32-wasip1
 // release and debug, each in a fresh target directory.
 (
     checksum_schema: 64,
