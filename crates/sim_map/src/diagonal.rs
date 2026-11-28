@@ -20,7 +20,8 @@
 //!
 //! # Invariants
 //! - **Pure:** a cut is a function of the 3x3 block of cells around `X` alone, evaluated on
-//!   demand and never cached, so editing a cell can never leave a stale cut behind.
+//!   demand. The map keeps only a summary of which cells are cut, built with the map and dropped
+//!   by every mutable access to its cells, so editing a cell can never leave a stale cut behind.
 //! - **At most one cut per cell:** the directions are tried in one fixed order and the first that
 //!   holds is the cell's cut.
 //! - **No ramp in the block:** a block holding a ramp cell has no cut.
