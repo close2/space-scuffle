@@ -242,6 +242,14 @@ not write those yourself.
   `file_sha256: null`).
 - `file_sha256` must match the committed file byte for byte. The orchestrator checks it before anything else.
 - `seed` is `null` when your API takes none.
+- **Spell every field exactly as shown.** The importer reads `handin.json` strictly: an unknown or misspelt field
+  refuses the whole folder rather than being ignored.
+- **Optional `prompt_variant`** (a string, on an attempt): add it only when you deliberately sent a prompt or negative
+  prompt that differs from the one requested (§3, batch 2's appendices), and say why in one line. The importer
+  refuses a differing prompt without it, and also refuses a `prompt_variant` on an attempt whose prompt does not
+  differ. The variant's text is recorded and shown to the reviewer.
+- **Optional `operation_stem`** on a start-picture attempt made as a Veo seed (batch 2 §7): the file stem of the seed
+  clip (`<stem>.mp4`) when it is not the operation name's last segment.
 
 ---
 
