@@ -324,3 +324,17 @@ instructions at 300 measured ticks less those at 0, over 300:
   changing code generation in acquisition's weapon reads; not pursued further in this package. The floor binds and
   holds: at 56.4 M instructions a tick the row stays far above 50 ticks/s, and the canyon (80 ticks/s at the solver's
   WP6) would fall at most by a similar share. Reported to the orchestrator for a decision on a follow-up.
+
+### 7. After merging `main` `4644b3b7` (`ec0326c6`; §4.4 re-base)
+
+`main` moved simulation code (colossus walk-under, missile flight) while the package was open, so the base's
+instruments were re-run once on the merged base:
+
+- **Latent proof** on `ec0326c6` (`scripts/goldens.sh mlatent65`, `UNHASH_BASE=4644b3b7`): **8 of 8** plus the
+  sandbox against `main`'s goldens and sandbox value (`golden-mlatent65/summary.txt`). `main` changed no golden, so
+  the schema-67 lists of §4 stand; the tree's own goldens pass in `cargo gate quick`.
+- **Worlds**: `main` `4644b3b7` (`world-mbase/`) against `ec0326c6` (`world-mhead/`), 555 files each: **0
+  differing**; both matrix logs read "1220 runs: expectation failures 2 on the seeds of record, 25 over all seeds".
+- **`cargo gate quick`** on `ec0326c6`: GREEN (`logs/gate-quick-1.log`).
+- Throughput was not re-measured: the merge brought no change to the strafe or the hangar phase, and §6's pair was
+  measured in one session as §4.7 asks.
