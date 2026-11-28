@@ -68,7 +68,22 @@ impl GameMap {
         if !self.terrain_step_is_connected(current, current) || !step_allowed(current, current) {
             return false;
         }
-        if self.beyond_cut_foot(current, start) || self.beyond_cut_foot(goal, end) {
+        // PERFORMANCE RATIONALE:
+        // Why: Body pairs, steering and locomotion ask this tens of thousands of times a tick,
+        // mostly for short moves inside one cell of flat ground.
+        // What: Each endpoint's cell is asked for its cut once (`diagonal_cut` rejects a level-0
+        // cell from one read, inlined); a segment that ends in its start cell reuses the start
+        // cell's answer.
+        // Trade-off: Two branches for the shared cell, against a second lookup per segment.
+        let start_cut = self.diagonal_cut(current.0, current.1);
+        let end_cut = if goal == current {
+            start_cut
+        } else {
+            self.diagonal_cut(goal.0, goal.1)
+        };
+        if start_cut.is_some_and(|cut| cut.beyond(start))
+            || end_cut.is_some_and(|cut| cut.beyond(end))
+        {
             return false;
         }
 
@@ -108,14 +123,6 @@ impl GameMap {
             current = next;
         }
         current == goal
-    }
-
-    /// Whether world point `p`, in cell `cell`, lies beyond the foot of that cell's diagonal
-    /// cut, in its outer triangle. `false` for a cell with no cut, which
-    /// [`GameMap::diagonal_cut`] decides from five cell reads on flat ground.
-    fn beyond_cut_foot(&self, cell: Cell, p: SimVec2) -> bool {
-        self.diagonal_cut(cell.0, cell.1)
-            .is_some_and(|cut| cut.beyond(p))
     }
 
     fn cardinal_edge_is_connected(&self, from: Cell, to: Cell) -> bool {

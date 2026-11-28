@@ -113,6 +113,7 @@ impl DiagonalCut {
     /// through `X`'s corners `P₁ = C − (0, dy)` and `P₂ = C − (dx, 0)`, where
     /// `C = X + ((dx > 0), (dy > 0))` is the corner on the low side.
     #[must_use]
+    #[inline]
     pub fn foot_constant(&self) -> i64 {
         let (dx, dy) = (i64::from(self.dir.0), i64::from(self.dir.1));
         let corner = (
@@ -128,6 +129,7 @@ impl DiagonalCut {
     /// Exact: evaluated as `dx·x_raw + dy·y_raw > k·2³²` on the raw Q32.32 coordinates in `i128`
     /// (each raw value is below `2⁶³` in magnitude, so the sum is below `2⁶⁵`).
     #[must_use]
+    #[inline]
     pub fn beyond(&self, p: SimVec2) -> bool {
         let (dx, dy) = (i128::from(self.dir.0), i128::from(self.dir.1));
         let side = dx * i128::from(p.x.raw()) + dy * i128::from(p.y.raw());
