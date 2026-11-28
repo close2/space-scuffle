@@ -8,8 +8,9 @@
 //!
 //! # Clearance model
 //! The clearance field answers one question for each cell: how large a disc can stand somewhere
-//! inside this cell without overlapping a wall? Walls are blocked cells, cliff edges and the map
-//! border. The answer is a Euclidean distance field, so it is symmetric: it cannot depend on which
+//! inside this cell without overlapping a wall? Walls are blocked cells, cliff edges, the map
+//! border and the foot of every diagonal cut (plan `2026-12-02-diagonal-cliff-walkability` D-4,
+//! marked at the cut cell's centre, the one lattice point of the foot that is not a cell corner). The answer is a Euclidean distance field, so it is symmetric: it cannot depend on which
 //! side of a unit a wall lies, and mirroring a map mirrors its clearance. Routes no longer read it;
 //! it is part of the simulation's checksum and of the map tools' diagnostics.
 //!
@@ -130,7 +131,10 @@ impl ClearanceWorkspace {
         self.walls[y * self.lattice_width + x] = true;
     }
 
-    /// Marks the map border and every wall that belongs to terrain.
+    /// Marks the map border and every wall that belongs to terrain, a diagonal cut's foot
+    /// included: the centre `(2x + 1, 2y + 1)` of every cut cell lies on its foot, so with the
+    /// cell's two cliff edges every lattice point of its closed outer triangle is a wall (plan
+    /// `2026-12-02-diagonal-cliff-walkability` D-4).
     fn mark_terrain_walls(&mut self, map: &GameMap) {
         self.walls.fill(false);
         for x in 0..self.lattice_width {
@@ -148,6 +152,9 @@ impl ClearanceWorkspace {
                 if !map.terrain_step_is_connected(cell, cell) {
                     self.mark_cell_wall(x as usize, y as usize);
                     continue;
+                }
+                if map.diagonal_cut(x, y).is_some() {
+                    self.mark_wall(2 * x as usize + 1, 2 * y as usize + 1);
                 }
                 let east = (x + 1, y);
                 if x + 1 < width

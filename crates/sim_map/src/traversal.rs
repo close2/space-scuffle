@@ -4,6 +4,14 @@
 //! steering can turn a ramp into permission to cross a cliff. Geometry is symmetric,
 //! uses integer coordinates and fixed-point positions, and allocates no memory.
 //! Occupancy, clearance and player knowledge remain policy supplied by the caller.
+//!
+//! # Diagonal cuts
+//! The walkable set excludes the outer triangle `T(X)` of every diagonal cut (plan
+//! `2026-12-02-diagonal-cliff-walkability` D-2, D-5), as the navigation mesh does. A segment
+//! between two points outside every outer triangle meets one only by crossing one of the cut
+//! cell's two cliff edges (the plan's Lemma L-1), which the cell-edge rule already refuses, so
+//! [`GameMap::ground_segment_is_connected`] tests only its endpoints against the cut of their
+//! cells. [`GameMap::terrain_step_is_connected`] stays a predicate on whole cells.
 
 use crate::grid::{CellFlags, GameMap, RampDir, RampProfile, MAX_RAMP_RUN_CELLS};
 use sim_types::SimVec2;
@@ -43,6 +51,8 @@ impl GameMap {
     /// crossing is one diagonal step; cells merely touched at that point are checked
     /// for terrain continuity, while their occupancy follows the supplied policy.
     /// Out-of-bounds endpoints fail. Grid-boundary endpoints use floor/half-open cells.
+    /// An endpoint in the outer triangle of its cell's diagonal cut, beyond the foot, fails
+    /// (module docs, "Diagonal cuts").
     /// The query is allocation-free and examines every crossed cell, even for long moves.
     #[must_use]
     pub fn ground_segment_is_connected(
@@ -56,6 +66,9 @@ impl GameMap {
             return false;
         };
         if !self.terrain_step_is_connected(current, current) || !step_allowed(current, current) {
+            return false;
+        }
+        if self.beyond_cut_foot(current, start) || self.beyond_cut_foot(goal, end) {
             return false;
         }
 
@@ -95,6 +108,14 @@ impl GameMap {
             current = next;
         }
         current == goal
+    }
+
+    /// Whether world point `p`, in cell `cell`, lies beyond the foot of that cell's diagonal
+    /// cut, in its outer triangle. `false` for a cell with no cut, which
+    /// [`GameMap::diagonal_cut`] decides from five cell reads on flat ground.
+    fn beyond_cut_foot(&self, cell: Cell, p: SimVec2) -> bool {
+        self.diagonal_cut(cell.0, cell.1)
+            .is_some_and(|cut| cut.beyond(p))
     }
 
     fn cardinal_edge_is_connected(&self, from: Cell, to: Cell) -> bool {

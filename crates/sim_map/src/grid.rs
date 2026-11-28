@@ -651,6 +651,8 @@ impl GameMap {
     /// - Footprint extends outside map bounds.
     /// - Any cell is not walkable ground (plan `2026-11-18-contour-footprints` D-5), is marked
     ///   unbuildable, or overlaps a ramp.
+    /// - Any cell has a diagonal cut (plan `2026-12-02-diagonal-cliff-walkability` D-6): its
+    ///   outer triangle is no ground, and a footprint there would cross the cut's foot.
     /// - Any cell is already occupied by another structure.
     /// - Cells in the footprint straddle multiple cliff elevation plateaus.
     pub fn can_place_building(&self, cell_x: u32, cell_y: u32, w: u8, h: u8) -> Result<()> {
@@ -715,6 +717,14 @@ impl GameMap {
                         cell_x,
                         cell_y,
                         reason: PlacementFailureReason::OverlapsRamp,
+                    });
+                }
+
+                if self.diagonal_cut(cx, cy).is_some() {
+                    return Err(MapError::PlacementBlocked {
+                        cell_x,
+                        cell_y,
+                        reason: PlacementFailureReason::DiagonalCliff,
                     });
                 }
 
@@ -922,6 +932,9 @@ impl GameMap {
                 && cell.ramp.is_none();
             if !open {
                 return Err(ResourceFootprintFailure::NotOpenGround { x, y });
+            }
+            if self.diagonal_cut(x, y).is_some() {
+                return Err(ResourceFootprintFailure::DiagonalCliff { x, y });
             }
             if cell.cliff_level != anchor_level {
                 return Err(ResourceFootprintFailure::CliffLevelMismatch { x, y });
