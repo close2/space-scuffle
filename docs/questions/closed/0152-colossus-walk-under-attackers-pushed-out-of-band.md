@@ -42,3 +42,11 @@ fight shows, made more frequent by a correct StarCraft II rule. Under Q0149 (b) 
 ## Answer
 
 - **Option (a): Treat `H-S2` in battle 26 like the crowd figures.** Record the denser-crowd band-nudge figure (`0.10 % → 0.23 %` of Zergling-ticks) in existing open bug `B-225`'s row so `B-209` (ground units walking under Colossi, approved in `Q0149 (a)`) can merge on today's `Solver`. `B-225` itself stays open.
+
+## Resolution
+
+Carried out as **(a)** by plan `2026-12-03-movement-work-on-solver` WP-C1 (Amendment 2 item 2), on branch
+`colossus-c1b`, with Q0149 (a). Re-measured on `main` `b28dc64c` (evidence `docs/evidence/2026-11-25-collision-classes.md`
+§6), H-S2 in battle 26 reads 43.79 zergling-ticks per seed against the base's 21.12 (95 % interval 18.96 to 23.17), and
+43.96 against 19.79 to 25.46 on the held-out seeds: 0.105 % → 0.230 % of zergling-ticks, the figures of the question.
+They are recorded in B-225's row, which stays open. H-S1 and H-S3 stay 0, and B-209 is fixed.

@@ -45,3 +45,9 @@ Recommendation: (b) only if Horizon's direction is what you want long term, sinc
 ## Answer
 
 - **Option (a): Keep `Horizon` on its branch.** Continue movement work built on today's `Solver` (wall clearance WP2/WP3, Colossus walk-under, Interceptor strafing, deleting `Gated`). Another agent will take another look at the `unified-crowd-horizon` branch separately.
+
+## Resolution
+
+Closed (a) on 2026-11-28 by the orchestrator. `unified-crowd-horizon` and the review branch `horizon-review` stay
+unmerged as the record; movement work continues on `Solver` (`docs/plans/2026-12-03-movement-work-on-solver.md`). The
+owner's note that another agent will review the branch separately creates no package here.
