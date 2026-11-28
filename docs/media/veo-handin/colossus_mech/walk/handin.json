@@ -1,0 +1,79 @@
+{
+  "format_version": 1,
+  "slug": "colossus_mech",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "f7626613",
+      "operation": null,
+      "date_utc": "2026-11-28T10:22:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Titan AA-Walker: Heavy lumbering marching steps of its massive mechanical legs. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the mech never turns, leans or steps toward the camera: its chest and feet keep facing the lower right of the frame, at the same place and size, from the first frame to the last. It marks time on the spot without travelling: short heavy steps, left, right, left, right, each foot lifting a little and stamping back down in the same footprint at an even pace, both arm-cannons hanging low at its sides. Nothing else appears in the frame. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "4a1d741d6ccc709ff493b93923c22317ce88e6bb166fc920f7cf7c076335c652",
+      "negative_prompt": "",
+      "start_image_sha256": "2e3076d43adda5c42ac569ecd172c7927107a755d2ee934ad9e91c9b795725f4",
+      "last_frame_sha256": "2e3076d43adda5c42ac569ecd172c7927107a755d2ee934ad9e91c9b795725f4",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "11d45b495943291ceac4cfb7ba96b40e2bf68d6ce6eeb580110b061346ab9569",
+      "file_committed": false,
+      "verdict": "rejected",
+      "reason": "Criterion 2/5: unwanted orange fire/sparks burst and debris appear under the right foot on stamp."
+    },
+    {
+      "operation_stem": "61a15744",
+      "operation": null,
+      "date_utc": "2026-11-28T10:27:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Titan AA-Walker: Heavy lumbering marching steps of its massive mechanical legs. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the mech never turns, leans or steps toward the camera: its chest and feet keep facing the lower right of the frame, at the same place and size, from the first frame to the last. It marks time on the spot without travelling: short heavy steps, left, right, left, right, each foot lifting a little and stamping back down in the same footprint at an even pace, both arm-cannons hanging low at its sides. Nothing else appears in the frame. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "4a1d741d6ccc709ff493b93923c22317ce88e6bb166fc920f7cf7c076335c652",
+      "negative_prompt": "",
+      "start_image_sha256": "2e3076d43adda5c42ac569ecd172c7927107a755d2ee934ad9e91c9b795725f4",
+      "last_frame_sha256": "2e3076d43adda5c42ac569ecd172c7927107a755d2ee934ad9e91c9b795725f4",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 2,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "287c51e5b1e0cdd3816ae3588109f25d3c36d4929d36397c5c24aab86f782c4b",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Clean alternating right/left marching steps in place facing lower right, static camera and size, no sparks or debris, smooth loop; 1280x720 24fps H.264 with AAC audio."
+    },
+    {
+      "operation_stem": "c8da9275",
+      "operation": null,
+      "date_utc": "2026-11-28T10:27:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Titan AA-Walker: Heavy lumbering marching steps of its massive mechanical legs. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the mech never turns, leans or steps toward the camera: its chest and feet keep facing the lower right of the frame, at the same place and size, from the first frame to the last. It marks time on the spot without travelling: short heavy steps, left, right, left, right, each foot lifting a little and stamping back down in the same footprint at an even pace, both arm-cannons hanging low at its sides. Nothing else appears in the frame. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "4a1d741d6ccc709ff493b93923c22317ce88e6bb166fc920f7cf7c076335c652",
+      "negative_prompt": "",
+      "start_image_sha256": "2e3076d43adda5c42ac569ecd172c7927107a755d2ee934ad9e91c9b795725f4",
+      "last_frame_sha256": "2e3076d43adda5c42ac569ecd172c7927107a755d2ee934ad9e91c9b795725f4",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 2,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "5dd1b10c2425cfd946429e0bee3c751e8dfa3e14e11a58292c1e5cee9aeb3b05",
+      "file_committed": true,
+      "verdict": "runner_up",
+      "reason": "Clean march in place facing lower right with static camera and smooth loop, though faint dust appears on one step and right leg lifts more than left."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with colossus_mech_idle.png pinned as both Start and End frames. Google Flow web UI does not expose negativePrompt or seed fields, and does not return an API operation resource name (8-char hex stem taken from Flow's downloaded filename). Verified H.264 1280x720 24/1 fps with AAC audio via ffprobe."
+}
