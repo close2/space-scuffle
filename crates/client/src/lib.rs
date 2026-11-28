@@ -74,8 +74,9 @@ pub use camera::{
     MAX_CAMERA_DISTANCE, MIN_CAMERA_DISTANCE,
 };
 pub use indicators::{
-    attach_bubble_indicators, setup_indicator_assets_system, update_indicators_system,
-    IndicatorAssets, SelectionRingMaterial, SelectionRingUniformGpu,
+    attach_bubble_indicators, setup_indicator_assets_system, update_glass_shadows_system,
+    update_indicators_system, GlassShadowMaterial, GlassShadowUniformGpu, IndicatorAssets,
+    SelectionRingMaterial, SelectionRingUniformGpu,
 };
 pub use lab_stage::{spawn_lab_stage, LabStageMarker};
 pub use lab_ui::{lab_ui_system, LabState, LabTab};
@@ -492,6 +493,7 @@ fn add_scene_plugins(app: &mut App) {
 fn add_material_and_feature_plugins(app: &mut App) {
     app.add_plugins(bubble_shader::BubbleDomeMaterialPlugin)
         .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
+        .add_plugins(MaterialPlugin::<GlassShadowMaterial>::default())
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
         .add_plugins(CombatFxPlugin)
         .add_plugins(effects::EffectsPlugin)
@@ -584,6 +586,7 @@ fn add_presentation_systems(app: &mut App) {
             (
                 camera_control_system,
                 update_indicators_system,
+                update_glass_shadows_system.after(effects::stance::present_stances),
                 update_projectiles_system.after(process_combat_events_system),
                 update_beams_system.after(process_combat_events_system),
                 update_melee_slashes_system.after(process_combat_events_system),
@@ -903,6 +906,7 @@ fn insert_headless_resources(app: &mut App) -> Result<(), String> {
     app.init_resource::<Assets<BubbleDomeMaterial>>();
     app.init_resource::<flipbook_clock::FlipbookClock>();
     app.init_resource::<Assets<SelectionRingMaterial>>();
+    app.init_resource::<Assets<GlassShadowMaterial>>();
     app.init_resource::<Assets<raised::MistPillarMaterial>>();
     app.init_resource::<raised::RaisedLooks>();
     app.init_resource::<raised::StrikePlanes>();
@@ -983,6 +987,7 @@ fn add_headless_systems(app: &mut App) {
         (
             camera_control_system,
             update_indicators_system,
+            update_glass_shadows_system,
             raised::update_pillars_system,
             update_projectiles_system,
             update_beams_system,

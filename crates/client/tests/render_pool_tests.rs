@@ -59,6 +59,7 @@ mod raised_fixture;
 use std::time::Duration;
 
 use battle_harness::{sim_position, Harness, LOCAL_PLAYER};
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::batching::NoAutomaticBatching;
 use client::battle_pipeline::session::BattleSession;
@@ -70,7 +71,8 @@ use client::effects::runtime::EffectRuntime;
 use client::effects::stance::StanceTrack;
 use client::flipbook_clock::FlipbookPhase;
 use client::indicators::{
-    AirShadowMarker, AirTetherMarker, GroundRingMarker, OverheadBarRootMarker, OverheadHpBarMarker,
+    AirShadowMarker, AirTetherMarker, GlassShadowMarker, GlassShadowMaterial,
+    GlassShadowUniformGpu, GroundRingMarker, OverheadBarRootMarker, OverheadHpBarMarker,
     OverheadShieldBarMarker, SelectionRingMaterial, SelectionRingUniformGpu,
 };
 use client::raised::{
@@ -183,6 +185,8 @@ struct Child {
     colour: Option<(Color, LinearRgba)>,
     /// A mist pillar material's uniform.
     pillar: Option<MistPillarUniformGpu>,
+    /// A glass-shadow decal material's uniform.
+    glass_shadow: Option<GlassShadowUniformGpu>,
 }
 
 /// The role of indicator entity `entity`.
@@ -200,6 +204,7 @@ fn role(world: &World, entity: Entity) -> &'static str {
         (std::any::TypeId::of::<OverheadShieldBarMarker>(), "shield"),
         (std::any::TypeId::of::<AirShadowMarker>(), "shadow"),
         (std::any::TypeId::of::<AirTetherMarker>(), "tether"),
+        (std::any::TypeId::of::<GlassShadowMarker>(), "glass_shadow"),
         (std::any::TypeId::of::<MistPillarColumnMarker>(), "pillar_column"),
         (std::any::TypeId::of::<MistPillarSheetMarker>(), "pillar_sheet"),
     ]
@@ -228,6 +233,15 @@ fn child(world: &World, entity: Entity) -> Child {
                 .expect("a pillar material")
                 .uniform
         });
+    let glass_shadow = world
+        .get::<MeshMaterial3d<GlassShadowMaterial>>(entity)
+        .map(|handle| {
+            world
+                .resource::<Assets<GlassShadowMaterial>>()
+                .get(&handle.0)
+                .expect("a glass-shadow material")
+                .uniform
+        });
     Child {
         role: role(world, entity),
         transform: *world.get::<Transform>(entity).expect("a transform"),
@@ -237,6 +251,7 @@ fn child(world: &World, entity: Entity) -> Child {
             .get::<MeshMaterial3d<StandardMaterial>>(entity)
             .map(|handle| colour(world, &handle.0)),
         pillar,
+        glass_shadow,
     }
 }
 
@@ -250,6 +265,7 @@ struct Drawn {
     visibility: Visibility,
     track: Option<StanceTrack>,
     unbatched: bool,
+    not_shadow_caster: bool,
     live: Option<LiveBattleBubble>,
     parked: bool,
     uniform: BubbleUniformGpu,
@@ -288,6 +304,7 @@ fn drawn(harness: &Harness, entity: Entity) -> Drawn {
         visibility: *world.get::<Visibility>(entity).expect("a visibility"),
         track: world.get::<StanceTrack>(entity).copied(),
         unbatched: world.get::<NoAutomaticBatching>(entity).is_some(),
+        not_shadow_caster: world.get::<NotShadowCaster>(entity).is_some(),
         live: world.get::<LiveBattleBubble>(entity).copied(),
         parked: world.get::<ParkedBattleBubble>(entity).is_some(),
         uniform: material.uniform,
@@ -459,6 +476,44 @@ fn an_air_bubble_reused_by_a_ground_unit_draws_as_a_fresh_one() {
 #[test]
 fn a_destroyed_structures_dome_reused_by_a_unit_draws_as_a_fresh_sphere() {
     assert_reuse_is_fresh(at_centre(script(Decoy::Dome, Arrival::Ground, 5)));
+}
+
+#[test]
+fn a_ground_unit_bubble_reused_by_a_structure_draws_as_a_fresh_dome() {
+    assert_reuse_is_fresh(at_centre(script(Decoy::Ground, Arrival::Dome, 5)));
+}
+
+#[test]
+fn c5_glass_shadow_and_not_shadow_caster_follow_shape_on_pool_reuse() {
+    // Dome -> UnitSphere: NotShadowCaster added, glass_shadow becomes Inherited.
+    let (reused_sphere, sphere_arrival, _, _) =
+        run_script(at_centre(script(Decoy::Dome, Arrival::Ground, 5)), false);
+    let sphere_drawn = drawn(&reused_sphere, entity_of(&reused_sphere, sphere_arrival));
+    assert!(
+        sphere_drawn.not_shadow_caster,
+        "UnitSphere must carry NotShadowCaster after Dome -> UnitSphere reuse"
+    );
+    let sphere_glass = sphere_drawn
+        .children
+        .iter()
+        .find(|c| c.role == "glass_shadow")
+        .expect("glass_shadow child on sphere");
+    assert_eq!(sphere_glass.visibility, Some(Visibility::Inherited));
+
+    // UnitSphere -> BuildingDome: NotShadowCaster removed, glass_shadow becomes Hidden.
+    let (reused_dome, dome_arrival, _, _) =
+        run_script(at_centre(script(Decoy::Ground, Arrival::Dome, 5)), false);
+    let dome_drawn = drawn(&reused_dome, entity_of(&reused_dome, dome_arrival));
+    assert!(
+        !dome_drawn.not_shadow_caster,
+        "BuildingDome must remove NotShadowCaster after UnitSphere -> BuildingDome reuse"
+    );
+    let dome_glass = dome_drawn
+        .children
+        .iter()
+        .find(|c| c.role == "glass_shadow")
+        .expect("glass_shadow child on dome");
+    assert_eq!(dome_glass.visibility, Some(Visibility::Hidden));
 }
 
 // --- R-4: picking and selection never see a parked entity --------------------------------------

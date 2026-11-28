@@ -129,6 +129,8 @@ pub enum Arrival {
     Ground,
     /// An air unit of the arrival's owner.
     Air,
+    /// A structure of the arrival's owner.
+    Dome,
 }
 
 /// One decoy and one arrival.
@@ -175,6 +177,7 @@ impl Script {
         match self.arrival {
             Arrival::Ground => kinds.ground[1],
             Arrival::Air => kinds.air,
+            Arrival::Dome => kinds.structure,
         }
     }
 
@@ -229,14 +232,27 @@ impl Script {
     /// Spawns the arrival at 60 % life, holding its position.
     pub fn arrive(&self, world: &mut SimWorld, kinds: &Kinds) -> EntityId {
         let kind = self.arrival_kind(kinds);
-        let id = world
-            .spawn_unit(kind, self.arrival_owner, self.arrival_at)
-            .expect("open ground at the arrival's place");
+        let id = if self.arrival == Arrival::Dome {
+            let (cx, cy) = world
+                .map
+                .world_to_cell(self.arrival_at)
+                .expect("the arrival's place is on the map");
+            (0..6)
+                .flat_map(|dx| (0..6).map(move |dy| (cx + dx, cy + dy)))
+                .find_map(|(x, y)| world.spawn_structure(kind, self.arrival_owner, x, y).ok())
+                .expect("open ground for a structure near the arrival's place")
+        } else {
+            world
+                .spawn_unit(kind, self.arrival_owner, self.arrival_at)
+                .expect("open ground at the arrival's place")
+        };
         let max_hp = world.catalog.get(kind).expect("the arrival kind").max_hp;
         let unit = world.entities.get_mut(&id).expect("the arrival");
         unit.hp = max_hp * SimScalar::from_num(0.6);
-        unit.issue_order(UnitOrder::HoldPosition, false)
-            .expect("a hold order");
+        if self.arrival != Arrival::Dome {
+            unit.issue_order(UnitOrder::HoldPosition, false)
+                .expect("a hold order");
+        }
         id
     }
 }

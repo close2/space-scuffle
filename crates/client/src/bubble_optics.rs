@@ -339,6 +339,17 @@ fn load_style(
     }
 }
 
+/// Returns the next [`GlassStyleGpu`] to upload to [`GLASS_STYLE_BUFFER`] if `film` differs from
+/// `uploaded`, leaving `uploaded` unchanged until the GPU buffer write succeeds.
+#[must_use]
+pub fn pending_glass_style_upload(
+    uploaded: Option<GlassStyleGpu>,
+    film: &FilmOptics,
+) -> Option<GlassStyleGpu> {
+    let next = GlassStyleGpu::from(film);
+    (uploaded != Some(next)).then_some(next)
+}
+
 /// Writes [`GlassStyleGpu`] into [`GLASS_STYLE_BUFFER`] once at load and on hot reload.
 // PERFORMANCE RATIONALE:
 // Why: Modifying the `ShaderStorageBuffer` asset would recreate the GPU buffer and invalidate every
@@ -359,10 +370,9 @@ fn upload_glass_style_system(
     let Some(style) = style.as_ref() else {
         return;
     };
-    let next = GlassStyleGpu::from(&style.film);
-    if *uploaded == Some(next) {
+    let Some(next) = pending_glass_style_upload(*uploaded, &style.film) else {
         return;
-    }
+    };
     let Some(gpu) = buffers.get(GLASS_STYLE_BUFFER.id()) else {
         return;
     };

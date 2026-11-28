@@ -1210,6 +1210,7 @@ fn init_common_app_resources(app: &mut App, guard: Option<RaisedTempRoot>) {
         .init_asset::<StandardMaterial>()
         .init_asset::<client::BubbleDomeMaterial>()
         .init_asset::<client::SelectionRingMaterial>()
+        .init_asset::<client::indicators::GlassShadowMaterial>()
         .init_asset::<client::raised::MistPillarMaterial>()
         .init_resource::<client::raised::RaisedLooks>()
         .init_resource::<client::raised::StrikePlanes>()
@@ -1297,6 +1298,7 @@ fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>>
                 client::flipbook_clock::update_flipbook_clock_system,
                 client::sync_live_battle_system,
                 publish_combat_events,
+                client::indicators::update_glass_shadows_system,
                 client::raised::update_pillars_system,
             )
                 .chain(),

@@ -45,8 +45,8 @@ use client::bubble_shader::{
 };
 use client::camera::RtsCamera;
 use client::indicators::{
-    AirShadowMarker, AirTetherMarker, GroundRingMarker, SelectionRingMaterial,
-    SelectionRingUniformGpu,
+    AirShadowMarker, AirTetherMarker, GlassShadowMaterial, GlassShadowUniformGpu,
+    GroundRingMarker, SelectionRingMaterial, SelectionRingUniformGpu,
 };
 use client::raised::MistPillarUniformGpu;
 use client::resolve_assets_dir;
@@ -106,6 +106,7 @@ fn test_every_shipped_shader_composes_and_validates_in_every_variant() {
         "bubble_dome.wgsl",
         "bubble_shadow.wgsl",
         "combat_fx.wgsl",
+        "glass_shadow.wgsl",
         "mist_pillar.wgsl",
         "selection_ring.wgsl",
         "smog_volume.wgsl",
@@ -289,6 +290,23 @@ fn test_mist_pillar_and_shell_uniform_naga_reflection() {
         ("ShellUniform".to_owned(), size_of::<ShellUniformGpu>())
     );
     let _ = shadow_shader.entry_point(ShaderStage::Vertex, "vertex");
+
+    let glass_shadow_shader = production_module("glass_shadow.wgsl");
+    assert_eq!(
+        glass_shadow_shader.uniform_struct_at(2, 0),
+        (
+            "GlassShadowUniform".to_owned(),
+            size_of::<GlassShadowUniformGpu>()
+        )
+    );
+    assert_eq!(size_of::<GlassShadowUniformGpu>(), 16);
+    assert_eq!(align_of::<GlassShadowUniformGpu>(), 16);
+    let _ = glass_shadow_shader.entry_point(ShaderStage::Fragment, "fragment");
+    let glass_shadow_mat = GlassShadowMaterial {
+        uniform: GlassShadowUniformGpu::default(),
+    };
+    assert_eq!(glass_shadow_mat.alpha_mode(), AlphaMode::Premultiplied);
+    assert!(glass_shadow_mat.depth_bias() < -5.0);
 }
 
 /// A Rust flag that no fragment code reads is a material option with no visual effect.
