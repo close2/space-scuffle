@@ -746,3 +746,18 @@ package has landed; (c) if you prefer to keep movement untouched.
 
 ## Answer
 ```
+
+## Amendment 1 (orchestrator, 2026-11-28): WP2's order after the movement redesign ended
+
+- **§8 order 2 is met.** Wall clearance WP1 merged (`edbac56b`). The contact-layer acceptance package will not land:
+  the owner's stop rule closed Q0143 and Q0147 as (a), so `Solver` stays shipped (evidence
+  `docs/evidence/2026-12-02-contact-layer-acceptance.md` §5). WP0 and WP1 merged at `1c0f922c`. WP2 builds now,
+  against the shipped `Solver`.
+- **§8's "verify C′'s terrain rule"** is withdrawn: C′ does not ship. The latent `Gated` and `Legacy` pipeline values
+  keep their tests green and are reported, not judged.
+- **Ordering with movement work on `Solver`.** Per `2026-12-03-movement-work-on-solver` WP-W2 (§8.3 of this plan),
+  diagonal WP2 goes before WP-W2. Its census hands WP-W2 the list of measured worlds it moved.
+- **Schema:** the next free at merge (main 63; `transport-load` holds 64 and missiles the next after it). WP2 marks
+  its number provisional.
+- **Q0146 (b)** (clip convex cliff corners in the simulation) stays a separate package after WP2. WP2 does not build
+  it.
