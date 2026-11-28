@@ -2289,6 +2289,11 @@ mod tests {
             .flatten()
             .flat_map(|weapon| weapon.missile_movers.iter().cloned())
             .filter(steers)
+            // Each is the scratch weapon's only mover, so it admits every distance.
+            .map(|mover| MissileMover {
+                up_to_range: None,
+                ..mover
+            })
             .collect();
         movers.extend([
             MissileMover {
