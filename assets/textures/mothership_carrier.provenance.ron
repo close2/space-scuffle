@@ -1,13 +1,13 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "mothership_carrier",
-    atlas_sha256: "fd3b7e30b27465027adf80780de3640bd79b964949d6a58922a858859f670d69",
+    atlas_sha256: "1d6b2cb6ef823beff7e5b457e0d4a52c02b04c12e4edcd1b2fe4ce4316af865e",
     manifest_sha256: "53e3e1218a27f5a43dac21a18584e4679f90f8f9516a548a42bd7b50507d96a9",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 10,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -32,6 +32,12 @@
                 scale_permille: 0,
                 crossfade_frames: 2,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Skipped(
+                    reason: "backdrop residual RMS 0.0438 exceeds quality_max_rms 0.0350",
+                ),
+            )),
         ),
         Walk: (
             clip: "mothership_carrier_walk.mp4",
@@ -52,6 +58,12 @@
                 scale_permille: 0,
                 crossfade_frames: 2,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Skipped(
+                    reason: "backdrop residual RMS 0.0439 exceeds quality_max_rms 0.0350",
+                ),
+            )),
         ),
         Attack: (
             clip: "mothership_carrier_attack.mp4",
@@ -67,6 +79,12 @@
                 ledger_line: 1599,
             ),
             bar_rgb: Some((31, 37, 48)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Skipped(
+                    reason: "backdrop residual RMS 0.0496 exceeds quality_max_rms 0.0350",
+                ),
+            )),
         ),
     },
 )

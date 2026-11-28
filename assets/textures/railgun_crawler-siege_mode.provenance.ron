@@ -1,13 +1,13 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "railgun_crawler-siege_mode",
-    atlas_sha256: "f957019a36c13fb7450319a2708776e46856fcd26ff69a503ecc5ac6e6e14218",
+    atlas_sha256: "c4794b9b1e545a379d9fc4db46293a90113540fcaa24766c64bdbdfe061f9cdd",
     manifest_sha256: "420e192db129992447355fa2905d09b9513a15259328bd2349444d22c3f64355",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 8,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: ReframedLetterbox(
             feather_permille: 30,
             scale_permille: 700,
@@ -38,6 +38,13 @@
                 scale_permille: 0,
                 crossfade_frames: 0,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 8,
+                    coverage_permille: 896,
+                ),
+            )),
         ),
         Attack: (
             clip: "railgun_crawler-siege_mode_attack.mp4",
@@ -53,6 +60,13 @@
                 ledger_line: 1414,
             ),
             bar_rgb: Some((60, 67, 88)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 14,
+                    coverage_permille: 892,
+                ),
+            )),
         ),
     },
     morphs: {
@@ -70,6 +84,13 @@
                 ledger_line: 1394,
             ),
             bar_rgb: Some((60, 67, 88)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 9,
+                    coverage_permille: 905,
+                ),
+            )),
         ),
         Leave: (
             clip: "railgun_crawler-siege_mode_leave.mp4",
@@ -85,6 +106,13 @@
                 ledger_line: 1410,
             ),
             bar_rgb: Some((59, 66, 87)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 8,
+                    coverage_permille: 903,
+                ),
+            )),
         ),
     },
 )

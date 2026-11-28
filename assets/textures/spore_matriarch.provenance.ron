@@ -1,13 +1,13 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "spore_matriarch",
-    atlas_sha256: "22ac54293e6985f505a2152c4a95d7c313b185ef218246987653e61d87580f7e",
+    atlas_sha256: "3993da93a11193fd2c10e8f4d496e2efb03f7f4a114af3585f000a3b3a01c787",
     manifest_sha256: "fe03bba29dd9c7f48fe22d983a83efd85700132ab0d0a0f2c4da5a481e896882",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 10,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -32,6 +32,13 @@
                 scale_permille: 0,
                 crossfade_frames: 2,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 1,
+                    coverage_permille: 959,
+                ),
+            )),
         ),
         Walk: (
             clip: "spore_matriarch_walk.mp4",
@@ -52,6 +59,13 @@
                 scale_permille: 0,
                 crossfade_frames: 2,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 1,
+                    coverage_permille: 960,
+                ),
+            )),
         ),
         Attack: (
             clip: "spore_matriarch_attack.mp4",
@@ -67,6 +81,13 @@
                 ledger_line: 1528,
             ),
             bar_rgb: Some((40, 44, 62)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 2,
+                    coverage_permille: 962,
+                ),
+            )),
         ),
     },
 )

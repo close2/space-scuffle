@@ -1,13 +1,14 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "pulse_bot",
-    atlas_sha256: "5e92b7c63cb3a066a66ab8b9fa2cf4dced3eca882922ecfb97c0d336abb4f93c",
-    manifest_sha256: "6e9ffa06bc07d4319ec0eb23ddcb368ed94d46e29b516af42e832a4f89f1406d",
+    atlas_sha256: "5b4b23df11a3f4b829ddf548fe23999be0098f0a9a63eead15857fde2ae1fe76",
+    manifest_sha256: "93a6e6b87396bb62c3529bf9c227f99078b898d2dd2f37afb66cdac52596ad47",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 10,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+        framing: CenterCrop,
     ),
     states: {
         Idle: (
@@ -18,6 +19,14 @@
             origin: LegacyVeo(
                 commit: "3d9a9c4428803292e470bb339454c892566dd44f",
             ),
+            bar_rgb: None,
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 12,
+                    coverage_permille: 840,
+                ),
+            )),
         ),
         Walk: (
             clip: "pulse_bot_walk.mp4",
@@ -27,6 +36,14 @@
             origin: LegacyVeo(
                 commit: "3d9a9c4428803292e470bb339454c892566dd44f",
             ),
+            bar_rgb: None,
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 15,
+                    coverage_permille: 813,
+                ),
+            )),
         ),
         Attack: (
             clip: "pulse_bot_attack.mp4",
@@ -36,6 +53,14 @@
             origin: LegacyVeo(
                 commit: "3d9a9c4428803292e470bb339454c892566dd44f",
             ),
+            bar_rgb: None,
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 27,
+                    coverage_permille: 840,
+                ),
+            )),
         ),
     },
 )

@@ -1,13 +1,13 @@
 (
-    format_version: 1,
+    format_version: 2,
     name: "shock_golem",
-    atlas_sha256: "23f1a86bd5c7ce30878d1b7c9e8248f9ffc388d7a731ee4b3c7257f512d2e38b",
+    atlas_sha256: "60488f06347528c1196ee9dac398fa916164fee08a3ebbdb932c76e7fabeb193",
     manifest_sha256: "756e686246ff786610e446c981e8d928dbe81dfb57563ac75494dadbfff505e9",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 10,
-        ffmpeg_version: "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -32,6 +32,13 @@
                 scale_permille: 0,
                 crossfade_frames: 2,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 2,
+                    coverage_permille: 903,
+                ),
+            )),
         ),
         Walk: (
             clip: "shock_golem_walk.mp4",
@@ -52,6 +59,13 @@
                 scale_permille: 0,
                 crossfade_frames: 0,
             )),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 2,
+                    coverage_permille: 905,
+                ),
+            )),
         ),
         Attack: (
             clip: "shock_golem_attack.mp4",
@@ -67,6 +81,13 @@
                 ledger_line: 271,
             ),
             bar_rgb: Some((41, 41, 56)),
+            matte: Some((
+                params_sha256: "6bf96b3b136edc08ce4362eea4da0563d94a9bf5739db45718f132d73816140b",
+                outcome: Matted(
+                    quality_rms_milli: 13,
+                    coverage_permille: 887,
+                ),
+            )),
         ),
     },
 )

@@ -52,6 +52,7 @@ use asset_baker::ffmpeg_importer::{frames_per_state, FrameSpec, DEFAULT_FFPROBE_
 use asset_baker::framing::{BakeFraming, DEFAULT_UNIT_FPS, DEFAULT_UNIT_FRAME_SIZE};
 use asset_baker::ledger::{self, Ledger, LedgerHistory};
 use asset_baker::media_audit::MediaAuditStatus;
+use asset_baker::mode_media::{ModeAtlasId, MODE_ATLAS_SEPARATOR};
 use asset_baker::prompts::{atlas_loops, check_pin, SeamRepair};
 use asset_baker::provenance;
 use asset_baker::veo_plan::{parse_state, published_states, resolve_keyframe, state_slug, VeoDirs};
@@ -427,6 +428,32 @@ enum Commands {
     /// their import into the ledger and the installation of pins.
     #[command(flatten)]
     Handins(handin_cli::HandinCommand),
+
+    /// Re-bakes atlases that already have a `.provenance.ron` record, preserving framing, frame
+    /// budget, origins, and prior seam-repair settings while applying `media_style.ron` mattes.
+    #[command(name = "rebake-provenance")]
+    RebakeProvenance(RebakeArgs),
+}
+
+/// Arguments of `rebake-provenance`.
+#[derive(Args, Debug)]
+struct RebakeArgs {
+    /// Directory containing existing `<atlas>.provenance.ron` files (default:
+    /// `<assets>/textures`).
+    #[arg(long)]
+    provenance_dir: Option<PathBuf>,
+
+    /// Directory of source clips (default: `<assets>/videos`).
+    #[arg(long)]
+    videos_dir: Option<PathBuf>,
+
+    /// Target output directory for re-baked atlases (default: `<assets>/textures`).
+    #[arg(short, long)]
+    output_dir: Option<PathBuf>,
+
+    /// Restrict to these exact atlas names (repeatable); default: every `*.provenance.ron`.
+    #[arg(long = "atlas")]
+    atlases: Vec<String>,
 }
 
 /// Result of a subcommand; any error ends the process with a nonzero status.
@@ -556,6 +583,7 @@ fn run(cli: Cli) -> RunResult {
         Commands::Effects(command) => effect_cli::run(assets, command),
         Commands::Modes(command) => mode_cli::run(assets, command),
         Commands::Handins(command) => handin_cli::run(assets, command),
+        Commands::RebakeProvenance(args) => run_rebake_provenance(assets, &args),
     }
 }
 
@@ -1588,4 +1616,120 @@ fn run_bake_terrain_theme(
             Err(Box::new(err))
         }
     }
+}
+
+/// Resolves per-state `scale_lock` flags from `style` for `prior` (`loops` for identity atlases,
+/// `modes` for mode atlases).
+fn scale_locks_for_provenance(
+    style: &MediaStyle,
+    prior: &provenance::MediaProvenance,
+) -> BTreeMap<AnimState, bool> {
+    let mut locks = BTreeMap::new();
+    let is_mode = !prior.morphs.is_empty() || prior.bake.reframe.is_some();
+    if is_mode {
+        if let Some((slug, stance)) = prior.name.split_once(MODE_ATLAS_SEPARATOR) {
+            if let Some(spec) = style.modes.spec(ModeAtlasId { slug, stance }) {
+                for (state, loop_spec) in &spec.loops {
+                    if let Some(seam) = loop_spec.seam {
+                        locks.insert(*state, seam.scale_lock);
+                    }
+                }
+            }
+        }
+    } else {
+        for state in prior.states.keys() {
+            if let Some(seam) = style
+                .loops
+                .spec_for(&prior.name, *state)
+                .and_then(|spec| spec.seam)
+            {
+                locks.insert(*state, seam.scale_lock);
+            }
+        }
+    }
+    locks
+}
+
+fn print_slice_matte(label: &str, matte: Option<&provenance::MatteRecord>) {
+    let Some(matte) = matte else {
+        return;
+    };
+    match &matte.outcome {
+        provenance::MatteOutcome::Matted {
+            quality_rms_milli,
+            coverage_permille,
+        } => println!(
+            "    {label}: matted rms={quality_rms_milli} milli, coverage={coverage_permille} permille"
+        ),
+        provenance::MatteOutcome::Skipped { reason } => {
+            println!("    {label}: SKIPPED ({reason})");
+        }
+    }
+}
+
+/// `rebake-provenance`: re-bakes every provenance-recorded atlas preserving original framing,
+/// budget, origins, and seam-repair settings while applying the matte stage.
+fn run_rebake_provenance(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
+    let root = asset_baker::resolve_assets_root(assets)?;
+    let catalog = asset_baker::load_catalogs(&root)?.units;
+    let style = MediaStyle::load_for_catalog(&root, &catalog)?;
+    let prov_dir = args
+        .provenance_dir
+        .as_deref()
+        .map_or_else(|| root.join("textures"), Path::to_path_buf);
+    let vid_dir = args
+        .videos_dir
+        .as_deref()
+        .map_or_else(|| root.join("videos"), Path::to_path_buf);
+    let out_dir = args
+        .output_dir
+        .as_deref()
+        .map_or_else(|| root.join("textures"), Path::to_path_buf);
+
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&prov_dir)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".provenance.ron"))
+        })
+        .collect();
+    paths.sort();
+
+    let filter_set: std::collections::BTreeSet<&str> =
+        args.atlases.iter().map(String::as_str).collect();
+    let mut baked = 0_usize;
+    for path in paths {
+        let prior = provenance::MediaProvenance::load(&path)?;
+        if !filter_set.is_empty() && !filter_set.contains(prior.name.as_str()) {
+            continue;
+        }
+        println!("==> Re-baking '{}' ({})...", prior.name, prior.bake.framing);
+        let locks = scale_locks_for_provenance(&style, &prior);
+        let record = provenance::rebake_from_provenance(
+            &prior,
+            &vid_dir,
+            &out_dir,
+            &locks,
+            &style.matte,
+        )?;
+        for (state, entry) in &record.states {
+            print_slice_matte(state_slug(*state), entry.matte.as_ref());
+        }
+        for (morph, entry) in &record.morphs {
+            print_slice_matte(morph.stem(), entry.matte.as_ref());
+        }
+        baked += 1;
+    }
+    if !filter_set.is_empty() && baked != filter_set.len() {
+        return Err(format!(
+            "requested {} atlas(es) but matched {baked} provenance file(s) in '{}'",
+            filter_set.len(),
+            prov_dir.display()
+        )
+        .into());
+    }
+    println!("==> Re-baked {baked} provenance atlas(es) into '{}'.", out_dir.display());
+    Ok(())
 }
