@@ -29,6 +29,7 @@
 
 use crate::bubble_shader::BubbleInstance;
 use crate::lab_ui::LabState;
+use crate::raised::RaisedLooks;
 use crate::render_pool::ParkedBattleBubble;
 use crate::scene_controller::LiveBattleBubble;
 use bevy::ecs::system::SystemParam;
@@ -247,6 +248,24 @@ const SHIELD_BAR_REST: Transform = Transform::from_xyz(0.0, -0.035, 0.01);
 /// Breathing pulse of the selection reticle.
 const RING_PULSE_SPEED: f32 = 5.0;
 
+/// Local Y offset of a selection reticle plane relative to its parent bubble's centre.
+///
+/// Non-raised records keep their existing fixed offsets (`0.02` for domes, `-0.98` for spheres);
+/// raised records place the ring on the ground under the pillar foot (`ground_z + SHADOW_LIFT`).
+fn ring_y_offset(instance: &BubbleRenderInstance, looks: Option<&RaisedLooks>) -> f32 {
+    let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
+    if is_dome {
+        return 0.02;
+    }
+    if looks.is_some_and(|looks| looks.is_raised(instance.unit_type)) {
+        let radius = instance.radius.max(f32::MIN_POSITIVE);
+        let span = (instance.world_pos[2] - instance.ground_z) + radius - SHADOW_LIFT;
+        -span / radius
+    } else {
+        -0.98
+    }
+}
+
 /// Where the air shadow and tether of one bubble are drawn, and whether: a pure function of its
 /// record, written at arrival ([`IndicatorPose::of`]) and every frame after
 /// ([`update_indicators_system`]). Transforms are relative to the bubble, whose transform the live
@@ -258,12 +277,14 @@ pub struct AirPose {
     pub shadow: Transform,
     /// The tether line: from the bubble's centre down to the shadow.
     pub tether: Transform,
-    /// Shown while the record is more than `AIRBORNE_HEIGHT` above its ground.
-    pub air: Visibility,
+    /// Visibility of the ground shadow disc: shown while airborne or raised.
+    pub shadow_visibility: Visibility,
+    /// Visibility of the vertical tether line: shown while airborne and not raised.
+    pub tether_visibility: Visibility,
 }
 
 impl AirPose {
-    /// The air pose of `instance`. Pure.
+    /// The air pose of `instance`, accounting for `looks` when present. Pure.
     ///
     /// With `r` the drawn radius, `lift` the bubble centre's height above the record's altitude
     /// and `h` that altitude above `ground_z` (world units), the shadow lies
@@ -272,10 +293,12 @@ impl AirPose {
     /// The tether is centred halfway and `span` long. Sizes (the disc's width, the line's
     /// thickness) keep their scale against `max(r, MIN_INDICATOR_RADIUS)`. A tether shorter than
     /// `SHADOW_LIFT` (a dome on the ground, whose air indicators are hidden) keeps that length, so
-    /// no scale collapses to zero.
+    /// no scale collapses to zero. For a raised unit (`looks` lookup), the shadow stays visible
+    /// on the ground while the tether is hidden because the mist pillar is the visual link.
     #[must_use]
-    pub fn of(instance: &BubbleRenderInstance) -> Self {
+    pub fn of(instance: &BubbleRenderInstance, looks: Option<&RaisedLooks>) -> Self {
         let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
+        let raised = looks.is_some_and(|looks| looks.is_raised(instance.unit_type));
         let radius = instance.radius.max(f32::MIN_POSITIVE);
         let lift = if is_dome { 0.0 } else { radius };
         let height = instance.world_pos[2] - instance.ground_z;
@@ -286,16 +309,23 @@ impl AirPose {
             span
         };
         let size = 1.0 / radius.max(MIN_INDICATOR_RADIUS);
+        let shadow_visibility = if raised || height > AIRBORNE_HEIGHT {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        let tether_visibility = if !raised && height > AIRBORNE_HEIGHT {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
         Self {
             shadow: Transform::from_xyz(0.0, -span / radius, 0.0)
                 .with_scale(Vec3::new(size, 1.0, size)),
             tether: Transform::from_xyz(0.0, -tether_span / (2.0 * radius), 0.0)
                 .with_scale(Vec3::new(size, tether_span / radius, size)),
-            air: if height > AIRBORNE_HEIGHT {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            },
+            shadow_visibility,
+            tether_visibility,
         }
     }
 }
@@ -322,8 +352,10 @@ pub struct IndicatorPose {
     pub shadow: Transform,
     /// The air tether line ([`AirPose::tether`]).
     pub tether: Transform,
-    /// Visibility of the air shadow and tether ([`AirPose::air`]).
-    pub air: Visibility,
+    /// Visibility of the air shadow disc ([`AirPose::shadow_visibility`]).
+    pub shadow_visibility: Visibility,
+    /// Visibility of the air tether line ([`AirPose::tether_visibility`]).
+    pub tether_visibility: Visibility,
     /// The owner's colour, of the tether's team material.
     pub team_color: Color,
 }
@@ -334,15 +366,15 @@ impl IndicatorPose {
     pub fn of(
         instance: &BubbleRenderInstance,
         style: crate::player_presentation::PlayerStyle,
+        looks: Option<&RaisedLooks>,
     ) -> Self {
-        let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
-        let ground_y_offset = if is_dome { 0.02 } else { -0.98 };
+        let ground_y_offset = ring_y_offset(instance, looks);
         let selection = if instance.selected {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
-        let air = AirPose::of(instance);
+        let air = AirPose::of(instance, looks);
         let inv_r = 1.0 / instance.radius.max(MIN_INDICATOR_RADIUS);
         Self {
             ring: Transform::from_xyz(0.0, ground_y_offset, 0.0)
@@ -360,7 +392,8 @@ impl IndicatorPose {
             shield_bar: SHIELD_BAR_REST,
             shadow: air.shadow,
             tether: air.tether,
-            air: air.air,
+            shadow_visibility: air.shadow_visibility,
+            tether_visibility: air.tether_visibility,
             team_color: style.color(),
         }
     }
@@ -378,10 +411,6 @@ fn team_material(color: Color) -> StandardMaterial {
 
 /// Spawns indicator child entities (SDF selection reticle plane, overhead HP/Shield bar, air
 /// shadow and tether) under a bubble entity, placed by [`IndicatorPose::of`].
-// PERFORMANCE RATIONALE:
-// Why: A render pool can reuse any parked bubble only if all bubbles have the same children.
-// What: Every bubble carries the air shadow and tether, hidden on the ground.
-// Trade-off: Two hidden entities and two retained materials per ground bubble.
 pub fn attach_bubble_indicators(
     commands: &mut Commands<'_, '_>,
     parent: Entity,
@@ -391,7 +420,40 @@ pub fn attach_bubble_indicators(
     ring_materials: &mut Assets<SelectionRingMaterial>,
     style: crate::player_presentation::PlayerStyle,
 ) {
-    let pose = IndicatorPose::of(instance, style);
+    attach_bubble_indicators_with_looks(
+        commands,
+        parent,
+        instance,
+        assets,
+        materials,
+        ring_materials,
+        style,
+        None,
+    );
+}
+
+/// Spawns indicator child entities under a bubble entity with optional [`RaisedLooks`] metadata
+/// for raised-body ring and tether suppression.
+// PERFORMANCE RATIONALE:
+// Why: A render pool can reuse any parked bubble only if all bubbles have the same children.
+// What: Every bubble carries the air shadow and tether, hidden on the ground (and tether hidden
+//       for raised units).
+// Trade-off: Two hidden entities and two retained materials per ground bubble.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches attach_bubble_indicators plus optional RaisedLooks"
+)]
+pub fn attach_bubble_indicators_with_looks(
+    commands: &mut Commands<'_, '_>,
+    parent: Entity,
+    instance: &BubbleRenderInstance,
+    assets: &IndicatorAssets,
+    materials: &mut Assets<StandardMaterial>,
+    ring_materials: &mut Assets<SelectionRingMaterial>,
+    style: crate::player_presentation::PlayerStyle,
+    looks: Option<&RaisedLooks>,
+) {
+    let pose = IndicatorPose::of(instance, style, looks);
     let team_mat = materials.add(team_material(pose.team_color));
     let shadow_mat = materials.add(StandardMaterial {
         base_color: Color::srgba(0.0, 0.0, 0.0, 0.6),
@@ -439,19 +501,19 @@ pub fn attach_bubble_indicators(
                 ));
             });
 
-        // 3. Air Drop Shadow & Tether Line, hidden unless airborne
+        // 3. Air Drop Shadow & Tether Line, hidden unless airborne (tether hidden for raised)
         builder.spawn((
             Mesh3d(assets.shadow_disc_mesh.clone()),
             MeshMaterial3d(shadow_mat),
             pose.shadow,
-            pose.air,
+            pose.shadow_visibility,
             AirShadowMarker,
         ));
         builder.spawn((
             Mesh3d(assets.tether_line_mesh.clone()),
             MeshMaterial3d(team_mat),
             pose.tether,
-            pose.air,
+            pose.tether_visibility,
             AirTetherMarker,
         ));
     });
@@ -514,9 +576,9 @@ impl IndicatorWriter<'_, '_> {
                 } else if is_bar {
                     (pose.bar_root, pose.selection)
                 } else if is_shadow {
-                    (pose.shadow, pose.air)
+                    (pose.shadow, pose.shadow_visibility)
                 } else if is_tether {
-                    (pose.tether, pose.air)
+                    (pose.tether, pose.tether_visibility)
                 } else {
                     continue;
                 };
@@ -673,15 +735,20 @@ type AirParts<'w, 's> = Query<
 // that follow the record with no change-detection noise.
 fn follow_air_pose(
     instance: &BubbleRenderInstance,
+    looks: Option<&RaisedLooks>,
     children: &Children,
     air: &mut AirParts<'_, '_>,
 ) {
-    let pose = AirPose::of(instance);
+    let pose = AirPose::of(instance, looks);
     for &child in children {
         if let Ok((mut transform, mut visibility, is_shadow)) = air.get_mut(child) {
-            let target = if is_shadow { pose.shadow } else { pose.tether };
+            let (target, shown) = if is_shadow {
+                (pose.shadow, pose.shadow_visibility)
+            } else {
+                (pose.tether, pose.tether_visibility)
+            };
             set_if_neq(&mut transform, target);
-            set_if_neq(&mut visibility, pose.air);
+            set_if_neq(&mut visibility, shown);
         }
     }
 }
@@ -761,19 +828,25 @@ pub fn update_indicators_system(
         (With<AirTetherMarker>, Without<OverheadHpBarMarker>),
     >,
     lab_state: Option<Res<'_, LabState>>,
+    raised_looks: Option<Res<'_, RaisedLooks>>,
     assets: Res<'_, IndicatorAssets>,
     instance_query: Query<'_, '_, (&BubbleInstance, &Children), Without<ParkedBattleBubble>>,
     mut ring_materials: ResMut<'_, Assets<SelectionRingMaterial>>,
     mut ring_query: Query<
         '_,
         '_,
-        (&MeshMaterial3d<SelectionRingMaterial>, &mut Visibility),
+        (
+            &MeshMaterial3d<SelectionRingMaterial>,
+            &mut Visibility,
+            &mut Transform,
+        ),
         With<GroundRingMarker>,
     >,
     mut bars: OverheadBarParts<'_, '_>,
     mut air: AirParts<'_, '_>,
 ) {
     let opt_brackets = lab_state.as_ref().is_none_or(|s| s.opt_selection_brackets);
+    let looks = raised_looks.as_deref();
 
     for (instance_wrapper, children) in instance_query.iter() {
         let instance = &instance_wrapper.0;
@@ -790,6 +863,7 @@ pub fn update_indicators_system(
         } else {
             Visibility::Hidden
         };
+        let target_ring_y = ring_y_offset(instance, looks);
 
         for &child in children {
             if let Ok(handle) = tether_query.get(child) {
@@ -802,10 +876,13 @@ pub fn update_indicators_system(
                     }
                 }
             }
-            // 1. Update Holographic Ground Reticle Uniform & Visibility
-            if let Ok((ring_mat_handle, mut ring_vis)) = ring_query.get_mut(child) {
+            // 1. Update Holographic Ground Reticle Transform, Uniform & Visibility
+            if let Ok((ring_mat_handle, mut ring_vis, mut ring_tf)) = ring_query.get_mut(child) {
                 if *ring_vis != selection_vis {
                     *ring_vis = selection_vis;
+                }
+                if (ring_tf.translation.y - target_ring_y).abs() > 1e-6 {
+                    ring_tf.translation.y = target_ring_y;
                 }
                 if let Some(mat) = ring_materials.get(&ring_mat_handle.0) {
                     let target_is_selected = u32::from(is_selected);
@@ -825,7 +902,7 @@ pub fn update_indicators_system(
         }
 
         // 3. The air shadow and tether follow the record's ground and altitude.
-        follow_air_pose(instance, children, &mut air);
+        follow_air_pose(instance, looks, children, &mut air);
     }
 }
 
@@ -919,7 +996,7 @@ mod tests {
                     for ground_z in [0.0, 3.0, 6.0] {
                         let instance = record(shape, radius, height, ground_z);
                         let parent = parent_of(&instance);
-                        let pose = IndicatorPose::of(&instance, style());
+                        let pose = IndicatorPose::of(&instance, style(), None);
                         let shadow = parent.mul_transform(pose.shadow);
                         let tether = parent.mul_transform(pose.tether);
                         let half = 0.5 * TETHER_MESH_HEIGHT * tether.scale.y;
@@ -941,9 +1018,14 @@ mod tests {
                                 parent.translation.y, shadow.translation.y
                             ));
                         }
-                        let shown = pose.air != Visibility::Hidden;
-                        if shown != (height > AIRBORNE_HEIGHT) {
-                            failures.push(format!("{case}: air indicators shown = {shown}"));
+                        let shadow_shown = pose.shadow_visibility != Visibility::Hidden;
+                        let tether_shown = pose.tether_visibility != Visibility::Hidden;
+                        if shadow_shown != (height > AIRBORNE_HEIGHT)
+                            || tether_shown != (height > AIRBORNE_HEIGHT)
+                        {
+                            failures.push(format!(
+                                "{case}: air indicators shadow={shadow_shown}, tether={tether_shown}"
+                            ));
                         }
                         for scale in [pose.shadow.scale, pose.tether.scale] {
                             if scale.cmpeq(Vec3::ZERO).any() {
@@ -965,5 +1047,75 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
+    }
+
+    #[test]
+    fn u8_raised_indicator_pose_puts_ring_and_shadow_on_ground_hides_tether_and_keeps_bar() {
+        use crate::raised::RaisedLook;
+        use sim_core::catalog::{MuzzleLook, PillarLook, RaisedBody};
+        use sim_types::SimScalar;
+
+        let raised_type = UnitTypeId(28);
+        let non_raised_type = UnitTypeId(1);
+        let body = RaisedBody {
+            hover_height: SimScalar::from_num(3.0),
+            glide_radius: SimScalar::from_num(1.6),
+            pillar: PillarLook {
+                top_radius: SimScalar::from_num(1.0),
+                foot_radius: SimScalar::from_num(0.85),
+                spread: SimScalar::from_num(1.45),
+                flow_speed: SimScalar::from_num(1.8),
+                density: SimScalar::from_num(1.2),
+                noise_scale: SimScalar::from_num(3.7),
+                lean_seconds: SimScalar::from_num(0.35),
+                lean_limit: SimScalar::from_num(0.8),
+                ripple_speed: SimScalar::from_num(7.5),
+            },
+            muzzle: MuzzleLook {
+                drop: SimScalar::from_num(0.8),
+                reach: SimScalar::from_num(0.35),
+            },
+        };
+        let looks = RaisedLooks::from_entries([(raised_type, RaisedLook::from_body(body, 1.0))]);
+
+        // Raised record on a cliff transition where body_ground differs from ground_z.
+        let mut raised = record(ShapeKind::UnitSphere, 1.0, 0.3, 3.0);
+        raised.unit_type = raised_type;
+        raised.world_pos[2] = 3.5; // e.g. body_ground 1.5 + hover 3.0 - radius 1.0
+        raised.selected = true;
+        let parent = parent_of(&raised);
+        let pose = IndicatorPose::of(&raised, style(), Some(&looks));
+
+        let ring_world = parent.mul_transform(pose.ring);
+        let shadow_world = parent.mul_transform(pose.shadow);
+        let bar_world = parent.mul_transform(pose.bar_root);
+        let expected_ground = raised.ground_z + SHADOW_LIFT;
+        assert!(
+            (ring_world.translation.y - expected_ground).abs() < HEIGHT_TOLERANCE,
+            "ring world y {} != {expected_ground}",
+            ring_world.translation.y
+        );
+        assert!(
+            (shadow_world.translation.y - expected_ground).abs() < HEIGHT_TOLERANCE,
+            "shadow world y {} != {expected_ground}",
+            shadow_world.translation.y
+        );
+        assert_eq!(pose.shadow_visibility, Visibility::Inherited);
+        assert_eq!(pose.tether_visibility, Visibility::Hidden);
+        assert!(
+            (bar_world.translation.y - (parent.translation.y + BAR_HEIGHT * raised.radius)).abs()
+                < HEIGHT_TOLERANCE
+        );
+
+        // Non-raised pose is bit-identical with or without RaisedLooks.
+        for height in [0.0, 2.5] {
+            let mut normal = record(ShapeKind::UnitSphere, 0.5, height, 1.5);
+            normal.unit_type = non_raised_type;
+            normal.selected = true;
+            assert_eq!(
+                IndicatorPose::of(&normal, style(), Some(&looks)),
+                IndicatorPose::of(&normal, style(), None)
+            );
+        }
     }
 }
