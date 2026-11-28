@@ -41,7 +41,7 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | Owner, 2026-11-20: no fitting to the test set; simpler deviations allowed; survey first | Standing | §3, §4.1 |
 | Owner, 2026-11-29: allies nudge attackers only within their band; Hold Position never moves; enemies never push | Standing; `Solver` breaks the first and third today (B-225, B-193) | §4.2 |
 | [Q0148](../questions/open/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the zig-zag guards split? | **Filed here**; default (b) | WP-W2, WP-W3 |
-| [Q0149](../questions/open/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
+| [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
 
 ---
@@ -744,7 +744,7 @@ branch is B-252.
 
 - [Q0148](../questions/open/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the
   zig-zag guards split by cause? Default (b): the original rules.
-- [Q0149](../questions/open/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix. Default (b):
+- [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix. Default (b):
   re-measure, merge only if clean.
 - [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline. Default (b):
   keep it latent, with its tests green.
@@ -813,3 +813,51 @@ From `docs/evidence/2026-12-03-interceptor-strafe.md` (WP-I0, branch `wp-i0` 451
    counter (not committed) in the strafe branch and lists every test that enters it; any test outside the census is
    stop rule I-2.
 5. **Radii measure.** No source says; edge to edge stays (Q0057).
+
+## Amendment 2 (orchestrator, 2026-11-28): the owner's answers to Q0148 to Q0152
+
+Binding on the packages named. Each package closes its questions (Resolution section, `git mv` to `closed/`) in its
+records commit.
+
+1. **WP-W2 and WP-W3: Q0148 (a).** The two marching-column guard tests judge each unit's own steering turns only. A
+   pre-registered check shows the changed guards still catch the original canyon steering defect: they are red on the
+   defect's reproduction. Neighbour contact bumps are judged through the 1,000-scene zig-zag suite instead, "not worse
+   than base". WP-W3 applies the same reading if it meets the same two tests. H-W2 reads "at most the base's" (§5,
+   WP-W2's clarification). WP-W2 closes Q0148.
+2. **WP-C1: Q0149 (a) with Q0152 (a).** The colossus data line merges once it is re-measured on the current `main`, with
+   these three checks holding:
+   - B8: no unit stands while able to fight;
+   - B9: no cross-class contact correction;
+   - every non-Colossus world byte-identical.
+   Battle 26 is restated (the zerglings win every run) in its matrix fixture and `DESIGN.md` with a reason line. The
+   denser-crowd overlap figures (B4, B6, B7′) are recorded in B-219's row. The H-S2 band-nudge figure (0.10 % → 0.23 %
+   of zergling-ticks) is recorded in B-225's row. B-219 and B-225 stay open, and B-209 is fixed. H-S1 (Hold Position)
+   and H-S3 (enemy pushes) stay hard checks at 0. WP-C1 closes Q0149 and Q0152.
+3. **New package WP-G0: delete the latent `Gated` pipeline (Q0150 (a)).** It deletes, in one package:
+   - the `Gated` variant;
+   - its solver and intent paths;
+   - the `gated` section of `movement_rules.ron`;
+   - its tests;
+   - every `Gated`-only checksum field.
+
+   `Legacy` stays as the test reference. The branches `gated-wp2` and `gated-wp2-eval` stay as the record.
+
+   Acceptance:
+   - every `Solver` world byte-identical, so goldens change only if a `Gated`-only field was hashed;
+   - in that case the latent proof first, then a schema step at the next free number;
+   - throughput not worse.
+
+   It edits movement files, so it builds one at a time with WP-W2 and WP-W3: after WP-W2 merges, or before it if
+   WP-W2 has not started. §4's rule "no package edits the solver" is lifted for WP-G0's deletions only. WP-G0 closes
+   Q0150.
+4. **WP-I1: Q0151 (a).** It replaces Amendment 1 item 2. While a member attacks, the leash is measured from the Carrier
+   to the hangar's target: members disengage when the Carrier is more than 12 from the target. Returning members are
+   still judged Carrier-to-member, as today. So a strafe pass that runs beyond 12 from the Carrier is never cut, and
+   no `strafe_exit` exemption is needed. The leash check in `crates/sim_core/src/hangar/phase.rs` stays in WP-I1's
+   file row. Tests I-A2 and I-A4 are re-read against this rule. WP-I1 closes Q0151.
+
+## As built
+
+| WP | State | Branch, evidence |
+|---|---|---|
+| WP-C1 | **Done** under Q0149 (a) and Q0152 (a) (Amendment 2 item 2). The data line (`c43acf19`: `tripod_annihilator`'s `tall_walker` class, A-11, A-12) was re-measured on `main` `b28dc64c`, and re-based on `f212ec63` (missiles) under §4.4. Only battle 26 moves, byte-identical to the measurement on `c0d17532`. B8, B9, H-S1 and H-S3 hold, every world without a colossus is byte-identical, and throughput is +0.023 % (64 × 64) and +0.013 % (canyon) in callgrind instructions. Battle 26 is restated (zerglings win 24 of 24). B4, B6 and B7′ go to B-219 and H-S2 to B-225. B-209 is fixed. No golden or sandbox changed, so the schema stays at 65. Q0149 and Q0152 are closed | branch `colossus-c1b`; evidence `2026-11-25-collision-classes` §6 |

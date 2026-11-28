@@ -5814,10 +5814,14 @@ enum End {
     Remaining(f32),
 }
 
+/// A `ThrowBandYaw` or `ThrowBandPitch` of 5.0.14, degrees: its inner and outer magnitude (plan
+/// `2026-11-27-missile-throws-and-escorts` S3, rule 2).
+type BandRow = (f32, f32);
+
 /// A 5.0.14 phase's `Throw` (plan `2026-11-27-missile-throws-and-escorts` D-1): its
-/// `ThrowVector` `(x, y, z)` and its `Gravity` converted to world units per tick squared
-/// (`× 0.003136`). No unbanded row draws, so the bands are not a column.
-type ThrowRow = ((f32, f32, f32), f32);
+/// `ThrowVector` `(x, y, z)`, its `Gravity` converted to world units per tick squared
+/// (`× 0.003136`), and its yaw and pitch bands, if any.
+type ThrowRow = ((f32, f32, f32), f32, Option<BandRow>, Option<BandRow>);
 
 /// One speed phase of a 5.0.14 missile mover in world units and ticks (`Speed`, `Acceleration`,
 /// `MaxSpeed`, `Outro`), converted as the catalog's speeds and accelerations are: a Normal speed
@@ -5857,8 +5861,8 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
             (
                 None,
                 &[
-                    (Some(0.336), 0.0, 0.336, Some(End::Flown(0.625)), Some(((1.75, -1.25, -0.7), 0.0)), None),
-                    (None, 0.0, 0.336, Some(End::Flown(1.25)), Some(((-0.75, -1.25, 0.2), 0.0)), None),
+                    (Some(0.336), 0.0, 0.336, Some(End::Flown(0.625)), Some(((1.75, -1.25, -0.7), 0.0, None, None)), None),
+                    (None, 0.0, 0.336, Some(End::Flown(1.25)), Some(((-0.75, -1.25, 0.2), 0.0, None, None)), None),
                     (None, 0.18816, 2.24, None, None, None),
                 ],
             ),
@@ -5877,7 +5881,7 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
             (
                 Some(3.0),
                 &[
-                    (Some(0.056), 0.03136, 1.12, Some(End::Flown(0.3)), Some(((0.0, -1.0, 0.6), 0.0)), None),
+                    (Some(0.056), 0.03136, 1.12, Some(End::Flown(0.3)), Some(((0.0, -1.0, 0.6), 0.0, None, None)), None),
                     (None, 0.43904, 11.2, None, None, Some(10.08)),
                 ],
             ),
@@ -5901,7 +5905,7 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
             (
                 None,
                 &[
-                    (Some(0.112), 0.0, 0.112, Some(End::Flown(0.6875)), Some(((0.0, -1.0, 0.0), 0.094_08)), None),
+                    (Some(0.112), 0.0, 0.112, Some(End::Flown(0.6875)), Some(((0.0, -1.0, 0.0), 0.094_08, None, None)), None),
                     (Some(0.112), 0.175_616, 1.568, None, None, None),
                 ],
             ),
@@ -5915,13 +5919,24 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
         &[
             // LiberatorMissile (void MoverData:384-422), the ammo unit LiberatorDamageMissile's mover
             // (UnitData:3411-3415): Throw reaching MaxSpeed 8 at Acceleration 3200 (instant, rule 4)
-            // to Outro 2.5,3.5 (midpoint 3); then Guidance at MaxSpeed 16, phase 2 carrying it on and
-            // phase 1's Outro -2.5,-1.5 changing no speed (rule 2).
+            // to Outro 2.5,3.5 (midpoint 3) along ThrowVector 0,-1,0 deflected by ThrowBandYaw
+            // 74.9926,-74.9926,64.995,-64.995 and ThrowBandPitch 45,-45,4.9987,-4.9987; then
+            // Guidance at MaxSpeed 16 turning YawPitchRoll 359.2968 (20.12 per tick) until Outro
+            // -2.5,-1.5 (2 left); then Guidance carrying the speed, YawPitchRoll 5759.6484 (above
+            // 180 per tick: instant). Plan 2026-11-27-missile-throws-and-escorts S3, D-5.
             (
                 None,
                 &[
-                    (Some(0.448), 0.0, 0.448, Some(End::Flown(3.0)), None, None),
-                    (Some(0.896), 0.0, 0.896, None, None, None),
+                    (
+                        Some(0.448),
+                        0.0,
+                        0.448,
+                        Some(End::Flown(3.0)),
+                        Some(((0.0, -1.0, 0.0), 0.0, Some((64.995, 74.9926)), Some((4.9987, 45.0)))),
+                        None,
+                    ),
+                    (Some(0.896), 0.0, 0.896, Some(End::Remaining(2.0)), None, Some(20.12)),
+                    (None, 0.0, 0.896, None, None, None),
                 ],
             ),
         ],
@@ -5968,7 +5983,7 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
             (
                 None,
                 &[
-                    (Some(0.28), 0.009_408, 0.448, Some(End::Flown(3.0)), Some(((0.8, -1.0, 0.75), 0.015_68)), None),
+                    (Some(0.28), 0.009_408, 0.448, Some(End::Flown(3.0)), Some(((0.8, -1.0, 0.75), 0.015_68, None, None)), None),
                     (None, 0.062_72, 2.24, None, None, None),
                 ],
             ),
@@ -5978,14 +5993,26 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
     ),
 ];
 
+/// T-11: whether a shipped band is the row's, each magnitude within 0.01°.
+fn same_band(got: Option<sim_types::AngleBand>, want: Option<BandRow>) -> bool {
+    match (got, want) {
+        (None, None) => true,
+        (Some(got), Some((inner, outer))) => {
+            (got.inner.to_degrees_f32() - inner).abs() < 0.01
+                && (got.outer.to_degrees_f32() - outer).abs() < 0.01
+        }
+        _ => false,
+    }
+}
+
 /// T-11 (plan `2026-11-27-missile-throws-and-escorts` D-1): whether a shipped phase's resolved
 /// throw is the 5.0.14 row's: none for none; else its yaw `atan2(x, −y)` within 0.02°, its
 /// horizontal share and rise (the cosine and sine of `atan2(z, √(x² + y²))`) within 0.001, its
-/// gravity within 0.0001, and no band (an unbanded row).
+/// gravity within 0.0001, and its bands the row's ([`same_band`]).
 fn same_throw(got: Option<sim_types::ThrowSpec>, want: Option<ThrowRow>) -> bool {
     match (got, want) {
         (None, None) => true,
-        (Some(got), Some(((x, y, z), gravity))) => {
+        (Some(got), Some(((x, y, z), gravity, yaw_band, pitch_band))) => {
             let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
             let yaw = x.atan2(-y).to_degrees().rem_euclid(360.0);
             let elevation = z.atan2(x.hypot(y));
@@ -5994,8 +6021,8 @@ fn same_throw(got: Option<sim_types::ThrowSpec>, want: Option<ThrowRow>) -> bool
                 && (f64::from(f(got.horizontal)) - elevation.cos()).abs() < 0.001
                 && (f64::from(f(got.rise)) - elevation.sin()).abs() < 0.001
                 && (f(got.gravity) - gravity).abs() < 0.0001
-                && got.yaw_band.is_none()
-                && got.pitch_band.is_none()
+                && same_band(got.yaw_band, yaw_band)
+                && same_band(got.pitch_band, pitch_band)
         }
         _ => false,
     }
