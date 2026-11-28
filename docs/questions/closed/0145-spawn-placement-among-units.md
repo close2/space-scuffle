@@ -29,3 +29,19 @@ Recommendation: (a), unless you can check in game, then (c).
 - **Option (c): Skip spots occupied by other units during spawn placement** (for battlefield spawns with placement enabled, such as Brood Lord Broodlings), so spawned units appear *beside* existing units and never inside them.
 
 **Reasoning:** Matches StarCraft II (Broodlings land on the nearest free non-colliding spot beside targets, forming a surround rather than spawning inside Marines/Tanks) and preserves the new movement contact layer's zero-enemy-overlap / no-enemy-shove invariant on tick 0.
+
+## Resolution
+
+Carried out as **(c)** by plan `2026-11-27-missile-throws-and-escorts` WP5 under its Amendment 1, on branch
+`missiles-wp5` (`4ccf29cd`); B-236 is fixed. The shared spawn placement (`crates/sim_core/src/world/spawns.rs`) now
+also refuses, for a spawn with placement enabled (a search range above 0), every ring point where the created unit's
+collision disc would overlap a live unit it collides with, by the collision classes movement uses (air and ground
+apart, burrowed bodies only with burrowed ones). Units created earlier in the same tick count too. The search reads the
+unit occupancy the production exit already uses, rebuilt once per batch of spawns, and only its buckets near each
+point. Candidate order and tie-breaks are unchanged. A spawn with no free point within its range is reported as
+blocked and creates nothing, as a spawn blocked by terrain already was.
+
+The structure-death Broodlings author `Placement 0` (search range 0, `ZergBuildingSpawnBroodling6`/`9`), so, as the
+answer's "placement enabled" says, they still appear together at the death point and movement separates them. With the
+shipped data the change reaches only the Brood Lord analogue's escorts. Figures and the world check are in
+`docs/evidence/2026-11-27-missile-throws-and-escorts.md` (WP5).

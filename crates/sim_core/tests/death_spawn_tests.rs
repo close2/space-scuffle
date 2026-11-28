@@ -877,3 +877,91 @@ fn ds6_every_shipped_host_leaves_its_units_at_its_centre() -> TestResult {
     }
     Ok(())
 }
+
+/// The places where `units` were created (their `pos_at_tick_start` on the creation tick) that
+/// overlap another of `units` or a held unit of `group` at the sum of the collision radii.
+fn overlapping(
+    world: &SimWorld,
+    units: &[&Entity],
+    group: &[EntityId],
+) -> Result<Vec<(EntityId, EntityId)>, Box<dyn Error>> {
+    let radius = |e: &Entity| {
+        world
+            .catalog
+            .get(e.unit_type_id)
+            .map(|a| a.collision_radius)
+    };
+    let mut pairs = Vec::new();
+    for (i, unit) in units.iter().enumerate() {
+        let others = units[i + 1..]
+            .iter()
+            .copied()
+            .chain(group.iter().map(|id| &world.entities[id]));
+        for other in others {
+            let reach = radius(unit)? + radius(other)?;
+            if unit.pos_at_tick_start.distance(other.pos_at_tick_start) < reach {
+                pairs.push((unit.id, other.id));
+            }
+        }
+    }
+    Ok(pairs)
+}
+
+/// DS-16 (plan `2026-11-27-missile-throws-and-escorts` Amendment 1, Q0145 (c)): a death spawn
+/// with placement enabled (a search range above 0) whose point is taken by a packed group of
+/// held units places all its units within the range, overlapping neither the group nor each
+/// other on their creation tick. With the shipped rule's range of 0 (`Placement 0`, no search)
+/// every unit is still created at the death point, units or not.
+#[test]
+fn ds16_a_death_spawn_among_units_places_every_unit_without_overlap() -> TestResult {
+    for range in [5, 0] {
+        let mut f = field(48, (3, 3), 0xD516)?;
+        let mut spec = brood(f.unit);
+        spec.search_range = SimScalar::from_i32(range);
+        f.world.catalog.get_mut(f.host)?.capabilities.death_spawn = Some(spec);
+        let (host, centre) = f.host_at(FOE, 20, 20)?;
+        f.kill(host)?;
+        f.step();
+        let guard_type = armed_ground(&f.world, f.unit)?;
+        let gap = f.world.catalog.get(guard_type)?.collision_radius * SimScalar::from_i32(2);
+        let mut group = Vec::new();
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let offset =
+                    SimVec2::new(gap * SimScalar::from_i32(dx), gap * SimScalar::from_i32(dy));
+                let guard = f.world.spawn_unit(guard_type, FOE, centre + offset)?;
+                f.world
+                    .entities
+                    .get_mut(&guard)
+                    .ok_or("guard")?
+                    .issue_order(UnitOrder::HoldPosition, false)?;
+                group.push(guard);
+            }
+        }
+        while f.spawned().is_empty() {
+            assert!(f.world.current_tick < 40, "the units appear");
+            f.step();
+        }
+        let created = f.spawned();
+        assert_eq!(
+            created.len(),
+            usize::from(COUNT),
+            "range {range}: all created"
+        );
+        if range == 0 {
+            assert!(
+                created.iter().all(|u| u.pos_at_tick_start == centre),
+                "Placement 0: at the death point"
+            );
+            continue;
+        }
+        for unit in &created {
+            assert!(
+                unit.pos_at_tick_start.distance(centre) <= SimScalar::from_i32(range),
+                "within the search range"
+            );
+        }
+        assert_eq!(overlapping(&f.world, &created, &group)?, []);
+    }
+    Ok(())
+}
