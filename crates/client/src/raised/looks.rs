@@ -186,6 +186,12 @@ impl RaisedLooks {
     pub fn is_raised(&self, unit_type: UnitTypeId) -> bool {
         self.get(unit_type).is_some()
     }
+
+    /// Returns `true` if no archetype in the table has a raised look.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.by_type.iter().all(Option::is_none)
+    }
 }
 
 /// Rebuilds [`RaisedLooks`] from [`CatalogResource`] at startup and whenever the catalog changes.
