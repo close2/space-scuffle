@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "stellar_portal_dome",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "66e2d55a",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Stellar Portal Dome: a single large golden alien stargate, a wide flat golden ring standing upright on a low curved base, a veil of deep blue energy filling the ring, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The energy veil glows steadily and shimmers faintly. Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still building, fixed rigid geometry, no moving parts: shell, roof, antenna and pipes keep the same shape, size and place throughout. Only small ambient effects move: a steady glow, gentle vapour rising, small lights flickering. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "57adf9fa86889731a3208d6575c13317c2cc4a0fd456411060a0c613796bc3c3",
+      "negative_prompt": "",
+      "start_image_sha256": "6b3d539feb08edad27f97f4dbfea83e0658cf8941fd20ca725e90b529dcbaf5c",
+      "last_frame_sha256": "6b3d539feb08edad27f97f4dbfea83e0658cf8941fd20ca725e90b529dcbaf5c",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "b7bdeec1ba64b292435519cfd0424712b69cdbddcbba990c134240a4c73b9b1e",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with stellar_portal_dome pin as Start and End."
+}

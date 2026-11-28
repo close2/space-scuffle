@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "thorn_viper",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "f42d1eb0",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Spine-Spitter Cobra: the same rearing spined serpent spits a quick volley of bone spines from its hood. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the serpent keeps its place in frame. It flares its hood and spits a quick volley of bone spines straight toward the lower right and out of the frame, then settles smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "ee53050d2f45b726f471d46adfc4db7b851ba90b3616fbf3cd0f619479e7c2f2",
+      "negative_prompt": "",
+      "start_image_sha256": "6046e8435aec97176e464c706803cc3c749d058333dee0075dd337e9a75e6b27",
+      "last_frame_sha256": "6046e8435aec97176e464c706803cc3c749d058333dee0075dd337e9a75e6b27",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "a985fae98b039a099020741dacd11b536db2e1cc2c1a59bdb818fc5b5ba89195",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with thorn_viper pin as Start and End."
+}

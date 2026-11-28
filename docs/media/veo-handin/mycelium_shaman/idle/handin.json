@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "mycelium_shaman",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "b9394975",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Mycelium Shaman: a single bulbous fungal creature, a round swollen body of mottled brown and green skin dotted with amber spore sacs, small dark eyes at its front, stubby legs, crouched low, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the creature keeps the same size, pose and place in frame. It crouches as still as a statue: its body, head, eyes and legs never move, turn or nod; only its spore sacs glow, and its colours never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "78113c6e445477d2d1b9ed7f92e8b8238c3e2212d29e408da344a6bed426360a",
+      "negative_prompt": "",
+      "start_image_sha256": "6b9d7139b41e97de753a01fe3a72c29e54c7037ea2e788da2eafb9c5d4aee39d",
+      "last_frame_sha256": "6b9d7139b41e97de753a01fe3a72c29e54c7037ea2e788da2eafb9c5d4aee39d",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "41f91e71ed5727148684509ee2c0ae96f385ceff7575ce4df2cc7d43fababe36",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with mycelium_shaman pin as Start and End."
+}

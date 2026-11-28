@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "robotic_assembly_bay_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "c6153ce6",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Robotic Assembly Bay Dome: a single low wide golden alien engineering bay with two fixed curved crane arms folded over its roof and a cyan crystal panel on its front, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: shimmering cyan and violet psionic warp rings and crystalline light threads coalescing around it as it materializes, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "fcf4bc2a0a2dc408602df86fa7b7404dba2cbf560f4b25fc41da26154f7301f7",
+      "negative_prompt": "",
+      "start_image_sha256": "3252d09e179bfab9120f8bfad71d65b53e14dd8e54bb1bf0fd2910c9b1821ab8",
+      "last_frame_sha256": "3252d09e179bfab9120f8bfad71d65b53e14dd8e54bb1bf0fd2910c9b1821ab8",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "83d1e041e548978029ce8c978e208c652277284f11681815b9443cc32d375946",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Cosmic Enclave cyan/violet psionic warp rings."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with robotic_assembly_bay_dome pin as Start and End."
+}

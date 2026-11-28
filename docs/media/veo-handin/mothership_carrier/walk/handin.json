@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "mothership_carrier",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "4b4820bb",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Mothership Carrier: the same large golden saucer carrier in slow, heavy level forward flight, its rim bays glowing, flying in place in the middle of the frame and fully visible, no other aircraft. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the carrier flies forward in place, as if held in a wind tunnel, keeping the same size, pose and place in frame. From the first frame to the last its rim bays glow bright and long thin vapour trails stream back from its rim toward the upper left, flickering at an even pace; no ground contact. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "df006cefaca96a4b2945c8817e7de875979312e0e82bbee60a6386ac5744beff",
+      "negative_prompt": "",
+      "start_image_sha256": "fb1eb04bfe2f94965e4799a5cb4a1b86549803496e277cf2a6856a90648155df",
+      "last_frame_sha256": "fb1eb04bfe2f94965e4799a5cb4a1b86549803496e277cf2a6856a90648155df",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "19269d39d5aee0ce740cadb7d3428808f4f6232eb771dbb635e43d4f3efdf82f",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with mothership_carrier pin as Start and End."
+}

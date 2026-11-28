@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "robotic_assembly_bay_dome",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "a2997136",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Robotic Assembly Bay Dome: a single low wide golden alien engineering bay with two fixed curved crane arms folded over its roof and a cyan crystal panel on its front, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The panel glows steadily and small cyan lights flicker. Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still building, fixed rigid geometry, no moving parts: shell, roof, antenna and pipes keep the same shape, size and place throughout. Only small ambient effects move: a steady glow, gentle vapour rising, small lights flickering. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "56bfa97f171335ba451c127785a134a6a64bef30026d22b37486b2eed96490fa",
+      "negative_prompt": "",
+      "start_image_sha256": "3252d09e179bfab9120f8bfad71d65b53e14dd8e54bb1bf0fd2910c9b1821ab8",
+      "last_frame_sha256": "3252d09e179bfab9120f8bfad71d65b53e14dd8e54bb1bf0fd2910c9b1821ab8",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "8078bdf13f352a15a4e793117a1c363c61702f2e54b2744d000f15480b460072",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with robotic_assembly_bay_dome pin as Start and End."
+}

@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "metamorphic_chamber_dome",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "fd48e607",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Metamorphic Chamber Dome: a single living gestation organ, a round swollen pod of dark green hide in brown chitin ribs, amber veins over it, a slit on its top, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The veins and the slit glow steadily and thin vapour rises gently. Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still building, fixed rigid geometry, no moving parts: shell, roof, antenna and pipes keep the same shape, size and place throughout. Only small ambient effects move: a steady glow, gentle vapour rising, small lights flickering. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "9a833e7e07fe91ca89df458628101f644de69912b41ac76ad420b6fb0f884213",
+      "negative_prompt": "",
+      "start_image_sha256": "c3e649f05e6320d833560a68e169084cd7a9b53ccf073042ba8c68da3d72d1ae",
+      "last_frame_sha256": "c3e649f05e6320d833560a68e169084cd7a9b53ccf073042ba8c68da3d72d1ae",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "98c5b22eab80c12e9143c7f9cd4ef5beedb3f8eaae1f9bfdd7e2f71b4365bde5",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with metamorphic_chamber_dome pin as Start and End."
+}

@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "behemoth_den_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "bdf7b4bd",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Behemoth Den Dome: a single large living cavern mound of massive brown chitin plates, two huge curved tusks framing a dark cave mouth at its front lit amber inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: a pulsing translucent amber bio-chrysalis membrane and glowing bioluminescent veins wrapping around it as it grows and matures, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "7f9553620314ea313dacaf5a386b7657d8674d9239b3f20f3ed2dffb4e0d21b8",
+      "negative_prompt": "",
+      "start_image_sha256": "057643a6461e0714d5bf888472812a9017c2321813fc46fa337f77ce4079282a",
+      "last_frame_sha256": "057643a6461e0714d5bf888472812a9017c2321813fc46fa337f77ce4079282a",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "231a7e544fd31b4a90293308c01915edcfdad0eb713b2c2dcd117a5cab02658b",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Sylvan Swarm pulsing amber bio-chrysalis."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with behemoth_den_dome pin as Start and End."
+}

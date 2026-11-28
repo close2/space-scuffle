@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "celestial_beacon_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "24758692",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Celestial Beacon Dome: a single golden alien beacon, a broad round base with three curved golden arms rising to hold a large white-blue star crystal between their tips, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: shimmering cyan and violet psionic warp rings and crystalline light threads coalescing around it as it materializes, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "8c59904cbf247a48d4f7b5224f50ce0ac3b39ae724142f7ec7a8bda7be1ce005",
+      "negative_prompt": "",
+      "start_image_sha256": "15f3c4f7e0dc185debef936ee20298d1edc26479ac11b9e7688635fba80edcf1",
+      "last_frame_sha256": "15f3c4f7e0dc185debef936ee20298d1edc26479ac11b9e7688635fba80edcf1",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "985ae9286798278aabdf564b847321c06d0ebdb79507a8f259d690285b095c6c",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Cosmic Enclave cyan/violet psionic warp rings."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with celestial_beacon_dome pin as Start and End."
+}

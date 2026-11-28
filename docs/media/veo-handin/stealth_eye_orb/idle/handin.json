@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "stealth_eye_orb",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "9aa69ab6",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Stealth Eye Orb: a single small alien scout probe, a smooth dark silver oval body with one large glowing cyan lens at its front and two short fixed fins, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole probe in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the probe keeps the same size and place in frame. The probe hangs still in the air: it never turns, tilts or bobs, and only its cyan lens and small lights glow and blink softly. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "93e11ef3bbc3c3930e74d683f3da20b6bad954a37f9826551bc29e6790c003fb",
+      "negative_prompt": "",
+      "start_image_sha256": "7bc7471671a9b69a6658006834e48803aa41c89fdd3d2deeb9509c4cff0ecf9c",
+      "last_frame_sha256": "7bc7471671a9b69a6658006834e48803aa41c89fdd3d2deeb9509c4cff0ecf9c",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "6039e37dd6b7a8b6b1fb4e30a6bcaa3ee219e716b696c9baf1aa5ee3ac9a5afc",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with stealth_eye_orb pin as Start and End."
+}

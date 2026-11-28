@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "spore_matriarch",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "3db095b1",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Spore Matriarch: the same huge winged beast gliding forward in place, its broad wings rippling in slow even waves, fully visible in the middle of the frame, no other creatures. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the beast glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its broad wings ripple in slow even waves from the first frame to the last. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "c902d9c4fbed7424a5b99aad7841fbf0733beacc4963b208898a9306ddf20837",
+      "negative_prompt": "",
+      "start_image_sha256": "b2d370d92840a757cdaaa2f084e4502b6ea3dc42258c97a179092e5fd786e77a",
+      "last_frame_sha256": "b2d370d92840a757cdaaa2f084e4502b6ea3dc42258c97a179092e5fd786e77a",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "db3f16ac2c1150b0fb2b2013150b1eef8fa774d37468450cacd6d426307d8757",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with spore_matriarch pin as Start and End."
+}

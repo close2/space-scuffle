@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "infestation_nursery_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "a39e3a90",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Infestation Nursery Dome: a single living nursery, a wide round fleshy mound, thick chitin lips around a green opening on top, small spore sacs on its sides, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: a pulsing translucent amber bio-chrysalis membrane and glowing bioluminescent veins wrapping around it as it grows and matures, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "d9e0c3697b5f84c18f98b1c3f80b33ccc86d6a2afcd34b0ca2e0e564e63abe8c",
+      "negative_prompt": "",
+      "start_image_sha256": "30547b06e6d2fe13e24e5e4a4f9bf227ce7c9d7a46bf6a9feb593f44a1dbf69c",
+      "last_frame_sha256": "30547b06e6d2fe13e24e5e4a4f9bf227ce7c9d7a46bf6a9feb593f44a1dbf69c",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "d17eb13e0e80cf91b1fcfd90b4e15cbeeb14b01ab7c2e91bb4a598879f185769",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Sylvan Swarm pulsing amber bio-chrysalis."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with infestation_nursery_dome pin as Start and End."
+}

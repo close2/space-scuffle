@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "burrow_spire_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "7a18f202",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Burrow Spire Dome: a single living den, a low spiral shell of dark brown chitin coiled like a snail shell, jagged bone spikes along its ridge and amber light in its opening, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: a pulsing translucent amber bio-chrysalis membrane and glowing bioluminescent veins wrapping around it as it grows and matures, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "8a8056da9628b6b6d115cc5fe72faf0ebd85606b357d5ba624dd81c351228715",
+      "negative_prompt": "",
+      "start_image_sha256": "65513b57ad6f72df56dca108c07104e3e677bc4734033361ff6a61c4af0056e7",
+      "last_frame_sha256": "65513b57ad6f72df56dca108c07104e3e677bc4734033361ff6a61c4af0056e7",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "6e83aa1058bbd959c69cfaec6751e3d3fb2df41062dde6ffc7662ba982a5c05d",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Sylvan Swarm pulsing amber bio-chrysalis."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with burrow_spire_dome pin as Start and End."
+}

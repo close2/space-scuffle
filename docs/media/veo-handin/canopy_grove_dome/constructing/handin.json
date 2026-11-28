@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "canopy_grove_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "a3ec6acd",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Canopy Grove Dome: a single large living hive mound of ridged bark and brown chitin under a low spreading canopy of dark green leathery leaf plates hung with glowing amber pods, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: a pulsing translucent amber bio-chrysalis membrane and glowing bioluminescent veins wrapping around it as it grows and matures, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "f13fc75dcb14ba820444b513a79f02c19f974b4457c3fe2ecc619f7d343e26c9",
+      "negative_prompt": "",
+      "start_image_sha256": "2fdcdcc53db4f301d577949de48a55faaac3f8069859c61a4e8f452179df2a27",
+      "last_frame_sha256": "2fdcdcc53db4f301d577949de48a55faaac3f8069859c61a4e8f452179df2a27",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "2f1dbeddd660667a42e2dca50827669984253c916cd37d5e760a91abb9467564",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Sylvan Swarm pulsing amber bio-chrysalis."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with canopy_grove_dome pin as Start and End."
+}

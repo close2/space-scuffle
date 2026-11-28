@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "brood_mite",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "1350c9b6",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Brood Mite: the same small parasitic larva scuttling quickly forward on its hooked legs, staying in place in the middle of the frame and fully visible, no other creatures. Walk animation, one static tripod shot: the camera never moves, zooms or pans. The larva scuttles on a treadmill that holds it in place: its short hooked legs clearly lift and step in quick turns at an even pace from the first frame to the last, while its body and claws stay at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "182ca4003ec8a5d7dc906a3a9ebcd41484029d20b20c3e5d4ec4df0f1f3846fa",
+      "negative_prompt": "",
+      "start_image_sha256": "1861192dc31151a35c18148f30070472aa992051f09a45d55866c54798fd618e",
+      "last_frame_sha256": "1861192dc31151a35c18148f30070472aa992051f09a45d55866c54798fd618e",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "c4fd1ef1437f2b31040ff459e8486904e03940dc89068e2d0e1334efa90d8db4",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with brood_mite pin as Start and End."
+}

@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "cybernetics_conduit_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "a0ed38d7",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Cybernetics Conduit Dome: a single golden alien research core, a rounded hexagonal golden block, a large cyan crystal sphere in its front, thick conduits arching over it, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: shimmering cyan and violet psionic warp rings and crystalline light threads coalescing around it as it materializes, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "ef635d5266390d9956d132f30f047ae66a3363f2a160bfa5e062b174c1cfb990",
+      "negative_prompt": "",
+      "start_image_sha256": "3a3e52b1d6b7edca5b8268e8f897cd337cac96fffb678e128bd19bf7dca841e3",
+      "last_frame_sha256": "3a3e52b1d6b7edca5b8268e8f897cd337cac96fffb678e128bd19bf7dca841e3",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "4569d3fc5d204848b3af3f79fb1bf763b0fc382497c5e88dbfe3191ef43d714c",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Cosmic Enclave cyan/violet psionic warp rings."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with cybernetics_conduit_dome pin as Start and End."
+}

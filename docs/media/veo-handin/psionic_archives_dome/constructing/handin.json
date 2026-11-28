@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "psionic_archives_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "d38f1453",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Psionic Archives Dome: a single golden alien archive temple, a stepped round tower with violet glass panels, a violet crystal on top, cyan crystals at its base, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: shimmering cyan and violet psionic warp rings and crystalline light threads coalescing around it as it materializes, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "f9575d4931e0ba2529b9313406fef363bf1323b6f2ec3696ccd433c3eb225d9b",
+      "negative_prompt": "",
+      "start_image_sha256": "6553a1efe1c74be8c96c093558aa7214c8bed059a5cf06206c778815a36b40ee",
+      "last_frame_sha256": "6553a1efe1c74be8c96c093558aa7214c8bed059a5cf06206c778815a36b40ee",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "cb877f92a6571781e52ee2f93a1eea2d5837900e8f1b0a985de857f94a51a395",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Cosmic Enclave cyan/violet psionic warp rings."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with psionic_archives_dome pin as Start and End."
+}

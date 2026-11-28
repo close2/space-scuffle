@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "void_goliath",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "dd50c697",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Hardened Shield Walker: the same heavy four-legged walker fires both disruptor cannons with heavy blue plasma bolts. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the walker keeps its place in frame. It fires both disruptor cannons: a short heavy recoil and two bright blue plasma bolts streaking straight toward the lower right and out of the frame, then settles smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "b33589876b9adebd0508d158f3bf62c697fed359653f7a975d95d278abc85464",
+      "negative_prompt": "",
+      "start_image_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "last_frame_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "28f52bf661425f16c2bee04c3a5596f2cdc5c5c5cef58c6d1c8a92446e6c0206",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with void_goliath pin as Start and End."
+}

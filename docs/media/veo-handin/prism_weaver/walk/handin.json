@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "prism_weaver",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "771b4029",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Force-Matrix Grey: the same silver sphere drone in its two fixed golden rings gliding level and forward, flying in place in the middle of the frame and fully visible. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the drone flies forward in place, as if held in a wind tunnel, keeping the same size, pose and place in frame. From the first frame to the last its eye glows bright and thin pale cyan light trails stream back from it toward the upper left, flickering at an even pace; no ground contact. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "d3813e3b6a97d7a7bb9e24823accb9d52b7856635f3c352b853787acf26be74d",
+      "negative_prompt": "",
+      "start_image_sha256": "8457120e47d87462f0ee84915e52d33ad458f03de0348ff282091610cd587e1d",
+      "last_frame_sha256": "8457120e47d87462f0ee84915e52d33ad458f03de0348ff282091610cd587e1d",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "adddbe49ee9e7ed2eb971c50c35f20ddf81d4cd0533a9879a0b00ce2417ba606",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with prism_weaver pin as Start and End."
+}

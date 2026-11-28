@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "prism_weaver",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "2c91a3c1",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Force-Matrix Grey: a single small alien support drone, a smooth silver sphere with one large cyan eye inside two thin fixed golden rings set with small violet crystals, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole drone in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the drone keeps the same size and place in frame. The drone hangs still in the air: it never turns, tilts or bobs, and only its cyan eye and the violet crystals on its fixed rings glow and blink softly. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "d03c5baba20cf3c2e6473d55ce858b7b478432fee3761a8839b193e67ccc0f77",
+      "negative_prompt": "",
+      "start_image_sha256": "8457120e47d87462f0ee84915e52d33ad458f03de0348ff282091610cd587e1d",
+      "last_frame_sha256": "8457120e47d87462f0ee84915e52d33ad458f03de0348ff282091610cd587e1d",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "eae8209eb5736149f373b71e7a931d9065f4af855f56cfdb6edcc923cd30d524",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with prism_weaver pin as Start and End."
+}

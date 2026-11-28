@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "shadow_visitor",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "9e46f6c5",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Cloaked Abductor: the same hooded assassin cleaves forward with its long curved green crystal scythe. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the assassin keeps its place in frame. It sweeps its long green scythe in one fast cleave toward the lower right, leaving a short green arc of light, then settles smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "a0e4405a07e3dbc5aedbf8bfb18bec39aeb487b5e9bf985cbb94731faf4855e9",
+      "negative_prompt": "",
+      "start_image_sha256": "b87cd6236d671bfc730adc4d8fcfdab0cda802e7a60bdbdbd90b38043f1fed0d",
+      "last_frame_sha256": "b87cd6236d671bfc730adc4d8fcfdab0cda802e7a60bdbdbd90b38043f1fed0d",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "09b874c087b4cbcfc748113033d6bceaeb4ecb468c8bafe2955b0bea9e3a71d6",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with shadow_visitor pin as Start and End."
+}

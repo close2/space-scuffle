@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "void_goliath",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "fcb9d6f2",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Hardened Shield Walker: the same heavy four-legged walker marching steadily, its four legs stepping in turn. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the walker never turns, leans or steps toward the camera. It marches heavily on the spot as if on a treadmill: its four legs lift and step in turn at an even pace from the first frame to the last, while its body keeps the same place, size and three-quarter facing in frame. Nothing else appears in the frame. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "bdfc6ae93cf243afc4526a5cf17c75739344f6fcd7cfa5e32e98b16095a4b5c4",
+      "negative_prompt": "",
+      "start_image_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "last_frame_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "b2f36a6576df19719c3dd5ac6956b5af3b901f2a6617faf308e810a67bb1add4",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with void_goliath pin as Start and End."
+}

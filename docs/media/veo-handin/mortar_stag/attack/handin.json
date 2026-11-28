@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "mortar_stag",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "6b41bf67",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Bile-Artillery Beetle: the same horned artillery beetle lobs a glowing orange glob of bile from the cannon on its back. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the beetle keeps its place in frame. It braces and the cannon on its back lobs a glowing orange glob of bile in a high arc forward and out of the frame at the upper right, then settles smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "ee05476a42124e28afbc005e384204c3fb6418c741591715ef978dc98260b2c8",
+      "negative_prompt": "",
+      "start_image_sha256": "30d9de5ef04c0f4bc33a2a511a04991e7e26b12a1f6cb5cede8edb71e2a2e783",
+      "last_frame_sha256": "30d9de5ef04c0f4bc33a2a511a04991e7e26b12a1f6cb5cede8edb71e2a2e783",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "afdf45fac2ae3c7e3b47e7095e7176870c027da1b1c4adec3d5b62e1fc9f6d6e",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with mortar_stag pin as Start and End."
+}

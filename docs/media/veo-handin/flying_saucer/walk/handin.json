@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "flying_saucer",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "78fcbc9b",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Roswell Flying Saucer: the same sleek silver saucer in fast level forward flight, its rim lights glowing bright, flying in place in the middle of the frame and fully visible, no other aircraft. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the saucer flies forward in place, as if held in a wind tunnel, keeping the same size, pose and place in frame. From the first frame to the last its rim lights blaze and long thin violet light trails stream back from it toward the upper left, flickering at an even pace; no ground contact. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "e4c9a99a4f6c5bb607d1ffd17386e2d51d7976dd3a5c42d951049a57712a9af6",
+      "negative_prompt": "",
+      "start_image_sha256": "a7d892fb7a94d1c103fb56fafc2524cac66c694b0c563d174a1830530f60bb44",
+      "last_frame_sha256": "a7d892fb7a94d1c103fb56fafc2524cac66c694b0c563d174a1830530f60bb44",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "9e0179245c596480dc3e3a87cf4538b53b2423730eed2e998a0d2c8dfc5b8190",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with flying_saucer pin as Start and End."
+}

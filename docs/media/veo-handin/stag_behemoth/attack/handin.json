@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "stag_behemoth",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "624d69d6",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Armored Stag Behemoth: the same huge horned beast swings its great scythe horns in a sweeping cleave. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps its place in frame. It swings its great scythe horns in one sweeping sideways cleave toward the lower right, then settles smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "a531740d4edc0420b3b5c77834aaf533617ce6e231bdeb4066024c2b38759335",
+      "negative_prompt": "",
+      "start_image_sha256": "dc8427fe867b4308cf01cb712c4f1f1dfbcec1c4c64eaccd344246ed5856991f",
+      "last_frame_sha256": "dc8427fe867b4308cf01cb712c4f1f1dfbcec1c4c64eaccd344246ed5856991f",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "ebd62f3f7678dc93dbfaeedaeb33eb58438f2e8fa520ac1129f9aeeea2f41c04",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with stag_behemoth pin as Start and End."
+}

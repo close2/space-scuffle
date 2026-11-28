@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "sonic_bat",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "50d3477c",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Glaive Wasp: the same winged green wasp flying forward in place, its wings beating, fully visible in the middle of the frame, no other creatures. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the wasp glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its translucent wings beat in a fast even blur from the first frame to the last. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "a52e00ddfc7e2968c078b416e0cd60937dc597b126cb57977fa028827fdbcfa0",
+      "negative_prompt": "",
+      "start_image_sha256": "be27a0279a56369fb2b24e1d1ade78418fdb27aad6cbb89f5297fc1671429404",
+      "last_frame_sha256": "be27a0279a56369fb2b24e1d1ade78418fdb27aad6cbb89f5297fc1671429404",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "60db1c4e5718677481615d37b75231043ca14a527dfd44e21331d0c37c2769f3",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with sonic_bat pin as Start and End."
+}

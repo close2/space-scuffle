@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "mothership_carrier",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "bc68fb64",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Mothership Carrier: the same large golden saucer carrier launches tiny golden saucer drones from the glowing docking bays on its front rim. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the carrier keeps its place in frame, hovering. The docking bays on its front rim flash open and a quick stream of tiny golden saucer drones flies out of them, one after another, straight toward the lower right and out of the frame, then the bays dim and the carrier hovers in its starting pose. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "b5ab939a28aefd475c75e0d7800c84d52db11bea8eb2dc9f32157cb768094662",
+      "negative_prompt": "",
+      "start_image_sha256": "fb1eb04bfe2f94965e4799a5cb4a1b86549803496e277cf2a6856a90648155df",
+      "last_frame_sha256": "fb1eb04bfe2f94965e4799a5cb4a1b86549803496e277cf2a6856a90648155df",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "b5b7ac871b2ff97a7e7adae97475b9dff6288c10aceacceaf03b4201c2818869",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with mothership_carrier pin as Start and End."
+}

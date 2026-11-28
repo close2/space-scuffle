@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "volatile_tick",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "c83e8755",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Acid-Burst Beetle: the same small acid tick scuttling quickly on its six short legs, staying in place in the middle of the frame and fully visible. Walk animation, one static tripod shot: the camera never moves, zooms or pans. The tick scuttles on a treadmill that holds it in place: its six short legs clearly lift and step in turn at an even pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "7324545897776270a309f479e84bbac6feaaeff370ec9abb42ec36ad12b194b0",
+      "negative_prompt": "",
+      "start_image_sha256": "3f5753c3013fe8db14bfb1470592ee049dffff3b8f03849453e84256d2b25ca7",
+      "last_frame_sha256": "3f5753c3013fe8db14bfb1470592ee049dffff3b8f03849453e84256d2b25ca7",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "cfe4115d8891a971ab2af8136bc221980a5e3bd810c6d14b93343d6d2be9931c",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with volatile_tick pin as Start and End."
+}

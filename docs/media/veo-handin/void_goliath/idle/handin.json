@@ -1,0 +1,102 @@
+{
+  "format_version": 1,
+  "slug": "void_goliath",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "27e73363",
+      "operation": null,
+      "date_utc": "2026-11-28T14:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Hardened Shield Walker: a single heavy alien four-legged walker, a broad silver-and-gold armoured body on four thick jointed legs, two long forward cannons with blue muzzles, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the walker keeps the same size, pose and place in frame. It stands still, keeping its three-quarter view: it never turns toward the camera, sways or shifts, and its head never turns or nods; only its cannon muzzles and small lights glow steadily. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "e38d6ce1254de041138cfcb09e97811ee1b6ff6a98bbcbf7d808dca311d9ddfd",
+      "negative_prompt": "",
+      "start_image_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "last_frame_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "a039b2147250c2a2b564744afbd270468195b79020748bbda7f251e28b6df74b",
+      "file_committed": false,
+      "verdict": "rejected",
+      "reason": "Unit was walking instead of standing still."
+    },
+    {
+      "operation_stem": "21ed7517",
+      "operation": null,
+      "date_utc": "2026-11-28T14:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Hardened Shield Walker: a single heavy alien four-legged walker, a broad silver-and-gold armoured body on four thick jointed legs, two long forward cannons with blue muzzles, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the walker keeps the same size, pose and place in frame. It stands still, keeping its three-quarter view: it never turns toward the camera, sways or shifts, and its head never turns or nods; only its cannon muzzles and small lights glow steadily. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "e38d6ce1254de041138cfcb09e97811ee1b6ff6a98bbcbf7d808dca311d9ddfd",
+      "negative_prompt": "",
+      "start_image_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "last_frame_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "6329c0ba5647a064d17182c11f288ddb330a056dc409fc71021a2fb7af172fd4",
+      "file_committed": false,
+      "verdict": "rejected",
+      "reason": "Unit still stepped slightly."
+    },
+    {
+      "operation_stem": "f737208c",
+      "operation": null,
+      "date_utc": "2026-11-28T14:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Hardened Shield Walker: a single heavy alien four-legged walker, a broad silver-and-gold armoured body on four thick jointed legs, two long forward cannons with blue muzzles, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the walker keeps the same size, pose and place in frame. It stands still, keeping its three-quarter view: it never turns toward the camera, sways or shifts, and its head never turns or nods; only its cannon muzzles and small lights glow steadily. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "e38d6ce1254de041138cfcb09e97811ee1b6ff6a98bbcbf7d808dca311d9ddfd",
+      "negative_prompt": "",
+      "start_image_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "last_frame_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "f0f70d3f7e43ecde1e0a365f2345a6aebd6e30706831e6dbc0742b3417141d41",
+      "file_committed": false,
+      "verdict": "rejected",
+      "reason": "Negative phrasing triggered residual motion."
+    },
+    {
+      "operation_stem": "5599224b",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Hardened Shield Walker: a single heavy alien four-legged walker, a broad silver-and-gold armoured body on four thick jointed legs, two long forward cannons with blue muzzles, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the walker keeps the same size, pose and place in frame. It stands still, keeping its three-quarter view: it never turns toward the camera, sways or shifts, and its head never turns or nods; only its cannon muzzles and small lights glow steadily. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions. Powered down at calm rest, completely calm and motionless, gentle pulse.",
+      "prompt_sha256": "a6d40b78fef57d3dbf59538fcb9097d39a570c78e430b6e37ad937952c3314a3",
+      "negative_prompt": "",
+      "start_image_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "last_frame_sha256": "dced79d3b94af448c5134feb4f9faf417b65491a12249d160ea8aae1e33c9795",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "85b3ca040fb1777cc6cbd8af97fd150b725a6028ef6e3d34c3d6243a70e740af",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Rewrote idle prompt with calm motionless wording to prevent walking."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with void_goliath pin as Start and End."
+}

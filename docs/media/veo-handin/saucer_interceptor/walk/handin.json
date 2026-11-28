@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "saucer_interceptor",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "d1291557",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Saucer Interceptor: the same small golden saucer drone in fast level forward flight, its rim lights glowing bright, flying in place in the middle of the frame and fully visible, no other aircraft. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the drone flies at full speed in place, as if held in a wind tunnel, keeping the same size, pose and place in frame. From the first frame to the last its rim lights blaze and long thin bright light trails stream back from its rim toward the upper left, flickering at an even pace; no ground contact. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "7aa51c260cc85efe42a0fe00bff11f84763583eef929b56def5e7f6bfcb286d4",
+      "negative_prompt": "",
+      "start_image_sha256": "bb6fec1acffb38d660a8c9390157e7fd698db8a4ce2ec4ae9a2ccd93878bde68",
+      "last_frame_sha256": "bb6fec1acffb38d660a8c9390157e7fd698db8a4ce2ec4ae9a2ccd93878bde68",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "a2dfda424e3cf1e4290c2cecd5c604fab45b0497cda642f245e840a11c1c88fc",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with saucer_interceptor pin as Start and End."
+}

@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "sky_leviathan",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "a615208d",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Sky Leviathan: a single heavy armoured flying beast shaped like a squid, a bulky body of dark green and brown chitin plates, a crown of short thick tentacles trailing behind it, glowing amber spore vents along its sides, seen from above at a three-quarter angle, head toward the lower right, the whole beast in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps the same size and place in frame. It holds still: it never turns, tilts or bobs and its tentacles stay still; only its spore vents glow softly. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "eb765cb17998b5c42954468dffaec7c5c090993e74734201bdd85cde4e4f18d8",
+      "negative_prompt": "",
+      "start_image_sha256": "028824e2e437075dfa64df385d8827b1289eba1dbc04eccb264071e3b5eab793",
+      "last_frame_sha256": "028824e2e437075dfa64df385d8827b1289eba1dbc04eccb264071e3b5eab793",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "9145d71e14786a4dc74ec9bbfea930e7692fa8fd064a7c9b1b759e0baa4d4a91",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with sky_leviathan pin as Start and End."
+}

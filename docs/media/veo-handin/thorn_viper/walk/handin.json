@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "thorn_viper",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "5bed71bb",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Spine-Spitter Cobra: the same rearing spined serpent slithering forward, staying in place in the middle of the frame and fully visible. Walk animation, one static tripod shot: the camera never moves, zooms or pans. The serpent slithers on a treadmill that holds it in place: its long coiled body ripples in even S-shaped waves from the first frame to the last, while its raised head and hood stay at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "db44b6a6ddc3cd00d803cfdd65a1a4bee9b0ef08083b85c24525eba9b47f602b",
+      "negative_prompt": "",
+      "start_image_sha256": "6046e8435aec97176e464c706803cc3c749d058333dee0075dd337e9a75e6b27",
+      "last_frame_sha256": "6046e8435aec97176e464c706803cc3c749d058333dee0075dd337e9a75e6b27",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "7b58d0a7c6c1f5bc42809bcee09b589845c1c75288e1ac2d2abb4b465fd2e02e",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with thorn_viper pin as Start and End."
+}

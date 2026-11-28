@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "subterranean_network_dome",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "a7087d96",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Subterranean Network Dome: a single living tunnel hub, a large hunched mound of dark brown chitin with a huge round toothed maw at its front, held open and glowing amber inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The maw glows steadily and thin vapour rises gently. Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still building, fixed rigid geometry, no moving parts: shell, roof, antenna and pipes keep the same shape, size and place throughout. Only small ambient effects move: a steady glow, gentle vapour rising, small lights flickering. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "6b72fa4678c1d8e98ea11748bb8cb2b19b780fec346e3c8eec234c1e480e6970",
+      "negative_prompt": "",
+      "start_image_sha256": "3aed75b4131678387b3658190857c5dff09388bc1697f79f69f5262e1ac0aa94",
+      "last_frame_sha256": "3aed75b4131678387b3658190857c5dff09388bc1697f79f69f5262e1ac0aa94",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "aebd457954d17cb4cee80f23f219b28b107d5facdfdfe14dbea44720cba3cc11",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with subterranean_network_dome pin as Start and End."
+}

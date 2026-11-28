@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "volatile_tick",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "c42b2391",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Acid-Burst Beetle: the same small acid tick swells and sprays a burst of glowing green acid forward. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the tick keeps its place in frame. Its acid sac swells and flares bright and a burst of glowing green acid sprays straight toward the lower right and out of the frame, then settles smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "e0030309f7ddba85214beb9198e04f4b9ffe115a31f95ffc9fd61391c436a2f7",
+      "negative_prompt": "",
+      "start_image_sha256": "3f5753c3013fe8db14bfb1470592ee049dffff3b8f03849453e84256d2b25ca7",
+      "last_frame_sha256": "3f5753c3013fe8db14bfb1470592ee049dffff3b8f03849453e84256d2b25ca7",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "bbf5415a620f4534761aa5ace27745582526d6f9f869a5ba4ba72324652e139a",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with volatile_tick pin as Start and End."
+}

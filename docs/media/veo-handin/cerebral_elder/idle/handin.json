@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "cerebral_elder",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "07ca56bc",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Mind-Storm Elder: a single ancient grey-skinned alien elder with a huge bald head and glowing violet eyes, in long gold-and-violet robes, seated cross-legged on a small flat golden disc, its hands resting on its knees, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the elder keeps the same size, pose and place in frame from start to end. It sits on its disc as still as a statue: its head, hands and robes never move, turn or nod, and the disc never bobs; only its eyes glow softly. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "112814d6c6791d8238db2632d6274eda5c4ec7b77619f8f920a905d6651ea65e",
+      "negative_prompt": "",
+      "start_image_sha256": "da92bdace90dcc0342bbc714ef5078982b82de7ccce78ce090572c02a44ade33",
+      "last_frame_sha256": "da92bdace90dcc0342bbc714ef5078982b82de7ccce78ce090572c02a44ade33",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "1f6736ce5960eda99bc050b8f23325db635125570e636941ab33e5d6b457b753",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with cerebral_elder pin as Start and End."
+}

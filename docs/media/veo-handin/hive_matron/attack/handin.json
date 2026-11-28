@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "hive_matron",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "3f75b3c8",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Hive Matron: the same tall crowned swarm creature slashes forward with its long talon arms. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the creature keeps its place in frame. It slashes forward twice with its long talon arms toward the lower right, then settles smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "f1731be28e0f15a151062d13a287b5949b97d4306c6f5db3975bffecaa6550eb",
+      "negative_prompt": "",
+      "start_image_sha256": "b331e7a6c06ecede9a7622c85b431813dfdf2f2502e1f3b77e79da705f631ad0",
+      "last_frame_sha256": "b331e7a6c06ecede9a7622c85b431813dfdf2f2502e1f3b77e79da705f631ad0",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "6b060e67cf16e6b8a4150a95de197b3007ed2ed0313604bc3689fdb45a148d86",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with hive_matron pin as Start and End."
+}

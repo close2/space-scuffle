@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "tripod_annihilator",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "739948ff",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Thermal Tripod: the same tall three-legged walker fires two thin orange heat beams forward from the lances under its body. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the walker keeps its place in frame. It fires two thin straight orange heat beams from the lances under its body toward the lower right and out of the frame, the beams fading after a moment, then settles smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "deedfa781ef3e496c7554549716baa27c6c898ae63a59e252e9d5384ab344a21",
+      "negative_prompt": "",
+      "start_image_sha256": "a1bb643e539a5e5f9f4983d9ff0f4a961990007b5dfd4eb8e7c65625333d499e",
+      "last_frame_sha256": "a1bb643e539a5e5f9f4983d9ff0f4a961990007b5dfd4eb8e7c65625333d499e",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "0c16d81aab37f581d6662a00ec7fc232cfdc81a19121f1629f1d41d97af8d38b",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with tripod_annihilator pin as Start and End."
+}

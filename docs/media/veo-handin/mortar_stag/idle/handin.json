@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "mortar_stag",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "c65cffdb",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Bile-Artillery Beetle: a single large stag beetle of dark brown chitin on long legs, two curved horns at its front, a tall curved tube cannon on its back glowing orange at its mouth, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the beetle keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, horns, cannon and legs never move, turn or nod; only the cannon's mouth glows, and its colours never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "c11cde92bab2a94120536a823f38a4d075e7f4ba29f277e4ba3e37cd1ec58a2b",
+      "negative_prompt": "",
+      "start_image_sha256": "30d9de5ef04c0f4bc33a2a511a04991e7e26b12a1f6cb5cede8edb71e2a2e783",
+      "last_frame_sha256": "30d9de5ef04c0f4bc33a2a511a04991e7e26b12a1f6cb5cede8edb71e2a2e783",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "3c5ab17d1937350a454b37d507693b2eacc560b29024b4978fd9e400f7b21126",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with mortar_stag pin as Start and End."
+}

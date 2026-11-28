@@ -28,7 +28,8 @@
       "file_sha256": "9e23a184b2378100cb24c5b9f15919dc7a439760dd9483520c45e50d8b2ea5fa",
       "file_committed": true,
       "verdict": "proposed",
-      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Sylvan Swarm pulsing amber bio-chrysalis."
     }
   ],
   "notes": "Used Sylvan Swarm pulsing amber bio-chrysalis instead of Terran scaffolding."

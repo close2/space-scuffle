@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "subterranean_network_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "8fb91fad",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Subterranean Network Dome: a single living tunnel hub, a large hunched mound of dark brown chitin with a huge round toothed maw at its front, held open and glowing amber inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: a pulsing translucent amber bio-chrysalis membrane and glowing bioluminescent veins wrapping around it as it grows and matures, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "c313eea52f57c4759325e9380ebe900696d91796a48e32ca59f0fa125ec68f7b",
+      "negative_prompt": "",
+      "start_image_sha256": "3aed75b4131678387b3658190857c5dff09388bc1697f79f69f5262e1ac0aa94",
+      "last_frame_sha256": "3aed75b4131678387b3658190857c5dff09388bc1697f79f69f5262e1ac0aa94",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "7470622d40b91171ff27a198771c3076dc47e3b5e6440534a97191d4df11630f",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Sylvan Swarm pulsing amber bio-chrysalis."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with subterranean_network_dome pin as Start and End."
+}

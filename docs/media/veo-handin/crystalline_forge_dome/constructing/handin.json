@@ -1,0 +1,36 @@
+{
+  "format_version": 1,
+  "slug": "crystalline_forge_dome",
+  "state": "constructing",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "c3fbe578",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Crystalline Forge Dome: a single low wide golden alien forge dome of curved gold plates, three short cyan crystal spikes on top, orange heat vents at its base, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished building keeps its final shape, size and place in frame throughout while construction plays over it: shimmering cyan and violet psionic warp rings and crystalline light threads coalescing around it as it materializes, fading away toward the end. The last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "a421543b35f94dffc084a8b429612110e5f658911888ff58ae692d86875b3285",
+      "negative_prompt": "",
+      "start_image_sha256": "3990d1f978eaa5759248cc2977c0398acc0969431810d7918159a182ad7ef587",
+      "last_frame_sha256": "3990d1f978eaa5759248cc2977c0398acc0969431810d7918159a182ad7ef587",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "af140d93e044ccd3eadeae233dfd1f7526276362f7fd6c3142f00dbd8e8d3efc",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Cosmic Enclave cyan/violet psionic warp rings."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with crystalline_forge_dome pin as Start and End."
+}

@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "shadow_visitor",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "62bea2f2",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Cloaked Abductor: the same hooded assassin stalking forward with long quiet strides, its scythe held low. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the assassin never turns, leans or steps toward the camera. It stalks with long quiet strides on the spot as if on a treadmill: its legs lift and step in turn at an even pace from the first frame to the last, while its body keeps the same place, size and three-quarter facing in frame. Nothing else appears in the frame. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "735d3fb052fd227acfc45d478e91efcac066c0aa7165eb39ef8862f7e6bff0c5",
+      "negative_prompt": "",
+      "start_image_sha256": "b87cd6236d671bfc730adc4d8fcfdab0cda802e7a60bdbdbd90b38043f1fed0d",
+      "last_frame_sha256": "b87cd6236d671bfc730adc4d8fcfdab0cda802e7a60bdbdbd90b38043f1fed0d",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "846d17d22ba411fbaac2fd1a48e185199a000278a77e3fdb1066f882de4b83b7",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with shadow_visitor pin as Start and End."
+}

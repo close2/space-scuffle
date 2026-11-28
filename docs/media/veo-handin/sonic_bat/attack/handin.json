@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "sonic_bat",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "01430fe8",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Glaive Wasp: the same winged green wasp flicks its tail and shoots a glowing amber barbed glaive forward. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the wasp keeps its place in frame. It flicks its tail and a glowing amber barbed glaive shoots from its stinger straight toward the lower right and out of the frame, then holds still in its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "b7735059a5fb1b68a80e96ef878df1d10a597f5849c2b292d14be83f234f8006",
+      "negative_prompt": "",
+      "start_image_sha256": "be27a0279a56369fb2b24e1d1ade78418fdb27aad6cbb89f5297fc1671429404",
+      "last_frame_sha256": "be27a0279a56369fb2b24e1d1ade78418fdb27aad6cbb89f5297fc1671429404",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "d4b3e96653bd1d26530442c1bf260a511e70650504f3990286784625bff9068f",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with sonic_bat pin as Start and End."
+}

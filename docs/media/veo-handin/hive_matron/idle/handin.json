@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "hive_matron",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "39ed511e",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Hive Matron: a single tall regal swarm creature on six thin legs, an upright dark green chitin body, a crowned head, two long talon arms folded in front, amber sacs on its back, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the creature keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, crown, talons and legs never move, turn or nod; only the amber sacs on its back glow, and its colours never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "e91ad7b23adcc086359157e39d5dd6c00e589f0466fad0606e51e5fad4f7def3",
+      "negative_prompt": "",
+      "start_image_sha256": "b331e7a6c06ecede9a7622c85b431813dfdf2f2502e1f3b77e79da705f631ad0",
+      "last_frame_sha256": "b331e7a6c06ecede9a7622c85b431813dfdf2f2502e1f3b77e79da705f631ad0",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "8c2081fce0a9ad7bdc035ddeb674fe651d67e5f25d5963085093968a57189a13",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with hive_matron pin as Start and End."
+}

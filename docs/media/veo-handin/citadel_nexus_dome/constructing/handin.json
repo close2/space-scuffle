@@ -50,7 +50,8 @@
       "file_sha256": "f80ccd2f4877447a4544d454959b26303544c16ab05edeccf29d9380ec1d009f",
       "file_committed": true,
       "verdict": "proposed",
-      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC.",
+      "prompt_variant": "Replaced Terran holographic wireframe scaffolding with Cosmic Enclave cyan/violet psionic warp rings."
     }
   ],
   "notes": "Replaced Terran wireframe scaffolding with Cosmic Enclave cyan/violet psi-warp rings."

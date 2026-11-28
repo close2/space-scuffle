@@ -28,7 +28,8 @@
       "file_sha256": "00d508afb9e2ec7410f18dd6662205f8822e7adb66f2da550c7fb54fdd924f35",
       "file_committed": true,
       "verdict": "proposed",
-      "reason": "Generated on corrected lower-right facing pin."
+      "reason": "Generated on corrected lower-right facing pin.",
+      "prompt_variant": "Explicitly oriented unit toward lower-right for 3/4 isometric consistency."
     }
   ],
   "notes": "Generated on corrected lower-right facing pin."

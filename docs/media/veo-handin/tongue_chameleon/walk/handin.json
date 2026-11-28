@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "tongue_chameleon",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "c0011ac2",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Tongue Chameleon: the same winged green serpent gliding forward in place, its wings rippling, fully visible in the middle of the frame, no other creatures. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the creature glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its membrane wings ripple in slow even waves from the first frame to the last. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "639bba6e1ed801a7a12f04e572ce283715ba0f4b0adf02741c371632258706a9",
+      "negative_prompt": "",
+      "start_image_sha256": "9fa4cbdd295eb3c301b0798f2e3b14e0dd8080f55b074d7b8d46674e6bd31253",
+      "last_frame_sha256": "9fa4cbdd295eb3c301b0798f2e3b14e0dd8080f55b074d7b8d46674e6bd31253",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "63365e8f3cd548e5ad6f07d176e87e7103c79c396a54858713416093db56bffc",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with tongue_chameleon pin as Start and End."
+}

@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "sky_leviathan",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "18d18ddd",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Sky Leviathan: the same armoured squid beast spews a stream of glowing amber spores forward from its front. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps its place in frame. It spews a stream of glowing amber spores from its front straight toward the lower right and out of the frame, then holds still in its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "41d6137bc63ea0b1b0d81379c88b8f49bb08f3ad623503a3216dfe277a66165e",
+      "negative_prompt": "",
+      "start_image_sha256": "028824e2e437075dfa64df385d8827b1289eba1dbc04eccb264071e3b5eab793",
+      "last_frame_sha256": "028824e2e437075dfa64df385d8827b1289eba1dbc04eccb264071e3b5eab793",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "67acf0dec3540949ad69e9b4790d5017d9a038064ebed7307627c45968681200",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with sky_leviathan pin as Start and End."
+}

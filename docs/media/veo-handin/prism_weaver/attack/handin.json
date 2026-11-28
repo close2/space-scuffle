@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "prism_weaver",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "4f1b2739",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Force-Matrix Grey: the same silver sphere drone holds a thin steady azure beam forward from its eye. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the drone keeps its place in frame, hovering. A thin steady azure beam streams from its eye straight toward the lower right and out of the frame, then the beam fades and it hovers in its starting pose. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "4e2e7bd398167960ba1176ff5c44d83502c92614b7c3ce552de615991e4547dc",
+      "negative_prompt": "",
+      "start_image_sha256": "8457120e47d87462f0ee84915e52d33ad458f03de0348ff282091610cd587e1d",
+      "last_frame_sha256": "8457120e47d87462f0ee84915e52d33ad458f03de0348ff282091610cd587e1d",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "dfcdd9f1f85a33a4328ae6b3b51e937cbe142131717ad26f1a2dd2863f73dda0",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with prism_weaver pin as Start and End."
+}

@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "flying_saucer",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "5eb4d4b0",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Roswell Flying Saucer: a single sleek silver saucer fighter, a thin flat disc with a small clear cockpit dome, fixed violet lights around its rim and a violet emitter lens at its front edge, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole saucer in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the saucer keeps the same size and place in frame. The saucer hangs still in the air: it never turns, tilts or bobs, and only its violet rim lights and emitter lens glow and blink softly. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "fddc0bc3b1ec4bc22c1ca1e222340468fc681addbe5c43e2c55e75b023aad2d1",
+      "negative_prompt": "",
+      "start_image_sha256": "a7d892fb7a94d1c103fb56fafc2524cac66c694b0c563d174a1830530f60bb44",
+      "last_frame_sha256": "a7d892fb7a94d1c103fb56fafc2524cac66c694b0c563d174a1830530f60bb44",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "166d791534304f1f606260d5a120284fd68c37f25e97f1eadb154aca9f8d0a71",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with flying_saucer pin as Start and End."
+}

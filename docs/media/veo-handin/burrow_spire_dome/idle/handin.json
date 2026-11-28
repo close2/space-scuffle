@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "burrow_spire_dome",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "b7859ec1",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Burrow Spire Dome: a single living den, a low spiral shell of dark brown chitin coiled like a snail shell, jagged bone spikes along its ridge and amber light in its opening, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The opening glows steadily and thin vapour rises gently. Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still building, fixed rigid geometry, no moving parts: shell, roof, antenna and pipes keep the same shape, size and place throughout. Only small ambient effects move: a steady glow, gentle vapour rising, small lights flickering. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "827608ecc7d536226de966a40d33c4e56d891d671eff4413569c7c0fa6351f2c",
+      "negative_prompt": "",
+      "start_image_sha256": "65513b57ad6f72df56dca108c07104e3e677bc4734033361ff6a61c4af0056e7",
+      "last_frame_sha256": "65513b57ad6f72df56dca108c07104e3e677bc4734033361ff6a61c4af0056e7",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "05eef9aaebc18ced52cc70ee4e8cd78884ad8fe2ddac5d984fff9ba82cfe392e",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with burrow_spire_dome pin as Start and End."
+}

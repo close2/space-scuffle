@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "thorn_viper",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "eef7973f",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Spine-Spitter Cobra: a single serpent creature rearing upright, a coiled body of dark green scales and brown chitin plates, a wide hood of bone spines, two small clawed arms, amber eyes, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the serpent keeps the same size, pose and place in frame. It rears as still as a statue: its body, head, hood, arms and coils never move, turn or nod; only its amber eyes glow, and its colours never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "68d7189c76ff0fb5c523be0a5de3b34737e3994cf7873cfa07c0313389fb72f3",
+      "negative_prompt": "",
+      "start_image_sha256": "6046e8435aec97176e464c706803cc3c749d058333dee0075dd337e9a75e6b27",
+      "last_frame_sha256": "6046e8435aec97176e464c706803cc3c749d058333dee0075dd337e9a75e6b27",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "6776ed7a744fb51fdde74967dd407970bf0f8dc6d71db360964700b4880896ea",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with thorn_viper pin as Start and End."
+}

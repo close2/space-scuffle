@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "cerebral_elder",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "0ae124fa",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Mind-Storm Elder: the same robed elder raises both hands and a short crackling violet psionic bolt leaps from its palms. Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the elder keeps its place in frame. It raises both hands and a short crackling violet psionic bolt leaps from its palms straight toward the lower right and out of the frame, then it lowers its hands smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "87592b989c1d2082b475f04697d7cf235abe3cf948601ab0a317e3b85a7623d9",
+      "negative_prompt": "",
+      "start_image_sha256": "da92bdace90dcc0342bbc714ef5078982b82de7ccce78ce090572c02a44ade33",
+      "last_frame_sha256": "da92bdace90dcc0342bbc714ef5078982b82de7ccce78ce090572c02a44ade33",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "c187fb76d0bdef0473f86a898ad8deaa23c3cb42487045b833fb4a24e624324a",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with cerebral_elder pin as Start and End."
+}

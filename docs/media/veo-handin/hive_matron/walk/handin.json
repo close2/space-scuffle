@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "hive_matron",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "b770f90b",
+      "operation": null,
+      "date_utc": "2026-11-28T19:00:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Hive Matron: the same tall crowned swarm creature walking on its six thin legs, staying in place in the middle of the frame and fully visible. Walk animation, one static tripod shot: the camera never moves, zooms or pans. The creature walks on a treadmill that holds it in place: its six thin legs clearly lift and step in turn at an even pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+      "prompt_sha256": "a385c6ed2af398bb1d335766d36a871692bc5255843fa3dac55e19a3a53aa05c",
+      "negative_prompt": "",
+      "start_image_sha256": "b331e7a6c06ecede9a7622c85b431813dfdf2f2502e1f3b77e79da705f631ad0",
+      "last_frame_sha256": "b331e7a6c06ecede9a7622c85b431813dfdf2f2502e1f3b77e79da705f631ad0",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "3695963df59f13cc0dfd15bcae0f43886ec5db0c73580528d813482702323629",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Static camera, clean #0B101B backdrop, smooth loop, verified 1280x720 24fps H.264 + AAC."
+    }
+  ],
+  "notes": "Generated via Google Flow (Frames mode, Veo 3.1 - Fast, 16:9, 4s, 720p) with hive_matron pin as Start and End."
+}
