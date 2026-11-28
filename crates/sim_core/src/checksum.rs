@@ -175,7 +175,12 @@ use std::collections::BTreeMap;
 /// `ActiveProjectile::{frame, heading, throw_draw}`, after `travelled` (plan
 /// `2026-11-27-missile-throws-and-escorts` D-1, D-2). The number is provisional, the next free at
 /// merge (63 is the hangar commands', 64 the transport load's, on `main`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 65;
+/// Schema 67 adds each unit's strafe exit, `MovementMemory::strafe_exit` (an option tag, then the
+/// point), after `follow_rest`, and each weapon's strafe, `WeaponSpec::strafe` (an option tag,
+/// then its loiter radius and inner loiter radius), after `impact_spawn` (plan
+/// `2026-12-03-movement-work-on-solver` WP-I1, D-S1, D-S2, B-229). The number is provisional,
+/// the next free at merge (66 is held by diagonal walkability WP2).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 67;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

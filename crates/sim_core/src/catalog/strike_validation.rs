@@ -1,5 +1,6 @@
 //! Catalog validation of strike magazines, impact spawns (plan `2026-11-28-broodlings` D-3,
-//! D-4) and death spawns (plan `2026-12-01-death-spawns-and-hangar-commands` D-1).
+//! D-4), death spawns (plan `2026-12-01-death-spawns-and-hangar-commands` D-1) and strafes (plan
+//! `2026-12-03-movement-work-on-solver` D-S1).
 //!
 //! # Responsibility
 //! Refuses, with a typed [`SimCoreError::CatalogInvalidValue`] naming the slug and field, every
@@ -7,7 +8,8 @@
 //! counts and ticks out of range or on a unit whose weapons it cannot gate, an impact spawn on a
 //! weapon that launches no missile or whose buffer could grow unbounded, a death spawn creating
 //! none or more than [`MAX_DEATH_SPAWN_COUNT`] units, and a spawned unit that could enter the
-//! world otherwise than by spawning, could not act, or would spawn in turn.
+//! world otherwise than by spawning, could not act, or would spawn in turn; and a strafe whose
+//! loiter radii are not `0 < inner <= outer`, or on a weapon of a unit that does not fly.
 //!
 //! # How it fits
 //! The per-row rules run in `UnitArchetypeDef::validate` and `WeaponSpecDef::validate` before a
@@ -26,12 +28,14 @@
 //! its own, trained by no structure. A death spawn creates 1 to [`MAX_DEATH_SPAWN_COUNT`] units
 //! within a nonnegative search range, and its unit is a mobile, supply-free unit (no structure)
 //! with no hangar, strike magazine, impact spawn or death spawn of its own, trained by no
-//! structure; any archetype may carry one.
+//! structure; any archetype may carry one. A strafe has `0 < loiter_inner_radius <=
+//! loiter_radius` and is on a weapon of an air unit: a ground strafe would need routes, which no
+//! 5.0.14 weapon asks for.
 
 use super::validation::{invalid, nonnegative};
 use super::{DeathSpawnSpecDef, UnitArchetype, UnitArchetypeDef, UnitCatalog, WeaponSpecDef};
 use crate::error::{SimCoreError, SimResult};
-use sim_types::{ShapeKind, SimScalar, WeaponSpec};
+use sim_types::{MoverType, ShapeKind, SimScalar, WeaponSpec};
 
 /// Most units one missile may create (`per_strike × attacks_count`), which bounds the combat
 /// phase's retained spawn buffer per finishing missile (plan `2026-11-28-broodlings` D-4).
@@ -245,6 +249,48 @@ impl UnitCatalog {
                 .map_err(|_| fail("the spawned unit names no unit of the catalog"))?;
             if let Some(reason) = self.spawned_unit_fault(unit, false) {
                 return Err(fail(reason));
+            }
+        }
+        Ok(())
+    }
+
+    /// Plan `2026-12-03-movement-work-on-solver` D-S1: every strafe, on any weapon of any
+    /// archetype (its modes' weapons included), has `0 < loiter_inner_radius <= loiter_radius`
+    /// and belongs to an air unit.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] on the archetype's `<weapon>.strafe.<field>` with
+    /// the broken rule.
+    pub(super) fn validate_strafes(&self) -> SimResult<()> {
+        for archetype in self.archetypes() {
+            for weapon in weapons_of(archetype) {
+                let Some(strafe) = weapon.strafe else {
+                    continue;
+                };
+                let rules: [(bool, &str, &'static str); 3] = [
+                    (
+                        strafe.loiter_inner_radius > SimScalar::ZERO,
+                        "loiter_inner_radius",
+                        "a strafe's inner loiter radius is positive",
+                    ),
+                    (
+                        strafe.loiter_inner_radius <= strafe.loiter_radius,
+                        "loiter_radius",
+                        "a strafe's loiter radius is at least its inner loiter radius",
+                    ),
+                    (
+                        archetype.mover_type == MoverType::Air,
+                        "mover",
+                        "only an air unit strafes; a ground strafe would need routes",
+                    ),
+                ];
+                if let Some((_, name, reason)) = rules.into_iter().find(|(holds, _, _)| !holds) {
+                    return Err(invalid(
+                        &archetype.slug,
+                        &format!("{}.strafe.{name}", weapon.name),
+                        reason,
+                    ));
+                }
             }
         }
         Ok(())
@@ -842,6 +888,71 @@ mod tests {
         row.death_spawn = Some(death_spawn_def("no_such_unit"));
         let converted = row.into_archetype(&factions, &std::collections::BTreeMap::new());
         assert_eq!(field(converted), "capabilities.death_spawn.unit");
+        Ok(())
+    }
+
+    /// Plan `2026-12-03-movement-work-on-solver` D-S1: the shipped strafes validate; an inner
+    /// radius of zero, a loiter radius below the inner one and a strafe on a ground unit's weapon
+    /// are each refused at the weapon's `strafe.<field>`.
+    #[test]
+    fn every_strafe_rule_is_refused_naming_its_field() -> TestResult {
+        use sim_types::{SimScalar, StrafeSpec};
+        let mut catalogs = crate::test_support::shipped_catalogs();
+        let units = &mut catalogs.units;
+        assert_eq!(field(units.validate_strafes()), "accepted");
+        let strafer = units
+            .archetypes()
+            .find(|a| super::weapons_of(a).any(|w| w.strafe.is_some()))
+            .map(|a| a.unit_type_id)
+            .ok_or("the shipped catalog has a strafing weapon")?;
+        let name = units
+            .get(strafer)?
+            .weapon
+            .as_ref()
+            .ok_or("armed")?
+            .name
+            .clone();
+        let edits: [(StrafeSpec, &str); 2] = [
+            (
+                StrafeSpec {
+                    loiter_radius: SimScalar::from_i32(4),
+                    loiter_inner_radius: SimScalar::ZERO,
+                },
+                "loiter_inner_radius",
+            ),
+            (
+                StrafeSpec {
+                    loiter_radius: SimScalar::ONE,
+                    loiter_inner_radius: SimScalar::from_i32(2),
+                },
+                "loiter_radius",
+            ),
+        ];
+        for (spec, expected) in edits {
+            let saved = units.get(strafer)?.clone();
+            let arch = units.get_mut(strafer)?;
+            arch.weapon.as_mut().ok_or("armed")?.strafe = Some(spec);
+            arch.air_weapon = None;
+            assert_eq!(
+                field(units.validate_strafes()),
+                format!("{name}.strafe.{expected}")
+            );
+            *units.get_mut(strafer)? = saved;
+        }
+        let ground = units
+            .archetypes()
+            .filter(|a| a.mover_type == MoverType::Ground && a.weapon.is_some())
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("a shipped armed ground unit")?;
+        let arch = units.get_mut(ground)?;
+        let weapon = arch.weapon.as_mut().ok_or("armed")?;
+        weapon.strafe = Some(StrafeSpec {
+            loiter_radius: SimScalar::from_i32(4),
+            loiter_inner_radius: SimScalar::from_i32(2),
+        });
+        let expected = format!("{}.strafe.mover", weapon.name);
+        assert_eq!(field(units.validate_strafes()), expected);
         Ok(())
     }
 }

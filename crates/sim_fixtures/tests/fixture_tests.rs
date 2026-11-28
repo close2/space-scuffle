@@ -181,7 +181,11 @@ use std::path::PathBuf;
 /// frame, heading and throw draw; with those left out at schema 64 a copy of the merged tree
 /// reproduces `5_660_790_611_332_926_540` on all four builds. Behaviour: none (no throw row appears in the
 /// sandbox). (65 is provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 2_003_385_666_676_532_727;
+/// Re-recorded for plan 2026-12-03-movement-work-on-solver WP-I1 (checksum schema 65 -> 67): each
+/// unit's strafe exit and each weapon's strafe are encoded; with both left out at schema 65 a copy
+/// of the WP-I1 tree reproduces `2_003_385_666_676_532_727` on all four builds. Behaviour: none
+/// (no hangar unit appears in the sandbox). (67 is provisional, the next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 12_099_800_992_292_486_385;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
