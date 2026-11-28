@@ -331,6 +331,18 @@ pub enum MapValidationError {
         id: MapEntityId,
     },
 
+    /// A resource node or watchtower stands on a cell with a diagonal cut, whose outer triangle
+    /// is terrain no ground unit enters (plan `2026-12-02-diagonal-cliff-walkability` D-6).
+    #[error("entity {id:?} at ({x}, {y}) stands on a cell cut by a diagonal cliff")]
+    EntityOnDiagonalCliff {
+        /// Entity ID of the resource node or watchtower.
+        id: MapEntityId,
+        /// Cell column.
+        x: u32,
+        /// Cell row.
+        y: u32,
+    },
+
     /// Pathfinding between start locations failed (bases are disconnected).
     #[error("pathfinding between start locations {a:?} and {b:?} failed; bases are unreachable")]
     StartLocationsUnreachable {
@@ -355,7 +367,8 @@ impl MapValidationError {
             | Self::RampUpperLandingMismatch { x, y }
             | Self::RampLowerLandingMismatch { x, y }
             | Self::RampRunLevelMismatch { x, y }
-            | Self::EntityOutOfBounds { x, y, .. } => CellRect {
+            | Self::EntityOutOfBounds { x, y, .. }
+            | Self::EntityOnDiagonalCliff { x, y, .. } => CellRect {
                 min: (*x, *y),
                 max_inclusive: (*x, *y),
             },
@@ -461,7 +474,7 @@ fn footprint_in_bounds(start: &MapStartLocation, width: u32, height: u32) -> boo
 
 /// Evaluates all validation rules on the given map document, returning a deterministic report.
 ///
-/// Checks run in their documented numerical order (0 to 22, then warnings W1 to W4). Check 0
+/// Checks run in their documented numerical order (0 to 23, then warnings W1 to W4). Check 0
 /// proves the grid's shape and, on failure, is reported alone. Check 22 runs only when no
 /// fundamental terrain, ramp, start or bounds error was found.
 #[must_use]
@@ -493,6 +506,7 @@ pub fn validate_map(doc: &MapDocument) -> MapValidationReport {
     ctx.check_entity_ids_and_bounds();
     ctx.check_entity_placement();
     ctx.check_reachability();
+    ctx.check_diagonal_cliffs();
     ctx.collect_warnings();
 
     MapValidationReport {
@@ -1053,6 +1067,24 @@ impl ValidationContext<'_> {
                             b: start_b.id,
                         });
                 }
+            }
+        }
+    }
+
+    /// Check 23: `EntityOnDiagonalCliff`, for every resource node and then every watchtower, in
+    /// document order, whose cell has a diagonal cut (plan
+    /// `2026-12-02-diagonal-cliff-walkability` D-6 item 3). A start footprint on one is check
+    /// 13's `StartFootprintBlocked`, with the reason `DiagonalCliff`.
+    fn check_diagonal_cliffs(&mut self) {
+        let Some(ref map) = self.game_map else {
+            return;
+        };
+        let resources = self.doc.resources.iter().map(|r| (r.id, r.cell));
+        let towers = self.doc.watchtowers.iter().map(|w| (w.id, w.cell));
+        for (id, (x, y)) in resources.chain(towers) {
+            if map.diagonal_cut(x, y).is_some() {
+                self.errors
+                    .push(MapValidationError::EntityOnDiagonalCliff { id, x, y });
             }
         }
     }

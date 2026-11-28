@@ -16,8 +16,8 @@
 //!   deepest point the whole-cell rule admits, a death spawn there, and production egress towards
 //!   a rally inside the corner place no body beyond the foot.
 //!
-//! All three need the clip (WP2) and are `#[ignore]`d until it lands; their red outputs on `main`
-//! are in the plan's evidence file, §2.
+//! All three need the clip: they were written red first (WP0) and `#[ignore]`d until it landed
+//! (WP2); their red outputs on `main` are in the plan's evidence file, §2.
 //!
 //! Units are chosen from the shipped catalog by property (mover, shape, speed, radii, what a
 //! structure trains), never by name (charter §3.3).
@@ -183,7 +183,6 @@ fn corner_goal(cut: &DiagonalCut) -> SimVec2 {
 }
 
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until the mesh walls each cut's foot"]
 fn a_unit_ordered_to_a_step_corner_stops_behind_the_foot() -> TestResult {
     let map = showcase_canyon()?;
     let cuts = cuts_by_cell(&map);
@@ -231,7 +230,6 @@ fn a_unit_ordered_to_a_step_corner_stops_behind_the_foot() -> TestResult {
 // -------------------------------------------------------------------------------------------------
 
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until the mesh walls each cut's foot"]
 fn crowds_pressed_on_a_diagonal_stay_behind_it() -> TestResult {
     // The fixture's feature (1): a level-1 staircase x + y <= 11 in x, y 1..=8, whose cut cells
     // lie on x + y = 11 with their foot on x + y = 12. The crowd walks along the line
@@ -405,7 +403,6 @@ fn site_beside(map: &GameMap, cut: &DiagonalCut, size: (u32, u32)) -> Option<(u3
 }
 
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until placement clips the outer triangle"]
 fn spawns_and_blinks_avoid_the_outer_triangle() -> TestResult {
     let map = diagonal_fixture();
     let cuts = cuts_by_cell(&map);
