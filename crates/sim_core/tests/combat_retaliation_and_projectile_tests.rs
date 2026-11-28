@@ -110,6 +110,7 @@ fn custom_projectile_weapon(
         missile_movers: Vec::new(),
         magazine_launch: None,
         impact_spawn: None,
+        strafe: None,
     }
 }
 

@@ -421,6 +421,13 @@ pub struct MovementMemory {
     /// once its target's tick-start position lies more than the movement rules'
     /// `follow_range_slop` from here. `None` while it walks, and under any other order.
     pub follow_rest: Option<SimVec2>,
+    /// The exit point of the strafe pass this unit is flying, world units: fixed when its edge
+    /// separation from its attack target fell to its weapon's `loiter_inner_radius`, at
+    /// `loiter_radius` beyond the target, edge to edge, along the approach (plan
+    /// `2026-12-03-movement-work-on-solver` D-S2, B-229). The unit flies to it, and the pass ends
+    /// when it reaches it. `None` between passes, and under any weapon without a strafe; a new
+    /// order clears it with the rest of the order's memory.
+    pub strafe_exit: Option<SimVec2>,
 }
 
 /// The last sighting of an attack order's target by the attacker's player (plan
