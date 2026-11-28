@@ -11,7 +11,12 @@
 //! shipped ones, copied into a temporary bundle; the identity is chosen by what it publishes,
 //! never by name.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::doc_markdown,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used
+)]
 
 mod common;
 
@@ -318,6 +323,45 @@ fn assert_refused(bundle: &Bundle, dir: &Path, matches: impl Fn(&HandinError) ->
 
 // --- A good hand-in goes all the way ----------------------------------------------------------
 
+/// Imports the clip hand-in of `state` (tint `hue`) through the CLI, checks its ledger line, and
+/// installs the clip with `install-clip`.
+fn import_and_install(bundle: &Bundle, state: AnimState, hue: u32) {
+    let slug = bundle.slug.clone();
+    let stem = format!("{state:?}").to_lowercase();
+    let dir = clip_handin(bundle, state, hue, |_| {});
+    let imported = bundle
+        .baker()
+        .arg("import-handin")
+        .arg(&dir)
+        .arg("--ledger")
+        .arg(bundle.ledger())
+        .output()
+        .expect("run baker");
+    assert!(imported.status.success(), "{}", text(&imported));
+    assert!(
+        String::from_utf8_lossy(&imported.stdout).contains("no cost to the budget"),
+        "{}",
+        text(&imported)
+    );
+    let line = bundle.ledger_lines().pop().expect("a line");
+    assert_eq!(line["event"], "external_downloaded");
+    assert_eq!(line["state"], stem.as_str());
+    assert_eq!(line["cost_usd_cents"], 0);
+    assert_eq!(line["seed"], 7);
+    assert_eq!(line["prompt_variant"], Value::Null);
+    let installed = bundle
+        .baker()
+        .args(["install-clip", "--unit", &slug, "--state", &stem, "--clip"])
+        .arg(dir.join(format!("{STEM}.mp4")))
+        .arg("--ledger")
+        .arg(bundle.ledger())
+        .arg("--videos-dir")
+        .arg(bundle.root().join("videos"))
+        .output()
+        .expect("run baker");
+    assert!(installed.status.success(), "{}", text(&installed));
+}
+
 #[test]
 fn a_good_handin_imports_installs_bakes_and_audits_verified() {
     let bundle = Bundle::new(true);
@@ -328,39 +372,7 @@ fn a_good_handin_imports_installs_bakes_and_audits_verified() {
         (AnimState::Attack, 240),
     ];
     for (state, hue) in states {
-        let stem = format!("{state:?}").to_lowercase();
-        let dir = clip_handin(&bundle, state, hue, |_| {});
-        let imported = bundle
-            .baker()
-            .arg("import-handin")
-            .arg(&dir)
-            .arg("--ledger")
-            .arg(bundle.ledger())
-            .output()
-            .expect("run baker");
-        assert!(imported.status.success(), "{}", text(&imported));
-        assert!(
-            String::from_utf8_lossy(&imported.stdout).contains("no cost to the budget"),
-            "{}",
-            text(&imported)
-        );
-        let line = bundle.ledger_lines().pop().expect("a line");
-        assert_eq!(line["event"], "external_downloaded");
-        assert_eq!(line["state"], stem.as_str());
-        assert_eq!(line["cost_usd_cents"], 0);
-        assert_eq!(line["seed"], 7);
-        assert_eq!(line["prompt_variant"], Value::Null);
-        let installed = bundle
-            .baker()
-            .args(["install-clip", "--unit", &slug, "--state", &stem, "--clip"])
-            .arg(dir.join(format!("{STEM}.mp4")))
-            .arg("--ledger")
-            .arg(bundle.ledger())
-            .arg("--videos-dir")
-            .arg(bundle.root().join("videos"))
-            .output()
-            .expect("run baker");
-        assert!(installed.status.success(), "{}", text(&installed));
+        import_and_install(&bundle, state, hue);
     }
     let videos = bundle.root().join("videos");
     let clip = |stem: &str| videos.join(format!("{slug}_{stem}.mp4"));
