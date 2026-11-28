@@ -47,3 +47,129 @@ mover. Two findings the plan did not list, neither of which changes a flight:
    719.3°/s movers (`AcidSalivaWeapon`, `AdeptWeapon`, `HighTemplarWeaponMover`, `PhotonCannonWeapon`,
    `StalkerWeapon`, `TalonsMissileWeapon`); their analogues fly constant missiles here, which plan b52 D-1 keeps
    (§14).
+
+### Probe and positive control (§7.1 (p))
+
+The scratch probe (`~/scratch/missile-throw-plan/probe/`, `apply_probe.py`, naming slugs, never committed) prints one
+line per release of a weapon of D-5's five rows (tick, slug, weapon, edge distance, band, whether the target moves) and
+one per unit of those rows entering a world, changing no state. Its worlds equal WP0's byte for byte but for the
+probe's own lines on the matrix's stderr (`probe-wp0/compare.txt`: 566 files, 1 differing, `matrix.err`). **Positive
+control** (`probe_control.rs`: each of the five rows fights in a constructed world): all five appear, and each
+releases (Phoenix 30, Liberator 14, Brood Lord 1, Spine Crawler 2, Viking 24 releases in 200 ticks).
+
+| World | Units of the five rows | Releases |
+|---|---|---|
+| Matrix (20 runs per battle): `12c_viking_vs_colossus`, `19_viking_vs_brood_lord`, `20_brood_lord_vs_roach`, `35_12_vikings_vs_6_colossi` (the only fixture squads holding them) | Viking and Brood Lord analogues | 4,309 Viking torpedoes (2,992 at a moving target), 80 Brood Lord escorts |
+| Battles 31 (100 seeds) and 33 (64 seeds); showcase and showcase effects (default and 1 to 8); skirmish (6,000 ticks); the sandbox | none | 0 |
+| `golden_replay.ron`, `golden_replay_orders.ron` | one Phoenix analogue each | 0 |
+
+So class T may appear only in battles 12c, 19, 20 and 35, as §6.6 predicted; no measured world launches a Liberator
+analogue missile (class L: none), and no golden or the sandbox launches a throw.
+
+### Baseline on four builds (§7.1)
+
+`proofcopy.sh wp0 46876ba8` (a `git archive` copy, every file touched, a fresh target directory,
+`CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime --dir=<copy>"`; the death-spawns plan's scripts, which live under
+`~/scratch/death-spawns/scripts/`, copied to `~/scratch/missile-throw-plan/scripts/`): `golden_replay_tests` and
+`fixture_tests` pass on native debug and release and `wasm32-wasip1` release and debug: **8 of 8**, schema 62.
+
+### The close-battle list (§6.6), frozen at this commit
+
+`python3 -I ~/scratch/missile-throw-plan/scripts/close.py world-wp0` (minority side at least 2 of 20 runs; battles 31
+and 33 the same share of their seeds):
+
+| Battle | Runs | Blue | Red | Draws | Minority share | Item |
+|---|---:|---:|---:|---:|---:|---|
+| 14_thor_vs_ultralisk | 20 | 5 | 15 | 0 | 0.25 | close |
+| 26_100_lings_vs_6_colossi | 20 | 16 | 4 | 0 | 0.20 | close; named by Q0103, Q0044 |
+| 28_100_lings_vs_10_immortals | 20 | 6 | 14 | 0 | 0.30 | `known_bug` B-192: not close |
+| 31_15_marauders_vs_15_stalkers | 20 | 17 | 3 | 0 | 0.15 | close |
+| 31, traced | 104 | 71 | 33 | 0 | 0.32 | close |
+| 33_24_marines_vs_12_zealots, traced | 68 | 67 | 1 | 0 | 0.01 | named by its comment and claim |
+| 35_12_vikings_vs_6_colossi | 20 | 0 | 0 | 20 | 0.00 | named by its claim |
+| 38a, 38b | 20 each | 20 / 0 | 0 / 7 | 0 / 13 | 0.00 | named by their claims |
+
+**The list: 14, 26, 31, 33, 35, 38a, 38b.** It is not edited after WP0.
+
+### Throughput (§5)
+
+The release bench of `46876ba8` (`bench-bin-wp0`), one run under `perf stat -e instructions:u` (load 63 to 66):
+64x64 0 units 3089 ticks/s, 100 units 800, 400 units 102; 128x128 400 units 171; 256x256 0 units 165;
+`showcase_canyon` 400 units 58; 67 casters 145; 12 hangar units 249; 12 spawner units 293; 12 razed structures 143.
+User-space instructions: 434,135,268,565. The load-independent bar is callgrind's instruction count on the 64x64,
+400-unit row (a scratch bench copy reads its one-row table from `$BENCH_TABLE`, `scripts/benchpatch.py`; 0 and 300
+measured ticks, the difference is the measured ticks alone): **54.445 M per measured tick** (128,580,667 and
+16,462,152,973 Ir), reproducing the death-spawns plan's 54.44 M.
+
+### Fixed-point preview (§7.1)
+
+Not run as a Python port (`flightfx.py`). WP1's code is the fixed-point flight itself, and WP2a's T-12 steps each of the
+four unbanded rows through `SimWorld` and compares it with `flight.py` ported to the test in `f64`: they agree exactly
+at every edge measured (below). The Liberator analogue's preview is WP2b's.
+
+## WP1: throws and turn rates, latent (`5140105d`; test fix `baeb2610`)
+
+**Red first** (`~/scratch/missiles/red/`): WP1's test files on WP0's tree do not compile (`wp1-red-on-wp0.log`: no
+`ThrowSpec`, `AngleBand`, `ThrowDraw`, `MissilePhase::{throw, turn_rate}`, `ActiveProjectile::{frame, heading,
+throw_draw}`). On WP1's tree with the mechanism neutered (every phase homes, no draw is kept;
+`wp1-red-neutered.log`): T-2, T-3, T-4 and T-6 fail in `missile_mover_tests.rs`, and the unit tests of the throw
+tick, the turn tick and the forward-against-sideways flight fail in `missile_flight.rs`; T-1, T-5, T-7 and T-9 pass
+there too, as tests of no change, of symmetry and of agreement between two neutered paths must. On WP1's tree all
+pass: T-1 (24 shipped missile weapon slots, four flights each, digests equal to the table recorded on `46876ba8`),
+T-2 to T-6, T-7 (`combat_resolution` unit test, every shipped steering mover and three scratch shapes over seven
+distances and three seeds), T-8 (14 refusals, each naming its field), T-9 (505 flights of the scratch Liberator row,
+the longest well inside its lifetime), T-10 (checksum mutations of each new field and the byte encoding).
+
+**Worlds:** WP1's worlds equal WP0's byte for byte (`compare-wp1.txt`: 566 files, 0 differing). **Stop rules 1, 6
+and 8 hold**: no file under `movement/`, `steering.rs`, `movement_rules.ron` or `target_acquisition.rs` is edited.
+
+**Latent proof (stop rule 1):** `proofcopy.sh wp1-latent 5140105d unhash.py` (schema 62, the five new fields moved to
+the `unhashed` lists, `main`'s goldens and sandbox value restored): **8 of 8** on native debug and release and
+`wasm32-wasip1` release and debug. **Schema 64** (provisional; 63 was held for the hangar commands), goldens and
+`DEFAULT_SANDBOX_CHECKSUM` re-recorded and proved: `proofcopy.sh wp1 5140105d`, **8 of 8**.
+
+`baeb2610` fixes T-7 once WP2a's data gave it a shipped steering mover with a range bound (the Spine Crawler
+analogue's short band): as the scratch weapon's only mover it now admits every distance. Test only.
+
+## WP2a: the four unbanded throws (`faa1f722`)
+
+**Red first:** WP2a's tests on WP1's data fail (`wp2a-red-on-wp1.log`): T-11 (`missile_movers_follow_starcraft`), T-12
+(`each_unbanded_throw_row_lands_on_the_oracles_tick`), T-13 (`the_viking_torpedo_drops_along_the_release_bearing_then_homes`),
+the re-pinned Brood Lord table, and the runtime catalog test that edits the Spine Crawler row's text. With the data
+they pass.
+
+**Flight ticks against a still target** (the duel benches' radii), stepped through `SimWorld`, equal to the `f64`
+oracle at every edge measured:
+
+| Row | Edge distances | Ticks |
+|---|---|---|
+| Phoenix analogue (thrown band, edge above 1) | 2, 3, 4, 5 | 7, 8, 9, 10 (unchanged) |
+| Viking analogue | 0.5, 2, 4, 6, 8, 9 | 9, 12, 14, 15, 16, 17 (unchanged: the drop points at the target) |
+| Spine Crawler analogue (short band) | 0.5, 1, 2, 3 | 6, 6, 7, 7 (unchanged) |
+| Brood Lord analogue | 0.5, 1, 2, …, 10 | 13, 13, 14, 15, 16, 17, 19, 20, 21, 22, 22 (was 5, 7, 10, 12, 14, 16, 17, 18, 19, 20, 21) |
+
+§2.4's planning estimate gave 14 for the Brood Lord at edge 0.5 (13 here) and agrees elsewhere.
+
+**World check** (`compare-wp2a.txt`, `matrixdiff-wp2a.txt`, `firstdiff-wp2a.txt` from per-unit traces of both trees):
+only the matrix moved (566 files, 2 differing: `matrix.csv` and `matrix.md`), in two battles, both on the probe's list:
+
+| Battle | Seeds whose row differs | First difference (20 runs traced) | Class | Outcome |
+|---|---|---|---|---|
+| 20_brood_lord_vs_roach | 20 of 20 | tick 16 in every run: the roach's life, the escort released on tick 4 landing later | T | Brood Lord wins 20 of 20 as before; mean end 164.4 → 167.3 |
+| 35_12_vikings_vs_6_colossi | 3 of 20 (19 of 20 traces differ in a tick) | ticks 47 to 119: a Colossus's life, a torpedo released 0 to 8 ticks earlier at a walking Colossus landing a tick apart | T | 20 draws of 20 as before; survivors unchanged |
+
+12c and 19 are byte-identical (their torpedoes fly at still or slow targets along the bearing). Every other world, the
+goldens and the sandbox are unchanged. No close battle's outcome moved, so no claim is restated (§6.6).
+
+**Throughput** (callgrind, the 64x64, 400-unit row, WP0's and WP2a's benches in one session under the gate lock):
+54.445 M → **54.682 M instructions per measured tick (+0.44 %)**, within §5's +0.5 % and far under the bar (at WP0's
+102 ticks/s the row would run about 101). The row carries no throw; the cost is the steering checks on every mover
+missile and `ActiveProjectile`'s three new fields.
+
+## Merges of `main`: schema 65
+
+`main` took schema 63 (hangar commands, merged as `56109903`) and then 64 (the transport load, `ed47e1ea`), so this
+branch's number is **65**, still provisional, the next free at merge. On the final merge the goldens were re-recorded
+at 65 from `main`'s schema-64 lists and `DEFAULT_SANDBOX_CHECKSUM` became 2_003_385_666_676_532_727 (`main`'s 64 value
+is 5_660_790_611_332_926_540; the sandbox holds no hangar and no transport order, so only the schema number moves it).
+Proofs on the merged tree follow.
