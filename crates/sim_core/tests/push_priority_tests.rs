@@ -603,3 +603,165 @@ fn a_lost_swing_does_not_anchor_its_unit_under_the_legacy_pipeline() {
     );
     assert_eq!(pushed_friend_y(true), control);
 }
+
+#[test]
+fn horizon_firm_equal_priority_firing_line_and_higher_priority_breakthrough() {
+    let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid map");
+    let mut world = sim_fixtures::world(map, 0x2026_1128);
+    assert_eq!(
+        world.catalog.movement_rules().contact().pipeline,
+        sim_core::catalog::MovementPipeline::Horizon
+    );
+    let shooter_type = world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            a.mover_type == sim_types::MoverType::Ground
+                && a.collision_class.is_none()
+                && a.max_speed > SimScalar::ZERO
+                && a.weapon_against(sim_types::MoverType::Ground, None)
+                    .is_some_and(|w| !w.melee && w.max_range >= SimScalar::from_num(4))
+        })
+        .expect("ranged ground shooter in catalog")
+        .unit_type_id;
+    let heavy_type = world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            a.mover_type == sim_types::MoverType::Ground
+                && a.collision_class.is_none()
+                && a.max_speed > SimScalar::ZERO
+                && a.collision_radius >= SimScalar::from_num(0.75)
+        })
+        .expect("large ground unit in catalog")
+        .unit_type_id;
+    let at = |x: f32, y: f32| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+
+    for ty in [shooter_type, heavy_type] {
+        world.catalog.get_mut(ty).expect("type").max_hp = SimScalar::from_num(5000);
+    }
+
+    // 1. Shipped equal-priority (`10 == 10`) firing line: rear movers wrap without shoving front shooter.
+    let target = world
+        .spawn_unit(heavy_type, PlayerId(1), at(18.0, 20.0))
+        .expect("target");
+    world.entities.get_mut(&target).expect("target").hp = SimScalar::from_num(5000);
+    world
+        .entities
+        .get_mut(&target)
+        .expect("target")
+        .is_holding_position = true;
+
+    let front_shooter = world
+        .spawn_unit(shooter_type, PlayerId(0), at(13.5, 20.0))
+        .expect("front");
+    world.entities.get_mut(&front_shooter).expect("front").hp = SimScalar::from_num(5000);
+    let rear_mover = world
+        .spawn_unit(shooter_type, PlayerId(0), at(11.0, 20.0))
+        .expect("rear");
+    world.entities.get_mut(&rear_mover).expect("rear").hp = SimScalar::from_num(5000);
+    world.step(&TickBundle {
+        tick: Tick(0),
+        commands: vec![
+            PlayerCommand {
+                player_id: PlayerId(1),
+                entities: vec![target],
+                order: UnitOrder::HoldPosition,
+                queue: false,
+            },
+            PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![front_shooter, rear_mover],
+                order: UnitOrder::AttackMove {
+                    target: at(18.0, 20.0),
+                },
+                queue: false,
+            },
+        ],
+        state_checksum: None,
+    });
+    let engaged_pos = world.entities[&front_shooter].position;
+    for t in 1..45 {
+        world.step(&TickBundle {
+            tick: Tick(t),
+            commands: vec![],
+            state_checksum: None,
+        });
+        assert!(
+            world.diagnostics().is_empty(),
+            "unexpected diagnostics: {:?}",
+            world.diagnostics()
+        );
+    }
+    assert_eq!(
+        world.entities[&front_shooter].position, engaged_pos,
+        "equal-priority rear mover never shoves engaged front shooter"
+    );
+
+    // 2. Authoring `push_priority: 20` on `heavy_type` allows it to plow straight through an
+    //    actively attacking `push_priority: 10` line while `HoldPosition` still blocks `20`!
+    let map2 = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid map");
+    let mut world2 = sim_fixtures::world(map2, 0x2026_1129);
+    for ty in [shooter_type, heavy_type] {
+        world2.catalog.get_mut(ty).expect("type").max_hp = SimScalar::from_num(9000);
+    }
+    world2
+        .catalog
+        .get_mut(heavy_type)
+        .expect("heavy ground unit")
+        .push_priority = 20;
+    let enemy2 = world2
+        .spawn_unit(heavy_type, PlayerId(1), at(22.0, 20.0))
+        .expect("enemy");
+    world2.entities.get_mut(&enemy2).expect("enemy").hp = SimScalar::from_num(9000);
+    let mut line = Vec::new();
+    for k in -2_i16..=2 {
+        let s_id = world2
+            .spawn_unit(
+                shooter_type,
+                PlayerId(0),
+                at(16.5, 20.0 + f32::from(k) * 0.8),
+            )
+            .expect("line shooter");
+        world2.entities.get_mut(&s_id).expect("line shooter").hp = SimScalar::from_num(5000);
+        line.push(s_id);
+    }
+    let heavy = world2
+        .spawn_unit(heavy_type, PlayerId(0), at(13.5, 20.0))
+        .expect("heavy");
+    world2.entities.get_mut(&heavy).expect("heavy").hp = SimScalar::from_num(5000);
+    let mut cmds = vec![
+        PlayerCommand {
+            player_id: PlayerId(1),
+            entities: vec![enemy2],
+            order: UnitOrder::HoldPosition,
+            queue: false,
+        },
+        PlayerCommand {
+            player_id: PlayerId(0),
+            entities: line,
+            order: UnitOrder::AttackMove {
+                target: at(22.0, 20.0),
+            },
+            queue: false,
+        },
+        move_command(heavy, 19, 20),
+    ];
+    for t in 0..55 {
+        world2.step(&TickBundle {
+            tick: Tick(t),
+            commands: std::mem::take(&mut cmds),
+            state_checksum: None,
+        });
+        assert!(
+            world2.diagnostics().is_empty(),
+            "unexpected diagnostics: {:?}",
+            world2.diagnostics()
+        );
+    }
+    assert!(
+        world2.entities[&heavy].position.x > SimScalar::from_num(17.8),
+        "push_priority 20 heavy plowed past attacking push_priority 10 line: {:?}",
+        world2.entities[&heavy].position
+    );
+}

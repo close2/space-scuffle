@@ -102,6 +102,8 @@ use super::{MotionPolicy, MovementInvariant, MovementMathError};
 use sim_map::{Pathfinder, SimMap};
 use sim_types::{EntityId, PlayerId, SimScalar, SimVec2};
 
+mod horizon_pass;
+
 /// What contact needs to know about one body to decide who gives way (C-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
@@ -573,6 +575,8 @@ pub(crate) struct ContactSolver {
     near: Vec<usize>,
     /// The largest radius per collision class of this rebuild ([`super::largest_by_class`]).
     largest: Vec<SimScalar>,
+    /// Retained buffers for `MovementPipeline::Horizon` (`horizon_pass.rs`).
+    pub(crate) horizon: horizon_pass::HorizonSolverScratch,
 }
 
 /// One body's last terrain step within a solve (the active set of [`ContactSolver`]).

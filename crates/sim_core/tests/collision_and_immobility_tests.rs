@@ -494,137 +494,158 @@ fn test_squad_move_across_ramp_settles_and_auto_acquires() {
     );
 }
 
-/// Integration Test: Higher-priority melee ally slides around stationary engaged ranged ally.
+/// Integration Test: Equal-priority melee ally slides around stationary engaged ranged ally without
+/// shoving it (`D-4` row 4), while a strictly higher-priority melee ally (`AlliedPushPriority` /
+/// `push_priority > ranged`) parts a non-holding lower-priority ally aside cleanly (`D-4` row 3)
+/// without deep overlap or vibration.
 #[test]
 fn test_higher_priority_melee_slides_around_engaged_ranged_ally() {
-    let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid flat map");
-    let mut world = sim_fixtures::world(map, 0x1234);
-    let p_blue = PlayerId(0);
-    let p_red = PlayerId(1);
+    for check_higher_priority in [false, true] {
+        let map =
+            GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid flat map");
+        let mut world = sim_fixtures::world(map, 0x1234);
+        let p_blue = PlayerId(0);
+        let p_red = PlayerId(1);
 
-    let ranged_arch = world
-        .catalog
-        .archetypes()
-        .filter(|a| {
-            a.mover_type == sim_types::MoverType::Ground
-                && a.weapon
-                    .as_ref()
-                    .or(a.ground_weapon.as_ref())
-                    .is_some_and(|w| w.max_range > SimScalar::from_num(3))
-        })
-        .min_by_key(|a| a.push_priority)
-        .expect("ranged unit with lowest push priority");
-    let ranged_type = ranged_arch.unit_type_id;
-    let r_ranged = ranged_arch.collision_radius;
-    let p_ranged = ranged_arch.push_priority;
+        let ranged_arch = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.mover_type == sim_types::MoverType::Ground
+                    && a.weapon
+                        .as_ref()
+                        .or(a.ground_weapon.as_ref())
+                        .is_some_and(|w| w.max_range > SimScalar::from_num(3))
+            })
+            .min_by_key(|a| a.push_priority)
+            .expect("ranged unit with lowest push priority");
+        let ranged_type = ranged_arch.unit_type_id;
+        let r_ranged = ranged_arch.collision_radius;
+        let p_ranged = ranged_arch.push_priority;
 
-    let melee_arch = world
-        .catalog
-        .archetypes()
-        .find(|a| {
-            a.mover_type == sim_types::MoverType::Ground
-                && a.push_priority > p_ranged
-                && a.weapon
-                    .as_ref()
-                    .or(a.ground_weapon.as_ref())
-                    .is_some_and(|w| w.max_range <= SimScalar::from_num(2))
-        })
-        .expect("melee higher priority");
-    let melee_type = melee_arch.unit_type_id;
-    let r_melee = melee_arch.collision_radius;
+        let melee_arch = world
+            .catalog
+            .archetypes()
+            .find(|a| {
+                a.mover_type == sim_types::MoverType::Ground
+                    && if check_higher_priority {
+                        a.push_priority > p_ranged
+                    } else {
+                        a.push_priority == p_ranged && a.max_speed > SimScalar::ZERO
+                    }
+                    && a.weapon
+                        .as_ref()
+                        .or(a.ground_weapon.as_ref())
+                        .is_some_and(|w| w.max_range <= SimScalar::from_num(2))
+            })
+            .expect("matching melee archetype");
+        let melee_type = melee_arch.unit_type_id;
+        let r_melee = melee_arch.collision_radius;
 
-    // Enemy at (15, 10) on HoldPosition
-    let enemy_pos = SimVec2::new(SimScalar::from_num(15), SimScalar::from_num(10));
-    let enemy_id = world
-        .spawn_unit(melee_type, p_red, enemy_pos)
-        .expect("enemy");
-    world
-        .entities
-        .get_mut(&enemy_id)
-        .unwrap()
-        .order_queue
-        .push_back(UnitOrder::HoldPosition);
-
-    // Friendly ranged at (10, 10) engaged with enemy
-    let ranged_pos = SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(10));
-    let ranged_id = world
-        .spawn_unit(ranged_type, p_blue, ranged_pos)
-        .expect("ranged");
-    world
-        .entities
-        .get_mut(&ranged_id)
-        .unwrap()
-        .order_queue
-        .push_back(UnitOrder::attack(enemy_id));
-
-    // Friendly melee at (8.5, 10) pursuing the same enemy
-    let melee_pos = SimVec2::new(SimScalar::from_f32_lossy(8.5), SimScalar::from_num(10));
-    let melee_id = world
-        .spawn_unit(melee_type, p_blue, melee_pos)
-        .expect("melee");
-    world
-        .entities
-        .get_mut(&melee_id)
-        .unwrap()
-        .order_queue
-        .push_back(UnitOrder::attack(enemy_id));
-
-    let enemy_hp = world.entities[&enemy_id].hp;
-    let min_sep_threshold = (r_ranged + r_melee) * SimScalar::from_f32_lossy(0.80);
-    let mut prev_melee_pos = melee_pos;
-    let mut prev_melee_delta: Option<SimVec2> = None;
-    let mut reversals = 0;
-
-    for tick in 1..=80 {
-        world.step(&empty_bundle(tick));
-        assert_eq!(world.diagnostics(), []);
-        let ranged_curr = world.entities[&ranged_id].position;
-        let melee_curr = world.entities[&melee_id].position;
-        let ranged_drift = (ranged_curr - ranged_pos).length();
-        assert!(
-            ranged_drift < SimScalar::from_f32_lossy(0.15),
-            "Tick {}: Engaged ranged unit drifted by {} (must remain anchored)",
-            tick,
-            ranged_drift
-        );
-
-        // Invariant 2: Melee unit never walks on top of ranged unit
-        let sep = (melee_curr - ranged_curr).length();
-        assert!(
-            sep > min_sep_threshold,
-            "Tick {}: Melee and ranged units overlapped too deeply: sep = {} (min = {})",
-            tick,
-            sep,
-            min_sep_threshold
-        );
-
-        // Track melee movement reversals
-        let delta = melee_curr - prev_melee_pos;
-        let disp = delta.length();
-        if let Some(p_delta) = prev_melee_delta {
-            if disp > SimScalar::from_f32_lossy(0.015)
-                && p_delta.length() > SimScalar::from_f32_lossy(0.015)
-                && reverses(delta, p_delta)
-            {
-                reversals += 1;
-            }
-        }
-        prev_melee_delta = Some(delta);
-        prev_melee_pos = melee_curr;
-    }
-
-    assert!(
-        reversals <= 2,
-        "Melee unit wrapping around ally must not vibrate (reversals = {})",
-        reversals
-    );
-    assert!(
+        // Enemy at (15, 10) on HoldPosition
+        let enemy_pos = SimVec2::new(SimScalar::from_num(15), SimScalar::from_num(10));
+        let enemy_id = world
+            .spawn_unit(melee_type, p_red, enemy_pos)
+            .expect("enemy");
         world
             .entities
-            .get(&enemy_id)
-            .is_none_or(|enemy| enemy.hp < enemy_hp),
-        "the pair must reach and damage the enemy"
-    );
+            .get_mut(&enemy_id)
+            .unwrap()
+            .order_queue
+            .push_back(UnitOrder::HoldPosition);
+
+        // Friendly ranged at (10, 10) engaged with enemy
+        let ranged_pos = SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(10));
+        let ranged_id = world
+            .spawn_unit(ranged_type, p_blue, ranged_pos)
+            .expect("ranged");
+        world
+            .entities
+            .get_mut(&ranged_id)
+            .unwrap()
+            .order_queue
+            .push_back(UnitOrder::attack(enemy_id));
+
+        // Friendly melee at (8.5, 10) pursuing the same enemy
+        let melee_pos = SimVec2::new(SimScalar::from_f32_lossy(8.5), SimScalar::from_num(10));
+        let melee_id = world
+            .spawn_unit(melee_type, p_blue, melee_pos)
+            .expect("melee");
+        world
+            .entities
+            .get_mut(&melee_id)
+            .unwrap()
+            .order_queue
+            .push_back(UnitOrder::attack(enemy_id));
+
+        let enemy_hp = world.entities[&enemy_id].hp;
+        let min_sep_threshold = (r_ranged + r_melee) * SimScalar::from_f32_lossy(0.80);
+        let mut prev_melee_pos = melee_pos;
+        let mut prev_melee_delta: Option<SimVec2> = None;
+        let mut reversals = 0;
+
+        for tick in 1..=80 {
+            world.step(&empty_bundle(tick));
+            assert_eq!(world.diagnostics(), []);
+            let ranged_curr = world.entities[&ranged_id].position;
+            let melee_curr = world.entities[&melee_id].position;
+            let ranged_drift = (ranged_curr - ranged_pos).length();
+            if check_higher_priority {
+                assert!(
+                    ranged_drift < SimScalar::from_f32_lossy(2.0),
+                    "Tick {}: Higher-priority parted ranged unit drifted excessively by {}",
+                    tick,
+                    ranged_drift
+                );
+            } else {
+                assert!(
+                    ranged_drift < SimScalar::from_f32_lossy(0.15),
+                    "Tick {}: Equal-priority engaged ranged unit drifted by {} (must remain anchored)",
+                    tick,
+                    ranged_drift
+                );
+            }
+
+            // Invariant 2: Melee unit never walks on top of ranged unit
+            let sep = (melee_curr - ranged_curr).length();
+            assert!(
+                sep > min_sep_threshold,
+                "Tick {}: Melee and ranged units overlapped too deeply: sep = {} (min = {})",
+                tick,
+                sep,
+                min_sep_threshold
+            );
+
+            // Track melee movement reversals
+            let delta = melee_curr - prev_melee_pos;
+            let disp = delta.length();
+            if let Some(p_delta) = prev_melee_delta {
+                if disp > SimScalar::from_f32_lossy(0.015)
+                    && p_delta.length() > SimScalar::from_f32_lossy(0.015)
+                    && reverses(delta, p_delta)
+                {
+                    reversals += 1;
+                }
+            }
+            prev_melee_delta = Some(delta);
+            prev_melee_pos = melee_curr;
+        }
+
+        assert!(
+            reversals <= 2,
+            "Melee unit (higher_prio={}) must not vibrate (reversals = {})",
+            check_higher_priority,
+            reversals
+        );
+        assert!(
+            world
+                .entities
+                .get(&enemy_id)
+                .is_none_or(|enemy| enemy.hp < enemy_hp),
+            "the pair (higher_prio={}) must reach and damage the enemy",
+            check_higher_priority
+        );
+    }
 }
 
 /// Integration Test: 10-Unit LiveBattle squad ramp traversal on showcase_canyon.

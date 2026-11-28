@@ -28,9 +28,10 @@
 //!   target rests the follower instead, because its target may come back (D-4 rules 3 and 4).
 
 use super::{
-    braking_speed, clamp_into_domain, drop_passed_waypoints, friend_holds_ahead, gather_neighbours,
-    near_margin, note_queued_progress, route_request, search_route, step_toward, MotionDraft,
-    MotionEntry, MotionProposal, MotionScene, NeighbourIndex, RouteSearch, Stage,
+    braking_speed, clamp_into_domain, drop_passed_waypoints, first_leg_disc_blocked,
+    friend_holds_ahead, gather_neighbours, near_margin, note_queued_progress, route_request,
+    search_route, step_toward, HorizonContext, MotionDraft, MotionEntry, MotionProposal,
+    MotionScene, NeighbourIndex, RouteSearch, Stage,
 };
 use crate::entity::Entity;
 use crate::movement::math::{
@@ -359,10 +360,37 @@ impl MotionDraft<'_> {
                 return Ok(Stage::Break(()));
             }
         }
+        if self.ground
+            && scene.contact.pipeline.runs_horizon()
+            && self.proposal.route(self.actor).is_empty()
+            && (self.cooled_down || self.actor.current_funnel_waypoints.is_empty())
+            && first_leg_disc_blocked(
+                scene.map,
+                scene.pathfinder,
+                &self.request,
+                self.entry.policy,
+                self.actor.position,
+                self.goal,
+            )
+            && self.search_follow_route(scene)?.is_break()
+        {
+            return Ok(Stage::Break(()));
+        }
         self.brake(touch + ARRIVAL_TOUCH_MARGIN)?;
         scene.gather_neighbours(self.entry, self.actor.position, neighbours);
         self.brake_for_rests(neighbours, target)?;
-        let context = self.step_context(scene.map, neighbours, scene.intent());
+        let intent = scene.intent();
+        let horizon = scene
+            .contact
+            .pipeline
+            .runs_horizon()
+            .then_some(HorizonContext {
+                top_speed: self.entry.speed,
+                attacking_at_start: &scene.movement.attacking_at_start,
+                ignore_far: true,
+                melee_nudge: false,
+            });
+        let context = self.step_context(scene.map, neighbours, intent, horizon);
         drop_passed_waypoints(&context, scene.pathfinder, self.actor, &mut self.proposal)
             .map_err(self.fault())?;
         let (next, gap) = self.follow_waypoint(&context, scene.pathfinder, touch)?;
@@ -391,6 +419,7 @@ impl MotionDraft<'_> {
         let refused = step_toward(
             &context,
             scene.pathfinder,
+            &mut scene.movement.horizon_scratch,
             &mut self.proposal,
             next,
             gap,

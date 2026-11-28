@@ -37,7 +37,9 @@
 //!   along its path at once while its hull follows.
 
 use super::contact::{probe_permits, settle_on_terrain, slide_along_wall};
+use super::frontier::{is_unpushable_by_obstacle, FrontierAim, FrontierQuery};
 use super::grid::BodyGrid;
+use super::horizon::{horizon_step, HorizonInput, HorizonScratch};
 use super::intent::{intent_heading, IntentInput, SideMemory};
 use super::math::{
     checked_dot, checked_vec_add, checked_vec_scale, checked_vec_sub, difference_product,
@@ -126,6 +128,7 @@ struct MotionProposal {
     remove_prefix: usize,
     pop_order: bool,
     retarget: Option<SimVec2>,
+    switched_target: Option<EntityId>,
     clear_target: bool,
     memory: MovementMemory,
 }
@@ -148,6 +151,7 @@ impl MotionProposal {
             remove_prefix: 0,
             pop_order: false,
             retarget: None,
+            switched_target: None,
             clear_target: false,
             memory,
         }
@@ -275,6 +279,16 @@ impl MotionProposal {
                 actor.task.goal = Some(destination);
             }
         }
+        if let Some(new_target) = self.switched_target {
+            if let Some(UnitOrder::AttackTarget {
+                target,
+                origin: AttackOrigin::Acquired,
+            }) = actor.order_queue.front_mut()
+            {
+                *target = new_target;
+                actor.current_target = Some(new_target);
+            }
+        }
         if self.clear_target {
             actor.current_target = None;
         }
@@ -313,6 +327,15 @@ enum RouteSearch {
     Blocked,
 }
 
+/// Snapshot context read by `MovementPipeline::Horizon` inside [`step_toward`].
+#[derive(Clone, Copy)]
+pub(super) struct HorizonContext<'a> {
+    pub(super) top_speed: SimScalar,
+    pub(super) attacking_at_start: &'a [(EntityId, super::AttackBand)],
+    pub(super) ignore_far: bool,
+    pub(super) melee_nudge: bool,
+}
+
 /// Everything the step toward a waypoint reads.
 struct StepContext<'a> {
     map: &'a SimMap,
@@ -336,6 +359,8 @@ struct StepContext<'a> {
     /// plan `2026-11-20-contact-solver` I-3a): the step steers by intent and contact is the
     /// solver's. `None` under the legacy pipeline.
     intent: Option<u8>,
+    /// Under `MovementPipeline::Horizon`, the mover's top speed and tick-start engagement table.
+    horizon: Option<HorizonContext<'a>>,
     /// The near reach's margin beyond the radius sum, world units ([`near_margin`]): a
     /// neighbour beyond it was listed without its ground test ([`Self::admits`]).
     near_margin: SimScalar,
@@ -866,13 +891,19 @@ impl SimWorld {
     pub(crate) fn nudge_radial(&self, entry: MotionEntry, actor: &Entity) -> Option<SimVec2> {
         let rules = self.catalog.movement_rules().contact();
         if !rules.nudge_engaged_along_ring
-            || rules.pipeline != MovementPipeline::Solver
+            || !matches!(
+                rules.pipeline,
+                MovementPipeline::Solver | MovementPipeline::Horizon
+            )
+            || (rules.pipeline.runs_horizon()
+                && matches!(actor.weapon_phase, WeaponPhase::Windup { .. }))
             || actor.cannot_be_pushed()
             || !self.in_range_of_live_target(entry, actor)
         {
             return None;
         }
-        let target = engaged_target(actor).and_then(|id| self.entities.get(&id))?;
+        let target_id = engaged_target(actor)?;
+        let target = self.entities.get(&target_id)?;
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let target_arch = self.catalog.get(target.unit_type_id).ok()?;
         let siege = actor
@@ -885,7 +916,12 @@ impl SimWorld {
         if !melee {
             return None;
         }
-        let radial = direction(actor.position, target.position).ok()?;
+        let (actor_pos, target_pos) = if rules.pipeline.runs_horizon() {
+            (actor.pos_at_tick_start, target.pos_at_tick_start)
+        } else {
+            (actor.position, target.position)
+        };
+        let radial = direction(actor_pos, target_pos).ok()?;
         (radial != SimVec2::ZERO).then_some(radial)
     }
 
@@ -931,7 +967,10 @@ impl SimWorld {
         // `ids` follow the entity table's order, so the record is sorted by id.
         self.movement.tick_start.clear();
         self.movement.attacking_at_start.clear();
-        let gated = self.catalog.movement_rules().contact().pipeline == MovementPipeline::Gated;
+        let track_attacking = matches!(
+            self.catalog.movement_rules().contact().pipeline,
+            MovementPipeline::Gated | MovementPipeline::Horizon
+        );
         self.movement.ring_cache_used = 0;
         self.movement.ring_tagged.clear();
         for &id in &ids {
@@ -951,10 +990,10 @@ impl SimWorld {
                         .filter(|a| !entry.foundation && !a.passes_through_units())
                     {
                         let obstacle = self.obstacle_of(entry, actor);
-                        // C′-1 (Amendment 3, item 1): under `Gated`, "attacking" is read here,
-                        // from the snapshot, once per tick, before any body moves, with the
-                        // target and band the solve keeps it in (Amendment 3b).
-                        if gated && obstacle.anchored && !actor.cannot_be_pushed() {
+                        // C′-1 (Amendment 3, item 1): under `Gated` and `Horizon`, "attacking" is
+                        // read here, from the snapshot, once per tick, before any body moves, with
+                        // the target and band the solve keeps it in (Amendment 3b).
+                        if track_attacking && obstacle.anchored && !actor.cannot_be_pushed() {
                             let band = self.attack_band(entry, actor);
                             self.movement.attacking_at_start.push((id, band));
                         }
@@ -1383,20 +1422,19 @@ impl SimWorld {
     fn prepare_pursuit(
         &mut self,
         entry: MotionEntry,
-        target_id: EntityId,
+        mut target_id: EntityId,
         origin: AttackOrigin,
     ) -> Result<MotionProposal, MovementInvariant> {
         let (mut proposal, mut pursuit) = match self.start_pursuit(entry, target_id, origin)? {
             PursuitStart::Settled(proposal) => return Ok(proposal),
             PursuitStart::Chase(proposal, pursuit) => (proposal, pursuit),
         };
-        if self
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_solver()
-        {
+        let pipeline = self.catalog.movement_rules().contact().pipeline;
+        if pipeline.runs_horizon() {
+            if self.apply_horizon_frontier(entry, &mut target_id, &mut pursuit, &mut proposal)? {
+                return Ok(proposal);
+            }
+        } else if pipeline.runs_solver() {
             let position = self
                 .entities
                 .get(&entry.id)
@@ -1441,6 +1479,102 @@ impl SimWorld {
             }
         }
         self.chase_target(entry, target_id, proposal, &pursuit)
+    }
+
+    /// Evaluates the `Horizon` open-arc frontier (and spillover retargeting for `Acquired` orders),
+    /// returning `true` when the tick's proposal is already settled.
+    fn apply_horizon_frontier(
+        &mut self,
+        entry: MotionEntry,
+        target_id: &mut EntityId,
+        pursuit: &mut Pursuit,
+        proposal: &mut MotionProposal,
+    ) -> Result<bool, MovementInvariant> {
+        let Some((owner, position)) = self.entities.get(&entry.id).map(|a| (a.owner, a.position))
+        else {
+            return Ok(false);
+        };
+        let leash = (pursuit.origin == AttackOrigin::Acquired).then(|| {
+            (
+                proposal.memory.leash_origin.unwrap_or(position),
+                pursuit.leash,
+            )
+        });
+        let kept_slot = proposal.memory.slot.map(|s| (s.target, s.point));
+        let decision = self.frontier_aim(FrontierQuery {
+            entry,
+            owner,
+            position,
+            current_target: *target_id,
+            origin: pursuit.origin,
+            leash,
+            kept_slot,
+            side_pref: proposal.memory.side_pref,
+        })?;
+        let chosen_target = match decision {
+            FrontierAim::Straight { target, .. }
+            | FrontierAim::Gap { target, .. }
+            | FrontierAim::Stand { target } => target,
+        };
+        if chosen_target != *target_id && pursuit.origin == AttackOrigin::Acquired {
+            let (Some(actor), Some(next_target)) = (
+                self.entities.get(&entry.id),
+                self.entities.get(&chosen_target),
+            ) else {
+                return Ok(false);
+            };
+            if let Some(next_pursuit) =
+                self.pursuit_band(entry, actor, next_target, chosen_target, pursuit.origin)?
+            {
+                proposal.switched_target = Some(chosen_target);
+                proposal.drop_route();
+                proposal.memory.progress_best = None;
+                proposal.memory.stalled_ticks = 0;
+                *target_id = chosen_target;
+                *pursuit = next_pursuit;
+                let (target_at, _) = self.pursued_motion(chosen_target, next_target);
+                if pursuit.aim_if_in_range(entry.id, actor, target_at, proposal)? {
+                    proposal.memory.slot = Some(SlotClaim {
+                        target: chosen_target,
+                        point: target_at,
+                    });
+                    return Ok(true);
+                }
+            }
+        }
+        match decision {
+            FrontierAim::Stand { target } => {
+                proposal.memory.slot = Some(SlotClaim {
+                    target,
+                    point: position,
+                });
+                proposal.velocity = SimVec2::ZERO;
+                proposal.anim = AnimState::Idle;
+                Ok(true)
+            }
+            FrontierAim::Straight { target, ring_point } => {
+                proposal.memory.slot = Some(SlotClaim {
+                    target,
+                    point: ring_point,
+                });
+                Ok(false)
+            }
+            FrontierAim::Gap {
+                target,
+                aim_point,
+                ring_point,
+            } => {
+                if kept_slot.is_none_or(|(t, pt)| t != target || pt != ring_point) {
+                    proposal.memory.progress_best = None;
+                }
+                proposal.memory.slot = Some(SlotClaim {
+                    target,
+                    point: ring_point,
+                });
+                pursuit.gap = Some(aim_point);
+                Ok(false)
+            }
+        }
     }
 
     /// The pursuit's first stage: a proposal that settles the tick when the target is gone, the
@@ -1569,7 +1703,7 @@ impl SimWorld {
     /// The range band `actor` attacks `target` from, or `None` when it has no weapon against it.
     ///
     /// Range is measured between body centres, so both radii are added to the weapon's reach.
-    fn pursuit_band(
+    pub(super) fn pursuit_band(
         &self,
         entry: MotionEntry,
         actor: &Entity,
@@ -1618,10 +1752,12 @@ impl SimWorld {
         } else {
             0
         };
+        let (target_pos, target_vel) = self.pursued_motion(target_id, target);
         Ok(Some(Pursuit {
             target: target_id,
+            target_pos,
             origin,
-            target_moving: self.pursued_motion(target_id, target).1 != SimVec2::ZERO,
+            target_moving: target_vel != SimVec2::ZERO,
             has_turret: weapon.has_turret,
             max,
             min,
@@ -1640,17 +1776,18 @@ enum PursuitStart {
 }
 
 /// One chase's fixed facts: whom, why, and from how far the pursuer may fire.
-struct Pursuit {
+pub(super) struct Pursuit {
     target: EntityId,
+    target_pos: SimVec2,
     origin: AttackOrigin,
     /// Whether the target moved last tick, which voids the pursuer's stall evidence.
     target_moving: bool,
     /// Whether the weapon aims a turret rather than the whole body.
     has_turret: bool,
     /// Furthest centre separation the weapon reaches, in raw fixed-point units.
-    max: i128,
+    pub(super) max: i128,
     /// Nearest centre separation the weapon reaches, in raw fixed-point units; 0 when unbounded.
-    min: i128,
+    pub(super) min: i128,
     /// The leash of an automatic chase, world units: 5.0.14's `AcquireLeashRadius`, measured
     /// from where the chase began (B-142).
     leash: SimScalar,
@@ -1726,7 +1863,12 @@ impl MotionScene<'_> {
             &NeighbourIndex {
                 grid: &self.movement.grids[class],
                 obstacles: &self.movement.obstacles[class],
-                largest_radius: self.movement.largest_radius[class],
+                largest_radius: if self.contact.pipeline.runs_horizon() {
+                    self.movement.largest_radius[class]
+                        .max(SimScalar::from_i32(3) / SimScalar::from_i32(2))
+                } else {
+                    self.movement.largest_radius[class]
+                },
             },
             self.map,
             (entry, position),
@@ -1775,6 +1917,7 @@ impl MotionDraft<'_> {
         map: &'n SimMap,
         neighbours: &'n [SteeringObstacle],
         intent: Option<u8>,
+        horizon: Option<HorizonContext<'n>>,
     ) -> StepContext<'n> {
         StepContext {
             map,
@@ -1792,6 +1935,7 @@ impl MotionDraft<'_> {
             surround: None,
             scan_range: self.entry.scan_range,
             intent,
+            horizon,
             near_margin: near_margin(self.entry),
         }
     }
@@ -1844,10 +1988,20 @@ impl MotionDraft<'_> {
             Some(UnitOrder::AttackMove { .. })
         );
         let intent = scene.intent();
+        let horizon = scene
+            .contact
+            .pipeline
+            .runs_horizon()
+            .then_some(HorizonContext {
+                top_speed: self.entry.speed,
+                attacking_at_start: &scene.movement.attacking_at_start,
+                ignore_far: false,
+                melee_nudge: false,
+            });
         let context = StepContext {
             surround: (self.entry.surround_walk && attack_moving && intent.is_none())
                 .then_some(None),
-            ..self.step_context(scene.map, neighbours, intent)
+            ..self.step_context(scene.map, neighbours, intent, horizon)
         };
         let on_last_leg = match self.decide_arrival(&context, scene.pathfinder)? {
             ControlFlow::Continue(on_last_leg) => on_last_leg,
@@ -1881,7 +2035,13 @@ impl MotionDraft<'_> {
             }
             return Ok(());
         }
-        self.propose_step(&context, scene.pathfinder, next, gap)
+        self.propose_step(
+            &context,
+            scene.pathfinder,
+            &mut scene.movement.horizon_scratch,
+            next,
+            gap,
+        )
     }
 
     /// Lowers this tick's step so a unit with a finite deceleration can stop `short` world units
@@ -1906,6 +2066,45 @@ impl MotionDraft<'_> {
         Ok(())
     }
 
+    /// Immediate active-leg disc passability check (`MovementPipeline::Horizon`, WP3): when crowd
+    /// separation pushes a straight-line walker behind a choke shoulder (`route.len() == 1`), drops
+    /// the straight leg and unlocks an immediate CDT `NavMesh` funnel search.
+    fn unwrap_horizon_walk_leg(&mut self, scene: &mut MotionScene<'_>) {
+        if !(self.ground && scene.contact.pipeline.runs_horizon()) {
+            return;
+        }
+        let policy = self.entry.policy;
+        let pos = self.actor.position;
+        match *self.proposal.route(self.actor) {
+            [only]
+                if first_leg_disc_blocked(
+                    scene.map,
+                    scene.pathfinder,
+                    &self.request,
+                    policy,
+                    pos,
+                    only,
+                ) =>
+            {
+                self.proposal.drop_route();
+                self.cooled_down = true;
+            }
+            [] if !self.cooled_down
+                && first_leg_disc_blocked(
+                    scene.map,
+                    scene.pathfinder,
+                    &self.request,
+                    policy,
+                    pos,
+                    self.goal,
+                ) =>
+            {
+                self.cooled_down = true;
+            }
+            _ => {}
+        }
+    }
+
     /// Route upkeep: drops a stored route that no longer works, finishes a unit already within
     /// one step of its goal, and searches a new route when the unit has none.
     fn upkeep_route(
@@ -1914,6 +2113,7 @@ impl MotionDraft<'_> {
         check_route: bool,
     ) -> Result<Stage, MovementInvariant> {
         let (id, policy, actor) = (self.entry.id, self.entry.policy, self.actor);
+        self.unwrap_horizon_walk_leg(scene);
         if self.ground
             && self.cooled_down
             && check_route
@@ -2136,17 +2336,30 @@ impl MotionDraft<'_> {
         &mut self,
         context: &StepContext<'_>,
         pathfinder: &mut Pathfinder,
+        horizon_scratch: &mut HorizonScratch,
         next: SimVec2,
         gap: SimScalar,
     ) -> Result<(), MovementInvariant> {
         let (policy, actor, map) = (self.entry.policy, self.actor, context.map);
-        let refused = step_toward(context, pathfinder, &mut self.proposal, next, gap, None)
-            .map_err(self.fault())?;
+        let refused = step_toward(
+            context,
+            pathfinder,
+            horizon_scratch,
+            &mut self.proposal,
+            next,
+            gap,
+            None,
+        )
+        .map_err(self.fault())?;
+        let leg_blocked = !policy.permits_segment(map, actor.position, next)
+            || (context.horizon.is_some()
+                && self.proposal.route(actor).len() <= 1
+                && !probe_permits(map, pathfinder, policy, actor.position, next));
         if refused
             && self.ground
             && self.cooled_down
             && !self.proposal.route(actor).is_empty()
-            && !policy.permits_segment(map, actor.position, next)
+            && leg_blocked
         {
             self.proposal.drop_route();
         }
@@ -2186,6 +2399,25 @@ impl MotionDraft<'_> {
         if self.ground && self.cooled_down && stale {
             self.proposal.drop_route();
         }
+        if self.ground
+            && scene.contact.pipeline.runs_horizon()
+            && self.proposal.route(self.actor).is_empty()
+            && (self.cooled_down || self.actor.current_funnel_waypoints.is_empty())
+            && wall_within_horizon(scene.map, scene.pathfinder, self.entry, self.actor.position)
+            && first_leg_disc_blocked(
+                scene.map,
+                scene.pathfinder,
+                &self.request,
+                self.entry.policy,
+                self.actor.position,
+                self.goal,
+            )
+        {
+            self.reroute_pursuit(scene, pursuit)?;
+            if self.proposal.pop_order {
+                return Ok(());
+            }
+        }
         // Brake to stop on the edge of the weapon's band rather than within a tick (B-39), or on
         // the gap point, which lies on that edge.
         let reach = if pursuit.gap.is_some() {
@@ -2196,10 +2428,23 @@ impl MotionDraft<'_> {
         self.brake(reach)?;
         scene.gather_neighbours(self.entry, self.actor.position, neighbours);
         let intent = scene.intent();
+        let horizon = scene
+            .contact
+            .pipeline
+            .runs_horizon()
+            .then_some(HorizonContext {
+                top_speed: self.entry.speed,
+                attacking_at_start: &scene.movement.attacking_at_start,
+                ignore_far: pursuit.gap.is_none(),
+                melee_nudge: scene.contact.nudge_engaged_along_ring
+                    && SimScalar::from_raw(i64::try_from(pursuit.max).unwrap_or(i64::MAX))
+                        <= self.entry.policy.radius * SimScalar::from_i32(4)
+                            + SimScalar::from_i32(2),
+            });
         let context = StepContext {
             surround: (self.entry.surround_walk && intent.is_none())
                 .then_some(Some(pursuit.target)),
-            ..self.step_context(scene.map, neighbours, intent)
+            ..self.step_context(scene.map, neighbours, intent, horizon)
         };
         drop_passed_waypoints(&context, scene.pathfinder, self.actor, &mut self.proposal)
             .map_err(self.fault())?;
@@ -2226,6 +2471,7 @@ impl MotionDraft<'_> {
         let refused = step_toward(
             &context,
             scene.pathfinder,
+            &mut scene.movement.horizon_scratch,
             &mut self.proposal,
             next,
             gap,
@@ -2305,7 +2551,7 @@ impl MotionDraft<'_> {
         let path = match search {
             RouteSearch::Found(path) => Some(path),
             RouteSearch::Retargeted(reachable, path) => {
-                within_distance(reachable, self.goal, pursuit.max).then_some(path)
+                within_distance(reachable, pursuit.target_pos, pursuit.max).then_some(path)
             }
             RouteSearch::Blocked => None,
         };
@@ -2347,6 +2593,37 @@ impl MotionDraft<'_> {
 /// ([`MovementMemory::corner_round`]), was taken against one snapshot and is not undone by the
 /// next while its cause persists, or the unit would turn back to the corner as soon as the body
 /// it rounds starts to walk (plan `2026-11-19-parked-body-aim` D-1, B-145).
+/// Whether a blocking wall lies within polar-horizon lookahead of `origin`, so a direct chase
+/// unwraps its route around the obstacle before wall shadows deflect it.
+fn wall_within_horizon(
+    map: &SimMap,
+    pathfinder: &mut Pathfinder,
+    entry: MotionEntry,
+    origin: SimVec2,
+) -> bool {
+    let reach = (entry.speed * SimScalar::from_i32(18))
+        .max(entry.policy.radius * SimScalar::from_i32(7) / SimScalar::from_i32(2))
+        .max(SimScalar::from_i32(2))
+        .saturating_add(entry.policy.terrain_radius())
+        .saturating_add(SimScalar::HALF);
+    let req = super::contact::contact_request(origin, reach);
+    pathfinder.wall_contact(map, &req, origin).is_some()
+}
+
+/// Whether the unit's disc fits at `origin` yet cannot sweep straight to `dest` without touching
+/// blocking terrain.
+fn first_leg_disc_blocked(
+    map: &SimMap,
+    pathfinder: &mut Pathfinder,
+    request: &PathRequestWithVision<'_>,
+    policy: MotionPolicy,
+    origin: SimVec2,
+    dest: SimVec2,
+) -> bool {
+    pathfinder.segment_is_passable(map, request, origin, origin)
+        && !probe_permits(map, pathfinder, policy, origin, dest)
+}
+
 fn parked_on_corner<'n>(
     context: &StepContext<'n>,
     corner: SimVec2,
@@ -2354,8 +2631,21 @@ fn parked_on_corner<'n>(
 ) -> Option<&'n SteeringObstacle> {
     let (body, policy) = (context.body, context.policy);
     context.neighbours.iter().find(|obstacle| {
+        let unyielding = match context.horizon {
+            Some(hctx) => {
+                is_unpushable_by_obstacle(
+                    obstacle,
+                    hctx.attacking_at_start,
+                    body.owner,
+                    body.push_priority,
+                ) || (obstacle.owner == body.owner
+                    && obstacle.push_priority == body.push_priority
+                    && !obstacle.idle)
+            }
+            None => !obstacle.yields_to(body.owner, body.push_priority),
+        };
         (rounding || obstacle.velocity == SimVec2::ZERO)
-            && !obstacle.yields_to(body.owner, body.push_priority)
+            && unyielding
             && within_distance(
                 obstacle.pos,
                 corner,
@@ -2544,6 +2834,60 @@ fn braking_speed(
     Ok(root.saturating_sub(half).max(remaining.min(deceleration)))
 }
 
+/// Computes the pre-wall-slide desired displacement vector for [`step_toward`].
+fn compute_step_velocity(
+    context: &StepContext<'_>,
+    pathfinder: &mut Pathfinder,
+    horizon_scratch: &mut HorizonScratch,
+    proposal: &mut MotionProposal,
+    next: SimVec2,
+    gap: SimScalar,
+    ignored: Option<EntityId>,
+) -> Result<(SimVec2, bool, bool), MovementMathError> {
+    if let Some(hctx) = context.horizon {
+        let (velocity, next_pref) = horizon_step(
+            &HorizonInput {
+                map: context.map,
+                policy: context.policy,
+                body: context.body,
+                top_speed: hctx.top_speed,
+                step_budget: context.speed,
+                goal: next,
+                gap,
+                ignored,
+                ignore_far: hctx.ignore_far,
+                melee_nudge: hctx.melee_nudge,
+                neighbours: context.neighbours,
+                attacking_at_start: hctx.attacking_at_start,
+                side_pref: proposal.memory.side_pref,
+            },
+            pathfinder,
+            horizon_scratch,
+            |obstacle| context.admits(obstacle),
+        )?;
+        proposal.memory.side_pref = next_pref;
+        return Ok((velocity, false, false));
+    }
+    let heading = proposed_heading(context, proposal, next, ignored)?;
+    let mut velocity = checked_vec_scale(heading, context.speed)?;
+    if context.policy.layer == MovementLayer::Ground {
+        velocity = keep_terrain_view(context, pathfinder, next, gap, velocity)?;
+    }
+    let mut crowded = false;
+    if context.intent.is_none() {
+        let unblocked = velocity;
+        velocity = remove_blocked_velocity(context.body, velocity, context.neighbours)?;
+        crowded = velocity != unblocked;
+        if let Some(target) = context.surround {
+            velocity = surround_walk(context, pathfinder, proposal, next, velocity, target)?;
+        }
+        if is_waiting(velocity, context.speed) {
+            return Ok((SimVec2::ZERO, crowded, true));
+        }
+    }
+    Ok((velocity, crowded, false))
+}
+
 /// Takes one step toward `next`, `gap` world units away, avoiding `neighbours`.
 ///
 /// A unit whose admissible step, after bodies that will not yield have taken their share, is
@@ -2556,6 +2900,7 @@ fn braking_speed(
 fn step_toward(
     context: &StepContext<'_>,
     pathfinder: &mut Pathfinder,
+    horizon_scratch: &mut HorizonScratch,
     proposal: &mut MotionProposal,
     next: SimVec2,
     gap: SimScalar,
@@ -2571,32 +2916,39 @@ fn step_toward(
         ..
     } = *context;
     let origin = body.pos;
-    if gap <= speed && probe_permits(map, pathfinder, policy, origin, next) {
+    let blocked_at_snap = context.horizon.is_some_and(|hctx| {
+        neighbours.iter().any(|o| {
+            o.id != body.id
+                && ignored != Some(o.id)
+                && is_unpushable_by_obstacle(
+                    o,
+                    hctx.attacking_at_start,
+                    body.owner,
+                    body.push_priority,
+                )
+                && within_distance(next, o.pos, i128::from((body.radius + o.radius).raw()))
+        })
+    });
+    if gap <= speed && !blocked_at_snap && probe_permits(map, pathfinder, policy, origin, next) {
         proposal.position = next;
         proposal.velocity = checked_vec_sub(next, origin)?;
         proposal.anim = AnimState::Walk;
         gate_step_by_facing(hull, origin, proposal);
         return Ok(false);
     }
-    let heading = proposed_heading(context, proposal, next, ignored)?;
-    let mut velocity = checked_vec_scale(heading, speed)?;
-    if policy.layer == MovementLayer::Ground {
-        velocity = keep_terrain_view(context, pathfinder, next, gap, velocity)?;
-    }
-    let mut crowded = false;
-    if context.intent.is_none() {
-        let unblocked = velocity;
-        velocity = remove_blocked_velocity(body, velocity, neighbours)?;
-        // Bodies that will not yield cut this step: the queue the waiting rule is for.
-        crowded = velocity != unblocked;
-        if let Some(target) = context.surround {
-            velocity = surround_walk(context, pathfinder, proposal, next, velocity, target)?;
-        }
-        if is_waiting(velocity, speed) {
-            proposal.velocity = SimVec2::ZERO;
-            proposal.anim = AnimState::Idle;
-            return Ok(false);
-        }
+    let (mut velocity, crowded, wait_now) = compute_step_velocity(
+        context,
+        pathfinder,
+        horizon_scratch,
+        proposal,
+        next,
+        gap,
+        ignored,
+    )?;
+    if wait_now {
+        proposal.velocity = SimVec2::ZERO;
+        proposal.anim = AnimState::Idle;
+        return Ok(false);
     }
     // The probe is the disc's (plan `2026-11-11-contact-and-missiles` D-3, R-3): a step that
     // would press the disc into a wall slides along it instead, or waits on a sliver of slide
@@ -3286,6 +3638,7 @@ mod tests {
             surround: Some(Some(EntityId(99))),
             scan_range: SimScalar::from_num(5.5),
             intent: None,
+            horizon: None,
             near_margin: SimScalar::from_num(8),
         };
         Ok(probe(&context, &mut world.pathfinder))
@@ -3416,6 +3769,7 @@ mod tests {
             remove_prefix: 0,
             pop_order: false,
             retarget: None,
+            switched_target: None,
             clear_target: false,
             memory: MovementMemory {
                 flank_active: true,

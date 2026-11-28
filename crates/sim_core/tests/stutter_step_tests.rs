@@ -442,7 +442,11 @@ fn displacement_in_wind_up(
 /// pipelines hold alike (Amendment 2).
 #[test]
 fn a_wind_up_holds_its_unit_unless_its_weapon_fires_while_moving() {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         for has_turret in [false, true] {
             for allowed in [
                 AllowedMovement::Stopped,
@@ -475,7 +479,11 @@ fn a_wind_up_holds_its_unit_unless_its_weapon_fires_while_moving() {
 /// a swing before movement; this is the movement phase called alone.
 #[test]
 fn a_wind_up_whose_target_is_gone_holds_nothing() {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         for has_turret in [false, true] {
             for allowed in [
                 AllowedMovement::Stopped,
@@ -673,7 +681,11 @@ fn walk_after_a_kill(
 /// of the gone target does that tick. Every `AllowedMovement`, both mounts, both pipelines.
 #[test]
 fn a_wind_up_whose_target_was_killed_holds_nothing_on_the_next_tick() {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         for has_turret in [false, true] {
             for allowed in [
                 AllowedMovement::Stopped,

@@ -167,7 +167,9 @@ use std::collections::BTreeMap;
 /// `channel`, and the `UnitOrder` tags 20 to 22 (`HangarBuild`, `HangarCancelLast`,
 /// `SetHangarAutoBuild` and its `bool`) (plan `2026-12-01-death-spawns-and-hangar-commands` D-6,
 /// D-7). The number is the next free at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 63;
+/// Schema 64 adds each unit's polar-horizon lateral turn preference, `MovementMemory::side_pref`
+/// (an `i16`), immediately after `side_left` (plan `2026-11-28-unified-crowd-horizon` §3).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 64;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

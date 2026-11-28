@@ -24,12 +24,11 @@
 // `contact`: the contact rules of plan `docs/plans/2026-11-20-contact-solver.md` (§3.6; owner
 // answer Q0092 (a); sanctioned deviations D-alpha and D-beta of
 // `docs/questions/closed/0052-sanctioned-sc2-deviations.md`).
-// - `pipeline`: the migration switch, Legacy (today's local movement), Solver (intent steering
-//   and the contact solver) or Gated (plan `docs/plans/2026-11-27-gated-movement.md`: Solver with
-//   the contact rules C': attacking and holding units are never moved by other bodies, D-delta
-//   is never applied (owner answer Q0121 (a)), enemies block (E-2, B-193), a body terrain holds
-//   passes its share to its partner (B-220), and C-3' runs at `gated.crowd_iterations`). Gated
-//   needs the `gated` section; it stays latent until that plan's WP4 ships it.
+// - `pipeline`: the migration switch, Legacy, Solver (intent steering and the contact solver),
+//   Gated (plan `docs/plans/2026-11-27-gated-movement.md`), or Horizon (plan
+//   `docs/plans/2026-11-28-unified-crowd-horizon.md`: open-arc engagement frontier with spillover
+//   retargeting, 1D polar horizon steering, immediate choke-shoulder funnel unwrap, and
+//   hierarchical push-priority Jacobi relaxation with unilateral anti-tunneling hard clamp).
 // - `iterations` (C-3, plan Amendments 1 and 2): Jacobi iterations of the contact solver per tick:
 //   the smallest count with at most 2 of 2,000 generated crowds ending with a friendly pair above
 //   the moving bound and none above 8 %, each crowd a 9 x 9 hexagonal crowd standing in contact with
@@ -78,7 +77,7 @@
         follow_range_slop: 1,
     ),
     contact: (
-        pipeline: Solver,
+        pipeline: Horizon,
         iterations: 21,
         dead_band_permille: 10,
         moving_overlap_permille: 50,

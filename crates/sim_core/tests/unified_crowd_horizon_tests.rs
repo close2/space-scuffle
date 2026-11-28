@@ -1,0 +1,1398 @@
+//! End-to-end behavioural integration suite for `MovementPipeline::Horizon`
+//! (`docs/plans/2026-11-28-unified-crowd-horizon.md` WP5).
+//!
+//! # Responsibility
+//! Verifies all 14 flagship crowd-movement and engagement constellations through the public
+//! `SimWorld::step` and `PlayerCommand` APIs against the shipped runtime catalogs (plus targeted
+//! `push_priority: 20` and `CollisionClass` overrides where multi-tier SC1 + SC2 priority and
+//! non-touching ground classes are exercised):
+//! 1. Melee 360-degree surround and multi-enemy spillover retargeting (`S01`, `S02`, `B-192`).
+//! 2. Ranged 24-unit concave bloom with zero front-firing-rank out-of-band shoving (`S03`, `B-225`).
+//! 3. Narrow and angled choke traversal with immediate disc-passability funnel unwrap (`S04`, `S05`,
+//!    `S24`, `B-241`).
+//! 4. Friendly idle lateral lane-parting vs. zero-drift `HoldPosition` barriers (`S06`, `S07`).
+//! 5. Head-on corridor counterflow and 4-way rotary crossing self-organization (`S08`, `S17`).
+//! 6. Mixed melee-behind-ranged engagement wrap (`S09`).
+//! 7. `push_priority: 20` heavy mover plowing through an actively attacking `push_priority: 10`
+//!    ally line while `HoldPosition` `push_priority: 10` still anchors with zero drift (`S11`).
+//! 8. `push_priority: 20` heavy mover pushing upstream through an oncoming moving crowd (`S12`).
+//! 9. 24-unit crowd crush against a 1-unit `HoldPosition` wall-off plug (`0` breaches, `0` drift,
+//!    `S13`, `B-193`).
+//! 10. Explicit focus-fire (`AttackOrigin::Explicit`) rear-boss snipe without retargeting onto a
+//!     front enemy screen (`S14`).
+//! 11. Deep U-pocket escape, S-bend chicane, and mixed-radius `SimCity` size filtering (`S15`, `S16`,
+//!     `S19`).
+//! 12. Moving-target velocity-lead melee surround and 360-degree ambush convergence (`S18`, `S22`).
+//! 13. Stutter-step kiting, `turn_before_move` in-place reversal, `MoverType::Air`, and
+//!     non-touching `CollisionClass` preservation (`S21`).
+//! 14. Bit-for-bit `set_movement_order_rotation` permutation invariance across mixed priorities,
+//!     owners, walls, and combat (`S25`).
+//!
+//! # How it fits
+//! Runs in `cargo gate quick` and `cargo gate package` alongside the narrower subsystem suites,
+//! ensuring every subsystem of `UnifiedSC2Horizon` (`frontier`, `horizon`, `locomotion`, and
+//! `horizon_pass`) composes cleanly without simulation diagnostics.
+//!
+//! # Invariants
+//! - Archetypes are discovered dynamically by capability (`MoverType`, weapon range/melee,
+//!   `collision_radius`, `terrain_radius`, `turn_before_move`), never by hardcoded catalog slugs
+//!   (Charter §3.3, Check C5).
+//! - All geometry uses deterministic fixed-point types (`SimScalar`, `SimVec2`, `SimAngle`; C7).
+//! - Every simulated tick asserts `world.diagnostics().is_empty()`.
+
+use sim_core::catalog::MovementPipeline;
+use sim_core::movement::{checked_distance, CollisionClass};
+use sim_core::SimWorld;
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
+use sim_types::{
+    AttackOrigin, EntityId, MoverType, PlayerCommand, PlayerId, ShapeKind, SimAngle, SimScalar,
+    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+};
+use std::error::Error;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const P0: PlayerId = PlayerId(0);
+const P1: PlayerId = PlayerId(1);
+
+fn s_frac(num: i32, den: i32) -> SimScalar {
+    SimScalar::from_i32(num) / SimScalar::from_i32(den)
+}
+
+fn pt(x: i32, y: i32) -> SimVec2 {
+    SimVec2::from_i32(x, y)
+}
+
+fn pt_half(x: i32, y: i32) -> SimVec2 {
+    SimVec2::new(
+        SimScalar::from_i32(x) + SimScalar::HALF,
+        SimScalar::from_i32(y) + SimScalar::HALF,
+    )
+}
+
+fn walled_map(size: u32, is_wall: impl Fn(u32, u32) -> bool) -> Result<GameMap, Box<dyn Error>> {
+    let mut map = GameMap::new(size, size, MapCell::default_ground(CliffLevel(1)))?;
+    for y in 0..size {
+        for x in 0..size {
+            if is_wall(x, y) {
+                map.cell_mut(x, y)?.flags = CellFlags::UNPASSABLE_CLIFF;
+            }
+        }
+    }
+    Ok(map)
+}
+
+fn flat_world(size: u32, seed: u64) -> Result<SimWorld, Box<dyn Error>> {
+    let map = GameMap::new(size, size, MapCell::default_ground(CliffLevel(1)))?;
+    let world = sim_fixtures::world(map, seed);
+    assert_eq!(
+        world.catalog.movement_rules().contact().pipeline,
+        MovementPipeline::Horizon,
+        "shipped movement_rules.ron must select MovementPipeline::Horizon"
+    );
+    Ok(world)
+}
+
+fn step_clean(world: &mut SimWorld, ticks: u32) {
+    for _ in 0..ticks {
+        let tick = Tick(world.current_tick);
+        world.step(&TickBundle {
+            tick,
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+        assert!(
+            world.diagnostics().is_empty(),
+            "unexpected diagnostics at tick {}: {:?}",
+            world.current_tick,
+            world.diagnostics()
+        );
+    }
+}
+
+fn issue_cmd(world: &mut SimWorld, player_id: PlayerId, entities: Vec<EntityId>, order: UnitOrder) {
+    let tick = Tick(world.current_tick);
+    world.step(&TickBundle {
+        tick,
+        commands: vec![PlayerCommand {
+            player_id,
+            entities,
+            order,
+            queue: false,
+        }],
+        state_checksum: None,
+    });
+    assert!(
+        world.diagnostics().is_empty(),
+        "unexpected diagnostics on command tick {}: {:?}",
+        world.current_tick,
+        world.diagnostics()
+    );
+}
+
+fn make_durable(world: &mut SimWorld, kind: UnitTypeId, hp: i32) -> Result<(), Box<dyn Error>> {
+    let high = SimScalar::from_i32(hp);
+    let arch = world
+        .catalog
+        .get_mut(kind)
+        .map_err(|e| format!("missing archetype: {e}"))?;
+    arch.max_hp = high;
+    for entity in world.entities.values_mut() {
+        if entity.unit_type_id == kind {
+            entity.hp = high;
+        }
+    }
+    Ok(())
+}
+
+fn is_actively_attacking(entity: &sim_core::Entity) -> bool {
+    entity.weapon_target.is_some()
+        || matches!(
+            entity.order_queue.front(),
+            Some(UnitOrder::AttackTarget { .. })
+        )
+}
+
+fn find_small_melee(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
+    world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.mover_type == MoverType::Ground
+                && a.max_speed >= s_frac(4, 25)
+                && a.collision_radius <= s_frac(9, 20)
+                && a.weapon.as_ref().is_some_and(|w| w.melee)
+        })
+        .map(|a| a.unit_type_id)
+        .ok_or_else(|| "no small fast melee ground archetype".into())
+}
+
+fn find_ground_ranged(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
+    world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.mover_type == MoverType::Ground
+                && a.max_speed > SimScalar::ZERO
+                && a.collision_radius <= s_frac(1, 2)
+                && a.weapon
+                    .as_ref()
+                    .is_some_and(|w| !w.melee && w.max_range >= SimScalar::from_i32(4))
+        })
+        .map(|a| a.unit_type_id)
+        .ok_or_else(|| "no mobile ground ranged archetype".into())
+}
+
+fn find_large_ground(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
+    world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.mover_type == MoverType::Ground
+                && a.max_speed > SimScalar::ZERO
+                && a.max_speed <= s_frac(7, 50)
+                && a.collision_radius >= SimScalar::ONE
+                && a.terrain_radius >= s_frac(3, 5)
+                && a.weapon.is_some()
+        })
+        .map(|a| a.unit_type_id)
+        .ok_or_else(|| "no large armed ground archetype".into())
+}
+
+fn find_medium_ground(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
+    world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.mover_type == MoverType::Ground
+                && a.max_speed > SimScalar::ZERO
+                && a.collision_radius == SimScalar::HALF
+                && a.terrain_radius == SimScalar::HALF
+                && a.weapon.is_some()
+        })
+        .map(|a| a.unit_type_id)
+        .ok_or_else(|| "no radius-0.5 ground archetype".into())
+}
+
+fn dist_or_max(a: SimVec2, b: SimVec2) -> SimScalar {
+    checked_distance(a, b).unwrap_or(SimScalar::MAX)
+}
+
+fn verify_four_enemy_spillover() -> TestResult {
+    let mut world2 = flat_world(56, 0x502_0192)?;
+    let melee2 = find_small_melee(&world2)?;
+    let med2 = find_medium_ground(&world2)?;
+    make_durable(&mut world2, melee2, 10_000)?;
+    make_durable(&mut world2, med2, 30_000)?;
+
+    let enemies = [
+        world2.spawn_unit(med2, P1, pt(28, 26))?,
+        world2.spawn_unit(med2, P1, pt(28, 28))?,
+        world2.spawn_unit(med2, P1, pt(31, 26))?,
+        world2.spawn_unit(med2, P1, pt(31, 28))?,
+    ];
+    let mut pack = Vec::new();
+    for i in 0..24_i32 {
+        let x = 18 + (i % 4);
+        let y = 24 + (i / 4);
+        pack.push(world2.spawn_unit(melee2, P0, pt(x, y))?);
+    }
+    issue_cmd(&mut world2, P1, enemies.to_vec(), UnitOrder::HoldPosition);
+    issue_cmd(
+        &mut world2,
+        P0,
+        pack.clone(),
+        UnitOrder::AttackMove { target: pt(36, 27) },
+    );
+    step_clean(&mut world2, 130);
+
+    let med_reach = world2
+        .catalog
+        .get(melee2)?
+        .weapon
+        .as_ref()
+        .map_or(SimScalar::ZERO, |w| w.max_range)
+        + world2.catalog.get(melee2)?.collision_radius
+        + world2.catalog.get(med2)?.collision_radius
+        + s_frac(1, 20);
+    let mut per_enemy = [0_usize; 4];
+    let mut total_engaged = 0_usize;
+    for &id in &pack {
+        let p = world2.entities[&id].position;
+        for (idx, &eid) in enemies.iter().enumerate() {
+            if dist_or_max(p, world2.entities[&eid].position) <= med_reach {
+                per_enemy[idx] += 1;
+                total_engaged += 1;
+                break;
+            }
+        }
+    }
+    assert!(
+        per_enemy.iter().all(|&c| c >= 3),
+        "all 4 enemies (front and rear columns) must receive >= 3 melee attackers (B-192), got {per_enemy:?}"
+    );
+    assert!(
+        total_engaged >= 15,
+        "expected >= 15 melee attackers packed across 4 radius-0.5 enemies, got {total_engaged}"
+    );
+    Ok(())
+}
+
+#[test]
+fn melee_swarm_surrounds_single_and_spills_over_to_open_enemies() -> TestResult {
+    // Part A (S01): 16 small melee units surround 1 large enemy across all 4 quadrants.
+    let mut world = flat_world(48, 0x501_0001)?;
+    let melee = find_small_melee(&world)?;
+    let heavy = find_large_ground(&world)?;
+    make_durable(&mut world, melee, 10_000)?;
+    make_durable(&mut world, heavy, 30_000)?;
+
+    let boss = world.spawn_unit(heavy, P1, pt(28, 24))?;
+    let mut swarm = Vec::new();
+    for r in 0..4_i32 {
+        for c in 0..4_i32 {
+            swarm.push(world.spawn_unit(melee, P0, pt(14 + c, 22 + r))?);
+        }
+    }
+    issue_cmd(&mut world, P1, vec![boss], UnitOrder::HoldPosition);
+    issue_cmd(
+        &mut world,
+        P0,
+        swarm.clone(),
+        UnitOrder::AttackMove { target: pt(32, 24) },
+    );
+    step_clean(&mut world, 100);
+
+    let melee_reach = world
+        .catalog
+        .get(melee)?
+        .weapon
+        .as_ref()
+        .map_or(SimScalar::ZERO, |w| w.max_range)
+        + world.catalog.get(melee)?.collision_radius
+        + world.catalog.get(heavy)?.collision_radius
+        + s_frac(1, 20);
+    let boss_pos = world.entities[&boss].position;
+    let mut quadrants = [false; 4];
+    let mut in_reach = 0_usize;
+    for &id in &swarm {
+        let p = world.entities[&id].position;
+        if dist_or_max(p, boss_pos) <= melee_reach {
+            in_reach += 1;
+            let qx = usize::from(p.x >= boss_pos.x);
+            let qy = usize::from(p.y >= boss_pos.y);
+            quadrants[qy * 2 + qx] = true;
+        }
+    }
+    assert!(
+        in_reach >= 8,
+        "expected >= 8 melee attackers in strike reach around boss, got {in_reach}"
+    );
+    assert!(
+        quadrants.iter().all(|&q| q),
+        "expected 360-degree surround across all 4 quadrants, got {quadrants:?}"
+    );
+
+    // Part B (S02, B-192): 24 small melee units spill over past front enemies onto rear column.
+    verify_four_enemy_spillover()
+}
+
+#[test]
+fn ranged_army_blooms_into_concave_without_shoving_front_firing_rank() -> TestResult {
+    let mut world = flat_world(56, 0x503_0225)?;
+    let ranged = find_ground_ranged(&world)?;
+    let heavy = find_large_ground(&world)?;
+    make_durable(&mut world, ranged, 15_000)?;
+    make_durable(&mut world, heavy, 40_000)?;
+
+    let targets = [
+        world.spawn_unit(heavy, P1, pt(35, 27))?,
+        world.spawn_unit(heavy, P1, pt(35, 29))?,
+    ];
+    let mut squad = Vec::new();
+    for col in 0..6_i32 {
+        for row in 0..4_i32 {
+            squad.push(world.spawn_unit(ranged, P0, pt(21 + col, 26 + row))?);
+        }
+    }
+    let init_min_y = squad
+        .iter()
+        .map(|id| world.entities[id].position.y)
+        .min()
+        .ok_or("empty")?;
+    let init_max_y = squad
+        .iter()
+        .map(|id| world.entities[id].position.y)
+        .max()
+        .ok_or("empty")?;
+    let init_span = init_max_y - init_min_y;
+
+    issue_cmd(&mut world, P1, targets.to_vec(), UnitOrder::HoldPosition);
+    issue_cmd(
+        &mut world,
+        P0,
+        squad.clone(),
+        UnitOrder::AttackMove { target: pt(38, 28) },
+    );
+
+    let max_reach = world
+        .catalog
+        .get(ranged)?
+        .weapon
+        .as_ref()
+        .map_or(SimScalar::ZERO, |w| w.max_range)
+        + world.catalog.get(ranged)?.collision_radius
+        + world.catalog.get(heavy)?.collision_radius;
+
+    let mut locked_in_band: Vec<EntityId> = Vec::new();
+    for _ in 0..170 {
+        step_clean(&mut world, 1);
+        for &uid in &locked_in_band {
+            let p = world.entities[&uid].position;
+            let in_any = targets.iter().any(|&tid| {
+                dist_or_max(p, world.entities[&tid].position) <= max_reach + s_frac(1, 50)
+            });
+            assert!(
+                in_any,
+                "engaged front-rank unit {uid:?} was shoved out of firing band (B-225)"
+            );
+        }
+        for &uid in &squad {
+            if !locked_in_band.contains(&uid) && is_actively_attacking(&world.entities[&uid]) {
+                let p = world.entities[&uid].position;
+                if targets
+                    .iter()
+                    .any(|&tid| dist_or_max(p, world.entities[&tid].position) <= max_reach)
+                {
+                    locked_in_band.push(uid);
+                }
+            }
+        }
+    }
+
+    let min_y = squad
+        .iter()
+        .map(|id| world.entities[id].position.y)
+        .min()
+        .ok_or("empty")?;
+    let max_y = squad
+        .iter()
+        .map(|id| world.entities[id].position.y)
+        .max()
+        .ok_or("empty")?;
+    assert!(
+        max_y - min_y >= init_span + SimScalar::from_i32(3),
+        "ranged squad did not bloom laterally into concave: init {init_span:?}, end {:?}",
+        max_y - min_y
+    );
+    assert!(
+        locked_in_band.len() >= 20,
+        "expected >= 20 of 24 ranged units simultaneously in firing band, got {}",
+        locked_in_band.len()
+    );
+    Ok(())
+}
+
+#[test]
+fn wide_formation_marches_through_narrow_and_angled_chokes_without_wall_grinding() -> TestResult {
+    // Part A (S04, B-241): 12 units in a wide vertical block cross a 2-cell choke at x = 22.
+    let map = walled_map(48, |x, y| x == 22 && !(23..25).contains(&y))?;
+    let mut world = sim_fixtures::world(map, 0x504_0241);
+    let mover = find_ground_ranged(&world)?;
+    let mut group = Vec::new();
+    for r in 0..6_i32 {
+        for c in 0..2_i32 {
+            group.push(world.spawn_unit(mover, P0, pt_half(14 + c, 19 + r * 2))?);
+        }
+    }
+    issue_cmd(
+        &mut world,
+        P0,
+        group.clone(),
+        UnitOrder::Move { target: pt(32, 24) },
+    );
+    step_clean(&mut world, 170);
+    let crossed = group
+        .iter()
+        .filter(|&&id| world.entities[&id].position.x > SimScalar::from_i32(25))
+        .count();
+    assert_eq!(
+        crossed,
+        group.len(),
+        "all 12 walkers must unwrap around choke shoulders and cross x > 25, got {crossed}/12"
+    );
+
+    // Part B (S05, S24): 10 units cross a diagonal staggered choke cleanly.
+    let diag_map = walled_map(48, |x, y| {
+        let sum = x + y;
+        (sum == 46 || sum == 47) && !((22..=25).contains(&x) && (21..=25).contains(&y))
+    })?;
+    let mut world2 = sim_fixtures::world(diag_map, 0x505_0024);
+    let mover2 = find_ground_ranged(&world2)?;
+    let mut diag = Vec::new();
+    for i in 0..10_i32 {
+        diag.push(world2.spawn_unit(mover2, P0, pt_half(14 + (i % 5), 14 + (i / 5) * 2))?);
+    }
+    issue_cmd(
+        &mut world2,
+        P0,
+        diag.clone(),
+        UnitOrder::Move { target: pt(32, 32) },
+    );
+    step_clean(&mut world2, 200);
+    let diag_arrived = diag
+        .iter()
+        .filter(|&&id| {
+            let p = world2.entities[&id].position;
+            p.x + p.y > SimScalar::from_i32(52)
+        })
+        .count();
+    assert_eq!(
+        diag_arrived,
+        diag.len(),
+        "all 10 diagonal choke walkers must cross obstacle, got {diag_arrived}/10"
+    );
+    Ok(())
+}
+
+#[test]
+fn movers_part_idle_friends_laterally_while_hold_position_drifts_zero() -> TestResult {
+    // Part A (S06): Movers part an idle friendly cluster laterally.
+    let mut world = flat_world(48, 0x506_0001)?;
+    let unit = find_ground_ranged(&world)?;
+    let mut idlers = Vec::new();
+    for r in 0..4_i32 {
+        for c in 0..2_i32 {
+            idlers.push(world.spawn_unit(unit, P0, pt_half(23 + c, 22 + r))?);
+        }
+    }
+    let idler_starts: Vec<SimVec2> = idlers
+        .iter()
+        .map(|id| world.entities[id].position)
+        .collect();
+    let mut movers = Vec::new();
+    for r in 0..4_i32 {
+        movers.push(world.spawn_unit(unit, P0, pt_half(15, 22 + r))?);
+    }
+    issue_cmd(
+        &mut world,
+        P0,
+        movers.clone(),
+        UnitOrder::Move { target: pt(34, 24) },
+    );
+    step_clean(&mut world, 140);
+    for &m in &movers {
+        assert!(
+            world.entities[&m].position.x > SimScalar::from_i32(30),
+            "mover {m:?} should pass through parted idle cluster, pos {:?}",
+            world.entities[&m].position
+        );
+    }
+    let parted = idlers
+        .iter()
+        .zip(&idler_starts)
+        .filter(|(&id, &start)| world.entities[&id].position != start)
+        .count();
+    assert!(
+        parted >= 2,
+        "idle cluster should part laterally, moved {parted}"
+    );
+
+    // Part B (S07): HoldPosition barrier drifts 0 raw units while friendly movers wrap around it.
+    let mut world2 = flat_world(48, 0x507_0002)?;
+    let unit2 = find_ground_ranged(&world2)?;
+    let mut holders = Vec::new();
+    for r in 0..5_i32 {
+        holders.push(world2.spawn_unit(unit2, P0, pt_half(24, 22 + r))?);
+    }
+    issue_cmd(&mut world2, P0, holders.clone(), UnitOrder::HoldPosition);
+    let holder_starts: Vec<SimVec2> = holders
+        .iter()
+        .map(|id| world2.entities[id].position)
+        .collect();
+
+    let mut wrappers = Vec::new();
+    for r in 0..5_i32 {
+        wrappers.push(world2.spawn_unit(unit2, P0, pt_half(16, 22 + r))?);
+    }
+    issue_cmd(
+        &mut world2,
+        P0,
+        wrappers.clone(),
+        UnitOrder::Move { target: pt(34, 24) },
+    );
+    for _ in 0..220 {
+        step_clean(&mut world2, 1);
+        for (&hid, &start) in holders.iter().zip(&holder_starts) {
+            assert_eq!(
+                world2.entities[&hid].position, start,
+                "HoldPosition unit {hid:?} drifted from {start:?}"
+            );
+        }
+    }
+    let wrapped_positions: Vec<SimVec2> = wrappers
+        .iter()
+        .map(|id| world2.entities[id].position)
+        .collect();
+    let wrapped = wrapped_positions
+        .iter()
+        .filter(|p| p.x > SimScalar::from_i32(30))
+        .count();
+    assert_eq!(
+        wrapped,
+        wrappers.len(),
+        "all movers must wrap around HoldPosition barrier: {wrapped_positions:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn counterflow_corridor_and_four_way_crossing_self_organize_without_gridlock() -> TestResult {
+    // Part A (S08): Walled 4-cell corridor head-on counterflow.
+    let map = walled_map(48, |x, y| (12..36).contains(&x) && (y == 21 || y == 26))?;
+    let mut world = sim_fixtures::world(map, 0x508_0001);
+    let unit = find_ground_ranged(&world)?;
+    let mut eastbound = Vec::new();
+    let mut westbound = Vec::new();
+    for i in 0..6_i32 {
+        eastbound.push(world.spawn_unit(unit, P0, pt_half(14 + (i / 3), 22 + (i % 3)))?);
+        westbound.push(world.spawn_unit(unit, P0, pt_half(33 - (i / 3), 22 + (i % 3)))?);
+    }
+    issue_cmd(
+        &mut world,
+        P0,
+        eastbound.clone(),
+        UnitOrder::Move { target: pt(38, 24) },
+    );
+    issue_cmd(
+        &mut world,
+        P0,
+        westbound.clone(),
+        UnitOrder::Move { target: pt(10, 24) },
+    );
+    step_clean(&mut world, 180);
+    for &id in &eastbound {
+        assert!(
+            world.entities[&id].position.x > SimScalar::from_i32(31),
+            "eastbound unit {id:?} stalled in counterflow at {:?}",
+            world.entities[&id].position
+        );
+    }
+    for &id in &westbound {
+        assert!(
+            world.entities[&id].position.x < SimScalar::from_i32(17),
+            "westbound unit {id:?} stalled in counterflow at {:?}",
+            world.entities[&id].position
+        );
+    }
+
+    // Part B (S17): 4-way Shibuya intersection with right-hand rotary bias.
+    let mut world2 = flat_world(48, 0x517_0002)?;
+    let unit2 = find_ground_ranged(&world2)?;
+    let mut groups: [Vec<EntityId>; 4] = Default::default();
+    for k in 0..4_i32 {
+        let off = k - 1;
+        groups[0].push(world2.spawn_unit(unit2, P0, pt_half(14, 23 + off))?);
+        groups[1].push(world2.spawn_unit(unit2, P0, pt_half(34, 23 + off))?);
+        groups[2].push(world2.spawn_unit(unit2, P0, pt_half(23 + off, 14))?);
+        groups[3].push(world2.spawn_unit(unit2, P0, pt_half(23 + off, 34))?);
+    }
+    issue_cmd(
+        &mut world2,
+        P0,
+        groups[0].clone(),
+        UnitOrder::Move { target: pt(35, 24) },
+    );
+    issue_cmd(
+        &mut world2,
+        P0,
+        groups[1].clone(),
+        UnitOrder::Move { target: pt(13, 24) },
+    );
+    issue_cmd(
+        &mut world2,
+        P0,
+        groups[2].clone(),
+        UnitOrder::Move { target: pt(24, 35) },
+    );
+    issue_cmd(
+        &mut world2,
+        P0,
+        groups[3].clone(),
+        UnitOrder::Move { target: pt(24, 13) },
+    );
+    step_clean(&mut world2, 195);
+    assert!(groups[0]
+        .iter()
+        .all(|id| world2.entities[id].position.x > SimScalar::from_i32(30)));
+    assert!(groups[1]
+        .iter()
+        .all(|id| world2.entities[id].position.x < SimScalar::from_i32(18)));
+    assert!(groups[2]
+        .iter()
+        .all(|id| world2.entities[id].position.y > SimScalar::from_i32(30)));
+    assert!(groups[3]
+        .iter()
+        .all(|id| world2.entities[id].position.y < SimScalar::from_i32(18)));
+    Ok(())
+}
+
+#[test]
+fn mixed_melee_behind_ranged_wraps_into_engagement() -> TestResult {
+    let mut world = flat_world(56, 0x509_0001)?;
+    let melee = find_small_melee(&world)?;
+    let ranged = find_ground_ranged(&world)?;
+    let heavy = find_large_ground(&world)?;
+    make_durable(&mut world, melee, 15_000)?;
+    make_durable(&mut world, ranged, 15_000)?;
+    make_durable(&mut world, heavy, 40_000)?;
+
+    let enemies = [
+        world.spawn_unit(heavy, P1, pt(33, 25))?,
+        world.spawn_unit(heavy, P1, pt(33, 28))?,
+        world.spawn_unit(heavy, P1, pt(33, 31))?,
+    ];
+    let mut ranged_ids = Vec::new();
+    let mut melee_ids = Vec::new();
+    for i in 0..8_i32 {
+        ranged_ids.push(world.spawn_unit(ranged, P0, pt_half(21, 24 + i))?);
+        melee_ids.push(world.spawn_unit(melee, P0, pt_half(16, 24 + i))?);
+    }
+    issue_cmd(&mut world, P1, enemies.to_vec(), UnitOrder::HoldPosition);
+    let mut combined = ranged_ids.clone();
+    combined.extend_from_slice(&melee_ids);
+    issue_cmd(
+        &mut world,
+        P0,
+        combined,
+        UnitOrder::AttackMove { target: pt(36, 28) },
+    );
+    step_clean(&mut world, 140);
+
+    let melee_reach = world
+        .catalog
+        .get(melee)?
+        .weapon
+        .as_ref()
+        .map_or(SimScalar::ZERO, |w| w.max_range)
+        + world.catalog.get(melee)?.collision_radius
+        + world.catalog.get(heavy)?.collision_radius
+        + s_frac(1, 20);
+    let melee_in_contact = melee_ids
+        .iter()
+        .filter(|&&id| {
+            let p = world.entities[&id].position;
+            enemies
+                .iter()
+                .any(|&eid| dist_or_max(p, world.entities[&eid].position) <= melee_reach)
+        })
+        .count();
+    assert!(
+        melee_in_contact >= 6,
+        "rear melee wave must filter/wrap past ranged front into contact, got {melee_in_contact}/8"
+    );
+    let ranged_firing = ranged_ids
+        .iter()
+        .filter(|&&id| is_actively_attacking(&world.entities[&id]))
+        .count();
+    assert!(
+        ranged_firing >= 6,
+        "ranged line must remain engaged while melee wraps, got {ranged_firing}/8"
+    );
+    Ok(())
+}
+
+#[test]
+fn higher_push_priority_heavy_plows_through_attacking_ally_line() -> TestResult {
+    // Walled 4-cell corridor so the heavy mover MUST push through the attacking line rather than
+    // walking around an open flank (S11).
+    let map = walled_map(48, |x, y| (12..36).contains(&x) && (y <= 21 || y >= 26))?;
+    let mut world = sim_fixtures::world(map, 0x511_0020);
+    let light = find_ground_ranged(&world)?;
+    let heavy = find_large_ground(&world)?;
+    make_durable(&mut world, light, 20_000)?;
+    make_durable(&mut world, heavy, 30_000)?;
+    world
+        .catalog
+        .get_mut(heavy)
+        .map_err(|e| format!("{e}"))?
+        .push_priority = 20;
+
+    let enemies = [
+        world.spawn_unit(light, P1, pt_half(26, 22))?,
+        world.spawn_unit(light, P1, pt_half(26, 24))?,
+    ];
+    issue_cmd(&mut world, P1, enemies.to_vec(), UnitOrder::HoldPosition);
+
+    let mut line = Vec::new();
+    for k in 0..5_i32 {
+        let y = SimScalar::from_i32(22) + s_frac(3, 8) + SimScalar::from_i32(k) * s_frac(4, 5);
+        line.push(world.spawn_unit(light, P0, SimVec2::new(SimScalar::from_i32(22), y))?);
+    }
+    issue_cmd(
+        &mut world,
+        P0,
+        line.clone(),
+        UnitOrder::AttackMove { target: pt(27, 24) },
+    );
+    step_clean(&mut world, 15);
+    assert!(
+        line.iter()
+            .all(|id| is_actively_attacking(&world.entities[id])),
+        "all 5 priority-10 allies must be actively attacking before heavy arrives"
+    );
+
+    let crusher = world.spawn_unit(
+        heavy,
+        P0,
+        SimVec2::new(SimScalar::from_i32(20), SimScalar::from_i32(24)),
+    )?;
+    issue_cmd(
+        &mut world,
+        P0,
+        vec![crusher],
+        UnitOrder::Move { target: pt(25, 24) },
+    );
+    step_clean(&mut world, 48);
+    assert!(
+        world.entities[&crusher].position.x > s_frac(45, 2),
+        "priority-20 heavy must plow past priority-10 attacking line within 48 ticks, got {:?}",
+        world.entities[&crusher].position
+    );
+
+    // Contrast: HoldPosition priority-10 wall in the exact same corridor anchors against priority 20!
+    let map2 = walled_map(48, |x, y| (12..36).contains(&x) && (y <= 21 || y >= 26))?;
+    let mut world2 = sim_fixtures::world(map2, 0x511_0021);
+    let light2 = find_ground_ranged(&world2)?;
+    let heavy2 = find_large_ground(&world2)?;
+    world2
+        .catalog
+        .get_mut(heavy2)
+        .map_err(|e| format!("{e}"))?
+        .push_priority = 20;
+    let mut hold_wall = Vec::new();
+    for k in 0..5_i32 {
+        let y = SimScalar::from_i32(22) + s_frac(3, 8) + SimScalar::from_i32(k) * s_frac(4, 5);
+        hold_wall.push(world2.spawn_unit(light2, P0, SimVec2::new(SimScalar::from_i32(22), y))?);
+    }
+    issue_cmd(&mut world2, P0, hold_wall.clone(), UnitOrder::HoldPosition);
+    let hold_starts: Vec<SimVec2> = hold_wall
+        .iter()
+        .map(|id| world2.entities[id].position)
+        .collect();
+    let crusher2 = world2.spawn_unit(
+        heavy2,
+        P0,
+        SimVec2::new(s_frac(39, 2), SimScalar::from_i32(24)),
+    )?;
+    issue_cmd(
+        &mut world2,
+        P0,
+        vec![crusher2],
+        UnitOrder::Move { target: pt(26, 24) },
+    );
+    for _ in 0..60 {
+        step_clean(&mut world2, 1);
+        for (&hid, &start) in hold_wall.iter().zip(&hold_starts) {
+            assert_eq!(
+                world2.entities[&hid].position, start,
+                "HoldPosition priority-10 unit {hid:?} must never be pushed by priority-20"
+            );
+        }
+    }
+    assert!(
+        world2.entities[&crusher2].position.x < SimScalar::from_i32(22),
+        "priority-20 heavy must not breach priority-10 HoldPosition wall"
+    );
+    Ok(())
+}
+
+#[test]
+fn higher_push_priority_heavy_pushes_through_oncoming_moving_choke_crowd() -> TestResult {
+    let map = walled_map(48, |x, y| (10..38).contains(&x) && (y <= 21 || y >= 26))?;
+    let mut world = sim_fixtures::world(map, 0x512_0020);
+    let light = find_ground_ranged(&world)?;
+    let heavy = find_large_ground(&world)?;
+    world
+        .catalog
+        .get_mut(heavy)
+        .map_err(|e| format!("{e}"))?
+        .push_priority = 20;
+
+    let mut crowd = Vec::new();
+    for i in 0..10_i32 {
+        let x = 25 + (i / 3);
+        let y = 22 + (i % 3);
+        crowd.push(world.spawn_unit(light, P0, pt_half(x, y))?);
+    }
+    let heavies = [
+        world.spawn_unit(heavy, P0, pt(16, 23))?,
+        world.spawn_unit(heavy, P0, pt(16, 25))?,
+    ];
+    issue_cmd(
+        &mut world,
+        P0,
+        crowd,
+        UnitOrder::Move { target: pt(12, 24) },
+    );
+    issue_cmd(
+        &mut world,
+        P0,
+        heavies.to_vec(),
+        UnitOrder::Move { target: pt(33, 24) },
+    );
+    step_clean(&mut world, 175);
+    for &hid in &heavies {
+        assert!(
+            world.entities[&hid].position.x > SimScalar::from_i32(26),
+            "priority-20 heavy {hid:?} must push upstream through moving crowd, got {:?}",
+            world.entities[&hid].position
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn hold_position_wall_plug_withstands_twenty_four_unit_crush_with_zero_breaches() -> TestResult {
+    // 1-cell choke at x = 24, y = 24 plugged by a radius-0.5 enemy on HoldPosition (S13, B-193).
+    let map = walled_map(48, |x, y| x == 24 && y != 24)?;
+    let mut world = sim_fixtures::world(map, 0x513_0193);
+    let plug_kind = find_medium_ground(&world)?;
+    let swarm_kind = find_small_melee(&world)?;
+    make_durable(&mut world, plug_kind, 50_000)?;
+    make_durable(&mut world, swarm_kind, 50_000)?;
+
+    let plug_pos = pt_half(24, 24);
+    let plug = world.spawn_unit(plug_kind, P1, plug_pos)?;
+    issue_cmd(&mut world, P1, vec![plug], UnitOrder::HoldPosition);
+
+    let mut crushers = Vec::new();
+    for i in 0..24_i32 {
+        let x = 16 + (i % 4);
+        let y = 22 + (i / 4);
+        crushers.push(world.spawn_unit(swarm_kind, P0, pt_half(x, y))?);
+    }
+    issue_cmd(
+        &mut world,
+        P0,
+        crushers.clone(),
+        UnitOrder::Move { target: pt(32, 24) },
+    );
+
+    let min_sep = world.catalog.get(plug_kind)?.collision_radius
+        + world.catalog.get(swarm_kind)?.collision_radius
+        - s_frac(1, 500);
+    for tick in 0..140 {
+        step_clean(&mut world, 1);
+        assert_eq!(
+            world.entities[&plug].position, plug_pos,
+            "HoldPosition plug drifted at tick {tick}"
+        );
+        for &cid in &crushers {
+            let p = world.entities[&cid].position;
+            assert!(
+                p.x < plug_pos.x,
+                "crusher {cid:?} breached 1-cell HoldPosition plug at tick {tick}: {p:?}"
+            );
+            assert!(
+                dist_or_max(p, plug_pos) >= min_sep,
+                "crusher {cid:?} overlapped enemy plug at tick {tick}: dist {:?}",
+                dist_or_max(p, plug_pos)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn explicit_attack_target_snipes_rear_boss_without_retargeting_front_screen() -> TestResult {
+    let mut world = flat_world(56, 0x514_0001)?;
+    let striker = find_small_melee(&world)?;
+    let screen_kind = find_medium_ground(&world)?;
+    make_durable(&mut world, striker, 20_000)?;
+    make_durable(&mut world, screen_kind, 20_000)?;
+    world
+        .catalog
+        .get_mut(striker)
+        .map_err(|e| format!("{e}"))?
+        .sight_radius = SimScalar::from_i32(18);
+
+    let mut screen = Vec::new();
+    for k in 0..5_i32 {
+        screen.push(world.spawn_unit(screen_kind, P1, pt_half(25, 23 + k))?);
+    }
+    let screen_start_hp: Vec<SimScalar> = screen.iter().map(|id| world.entities[id].hp).collect();
+    issue_cmd(&mut world, P1, screen.clone(), UnitOrder::HoldPosition);
+
+    let boss = world.spawn_unit(screen_kind, P1, pt_half(29, 25))?;
+    if let Some(boss_ent) = world.entities.get_mut(&boss) {
+        boss_ent.hp = SimScalar::from_i32(45);
+    }
+    issue_cmd(&mut world, P1, vec![boss], UnitOrder::HoldPosition);
+
+    let mut snipers = Vec::new();
+    for k in 0..8_i32 {
+        snipers.push(world.spawn_unit(striker, P0, pt_half(20 + (k % 2), 23 + (k / 2)))?);
+    }
+    step_clean(&mut world, 1);
+    issue_cmd(
+        &mut world,
+        P0,
+        snipers,
+        UnitOrder::AttackTarget {
+            target: boss,
+            origin: AttackOrigin::Explicit,
+        },
+    );
+
+    let mut boss_died = false;
+    for _ in 0..160 {
+        step_clean(&mut world, 1);
+        for (&sid, &full_hp) in screen.iter().zip(&screen_start_hp) {
+            assert_eq!(
+                world.entities[&sid].hp, full_hp,
+                "explicit focus-fire squad must never retarget onto front screen unit {sid:?}"
+            );
+        }
+        if world.entities.get(&boss).is_none_or(|e| !e.is_alive()) {
+            boss_died = true;
+            break;
+        }
+    }
+    assert!(
+        boss_died,
+        "explicit focus-fire squad must wrap screen and kill rear boss"
+    );
+    Ok(())
+}
+
+#[test]
+fn deep_u_pocket_s_bend_and_mixed_radius_simcity_filter_complete_cleanly() -> TestResult {
+    // Part A (S15 + S16): Deep U-pocket opening west + S-bend chicane to the east.
+    let map = walled_map(48, |x, y| {
+        let u_top = (16..=24).contains(&x) && y == 20;
+        let u_bot = (16..=24).contains(&x) && y == 26;
+        let u_back = x == 24 && (20..=26).contains(&y);
+        let s_wall_1 = x == 30 && y < 27;
+        let s_wall_2 = x == 35 && y > 19;
+        u_top || u_bot || u_back || s_wall_1 || s_wall_2
+    })?;
+    let mut world = sim_fixtures::world(map, 0x515_0516);
+    let mover = find_ground_ranged(&world)?;
+    let mut trapped = Vec::new();
+    for i in 0..6_i32 {
+        trapped.push(world.spawn_unit(mover, P0, pt_half(20 + (i % 3), 22 + (i / 3) * 2))?);
+    }
+    issue_cmd(
+        &mut world,
+        P0,
+        trapped.clone(),
+        UnitOrder::Move { target: pt(41, 23) },
+    );
+    step_clean(&mut world, 330);
+    for &id in &trapped {
+        assert!(
+            world.entities[&id].position.x > SimScalar::from_i32(37),
+            "unit {id:?} failed to escape U-pocket and traverse S-bend: {:?}",
+            world.entities[&id].position
+        );
+    }
+
+    // Part B (S19): SimCity 1-cell gap (y = 24) admits small disc directly while large disc detours
+    // around the outer gap (y >= 30).
+    let simcity = walled_map(48, |x, y| x == 24 && y < 30 && y != 24)?;
+    let mut world2 = sim_fixtures::world(simcity, 0x519_0002);
+    let small = find_small_melee(&world2)?;
+    let large = find_large_ground(&world2)?;
+    let small_id = world2.spawn_unit(small, P0, pt_half(18, 24))?;
+    let large_id = world2.spawn_unit(large, P0, pt_half(18, 26))?;
+    issue_cmd(
+        &mut world2,
+        P0,
+        vec![small_id, large_id],
+        UnitOrder::Move { target: pt(31, 24) },
+    );
+    let mut large_max_y = world2.entities[&large_id].position.y;
+    let mut small_max_y = world2.entities[&small_id].position.y;
+    for _ in 0..200 {
+        step_clean(&mut world2, 1);
+        large_max_y = large_max_y.max(world2.entities[&large_id].position.y);
+        small_max_y = small_max_y.max(world2.entities[&small_id].position.y);
+    }
+    assert!(
+        world2.entities[&small_id].position.x > SimScalar::from_i32(28)
+            && small_max_y < SimScalar::from_i32(26),
+        "small unit should thread the 1-cell gap directly"
+    );
+    assert!(
+        world2.entities[&large_id].position.x > SimScalar::from_i32(28)
+            && large_max_y > SimScalar::from_i32(30),
+        "large unit must detour around y >= 30 and still reach goal"
+    );
+    Ok(())
+}
+
+#[test]
+fn melee_pack_leads_and_surrounds_fleeing_target_and_fills_360_ambush_ring() -> TestResult {
+    // Part A (S18): Fast melee pack leads and intercepts a moving enemy runner.
+    let mut world = flat_world(56, 0x518_0001)?;
+    let chaser_kind = find_small_melee(&world)?;
+    let runner_kind = find_large_ground(&world)?;
+    make_durable(&mut world, chaser_kind, 10_000)?;
+    make_durable(&mut world, runner_kind, 20_000)?;
+    let runner_start_hp = SimScalar::from_i32(20_000);
+
+    world
+        .catalog
+        .get_mut(chaser_kind)
+        .map_err(|e| format!("{e}"))?
+        .sight_radius = SimScalar::from_i32(20);
+
+    let runner = world.spawn_unit(runner_kind, P1, pt(22, 28))?;
+    let mut chasers = Vec::new();
+    for i in 0..8_i32 {
+        chasers.push(world.spawn_unit(chaser_kind, P0, pt_half(18 + (i % 2), 26 + (i / 2)))?);
+    }
+    step_clean(&mut world, 1);
+    issue_cmd(
+        &mut world,
+        P1,
+        vec![runner],
+        UnitOrder::Move { target: pt(48, 28) },
+    );
+    issue_cmd(
+        &mut world,
+        P0,
+        chasers.clone(),
+        UnitOrder::AttackTarget {
+            target: runner,
+            origin: AttackOrigin::Explicit,
+        },
+    );
+    step_clean(&mut world, 140);
+    assert!(
+        world.entities[&runner].hp < runner_start_hp - SimScalar::from_i32(20),
+        "fast melee pack must overtake and land hits on fleeing target, hp {:?}",
+        world.entities[&runner].hp
+    );
+
+    // Part B (S22): 16 melee attackers on an R = 9 circle converge radially without jam.
+    let mut world2 = flat_world(56, 0x522_0002)?;
+    let melee2 = find_small_melee(&world2)?;
+    let center_kind = find_large_ground(&world2)?;
+    make_durable(&mut world2, melee2, 10_000)?;
+    make_durable(&mut world2, center_kind, 40_000)?;
+    let victim = world2.spawn_unit(center_kind, P1, pt(28, 28))?;
+    issue_cmd(&mut world2, P1, vec![victim], UnitOrder::HoldPosition);
+
+    let mut ring_ids = Vec::new();
+    for k in 0..16_u32 {
+        let ang = SimAngle::from_raw(u16::try_from(k * 4_096).unwrap_or(0));
+        let r = SimScalar::from_i32(9);
+        let offset = SimVec2::new(ang.cos() * r, ang.sin() * r);
+        ring_ids.push(world2.spawn_unit(melee2, P0, pt(28, 28) + offset)?);
+    }
+    issue_cmd(
+        &mut world2,
+        P0,
+        ring_ids.clone(),
+        UnitOrder::AttackMove { target: pt(28, 28) },
+    );
+    step_clean(&mut world2, 90);
+    let reach = world2
+        .catalog
+        .get(melee2)?
+        .weapon
+        .as_ref()
+        .map_or(SimScalar::ZERO, |w| w.max_range)
+        + world2.catalog.get(melee2)?.collision_radius
+        + world2.catalog.get(center_kind)?.collision_radius
+        + s_frac(1, 20);
+    let engaged = ring_ids
+        .iter()
+        .filter(|&&id| {
+            dist_or_max(
+                world2.entities[&id].position,
+                world2.entities[&victim].position,
+            ) <= reach
+        })
+        .count();
+    assert!(
+        engaged >= 10,
+        "360-degree ambush ring must pack >= 10 attackers, got {engaged}"
+    );
+    Ok(())
+}
+
+fn verify_disjoint_collision_classes() -> TestResult {
+    let mut world2 = flat_world(32, 0x521_0002)?;
+    let class_a = find_ground_ranged(&world2)?;
+    let class_b = find_medium_ground(&world2)?;
+    world2
+        .catalog
+        .get_mut(class_a)
+        .map_err(|e| format!("{e}"))?
+        .collision_class = Some(CollisionClass::GROUND);
+    world2
+        .catalog
+        .get_mut(class_b)
+        .map_err(|e| format!("{e}"))?
+        .collision_class = Some(CollisionClass::BURROWED);
+    let blocker = world2.spawn_unit(class_b, P0, pt_half(16, 16))?;
+    issue_cmd(&mut world2, P0, vec![blocker], UnitOrder::HoldPosition);
+    let passer = world2.spawn_unit(class_a, P0, pt_half(12, 16))?;
+    issue_cmd(
+        &mut world2,
+        P0,
+        vec![passer],
+        UnitOrder::Move {
+            target: pt_half(20, 16),
+        },
+    );
+    step_clean(&mut world2, 70);
+    assert!(
+        world2.entities[&passer].position.x > SimScalar::from_i32(19),
+        "disjoint collision classes must pass cleanly through HoldPosition body"
+    );
+    Ok(())
+}
+
+type PoseRecord = (EntityId, SimVec2, SimVec2, SimAngle);
+
+#[test]
+fn stutter_step_kiting_and_turn_before_move_and_air_and_collision_classes_hold() -> TestResult {
+    let map = walled_map(48, |x, y| x == 24 && (20..28).contains(&y))?;
+    let mut world = sim_fixtures::world(map, 0x521_0001);
+    let ranged = find_ground_ranged(&world)?;
+    let melee = find_small_melee(&world)?;
+    let flyer = world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.mover_type == MoverType::Air
+                && a.max_speed > SimScalar::ZERO
+        })
+        .map(|a| a.unit_type_id)
+        .ok_or("no mobile air archetype")?;
+    let turn_mover = world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.mover_type == MoverType::Ground
+                && a.turn_before_move
+                && a.max_speed > SimScalar::ZERO
+        })
+        .map(|a| a.unit_type_id)
+        .ok_or("no turn_before_move archetype")?;
+
+    make_durable(&mut world, ranged, 10_000)?;
+    make_durable(&mut world, melee, 10_000)?;
+
+    let air_a = world.spawn_unit(flyer, P0, pt_half(18, 24))?;
+    let air_b = world.spawn_unit(flyer, P0, pt_half(18, 25))?;
+    issue_cmd(
+        &mut world,
+        P0,
+        vec![air_a, air_b],
+        UnitOrder::Move { target: pt(30, 24) },
+    );
+
+    let pivot = world.spawn_unit(turn_mover, P0, pt(14, 14))?;
+    if let Some(ent) = world.entities.get_mut(&pivot) {
+        ent.heading = SimAngle::ZERO;
+    }
+    let pivot_start = world.entities[&pivot].position;
+    issue_cmd(
+        &mut world,
+        P0,
+        vec![pivot],
+        UnitOrder::Move { target: pt(6, 14) },
+    );
+    assert_eq!(
+        world.entities[&pivot].position, pivot_start,
+        "turn_before_move unit must turn in place before stepping on a 180-degree reversal"
+    );
+
+    let enemy = world.spawn_unit(melee, P1, pt(26, 36))?;
+    let enemy_hp0 = world.entities[&enemy].hp;
+    let kiters = [
+        world.spawn_unit(ranged, P0, pt(21, 35))?,
+        world.spawn_unit(ranged, P0, pt(21, 37))?,
+    ];
+    issue_cmd(
+        &mut world,
+        P1,
+        vec![enemy],
+        UnitOrder::AttackMove { target: pt(10, 36) },
+    );
+    issue_cmd(
+        &mut world,
+        P0,
+        kiters.to_vec(),
+        UnitOrder::AttackMove { target: pt(26, 36) },
+    );
+    step_clean(&mut world, 18);
+    issue_cmd(
+        &mut world,
+        P0,
+        kiters.to_vec(),
+        UnitOrder::Move { target: pt(15, 36) },
+    );
+    step_clean(&mut world, 15);
+    issue_cmd(
+        &mut world,
+        P0,
+        kiters.to_vec(),
+        UnitOrder::AttackMove { target: pt(26, 36) },
+    );
+    step_clean(&mut world, 45);
+
+    assert!(
+        world.entities[&enemy].hp < enemy_hp0,
+        "stutter-stepping kiters must deal damage"
+    );
+    assert!(
+        world.entities[&air_a].position.x > SimScalar::from_i32(28)
+            && world.entities[&air_b].position.x > SimScalar::from_i32(28),
+        "air units must fly straight across UNPASSABLE_CLIFF wall"
+    );
+    assert!(
+        world.entities[&pivot].position.x < SimScalar::from_i32(12),
+        "turn_before_move unit must walk west after completing its turn"
+    );
+
+    verify_disjoint_collision_classes()
+}
+
+#[test]
+fn movement_order_rotation_is_bit_for_bit_identical_with_mixed_priorities() -> TestResult {
+    let run_with_rotation = |offset: u32| -> Result<(u64, Vec<PoseRecord>), Box<dyn Error>> {
+        let map = walled_map(48, |x, y| x == 24 && !(21..27).contains(&y))?;
+        let mut world = sim_fixtures::world(map, 0x525_CAFE);
+        world.set_movement_order_rotation(offset);
+
+        let melee = find_small_melee(&world)?;
+        let ranged = find_ground_ranged(&world)?;
+        let heavy = find_large_ground(&world)?;
+        make_durable(&mut world, melee, 10_000)?;
+        make_durable(&mut world, ranged, 10_000)?;
+        make_durable(&mut world, heavy, 10_000)?;
+        world
+            .catalog
+            .get_mut(heavy)
+            .map_err(|e| format!("{e}"))?
+            .push_priority = 20;
+
+        let mut p0_units = Vec::new();
+        let mut p1_units = Vec::new();
+        let mut p1_holders = Vec::new();
+        for i in 0..8_i32 {
+            p0_units.push(world.spawn_unit(melee, P0, pt_half(16 + (i % 2), 21 + (i / 2)))?);
+            p0_units.push(world.spawn_unit(ranged, P0, pt_half(14, 20 + i))?);
+            p1_units.push(world.spawn_unit(melee, P1, pt_half(31 - (i % 2), 21 + (i / 2)))?);
+        }
+        p0_units.push(world.spawn_unit(heavy, P0, pt_half(12, 23))?);
+        p0_units.push(world.spawn_unit(heavy, P0, pt_half(12, 25))?);
+        p1_holders.push(world.spawn_unit(ranged, P1, pt_half(27, 22))?);
+        p1_holders.push(world.spawn_unit(ranged, P1, pt_half(27, 25))?);
+
+        let tick0 = Tick(world.current_tick);
+        world.step(&TickBundle {
+            tick: tick0,
+            commands: vec![
+                PlayerCommand {
+                    player_id: P1,
+                    entities: p1_holders,
+                    order: UnitOrder::HoldPosition,
+                    queue: false,
+                },
+                PlayerCommand {
+                    player_id: P0,
+                    entities: p0_units,
+                    order: UnitOrder::AttackMove { target: pt(34, 24) },
+                    queue: false,
+                },
+                PlayerCommand {
+                    player_id: P1,
+                    entities: p1_units,
+                    order: UnitOrder::AttackMove { target: pt(14, 24) },
+                    queue: false,
+                },
+            ],
+            state_checksum: None,
+        });
+        assert!(
+            world.diagnostics().is_empty(),
+            "unexpected diagnostics on tick 0: {:?}",
+            world.diagnostics()
+        );
+        step_clean(&mut world, 80);
+
+        let snapshot: Vec<_> = world
+            .entities
+            .values()
+            .map(|e| (e.id, e.position, e.velocity, e.heading))
+            .collect();
+        Ok((world.compute_checksum(), snapshot))
+    };
+
+    let (base_checksum, base_state) = run_with_rotation(0)?;
+    for offset in [7_u32, 19, 37] {
+        let (checksum, state) = run_with_rotation(offset)?;
+        assert_eq!(
+            state, base_state,
+            "entity trajectories diverged under movement_order_rotation({offset})"
+        );
+        assert_eq!(
+            checksum, base_checksum,
+            "world checksum diverged under movement_order_rotation({offset})"
+        );
+    }
+    Ok(())
+}

@@ -279,7 +279,11 @@ fn move_to(world: &SimWorld, unit: EntityId, p: (f64, f64)) -> PlayerCommand {
     )
 }
 
-const PIPELINES: [MovementPipeline; 2] = [MovementPipeline::Solver, MovementPipeline::Legacy];
+const PIPELINES: [MovementPipeline; 3] = [
+    MovementPipeline::Horizon,
+    MovementPipeline::Solver,
+    MovementPipeline::Legacy,
+];
 
 /// A-1: every shipped archetype and mode that authors no class resolves to the class the
 /// movement code had before collision classes: burrowed 2, else the layer's (ground 0, air 1).
