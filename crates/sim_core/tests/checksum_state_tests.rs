@@ -93,6 +93,9 @@ fn projectile() -> ActiveProjectile {
         mover: None,
         phase: 0,
         travelled: SimScalar::ZERO,
+        frame: SimAngle::ZERO,
+        heading: SimAngle::ZERO,
+        throw_draw: None,
     }
 }
 
@@ -307,6 +310,8 @@ fn mover() -> sim_types::MissileMover {
             acceleration: SimScalar::HALF,
             max_speed: SimScalar::from_i32(2),
             ends: None,
+            throw: None,
+            turn_rate: None,
         }],
     }
 }
@@ -318,6 +323,159 @@ fn with_phase(edit: fn(&mut sim_types::MissilePhase)) -> sim_types::MissileMover
         edit(phase);
     }
     changed
+}
+
+/// T-10 (plan `2026-11-27-missile-throws-and-escorts` §5): a projectile whose mover's phase
+/// differs from another's in one value of its throw or turn rate alone, the option tags
+/// included, gives a different world checksum; the same phase gives the same checksum.
+#[test]
+fn a_phases_throw_and_turn_rate_each_change_the_world_checksum() {
+    use sim_types::{AngleBand, MissilePhase, ThrowSpec};
+    let mut world = world();
+    let mut checksum = |phase: MissilePhase| {
+        let mut flying = projectile();
+        let mut mover = mover();
+        mover.phases = vec![phase];
+        flying.weapon_spec.missile_movers = vec![mover];
+        flying.mover = Some(0);
+        world.projectiles = vec![flying];
+        world.compute_checksum()
+    };
+    let band = AngleBand {
+        inner: SimAngle::from_raw(10),
+        outer: SimAngle::from_raw(20),
+    };
+    let throw = ThrowSpec {
+        yaw: SimAngle::from_raw(100),
+        horizontal: SimScalar::HALF,
+        yaw_band: None,
+        pitch_band: None,
+        rise: SimScalar::HALF,
+        gravity: SimScalar::ZERO,
+    };
+    let base = MissilePhase {
+        throw: Some(throw),
+        ..mover().phases[0]
+    };
+    let reference = checksum(base);
+    assert_eq!(checksum(base), reference, "the same phase hashes the same");
+    let variants: Vec<(&str, MissilePhase)> = vec![
+        (
+            "no throw",
+            MissilePhase {
+                throw: None,
+                ..base
+            },
+        ),
+        (
+            "yaw",
+            MissilePhase {
+                throw: Some(ThrowSpec {
+                    yaw: SimAngle::from_raw(101),
+                    ..throw
+                }),
+                ..base
+            },
+        ),
+        (
+            "horizontal",
+            MissilePhase {
+                throw: Some(ThrowSpec {
+                    horizontal: SimScalar::ONE,
+                    ..throw
+                }),
+                ..base
+            },
+        ),
+        (
+            "yaw band",
+            MissilePhase {
+                throw: Some(ThrowSpec {
+                    yaw_band: Some(band),
+                    ..throw
+                }),
+                ..base
+            },
+        ),
+        (
+            "pitch band",
+            MissilePhase {
+                throw: Some(ThrowSpec {
+                    pitch_band: Some(band),
+                    ..throw
+                }),
+                ..base
+            },
+        ),
+        (
+            "band inner",
+            MissilePhase {
+                throw: Some(ThrowSpec {
+                    yaw_band: Some(AngleBand {
+                        inner: SimAngle::from_raw(11),
+                        ..band
+                    }),
+                    ..throw
+                }),
+                ..base
+            },
+        ),
+        (
+            "rise",
+            MissilePhase {
+                throw: Some(ThrowSpec {
+                    rise: SimScalar::ONE,
+                    ..throw
+                }),
+                ..base
+            },
+        ),
+        (
+            "gravity",
+            MissilePhase {
+                throw: Some(ThrowSpec {
+                    gravity: SimScalar::ONE,
+                    ..throw
+                }),
+                ..base
+            },
+        ),
+        (
+            "turn rate",
+            MissilePhase {
+                turn_rate: Some(SimAngle::from_raw(1)),
+                ..base
+            },
+        ),
+    ];
+    for (what, phase) in variants {
+        assert_ne!(checksum(phase), reference, "{what} is hashed");
+    }
+    let with_band = |outer: u16| MissilePhase {
+        throw: Some(ThrowSpec {
+            yaw_band: Some(AngleBand {
+                outer: SimAngle::from_raw(outer),
+                ..band
+            }),
+            ..throw
+        }),
+        ..base
+    };
+    assert_ne!(
+        checksum(with_band(20)),
+        checksum(with_band(21)),
+        "the band's outer bound is hashed"
+    );
+    let turning = |raw: u16| MissilePhase {
+        throw: None,
+        turn_rate: Some(SimAngle::from_raw(raw)),
+        ..base
+    };
+    assert_ne!(
+        checksum(turning(1)),
+        checksum(turning(2)),
+        "the turn rate's value is hashed"
+    );
 }
 
 /// M-6 (plan `2026-11-28-missile-movers-b52` D-5): two projectiles whose weapons differ only in
@@ -363,6 +521,12 @@ fn every_projectile_field_and_live_effect_state_changes_the_world_checksum() {
             // W-6 (plan `2026-11-27-weapon-delivery` D-6): the chosen mover, its phase and the
             // path flown since the release.
             mover => Some(0), mover => Some(1), phase => 1, travelled => SimScalar::HALF,
+            // T-10 (plan `2026-11-27-missile-throws-and-escorts` D-2): the release's frame, the
+            // heading flown and the banded throw's draw, each value alone.
+            frame => SimAngle::from_raw(1), heading => SimAngle::from_raw(1),
+            throw_draw => Some(sim_core::ThrowDraw { yaw: SimAngle::ZERO, horizontal: SimScalar::ONE }),
+            throw_draw => Some(sim_core::ThrowDraw { yaw: SimAngle::from_raw(1), horizontal: SimScalar::ONE }),
+            throw_draw => Some(sim_core::ThrowDraw { yaw: SimAngle::ZERO, horizontal: SimScalar::HALF }),
         },
         |projectile| {
             world.projectiles = vec![projectile.clone()];
