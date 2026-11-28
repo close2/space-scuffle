@@ -172,4 +172,8 @@ missile and `ActiveProjectile`'s three new fields.
 branch's number is **65**, still provisional, the next free at merge. On the final merge the goldens were re-recorded
 at 65 from `main`'s schema-64 lists and `DEFAULT_SANDBOX_CHECKSUM` became 2_003_385_666_676_532_727 (`main`'s 64 value
 is 5_660_790_611_332_926_540; the sandbox holds no hangar and no transport order, so only the schema number moves it).
-Proofs on the merged tree follow.
+On the merged tree `abd32b74`: with the schema at 64, the five new fields unhashed and `main`'s goldens and sandbox
+value restored, every checkpoint reproduces `main`'s (**8 of 8**, `proof-merged-latent/status`); the re-recorded
+schema-65 goldens and sandbox value reproduce on the four builds (**8 of 8**, `proof-merged/status`). `cargo gate
+quick` is green on that tree. The worlds were measured on WP2a's tree before the merges; `main`'s merged packages
+report their own worlds unchanged (hangar commands, the diagonal walk's WP0 and WP1, the transport load).
