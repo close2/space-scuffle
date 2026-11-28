@@ -310,50 +310,6 @@ pub(crate) struct MovementWorkspace {
     /// order it fills the contact solver in ([`SimWorld::set_movement_order_rotation`]). 0, the
     /// shipped order, in every world no probe touched. Never hashed, snapshotted or replayed.
     order_rotation: u32,
-    /// The cost probes of the latest movement and collision phases ([`MovementProbes`]).
-    probes: MovementProbes,
-    /// `Gated` only (plan `2026-11-27-gated-movement` Amendment 3, item 1): the units attacking at
-    /// the tick's start, whose attack target stood in their weapon band in the tick-start
-    /// snapshot, sorted by id; built once per tick by the movement phase before any body moves.
-    /// Each carries its target and weapon band ([`AttackBand`], Amendment 3b), by which the
-    /// contact solver keeps it in its band. Empty under every other pipeline.
-    attacking_at_start: Vec<(EntityId, AttackBand)>,
-    /// `Gated` only: H-2's probe of the latest collision phase, each body's push by enemy pairs
-    /// (the L1 length of the enemy pairs' part of its steps, world units), by entity id, for the
-    /// bodies with one ([`SimWorld::enemy_pair_push`]). Never hashed, snapshotted or replayed.
-    enemy_pushes: Vec<(EntityId, SimScalar)>,
-}
-
-/// An attacking unit's target and weapon band at the tick's start (`Gated` only, plan
-/// `2026-11-27-gated-movement` Amendment 3b): the centre distances, world units, between which
-/// its weapon reaches that target, both radii included, as the pursuit measures them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AttackBand {
-    /// The unit's attack target.
-    pub target: EntityId,
-    /// The nearest centre distance the weapon reaches, world units; zero when it has no minimum.
-    pub min: SimScalar,
-    /// The farthest centre distance the weapon reaches, world units.
-    pub max: SimScalar,
-}
-
-/// Cost probes of plan `2026-11-27-gated-movement` (§5.2, `WP0a`), counted over the latest
-/// movement and collision phases and cleared when the next movement phase starts. Derived
-/// output for the measurement tools: never read by the simulation, never hashed, snapshotted or
-/// replayed.
-///
-/// Each counts a rule of the `Gated` pipeline that the plan's later packages add (the gate's
-/// rays in WP2, the orbit's terrain refusals in `WP3a`, the terrain transfer in WP1). No pipeline
-/// of this tree has those rules, so every count reads 0 on it, which is what the measurement
-/// tools record for the base arms.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct MovementProbes {
-    /// Ray-disc roots the gated intent took (I'-2: one per non-yielding body a ray meets).
-    pub gate_rays: u32,
-    /// Orbit points refused for terrain, falling back to the straight chase (G'-2).
-    pub orbit_refusals: u32,
-    /// Friend pairs in which a body held by terrain counted as fixed (C'-3).
-    pub terrain_transfers: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -574,38 +530,6 @@ impl SimWorld {
     #[must_use]
     pub fn movement_order_rotation(&self) -> u32 {
         self.movement.order_rotation
-    }
-
-    /// The cost probes of the latest movement and collision phases ([`MovementProbes`]).
-    /// Derived output, excluded from checksums and never consulted by the simulation.
-    #[must_use]
-    pub fn movement_probes(&self) -> MovementProbes {
-        self.movement.probes
-    }
-
-    /// H-2's probe (plan `2026-11-27-gated-movement` Amendment 3, item 4): how far, world units
-    /// (L1), enemy pairs' corrections moved `id` in the latest collision phase under the `Gated`
-    /// pipeline; zero for a body no enemy pair moved, and under every other pipeline. Derived
-    /// output for the measurement tools, excluded from checksums and never consulted by the
-    /// simulation.
-    #[must_use]
-    pub fn enemy_pair_push(&self, id: EntityId) -> SimScalar {
-        let pushes = &self.movement.enemy_pushes;
-        pushes
-            .binary_search_by_key(&id, |&(entity, _)| entity)
-            .map_or(SimScalar::ZERO, |index| pushes[index].1)
-    }
-
-    /// The target and weapon band of `id` when it was attacking at the tick's start under the
-    /// `Gated` pipeline: its attack target stood in its weapon band in the tick-start snapshot
-    /// (C′-1 as Amendment 3 of plan `2026-11-27-gated-movement` reads it; the band is Amendment
-    /// 3b's). `None` otherwise, and under every other pipeline.
-    pub(crate) fn attack_band_at_tick_start(&self, id: EntityId) -> Option<AttackBand> {
-        let attacking = &self.movement.attacking_at_start;
-        attacking
-            .binary_search_by_key(&id, |&(entity, _)| entity)
-            .ok()
-            .map(|index| attacking[index].1)
     }
 
     /// Returns command-level movement results since the latest tick clear/drain.
