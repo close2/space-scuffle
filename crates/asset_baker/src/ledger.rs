@@ -4,7 +4,10 @@
 //! an effect element (`effect_clip_*` events, keyed by texture set and element instead of a
 //! unit and its animation state), and every paid Veo request for a unit's mode or morph clip
 //! (`mode_clip_*` events, keyed by unit, catalog mode and slice; plan
-//! `2026-11-09-effect-visualization.md` WP13).
+//! `2026-11-09-effect-visualization.md` WP13). It also records the clips and start pictures an
+//! outside generator made with its own tokens and handed in (`external_downloaded` and
+//! `external_pin_downloaded`, written by `import-handin`, module `handin`); those cost this
+//! project nothing and are never counted against the budget.
 //!
 //! # Responsibility
 //! Records each event of a generation run as one JSON object per line, and reads a ledger back
@@ -24,6 +27,8 @@
 //!   header or a curl command line has no field to travel in. Text that came from the network
 //!   is redacted by the client before it becomes an event.
 //! - Lines are only ever appended, each with one `write` and a `sync_data`, and never rewritten.
+//! - An outside generation is never a start: it adds no paid start, so the budget's spent total
+//!   is the same before and after it is recorded.
 //! - A line that cannot be parsed stops the reader with its line number: a ledger that cannot
 //!   be read cannot prove what was spent, so no run may start on it.
 
@@ -587,6 +592,130 @@ pub enum LedgerEvent {
         /// Why the rejection is withdrawn.
         reason: String,
     },
+    /// A clip generated outside this pipeline (by an outside agent, with its own tokens) and
+    /// handed in under `docs/media/veo-handin/<slug>/<state>/`, after `import-handin` checked
+    /// its bytes, its format and its prompt (module `handin`). It is the outside counterpart of
+    /// [`Self::Downloaded`]: review and `install-clip` accept it the same way, and a bake cites
+    /// it as a `ClipOrigin::ExternalVeo`. It is not a start request, so it costs nothing
+    /// against the total budget; `cost_usd_cents` is always 0.
+    ExternalDownloaded {
+        /// Catalog slug.
+        slug: String,
+        /// Animation state.
+        #[serde(with = "state_name")]
+        state: AnimState,
+        /// Model identifier the outside generator used.
+        model: String,
+        /// The exact prompt text sent.
+        prompt: String,
+        /// SHA-256 of `prompt`, lowercase hex.
+        prompt_sha256: String,
+        /// The exact negative prompt sent, if any.
+        negative_prompt: Option<String>,
+        /// Why the prompt or negative prompt differs from the catalog's, when the hand-in
+        /// documents a deliberate variant; `None` when the catalog's texts were sent.
+        prompt_variant: Option<String>,
+        /// The sample seed sent, if the service took one.
+        seed: Option<u32>,
+        /// The service's operation resource name, if it gave one.
+        operation: Option<String>,
+        /// The hand-in's id of the attempt (`operation_stem`), the file name of the clip.
+        attempt_id: String,
+        /// The outside generator's environment (for example `Vertex AI`).
+        generator_environment: String,
+        /// The outside generator's short description of who ran it.
+        generator_agent: String,
+        /// When the outside generator made the attempt, as the hand-in records it (UTC).
+        generated_utc: String,
+        /// The request's ID in the request documents (`C-001`, ...), if the hand-in names it.
+        request_id: Option<String>,
+        /// SHA-256 of the start picture sent, if any.
+        keyframe_sha256: Option<String>,
+        /// SHA-256 of the end picture sent as `lastFrame`, if any.
+        last_frame_sha256: Option<String>,
+        /// The `handin.json` the attempt was read from.
+        handin: String,
+        /// SHA-256 of that `handin.json`, so that a later edit of the record shows.
+        handin_sha256: String,
+        /// Cost charged to this project's budget, in US cents: always 0.
+        cost_usd_cents: u64,
+        /// File size in bytes.
+        bytes: u64,
+        /// SHA-256 of the file, lowercase hex.
+        sha256: String,
+        /// Container duration measured by ffprobe, in seconds.
+        duration_seconds: f64,
+        /// Video packets read by ffprobe.
+        frames: u64,
+        /// Frame width in pixels.
+        width: u32,
+        /// Frame height in pixels.
+        height: u32,
+        /// Where the clip is (the hand-in file).
+        path: String,
+    },
+    /// A start picture (pin) generated outside this pipeline and handed in under
+    /// `docs/media/veo-handin/<slug>/pin/`, after `import-handin` checked its bytes, its format,
+    /// its prompt and its derivation from the generator's original. `install-pin` installs only
+    /// a picture this event records. Costs nothing; `cost_usd_cents` is always 0.
+    ExternalPinDownloaded {
+        /// Catalog slug.
+        slug: String,
+        /// How the picture was made.
+        method: PinMethod,
+        /// Model identifier (an image model, or the Veo model of a seed clip).
+        model: String,
+        /// The exact prompt text sent.
+        prompt: String,
+        /// SHA-256 of `prompt`, lowercase hex.
+        prompt_sha256: String,
+        /// The exact negative prompt sent, if any.
+        negative_prompt: Option<String>,
+        /// Why the prompt differs from the requested one, when the hand-in documents a
+        /// deliberate variant; `None` when the requested text was sent.
+        prompt_variant: Option<String>,
+        /// The sample seed sent, if the service took one.
+        seed: Option<u32>,
+        /// The Veo operation of a seed clip, if the service gave one.
+        operation: Option<String>,
+        /// The hand-in's id of the attempt.
+        attempt_id: String,
+        /// The outside generator's environment.
+        generator_environment: String,
+        /// The outside generator's short description of who ran it.
+        generator_agent: String,
+        /// When the outside generator made the attempt, as the hand-in records it (UTC).
+        generated_utc: String,
+        /// The request's ID in the request documents (`P-01`, ...), if the hand-in names it.
+        request_id: Option<String>,
+        /// The `handin.json` the attempt was read from.
+        handin: String,
+        /// SHA-256 of that `handin.json`.
+        handin_sha256: String,
+        /// Cost charged to this project's budget, in US cents: always 0.
+        cost_usd_cents: u64,
+        /// SHA-256 of the file the service returned (the image, or the seed `.mp4`).
+        original_sha256: String,
+        /// Where that file is, when it is not the picture itself.
+        original_path: Option<String>,
+        /// Width of the service's file in pixels.
+        original_width: u32,
+        /// Height of the service's file in pixels.
+        original_height: u32,
+        /// The scale-and-crop or frame-extraction command, as the hand-in records it; `None`
+        /// when the picture is the service's file untouched.
+        transform: Option<String>,
+        /// File size of the picture in bytes.
+        bytes: u64,
+        /// SHA-256 of the picture, lowercase hex.
+        sha256: String,
+        /// Picture width in pixels.
+        width: u32,
+        /// Picture height in pixels.
+        height: u32,
+        /// Where the picture is (the hand-in file).
+        path: String,
+    },
     /// A reviewer rejected a downloaded clip.
     RejectedInReview {
         /// Catalog slug.
@@ -599,6 +728,16 @@ pub enum LedgerEvent {
         /// Why it was rejected.
         reason: String,
     },
+}
+
+/// How an outside generator made a start picture (batch 2 of the Veo requests, §4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PinMethod {
+    /// The untouched output of an image model, or its scale and centre crop to 1280×720.
+    ImageModel,
+    /// Frame 0 of a text-to-video Veo seed clip, extracted untouched.
+    VeoSeed,
 }
 
 /// What an image-model request asks for (plan `2026-11-09-effect-visualization.md` §6.4).
@@ -624,6 +763,7 @@ impl LedgerEvent {
             | Self::Downloaded { slug, state, .. }
             | Self::QuotaRefused { slug, state, .. }
             | Self::StartFailed { slug, state, .. }
+            | Self::ExternalDownloaded { slug, state, .. }
             | Self::RejectedInReview { slug, state, .. } => Some((slug, *state)),
             Self::ImageRequestStarted { .. }
             | Self::ImageDownloaded { .. }
@@ -642,7 +782,8 @@ impl LedgerEvent {
             | Self::ModeClipQuotaRefused { .. }
             | Self::ModeClipStartFailed { .. }
             | Self::ModeClipRejected { .. }
-            | Self::ModeClipRejectionWithdrawn { .. } => None,
+            | Self::ModeClipRejectionWithdrawn { .. }
+            | Self::ExternalPinDownloaded { .. } => None,
         }
     }
 
@@ -741,6 +882,17 @@ impl LedgerEvent {
                 path,
                 operation,
             },
+            Self::ExternalDownloaded {
+                sha256,
+                path,
+                operation,
+                attempt_id,
+                ..
+            } => ClipStep::Downloaded {
+                sha256,
+                path,
+                operation: operation.as_deref().unwrap_or(attempt_id),
+            },
             Self::QuotaRefused { request_id, .. }
             | Self::EffectClipQuotaRefused { request_id, .. }
             | Self::ModeClipQuotaRefused { request_id, .. } => {
@@ -758,7 +910,8 @@ impl LedgerEvent {
             Self::ImageRequestStarted { .. }
             | Self::ImageDownloaded { .. }
             | Self::ImageQuotaRefused { .. }
-            | Self::ImageRequestFailed { .. } => return None,
+            | Self::ImageRequestFailed { .. }
+            | Self::ExternalPinDownloaded { .. } => return None,
         })
     }
 }
