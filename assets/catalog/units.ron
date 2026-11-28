@@ -31,7 +31,15 @@
 // `Flown(x)` once the path flown since the release reaches x (a positive `Outro`, its midpoint),
 // `Remaining(x)` once at most x is left to the impact (a negative `Outro`, its magnitude; plan
 // 2026-11-28-missile-movers-b52 D-2). With movers, `projectile_speed` is the missile's top speed.
-// Omitted: a constant `projectile_speed`.
+// Omitted: a constant `projectile_speed`. A phase may also shape its path in the plane (plan
+// 2026-11-27-missile-throws-and-escorts D-1): `throw: Some((vector: (x, y, z), yaw_band, pitch_band,
+// gravity))` flies a straight line along StarCraft II's `ThrowVector` (local axes: -y forward along the
+// bearing to the target at the release, +z up), covering the horizontal share of its path; a band
+// `Some((inner, outer))` draws a magnitude in degrees per missile on either side (`ThrowBandYaw`,
+// `ThrowBandPitch`), and `gravity` (world units per tick squared, `Gravity` x 0.003136) is drawn only.
+// A throw phase ends with `Flown` and is never the last. `turn_rate: Some(r)` limits a guidance
+// phase's turn to r degrees per tick (`YawPitchRoll` x 0.056, below 180); omitted, it re-aims every
+// tick. Both are omitted on a phase that neither throws nor limits its turn.
 //
 // `capabilities.strike_magazine` (plan 2026-11-28-broodlings D-3): StarCraft II's CAbilArmMagazine
 // whose members are never units of their own (the Brood Lord's escorts), `(capacity, start,

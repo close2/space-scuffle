@@ -163,7 +163,14 @@ use std::collections::BTreeMap;
 /// `death-spawns`: its length, then each entry's countdown, host type, owner, point and heading),
 /// after the turret tracking (plan `2026-12-01-death-spawns-and-hangar-commands` D-2). The number
 /// is the next free at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 62;
+/// Schema 64 adds each missile phase's throw and turn rate, `MissilePhase::{throw, turn_rate}`
+/// (option tags, then the throw's yaw, horizontal share, bands, rise and gravity, and the turn),
+/// after `ends`, and each projectile's frame, heading and throw draw,
+/// `ActiveProjectile::{frame, heading, throw_draw}`, after `travelled` (plan
+/// `2026-11-27-missile-throws-and-escorts` D-1, D-2). The number is provisional, the next free at
+/// merge: 63 is held for the hangar-commands package (plan
+/// `2026-12-01-death-spawns-and-hangar-commands` WPB1).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 64;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
