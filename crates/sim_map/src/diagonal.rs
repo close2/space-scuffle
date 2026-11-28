@@ -168,18 +168,37 @@ impl GameMap {
     /// around it, read through [`marching_level`]. `None` for a cell off the map.
     // PERFORMANCE RATIONALE:
     // Why: The walkability rules ask this of cells on flat ground almost always, where no cut
-    // can hold, and the full rule reads nine cells.
-    // What: A cut needs `X` to be a plateau with both neighbours towards its corner lower and no
-    // ramp among them, so the cell and its four 4-neighbours are read first (five reads) and the
-    // 3x3 block is read only when some pair of perpendicular neighbours is lower.
-    // Trade-off: The pre-filter is a second statement of part of the rule; it only rejects blocks
-    // `of_block` rejects too, which the unit test `the_early_out_never_drops_a_cut` checks on
-    // every block of the fixture shapes.
+    // can hold, and the full rule reads nine cells; the traversal predicate asks it of both
+    // endpoints of every ground segment (plan D-5, D-9), about two thousand times a tick with a
+    // hundred units, where a five-read pre-filter cost 4 % of a flat 100-unit tick.
+    // What: Inlined, one read of the cell itself rejects the common case: a cut needs a plateau
+    // `X` at level 1 or more (at level 0 both neighbours towards `C` would be the void, and a
+    // concave corner counts only where its low cell is ground), not a ramp. Otherwise its four
+    // 4-neighbours are read (five reads) and the 3x3 block only when some pair of perpendicular
+    // neighbours is lower ([`Self::diagonal_cut_of_plateau`]).
+    // Trade-off: The pre-filters are a second statement of part of the rule; they only reject
+    // blocks `of_block` rejects too, which the unit tests `the_early_out_never_drops_a_cut` (every
+    // block of the fixture shapes) and `a_level_zero_cell_is_never_cut` (every block round a
+    // level-0 centre) check.
     #[must_use]
+    #[inline]
     pub fn diagonal_cut(&self, x: u32, y: u32) -> Option<DiagonalCut> {
         if x >= self.width() || y >= self.height() {
             return None;
         }
+        let cell = self
+            .cells()
+            .get(y as usize * self.width() as usize + x as usize)?;
+        if cell.cliff_level.0 == 0 || cell.terrain_kind == TerrainKind::Abyss || cell.ramp.is_some()
+        {
+            return None;
+        }
+        self.diagonal_cut_of_plateau(x, y)
+    }
+
+    /// [`Self::diagonal_cut`] of a plateau cell `(x, y)` on the map above level 0: the
+    /// five-read pre-filter, then the 3x3 block.
+    fn diagonal_cut_of_plateau(&self, x: u32, y: u32) -> Option<DiagonalCut> {
         let (cx, cy) = (i64::from(x), i64::from(y));
         let level = |a: i64, b: i64| marching_level(self, cx + a, cy + b);
         let la = level(0, 0).filter(|&l| l >= 0)?;
@@ -384,6 +403,33 @@ mod tests {
             assert!(cut.beyond(corner), "{dir:?}: the corner C");
             assert!(!cut.beyond(opposite), "{dir:?}: the opposite corner O");
         }
+    }
+
+    /// No cell at level 0 is cut: on every block round a level-0 centre whose other cells take
+    /// the levels -1 (the void) to 2, no direction's cut holds, so the one-read early-out of
+    /// `GameMap::diagonal_cut` loses nothing.
+    #[test]
+    fn a_level_zero_cell_is_never_cut() {
+        let mut checked = 0_u32;
+        for code in 0..4_u32.pow(8) {
+            let mut block: BlockLevels = [[Some(0); 3]; 3];
+            let mut rest = code;
+            for k in 0..9 {
+                if k == 4 {
+                    continue;
+                }
+                let level = i8::try_from(rest % 4).unwrap_or(0) - 1;
+                rest /= 4;
+                block[k / 3][k % 3] = Some(level);
+            }
+            assert_eq!(
+                DiagonalCut::of_block((1, 1), &block),
+                None,
+                "block {block:?}"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 65_536);
     }
 
     /// The early-out of `GameMap::diagonal_cut` drops no cut: on every block of the T-D1 shapes,
