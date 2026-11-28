@@ -1051,6 +1051,7 @@ fn each_kind_of_event_is_judged_where_it_lands() {
         duration_secs: Some(0.5),
         source: sim_types::EffectSource::default(),
         ends: None,
+        bend: None,
     };
     let own_tracer = CombatEventVisual::HitscanTracer {
         from: [seen.x, seen.y, 0.5],

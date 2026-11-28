@@ -205,6 +205,7 @@ fn events(owner: PlayerId) -> [CombatEventVisual; 5] {
             duration_secs: Some(0.5),
             source: sim_types::EffectSource::default(),
             ends: None,
+            bend: None,
         },
         CombatEventVisual::BeamVisual {
             from,
