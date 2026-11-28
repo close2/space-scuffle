@@ -1,11 +1,12 @@
 # Evidence: Missile Throws and Escorts — Throw Phases Fly Their Authored Direction (B-231)
 
 Measurements of plan [`2026-11-27-missile-throws-and-escorts`](../plans/2026-11-27-missile-throws-and-escorts.md)
-(with its Amendment 1, the owner's answers to Q0144 and Q0145), packages WP0, WP1 and WP2a: the census, probe,
-positive control, close-battle list, four-build baseline and throughput (§7.1), and the red runs, proofs, world checks
-and throughput of the later packages. WP2b to WP6 are not built yet. Scratch material (trees, binaries, worlds, the
-probe patch and its control, the census script, the proof copies' status files) is under
-`~/scratch/missile-throw-plan/`, the red runs under `~/scratch/missiles/red/`, never committed.
+(with its Amendment 1, the owner's answers to Q0144 and Q0145), packages WP0, WP1, WP2a, WP2b and WP3: the census,
+probe, positive control, close-battle list, four-build baseline and throughput (§7.1), and the red runs, proofs, world
+checks and throughput of the later packages. WP4 to WP6 are not built yet (WP4 waits for the escort's Veo clip, Q0144
+(b)). Scratch material (trees, binaries, worlds, the probe patch and its control, the census script, the proof copies'
+status files) is under `~/scratch/missile-throw-plan/` (WP0 to WP2a) and `~/scratch/missiles-2/` (WP2b, WP3), the red
+runs under `~/scratch/missiles/red/` and `~/scratch/missiles-2/red/`, never committed.
 
 ## WP0: census, probe, baseline and close battles
 
@@ -105,7 +106,7 @@ measured ticks, the difference is the measured ticks alone): **54.445 M per meas
 
 Not run as a Python port (`flightfx.py`). WP1's code is the fixed-point flight itself, and WP2a's T-12 steps each of the
 four unbanded rows through `SimWorld` and compares it with `flight.py` ported to the test in `f64`: they agree exactly
-at every edge measured (below). The Liberator analogue's preview is WP2b's.
+at every edge measured (below). The Liberator analogue's preview is WP2b's (its section below).
 
 ## WP1: throws and turn rates, latent (`5140105d`; test fix `baeb2610`)
 
@@ -177,3 +178,114 @@ value restored, every checkpoint reproduces `main`'s (**8 of 8**, `proof-merged-
 schema-65 goldens and sandbox value reproduce on the four builds (**8 of 8**, `proof-merged/status`). `cargo gate
 quick` is green on that tree. The worlds were measured on WP2a's tree before the merges; `main`'s merged packages
 report their own worlds unchanged (hangar commands, the diagonal walk's WP0 and WP1, the transport load).
+
+## WP2b: the Liberator analogue (`2f2598a0`)
+
+Built on `main` at `6c5bb163` (schema 65), in the worktree `missiles-2`.
+
+**Red first** (`~/scratch/missiles-2/red/wp2b-red-on-main.log`): WP2b's tests on `main`'s data fail.
+- T-11 (`missile_movers_follow_starcraft`, whose table gains the band columns and the Liberator row).
+- T-12 (`the_liberator_row_lands_on_the_oracles_tick_for_its_draw`: no banded mover yet).
+- T-9 on the shipped row (`the_liberator_row_never_circles_its_target`).
+- M-12's Liberator volley (`the_liberator_and_banshee_rockets_land_after_their_flight`, which now flies the band's
+  centre).
+
+With the data, all pass.
+
+**The row** (D-5, S3). The throw flies `0,-1,0` at 0.448 to `Flown(3.0)`, with a yaw band of 64.995° to 74.9926° and a
+pitch band of 4.9987° to 45°, the data's own values. Guidance follows at 0.896, turning at most 20.12° per tick, to
+`Remaining(2.0)`; then guidance carrying 0.896, instant.
+
+**Fixed-point preview** (§7.1, the part WP0 left to WP2b). The shipped row is stepped through `SimWorld` against a still
+air target, with the band forced to each corner and the centre. Every tick below equals the `f64` oracle of §2.4's
+script for the same yaw and pitch, exactly:
+
+| Yaw / pitch | 0.5 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| 65° / 5° | 20 | 19 | 17 | 16 | 15 | 15 |
+| 65° / 45° | 9 | 10 | 15 | 14 | 14 | 15 |
+| 75° / 5° | 20 | 19 | 18 | 17 | 17 | 17 |
+| 75° / 45° | 10 | 19 | 16 | 16 | 16 | 16 |
+| 70° / 25° | 20 | 19 | 17 | 16 | 16 | 16 |
+
+§2.4's planning estimate assumed a target radius of 0.5, but the Viking analogue's is 0.75. With the duel's radii the
+oracle agrees exactly, and the estimate runs up to two ticks longer: one tick at most edges, two at 75°/45° edge 2
+(18 against 16). The steep 45° corners land early at edge 0.5 (9 and 10 ticks): at close range their short horizontal
+leg passes within the target's radius.
+
+Over 24 seeds the world's own draws all lie inside the bands. Each missile lands on the oracle's tick for the yaw and
+share it drew, flown alone, because a volley's second missile draws its own direction and may land first.
+
+**T-9 on the shipped row.** 505 flights land: the corners and the centre at every edge from 0 to 5 in steps of 0.05. The
+longest is **21 ticks**, the bound §2.4 states, far under the lifetime. No missile circles its target (stop rule 8
+holds).
+
+**T-1** skips six steering slots now, the Liberator analogue's included. Its pre-plan digests stay in the table as the
+record.
+
+**World check** (`~/scratch/missiles-2/compare-wp2b.txt`). `main`'s binaries at `6c5bb163` and WP2b's measure every
+world of §7.2. All 566 files are byte-identical (0 differing): the probe's class L allowance is unused (no measured world
+launches a Liberator analogue missile), and the goldens and the sandbox do not move.
+
+## WP3: the throw drawn (`c4c8c3e9`; ratchet `48497e9a`, test fix `98f580ed`)
+
+**Red first** (`~/scratch/missiles-2/red/`). Each layer's tests were run before its code:
+- `wp3-red-sim_types.log`: no `ProjectileVisual::bend`.
+- `wp3-red-sim_core.log`: no `flight_plan` or `ThrowBend`.
+- `wp3-red-sim_core-event.log`: the flight plan is built, but the event still carries `bend: None`, and the Brood Lord
+  analogue's event test fails.
+- `wp3-red-client.log`: no `WorldLine::control`, `point_at` or `path_length`.
+
+All pass on WP3's tree.
+
+**What is drawn** (D-6).
+- **The bend.** The release's still-target prediction, which already timed the event, records where the path leaves
+  its last throw phase. Its height is each throw tick's step times the phase's rise, less the fall its gravity has built
+  up, all in fixed point.
+- **The event.** It carries that point as `bend`, turned onto the line of fire from the drawn start. A missile without
+  a throw, or one predicted to land inside it, carries none and writes no key.
+- **The travel.** The client's travel runs along a quadratic curve through the bend, at the first leg's share of both
+  legs.
+- **The layers.** Riding cards ride the curve and stretch along its tangent. A trailing ribbon is one card on the chord
+  between the curve's points at its tail and head. `shot_clip` samples the curve.
+- **Not changed.** No shader or renderer change outside `effects/` (stop rule 7 not taken).
+
+Three presentation choices (Q0020) are recorded here:
+1. **No bend below the launch.** Launchers here release 0.5 above the ground, with no flight height. A bend therefore
+   never lies below its launch height: the Viking analogue's falling drop (gravity 30) draws straight, and the Phoenix
+   analogue's first, downward throw ends level.
+2. **A drawn pitch is read upward.** The draw keeps only the pitch's magnitude (D-3), so a banded throw rises.
+3. **The fog clip fails closed along the chord.** At the first unseen sample, the window starts past the farthest point
+   along the chord of everything flown so far. A seen stretch that doubles back along the chord is then cut with it.
+
+**Tests.**
+- **T-14.** Two `WorldLine` curve tests and two bent `shot_clip` tests: fog over the bend cuts the bent shot but not its
+  chord, and every point flown up to the last unseen sample is cut while the landing stays drawn.
+- **Travel on the shipped vocabulary.** `a_thrown_projectile_flies_through_its_bend`: the start, bend and end lie on the
+  path; the riding body passes over the bend at its share of the flight; and an unbent event's line equals today's
+  `WorldLine::whole` field for field.
+- **The event.** The RON round trip of `bend`, three `flight_plan` unit tests in fixed point, and the Brood Lord
+  analogue's event bend, within 0.002 of an `f64` oracle.
+- **Steady state.** `bent_missile_travels_keep_every_effect_buffer`: R-1's Brood Lord battle draws bent travels in a
+  window of three Broodling lives and keeps every effect buffer, the decal table, the spawn-path indices and the entity
+  census.
+- **The ratchet.** C7's ratchet counts the two new presentation float sites.
+
+**World check** (`~/scratch/missiles-2/compare-wp3.txt`): WP3's worlds equal WP2b's byte for byte (566 files, 0
+differing). `bend` is presentation, hashed nowhere, and no measured output carries it.
+
+**Capture** (reviewed). `showcase take` rendered on the RX 580 (radv, under `with-gpu-lock`), at revision `c4c8c3e9`.
+It used a scratch assets root (`~/scratch/missiles-2/capture-root/`, never committed) with a scratch scenario: three
+Brood Lord and three Liberator analogues against eight pulse bots and four Viking analogues on `showcase_canyon`. The
+take is `~/scratch/missiles-2/capture/throws.mkv`, with contact sheets `sheet1.png` and `sheet2.png`.
+
+[`2026-11-27-missile-throws-wp3-liberator-trails.jpg`](2026-11-27-missile-throws-wp3-liberator-trails.jpg) stacks 22
+frames of the volley (frames 96 to 117, `ffmpeg lagfun`). Several rocket heads leave the launchers on wide sideways arcs
+and curve back onto their targets, the Liberator analogue's thrown band. Nearly straight streaks converge on the same
+targets; the composite does not tell which launcher each came from, so they are not attributed here. The take's
+manifest lists the Brood Lord analogue's escorts (`acid_spit`, `acid_hit`) in the volley scene.
+
+**Deviation: no Phoenix analogue in the capture.** The plan asked for a Phoenix and a Brood Lord analogue volley, but
+the Phoenix analogue (`flying_saucer`) has no installed media, so the client cannot present it. Drawing it with
+anything else is forbidden (charter §1.2). The Liberator analogue, whose bend is the widest, took its place. A Phoenix
+capture can follow once its clips are installed (the outside Veo batch).
