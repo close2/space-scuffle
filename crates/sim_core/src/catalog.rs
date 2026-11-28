@@ -24,16 +24,16 @@ use collision_classes::CollisionClassTable;
 use serde::{Deserialize, Serialize};
 use sim_map::MAX_SIGHT_RADIUS_CELLS;
 use sim_types::{
-    default_projectile_lifetime_ticks, AbilitySpec, AllowedMovement, AnimState,
+    default_projectile_lifetime_ticks, AbilitySpec, AllowedMovement, AngleBand, AnimState,
     ArchetypeCapabilities, ArmorClassId, AttackCommand, AttackDashSpec, AttackVisibility,
     Attribute, AttributeBonuses, AttributeFlags, AutoRallySpec, BarrierSpec, CollisionClass,
     DeathSpawnSpec, FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn,
     MagazineLaunch, MissileMover, MissilePhase, MissileValidation, MoverType, OverclockSpec,
     PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior, ResourceKind,
-    ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SpawnOrder, SplashCliff,
-    SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, StanceOrders,
-    StrikeMagazineSpec, StructureStrike, TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId,
-    UpgradeEffect, WeaponVisualKind,
+    ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder,
+    SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape,
+    StanceOrders, StrikeMagazineSpec, StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle,
+    UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod collision_classes;
@@ -1917,6 +1917,87 @@ pub(crate) struct MissilePhaseDef {
     pub(crate) max_speed: f32,
     /// Where the next phase starts (`Outro`); `None` on the last phase.
     pub(crate) ends: Option<PhaseEndDef>,
+    /// The straight line the phase flies (`Throw`, plan `2026-11-27-missile-throws-and-escorts`
+    /// D-1); omitted, none: the phase is guidance.
+    #[serde(default)]
+    pub(crate) throw: Option<ThrowDef>,
+    /// Greatest turn of a guidance phase per tick, degrees (`YawPitchRoll × 0.056`); omitted,
+    /// none: the phase re-aims at the target every tick.
+    #[serde(default)]
+    pub(crate) turn_rate: Option<f32>,
+}
+
+/// An authored throw (plan `2026-11-27-missile-throws-and-escorts` D-1): `StarCraft` II's
+/// `ThrowVector` in the missile's local axes (−y forward, +z up; it need not be normalized), its
+/// bands in degrees and its gravity in world units per tick squared (`Gravity × 0.003136`),
+/// resolved to [`sim_types::ThrowSpec`] once at load in fixed point. Unknown fields are refused.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ThrowDef {
+    /// `ThrowVector` as `(x, y, z)`.
+    pub(crate) vector: (f32, f32, f32),
+    /// `ThrowBandYaw`'s magnitudes; omitted, none.
+    #[serde(default)]
+    pub(crate) yaw_band: Option<AngleBandDef>,
+    /// `ThrowBandPitch`'s magnitudes; omitted, none.
+    #[serde(default)]
+    pub(crate) pitch_band: Option<AngleBandDef>,
+    /// `Gravity`, world units per tick squared; omitted, zero. Presentation only.
+    #[serde(default)]
+    pub(crate) gravity: f32,
+}
+
+/// An authored angle band, degrees: magnitudes from `inner` to `outer`, either side.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AngleBandDef {
+    /// Smallest magnitude, degrees, above zero.
+    pub(crate) inner: f32,
+    /// Largest magnitude, degrees, at least `inner` and at most 90.
+    pub(crate) outer: f32,
+}
+
+/// Degrees in fixed point as a binary angle, rounded to the nearest unit (`65536 / 360` per
+/// degree): the authored decimal is converted once by `SimScalar::from_f32_lossy`, as every
+/// catalog value, and the rest is fixed-point arithmetic. Validation keeps the value in
+/// `[0, 360)`.
+fn angle_from_degrees(degrees: f32) -> SimAngle {
+    let units = SimScalar::from_f32_lossy(degrees) * SimScalar::from_i32(65_536)
+        / SimScalar::from_i32(360)
+        + SimScalar::HALF;
+    SimAngle::from_raw(u16::try_from(units.saturating_to_u32()).unwrap_or(u16::MAX))
+}
+
+impl AngleBandDef {
+    /// The band in binary angles.
+    fn to_spec(self) -> AngleBand {
+        AngleBand {
+            inner: angle_from_degrees(self.inner),
+            outer: angle_from_degrees(self.outer),
+        }
+    }
+}
+
+impl ThrowDef {
+    /// The throw in fixed point (plan `2026-11-27-missile-throws-and-escorts` D-1): the yaw is
+    /// `atan2(x, −y)`, the elevation `atan2(z, √(x² + y²))`, the horizontal share and rise its
+    /// LUT cosine and sine; never `f64` trigonometry, whose results differ between platforms.
+    fn to_spec(self) -> ThrowSpec {
+        let (x, y, z) = (
+            SimScalar::from_f32_lossy(self.vector.0),
+            SimScalar::from_f32_lossy(self.vector.1),
+            SimScalar::from_f32_lossy(self.vector.2),
+        );
+        let elevation = SimAngle::atan2(z, SimVec2::new(x, y).length());
+        ThrowSpec {
+            yaw: SimAngle::atan2(x, -y),
+            horizontal: elevation.cos(),
+            yaw_band: self.yaw_band.map(AngleBandDef::to_spec),
+            pitch_band: self.pitch_band.map(AngleBandDef::to_spec),
+            rise: elevation.sin(),
+            gravity: SimScalar::from_f32_lossy(self.gravity),
+        }
+    }
 }
 
 /// An authored phase end (plan `2026-11-28-missile-movers-b52` D-2), world units, converted to
@@ -1961,6 +2042,8 @@ impl MissileMoverDef {
                     acceleration: SimScalar::from_f32_lossy(phase.acceleration),
                     max_speed: SimScalar::from_f32_lossy(phase.max_speed),
                     ends: phase.ends.map(PhaseEndDef::to_spec),
+                    throw: phase.throw.map(ThrowDef::to_spec),
+                    turn_rate: phase.turn_rate.map(angle_from_degrees),
                 })
                 .collect(),
         }

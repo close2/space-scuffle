@@ -168,7 +168,12 @@ use std::path::PathBuf;
 /// 62): the world encodes its pending death spawns; with the section left out at schema 61 a copy
 /// of the WPA1 tree reproduces `15_139_787_397_984_595_262` on all four builds. Behaviour: none
 /// (no Swarm structure appears). (62 is provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 2_323_604_560_490_998_891;
+/// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 62 -> 64):
+/// each missile phase encodes its throw and turn rate, each projectile its frame, heading and
+/// throw draw; with those left out at schema 62 a copy of the WP1 tree reproduces
+/// `2_323_604_560_490_998_891` on all four builds. Behaviour: none (no shipped throw yet). (64 is
+/// provisional, the next free at merge: 63 is held for the hangar-commands package.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 5_660_790_611_332_926_540;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
