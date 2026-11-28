@@ -856,6 +856,10 @@ records commit.
    no `strafe_exit` exemption is needed. The leash check in `crates/sim_core/src/hangar/phase.rs` stays in WP-I1's
    file row. Tests I-A2 and I-A4 are re-read against this rule. WP-I1 closes Q0151.
 
+## Amendment 4 (orchestrator, 2026-11-28): WP-I1's census reading
+
+Stop rule I-2 names worlds outside WP-I0's census. Three test files outside it reach the strafe code: `sim_core/tests/effect_snapshot_tests.rs` (3 tests), `sim_core/tests/published_actions_tests.rs` (`every_archetype_fighting_and_casting_…`) and `client/tests/battle_hud_tests.rs` (HC-14, added by hangar commands after the census). Each fights every shipped unit type with its shipped weapons, so the interceptors strafe there by design. They assert behaviour properties, not recorded worlds, and all pass unchanged. No measured world outside the census moves (555 of 555 files byte-identical on each comparison). I-2 is read as applying to measured worlds and recorded checksums; tests that exercise every archetype are covered by their own assertions. Accepted.
+
 ## As built
 
 | WP | State | Branch, evidence |
