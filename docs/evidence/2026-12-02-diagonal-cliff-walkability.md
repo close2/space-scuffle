@@ -218,3 +218,19 @@ ticks less those at 0, over 300 (counts do not depend on load).
 reproduce every re-recorded checkpoint on native debug and release and `wasm32-wasip1` release and debug (8 of 8),
 the sandbox reproduces `6_997_287_039_720_618_011` on all four, and the re-pinned `sim_map` mesh and path digests
 agree on all four.
+
+## 9. WP2 on `main` after the missiles package (schema 65 -> 66)
+
+`main` moved to `6c5bb163` (missiles, schema 65, its throw fields hashed, goldens and sandbox re-recorded). The merge
+`19110aef` takes `main`'s checksum, encoding tests, both golden fixtures and sandbox constant whole, so it is WP2's
+latent form at schema 65; `13fde65b` adds the `diagonal-cuts` section again and steps the schema to 66 (provisional).
+
+- **Latent proof** (`proof.sh latent2 19110aef`): `main`'s goldens and sandbox (`2_003_385_666_676_532_727`)
+  reproduce on native debug and release and `wasm32-wasip1` release and debug.
+- **Re-record and four builds** (`proof.sh final2 13fde65b`): both goldens under the header "schema 65 -> 66"
+  and the sandbox `6_997_287_039_720_618_011` reproduce on the four builds.
+- **Measured worlds**, `main` `6c5bb163` against the latent merge `19110aef`, the set of §5: every output file
+  byte-identical, the matrix included (battles 20 and 35, which missiles moved, are not moved further), battles 31
+  and 33 and the 36 canyon route traces. No ground body's disc reached an outer triangle on either tree (0 of
+  164,015 tick lists); only the probes' per-tick checksums differ, by the clearance field.
+- `cargo gate quick` green on `13fde65b`.
