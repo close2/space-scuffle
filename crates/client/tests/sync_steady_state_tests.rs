@@ -72,11 +72,12 @@ use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_presentation::BattlePresentation;
 use client::battle_selection::BattleSelection;
+use client::bubble_optics::{pending_glass_style_upload, BubbleOptics, GLASS_STYLE_BUFFER};
 use client::bubble_shader::{BubbleDomeMaterial, BubbleUniformGpu, FlipbookRegistry};
 use client::effects::runtime::EffectRuntime;
 use client::effects::systems::{EffectCatalogSource, EffectLightPool};
 use client::flipbook_clock::{battle_uniform, FlipbookClock, FlipbookPhase};
-use client::indicators::SelectionRingMaterial;
+use client::indicators::{GlassShadowMaterial, SelectionRingMaterial};
 use client::player_presentation::PlayerStyle;
 use client::raised::MistPillarMaterial;
 use client::runtime_battle::{MapPresentation, SKIRMISH_SCENARIO};
@@ -269,6 +270,7 @@ macro_rules! watched_assets {
 watched_assets!(
     BubbleDomeMaterial,
     SelectionRingMaterial,
+    GlassShadowMaterial,
     MistPillarMaterial,
     StandardMaterial,
     CombatFxMaterial,
@@ -2668,5 +2670,72 @@ fn raised_units_steady_state_and_standing_pillar_writes_nothing() {
     assert!(
         tallies(&harness).combat_events > 0,
         "raised units and ground attackers must engage during the 300-frame window"
+    );
+}
+
+#[test]
+fn c6_glass_style_buffer_is_written_once_and_glass_shadow_stays_quiet_in_steady_state() {
+    let mut harness = skirmish();
+    settle(&mut harness, true);
+    let optics = harness
+        .app
+        .world()
+        .resource::<BubbleOptics>()
+        .clone();
+    assert!(
+        harness
+            .app
+            .world()
+            .resource::<Assets<ShaderStorageBuffer>>()
+            .get(GLASS_STYLE_BUFFER.id())
+            .is_some(),
+        "shared GlassStyleBuffer must exist"
+    );
+
+    // Extraction upload helper returns Some once at initial upload, then None across steady frames.
+    let mut uploaded = None;
+    let first = pending_glass_style_upload(uploaded, &optics.film)
+        .expect("initial film style must upload once");
+    uploaded = Some(first);
+    for _ in 0..10 {
+        assert_eq!(
+            pending_glass_style_upload(uploaded, &optics.film),
+            None,
+            "unchanged film style must not re-upload"
+        );
+    }
+    let mut reloaded = optics.film;
+    reloaded.team_cue += 0.25;
+    assert!(
+        pending_glass_style_upload(uploaded, &reloaded).is_some(),
+        "hot-reloaded film style must re-upload"
+    );
+
+    // Running an idle army emits zero GlassShadowMaterial and ShaderStorageBuffer events.
+    harness.resume();
+    harness.step(WARM_FRAMES);
+    let entities = census(&harness);
+    let buffers_before = retained_buffers(harness.app.world());
+    reset(&mut harness);
+    harness.step(MOVING_TICKS as usize);
+    harness.pause();
+
+    let tally = tallies(&harness);
+    assert_eq!(
+        tally.count(type_name::<Assets<GlassShadowMaterial>>(), EventKind::Modified),
+        0,
+        "idle army must not modify GlassShadowMaterial"
+    );
+    assert_eq!(
+        tally.count(type_name::<Assets<ShaderStorageBuffer>>(), EventKind::Modified),
+        0,
+        "steady battle must not modify ShaderStorageBuffer"
+    );
+    assert_eq!(tally.others(&[]), Vec::new(), "unexpected asset events");
+    assert_eq!(census(&harness), entities, "entities spawned or despawned");
+    assert_eq!(
+        moved(&buffers_before, &retained_buffers(harness.app.world())),
+        Vec::new(),
+        "retained buffers moved or grew"
     );
 }

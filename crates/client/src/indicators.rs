@@ -13,9 +13,11 @@
 //!
 //! # Invariants
 //! - `SelectionRingUniformGpu` memory layout is strictly 32 bytes and 16-byte aligned matching `selection_ring.wgsl`.
+//! - `GlassShadowUniformGpu` memory layout is strictly 16 bytes and 16-byte aligned matching `glass_shadow.wgsl`.
 //! - Tactical reticle mesh is a flat ground quad plane pre-allocated once and shared across all entities.
 //! - Every bubble has the same children: ring, bar root (background, HP and shield bars), air
-//!   shadow and tether; the shadow and tether are hidden on a bubble that is not airborne.
+//!   shadow, tether and glass-shadow decal; the shadow and tether are hidden on a bubble that is
+//!   not airborne, and the glass-shadow decal is hidden on building domes and hidden bubbles.
 //!   [`IndicatorPose::of`] is the only source of their values, for a fresh spawn
 //!   ([`attach_bubble_indicators`]) and for a reused render entity ([`IndicatorWriter`]), so a
 //!   reused bubble's children are a fresh bubble's (plan `2026-11-29-render-entity-pool` D-5, D-6).
@@ -25,9 +27,10 @@
 //!   for every radius, and the tether runs from the bubble's centre to it (plan
 //!   `2026-11-30-terrain-and-air-indicators` D-5, D-6).
 //! - A parked render entity ([`ParkedBattleBubble`]) is never written by
-//!   [`update_indicators_system`].
+//!   [`update_indicators_system`] or [`update_glass_shadows_system`].
 
-use crate::bubble_shader::BubbleInstance;
+use crate::battle_pipeline::fog::{presence_of, BattleFog};
+use crate::bubble_shader::{BubbleDomeMaterial, BubbleInstance};
 use crate::lab_ui::LabState;
 use crate::raised::{
     sync_pillar_child, MistPillarColumnMarker, MistPillarMaterial, MistPillarSheetMarker,
@@ -36,8 +39,10 @@ use crate::raised::{
 use crate::render_pool::ParkedBattleBubble;
 use crate::scene_controller::LiveBattleBubble;
 use bevy::ecs::system::SystemParam;
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderRef};
+use bevy::render::view::RenderLayers;
 use sim_types::enums::ShapeKind;
 use sim_types::snapshot::BubbleRenderInstance;
 
@@ -48,6 +53,11 @@ pub struct GroundRingMarker;
 /// Marker for the air unit ground shadow circle.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AirShadowMarker;
+
+/// Marker for the light-projected soap-film glass shadow decal on the ground.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(NotShadowCaster)]
+pub struct GlassShadowMarker;
 
 /// Marker for the vertical air tether helper line.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,8 +104,18 @@ mod gpu_layout {
         /// Explicit alignment padding to 32 bytes (16-byte aligned).
         pub padding: f32,
     }
+
+    /// GPU uniform buffer struct matching `struct GlassShadowUniform` in `glass_shadow.wgsl`
+    /// (16 bytes, 16-byte aligned).
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable, ShaderType)]
+    pub struct GlassShadowUniformGpu {
+        /// `x`: decal strength (`1.0 - driven.z`), `y`: quad half-extent in bubble radii (`1.2`),
+        /// `z`: caustic peak factor (`0.22`), `w`: reserved padding.
+        pub params: Vec4,
+    }
 }
-pub use gpu_layout::SelectionRingUniformGpu;
+pub use gpu_layout::{GlassShadowUniformGpu, SelectionRingUniformGpu};
 
 impl Default for SelectionRingUniformGpu {
     fn default() -> Self {
@@ -106,6 +126,67 @@ impl Default for SelectionRingUniformGpu {
             pulse_speed: 5.0,
             padding: 0.0,
         }
+    }
+}
+
+/// Half-extent of the glass-shadow decal quad in units of the bubble's radius `R`.
+pub const GLASS_SHADOW_RADIUS_SCALE: f32 = 1.2;
+
+/// Peak caustic focusing ring gain (`proto.frag.glsl` `shadeGround` `NATURAL` branch).
+pub const GLASS_SHADOW_CAUSTIC_GAIN: f32 = 0.22;
+
+/// Depth bias sorting the glass-shadow decal before `AirShadow` (`-5.0`), `MistPillar`
+/// (`-1.5`/`0.0`), selection rings (`0.0`), and bubbles (`0.0`), so it shades terrain beneath
+/// them without Z-fighting.
+pub const GLASS_SHADOW_DEPTH_BIAS: f32 = -6.0;
+
+impl Default for GlassShadowUniformGpu {
+    fn default() -> Self {
+        Self {
+            params: Vec4::new(
+                1.0,
+                GLASS_SHADOW_RADIUS_SCALE,
+                GLASS_SHADOW_CAUSTIC_GAIN,
+                0.0,
+            ),
+        }
+    }
+}
+
+impl GlassShadowUniformGpu {
+    /// Builds a glass-shadow uniform scaled by `strength` (`1.0 - driven.z`).
+    #[must_use]
+    pub fn with_strength(strength: f32) -> Self {
+        Self {
+            params: Vec4::new(
+                strength.clamp(0.0, 1.0),
+                GLASS_SHADOW_RADIUS_SCALE,
+                GLASS_SHADOW_CAUSTIC_GAIN,
+                0.0,
+            ),
+        }
+    }
+}
+
+/// Custom Bevy 3D material drawing the natural soap-film glass shadow decal on the ground.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct GlassShadowMaterial {
+    /// GPU uniform buffer for the glass-shadow decal.
+    #[uniform(0)]
+    pub uniform: GlassShadowUniformGpu,
+}
+
+impl Material for GlassShadowMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/glass_shadow.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+
+    fn depth_bias(&self) -> f32 {
+        GLASS_SHADOW_DEPTH_BIAS
     }
 }
 
@@ -336,6 +417,59 @@ impl AirPose {
     }
 }
 
+/// Local transform, visibility, and material uniform of a bubble's natural soap-film glass-shadow
+/// decal child ([`GlassShadowMarker`], plan `2026-11-28-natural-soap-film-glass` D-14).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassShadowPose {
+    /// Local transform placing the quad at `centre - L * (h / L_up)` on `ground_z + SHADOW_LIFT`,
+    /// scaled to `2 * GLASS_SHADOW_RADIUS_SCALE` bubble radii in XZ.
+    pub transform: Transform,
+    /// Decal visibility: shown on unit spheres when present (`presence.draws_bubble()`), hidden on
+    /// building domes and hidden bubbles.
+    pub visibility: Visibility,
+    /// Uniform parameters (`strength`, `decal_scale`, `caustic_gain`).
+    pub uniform: GlassShadowUniformGpu,
+}
+
+impl GlassShadowPose {
+    /// Computes the glass-shadow pose of `instance` under light direction `light_dir` (toward
+    /// the directional light), `strength` (`1.0 - driven.z`), and fog/cloak `visible`. Pure.
+    #[must_use]
+    pub fn of(
+        instance: &BubbleRenderInstance,
+        light_dir: Vec3,
+        strength: f32,
+        visible: bool,
+    ) -> Self {
+        let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
+        let radius = instance.radius.max(f32::MIN_POSITIVE);
+        let lift = if is_dome { 0.0 } else { radius };
+        let height = instance.world_pos[2] - instance.ground_z;
+        let span = height + lift - SHADOW_LIFT;
+        let proj_height = span.max(0.0);
+        let l = if light_dir.length_squared() > 1e-6 {
+            light_dir.normalize()
+        } else {
+            Vec3::Y
+        };
+        let l_up = l.y.max(0.15);
+        let proj_xz = -Vec2::new(l.x, l.z) * (proj_height / l_up);
+        let quad_width = GLASS_SHADOW_RADIUS_SCALE * 2.0;
+        let transform = Transform::from_xyz(proj_xz.x / radius, -span / radius, proj_xz.y / radius)
+            .with_scale(Vec3::new(quad_width, 1.0, quad_width));
+        let visibility = if !is_dome && visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        Self {
+            transform,
+            visibility,
+            uniform: GlassShadowUniformGpu::with_strength(strength),
+        }
+    }
+}
+
 /// Where and how every indicator child of one bubble is drawn when the bubble arrives: the one
 /// source of child values for a fresh spawn and for a reused render entity (plan
 /// `2026-11-29-render-entity-pool` D-5, D-6). Transforms are relative to the bubble, whose scale
@@ -366,6 +500,8 @@ pub struct IndicatorPose {
     pub team_color: Color,
     /// Initial pose and uniforms of the mist pillar's column and ground-sheet proxies.
     pub pillar: PillarPose,
+    /// Initial pose and uniform of the natural soap-film glass shadow decal.
+    pub glass_shadow: GlassShadowPose,
 }
 
 impl IndicatorPose {
@@ -388,6 +524,7 @@ impl IndicatorPose {
             style,
             looks.and_then(|looks| looks.get(instance.unit_type)),
         );
+        let glass_shadow = GlassShadowPose::of(instance, Vec3::Y, 1.0, true);
         let inv_r = 1.0 / instance.radius.max(MIN_INDICATOR_RADIUS);
         Self {
             ring: Transform::from_xyz(0.0, ground_y_offset, 0.0)
@@ -409,6 +546,7 @@ impl IndicatorPose {
             tether_visibility: air.tether_visibility,
             team_color: style.color(),
             pillar,
+            glass_shadow,
         }
     }
 }
@@ -536,6 +674,29 @@ pub fn attach_bubble_indicators_with_looks(
     });
 }
 
+/// Spawns the light-projected soap-film glass-shadow decal child ([`GlassShadowMarker`]) under
+/// `parent`, using `plane_mesh` (the shared `1x1` ground quad) and `pose`.
+pub fn attach_glass_shadow_child(
+    commands: &mut Commands<'_, '_>,
+    parent: Entity,
+    plane_mesh: &Handle<Mesh>,
+    glass_shadow_materials: &mut Assets<GlassShadowMaterial>,
+    pose: &GlassShadowPose,
+) {
+    let mat = glass_shadow_materials.add(GlassShadowMaterial {
+        uniform: pose.uniform,
+    });
+    commands.entity(parent).with_children(|builder| {
+        builder.spawn((
+            Mesh3d(plane_mesh.clone()),
+            MeshMaterial3d(mat),
+            pose.transform,
+            pose.visibility,
+            GlassShadowMarker,
+        ));
+    });
+}
+
 /// One indicator entity as [`IndicatorWriter`] writes it.
 type IndicatorPart = (
     &'static mut Transform,
@@ -551,6 +712,30 @@ type IndicatorPart = (
         Has<AirTetherMarker>,
         Has<OverheadShieldBarMarker>,
     ),
+);
+
+/// Query item for a bubble's [`GlassShadowMarker`] child.
+type GlassShadowChildItem = (
+    &'static mut Transform,
+    &'static mut Visibility,
+    &'static MeshMaterial3d<GlassShadowMaterial>,
+);
+
+/// Query filter keeping [`GlassShadowMarker`] queries disjoint from all other indicator and
+/// light queries.
+type GlassShadowChildFilter = (
+    With<GlassShadowMarker>,
+    Without<DirectionalLight>,
+    Without<LiveBattleBubble>,
+    Without<ParkedBattleBubble>,
+    Without<GroundRingMarker>,
+    Without<OverheadBarRootMarker>,
+    Without<OverheadHpBarMarker>,
+    Without<OverheadShieldBarMarker>,
+    Without<AirShadowMarker>,
+    Without<AirTetherMarker>,
+    Without<MistPillarColumnMarker>,
+    Without<MistPillarSheetMarker>,
 );
 
 /// Writes a reused bubble's indicator children to the [`IndicatorPose`] of its new unit (plan
@@ -574,6 +759,7 @@ pub struct IndicatorWriter<'w, 's> {
             Without<ParkedBattleBubble>,
             Without<MistPillarColumnMarker>,
             Without<MistPillarSheetMarker>,
+            Without<GlassShadowMarker>,
         ),
     >,
     /// Mist pillar proxy children (disjoint from `parts`, live bubbles, and parked bubbles).
@@ -589,8 +775,11 @@ pub struct IndicatorWriter<'w, 's> {
             Or<(With<MistPillarColumnMarker>, With<MistPillarSheetMarker>)>,
             Without<LiveBattleBubble>,
             Without<ParkedBattleBubble>,
+            Without<GlassShadowMarker>,
         ),
     >,
+    /// Glass-shadow decal children (disjoint from `parts`, `pillar_parts`, and bubbles).
+    glass_shadows: Query<'w, 's, GlassShadowChildItem, GlassShadowChildFilter>,
     /// Marker check for column vs. sheet child entities.
     is_column: Query<'w, 's, (), With<MistPillarColumnMarker>>,
     /// Marker check for sheet child entities.
@@ -604,10 +793,34 @@ fn set_if_neq<T: PartialEq + Copy>(value: &mut Mut<'_, T>, target: T) {
     }
 }
 
+/// Writes `pose` into one [`GlassShadowMarker`] child compare-first so steady frames flag no
+/// component or material modification.
+fn sync_glass_shadow_child(
+    shadows: &mut Query<'_, '_, GlassShadowChildItem, GlassShadowChildFilter>,
+    materials: &mut Assets<GlassShadowMaterial>,
+    child: Entity,
+    pose: &GlassShadowPose,
+) {
+    let Ok((mut transform, mut visibility, mat_handle)) = shadows.get_mut(child) else {
+        return;
+    };
+    set_if_neq(&mut transform, pose.transform);
+    set_if_neq(&mut visibility, pose.visibility);
+    let unchanged = materials
+        .get(&mat_handle.0)
+        .is_none_or(|mat| mat.uniform == pose.uniform);
+    if !unchanged {
+        if let Some(mat) = materials.get_mut(&mat_handle.0) {
+            mat.uniform = pose.uniform;
+        }
+    }
+}
+
 impl IndicatorWriter<'_, '_> {
     /// Writes every child of `children` (a bubble's) and the bar's grandchildren to `pose`:
-    /// transforms, visibilities, the reticle's uniform, the HP bar's full green material and the
-    /// tether's team colour. Each material is modified only if it differs.
+    /// transforms, visibilities, the reticle's uniform, the HP bar's full green material, the
+    /// tether's team colour, mist pillar proxies, and glass-shadow decal. Each material is modified
+    /// only if it differs.
     pub fn restyle(
         &mut self,
         children: &Children,
@@ -615,6 +828,7 @@ impl IndicatorWriter<'_, '_> {
         materials: &mut Assets<StandardMaterial>,
         ring_materials: &mut Assets<SelectionRingMaterial>,
         mut pillar_materials: Option<&mut Assets<MistPillarMaterial>>,
+        mut glass_shadow_materials: Option<&mut Assets<GlassShadowMaterial>>,
     ) {
         for &child in children {
             let mut bar_children = [None; 3];
@@ -648,6 +862,15 @@ impl IndicatorWriter<'_, '_> {
                     .zip(grandchildren.into_iter().flatten())
                 {
                     *slot = Some(*grandchild);
+                }
+            } else if self.glass_shadows.contains(child) {
+                if let Some(glass_mats) = glass_shadow_materials.as_deref_mut() {
+                    sync_glass_shadow_child(
+                        &mut self.glass_shadows,
+                        glass_mats,
+                        child,
+                        &pose.glass_shadow,
+                    );
                 }
             } else if let Some(pillar_mats) = pillar_materials.as_deref_mut() {
                 if self.is_column.contains(child) {
@@ -977,6 +1200,98 @@ pub fn update_indicators_system(
     }
 }
 
+/// Query item for resolving the active directional light when `optics_light` is unset.
+type SceneLightItem = (
+    &'static DirectionalLight,
+    &'static Transform,
+    Option<&'static GlobalTransform>,
+    Option<&'static ViewVisibility>,
+    Option<&'static RenderLayers>,
+);
+
+/// Resolves the strongest active directional light direction (pointing toward the light) matching
+/// `layers`, falling back to `Vec3::Y` when no directional light is present.
+fn resolve_scene_light_direction(
+    lights: &Query<'_, '_, SceneLightItem, Without<GlassShadowMarker>>,
+    bubble_layers: Option<&RenderLayers>,
+) -> Vec3 {
+    let default_layers = RenderLayers::default();
+    let layers = bubble_layers.unwrap_or(&default_layers);
+    let pick = |require_view_vis: bool| {
+        lights
+            .iter()
+            .filter(|(_, _, _, vis, light_layers)| {
+                let layer_ok = layers.intersects(light_layers.unwrap_or(&default_layers));
+                let vis_ok = !require_view_vis || vis.is_some_and(|v| v.get());
+                layer_ok && vis_ok
+            })
+            .max_by(|a, b| a.0.illuminance.total_cmp(&b.0.illuminance))
+    };
+    let chosen = pick(true).or_else(|| pick(false));
+    chosen.map_or(Vec3::Y, |(_, local_tf, global_tf, _, _)| match global_tf {
+        Some(gt) if gt.affine() != bevy::math::Affine3A::IDENTITY => *gt.back(),
+        _ => *local_tf.back(),
+    })
+}
+
+/// Updates every live (non-parked) bubble's [`GlassShadowMarker`] decal child compare-first:
+/// projected onto `ground_z + SHADOW_LIFT` along the scene's `optics_light` direction, scaled in
+/// strength by `1.0 - shell.driven.z`, hidden on building domes or when `presence_of` hides the
+/// bubble.
+#[expect(
+    clippy::needless_pass_by_value,
+    clippy::type_complexity,
+    reason = "Bevy passes system parameters by value and declares disjoint query filters in types"
+)]
+pub fn update_glass_shadows_system(
+    fog: Option<Res<'_, BattleFog>>,
+    bubble_materials: Option<Res<'_, Assets<BubbleDomeMaterial>>>,
+    mut glass_shadow_materials: Option<ResMut<'_, Assets<GlassShadowMaterial>>>,
+    lights: Query<'_, '_, SceneLightItem, Without<GlassShadowMarker>>,
+    bubbles: Query<
+        '_,
+        '_,
+        (
+            &BubbleInstance,
+            &MeshMaterial3d<BubbleDomeMaterial>,
+            &Children,
+            Option<&RenderLayers>,
+        ),
+        Without<ParkedBattleBubble>,
+    >,
+    mut shadows: Query<'_, '_, GlassShadowChildItem, GlassShadowChildFilter>,
+) {
+    let Some(glass_mats) = glass_shadow_materials.as_deref_mut() else {
+        return;
+    };
+    let fog = fog.as_deref();
+    let bubble_mats = bubble_materials.as_deref();
+
+    for (bubble, bubble_mat, children, bubble_layers) in &bubbles {
+        let instance = &bubble.0;
+        let (optics_light, strength) = bubble_mats
+            .and_then(|mats| mats.get(&bubble_mat.0))
+            .map_or((Vec3::ZERO, 1.0), |mat| {
+                (
+                    mat.uniform.optics_light.truncate(),
+                    (1.0 - mat.shell.driven.z).clamp(0.0, 1.0),
+                )
+            });
+        let light_dir = if optics_light.length_squared() > 1e-6 {
+            optics_light
+        } else {
+            resolve_scene_light_direction(&lights, bubble_layers)
+        };
+        let visible = presence_of(fog, instance).draws_bubble();
+        let pose = GlassShadowPose::of(instance, light_dir, strength, visible);
+        for &child in children {
+            if shadows.contains(child) {
+                sync_glass_shadow_child(&mut shadows, glass_mats, child, &pose);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1188,5 +1503,57 @@ mod tests {
                 IndicatorPose::of(&normal, style(), None)
             );
         }
+    }
+
+    #[test]
+    fn glass_shadow_pose_projects_along_light_onto_ground_and_hides_domes() {
+        assert_eq!(size_of::<GlassShadowUniformGpu>(), 16);
+        assert_eq!(align_of::<GlassShadowUniformGpu>(), 16);
+        let mat = GlassShadowMaterial {
+            uniform: GlassShadowUniformGpu::default(),
+        };
+        assert_eq!(mat.alpha_mode(), AlphaMode::Premultiplied);
+        assert!(mat.depth_bias() < -5.0);
+
+        let light = Vec3::new(-0.4, 0.8, -0.2).normalize();
+        let sphere = record(ShapeKind::UnitSphere, 0.75, 1.2, 2.0);
+        let parent = parent_of(&sphere);
+        let pose = GlassShadowPose::of(&sphere, light, 0.6, true);
+        assert_eq!(pose.visibility, Visibility::Inherited);
+        assert!((pose.uniform.params.x - 0.6).abs() < 1e-6);
+
+        let world = parent.mul_transform(pose.transform);
+        let expected_ground = sphere.ground_z + SHADOW_LIFT;
+        let h = parent.translation.y - expected_ground;
+        let expected_xz = parent.translation.xz() - light.xz() * (h / light.y);
+        assert!(
+            (world.translation.y - expected_ground).abs() < HEIGHT_TOLERANCE,
+            "world y {} != {expected_ground}",
+            world.translation.y
+        );
+        assert!(
+            (world.translation.xz() - expected_xz).length() < HEIGHT_TOLERANCE,
+            "world xz {:?} != {expected_xz:?}",
+            world.translation.xz()
+        );
+        let expected_world_width = 2.0 * GLASS_SHADOW_RADIUS_SCALE * sphere.radius;
+        assert!((world.scale.x - expected_world_width).abs() < HEIGHT_TOLERANCE);
+        assert!((world.scale.z - expected_world_width).abs() < HEIGHT_TOLERANCE);
+
+        let hidden = GlassShadowPose::of(&sphere, light, 0.6, false);
+        assert_eq!(hidden.visibility, Visibility::Hidden);
+
+        let dome = record(
+            ShapeKind::BuildingDome {
+                footprint_w: 2,
+                footprint_h: 2,
+                shape: FootprintShape::full(2, 2),
+            },
+            1.5,
+            0.0,
+            2.0,
+        );
+        let dome_pose = GlassShadowPose::of(&dome, light, 1.0, true);
+        assert_eq!(dome_pose.visibility, Visibility::Hidden);
     }
 }

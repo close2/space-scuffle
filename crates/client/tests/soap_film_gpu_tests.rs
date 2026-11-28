@@ -57,9 +57,13 @@ use bevy::render::render_resource::{
 };
 use bevy::time::TimeUpdateStrategy;
 use client::bubble_shader::{
-    BubbleDomeMaterial, BubbleSharedMeshes, BubbleUniformGpu, DEFAULT_FEATURE_FLAGS, FLAG_FRESNEL,
+    BubbleDomeMaterial, BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu,
+    DEFAULT_FEATURE_FLAGS, FLAG_FRESNEL,
 };
 use client::flipbook_clock::FlipbookLanes;
+use client::indicators::{
+    GlassShadowMarker, GlassShadowMaterial, GlassShadowPose, IndicatorAssets, SHADOW_LIFT,
+};
 use client::player_presentation::PlayerPalette;
 use client::runtime_battle::DEFAULT_BATTLE_SCENARIO;
 use client::{LabState, RtsCamera};
@@ -67,7 +71,8 @@ use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use sim_core::SimWorld;
 use sim_map::grid::{CellFlags, TerrainKind};
-use sim_types::PlayerId;
+use sim_types::enums::{AnimState, ShapeKind, SilhouetteClass, WeaponVisualKind};
+use sim_types::{BubbleRenderInstance, EntityId, PlayerId, UnitTypeId};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -78,13 +83,21 @@ const SCENE_SETTLE_FRAMES: usize = 4;
 const PROBE_RADIUS: f32 = 1.0;
 
 const CHILD_TEST: &str = "soap_film_gpu_child";
+const SHADOW_CHILD_TEST: &str = "glass_shadow_gpu_child";
 const OUT_VAR: &str = "SPACE_SCUFFLE_SOAP_FILM_OUT";
 const REPORT_FILE: &str = "soap_film_report.ron";
+const SHADOW_REPORT_FILE: &str = "glass_shadow_report.ron";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Report {
     centre_px: [f32; 2],
     radius_px: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ShadowReport {
+    shadow_centre_px: [f32; 2],
+    shadow_radius_px: f32,
 }
 
 #[test]
@@ -466,4 +479,277 @@ fn soap_film_gpu_child() {
         ron::to_string(&report).expect("serialize report"),
     )
     .expect("write report");
+}
+
+fn srgb_to_linear_channel(u: u8) -> f64 {
+    let c = f64::from(u) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_luma(rgb: [u8; 3]) -> f64 {
+    0.2126 * srgb_to_linear_channel(rgb[0])
+        + 0.7152 * srgb_to_linear_channel(rgb[1])
+        + 0.0722 * srgb_to_linear_channel(rgb[2])
+}
+
+fn mean_linear_luma(img: &image::RgbImage, pixels: &[(u32, u32)]) -> f64 {
+    let sum: f64 = pixels
+        .iter()
+        .map(|&(x, y)| linear_luma(img.get_pixel(x, y).0))
+        .sum();
+    sum / pixels.len() as f64
+}
+
+/// G-5 (plan `docs/plans/2026-11-28-natural-soap-film-glass.md` §6.3):
+/// Verifies on the real GPU that the glass-shadow decal darkens at most 35% at its projected
+/// centre, brightens a focusing ring at `0.6 R`, and fades monotonically with `driven.z`.
+#[test]
+fn glass_shadow_matches_spec() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let directory = tempfile::tempdir()?;
+    let mut command = gpu_run::offscreen_gpu_command(&std::env::current_exe()?);
+    command.args(["--ignored", "--exact", "--nocapture", SHADOW_CHILD_TEST]);
+    command.env(OUT_VAR, directory.path());
+    command.allow_for_hex_tiling_driver_defect();
+    command.assert_passes_validation("glass shadow gpu");
+
+    let report: ShadowReport = ron::from_str(&std::fs::read_to_string(
+        directory.path().join(SHADOW_REPORT_FILE),
+    )?)?;
+    let load = |name: &str| -> TestResult<image::RgbImage> {
+        Ok(image::open(directory.path().join(format!("{name}.png")))?.to_rgb8())
+    };
+    let empty = load("shadow_empty")?;
+    let full = load("shadow_full")?;
+    let half = load("shadow_half")?;
+    let zero = load("shadow_zero")?;
+
+    let centre_pixels = annulus_pixels(
+        &empty,
+        report.shadow_centre_px,
+        report.shadow_radius_px,
+        0.0,
+        0.15,
+    );
+    let ring_pixels = annulus_pixels(
+        &empty,
+        report.shadow_centre_px,
+        report.shadow_radius_px,
+        0.52,
+        0.68,
+    );
+    assert!(
+        centre_pixels.len() > 30,
+        "projected shadow centre on screen"
+    );
+    assert!(ring_pixels.len() > 120, "0.6 R caustic ring on screen");
+
+    let empty_centre_lin = mean_linear_luma(&empty, &centre_pixels).max(1e-6);
+    let full_centre_lin = mean_linear_luma(&full, &centre_pixels) / empty_centre_lin;
+    let half_centre_lin = mean_linear_luma(&half, &centre_pixels) / empty_centre_lin;
+
+    let empty_centre_srgb = mean_luma(&empty, &centre_pixels).max(1.0);
+    let full_centre_srgb = mean_luma(&full, &centre_pixels) / empty_centre_srgb;
+
+    let empty_ring_lin = mean_linear_luma(&empty, &ring_pixels).max(1e-6);
+    let full_ring_lin = mean_linear_luma(&full, &ring_pixels) / empty_ring_lin;
+    let half_ring_lin = mean_linear_luma(&half, &ring_pixels) / empty_ring_lin;
+
+    let zero_centre_diff = mean_abs_diff(&empty, &zero, &centre_pixels);
+    let zero_ring_diff = mean_abs_diff(&empty, &zero, &ring_pixels);
+    eprintln!(
+        "G-5 glass shadow: centre_lin_ratio(full={full_centre_lin:.3}, half={half_centre_lin:.3}), \
+         centre_srgb_ratio={full_centre_srgb:.3}, \
+         ring_lin_ratio(full={full_ring_lin:.3}, half={half_ring_lin:.3}), \
+         zero_diff=(centre={zero_centre_diff:.2}, ring={zero_ring_diff:.2})"
+    );
+
+    assert!(
+        full_centre_lin < 0.92,
+        "G-5 shadow centre must darken terrain (lin_ratio={full_centre_lin:.3})"
+    );
+    assert!(
+        full_centre_lin >= 0.63 && full_centre_srgb >= 0.65,
+        "G-5 shadow centre must darken at most 35% (lin={full_centre_lin:.3}, srgb={full_centre_srgb:.3})"
+    );
+    assert!(
+        full_ring_lin > 1.03,
+        "G-5 caustic ring at 0.6 R must brighten terrain (lin_ratio={full_ring_lin:.3})"
+    );
+    assert!(
+        half_centre_lin > full_centre_lin + 0.03 && half_centre_lin < 0.97,
+        "G-5 centre darkening must fade at driven.z=0.5 (full={full_centre_lin:.3}, half={half_centre_lin:.3})"
+    );
+    assert!(
+        half_ring_lin < full_ring_lin - 0.01 && half_ring_lin > 1.0,
+        "G-5 caustic ring must fade at driven.z=0.5 (full={full_ring_lin:.3}, half={half_ring_lin:.3})"
+    );
+    assert!(
+        zero_centre_diff < 2.0 && zero_ring_diff < 2.0,
+        "G-5 driven.z=1.0 must fade decal away (centre={zero_centre_diff:.2}, ring={zero_ring_diff:.2})"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "launched by the parent test through gpu_run, offscreen"]
+fn glass_shadow_gpu_child() {
+    let directory = PathBuf::from(std::env::var_os(OUT_VAR).expect("OUT_VAR must be set"));
+    let mut harness = gpu_battle::boot_on_gpu(DEFAULT_BATTLE_SCENARIO, SIZE);
+    gpu_battle::ready(&mut harness);
+    gpu_battle::run_ticks(&mut harness, 2);
+
+    let spot = find_flat_plateau(harness.world());
+    let ground_y = harness
+        .world()
+        .map
+        .cell(spot.x as u32, spot.y as u32)
+        .expect("flat plateau cell")
+        .cliff_level
+        .height_f32();
+    {
+        let world = harness.app.world_mut();
+        let mut cam = world.query::<&mut RtsCamera>().single_mut(world);
+        cam.target = spot + Vec2::new(0.8, 0.8);
+        cam.distance = 9.0;
+        world.resource_mut::<LabState>().opt_smog_volume = false;
+    }
+    harness.step(CAMERA_SETTLE_FRAMES);
+    gpu_battle::capture(&mut harness, &directory, "shadow_empty");
+
+    let fixture = bake_matted_fixture_atlas(&battle_harness::assets());
+    let elevation = 1.6_f32;
+    let instance = BubbleRenderInstance {
+        entity_id: EntityId(99_001),
+        shape: ShapeKind::UnitSphere,
+        silhouette: SilhouetteClass::LightProngs,
+        unit_type: UnitTypeId(1),
+        owner: PlayerId(0),
+        world_pos: [spot.x, spot.y, ground_y + elevation],
+        ground_z: ground_y,
+        radius: PROBE_RADIUS,
+        velocity: [0.0, 0.0],
+        heading_angle_rad: 0.0,
+        aim_angle_rad: 0.0,
+        is_attacking: false,
+        weapon_visual: WeaponVisualKind::Hitscan,
+        attack_target_pos: None,
+        anim_state: AnimState::Idle,
+        attack_swing: None,
+        hp_ratio: 1.0,
+        shield_ratio: 1.0,
+        shield_hit_flash: 0.0,
+        hull_hit_angle_rad: 0.0,
+        hull_hit_flash: 0.0,
+        build_or_queue_progress: None,
+        selected: false,
+        concealment: sim_types::Concealment::None,
+        speed_boosted: false,
+        stance: sim_types::StanceView::default(),
+        status: sim_types::StatusFlags::default(),
+        construction_hp_ratio: None,
+        barrier_ratio: 0.0,
+        housed: false,
+    };
+    let centre = Vec3::new(spot.x, ground_y + elevation + PROBE_RADIUS, spot.y);
+    let (mat_handle, shadow_child, cam_right) = {
+        let world = harness.app.world_mut();
+        let team_color = world
+            .resource::<PlayerPalette>()
+            .preview_style(PlayerId(0))
+            .expect("player 0 palette")
+            .linear;
+        let mesh = world.resource::<BubbleSharedMeshes>().sphere_mesh.clone();
+        let plane_mesh = world
+            .resource::<IndicatorAssets>()
+            .selection_plane_mesh
+            .clone();
+        let tex = world.resource_mut::<Assets<Image>>().add(fixture);
+        let uniform = BubbleUniformGpu {
+            team_color,
+            radius: PROBE_RADIUS,
+            feature_flags: DEFAULT_FEATURE_FLAGS,
+            ..default()
+        }
+        .with_flipbook_lanes(FlipbookLanes::fixed(0));
+        let mat = world
+            .resource_mut::<Assets<BubbleDomeMaterial>>()
+            .add(BubbleDomeMaterial::new(uniform, Some(tex)));
+        let shadow_pose = GlassShadowPose::of(&instance, Vec3::Y, 1.0, true);
+        let shadow_mat = world
+            .resource_mut::<Assets<GlassShadowMaterial>>()
+            .add(GlassShadowMaterial {
+                uniform: shadow_pose.uniform,
+            });
+        let child = world
+            .spawn((
+                Mesh3d(plane_mesh),
+                MeshMaterial3d(shadow_mat),
+                shadow_pose.transform,
+                shadow_pose.visibility,
+                GlassShadowMarker,
+            ))
+            .id();
+        let parent = world
+            .spawn((
+                Mesh3d(mesh),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_translation(centre).with_scale(Vec3::splat(PROBE_RADIUS)),
+                BubbleInstance(instance.clone()),
+                NotShadowCaster,
+            ))
+            .id();
+        world.entity_mut(parent).add_child(child);
+        let mut cam_q = world.query_filtered::<&GlobalTransform, With<RtsCamera>>();
+        let cam_right = *cam_q.single(world).right();
+        (mat, child, cam_right)
+    };
+
+    harness.step(SCENE_SETTLE_FRAMES);
+    let shadow_world = harness
+        .app
+        .world()
+        .get::<GlobalTransform>(shadow_child)
+        .expect("shadow child GlobalTransform")
+        .translation();
+    assert!(
+        (shadow_world.y - (ground_y + SHADOW_LIFT)).abs() < 1e-4,
+        "shadow child must sit on ground_z + SHADOW_LIFT"
+    );
+    let c_px = harness.screen_position(shadow_world);
+    let e_px = harness.screen_position(shadow_world + cam_right * PROBE_RADIUS);
+    let shadow_centre_px = [c_px.x, c_px.y];
+    let shadow_radius_px = c_px.distance(e_px);
+
+    gpu_battle::capture(&mut harness, &directory, "shadow_full");
+
+    for (driven_z, shot_name) in [(0.5_f32, "shadow_half"), (1.0_f32, "shadow_zero")] {
+        {
+            let mut materials = harness
+                .app
+                .world_mut()
+                .resource_mut::<Assets<BubbleDomeMaterial>>();
+            if let Some(mat) = materials.get_mut(&mat_handle) {
+                mat.shell.driven.z = driven_z;
+            }
+        }
+        harness.step(SCENE_SETTLE_FRAMES);
+        gpu_battle::capture(&mut harness, &directory, shot_name);
+    }
+
+    let report = ShadowReport {
+        shadow_centre_px,
+        shadow_radius_px,
+    };
+    std::fs::write(
+        directory.join(SHADOW_REPORT_FILE),
+        ron::to_string(&report).expect("serialize shadow report"),
+    )
+    .expect("write shadow report");
 }

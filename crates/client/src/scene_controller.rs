@@ -35,14 +35,15 @@ use crate::flipbook_clock::{
     battle_uniform, displayed_action, elapsed_clock, scene_lanes, shown_stance, FlipbookPhase,
 };
 use crate::indicators::{
-    attach_bubble_indicators_with_looks, IndicatorAssets, IndicatorPose, IndicatorWriter,
-    SelectionRingMaterial,
+    attach_bubble_indicators_with_looks, attach_glass_shadow_child, GlassShadowMaterial,
+    GlassShadowPose, IndicatorAssets, IndicatorPose, IndicatorWriter, SelectionRingMaterial,
 };
 use crate::raised::RaisedLooks;
 use crate::lab_ui::{LabState, LabTab};
 use crate::selection::{HeroLineupIndex, SelectionState};
 use crate::CatalogResource;
 use bevy::app::AppExit;
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use sim_core::catalog::{UnitArchetype, UnitCatalog};
 use sim_types::enums::{AnimState, ShapeKind, WeaponVisualKind};
@@ -771,6 +772,7 @@ pub struct BubbleSceneAssets<'w> {
     bubble_materials: ResMut<'w, Assets<BubbleDomeMaterial>>,
     ring_materials: ResMut<'w, Assets<SelectionRingMaterial>>,
     pillar_materials: Option<ResMut<'w, Assets<crate::raised::MistPillarMaterial>>>,
+    glass_shadow_materials: Option<ResMut<'w, Assets<GlassShadowMaterial>>>,
 }
 
 impl BubbleSceneAssets<'_> {
@@ -783,11 +785,13 @@ impl BubbleSceneAssets<'_> {
         }
     }
 
-    /// Spawns one bubble with its own material, indicators, and hidden/active mist pillar
-    /// proxies, and returns its entity.
+    /// Spawns one bubble with its own material, indicators, hidden/active mist pillar proxies,
+    /// and natural soap-film glass-shadow decal, and returns its entity.
     ///
-    /// `translation` is in Bevy world space, `instance.radius` scales the unit mesh, and
-    /// `components` carries the scene's own markers and any extra components.
+    /// Unit spheres receive [`NotShadowCaster`] (plan `2026-11-28-natural-soap-film-glass` D-14)
+    /// while building domes retain their shadow-map shadow. `translation` is in Bevy world space,
+    /// `instance.radius` scales the unit mesh, and `components` carries the scene's own markers
+    /// and any extra components.
     fn spawn_bubble(
         &mut self,
         commands: &mut Commands<'_, '_>,
@@ -800,15 +804,17 @@ impl BubbleSceneAssets<'_> {
         let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
         let mesh = self.mesh(is_dome).clone();
         let material = self.bubble_materials.add(material);
-        let entity = commands
-            .spawn((
-                Mesh3d(mesh),
-                MeshMaterial3d(material),
-                Transform::from_translation(translation).with_scale(Vec3::splat(instance.radius)),
-                BubbleInstance(instance.clone()),
-                components,
-            ))
-            .id();
+        let mut spawned = commands.spawn((
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_translation(translation).with_scale(Vec3::splat(instance.radius)),
+            BubbleInstance(instance.clone()),
+            components,
+        ));
+        if !is_dome {
+            spawned.insert(NotShadowCaster);
+        }
+        let entity = spawned.id();
         attach_bubble_indicators_with_looks(
             commands,
             entity,
@@ -819,6 +825,16 @@ impl BubbleSceneAssets<'_> {
             style,
             self.raised_looks.as_deref(),
         );
+        if let Some(glass_shadow_materials) = self.glass_shadow_materials.as_deref_mut() {
+            let shadow_pose = GlassShadowPose::of(instance, Vec3::Y, 1.0, true);
+            attach_glass_shadow_child(
+                commands,
+                entity,
+                &self.indicator_assets.selection_plane_mesh,
+                glass_shadow_materials,
+                &shadow_pose,
+            );
+        }
         if let Some(pillar_materials) = self.pillar_materials.as_deref_mut() {
             let pillar_pose = crate::raised::PillarPose::of(
                 instance,
@@ -1023,16 +1039,22 @@ fn reuse_live_instance(
             &mut assets.materials,
             &mut assets.ring_materials,
             assets.pillar_materials.as_deref_mut(),
+            assets.glass_shadow_materials.as_deref_mut(),
         );
     }
     let marker = LiveBattleBubble {
         entity_id: instance.entity_id,
     };
     bubble.0 = instance;
-    commands
-        .entity(entity)
+    let mut entity_commands = commands.entity(entity);
+    entity_commands
         .remove::<ParkedBattleBubble>()
         .insert((marker, Visibility::Inherited));
+    if frame.is_dome {
+        entity_commands.remove::<NotShadowCaster>();
+    } else {
+        entity_commands.insert(NotShadowCaster);
+    }
 }
 
 /// Writes a fresh bubble's material values for `frame` into the material `handle` in one
@@ -1410,6 +1432,7 @@ fn spawn_swarm(
             BubbleInstance(instance),
             materials.clone(),
             SwarmBubble,
+            NotShadowCaster,
         ));
     }
     Ok(())

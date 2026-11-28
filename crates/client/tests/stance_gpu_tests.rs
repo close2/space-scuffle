@@ -178,9 +178,10 @@ const BEHIND_DISTANCE: f32 = 1.3;
 /// light (linear luminance): what the bubble's slight translucency lets through from the
 /// darkened ground behind it, about 0.92, and no more (the soil leaves about 0.6).
 const BODY_KEPT: f32 = 0.85;
-/// Share of that body's pixels allowed below [`BODY_KEPT`] (its rim, which blends with the
-/// ground at the outline).
-const BODY_DARKENED_SHARE: f64 = 0.05;
+/// Share of that body's pixels allowed below [`BODY_KEPT`] (its rim and the clear-glass
+/// margin inside `0.9 R` of a matted unit without a shadow-map shadow, where the furrow beneath
+/// shows through the clear glass; measured `14/226 = 6.2%` on `lavapipe`).
+const BODY_DARKENED_SHARE: f64 = 0.10;
 /// Outer falloff of the anchored look: the ground's factor goes from 0.95 to 0.75 over at
 /// least this share of the unit's radius (review 3, A3-1: round 3's edge stepped within a pixel).
 const FALLOFF_RADII: f32 = 0.15;
