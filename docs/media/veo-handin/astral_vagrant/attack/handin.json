@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "astral_vagrant",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "0f7efaef",
+      "operation": null,
+      "date_utc": "2026-11-28T13:10:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Generated on corrected lower-right facing pin.",
+      "prompt_sha256": "fe7e0c53c7cc29c5558b129bf14c19ca6e2f3da9b4689172dd6838e533502211",
+      "negative_prompt": "",
+      "start_image_sha256": "ed2be66e612f0e5846bb55dccd0fb11d46d848f0c16796cb5905fff0a9910e1a",
+      "last_frame_sha256": "ed2be66e612f0e5846bb55dccd0fb11d46d848f0c16796cb5905fff0a9910e1a",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "00d508afb9e2ec7410f18dd6662205f8822e7adb66f2da550c7fb54fdd924f35",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Generated on corrected lower-right facing pin."
+    }
+  ],
+  "notes": "Generated on corrected lower-right facing pin."
+}

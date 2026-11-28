@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "pulse_bot",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "0e4b086d",
+      "operation": null,
+      "date_utc": "2026-11-28T13:10:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Regenerated clean 16:9 #0B101B attack firing early in opening frames.",
+      "prompt_sha256": "7b9644fcdaa521c11f42fbce083242c8cedf1986c22f3c9bf72b03cda511778e",
+      "negative_prompt": "",
+      "start_image_sha256": "7f4ddf142080b48d5ecb7cb9a9363c220f6e43071ebbdfd64a8c1a72be3c1c2a",
+      "last_frame_sha256": "7f4ddf142080b48d5ecb7cb9a9363c220f6e43071ebbdfd64a8c1a72be3c1c2a",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "08f3d9f1e2150a82b8fef7e567dbfb9875ff8c55e4ff0f3d69e60314d9f29797",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Regenerated clean 16:9 #0B101B attack firing early in opening frames."
+    }
+  ],
+  "notes": "Regenerated clean 16:9 #0B101B attack firing early in opening frames."
+}

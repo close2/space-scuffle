@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "pulse_bot",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "c3c6f839",
+      "operation": null,
+      "date_utc": "2026-11-28T13:10:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Regenerated clean 16:9 #0B101B idle without firing.",
+      "prompt_sha256": "ca243352bc8de8b240310334280933160ac861f6e97dc5e486db9a82d17ada55",
+      "negative_prompt": "",
+      "start_image_sha256": "7f4ddf142080b48d5ecb7cb9a9363c220f6e43071ebbdfd64a8c1a72be3c1c2a",
+      "last_frame_sha256": "7f4ddf142080b48d5ecb7cb9a9363c220f6e43071ebbdfd64a8c1a72be3c1c2a",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "f8189841c721cbff343354ef512ba25d26e2f73e35109cfaeb61d5d4db277969",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Regenerated clean 16:9 #0B101B idle without firing."
+    }
+  ],
+  "notes": "Regenerated clean 16:9 #0B101B idle without firing."
+}

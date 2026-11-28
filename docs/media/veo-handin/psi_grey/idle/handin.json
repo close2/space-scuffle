@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "psi_grey",
+  "state": "idle",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "719381a6",
+      "operation": null,
+      "date_utc": "2026-11-28T13:10:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Regenerated clean 16:9 #0B101B idle with no pedestal or floor.",
+      "prompt_sha256": "42be56131e69fb638fbb863ccb393ab04c3b834d018c5476c087b8c81353e0fb",
+      "negative_prompt": "",
+      "start_image_sha256": "c481864b0a013e88d61d42ca798f500f0b1fd00717c1a013fb240b25a4546fd4",
+      "last_frame_sha256": "c481864b0a013e88d61d42ca798f500f0b1fd00717c1a013fb240b25a4546fd4",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "638e58715305d3a7be4f369e0c00c1cb6d457f89a7297df4bd86b4cda89e174a",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Regenerated clean 16:9 #0B101B idle with no pedestal or floor."
+    }
+  ],
+  "notes": "Regenerated clean 16:9 #0B101B idle with no pedestal or floor."
+}

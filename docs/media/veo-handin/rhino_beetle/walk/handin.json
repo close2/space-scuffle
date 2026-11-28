@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "rhino_beetle",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "99e7329a",
+      "operation": null,
+      "date_utc": "2026-11-28T13:10:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Regenerated clean 16:9 #0B101B walk with no floor, rocks, or dust.",
+      "prompt_sha256": "2dec78aab8638575aa65f6494783bd32bb24bde5073dc37e1eaadbe12e09c679",
+      "negative_prompt": "",
+      "start_image_sha256": "41e68f0254f71e37ec14dcea9ff5b0332bd93bb3110d5e4161e7c4e1e5c30b85",
+      "last_frame_sha256": "41e68f0254f71e37ec14dcea9ff5b0332bd93bb3110d5e4161e7c4e1e5c30b85",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "3098da2859ccc0c6732dfc0e383d910a12aea8fccf0dadd9eeb32bac72a22629",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Regenerated clean 16:9 #0B101B walk with no floor, rocks, or dust."
+    }
+  ],
+  "notes": "Regenerated clean 16:9 #0B101B walk with no floor, rocks, or dust."
+}

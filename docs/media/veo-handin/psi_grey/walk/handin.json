@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "psi_grey",
+  "state": "walk",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "851dc977",
+      "operation": null,
+      "date_utc": "2026-11-28T13:10:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Regenerated clean 16:9 #0B101B walk with no dust or pedestal.",
+      "prompt_sha256": "8a5d9b80c2a0a7383f296e1359237fe0fee8f7d1a685ab224883ee63d7ae3592",
+      "negative_prompt": "",
+      "start_image_sha256": "c481864b0a013e88d61d42ca798f500f0b1fd00717c1a013fb240b25a4546fd4",
+      "last_frame_sha256": "c481864b0a013e88d61d42ca798f500f0b1fd00717c1a013fb240b25a4546fd4",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "8e8e2c5eefe5108cd0fc94b7536529cabb52a705a24344b335089427d5e0b510",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Regenerated clean 16:9 #0B101B walk with no dust or pedestal."
+    }
+  ],
+  "notes": "Regenerated clean 16:9 #0B101B walk with no dust or pedestal."
+}

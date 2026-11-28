@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "slug": "rhino_beetle",
+  "state": "attack",
+  "generator": {
+    "environment": "Google Flow (flow.google.com)",
+    "agent": "Antigravity browser subagent via Google Flow ULTRA subscription",
+    "cost_to_this_project_usd": 0
+  },
+  "attempts": [
+    {
+      "operation_stem": "6d226226",
+      "operation": null,
+      "date_utc": "2026-11-28T13:10:00Z",
+      "model": "veo-3.1-fast-generate-001",
+      "prompt": "Regenerated clean 16:9 #0B101B attack firing early with no floor or puddle.",
+      "prompt_sha256": "68d89ddfa4277df2213a6bc3e3e2a3f51ef7ec3450a3c90a75f00782186689fe",
+      "negative_prompt": "",
+      "start_image_sha256": "41e68f0254f71e37ec14dcea9ff5b0332bd93bb3110d5e4161e7c4e1e5c30b85",
+      "last_frame_sha256": "41e68f0254f71e37ec14dcea9ff5b0332bd93bb3110d5e4161e7c4e1e5c30b85",
+      "parameters": {
+        "aspectRatio": "16:9",
+        "durationSeconds": 4,
+        "sampleCount": 1,
+        "seed": null,
+        "generateAudio": true
+      },
+      "file_sha256": "5b39244b8b17272b641f9be08668d5c3bbed37f647aaa3595689c36f0b5e61f8",
+      "file_committed": true,
+      "verdict": "proposed",
+      "reason": "Regenerated clean 16:9 #0B101B attack firing early with no floor or puddle."
+    }
+  ],
+  "notes": "Regenerated clean 16:9 #0B101B attack firing early with no floor or puddle."
+}
