@@ -180,3 +180,66 @@ fn non_unicode_root_is_preserved_and_never_lossily_passed_to_bevy() -> TestResul
     ));
     Ok(())
 }
+
+#[test]
+fn i1_shipped_catalog_drives_raised_looks_and_reacts_to_file_edits() -> TestResult {
+    use client::raised::RaisedLooks;
+    use sim_core::catalog::RuntimeCatalogs;
+
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let catalog_dir = std::fs::canonicalize(manifest.join("../../assets/catalog"))?;
+    let shipped = RuntimeCatalogs::load_from_directory(&catalog_dir)?;
+    let looks = RaisedLooks::from_catalog(&shipped.units);
+
+    let tripod = shipped
+        .units
+        .archetypes()
+        .find(|arch| arch.slug == "tripod_annihilator")
+        .ok_or("tripod_annihilator missing from shipped units.ron")?;
+    let look = looks
+        .get(tripod.unit_type_id)
+        .ok_or("tripod_annihilator missing RaisedLook in RaisedLooks")?;
+
+    assert!((look.hover_height - 3.0).abs() < 1e-6);
+    assert!((look.glide_radius - 1.6).abs() < 1e-6);
+    assert!((look.drawn_radius - 1.0).abs() < 1e-6);
+    assert!((look.pillar.top_radius - 1.0).abs() < 1e-6);
+    assert!((look.pillar.foot_radius - 0.85).abs() < 1e-6);
+    assert!((look.pillar.spread - 1.45).abs() < 1e-6);
+    assert!((look.pillar.flow_speed - 1.8).abs() < 1e-6);
+    assert!((look.pillar.density - 1.2).abs() < 1e-6);
+    assert!((look.pillar.noise_scale - 3.7).abs() < 1e-6);
+    assert!((look.pillar.lean_seconds - 0.35).abs() < 1e-6);
+    assert!((look.pillar.lean_limit - 0.8).abs() < 1e-6);
+    assert!((look.pillar.ripple_speed - 7.5).abs() < 1e-6);
+    assert!((look.muzzle.drop - 0.8).abs() < 1e-6);
+    assert!((look.muzzle.reach - 0.35).abs() < 1e-6);
+    assert!((look.sheet_radius - 0.85 * 1.45).abs() < 1e-5);
+
+    // Every non-raised archetype stays absent from RaisedLooks.
+    for arch in shipped.units.archetypes() {
+        assert_eq!(looks.is_raised(arch.unit_type_id), arch.raised_body.is_some());
+    }
+
+    // Modifying a temporary copy's units.ron changes RaisedLooks with no recompilation.
+    let temporary = tempfile::tempdir()?;
+    for entry in std::fs::read_dir(&catalog_dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), temporary.path().join(entry.file_name()))?;
+        }
+    }
+    let units_copy = temporary.path().join("units.ron");
+    let raw = std::fs::read_to_string(&units_copy)?;
+    let edited = raw.replacen("hover_height: 3.0,", "hover_height: 4.5,", 1);
+    assert_ne!(edited, raw, "units.ron must contain tripod hover_height");
+    std::fs::write(&units_copy, edited)?;
+
+    let reloaded = RuntimeCatalogs::load_from_directory(temporary.path())?;
+    let reloaded_looks = RaisedLooks::from_catalog(&reloaded.units);
+    let reloaded_look = reloaded_looks
+        .get(tripod.unit_type_id)
+        .ok_or("reloaded tripod look missing")?;
+    assert!((reloaded_look.hover_height - 4.5).abs() < 1e-6);
+    Ok(())
+}

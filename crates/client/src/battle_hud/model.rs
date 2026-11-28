@@ -418,6 +418,11 @@ pub fn refresh_hud_model(
     let tick_changed = model.written != written;
     if tick_changed {
         world.write_player_view(viewer, &mut model.view);
+        crate::raised::lift_attack_snapshots(
+            &mut model.view.attack_snapshots,
+            session.raised_looks(),
+            &world.map,
+        );
         model.orders_open = orders_open(world);
         model.written = written;
         model.rewrite_lines();

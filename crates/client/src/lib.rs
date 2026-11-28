@@ -25,6 +25,7 @@
 //! - [`effects`]: Data-defined layered effects (sprites, rings, decals, lights, particles).
 //! - [`offscreen`]: Windowless rendering into a canvas image for programs that read only their own pictures.
 //! - [`vfx`]: Hitscan tracers, plasma bolts, lasers, lightning, and glass shatter.
+//! - [`raised`]: Raised-body look table, smoothed `body_ground` and per-snapshot altitude lift.
 //! - [`lab_ui`]: Tabbed `bevy_egui` dashboard (Visual Lab, Live Combat Sandbox, Swarm Stress Test).
 
 #![forbid(unsafe_code)]
@@ -53,6 +54,7 @@ pub mod minimap;
 pub mod offscreen;
 pub mod player_presentation;
 pub mod presentation;
+pub mod raised;
 pub mod render_compatibility;
 pub mod render_pool;
 pub mod runtime_battle;
@@ -453,6 +455,7 @@ impl ClientAppPlugin {
     ) {
         app.insert_resource(media::MediaFailurePolicy::new(self.max_frames.is_some()))
             .init_resource::<RenderEntityMap>()
+            .init_resource::<raised::RaisedLooks>()
             .insert_resource(lab_state)
             .init_resource::<SelectionState>()
             .init_resource::<player_presentation::PresentationStatus>()
@@ -516,6 +519,7 @@ fn add_battle_pipeline_systems(app: &mut App) {
     .add_systems(
         Update,
         (
+            raised::sync_raised_looks.run_if(resource_exists_and_changed::<CatalogResource>),
             runtime_battle::sync_scene_camera,
             runtime_battle::manage_battle_scene,
             apply_deferred,
@@ -563,6 +567,7 @@ fn add_presentation_systems(app: &mut App) {
         .add_systems(
             Startup,
             (
+                raised::sync_raised_looks,
                 setup_bubble_assets_system,
                 setup_indicator_assets_system,
                 setup_vfx_assets_system,
