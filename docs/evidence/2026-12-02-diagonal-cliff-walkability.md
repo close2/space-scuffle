@@ -156,3 +156,18 @@ clearance field marks the cut cells' centres (D-4), which is navigation state, n
 **For WP-W2** (`2026-12-03-movement-work-on-solver`): WP2 moved none of the measured worlds; its baselines need no
 re-run for this package's behaviour, only for the checksum's bytes (schema 66, the `diagonal-cuts` section, the
 clearance field on `showcase_canyon`).
+
+## 6. WP2: checksum, latent proof and re-record (§7.1, §7.2)
+
+- **Section `diagonal-cuts`** after the map's watchtowers: the count, then per cut its row-major cell index (`u32`),
+  direction (two `i8`), `lb` and `t_hi` (`i8`), read from `Pathfinder::diagonal_cuts` (terrain only, built once
+  with the pathfinder, as the lane cuts are), so the per-tick checksum costs O(cuts), not a scan of the cells.
+- **Schema 64 -> 66, provisional:** `main` is at 64 (transport-load, `ed47e1ea`), the missiles package holds 65.
+- **Latent proof** (`scripts/proof.sh latent 0e57733b`: the WP2 tree merged with `main`, every behaviour change in,
+  the section left out, schema 64, a fresh target directory, `git archive` copy): both golden replays reproduce every
+  recorded checkpoint on native debug and release and on `wasm32-wasip1` release and debug, **8 of 8**, and the
+  sandbox (`DEFAULT_SANDBOX_CHECKSUM` `5_660_790_611_332_926_540`) on all four. The re-pinned `sim_map` mesh and path
+  digests (`navmesh_tests`, `validation_golden_tests`, `resource_footprint_tests`) agree on all four builds too.
+- **Re-record:** both fixtures under the header the plan gives (schema 64 -> 66, every checkpoint changed, no
+  behaviour), the sandbox constant `6_997_287_039_720_618_011`, the encoding unit tests' header byte 66 and
+  `the_schema_is_66`.

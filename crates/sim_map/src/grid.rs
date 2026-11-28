@@ -308,12 +308,22 @@ pub struct GameMap {
     /// Counts mutable accesses to cells. Derived state, neither saved nor hashed.
     #[serde(skip)]
     cell_revision: u64,
-    /// Whether no cell is proved to have a diagonal cut (`crate::diagonal`): established by a
-    /// scan when the map is constructed, and cleared by every mutable access to cells, after
-    /// which [`Self::diagonal_cut`] evaluates the rule. Derived state, neither saved nor hashed;
-    /// it only ever skips work whose answer it knows, so it cannot go stale.
+    /// Which cells have a diagonal cut (`crate::diagonal`), one bit per cell in row-major order:
+    /// established by a scan when the map is constructed, and dropped by every mutable access to
+    /// cells, after which [`Self::diagonal_cut`] evaluates the rule for every cell. Derived state,
+    /// neither saved nor hashed; it only ever skips work whose answer it knows, so it cannot go
+    /// stale.
     #[serde(skip)]
-    cut_free: bool,
+    cut_summary: Option<CutSummary>,
+}
+
+/// The cells of a map that have a diagonal cut, as a bit set (see [`GameMap::diagonal_cut`]).
+#[derive(Debug, Clone, Default)]
+struct CutSummary {
+    /// Whether any cell has a cut.
+    any: bool,
+    /// Bit `i % 64` of word `i / 64` is set when cell `i` (row-major) has a cut.
+    cells: Vec<u64>,
 }
 
 impl GameMap {
@@ -337,7 +347,7 @@ impl GameMap {
             resources: Vec::new(),
             watchtowers: Vec::new(),
             cell_revision: 0,
-            cut_free: false,
+            cut_summary: None,
         }
         .with_cut_summary())
     }
@@ -364,7 +374,7 @@ impl GameMap {
             resources,
             watchtowers,
             cell_revision: 0,
-            cut_free: false,
+            cut_summary: None,
         }
         .with_cut_summary())
     }
@@ -395,26 +405,54 @@ impl GameMap {
     #[inline]
     pub fn cells_mut(&mut self) -> &mut [MapCell] {
         self.cell_revision = self.cell_revision.wrapping_add(1);
-        self.cut_free = false;
+        self.cut_summary = None;
         &mut self.cells
     }
 
-    /// `self` with its cut summary established: whether no cell has a diagonal cut.
+    /// `self` with its cut summary established: which cells have a diagonal cut.
     fn with_cut_summary(mut self) -> Self {
-        let (width, height) = (self.width, self.height);
-        self.cut_free = (0..height)
-            .flat_map(|y| (0..width).map(move |x| (x, y)))
-            .all(|(x, y)| self.diagonal_cut(x, y).is_none());
+        let mut summary = CutSummary {
+            any: false,
+            cells: vec![0; self.cells.len().div_ceil(64)],
+        };
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if self.diagonal_cut(x, y).is_some() {
+                    let index = y as usize * self.width as usize + x as usize;
+                    summary.cells[index / 64] |= 1 << (index % 64);
+                    summary.any = true;
+                }
+            }
+        }
+        self.cut_summary = Some(summary);
         self
     }
 
     /// Whether the map is proved to have no diagonal cut (plan
     /// `2026-12-02-diagonal-cliff-walkability` D-9): `true` from construction on a map without
-    /// one, until the first mutable access to its cells. `false` decides nothing.
+    /// one, until the first mutable access to its cells. `false` decides nothing. Read by the
+    /// unit tests of the summary.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn proved_cut_free(&self) -> bool {
+        self.cut_summary
+            .as_ref()
+            .is_some_and(|summary| !summary.any)
+    }
+
+    /// Whether cell `(x, y)`, on the map, may have a diagonal cut: `false` only when the summary
+    /// built with the map proves it has none.
     #[must_use]
     #[inline]
-    pub(crate) fn proved_cut_free(&self) -> bool {
-        self.cut_free
+    pub(crate) fn may_be_cut(&self, x: u32, y: u32) -> bool {
+        self.cut_summary.as_ref().is_none_or(|summary| {
+            let index = y as usize * self.width as usize + x as usize;
+            summary.any
+                && summary
+                    .cells
+                    .get(index / 64)
+                    .is_some_and(|word| word & (1 << (index % 64)) != 0)
+        })
     }
 
     /// Changes whenever cells may have been edited, so derived data knows to rebuild.
@@ -505,7 +543,7 @@ impl GameMap {
             return Err(self.out_of_bounds(x, y));
         }
         self.cell_revision = self.cell_revision.wrapping_add(1);
-        self.cut_free = false;
+        self.cut_summary = None;
         let idx = (y as usize) * (self.width as usize) + (x as usize);
         Ok(&mut self.cells[idx])
     }
