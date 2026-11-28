@@ -644,8 +644,8 @@ schema 48). Figures in evidence [`2026-11-25-collision-classes`](../evidence/202
 | WP0 | Done: B-211, B-212, B-213 registered; base `0d3c6d0b`, the close-battle list (21 battles in Class R) and the census fixed before WP1's first build (evidence §1) | `cd95a3ad` |
 | WP1 | Done, latent: D-1 to D-3 and R-8; every measured world byte-identical to WP0 under both pipelines (evidence §2); A-1 to A-9 red first | `6bcb6f8b` |
 | WP2 | Done: D-6, B-212 fixed; every measured world byte-identical; A-10 red first | `82723f29` |
-| WP3 | **Parked** on branch `collision-classes-wp3-wip` (head `42761cf2`), reverted here: only battle 26 moved (zerglings win 24 of 24, two seeds of record above the range), and B4, B6 and B7′ failed against the WP0 base, so it was not restated (§7.3, stop rule 7); pending the owner's question Q0117 | `d0c67ceb`, reverted |
-| WP4 | Not run: held-out seeds and the client capture belong with WP3; throughput and the golden proof were measured on WP3's tree and the merged tree (evidence §4) | — |
+| WP3 | **Parked** on branch `collision-classes-wp3-wip` (head `42761cf2`), reverted here: only battle 26 moved (zerglings win 24 of 24, two seeds of record above the range), and B4, B6 and B7′ failed against the WP0 base, so it was not restated (§7.3, stop rule 7); pending the owner's question Q0117. **Re-measured on `Solver`** (plan `2026-12-03-movement-work-on-solver` WP-C1, 2026-11-28, evidence §5): again only battle 26 moves; B4, B6, B7′ and the owner's rule H-S2 (attackers pushed out of their band by allies) fail on the development seeds and on HD, so the line stays parked on `colossus-c1-wip` `c43acf19` under Q0149's default (b) | `d0c67ceb`, reverted; `c43acf19` parked |
+| WP4 | Not run: held-out seeds and the client capture belong with WP3; throughput and the golden proof were measured on WP3's tree and the merged tree (evidence §4). WP-C1 ran the held-out set HD (Amendment 1) and throughput on `Solver` (evidence §5); the client capture waits for the line to merge | — |
 
 **Deviations from the plan as written:**
 - `CollisionClass` is defined in `sim_types` (`ids.rs`) and re-exported as `sim_core::movement::CollisionClass`, because
@@ -657,3 +657,10 @@ schema 48). Figures in evidence [`2026-11-25-collision-classes`](../evidence/202
   explicitly on an unarmed, holding target (an unarmed unit is no automatic target), and reads "not held by its body"
   as: every unit outside its band still walks or touches a friend. A-11 and A-12 live on the parked branch.
 - The schema stays at 48: no hashed state was added.
+
+## Amendment 1 (orchestrator, 2026-11-28): WP3 and WP4 re-planned on `Solver`
+
+Q0117 (b) parked WP3 until friend crowding was fixed. That fix ended with the movement redesign (Q0143, Q0147), so WP3's
+data line (`d0c67ceb`) and WP4's confirmation are re-planned in plan [`2026-12-03-movement-work-on-solver`](2026-12-03-movement-work-on-solver.md) (WP-C1): re-measured on today's `main` with
+this plan's §7.2 checks unchanged and a fresh held-out set (HD, the matrix tool's 141st to 164th non-record seeds, in
+place of §7.4's 21st to 44th). It merges if every check holds; otherwise owner question Q0149 decides.

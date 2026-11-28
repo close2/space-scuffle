@@ -412,6 +412,8 @@ fields!(HangarState {
     build_progress,
     target,
     channel,
+    // Plan `2026-12-01-death-spawns-and-hangar-commands` D-7: the player's auto-build switch.
+    auto_build,
 });
 fields!(DockedMember {
     hp,
@@ -1161,6 +1163,14 @@ impl Canonical for UnitOrder {
                 target.encode(encoder);
                 kind.encode(encoder);
             }
+            // Plan `2026-12-01-death-spawns-and-hangar-commands` D-6: instant commands, never in
+            // an order queue, encoded for exhaustiveness as `CancelProduction` is.
+            Self::HangarBuild => 20_u8.encode(encoder),
+            Self::HangarCancelLast => 21_u8.encode(encoder),
+            Self::SetHangarAutoBuild { enabled } => {
+                22_u8.encode(encoder);
+                enabled.encode(encoder);
+            }
         }
     }
 }
@@ -1403,6 +1413,50 @@ mod tests {
             horizontal: SimScalar::HALF,
         };
         assert_eq!(digest(&draw), xxh64(&bytes, 0));
+    }
+
+    /// Plan `2026-12-01-death-spawns-and-hangar-commands` D-6: the hangar commands encode the
+    /// tags 20 and 21 alone, and 22 followed by the switch's byte, distinct from every other.
+    #[test]
+    fn the_hangar_commands_encode_their_tags() {
+        use sim_types::UnitOrder;
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 64, 0, 0, 0];
+        for (order, tail) in [
+            (UnitOrder::HangarBuild, vec![20]),
+            (UnitOrder::HangarCancelLast, vec![21]),
+            (
+                UnitOrder::SetHangarAutoBuild { enabled: false },
+                vec![22, 0],
+            ),
+            (UnitOrder::SetHangarAutoBuild { enabled: true }, vec![22, 1]),
+        ] {
+            let mut bytes = header.to_vec();
+            bytes.extend(tail);
+            assert_eq!(digest(&order), xxh64(&bytes, 0), "{order:?}");
+        }
+    }
+
+    /// Plan `2026-12-01-death-spawns-and-hangar-commands` D-7: a hangar's state ends with its
+    /// switch's byte, after the channel's option tag.
+    #[test]
+    fn a_hangar_state_encodes_its_switch_last() {
+        use crate::hangar::HangarState;
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 64, 0, 0, 0];
+        for (auto_build, byte) in [(false, 0), (true, 1)] {
+            let state = HangarState {
+                docked: Vec::new(),
+                launched: 2,
+                queued: 1,
+                build_progress: 7,
+                target: None,
+                channel: None,
+                auto_build,
+            };
+            let mut bytes = header.to_vec();
+            bytes.extend([0, 0, 0, 0, 0, 0, 0, 0]); // no docked records (a u64 length)
+            bytes.extend([2, 1, 7, 0, 0, 0, byte]);
+            assert_eq!(digest(&state), xxh64(&bytes, 0), "{auto_build}");
+        }
     }
 
     /// Plan `2026-11-28-broodlings` D-7: a strike magazine encodes its option tag, then its armed

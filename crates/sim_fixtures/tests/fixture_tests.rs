@@ -168,11 +168,15 @@ use std::path::PathBuf;
 /// 62): the world encodes its pending death spawns; with the section left out at schema 61 a copy
 /// of the WPA1 tree reproduces `15_139_787_397_984_595_262` on all four builds. Behaviour: none
 /// (no Swarm structure appears). (62 is provisional, the next free at merge.)
-/// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 62 -> 64):
-/// each missile phase encodes its throw and turn rate, each projectile its frame, heading and
-/// throw draw; with those left out at schema 62 a copy of the WP1 tree reproduces
-/// `2_323_604_560_490_998_891` on all four builds. Behaviour: none (no shipped throw yet). (64 is
-/// provisional, the next free at merge: 63 is held for the hangar-commands package.)
+/// Re-recorded for plan 2026-12-01-death-spawns-and-hangar-commands WPB1 (checksum schema 62 ->
+/// 63): each hangar encodes its auto-build switch; with the field left out at schema 62 a copy of
+/// the WPB1 tree reproduces `2_323_604_560_490_998_891` on all four builds. Behaviour: none (no
+/// hangar command is given). (63 is provisional, the next free at merge.)
+/// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 63 -> 64, on
+/// merging `main`'s 63): each missile phase encodes its throw and turn rate, each projectile its
+/// frame, heading and throw draw; with those left out at schema 63 a copy of the merged tree
+/// reproduces `7_726_200_156_173_230_158` on all four builds. Behaviour: none (no throw row
+/// appears in the sandbox). (64 is provisional, the next free at merge.)
 const DEFAULT_SANDBOX_CHECKSUM: u64 = 5_660_790_611_332_926_540;
 
 fn shipped_catalog_dir() -> PathBuf {
