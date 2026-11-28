@@ -442,7 +442,9 @@ pub fn apply_initial_orders(
 }
 
 /// The centre of `cell` in world units, when a ground unit can stand there: on the map, ground
-/// pathable, not a cliff, not under a structure.
+/// pathable, not a cliff, not under a structure, and not cut by a diagonal cliff, whose cell
+/// centre lies on the cut's foot, where no body of any radius stands (plan
+/// `2026-12-02-diagonal-cliff-walkability` D-6 item 4).
 fn standable_cell_centre(
     world: &SimWorld,
     slot: u8,
@@ -453,7 +455,7 @@ fn standable_cell_centre(
             && !map_cell
                 .flags
                 .intersects(CellFlags::OCCUPIED_BY_STRUCTURE | CellFlags::UNPASSABLE_CLIFF)
-    });
+    }) && world.map.diagonal_cut(cell.0, cell.1).is_none();
     if !standable {
         return Err(ScenarioError::OrderCellNotStandable { slot, cell });
     }

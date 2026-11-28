@@ -135,7 +135,23 @@ fn check_runs(mesh: &NavMesh) -> Result<(), String> {
 fn check_labels(map: &GameMap, mesh: &NavMesh) -> Result<(), String> {
     for y in 0..map.height() {
         for x in 0..map.width() {
-            let centre = map.cell_to_world_center(x, y).map_err(|e| e.to_string())?;
+            let mut centre = map.cell_to_world_center(x, y).map_err(|e| e.to_string())?;
+            if let Some(cut) = map.diagonal_cut(x, y) {
+                // A cut cell's centre lies on its foot, a wall between its open half and the
+                // blocked outer triangle (plan `2026-12-02-diagonal-cliff-walkability` D-3): the
+                // law is read an eighth of a cell behind the foot, and beyond it is `Blocked`.
+                let eighth = SimScalar::from_raw(1 << 29);
+                let step = |d: i8| if d > 0 { eighth } else { -eighth };
+                let beyond = SimVec2::new(centre.x + step(cut.dir.0), centre.y + step(cut.dir.1));
+                let t = mesh.locate(beyond).ok_or("cut cell off the mesh")?;
+                if mesh.label(t).kind != TriangleKind::Blocked {
+                    return Err(format!(
+                        "cut cell ({x}, {y}): beyond the foot is {:?}",
+                        mesh.label(t)
+                    ));
+                }
+                centre = SimVec2::new(centre.x - step(cut.dir.0), centre.y - step(cut.dir.1));
+            }
             let t = mesh.locate(centre).ok_or("cell centre off the mesh")?;
             let label = mesh.label(t);
             let cell = map.cell(x, y).map_err(|e| e.to_string())?;
@@ -258,7 +274,11 @@ fn pathfinder_rebuilds_its_mesh_on_structure_change() {
 ///
 /// Re-pinned for plan `2026-11-18-contour-footprints` `WP1a`: the digest now eats world coordinates
 /// and reduced widths; the mesh is unchanged.
-const SHOWCASE_MESH_DIGEST: u64 = 0x4a14_9269_337f_3464;
+///
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0x4a14_9269_337f_3464`): the showcase's 24 diagonal
+/// cut cells carry their feet as diagonal `Wall` constraints and label the triangles beyond them
+/// `Blocked`. A map with no cut builds the mesh it built before (`default_arena`'s pins hold).
+const SHOWCASE_MESH_DIGEST: u64 = 0x0bc3_0260_c964_b99f;
 
 #[test]
 fn digest_of_the_showcase_mesh_is_pinned() {
@@ -488,7 +508,11 @@ fn showcase_map() -> GameMap {
 /// The digest of the showcase mesh with 24 seeded square structures, computed by this same test
 /// on the tree before the contour cut (WP2 of plan `2026-11-18-contour-footprints`, where
 /// structures cut whole cells).
-const SQUARE_STRUCTURES_MESH_DIGEST: u64 = 0xb220_7731_a3e3_10c8;
+///
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0xb220_7731_a3e3_10c8`): the showcase's diagonal
+/// cuts wall their feet and block their outer triangles, and placement refuses a footprint on a
+/// cut cell.
+const SQUARE_STRUCTURES_MESH_DIGEST: u64 = 0x156a_ef01_20fc_a372;
 
 /// D-4's equivalence: a structure whose shape is the full box of its cells cuts exactly the mesh
 /// the cell cut made.
@@ -884,7 +908,11 @@ fn an_outline_shape_cuts_the_mesh() {
 /// The digest of the showcase mesh with 24 seeded contour (chamfered box) structures, computed
 /// by this same test on `e58f1af1`, the tree before plan `2026-11-20-resource-footprints` WP1
 /// placed every shape as a general outline.
-const CONTOUR_STRUCTURES_MESH_DIGEST: u64 = 0x5e8c_93b7_2c28_94f5;
+///
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0x5e8c_93b7_2c28_94f5`): the showcase's diagonal
+/// cuts wall their feet and block their outer triangles, and placement refuses a footprint on a
+/// cut cell.
+const CONTOUR_STRUCTURES_MESH_DIGEST: u64 = 0xdc60_01ee_8e08_2bd7;
 
 /// Guard of WP1 (§7 rule 1): box shapes cut exactly the mesh they cut before the general
 /// outline, as `SHOWCASE_MESH_DIGEST`, `SQUARE_STRUCTURES_MESH_DIGEST` and the contour corpus

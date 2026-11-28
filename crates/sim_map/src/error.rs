@@ -41,6 +41,12 @@ pub enum PlacementFailureReason {
     /// `2026-11-18-contour-footprints` D-5).
     #[error("target cell is not walkable ground")]
     UnpathableTerrain,
+
+    /// A footprint cell has a diagonal cut: the triangle beyond its foot is terrain no ground
+    /// unit enters, and a footprint's outline would cross the foot (plan
+    /// `2026-12-02-diagonal-cliff-walkability` D-6).
+    #[error("target cell is cut by a diagonal cliff")]
+    DiagonalCliff,
 }
 
 /// Why a resource node's footprint could not be placed (plan `2026-11-20-resource-footprints`
@@ -65,6 +71,14 @@ pub enum ResourceFootprintFailure {
     /// A footprint cell is not walkable, buildable, non-ramp ground.
     #[error("cell ({x}, {y}) is not open, buildable ground")]
     NotOpenGround {
+        /// Cell column.
+        x: u32,
+        /// Cell row.
+        y: u32,
+    },
+    /// A footprint cell has a diagonal cut (plan `2026-12-02-diagonal-cliff-walkability` D-6).
+    #[error("cell ({x}, {y}) is cut by a diagonal cliff")]
+    DiagonalCliff {
         /// Cell column.
         x: u32,
         /// Cell row.
