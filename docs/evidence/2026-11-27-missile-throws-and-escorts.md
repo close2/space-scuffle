@@ -289,3 +289,16 @@ manifest lists the Brood Lord analogue's escorts (`acid_spit`, `acid_hit`) in th
 the Phoenix analogue (`flying_saucer`) has no installed media, so the client cannot present it. Drawing it with
 anything else is forbidden (charter §1.2). The Liberator analogue, whose bend is the widest, took its place. A Phoenix
 capture can follow once its clips are installed (the outside Veo batch).
+
+## Throughput of WP2b and WP3
+
+Callgrind measured the 64x64, 400-unit row (`~/scratch/missiles-2/cg-result-main_wp3.txt`). `main`'s bench at
+`6c5bb163` and WP3's at `c4c8c3e9`, which includes WP2b, ran in one hold of the gate lock, at 0 and 300 measured ticks.
+
+| Tree | Ir at 0 ticks | Ir at 300 ticks | Per measured tick |
+|---|---:|---:|---:|
+| `main` | 129,050,365 | 16,535,985,416 | 54.690 M |
+| WP3 | 129,130,643 | 16,536,094,157 | 54.690 M |
+
+WP3 costs 28,463 more instructions over the 300 measured ticks (+0.0002 %), within §5's +0.5 %. The row launches no
+throw, so it pays only the unthrown path's single `Option` check on the throw's end.
