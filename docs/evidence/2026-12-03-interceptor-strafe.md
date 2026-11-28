@@ -185,3 +185,142 @@ on a `git archive` copy of `14417030` (`~/scratch/wp-i0/tree`). It runs the `shi
 
 For scale, the latest recorded figure is 315 ticks/s at `a7c03026` (evidence
 `2026-12-01-death-spawns-and-hangar-commands`, Throughput), with 6.6 launched members a measured tick (`DESIGN.md` §5).
+
+## WP-I1: the strafe (branch `strafe-wp-i1`, code `fe803d1c`, base `main` `305eb611`, schema 65 → 67)
+
+Built under plan Amendment 1 and Amendment 2 item 4 (Q0151 (a), which replaces Amendment 1 item 2). Scratch material
+is under `~/scratch/strafe-wp-i1/` (scripts in `scripts/`, logs in `logs/`, red runs in `red/`).
+
+### 1. What was built
+
+- **D-S1.** `WeaponSpec::strafe: Option<StrafeSpec>` (`loiter_radius`, `loiter_inner_radius`, world units edge to
+  edge), authored as `strafe: Some((loiter_radius: 4.0, loiter_inner_radius: 2.0))` on both interceptor beam rows.
+  `UnitCatalog::validate_strafes` (in `catalog/strike_validation.rs`, run with the other whole-catalog checks) refuses
+  `loiter_inner_radius <= 0`, `loiter_radius < loiter_inner_radius` and a strafe on a weapon of a unit that is not
+  `MoverType::Air`, each as `CatalogInvalidValue` at `<weapon>.strafe.<field>`.
+- **D-S2.** `movement/strafe.rs`. At the pursuit's range-check call site (`start_pursuit`, `locomotion.rs`), a
+  weapon against the target that carries a strafe hands the goal to `strafe_goal` instead of `aim_if_in_range`: the
+  target's tick-start position while the edge separation exceeds the inner radius; at or below it an exit
+  `target + u · (loiter_radius + r_m + r_t)` (`u` the approach direction, the heading if the centres coincide;
+  clamped into the domain), stored in `MovementMemory::strafe_exit`; the exit until it lies within the tick's step,
+  which clears it. The chase then runs as any other with the goal as its point and no band to stand on (the
+  pursuit's band is zero, so the ring rule leaves it straight; the interceptor's deceleration is instant, so nothing
+  brakes). Each goal change restarts the progress measure. A new order clears the exit (`MovementMemory::restart`),
+  as does the end of an attack on a lost or invalid target.
+- **D-S4 and B-254.** Both beam rows: `allowed_movement: Moving`, `random_delay_ticks: (0.0, 0.0)`.
+- **Leash (Q0151 (a)).** `hangar/phase.rs` `leash_holds`: an attacking member (link not returning) keeps attacking
+  while the Carrier's centre is within 12 of the hangar target's centre, wherever the member is; a returning member
+  resumes only within 12 of its Carrier (as before) with the target within 12 of the Carrier too, or it would turn
+  back at once. No `strafe_exit` exemption.
+- **Schema 67** (provisional; 66 is diagonal walkability WP2's): `strafe_exit` after `follow_rest`, `strafe` after
+  `impact_spawn` (`ActiveProjectile::weapon_spec` and `Entity::siege_weapon` carry a hashed `WeaponSpec`).
+
+**Files outside the §6 row, all mechanical:** `sim_types/src/lib.rs` (the re-export), `sim_core/src/catalog.rs` (the
+authored `StrafeDef`, its conversion and the validation call), `strafe: None` in the `WeaponSpec` literals of seven
+other test files, and `weapon_catalog_rules_tests.rs` (B-90's table gains the interceptor's `Moving`; WP-I0's census
+names it as one of WP-I1's catalog tests). In `movement/` only the row's files changed (`strafe.rs`, the module
+line, the call site): stop rule I-3 holds.
+
+### 2. Tests
+
+`crates/sim_core/tests/strafe_tests.rs` (new) plays `hangar_tests.rs`' shipped fight with the target **held**
+(`HoldPosition`): unheld, the disarmed target flees its attackers from tick 57 (also on `main`), and is no still
+target. Bounds are derived from the data the test reads: speed 0.42, radii 0.25 and 0.625, loiter 4 and 2, so
+`T_pass = ⌈2 · 4.875 ÷ 0.42⌉ + 4 = 28` and ⌈180° ÷ 55.99°⌉ = 4.
+
+| Test | On `main` (red variant, `red/strafe-tests-on-base.log`) | On WP-I1 |
+|---|---|---|
+| I-A1 never stands more than 4 ticks | **red**: a member stood 1,097 consecutive ticks | green |
+| I-A2 ≥ ⌊1000 ÷ 28⌋ − 1 = 34 passes, out to ≥ 4 − 0.42; passes run beyond 12 from the Carrier | **red**: 0 passes | green |
+| I-A3 swing start in band and arc, strike in band + release slop | green (hovering keeps it) | green |
+| I-A4 strikes ≤ 54 + 28 ticks apart | green (hovering fires every 54) | green |
+| I-A5 the strafe removed from the data: the member hovers, no exit | not expressible (no field) | green |
+| I-A6 exit cleared by a new order and by the leash | not expressible (no field) | green |
+
+The red variant (`scripts/redvariant.py`) reads the loiter radii as the plan's 4 and 2 and leaves out I-A5 and I-A6,
+which name the new state. Also: `strafe.rs` unit tests (approach, exit, end of pass, coincident centres, clamp),
+`phase.rs` `leash_holds` tests, `strike_validation.rs` `every_strafe_rule_is_refused_naming_its_field`,
+`runtime_catalog_tests.rs` `an_edited_strafe_changes_the_passes_without_recompiling` (loiter 6 sends the passes to
+about 6; an inner radius above the loiter radius is refused with the file's path), `weapon.rs` RON round trip,
+`checksum_state_tests.rs` (the strafe and each radius alone; the exit unset and moved), `encoding.rs`
+(`the_strafe_exit_and_the_weapon_strafe_are_hashed`, `the_schema_is_67`), `catalog_reference_values_tests.rs` B-3
+(a strafing weapon has no random delay). `hangar_tests.rs` H-7 and H-15 are re-read under Q0151 (a): H-7 asserts that
+every member returns once the host is beyond 12 of its target; H-15 compares leash 11 with 12 (a leash of 6, below
+the Carrier's launch distance to its target of about 9.9, now docks every member the tick after it launches, so it
+recalls nothing observable). The Bay tests (authored beam, no strafe) pass unchanged (I-A5).
+
+### 3. Strike rate (reported, not judged)
+
+`scripts/strafe_probe.rs`, copied into both trees (`logs/probe-base.log`, `logs/probe-head.log`):
+
+| Scene | Tree | Strikes | Interval min / median / max / mean | Launched ticks at zero velocity | Farthest member from Carrier |
+|---|---|---:|---|---:|---:|
+| Held target, 1,150 ticks | `main` | 125 | 53 / 54 / 57 / 54.51 | 97.9 % | 8.18 |
+| Held target, 1,150 ticks | WP-I1 | 111 | 54 / 66 / 73 / 62.45 | 0.0 % | 14.75 |
+| WP-I0's scene (unheld), 1,000 ticks | `main` | 89 | 53 / 55 / 77 / 56.12 | 60.0 % | 10.03 |
+| WP-I0's scene (unheld), 1,000 ticks | WP-I1 | 60 | 54 / 56 / 84 / 59.88 | 0.1 % | 14.50 |
+
+Against the still target the mean interval rises 14.6 % (54.51 → 62.45; the rate falls 12.7 %), inside the
+predicted 0 to 25 %: a ready weapon waits for its next pass. `main`'s 54.51 mean includes the random delay that
+B-254 removes. In the unheld scene the target flees and the Carrier follows, so members dock and relaunch under the
+leash; its counts are reported only to tie to WP-I0's baseline (56.12 reproduced on `main`).
+
+On WP-I1 the first start member flies 41 passes in its first 1,000 ticks (I-A2 wants 34), stands at most 1 tick at a
+time, and passes take members up to 14.75 from their Carrier (centre to centre) without a leash recall.
+
+### 4. Latent proof and schema step (§4.6)
+
+- **Latent** (`scripts/goldens.sh latent65 fe803d1c scripts/unhash.py`: schema 65, `strafe` and `strafe_exit` listed
+  `unhashed`, `main`'s goldens and sandbox value restored): **8 of 8** plus the sandbox on native debug and release
+  and `wasm32-wasip1` release and debug (`golden-latent65/summary.txt`). Every checkpoint of `main` reproduces with the
+  new state present: the encoding alone moves them.
+- **Schema 67** (provisional): both goldens re-recorded (header names this plan and WP-I1; no behaviour in these
+  worlds, which have no hangar unit) and `DEFAULT_SANDBOX_CHECKSUM` `12_099_800_992_292_486_385`;
+  `scripts/goldens.sh head67 fe803d1c`: **8 of 8** plus the sandbox on the four builds (`golden-head67/summary.txt`).
+
+### 5. Worlds (stop rule I-2) and the census counter
+
+- **Measured worlds** (`scripts/world.sh`, the rallies plan's `measure.sh` and `compare.sh`): `main` `305eb611`
+  (`world-base/`) and `fe803d1c` (`world-head/`), 555 files each (the matrix with every battle on its seeds of record and
+  16 seeds, battles 31 and 33 on 100 and 64 seeds, both showcases on their default seed and seeds 1 to 8 for 6,000
+  ticks, the skirmish scenario): **0 differing**. The matrix log reads "1220 runs: expectation failures 2 on the seeds
+  of record, 26 over all seeds" on both. The goldens and the sandbox reproduce apart from the encoding (§4).
+- **Census counter** (Amendment 1 item 4; a scratch append to `~/scratch/strafe-wp-i1/census/hits.log` in
+  `strafe_against` when a strafe is found, never committed, the whole `cargo test --workspace` under the gate lock;
+  `census/census-tests.txt`). Test binaries that entered the strafe branch:
+  - in WP-I0's census: `hangar_tests.rs` (H-14, H-15, HC-7, HC-8, HC-10), `battle_presentation_tests.rs` (H-19,
+    `a_docking_member_draws_no_death_and_a_killed_one_does`), `render_pool_tests.rs`, `sync_allocation_count_tests.rs`
+    (`hangar_cycle_*`), `sync_steady_state_tests.rs`;
+  - this package's own: `strafe_tests.rs`, `runtime_catalog_tests.rs` (`an_edited_strafe_…`);
+  - **outside WP-I0's census** (all green): `sim_core/tests/effect_snapshot_tests.rs`
+    (`every_shipped_weapon_publishes_its_delivery_or_splash`, `every_projectile_names_its_attacker_and_target`,
+    `every_instant_hit_and_blow_names_its_attacker_and_target`), `sim_core/tests/published_actions_tests.rs`
+    (`every_archetype_fighting_and_casting_publishes_only_what_the_rule_allows`), which fight every shipped archetype,
+    the member included; and `client/tests/battle_hud_tests.rs` (HC-14, `a_focused_hangar_unit_shows_its_members_line`,
+    written by hangar commands after WP-I0's census). By Amendment 1 item 4 this is **stop rule I-2**; reported to the
+    orchestrator, with the recommendation of a census amendment (in each the member flies its shipped beam, so the
+    strafe is the right behaviour there, and no measured world moves).
+- Two other failures of that run are not WP-I1's behaviour: `workspace_checks` C12 (the counter's own `let _`, gone
+  with it) and C7 (`StrafeDef`'s two authored floats; the allowance is raised from 94 to 96 in `a4a76987`).
+  `client/tests/effect_gpu_tests.rs` `effect_blocks_render_on_the_gpu` failed on radv with "required import
+  `space_scuffle::effects::common` not found" in `decal_age.wgsl`, a client shader the package does not touch.
+
+### 6. Throughput (Q0124 (a); §4.7)
+
+Callgrind on release bench binaries, `main` `305eb611` and the branch, both trees in one session under one hold of the
+gate lock (`throughput/run.sh`, `throughput/result.txt`; load 9 to 15, which does not move instruction counts);
+instructions at 300 measured ticks less those at 0, over 300:
+
+| Row | `main` | WP-I1 | Change |
+|---|---:|---:|---:|
+| Hangar (64×64, 200 units, 250 warm ticks, 12 hangar units) | 15.049 M per tick | 15.153 M per tick | **+0.69 %** |
+| 64×64, 400 units (no hangar unit) | 54.690 M per tick | 56.444 M per tick | **+3.21 %** |
+
+- The hangar row is under the predicted +1 %.
+- The 400-unit row has no strafing unit and its world is byte-identical, yet it costs 3.21 % more. The whole of it is
+  outside the strafe: `SimWorld::scan_candidates` (target acquisition, unchanged code) rises from 3,331 M to 3,855 M
+  instructions in self cost, `step_toward` by 42 M; `strafe_against` itself does not appear among the top costs. As
+  with the broodlings plan's +2.31 % (`DESIGN.md` §5), the likely cause is the larger `WeaponSpec` (24 more bytes)
+  changing code generation in acquisition's weapon reads; not pursued further in this package. The floor binds and
+  holds: at 56.4 M instructions a tick the row stays far above 50 ticks/s, and the canyon (80 ticks/s at the solver's
+  WP6) would fall at most by a similar share. Reported to the orchestrator for a decision on a follow-up.
