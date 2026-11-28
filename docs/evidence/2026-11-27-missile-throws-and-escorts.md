@@ -386,3 +386,8 @@ within §5's +0.5 %. That figure also includes the moved fight: Broodlings place
 differently. At 14.6 M per tick the row stays far above the bar of 50 ticks per second (the 400-unit row's 54.7 M runs
 at about 100). Stop rule 5 holds.
 
+
+**Merge of `main` (`e20a8b30`, diagonal-walk WP2, schema 66).** Merged without conflict as `14aff883`. WP5 holds no
+hashed state and touches no golden, so the merged tree's `golden_replay_tests` and `fixture_tests` pass against
+`main`'s schema-66 goldens and sandbox value as they stand. The worlds were measured on WP5's tree before the merge;
+`main`'s merged package reports its own worlds unchanged.
