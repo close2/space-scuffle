@@ -28,7 +28,8 @@
 //! - A clip is named by its file name within the videos directory, never by a path, so a
 //!   record cannot point outside the bundle.
 //! - `LegacyVeo` is real Veo output whose request was not recorded; it says so instead of
-//!   inventing an operation. `Veo` cites the ledger line that downloaded the clip, and its end
+//!   inventing an operation. `ExternalVeo` is real Veo output an outside generator handed in;
+//!   it cites the ledger's `external_downloaded` line and must agree with it field for field. `Veo` cites the ledger line that downloaded the clip, and its end
 //!   frame (`last_frame_sha256`, plan `2026-11-04-veo-seamless-loops.md` D-4) must equal the
 //!   one the request's `request_started` line recorded.
 //! - Written files end every line in `\n` on every host.
@@ -176,6 +177,27 @@ pub enum ClipOrigin {
         #[serde(default)]
         last_frame_sha256: Option<String>,
         /// One-based line of the ledger's `downloaded` record of this clip.
+        ledger_line: usize,
+    },
+    /// A real Veo clip generated outside this pipeline by an outside agent with its own tokens,
+    /// handed in and recorded by `import-handin` (ledger event `external_downloaded`). It costs
+    /// this project nothing. The strict audit checks every field against the cited line.
+    ExternalVeo {
+        /// Model identifier the outside generator used.
+        model: String,
+        /// Operation resource name, if the service gave one.
+        operation: Option<String>,
+        /// SHA-256 of the prompt text sent, lowercase hex.
+        prompt_sha256: String,
+        /// Why the prompt differs from the catalog's, for a documented variant; else `None`.
+        prompt_variant: Option<String>,
+        /// SHA-256 of the start picture sent, if any.
+        keyframe_sha256: Option<String>,
+        /// SHA-256 of the end picture sent as `lastFrame`, if any.
+        last_frame_sha256: Option<String>,
+        /// The outside generator, `<environment>: <agent>`.
+        generator: String,
+        /// One-based line of the ledger's `external_downloaded` record of this clip.
         ledger_line: usize,
     },
     /// A clip committed by the original Veo work (plan 06), for which no operation was kept.
@@ -604,7 +626,9 @@ pub fn ffmpeg_version(ffmpeg: &Path) -> Result<String, ProvenanceError> {
 
 /// The origin of a clip with SHA-256 `clip_sha256` that the ledger downloaded for `slug`'s
 /// `state`: the last such `downloaded` line, with the model, prompt and pictures of the request
-/// whose operation produced it. `None` if the ledger never downloaded these bytes for that clip.
+/// whose operation produced it, or the last such `external_downloaded` line of a handed-in
+/// clip ([`ClipOrigin::ExternalVeo`]), whichever is later. `None` if the ledger never recorded
+/// these bytes for that clip.
 #[must_use]
 pub fn veo_origin_from_ledger(
     ledger: &[NumberedRecord],
@@ -624,10 +648,24 @@ pub fn veo_origin_from_ledger(
                     operation,
                     ..
                 } if s == slug && *st == state && sha256 == clip_sha256 => {
-                    Some((numbered.line, operation.clone()))
+                    Some((numbered.line, Some(operation.clone())))
+                }
+                LedgerEvent::ExternalDownloaded {
+                    slug: s,
+                    state: st,
+                    sha256,
+                    ..
+                } if s == slug && *st == state && sha256 == clip_sha256 => {
+                    Some((numbered.line, None))
                 }
                 _ => None,
             })?;
+    let Some(operation) = operation else {
+        return ledger
+            .iter()
+            .find(|numbered| numbered.line == line)
+            .and_then(|numbered| external_origin(&numbered.record.event, line));
+    };
     match started_request(ledger, &operation)? {
         LedgerEvent::RequestStarted {
             model,
@@ -641,6 +679,35 @@ pub fn veo_origin_from_ledger(
             prompt_sha256: prompt_sha256.clone(),
             keyframe_sha256: keyframe_sha256.clone(),
             last_frame_sha256: last_frame_sha256.clone(),
+            ledger_line: line,
+        }),
+        _ => None,
+    }
+}
+
+/// The [`ClipOrigin::ExternalVeo`] that an `external_downloaded` event on ledger line `line`
+/// gives its clip, or `None` for any other event.
+#[must_use]
+pub fn external_origin(event: &LedgerEvent, line: usize) -> Option<ClipOrigin> {
+    match event {
+        LedgerEvent::ExternalDownloaded {
+            model,
+            operation,
+            prompt_sha256,
+            prompt_variant,
+            keyframe_sha256,
+            last_frame_sha256,
+            generator_environment,
+            generator_agent,
+            ..
+        } => Some(ClipOrigin::ExternalVeo {
+            model: model.clone(),
+            operation: operation.clone(),
+            prompt_sha256: prompt_sha256.clone(),
+            prompt_variant: prompt_variant.clone(),
+            keyframe_sha256: keyframe_sha256.clone(),
+            last_frame_sha256: last_frame_sha256.clone(),
+            generator: format!("{generator_environment}: {generator_agent}"),
             ledger_line: line,
         }),
         _ => None,
@@ -1358,6 +1425,9 @@ fn check_origin(
                 });
             }
         }
+        ClipOrigin::ExternalVeo { ledger_line, .. } => {
+            check_external_origin(slug, state, record, *ledger_line, ledger, reasons);
+        }
         ClipOrigin::Veo {
             operation,
             last_frame_sha256,
@@ -1396,14 +1466,76 @@ fn check_origin(
                     requested,
                 });
             }
-            if ledger.iter().any(|numbered| {
-                matches!(&numbered.record.event, LedgerEvent::RejectedInReview {
-                    slug: s, state: st, sha256, ..
-                } if s == slug && *st == state && *sha256 == record.clip_sha256)
-            }) {
+            if rejected_in_review(ledger, slug, state, &record.clip_sha256) {
                 reasons.push(UnverifiedReason::RejectedInReview { state });
             }
         }
+    }
+}
+
+/// Whether the ledger records a review rejection of the clip bytes `sha256` of `slug`'s `state`.
+fn rejected_in_review(
+    ledger: &[NumberedRecord],
+    slug: &str,
+    state: AnimState,
+    sha256: &str,
+) -> bool {
+    ledger.iter().any(|numbered| {
+        matches!(&numbered.record.event, LedgerEvent::RejectedInReview {
+            slug: s, state: st, sha256: h, ..
+        } if s == slug && *st == state && h == sha256)
+    })
+}
+
+/// The checks of an [`ClipOrigin::ExternalVeo`] origin: the cited line must be the
+/// `external_downloaded` record of exactly these clip bytes for `slug`'s `state`, the origin
+/// must say what that line says, and no reviewer may have rejected the bytes.
+fn check_external_origin(
+    slug: &str,
+    state: AnimState,
+    record: &StateProvenance,
+    ledger_line: usize,
+    ledger: Option<&[NumberedRecord]>,
+    reasons: &mut Vec<UnverifiedReason>,
+) {
+    let Some(ledger) = ledger else {
+        reasons.push(UnverifiedReason::LedgerNotSupplied { state });
+        return;
+    };
+    let mismatch = |message: &str| UnverifiedReason::LedgerLineMismatch {
+        state,
+        line: ledger_line,
+        message: message.to_string(),
+    };
+    let problem = match ledger.iter().find(|numbered| numbered.line == ledger_line) {
+        None => Some("no such line"),
+        Some(numbered) => match &numbered.record.event {
+            LedgerEvent::ExternalDownloaded {
+                slug: s,
+                state: st,
+                sha256,
+                ..
+            } => {
+                if s != slug || *st != state {
+                    Some("it recorded another clip")
+                } else if *sha256 != record.clip_sha256 {
+                    Some("it recorded other bytes")
+                } else if external_origin(&numbered.record.event, ledger_line).as_ref()
+                    != Some(&record.origin)
+                {
+                    Some("the origin differs from the line's model, prompt, pictures or generator")
+                } else {
+                    None
+                }
+            }
+            _ => Some("not an external_downloaded record"),
+        },
+    };
+    if let Some(problem) = problem {
+        reasons.push(mismatch(problem));
+    }
+    if rejected_in_review(ledger, slug, state, &record.clip_sha256) {
+        reasons.push(UnverifiedReason::RejectedInReview { state });
     }
 }
 

@@ -1,0 +1,155 @@
+//! Subcommands for clips and start pictures handed in by an outside generator (guide
+//! `docs/media/README.md`; request documents `docs/media/veo-video-requests*.md`).
+//!
+//! # Responsibility
+//! Parses and runs `import-handin <dir>` (checks one attempt of a hand-in folder and records
+//! it in the ledger, [`asset_baker::handin::import_handin`]) and `install-pin` (copies a
+//! recorded start picture into the keyframes directory,
+//! [`asset_baker::handin_pin::install_pin`]).
+//!
+//! # How it fits
+//! Both are free and offline: they read local files, run ffprobe and FFmpeg, and append to the
+//! ledger. A recorded clip then goes through the existing `review`, `install-clip` and
+//! `bake-unit-videos`; `audit-media --strict --ledger <ledger>` verifies it.
+//!
+//! # Invariants
+//! - The catalog, the media style and the request settings are read at run time.
+//! - No credential is read and no network request is made.
+
+use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
+use asset_baker::ffmpeg_importer::DEFAULT_FFPROBE_PATH;
+use asset_baker::handin::{import_handin, HandinContext, HandinKind};
+use asset_baker::handin_pin::{install_pin, PinRequests};
+use asset_baker::ledger::{new_run_id, read_ledger, Ledger};
+use asset_baker::veo_client::{VeoRequestSettings, VEO_REQUEST_FILE};
+use asset_baker::veo_plan::state_slug;
+use asset_baker::MediaStyle;
+use clap::Subcommand;
+use std::error::Error;
+use std::path::{Path, PathBuf};
+
+type RunResult = Result<(), Box<dyn Error>>;
+
+/// The hand-in subcommands.
+#[derive(Subcommand, Debug)]
+pub enum HandinCommand {
+    /// Checks one attempt of an outside generator's hand-in folder (`<slug>/<state>/` or
+    /// `<slug>/pin/` with its `handin.json`) and records it in the ledger as a free external
+    /// generation. Free and offline.
+    ImportHandin {
+        /// The hand-in folder, e.g. `docs/media/veo-handin/colossus_mech/walk`.
+        dir: PathBuf,
+        /// The ledger (e.g. `docs/evidence/veo/ledger.jsonl`).
+        #[arg(long)]
+        ledger: PathBuf,
+        /// The attempt to import (`operation_stem` of a clip, `attempt_id` of a pin); default:
+        /// the one marked `proposed`, else the one marked `best_effort`.
+        #[arg(long)]
+        attempt: Option<String>,
+        /// Request list whose pin entries give the image prompts an image-model pin is checked
+        /// against (e.g. `docs/media/veo-video-requests-batch-2.json`).
+        #[arg(long)]
+        requests: Option<PathBuf>,
+        /// Directory of installed pins (default: `<assets>/ai_keyframes`).
+        #[arg(long)]
+        keyframes_dir: Option<PathBuf>,
+    },
+    /// Installs a start picture that `import-handin` recorded as `<keyframes>/<slug>_idle.png`.
+    InstallPin {
+        /// Exact catalog slug.
+        #[arg(short, long)]
+        unit: String,
+        /// The recorded picture (the hand-in's `<slug>_idle.png`).
+        #[arg(long)]
+        pin: PathBuf,
+        /// The ledger that recorded it.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// Directory of installed pins (default: `<assets>/ai_keyframes`).
+        #[arg(long)]
+        keyframes_dir: Option<PathBuf>,
+        /// Replace an installed pin.
+        #[arg(long)]
+        replace: bool,
+    },
+}
+
+/// Runs one hand-in subcommand.
+pub fn run(assets: Option<&Path>, command: HandinCommand) -> RunResult {
+    match command {
+        HandinCommand::ImportHandin {
+            dir,
+            ledger,
+            attempt,
+            requests,
+            keyframes_dir,
+        } => run_import(
+            assets,
+            &dir,
+            &ledger,
+            attempt.as_deref(),
+            (requests.as_deref(), keyframes_dir),
+        ),
+        HandinCommand::InstallPin {
+            unit,
+            pin,
+            ledger,
+            keyframes_dir,
+            replace,
+        } => {
+            let root = asset_baker::resolve_assets_root(assets)?;
+            let catalog = asset_baker::load_catalogs(&root)?.units;
+            let keyframes = keyframes_dir.unwrap_or_else(|| root.join("ai_keyframes"));
+            let records = read_ledger(&ledger)?;
+            let target = install_pin(&catalog, &records, &keyframes, (&unit, &pin), replace)?;
+            println!("Installed {}", target.display());
+            Ok(())
+        }
+    }
+}
+
+/// `import-handin`.
+fn run_import(
+    assets: Option<&Path>,
+    dir: &Path,
+    ledger_path: &Path,
+    attempt: Option<&str>,
+    (requests, keyframes_dir): (Option<&Path>, Option<PathBuf>),
+) -> RunResult {
+    let root = asset_baker::resolve_assets_root(assets)?;
+    let catalog = asset_baker::load_catalogs(&root)?.units;
+    let style = MediaStyle::load_for_catalog(&root, &catalog)?;
+    let request = VeoRequestSettings::load(&root.join(VEO_REQUEST_FILE))?;
+    let pin_requests = requests.map(PinRequests::load).transpose()?;
+    let keyframes = keyframes_dir.unwrap_or_else(|| root.join("ai_keyframes"));
+    let context = HandinContext {
+        catalog: &catalog,
+        style: &style,
+        request: &request,
+        keyframes_dir: &keyframes,
+        ffprobe: Path::new(DEFAULT_FFPROBE_PATH),
+        ffmpeg: Path::new(DEFAULT_FFMPEG_PATH),
+        pin_requests: pin_requests.as_ref(),
+    };
+    let records = read_ledger(ledger_path)?;
+    let mut ledger = Ledger::open(ledger_path, new_run_id())?;
+    let imported = import_handin(&context, &records, &mut ledger, dir, attempt)?;
+    let what = match imported.kind {
+        HandinKind::Clip(state) => format!("{} {} clip", imported.slug, state_slug(state)),
+        HandinKind::Pin => format!("{} start picture", imported.slug),
+    };
+    println!(
+        "Recorded {what} {} (attempt {}, SHA-256 {}) as an external generation at no cost to the budget.",
+        imported.path.display(),
+        imported.attempt_id,
+        imported.sha256
+    );
+    if let Some(reason) = &imported.prompt_variant {
+        println!("PROMPT VARIANT: {reason}");
+    }
+    match imported.kind {
+        HandinKind::Clip(_) => println!("Review it (asset_baker review) before installing it."),
+        HandinKind::Pin => println!("Review it before installing it (asset_baker install-pin)."),
+    }
+    Ok(())
+}
