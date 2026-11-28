@@ -19,6 +19,8 @@
 //!   line fit, and the seam repair (scale lock and cross-fade) the bake runs on them.
 //! - [`framing`]: The framing policy per render shape (`media_style.ron`), the bar colour
 //!   measured from each clip's border, the edge feather and the square composer.
+//! - [`matte`]: Baked studio-backdrop alpha matte stage (`media_style.ron` `matte`),
+//!   quadratic border fit, grown background flood fill, despill, edge padding, and quality gate.
 //! - [`veo_client`]: Strongly-typed Google Gemini and Vertex AI Veo Video Generation client.
 //! - [`omni_client`]: The Gemini Omni client on Vertex AI's Interactions API (the trial of the
 //!   Veo plan's Amendment 2), on the Veo client's transport.
@@ -57,6 +59,7 @@ pub mod handin_pin;
 pub mod ledger;
 pub mod loop_metrics;
 pub mod manifest;
+pub mod matte;
 pub mod media;
 pub mod media_audit;
 pub mod mode_media;
@@ -81,6 +84,7 @@ pub use ffmpeg_importer::{
 };
 pub use framing::{BakeFraming, FramingPolicy};
 pub use manifest::{ActionSlice, FlipbookAtlasMeta, FlipbookLayout, Morph, SliceKey};
+pub use matte::{MatteError, MatteOutcome, MatteOverride, MatteParams, MatteRecord};
 pub use omni_client::{is_omni_model, OmniClient, OmniPreflightReport, DEFAULT_OMNI_MODEL};
 pub use procedural_generator::{
     ensure_outside_runtime_assets, generate_procedural_atlas, generate_procedural_dome_atlas,

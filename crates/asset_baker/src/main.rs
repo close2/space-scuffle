@@ -1418,13 +1418,14 @@ fn run_bake_unit_videos(
         fps: target.fps,
         framing,
     };
-    let record = provenance::bake_with_provenance_and_seams(
+    let record = provenance::bake_with_provenance_with_matte(
         unit,
         &clips,
         &target.videos_dir,
         &target.output_dir,
         spec,
         &seams,
+        &style.matte,
     )?;
     println!(
         "    Successfully generated multi-action atlas '{}' ({} states at {}x{} @ {} fps) with its provenance record.",
@@ -1446,6 +1447,20 @@ fn run_bake_unit_videos(
         if let Some(bar) = entry.bar_rgb {
             let [r, g, b] = bar;
             println!("    {}: bars #{r:02x}{g:02x}{b:02x}", state_slug(*state));
+        }
+        if let Some(matte) = &entry.matte {
+            match &matte.outcome {
+                provenance::MatteOutcome::Matted {
+                    quality_rms_milli,
+                    coverage_permille,
+                } => println!(
+                    "    {}: matte rms {quality_rms_milli} milli, coverage {coverage_permille} per mille",
+                    state_slug(*state)
+                ),
+                provenance::MatteOutcome::Skipped { reason } => {
+                    println!("    {}: matte skipped ({reason})", state_slug(*state));
+                }
+            }
         }
     }
     Ok(())

@@ -509,7 +509,7 @@ pub fn compose_negative_prompt(global: Option<&str>, kind_terms: Option<&str>) -
 }
 
 /// The house style and prompt rules of `media_style.ron`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MediaStyle {
     /// Sentence that ends every prompt.
@@ -526,6 +526,9 @@ pub struct MediaStyle {
     pub framing: FramingPolicy,
     /// Which states pin their last frame and which get a seam repair in the bake.
     pub loops: LoopPolicy,
+    /// Baked studio-backdrop alpha matte parameters and overrides (plan
+    /// `docs/plans/2026-11-28-natural-soap-film-glass.md` D-6).
+    pub matte: crate::matte::MatteParams,
     /// The prompt class "effect element": texts for effect texture requests (plan
     /// `2026-11-09-effect-visualization.md` §6), which name a set and an element, not a unit.
     pub effect_element: crate::effects::prompt::EffectElementStyle,
@@ -546,8 +549,8 @@ impl MediaStyle {
     /// [`BakerError::UnknownActionOverride`] or [`BakerError::UnknownLoopOverride`] for an
     /// override that names no catalog identity; [`BakerError::MissingActionText`] for a
     /// published state without an action text; or [`BakerError::DataFile`] for an out-of-range
-    /// feather, an invalid action override (see [`ActionPolicy::check`]) or an invalid loop
-    /// treatment (see [`LoopPolicy::check`]).
+    /// feather, an invalid action override (see [`ActionPolicy::check`]), an invalid loop
+    /// treatment (see [`LoopPolicy::check`]), or invalid matte parameters.
     pub fn load_for_catalog(
         assets_root: &Path,
         catalog: &sim_core::UnitCatalog,
@@ -558,6 +561,10 @@ impl MediaStyle {
         style.actions.check(catalog, &path)?;
         style.loops.check(catalog, &path)?;
         style.modes.check(catalog, &path)?;
+        style.matte.validate().map_err(|err| BakerError::DataFile {
+            path,
+            reason: err.to_string(),
+        })?;
         Ok(style)
     }
 

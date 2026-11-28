@@ -498,4 +498,8 @@ pub enum BakerError {
         /// Which limit the clip broke.
         reason: String,
     },
+
+    /// The baked alpha matte stage failed parameter validation or surface fitting.
+    #[error(transparent)]
+    Matte(#[from] crate::matte::MatteError),
 }
