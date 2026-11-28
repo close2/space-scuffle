@@ -746,3 +746,39 @@ package has landed; (c) if you prefer to keep movement untouched.
 
 ## Answer
 ```
+
+## Amendment 1 (orchestrator, 2026-11-28): WP2's order after the movement redesign ended
+
+- **§8 order 2 is met.** Wall clearance WP1 merged (`edbac56b`). The contact-layer acceptance package will not land:
+  the owner's stop rule closed Q0143 and Q0147 as (a), so `Solver` stays shipped (evidence
+  `docs/evidence/2026-12-02-contact-layer-acceptance.md` §5). WP0 and WP1 merged at `1c0f922c`. WP2 builds now,
+  against the shipped `Solver`.
+- **§8's "verify C′'s terrain rule"** is withdrawn: C′ does not ship. The latent `Gated` and `Legacy` pipeline values
+  keep their tests green and are reported, not judged.
+- **Ordering with movement work on `Solver`.** Per `2026-12-03-movement-work-on-solver` WP-W2 (§8.3 of this plan),
+  diagonal WP2 goes before WP-W2. Its census hands WP-W2 the list of measured worlds it moved.
+- **Schema:** the next free at merge (main 63; `transport-load` holds 64 and missiles the next after it). WP2 marks
+  its number provisional.
+- **Q0146 (b)** (clip convex cliff corners in the simulation) stays a separate package after WP2. WP2 does not build
+  it.
+
+## Amendment 2 (orchestrator, 2026-11-28): WP2's two deviations, accepted
+
+From the WP2 evidence (`docs/evidence/2026-12-02-diagonal-cliff-walkability.md` §4 to §8).
+
+1. **Guard T-W2 (stop rule 4).** Against WP0's record, 28 pairs at radius 0.75 lost a route, all inside the fixture's
+   two three-cell diagonal bands. WP0's record had joined samples through funnel fallback routes no body can walk, and
+   counted a disc of radius 0.75 as fitting in a √2-wide band only by reaching into the outer triangles the clip
+   removes, which is exactly the overhang B-251 forbids. The guard now counts funnel routes only and compares pairs
+   where the disc fits on both trees. Every sample the clip unseated (12) must overlap a removed outer triangle, and
+   none may newly fit. The record is re-made on `main` with the new test. Accepted: the change measures the guard's
+   stated purpose (no legal route lost) and is not fitted to the clip's output, since every unseated sample is
+   explained by the geometry the plan removes.
+2. **D-1, the cut summary in `GameMap`.** The five-read early-out cost +1.7 % on B1 and +5.5 % on the canyon, beyond
+   bars B1 and B3. `GameMap` keeps one bit per cell marking its cut cells. It is built with the map and dropped by
+   every mutable access to the cells, so it cannot go stale, and a unit test checks that it never hides a cut.
+   Accepted as a performance deviation with its `PERFORMANCE RATIONALE`; D-1's "never cached" is amended to "never
+   cached beyond the cells' immutable lifetime".
+3. The other deviations listed in the evidence (separating axes instead of the Liang–Barsky slab, the hashed
+   `Pathfinder::diagonal_cuts`, the T-W3 start cell, `check_labels`, the new error variants and the site refusal) are
+   accepted as recorded there.
