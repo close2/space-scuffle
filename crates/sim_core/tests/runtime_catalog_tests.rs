@@ -4309,7 +4309,7 @@ fn edited_missile_movers_change_a_flight_without_recompiling() -> TestResult {
         at_five.1 > at_five.0,
         "a slower long band flies longer: {at_five:?}"
     );
-    let short_band = "(up_to_range: Some(3.0), phases: [(speed: Some(0.056), acceleration: 0.03136, max_speed: 1.12, ends: Some(Flown(0.3))), (speed: None, acceleration: 0.43904, max_speed: 11.2, ends: None)]),";
+    let short_band = "(up_to_range: Some(3.0), phases: [(speed: Some(0.056), acceleration: 0.03136, max_speed: 1.12, ends: Some(Flown(0.3)), throw: Some((vector: (0.0, -1.0, 0.6)))), (speed: None, acceleration: 0.43904, max_speed: 11.2, ends: None, turn_rate: Some(10.08))]),";
     let at_two = (shipped(2.0)?, edited("no-short-band", short_band, "", 2.0)?);
     assert!(
         at_two.1 < at_two.0,
