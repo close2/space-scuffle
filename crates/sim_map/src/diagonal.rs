@@ -171,21 +171,25 @@ impl GameMap {
     // PERFORMANCE RATIONALE:
     // Why: The walkability rules ask this of cells on flat ground almost always, where no cut
     // can hold, and the full rule reads nine cells; the traversal predicate asks it of both
-    // endpoints of every ground segment (plan D-5, D-9), about two thousand times a tick with a
-    // hundred units, where a five-read pre-filter cost 4 % of a flat 100-unit tick.
-    // What: Inlined, one read of the cell itself rejects the common case: a cut needs a plateau
+    // endpoints of every ground segment (plan D-5, D-9), some twenty thousand times a tick with
+    // four hundred units, where a five-read pre-filter cost 4 % of a flat 100-unit tick and a
+    // one-read one still 1.4 % of the 400-unit row.
+    // What: Inlined. A map proved free of cuts when it was built answers from one flag, which
+    // every mutable access to its cells clears (`GameMap::proved_cut_free`). Otherwise one read
+    // of the cell itself rejects the common case: a cut needs a plateau
     // `X` at level 1 or more (at level 0 both neighbours towards `C` would be the void, and a
     // concave corner counts only where its low cell is ground), not a ramp. Otherwise its four
     // 4-neighbours are read (five reads) and the 3x3 block only when some pair of perpendicular
     // neighbours is lower ([`Self::diagonal_cut_of_plateau`]).
-    // Trade-off: The pre-filters are a second statement of part of the rule; they only reject
+    // Trade-off: One derived flag in the map, and a scan of every cell when a map is built. The
+    // pre-filters are a second statement of part of the rule; they only reject
     // blocks `of_block` rejects too, which the unit tests `the_early_out_never_drops_a_cut` (every
     // block of the fixture shapes) and `a_level_zero_cell_is_never_cut` (every block round a
     // level-0 centre) check.
     #[must_use]
     #[inline]
     pub fn diagonal_cut(&self, x: u32, y: u32) -> Option<DiagonalCut> {
-        if x >= self.width() || y >= self.height() {
+        if self.proved_cut_free() || x >= self.width() || y >= self.height() {
             return None;
         }
         let cell = self
@@ -405,6 +409,39 @@ mod tests {
             assert!(cut.beyond(corner), "{dir:?}: the corner C");
             assert!(!cut.beyond(opposite), "{dir:?}: the opposite corner O");
         }
+    }
+
+    /// The cut summary only skips work it knows the answer to: a map built flat is proved free of
+    /// cuts, a mutable access to its cells withdraws the proof, and a cell then cut is found; a
+    /// map built with a cut is never proved free.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a failed fixture is a failed test")]
+    fn the_cut_summary_never_hides_a_cut() {
+        let mut map = GameMap::new(3, 3, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: 3x3 is a valid map size");
+        assert!(map.proved_cut_free());
+        let built = block_map(RUN_CELL, None);
+        assert!(!built.proved_cut_free(), "edited through cell_mut");
+        for (j, row) in (0_u32..).zip(RUN_CELL) {
+            for (i, level) in (0_u32..).zip(row) {
+                let level = u8::try_from(level).expect("invariant: RUN_CELL is ground");
+                map.cell_mut(i, j)
+                    .expect("invariant: on the 3x3 map")
+                    .cliff_level = CliffLevel(level);
+            }
+        }
+        assert!(!map.proved_cut_free());
+        assert!(
+            map.diagonal_cut(1, 1).is_some(),
+            "the edited step cell is cut"
+        );
+        let rebuilt = GameMap::from_cells(3, 3, map.cells().to_vec(), Vec::new(), Vec::new())
+            .expect("invariant: the cells fill the 3x3 map");
+        assert!(
+            !rebuilt.proved_cut_free(),
+            "a map built with a cut is never proved free"
+        );
+        assert_eq!(rebuilt.diagonal_cut(1, 1), map.diagonal_cut(1, 1));
     }
 
     /// No cell at level 0 is cut: on every block round a level-0 centre whose other cells take
