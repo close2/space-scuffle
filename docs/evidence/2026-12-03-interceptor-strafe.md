@@ -338,3 +338,15 @@ instruments were re-run once on the merged base:
 - **`cargo gate quick`** on `ec0326c6`: GREEN (`logs/gate-quick-1.log`).
 - Throughput was not re-measured: the merge brought no change to the strafe or the hangar phase, and §6's pair was
   measured in one session as §4.7 asks.
+
+### 8. After merging `main` `e20a8b30` (`235f4ec6`; diagonal walkability WP2 at schema 66)
+
+The merge took `main`'s schema 66 (the map's diagonal cuts) under WP-I1's 67; the goldens were re-recorded on
+`main`'s lists and `DEFAULT_SANDBOX_CHECKSUM` is `17_655_688_719_100_597_720`.
+
+- **Latent proof** (`scripts/goldens.sh nlatent66 235f4ec6 scripts/unhash66.py`, `UNHASH_BASE=e20a8b30`: schema 66,
+  both fields unhashed, `main`'s goldens and sandbox `6_997_287_039_720_618_011`): **8 of 8** plus the sandbox.
+- **Schema 67**: `scripts/goldens.sh nhead67 235f4ec6`: **8 of 8** plus the sandbox.
+- **`cargo gate quick`** on `235f4ec6`: GREEN (`logs/gate-quick-2.log`).
+- **Worlds**: `main` `e20a8b30` (`world-nbase/`) against `235f4ec6` (`world-nhead/`), 555 files each: **0 differing**;
+  both matrix logs read "1220 runs: expectation failures 2 on the seeds of record, 25 over all seeds".
