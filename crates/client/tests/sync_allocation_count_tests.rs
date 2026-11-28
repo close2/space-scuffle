@@ -1268,6 +1268,7 @@ fn send_splash(
                 duration_secs: Some(flight),
                 source: source.0,
                 ends,
+                bend: None,
             },
         ));
         events.send(client::CombatVisualEvent(

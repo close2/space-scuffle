@@ -859,6 +859,7 @@ fn test_all_combat_vfx_entities_despawn_after_lifetime() -> Result<(), Box<dyn s
                 duration_secs: Some(1.2),
                 source: sim_types::EffectSource::default(),
                 ends: None,
+                bend: None,
             },
         ));
         events.send(client::vfx::CombatVisualEvent(

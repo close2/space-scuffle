@@ -55,7 +55,20 @@ pub struct WorldLine {
     /// line's spacing); instances placed at a point the viewer does not see are not drawn
     /// (plan Amendment 2, R6). [`WorldLine::whole`] sets every bit.
     pub seen: u64,
+    /// The control point of a bent line, a quadratic Bézier curve from `from` to `to` pulled
+    /// towards it ([`WorldLine::bent`]: a thrown missile's travel, plan
+    /// `2026-11-27-missile-throws-and-escorts` D-6); `None` for a straight line, as every other
+    /// line is.
+    pub control: Option<Vec3>,
 }
+
+/// Segments [`WorldLine::path_length`] sums along a bent line: the curve of a thrown missile
+/// turns by less than a half turn, so sixteen chords are within a few thousandths of its length.
+const BENT_SEGMENTS: u16 = 16;
+
+/// Least share of a bent line's length either leg must have: a bend closer to an end than this
+/// is no bend (the curve through it would swing wide of both points).
+const BENT_MIN_SHARE: f32 = 0.02;
 
 impl WorldLine {
     /// A line whose every search point is seen: no fog, or a viewer who sees all of it.
@@ -65,7 +78,80 @@ impl WorldLine {
             from,
             to,
             seen: u64::MAX,
+            control: None,
         }
+    }
+
+    /// A line from `from` to `to` bent through `through`, seen whole: the quadratic Bézier
+    /// curve that passes through `through` at parameter `s`, the share of the first leg in the
+    /// two legs' lengths, so its control point is
+    /// `(through − (1 − s)² from − s² to) / (2 s (1 − s))`. A bend within [`BENT_MIN_SHARE`] of
+    /// an end, or a line of no length, is [`WorldLine::whole`].
+    #[must_use]
+    pub fn bent(from: Vec3, through: Vec3, to: Vec3) -> Self {
+        let (first, second) = (from.distance(through), through.distance(to));
+        let total = first + second;
+        let share = if total > f32::EPSILON {
+            first / total
+        } else {
+            0.0
+        };
+        if !(BENT_MIN_SHARE..=1.0 - BENT_MIN_SHARE).contains(&share) {
+            return Self::whole(from, to);
+        }
+        let rest = 1.0 - share;
+        let control =
+            (through - from * (rest * rest) - to * (share * share)) / (2.0 * share * rest);
+        Self {
+            control: Some(control),
+            ..Self::whole(from, to)
+        }
+    }
+
+    /// The point at parameter `t` (0 at `from`, 1 at `to`) less `from`: `(to − from) × t` on a
+    /// straight line, `2 t (1 − t) (control − from) + t² (to − from)` on a bent one.
+    #[must_use]
+    pub fn offset_at(&self, t: f32) -> Vec3 {
+        match self.control {
+            None => (self.to - self.from) * t,
+            Some(control) => {
+                (control - self.from) * (2.0 * t * (1.0 - t)) + (self.to - self.from) * (t * t)
+            }
+        }
+    }
+
+    /// The point at parameter `t`: `from` plus [`WorldLine::offset_at`].
+    #[must_use]
+    pub fn point_at(&self, t: f32) -> Vec3 {
+        self.from + self.offset_at(t)
+    }
+
+    /// The unit direction of travel at parameter `t`: the chord's on a straight line (zero for
+    /// a line of no length), the curve's tangent on a bent one.
+    #[must_use]
+    pub fn direction_at(&self, t: f32) -> Vec3 {
+        match self.control {
+            None => (self.to - self.from).normalize_or_zero(),
+            Some(control) => {
+                ((control - self.from) * (1.0 - t) + (self.to - control) * t).normalize_or_zero()
+            }
+        }
+    }
+
+    /// The length of the path, world units: the chord's on a straight line, the sum of
+    /// [`BENT_SEGMENTS`] chords of the curve on a bent one (no allocation).
+    #[must_use]
+    pub fn path_length(&self) -> f32 {
+        if self.control.is_none() {
+            return self.from.distance(self.to);
+        }
+        let step = 1.0 / f32::from(BENT_SEGMENTS);
+        (1..=BENT_SEGMENTS)
+            .map(|k| {
+                let t = f32::from(k) * step;
+                self.point_at(t).distance(self.point_at(t - step))
+            })
+            .sum()
     }
 
     /// Whether the viewer sees search point `point`. Points from the 64th on share its bit.
@@ -623,5 +709,51 @@ mod tests {
             Vec3::ZERO
         );
         assert_eq!(place(&placement, 0, 7, &bound, None).offset, Vec3::ZERO);
+    }
+
+    /// T-14 (plan `2026-11-27-missile-throws-and-escorts` D-6): a bent line passes through its
+    /// start, its bend and its end at parameters 0, the bend's share of the two legs' lengths,
+    /// and 1; it is longer than its chord; its direction at either end points along its legs.
+    #[test]
+    fn a_bent_line_passes_through_its_bend() {
+        let (from, through, to) = (
+            Vec3::new(1.0, 0.5, 2.0),
+            Vec3::new(3.0, 1.5, 5.0),
+            Vec3::new(9.0, 0.5, 2.0),
+        );
+        let line = WorldLine::bent(from, through, to);
+        assert!(line.control.is_some(), "{line:?}");
+        let share = from.distance(through) / (from.distance(through) + through.distance(to));
+        for (t, want) in [(0.0, from), (share, through), (1.0, to)] {
+            assert!(
+                line.point_at(t).distance(want) < 1e-4,
+                "{t}: {:?} against {want:?}",
+                line.point_at(t)
+            );
+        }
+        assert!(line.path_length() > from.distance(to));
+        assert!(line.direction_at(0.0).dot((through - from).normalize()) > 0.5);
+        assert!(line.direction_at(1.0).dot((to - through).normalize()) > 0.5);
+    }
+
+    /// T-14: a straight line's point, direction and length are today's expressions exactly
+    /// (`(to − from) × t`, the chord's direction, the chord's length), and a bend on an end or a
+    /// line of no length is no bend.
+    #[test]
+    fn a_straight_line_reads_as_before_and_a_degenerate_bend_is_straight() {
+        let (from, to) = (Vec3::new(1.5, 0.5, 5.5), Vec3::new(9.25, 0.75, 3.5));
+        let line = WorldLine::whole(from, to);
+        for t in [0.0, 0.3, 0.71, 1.0] {
+            assert_eq!(line.offset_at(t), (to - from) * t);
+            assert_eq!(line.point_at(t), from + (to - from) * t);
+            assert_eq!(line.direction_at(t), (to - from).normalize_or_zero());
+        }
+        assert_eq!(line.path_length(), from.distance(to));
+        assert_eq!(WorldLine::bent(from, from, to), WorldLine::whole(from, to));
+        assert_eq!(WorldLine::bent(from, to, to), WorldLine::whole(from, to));
+        assert_eq!(
+            WorldLine::bent(from, from, from),
+            WorldLine::whole(from, from)
+        );
     }
 }

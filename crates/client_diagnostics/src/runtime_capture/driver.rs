@@ -1439,6 +1439,7 @@ mod tests {
                 duration_secs: None,
                 source: sim_types::EffectSource::default(),
                 ends: None,
+                bend: None,
             },
             victim,
             source
