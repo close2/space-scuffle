@@ -562,8 +562,13 @@
 // throws and turn rates encoded; with the schema at 64 and the fields unhashed every checkpoint reproduced.
 // Behaviour: none (no throw row releases in these worlds). Proved on native debug and release and wasm32-wasip1
 // release and debug, each in a fresh target directory.
-// Re-recorded for plan 2026-12-03-movement-work-on-solver WP-I1 (checksum schema 65 -> 67, provisional,
-// the next free at merge): each unit's strafe exit and each weapon's strafe encoded; with the schema at 65
+// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability WP2 (checksum schema 65 -> 66, provisional, the next
+// free at merge): the checksum also encodes the map's diagonal cuts (empty on this map), so every checkpoint
+// changed. No behaviour did: with the section left out at schema 65, both fixtures reproduce as recorded for plan
+// 2026-11-27-missile-throws-and-escorts WP1. Proved on native debug and release and wasm32-wasip1 release and
+// debug.
+// Re-recorded for plan 2026-12-03-movement-work-on-solver WP-I1 (checksum schema 66 -> 67, provisional,
+// the next free at merge): each unit's strafe exit and each weapon's strafe encoded; with the schema at 66
 // and both fields unhashed every checkpoint reproduced. Behaviour: none in these worlds (no hangar unit, so no
 // strafing member and no leash). Proved on native debug and release and wasm32-wasip1 release and debug.
 (
@@ -593,25 +598,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x5e5ad40b7ebec353,
-        0x4c7538c212c78b6e,
-        0x0cf8539b411ade83,
-        0xf29fe04c7a8ea423,
-        0xcce1305586c577d0,
-        0x067e86084ca8a5f5,
-        0x9a2740aa0464d72c,
-        0xc67829e1310924c4,
-        0xa8e26f92a3535982,
-        0x0af2c6ef494f1007,
-        0x1624e60fd69c4734,
-        0xfcd7138f9b4a6037,
-        0x1d8f0bf6fadbee6b,
-        0x19c756070d4fb88f,
-        0x9d17274e8201e32b,
-        0x79167092674e4251,
-        0x647ea026a9cd6fbd,
-        0xc9d65899a0fda7aa,
-        0x2e87010eb636c151,
-        0x1e9af4d8634641af,
+        0x8cfdc6f403a25fe7,
+        0xfad85ca325582b8a,
+        0x68aca0480bcf4451,
+        0xa7e76a355d9ca55f,
+        0xf36644671fb72f81,
+        0xcd39083613f25a2e,
+        0x16ec5c08fef35969,
+        0x7257ebe39391156c,
+        0x15a1d1186efe345a,
+        0x84114e7397b30b00,
+        0x322c325f02cb6fa4,
+        0xdce26fe74b6efd41,
+        0x55dc2b9d470f8547,
+        0x7438de96843ca1ee,
+        0xe22161f9747cac27,
+        0xdc6702e3fd79f781,
+        0xf71ad0cd522a9f89,
+        0x94ac6c04243e9b2e,
+        0x9e8f4c5ceae0b043,
+        0x243aa1e7413897bf,
     ],
 )

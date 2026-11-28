@@ -1379,8 +1379,8 @@ mod tests {
     }
 
     /// Plan `2026-12-03-movement-work-on-solver` WP-I1: the schema the strafe exit and the
-    /// weapon's strafe are hashed under, after the missile throws (65) and diagonal walkability
-    /// WP2 (66). The number is provisional, the next free at merge.
+    /// weapon's strafe are hashed under, after the map's diagonal cuts (66, plan
+    /// `2026-12-02-diagonal-cliff-walkability` WP2). The number is provisional, the next free at merge.
     #[test]
     fn the_schema_is_67() {
         assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 67);

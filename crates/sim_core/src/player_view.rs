@@ -409,9 +409,12 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
         BuildRejection::OutOfBounds
         | BuildRejection::Blocked(PlacementFailureReason::OutOfBounds) => SiteRefusal::OutOfBounds,
         // Walkable ground is a condition of buildable ground (plan
-        // `2026-11-18-contour-footprints` D-5); the viewer hears one reason for both.
+        // `2026-11-18-contour-footprints` D-5), and a diagonal cliff's cut cell is neither (plan
+        // `2026-12-02-diagonal-cliff-walkability` D-6); the viewer hears one reason for all.
         BuildRejection::Blocked(
-            PlacementFailureReason::UnbuildableTerrain | PlacementFailureReason::UnpathableTerrain,
+            PlacementFailureReason::UnbuildableTerrain
+            | PlacementFailureReason::UnpathableTerrain
+            | PlacementFailureReason::DiagonalCliff,
         ) => SiteRefusal::UnbuildableTerrain,
         BuildRejection::Blocked(PlacementFailureReason::CliffLevelMismatch) => {
             SiteRefusal::CliffLevelMismatch

@@ -26,8 +26,8 @@
 //! - **T-P1** (`buildings_and_nodes_refuse_cut_cells`): building placement, resource placement
 //!   and map validation refuse a footprint on a cut cell.
 //!
-//! Tests that need the clip are `#[ignore]`d with the work package that lands it (WP2): they were
-//! written red first (WP0) and their red outputs are in the plan's evidence file, §2.
+//! The tests that need the clip were written red first (WP0), `#[ignore]`d until the clip landed
+//! (WP2); their red outputs on `main` are in the plan's evidence file, §2.
 //!
 //! # Records
 //! The guards compare against files recorded on `main`'s behaviour. Setting
@@ -171,11 +171,19 @@ where
         println!("recorded {}", path.display());
         return;
     }
+    let recorded: T = load_record(name);
+    assert_eq!(&recorded, value, "{name} differs from main's record");
+}
+
+/// The record `name` under `tests/fixtures/`.
+fn load_record<T>(name: &str) -> T
+where
+    T: for<'de> Deserialize<'de>,
+{
+    let path = record_path(name);
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("the record {} must read: {e}", path.display()));
-    let recorded: T = ron::from_str(&text)
-        .unwrap_or_else(|e| panic!("the record {} must parse: {e}", path.display()));
-    assert_eq!(&recorded, value, "{name} differs from main's record");
+    ron::from_str(&text).unwrap_or_else(|e| panic!("the record {} must parse: {e}", path.display()))
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -289,13 +297,11 @@ fn assert_no_disc_beyond_the_foot(name: &str, map: &GameMap) {
 }
 
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until the mesh walls each cut's foot"]
 fn no_disc_stands_beyond_the_foot_diagonal_fixture() {
     assert_no_disc_beyond_the_foot("diagonal_fixture", &diagonal_fixture());
 }
 
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until the mesh walls each cut's foot"]
 fn no_disc_stands_beyond_the_foot_showcase_canyon() {
     assert_no_disc_beyond_the_foot("showcase_canyon", &showcase_canyon());
 }
@@ -341,19 +347,21 @@ fn sample_cells(map: &GameMap) -> Vec<(u32, u32)> {
     cells.into_iter().map(|(y, x)| (x, y)).collect()
 }
 
-/// The reachability classes of one map and radius: sample `k` is in class `classes[k]`.
+/// The reachability classes of one map and radius: sample `k` is in class `classes[k]`, and the
+/// disc fits at it when `fits[k]` ([`disc_fits`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct ReachabilityRecord {
     map: String,
     radius_raw: i64,
     cells: Vec<(u32, u32)>,
     classes: Vec<u32>,
+    fits: Vec<bool>,
 }
 
-/// T-W2's classes on `map` for radius `r`, and every funnel route found on the way. Routes from a
-/// sample to an earlier class's representative decide its class: for one radius, reachability
-/// between points where the disc fits is an equivalence, so the classes determine whether a route
-/// exists between every pair of samples.
+/// T-W2's classes on `map` for radius `r`, and every funnel route found on the way. Funnel routes
+/// from a sample to an earlier class's representative decide its class: for one radius,
+/// reachability between points where the disc fits is an equivalence, so the classes determine
+/// whether a route exists between every pair of samples.
 fn reachability(
     name: &str,
     map: &GameMap,
@@ -363,21 +371,26 @@ fn reachability(
     let cells = sample_cells(map);
     let mut representatives: Vec<SimVec2> = Vec::new();
     let mut classes = Vec::with_capacity(cells.len());
+    let mut fits = Vec::with_capacity(cells.len());
     let mut routes = Vec::new();
     for &(x, y) in &cells {
         let p = sample_point(map, x, y, r);
+        fits.push(disc_fits(map, pathfinder, p, r));
         let mut class = None;
         for (k, &rep) in representatives.iter().enumerate() {
             let req = request(p, rep, r);
             let fallbacks = pathfinder.mesh_funnel_fallbacks();
+            // A portal-midpoint fallback (B-141: kept by design for wedged starts and exact
+            // diagonal pinches) makes no claim about its legs, so only a funnel route joins a
+            // class: a fallback through a pinch narrower than the disc is no route a body can
+            // walk, and joining by it would make the classes depend on the order of the
+            // representatives (evidence of plan `2026-12-02-diagonal-cliff-walkability`, WP2).
             if let Ok(route) = pathfinder.find_path_with_vision(map, &req) {
-                // A portal-midpoint fallback (B-141: kept by design for wedged starts and exact
-                // diagonal pinches) makes no claim about its legs; only funnel routes are kept.
                 if pathfinder.mesh_funnel_fallbacks() == fallbacks {
                     routes.push(route.waypoints);
+                    class = Some(k);
+                    break;
                 }
-                class = Some(k);
-                break;
             }
         }
         let class = class.unwrap_or_else(|| {
@@ -392,27 +405,133 @@ fn reachability(
             radius_raw: r.raw(),
             cells,
             classes,
+            fits,
         },
         routes,
     )
 }
 
-/// T-W2 on `map`: the reachability classes of every radius equal the record.
+/// Whether the open disc of radius `r` round `p` meets some cut's open outer triangle `T(X)`:
+/// `p` lies in it, or nearer than `r` to one of its three sides.
+fn disc_meets_an_outer_triangle(map: &GameMap, p: SimVec2, r: SimScalar) -> bool {
+    let (q, r) = (to_f64(p), f64::from(r.to_f32()));
+    independent_cuts(map).iter().any(|cut| {
+        let c = to_f64(diagonal::low_corner(cut));
+        let (dx, dy) = (f64::from(cut.dir.0), f64::from(cut.dir.1));
+        let (p1, p2) = ((c.0, c.1 - dy), (c.0 - dx, c.1));
+        in_outer_triangle(cut, p)
+            || [(p1, p2), (p2, c), (c, p1)]
+                .into_iter()
+                .any(|side| segment_distance(q, side) < r)
+    })
+}
+
+/// Whether a disc of radius `r` fits at `p`: no wall within `r`, and the segment predicate lets
+/// it stand.
+fn disc_fits(map: &GameMap, pathfinder: &mut Pathfinder, p: SimVec2, r: SimScalar) -> bool {
+    let req = request(p, p, r);
+    pathfinder.wall_contact(map, &req, p).is_none()
+        && pathfinder.segment_is_passable(map, &req, p, p)
+}
+
+/// T-W2 on `map`: between every two samples whose disc fits, now and on `main`, a route exists
+/// exactly when the record says one existed on `main` (the classes are an equivalence between
+/// points where the disc fits; a sample where it does not fit joins a class only through a route
+/// to a representative where it does).
+///
+/// A sample whose disc fitted on `main` and no longer fits must have stood by reaching into an
+/// outer triangle, the ground the clip removes (plan D-2), so its routes go with that ground: a
+/// three-cell diagonal band is `√2` wide behind its two feet, narrower than a disc of radius
+/// `0.75`, and was wider only through the triangles. Such samples are counted and printed, and
+/// each must overlap some outer triangle; a sample whose disc fits now and did not on `main`
+/// fails. In record mode the record is written as it is.
 fn assert_no_route_lost(name: &str, map: &GameMap) {
     let mut pathfinder = Pathfinder::new(map);
     let records: Vec<ReachabilityRecord> = radii()
         .into_iter()
         .map(|r| reachability(name, map, &mut pathfinder, r).0)
         .collect();
-    for record in &records {
+    let file = format!("diagonal_reachability_{name}.ron");
+    if std::env::var_os(RECORD_ENV).is_some() {
+        compare_or_record(&file, &records);
+        return;
+    }
+    let recorded: Vec<ReachabilityRecord> = load_record(&file);
+    assert_eq!(
+        recorded.len(),
+        records.len(),
+        "{file}: one record per radius"
+    );
+    let mut failures = Vec::new();
+    for (main, now) in recorded.iter().zip(&records) {
+        assert_eq!(
+            (main.radius_raw, &main.cells),
+            (now.radius_raw, &now.cells),
+            "{file}: the same radius and samples"
+        );
+        let r = SimScalar::from_raw(now.radius_raw);
+        let n = now.cells.len();
+        let mut clipped = 0_usize;
+        for (k, &(x, y)) in now.cells.iter().enumerate() {
+            match (main.fits[k], now.fits[k]) {
+                (true, false) => {
+                    clipped += 1;
+                    if !disc_meets_an_outer_triangle(map, sample_point(map, x, y, r), r) {
+                        failures.push(format!(
+                            "{name} r {}: the disc at {:?} no longer fits, though it reaches no \
+                             outer triangle",
+                            r.to_f32(),
+                            (x, y)
+                        ));
+                    }
+                }
+                (false, true) => failures.push(format!(
+                    "{name} r {}: the disc at {:?} fits now and did not on main",
+                    r.to_f32(),
+                    (x, y)
+                )),
+                _ => {}
+            }
+        }
+        let fits_on_both = |k: usize| main.fits[k] && now.fits[k];
+        for i in 0..n {
+            for j in i + 1..n {
+                let (was, is) = (
+                    main.classes[i] == main.classes[j],
+                    now.classes[i] == now.classes[j],
+                );
+                if fits_on_both(i) && fits_on_both(j) && was != is {
+                    failures.push(format!(
+                        "{name} r {}: {:?} and {:?} {} a route",
+                        r.to_f32(),
+                        now.cells[i],
+                        now.cells[j],
+                        if was { "lost" } else { "gained" }
+                    ));
+                }
+            }
+        }
         println!(
-            "{name} r {}: {} samples in {} classes",
-            SimScalar::from_raw(record.radius_raw).to_f32(),
-            record.cells.len(),
-            record.classes.iter().max().map_or(0, |m| m + 1)
+            "{name} r {}: {} samples in {} classes, {} where the disc fits on both; {} whose disc \
+             the clip unseated",
+            r.to_f32(),
+            n,
+            now.classes.iter().max().map_or(0, |m| m + 1),
+            (0..n).filter(|&k| fits_on_both(k)).count(),
+            clipped
         );
     }
-    compare_or_record(&format!("diagonal_reachability_{name}.ron"), &records);
+    assert!(
+        failures.is_empty(),
+        "{} pairs differ from main's record, e.g.:\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(12)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
 }
 
 #[test]
@@ -430,7 +549,6 @@ fn no_route_lost_across_diagonals_showcase_canyon() {
 /// reachable point to a goal inside `T(X)`, from the cell behind the cut on its level, is no
 /// point of the cut cell closer than the radius to the foot.
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until the mesh walls each cut's foot"]
 fn routes_and_contact_agree_on_the_clip() {
     let mut failures = Vec::new();
     for (name, map) in [
@@ -521,13 +639,15 @@ fn routes_and_contact_agree_on_the_clip() {
 }
 
 /// A cell behind cut `cut` on its level: the first of `X − (dx, 0)`, `X − (0, dy)` and
-/// `X − (dx, dy)` whose level is `X`'s and which is usable.
+/// `X − (dx, dy)` whose level is `X`'s, which is usable and which has no cut of its own (a cut
+/// cell's centre lies on its foot, on the boundary of the walkable set, so it is no start).
 fn behind_cell(map: &GameMap, cut: &DiagonalCut) -> Option<(u32, u32)> {
     let (x, y) = (i64::from(cut.cell.0), i64::from(cut.cell.1));
     let (dx, dy) = (i64::from(cut.dir.0), i64::from(cut.dir.1));
     [(x - dx, y), (x, y - dy), (x - dx, y - dy)]
         .into_iter()
         .filter(|&(i, j)| usable(map, i, j))
+        .filter(|&(i, j)| independent_cut_of(map, i as u32, j as u32).is_none())
         .map(|(i, j)| (i as u32, j as u32))
         .find(|&(i, j)| {
             map.cell(i, j)
@@ -555,7 +675,6 @@ fn foot_in_lattice(cut: &DiagonalCut) -> [(i32, i32); 2] {
 /// blocked, and every other triangle carries the label of `main`'s rule for its centroid cell
 /// (pathfinding plan D-2: open where the cell's terrain is usable, its level and ramp).
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until the mesh walls each cut's foot"]
 fn the_foot_is_a_wall_and_beyond_is_blocked() {
     let map = diagonal_fixture();
     let mesh = NavMesh::build(&map).expect("the fixture builds a mesh");
@@ -739,7 +858,6 @@ fn legal_points(map: &GameMap, cut: &DiagonalCut) -> Vec<SimVec2> {
 /// T-T1: a segment that ends in `T(X)` is not connected; between legal points the predicate
 /// answers as on `main` (L-1), by the record.
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until the traversal predicate tests its endpoints"]
 fn segments_ending_beyond_the_foot_are_not_connected() {
     let mut failures = Vec::new();
     for (name, map) in [
@@ -823,7 +941,6 @@ fn segments_between_legal_points_answer_as_on_main() {
 /// T-P1: a building footprint covering a cut cell, a resource node on one, and a watchtower moved
 /// onto one in a shipped map's document are all refused.
 #[test]
-#[ignore = "diagonal-walk WP2 (B-251): red until placement refuses cut cells"]
 fn buildings_and_nodes_refuse_cut_cells() {
     let mut failures = Vec::new();
     let map = diagonal_fixture();

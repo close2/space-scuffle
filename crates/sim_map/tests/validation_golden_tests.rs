@@ -113,7 +113,12 @@ const PATH_SEED: u64 = 0x0009_2a7e_45ee_d500;
 /// (+1.48 %), and the wedged (26.75, 25.5) -> (54.5, 18.5), r 1.0, 30.972 -> 32.416 (+4.66 %),
 /// both the visit cap's choice under the new order (B-154). None starts to fall back. The new
 /// value is the same in native debug and release and in `wasm32-wasip1` release and debug.
-const CONTOUR_PATH_GOLDEN: u64 = 0x30cd_bf6a_3de1_a900;
+///
+/// Re-recorded for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0x30cd_bf6a_3de1_a900`): routes on
+/// `showcase_canyon` meet its diagonal cuts' walls. The digest of the `default_arena` half of the
+/// corpus, printed per map by the measurement tree, is unchanged (`0x1ef4_5821_1ccd_628d`); the
+/// corpus's cornered paths go from 256 to 255 and its failures from 141 to 142, all on the canyon.
+const CONTOUR_PATH_GOLDEN: u64 = 0xd9c6_d0fd_244d_d2b0;
 /// Documents at the head of the validation corpus: both shipped maps, the short grid and the
 /// walled arena.
 const FIXED_DOCUMENTS: usize = 4;
@@ -204,7 +209,12 @@ const DECODE_GOLDEN: u64 = 0x8aa3_3f5e_c0af_266e;
 /// gets longer, (17.5, 6.5) -> (18.25, 54.5), r 1.0, fitting, 58.471 -> 58.611 (+0.24 %), the
 /// visit cap's choice under the new order (B-154). No fallback changes (3, all wedged starts).
 /// The new value is the same in native debug and release and in `wasm32-wasip1` release and debug.
-const PATH_GOLDEN: u64 = 0xf322_b17b_9841_7b5e;
+///
+/// Re-recorded for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0xf322_b17b_9841_7b5e`): routes on
+/// `showcase_canyon` meet its diagonal cuts' walls. The digest of the `default_arena` half of the
+/// corpus, printed per map by the measurement tree, is unchanged (`0x9e48_1e0b_f0b6_cfeb`); the
+/// corpus's cornered paths go from 167 to 166 and its failures from 199 to 200, all on the canyon.
+const PATH_GOLDEN: u64 = 0x5ecd_7578_fc4e_fece;
 
 /// Builds the validation corpus: both shipped maps, then the seeded mutations.
 fn document_corpus() -> Vec<MapDocument> {
