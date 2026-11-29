@@ -1180,6 +1180,8 @@ fn the_anytime_loop_runs_to_the_incumbent() -> Result<(), MapError> {
 /// Plan `2026-11-20-tastar-budget` D-3: per-cell contours layout 58 q 13 (the partial-knowledge
 /// funnel's accepted residual) has a channel with a legal pull, so it does not fall back to the
 /// portal midpoints. On `main` no pull of the channel TA* returns is legal, and it falls back.
+/// Restated with plan `2026-11-19-partial-knowledge-funnel` Amendment 3, test-only: 50.403 →
+/// 48.591, a shorter legal route (a clamped point no longer kinks the arc it lies on).
 #[test]
 fn a_legal_channel_is_sought_before_the_midpoints() -> Result<(), MapError> {
     let (_, route) = b149_case(
@@ -1188,8 +1190,8 @@ fn a_legal_channel_is_sought_before_the_midpoints() -> Result<(), MapError> {
     )?;
     assert!(!route.fallback, "{route:?}");
     assert!(
-        within_a_thousandth(route.total_length, 50.403),
-        "length {} is not 50.403: {route:?}",
+        within_a_thousandth(route.total_length, 48.591),
+        "length {} is not 48.591: {route:?}",
         route.total_length.to_f32()
     );
     Ok(())
