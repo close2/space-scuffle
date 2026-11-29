@@ -14,6 +14,8 @@
 //! - G-5: a bounce's strike takes the struck unit's armour.
 //! - G-6: a missile whose target dies in flight lands on the point it flew to and bounces
 //!   from there.
+//! - G-7: the shipped bounce rows carry the 5.0.14 glaive's values (found by property, not by
+//!   name).
 //!
 //! # How it fits
 //! The rule lives in `combat_resolution/bounce.rs`; this file plays it through the public API.
@@ -379,4 +381,44 @@ fn b20_a_missile_that_lost_its_target_bounces_from_its_landing_point() {
         }),
     );
     assert_eq!(others, vec![damage(FIRST)]);
+}
+/// G-7: every shipped bounce chain carries the 5.0.14 glaive's values: a search of 3
+/// (`GlaiveWurmE1`, `GlaiveWurmE2` `AreaArray Radius 3`, `liberty` EffectData:2194–2220), then 3
+/// and 1 damage (`GlaiveWurmU2`, `GlaiveWurmU3` `Amount`, :2232–2241) gaining 0.333 and 0.111
+/// per level (`liberty` UpgradeData:671–672), on a weapon of 9 (`GlaiveWurmU1`, :2227–2231)
+/// gaining 1 (:670); and at least one shipped weapon bounces.
+#[test]
+fn b20_the_shipped_chains_are_the_glaives() {
+    let world = world();
+    let weapons: Vec<&WeaponSpec> = world
+        .catalog
+        .archetypes()
+        .flat_map(|arch| [&arch.weapon, &arch.ground_weapon, &arch.air_weapon])
+        .flatten()
+        .filter(|weapon| weapon.bounce.is_some())
+        .collect();
+    assert!(!weapons.is_empty(), "a shipped weapon bounces");
+    let close = |a: SimScalar, b: f32| (a.to_f32() - b).abs() < 1e-4;
+    for weapon in weapons {
+        let bounce = weapon.bounce.as_ref().expect("filtered");
+        assert!(close(bounce.search_radius, 3.0), "{}", weapon.name);
+        let steps: Vec<(f32, f32)> = bounce
+            .steps
+            .iter()
+            .map(|step| (step.damage.to_f32(), step.upgrade_per_level.to_f32()))
+            .collect();
+        assert_eq!(steps.len(), 2, "{}: {steps:?}", weapon.name);
+        assert!(
+            close(bounce.steps[0].damage, 3.0) && close(bounce.steps[0].upgrade_per_level, 0.333),
+            "{}: {steps:?}",
+            weapon.name
+        );
+        assert!(
+            close(bounce.steps[1].damage, 1.0) && close(bounce.steps[1].upgrade_per_level, 0.111),
+            "{}: {steps:?}",
+            weapon.name
+        );
+        assert!(close(weapon.base_damage, 9.0) && close(weapon.upgrade_bonus_per_level, 1.0));
+        assert!(weapon.splash.is_none() && weapon.projectile_speed.is_some());
+    }
 }
