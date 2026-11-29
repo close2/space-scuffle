@@ -620,17 +620,11 @@ impl BarrierState {
 
 /// Authoritative simulation entity state for a single unit or building dome.
 // PERFORMANCE RATIONALE:
-// Why: Every hot loop that looks an entity up in `SimWorld::entities`, a `BTreeMap<EntityId,
-//      Entity>`, inlines the map's linear key search, and the code LLVM gives that loop depends
-//      on the entity's size: with a size of 8 modulo 16 it walks the value slot with extra
-//      induction variables, 13 instructions a key instead of 10. Target acquisition's candidate
-//      scan alone then cost 15.7 % more on the 64x64, 400-unit benchmark row (plan
-//      `2026-12-03-movement-work-on-solver` WP-I1, evidence `2026-12-03-interceptor-strafe` §9:
-//      sizes 1,120, 1,136 and 1,152 bytes give the short loop, 1,128 and 1,144 the long one).
-// What: The entity is aligned to 16 bytes, so its size is always a multiple of 16 whatever
-//       fields are added.
-// Trade-off: Up to 8 bytes of padding per entity; layout only, so no state, order or checksum
-//            changes.
+// Why: Hot loops inline `SimWorld::entities`' BTreeMap key search, and at an entity size of 8
+//      modulo 16 LLVM gives it 13 instructions a key instead of 10 (+3.2 % on the 400-unit row).
+// What: The entity is aligned to 16 bytes, so its size stays a multiple of 16 as fields are
+//       added (plan `2026-12-03-movement-work-on-solver` WP-I1, evidence §9).
+// Trade-off: Up to 8 bytes of padding per entity; layout only, no state or checksum change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
 #[repr(align(16))]
