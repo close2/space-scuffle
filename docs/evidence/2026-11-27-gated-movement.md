@@ -957,3 +957,54 @@ H-2 pair 0; clashes as in §11.3 (attackers moved 53,814 and 23,783). Battle 40 
 Against §11.6's head: within ±0.005 % except the canyon (S −1.01 %, R −0.19 %, L +0.87 %, G −0.66 %). The load never
 fell below 8 during the window, so no ticks per second is of record; by instructions the canyon under R projects to
 about 54.9 ticks/s from WP0b's 55 (measured under load 16: 54, 49, 54).
+
+## 13. WP-H3: D-SHOVE-E per harness scene, the base on `main` (2026-11-29)
+
+Recorded by WP-H3's implementation agent (plan `2026-12-03-movement-work-on-solver` Amendment 5, A5.3). **Tree:**
+branch `harness-h3` `73db3e8d`, `main` `16230b68` plus WP-H3 (`sim_fixtures` only). **Pipeline:** `Solver`, the
+shipped catalog.
+
+**What was built.** The known-answer row (`KnownRow`) of the eight families of this plan gains a last column,
+`shove_e`: D-SHOVE-E of both sides summed over the scene, world units. Per unit (player 0 or 1) and tick it is
+`shove_e_of` of the unit's tick-start state (proposed no motion, not holding) and its displacement, over the
+offsets from every enemy body that touched it at the tick's start. Touching is the matrix meter's rule, now one
+function both meters call (`ContactBody::enemy_offset`: classes touch, centre distance at most the radius sum plus
+1/64). Unlike `enemy_moved_ticks` (H-2, owner 1 only) it sees both sides. The older families keep their columns,
+and a table written before the column parses and reads it as 0.
+
+**Red first.** `shove_e_counts_an_enemy_correction_and_not_a_friend_press` (`harness_tests.rs`) puts a friend,
+a standing unit and an enemy in contact along x. The friend's press of 0.125 toward the enemy counts 0, and the
+correction of 0.125 away from the enemy counts 0.125. Before the counting was wired it failed ("an enemy correction
+counted 0"; `~/scratch/harness-h3/red-first.log`).
+
+**No world moves.** Release binaries of `main` `16230b68` and of the branch, seeds 1 to 1,000 of every family
+and the 24-seed matrix, under the gate lock (`~/scratch/harness-h3/measure.sh`):
+- every harness CSV is identical to `main`'s outside the new last column;
+- `matrix.csv` and `matrix.md` are byte-identical, so moving the touching rule into `ContactBody` changes no
+  matrix figure: D-SHOVE-E stays 359.6738 over 1,464 runs, 164 of them above 0, as in Amendment 5 A5.4.
+
+**The base** (seeds 1 to 1,000; scene means with a 95 % bootstrap interval, 2,000 resamples, seed 7;
+`~/scratch/harness-h3/head/summary.md`, script `summary.py` beside it):
+
+| Family | `shove_e` sum (world units) | per scene (95 %) | scenes > 0 | largest scene | `enemy_moved_ticks` (per scene) | scenes > 0 | `enemy_moved_max` |
+|---|---|---|---|---|---|---|---|
+| hold-line | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| enemy-press | 14,647.4499 | 14.6474 (13.0640 to 16.1744) | 344 | 122.9502 | 116,921 (116.92) | 345 | 3.9363 |
+| deep-queue | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| wedge | 154.0754 | 0.1541 (0.1424 to 0.1670) | 514 | 0.8673 | 6,120 (6.12) | 514 | 0.0925 |
+| hallway | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| stutter | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| surround-moving | 15,280.8586 | 15.2809 (14.7884 to 15.7447) | 983 | 46.4424 | 0 | 0 | 0 |
+| lanes | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- `enemy-press`'s `enemy_moved_*` equal A5.4's base on `b623c653`, as expected: nothing between that tree and
+  `16230b68` moves a harness world.
+- `surround-moving` closes A5.3's gap. `enemy_moved_ticks` reads 0 there, but `shove_e` reads 15,280.86 world units
+  in 983 of 1,000 scenes: the walking target's enemy corrections move its engaged attackers. The scratch probe saw
+  enemy-pair moves in 985 scenes. This is B-193, which stays open.
+- `wedge` has enemy contact too. The walker presses the two standing bodies of the other side apart (514 scenes;
+  `enemy_moved_ticks` 6,120). The known answer does not read it.
+
+**Deviations.** The harness counts the units the scene spawned. The bodies that may touch them are every body of
+the world, as in the matrix. No harness family spawns anything else, so the two readings agree. The report
+(`movement_harness --aggregate`) does not tabulate the column: H-S3 is judged per A5.3 from the CSVs.
