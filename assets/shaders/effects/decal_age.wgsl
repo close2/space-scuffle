@@ -14,7 +14,7 @@
 //
 // Times arrive split into two f32 (hi, lo) because WGSL has no f64; seconds since an event are
 // `(now_hi - at_hi) + (now_lo - at_lo)`, the Rust reference's `split_seconds`.
-#import space_scuffle::effects::common::DecalInstance
+#import "shaders/effects/common.wgsl"::DecalInstance
 
 // One retained row: `client::effects::decal_table::GpuDecalRecord` byte for byte.
 struct DecalRecord {

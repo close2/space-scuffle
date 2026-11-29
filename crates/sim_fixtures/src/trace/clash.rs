@@ -8,7 +8,7 @@
 //! first tick and red on the second to attack-move to the far corner, eight cells in. It then
 //! plays [`CLASH_TICKS`] more ticks under the [`ContactMeter`] on each selected seed and writes
 //! `<out>/clash_<unit>.csv`: per seed the survivors, the contact checks and the columns of plan
-//! `2026-11-27-gated-movement` (H-1, M1, M1-hi, the cost probes), so the friend-overlap checks
+//! `2026-11-27-gated-movement` (H-1, M1, M1-hi), so the friend-overlap checks
 //! F-1 and F-2 can be read on the two clashes the plan names.
 //!
 //! # How it fits

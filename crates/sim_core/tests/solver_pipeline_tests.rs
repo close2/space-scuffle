@@ -318,8 +318,7 @@ fn a_waiting_friend_takes_at_most_half() {
             &mover,
             &waiting,
             ShareRules {
-                moving_friends_push: true,
-                gated: false
+                moving_friends_push: true
             }
         ),
         PairShares::Weights(SimScalar::HALF, SimScalar::HALF)

@@ -42,7 +42,11 @@
 //!   `friend_overlap_ticks` include the starting state.
 //! - The columns of plan `2026-11-27-gated-movement` (`WP0a`: H-1's held-moved counts, M1 and
 //!   M1-hi, and the cost probes; [`MovementChecks`]) come last of all, [`MOVEMENT_COLUMNS`] of
-//!   them; a table written before them ([`CROWD_CSV_HEADER`]) is read without them.
+//!   them; a table written before them ([`CROWD_CSV_HEADER`]) is read without them. The cost
+//!   probes and H-2 as repaired (`gate_rays`, `orbit_refusals`, `terrain_transfers`,
+//!   `*_shove_e_pair`, [`RETIRED_MOVEMENT_CELLS`]) read the deleted `Gated` pipeline's probes
+//!   (owner answer Q0150 (a)): they are written empty and not read, so every table, before and
+//!   after, keeps its columns in place.
 
 use super::blocking::{BlockingMeter, BlockingMetrics};
 use super::cli::{
@@ -169,6 +173,10 @@ pub const A3_MOVEMENT_COLUMNS: usize = 21;
 
 /// The columns of [`MOVEMENT_COLUMNS`] a row written before the plan's Amendment 3 has.
 pub const WP0A_MOVEMENT_COLUMNS: usize = 13;
+
+/// The cells of [`MOVEMENT_COLUMNS`], by index, that read the deleted `Gated` pipeline's probes
+/// (the cost probes and both sides' H-2 as repaired): written empty, never read.
+pub const RETIRED_MOVEMENT_CELLS: [usize; 5] = [10, 11, 12, 19, 20];
 
 /// Columns of `matrix.csv`: [`CHECKED_COLUMNS`], then the columns of plan
 /// `2026-11-27-gated-movement`.
@@ -456,9 +464,8 @@ pub(crate) fn movement_cells(movement: &MovementChecks) -> String {
         cells.push(pick(blue).to_string());
         cells.push(pick(red).to_string());
     }
-    cells.push(movement.gate_rays.to_string());
-    cells.push(movement.orbit_refusals.to_string());
-    cells.push(movement.terrain_transfers.to_string());
+    // The retired cost probes (`RETIRED_MOVEMENT_CELLS`).
+    cells.extend([String::new(), String::new(), String::new()]);
     for pick in [
         |s: &MovementSide| s.held_moved_first_contact_ticks,
         |s: &MovementSide| s.held_moved_clean_ticks,
@@ -468,8 +475,8 @@ pub(crate) fn movement_cells(movement: &MovementChecks) -> String {
     }
     cells.push(format!("{:.9}", blue.held_moved_clean_max));
     cells.push(format!("{:.9}", red.held_moved_clean_max));
-    cells.push(format!("{:.4}", blue.shove_e_pair));
-    cells.push(format!("{:.4}", red.shove_e_pair));
+    // The retired H-2 as repaired (`RETIRED_MOVEMENT_CELLS`).
+    cells.extend([String::new(), String::new()]);
     cells.push(blue.hold_moved_clean_ticks.to_string());
     cells.push(red.hold_moved_clean_ticks.to_string());
     cells.push(format!("{:.9}", blue.hold_moved_clean_max));
@@ -492,7 +499,6 @@ pub(crate) fn movement_cells(movement: &MovementChecks) -> String {
 /// [`WP0A_MOVEMENT_COLUMNS`] of a row written before its Amendment 3 (the later ones zero).
 fn parse_movement(cells: &[&str]) -> Result<MovementChecks, String> {
     let int = |index: usize| cell::<u32>(cells[index], "movement checks");
-    let long = |index: usize| cell::<u64>(cells[index], "movement checks");
     let real = |index: usize| cell::<f64>(cells[index], "movement checks");
     let amended = cells.len() >= A3_MOVEMENT_COLUMNS;
     let owner_guided = cells.len() == MOVEMENT_COLUMNS;
@@ -507,7 +513,6 @@ fn parse_movement(cells: &[&str]) -> Result<MovementChecks, String> {
             counts.held_moved_first_contact_ticks = int(13 + side)?;
             counts.held_moved_clean_ticks = int(15 + side)?;
             counts.held_moved_clean_max = real(17 + side)?;
-            counts.shove_e_pair = real(19 + side)?;
         }
         if owner_guided {
             counts.hold_moved_clean_ticks = int(21 + side)?;
@@ -518,12 +523,7 @@ fn parse_movement(cells: &[&str]) -> Result<MovementChecks, String> {
             counts.attack_left_band_ticks = int(31 + side)?;
         }
     }
-    Ok(MovementChecks {
-        sides,
-        gate_rays: long(10)?,
-        orbit_refusals: long(11)?,
-        terrain_transfers: long(12)?,
-    })
+    Ok(MovementChecks { sides })
 }
 
 /// Parses the cell `text` of column `column`.
@@ -1205,7 +1205,6 @@ mod tests {
                         held_moved_first_contact_ticks: 1,
                         held_moved_clean_ticks: 2,
                         held_moved_clean_max: 0.031_25,
-                        shove_e_pair: 0.25,
                         hold_moved_clean_ticks: 1,
                         attack_moved_ticks: 2,
                         attack_moved_max: 0.015_625,
@@ -1220,9 +1219,6 @@ mod tests {
                         ..MovementSide::default()
                     },
                 ],
-                gate_rays: 0,
-                orbit_refusals: 0,
-                terrain_transfers: 0,
             }),
         }
     }
@@ -1379,6 +1375,40 @@ mod tests {
         Ok(())
     }
 
+    /// Q0150 (a): the retired cells of the deleted `Gated` pipeline's probes are written empty and
+    /// keep their header names; a row written before, with numbers in them, still reads and equals
+    /// the row written now.
+    #[test]
+    fn the_retired_probe_cells_are_written_empty_and_ignored() -> Result<(), String> {
+        let current = row("a_b", 5, 2, Some(SimScalar::from_i32(45)));
+        let names: Vec<&str> = CSV_HEADER.split(',').skip(CHECKED_COLUMNS).collect();
+        let retired: Vec<&str> = RETIRED_MOVEMENT_CELLS.iter().map(|&i| names[i]).collect();
+        assert_eq!(
+            retired,
+            [
+                "gate_rays",
+                "orbit_refusals",
+                "terrain_transfers",
+                "blue_shove_e_pair",
+                "red_shove_e_pair"
+            ]
+        );
+        let line = current.csv_line();
+        let mut cells: Vec<String> = line.split(',').map(str::to_owned).collect();
+        for (index, cell) in cells.iter().skip(CHECKED_COLUMNS).enumerate() {
+            assert_eq!(
+                cell.is_empty(),
+                RETIRED_MOVEMENT_CELLS.contains(&index),
+                "movement cell {index}: `{cell}`"
+            );
+        }
+        for &index in &RETIRED_MOVEMENT_CELLS {
+            cells[CHECKED_COLUMNS + index] = "7".to_owned();
+        }
+        assert_eq!(MatrixRow::from_csv_line(&cells.join(","))?, current);
+        Ok(())
+    }
+
     /// Plan `2026-11-27-gated-movement` Amendment 3: a table written by `WP0a`'s meter (13
     /// movement columns) still parses; its first-contact split and repaired H-2 read as zero.
     #[test]
@@ -1399,7 +1429,6 @@ mod tests {
             movement.sides[0].held_moved_ticks
         );
         assert_eq!(old_movement.sides[0].held_moved_clean_ticks, 0);
-        assert_eq!(old_movement.sides[0].shove_e_pair, 0.0);
         assert!(CSV_HEADER.starts_with(WP0A_CSV_HEADER));
         let table = format!("{WP0A_CSV_HEADER}\n{old_line}\n");
         let rows = parse_matrix_csv(Path::new("m.csv"), &table).map_err(|e| e.to_string())?;
