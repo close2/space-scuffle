@@ -527,6 +527,96 @@ fn enemy_moved_by_others_ignores_the_enemys_own_step() -> TestResult {
     Ok(())
 }
 
+/// WP-H3 (plan `2026-12-03-movement-work-on-solver` Amendment 5): the scene's D-SHOVE-E
+/// (`shove_e`, H-S3 in every family) counts a standing, not holding unit that an enemy body in
+/// contact corrects away from it, and nothing when the unit's own friend presses it from behind
+/// toward that enemy. The column is the last of the row, so a table written before it still
+/// parses and reads 0.
+#[test]
+fn shove_e_counts_an_enemy_correction_and_not_a_friend_press() -> TestResult {
+    let mut seed = 1;
+    let (scene, mut world, ids, mut meter) = loop {
+        let candidate = known_scene(Family::EnemyPress, seed)?;
+        if matches!(
+            candidate.0.known,
+            Some(KnownAnswer::EnemyPress {
+                stance: sim_fixtures::harness::answers::Stance::Idle
+            })
+        ) {
+            break candidate;
+        }
+        seed += 1;
+    };
+    // The standing unit, a friend of its line and an attacker of the other side, moved together
+    // to an empty corner of the 48 × 48 scene: friend, unit and enemy touching along x.
+    let line = spawns_where(&scene, |r| *r == Role::Stand);
+    let (unit, friend) = (
+        ids[*line.first().ok_or("a unit")?],
+        ids[*line.get(1).ok_or("a friend")?],
+    );
+    let enemy = ids[scene
+        .spawns
+        .iter()
+        .position(|s| s.owner == 0)
+        .ok_or("an attacker")?];
+    let radius = |id: EntityId| -> Result<f64, Box<dyn Error>> {
+        let entity = world.entities.get(&id).ok_or("unit")?;
+        Ok(f64::from(
+            world
+                .catalog
+                .get(entity.unit_type_id)?
+                .collision_radius
+                .to_f32(),
+        ))
+    };
+    let (ru, rf, re) = (radius(unit)?, radius(friend)?, radius(enemy)?);
+    let (x, y) = (40.0, 6.0);
+    let put = |world: &mut sim_core::SimWorld, id: EntityId, at: f64| -> TestResult {
+        let entity = world.entities.get_mut(&id).ok_or("unit")?;
+        entity.position = SimVec2::new(SimScalar::from_num(at), SimScalar::from_num(y));
+        Ok(())
+    };
+    put(&mut world, friend, x - ru - rf)?;
+    put(&mut world, unit, x)?;
+    put(&mut world, enemy, x + ru + re)?;
+    meter.observe(&world);
+    let shove = |meter: &KnownMeter| meter.clone().finish().shove_e;
+    let set_up = shove(&meter);
+    // The friend presses the unit an eighth toward the enemy: no part of it points away.
+    place(&mut world, unit, x + 0.125, y)?;
+    meter.observe(&world);
+    assert!(
+        (shove(&meter) - set_up).abs() < 1e-12,
+        "a friend's press counted: {}",
+        shove(&meter) - set_up
+    );
+    // The enemy pair is corrected apart: the unit, overlapping its enemy, moves an eighth back.
+    place(&mut world, unit, x, y)?;
+    meter.observe(&world);
+    let counted = shove(&meter) - set_up;
+    assert!(
+        (counted - 0.125).abs() < 1e-6,
+        "an enemy correction counted {counted}"
+    );
+    // The column ends the row; a table written before it parses, and reads 0.
+    let row = meter.finish();
+    assert!(KnownRow::HEADER.ends_with(",shove_e"));
+    let verdict = judge(scene.known.ok_or("known")?, &ScenarioRow::default(), &row);
+    let cells = row.cells(&verdict);
+    assert_eq!(
+        cells.rsplit(',').next(),
+        Some(format!("{:.9}", row.shove_e).as_str())
+    );
+    let old_header = KnownRow::HEADER.trim_end_matches(",shove_e");
+    let old_cells = cells.rsplit_once(',').ok_or("cells")?.0;
+    let old = parse_csv(&format!("{old_header}\n{old_cells}\n"));
+    let first = old.first().ok_or("a row")?;
+    assert!(!first.contains_key("shove_e"));
+    assert!(sim_fixtures::harness::report::number(first, "shove_e").abs() < 1e-12);
+    assert!(first.contains_key("attack_left_band_ticks"));
+    Ok(())
+}
+
 /// W0-T4: a walker whose centre crosses between the two bodies has passed the narrow gap, and
 /// the scene fails its answer; one that goes round has not.
 #[test]
