@@ -55,3 +55,7 @@ no body is corrected by a body of another class (B9: 0), and every world without
 Position units are never moved and enemies never push (H-S1, H-S3: 0). Battle 26 is restated in the matchup matrix
 and `DESIGN.md`: the zerglings win 24 of 24 with 25 to 45 left. B4, B6 and B7′ are recorded in B-219's row, which stays
 open. B-209 is fixed.
+
+**Correction (2026-11-29, movement plan Amendment 5):** the "enemies never push (H-S3: 0)" above was read from a
+column that `Solver` never fills. With the real meter (D-SHOVE-E), battle 26's enemy pushes fall from 6.41 world units
+per seed to 0 with the walk-under, so the answer stands. Enemy pushes elsewhere on `main` are not 0 (B-193, Q0155).
