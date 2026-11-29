@@ -705,7 +705,7 @@ fixed. Commit `docs: close B-227 (plan 2026-11-27-weapon-delivery WP4)`.
 
 | Risk | Effect | Mitigation |
 |---|---|---|
-| R-1: the throw phases' sideways path makes the game's flights longer than ours (now B-231) | Phoenix and short-range tentacle flights up to about 2 ticks short (**verify**) | Recorded in D-3; a later path model would change only `flight_ticks` and the step; no outside measurement exists (Q0008 searched) |
+| R-1: the throw phases' sideways path makes the game's flights longer than ours (now B-231) | Phoenix and short-range tentacle flights up to about 2 ticks short (**verify**) | Recorded in D-3; a later path model would change only `flight_ticks` and the step; no outside measurement exists (Q0008 searched). *Taken up by plan [`2026-11-27-missile-throws-and-escorts`](2026-11-27-missile-throws-and-escorts.md): B-231 fixed by its WP1, WP2a, WP2b and WP3.* |
 | R-2: the band distance is centre to centre in the game | Bands switch about 1.7 units (Phoenix) or 1.6 (Spine Crawler against a small unit) further out | §2.3 argues edge to edge; W-4 pins ours; a one-line change if disproved |
 | R-3: the Phoenix's strikes, now delayed, change a world unexpectedly (AI armies) | A measured world moves | WP0's probe lists every world that fires it; stop rule 2 for any other |
 | R-4: Spine Crawler defence weaker against melee (5–7 tick flight) | Skirmish balance shifts | It is the game's mover (S11); recorded; no matrix battle carries it |
