@@ -742,6 +742,10 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
     original.missile_validation = sim_types::MissileValidation::default();
     original.launch_visibility = sim_types::AttackVisibility::Snapshot;
     original.missile_movers = Vec::new();
+    original.strafe = Some(sim_types::StrafeSpec {
+        loiter_radius: SimScalar::from_i32(3),
+        loiter_inner_radius: SimScalar::from_i32(2),
+    });
     let splash = SplashSpec {
         zones: vec![
             sim_types::SplashZone {
@@ -827,6 +831,10 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
                 missile_movers => vec![with_phase(|p| p.ends = Some(sim_types::PhaseEnd::Flown(SimScalar::ONE)))],
                 // M-6 (plan `2026-11-28-missile-movers-b52` D-5): the end's variant alone.
                 missile_movers => vec![with_phase(|p| p.ends = Some(sim_types::PhaseEnd::Remaining(SimScalar::ONE)))],
+                // Plan `2026-12-03-movement-work-on-solver` D-S1: the strafe, and each radius alone.
+                strafe => None,
+                strafe => Some(sim_types::StrafeSpec { loiter_radius: SimScalar::from_i32(4), loiter_inner_radius: SimScalar::from_i32(2) }),
+                strafe => Some(sim_types::StrafeSpec { loiter_radius: SimScalar::from_i32(3), loiter_inner_radius: SimScalar::ONE }),
             },
         |weapon| {
             world
@@ -1520,6 +1528,33 @@ fn a_units_last_seen_point_changes_the_world_checksum() {
         let changed = world.compute_checksum();
         world.entities.insert(EntityId(1), original.clone());
         assert_ne!(changed, world.compute_checksum(), "checksum omitted {name}");
+    }
+}
+
+/// Plan `2026-12-03-movement-work-on-solver` I-A6: a unit's strafe exit is hashed in the world
+/// checksum; unset and moved, each alone.
+#[test]
+fn a_strafe_exit_changes_the_world_checksum() {
+    let mut world = world();
+    let mut original = world.entities[&EntityId(1)].clone();
+    original.movement.strafe_exit = Some(point(5, 6));
+    let mutations: &[(&str, fn(&mut Entity))] = &[
+        ("strafe_exit unset", |entity| {
+            entity.movement.strafe_exit = None;
+        }),
+        ("strafe_exit moved", |entity| {
+            entity.movement.strafe_exit = Some(point(6, 5));
+        }),
+    ];
+    world.entities.insert(EntityId(1), original.clone());
+    let base = world.compute_checksum();
+    for (name, mutate) in mutations {
+        let mut entity = original.clone();
+        mutate(&mut entity);
+        assert!(entity != original, "mutation must change {name}");
+        world.entities.insert(EntityId(1), entity);
+        assert_ne!(base, world.compute_checksum(), "checksum omitted {name}");
+        world.entities.insert(EntityId(1), original.clone());
     }
 }
 
