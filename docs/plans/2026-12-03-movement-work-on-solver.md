@@ -228,7 +228,7 @@ as Abduct in battle 37a, and spawn placement in battle 20.
 |---|---|---|---|
 | **H-S1** | Hold Position units moved by any body (H-1 holding) | matrix (24 seeds), harness `hold-line`, crowd scenes, showcases | **0**, as on base outside the exclusions |
 | **H-S2** | Attackers moved by allies outside their weapon band (B-225's count, H-1b out of band) | matrix, harness `surround-moving` and `enemy-press`, clashes | Not above base beyond noise |
-| **H-S3** | Engaged units moved by enemy contact (B-193's figure, D-SHOVE-E `*_shove_e`; harness `enemy_moved_ticks`; read as Amendment 5 A5.3) | matrix, harness `enemy-press`, clashes | Not above base beyond noise |
+| **H-S3** | Engaged units moved by enemy contact (B-193's figure, D-SHOVE-E `*_shove_e`; harness `enemy_moved_ticks`, and per-scene `shove_e` once WP-H3 merges; read as Amendment 5 A5.3) | matrix, harness `enemy-press`, clashes | Not above base beyond noise |
 
 "Beyond noise" means the candidate's per-seed mean lies outside the base's 95 % bootstrap interval of the mean (2,000
 resamples, seed 7), on the worse side, as `Gated` §6.1 defines it.
@@ -1143,6 +1143,9 @@ touching rule. Then it reads H-S3 also on `surround-moving`.
 - No world moves.
 - It can run beside any package, since it touches no simulation file.
 - Until it merges, the harness reading is `enemy-press` only, as §4.2 lists.
+- **As built (WP-H3, branch `harness-h3`).** Once it merges, the harness reads H-S3 as per-scene `shove_e` in
+  every family that has a known answer, by A5.3's rule over the 1,000 scenes against the base in A5.4.
+  `enemy_moved_ticks` stays reported for `enemy-press`.
 
 ### A5.4 The base on `main` `b623c653` (`Solver`; `~/scratch/hs3-measure/summary.md`)
 
@@ -1153,6 +1156,7 @@ touching rule. Then it reads H-S3 also on `surround-moving`.
 | Clash `pulse_bot` | 0 on every seed | ranged |
 | `enemy-press` | **116,921** unit-ticks (116.92 per scene, 95 % 101.67 to 133.51), 345 scenes, largest 3.9363 | the same as `Gated` WP1's S arm (evidence `2026-11-27-gated-movement` §9.3); probe: 355,874 enemy-pair unit-ticks over both sides |
 | `hold-line`, `surround-moving` | 0, 0 (probe: 0; 476,892, the gap above) | — |
+| Harness `shove_e` (WP-H3, `main` `16230b68`, seeds 1 to 1,000) | per scene: `enemy-press` **14.6474** (95 % 13.0640 to 16.1744; 344 scenes, largest 122.95); `surround-moving` **15.2809** (14.7884 to 15.7447; 983 scenes, largest 46.44); `wedge` **0.1541** (0.1424 to 0.1670; 514 scenes, largest 0.87); `hold-line`, `deep-queue`, `hallway`, `stutter`, `lanes` 0 | world units; evidence `2026-11-27-gated-movement` §13. Every other column and the matrix are identical to `main`'s |
 | Showcases (both scenarios, default and seeds 1 to 8, 1,500 ticks) | 0 in all 18 | H-S1 0 too |
 
 WP-I1 (`528d5a19`) merged after this base. Its own matrix tables (`~/scratch/strafe-wp-i1/world-pbase`, `-phead`) are
@@ -1197,4 +1201,5 @@ it is answered:
 
 | WP | State | Branch, evidence |
 |---|---|---|
+| WP-H3 | **Built**, not merged. The known-answer row gains `shove_e`, the last column: D-SHOVE-E of both sides per scene, with the matrix's touching rule (`ContactBody::enemy_offset`, which both meters now call). It is red-first, and no world moves: every harness CSV outside the column is identical to `main`'s, and the matrix is byte-identical. The base is in A5.4. B-193 stays open | branch `harness-h3`; evidence `2026-11-27-gated-movement` §13 |
 | WP-C1 | **Done** under Q0149 (a) and Q0152 (a) (Amendment 2 item 2). The data line (`c43acf19`: `tripod_annihilator`'s `tall_walker` class, A-11, A-12) was re-measured on `main` `b28dc64c`, and re-based on `f212ec63` (missiles) under §4.4. Only battle 26 moves, byte-identical to the measurement on `c0d17532`. B8, B9, H-S1 and H-S3 hold, every world without a colossus is byte-identical, and throughput is +0.023 % (64 × 64) and +0.013 % (canyon) in callgrind instructions. Battle 26 is restated (zerglings win 24 of 24). B4, B6 and B7′ go to B-219 and H-S2 to B-225. B-209 is fixed. No golden or sandbox changed, so the schema stays at 65. Q0149 and Q0152 are closed | branch `colossus-c1b`; evidence `2026-11-25-collision-classes` §6 |
