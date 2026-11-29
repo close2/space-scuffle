@@ -234,3 +234,116 @@ latent form at schema 65; `13fde65b` adds the `diagonal-cuts` section again and 
   and 33 and the 36 canyon route traces. No ground body's disc reached an outer triangle on either tree (0 of
   164,015 tick lists); only the probes' per-tick checksums differ, by the clearance field.
 - `cargo gate quick` green on `13fde65b`.
+
+## 10. Amendment 3, WP4a: the convex-bevel census, predicate and red runs (B-250, Q0146 (b))
+
+Base: `main` at `27ac4f14`, branch `b250-wp4a`. WP4a adds `ConvexBevel`, `BevelCorners`,
+`ConvexBevel::corners_of_block` and `GameMap::convex_bevels` to `sim_map::diagonal`, which nothing in the simulation
+reads yet, plus the tests of A3.6, their support (`crates/sim_map/tests/support/bevel.rs`) and their records. No world,
+golden, checksum or route changes. Scratch material is under `~/scratch/b250-wp4a/` (census probe, logs); none of it
+is committed.
+
+### 10.1 The census (A3.2, A3.7)
+
+The probe (`~/scratch/b250-wp4a/census/bevel_census.rs`, run as a temporary `sim_fixtures` example and deleted) counts
+`GameMap::convex_bevels` (equal to the independent rule by T-BV2) over every map a measured set builds through its own
+constructor. Output `census/census.txt`.
+
+| Measured set | Map | Bevels | Border | Void side | Ground side |
+|---|---|---:|---:|---:|---:|
+| Golden replays, the `default_arena` tests | `default_arena` | 8 | 8 | 0 | 0 |
+| Showcase, effects showcase, skirmish and default-battle scenarios, the 36 canyon route traces, the canyon throughput row | `showcase_canyon` | 110 | 16 | 86 | 8 |
+| Matchup matrix (61 battles, battles 31 and 33 among them): the 59 without terrain regions | flat `GameMap::new` | 4 each | 4 | 0 | 0 |
+| Matchup battles `40_sieged_tanks_above_a_ramp` (2 regions) and `41_void_ray_above_a_cliff_vs_hydras` (1 region) | 96x96 with raised regions | 6 each | 6 | 0 | 0 |
+| Sandbox, flat throughput rows, harness and held-out worlds, `mirror` and the other traces on open ground | `GameMap::new` (blocked cells by flags only) | 4 by construction (checked at 16 to 128 cells a side) | 4 | 0 | 0 |
+
+- **A3.2 is confirmed exactly** by the production predicate: `default_arena` 8 (all at the border), `showcase_canyon`
+  110 (16 border, 86 void, 8 ground: the corners of the central level-3 and level-2 plateaus), 106 bevelled cells, 24
+  cuts taking their own corners, no dual cell with a ramp corner (stop rule S-4 holds). Matrix total 248.
+- The two terrain-region battles add 2 bevels each, not 4 per region as A3.7 expected: their raised regions reach the
+  map border, so their corners there are border corners of the same plateau.
+- **Stop rule S-6's census holds:** no resource anchor, placed node cell, watchtower or start footprint of either
+  shipped map lies on a bevelled cell (so no shipped outline can cross a toe), neither scenario order cell
+  (`(52, 52)`, `(11, 11)`) is bevelled, and both maps validate with 0 errors.
+- No shipped or fixture map has a cut cell that also holds a bevel (`cut_cells_with_bevels` 0 everywhere).
+
+### 10.2 The predicate (D-1′)
+
+`ConvexBevel::corners_of_block` applies A3.1's three conditions to the 3x3 block; `GameMap::convex_bevels` reads the
+block through `marching_level` with no summary (A3.9: the clip summary waits for WP4b, since T-BV2 does not need it;
+`grid.rs` and `traversal.rs` are untouched). `beyond` compares `2·(dx·x + dy·y)` with `2κ·2³²` in `i128`.
+
+- **T-BV1** (unit, `diagonal.rs`: `the_bevel_follows_its_block`, `a_flat_map_is_bevelled_at_its_four_corners`,
+  `beyond_is_the_open_half_plane_past_the_toe`, `bevel_corners_are_four_bits_in_direction_order`): green.
+- **T-BV2** `bevels_match_the_plan`: green; `convex_bevels` equals `independent_bevels` cell by cell on the four maps,
+  and the census is pinned:
+
+| Map | Bevels | Border | Void | Ground | Ramp-excluded corners | Cut corners | Cut cells with a bevel |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| bevel fixture | 61 | 4 | 4 | 53 | 1 | 5 | 0 |
+| diagonal fixture | 131 | 4 | 30 | 97 | 1 | 105 | 0 |
+| `showcase_canyon` | 110 | 16 | 86 | 8 | 0 | 24 | 0 |
+| `default_arena` | 8 | 8 | 0 | 0 | 0 | 0 | 0 |
+
+- **T-BD** (client) `the_simulation_bevels_where_the_mesher_cuts_*`: green on all four maps. Every bevel is a corner
+  the mesher draws as a lone-high half cut at some threshold, with no disagreement: 61, 131, 110 and 8 agree; one dual
+  cell with a ramp corner draws a half cut on each fixture (counted, not compared); no full cut's corner draws a half
+  cut above its run.
+
+### 10.3 Red runs and guards
+
+Each new target was run alone on the WP4a tree. Tests that need the clip are `#[ignore = "B-250: WP4b"]`. Logs:
+`~/scratch/b250-wp4a/red/*.log` and `~/scratch/b250-wp4a/*.log`.
+
+| Test | Where | Result on `main` | Why red (or guard) |
+|---|---|---|---|
+| T-BV1, T-BV2, T-BD | `diagonal.rs`, `convex_bevel_tests`, client `diagonal_cliff_tests` | green | the predicate is complete in WP4a |
+| T-BW1 `no_disc_stands_beyond_a_bevel_*` | `convex_bevel_tests` | red: bevel fixture 10,187 of 410,164, canyon 18,370 of 739,640, arena 1,336 of 53,792 centres closer than `r` to a toe stand free; none of the 61 / 110 / 8 centres clear of every wall is refused | the whole-cell rule admits the corner |
+| T-BW2 `no_route_lost_at_bevels_*` | same | guard, recorded (`fixtures/convex_bevel_reachability_<map>.ron`, one per map): bevel fixture 276 samples in 15 to 69 classes, canyon 378 samples in 4 to 37 classes, arena 32 samples in 1 to 6 classes over the seven radii | — |
+| T-BW3 `routes_and_contact_agree_on_bevels` | same | red: 318 goals in `T_V` (fixture, canyon and arena; radii 0.375 and 0.5) answered with the bevelled cell's centre, 0.354 behind the toe; all 9,058 + 13,677 + 766 funnel legs pass | the answer is the cell's centre (finding 2) |
+| T-BM1 `bevels_are_walls_and_beyond_is_blocked` | same | red: 358 failures (fixture 122, canyon 220, arena 16): no toe edge is a wall | no diagonal terrain wall at a bevel |
+| T-BM2 `footprints_on_bevelled_cells_build_a_mesh` | same | red: all 64 shipped-footprint placements build a mesh, but T-BM1's toe walls and labels fail in each (7,985 failures), and an outline crossing the toe of `(3, 19)` towards `(-1, -1)` is admitted (`Ok(())`) | no toe wall, no crossing refusal |
+| T-BL `lane_cuts_ignore_bevels` | same | guard, recorded (`fixtures/convex_bevel_lanes.ron`) | — |
+| T-BT1 `segments_ending_beyond_a_bevel_are_not_connected` | same | red: all 537 segments from a bevelled cell's centre into `T_V`, back, and inside it are connected | no endpoint test |
+| T-BT1, guard half `segments_between_legal_points_at_bevels_answer_as_on_main` | same | guard, recorded (`fixtures/convex_bevel_segments.ron`): 374,394 fixture, 632,833 canyon, 8,323 arena segments | — |
+| T-BP1 `structures_and_nodes_may_cover_bevelled_cells` | same | guard, green: every shipped box footprint flush over a bevelled plateau corner is admitted; a canyon watchtower moved onto a bevelled cell adds no validation error | records A3.10 |
+| T-BC1 `bevelled_cells_never_overstate_clearance_*` | `clearance_field_tests` | bevel fixture red: the pillar `(3, 3)` and the saddle cells `(3, 9)`, `(4, 10)` claim 4 eighths where 2 fit; canyon (106 cells) and arena (8) green, so they run as guards | the field ignores the toes |
+| T-BG1 `swept_bodies_refuse_the_bevel_triangle` | `sim_core::movement::geometry` unit | red: 288 of 12,864 swept bodies wrongly admitted, 0 wrongly refused | the square envelope reads whole cells |
+| T-BG2 `a_unit_ordered_into_a_plateau_corner_stops_behind_the_bevel` | `convex_bevel_movement_tests` | red: at the canyon corner `(29, 29)` towards `(-1, -1)`, radii 0.375 and 0.5 end at the cell's centre `(29.5, 29.5)`, 0.354 behind the toe | the order is clamped to the bevelled cell's centre |
+| T-BG2, guard half `large_bodies_at_a_plateau_corner_move_as_on_main` | same | guard, recorded (`fixtures/convex_bevel_large_paths.ron`, radii 0.875 and 1.0 at both corners) | A3.3: the bevel does not bind them |
+| T-BG3 `crowds_pressed_into_a_plateau_corner_stay_behind_the_bevel` | same | red: 381 body-ticks closer than `r − 2⁻²⁰` behind the toe of `(29, 29)` | — |
+| T-BG4 `spawns_and_blinks_avoid_the_bevel_triangle` | same | red: 198 violations at the bevel fixture's corner `(12, 28)` towards `(1, 1)` (the Blink lands at `(12.6875, 28.6875)`, the death spawn is placed there, egress units stand at `(12.55, 28.55)`) | — |
+| T-K″ `brink_drop_at_bevels_where_the_simulation_admits_a_body_*` | client `diagonal_cliff_tests` | green on `main` (canyon, diagonal fixture, bevel fixture), so it runs as a guard | see finding 1 |
+
+### 10.4 Findings and deviations (recorded for WP4b and the orchestrator)
+
+1. **T-K″ is not red on `main`.** At every bevel of the three maps, the largest drop under an admitted body centre is
+   0.16 (radius 0.3125; 0.077 at 0.375; 0 above), within the 0.2 limit. The deepest legal centre on `main` stands on
+   the bevel's foot or rim, not over the drop. The only larger drop (3.0 on the diagonal fixture at `(56.6, 10.9)`) lies
+   in the dual cell with a ramp corner, which is reported, not limited (A3.10). A3.3's "2.84 → 0" for the smallest body
+   on the ground side is therefore not what the mesher draws under that centre; the earlier stop of 0.224 cells (the
+   geometric claim) stands. T-K″ is a guard the clip must keep, not a red test. Its tests are new (the T-K′ tests stay as
+   they are), so the two run side by side until WP4b folds them.
+2. **Move goals clamp to the bevelled cell's centre.** T-BG2's red run shows radii 0.375 and 0.5 ending at the cell's
+   centre, which lies 0.354 behind every toe, so less than `r` for every radius above 0.354. A3.6 asks T-BG2 and T-BW3
+   to end at least `r` behind the toe; with D-6′ item 3 keeping `standable_cell_centre` and
+   `nearest_reachable_point` answering cell centres, WP4b must either move the answer for such radii or restate those
+   two bounds. This is the orchestrator's call before WP4b builds.
+3. **A cut and a bevel can share a cell** when the cut's backing is lower than the cell (`t_hi < level(X)`, T-BV1's
+   case "a cut whose backing is lower than X": three bevels beside the cut). The module invariant is stated that way;
+   D-3′ item 4's "a cut and a bevel never share a cell" holds on every shipped and fixture map (the census column is 0),
+   but WP4b's constraint argument should not rely on it in general: such a cell's foot runs through a bevel's toe
+   midpoint. Above such a cut's run the mesher also draws a half cut at the cut's own corner; T-BD counts that case
+   (0 everywhere) and the simulation's outer triangle contains it.
+4. **The square envelope binds at every radius.** T-BG1's reference, like T-G1's, models the swept body by its square
+   (D-6′ item 1): the hexagon `T_V ⊕ (−r, r)²` contains `main`'s deepest corner point `C − r·(dx, dy)` for every radius,
+   so egress, spawns and blinks will refuse the corner even for radii the disc model does not bind (A3.3's
+   `r ≥ 0.875`). This is the design as written, recorded because T-BG2's guard half relies on ordinary movement only.
+5. **Deviations from the letter of A3.6 and A3.12** (scoping, no behaviour): the branch is `b250-wp4a` (the brief's
+   name); the clip summary is not built in WP4a (A3.9 lets it wait; WP4a's `convex_bevels` evaluates without it);
+   T-BW2's record is one file per map (`convex_bevel_reachability_<map>.ron`), as WP0's were; T-K″ is three new tests
+   beside T-K′ rather than an edit of it; T-BW1 samples the bevel's half-cell quadrant only, so it finds one free
+   centre per bevel to check; T-BW3 starts from a cell behind the bevel (`nearest_reachable_point` answers `None` from
+   the goal's own cell) and skips the pillar; T-BG2's "tick for tick as `main`" half is a recorded digest of each
+   large body's path. The client test loads `sim_map`'s bevel and cut support by `#[path]`, so `suites.ron` gains the
+   rule "bevel and cut test support" selecting `client/diagonal_cliff_tests` when either support file changes.

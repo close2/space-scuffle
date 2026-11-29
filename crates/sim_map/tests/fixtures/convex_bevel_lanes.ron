@@ -1,0 +1,29 @@
+[
+    (
+        map: "bevel_fixture",
+        cuts: [
+            (0, 3, 0, 3, None),
+            (9, 3, 4, 9, Some(0)),
+            (10, 3, 10, 19, Some(9)),
+            (1, 7, 0, 3, None),
+            (5, 8, 5, 8, Some(1)),
+            (2, 12, 0, 3, None),
+            (6, 16, 4, 8, Some(2)),
+            (11, 17, 12, 19, Some(6)),
+            (3, 21, 0, 3, None),
+            (7, 22, 4, 8, Some(3)),
+            (8, 28, 0, 8, None),
+            (4, 29, 0, 3, None),
+        ],
+    ),
+    (
+        map: "showcase_canyon",
+        cuts: [
+            (0, 31, 0, 23, None),
+        ],
+    ),
+    (
+        map: "default_arena",
+        cuts: [],
+    ),
+]

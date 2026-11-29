@@ -252,7 +252,8 @@ pub(crate) fn segment_overlaps_open_box(
 #[cfg(test)]
 mod tests {
     //! T-G1 (plan `2026-12-02-diagonal-cliff-walkability` §6.2, B-251): a swept ground body
-    //! keeps its square envelope out of every cut cell's outer triangle.
+    //! keeps its square envelope out of every cut cell's outer triangle. T-BG1 (the same plan's
+    //! Amendment 3, B-250): and out of every convex corner's bevel triangle.
     use super::*;
     use sim_map::{CliffLevel, MapCell};
 
@@ -387,6 +388,161 @@ mod tests {
         assert!(
             failures.is_empty(),
             "{} of {checked} segments disagree ({wrongly_refused} wrongly refused), e.g.:\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .take(12)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        Ok(())
+    }
+
+    /// The corner cell of T-BG1's plateau in the `(1, 1)` frame: high cells (level 1) are
+    /// `i <= BEVEL_CORNER && j <= BEVEL_CORNER`, so the cell `(BEVEL_CORNER, BEVEL_CORNER)` is a
+    /// rectangle corner, bevelled at its corner `C = (BEVEL_CORNER + 1, BEVEL_CORNER + 1)`.
+    const BEVEL_CORNER: u32 = 12;
+
+    /// T-BG1's plateau mirrored into direction `dir`, as [`staircase`] mirrors its staircase.
+    fn plateau(dir: (i8, i8)) -> Result<GameMap, sim_map::MapError> {
+        let mut map = GameMap::new(SIDE, SIDE, MapCell::default_ground(CliffLevel(0)))?;
+        for j in 0..=BEVEL_CORNER {
+            for i in 0..=BEVEL_CORNER {
+                map.cell_mut(mirror(i, dir.0), mirror(j, dir.1))?
+                    .cliff_level = CliffLevel(1);
+            }
+        }
+        Ok(map)
+    }
+
+    /// A bound `num / den` (`den > 0`) on the segment parameter, and whether it is strict.
+    type Bound = (i128, i128, bool);
+
+    /// Whether the closed segment `a → b` (raw, `(1, 1)` frame) meets the open polygon
+    /// `{p : n_k·p > c_k for every k}`, by brute force on the segment parameter: each open
+    /// half-plane bounds `t` from one side, and the polygon is met when the bounds leave a `t` in
+    /// `[0, 1]`. Independent of the separating-axis test the production code uses.
+    fn meets_open_polygon(
+        a: (i128, i128),
+        b: (i128, i128),
+        planes: &[((i128, i128), i128)],
+    ) -> bool {
+        let mut lower: Bound = (0, 1, false);
+        let mut upper: Bound = (1, 1, false);
+        for &((nx, ny), c) in planes {
+            let f0 = nx * a.0 + ny * a.1 - c;
+            let slope = nx * (b.0 - a.0) + ny * (b.1 - a.1);
+            match slope.cmp(&0) {
+                std::cmp::Ordering::Equal => {
+                    if f0 <= 0 {
+                        return false;
+                    }
+                }
+                std::cmp::Ordering::Greater => {
+                    // t > -f0 / slope.
+                    let bound = (-f0, slope, true);
+                    if bound.0 * lower.1 >= lower.0 * bound.1 {
+                        lower = bound;
+                    }
+                }
+                std::cmp::Ordering::Less => {
+                    // t < f0 / -slope.
+                    let bound = (f0, -slope, true);
+                    if bound.0 * upper.1 <= upper.0 * bound.1 {
+                        upper = bound;
+                    }
+                }
+            }
+        }
+        let (l, u) = (lower.0 * upper.1, upper.0 * lower.1);
+        l < u || (l == u && !lower.2 && !upper.2)
+    }
+
+    /// T-BG1's reference in the `(1, 1)` frame: the whole-cell rule admits a body whose square
+    /// keeps `r` from the plateau's two edges at both endpoints, and the bevel refuses the segment
+    /// when it meets the open hexagon `T_V ⊕ (−r, r)²`: the half-cell box at `C` widened by `r`,
+    /// cut by the toe moved `2r` towards the plateau (`x + y > 2·Cx − ½ − 2r`).
+    fn bevel_admitted(a: (i64, i64), b: (i64, i64), r: i64) -> bool {
+        let edge = i64::from(BEVEL_CORNER + 1) << 32;
+        let whole_cell = [a, b].iter().all(|p| p.0 + r <= edge && p.1 + r <= edge);
+        let (r, edge, half) = (i128::from(r), i128::from(edge), 1_i128 << 31);
+        let hexagon = [
+            ((1, 0), edge - half - r),
+            ((0, 1), edge - half - r),
+            ((-1, 0), -(edge + r)),
+            ((0, -1), -(edge + r)),
+            ((1, 1), 2 * edge - half - 2 * r),
+        ];
+        let wide = |p: (i64, i64)| (i128::from(p.0), i128::from(p.1));
+        whole_cell && !meets_open_polygon(wide(a), wide(b), &hexagon)
+    }
+
+    /// T-BG1 (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3, A3.6; B-250): a swept
+    /// ground body keeps its square envelope out of every convex corner's bevel triangle, checked
+    /// against a brute-force reference in all four directions, including tangency on the shifted
+    /// toe.
+    #[test]
+    #[ignore = "B-250: WP4b"]
+    fn swept_bodies_refuse_the_bevel_triangle() -> Result<(), sim_map::MapError> {
+        let radii = [4_i64, 5, 6, 8, 9, 12, 14, 16];
+        let sixteenth = 1_i64 << 28;
+        let mut failures = Vec::new();
+        let (mut checked, mut refused) = (0_u32, 0_u32);
+        for dir in [(1_i8, 1_i8), (1, -1), (-1, 1), (-1, -1)] {
+            let map = plateau(dir)?;
+            let mut sequence = Sequence(0xBE_7E1);
+            for r16 in radii {
+                let r = r16 * sixteenth;
+                let edge = i64::from(BEVEL_CORNER + 1) << 32;
+                // Endpoints in the frame's box [C − 3, C]², on the sixty-fourth lattice.
+                let mut cases: Vec<((i64, i64), (i64, i64))> = Vec::new();
+                let point = |sequence: &mut Sequence| {
+                    let at = |s: &mut Sequence| edge - (3 << 32) + to_raw64(s.below(3 * 64 + 1));
+                    (at(sequence), at(sequence))
+                };
+                for _ in 0..400 {
+                    cases.push((point(&mut sequence), point(&mut sequence)));
+                }
+                // Tangency: an endpoint on the shifted toe x + y = 2·Cx − ½ − 2r inside the
+                // widened box, and one raw unit beyond it.
+                let toe = 2 * edge - (1 << 31) - 2 * r;
+                let x = edge - r - (1 << 29);
+                cases.push(((x, toe - x), (x, toe - x)));
+                cases.push(((x, toe - x + 1), (x, toe - x + 1)));
+                for (a, b) in cases {
+                    let world = |p: (i64, i64)| {
+                        SimVec2::new(
+                            SimScalar::from_raw(mirror_raw(p.0, dir.0)),
+                            SimScalar::from_raw(mirror_raw(p.1, dir.1)),
+                        )
+                    };
+                    let got = ground_footprint_connected(
+                        &map,
+                        world(a),
+                        world(b),
+                        SimScalar::from_raw(r),
+                        None,
+                    );
+                    let want = bevel_admitted(a, b, r);
+                    checked += 1;
+                    refused += u32::from(!want);
+                    if got != want {
+                        failures.push(format!(
+                            "dir {dir:?} r {r16}/16: {a:?} -> {b:?} admitted {got}, expected {want}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(checked > 1_000 && refused > 0, "premise: enough segments");
+        let wrongly_admitted = failures
+            .iter()
+            .filter(|f| f.contains("admitted true"))
+            .count();
+        assert!(
+            failures.is_empty(),
+            "{} of {checked} segments disagree ({wrongly_admitted} wrongly admitted), e.g.:\n{}",
             failures.len(),
             failures
                 .iter()
