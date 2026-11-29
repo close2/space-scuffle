@@ -10,6 +10,12 @@
 //! - **H-2** (`enemy_moved`, every family): the same for an enemy (owner 1) that proposed no
 //!   motion (holding, engaged, or without an order), and the largest overlap of two bodies of
 //!   different owners at the end of any tick;
+//! - **H-S3** (`shove_e`, every family; plan `2026-12-03-movement-work-on-solver` Amendment 5,
+//!   WP-H3): D-SHOVE-E of both sides summed over the scene, the matrix's `*_shove_e`: the
+//!   outward part of the displacement of a unit that proposed no motion and was not holding, from
+//!   the enemy bodies that touched it at the tick's start ([`ContactBody`]). Unlike H-2 it sees
+//!   both sides, so it reads the walking target's corrections of its attackers in
+//!   `surround-moving` too;
 //! - **deep-queue**: friend overlap per rank (the rear rank of the pair), as M8 counts it;
 //! - **wedge**: whether the walker's centre crossed the segment between the two bodies' centres,
 //!   and its largest overlap with either;
@@ -48,7 +54,8 @@ use crate::harness::answers::{
 };
 use crate::harness::corpus::{Cue, CueOrder, Role, Scenario};
 use crate::trace::contact_checks::{
-    left_band, moved_by_others, standing_of, FirstContactPairs, HELD_EPSILON,
+    left_band, moved_by_others, shove_e_of, standing_of, ContactBody, FirstContactPairs,
+    HELD_EPSILON,
 };
 use sim_core::SimWorld;
 use sim_types::{EntityId, SimVec2};
@@ -107,12 +114,6 @@ pub struct KnownRow {
     pub held_moved_clean_ticks: u32,
     /// H-1 as judged: the largest displacement of [`Self::held_moved_clean_ticks`].
     pub held_moved_clean_max: f64,
-    /// H-2 as repaired (Amendment 3, item 4): unit-ticks, of either side, of a unit that proposed
-    /// no motion and that enemy pairs moved ([`SimWorld::enemy_pair_push`]), outside the
-    /// exclusion. The original count, [`Self::enemy_moved_ticks`], stays reported.
-    pub enemy_pair_moved_ticks: u32,
-    /// H-2 as repaired: the largest such displacement, world units.
-    pub enemy_pair_moved_max: f64,
     /// H-1 as Amendment 3a redefines it (holding units only), judged: unit-ticks a unit holding at
     /// the tick's start, outside the first-contact exclusion, was displaced by others.
     pub hold_moved_clean_ticks: u32,
@@ -128,20 +129,31 @@ pub struct KnownRow {
     /// H-1b, judged: unit-ticks on which that displacement took the unit out of its band
     /// ([`left_band`]).
     pub attack_left_band_ticks: u32,
+    /// H-S3 (plan `2026-12-03-movement-work-on-solver` Amendment 5, WP-H3): D-SHOVE-E of both
+    /// sides summed over the scene, world units: per unit and tick, for a unit that proposed no
+    /// motion and was not holding at the tick's start, the largest outward part of its
+    /// displacement from the enemy bodies that touched it then ([`shove_e_of`], touching as
+    /// [`ContactBody::enemy_offset`] reads it), as the matrix's `*_shove_e` counts it.
+    pub shove_e: f64,
 }
 
 impl KnownRow {
-    /// The CSV header of the answer columns, in [`Self::cells`] order.
+    /// The CSV header of the answer columns, in [`Self::cells`] order. `enemy_pair_moved_ticks`
+    /// and `enemy_pair_moved_max` (H-2 as repaired) are written empty: they read the `Gated`
+    /// pipeline's enemy-pair probe, which was deleted with that pipeline (owner answer Q0150 (a));
+    /// the columns stay so that tables written before and after line up.
     pub const HEADER: &'static str = "held_moved_ticks,held_moved_max,enemy_moved_ticks,\
         enemy_moved_max,enemy_pair_ov_max,rank_fo_max,rank_fo_over,rank_pair_ticks,wedge_passed,\
         wedge_ov_max,side_changes,stutter_windows,stutter_lag_max,stutter_short,stutter_fire_late,\
         first_contact,fill_time,fill_max,lanes,hull_ratio,answer,hard,answer_failed,\
         held_moved_first_contact_ticks,held_moved_clean_ticks,held_moved_clean_max,\
         enemy_pair_moved_ticks,enemy_pair_moved_max,hold_moved_clean_ticks,hold_moved_clean_max,\
-        hold_moved_first_contact_ticks,attack_moved_ticks,attack_moved_max,attack_left_band_ticks";
+        hold_moved_first_contact_ticks,attack_moved_ticks,attack_moved_max,attack_left_band_ticks,\
+        shove_e";
 
     /// The answer columns and `verdict` as CSV cells: lists joined by `/`, an absent tick empty,
-    /// the failed parts joined by `+`.
+    /// the failed parts joined by `+`. `shove_e` is appended last, so every column of a table
+    /// written before it keeps its place, and such a table reads it as absent.
     #[must_use]
     pub fn cells(&self, verdict: &Judgement) -> String {
         let list = |values: &[u32]| {
@@ -160,7 +172,7 @@ impl KnownRow {
         let tick = |value: Option<u32>| value.map_or_else(String::new, |v| v.to_string());
         format!(
             "{},{:.9},{},{:.9},{:.5},{shares},{},{},{},{:.5},{},{},{},{},{},{},{},{},{}/{},{:.3},{},{},{},\
-             {},{},{:.9},{},{:.9},{},{:.9},{},{},{:.9},{}",
+             {},{},{:.9},,,{},{:.9},{},{},{:.9},{}",
             self.held_moved_ticks,
             self.held_moved_max,
             self.enemy_moved_ticks,
@@ -187,15 +199,13 @@ impl KnownRow {
             self.held_moved_first_contact_ticks,
             self.held_moved_clean_ticks,
             self.held_moved_clean_max,
-            self.enemy_pair_moved_ticks,
-            self.enemy_pair_moved_max,
             self.hold_moved_clean_ticks,
             self.hold_moved_clean_max,
             self.hold_moved_first_contact_ticks,
             self.attack_moved_ticks,
             self.attack_moved_max,
             self.attack_left_band_ticks,
-        )
+        ) + &format!(",{:.9}", self.shove_e)
     }
 }
 
@@ -219,6 +229,9 @@ struct Unit {
     /// Tick-start state for Amendment 3a's H-1 and H-1b: holding, attacking (and not holding),
     /// and the position; `None` as [`Self::before`].
     start: Option<(bool, bool, SimVec2)>,
+    /// Tick-start body for D-SHOVE-E ([`ContactBody`]); `None` as [`Self::before`], and for a
+    /// unit that is no body or of neither side.
+    body: Option<ContactBody>,
 }
 
 /// One attacker's progress through a stutter cue.
@@ -264,6 +277,10 @@ pub struct KnownMeter {
     wanted: u32,
     /// H-1's and H-2's first-contact exclusion, as of the latest observation.
     first: FirstContactPairs,
+    /// D-SHOVE-E: every body of the world at the tick's start, of any owner and whether the
+    /// scene spawned it or not, as the matrix's meter reads them; only units of player 0 and
+    /// player 1 are counted, as there.
+    bodies: Vec<ContactBody>,
 }
 
 impl KnownMeter {
@@ -296,6 +313,7 @@ impl KnownMeter {
                     step: None,
                     before: None,
                     start: None,
+                    body: None,
                 })
             })
             .collect();
@@ -311,6 +329,7 @@ impl KnownMeter {
             target: None,
             wanted: 0,
             first: FirstContactPairs::new(),
+            bodies: Vec::new(),
         };
         meter.first.observe(world);
         meter.prepare(world, scenario);
@@ -394,7 +413,17 @@ impl KnownMeter {
 
     /// Records every living unit's tick-start state for the next observation.
     fn record_states(&mut self, world: &SimWorld) {
+        self.bodies.clear();
+        self.bodies
+            .extend(world.entities.values().filter_map(|entity| {
+                let arch = world.catalog.get(entity.unit_type_id).ok()?;
+                ContactBody::of(world, entity, arch)
+            }));
         for unit in &mut self.units {
+            unit.body = world.entities.get(&unit.id).and_then(|entity| {
+                let arch = world.catalog.get(entity.unit_type_id).ok()?;
+                ContactBody::of(world, entity, arch).filter(|body| body.owner.0 < 2)
+            });
             unit.before = world
                 .entities
                 .get(&unit.id)
@@ -457,6 +486,13 @@ impl KnownMeter {
                     self.row.enemy_moved_ticks += 1;
                     self.row.enemy_moved_max = self.row.enemy_moved_max.max(by_others);
                 }
+                if let (Some((holding, _, _)), Some(body)) = (unit.start, unit.body) {
+                    let away = self
+                        .bodies
+                        .iter()
+                        .filter_map(|other| body.enemy_offset(other));
+                    self.row.shove_e += shove_e_of(proposed_none, holding, moved, away);
+                }
                 if let Some((holding, attacking, start)) = unit.start {
                     let held = moved_by_others(holding, proposed, moved);
                     if held > HELD_EPSILON && excluded {
@@ -472,11 +508,6 @@ impl KnownMeter {
                         let left = left_band(world, unit.id, start);
                         self.row.attack_left_band_ticks += u32::from(left);
                     }
-                }
-                let pushed = to_f64(world.enemy_pair_push(unit.id)) > HELD_EPSILON;
-                if pushed && !excluded && by_others > HELD_EPSILON {
-                    self.row.enemy_pair_moved_ticks += 1;
-                    self.row.enemy_pair_moved_max = self.row.enemy_pair_moved_max.max(by_others);
                 }
                 if entity.weapon_cooldown_remaining > cooldown {
                     shots.push(index);

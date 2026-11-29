@@ -35,6 +35,19 @@
 //!   at every centre clear of the cliff edges, with cut cells bounded by their cliff height) when
 //!   the clip landed (that plan's WP2).
 //!
+//! - **T-BD** (`the_simulation_bevels_where_the_mesher_cuts_*`; plan
+//!   `2026-12-02-diagonal-cliff-walkability` Amendment 3, A3.6; B-250, owner question Q0146 (b)):
+//!   for every dual cell and every threshold of its run, the mesher draws a lone-high half cut at a
+//!   corner, its bit not cleared by a full cut, exactly when `sim_map::GameMap::convex_bevels`
+//!   reports a bevel there. Dual cells with a ramp corner are counted and printed, not compared
+//!   (that amendment's A3.10), and so are full cuts' corners drawn as a half cut at a threshold
+//!   above the cut's run (the cut's outer triangle, which the simulation clips, contains the
+//!   bevel's). The drawing-side twin of `sim_map`'s T-BV2.
+//! - **T-K″** (`brink_drop_at_bevels_where_the_simulation_admits_a_body_*`): T-K′ with the convex
+//!   half-cut quadrants held to the same `0.2` limit; only quadrants of dual cells with a ramp
+//!   corner are still reported. It holds on `main` already (the deepest body at a bevel stands on
+//!   its foot or rim, at most `0.16` down; evidence §10), so it is a guard the clip must keep.
+//!
 //! Altitudes are compared exactly (`clippy::float_cmp` is allowed): the mesher writes every row
 //! at a level's height or a fixed offset from it, bit for bit.
 //!
@@ -60,6 +73,11 @@
 )]
 #[path = "support/terrain_mesh.rs"]
 mod terrain_mesh;
+
+#[path = "../../sim_map/tests/support/bevel.rs"]
+mod bevel;
+#[path = "../../sim_map/tests/support/diagonal.rs"]
+mod diagonal;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -641,15 +659,19 @@ struct BrinkDrops {
 /// full cut replaces it, and a body at the corner stands over its foot: the terrain plan's brink
 /// limit was set for straight walls, so T-K′ reports these quadrants beside the limit instead of
 /// holding them to it.
-fn convex_quadrants(map: &GameMap, x: i32, y: i32) -> [bool; 4] {
+///
+/// Each quadrant also says whether its dual cell holds a ramp corner (`Some(true)`), the one case
+/// the simulation's bevel does not clip (plan `2026-12-02-diagonal-cliff-walkability` A3.10).
+fn convex_quadrants(map: &GameMap, x: i32, y: i32) -> [Option<bool>; 4] {
     // Quadrant q of the cell lies in the dual cell centred on the cell's corner q, where the cell
     // is corner (q + 2) % 4.
     let corners = [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)];
-    let mut convex = [false; 4];
+    let mut convex = [None; 4];
     for (q, &(di, dj)) in corners.iter().enumerate() {
-        let (levels, _) = dual_corner_levels(map, di as u32, dj as u32);
+        let (levels, ramp_mask) = dual_corner_levels(map, di as u32, dj as u32);
         let k = (q + 2) % 4;
-        convex[q] = levels[k] > levels[(k + 1) % 4].max(levels[(k + 3) % 4]);
+        convex[q] =
+            (levels[k] > levels[(k + 1) % 4].max(levels[(k + 3) % 4])).then_some(ramp_mask != 0);
     }
     convex
 }
@@ -682,7 +704,14 @@ fn simulation_admits(map: &GameMap, pathfinder: &mut Pathfinder, p: (f32, f32), 
 /// `1/16` lattice that the simulation admits for its terrain radius. The cliff edges of the
 /// cell's block are a first, cheaper filter: the simulation's walls include them, so a centre
 /// within `r` of one is never admitted.
-fn brink_drops(map: &GameMap, radii: &BTreeMap<u32, usize>) -> (BrinkDrops, Vec<String>) {
+///
+/// With `limit_bevels` (T-K″) a convex quadrant is held to the limit too, unless its dual cell
+/// holds a ramp corner.
+fn brink_drops(
+    map: &GameMap,
+    radii: &BTreeMap<u32, usize>,
+    limit_bevels: bool,
+) -> (BrinkDrops, Vec<String>) {
     let mesh = MapMesh::build(map);
     let mut pathfinder = Pathfinder::new(map);
     let cuts: BTreeMap<(i32, i32), DiagonalCut> = diagonal_cuts(map)
@@ -725,13 +754,19 @@ fn brink_drops(map: &GameMap, radii: &BTreeMap<u32, usize>) -> (BrinkDrops, Vec<
                             continue;
                         };
                         let drop = surface - top;
-                        let in_convex = quadrants_of(x, y, p)
-                            .iter()
-                            .zip(convex)
-                            .any(|(&inside, convex)| inside && convex);
+                        let quadrants = quadrants_of(x, y, p);
+                        let convex_here =
+                            || quadrants.iter().zip(convex).filter(|(&inside, _)| inside);
+                        let in_convex = convex_here().any(|(_, c)| c.is_some());
+                        let beside_ramp = convex_here().any(|(_, c)| c == Some(true));
+                        let convex_bound = if limit_bevels && !beside_ramp {
+                            BRINK_LIMIT
+                        } else {
+                            f32::INFINITY
+                        };
                         let (bound, slot) = match cut {
                             Some(_) => (BRINK_LIMIT, &mut drops.cut),
-                            None if in_convex => (f32::INFINITY, &mut drops.convex),
+                            None if in_convex => (convex_bound, &mut drops.convex),
                             None => (BRINK_LIMIT, &mut drops.uncut),
                         };
                         let entry = slot.entry(radius_bits).or_insert((0.0, p));
@@ -754,10 +789,10 @@ fn brink_drops(map: &GameMap, radii: &BTreeMap<u32, usize>) -> (BrinkDrops, Vec<
 }
 
 /// T-K′ on `map`: prints the per-radius maxima and fails on a drop beyond its bound.
-fn assert_brink_drops(name: &str, map: &GameMap) {
+fn assert_brink_drops(name: &str, map: &GameMap, limit_bevels: bool) {
     let radii = ground_radii();
     let archetypes: usize = radii.values().sum();
-    let (drops, failures) = brink_drops(map, &radii);
+    let (drops, failures) = brink_drops(map, &radii, limit_bevels);
     println!(
         "{name}: {archetypes} ground archetypes, {} radii",
         radii.len()
@@ -792,10 +827,164 @@ fn assert_brink_drops(name: &str, map: &GameMap) {
 
 #[test]
 fn brink_drop_where_the_simulation_admits_a_body_showcase_canyon() {
-    assert_brink_drops("showcase_canyon", &showcase_canyon());
+    assert_brink_drops("showcase_canyon", &showcase_canyon(), false);
 }
 
 #[test]
 fn brink_drop_where_the_simulation_admits_a_body_diagonal_fixture() {
-    assert_brink_drops("diagonal_fixture", &diagonal_fixture());
+    assert_brink_drops("diagonal_fixture", &diagonal_fixture(), false);
+}
+
+#[test]
+fn brink_drop_at_bevels_where_the_simulation_admits_a_body_showcase_canyon() {
+    assert_brink_drops("showcase_canyon", &showcase_canyon(), true);
+}
+
+#[test]
+fn brink_drop_at_bevels_where_the_simulation_admits_a_body_diagonal_fixture() {
+    assert_brink_drops("diagonal_fixture", &diagonal_fixture(), true);
+}
+
+#[test]
+fn brink_drop_at_bevels_where_the_simulation_admits_a_body_bevel_fixture() {
+    assert_brink_drops("bevel_fixture", &bevel::bevel_fixture(), true);
+}
+
+// -------------------------------------------------------------------------------------------------
+// T-BD
+// -------------------------------------------------------------------------------------------------
+
+/// The direction `(dx, dy)` from corner `k` (bottom-left, bottom-right, top-right, top-left) of a
+/// dual cell towards the dual cell's centre `C`.
+fn towards_centre(k: usize) -> (i8, i8) {
+    [(1, 1), (-1, 1), (-1, -1), (1, -1)][k % 4]
+}
+
+/// What T-BD found on one map.
+#[derive(Debug, Default)]
+struct BevelAgreement {
+    /// Corners drawn as a lone-high half cut at some threshold, and bevelled by the simulation.
+    agreed: usize,
+    /// Half cuts drawn in dual cells with a ramp corner (not compared).
+    ramp_dual_cells: usize,
+    /// Full cuts' corners `C` drawn as a half cut at a threshold above the cut's run.
+    above_a_cut: usize,
+    /// Disagreements.
+    failures: Vec<String>,
+}
+
+/// T-BD's comparison on `map`: every dual cell, every corner, every threshold of the dual cell's
+/// run, the drawing's lone-high half cut against `sim_map`'s bevel.
+fn bevel_agreement(map: &GameMap) -> BevelAgreement {
+    let mut found = BevelAgreement::default();
+    for dj in 0..=map.height() {
+        for di in 0..=map.width() {
+            let (levels, ramp_mask) = dual_corner_levels(map, di, dj);
+            let cells = [
+                (di as i32 - 1, dj as i32 - 1),
+                (di as i32, dj as i32 - 1),
+                (di as i32, dj as i32),
+                (di as i32 - 1, dj as i32),
+            ];
+            for (k, &(cx, cy)) in cells.iter().enumerate() {
+                let dir = towards_centre(k);
+                let (Ok(ux), Ok(uy)) = (u32::try_from(cx), u32::try_from(cy)) else {
+                    continue;
+                };
+                if ux >= map.width() || uy >= map.height() {
+                    continue;
+                }
+                let neighbours = levels[(k + 1) % 4].max(levels[(k + 3) % 4]);
+                let lone_high = (neighbours + 1..=levels[k]).collect::<Vec<i32>>();
+                let wide = (i32::from(dir.0), i32::from(dir.1));
+                let drawn = lone_high.iter().any(|&t| !full_cut(map, (cx, cy), wide, t));
+                let cut_corner = !lone_high.is_empty()
+                    && lone_high.iter().any(|&t| full_cut(map, (cx, cy), wide, t));
+                let simulated = map.convex_bevels(ux, uy).contains(dir);
+                if ramp_mask != 0 {
+                    found.ramp_dual_cells += usize::from(drawn);
+                    if simulated && ramp_mask & (1 << k) == 0 {
+                        found.failures.push(format!(
+                            "dual cell ({di}, {dj}): the simulation bevels ({cx}, {cy}) {dir:?} \
+                             beside a ramp corner"
+                        ));
+                    }
+                    continue;
+                }
+                match (drawn, simulated) {
+                    (true, true) => found.agreed += 1,
+                    (false, false) => {}
+                    (true, false) if cut_corner => found.above_a_cut += 1,
+                    (true, false) => found.failures.push(format!(
+                        "dual cell ({di}, {dj}): the mesher draws a half cut at ({cx}, {cy}) \
+                         {dir:?}, the simulation has no bevel (levels {levels:?})"
+                    )),
+                    (false, true) => found.failures.push(format!(
+                        "dual cell ({di}, {dj}): the simulation bevels ({cx}, {cy}) {dir:?}, the \
+                         mesher draws no half cut (levels {levels:?})"
+                    )),
+                }
+            }
+        }
+    }
+    found
+}
+
+/// T-BD on `map`: prints the counts and fails on a disagreement; on a shipped map no dual cell
+/// with a ramp corner draws a half cut and no cut's corner draws one above its run (stop rule
+/// S-4 of the amendment).
+fn assert_bevels_agree(name: &str, map: &GameMap, shipped: bool) {
+    let found = bevel_agreement(map);
+    let bevels: usize = (0..map.height())
+        .flat_map(|y| (0..map.width()).map(move |x| (x, y)))
+        .map(|(x, y)| map.convex_bevels(x, y).len())
+        .sum();
+    println!(
+        "{name}: {bevels} bevels, {} drawn half cuts agree, {} in dual cells with a ramp corner, \
+         {} at a cut's corner above its run, {} disagreements",
+        found.agreed,
+        found.ramp_dual_cells,
+        found.above_a_cut,
+        found.failures.len()
+    );
+    assert_eq!(found.agreed, bevels, "{name}: every bevel is drawn");
+    if shipped {
+        assert_eq!(
+            (found.ramp_dual_cells, found.above_a_cut),
+            (0, 0),
+            "{name}: a shipped map has no ramp-corner half cut and no half cut above a cut's run"
+        );
+    }
+    assert!(
+        found.failures.is_empty(),
+        "{name}: {} disagreements, e.g.:\n{}",
+        found.failures.len(),
+        found
+            .failures
+            .iter()
+            .take(12)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn the_simulation_bevels_where_the_mesher_cuts_showcase_canyon() {
+    assert_bevels_agree("showcase_canyon", &showcase_canyon(), true);
+}
+
+#[test]
+fn the_simulation_bevels_where_the_mesher_cuts_default_arena() {
+    assert_bevels_agree("default_arena", &default_arena(), true);
+}
+
+#[test]
+fn the_simulation_bevels_where_the_mesher_cuts_diagonal_fixture() {
+    assert_bevels_agree("diagonal_fixture", &diagonal_fixture(), false);
+}
+
+#[test]
+fn the_simulation_bevels_where_the_mesher_cuts_bevel_fixture() {
+    assert_bevels_agree("bevel_fixture", &bevel::bevel_fixture(), false);
 }

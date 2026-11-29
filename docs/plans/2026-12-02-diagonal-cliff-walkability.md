@@ -782,3 +782,501 @@ From the WP2 evidence (`docs/evidence/2026-12-02-diagonal-cliff-walkability.md` 
 3. The other deviations listed in the evidence (separating axes instead of the Liang–Barsky slab, the hashed
    `Pathfinder::diagonal_cuts`, the T-W3 start cell, `check_labels`, the new error variants and the site refusal) are
    accepted as recorded there.
+
+## Amendment 3 (orchestrator, 2026-11-29): WP4, convex corners bevelled in the simulation (Q0146 (b); B-250)
+
+The owner answered [Q0146](../questions/open/0146-convex-cliff-corner-walkability.md) **(b)**: clip the convex
+corners of square plateaus in the simulation too, with the same mechanism as diagonal cliffs, in its own package after
+WP2 (merged at `e20a8b30`). Units keep their radius from the drawn 45° bevel line, so none floats over the drop. The
+bevelled look stays. Simulation and drawn cliff edges must agree everywhere, and the `default_arena` goldens are
+re-recorded as needed. This amendment is that package, **WP4**. It is written against `main` at `6830f910`; line
+numbers drift, so search for the quoted symbol. Claims not confirmed while planning are marked **verify**.
+
+### A3.1 The drawn bevel, read from the mesher
+
+The geometry below is taken from the code (`crates/client/src/terrain/mesher.rs`), not assumed.
+
+- **Where it is drawn.** Dual cell `(di, dj)` is centred on grid point `C = (di, dj)`, the shared corner of its four
+  cells (`dual_corner_cells`). `dual_corner_levels` gives each corner cell its marching level: plateau level, `-1` for
+  abyss or off the map (`surface_class`), and for a ramp corner the level of its neighbours (rule R4). The dual cell
+  draws `MARCHING_CASES[case]` at every threshold `t` of its run. A **lone high** corner (cases 1, 2, 4, 8, and each
+  high corner of saddles 5 and 10) draws the region `CUT_BL = [CBL, B, L]` (and the rotations): the corner cell's
+  centre and the two dual-edge midpoints next to it. `DualCell::marching_case` replaces only lone-**low** void cases
+  (`VOID_NOOK_CASES`), and a full cut's `C` clears its cell's bit (module docs, **Diagonals**). Nothing else changes a
+  lone-high corner.
+- **The line.** For cell `X` with corner `C` in direction `(dx, dy)`, the two midpoints are `B = C − (0, dy/2)` on the
+  cell edge `X|L₁` and `L = C − (dx/2, 0)` on `X|L₂` (`p_b`, `p_l`, … in `dual_cell_corners`). The removed triangle
+  `{C, B, L}` has legs ½ and area ⅛ of the cell. The contour segment `seg(B, L)` carries the wall. `wall_profile_rows`
+  puts every row at `p + d·k` with `k ≤ 0` along each **midpoint's own axis** `d` (`midpoint_d`), and the toe at
+  `k = 0` is the midpoint itself. So the toe of the bevel's wall is exactly the segment `B → L`, on the line
+  `dx·x + dy·y = dx·Cx + dy·Cy − ½`, at `1/(2√2) = 0.354` from `C`. The low floor is drawn up to it.
+- **The profile behind it.** A row at axis offset `k` behind both midpoints lies on `dx·x + dy·y = (…) − ½ − k`, so at
+  depth `k/√2` behind the toe along the normal `(dx, dy)/√2`. On a ground low side the foot ends at
+  `k = FOOT_WIDTH = 0.22` (depth 0.156) and the rim top at `k = 0.37` (depth 0.262). On a void low side the setback is
+  `WALL_JITTER_AMPLITUDE = 0.06`, so the rim top is at `k = 0.21` (`edge_setback`, `floor_inset`). The bevel's wall is
+  therefore the axis profile compressed by `1/√2` along the normal.
+- **Every threshold draws the same line.** A corner that is lone-high at several thresholds (a two-level drop) draws
+  the same `B → L` toe at each of them, so one line serves the whole drop.
+
+**The rule, stated in `sim_map`'s terms (D-1′).** Cell `X` has a **convex bevel** at corner direction `(dx, dy)` when:
+1. the four cells of the dual cell at `C` (`X`, `L₁ = X + (dx, 0)`, `L₂ = X + (0, dy)`, `K = X + (dx, dy)`) are not
+   ramps (their `marching_level` is `Some`). A dual cell with a ramp corner is excluded: see A3.10;
+2. `level(X) > max(level(L₁), level(L₂))` in marching levels (convex, at some threshold; `K` may be high, a saddle);
+3. `X` has no full cut in direction `(dx, dy)` (`DiagonalCut::of_block`). At a full cut's `C` the mesher clears `X`'s
+   bit and draws the full chamfer, whose outer triangle contains `{C, B, L}`.
+
+Walkability flags play no part, as in D-1: the drawing reads levels, abyss and ramps only.
+
+### A3.2 Counts (planning figures)
+
+From a scratch census (`~/scratch/b250-plan/convex.py`, never committed). It applies A3.1's rule to each map file's
+`levels`, `terrain` and `ramps`, and its full-cut test follows `~/scratch/straight-diagonals/analysis/cuts.py`. WP4a
+re-measures every figure with the production predicate.
+
+| | `default_arena` | `showcase_canyon` | any `GameMap::new` map |
+|---|---:|---:|---:|
+| bevelled corners | **8** | **110** | **4** (the map's corners) |
+| low side ground | 0 | 8 (corners of the central level-3 and level-2 plateaus, e.g. `(29, 26)`, `(26, 29)`) | 0 |
+| low side void (abyss) | 0 | 86 | 0 |
+| at the map border (an off-map neighbour) | 8 (the 4 map corners and the 4 abyss-band ends at the border) | 16 | 4 |
+| dual cell with a ramp corner (excluded) | 0 | 0 | 0 |
+| a full cut's `C` (no bevel, the cut covers it) | 0 | 24 | 0 |
+
+These counts are per corner. The drawing plan's "20 on `default_arena`" counted (cell, corner, threshold) instances:
+four level-2 corners at 3 thresholds plus four level-1 corners at 2. On `default_arena` every bevel lies at the map's
+border, where the low side is off-map void. The 2.84 overhang of the Q0146 text does not occur there; the void-side
+overhang does.
+
+### A3.3 What a body loses, and the stop figure restated
+
+Take corner `C` and the local frame with `X = [0, 1]²` and `C = (1, 1)`. On `main` a body of terrain radius `r` keeps
+`r` from `X`'s two cliff edges only, so its deepest centre is `(1 − r, 1 − r)`, at depth `d₀ = (2r − ½)/√2` behind the
+bevel's toe. Its disc reaches `r − d₀` beyond the toe. After WP4 the deepest centre is `r` behind the toe, while
+`r ≤ 1/(2 − √2) = 0.854`; above that radius the two edges bind first and nothing changes. A body stops
+`max(0, r − d₀) = max(0, 0.354 − 0.414·r)` cells earlier along the corner's diagonal:
+
+| `r` | Archetypes | `main`: centre behind the toe | Earlier stop (diagonal) | Drop under the centre, `main` → WP4 (ground side) |
+|---:|---:|---:|---:|---:|
+| 0.3125 | 3 | 0.088 | 0.224 | 2.84 → 0 |
+| 0.375 | 13 | 0.177 | 0.198 | on the foot or wall → 0 |
+| 0.5 | 8 | 0.354 | 0.146 | on the wall → 0 |
+| 0.5625 | 1 | 0.442 | 0.121 | rim → 0 |
+| 0.75 | 1 | 0.707 | 0.043 | 0 → 0 |
+| 0.875, 1.0 | 2 | ≥ 0.884 | 0 | 0 → 0 |
+
+The wall is compressed by `1/√2` (A3.1), so a centre at depth `r ≥ 0.3125` behind the toe lies at axis offset
+`r·√2 ≥ 0.442`, behind the rim top at 0.37. Every body at a bevel then stands on plateau, at drop 0, which beats the
+axis cliff's 0.077. Q0146's "about 0.09 cells" is the smallest body's centre depth on `main` (0.088). The earlier stop
+itself is the table's: 0.224 cells for the smallest body. This is a restatement of a figure, not a change to the
+answered rule.
+
+### A3.4 Design: the bevel through the existing clip (D-2′ to D-8′)
+
+Notation: a bevel `V` of cell `X` with direction `(dx, dy)` has corner `C`, the toe line
+`dx·x + dy·y = κ` with `κ = dx·Cx + dy·Cy − ½` (a half-integer, so `2κ` is an odd integer), and the open triangle
+`T_V = {C, B, L}` beyond it, inside `X`. A cell can hold up to four bevels, one per corner. A one-cell pillar draws as a
+diamond and walks as one. A cell with a full cut holds no bevel: the cut's "backed" condition (D-1 item 2) makes every
+other corner of `X` non-convex.
+
+- **D-1′ (the predicate, `sim_map/src/diagonal.rs`).** New `ConvexBevel { cell: (u32, u32), dir: (i8, i8) }` with:
+  - `foot_constant_doubled() -> i64`: the odd integer `2κ`;
+  - `beyond(p: SimVec2) -> bool`: `2·(dx·x_raw + dy·y_raw) > 2κ·2³²` in `i128`, with the overflow argument of
+    `DiagonalCut::beyond`;
+  - `BevelCorners`, a `Copy` 4-bit set in `DIRECTIONS` order with an iterator, and
+    `ConvexBevel::corners_of_block(block: &BlockLevels) -> BevelCorners`, which applies A3.1's three conditions to the
+    centre cell of a 3×3 block. It reads only the four cells of each corner's dual cell, and for condition 3 it calls
+    `DiagonalCut::of_block` once.
+
+  `GameMap::convex_bevels(x, y) -> BevelCorners` reads the block through `marching_level`. The cut summary of
+  Amendment 2 becomes a **clip summary**: one bit per cell set when the cell has a cut **or** a bevel. It is built in
+  `with_cut_summary` and dropped as before. `may_be_cut` is renamed `may_be_clipped`, and both `diagonal_cut` and
+  `convex_bevels` return early on a clear bit. Amendment 2's one-read rejection of level-0 cells does **not** carry
+  over: a level-0 cell is bevelled beside the void and at the map's corners, so the summary bit is the whole
+  flat-ground early-out. Every map has at least its four corner bevels, so `CutSummary::any` is always true; the
+  per-cell bit test does the work. The `// PERFORMANCE RATIONALE:` blocks of `with_cut_summary` and `diagonal_cut`
+  are restated for the clip summary.
+- **D-2′ (meaning).** `T_V` is terrain no ground unit enters, from any level. It is D-2 exactly, with `T_V` for
+  `T(X)`: `X` keeps its level, vision, altitude and fog cell, and the low side is unchanged. The recorded minor
+  deviation of D-2 extends to bevels: a low body stays out of `T_V`, which is drawn as low floor (at most 0.354 from
+  `C`).
+- **D-3′ (the mesh, `navmesh/mod.rs`).**
+  1. `EdgeGrid` gains `bevels: Vec<u8>`, the `BevelCorners` bits per cell, filled in `EdgeGrid::new` from
+     `GameMap::convex_bevels`. `contact_free_cells` marks a bevelled cell not contact-free.
+  2. `CutFoot` stores the doubled constant (`k2 = 2k` for a cut, `2κ` for a bevel), and `side` compares
+     `2·(dx·X + dy·Y)` with `scale·LATTICE_PER_CELL·k2`. `EdgeGrid::diagonal_kind` returns `Wall` for a diagonal unit
+     lattice edge in the direction perpendicular to `(dx, dy)` whose doubled midpoint lies on the cell's cut foot **or**
+     on one of its bevels' toes. A bevel is two unit diagonal edges on the quarter lattice (`LATTICE_PER_CELL` is 4):
+     `(4Cx, 4Cy − 2dy) → (4Cx − dx, 4Cy − dy) → (4Cx − 2dx, 4Cy)`. Inside `X` the toe line is exactly the segment
+     `B → L`, so "the midpoint lies in `X` on the line" is the whole test.
+  3. `is_vertex` needs no change. `B` and `L` carry the axis wall straight through plus the bevel, so three incident
+     constraints make them vertices. The quarter point between them carries one straight pair and stays a non-vertex.
+     Where two bevels of one cell meet at an edge midpoint (the tip of a one-wide ridge), four constraints meet there.
+  4. **No crossing.** `T_V` and its toe lie in `X`'s quadrant at `C`, and `B` and `L` lie on cliff edges. No terrain
+     constraint enters a cell's interior. Two bevels of one cell lie in different quadrants and meet at most at an
+     edge midpoint. A cut and a bevel never share a cell. Unlike a full cut, **structures and resource nodes may stand
+     on bevelled cells** (A3.10), so footprint outlines can meet a toe. **Lemma L-4.** A footprint's outline is a chain
+     of quarter-lattice unit edges (`FootprintShape::Box` with any half extents and chamfer, or `Outline`). Such an
+     edge crosses one of the toe's two unit diagonal edges at an interior point only when it is the perpendicular
+     diagonal of the same quarter square. *Proof:* an axis unit edge lies on a quarter line, and no quarter line
+     passes strictly inside a diagonal unit edge's span, so they meet only at lattice points, which become vertices. A
+     parallel diagonal is either disjoint or the same edge. ∎ The same edge is both a terrain `Wall` and a structure
+     edge, which `stronger(terrain, structure)` in `ConstraintGraph::kind` already merges, keeping `Wall` (its rank is
+     the highest). So the one case the mesh cannot take, a perpendicular diagonal across the toe, is refused at placement
+     (D-6′ item 2), and `NavMeshError::ConstraintRecovery` still guards the invariant.
+  5. `label_triangle`: a triangle whose centroid cell has a bevel whose `side((sx, sy), 3) > 0` is `Blocked`. The test
+     runs **before** the resource and structure tests. Terrain is known to every player, so a bevel triangle under an
+     unknown structure stays closed to a request that does not know the structure (the knowledge rules), which an
+     `Open`-under-structure label would not guarantee. **Verify** that no consumer expects every triangle under a
+     footprint to carry its occupant's label (search `TriangleKind::Structure` and `TriangleKind::Resource`). A
+     centroid never lies on a constraint.
+  6. Inherited with no code of their own: widths, TA*, the radius funnel (the bevel adds two obstacle corners, `B` and
+     `L`, each of 135°, in place of `C`'s 90°), `segment_clear`, `nearest_blocking_point`, `obstacle_vertices_near`,
+     `locate` and `walk`. A bevelled cell's centre lies 0.354 behind every bevel, so the cell-centre hint stays in an
+     open triangle. The lanes are unchanged: `LaneCuts::build` reads axis edges and `usable` only, and `B` and `L`
+     lie on the wall component of `C`.
+- **D-4′ (the clearance field, `pathfinding.rs`).** `T_V`'s lattice points `C`, `B` and `L` lie on cliff edges, which
+  are already marked. The field still overstates beside a bevel, because the nearest point of `T_V` to a lattice point
+  can be the toe's interior. On a one-cell pillar `main` claims 4 eighths, but the diamond holds a disc of
+  `0.354` (2 eighths). The invariant "never claim a disc that does not fit" needs a cap.
+  - **Lemma L-3.** For a half-cell lattice point `p`, the nearest point of the closed `T_V` is `C`, `B`, `L` (marked
+    walls) or the perpendicular foot on the toe. The foot lies strictly inside `B → L` only when `p` lies on the
+    diagonal through `C` in direction `(dx, dy)`, because the along-line coordinate `dx·a − dy·b` is an integer
+    strictly between those of `B` and `L`. On the outer side of that diagonal the nearest point is `C`. On the inner
+    ray, the points `p_j = C − j·(dx, dy)/2` for `j ≥ 1` (`p₁` is `X`'s centre) lie at `(2j − 1)/(2√2)` cells from
+    the toe's midpoint, which is `8·(2j − 1)²` in squared eighths. ∎
+  - `ClearanceWorkspace` gains `caps: Vec<u32>` (squared eighths, `u32::MAX` for none). `mark_terrain_walls` fills
+    them for every bevel by walking the inner ray from `j = 1` until the first marked wall point or the lattice edge.
+    Past a wall on the ray the cap cannot bind: that wall is nearer than the toe. `write_cell_clearance` takes
+    `min(16·best, cap)` before `isqrt`. The caps are terrain-only and stay valid when structures add walls, so both
+    writes use them. The cost is one ray per bevel per terrain mark (rebuilds only), and the steady state allocates
+    nothing.
+  - The field is read only by the checksum (no behaviour reads `clearance_at`; checked: its only non-test callers are
+    in `checksum.rs`). So the caps change hashed bytes, never a world's evolution. A3.7's latent form leaves them out.
+- **D-5′ (traversal, `traversal.rs`).** **Lemma L-1′.** If `p` and `q` lie outside every `T_V`, the segment `[p, q]`
+  meets `T_V` only if it crosses `X|L₁` between `B` and `C`, crosses `X|L₂` between `L` and `C`, or passes through
+  `C`. *Proof:* L-1's argument with `T_V`'s three sides. The extra case is the vertex `C`, which the grid walk takes as
+  one diagonal step `X → K` (or from `L₁` to `L₂`). `terrain_step_is_connected` refuses a diagonal step unless all
+  four cardinal edges around it are connected, and `X|L₁` is not: `X` is higher than `L₁` with no ramp in the dual
+  cell (A3.1 conditions 1 and 2), or `L₁` is void. ∎ So `endpoint_beyond_a_foot` also tests each endpoint against its
+  cell's bevels (`ConvexBevel::beyond`). It stays out of line behind the clip-summary bits, as Amendment 2 left it.
+  The module docs' "Diagonal cuts" section names bevels and L-1′.
+- **D-6′ (placement).**
+  1. **Bodies** (`sim_core/src/movement/geometry.rs`, `ground_footprint_connected`). For a touched cell's bevels, the
+     segment is refused when it meets the open hexagon `T_V ⊕ (−r, r)²`. `T_V`'s legs are axis-aligned, so that region
+     is the open **half-cell box at `C`** (`x` between `Cx − dx/2` and `Cx`, `y` likewise) widened by `r`, intersected
+     with `dx·x + dy·y > κ − 2r`. `segment_overlaps_open_cut_box` takes it unchanged, with the box and the threshold
+     `2κ·2³¹ − 2r` (raw, an integer). Its clipping vertices stay integers because the normal is `(±1, ±1)`. A new
+     sibling `segment_meets_a_bevel` beside `segment_meets_outer_triangle` builds the box. Blink, unload, spawns,
+     egress and effect placement inherit the test. The function's `// PERFORMANCE RATIONALE:` gains a line: bevels are
+     read only on clip-summary cells.
+  2. **Structures and resource nodes** (`GameMap::can_place_building_where`, `place_one_resource_footprint`) may cover
+     bevelled cells (A3.10). The one refusal, `PlacementFailureReason::DiagonalCliff`, applies only when an outline
+     unit edge crosses a toe unit edge (L-4). Map validation (`check_entity_placement`, `check_start_placement`) refuses
+     the same case for shipped nodes and starts with the existing `EntityOnDiagonalCliff`. The census confirms that no
+     shipped map or scenario has one; if one does, that is stop rule S-6. A footprint lies on cells of `X`'s level and cannot
+     reach the lower `L₁` or `L₂`. So a `Box` reaches `X`'s quadrant at `C` with its own corner on `C`'s side, whose
+     chamfer is parallel to the toe. The exception is a box small enough to lie inside the quadrant, which is
+     **verify**. The vespene geyser's `Outline` (`placement_rules.ron`) has diagonal edges in both directions, so a
+     geyser with one of its notches over a bevel is the realistic crossing. T-BM2 enumerates every catalog shape at
+     every admitted quarter offset.
+  3. **Scenario order cells are unchanged.** A bevelled cell's centre is 0.354 behind its bevels, so
+     `standable_cell_centre` stays as it is.
+- **D-7′ (the brink).** A3.3: drop 0 under the centre at every bevel, ground or void. At `B` and `L` the bevel's rim
+  meets the axis rims, so samples near the ends read the axis profile's figures, at most the uncut 0.2 limit.
+- **D-8′ (determinism).** Integer predicate in a fixed corner order. Exact `i128` half-plane and separating-axis tests,
+  integer caps, no float, no hashed collection. `sim_map` and `sim_core` still build for `wasm32-unknown-unknown`.
+
+### A3.5 Checksum section and schema
+
+- **Section `convex-bevels`**, directly after `diagonal-cuts`: the count of bevelled cells, then per cell in
+  row-major order its index (`u32`) and its `BevelCorners` bits (`u8`). It is read from `Pathfinder::convex_bevels`,
+  built once with the pathfinder as `diagonal_cuts` is, so each checkpoint costs O(bevelled cells). As in §7.1, a
+  replay recorded under the old rule then fails at its first checkpoint, and a predicate disagreement between builds
+  shows at tick 0.
+- **Schema: one step, the next free number at merge.** `main` is at 67. Another branch may take 68, and WP-W3
+  (`leg_from`) takes one. WP4b marks its number provisional, and the `CHECKSUM_SCHEMA_VERSION` doc gains: "Schema N
+  adds the map's convex bevels, a section `convex-bevels` (the count of bevelled cells, then each one's cell index and
+  corner bits), after the diagonal cuts, and caps the clearance field beside them (plan
+  `2026-12-02-diagonal-cliff-walkability` Amendment 3, A3.4, A3.5). The number is the next free at merge." If `main`
+  takes the number first, the merge repeats A3.7 step 2 with the next one.
+
+### A3.6 Tests (red first, constructed geometry)
+
+Every test below is written in WP4a and fails on `main` for the stated reason unless it is marked as a guard. A test
+that needs the clip is `#[ignore = "convex-bevel WP4b"]` until WP4b, as WP0 did.
+
+**Support.** `crates/sim_map/tests/support/` gains `bevel_fixture()`, built cell by cell. It has:
+- a one-cell pillar (four bevels, a diamond) and a 2×2 plateau;
+- a one-wide ridge with a tip (two bevels meeting at an edge midpoint), a one-wide L turn and a one-wide jog;
+- a saddle (two bevels at one point);
+- a two-level corner (`X` = 2, `L₁` = 1, `L₂` = 0);
+- a void-side corner and a map corner;
+- a convex corner whose dual cell has a ramp corner (excluded), and a full cut's `C` (no bevel);
+- one bevelled cell under each shipped footprint shape (square, and the chamfered contours found by property in the
+  catalog, never by slug), and one under a mineral node.
+
+It also gains `independent_bevels(map)`, A3.1's rule written from this text and never calling `sim_map::diagonal`.
+New files: `crates/sim_map/tests/convex_bevel_tests.rs` and `crates/sim_core/tests/convex_bevel_movement_tests.rs`.
+They get `suites.ron` entries if the crate defaults do not select them (**verify** against WP0's entries). The
+catalog rule "diagonal cut rule" (`crates/sim_map/src/diagonal.rs` → `client/diagonal_cliff_tests`) already covers
+the drawing side.
+
+`sim_map`:
+- **T-BV1 (unit, `diagonal.rs`): `the_bevel_follows_its_block`.** A table covers a lone-high corner, the saddle, a
+  two-level corner, a corner with `K` high, a ramp in each of the four dual-cell positions (none), a ramp elsewhere in
+  the 3×3 block (bevel kept, cut refused), a full cut's `C` (none), a void `X` (none), and all four directions.
+  `beyond` is false on the toe, true one raw unit beyond and false one behind, in every direction. Green in WP4a: the
+  predicate is complete there, since nothing in the simulation reads it yet.
+- **T-BV2: `bevels_match_the_plan`.** `GameMap::convex_bevels` equals `independent_bevels` on the bevel fixture, WP0's
+  diagonal fixture and both shipped maps. It pins A3.2's counts as re-measured by WP4a. A guard.
+- **T-BW1: `no_disc_stands_beyond_a_bevel_<map>`.** This is T-W1 over each bevel's half-cell quadrant at the catalog's
+  ground radii, on a 1/64 lattice. A centre closer than `r` to the toe on the high side, or beyond it, is refused by
+  `wall_contact` or `segment_is_passable(p, p)`. Every centre at least `r + 1/64` behind the toe and `r` from the other
+  walls is free. Red on `main`.
+- **T-BW2: `no_route_lost_at_bevels_<map>`.** The route-loss guard of Amendment 2's form, on the bevel fixture,
+  `showcase_canyon` and `default_arena`, for every radius:
+  - classes are joined by funnel routes only;
+  - pairs are compared only where the disc fits at both samples on both trees;
+  - every sample the bevels unseat must overlap some `T_V`;
+  - no sample may newly fit.
+
+  The record `crates/sim_map/tests/fixtures/convex_bevel_reachability.ron` is made by the test in record mode, which
+  is never the default. **It is re-made on WP4b's own base, in its own commit before the clip lands**, because funnel
+  WP6 changes funnel routes (A3.9). **Expected:** no pair changes. A bevel removes only the tip of a protrusion. The
+  pinch of a one-wide L turn, from the inner corner to the bevel's toe, is `3/(2√2) = 1.06 > 1`, so a one-wide passage
+  keeps width 1. The expected unseated samples are the pillar's and the ridge tip's, at `r > 0.354`. A guard.
+- **T-BW3: `routes_and_contact_agree_on_bevels`.** Every T-BW2 funnel leg passes `segment_is_passable`, and
+  `nearest_reachable_point` of a goal in `T_V` lands at least `r` behind the toe. Red on `main` for the second half.
+- **T-BM1: `bevels_are_walls_and_beyond_is_blocked`.** On the bevel fixture and both maps, every diagonal `Wall` run
+  lies on a cut's foot or a bevel's toe, and every toe is covered. Every triangle whose centroid lies in some `T_V` is
+  `Blocked`, including those under a structure or node. Every other triangle carries the label `main`'s rule gives
+  it. Red on `main`.
+- **T-BM2: `footprints_on_bevelled_cells_build_a_mesh`.** Every shipped footprint shape (the catalog's structures and
+  node kinds, by property) is placed at every quarter offset where placement admits it over each corner orientation
+  of a bevelled cell. `NavMesh::build` succeeds and T-BM1's labels hold. A constructed `Outline` with a perpendicular
+  diagonal across a toe is refused with `DiagonalCliff`. Red on `main` for the refusal. On WP4b it is the proof of
+  D-3′ item 4.
+- **T-BL: `lane_cuts_ignore_bevels`.** `LaneCuts::build` on the three maps equals the recorded `main` value. A guard.
+- **T-BC1 (`clearance_field_tests.rs`): `bevelled_cells_never_overstate_clearance`.** For each bevelled cell,
+  `clearance_at` is at most the largest disc, in eighths, that stands in the cell outside every `T_V` and the other
+  walls, found by exact enumeration on the 1/64 lattice. Red on `main` (the pillar claims 4, the true value is 2).
+- **T-BT1: `segments_ending_beyond_a_bevel_are_not_connected`.** Endpoints in `T_V` are refused. Guard half
+  `segments_between_legal_points_at_bevels_answer_as_on_main`: L-1′ over a dense sample, recorded on `main`. Red on
+  `main` for the first half.
+- **T-BP1: `structures_and_nodes_may_cover_bevelled_cells`.** Placement and map validation admit every catalog box
+  shape on bevelled cells, as on `main` (A3.10). A guard that records the decision.
+
+`sim_core`:
+- **T-BG1 (unit, `movement/geometry.rs`): `swept_bodies_refuse_the_bevel_triangle`.** The hexagon test is checked
+  against a brute-force reference in all four directions, including tangency on the shifted toe. Red on `main`.
+- **T-BG2: `a_unit_ordered_into_a_plateau_corner_stops_behind_the_bevel`.** On one of `showcase_canyon`'s ground-side
+  bevels and on a `default_arena` map corner, found by property, a ground unit of each distinct catalog radius is
+  ordered an eighth of a cell inside `C`. It ends at least `r` behind the toe (exactly: `beyond` of the shifted line is
+  false) and is never beyond it in any tick. For `r ≥ 0.875` its path equals `main`'s tick for tick (A3.3: the bevel
+  does not bind). Red on `main` for the small radii.
+- **T-BG3: `crowds_pressed_into_a_plateau_corner_stay_behind_the_bevel`.** Twenty bodies of the smallest radius
+  attack-move into a ground-side corner. Every tick, every centre is at least `r − WALL_CONTACT_TOLERANCE` behind every
+  toe (T-G3's bound). Red on `main`.
+- **T-BG4: `spawns_and_blinks_avoid_the_bevel_triangle`.** T-G4's three cases, aimed at `C` of a bevel. Red on `main`.
+
+`client` (`crates/client/tests/diagonal_cliff_tests.rs`):
+- **T-BD: `the_simulation_bevels_where_the_mesher_cuts_<map>`.** For every dual cell of the bevel fixture, the
+  diagonal fixture and both maps, and every threshold of its run: the mesher draws a lone-high half cut at corner `k`
+  (`dual_corner_levels`, the corner's bit not cleared by a `full_cut`) exactly when `sim_map::GameMap::convex_bevels`
+  reports a bevel there. The one exception is a dual cell with a ramp corner, which is counted and printed (0 on the
+  shipped maps). It is the drawing-side twin of T-BV2 and stays green from WP4a on. A guard.
+- **T-K″ (edits `brink_drop_where_the_simulation_admits_a_body_*`).** The convex half-cut quadrants are held to the
+  same 0.2 limit as every other cell. Only ramp dual cells are still reported. Red on `main` (up to 3.0 on the
+  fixture, per §4's row).
+- **Mesher goldens, pick hashes and `terrain_tests` counts unchanged** throughout. WP4 changes no drawing.
+
+### A3.7 Determinism, goldens and measured worlds (pre-registered)
+
+**Census (WP4a).** WP2's probe (`~/scratch/diagonal-walk/census/`) gains bevel counts. Re-run it over every measured
+set of §7.4 and of WP2's evidence §5: the goldens, the sandbox, the matrix including its three terrain-region battles
+(each raised rectangle adds four corners), battles 31 and 33, the 36 canyon route traces, the throughput rows and the
+harness worlds. Output goes to the evidence file.
+
+**Prediction.** A world in which no ground body's swept square comes within its radius of any `T_V` on `main`
+evolves identically, except for the checksum's bytes. Every function WP4 changes then answers as on `main`; the mesh
+only adds constraints in bevelled cells. The probe extends WP2's per-tick probe: every living ground body against
+every bevel, exactly on raw coordinates. Predicted:
+- **Goldens and sandbox:** byte-identical behaviour. Their bevels lie only at map corners and border abyss ends.
+- **Matrix, battles 31 and 33:** byte-identical, unless the probe lists a body at a map corner or a region corner.
+- **Canyon traces:** may move where bodies reach the central plateaus' eight ground-side corners.
+
+**The latent proof and the re-record.** This is the vision plan's §5 procedure, as WP2 ran it.
+1. **Latent form:** every behaviour change in; the `convex-bevels` section and the clearance caps (D-4′, hashed but
+   read by no behaviour) left out; the schema at `main`'s number. Both goldens and the sandbox must reproduce every
+   recorded checkpoint on native debug and release and on `wasm32-wasip1` debug and release
+   (`CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime --dir=<real tree path>"`): **8 of 8**, plus the sandbox on four.
+   - **If a golden moves here**, the owner's answer allows it ("update the goldens as needed"), but only explained. On
+     `main`, before or at the first differing checkpoint's tick, the probe must list a body within its radius of a
+     `T_V`. The golden is then re-recorded under a behaviour header: "Re-recorded for plan
+     2026-12-02-diagonal-cliff-walkability Amendment 3 WP4b: convex plateau corners are bevelled in the simulation
+     (Q0146 (b)); <unit, tick, corner> first entered a bevel triangle on `main`." Its four builds must agree. A golden
+     that moves with no such body is stop rule S-2.
+2. **Then the section and the caps go in**, the schema steps to the next free number, and the checkpoints are
+   re-recorded under: "Re-recorded for plan 2026-12-02-diagonal-cliff-walkability Amendment 3 WP4b (checksum schema
+   M -> N): the checksum also encodes the map's convex bevels and the capped clearance field, so every checkpoint
+   changed. No behaviour did: in the latent form at schema M, both fixtures reproduce as recorded for <the previous
+   header>." The second sentence is replaced by step 1's explanation if step 1 moved a golden. The four builds
+   reproduce the new values.
+3. If `main` takes the number first, the merge repeats step 2.
+
+**Measured worlds and their classification.** Release builds of `main` and of WP4b's latent form are compared byte
+for byte on the set above (WP2's `scripts/measure.sh`, `scripts/worlds.py`), one session under the gate lock. Every
+world that differs is classified as one of three kinds:
+- **(i) explained.** The probe lists a body within its radius of a `T_V` on `main`, at or before the first differing
+  tick. The world is recorded with its first tick, unit and corner. A battle whose winner changes is **restated** under
+  charter §8 and the owner's rule of 2026-11-24 (movement over matchup claims): a minor deviation, not a bug, and no
+  rule or layout is chosen to keep a winner (owner, 2026-11-20).
+- **(ii) broken.** The first affected units are traced from the first differing tick. They may not stall at a bevelled
+  corner, oscillate there, or give up on a reachable goal: give-ups per showcase seed may rise by at most 1 over
+  `main`, as H-W6. A failure here is a bug row and stop rule S-3, never a restatement.
+- **(iii) unexplained.** No such body. This is stop rule S-2. Example: a route that differs because the mesh's triangle
+  indices shifted and a tie broke another way. The builder reports the trace and the orchestrator decides.
+
+### A3.8 Throughput and mesh build
+
+This is the procedure of §7.5: callgrind instructions at 300 and 0 measured ticks, on `main` and on the branch in one
+session under one hold of the gate lock.
+- **B1′.** The 64×64, 400-unit row rises by at most 0.5 %. It now has four corner bevels, so this measures the clip
+  summary's bit test with `any` always true.
+- **B2′.** Every flat row rises by at most 0.5 %.
+- **B3′.** The `showcase_canyon` row rises by at most 2 %, and projects at least 50 ticks per second (Q0093's bar).
+- **B4′.** Native ticks per second of every row stay at least 25, reported with the load average.
+- **B5′ (T-P).** `NavMesh::build` with the clearance rebuild, on `showcase_canyon` and `default_arena`, at most 1.2×
+  `main`'s instructions per rebuild (callgrind, load-independent), with vertex and triangle counts.
+
+A bar missed is stop rule S-5. Its fallback (moving the bevel test off the hot path, as stop rule 7's) is an amendment,
+not the builder's choice.
+
+### A3.9 Order
+
+WP4 edits `sim_map` (`diagonal.rs`, `grid.rs`, `navmesh/mod.rs`, `pathfinding.rs`, `traversal.rs`, `validation.rs`),
+`sim_core/src/movement/geometry.rs`, `checksum.rs` and `checksum/encoding.rs`, the goldens and the sandbox constant. It
+edits no other movement file, no steering, solver, contact or locomotion file, and no client source (tests only).
+
+- **WP4a (census, predicate and red tests) may land at any time.** It adds `ConvexBevel`, `BevelCorners` and
+  `GameMap::convex_bevels`, which nothing in the simulation reads yet, plus the tests, their support and the census.
+  It extends the summary in `grid.rs` only if T-BV2 needs it. Otherwise that waits for WP4b, so WP4a changes no
+  behaviour and no checksum. Its only overlap with in-flight work is `diagonal.rs`, which no other package edits.
+- **WP4b (the clip) builds after these, one at a time:**
+  1. **Funnel WP6 (B-255, plan `2026-11-19-partial-knowledge-funnel` Amendment 2, branch `funnel-wp6`).** It edits
+     `navmesh/mod.rs` (+239 lines) and `funnel.rs`, and changes which free vertices keep an obstacle corner's circle.
+     Every bevel adds two obstacle corners, exactly the vertices that rule reads. WP4b's route guard (T-BW2 record),
+     its measured worlds and its throughput must be taken on the funnel that ships. **This order is not waivable.**
+  2. **Movement WP-W2 and WP-W3 (plan `2026-12-03-movement-work-on-solver`) merged or stopped.** Neither edits a file
+     WP4b edits (**verify** with `git diff --name-only` at WP4b's base), but both measure the showcase worlds and
+     re-record goldens, and WP-W3 steps the schema. WP4b moves canyon worlds at the central plateaus' corners, which
+     would shift their baselines mid-acceptance. Landing after them makes WP4b's census and classification run
+     against the movement that ships.
+  3. **Stall rule.** WP-W2 is stopped on Q0148/Q0154 today. If WP-W2 or WP-W3 has neither merged nor stopped within
+     a week of funnel WP6's merge, WP4b may go first. Its census then hands that package the list of measured worlds
+     WP4b moved, to be re-baselined on the merged tree before that package's acceptance runs. The orchestrator
+     decides.
+- **WP4c (review and records)** follows WP4b, or rides in its last commit.
+
+### A3.10 Decisions and out of scope (recorded, so they can come back)
+
+- **Dual cells with a ramp corner keep whole-cell walkability.** There the mesher still draws a half cut, with the
+  ramp's edge suppressed (rule R6). L-1′ needs both legs to be unconnected cliff edges, which a ramp edge need not be.
+  None occurs on the shipped maps (A3.2). T-BD counts them, and T-K″ reports them instead of limiting them.
+- **Structures and resource nodes may cover bevelled cells**, unlike cut cells. StarCraft II builds against plateau
+  edges (wall-offs at ramp tops), and refusing every plateau corner cell would change placement on every map. The only
+  refusal is L-4's crossing case. The bevel triangle under a footprint is `Blocked` either way (D-3′ item 5), and T-BM2
+  proves the mesh builds.
+- **The void lone-low nook** (`VOID_NOOK_CASES`) draws plateau over a void cell's corner quadrant, where no unit walks.
+  That is drawn ground without a body, not a body without ground. It is out of scope, like D-2's low-side deviation.
+- **Map-corner bevels are included**, since the drawing bevels them (off-map is void). That is "everywhere" in the
+  owner's answer.
+- **No owner question is needed.** The answer fixed the rule; the choices above are scoping, recorded here.
+
+### A3.11 Stop rules (WP4)
+
+Stop and report to the orchestrator, with the evidence, when:
+- **S-1.** Mesher golden hashes, pick hashes or `terrain_tests` counts change.
+- **S-2.** A golden, the sandbox or a measured world moves with no body within its radius of a `T_V` on `main` before
+  its first difference (A3.7 (iii)).
+- **S-3.** A moved world shows broken behaviour (A3.7 (ii)).
+- **S-4.** T-BW2 finds a pair that changes outside the unseated-sample rule. Or T-BD disagrees outside ramp dual cells.
+  Or the census finds a ramp-corner bevel on a shipped map.
+- **S-5.** A bar of A3.8 fails.
+- **S-6.** `ConstraintRecovery` fails on any map or footprint placement (T-BM2), or a coinciding toe and chamfer edge
+  loses its `Wall` kind.
+- **S-7.** T-K″ finds a drop above 0.2 outside ramp dual cells, or T-BW1 or T-BC1 needs a tolerance.
+- **S-8.** A movement file other than `geometry.rs` would need an edit.
+- **S-9.** A GPU child cannot get the physical GPU, or a real shader fails to load (charter §1.2).
+
+### A3.12 Work packages
+
+One branch per package, each in its own worktree with `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree>`
+and large outputs under `~/scratch/convex-bevel/`. The verifier runs `cargo gate package` on each final tree
+(charter §4).
+
+**WP4a: census, predicate, red tests** (branch `convex-bevel-wp4a`; any time).
+1. The census (A3.7), in the evidence file's new §10.
+2. D-1′'s `ConvexBevel`, `BevelCorners`, `corners_of_block`, `foot_constant_doubled`, `beyond` and
+   `GameMap::convex_bevels` (evaluating the rule without the summary), with module `//!` docs covering the rule,
+   A3.1's reading of the mesher and the invariants (a pure function of the 2×2 dual cell plus the cut test; at most
+   four bevels per cell; none in a cut cell or a ramp dual cell).
+3. The tests of A3.6, with T-BV1, T-BV2, T-BD and the guards green and the rest `#[ignore]`d, plus the suites
+   entries. Each new target is run alone, and the red outputs go in evidence §10.
+
+**WP4b: the clip** (branch `convex-bevel-wp4b`; after A3.9).
+1. Re-make the T-BW2 and T-BT1 records on the base, in their own commit.
+2. D-1′ summary, D-3′, D-4′, D-5′, D-6′ items 1 and 2, and the docs of `navmesh/mod.rs` (Invariants: the constraints include
+   each bevel's toe, and the triangles beyond it are `Blocked`), `traversal.rs`, `pathfinding.rs`'s clearance model
+   and `geometry.rs`. Every function stays within 100 counted lines.
+3. Every A3.6 test green. The matrix is run once.
+4. The section, the caps in the hash, the schema step, the latent proof, the re-record and the four builds (A3.5,
+   A3.7), in their own commit.
+5. The measured-world classification (A3.7) and throughput (A3.8), in evidence §11 and §12.
+
+**WP4c: review and records.**
+1. **Review capture** under `~/scratch/convex-bevel/review/`, in the drawing plan's layout: a `showcase_canyon`
+   ground-side corner and a void-side corner, with `brink_0.3125` and `brink_0.5` bodies at their deepest legal point,
+   columns `main` and `wp4b`. Every GPU command runs once per lock:
+   `WGPU_BACKEND=vulkan VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json with-gpu-lock <command>`.
+2. **Records:**
+   - `DESIGN.md` §4: B-250 fixed, with A3.3's figures and the commit.
+   - §5, if a throughput figure is restated.
+   - The evidence file, §10 to §13.
+   - The drawing plan `2026-12-01-straight-diagonal-cliffs` gets its next amendment: T-K's convex quadrants are now
+     limited (T-K″), and B-250 is fixed by this amendment.
+   - This plan's `## As built`, and its row in `docs/plans/README.md`.
+   - **Close Q0146:** add `## Resolution` (what changed, in which commits, pointing to this amendment), then
+     `git mv docs/questions/open/0146-convex-cliff-corner-walkability.md docs/questions/closed/`. Then point the
+     Q0146 links in `DESIGN.md` (B-250) and in this plan to `closed/`.
+
+### A3.13 Acceptance (WP4)
+
+1. All A3.6 tests green, guards included. Every existing test green. Pinned values move only for a reason this
+   amendment names, each with a reason line. These are mesh and path digests on maps with bevels, which is every map,
+   so the pins of `navmesh_tests`, `validation_golden_tests` and `resource_footprint_tests` are expected to move.
+2. Mesher goldens, pick hashes and `terrain_tests` counts unchanged.
+3. The latent proof 8 of 8 plus the sandbox, or every move explained (A3.7). Then the re-record and the four builds.
+4. The census covers every measured set. Every moved world is classified (i), with nothing in (ii) or (iii).
+5. Bars B1′ to B5′.
+6. `cargo gate package` green on WP4b's final tree, run by the verifier agent.
+7. The records of WP4c, Q0146 closed.
+
+### A3.14 Files
+
+| File | Change | WP |
+|---|---|---|
+| `crates/sim_map/src/diagonal.rs` | `ConvexBevel`, `BevelCorners`, `corners_of_block`, `GameMap::convex_bevels`; T-BV1 | 4a |
+| `crates/sim_map/src/grid.rs` | the clip summary (`may_be_clipped`) | 4b |
+| `crates/sim_map/src/navmesh/mod.rs` | `EdgeGrid::bevels`, `CutFoot` doubled constant, `diagonal_kind`, `contact_free_cells`, `label_triangle` order; docs | 4b |
+| `crates/sim_map/src/pathfinding.rs` | clearance caps (L-3); `Pathfinder::convex_bevels`; docs | 4b |
+| `crates/sim_map/src/traversal.rs` | endpoint test reads bevels; docs (L-1′) | 4b |
+| `crates/sim_map/src/grid.rs`, `validation.rs` | the L-4 crossing refusal (`DiagonalCliff`, `EntityOnDiagonalCliff`) | 4b |
+| `crates/sim_core/src/movement/geometry.rs` | `segment_meets_a_bevel`; T-BG1 | 4a (test), 4b |
+| `crates/sim_core/src/checksum.rs`, `checksum/encoding.rs` | section `convex-bevels`, schema | 4b |
+| `crates/sim_core/tests/fixtures/golden_replay*.ron`, sandbox constant | re-record (A3.7) | 4b |
+| `crates/sim_map/tests/convex_bevel_tests.rs` (new), `support/`, `fixtures/convex_bevel_reachability.ron`, `clearance_field_tests.rs` | A3.6 `sim_map` | 4a, 4b (record) |
+| `crates/sim_core/tests/convex_bevel_movement_tests.rs` (new) | T-BG2 to T-BG4 | 4a |
+| `crates/client/tests/diagonal_cliff_tests.rs` | T-BD, T-K″ | 4a |
+| `crates/gate/suites.ron` | new targets, if needed | 4a |
+| `DESIGN.md`, evidence, drawing plan, this plan, `docs/plans/README.md`, `docs/questions/` | records, Q0146 closed | 4c |
