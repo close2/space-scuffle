@@ -368,7 +368,10 @@ pub fn shipped_shaders() -> Vec<Shader> {
                 .path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "wgsl") {
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "wgsl")
+            {
                 let source = std::fs::read_to_string(&path)
                     .unwrap_or_else(|error| panic!("{} must be readable: {error}", path.display()));
                 let relative = path
