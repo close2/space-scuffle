@@ -774,7 +774,10 @@ close B-231 (plan 2026-11-27-missile-throws-and-escorts WP6)`.
 - **The escort as the launched missile** (its slot as the launch point, A-7): the simulation launches from the
   centre; the drawn escort vanishes from its slot when thrown.
 - **Escort `Leash`, `Recall`** (broodlings plan A-7): escorts are not entities.
-- **Placement among units** (B-236): kept until Q0145; D-9's amendment path.
+- **Placement among units** (B-236): kept until Q0145; D-9's amendment path. *Carried out by WP5 under Amendment 1.
+  WP5 decision (recorded, Q0002): "placement enabled" is a search range above 0; a range of 0 is `Placement 0` (the
+  structure-death Broodlings, death-spawns plan S5) and still reads terrain only, so the death-spawn worlds Amendment 1
+  expected to move do not, and the "death spawn among units" test (DS-16) authors a positive range.*
 - **Anything in `movement/`, `steering.rs`, `movement_rules.ron` or acquisition admission** (Q0143): none needed.
 
 ---
@@ -826,3 +829,12 @@ surround their target. WP5 changes from records to a simulation package:
 - Throughput by callgrind instructions against §5's bar (stop rule 5); the hashed state and checksum format are
   unchanged.
 - B-236 is closed by WP5 and Q0145 moves to `closed/` with its resolution.
+
+## Amendment 2 (orchestrator, 2026-11-28): WP5's death-spawn reading, accepted
+
+WP5 applies Q0145 (c) to spawns whose search range is above 0, the "placement enabled" of the owner's answer. The
+shipped structure deaths are authored with `Placement 0`: their Broodlings appear at the structure's own point, inside
+its footprint, where no unit stands, so they keep the terrain-only rule and no death-spawn world moves. Applying the
+unit check at range 0 would leave one candidate point and refuse most of a death's Broodlings among units, which the
+answer does not ask for. Accepted as recorded in §14, Q0145's Resolution and the evidence; a death spawn authored with
+a range above 0 follows the new rule (test DS-16).
