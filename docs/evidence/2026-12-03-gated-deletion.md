@@ -58,6 +58,10 @@ in its own hold of `~/scratch/gate.lock`.
   of them are CSV tables that differ only in the retired cells of §4: base writes `0` there and the candidate writes
   an empty cell. Those cells were blanked on both sides before the comparison, and in the base the largest value in
   them is **0**, under both pipelines.
+- **Re-base (§4.4).** While the package ran, `main` moved to `5d1656f9` (missiles WP5, which moves battle 20, and
+  the movement plan's Amendment 3). The branch merged it, and the same worlds were run again on clean exports of
+  `5d1656f9` and of the merged candidate (arms `g0mbase`, `g0mcand`). The result is the same: all 1,155 files are
+  byte-identical, with the same 34 masked tables, whose base cells are all 0.
 
 ## 4. The deleted probes in the measurement tables (and a finding)
 
@@ -95,4 +99,6 @@ the probes and the enemy-push and attacking-at-start buffers, and the pipeline t
 - Before `cargo gate quick`: `sim_core`'s `movement_rules`, `movement::solver` and `movement::collision` unit tests
   (33 passed), `contact_solver_tests` (7) and `solver_pipeline_tests` (12), and `sim_fixtures`' unit tests (99), all
   green under the gate lock.
-- The `cargo gate quick` result on the tree merged with `origin/main` is in the hand-back.
+- `cargo gate quick` on the tree merged with `5d1656f9` (`3e94c55d`): GREEN. It ran `golden_replay_tests`,
+  `fixture_tests`, `workspace_checks/charter` and the changed crates' fast tests. The golden replays in release and
+  on `wasm32-wasip1` belong to the package gate.
