@@ -1076,6 +1076,10 @@ geometry and A3.5's constructed tests.
 WP-W2's evidence section records D-A3 and the arm A3 figures. B-241's row names D-A3. If WP-W2 merges, a short
 addendum to plan `2026-11-09-sc2-pathfinding` (funnel) cites D-A3 as an amendment to that plan's D-6 emission.
 
+## Amendment 4 (orchestrator, 2026-11-28): WP-I1's census reading
+
+Stop rule I-2 names worlds outside WP-I0's census. Three test files outside it reach the strafe code: `sim_core/tests/effect_snapshot_tests.rs` (3 tests), `sim_core/tests/published_actions_tests.rs` (`every_archetype_fighting_and_casting_…`) and `client/tests/battle_hud_tests.rs` (HC-14, added by hangar commands after the census). Each fights every shipped unit type with its shipped weapons, so the interceptors strafe there by design. They assert behaviour properties, not recorded worlds, and all pass unchanged. No measured world outside the census moves (555 of 555 files byte-identical on each comparison). I-2 is read as applying to measured worlds and recorded checksums; tests that exercise every archetype are covered by their own assertions. Accepted.
+
 ## As built
 
 | WP | State | Branch, evidence |

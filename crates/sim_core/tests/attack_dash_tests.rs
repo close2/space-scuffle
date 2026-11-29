@@ -78,6 +78,7 @@ fn blades() -> WeaponSpec {
         missile_movers: Vec::new(),
         magazine_launch: None,
         impact_spawn: None,
+        strafe: None,
     }
 }
 

@@ -78,6 +78,7 @@ fn weapon(damage: i32, period: u16) -> WeaponSpec {
         missile_movers: Vec::new(),
         magazine_launch: None,
         impact_spawn: None,
+        strafe: None,
     }
 }
 

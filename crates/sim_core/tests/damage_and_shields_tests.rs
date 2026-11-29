@@ -159,6 +159,7 @@ fn dummy_weapon_spec(
         missile_movers: Vec::new(),
         magazine_launch: None,
         impact_spawn: None,
+        strafe: None,
     }
 }
 
@@ -809,6 +810,7 @@ fn test_friendly_fire_splash_damages_allies_vs_enemy_only_splash() {
         missile_movers: Vec::new(),
         magazine_launch: None,
         impact_spawn: None,
+        strafe: None,
     };
 
     // Case B: Weapon with friendly_fire: false

@@ -32,8 +32,8 @@ use sim_types::{
     PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior, ResourceKind,
     ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder,
     SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape,
-    StanceOrders, StrikeMagazineSpec, StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle,
-    UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, ThrowSpec, TimedLifeSpec,
+    TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod collision_classes;
@@ -984,6 +984,7 @@ impl UnitCatalog {
         }
         self.validate_hangar_members()?;
         self.validate_impact_spawns()?;
+        self.validate_strafes()?;
         self.validate_death_spawns()
     }
 
@@ -1791,6 +1792,33 @@ struct WeaponSpecDef {
     /// omitted, none.
     #[serde(default)]
     pub(crate) impact_spawn: Option<ImpactSpawnDef>,
+    /// The strafe the weapon's unit flies while it attacks (plan
+    /// `2026-12-03-movement-work-on-solver` D-S1); omitted, none: the unit stands in range.
+    #[serde(default)]
+    pub(crate) strafe: Option<StrafeDef>,
+}
+
+/// An authored strafe (plan `2026-12-03-movement-work-on-solver` D-S1): `StarCraft` II's
+/// `CWeaponStrafe` loiter radii in world units, edge to edge, converted to [`StrafeSpec`] in
+/// fixed point (`SimScalar::from_f32_lossy`, as every authored distance). Unknown fields are
+/// refused; the radii's order and the unit's mover are validated on the loaded catalog.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StrafeDef {
+    /// How far beyond the target a pass flies before it turns back (`LoiterRadius`).
+    pub(crate) loiter_radius: f32,
+    /// The edge separation at which an approaching pass fixes its exit (`LoiterInnerRadius`).
+    pub(crate) loiter_inner_radius: f32,
+}
+
+impl StrafeDef {
+    /// The strafe in fixed point.
+    fn to_spec(self) -> StrafeSpec {
+        StrafeSpec {
+            loiter_radius: SimScalar::from_f32_lossy(self.loiter_radius),
+            loiter_inner_radius: SimScalar::from_f32_lossy(self.loiter_inner_radius),
+        }
+    }
 }
 
 /// An authored impact spawn (plan `2026-11-28-broodlings` D-4): the created unit as a slug and
@@ -2311,6 +2339,7 @@ impl UnitArchetypeDef {
                 .collect(),
             magazine_launch: w.magazine_launch,
             impact_spawn,
+            strafe: w.strafe.map(StrafeDef::to_spec),
         })
     }
 

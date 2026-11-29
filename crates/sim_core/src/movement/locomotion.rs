@@ -1437,6 +1437,30 @@ impl SimWorld {
             return Ok(PursuitStart::Settled(proposal));
         };
         let (target_at, _) = self.pursued_motion(target_id, target);
+        // A strafing weapon never stands in range to aim (plan
+        // `2026-12-03-movement-work-on-solver` D-S2): the unit flies its pass's goal at top
+        // speed, and has no band ring to stand on, so the ring rule leaves its chase straight.
+        if let Some((strafe, target_radius)) = self.strafe_against(id, actor, target)? {
+            let tick = super::strafe::StrafeTick {
+                position: actor.position,
+                heading: actor.heading,
+                radius: entry.policy.radius,
+                target_at,
+                target_radius,
+                step: entry.step,
+            };
+            let goal = super::strafe::strafe_goal(strafe, tick, &mut proposal.memory, |point| {
+                clamp_into_domain(entry.policy, &self.map, point)
+            })
+            .map_err(|e| arithmetic(id, e))?;
+            let pass = Pursuit {
+                max: 0,
+                min: 0,
+                gap: Some(goal),
+                ..pursuit
+            };
+            return Ok(PursuitStart::Chase(proposal, pass));
+        }
         if pursuit.aim_if_in_range(id, actor, target_at, &mut proposal)? {
             return Ok(PursuitStart::Settled(proposal));
         }
