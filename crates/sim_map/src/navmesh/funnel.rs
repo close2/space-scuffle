@@ -1858,6 +1858,101 @@ mod tests {
         assert_eq!(kept, [true], "a free vertex on a corner's edge normal stays a point");
     }
 
+    /// Amendment 3 (A3.4 item 1): the constructed map of `free_vertices_beside_a_wall_stay_points`
+    /// in its canonical orientation (symmetry 0, r 0.625, side 3, row 6). A wall fills x >= 12;
+    /// north of row 9 a known 2 x 7 contour at (9, 9) of half-width 0.75 has its south-east
+    /// corner `O` = (10.75, 9), 1.25 from the wall, an exact fit; an unknown 3 x 3 stands at
+    /// (9, 6). D-2 clamps the free end (11, 9) onto `O`'s circle, and the zero-room pull rounds `O`
+    /// on the left: the clamped point beside `L(O)` gives way to `O`'s circle, and the pull's route
+    /// is legal. Before the amendment the pull was
+    /// `[start, L(O), Pass(11.2991, 8.7009), Pass(11.3752, 9.0), …]` and its chords cut `O`'s
+    /// clearance.
+    #[test]
+    fn a_clamped_point_gives_way_to_the_circle_it_lies_on() {
+        use crate::footprint::StructureFootprint;
+        use crate::grid::{CellFlags, CliffLevel, GameMap, MapCell};
+        use crate::navmesh::search::{find_route, MeshSearch};
+        use crate::navmesh::segment::segment_clear;
+        use crate::pathfinding::PathRequestWithVision;
+        use sim_types::{EntityId, FootprintShape};
+        let mut map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(1)))
+            .expect("invariant: 16 × 16 is a valid map size");
+        for y in 0..16 {
+            for x in 0..16 {
+                if x >= 12 || (x < 9 && y >= 9) {
+                    map.cell_mut(x, y).expect("invariant: on the map").flags = CellFlags::empty();
+                }
+            }
+        }
+        let contour = StructureFootprint {
+            width: 2,
+            height: 7,
+            shape: FootprintShape::Box {
+                half_width_q: 3,
+                half_height_q: 14,
+                chamfer_q: 0,
+            },
+        };
+        map.place_structure(EntityId(1), (9, 9), contour)
+            .expect("invariant: open ground");
+        map.place_structure(EntityId(2), (9, 6), StructureFootprint::square(3, 3))
+            .expect("invariant: open ground");
+        let mut known = vec![false; 16 * 16];
+        for y in 9..16 {
+            for x in 9..11 {
+                known[y * 16 + x] = true;
+            }
+        }
+        let mesh = NavMesh::build(&map).expect("invariant: a valid map builds a mesh");
+        let radius = SimScalar::from_raw(5 << 29);
+        let request = PathRequestWithVision {
+            start: SimVec2::new(SimScalar::from_num(10.5), SimScalar::from_num(7.5)),
+            goal: SimVec2::new(SimScalar::from_num(11.375), SimScalar::from_num(15)),
+            radius,
+            vision: None,
+            block_unexplored_ramps: false,
+            known_structures: Some(&known),
+        };
+        let mut search = MeshSearch::default();
+        find_route(&mesh, &mut search, &map, &request).expect("a route exists");
+        let portals = search.channel().to_vec();
+        let access = Access::new(&mesh, &map, &request);
+        let ends = [request.start, request.goal]
+            .map(|p| mesh.triangle_vertices(mesh.locate(p).expect("invariant: on the mesh")));
+        let extra = [ends[0], ends[1]].concat();
+        let mut segment = SegmentScratch::default();
+        let mut scratch = FunnelScratch::default();
+        let route = radius_funnel(
+            &mesh,
+            (request.start, request.goal),
+            &portals,
+            &extra,
+            (
+                radius + ZERO_ROOM_SLACK,
+                Emission::ZeroRoom { radius },
+                PullStrategy::Shrunk,
+            ),
+            &mut Obstacles {
+                access: &access,
+                segment: &mut segment,
+                scratch: &mut scratch,
+            },
+        );
+        let corner = LatticePoint::new(43, 36);
+        let beside_corner = route.anchors.windows(2).any(|pair| {
+            let rounds = |a: Anchor| matches!(a, Anchor::Vertex(v, Side::Left) if mesh.vertex(v) == corner);
+            let pass = |a: Anchor| matches!(a, Anchor::Pass(..));
+            (rounds(pair[0]) && pass(pair[1])) || (pass(pair[0]) && rounds(pair[1]))
+        });
+        assert!(!beside_corner, "a clamped point beside L(10.75, 9): {:?}", route.anchors);
+        for leg in route.waypoints.windows(2) {
+            assert!(
+                segment_clear(&mesh, &access, &mut segment, leg[0], leg[1], radius),
+                "illegal leg {leg:?} of {route:?}"
+            );
+        }
+    }
+
     /// D-2: for seeded free ends with one to three obstacle points closer than `rho`, at every
     /// shipped terrain radius, the clamped point lies on the portal's line at least `rho` from
     /// every obstacle point, and no point of the line nearer the free end (by more than the pad)
