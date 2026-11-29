@@ -210,6 +210,10 @@ its default (b) applies: the line merges only if every check holds.
     inner per-command lock (`c1_measure_nolock.sh`). The worlds and seeds are unchanged.
 - **H-S1 to H-S3** come from the matrix columns `*_hold_moved_clean_ticks`, `*_attack_left_band_ticks` and
   `*_shove_e_pair` (`~/scratch/movement-on-solver/scripts/hs.py`), with the same bootstrap as §7.2.
+  **Correction (movement plan `2026-12-03-movement-work-on-solver` Amendment 5):** `*_shove_e_pair` is 0 under
+  `Solver` by construction, so this section's H-S3 rows carry no information. Read from `*_shove_e` on the same
+  tables, battle 26 falls from 6.4054 world units per seed (95 % interval 5.7563 to 6.9957) to 0.0000, and on HD
+  from 6.0758 (5.1209 to 7.0212) to 0.0000. No battle is above its base, so H-S3 holds.
 - **HD** is the matrix tool's 141st to 164th non-record seeds (144 to 167), every battle, both pipelines. It was run
   once, after the development seeds.
 - Scratch material is under `~/scratch/movement-on-solver/c1/` and `~/scratch/collision-classes/{bin,worlds}/c1*`.
