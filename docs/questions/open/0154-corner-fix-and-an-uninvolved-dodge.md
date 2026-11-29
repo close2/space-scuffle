@@ -58,3 +58,4 @@ causes.
 
 ## Answer
 
+- **Option (a): Ship WP-W2 with Amendment 3, and judge steering dodges on uninvolved units across the 1,000-scene suite.** Require zero own-step zig-zags for every unit acted on by either fix (re-plan or new route), log unit 7's uninvolved steering dodge as a bug row, and judge uninvolved steering dodges by the 1,000-scene zig-zag suite (not worse than base). All other checks (depth limit, Hold Position, nudge/enemy-push bounds, battles, held-out seeds) remain binding.
