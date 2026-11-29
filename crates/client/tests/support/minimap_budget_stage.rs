@@ -49,8 +49,12 @@ pub enum StageError {
 impl std::fmt::Display for StageError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoMobileUnit(player) => write!(formatter, "player {} has no mobile unit", player.0),
-            Self::NoGroundBeside(id) => write!(formatter, "no open ground beside structure {}", id.0),
+            Self::NoMobileUnit(player) => {
+                write!(formatter, "player {} has no mobile unit", player.0)
+            }
+            Self::NoGroundBeside(id) => {
+                write!(formatter, "no open ground beside structure {}", id.0)
+            }
         }
     }
 }
