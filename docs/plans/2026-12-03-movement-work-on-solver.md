@@ -43,6 +43,7 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | [Q0148](../questions/open/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the zig-zag guards split? | **Filed here**; default (b) | WP-W2, WP-W3 |
 | [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
+| [Q0154](../questions/open/0154-corner-fix-and-an-uninvolved-dodge.md): may an own-step dodge of a unit neither WP-W2 rule touched be judged over the 1,000 scenes? | **Filed in Amendment 3**; default (b) | WP-W2 |
 
 ---
 
@@ -855,6 +856,225 @@ records commit.
    still judged Carrier-to-member, as today. So a strafe pass that runs beyond 12 from the Carrier is never cut, and
    no `strafe_exit` exemption is needed. The leash check in `crates/sim_core/src/hangar/phase.rs` stays in WP-I1's
    file row. Tests I-A2 and I-A4 are re-read against this rule. WP-I1 closes Q0151.
+
+## Amendment 3 (orchestrator, 2026-11-28): WP-W2's stop, and a start inside a corner's rounding circle
+
+WP-W2 stopped on a failed hard check (stop rule G-2): both split guards of D-W2a were red on rhino beetle 13. The
+record is in evidence `2026-11-29-wall-clearance` §"WP-W2 on `Solver`" (branch `wall-clearance-w2`, `46531278`).
+This amendment is WP-W2's one amendment under G-4. It names the cause, surveys the options, and adds one rule to the
+pathfinder's emission of the route's first leg. It is binding on WP-W2's re-run. Scratch material:
+`~/scratch/w2-plan/`.
+
+### A3.1 The cause, located
+
+The evidence traced the zig-zag to the re-search's first leg: from (25.5497, 11.7826) it went 0.050 to
+(25.5047, 11.7609), "back and to the left", then on to (25.7076, 11.5342). Planning measured where that point comes
+from:
+- The route's next points (25.5047, 11.7609), (25.7076, 11.5342) and (26.0000, 11.4500) lie on one circle: centre
+  (26.000, 11.999), radius 0.5489. That centre is the ramp-top corner vertex, and the radius is `r +
+  CORNER_SAFETY_MARGIN` (`r` = 0.5 for the rhino, the margin about 0.05). This is the funnel's rounding circle `rho`.
+- The start is 0.50003 from the vertex. It lies inside that circle, by 0.049, and just outside the disc's own
+  radius.
+- The first waypoint is the start's **radial projection** onto the circle: (start − c) / |start − c| · rho + c
+  gives (25.5049, 11.7610).
+
+The mechanism is in `sim_map`, `navmesh/funnel.rs`:
+- `tangent_between` computes the tangent from the start to the vertex's circle. For a point inside the circle,
+  `|d|² − k² < 0` is clamped to zero, so the "tangent" runs perpendicular to the radius. Its touch point `to` is
+  then the radial projection.
+- `emit_waypoints` (every pull but the zero-room retry) pushes that touch point as the arc's entry and emits the arc
+  from there.
+
+So a start inside the circle of the first vertex it rounds always gets a first leg straight out along the radius, as
+long as its depth inside the circle (here 0.049), and then turns about 90° onto the arc. The rhino's own step
+followed that route exactly (−154°, then −73°). The direction of the first leg is **discontinuous** in the start
+position. Just outside the circle the first leg is (nearly) the circle's tangent. Just inside, it is the radius, 90°
+away.
+
+Nothing in the step rule, steering, the side rule or contact is involved, so G-1 does not apply and no `Solver` row is
+filed. WP-W2's rule makes the case common, though not new. It drops a route at a body that contact pushed into a
+corner's margin, and the re-search then starts inside the circle. The same first leg follows any order given to a
+unit standing in a corner's margin.
+
+### A3.2 Options surveyed
+
+| Option | What it does | Verdict |
+|---|---|---|
+| (a) Snap (today) | The start is projected to the nearest point of the free space at `rho`, as navigation-mesh libraries do with a start off the mesh (Recast/Detour's nearest-point query), and the route begins there | It is the defect: a sub-step leg sideways or back, and a 90° jump in the first leg's direction |
+| (b) Merge a sub-step first leg into the next leg, in route following (`locomotion.rs`), when the step rule permits the merged leg | Line-of-sight waypoint skipping, restricted to a first waypoint within one step | **Fails on the measured geometry.** The merged leg from the start to (25.7076, 11.5342) passes 0.4966 from the vertex, deeper than the start's own 0.50003. `probe_permits` sweeps at the start's clearance less `WALL_PROBE_SLACK` and refuses it, so the merge falls back to the radial leg. In general a chord from inside the circle to a later arc point dips inward, so the rule can never apply where it is needed. It also adds a condition (one step) to route following that the route does not need |
+| (c) Exempt the vertex from rounding when the start is inside its circle (extending D-2.2, `approached_at_an_end`, from refinement candidates to channel vertices) | The route goes straight on to the next anchor | Wrong: the start is not where the leg comes nearest the vertex, so the straight leg cuts the corner. It is refused by the segment predicate and by `probe_permits` |
+| (d) Round the first vertex at the start's own clearance `d_s < rho` (like the fitted-margin pull, contour-footprints Amendment 1) | The whole arc at `d_s` | Hugs the corner at less than the margin for the whole arc, against the funnel's invariant that legs keep `r + margin/2`. It needs tangents between circles of two radii (a `tangent_between` change), so more code and more worlds move than the defect calls for |
+| **(e) Depart along the start's own tangent (chosen)** | See A3.3 | Local to the start of the first arc, uses no constant, and continuous in the start position |
+
+### A3.3 The rule (D-A3)
+
+A pull's route starts at a point anchor `S`. The first anchor it rounds is a vertex `c` with a circle (not free),
+rounded on side `σ` (`arc_sign`). Let `d = |S − c|`.
+
+If `0 < d < rho` and the arc's leave point `L` lies ahead of `S` in the arc's sense by less than a half turn
+(`cross(n_s, n_out) · σ > 0`, where `n_s = (S − c)/d` and `n_out = (L − c)/rho`), then:
+1. **Straight to the leave point** when it lies in the band the start's own tangent keeps: `(L − c) · n_s ≥ d`. The
+   route goes `S → L`, and on from `L` as now.
+2. **Otherwise along the tangent first.** The route leaves `S` along the tangent of its own circle about `c`,
+   `T = perp(n_s) · σ`. It follows that line until it meets the circle of `rho`, at `P₁ = S + T · sqrt(rho² − d²)`.
+   It then follows the arc from `P₁` to `L` with today's `arc_points` and floor, and leaves at `L`.
+
+Every other case is emitted exactly as today:
+- the start outside the circle;
+- a start ahead of nothing;
+- the goal end;
+- any vertex but the first;
+- the zero-room emission.
+
+**Properties** (each is a test, A3.5):
+- **P1, continuity.** As `d → rho⁻`, `P₁ → S` and the first leg's direction tends to `T`. That is the limit of the
+  ordinary tangent from outside as `d → rho⁺`. The first leg's direction becomes continuous in the start position,
+  so a body pushed a hair across the circle no longer turns its route 90°.
+- **P2, the clearance never drops.** Along the first leg the distance to `c` is `sqrt(d² + t²) ≥ d` (case 2), or at
+  least `d` (case 1, since every point of the leg is at least `d` along `n_s`). So the first leg passes
+  `probe_permits` at the start's clearance, which WP-W2's rule asks. It passes the search's `is_legal` whenever
+  today's radial leg does.
+- **P3, never longer.** The tangent-and-arc length from `S` to `L` is `rho · sin α + rho · (θ_L − θ_s − α)`, with
+  `α = acos(d / rho)`. Today's is `rho · (1 − cos α) + rho · (θ_L − θ_s)`. The first is never larger, since
+  `sin α ≤ α`. The emitted polylines differ from these lengths only by the arc floor's chords.
+- **P4, nothing else moves.** A route whose start lies outside every circle it rounds is byte-identical.
+
+**Sources.**
+- Demyen and Buro (2006) give the tangent-and-arc route for endpoints outside every circle. D-A3 is the continuous
+  extension of that construction to a start inside the first circle.
+- The project's own rules already treat a start inside a circle as a case of its own:
+  - the zero-room emission (`emit_zero_room`, plan `2026-11-19-funnel-fallbacks` D-2): "the tangent from a point
+    inside the circle is degenerate";
+  - D-2.2 and its WP2 deviation 1: the disc "stands at that point already, fitting or wedged, so the approach is not
+    the leg's to fix".
+  
+  D-A3 applies that reading to the clearance the start lacks. The first leg does not restore it radially; the route
+  regains it on the way.
+- **Unverified observation, not a claim:** in StarCraft II a unit pressed against a corner walks round it at once.
+  No source here states the engine's rule.
+
+**No fitting.** D-A3 has no constant, tolerance or threshold: `rho`, `d` and the arc floor already exist. It was
+derived from the geometry of one traced case, and it is judged on constructed geometry (A3.5) and on the
+pre-registered and held-out seeds (A3.6), never on the canyon scene alone.
+
+**Out of scope (charter §8, recorded).**
+- The symmetric goal case (the goal inside the last circle, so the last leg runs radially inward). It has no measured
+  defect, and arrival rules own the last leg.
+- The zero-room emission, which runs in no measured battle.
+- A start behind the leave point. Today's long arc is kept there; it is a separate defect if a trace ever shows it.
+
+### A3.4 Code scope and file row
+
+WP-W2's §6 row gains:
+- `crates/sim_map/src/navmesh/funnel.rs`: `emit_waypoints`, one new private helper (the departure of D-A3), and the
+  module's invariants list (one bullet);
+- `crates/sim_map/tests/funnel_tests.rs` (the new tests).
+
+§6's "not touched by any package: `sim_map` (diagonal walkability's)" was a hold for diagonal WP2, which merged at
+`e20a8b30`. It is lifted for these two files only. §4.1's files stay untouched, and `locomotion.rs` keeps exactly
+WP-W2's two changes.
+
+No hashed field or encoding changes, so the schema stays at the number WP-W2 merges on. The routes are hashed
+(`current_funnel_waypoints`), so worlds whose re-searches start inside a circle move. WP-W2 re-records goldens
+anyway.
+
+Cost: one `sqrt` and two dot products per route whose start is inside its first circle. The prediction is within WP-W2's
+cost line, ±0.1 percentage points.
+
+### A3.5 Red-first tests
+
+All are written first, on WP-W2's base with D-A3 absent.
+
+- **`funnel_tests::a_start_inside_the_rounding_circle_leaves_along_its_own_tangent`** (constructed geometry, not the
+  canyon). The scene is a flat 24 × 24 map with a 4 × 4 structure at cell (10, 10) and `r` = 0.5. The starts are at
+  `d = r + f · CORNER_SAFETY_MARGIN` with `f` ∈ {0.25, 0.5, 0.75, 0.9}, at 190° to 210° from the corner (10, 10), and
+  the goal is at (16, 8). For each start:
+  - the first leg does not approach the vertex: its radial component is ≥ 0, to the raw grid's rounding;
+  - it is parallel to `T` (case 2): `along_t` ≥ `along_n` and the cross product with `T` is zero to rounding.
+  
+  **Measured in scratch:** on the base the first leg is radial (`along_t` = 0.0000, `along_n` = 1.0000, length
+  0.025 at `f` = 0.5). It is red there and green with the scratch D-A3, which gives `along_t` = 1.0000 for all four
+  starts.
+- **`funnel_tests::a_start_inside_the_rounding_circle_keeps_its_clearance_and_is_no_longer`** (property). Starts are
+  on a deterministic grid in the same scene: angles 185° to 265° in 5° steps, and `f` in eighths from 1/8 to 7/8.
+  - P2: every point of the first leg is at least `d` minus one raw step from the vertex.
+  - P3: the first leg plus the arc from `P₁` to `L` is no longer than `(rho − d)` plus the arc from the radial
+    point to `L`, both computed analytically in the test from the emitted `P₁` and `L`.
+  - The route passes the segment predicate.
+  - The first leg heads forward: `along_t > along_n`, the same companion assertion as the first test.
+  
+  It is red on the base through that last assertion, since the base's first leg has `along_n` = 1.
+- **`funnel_tests::a_start_outside_every_circle_routes_as_before`** (P4, guard). For starts at `d ≥ rho` in the same
+  scene, the waypoints equal those of a reference route stored as literals, recorded on the base before D-A3. It is
+  green on base and candidate.
+- **`route_following_tests::a_unit_in_a_corners_margin_walks_round_it_without_stepping_out`** (movement level). A
+  ground unit stands at `d = r + margin / 2` from a structure corner, as in the funnel scene, and is ordered to the
+  far side. Its first `SimWorld::proposed_step` has a tangent component larger than its radial one. It is red on the
+  base (the step is radial).
+
+The existing suites must stay green: `funnel_tests` (the oracle-length tests), `pathfinding_properties`,
+`navmesh_tests` and `determinism_tests` of `sim_map`, and the 15 tests of `route_following_tests.rs`.
+
+### A3.6 Acceptance additions and what stays
+
+- **The guards stay exactly as D-W2a defines them:** own-step zig-zags, zero, with their window, seed, thresholds
+  and sign rule. The L24 check is re-run on the new base and must still be red.
+- **D-W2a gains one sentence.** "A residual own-step zig-zag on a unit WP-W2's rule acted on is traced too. If it
+  comes from the route the re-search returned, it is a failure of this amendment (G-4: a second failure ends the
+  package)."
+- **H-W4, split in two.**
+  - Arm A3 is the base plus D-A3 alone, a scratch build, as the rule's own `probe_permits` changes have no switch.
+    Its moved worlds and matrix winners are reported, so D-A3's effect is read apart from the rule's.
+  - H-W4 reads: "the rule off over arm A3 reproduces arm A3 byte for byte".
+- **`sim_map` route counters.** On the matrix and showcase corpora, `MeshSearch::fallbacks` and the zero-room retry
+  count are at most the base's.
+- **New target T-A3.** The four tests of A3.5 pass. The trace of rhino beetle 13 on the canyon guard's seed, ticks 110
+  to 125, is reported. It is a report, not a criterion.
+- Every other row of WP-W2's acceptance stands: targets, H-W1 to H-W6, H-S1 to H-S3, not worse, battles, held-out HC
+  and cost. The comparison is against `main`.
+
+### A3.7 What planning measured on the canyon (a report, not the decision)
+
+Planning built a scratch copy of `wall-clearance-w2` (`46531278`) with D-A3 behind an environment flag. The flag is
+in `sim_map`, never committed, at `~/scratch/w2-plan/cand`. It then ran the two guards and a trace of units 7 and 13
+on the canyon march.
+
+**The funnel test of A3.5.** With the flag off, the first leg is radial: `along_t` 0.0000, `along_n` 1.0000. With it
+on, `along_t` is 1.0000 for all four starts, with first legs 0.074 to 0.200 long (`funnel-test.log`).
+
+**Rhino beetle 13.** D-A3 acts twice, both times at tick 115 at (25.5497, 11.7826), `d` = 0.5000, `rho` = 0.5500.
+- The re-search's route now starts along the tangent.
+- The own step turns once, from −31.8° (tick 113) to −74.5° (tick 114). It then stays within 6° a tick (−68.8°,
+  −74.0°, −74.1°, −74.2°, −72.5°, −69.0°) while contact holds the body. It walks on round the corner from tick 121.
+- The −154° / −73° own-step zig-zag is gone. The rhino now appears only among the contact bumps: ticks 119 and 120
+  in the canyon guard, 120 and 121 in the bubble guard.
+
+**Both guards are still red, on unit 7** (canyon tick 123, bubble tick 124; `guards2.log`, `trace-0.txt`,
+`trace-1.txt`). Neither the rule nor D-A3 acts on unit 7: its route keeps the same 13 waypoints throughout, and
+D-A3's trace names only the rhino. Its own step dodges a neighbour and returns:
+
+| Run | Own-step headings | Turns |
+|---|---|---|
+| Flag off, ticks 120–124 | 15.1°, 7.2°, −2.9°, −6.5°, 17.9° | −7.9°, −10.1°, −3.6°, +24.4° |
+| Flag on, ticks 120–123 | 17.2°, 8.1°, −0.7°, 17.3° | −9.1°, −8.8°, +18.0° |
+
+The dodge is the same in both runs. With the flag on, the rhino walks on instead of standing, so the timing shifts.
+The dodge's middle turn then crosses the guard's 8° line by 0.8°, where with the flag off it stayed 4.4° under it.
+Which neighbour unit 7 dodges was not identified in planning. The re-run's trace names it in the bug row.
+
+**What this means for the re-run, fixed now.** If WP-W2 with D-A3 is red on the guards only through own-step
+zig-zags of units that neither the rule nor D-A3 acted on, D-W2a's existing sentence applies: "If it comes from
+steering or the side rule, it is a `Solver` bug row and a stop (G-1)". The package then records the row and stops
+before merge with its full figures. It is not a G-4 second failure of this amendment, since D-A3 did what it is for.
+That outcome is likely, so planning files **Q0154** now: may such dodges be judged across the 1,000 scenes, as Q0148
+(a) did for contact bumps? Its default is (b), stop. As with Q0148, the re-run is built and measured on the default
+so that an answer needs no re-run. The decision to adopt D-A3 does not rest on this scene. It rests on A3.1's
+geometry and A3.5's constructed tests.
+
+### A3.8 Records
+
+WP-W2's evidence section records D-A3 and the arm A3 figures. B-241's row names D-A3. If WP-W2 merges, a short
+addendum to plan `2026-11-09-sc2-pathfinding` (funnel) cites D-A3 as an amendment to that plan's D-6 emission.
 
 ## Amendment 4 (orchestrator, 2026-11-28): WP-I1's census reading
 
