@@ -12,6 +12,9 @@
 //!   strikes.
 //! - A-3: an arc with `offset_by_unit_radius` is searched from the target's edge facing the
 //!   attacker, so a unit beside that edge is struck.
+//! - A-4: the shipped catalog's arc rows carry the 5.0.14 Ultralisk cleave's values: one zone of
+//!   radius 2 at fraction 0.33 in an arc of 180°, centred on the target's near edge, on a melee
+//!   weapon (found by property, not by name).
 //!
 //! # How it fits
 //! The rule lives in `SplashSpec::reach_distance` (`sim_types`) and `combat_resolution.rs`'s
@@ -300,4 +303,45 @@ fn b19_an_offset_arc_is_searched_from_the_targets_near_edge() {
         strike(arc(180), false, &[beside_edge]),
         vec![SimScalar::ZERO]
     );
+}
+
+/// A-4: every shipped arc carries the 5.0.14 Ultralisk cleave's `KaiserBladesDamage` area: one
+/// zone of radius 2 at fraction 0.33, 180° wide (the 45° entry of the same radius and fraction
+/// lies inside it), centred on the target's near edge (`OffsetByUnitRadius` from `DU_WEAP`), on a
+/// melee weapon; and at least one row carries one.
+#[test]
+fn b19_the_shipped_arcs_are_the_ultralisk_cleave() {
+    let world = world();
+    let arcs: Vec<_> = world
+        .catalog
+        .archetypes()
+        .flat_map(|arch| [&arch.weapon, &arch.ground_weapon, &arch.air_weapon])
+        .flatten()
+        .filter_map(|weapon| {
+            weapon
+                .splash
+                .as_ref()
+                .filter(|splash| matches!(splash.shape, SplashShape::Arc(_)))
+                .map(|splash| (weapon, splash))
+        })
+        .collect();
+    assert!(!arcs.is_empty(), "the shipped catalog carries an arc");
+    for (weapon, splash) in arcs {
+        assert!(weapon.melee, "{}", weapon.name);
+        assert_eq!(
+            splash.shape,
+            SplashShape::Arc(SplashArc {
+                half_angle: SimAngle::from_degrees(90)
+            })
+        );
+        assert_eq!(
+            splash.zones,
+            vec![SplashZone {
+                radius: SimScalar::from_i32(2),
+                fraction: SimScalar::from_f32_lossy(0.33),
+            }]
+        );
+        assert!(splash.offset_by_unit_radius);
+        assert_eq!(splash.impact, SplashImpact::Target);
+    }
 }
