@@ -1997,3 +1997,36 @@ within code-layout noise.
   disc of radius 2.
 - D-8c-1 (how an arc meets a unit's radius) is a decision, not a source; an editor measurement with a unit straddling
   the arc's diameter would settle it.
+
+### 19.6 The cleave's look: GPU goldens re-recorded
+
+The package gate on `a96724f6` failed `client/effect_slice_gpu_tests` `slice_effect_1` (`cleave_impact`, the
+Ultralisk analogue's splash look) on its golden size: (178, 227) recorded, (238, 302) drawn.
+
+- **Cause.** A `SplashVisual` binds `SplashFull`, `SplashMid` and `SplashReach` from the weapon's zones (innermost,
+  middle, last; `splash_zone_radii` in `combat_resolution.rs`, mirrored by the tests' `effect_subjects::bindings`).
+  With the 5.0.14 data's one zone they are 2 / 2 / 2 instead of 0.5 / 1 / 1.5. The golden region is the effect's
+  neighbourhood scaled by the reach, so the stills grew, and the layers bound to the full-damage zone (the warm flash,
+  the crack and the churned earth) now cover the whole reach. This is the binding contract applied to the sourced
+  data, not a rendering defect; that the look is still a full disc (dust behind the struck unit, where the 180° arc
+  strikes nothing) is B-257, left open here.
+- **Every other check passed unchanged** on both drivers with the new bindings: footprint 96 % of 72 rays within ±2 px
+  of the reach (mean −5.74 px, inside the declared bite), coverage 84 % of the full-damage disc at peak, largest pop
+  2.76/255 (radv) and 2.75/255 (lavapipe), nothing lingering.
+- **Re-recorded** with `SPACE_SCUFFLE_EFFECT_GOLDEN_UPDATE=1`, `slice_effect_1` alone, on radv (the RX 580 under the
+  harness's own GPU lock) and on lavapipe: `crates/client/tests/data/effects/{radv,lavapipe}/cleave_impact_{0,1,2}.png`.
+  The old stills are kept in `~/scratch/ultralisk-cleave/goldens-old/`.
+- **Old against new, looked at.** At 0.08 of the lifetime the old still shows a small dark core about 0.5 across
+  inside a pale dust ring at 1.5. The new one shows one dense churned patch of radius 2 with a longer crack and no
+  separate ring, because the full-damage and reach radii are now equal. At 0.3 the old patch has broken up and the new
+  one is still a broad blot with scattered clods. At 0.75 the old still is empty ground and the new one keeps a faint
+  crack. The radv and lavapipe stills agree.
+- **Contact sheets** (the effect plan's re-baselining rule), regenerated with `battle_capture --effect-lab
+  cleave_impact --bind SplashFull=2 --bind SplashMid=2 --bind SplashReach=2` (plus `--repeat 4x0.6` for the repeat
+  take), lavapipe, debug: `docs/evidence/effects/review/cleave_impact_{contact,sequence,repeat_contact,repeat_sequence}.png`
+  and their legends. The red reference circle (full damage) now coincides with the reach. The round-5 sheets at
+  0.5 / 1 / 1.5 stay in commit `92004396`.
+- **Other visual pins, run green:** `effect_slice_gpu_tests` (all 12 subjects on radv), `effect_catalog_tests`,
+  `effect_runtime_tests`, `decal_age_gpu_tests`, `decal_identity_gpu_tests` and `capture_path_gpu_tests`. No other
+  golden binds the Ultralisk analogue's zones: `capture_path` takes the first splash subject by name (`acid_burst`),
+  and the frame-budget stress reads only line splashes.
