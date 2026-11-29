@@ -163,6 +163,24 @@ pub struct SplashLine {
     pub period_ticks: u16,
 }
 
+/// A frontal arc: one search centred on the impact point, like a circle, that reaches only the
+/// sector of [`SplashArc::half_angle`] either side of the attack's direction. `StarCraft` II's
+/// `AreaArray` `Arc` on a damage effect whose `SearchFlags` `OffsetAreaByAngle` turns the arc to
+/// the effect's facing, the launch-to-impact direction (`DU_WEAP`, `core` EffectData:129). The
+/// Ultralisk's `KaiserBladesDamage` cleave (`swarm` EffectData:2272–2281, bug B-19).
+///
+/// A zone reaches a unit whose disc meets the zone's sector: the distance a zone is compared
+/// with is the least distance from the search point to a point of the unit's disc inside the
+/// arc's wedge (see [`SplashSpec::reach_distance`]), the arc's form of the edge rule of the
+/// owner's answer to Q0063.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplashArc {
+    /// Half the arc's width, a binary angle either side of the attack's direction, `0 <
+    /// half_angle <= 90°` (`AreaArray` `Arc` ÷ 2; an arc of 180° is a half disc in front of the
+    /// search point).
+    pub half_angle: SimAngle,
+}
+
 /// The shape of a weapon's area.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SplashShape {
@@ -172,6 +190,9 @@ pub enum SplashShape {
     Circle,
     /// A line of searches (see [`SplashLine`]).
     Line(SplashLine),
+    /// One search centred on the impact point, reaching only a sector in front of it along the
+    /// attack (see [`SplashArc`]).
+    Arc(SplashArc),
 }
 
 /// Where a weapon's area is centred: `StarCraft` II's `ImpactLocation` of its damage effect.
@@ -216,8 +237,8 @@ pub enum SplashCliff {
 /// the game's damage effects check `noMarkers` against the attack's marker. A zone reaches a
 /// unit whose edge lies within it, and a target-centred circle with `offset_by_unit_radius` is
 /// centred on the target's edge facing the attacker (owner answer to Q0063, bug B-17 fixed). A
-/// line's searches land together, where the game spaces some of them in time (bug B-85), and
-/// no area is an arc (bug B-19). An area keeps to the cliff level of each search point unless
+/// line's searches land together, where the game spaces some of them in time (bug B-85). An arc
+/// reaches the units whose disc meets its sector in front of the search point (bug B-19). An area keeps to the cliff level of each search point unless
 /// [`SplashSpec::cliff`] says it reaches every level, and an attacker-centred area may strike
 /// its target directly across a cliff ([`SplashSpec::strike_target_on_other_level`], bug B-170
 /// fixed). See the `DESIGN.md` bug register.
@@ -290,11 +311,67 @@ impl SplashSpec {
             .unwrap_or(SimScalar::ZERO)
     }
 
+    /// The distance in world units that this splash's zones are compared with for a unit of
+    /// collision radius `radius` centred at `centre`, searched from `point` by an attack along
+    /// the unit vector `direction`; `None` when the shape does not reach the unit at any radius.
+    ///
+    /// For a circle or a line: the distance from `point` to the unit's edge, never below zero
+    /// (owner answer to Q0063). For an arc: the least distance from `point` to a point of the
+    /// unit's disc inside the arc's wedge, `None` when the disc lies wholly outside the wedge;
+    /// a unit whose centre lies inside the wedge is at its edge distance, as for a circle. A
+    /// zero `direction` (an attacker gone with its attack at its own position) gives the arc no
+    /// facing, and it reaches as a circle.
+    #[must_use]
+    pub fn reach_distance(
+        &self,
+        point: SimVec2,
+        direction: SimVec2,
+        centre: SimVec2,
+        radius: SimScalar,
+    ) -> Option<SimScalar> {
+        let offset = centre - point;
+        let distance = offset.length();
+        let edge = (distance - radius).max(SimScalar::ZERO);
+        let SplashShape::Arc(arc) = &self.shape else {
+            return Some(edge);
+        };
+        if edge == SimScalar::ZERO || direction == SimVec2::ZERO {
+            // The disc covers the search point, the wedge's apex, or the arc has no facing.
+            return Some(edge);
+        }
+        if offset.dot(direction) >= distance * arc.half_angle.cos() {
+            return Some(edge);
+        }
+        // The centre lies outside the wedge, so the disc point nearest the apex is too (it has
+        // the centre's bearing). On the disc's circle the distance to the apex grows away from
+        // that bearing, so the nearest point of disc and wedge lies on a boundary ray.
+        let along_ray = |ray: SimVec2| {
+            let along = offset.dot(ray);
+            let across = offset.cross_2d(ray).abs();
+            if across > radius {
+                return None;
+            }
+            // `across <= radius`, so the square is not negative and the root exists.
+            let half_chord = (radius * radius - across * across)
+                .max(SimScalar::ZERO)
+                .sqrt()
+                .unwrap_or(SimScalar::ZERO);
+            (along + half_chord >= SimScalar::ZERO)
+                .then(|| (along - half_chord).max(SimScalar::ZERO))
+        };
+        let left = along_ray(direction.rotate_by(arc.half_angle));
+        let right = along_ray(direction.rotate_by(-arc.half_angle));
+        match (left, right) {
+            (Some(left), Some(right)) => Some(left.min(right)),
+            (left, right) => left.or(right),
+        }
+    }
+
     /// Writes the centres of this splash's searches into `points`, replacing its contents.
     ///
     /// `attacker` is where the attacker released the attack, `impact` where it struck, and
     /// `direction` the unit vector of the attack from attacker to target, all in world units.
-    /// A circle searches once, at `impact`; a line once per offset.
+    /// A circle or an arc searches once, at `impact`; a line once per offset.
     pub fn search_points(
         &self,
         attacker: SimVec2,
@@ -872,10 +949,155 @@ pub struct StructureStrike {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attribute, AttributeBonuses, AttributeFlags, SimAngle, SimScalar, SimVec2, SplashCliff,
-        SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, SplashSpec,
-        SplashZone,
+        Attribute, AttributeBonuses, AttributeFlags, SimAngle, SimScalar, SimVec2, SplashArc,
+        SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape,
+        SplashSpec, SplashZone,
     };
+
+    /// A one-zone splash of radius 2 shaped `shape`.
+    fn shaped(shape: SplashShape) -> SplashSpec {
+        SplashSpec {
+            zones: vec![SplashZone {
+                radius: SimScalar::from_i32(2),
+                fraction: SimScalar::ONE,
+            }],
+            shape,
+            friendly_fire: false,
+            offset_by_unit_radius: false,
+            impact: SplashImpact::Target,
+            target_radius_below: None,
+            cliff: SplashCliff::Same,
+            strike_target_on_other_level: false,
+        }
+    }
+
+    /// An arc of `degrees` in all (`AreaArray` `Arc`).
+    fn arc(degrees: i32) -> SplashSpec {
+        shaped(SplashShape::Arc(SplashArc {
+            half_angle: SimAngle::from_degrees(degrees / 2),
+        }))
+    }
+
+    fn sv(x: f64, y: f64) -> SimVec2 {
+        SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y))
+    }
+
+    /// `actual` lies within 2⁻²⁰ world units of `expected`.
+    fn near(actual: Option<SimScalar>, expected: f32) -> bool {
+        actual.is_some_and(|value| (value.to_f32() - expected).abs() < 1.0e-5)
+    }
+
+    #[test]
+    fn b19_a_circle_and_a_line_reach_by_the_edge_distance() {
+        let east = sv(1.0, 0.0);
+        let radius = SimScalar::HALF;
+        for splash in [
+            shaped(SplashShape::Circle),
+            shaped(SplashShape::Line(SplashLine {
+                origin: SplashLineOrigin::Target,
+                axis: SplashLineAxis::Along,
+                offsets: vec![SimScalar::ZERO],
+                period_ticks: 0,
+            })),
+        ] {
+            // Behind, beside and ahead alike: the edge distance, never below zero.
+            assert!(near(
+                splash.reach_distance(SimVec2::ZERO, east, sv(-3.0, 0.0), radius),
+                2.5
+            ));
+            assert!(near(
+                splash.reach_distance(SimVec2::ZERO, east, sv(0.0, 2.0), radius),
+                1.5
+            ));
+            assert_eq!(
+                splash.reach_distance(SimVec2::ZERO, east, sv(0.25, 0.0), radius),
+                Some(SimScalar::ZERO)
+            );
+        }
+    }
+
+    #[test]
+    fn b19_an_arc_reaches_a_centre_inside_its_wedge_by_the_edge_distance() {
+        let east = sv(1.0, 0.0);
+        let radius = SimScalar::HALF;
+        let half_disc = arc(180);
+        assert!(near(
+            half_disc.reach_distance(SimVec2::ZERO, east, sv(2.0, 0.0), radius),
+            1.5
+        ));
+        // 60° off the facing lies inside 180° and outside 45°.
+        let (cos, sin) = (0.5, 3.0_f64.sqrt() / 2.0);
+        let bearing = sv(2.0 * cos, 2.0 * sin);
+        assert!(near(
+            half_disc.reach_distance(SimVec2::ZERO, east, bearing, radius),
+            1.5
+        ));
+        assert_ne!(
+            arc(45).reach_distance(SimVec2::ZERO, east, bearing, radius),
+            Some(SimScalar::from_num(1.5))
+        );
+        // A disc over the apex is at distance zero from any side.
+        assert_eq!(
+            arc(45).reach_distance(SimVec2::ZERO, east, sv(-0.25, 0.0), radius),
+            Some(SimScalar::ZERO)
+        );
+    }
+
+    #[test]
+    fn b19_an_arc_reaches_a_disc_outside_its_wedge_where_the_disc_meets_a_boundary_ray() {
+        let east = sv(1.0, 0.0);
+        let radius = SimScalar::HALF;
+        let half_disc = arc(180);
+        // Centre 0.3 behind the diameter, 1.5 to the side: the disc meets the +y ray in a chord
+        // whose near end lies 1.5 − √(0.25 − 0.09) = 1.1 from the apex.
+        assert!(near(
+            half_disc.reach_distance(SimVec2::ZERO, east, sv(-0.3, 1.5), radius),
+            1.1
+        ));
+        assert!(near(
+            half_disc.reach_distance(SimVec2::ZERO, east, sv(-0.3, -1.5), radius),
+            1.1
+        ));
+        // Wholly behind the diameter: no point of the disc lies in the half plane ahead.
+        assert_eq!(
+            half_disc.reach_distance(SimVec2::ZERO, east, sv(-0.6, 1.0), radius),
+            None
+        );
+        assert_eq!(
+            half_disc.reach_distance(SimVec2::ZERO, east, sv(-3.0, 0.0), radius),
+            None
+        );
+        // A 90° arc: the ray at +45°; a centre at bearing 90°, 2 out, lies √2 from the ray,
+        // farther than its radius.
+        assert_eq!(
+            arc(90).reach_distance(SimVec2::ZERO, east, sv(0.0, 2.0), radius),
+            None
+        );
+        // The same arc turned to face north reaches it by its edge.
+        assert!(near(
+            arc(90).reach_distance(SimVec2::ZERO, sv(0.0, 1.0), sv(0.0, 2.0), radius),
+            1.5
+        ));
+    }
+
+    #[test]
+    fn b19_an_arc_without_a_facing_reaches_as_a_circle() {
+        let radius = SimScalar::HALF;
+        assert!(near(
+            arc(90).reach_distance(SimVec2::ZERO, SimVec2::ZERO, sv(-2.0, 0.0), radius),
+            1.5
+        ));
+    }
+
+    #[test]
+    fn b19_an_arc_searches_once_at_the_impact() {
+        let mut points = Vec::new();
+        arc(180).search_points(sv(0.0, 0.0), sv(3.0, 0.0), sv(1.0, 0.0), &mut points);
+        assert_eq!(points, vec![sv(3.0, 0.0)]);
+        assert!(arc(180)
+            .line_frame(sv(0.0, 0.0), sv(3.0, 0.0), sv(1.0, 0.0))
+            .is_none());
+    }
 
     #[test]
     fn every_attribute_has_its_own_flag_in_declaration_order() {
