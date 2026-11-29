@@ -284,6 +284,14 @@ SuiteCatalog(
             ],
         ),
         (
+            // The client's diagonal cliff tests load `sim_map`'s bevel and cut test support by
+            // `#[path]` (plan 2026-12-02-diagonal-cliff-walkability Amendment 3, T-BD and T-K″), so a
+            // change to either is a change to that client target.
+            name: "bevel and cut test support",
+            paths: ["crates/sim_map/tests/support/{bevel.rs,diagonal.rs}"],
+            targets: ["client/diagonal_cliff_tests"],
+        ),
+        (
             name: "HUD windows",
             paths: ["crates/client/src/battle_hud/**", "crates/client/src/battle_presentation.rs"],
             targets: [

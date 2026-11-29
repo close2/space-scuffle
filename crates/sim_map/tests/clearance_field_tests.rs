@@ -13,8 +13,10 @@
 //! expected values and cannot share a bias with the implementation.
 
 #[path = "support/arena.rs"]
-#[allow(dead_code, reason = "this binary loads the showcase canyon only")]
+#[allow(dead_code, reason = "this binary loads shipped maps through `load_game_map` only")]
 mod arena;
+#[path = "support/bevel.rs"]
+mod bevel;
 #[path = "support/diagonal.rs"]
 mod diagonal;
 #[path = "support/radii.rs"]
@@ -527,5 +529,99 @@ fn cut_cells_never_overstate_clearance_showcase_canyon() {
     assert_cut_cells_never_overstate_clearance(
         "showcase_canyon",
         &arena::load_game_map(arena::SHOWCASE_CANYON_FILE),
+    );
+}
+
+/// T-BC1 (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3, A3.6; B-250): the clearance
+/// field of a bevelled cell never claims more than the largest disc centred in the cell outside
+/// every bevel triangle `T_V` (and every cut's outer triangle), found by an exact enumeration of
+/// centres on the `1/64` lattice against every wall after the clip: cell-edge walls, the feet of
+/// all cuts and the toes of all bevels within two cells. The shipped maps hold on `main` already
+/// (no bevelled cell there is narrower than its field); the bevel fixture's pillar and saddle cells
+/// claim 4 eighths where 2 fit, so that map waits for the clearance caps of `WP4b`.
+fn assert_bevelled_cells_never_overstate_clearance(name: &str, map: &GameMap) {
+    let pathfinder = Pathfinder::new(map);
+    let cells: std::collections::BTreeSet<(u32, u32)> = bevel::independent_bevels(map)
+        .into_iter()
+        .map(|b| (b.cell.1, b.cell.0))
+        .collect();
+    assert!(!cells.is_empty(), "premise: {name} has bevels");
+    let mut failures = Vec::new();
+    for &(y, x) in &cells {
+        let mut walls = diagonal::walls_after_clip(map, x, y, 2);
+        for j in i64::from(y) - 2..=i64::from(y) + 2 {
+            for i in i64::from(x) - 2..=i64::from(x) + 2 {
+                if let (Ok(ui), Ok(uj)) = (u32::try_from(i), u32::try_from(j)) {
+                    if ui < map.width() && uj < map.height() {
+                        walls.extend(
+                            bevel::independent_bevels_of(map, ui, uj)
+                                .iter()
+                                .map(bevel::toe_segment),
+                        );
+                    }
+                }
+            }
+        }
+        let own = bevel::independent_bevels_of(map, x, y);
+        let cut = diagonal::independent_cut_of(map, x, y);
+        let mut best_sq = 0.0_f64;
+        for j in 0..=64_i64 {
+            for i in 0..=64_i64 {
+                let p = diagonal::raw_point(
+                    (i64::from(x) << 32) + i * (1 << 26),
+                    (i64::from(y) << 32) + j * (1 << 26),
+                );
+                if own.iter().any(|b| bevel::toe_side_raw(b, p) > 0)
+                    || cut.is_some_and(|c| diagonal::foot_side_raw(&c, p) > 0)
+                {
+                    continue;
+                }
+                let q = diagonal::to_f64(p);
+                let d = walls
+                    .iter()
+                    .map(|&w| diagonal::segment_distance(q, w))
+                    .fold(f64::INFINITY, f64::min);
+                best_sq = best_sq.max(d * d);
+            }
+        }
+        let mut eighths = 0_u8;
+        while f64::from(eighths + 1).powi(2) / 64.0 <= best_sq + 1e-12 {
+            eighths += 1;
+        }
+        let field = pathfinder.clearance_at(x, y);
+        if field > eighths {
+            failures.push(format!(
+                "{name} bevelled cell ({x}, {y}): clearance {field} eighths, the cell outside its \
+                 bevel triangles holds at most {eighths}"
+            ));
+        }
+    }
+    println!(
+        "{name}: {} bevelled cells checked, {} overstate",
+        cells.len(),
+        failures.len()
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "B-250: WP4b"]
+fn bevelled_cells_never_overstate_clearance_bevel_fixture() {
+    assert_bevelled_cells_never_overstate_clearance("bevel_fixture", &bevel::bevel_fixture());
+}
+
+#[test]
+fn bevelled_cells_never_overstate_clearance_showcase_canyon() {
+    assert_bevelled_cells_never_overstate_clearance(
+        "showcase_canyon",
+        &arena::load_game_map(arena::SHOWCASE_CANYON_FILE),
+    );
+}
+
+#[test]
+fn bevelled_cells_never_overstate_clearance_default_arena() {
+    assert_bevelled_cells_never_overstate_clearance(
+        "default_arena",
+        &arena::load_game_map(arena::DEFAULT_ARENA_FILE),
     );
 }
