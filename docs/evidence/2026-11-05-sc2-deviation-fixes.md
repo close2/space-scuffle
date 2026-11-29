@@ -1904,3 +1904,96 @@ several ticks). None meets the stop rule (no box worse, no winner change), so no
 matrix and battle 33 were not run for them; B-113 stays open. A fix that keeps the showcase needs disc
 contact everywhere with the battle re-tuned around it, or a route rule; both are larger than a
 single-cause fix.
+
+## 19. WP8c: the Ultralisk's frontal arc (B-19)
+
+Branch `ultralisk-cleave`, on `main` at `6830f910` (checksum schema 67). Logs and scripts: `~/scratch/ultralisk-cleave/`.
+
+### 19.1 Research (SC2GameData `5444e12f13`, chain `core → liberty → swarm → void → voidmulti`)
+
+| Element | Value | Source |
+|---|---|---|
+| Weapon | `KaiserBlades`: `Effect` `KaiserBladesDamage` (5.0.14 drops `liberty`'s `KaiserBlades` set) | `swarm` WeaponData:183–184 (`liberty` WeaponData:430–439) |
+| Damage effect | `CEffectDamage` `KaiserBladesDamage`, `parent="DU_WEAP"` | `liberty` EffectData:2296 |
+| Area | `AreaArray Arc="45" Radius="2" Fraction="0.33"` and `AreaArray Arc="180" Radius="2" Fraction="0.33"`; `Kind`/`KindSplash` `Splash`; `ExcludeArray Value="Target"`; `SearchFilters` `Ground;Player,Ally,Neutral,Stasis,Dead,Hidden,Invulnerable` | `swarm` EffectData:2272–2281 |
+| Amount | 35, Armored bonus 0 (the area entries untouched) | `void` EffectData:1167–1170; no `voidmulti` entry |
+| Facing and centre | `OffsetByUnitRadius 1` and `OffsetAreaByAngle 1`, inherited from `DU_WEAP` | `core` EffectData:121, :128, :129 |
+| Level | `SameCliff 1` from the `CEffectDamage` default | `core` EffectData:67 |
+| Upgrades | `Effect,KaiserBladesDamage,Amount` +2 (5.0.14 +3, Amendment 14) per melee level; no upgrade touches the area | `liberty` UpgradeData:497–498; `void` UpgradeData:624 |
+| Before 5.0 (not used) | `KaiserBladesSearch` (`Arc 180 Radius 2`, `ExtendByUnitRadius 1`, centred on the Ultralisk) with the comment "isn't used in LibertyMulti anymore; KaiserBladesDamage contains the search area info" | `liberty` EffectData:2283–2295 |
+
+**Reading.** The cleave is the damage effect's own area: centred on the struck target's edge facing the Ultralisk
+(the Q0063 rule, already applied to this weapon by `089d6f5`), turned to the attack's direction, and reaching units
+within 2 world units in a 180° arc in front of that point, at 33 % of the strike; the struck target is excluded and
+takes the whole strike directly. The two entries have the same radius and fraction and the 45° sector lies inside
+the 180° one, so whichever entry the game matches a unit by, the result is one 180° zone of radius 2 at 0.33.
+Liquipedia (the secondary source) could not be read on 2026-11-29: its wikitext endpoint answered 429 (rate
+limited), so there is no cross-check; the data stand alone, as the plan's method allows.
+
+**Not sourced, decided (D-8c-1).** No source states how an arc's angle meets a unit's radius. The arc extends the
+owner's edge rule of Q0063 (a zone reaches a unit whose edge lies within it): a zone reaches a unit whose disc meets
+the zone's sector, the distance compared with the zone's radius being the least distance from the search point to a
+point of the disc inside the arc's wedge (`SplashSpec::reach_distance`). A unit whose centre lies in the wedge is
+reached exactly as by a circle. Recorded as a minor detail under charter §8; an editor measurement could settle it.
+
+### 19.2 The rule, latent (`104933f3`)
+
+- `SplashShape::Arc(SplashArc { half_angle })`, authored `shape: Arc(arc_deg: …)` with `0 < arc_deg <= 180`, on a
+  target-centred area only (validation, `splash_arc_tests` in `catalog/validation.rs`). One search at the impact
+  point; `SplashSpec::reach_distance` returns a circle's or a line's edge distance unchanged, and for an arc the least
+  distance from the search point to a point of the unit's disc inside the wedge (none when the disc lies wholly
+  outside it). Unit tests in `sim_types` (`b19_*`: edge distance, a centre inside the wedge, a disc meeting a
+  boundary ray at the chord's near end, a disc wholly behind the diameter, a 90° arc turned to face the unit, no
+  facing).
+- **Red run** (the arc branch disabled): `splash_arc_tests` A-1 (the unit behind the target struck by the half disc),
+  A-2 (the disc 2⁻¹⁶ beyond the boundary struck; the 90° arc striking a unit 90° off the attack) and A-3 (the arc
+  centred on the target's centre striking a unit only the near-edge arc reaches) failed, and A-4 (no shipped arc);
+  `~/scratch/ultralisk-cleave/red-rule.log`. Green with the rule; A-4 green with the data.
+- **Checksum schema 67 → 68** (provisional, the next free at merge): the shape's tag 2 and the half angle's two bytes
+  (`a_splash_arc_encodes_its_tag_then_its_half_angle`). C7's ratchet for `catalog.rs` 96 → 97 (`arc_deg`).
+- **Latent proof** (`scripts/goldens.sh` with `latent67.py`: a `git archive` copy of `104933f3`, schema 67 and
+  `main`'s fixtures and sandbox constant, a fresh target directory): both golden replays and the sandbox
+  (`17_655_688_719_100_597_720`) reproduce on native debug and release and `wasm32-wasip1` release and debug, **8 of
+  8**. The matrix (16 seeds and the seeds of record, 1,220 runs) of the latent tree is bit-identical to `main`'s.
+- **Re-record** at 68: both fixtures (every checkpoint, the schema byte only) and the sandbox constant
+  `7_512_840_770_502_345_976`, 8 of 8 on the same four builds.
+
+### 19.3 The data (`72cd95cc`) and the worlds it moves
+
+`stag_behemoth`: `zones: [(radius: 2.0, fraction: 0.33)]`, `shape: Arc(arc_deg: 180.0)`, `offset_by_unit_radius`
+kept. Matrix against `main` (`scripts/measure.sh`, one hold of the gate lock): **only battles 15 and 27 moved**, as
+the plan's inventory predicted; battle 14 (one Ultralisk against one Thor, no unit beside the target) is identical.
+No winner changed; the expectation failures are those of `main` (2 on the seeds of record, 25 over all seeds, the
+same battles and seeds). Battle 33 on 68 seeds is identical (67 / 1 / 0).
+
+| Battle | Survivors blue – red | End tick | Lead hull | Expectation | First difference (seed 1) |
+|---|---|---|---|---|---|
+| 15 `plated_ultralisk_vs_8_marines` | 1.00 – 0.00 → 1.00 – 0.00 | 91.1 → 91.8 | blue 426.56 → 422.97 | `blue (1, 1)`, lead 350–1000: holds | tick 22, the first cleave: the marines lose 104.30 instead of 96.25 (the direct 35 and six marines at 11.55 inside the half disc; the circle's zones added 61.25, 1.75 strikes' worth) |
+| 27 `100_lings_vs_8_ultralisks` | 0.00 – 8.00 → 0.00 – 7.85 | 270.2 → 338.2 | red 293.10 → 201.74 | `red (6, 999)`: holds (7 or 8 Ultralisks survive every seed) | tick 84, the first cleaves: the zerglings lose 92.75 instead of 131.25 (the area deals 33 % where the circle's inner zones dealt 100 % and 50 %, and nothing behind the target) |
+
+Both first differences are the cleave itself, the commit's one cause; nothing else differs before them. Under charter
+§8 and stop rule D-4 neither battle needs a restatement: both claims ("Chitinous plating makes marines nearly
+useless"; "Eight ultralisks cleave a hundred zerglings") hold on every seed. The zergling battle lasts longer and
+costs the Ultralisks more life, as the game's weaker 33 % cleave implies. Goldens and sandbox: unchanged by the data,
+8 of 8 on the four builds (no Ultralisk in them).
+
+### 19.4 Throughput
+
+`scripts/cg.sh`: release bench binaries of `main` `6830f910` and `72cd95cc`, the 64x64 400-unit row and the canyon
+row alone, `valgrind --tool=callgrind` instructions at 300 measured ticks less those at 0, over 300, in the same
+hold of the gate lock as §19.3.
+
+| Row | `main` (M instr/tick) | branch | Change |
+|---|---:|---:|---:|
+| 64x64, 400 | 54.739 | 54.691 | −0.09 % |
+| showcase_canyon 64x64, 400 | 80.822 | 80.851 | +0.04 % |
+
+The benchmark's armies carry no arc, so only `reach_distance`'s shape test is new on their path; both changes are
+within code-layout noise.
+
+### 19.5 What WP8c leaves open
+
+- **B-257** (new, presentation): `SplashVisual` carries the zones' radii and no arc, so the cleave's look is a full
+  disc of radius 2.
+- D-8c-1 (how an arc meets a unit's radius) is a decision, not a source; an editor measurement with a unit straddling
+  the arc's diameter would settle it.
