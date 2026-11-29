@@ -1025,3 +1025,274 @@ clamp exemption). They are D-3-off's on square geometry, the cost WP3 measured, 
   - B-146's row gains "D-3 keeps a circle only under an obstacle corner's arc (Amendment 2, B-255)".
   - This plan's row in `docs/plans/README.md` notes Amendment 2.
 - **Gate:** `quick` and the tests above; `package` by the verifier.
+
+## Amendment 3 (orchestrator, 2026-11-29): a clamped point gives way to the circle it lies on (WP6 resumes)
+
+**Why.** WP6 (branch `funnel-wp6`, `acf848ad`) built Amendment 2 and stopped on two of its pre-registered checks:
+
+- **The constructed property** `free_vertices_beside_a_wall_stay_points` (A2.5 item 5). It fails 25 of 504 cases
+  against the base's 58. Ten of the 25 are new fallbacks from fitting starts.
+- **The 100,000-case sweep.** Its fitting-start fallbacks rose from 2 to 3. The new case is 11816. This is the
+  builder's ChaCha8 sweep, seed `0xb255`; the planning sweep of A2.7 was lost.
+
+The builder traced both to D-2's clamp beside points that Amendment 2 releases from D-3. This amendment locates the
+defect exactly. It turns out not to be where the clamped point lands. It derives one rule from D-2's own purpose,
+measures it with the alternatives, and states how WP6 resumes. A second defect of D-2, already present on `main`,
+becomes bug **B-258**. A third finding, the sweep's illegal non-fallback route 74749, belongs to neither plan and
+becomes **B-259**. B-257 is taken on branch `ultralisk-cleave`. Scratch material is in `~/scratch/d2-plan/`.
+
+### A3.1 The defect, located
+
+The traces print every pull: its `rho`, strategy, free list, anchors and waypoints, and the illegal leg
+(`~/scratch/d2-plan/traces*/`).
+
+**Kind A: a clamped point on the arc of a vertex the route rounds.** The case is symmetry 0, r 0.625, side 3,
+row 6.
+- **Geometry.**
+  - The wall fills x ≥ 12.
+  - The known contour's south-east corner is `O` = (10.75, 9). The passage above it is 1.25 wide, an exact fit.
+  - The free vertex `F` = (11, 9) lies 0.25 from `O`, on the normal of `O`'s east face. Amendment 2 therefore
+    rightly leaves it a point, beside an edge.
+- **What D-2 does.** It clamps `F`'s portal end out of disc(`O`, `rho`).
+- **The zero-room pull** (`rho` = r + `ZERO_ROOM_SLACK`) is
+  `[start, L(10.75, 9), Pass(11.2991, 8.7009), Pass(11.3752, 9.0), L(10.75, 14), goal]`.
+  - Both `Pass` points lie on `O`'s circle: `|P − O|` = `rho` + `CLAMP_PAD`.
+  - Both come after the route has started to round `O` on the left.
+- **Why it fails.** The route must follow `O`'s arc up into the passage. Point anchors turn that arc into chords.
+  The leg (11.2991, 8.7009) → (11.3752, 9.0) cuts into disc(`O`) and fails the segment predicate. The full and
+  fitted pulls fail the same way with Pass(11.3356, 8.6644).
+- **The clamped point is not inside the wall's band.** In the zero-room pull it is 0.70 from the wall, against
+  r 0.625. The pull fails on `O`'s own arc.
+- **The base passes.** There `F` kept a circle (D-3), so no `Pass` followed `O`. Its zero-room pull
+  `[start, Pass(11.1251, 8.4997), L(10.75, 9), R(12, 9), …]` meets its clamped point before it rounds `O`.
+
+**Sweep case 11816 is the same kind.**
+- The request: r 1.0. An unknown 2 × 2 structure stands at (6, 0). The goal is (6.5, 1.5).
+- The pinch: an exact 2-wide gap between the map's border and the blocked cell (8, 2).
+- The last pull: `[…, R(9, 2), R(8, 2), Pass(8.0489, 0.9511), …]`. The `Pass` lies on the circle of the vertex just
+  rounded, (8, 2), on the same side.
+
+**Kind B: the clamp takes a disc's far exit** (bug B-258, present on `main`).
+- **What D-2 does.** Its candidates are both exits of every disc holding `F`. When every near exit lies inside
+  another disc, it takes a far exit, beyond the foot of that disc's centre on the portal's line.
+- **When that happens.** `F` sits in an exact or narrower pinch between two obstacle vertices.
+- **The result.** The far exit carries the clamped point across the obstacle vertex. It can land inside a blocked
+  region or inside another obstacle's band.
+- **Cases.**
+  - Symmetry 2, r 1, side 4, row 5: `F` = (5, 7) is clamped to (6.0002, 5.9998), inside the known contour beyond
+    its corner (6, 7).
+  - Symmetry 1, r 1, side 4, row 5: `F` = (7, 11) lies midway between (7, 10) and (7, 12). It is clamped across
+    (7, 10) to (8.0002, 9.9998).
+  - Sweep case 83392 (r 1.0, (9.5, 13.5) → (5.5, 9.5)): (7, 12) is clamped across (6, 11).
+- **Amendment 2 did not cause it.** The three constructed cases of A3.4 fail on the base too.
+
+**The hypothesis in WP6's stop report.** The report suggested that the clamped point lands in another obstacle's
+band because D-2 ignores blocking edges. That was measured as a variant (A3.3, "edge-complete clamp").
+- In kind A the clamped point is outside every band. The failure is the chord on `O`'s arc.
+- In 11816 the point in the border's band (8.0489, 0.9511) is the far exit of (8, 2)'s disc. That is kind B,
+  reached from `F` = (7, 2).
+- Completing the clamp against edges does not remove either kind. It makes the property worse (A3.3).
+
+### A3.2 The rule (D-2, amended)
+
+**What a clamped point stands for.** D-2 clamps a free end `F` out of disc(`O`, `rho`). The point `P` it produces
+encodes two things:
+- the route crosses this portal outside disc(`O`);
+- it does so on `F`'s side of the portal (the side `s` of the end `P` replaces).
+
+`P` is the exit of `O`'s disc, so it lies on `O`'s circle.
+
+**When the route rounds `O` next to `P`, on the same side `s`.** The route's legs are tangent to `O`'s circle and its
+arc follows that circle. So it keeps `rho` from `O` and passes `O` on side `s`. Both things `P` encodes then hold
+already. `P` adds only the demand that the route touch the circle at `P`, as a point. A point anchor on a circle
+the route rounds cannot be met:
+- if `P` lies on the arc the route follows, the anchor turns the rest of the arc into a chord into `P`;
+- if it lies off that arc, the anchor adds a kink out of `P`.
+
+Either way a leg comes within `rho` of `O`. The traces of A3.1 show both.
+
+**When the side differs.** The route passes `O` on the other side, and `P`'s constraint is not implied. It stays.
+
+**Rule.** In the refinement (step 2 of `string_pull`), at the start of each round, an `Anchor::Pass` at index `j`
+is removed when all three hold:
+- `anchors[j − 1]` or `anchors[j + 1]` is `Anchor::Vertex(O, s)` with the `Pass`'s own side `s`;
+- `O` is not free in this pull;
+- `|P − O|² ≤ (rho + 2 · CLAMP_PAD)²`.
+
+The round then continues with the next one.
+
+- **The bound is derived, not tuned.** The clamp places `P` at `rho + CLAMP_PAD` from the centre of the disc it
+  exits. `CLAMP_PAD`'s own derivation bounds the rounding of `F + t u` by less than one more `CLAMP_PAD`. So a `P`
+  on `O`'s circle passes the test. A `P` inside `O`'s circle also passes: the route rounding `O` could never reach
+  it. The test is on exact squares; no new constant is added.
+- **The side.** `Anchor::Pass` carries the side of the portal end it replaced: `Anchor::Pass(SimVec2, Side)`, left
+  end `Left`. This is `pub` in `navmesh::funnel` and matched only in `funnel.rs` and in `search.rs`'s `turns`
+  filter.
+- **Termination.** The refinement never inserts a `Pass`. `deepest_violation`'s candidates are channel and
+  obstacle vertices. So removals are bounded by the pull's portal count, and each takes one round of the existing
+  bound. The scratch measured exactly this.
+- **Scope.** A `Pass` exists only where a free end lies within `rho` of an obstacle vertex. All-known requests,
+  battle maps without structures, and every pin that has no free vertex are unchanged by construction.
+
+**What stays.** Everything else stays as it is:
+- D-2's candidates, order and padding, and `the_clamp_clears_every_disc`;
+- D-3 as amended by Amendment 2 (the arc rule);
+- D-1, D-4 and D-5, and Amendment 1, including `Anchor::Pass` counting as an end in `approached_at_an_end`;
+- `CORNER_SAFETY_MARGIN`, the TA* budgets and TA*'s `clampable`.
+
+### A3.3 Alternatives, measured (scratch flags in `.claude/worktrees/funnel-wp6-measure`)
+
+All runs are release builds, under `flock -o ~/scratch/gate.lock`, against the base `B255_OFF=1` and Amendment 2
+(`new`). "Property" is the count of failing cases of the 504 in `free_vertices_beside_a_wall_stay_points`.
+
+| Variant (flag) | Property | Sweep fitting / wedged | Other effects | Verdict |
+|---|---|---|---|---|
+| Base (`main`'s D-3) | 58 | 2 / 303 | — | — |
+| Amendment 2 (`new`) | 25 | 3 / 295 (11816 new) | — | stopped |
+| **This rule** (`D2_DROPS`) | **3**, all base failures (B-258) | **3 / 293** (11816 green; 83392 new, B-258) | golden fallbacks unchanged; `channel_bounds_never_exceed_a_legal_pull` green | **adopted** |
+| Removal without the side test (`D2_DROP`) | 0 | 2 / 289 | `channel_bounds_never_exceed_a_legal_pull` fails (layouts 7 and 34, contours): the route leaves its channel and undercuts TA*'s admissible bound (plan `2026-11-20-tastar-budget` D-1) | rejected: drops a constraint that is not implied |
+| Edge-complete clamp: exits of edge bands too, a candidate accepted only by the exact segment predicate at `rho`, none → `F` stays (`D2_FIX`, `D2_FIX2`) | with this rule 9; alone it leaves both traced cases red | 11816 still falls back | — | rejected: treats a symptom the traces do not show |
+| Substitute `O`'s circle for the clamped end (`D2_SUB`) | 5 | — | `channel_bounds_never_exceed_a_legal_pull` fails; T3 falls back (26.34) | rejected: moves a portal end off its portal, which breaks the funnel's order |
+| This rule + near exits only (`D2_NEAR`: of each disc only the exit on `F`'s side of its centre's foot; none clears → `F` stays a point) | **0** | **2 / 290** | `CONTOUR_PATH_GOLDEN` gains a wedged fallback (r 1.0, (63.75, 47.5) → (22.5, 28.5), legal 60.229 on base); one route +5.78 % (r 1.0, (1.75, 6.5) → (44.25, 61.5), 74.159 → 78.445) | rejected under D-8 rule 9; it is B-258's candidate fix, which needs its own plan (A3.6) |
+| This rule + `F → P` must cross no blocking edge (`D2_REACH`) | 1 (symmetry 1, r 1, side 4, row 5: +3.9 %, which the rule alone passes) | — | — | rejected |
+
+**Why not near exits now.** They remove every B-258 case of the property and of the sweep. But on the golden corpus
+they add a fallback, which D-8 rule 9 forbids, and their degenerate case ("no near exit clears, `F` stays a point")
+moves TA*'s channel choice on unrelated requests. Kind B is a separate defect of D-2, present on `main`. It is
+recorded and planned on its own (A3.6), and not folded into this fix.
+
+### A3.4 Red-first tests (WP6, on its branch, before the change)
+
+1. **`a_clamped_point_gives_way_to_the_circle_it_lies_on`** (unit, `funnel.rs`). The map is A2.5 item 5's
+   constructed map in its canonical orientation (symmetry 0, r 0.625, side 3, row 6), through `radius_funnel`'s
+   zero-room pull.
+   - The zero-room pull's anchors hold no `Pass` beside `L(10.75, 9)`, and its route is legal.
+   - Red on the base of this amendment (`acf848ad`): the pull is the one in A3.1.
+   - Also, on a hand-built channel:
+     - a `Pass` on the circle of an adjacent vertex rounded on the **other** side stays;
+     - a `Pass` more than `rho + 2 · CLAMP_PAD` from its neighbour stays.
+2. **`an_exact_pinch_beside_an_unknown_footprint_does_not_fall_back`** (`pathfinding_properties.rs`).
+   - Sweep case 11816 as a fixed map: 16 × 16, blocked cells as in the grid below (`#`); the unknown 2 × 2 at (6, 0)
+     (`u`); a second unknown 1 × 1 at (0, 6); no known structure; r 1.0; (6.5, 10.5) → (6.5, 1.5).
+   - Asserts no fallback and legal legs.
+   - Red on `acf848ad`, green with the rule.
+
+   ```text
+   15 .#.##........#..     7 ................
+   14 #.....##.#....#.     6 u.........#.....
+   13 .#..........#...     5 .#..#.#.......#.
+   12 .##..#..##.....#     4 ..#.............
+   11 ...........#....     3 ..#....#........
+   10 ................     2 ........#......#
+    9 ...##.........#.     1 ......uu........
+    8 ...........#.##.     0 ...#..uu........
+   ```
+
+3. **The constructed property** stays as A2.5 item 5 wrote it, with one change. The three B-258 cases are named in
+   a constant `B258_CASES` with the bug's reference:
+   - symmetry 2, r 1.0, side 4, row 5;
+   - symmetry 6, r 1.0, side 4, row 5;
+   - symmetry 5, r 1.0, side 3, row 6.
+
+   The property asserts that those three still fail and that every other case passes. When B-258 is fixed, the
+   first assertion turns red and the constant is deleted. No case leaves the property silently, and no bound
+   changes. A separate `#[ignore]`d test, `b258_the_clamp_keeps_to_the_near_exit`, asserts that the three pass.
+   It is un-ignored by B-258's plan.
+
+**Tests restated, test-only, before the change** (D-8 rule 10). Each gets its own commit with the trace from
+`~/scratch/d2-plan/v-drops/`.
+- `a_free_end_inside_the_clearance_is_clamped_out` (N4): 15.51 → **15.361**, as Amendment 2 said.
+- `a_wedged_start_beside_unknown_cells_takes_the_short_channel` (T3): 19.876 → **19.463**. This replaces Amendment
+  2's 19.471, as measured with this rule.
+- `a_legal_channel_is_sought_before_the_midpoints` (per-cell contours layout 58 q 13): 50.403 → **48.196**. The
+  route is shorter, stays legal and does not fall back.
+- **Pins.**
+  - `PATH_GOLDEN` → `0x8fcd_24a1_44de_9cee`, Amendment 2's value: its routes are byte-identical to Amendment 2's.
+  - `CONTOUR_PATH_GOLDEN` → `0x70bd_9293_11ca_cce5`.
+  - Both carry D-8 rule 6's proof header. Each is identical in native debug, native release, `wasm32-wasip1`
+    release and `wasm32-wasip1` debug.
+
+Any other test that moves stops the WP.
+
+### A3.5 Pre-registered acceptance (replaces A2.6's expectations; A2.6's method, hard checks and stop rules stand)
+
+**Base.** The base is `main`'s D-3 (`B255_OFF`). The expected values are the scratch figures of
+`~/scratch/d2-plan/v-drops/`, against `~/scratch/funnel-wp6/v-base/`. The rule is exact and adds no constant, so
+the clean build must reproduce them request for request.
+
+| Check | Base | Expected with Amendments 2 and 3 |
+|---|---|---|
+| Constructed property, failing cases | 58 | **3**: exactly `B258_CASES`, each also failing on the base |
+| B-255 regression and CI seed | red | green |
+| `PATH_GOLDEN` fallbacks (fitting / wedged) | 0 / 2 | 0 / 2, same requests; 6 of 174 changed, 1 longer (+0.20 %) |
+| `CONTOUR_PATH_GOLDEN` fallbacks | 0 / 6 | 0 / 6, same requests; 11 of 257 changed, 1 longer (+0.01 %). Amendment 2's accepted +1.09 % route is no longer longer |
+| Layouts, fitting-start fallbacks: whole squares, whole contours, per-cell squares, per-cell contours | 0, 1, 1, 2 | 0, 1, 1, **1** (59 q 9 green); all fallbacks 0, 1, 2, 2 |
+| Layouts, changed routes longer than base by more than 0.5 % | — | per-cell contours 71 q 4 (+7.12 %) and 79 q 11 (+1.32 %) only, both already accepted by name in A2.6; 142 q 0 is no longer one |
+| Oracle (§4.4) | 1,815 of 1,820 within 1.01, worst 1.0193 | the same; none shorter |
+| Stress search fallbacks | 0 | 0 |
+| All-known corpora (150, 1,000, 2,000 flush) | 0 | 0 |
+| Sweep, 100,000 cases, seed `0xb255` (builder's harness): fitting / wedged | 2 / 303 (44934, 71129) | **3 / 293**: 44934, 71129 and **83392, accepted by name as B-258** (kind B, traced in A3.1); 11816 green |
+| `sim_core`: `golden_replay_tests`, `fog_of_war_pathfinding_tests`, `wall_contact_tests`, `route_following_tests` | pass | pass unchanged |
+
+**Why 83392 is accepted, not stopped on.**
+- On the base it is a legal route. Under the rule, the traced pulls meet a pinch where D-2 takes a far exit
+  (A3.1). The defect is D-2's own, present on `main`, and the three B-258 property cases show it
+  without any amendment.
+- The only measured removal (near exits) breaks D-8 rule 9 on the golden corpus.
+- The sweep is not one of rule 9's corpora (A2.6).
+- This is the standing of Amendment 1's accepted residual: named, traced, and carried by an open bug with a red test,
+  not by a looser bound.
+
+**Battles** (A2.6 hard check 7). A `Pass` exists only beside a free vertex. The matrix, battles 31 and 33 and the
+showcase have no structures, so they are expected bit-identical. WP6 runs D-8's battle set as A2.6 says.
+**Throughput** (D-8 rule 7): the rule is one scan of the anchors per refinement round, only on pulls with a `Pass`.
+WP6 measures it as A2.6 says.
+
+### A3.6 Bugs recorded (`DESIGN.md` §4, this branch)
+
+- **B-258** (open): kind B of A3.1. Its fix needs its own plan (charter §6: it moves golden routes). That plan
+  starts from the measured near-exit rule and from its one golden fallback (r 1.0, (63.75, 47.5) → (22.5, 28.5)).
+  It should consider giving a clamped end in a pinch the pinch's own construction rather than a point.
+- **B-259** (open, not this plan's): sweep case 74749.
+  - **The case.** All-known, r 0.625, (5.5, 2.5) → (10.5, 1.5). It returns a straight route that fails the
+    segment predicate; it is not a fallback.
+  - **The cause.** `route()` (`navmesh/search.rs`) returns the straight leg whenever start and goal lie in one
+    triangle, `start_triangle == goal_triangle`, without the segment predicate.
+  - **Here.** Both points lie in the triangle (6, 3), (0, 0), (12, 1). The leg passes 0.588 from its corner (6, 3),
+    the convex corner of the blocked cells (6, 3) and (7, 3), and the disc of 0.625 does not fit.
+  - **History and scope.** The shortcut dates from `dbaea0ed` (the mesh's introduction), and `first_pass` in the
+    search's tests mirrors it. The case is all-known, so no rule of this plan acts on it. It appears identically on
+    the base, under Amendment 2 and under this rule.
+  - **The fix.** A short note (charter §6): require the segment predicate for the one-triangle shortcut too, and
+    let TA* route a one-triangle channel, with this case as its red test.
+
+### A3.7 What WP6 keeps, and how it resumes on `funnel-wp6`
+
+- **Kept as built.**
+  - `555153b5`, the red-first tests of Amendment 2.
+  - `acf848ad`: `NavMesh::arc_covers`, the arc rule in `keep_clearance_corners`, its unit tests, the module
+    invariants bullet, and the B-255 regression and seed.
+  - Nothing of Amendment 2 is reverted.
+- **Order of commits on `funnel-wp6`.**
+  1. Merge `main` (this amendment and the B-258 and B-259 rows).
+  2. Test-only commits:
+     - A3.4 items 1 and 2, red;
+     - the property's `B258_CASES` and the ignored `b258_…` test;
+     - the three restated lengths, each with its trace.
+  3. The change (A3.2): `Anchor::Pass(SimVec2, Side)` and the removal in `refine`. Update the docs:
+     - `Anchor::Pass`'s `///` doc: its side, and that it gives way to the circle of an adjacent vertex rounded on
+       that side;
+     - `refine`'s `///` doc, and the module invariants bullet "Except inside an obstacle's clearance": a clamped
+       point next to a vertex the route rounds on the same side, and on that vertex's circle, is implied by that
+       circle and is dropped;
+     - a `PERFORMANCE RATIONALE` for the per-round scan (one pass over the anchors, only while the pull has a
+       `Pass`).
+  4. The pins, re-recorded with proof headers on four builds.
+  5. Measurement: A3.5 on the WP tree, appended to the evidence file as "WP6 (Amendments 2 and 3, B-255)".
+- **Records.**
+  - B-255 leaves the register as fixed, with the census and the accepted named routes (A2.6's 71 q 4 and 79 q 11;
+    83392 under B-258).
+  - B-146's row gains "D-3 under an arc only (Amendment 2); a clamped point gives way to the circle it lies on
+    (Amendment 3)".
+  - This plan's row in `docs/plans/README.md` notes Amendments 2 and 3.
+- **Gate.** `quick` and the tests above; `package` by the verifier. The scratch flags of A3.3 are never committed.
