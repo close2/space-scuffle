@@ -441,7 +441,12 @@ property) to the first army of a 64x64 battle of 200 units, with 250 warm ticks;
 member fights, docks and rebuilds (6.6 launched members per measured tick on average). On 2026-11-26, at load average
 67 to 133 (other agents' work), it ran at 348 and 373 ticks/s in two runs; in the same interleaved runs the seven older rows of the final
 tree stayed at or above 55 ticks/s, and their user-space instructions rose by 0.046 % over the tree before the plan
-(270,141,721,337 against 270,018,508,127; [evidence](docs/evidence/2026-11-28-carrier-interceptors.md), WP6).
+(270,141,721,337 against 270,018,508,127; [evidence](docs/evidence/2026-11-28-carrier-interceptors.md), WP6). With
+interceptors strafing (plan `2026-12-03-movement-work-on-solver` WP-I1, B-229), callgrind gives the row 14.967 M
+instructions a measured tick against `main`'s 15.075 M (−0.72 %), and the 400-unit and canyon rows −0.03 % each, after
+`Entity` was aligned to 16 bytes: the strafe exit had made its size 8 modulo 16, which lengthens the inlined entity-map
+key search by 3 instructions a key (+3.21 % on the 400-unit row before the fix;
+[evidence](docs/evidence/2026-12-03-interceptor-strafe.md) §9).
 
 A ninth row (plan `2026-11-28-broodlings` WP7) adds 12 spawning units (the Brood Lord analogue, a strike magazine
 and an impact spawn, found by property) to the first army of a 64x64 battle of 200 units, with 250 warm ticks; the

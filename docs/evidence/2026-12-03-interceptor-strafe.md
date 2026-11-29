@@ -350,3 +350,49 @@ The merge took `main`'s schema 66 (the map's diagonal cuts) under WP-I1's 67; th
 - **`cargo gate quick`** on `235f4ec6`: GREEN (`logs/gate-quick-2.log`).
 - **Worlds**: `main` `e20a8b30` (`world-nbase/`) against `235f4ec6` (`world-nhead/`), 555 files each: **0 differing**;
   both matrix logs read "1220 runs: expectation failures 2 on the seeds of record, 25 over all seeds".
+
+### 9. The 400-unit row's +3.21 %: cause and fix (orchestrator's decision 2; `403afa06`)
+
+**Attribution** (`tp2/`): both trees rebuilt with line tables (`CARGO_PROFILE_BENCH_DEBUG=line-tables-only`) and run
+under `callgrind --dump-instr=yes` on the 400-unit row (main `75006783` 16,557.5 M, branch `8852c87c` 17,086.0 M
+instructions). `scan_candidates` calls the same functions the same number of times on both; its whole rise is self
+cost inlined from `alloc/collections/btree/search.rs` and `core/ptr/non_null.rs`: the linear key search of
+`BTreeMap<EntityId, Entity>::get`, inlined for every neighbour it looks up (`self.entities.get(&neighbor_id)`).
+Per-instruction costs (`scripts/instrcost.py`, joined with `objdump -l`) show the loop over a node's keys: on `main`
+10 instructions a key (`cmp; seta; sbb; cmp; jne; add 4; inc; add 0x460; add −4; jne`), on the branch 13 (the value
+pointer kept in three induction variables, `add 0x478` among them). 166.9 M keys compared × 3 instructions is the
+500 M rise. Nothing is copied by value; `strafe_against` costs nothing measurable.
+
+**Cause, proved** (`tp2/padexp.sh`, `scripts/keyloop.py`): `main` with an unhashed `[u64; N]` added to
+`MovementMemory` (asm only):
+
+| `Entity` size | Key-search loop |
+|---|---|
+| 1,120 (`main`) | 10 instructions |
+| 1,128 (+8) | 13 |
+| 1,136 (+16) | 10 |
+| 1,144 (+24, the branch's `strafe_exit`) | 13, the branch's loop exactly |
+| 1,152 (+32) | 10 |
+
+An entity size of 8 modulo 16 makes LLVM strength-reduce the inlined search's value pointer into the long form.
+`main` was a multiple of 16 by chance; the strafe exit's 24 bytes made it 8 modulo 16.
+
+**Fix**: `#[repr(align(16))]` on `Entity`, with a `PERFORMANCE RATIONALE`. The size is then a multiple of 16
+whatever is added (1,152 bytes now; the loop is 10 instructions again, checked on the release bench binary). Layout
+only: no state, order or checksum changes, so the goldens, the sandbox and the worlds are untouched (the golden,
+strafe and hangar tests pass on the fixed tree).
+
+**Throughput after the fix** (`tp3/run.sh`, `tp3/result.txt`): callgrind on release bench binaries of `main`
+`75006783` and `403afa06`, both in one session under one hold of the gate lock; instructions at 300 measured ticks
+less those at 0, over 300 (the load rose to about 110 during the runs, which does not move instruction counts):
+
+| Row | `main` | WP-I1 with the fix | Change |
+|---|---:|---:|---:|
+| Hangar (64×64, 200 units, 250 warm ticks, 12 hangar units) | 15.075 M per tick | 14.967 M per tick | **−0.72 %** |
+| 64×64, 400 units | 54.756 M per tick | 54.739 M per tick | **−0.03 %** |
+| Canyon (64×64, 400 units, `showcase_canyon`) | 80.846 M per tick | 80.822 M per tick | **−0.03 %** |
+
+All three are inside the orchestrator's targets (400-unit and canyon within +0.5 %, hangar under +1 %); §6's +3.21 %
+is gone, and the hangar row's strafing members cost less than the alignment saves there. Worlds: the fix is layout
+only, so §8's and the merge's comparisons stand: `main` `75006783` against `5cb0c1c9` (`world-pbase/`,
+`world-phead/`), 555 files, **0 differing**.
