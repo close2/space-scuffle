@@ -13,7 +13,10 @@
 //! expected values and cannot share a bias with the implementation.
 
 #[path = "support/arena.rs"]
-#[allow(dead_code, reason = "this binary loads shipped maps through `load_game_map` only")]
+#[allow(
+    dead_code,
+    reason = "this binary loads shipped maps through `load_game_map` only"
+)]
 mod arena;
 #[path = "support/bevel.rs"]
 mod bevel;
