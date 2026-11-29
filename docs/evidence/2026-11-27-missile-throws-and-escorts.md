@@ -1,12 +1,12 @@
 # Evidence: Missile Throws and Escorts — Throw Phases Fly Their Authored Direction (B-231)
 
 Measurements of plan [`2026-11-27-missile-throws-and-escorts`](../plans/2026-11-27-missile-throws-and-escorts.md)
-(with its Amendment 1, the owner's answers to Q0144 and Q0145), packages WP0, WP1, WP2a, WP2b, WP3 and WP5: the
+(with its Amendment 1, the owner's answers to Q0144 and Q0145), packages WP0, WP1, WP2a, WP2b, WP3, WP5 and WP6: the
 census, probe, positive control, close-battle list, four-build baseline and throughput (§7.1), and the red runs, proofs,
-world checks and throughput of the later packages. WP4 and WP6 are not built yet (WP4 waits for the escort's Veo clip,
+world checks and throughput of the later packages. WP4 is not built yet (it waits for the escort's Veo clip,
 Q0144 (b)). Scratch material (trees, binaries, worlds, the probe patch and its control, the census script, the proof
 copies' status files) is under `~/scratch/missile-throw-plan/` (WP0 to WP2a), `~/scratch/missiles-2/` (WP2b, WP3) and
-`~/scratch/missiles-wp5/` (WP5), the red runs under `~/scratch/missiles/red/`, `~/scratch/missiles-2/red/` and
+`~/scratch/missiles-wp5/` (WP5), `~/scratch/missiles-wp6/` (WP6 and B-253), the red runs under `~/scratch/missiles/red/`, `~/scratch/missiles-2/red/` and
 `~/scratch/missiles-wp5/red/`, never committed.
 
 ## WP0: census, probe, baseline and close battles
@@ -391,3 +391,71 @@ at about 100). Stop rule 5 holds.
 hashed state and touches no golden, so the merged tree's `golden_replay_tests` and `fixture_tests` pass against
 `main`'s schema-66 goldens and sandbox value as they stand. The worlds were measured on WP5's tree before the merge;
 `main`'s merged package reports its own worlds unchanged.
+
+## WP6: held-out seeds, the `salvo` row and B-253 (`b9c55327`, `6d46c2c9`)
+
+Built on `main` at `6830f910` (schema 66), in the worktree `missiles-wp6`. Three trees, each built from a `git archive`
+copy (`~/scratch/missiles-wp6/scripts/build.sh`):
+- **C**, the control: `main` with every `throw` and `turn_rate` removed from `units.ron` and `structures.ron`
+  (`unthrow.py`, 9 fields: the plan's five rows without B-231's data, the mechanism latent);
+- **M**: `main`;
+- **F**: the final tree, `main` with B-253 and the `salvo` row.
+
+**Why a control rather than WP0's tree** (recorded in the plan's As built): §7.3 runs once on `main` and once on the
+final tree. Since WP0 (`46876ba8`) `main` took many other packages, so C against M isolates the plan's own data on the
+held-out seeds, and M against F checks B-253.
+
+### Held-out seeds (§7.3)
+
+`heldout.sh` (the death-spawns plan's script): matrix seeds 7001 to 7016, battles 31 and 33 on 7001 to 7064, the
+showcase and showcase effects on seeds 9 to 16, the skirmish scenario on seeds 9 to 12; 489 files a tree.
+
+| Comparison | Files differing | Worlds that moved |
+|---|---:|---|
+| C → M (the plan's data) | 2 (`matrix.csv`, `matrix.md`) | `20_brood_lord_vs_roach` 16 of 16 seeds, `35_12_vikings_vs_6_colossi` 4 of 16 seeds; no winner or expectation changed (`matrixdiff-held-CM.txt`) |
+| M → F (B-253) | 0 | none |
+
+Both moved battles are on WP0's probe list. Per-unit traces of both on the 16 seeds (`firstdiff-held-CM.txt`) class
+every first difference as **T**:
+- Battle 20: tick 16 in every seed, the roach's life. The escort released on tick 4 lands later along its throw. Mean end
+  164.9 → 167.3; the Brood Lord analogue wins every seed in both.
+- Battle 35: 14 of 16 seeds differ in a tick (7001 and 7005 are identical), first at ticks 52 to 241. Each is a red
+  Colossus's life or shields 0 to 13 ticks after a blue torpedo release. In 7004 a Colossus dies a tick apart, and the
+  Vikings retarget. All 16 seeds stay draws, with blue survivors unchanged (12).
+
+Battles 31 and 33, the showcase, showcase effects and skirmish worlds are byte-identical. **Stop rule 3 holds.**
+Nothing is restated or tuned from these seeds.
+
+### B-253 (`6d46c2c9`)
+
+**Red first** (the failing run's message is recorded in the commit message): with the reference table's
+Banshee row changed to the data's three phases, `missile_movers_follow_starcraft` fails on `main`'s catalog
+(`Banshee mover 0`: 1 phase against 3). With the row, it passes. `missile_mover_tests`, `combat_correctness_tests`
+(S-4 picks the Banshee analogue's weapon by property), `weapon_catalog_rules_tests`, `flee_and_evasion_tests` and
+`runtime_catalog_tests` pass unchanged. The Banshee rocket flights M-12 pins against a still target keep their ticks.
+
+**Worlds.** The development worlds of §7.2 (`measure.sh`: the matrix on its seeds of record and 16 seeds, battles 31 and
+33, the showcase and showcase effects at the default seed and 1 to 8, the skirmish scenario) are byte-identical between
+M and F (`compare-MF.txt`: 566 files, 0 differing), and so are the held-out worlds above. A Banshee analogue rocket
+now hashes a frame and heading on its release, so any world that fired one would differ from its first release.
+None does, as plan `2026-11-28-missile-movers-b52`'s probe found (no measured world fires the Banshee analogue). The
+goldens and the sandbox are unchanged (`golden_replay_tests` and `fixture_tests` pass in `cargo gate quick`).
+No close battle moved, so no claim is restated under charter §8.
+
+### Throughput (§5) and the `salvo` row
+
+Release benches of M and F, interleaved, two rounds each, each run under the gate lock and `perf stat -e
+instructions:u`. A third build, Fn, is F with the `salvo` row taken out of its table (`nosalvo.py`), so its total compares
+with M's on the same rows.
+
+| Tree | Round 1 | Round 2 |
+|---|---:|---:|
+| M (`main`) | 436,284,195,656 | 436,284,170,587 |
+| Fn (final code, older rows) | 436,284,212,169 | not run (one round sufficed: M's two rounds agree within 26,000) |
+| F (final, with `salvo`) | 462,448,755,709 | 462,448,775,440 |
+
+The older rows move by +16,513 instructions (+0.000004 %), within §5's +0.5 %. They run no Banshee analogue, and the only code change is the bench's
+empty squad loop. The `salvo` row costs about 26.16 G instructions over its three repeats of 300 measured ticks plus 250
+warm ticks, which is F less M. With 41.9 missiles in flight on an average measured tick, it ran at **337 and 400
+ticks/s** (load 41 and 4), far above the bar of 50. The rows of F's quieter round: 3066, 797, 108, 177, 192, 81, 199,
+391, 403 and 153 ticks/s (M's quiet round: 3052, 794, 107, 177, 192, 81, 199, 392, 402, 154). **Stop rule 5 holds.**
