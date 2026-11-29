@@ -7,7 +7,7 @@
 // centre, half size, orientation, intensity and the noise fields (`noise_amount` is the
 // strength: the largest offset as a fraction of the disc's radius on screen).
 #import bevy_render::view::View
-#import space_scuffle::effects::common::{SpriteInstance, ORIENT_GROUND, noise_sample}
+#import "shaders/effects/common.wgsl"::{SpriteInstance, ORIENT_GROUND, noise_sample}
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var scene: texture_2d<f32>;
