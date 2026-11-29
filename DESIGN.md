@@ -515,6 +515,16 @@ during every run, so the 400-unit difference is noise in the pool's favour, not 
 moved both ways; these are not figures of record
 ([evidence](docs/evidence/2026-11-29-render-entity-pool.md), frame budget).
 
+**Minimap.** Plan `2026-12-01-minimap` bounds the minimap's cost by its parts, since `frame_budget` runs the sandbox
+profile, which has no HUD and no minimap (Amendment 1, A1.11). On the shipped skirmish with 400 units added and every
+enemy structure remembered, on 2026-11-29: the release bench `cargo bench -p client --bench minimap_prepare` (M-B1)
+rebuilds the marks in 7.4 µs median (once per presented tick; 14.6 µs in a run under another agent's load) and does
+the per-frame work, the layout and the camera's ground trapezoid, in 0.34 µs. The minimap pass's GPU time on the RX
+580 (`RenderDiagnosticsPlugin`'s span, the test `m_b2_the_minimap_pass_stays_within_its_gpu_budget_at_400_units` in
+`crates/client/tests/minimap_gpu_tests.rs`, which asserts the 0.1 ms bar on radv) is 0.0046 to 0.0047 ms mean over 120
+frames in three runs. The minimap uploads its textures and marks only when they change (M-S3). Its frame cost is
+therefore below what a frame-interval measurement resolves ([evidence](docs/evidence/2026-12-01-minimap.md) §6).
+
 **Battle flipbook animation.** Plan `2026-11-04-battle-flipbook-animation` added the GPU flipbook clock and frame
 blending (`4bd48cf`, `ec04bf4`, `d5779f7`). An A/B against `d5779f7` with those three merges reverted, at 400 units on
 the RX 580 through headless KWin, medians of five interleaved runs: frame interval p50 12.13 → 12.03 ms, main
