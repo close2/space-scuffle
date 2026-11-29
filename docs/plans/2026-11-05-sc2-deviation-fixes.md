@@ -1392,3 +1392,30 @@ WP18's "→ own plans" item B-22 (Carrier interceptors as one 8-strike weapon) i
 [`2026-11-28-carrier-interceptors`](2026-11-28-carrier-interceptors.md): the Carrier analogue carries a hangar and a
 launch weapon, and its interceptors are unit entities (`saucer_interceptor`) launched, recalled, docked and killed with
 it. Its deferred halves are B-229 (the strafe) and B-230 (hangar card commands).
+
+## Amendment 28 (WP8c, 2026-11-29): the Ultralisk's frontal arc, as built
+
+Evidence: [`2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-deviation-fixes.md) §19.
+
+- **Sourced (§19.1):** 5.0.14's cleave is `KaiserBladesDamage`'s own `AreaArray` (`swarm` EffectData:2272–2281):
+  `Arc 45` and `Arc 180`, both `Radius 2`, `Fraction 0.33`, the struck target excluded, centred on the target's near
+  edge (`OffsetByUnitRadius`) and turned to the attack (`OffsetAreaByAngle`, both from `DU_WEAP`, `core`
+  EffectData:128–129). The 45° entry lies inside the 180° one at the same fraction, so the data are one zone of 2 at
+  0.33 in a 180° arc. The plan's **verify** on the arc, width and range is resolved.
+- **Rule, latent** (`104933f3`): `SplashShape::Arc(SplashArc { half_angle })`, authored `Arc(arc_deg)` with
+  `0 < arc_deg <= 180`, target-centred only; one search at the impact point, reaching a unit whose disc meets the
+  zone's sector (`SplashSpec::reach_distance`, the arc's form of the Q0063 edge rule; D-8c-1 below). A circle and a
+  line reach exactly as before. Checksum schema 67 → 68 (provisional, the next free at merge) for the new tag. With the
+  schema left at 67 both golden replays and the sandbox reproduce `main` on native debug and release and
+  `wasm32-wasip1` release and debug (8 of 8); re-recorded at 68 and proved on the same four builds.
+- **Data** (`72cd95cc`): `stag_behemoth`'s splash is that zone and arc. Matrix battles 15 and 27 moved from their
+  first cleave on; no winner changed and every expectation holds, so stop rule D-4 does not apply and no claim needs
+  restating (§19.3). Goldens and sandbox unchanged (no Ultralisk in them).
+- **Decisions.** (D-8c-1) How an arc meets a unit's radius is not sourced; the arc extends the owner's edge rule
+  (a zone reaches a unit whose edge lies within it) to "a unit whose disc meets the sector", a minor detail under
+  charter §8. (D-8c-2) The two `AreaArray` entries are authored as one zone, which the shape cannot tell apart from
+  the game's pair since radius and fraction are equal. (D-8c-3) An arc is per splash, not per zone: no 5.0.14 weapon
+  this catalog models gives its zones different arcs.
+- **New, found: B-257** (presentation): the `SplashVisual` event carries no arc, so `cleave_impact` draws the cleave
+  as a full disc of radius 2.
+- **Not done here:** WP8d (the Mutalisk's glaive, B-20).

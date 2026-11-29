@@ -1428,7 +1428,8 @@ impl SplashSpecDef {
                 return Err(invalid(
                     definition,
                     &format!("{prefix}.impact"),
-                    "a line's searches are placed by its origin; impact applies to a circle",
+                    "a line's searches are placed by its origin and an arc faces away from the \
+                     attacker from its target; impact applies to a circle",
                 ));
             }
             if self.offset_by_unit_radius {
@@ -1517,6 +1518,17 @@ impl SplashSpecDef {
                     &format!("{prefix}.shape.offsets[{index}]"),
                     f64::from(offset),
                 )?;
+            }
+        }
+        if let SplashShapeDef::Arc { arc_deg } = self.shape {
+            let field = format!("{prefix}.shape.arc_deg");
+            angle(definition, &field, arc_deg)?;
+            if !(arc_deg > 0.0 && arc_deg <= 180.0) {
+                return Err(invalid(
+                    definition,
+                    &field,
+                    "an arc is wider than 0 and at most 180 degrees; a wider area is a circle",
+                ));
             }
         }
         Ok(())
@@ -5547,6 +5559,109 @@ mod missile_mover_tests {
             weapon.missile_movers = list;
         })?;
         assert!(field.ends_with(".projectile_speed"), "{field}");
+        Ok(())
+    }
+}
+
+/// Frontal arc rules (plan `2026-11-05-sc2-deviation-fixes` `WP8c`, B-19): an authored arc is
+/// wider than 0 and at most 180 degrees, finite, centred on the target, and resolves to half
+/// its width as a binary angle.
+#[cfg(test)]
+mod splash_arc_tests {
+    use crate::catalog::{CatalogFile, SplashShapeDef, SplashSpecDef, UnitArchetypeDef};
+    use crate::error::SimCoreError;
+    use sim_types::{SimAngle, SplashArc, SplashImpact, SplashShape};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The first shipped unit row with a target-centred splash weapon; it validates as authored.
+    fn splash_unit() -> Result<UnitArchetypeDef, Box<dyn std::error::Error>> {
+        let file: CatalogFile =
+            ron::from_str(include_str!("../../../../assets/catalog/units.ron"))?;
+        let unit = file
+            .units
+            .into_iter()
+            .find(|unit| {
+                unit.weapon.as_ref().is_some_and(|weapon| {
+                    weapon
+                        .splash
+                        .as_ref()
+                        .is_some_and(|splash| splash.impact == SplashImpact::Target)
+                })
+            })
+            .ok_or("the shipped catalog has a target-centred splash weapon")?;
+        unit.validate()?;
+        Ok(unit)
+    }
+
+    /// The field validation refuses after `edit` changes the unit's splash, or a description
+    /// of the result when it refuses no field.
+    fn refused_field(
+        edit: impl FnOnce(&mut SplashSpecDef),
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let mut unit = splash_unit()?;
+        let splash = unit
+            .weapon
+            .as_mut()
+            .and_then(|weapon| weapon.splash.as_mut())
+            .ok_or("chosen for it")?;
+        edit(splash);
+        Ok(match unit.validate() {
+            Err(SimCoreError::CatalogInvalidValue { field, .. }) => field,
+            other => format!("not a field refusal: {other:?}"),
+        })
+    }
+
+    #[test]
+    fn b19_an_authored_arc_resolves_to_half_its_width() -> TestResult {
+        // Half the width in binary units, 65,536 to the turn: 90°, 22.5° and 45°.
+        for (degrees, half) in [(180.0_f32, 16_384_u16), (45.0, 4_096), (90.0, 8_192)] {
+            let def: SplashSpecDef = ron::from_str(&format!(
+                "(zones: [(radius: 2.0, fraction: 0.33)], shape: Arc(arc_deg: {degrees:?}))"
+            ))?;
+            assert_eq!(
+                def.shape.resolve(),
+                SplashShape::Arc(SplashArc {
+                    half_angle: SimAngle::from_raw(half)
+                }),
+                "{degrees}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn b19_an_arc_up_to_180_degrees_is_accepted() -> TestResult {
+        for arc_deg in [180.0_f32, 45.0, 0.5] {
+            let field = refused_field(|splash| splash.shape = SplashShapeDef::Arc { arc_deg })?;
+            assert!(
+                field.starts_with("not a field refusal: Ok"),
+                "{arc_deg}: {field}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn b19_an_arc_of_no_width_beyond_180_degrees_or_not_finite_is_refused() -> TestResult {
+        for arc_deg in [0.0_f32, -45.0, 180.5, 360.0, f32::NAN, f32::INFINITY] {
+            let field = refused_field(|splash| splash.shape = SplashShapeDef::Arc { arc_deg })?;
+            assert!(
+                field.ends_with("splash.shape.arc_deg"),
+                "{arc_deg}: {field}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn b19_an_attacker_centred_arc_is_refused() -> TestResult {
+        let field = refused_field(|splash| {
+            splash.shape = SplashShapeDef::Arc { arc_deg: 180.0 };
+            splash.impact = SplashImpact::Attacker;
+            splash.offset_by_unit_radius = false;
+        })?;
+        assert!(field.ends_with("splash.impact"), "{field}");
         Ok(())
     }
 }
