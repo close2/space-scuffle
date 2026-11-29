@@ -2518,9 +2518,9 @@ fn stage_budget(
                 minimap_budget_stage::add_armies(world).expect("both players have mobile units");
             BudgetPhase::Warming { frames: 0 }
         }
-        BudgetPhase::Warming { frames } if frames < staging.warm => BudgetPhase::Warming {
-            frames: frames + 1,
-        },
+        BudgetPhase::Warming { frames } if frames < staging.warm => {
+            BudgetPhase::Warming { frames: frames + 1 }
+        }
         BudgetPhase::Warming { .. } => BudgetPhase::Measuring {
             frames: 0,
             since: evidence.frames(),
