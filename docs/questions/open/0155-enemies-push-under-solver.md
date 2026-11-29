@@ -47,3 +47,5 @@ Recommendation: (a), with (b) when you want the zergling fights to look right. T
 dense melee crowds, and no package in the movement plan can remove them without touching the solver.
 
 ## Answer
+
+- **Option (a): Keep `B-193` open and continue movement work under `Solver`, guarding with the real meter so nothing makes enemy pushing worse than `main`.** Consistent with `Q0147` (no further solver redesign on `main`) and `Q0153` (where `unified-crowd-horizon` is being reviewed separately).

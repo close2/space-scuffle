@@ -366,7 +366,7 @@ fn duel(world: &mut SimWorld, shipped: &ShippedWeapon, attacker: EntityId) -> Du
         // A line whose searches land on several ticks (B-85) has splashed once its last has.
         let done = match shipped.weapon.splash.as_ref().map(|splash| &splash.shape) {
             Some(sim_types::SplashShape::Line(line)) => searches >= line.offsets.len(),
-            Some(sim_types::SplashShape::Circle) => searches > 0,
+            Some(sim_types::SplashShape::Circle | sim_types::SplashShape::Arc(_)) => searches > 0,
             None => !events.is_empty(),
         };
         if done || since_first > 60 {
@@ -495,7 +495,7 @@ fn each_shipped_splash_weapon_publishes_its_zones() {
             shipped.key
         );
         let expected_points = match &splash.shape {
-            sim_types::SplashShape::Circle => 1,
+            sim_types::SplashShape::Circle | sim_types::SplashShape::Arc(_) => 1,
             sim_types::SplashShape::Line(line) => line.offsets.len(),
         };
         assert_eq!(searches.len(), expected_points, "{}", shipped.arch.slug);

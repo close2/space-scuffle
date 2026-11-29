@@ -31,9 +31,9 @@ use sim_types::{
     MagazineLaunch, MissileMover, MissilePhase, MissileValidation, MoverType, OverclockSpec,
     PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior, ResourceKind,
     ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder,
-    SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape,
-    StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, ThrowSpec, TimedLifeSpec,
-    TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    SplashArc, SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin,
+    SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, ThrowSpec,
+    TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod collision_classes;
@@ -1578,6 +1578,11 @@ enum SplashShapeDef {
         #[serde(default)]
         period_ticks: u16,
     },
+    /// A frontal arc (see [`SplashArc`]).
+    Arc {
+        /// The arc's whole width in degrees, `0 < arc_deg <= 180` (`AreaArray` `Arc`).
+        arc_deg: f32,
+    },
 }
 
 impl SplashShapeDef {
@@ -1598,6 +1603,9 @@ impl SplashShapeDef {
                     .map(SimScalar::from_f32_lossy)
                     .collect(),
                 period_ticks: *period_ticks,
+            }),
+            Self::Arc { arc_deg } => SplashShape::Arc(SplashArc {
+                half_angle: binary_angle(arc_deg / 2.0),
             }),
         }
     }

@@ -28,7 +28,7 @@ pub mod traversal;
 pub mod validation;
 pub mod vision;
 
-pub use diagonal::{marching_level, BlockLevels, DiagonalCut};
+pub use diagonal::{marching_level, BevelCorners, BlockLevels, ConvexBevel, DiagonalCut};
 pub use error::{MapError, PlacementFailureReason, ResourceFootprintFailure, Result};
 pub use footprint::{
     FootprintOccupant, PlacedFootprint, ResourceFootprint, ResourceFootprints, StructureFootprint,
