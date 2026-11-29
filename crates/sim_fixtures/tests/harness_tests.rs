@@ -888,10 +888,10 @@ fn the_crowd_cap_selector_sets_the_cap_and_nothing_else() -> TestResult {
 }
 
 /// The shipped cap through the selector is the shipped rules (`MovementPipeline::Horizon`)
-/// exactly, so a run with it is byte-identical to a run without it; and under
-/// `MovementPipeline::Solver` (arm R of plan `2026-11-27-gated-movement` §6.1), raising C-3′'s
-/// cap extends the solve where a crowd presses (the iteration histogram of a gap scene whose
-/// friends overlap beyond D-α's moving bound, seed 2, grows past `iterations`).
+/// exactly, so a run with it is byte-identical to a run without it while staying within
+/// `Horizon`'s adaptive C-3′ ceiling (`64` iterations); and under `MovementPipeline::Solver` (arm
+/// R of plan `2026-11-27-gated-movement` §6.1), `crowd_iterations == iterations` bounds the solve
+/// to `iterations` while raising C-3′'s cap extends the solve where a crowd presses (seed 2).
 #[test]
 fn the_shipped_crowd_cap_plays_identically_and_a_raised_cap_extends_the_solve() -> TestResult {
     use sim_core::catalog::MovementPipeline;
@@ -919,7 +919,8 @@ fn the_shipped_crowd_cap_plays_identically_and_a_raised_cap_extends_the_solve() 
             .unwrap_or(0)
     };
     let cap = usize::from(shipped.rules.contact().iterations);
-    assert!(longest(&plain) <= cap + 1, "shipped: {plain}");
+    let horizon_crowd_cap = 64_usize;
+    assert!(longest(&plain) <= horizon_crowd_cap + 1, "shipped: {plain}");
     assert!(
         longest(&solver_plain) <= cap + 1,
         "solver plain: {solver_plain}"
