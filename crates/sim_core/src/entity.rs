@@ -421,6 +421,13 @@ pub struct MovementMemory {
     /// once its target's tick-start position lies more than the movement rules'
     /// `follow_range_slop` from here. `None` while it walks, and under any other order.
     pub follow_rest: Option<SimVec2>,
+    /// The exit point of the strafe pass this unit is flying, world units: fixed when its edge
+    /// separation from its attack target fell to its weapon's `loiter_inner_radius`, at
+    /// `loiter_radius` beyond the target, edge to edge, along the approach (plan
+    /// `2026-12-03-movement-work-on-solver` D-S2, B-229). The unit flies to it, and the pass ends
+    /// when it reaches it. `None` between passes, and under any weapon without a strafe; a new
+    /// order clears it with the rest of the order's memory.
+    pub strafe_exit: Option<SimVec2>,
 }
 
 /// The last sighting of an attack order's target by the attacker's player (plan
@@ -612,8 +619,15 @@ impl BarrierState {
 }
 
 /// Authoritative simulation entity state for a single unit or building dome.
+// PERFORMANCE RATIONALE:
+// Why: Hot loops inline `SimWorld::entities`' BTreeMap key search, and at an entity size of 8
+//      modulo 16 LLVM gives it 13 instructions a key instead of 10 (+3.2 % on the 400-unit row).
+// What: The entity is aligned to 16 bytes, so its size stays a multiple of 16 as fields are
+//       added (plan `2026-12-03-movement-work-on-solver` WP-I1, evidence §9).
+// Trade-off: Up to 8 bytes of padding per entity; layout only, no state or checksum change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
+#[repr(align(16))]
 pub struct Entity {
     /// Unique simulation identifier.
     pub id: EntityId,
