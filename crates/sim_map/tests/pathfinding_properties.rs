@@ -1270,7 +1270,11 @@ fn an_unknown_footprint_beside_a_straight_wall_does_not_force_a_fallback(
     let route = pathfinder
         .find_route_mesh(&map, &request)
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
-    prop_assert!(!route.fallback, "fallback from a fitting start: {:?}", route);
+    prop_assert!(
+        !route.fallback,
+        "fallback from a fitting start: {:?}",
+        route
+    );
     prop_assert!(
         route_is_legal(&mut pathfinder, &map, &request, &route.waypoints),
         "an illegal leg: {:?}",
