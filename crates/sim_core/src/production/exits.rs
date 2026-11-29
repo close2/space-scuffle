@@ -378,7 +378,25 @@ impl SimWorld {
         ring: &ExitRing,
         point: SimVec2,
     ) -> Result<Option<SimVec2>, ProductionInvariant> {
-        let radius = ring.radius;
+        Ok((!self.occupancy_overlaps(point, ring.radius, ring.class)?).then_some(point))
+    }
+
+    /// Whether a unit of the occupancy (as last rebuilt by [`Self::rebuild_production_occupancy`]
+    /// and grown since) whose collision class `class` touches overlaps a body of collision
+    /// `radius` at `point`, both in world units, at the sum of their collision radii; touching
+    /// discs do not overlap. Reads the occupancy's buckets around `point` only, never every unit.
+    /// Shared by the production exit and the placement of created units (`world::spawns`, plan
+    /// `2026-11-27-missile-throws-and-escorts` Amendment 1).
+    ///
+    /// # Errors
+    /// [`ProductionInvariant::MissingArchetype`] for a unit of the occupancy whose archetype the
+    /// catalog lacks.
+    pub(crate) fn occupancy_overlaps(
+        &mut self,
+        point: SimVec2,
+        radius: SimScalar,
+        class: CollisionClass,
+    ) -> Result<bool, ProductionInvariant> {
         let reach_raw = i128::from(radius.raw()) + i128::from(self.production.max_radius.raw());
         let ceil = ((reach_raw + (1_i128 << 32) - 1) >> 32)
             .min(i128::from(self.map.width().max(self.map.height())));
@@ -395,10 +413,7 @@ impl SimWorld {
                 }
             })?;
             let layer = crate::movement::MovementLayer::from_mover(arch.mover_type);
-            if !ring
-                .class
-                .touches(crate::movement::collision_class_of(other, arch, layer))
-            {
+            if !class.touches(crate::movement::collision_class_of(other, arch, layer)) {
                 continue;
             }
             let dx =
@@ -410,10 +425,10 @@ impl SimWorld {
             // Each term fits u128; reject by axes before adding squares so
             // extreme setup coordinates cannot overflow the squared sum.
             if dx < sum && dy < sum && dx * dx < sum * sum - dy * dy {
-                return Ok(None);
+                return Ok(true);
             }
         }
-        Ok(Some(point))
+        Ok(false)
     }
 
     fn egress_connected(

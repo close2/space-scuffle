@@ -25,14 +25,17 @@
 //! - A spawn with no valid place within its search range creates nothing and reports
 //!   [`SimulationDiagnostic::ImpactSpawnBlocked`]; a refused spawn transaction reports
 //!   [`SimulationDiagnostic::ProductionInvariant`]. Neither is silent.
-//! - Placement reads terrain and structures only, never other units (the effect engine's
-//!   placement rule, plan `2026-11-10` D-8; B-236): overlaps are separated by the next tick's
-//!   movement. The search and the clock draw are the world's shared spawn helpers
-//!   (`world::spawns`, plan `2026-12-01-death-spawns-and-hangar-commands` D-4).
+//! - Placement reads terrain and structures and, for a spawn with a search range above 0, the
+//!   units the created unit collides with, among them the units created earlier in the same tick
+//!   (plan `2026-11-27-missile-throws-and-escorts` Amendment 1, Q0145 (c), B-236): a created unit
+//!   never lands inside another. The search and the clock draw are the world's shared spawn
+//!   helpers (`world::spawns`, plan `2026-12-01-death-spawns-and-hangar-commands` D-4), and the
+//!   tick's spawns are one batch of their occupancy.
 
 use crate::entity::ActiveProjectile;
 use crate::movement::MovementInvariant;
 use crate::weapon_timing::SimulationDiagnostic;
+use crate::world::spawns::SpawnOccupancy;
 use crate::world::SimWorld;
 use sim_types::{
     AttackOrigin, EntityId, ImpactSpawn, PlayerId, SimAngle, SimVec2, SpawnOrder, Tick, UnitOrder,
@@ -83,18 +86,20 @@ impl SimWorld {
             return;
         }
         let mut pending = std::mem::take(&mut self.combat.pending_spawns);
+        let mut occupancy = SpawnOccupancy::default();
         for spawn in &pending {
             for _ in 0..spawn.count {
-                self.commit_one_spawn(spawn);
+                self.commit_one_spawn(&mut occupancy, spawn);
             }
         }
         pending.clear();
         self.combat.pending_spawns = pending;
     }
 
-    /// Creates one unit of `pending`: prepared for its owner, placed within the search range,
-    /// faced along the throw, given its timed life, committed, then ordered.
-    fn commit_one_spawn(&mut self, pending: &PendingSpawn) {
+    /// Creates one unit of `pending`: prepared for its owner, placed within the search range
+    /// (clear of the units of `occupancy`'s batch it collides with), faced along the throw, given
+    /// its timed life, committed, then ordered.
+    fn commit_one_spawn(&mut self, occupancy: &mut SpawnOccupancy, pending: &PendingSpawn) {
         let tick = Tick(self.current_tick);
         let mut prepared =
             match self.prepare_spawn(pending.spawn.unit, pending.owner, pending.point, 0) {
@@ -105,9 +110,20 @@ impl SimWorld {
                     return;
                 }
             };
-        let Some(place) =
-            self.spawn_place(&prepared.entity, pending.point, pending.spawn.search_range)
-        else {
+        let place = match self.spawn_place(
+            occupancy,
+            &prepared.entity,
+            pending.point,
+            pending.spawn.search_range,
+        ) {
+            Ok(place) => place,
+            Err(source) => {
+                self.tick_diagnostics
+                    .push(SimulationDiagnostic::ProductionInvariant { tick, source });
+                return;
+            }
+        };
+        let Some(place) = place else {
             self.tick_diagnostics
                 .push(SimulationDiagnostic::ImpactSpawnBlocked {
                     tick,
@@ -122,7 +138,7 @@ impl SimWorld {
         unit.heading = pending.heading;
         unit.turret_angle = pending.heading;
         prepared.entity.timed_life = self.draw_timed_life(pending.spawn.timed_life);
-        let id = self.commit_spawn(prepared);
+        let id = self.commit_placed_spawn(occupancy, prepared);
         self.give_spawn_order(id, pending);
     }
 
