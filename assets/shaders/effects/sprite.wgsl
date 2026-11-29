@@ -4,7 +4,7 @@
 // `DARKEN_PASS` draws only cards flagged `FLAG_DARKEN` and outputs the factor the target is
 // multiplied by; the other draws every other card.
 #import bevy_render::view::View
-#import space_scuffle::effects::common::{
+#import "shaders/effects/common.wgsl"::{
     SpriteInstance, ORIENT_GROUND, ORIENT_VERTICAL, ORIENT_STRETCHED, ORIENT_UPRIGHT, ORIENT_RIBBON,
     ORIENT_RIBBON_GROUND, FLAG_MIRROR, FLAG_POLAR, FLAG_ARC, FLAG_DARKEN, FLAG_CRESCENT, SHAPE_RADIAL, SHAPE_FRONT, SHAPE_MEMBRANE, ramp_lookup,
     erosion_step, breakup_order, self_shade, noise_sample, clip_fade, soft_depth_fade,
