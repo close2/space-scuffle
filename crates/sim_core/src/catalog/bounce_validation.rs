@@ -1,4 +1,4 @@
-//! Catalog validation of bounce chains (plan `2026-11-05-sc2-deviation-fixes` WP8d, B-20).
+//! Catalog validation of bounce chains (plan `2026-11-05-sc2-deviation-fixes` `WP8d`, B-20).
 //!
 //! # Responsibility
 //! Refuses, with a typed [`crate::error::SimCoreError::CatalogInvalidValue`] naming the slug and the field
@@ -114,7 +114,7 @@ fn broken_rule(weapon: &WeaponSpec, bounce: &BounceSpec) -> Option<(&'static str
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    //! Plan `2026-11-05-sc2-deviation-fixes` WP8d: the shipped catalog validates, and every rule
+    //! Plan `2026-11-05-sc2-deviation-fixes` `WP8d`: the shipped catalog validates, and every rule
     //! is refused at the field it names.
 
     use super::super::strike_validation::weapons_of;
@@ -125,6 +125,9 @@ mod tests {
     };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// An edit of a weapon.
+    type Edit = fn(&mut WeaponSpec);
 
     fn field<T>(result: SimResult<T>) -> String {
         match result {
@@ -149,6 +152,7 @@ mod tests {
     /// Each edit of a well-formed chain on a shipped constant-speed missile weapon (made its
     /// archetype's only weapon) is refused at the field it names; the unedited chain is accepted.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one table of cases, each a rule")]
     fn every_bounce_rule_is_refused_naming_its_field() -> TestResult {
         let mut catalogs = crate::test_support::shipped_catalogs();
         let units = &mut catalogs.units;
@@ -173,7 +177,7 @@ mod tests {
             .ok_or("armed")?
             .name
             .clone();
-        let edits: [(fn(&mut WeaponSpec), &str); 9] = [
+        let edits: [(Edit, &str); 9] = [
             (|_| {}, "accepted"),
             (
                 |w| {

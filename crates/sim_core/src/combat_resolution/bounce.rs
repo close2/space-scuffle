@@ -1,5 +1,5 @@
 //! Bounce chains: the missiles a weapon's landed missile launches on to further enemies (plan
-//! `2026-11-05-sc2-deviation-fixes` WP8d, B-20; `StarCraft` II's `GlaiveWurm`, `liberty`
+//! `2026-11-05-sc2-deviation-fixes` `WP8d`, B-20; `StarCraft` II's `GlaiveWurm`, `liberty`
 //! EffectData:2185–2241).
 //!
 //! # Responsibility

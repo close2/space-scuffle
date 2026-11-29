@@ -689,7 +689,7 @@ pub struct WeaponSpec {
     /// The chain of further missiles this weapon's missile starts where it lands: `StarCraft`
     /// II's `CEffectEnumArea` of one unit run by the missile's impact set, launching the next
     /// missile of the chain (the Mutalisk's `GlaiveWurm`; plan `2026-11-05-sc2-deviation-fixes`
-    /// WP8d, B-20). `None`, the default, for every weapon whose missile ends where it lands.
+    /// `WP8d`, B-20). `None`, the default, for every weapon whose missile ends where it lands.
     /// Catalog validation allows it only on a missile weapon with a constant speed and no area,
     /// impact spawn or launch channel.
     #[serde(default)]
@@ -697,10 +697,10 @@ pub struct WeaponSpec {
 }
 
 /// Most bounces one chain may make, which bounds the units a chain remembers (plan
-/// `2026-11-05-sc2-deviation-fixes` WP8d). The 5.0.14 glaive makes two.
+/// `2026-11-05-sc2-deviation-fixes` `WP8d`). The 5.0.14 glaive makes two.
 pub const MAX_BOUNCE_STEPS: usize = 8;
 
-/// A weapon missile's bounce chain (plan `2026-11-05-sc2-deviation-fixes` WP8d, B-20): the
+/// A weapon missile's bounce chain (plan `2026-11-05-sc2-deviation-fixes` `WP8d`, B-20): the
 /// Mutalisk's `GlaiveWurmS1` and `GlaiveWurmS2` sets (`liberty` EffectData:2189–2226), each a
 /// damage effect on the struck unit and a `CEffectEnumArea` of `MaxCount 1` that launches the
 /// next missile.

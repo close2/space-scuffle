@@ -1808,13 +1808,13 @@ struct WeaponSpecDef {
     #[serde(default)]
     pub(crate) strafe: Option<StrafeDef>,
     /// The bounce chain the weapon's missile starts where it lands (plan
-    /// `2026-11-05-sc2-deviation-fixes` WP8d, B-20); omitted, none: the missile ends where it
+    /// `2026-11-05-sc2-deviation-fixes` `WP8d`, B-20); omitted, none: the missile ends where it
     /// lands.
     #[serde(default)]
     pub(crate) bounce: Option<BounceDef>,
 }
 
-/// An authored bounce chain (plan `2026-11-05-sc2-deviation-fixes` WP8d): the search radius in
+/// An authored bounce chain (plan `2026-11-05-sc2-deviation-fixes` `WP8d`): the search radius in
 /// world units and each bounce's damage, converted to [`BounceSpec`] in fixed point
 /// (`SimScalar::from_f32_lossy`, as every authored value). Unknown fields are refused; the
 /// values and the weapon they sit on are validated on the loaded catalog.
