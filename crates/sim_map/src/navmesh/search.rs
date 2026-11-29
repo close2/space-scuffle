@@ -1269,16 +1269,24 @@ pub fn segment_is_passable(
     a: SimVec2,
     b: SimVec2,
 ) -> bool {
+    const MAX_BOX_PRECHECK_SPAN: SimScalar = SimScalar::from_raw(4 << 32);
     let access = Access::new(mesh, map, request);
     // PERFORMANCE RATIONALE:
     // Why: Local steering (`probe_permits`) and engagement-ring probes (`disc_fits_at`) test short
-    //      ground segments thousands of times per tick in 400-unit clashes, mostly in open ground.
-    // What: Exact early-out mirroring `wall_contact`: if the request knows every structure and
-    //      every cell of the swept disc's bounding box is `contact_free`, no blocking edge meets
-    //      the swept capsule and the CDT locate + triangle flood is skipped.
-    // Trade-off: A cell-box table scan before the flood, verified against `segment_clear` in
-    //      `wall_contact_tests.rs`.
-    if access.is_all_known() && mesh.contact_free_box(map, a, b, request.radius) {
+    //      ground segments thousands of times per tick in 400-unit clashes, whereas a full-map
+    //      route leg (`~108` cells) would make an `O(L^2)` bounding-box scan visit ~11,881 cells
+    //      before falling through to the `O(L)` 1D `segment_clear` portal walk anyway.
+    // What: Run the exact `contact_free_box` early-out only on all-known local segments spanning
+    //       at most `MAX_BOX_PRECHECK_SPAN` (4 world units) per axis; longer route legs go
+    //       straight to `segment_clear`.
+    // Trade-off: Two axis-span comparisons before `contact_free_box`, preserving bit-identical
+    //            passability (`contact_free_box` is strictly a sound `true` shortcut for
+    //            `segment_clear`, verified in `wall_contact_tests.rs`).
+    if access.is_all_known()
+        && (a.x - b.x).abs() <= MAX_BOX_PRECHECK_SPAN
+        && (a.y - b.y).abs() <= MAX_BOX_PRECHECK_SPAN
+        && mesh.contact_free_box(map, a, b, request.radius)
+    {
         return true;
     }
     segment_clear(mesh, &access, &mut search.segment, a, b, request.radius)

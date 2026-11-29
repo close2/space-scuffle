@@ -1607,3 +1607,27 @@ fn a_follow_and_its_rest_change_the_world_checksum() {
         world.entities.insert(EntityId(1), original.clone());
     }
 }
+
+/// Plan `2026-11-28-unified-crowd-horizon` §3, WP9 (schema 69): a unit's polar-horizon lateral
+/// preference `side_pref` is hashed in the world checksum; positive and negative, each alone.
+#[test]
+fn a_side_pref_changes_the_world_checksum() {
+    let mut world = world();
+    let original = world.entities[&EntityId(1)].clone();
+    let base = world.compute_checksum();
+    let mut left = original.clone();
+    left.movement.side_pref = 512;
+    world.entities.insert(EntityId(1), left);
+    let left_hash = world.compute_checksum();
+    assert_ne!(base, left_hash, "checksum omitted positive side_pref");
+
+    let mut right = original.clone();
+    right.movement.side_pref = -512;
+    world.entities.insert(EntityId(1), right);
+    let right_hash = world.compute_checksum();
+    assert_ne!(base, right_hash, "checksum omitted negative side_pref");
+    assert_ne!(
+        left_hash, right_hash,
+        "checksum conflated opposite side_pref signs"
+    );
+}

@@ -34,16 +34,20 @@ use super::tuning::{
     HORIZON_BODY_MAX_HALF, HORIZON_BODY_MIN_LOOKAHEAD, HORIZON_BODY_SHADOW_PAD,
     HORIZON_BOXED_THROTTLE, HORIZON_BUMPER_CONE, HORIZON_BUMPER_MAX_HALF,
     HORIZON_BUMPER_RADIUS_FACTOR, HORIZON_CLEARANCE_MARGIN, HORIZON_CLOSE_TARGET_SHELL,
-    HORIZON_COMOVING_COS, HORIZON_GAP_OVERSHOOT, HORIZON_HEAVY_SHELL_FACTOR,
-    HORIZON_IDLE_OCCLUDER_CONE, HORIZON_MARCH_RECOVERY_MAX_DIFF, HORIZON_MARCH_RECOVERY_RATE,
+    HORIZON_COMOVING_COS, HORIZON_FIRING_LINE_MAX_TURN, HORIZON_FIRING_LINE_WAIT_SHELL,
+    HORIZON_GAP_OVERSHOOT, HORIZON_HEAVY_SHELL_FACTOR, HORIZON_IDLE_BACKSTOP_REACH,
+    HORIZON_IDLE_CLEAR_MARGIN, HORIZON_IDLE_CLUSTER_GAP, HORIZON_IDLE_OCCLUDER_CONE,
+    HORIZON_IDLE_PART_MAX_HALF, HORIZON_IDLE_PART_RADIUS_DEN, HORIZON_IDLE_PART_RADIUS_NUM,
+    HORIZON_IDLE_PART_SHELL, HORIZON_MARCH_RECOVERY_MAX_DIFF, HORIZON_MARCH_RECOVERY_RATE,
     HORIZON_MAX_TURN, HORIZON_MOVING_PEER_SPEED_FRAC, HORIZON_ONCOMING_CONE, HORIZON_ONCOMING_COS,
     HORIZON_ONCOMING_DIST_FACTOR, HORIZON_REVERSE_SETTLE_ANGLE, HORIZON_RIGHT_HAND_BIAS,
-    HORIZON_ROTARY_MAX_HALF, HORIZON_ROTARY_RADIUS_FACTOR, HORIZON_SAME_TARGET_NUDGE_FACTOR,
-    HORIZON_SLOW_PEER_MAX_HALF, HORIZON_SLOW_PEER_RADIUS_FACTOR, HORIZON_SLOW_PEER_SHELL,
-    HORIZON_TURN_DROP_DEN, HORIZON_TURN_DROP_NUM, HORIZON_TURN_MIN_SCALE,
+    HORIZON_ROTARY_HALF_DEN, HORIZON_ROTARY_HALF_NUM, HORIZON_ROTARY_MAX_HALF,
+    HORIZON_ROTARY_RADIUS_FACTOR, HORIZON_ROTARY_SHIFT_DEN, HORIZON_ROTARY_SHIFT_NUM,
+    HORIZON_SAME_TARGET_NUDGE_FACTOR, HORIZON_SLOW_PEER_MAX_HALF, HORIZON_SLOW_PEER_RADIUS_FACTOR,
+    HORIZON_SLOW_PEER_SHELL, HORIZON_TURN_DROP_DEN, HORIZON_TURN_DROP_NUM, HORIZON_TURN_MIN_SCALE,
     HORIZON_WALL_CORNER_SETTLE_ANGLE, HORIZON_WALL_MAX_HALF, HORIZON_WALL_MIN_LOOKAHEAD,
     HORIZON_WALL_RADIUS_FACTOR, HORIZON_WALL_SPEED_TICKS, HORIZON_WALL_SUBDIV_MIN_LEN,
-    HORIZON_WALL_SUBDIV_MIN_SPAN, HORIZON_WALL_SUBDIV_STEPS,
+    HORIZON_WALL_SUBDIV_MIN_SPAN, HORIZON_WALL_SUBDIV_STEPS, SOLVER_M1_MIN_SPEED_DIV,
 };
 use super::{AttackBand, MotionPolicy, MovementLayer, MovementMathError};
 use crate::steering::{ContactBody, SteeringObstacle};
@@ -65,6 +69,28 @@ pub(crate) struct HorizonScratch {
     pub intervals: Vec<ArcInterval>,
     /// Overflow linear-segment buffer for [`FreeArcList::subtract_intervals`].
     pub arc_scratch: Vec<(u32, u32)>,
+}
+
+/// Unengaged `AttackMove` / `AcquireMove` steering regime (`WP9`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum AttackWalkMode {
+    /// Not an unengaged `AttackMove` / `AcquireMove` walk (`Move`, pursuit, etc.).
+    #[default]
+    None,
+    /// Unengaged `AttackMove` walk converging onto a focused target cluster or near terrain.
+    Standard,
+    /// Open-field unengaged `AttackMove` walk capped at `~60°` behind a wide battle line.
+    LineCap,
+}
+
+impl AttackWalkMode {
+    const fn is_active(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    const fn caps_line_turn(self) -> bool {
+        matches!(self, Self::LineCap)
+    }
 }
 
 /// Immutable per-step inputs to [`horizon_step`].
@@ -90,6 +116,8 @@ pub(crate) struct HorizonInput<'a> {
     pub ignore_far: bool,
     /// Whether `D-δ` tangential melee ring nudging is active for this pursuit.
     pub melee_nudge: bool,
+    /// Unengaged `AttackMove` / `AcquireMove` mode (`WP9`).
+    pub attack_walk: AttackWalkMode,
     /// Nearby tick-start obstacles in `policy.class`.
     pub neighbours: &'a [SteeringObstacle],
     /// Sorted tick-start attacking units (`(id, band)`).
@@ -110,10 +138,30 @@ fn active_prev_heading(input: &HorizonInput<'_>) -> Result<Option<SimAngle>, Mov
         return Ok(None);
     }
     let prev_spd = distance(input.prev_velocity, SimVec2::ZERO)?;
-    if prev_spd <= input.top_speed / SimScalar::from_i32(4) {
+    if prev_spd <= input.top_speed / SOLVER_M1_MIN_SPEED_DIV {
         return Ok(None);
     }
     Ok(Some(angle_from(SimVec2::ZERO, input.prev_velocity)))
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ShadowBarrierKind {
+    #[default]
+    None,
+    AlliedAttackersOnly,
+    HardBarrier,
+}
+
+impl ShadowBarrierKind {
+    fn record_allied(&mut self) {
+        if *self == Self::None {
+            *self = Self::AlliedAttackersOnly;
+        }
+    }
+
+    fn record_hard(&mut self) {
+        *self = Self::HardBarrier;
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -121,6 +169,8 @@ struct BodyScanModifiers {
     parting_throttle: bool,
     right_bias: i32,
     front_idle_ally: Option<(SimAngle, SimScalar)>,
+    barrier_kind: ShadowBarrierKind,
+    touching_allied_front_ahead: bool,
 }
 
 /// Finds the nearest equal-priority `idle` ally directly ahead of `input.body`, if any (`E2-T5`).
@@ -264,6 +314,7 @@ fn cast_wall_shadows(
 )]
 fn cast_single_body_shadow(
     input: &HorizonInput<'_>,
+    pathfinder: &Pathfinder,
     other: &SteeringObstacle,
     lookahead: SimScalar,
     desired_dir: SimVec2,
@@ -311,7 +362,28 @@ fn cast_single_body_shadow(
     ) {
         let other_idle = other.idle || other.settled_on.is_some() || other.resting_on.is_some();
         if other_idle {
-            return Ok(());
+            return cast_lone_idle_ally_shadow(
+                input,
+                pathfinder,
+                other,
+                max_reach,
+                r_base,
+                desired_dir,
+                admits,
+                intervals,
+            );
+        }
+        if input.attack_walk.is_active() && other.owner == body.owner && other.is_standing() {
+            let wait_shell = r_base.saturating_add(HORIZON_FIRING_LINE_WAIT_SHELL);
+            if within_distance(other.pos, origin, i128::from(wait_shell.raw()) + 1) {
+                let rel = checked_vec_sub(other.pos, origin)?;
+                if checked_dot(rel, desired_dir)? > SimScalar::ZERO
+                    && admits(other)
+                    && distance(other.pos, origin)? <= wait_shell
+                {
+                    modifiers.touching_allied_front_ahead = true;
+                }
+            }
         }
         return cast_moving_ally_shadow(
             input,
@@ -336,19 +408,116 @@ fn cast_single_body_shadow(
         max_reach,
         r_base,
         comb_r,
-        modifiers.front_idle_ally,
+        desired_dir,
+        modifiers,
         intervals,
     )
 }
 
+/// Emits a gentle core deflection shadow around a lone open-terrain `idle` ally so marching squads
+/// do not snowplow their own stationary spellcasters into enemy range (`WP9`, Battle `38b`), while
+/// suppressing the shadow in narrow corridors (`S10`, `E2-T5`), behind enemy/holding backstops
+/// (`E2-T5`), when touching at tick start (`push_priority_tests`), or inside multi-unit idle
+/// clusters (`S06`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper sharing precomputed geometry from cast_single_body_shadow"
+)]
+fn cast_lone_idle_ally_shadow(
+    input: &HorizonInput<'_>,
+    pathfinder: &Pathfinder,
+    other: &SteeringObstacle,
+    max_reach: SimScalar,
+    r_base: SimScalar,
+    desired_dir: SimVec2,
+    admits: &mut impl FnMut(&SteeringObstacle) -> bool,
+    intervals: &mut Vec<ArcInterval>,
+) -> Result<(), MovementMathError> {
+    let body = input.body;
+    if !input.attack_walk.is_active()
+        || other.owner != body.owner
+        || body.push_priority != other.push_priority
+        || obstacle_holds_ground(other, input.attacking_at_start)
+    {
+        return Ok(());
+    }
+    let origin = body.pos;
+    let shell = r_base.saturating_add(HORIZON_IDLE_PART_SHELL);
+    if !within_distance(other.pos, origin, i128::from(shell.raw()) + 1) {
+        return Ok(());
+    }
+    if checked_dot(checked_vec_sub(other.pos, origin)?, desired_dir)? <= SimScalar::ZERO {
+        return Ok(());
+    }
+    if input.policy.layer == MovementLayer::Ground
+        && !pathfinder.is_clear_within(
+            input.map,
+            other.pos,
+            other.radius.saturating_add(HORIZON_IDLE_CLEAR_MARGIN),
+        )
+    {
+        return Ok(());
+    }
+    if !admits(other) {
+        return Ok(());
+    }
+    let d = distance(other.pos, origin)?;
+    let min_d = r_base * crate::movement::tuning::EMERGENCY_SEPARATION;
+    if d <= min_d || d > shell.min(max_reach) {
+        return Ok(());
+    }
+    for n in input.neighbours {
+        if n.id == body.id || n.id == other.id {
+            continue;
+        }
+        if n.owner != body.owner || obstacle_holds_ground(n, input.attacking_at_start) {
+            let back_reach = other
+                .radius
+                .saturating_add(n.radius)
+                .saturating_add(HORIZON_IDLE_BACKSTOP_REACH);
+            if within_distance(n.pos, other.pos, i128::from(back_reach.raw()) + 1)
+                && checked_dot(checked_vec_sub(n.pos, other.pos)?, desired_dir)? > SimScalar::ZERO
+                && distance(n.pos, other.pos)? <= back_reach
+            {
+                return Ok(());
+            }
+        } else if n.idle || n.settled_on.is_some() || n.resting_on.is_some() {
+            let clus_reach = other
+                .radius
+                .saturating_add(n.radius)
+                .saturating_add(HORIZON_IDLE_CLUSTER_GAP);
+            if within_distance(n.pos, other.pos, i128::from(clus_reach.raw()) + 1)
+                && distance(n.pos, other.pos)? <= clus_reach
+            {
+                return Ok(());
+            }
+        }
+    }
+    let eff_r = (r_base * HORIZON_IDLE_PART_RADIUS_NUM / HORIZON_IDLE_PART_RADIUS_DEN)
+        .min(d.saturating_sub(SimScalar::EPSILON));
+    if eff_r > SimScalar::ZERO {
+        let half = asin_half_angle(eff_r, d)?.min(HORIZON_IDLE_PART_MAX_HALF);
+        intervals.push(ArcInterval {
+            centre: angle_from(origin, other.pos),
+            half,
+        });
+    }
+    Ok(())
+}
+
 /// Appends the hard horizon shadow cast by an admitted unpushable neighbour `other`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper sharing precomputed geometry and modifiers from cast_single_body_shadow"
+)]
 fn cast_unpushable_body_shadow(
     input: &HorizonInput<'_>,
     other: &SteeringObstacle,
     max_reach: SimScalar,
     r_base: SimScalar,
     comb_r: SimScalar,
-    front_idle_ally: Option<(SimAngle, SimScalar)>,
+    desired_dir: SimVec2,
+    modifiers: &mut BodyScanModifiers,
     intervals: &mut Vec<ArcInterval>,
 ) -> Result<(), MovementMathError> {
     let body = input.body;
@@ -361,7 +530,7 @@ fn cast_unpushable_body_shadow(
         return Ok(());
     }
     let phi = angle_from(origin, other.pos);
-    if let Some((idle_phi, idle_d)) = front_idle_ally {
+    if let Some((idle_phi, idle_d)) = modifiers.front_idle_ally {
         if other.owner != body.owner
             && idle_phi.diff(phi).unsigned_abs() <= HORIZON_IDLE_OCCLUDER_CONE
             && d > idle_d.saturating_add(other.radius)
@@ -369,13 +538,14 @@ fn cast_unpushable_body_shadow(
             return Ok(());
         }
     }
+    let holds_ground = obstacle_holds_ground(other, input.attacking_at_start);
     let heavy_approaching = other.owner == body.owner
         && other.push_priority > body.push_priority
         && !other.is_standing();
     let nudges_same_target = input.melee_nudge
         && other.owner == body.owner
         && other.push_priority == body.push_priority
-        && !obstacle_holds_ground(other, input.attacking_at_start)
+        && !holds_ground
         && input.ignored.is_some_and(|tgt| {
             input
                 .attacking_at_start
@@ -398,6 +568,16 @@ fn cast_unpushable_body_shadow(
         centre: phi,
         half: half.min(HORIZON_BODY_MAX_HALF),
     });
+    if other.owner != body.owner || holds_ground || other.push_priority > body.push_priority {
+        modifiers.barrier_kind.record_hard();
+    } else {
+        modifiers.barrier_kind.record_allied();
+        if d <= r_base.saturating_add(HORIZON_FIRING_LINE_WAIT_SHELL)
+            && checked_dot(checked_vec_sub(other.pos, origin)?, desired_dir)? > SimScalar::ZERO
+        {
+            modifiers.touching_allied_front_ahead = true;
+        }
+    }
     Ok(())
 }
 
@@ -414,8 +594,13 @@ fn emit_oncoming_rotary(
     let phi = angle_from(origin, other_pos);
     if desired_angle.diff(phi).unsigned_abs() < HORIZON_ONCOMING_CONE {
         let raw_hw = asin_half_angle(comb_r * HORIZON_ROTARY_RADIUS_FACTOR, d.max(comb_r))?;
-        let shift = (raw_hw / 20) * 7 + ((raw_hw % 20) * 7) / 20;
-        let half = ((raw_hw / 4) * 3 + ((raw_hw % 4) * 3) / 4).min(HORIZON_ROTARY_MAX_HALF);
+        let shift = (raw_hw / HORIZON_ROTARY_SHIFT_DEN) * HORIZON_ROTARY_SHIFT_NUM
+            + ((raw_hw % HORIZON_ROTARY_SHIFT_DEN) * HORIZON_ROTARY_SHIFT_NUM)
+                / HORIZON_ROTARY_SHIFT_DEN;
+        let half = ((raw_hw / HORIZON_ROTARY_HALF_DEN) * HORIZON_ROTARY_HALF_NUM
+            + ((raw_hw % HORIZON_ROTARY_HALF_DEN) * HORIZON_ROTARY_HALF_NUM)
+                / HORIZON_ROTARY_HALF_DEN)
+            .min(HORIZON_ROTARY_MAX_HALF);
         intervals.push(ArcInterval {
             centre: SimAngle::from_raw(phi.raw().wrapping_add(shift)),
             half,
@@ -680,6 +865,7 @@ pub(crate) fn horizon_step(
         if other.id != input.body.id {
             cast_single_body_shadow(
                 input,
+                pathfinder,
                 other,
                 body_lookahead,
                 desired_dir,
@@ -691,6 +877,9 @@ pub(crate) fn horizon_step(
         }
     }
     maybe_cast_wall_shadows(input, pathfinder, desired_dir, wall_lookahead, scratch)?;
+    if !scratch.wall_segments.is_empty() {
+        modifiers.barrier_kind.record_hard();
+    }
 
     let free_arcs = FreeArcList::subtract_intervals(&scratch.intervals, &mut scratch.arc_scratch);
     let mut budget = input.step_budget.min(input.gap);
@@ -698,15 +887,22 @@ pub(crate) fn horizon_step(
         budget *= SimScalar::HALF;
     }
     let prev_heading = active_prev_heading(input)?;
+    let firing_line_wrap = input.attack_walk.caps_line_turn()
+        && modifiers.barrier_kind == ShadowBarrierKind::AlliedAttackersOnly;
+    let max_turn = if firing_line_wrap {
+        HORIZON_FIRING_LINE_MAX_TURN
+    } else {
+        HORIZON_MAX_TURN
+    };
     let Some((raw_angle, next_pref)) = free_arcs.closest_angle_with_margin(
         desired_angle,
         HORIZON_CLEARANCE_MARGIN,
-        HORIZON_MAX_TURN,
+        max_turn,
         input.side_pref,
         modifiers.right_bias,
         prev_heading,
     ) else {
-        if prev_heading.is_some() {
+        if prev_heading.is_some() || (firing_line_wrap && modifiers.touching_allied_front_ahead) {
             return Ok((SimVec2::ZERO, decay_side_pref(input.side_pref)));
         }
         let boxed = input.step_budget * HORIZON_BOXED_THROTTLE;
@@ -808,6 +1004,7 @@ mod tests {
                 ignored: None,
                 ignore_far: false,
                 melee_nudge: false,
+                attack_walk: AttackWalkMode::None,
                 neighbours: &[b_obs],
                 attacking_at_start: &[],
                 fresh_command_ids: &[],
@@ -837,6 +1034,7 @@ mod tests {
                 ignored: None,
                 ignore_far: false,
                 melee_nudge: false,
+                attack_walk: AttackWalkMode::None,
                 neighbours: &[a_obs],
                 attacking_at_start: &[],
                 fresh_command_ids: &[],
@@ -903,6 +1101,7 @@ mod tests {
                 ignored: None,
                 ignore_far: false,
                 melee_nudge: false,
+                attack_walk: AttackWalkMode::None,
                 neighbours: &[idle_ally],
                 attacking_at_start: &[],
                 fresh_command_ids: &[],
@@ -941,6 +1140,7 @@ mod tests {
                 ignored: None,
                 ignore_far: false,
                 melee_nudge: false,
+                attack_walk: AttackWalkMode::None,
                 neighbours: &[hold_ally],
                 attacking_at_start: &[],
                 fresh_command_ids: &[],
@@ -954,6 +1154,207 @@ mod tests {
         )?;
         assert_ne!(vel_into_hold.y, SimScalar::ZERO);
         assert_ne!(pref, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn attack_move_lone_idle_deflects_on_open_ground_and_suppresses_near_backstop_or_cluster(
+    ) -> Result<(), MovementMathError> {
+        let map = sim_map::GameMap::new(
+            24,
+            24,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )
+        .map_err(|_| MovementMathError::Unrepresentable)?;
+        let mut pathfinder = Pathfinder::new(&map);
+        let mut scratch = HorizonScratch::default();
+        let r = s(1, 2);
+        let spd = s(1, 8);
+        let idle_ally = SteeringObstacle {
+            id: EntityId(2),
+            pos: pt(115, 10, 12, 1),
+            radius: r,
+            velocity: SimVec2::ZERO,
+            owner: PlayerId(0),
+            push_priority: 10,
+            anchored: false,
+            idle: true,
+            settled_on: None,
+            resting_on: None,
+        };
+        let base_input = HorizonInput {
+            map: &map,
+            policy: test_policy(r),
+            body: ContactBody {
+                id: EntityId(1),
+                owner: PlayerId(0),
+                push_priority: 10,
+                pos: pt(10, 1, 12, 1),
+                radius: r,
+            },
+            top_speed: spd,
+            step_budget: spd,
+            goal: pt(20, 1, 12, 1),
+            gap: s(10, 1),
+            ignored: None,
+            ignore_far: false,
+            melee_nudge: false,
+            attack_walk: AttackWalkMode::Standard,
+            neighbours: &[],
+            attacking_at_start: &[],
+            fresh_command_ids: &[],
+            prev_velocity: SimVec2::ZERO,
+            order_continuing: false,
+            side_pref: 0,
+        };
+
+        // 1. Lone open-terrain idle ally on `AttackMove` deflects walker laterally (`vel.y != 0`).
+        let single = [idle_ally];
+        let (vel_open, _) = horizon_step(
+            &HorizonInput {
+                neighbours: &single,
+                ..base_input
+            },
+            &mut pathfinder,
+            &mut scratch,
+            |_| true,
+        )?;
+        assert_ne!(vel_open.y, SimScalar::ZERO);
+
+        // 2. Enemy backstop within `HORIZON_IDLE_BACKSTOP_REACH` ahead suppresses shadow (`vel.y == 0`).
+        let backstop_enemy = SteeringObstacle {
+            id: EntityId(3),
+            pos: pt(135, 10, 12, 1),
+            owner: PlayerId(1),
+            idle: false,
+            ..idle_ally
+        };
+        let with_enemy = [idle_ally, backstop_enemy];
+        let (vel_backstop, _) = horizon_step(
+            &HorizonInput {
+                neighbours: &with_enemy,
+                ..base_input
+            },
+            &mut pathfinder,
+            &mut scratch,
+            |_| true,
+        )?;
+        assert_eq!(vel_backstop.y, SimScalar::ZERO);
+
+        // 3. Adjacent second idle ally (`cluster`) suppresses shadow (`vel.y == 0`).
+        let second_idle = SteeringObstacle {
+            id: EntityId(4),
+            pos: pt(115, 10, 132, 10),
+            ..idle_ally
+        };
+        let cluster = [idle_ally, second_idle];
+        let (vel_cluster, _) = horizon_step(
+            &HorizonInput {
+                neighbours: &cluster,
+                ..base_input
+            },
+            &mut pathfinder,
+            &mut scratch,
+            |_| true,
+        )?;
+        assert_eq!(vel_cluster.y, SimScalar::ZERO);
+        Ok(())
+    }
+
+    #[test]
+    fn firing_line_turn_cap_waits_behind_wide_allied_rank_and_continuity_rejects_snapback(
+    ) -> Result<(), MovementMathError> {
+        let map = sim_map::GameMap::new(
+            24,
+            24,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )
+        .map_err(|_| MovementMathError::Unrepresentable)?;
+        let mut pathfinder = Pathfinder::new(&map);
+        let mut scratch = HorizonScratch::default();
+        let r = s(1, 2);
+        let spd = s(1, 8);
+        let engaged_ally = SteeringObstacle {
+            id: EntityId(2),
+            pos: pt(11, 1, 12, 1),
+            radius: r,
+            velocity: SimVec2::ZERO,
+            owner: PlayerId(0),
+            push_priority: 10,
+            anchored: true,
+            idle: false,
+            settled_on: None,
+            resting_on: None,
+        };
+        let attacking = [(
+            EntityId(2),
+            AttackBand {
+                target: EntityId(99),
+                min: SimScalar::ZERO,
+                max: s(6, 1),
+            },
+        )];
+        let nbrs = [engaged_ally];
+        let input = HorizonInput {
+            map: &map,
+            policy: test_policy(r),
+            body: ContactBody {
+                id: EntityId(1),
+                owner: PlayerId(0),
+                push_priority: 10,
+                pos: pt(10, 1, 12, 1),
+                radius: r,
+            },
+            top_speed: spd,
+            step_budget: spd,
+            goal: pt(20, 1, 12, 1),
+            gap: s(10, 1),
+            ignored: None,
+            ignore_far: false,
+            melee_nudge: false,
+            attack_walk: AttackWalkMode::LineCap,
+            neighbours: &nbrs,
+            attacking_at_start: &attacking,
+            fresh_command_ids: &[],
+            prev_velocity: pt(1, 8, 0, 1),
+            order_continuing: true,
+            side_pref: 0,
+        };
+        let (vel_capped, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
+        assert_eq!(vel_capped, SimVec2::ZERO);
+
+        let free_arcs = FreeArcList::subtract_intervals(&[], &mut scratch.arc_scratch);
+        let rejected = apply_heading_continuity(
+            &input,
+            &free_arcs,
+            false,
+            SimAngle::ZERO,
+            Some(SimAngle::ZERO),
+            SimAngle::DEG_180,
+        );
+        assert_eq!(rejected, None);
+
+        let mut bumper_ivs = Vec::new();
+        let chase_input = HorizonInput {
+            ignored: Some(EntityId(99)),
+            attack_walk: AttackWalkMode::None,
+            ..input
+        };
+        emit_comoving_bumper(
+            &chase_input,
+            &SteeringObstacle {
+                id: EntityId(5),
+                pos: pt(106, 10, 12, 1),
+                anchored: false,
+                ..engaged_ally
+            },
+            s(2, 1),
+            SimScalar::ONE,
+            SimAngle::ZERO,
+            &mut |_| true,
+            &mut bumper_ivs,
+        )?;
+        assert_eq!(bumper_ivs.len(), 1);
         Ok(())
     }
 }

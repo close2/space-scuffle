@@ -169,7 +169,7 @@ fn the_shipped_iteration_count_meets_the_catalogs_bound() {
 /// WP4 (`2026-11-28-unified-crowd-horizon`): the shipped rules run the `Horizon` pipeline, with
 /// D-β (Q0092) and D-δ (Q0095) retained for `Solver` regression runs.
 #[test]
-fn the_shipped_rules_run_the_solver_pipeline_since_the_switch_over() {
+fn the_shipped_rules_run_the_horizon_pipeline() {
     let rules = sim_fixtures::shipped_catalogs()
         .units
         .movement_rules()
@@ -447,6 +447,48 @@ fn a_grazing_walker_slides_along_an_enemy_under_horizon() -> TestResult {
     let lane = CENTRE.1 + sum / 3.0;
     let west = (sum * sum - (sum / 3.0) * (sum / 3.0)).sqrt();
     let walker = world.spawn_unit(UnitTypeId(WALKER), BLUE, at(CENTRE.0 - west, lane))?;
+    let start = position(&world, post)?;
+    step(
+        &mut world,
+        vec![order(
+            BLUE,
+            &[walker],
+            UnitOrder::Move {
+                target: at(CENTRE.0 + 6.0, lane),
+            },
+        )],
+    );
+    for tick in 0..100 {
+        step(&mut world, vec![]);
+        assert_eq!(
+            position(&world, post)?,
+            start,
+            "the post moved at tick {tick}"
+        );
+        let gap = exact_distance(position(&world, walker)?, start) - sum;
+        assert!(gap >= -ROUNDING, "tick {tick}: overlap {}", -gap);
+    }
+    let end = xy(position(&world, walker)?);
+    assert!(
+        end.0 > CENTRE.0 + sum,
+        "the walker did not get past under Horizon: {end:?}"
+    );
+    Ok(())
+}
+
+/// E2-T3 half-unit-short walker under `Horizon` (`WP11`): a walker on `Move` due east spawned
+/// `0.5` world units west of grazing contact approaches and slides past the stationary enemy post
+/// (`end.0 > CENTRE.0 + sum`) while moving the post `0` raw units and keeping overlap within
+/// [`ROUNDING`] on every tick.
+#[test]
+fn walker_half_a_unit_short_passes_stationary_enemy_without_moving_it_under_horizon() -> TestResult
+{
+    let mut world = scratch_world(rules_on(MovementPipeline::Horizon)?, 0x0E2_0003)?;
+    let sum = world_units(SMALL) + world_units(LARGE);
+    let post = world.spawn_unit(UnitTypeId(POST), RED, at(CENTRE.0, CENTRE.1))?;
+    let lane = CENTRE.1 + sum / 3.0;
+    let west = (sum * sum - (sum / 3.0) * (sum / 3.0)).sqrt();
+    let walker = world.spawn_unit(UnitTypeId(WALKER), BLUE, at(CENTRE.0 - west - 0.5, lane))?;
     let start = position(&world, post)?;
     step(
         &mut world,

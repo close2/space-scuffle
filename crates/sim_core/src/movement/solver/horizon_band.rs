@@ -40,8 +40,9 @@ use crate::movement::math::{
     within_distance,
 };
 use crate::movement::tuning::{
-    SOLVER_ANTITUNNEL_RATIO, SOLVER_HELD_BY_ENEMY_MAX_L1, SOLVER_REVERSE_SPEED_CAP,
-    SOLVER_SETTLED_STEP_MIN_L1,
+    SOLVER_ANTITUNNEL_RATIO, SOLVER_HELD_BY_ENEMY_MAX_L1, SOLVER_M1_MIN_SPEED_DIV,
+    SOLVER_REVERSE_CONE_SLOPE, SOLVER_REVERSE_SPEED_CAP, SOLVER_RING_PIN_RATIO,
+    SOLVER_SETTLED_STEP_MIN_L1, SOLVER_WALL_PINCH_SLACK,
 };
 use sim_types::{EntityId, SimScalar, SimVec2};
 
@@ -68,7 +69,7 @@ fn bound_friendly_horizon_step(
     if !continuing || top_speed <= SimScalar::ZERO {
         return Ok(step);
     }
-    let min_prev = top_speed / SimScalar::from_i32(4);
+    let min_prev = top_speed / SOLVER_M1_MIN_SPEED_DIV;
     if within_distance(
         prev_vel,
         SimVec2::ZERO,
@@ -95,7 +96,7 @@ fn bound_friendly_horizon_step(
     let perp_vec = checked_vec_sub(cur_vel, checked_vec_scale(p_dir, proj)?)?;
     let perp_len = distance(perp_vec, SimVec2::ZERO)?;
     let l1_safe = max_rev_spd.saturating_sub(perp_len);
-    let cone_bound = (perp_len / SimScalar::from_i32(2)).max(l1_safe);
+    let cone_bound = (perp_len / SOLVER_REVERSE_CONE_SLOPE).max(l1_safe);
     let allowed_back = if near_wall {
         cone_bound.min(max_rev_spd)
     } else {
@@ -124,9 +125,10 @@ impl ContactSolver {
                 continue;
             }
             let enemy_acc = self.horizon.enemy_accum[slot];
-            let step_res = clamped_body_step_and_enemy(acc, enemy_acc, body.policy.radius)
+            let is_air = body.policy.layer != crate::movement::MovementLayer::Ground;
+            let step_res = clamped_body_step_and_enemy(acc, enemy_acc, body.policy.radius, is_air)
                 .and_then(|(raw_step, enemy_step)| {
-                    if l1_raw(raw_step) <= SOLVER_SETTLED_STEP_MIN_L1 {
+                    if is_air || l1_raw(raw_step) <= SOLVER_SETTLED_STEP_MIN_L1 {
                         return Ok((raw_step, enemy_step));
                     }
                     let friend_raw = checked_vec_sub(raw_step, enemy_step)?;
@@ -201,7 +203,7 @@ impl ContactSolver {
                     self.horizon.order_continuing[slot],
                     raw_adjusted,
                 )?;
-                let pin_ref = if l1_raw(adjusted_friend) * 8 < l1_raw(friend) {
+                let pin_ref = if l1_raw(adjusted_friend) * SOLVER_RING_PIN_RATIO < l1_raw(friend) {
                     friend
                 } else {
                     adjusted_friend
@@ -287,7 +289,7 @@ impl ContactSolver {
         if !reached {
             return flag_changed;
         }
-        self.clamp_wall_clipped_reversals(terrain);
+        self.clamp_wall_clipped_reversals(terrain, report);
         self.move_planned(terrain, report) || flag_changed
     }
 
@@ -297,6 +299,7 @@ impl ContactSolver {
     fn clamp_wall_clipped_reversals(
         &mut self,
         terrain: &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+        report: &mut impl FnMut(MovementInvariant),
     ) {
         for slot in 0..self.bodies.len() {
             if !self.horizon.order_continuing[slot]
@@ -311,43 +314,49 @@ impl ContactSolver {
             let body = self.bodies[slot];
             let top_speed = self.horizon.top_speeds[slot];
             let prev_vel = self.horizon.prev_velocities[slot];
-            let max_rev = top_speed * SimScalar::from_i32(7) / SimScalar::from_i32(32);
-            let Ok(target) = checked_vec_add(body.position, step) else {
-                continue;
-            };
-            let Ok(cur_vel) = checked_vec_sub(target, body.start) else {
-                continue;
-            };
-            if within_distance(cur_vel, SimVec2::ZERO, i128::from(max_rev.raw()) + 1)
-                || checked_dot(cur_vel, prev_vel).is_ok_and(|d| d >= SimScalar::ZERO)
-            {
-                continue;
-            }
-            let Ok(p_dir) = direction(prev_vel, SimVec2::ZERO) else {
-                continue;
-            };
-            if p_dir == SimVec2::ZERO
-                || checked_dot(cur_vel, p_dir).is_ok_and(|proj| -proj <= max_rev)
-            {
-                continue;
-            }
-            if let Ok(Some(settled)) = terrain(&body, target) {
-                if settled != target {
-                    if let Ok(rebounded) = bound_friendly_horizon_step(
-                        (body.position, body.start),
-                        true,
-                        top_speed,
-                        prev_vel,
-                        true,
-                        step,
-                    ) {
-                        self.planned[slot] = if l1_raw(rebounded) <= SOLVER_SETTLED_STEP_MIN_L1 {
-                            None
-                        } else {
-                            Some(Ok(rebounded))
-                        };
-                    }
+            let max_rev = top_speed.saturating_mul(SOLVER_REVERSE_SPEED_CAP);
+            let res = (|| -> Result<Option<SimVec2>, MovementMathError> {
+                let target = checked_vec_add(body.position, step)?;
+                let cur_vel = checked_vec_sub(target, body.start)?;
+                if within_distance(cur_vel, SimVec2::ZERO, i128::from(max_rev.raw()) + 1)
+                    || checked_dot(cur_vel, prev_vel)? >= SimScalar::ZERO
+                {
+                    return Ok(None);
                 }
+                let p_dir = direction(prev_vel, SimVec2::ZERO)?;
+                if p_dir == SimVec2::ZERO || -checked_dot(cur_vel, p_dir)? <= max_rev {
+                    return Ok(None);
+                }
+                let Some(settled) = terrain(&body, target)? else {
+                    return Ok(None);
+                };
+                if settled == target {
+                    return Ok(None);
+                }
+                bound_friendly_horizon_step(
+                    (body.position, body.start),
+                    true,
+                    top_speed,
+                    prev_vel,
+                    true,
+                    step,
+                )
+                .map(Some)
+            })();
+            match res {
+                Ok(Some(rebounded)) => {
+                    self.planned[slot] = if l1_raw(rebounded) <= SOLVER_SETTLED_STEP_MIN_L1 {
+                        None
+                    } else {
+                        Some(Ok(rebounded))
+                    };
+                }
+                Ok(None) => {}
+                Err(source) => report(MovementInvariant::Arithmetic {
+                    entity: body.id,
+                    operation: "horizon wall reversal clamp",
+                    source,
+                }),
             }
         }
     }
@@ -512,19 +521,25 @@ impl ContactSolver {
             }
         }
         if !touched_enemy && cur_i != from_i {
-            if let Ok(bounded) = checked_vec_sub(cur_i, from_i).and_then(|delta| {
-                bound_friendly_horizon_step(
-                    (from_i, body_i.start),
-                    self.held_by_terrain[slot_i],
-                    self.horizon.top_speeds[slot_i],
-                    self.horizon.prev_velocities[slot_i],
-                    self.horizon.order_continuing[slot_i],
-                    delta,
-                )
-            }) {
-                if let Ok(pos) = checked_vec_add(from_i, bounded) {
-                    cur_i = pos;
-                }
+            let bound_res = checked_vec_sub(cur_i, from_i)
+                .and_then(|delta| {
+                    bound_friendly_horizon_step(
+                        (from_i, body_i.start),
+                        self.held_by_terrain[slot_i],
+                        self.horizon.top_speeds[slot_i],
+                        self.horizon.prev_velocities[slot_i],
+                        self.horizon.order_continuing[slot_i],
+                        delta,
+                    )
+                })
+                .and_then(|bounded| checked_vec_add(from_i, bounded));
+            match bound_res {
+                Ok(pos) => cur_i = pos,
+                Err(source) => report(MovementInvariant::Arithmetic {
+                    entity: body_i.id,
+                    operation: "horizon hard clamp bound",
+                    source,
+                }),
             }
         }
         cur_i
@@ -580,37 +595,34 @@ impl ContactSolver {
         }
         let body_i = self.bodies[slot_i];
         let from = self.horizon.pre_pos[slot_i];
-        let Ok(clamped) = checked_vec_add(from, step) else {
-            return false;
-        };
-        match terrain(&body_i, clamped) {
-            Ok(Some(mut settled)) => {
-                if settled != clamped {
-                    if let Ok(unpinched) =
-                        self.resolve_wall_body_pinch(slot_i, clamped, settled, terrain)
-                    {
-                        settled = unpinched;
-                    }
-                }
-                if settled != clamped && closes_too_far(&self.limits, slot_i, from, settled) {
-                    return false;
-                }
-                if let Some((ring, centres)) = ring_check {
-                    if !centres.iter().all(|&c| band_admits(from, settled, c, ring)) {
-                        return false;
-                    }
-                }
-                if settled != body_i.position {
-                    self.bodies[slot_i].position = settled;
-                    return true;
-                }
-                false
+        let res = (|| -> Result<Option<SimVec2>, MovementMathError> {
+            let clamped = checked_vec_add(from, step)?;
+            let Some(mut settled) = terrain(&body_i, clamped)? else {
+                return Ok(None);
+            };
+            if settled != clamped {
+                settled = self.resolve_wall_body_pinch(slot_i, clamped, settled, terrain)?;
             }
-            Ok(None) => false,
+            if settled != clamped && closes_too_far(&self.limits, slot_i, from, settled)? {
+                return Ok(None);
+            }
+            if let Some((ring, centres)) = ring_check {
+                if !centres.iter().all(|&c| band_admits(from, settled, c, ring)) {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(settled))
+        })();
+        match res {
+            Ok(Some(settled)) if settled != body_i.position => {
+                self.bodies[slot_i].position = settled;
+                true
+            }
+            Ok(_) => false,
             Err(source) => {
                 report(MovementInvariant::Arithmetic {
                     entity: body_i.id,
-                    operation: "horizon hard clamp terrain",
+                    operation: "horizon hard clamp pinch",
                     source,
                 });
                 false
@@ -671,7 +683,7 @@ impl ContactSolver {
             let target_along = (min_sq - perp_sq)
                 .sqrt()
                 .map_err(|_| MovementMathError::Unrepresentable)?
-                .saturating_add(SimScalar::from_raw(64));
+                .saturating_add(SOLVER_WALL_PINCH_SLACK);
             let slide = target_along.saturating_sub(b_proj);
             if slide <= SimScalar::ZERO {
                 continue;
@@ -764,4 +776,275 @@ fn clamp_against_neighbour(
         raw_pen * SimScalar::HALF
     };
     checked_vec_add(cur_i, checked_vec_scale(n, pen)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::movement::solver::{BodyStep, ContactParty, Ring};
+    use crate::movement::{MotionPolicy, MovementLayer};
+    use sim_types::{CollisionClass, PlayerId};
+
+    fn s(num: i32, den: i32) -> SimScalar {
+        SimScalar::from_i32(num) / SimScalar::from_i32(den)
+    }
+
+    fn pt(x_num: i32, x_den: i32, y_num: i32, y_den: i32) -> SimVec2 {
+        SimVec2::new(s(x_num, x_den), s(y_num, y_den))
+    }
+
+    fn make_body(
+        (id, owner, prio): (u32, u8, u8),
+        (holding, engaged): (bool, bool),
+        (start, position): (SimVec2, SimVec2),
+        radius: SimScalar,
+    ) -> SolverBody {
+        SolverBody {
+            id: EntityId(id),
+            party: ContactParty {
+                owner: PlayerId(owner),
+                push_priority: prio,
+                fixed: false,
+                holding,
+                engaged,
+                idle: false,
+                moving: position != start,
+                nudge: None,
+            },
+            policy: MotionPolicy {
+                layer: MovementLayer::Ground,
+                radius,
+                terrain: radius,
+                class: CollisionClass::GROUND,
+            },
+            start,
+            position,
+            ghost: false,
+        }
+    }
+
+    #[test]
+    fn bound_friendly_horizon_step_applies_open_ground_cone_and_near_wall_cap(
+    ) -> Result<(), MovementMathError> {
+        let start = pt(10, 1, 10, 1);
+        let top_speed = s(1, 4);
+        let prev_vel = pt(1, 4, 0, 1);
+        let diag_back = pt(-1, 4, 1, 4);
+
+        let open = bound_friendly_horizon_step(
+            (start, start),
+            false,
+            top_speed,
+            prev_vel,
+            true,
+            diag_back,
+        )?;
+        // Lateral component `y = 0.25` is preserved 100%, backward `x` bounded to `-perp / 2 = -0.125`.
+        assert_eq!(open.y, s(1, 4));
+        assert!(open.x >= -s(126, 1000) && open.x <= -s(124, 1000));
+
+        let near_wall = bound_friendly_horizon_step(
+            (start, start),
+            true,
+            top_speed,
+            prev_vel,
+            true,
+            diag_back,
+        )?;
+        let max_rev = top_speed.saturating_mul(SOLVER_REVERSE_SPEED_CAP);
+        assert!(-near_wall.x <= max_rev + SimScalar::from_raw(4));
+        Ok(())
+    }
+
+    #[test]
+    fn keep_horizon_rings_curves_melee_allows_ranged_interior_and_skips_disjoint_class(
+    ) -> Result<(), MovementMathError> {
+        let mut solver = ContactSolver::default();
+        let centre = pt(10, 1, 10, 1);
+        let melee_pos = pt(9, 1, 10, 1);
+        let ranged_pos = pt(6, 1, 10, 1);
+        let tall_pos = pt(9, 1, 10, 1);
+
+        let mut melee = make_body((2, 0, 10), (false, true), (melee_pos, melee_pos), s(3, 8));
+        melee.party.nudge = Some(-SimVec2::X_AXIS);
+        let ranged = make_body((3, 0, 10), (false, true), (ranged_pos, ranged_pos), s(3, 8));
+        let mut tall = make_body((4, 0, 10), (false, true), (tall_pos, tall_pos), s(3, 8));
+        tall.party.nudge = Some(-SimVec2::X_AXIS);
+        tall.policy.class = CollisionClass::AIR;
+
+        solver.bodies = vec![
+            make_body((1, 1, 10), (true, false), (centre, centre), s(1, 2)),
+            melee,
+            ranged,
+            tall,
+        ];
+        solver.rings = vec![
+            None,
+            Some(Ring {
+                target: 0,
+                min: SimScalar::ZERO,
+                max: s(12, 10),
+            }),
+            Some(Ring {
+                target: 0,
+                min: SimScalar::ZERO,
+                max: s(5, 1),
+            }),
+            Some(Ring {
+                target: 0,
+                min: SimScalar::ZERO,
+                max: s(2, 1),
+            }),
+        ];
+        solver.enemy_sums = vec![SimVec2::ZERO; 4];
+        solver.held_by_terrain = vec![false; 4];
+        solver.horizon.top_speeds = vec![s(1, 8); 4];
+        solver.horizon.prev_velocities = vec![SimVec2::ZERO; 4];
+        solver.horizon.order_continuing = vec![false; 4];
+        let radial_in = pt(1, 5, 1, 5);
+        solver.planned = vec![
+            None,
+            Some(Ok(radial_in)),
+            Some(Ok(radial_in)),
+            Some(Ok(radial_in)),
+        ];
+        let mut faults = Vec::new();
+        solver.keep_horizon_rings(&mut |f| faults.push(f));
+        assert!(faults.is_empty(), "{faults:?}");
+
+        let melee_end = checked_vec_add(melee_pos, planned_step(solver.planned[1]))?;
+        let d_melee = distance(melee_end, centre)?;
+        assert!(d_melee >= s(99, 100) && d_melee <= SimScalar::ONE);
+        assert_eq!(planned_step(solver.planned[2]), radial_in);
+        assert_eq!(planned_step(solver.planned[3]), radial_in);
+        Ok(())
+    }
+
+    #[test]
+    fn clamp_wall_clipped_reversals_rebounds_diagonal_step_clipped_by_wall() {
+        let mut solver = ContactSolver::default();
+        let start = pt(10, 1, 10, 1);
+        solver.bodies = vec![make_body(
+            (1, 0, 10),
+            (false, false),
+            (start, start),
+            s(1, 2),
+        )];
+        solver.held_by_terrain = vec![false];
+        solver.enemy_sums = vec![SimVec2::ZERO];
+        solver.horizon.top_speeds = vec![s(1, 4)];
+        solver.horizon.prev_velocities = vec![pt(1, 4, 0, 1)];
+        solver.horizon.order_continuing = vec![true];
+        solver.planned = vec![Some(Ok(pt(-12, 100, 24, 100)))];
+
+        let mut faults = Vec::new();
+        solver.clamp_wall_clipped_reversals(
+            &mut |_, target| Ok(Some(SimVec2::new(target.x, start.y))),
+            &mut |f| faults.push(f),
+        );
+        assert!(faults.is_empty(), "{faults:?}");
+        let max_rev = s(1, 4).saturating_mul(SOLVER_REVERSE_SPEED_CAP);
+        let step = planned_step(solver.planned[0]);
+        assert!(-step.x <= max_rev + SimScalar::from_raw(4));
+    }
+
+    #[test]
+    fn build_subpass_b_csr_exits_when_inactive_and_orders_neighbours_by_entity_id() {
+        let mut solver = ContactSolver::default();
+        let p0 = pt(10, 1, 10, 1);
+        let p1 = pt(106, 10, 10, 1);
+        let p2 = pt(103, 10, 105, 10);
+        // Bodies stored out of EntityId order (slot 0 = id 30, slot 1 = id 10, slot 2 = id 20).
+        solver.bodies = vec![
+            make_body((30, 0, 10), (false, false), (p0, p0), s(1, 2)),
+            make_body((10, 0, 10), (false, false), (p1, p1), s(1, 2)),
+            make_body((20, 0, 10), (false, false), (p2, p2), s(1, 2)),
+        ];
+        solver.horizon.follows = vec![None; 3];
+        solver.horizon.pairs = vec![
+            HorizonPair {
+                a: 1,
+                b: 2,
+                id_key: (EntityId(10), EntityId(20)),
+                cached_at: (0, 0),
+                cached_held: (false, false),
+                cached: None,
+            },
+            HorizonPair {
+                a: 1,
+                b: 0,
+                id_key: (EntityId(10), EntityId(30)),
+                cached_at: (0, 0),
+                cached_held: (false, false),
+                cached: None,
+            },
+            HorizonPair {
+                a: 2,
+                b: 0,
+                id_key: (EntityId(20), EntityId(30)),
+                cached_at: (0, 0),
+                cached_held: (false, false),
+                cached: None,
+            },
+        ];
+        assert!(
+            !solver.build_subpass_b_csr(),
+            "equal-priority friendly pairs skip Sub-Pass B CSR"
+        );
+
+        solver.bodies[0].party.holding = true;
+        assert!(solver.build_subpass_b_csr());
+        let start = solver.horizon.csr_offsets[0] as usize;
+        let end = solver.horizon.csr_offsets[1] as usize;
+        let nbr_ids: Vec<EntityId> = solver.horizon.csr_nbrs[start..end]
+            .iter()
+            .map(|&idx| solver.bodies[idx as usize].id)
+            .collect();
+        assert_eq!(nbr_ids, vec![EntityId(10), EntityId(20)]);
+    }
+
+    #[test]
+    fn clamp_against_neighbour_and_resolve_wall_body_pinch_slide_along_wall(
+    ) -> Result<(), MovementMathError> {
+        let holder_pos = pt(10, 1, 10, 1);
+        let mover_start = pt(92, 10, 102, 10);
+        let mover_cur = pt(96, 10, 101, 10);
+        let holder = make_body((1, 0, 10), (true, false), (holder_pos, holder_pos), s(1, 2));
+        let mover = make_body(
+            (2, 0, 10),
+            (false, false),
+            (mover_start, mover_cur),
+            s(1, 2),
+        );
+        let clamped = clamp_against_neighbour(
+            (&mover, pt(4, 10, -1, 10), None),
+            mover_cur,
+            (&holder, SimVec2::ZERO),
+            holder_pos,
+        )?;
+        assert!(distance(clamped, holder_pos)? >= SimScalar::ONE - SimScalar::from_raw(32));
+
+        let mut solver = ContactSolver {
+            bodies: vec![holder, mover],
+            steps: vec![BodyStep::default(); 2],
+            ..ContactSolver::default()
+        };
+        solver.horizon.follows = vec![None; 2];
+        solver.horizon.pre_pos = vec![holder_pos, mover_cur];
+        solver.horizon.csr_offsets = vec![0, 1, 2];
+        solver.horizon.csr_nbrs = vec![1, 0];
+
+        // Wall at `x >= 9.6` clips the `-x` push of `clamped` back to `x = 9.6`, pinching `mover`
+        // between the wall and `holder`; `resolve_wall_body_pinch` slides `mover` `+y` clear of `holder`.
+        let wall_clipped = SimVec2::new(s(96, 10), clamped.y);
+        let unpinched =
+            solver.resolve_wall_body_pinch(1, clamped, wall_clipped, &mut |_, cand| {
+                Ok(Some(SimVec2::new(cand.x.max(s(96, 10)), cand.y)))
+            })?;
+        assert!(
+            distance(unpinched, holder_pos)? >= SimScalar::ONE,
+            "slid tangentially along wall out of overlap: {unpinched:?}"
+        );
+        Ok(())
+    }
 }

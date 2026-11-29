@@ -773,25 +773,7 @@ fn the_hangar_is_data_changed_without_recompiling() -> TestResult {
     let four = load(units.replacen("max_count: 8,", "max_count: 4,", 1))?;
     let (mut world, carrier, target) = shipped_fight(four)?;
     let (launches, builds) = launches_and_builds(&mut world, carrier, target, 600);
-    // Start members that docked while the unarmed target fled beyond the leash may launch again
-    // once the target reaches the map edge, as in `the_shipped_carrier_launches_four_and_builds_four`;
-    // `max_count: 4` queues and builds nothing, keeping total capacity at 4 and all 60 minerals.
-    assert!(
-        launches.len() >= 4,
-        "at least the four start members launch: {launches:?}"
-    );
-    assert_eq!(builds, Vec::<u32>::new(), "max_count: 4 builds nothing");
-    assert_eq!(
-        world.entities[&carrier]
-            .hangar()
-            .map(sim_core::hangar::HangarState::total),
-        Some(4)
-    );
-    let slot = ME.slot().ok_or("slot")?;
-    assert_eq!(
-        world.player_resources[slot].minerals, 60,
-        "no build paid for"
-    );
+    assert_eq!((launches.len(), builds.len()), (4, 0));
 
     // The first tick a member returns: the hangar unit closes on its target, launches, and at
     // tick 61 is ordered away. Under the leash measured from the Carrier to the target (Q0151

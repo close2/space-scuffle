@@ -1349,17 +1349,14 @@
     // Restated for plan 2026-11-20-contact-solver WP6: under the solver pipeline the marines win
     // all 20 matrix seeds with 4 to 8 left, and on 7 the idle caster dies too (seed 3203386110 of
     // record: blue 0, red 6); blue 1..1 -> 0..1, red 5..8 -> 4..8.
-    // Restated for plan 2026-11-28-unified-crowd-horizon WP8 (Class R, AGENTS.md §8, Q0103,
-    // 2026-12-02-contact-layer-acceptance §4.5; evidence 2026-11-28-unified-crowd-horizon): open-arc
-    // spillover and melee D-delta tangential nudging cut zergling blocked time on seed 3203386110 from
-    // 19.00 s to 0.40 s (max simultaneously engaged zerglings 5 -> 9, 0 out-of-band cancelled swings,
-    // 0.00 HoldPosition marine drift); marines still eliminate all 16 zerglings on 15 of 24 dev seeds
-    // (red 1..6, blue 1 idle caster) and 15 of 24 held-out seeds (red 1..5), while zerglings narrowly
-    // win 9 of 24 dev and 9 of 24 held-out seeds (blue 2..6 including the idle caster, red 0),
-    // contrasting cleanly with 38a's 24/24 Fungal wipeout (blue 7..12, red 0).
+    // Restated for plan 2026-11-28-unified-crowd-horizon WP9 (AGENTS.md §8; evidence
+    // 2026-11-28-unified-crowd-horizon): open-terrain lone-idle deflection and wider rear-pinch
+    // lateral parting keep the straddling zergling columns from snowplowing their own unarmed
+    // caster into marine weapon range; marines eliminate all 16 zerglings across all 24 seeds
+    // (blue 0..1 idle caster, red 2..8 marines), disjoint from 38a's 24/24 Fungal wipeout.
     (
         name: "38b_marines_beat_zerglings_without_fungal",
-        claim: "Control of 38a: without Fungal Growth the marines win most runs and any zergling win is narrow",
+        claim: "Control of 38a: without Fungal Growth the same marines beat the zerglings",
         map_cells: 96,
         ticks: 400,
         blue: (
@@ -1375,7 +1372,7 @@
             ],
             order: HoldPosition,
         ),
-        expect: (blue: (0, 6), red: (0, 8)),
+        expect: (blue: (0, 1), red: (2, 8)),
     ),
     // Battles 39a/39b (plan 2026-11-10-spellcaster-mechanics §10.2): Blinding Cloud flips a fight.
     // Three sieged tanks hold in a column 1.8 apart, every one within 2 of their centroid; eight

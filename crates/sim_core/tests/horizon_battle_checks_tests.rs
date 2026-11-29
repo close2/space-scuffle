@@ -232,3 +232,135 @@ fn battles_26_to_29_hold_h1_h1b_h2_f1_f2_and_t1_under_horizon() {
         }
     }
 }
+
+/// WP9 & WP11 (`2026-11-28-unified-crowd-horizon`): `corridor` holds `T1` (`M1 == 0.00`,
+/// `M1hi == 0.00`) and `fo_move_max <= 0.01` across seeds `1..=50`.
+#[test]
+fn corridor_holds_zero_t1_reversals_and_tight_moving_overlap_under_horizon() {
+    use sim_fixtures::harness::report::{aggregate, number, parse_csv};
+    use sim_fixtures::harness::{run_range, Family, RunOptions};
+
+    let options = RunOptions::with_pipeline(MovementPipeline::Horizon)
+        .expect("invariant: valid Horizon options");
+    let rows = parse_csv(
+        &run_range(Family::Corridor, (1, 50), false, 4, &options)
+            .expect("invariant: corridor plays"),
+    );
+    assert_eq!(rows.len(), 50);
+    let agg = aggregate("corridor", &rows);
+    assert_eq!(
+        agg.get("M1"),
+        0.0,
+        "corridor M1 must be 0.00 under Horizon: {agg:?}"
+    );
+    assert_eq!(
+        agg.get("M1hi"),
+        0.0,
+        "corridor M1hi must be 0.00 under Horizon: {agg:?}"
+    );
+    let fo_move_max = rows
+        .iter()
+        .map(|r| number(r, "fo_move_max"))
+        .fold(0.0_f64, f64::max);
+    assert!(
+        fo_move_max <= 0.01,
+        "corridor fo_move_max={fo_move_max:.4} > 0.01"
+    );
+}
+
+/// WP9 & WP11 (`2026-11-28-unified-crowd-horizon`): `deep-queue` holds `mean(fo_move_max) <= 0.02`,
+/// `max(fo_move_max) <= 0.05`, `hard_failed == 0`, and known-answer pass rate within `Solver`'s
+/// 95% Wilson interval (§6.4 noise rule) across seeds `1..=50`.
+#[test]
+fn deep_queue_holds_overlap_and_known_answer_parity_with_solver() {
+    use sim_fixtures::harness::report::{aggregate, number, parse_csv, wilson};
+    use sim_fixtures::harness::{run_range, Family, RunOptions};
+
+    let h_opts = RunOptions::with_pipeline(MovementPipeline::Horizon)
+        .expect("invariant: valid Horizon options");
+    let s_opts = RunOptions::with_pipeline(MovementPipeline::Solver)
+        .expect("invariant: valid Solver options");
+    let h_rows = parse_csv(
+        &run_range(Family::DeepQueue, (1, 50), false, 4, &h_opts)
+            .expect("invariant: deep-queue plays under Horizon"),
+    );
+    let s_rows = parse_csv(
+        &run_range(Family::DeepQueue, (1, 50), false, 4, &s_opts)
+            .expect("invariant: deep-queue plays under Solver"),
+    );
+    assert_eq!(h_rows.len(), 50);
+    let h_agg = aggregate("deep-queue", &h_rows);
+    assert_eq!(
+        h_agg.get("hard_failed"),
+        0.0,
+        "deep-queue hard checks failed: {h_agg:?}"
+    );
+    let fo_move_mean = mean(
+        &h_rows
+            .iter()
+            .map(|r| number(r, "fo_move_max"))
+            .collect::<Vec<_>>(),
+    );
+    let fo_move_max = h_rows
+        .iter()
+        .map(|r| number(r, "fo_move_max"))
+        .fold(0.0_f64, f64::max);
+    assert!(
+        fo_move_mean <= 0.02,
+        "deep-queue mean fo_move_max={fo_move_mean:.4} > 0.02"
+    );
+    assert!(
+        fo_move_max <= 0.05,
+        "deep-queue max fo_move_max={fo_move_max:.4} > 0.05"
+    );
+    let s_hits = u32::try_from(s_rows.iter().filter(|r| number(r, "answer") > 0.0).count())
+        .expect("invariant: <= 50");
+    let (_, s_low, _) = wilson(s_hits, 50);
+    assert!(
+        h_agg.get("answer_share") >= 100.0 * s_low,
+        "deep-queue Horizon answer_share {:.1}% < Solver 95% lower {:.1}%",
+        h_agg.get("answer_share"),
+        100.0 * s_low
+    );
+}
+
+/// WP9 & WP11 (`2026-11-28-unified-crowd-horizon`): `31_15_marauders_vs_15_stalkers` resolves
+/// decisively (`end_tick < 1000`, one side `0`) across all 24 development seeds.
+#[test]
+fn battle_31_resolves_decisively_across_all_24_development_seeds() {
+    let matrix = load_matrix();
+    let battle = matrix
+        .battles
+        .iter()
+        .find(|b| b.name == "31_15_marauders_vs_15_stalkers")
+        .expect("invariant: battle 31 exists");
+    let horizon_cat = catalogs_on(MovementPipeline::Horizon);
+    let mut seeds = matrix.seeds.clone();
+    let mut cand = 1_u64;
+    while seeds.len() < 24 {
+        if !seeds.contains(&cand) {
+            seeds.push(cand);
+        }
+        cand += 1;
+    }
+    for seed in seeds {
+        let mut run = BattleRun::new(battle, horizon_cat.clone(), seed, matrix.jitter_for(seed))
+            .expect("invariant: battle 31 constructs");
+        while !run.is_finished() {
+            let diags = run.step();
+            assert!(diags.is_empty(), "seed {seed}: {diags:?}");
+        }
+        let outcome = sim_fixtures::matchup::Outcome::of(&run);
+        assert!(
+            run.ticks_played() < battle.ticks,
+            "Battle 31 seed {seed} timed out at tick {}: blue={} red={}",
+            run.ticks_played(),
+            outcome.blue,
+            outcome.red
+        );
+        assert!(
+            outcome.blue == 0 || outcome.red == 0,
+            "Battle 31 seed {seed} ended without eliminating one side: {outcome:?}"
+        );
+    }
+}

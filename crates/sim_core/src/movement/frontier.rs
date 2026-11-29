@@ -38,19 +38,21 @@ use super::math::{
 use super::ring::{angle_from, disc_sweeps, RingWalk};
 use super::tuning::{
     FRONTIER_AHEAD_SLACK, FRONTIER_ARC_ENDPOINT_MARGIN, FRONTIER_CHORD_BASE_PEN,
-    FRONTIER_CHORD_BLOCKER_WEIGHT, FRONTIER_CHORD_TARGET_WEIGHT, FRONTIER_CHORD_WIDTH_FACTOR,
-    FRONTIER_DIRECT_DIST_WEIGHT, FRONTIER_INNER_RING_CUTOFF, FRONTIER_KEPT_SLOT_BONUS,
-    FRONTIER_KEPT_SLOT_TOL, FRONTIER_LEAD_DAMPING, FRONTIER_LEAD_DRIFT_FLOOR,
-    FRONTIER_LEAD_MAX_TICKS, FRONTIER_MAX_CANDIDATES, FRONTIER_MELEE_OUTER_FACTOR,
-    FRONTIER_MELEE_PACK_FACTOR, FRONTIER_MELEE_REACH_CUTOFF, FRONTIER_MELEE_RING_MARGIN,
-    FRONTIER_MELEE_SLIDE_RING_RATIO, FRONTIER_MIN_RANGE_MARGIN, FRONTIER_POCKET_OPEN_UNITS,
-    FRONTIER_POCKET_SPIKE_PENALTY, FRONTIER_POCKET_SPIKE_THRESHOLD, FRONTIER_RAD_DIVISOR,
-    FRONTIER_RANGED_BAND_CUTOFF, FRONTIER_RANGED_OUTER_MARGIN, FRONTIER_RANGED_RING_MARGIN,
-    FRONTIER_REVERSE_VEL_PENALTY, FRONTIER_SKIRT_MAX_GAP, FRONTIER_SKIRT_MAX_STEP,
-    FRONTIER_SKIRT_MIN_TURN, FRONTIER_SKIRT_RADIUS_FACTOR, FRONTIER_STANDBY_OFFSET,
-    FRONTIER_STANDBY_PENALTY, FRONTIER_STICKINESS_BONUS, FRONTIER_TERRAIN_CHORD_PENALTY,
-    FRONTIER_TERRAIN_SAMPLES, FRONTIER_TERRAIN_SAMPLE_HALF, HORIZON_ARC_MARGIN_DEN,
-    HORIZON_ARC_MARGIN_NUM,
+    FRONTIER_CHORD_BLOCKER_WEIGHT, FRONTIER_CHORD_END_MARGIN_DIV, FRONTIER_CHORD_TARGET_WEIGHT,
+    FRONTIER_CHORD_WIDTH_FACTOR, FRONTIER_DIRECT_DIST_WEIGHT, FRONTIER_INNER_RING_CUTOFF,
+    FRONTIER_KEPT_SLOT_BONUS, FRONTIER_KEPT_SLOT_TOL, FRONTIER_LEAD_DAMPING,
+    FRONTIER_LEAD_DRIFT_FLOOR, FRONTIER_LEAD_MAX_TICKS, FRONTIER_MAX_CANDIDATES,
+    FRONTIER_MELEE_OUTER_FACTOR, FRONTIER_MELEE_PACK_FACTOR, FRONTIER_MELEE_REACH_CUTOFF,
+    FRONTIER_MELEE_RING_MARGIN, FRONTIER_MELEE_SLIDE_RING_RATIO, FRONTIER_MIN_CHORD_LEN,
+    FRONTIER_MIN_RANGE_MARGIN, FRONTIER_POCKET_DEFICIT_DEN, FRONTIER_POCKET_DEFICIT_NUM,
+    FRONTIER_POCKET_OPEN_UNITS, FRONTIER_POCKET_SPIKE_PENALTY, FRONTIER_POCKET_SPIKE_THRESHOLD,
+    FRONTIER_RAD_DIVISOR, FRONTIER_RANGED_BAND_CUTOFF, FRONTIER_RANGED_OUTER_MARGIN,
+    FRONTIER_RANGED_RING_MARGIN, FRONTIER_REVERSE_VEL_DIV, FRONTIER_REVERSE_VEL_PENALTY,
+    FRONTIER_SIDE_PREF_DIV, FRONTIER_SKIRT_MAX_GAP, FRONTIER_SKIRT_MAX_STEP,
+    FRONTIER_SKIRT_MIN_OFFSET, FRONTIER_SKIRT_MIN_TURN, FRONTIER_SKIRT_RADIUS_FACTOR,
+    FRONTIER_STANDBY_OFFSET, FRONTIER_STANDBY_PENALTY, FRONTIER_STICKINESS_BONUS,
+    FRONTIER_TERRAIN_CHORD_PENALTY, FRONTIER_TERRAIN_SAMPLES, FRONTIER_TERRAIN_SAMPLE_HALF,
+    FRONTIER_UNLEASHED_STANDBY_PENALTY, HORIZON_ARC_MARGIN_DEN, HORIZON_ARC_MARGIN_NUM,
 };
 use super::{AttackBand, MotionPolicy, MovementInvariant, MovementLayer, MovementMathError};
 use crate::combat::is_threat_to;
@@ -74,6 +76,7 @@ pub(crate) struct FrontierRingKey {
     class: CollisionClass,
     owner: PlayerId,
     is_melee: bool,
+    has_inner_ring: bool,
     ground: bool,
 }
 
@@ -386,7 +389,7 @@ fn compute_ally_ring_interval(
     if radial_off < -inner_lim || radial_off > outer_lim {
         return Ok(None);
     }
-    if spec.is_melee && spec.r_eng < r_sum * SimScalar::from_i32(2) {
+    if spec.is_melee && spec.inner_ring.is_none() && spec.r_eng < r_sum * SimScalar::from_i32(2) {
         let centre = angle_from(spec.pred, body.pos);
         let eff_chord = if spec.r_eng >= r_sum * FRONTIER_MELEE_SLIDE_RING_RATIO {
             r_sum * FRONTIER_MELEE_PACK_FACTOR
@@ -428,9 +431,6 @@ fn push_body_ring_shadow(
     } else {
         spec.pred
     };
-    if policy.layer == MovementLayer::Ground && !on_connected_ground(map, ref_pt, body.pos) {
-        return Ok(());
-    }
     if body.owner != query.owner {
         if let Some(iv) = blocking_interval(
             spec.pred,
@@ -439,7 +439,9 @@ fn push_body_ring_shadow(
             body.pos,
             body.radius,
         )? {
-            intervals.push(iv);
+            if policy.layer != MovementLayer::Ground || on_connected_ground(map, ref_pt, body.pos) {
+                intervals.push(iv);
+            }
         }
         return Ok(());
     }
@@ -461,7 +463,9 @@ fn push_body_ring_shadow(
         return Ok(());
     }
     if let Some(iv) = compute_ally_ring_interval(spec, actor_r, body, d_ek)? {
-        intervals.push(iv);
+        if policy.layer != MovementLayer::Ground || on_connected_ground(map, ref_pt, body.pos) {
+            intervals.push(iv);
+        }
     }
     Ok(())
 }
@@ -563,35 +567,37 @@ fn chord_occlusion_cost(
     } = tables;
     let seg = checked_vec_sub(ring_pt, query.position)?;
     let seg_len = distance(query.position, ring_pt)?;
-    if seg_len <= SimScalar::ONE / 20 {
+    if seg_len <= FRONTIER_MIN_CHORD_LEN {
         return Ok(SimScalar::ZERO);
     }
     let dir = SimVec2::new(seg.x / seg_len, seg.y / seg_len);
     let mid = checked_vec_add(query.position, checked_vec_scale(seg, SimScalar::HALF)?)?;
     let span =
         seg_len * SimScalar::HALF + query.entry.policy.radius + largest_radius + SimScalar::HALF;
-    let margin_end = seg_len / SimScalar::from_i32(25);
+    let margin_end = seg_len / FRONTIER_CHORD_END_MARGIN_DIV;
     let mut cost = SimScalar::ZERO;
     let mut fault: Option<MovementMathError> = None;
 
+    // PERFORMANCE RATIONALE:
+    // Why: `grid.for_each_near(mid, span)` visits every body inside the bounding square of the
+    //      chord `[query.position, ring_pt]` (~150 bodies in 400-unit crowds); running a multi-cell
+    //      Bresenham walk (`on_connected_ground`) and `isqrt` (`distance`) before testing whether a
+    //      body lies inside the narrow chord tube cost 18.5 B Ir in `67 casters, 400`.
+    // What: Filter by `along` projection and squared perpendicular distance (`within_distance`) in
+    //       O(1) first, calling `distance` and `on_connected_ground` only on bodies inside the tube.
+    // Trade-off: None — bit-for-bit identical occlusion score with >95% fewer Bresenham walks.
     grid.for_each_near(mid, span, |idx| {
         if fault.is_some() {
             return;
         }
         let other = &obstacles[idx];
-        if other.id == query.entry.id {
-            return;
-        }
-        if !is_unpushable_by_obstacle(
-            other,
-            attacking_at_start,
-            query.owner,
-            query.entry.push_priority,
-        ) {
-            return;
-        }
-        if query.entry.policy.layer == MovementLayer::Ground
-            && !on_connected_ground(map, query.position, other.pos)
+        if other.id == query.entry.id
+            || !is_unpushable_by_obstacle(
+                other,
+                attacking_at_start,
+                query.owner,
+                query.entry.push_priority,
+            )
         {
             return;
         }
@@ -601,11 +607,20 @@ fn chord_occlusion_cost(
             if along <= margin_end || along >= seg_len - margin_end {
                 return Ok(None);
             }
-            let proj = checked_vec_add(query.position, checked_vec_scale(dir, along)?)?;
-            let perp = distance(other.pos, proj)?;
             let r_sum = query.entry.policy.radius.saturating_add(other.radius);
             let thresh = r_sum * FRONTIER_CHORD_WIDTH_FACTOR;
-            if perp < thresh && thresh > SimScalar::ZERO {
+            if thresh <= SimScalar::ZERO {
+                return Ok(None);
+            }
+            let proj = checked_vec_add(query.position, checked_vec_scale(dir, along)?)?;
+            if !within_distance(other.pos, proj, i128::from(thresh.raw())) {
+                return Ok(None);
+            }
+            let perp = distance(other.pos, proj)?;
+            if perp < thresh
+                && (query.entry.policy.layer != MovementLayer::Ground
+                    || on_connected_ground(map, query.position, other.pos))
+            {
                 let pen = SimScalar::ONE - perp / thresh;
                 let weight = if other.id == target_id {
                     FRONTIER_CHORD_TARGET_WEIGHT
@@ -658,7 +673,7 @@ fn melee_skirt_aim(
         .saturating_add(policy.radius * FRONTIER_SKIRT_RADIUS_FACTOR);
     let skirt_r = actor_dist
         .min(outer)
-        .max(spec.r_eng.saturating_add(SimScalar::ONE / 20));
+        .max(spec.r_eng.saturating_add(FRONTIER_SKIRT_MIN_OFFSET));
     match slot_point(spec.pred, skirt_r, step_ang) {
         Ok(pt) if disc_fits_at(map, pathfinder, policy, pt) => pt,
         _ => ring_pt,
@@ -734,60 +749,12 @@ fn maybe_ring_walk(
     Some(RingWalk::new(spec.pred, spec.r_eng, bearing, policy.radius))
 }
 
-/// Whether `query` touches a standing or engaged same-class blocker ahead toward `spec.pred`, so
-/// a full-ring pursuer settles in rank behind its crowd instead of stopping in open ground.
-fn touching_standing_blocker_ahead(
-    tables: FrontierTables<'_>,
-    query: &FrontierQuery,
-    spec: &TargetSpec,
-    actor_dist: SimScalar,
-) -> Result<bool, MovementMathError> {
-    let r_actor = query.entry.policy.radius;
-    let reach = r_actor
-        .saturating_add(tables.largest_radius)
-        .saturating_add(FRONTIER_MELEE_RING_MARGIN);
-    let mut found = false;
-    let mut fault: Option<MovementMathError> = None;
-    tables.grid.for_each_near(query.position, reach, |idx| {
-        if found || fault.is_some() {
-            return;
-        }
-        let other = &tables.obstacles[idx];
-        if other.id == query.entry.id || other.id == spec.id {
-            return;
-        }
-        let standing = other.velocity == SimVec2::ZERO
-            || obstacle_holds_ground(other, tables.attacking_at_start);
-        let touch = r_actor
-            .saturating_add(other.radius)
-            .saturating_add(FRONTIER_MELEE_RING_MARGIN);
-        if !standing || !within_distance(query.position, other.pos, i128::from(touch.raw())) {
-            return;
-        }
-        if query.entry.policy.layer == MovementLayer::Ground
-            && !on_connected_ground(tables.map, query.position, other.pos)
-        {
-            return;
-        }
-        match distance(other.pos, spec.pred) {
-            Ok(d_other) if d_other <= actor_dist.saturating_add(r_actor) => found = true,
-            Ok(_) => {}
-            Err(err) => fault = Some(err),
-        }
-    });
-    if let Some(err) = fault {
-        return Err(err);
-    }
-    Ok(found)
-}
-
 /// Builds the fallback standby evaluation when every reachable angle on `spec`'s ring is full.
 fn standby_target_eval(
-    tables: FrontierTables<'_>,
     query: &FrontierQuery,
     spec: &TargetSpec,
-    (bearing, own_pt): (SimAngle, SimVec2),
-    (actor_dist, hyst): (SimScalar, SimScalar),
+    bearing: SimAngle,
+    hyst: SimScalar,
 ) -> Result<EvaluatedTarget, MovementMathError> {
     let standby_r = spec
         .r_eng
@@ -796,14 +763,13 @@ fn standby_target_eval(
     let stand_pt = slot_point(spec.pred, standby_r, bearing)?;
     let standby_score =
         i128::from((distance(query.position, stand_pt)? + FRONTIER_STANDBY_PENALTY - hyst).raw());
-    let stand_now = touching_standing_blocker_ahead(tables, query, spec, actor_dist)?;
     Ok(EvaluatedTarget {
         id: spec.id,
-        aim_point: own_pt,
-        ring_point: own_pt,
+        aim_point: stand_pt,
+        ring_point: stand_pt,
         kind: EvalKind::Standby {
-            straight: !stand_now,
-            stand_now,
+            straight: false,
+            stand_now: true,
         },
         score_raw: standby_score,
     })
@@ -833,12 +799,12 @@ fn velocity_reversal_penalty(
     direct_d: SimScalar,
 ) -> Result<SimScalar, MovementMathError> {
     let prev_spd = distance(query.prev_velocity, SimVec2::ZERO)?;
-    if prev_spd <= query.entry.step / SimScalar::from_i32(4) || direct_d <= SimScalar::EPSILON {
+    if prev_spd <= query.entry.step / FRONTIER_REVERSE_VEL_DIV || direct_d <= SimScalar::EPSILON {
         return Ok(SimScalar::ZERO);
     }
     let chord = checked_vec_sub(ring_pt, query.position)?;
     let align = checked_dot(chord, query.prev_velocity)?;
-    let thresh = -(direct_d * prev_spd / SimScalar::from_i32(4));
+    let thresh = -(direct_d * prev_spd / FRONTIER_REVERSE_VEL_DIV);
     Ok(if align < thresh {
         FRONTIER_REVERSE_VEL_PENALTY
     } else {
@@ -877,7 +843,7 @@ fn prefilter_candidate_angle(
     };
     let rev_pen = velocity_reversal_penalty(query, ring_pt, direct_d)?;
     let side_bonus = SimScalar::from_i32(i32::from(query.side_pref) * i32::from(turn.signum()))
-        / SimScalar::from_i32(8_192);
+        / FRONTIER_SIDE_PREF_DIV;
     let kept_bonus = if query.kept_slot.is_some_and(|(t, p)| {
         t == spec.id
             && angle_from(spec.pred, p).diff(cand_ang).unsigned_abs() <= FRONTIER_KEPT_SLOT_TOL
@@ -995,7 +961,7 @@ fn evaluate_target_frontier(
                 stand_now: false,
             },
             score_raw: i128::from(
-                (distance(query.position, own_pt)? + SimScalar::from_i32(50)).raw(),
+                (distance(query.position, own_pt)? + FRONTIER_UNLEASHED_STANDBY_PENALTY).raw(),
             ),
         });
     }
@@ -1010,9 +976,11 @@ fn evaluate_target_frontier(
         if query.origin == AttackOrigin::Acquired && open_units < FRONTIER_POCKET_OPEN_UNITS {
             let deficit = i32::try_from(FRONTIER_POCKET_OPEN_UNITS - open_units)
                 .map_err(|_| MovementMathError::Unrepresentable)?;
-            let denom = i32::try_from(2 * FRONTIER_POCKET_OPEN_UNITS)
+            let open_i32 = i32::try_from(FRONTIER_POCKET_OPEN_UNITS)
                 .map_err(|_| MovementMathError::Unrepresentable)?;
-            SimScalar::from_i32(5) * SimScalar::from_i32(deficit) / SimScalar::from_i32(denom)
+            let denom = FRONTIER_POCKET_DEFICIT_DEN * open_i32;
+            SimScalar::from_i32(FRONTIER_POCKET_DEFICIT_NUM) * SimScalar::from_i32(deficit)
+                / SimScalar::from_i32(denom)
         } else {
             SimScalar::ZERO
         };
@@ -1057,7 +1025,7 @@ fn evaluate_target_frontier(
             score_raw,
         });
     }
-    standby_target_eval(tables, query, spec, (bearing, own_pt), (actor_dist, hyst))
+    standby_target_eval(query, spec, bearing, hyst)
 }
 
 /// Upper bound on centre distance for any spillover enemy that can beat `best_open_raw`.
@@ -1165,6 +1133,7 @@ impl SimWorld {
             class: policy.class,
             owner: query.owner,
             is_melee: spec.is_melee,
+            has_inner_ring: spec.inner_ring.is_some(),
             ground: spec.ground,
         };
         let entry = if let Some(found) = self.movement.frontier_ring_cache
@@ -1224,6 +1193,13 @@ impl SimWorld {
     }
 
     /// Appends one nearby obstacle's ring shadow into `bodies_out`, returning `true` on math fault.
+    // PERFORMANCE RATIONALE:
+    // Why: `BodyGrid` queries around `spec.pred` return every unit inside the disk `0..r_eng + r`,
+    //      most of which lie strictly inside ranged `r_eng` and cast zero ring shadow; running
+    //      `on_connected_ground` before the radial-band test cost 3.6 B Ir per 300 ticks.
+    // What: Test radial ring intersection (`blocking_interval` / `compute_ally_ring_interval`) in
+    //       O(1) first and run `on_connected_ground` only when `Some(interval)` is produced.
+    // Trade-off: None — bit-for-bit identical cached ring intervals.
     fn push_cached_ring_body(
         map: &SimMap,
         attacking: &[(EntityId, AttackBand)],
@@ -1235,9 +1211,6 @@ impl SimWorld {
         if body.id == spec.id {
             return false;
         }
-        if key.layer == MovementLayer::Ground && !on_connected_ground(map, spec.pred, body.pos) {
-            return false;
-        }
         if body.owner != key.owner {
             match blocking_interval(
                 spec.pred,
@@ -1246,10 +1219,16 @@ impl SimWorld {
                 body.pos,
                 body.radius,
             ) {
-                Ok(Some(interval)) => bodies_out.push(CachedRingBody::Enemy {
-                    id: body.id,
-                    interval,
-                }),
+                Ok(Some(interval)) => {
+                    if key.layer != MovementLayer::Ground
+                        || on_connected_ground(map, spec.pred, body.pos)
+                    {
+                        bodies_out.push(CachedRingBody::Enemy {
+                            id: body.id,
+                            interval,
+                        });
+                    }
+                }
                 Ok(None) => {}
                 Err(err) => {
                     bodies_out.push(CachedRingBody::Fault(err));
@@ -1265,14 +1244,20 @@ impl SimWorld {
             ))
         });
         match step {
-            Ok((d_ek, Some(interval))) => bodies_out.push(CachedRingBody::Ally {
-                id: body.id,
-                prio: body.push_priority,
-                anchored: body.anchored,
-                holds_ground: obstacle_holds_ground(body, attacking),
-                d_ek,
-                interval,
-            }),
+            Ok((d_ek, Some(interval))) => {
+                if key.layer != MovementLayer::Ground
+                    || on_connected_ground(map, spec.pred, body.pos)
+                {
+                    bodies_out.push(CachedRingBody::Ally {
+                        id: body.id,
+                        prio: body.push_priority,
+                        anchored: body.anchored,
+                        holds_ground: obstacle_holds_ground(body, attacking),
+                        d_ek,
+                        interval,
+                    });
+                }
+            }
             Ok((_, None)) => {}
             Err(err) => {
                 bodies_out.push(CachedRingBody::Fault(err));
@@ -1639,6 +1624,7 @@ impl SimWorld {
         let mut ranked: [((u128, u128), EntityId); 32] =
             [((u128::MAX, u128::MAX), EntityId(0)); 32];
         let mut ranked_len = 0_usize;
+        let mut worst_idx = 0_usize;
         for &cand_id in &nearby_ids {
             if cand_id == query.current_target || Some(cand_id) == abandoned {
                 continue;
@@ -1664,18 +1650,20 @@ impl SimWorld {
                     continue;
                 }
             }
-            let d2 = squared_distance(query.position, cand_pos);
+            let key = (squared_distance(query.position, cand_pos), cand_id);
             if ranked_len < ranked.len() {
-                ranked[ranked_len] = (d2, cand_id);
-                ranked_len += 1;
-            } else if let Some((max_idx, _)) = ranked
-                .iter()
-                .enumerate()
-                .max_by_key(|&(_, &(dist, id))| (dist, id))
-            {
-                if (d2, cand_id) < ranked[max_idx] {
-                    ranked[max_idx] = (d2, cand_id);
+                ranked[ranked_len] = key;
+                if key > ranked[worst_idx] {
+                    worst_idx = ranked_len;
                 }
+                ranked_len += 1;
+            } else if key < ranked[worst_idx] {
+                ranked[worst_idx] = key;
+                worst_idx = ranked
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|&(_, &entry)| entry)
+                    .map_or(0, |(idx, _)| idx);
             }
         }
         self.movement.frontier_ids = nearby_ids;
@@ -1963,6 +1951,194 @@ mod tests {
             Ok(world.compute_checksum())
         };
         assert_eq!(run(true)?, run(false)?);
+        Ok(())
+    }
+
+    #[test]
+    fn engagement_ring_radius_predicted_center_and_standby_eval_obey_bounds(
+    ) -> Result<(), MovementMathError> {
+        let r_melee = engagement_ring_radius(
+            s(3, 8),
+            s(1, 2),
+            0,
+            i128::from((s(3, 8) + s(1, 2) + s(1, 10)).raw()),
+        )?;
+        assert!(r_melee >= s(3, 8) + s(1, 2) && r_melee <= s(3, 8) + s(1, 2) + s(1, 10));
+
+        let r_min_band = engagement_ring_radius(
+            s(1, 2),
+            s(1, 2),
+            i128::from(s(2, 1).raw()),
+            i128::from(s(6, 1).raw()),
+        )?;
+        assert!(r_min_band >= s(2, 1) + FRONTIER_MIN_RANGE_MARGIN && r_min_band <= s(6, 1));
+
+        let mut map = sim_map::GameMap::new(
+            24,
+            24,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )
+        .map_err(|_| MovementMathError::Unrepresentable)?;
+        for y in 0..24 {
+            if let Ok(cell) = map.cell_mut(15, y) {
+                cell.flags = sim_map::CellFlags::UNPASSABLE_CLIFF;
+            }
+        }
+        let mut pathfinder = Pathfinder::new(&map);
+        let policy = MotionPolicy {
+            layer: MovementLayer::Ground,
+            radius: s(1, 2),
+            terrain: s(1, 2),
+            class: CollisionClass::GROUND,
+        };
+        let pred = predicted_target_center(
+            &map,
+            &mut pathfinder,
+            (pt(8, 1, 12, 1), s(1, 4)),
+            (pt(144, 10, 12, 1), pt(1, 2, 0, 1)),
+            policy,
+            SimScalar::ONE,
+        )?;
+        // Wall at column 15 clamps predicted target centre west of the cliff (`S18`).
+        assert!(pred.x < s(15, 1));
+
+        let entry = MotionEntry {
+            id: EntityId(1),
+            speed: s(1, 8),
+            step: s(1, 8),
+            deceleration: None,
+            policy,
+            push_priority: 10,
+            turn_rate: 4096,
+            turn_before_move: false,
+            surround_walk: true,
+            scan_range: s(6, 1),
+            foundation: false,
+        };
+        let query = FrontierQuery {
+            entry,
+            owner: PlayerId(0),
+            position: pt(8, 1, 12, 1),
+            current_target: EntityId(99),
+            origin: AttackOrigin::Acquired,
+            leash: None,
+            kept_slot: None,
+            prev_velocity: SimVec2::ZERO,
+            side_pref: 0,
+        };
+        let spec = TargetSpec {
+            id: EntityId(99),
+            pos: pt(12, 1, 12, 1),
+            pred: pt(12, 1, 12, 1),
+            r_eng: SimScalar::ONE,
+            inner_ring: None,
+            is_melee: true,
+            ground: true,
+            foundation: false,
+        };
+        let eval = standby_target_eval(&query, &spec, SimAngle::DEG_180, SimScalar::ZERO)?;
+        assert!(matches!(
+            eval.kind,
+            EvalKind::Standby {
+                straight: false,
+                stand_now: true
+            }
+        ));
+        let aim = SimWorld::finish_frontier_aim(EntityId(99), eval);
+        assert_eq!(
+            aim,
+            FrontierAim::Stand {
+                target: EntityId(99)
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn melee_outer_row_filter_and_chord_occlusion_cost_behave_exact(
+    ) -> Result<(), MovementMathError> {
+        let map = sim_map::GameMap::new(
+            24,
+            24,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )
+        .map_err(|_| MovementMathError::Unrepresentable)?;
+        let spec = TargetSpec {
+            id: EntityId(99),
+            pos: pt(12, 1, 12, 1),
+            pred: pt(12, 1, 12, 1),
+            r_eng: SimScalar::ONE,
+            inner_ring: None,
+            is_melee: true,
+            ground: true,
+            foundation: false,
+        };
+        // Outer-row ally `3.5` units from `spec.pred` (`> r_eng + r_u + r_k = 2.0`) casts zero
+        // melee ring shadow (`S22`).
+        let far_ally = SteeringObstacle {
+            id: EntityId(2),
+            pos: pt(155, 10, 12, 1),
+            radius: s(1, 2),
+            velocity: SimVec2::ZERO,
+            owner: PlayerId(0),
+            push_priority: 10,
+            anchored: false,
+            idle: false,
+            settled_on: None,
+            resting_on: None,
+        };
+        let iv = compute_ally_ring_interval(&spec, s(1, 2), &far_ally, s(35, 10))?;
+        assert!(iv.is_none());
+
+        let blocker = SteeringObstacle {
+            id: EntityId(3),
+            pos: pt(10, 1, 12, 1),
+            anchored: true,
+            ..far_ally
+        };
+        let obstacles = [blocker];
+        let mut grid = crate::movement::grid::BodyGrid::default();
+        grid.rebuild(24, 24, obstacles.iter().map(|o| o.pos));
+        let tables = FrontierTables {
+            map: &map,
+            grid: &grid,
+            obstacles: &obstacles,
+            largest_radius: s(1, 2),
+            attacking_at_start: &[],
+        };
+        let policy = MotionPolicy {
+            layer: MovementLayer::Ground,
+            radius: s(1, 2),
+            terrain: s(1, 2),
+            class: CollisionClass::GROUND,
+        };
+        let query = FrontierQuery {
+            entry: MotionEntry {
+                id: EntityId(1),
+                speed: s(1, 8),
+                step: s(1, 8),
+                deceleration: None,
+                policy,
+                push_priority: 10,
+                turn_rate: 4096,
+                turn_before_move: false,
+                surround_walk: true,
+                scan_range: s(6, 1),
+                foundation: false,
+            },
+            owner: PlayerId(0),
+            position: pt(8, 1, 12, 1),
+            current_target: EntityId(99),
+            origin: AttackOrigin::Acquired,
+            leash: None,
+            kept_slot: None,
+            prev_velocity: SimVec2::ZERO,
+            side_pref: 0,
+        };
+        let blocked_cost = chord_occlusion_cost(tables, &query, EntityId(99), pt(12, 1, 12, 1))?;
+        let clear_cost = chord_occlusion_cost(tables, &query, EntityId(99), pt(8, 1, 15, 1))?;
+        assert!(blocked_cost > SimScalar::ZERO);
+        assert_eq!(clear_cost, SimScalar::ZERO);
         Ok(())
     }
 }
