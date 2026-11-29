@@ -1609,10 +1609,19 @@
                 // 5.0.14 BacklashRocketsLM (liberty EffectData:2558-2563) flies its one Movers entry
                 // BacklashRocketsLMWeapon at any range (MoverData:485-510): Guidance from Speed 10 (0.56 per
                 // tick) accelerating 20 (0.06272 per tick squared) to MaxSpeed 50 (2.8); its phases 1 and 2
-                // set no speed value and carry phase 0's on, so the mover is one phase (plan rule 2).
-                // Plan 2026-11-28-missile-movers-b52 D-1, S7, S8 (B-52).
+                // set no speed value and carry phase 0's on (plan rule 2). Plan 2026-11-28-missile-movers-b52
+                // D-1, S7, S8 (B-52). Phase 0 turns at most YawPitchRoll 719.2968 x 0.056 = 40.28 degrees
+                // per tick until Outro 2.5 (flown); phase 1 sets only Outro -1 and carries that turn on
+                // (S11's carry-over) until 1 is left; phase 2's YawPitchRoll MAX is instant (B-253; the
+                // census of plan 2026-11-27-missile-throws-and-escorts WP0).
                 missile_movers: [
-                    (up_to_range: None, phases: [(speed: Some(0.56), acceleration: 0.06272, max_speed: 2.8, ends: None)]),
+                    (up_to_range: None, phases: [
+                        (speed: Some(0.56), acceleration: 0.06272, max_speed: 2.8, ends: Some(Flown(2.5)),
+                            turn_rate: Some(40.28)),
+                        (speed: None, acceleration: 0.06272, max_speed: 2.8, ends: Some(Remaining(1.0)),
+                            turn_rate: Some(40.28)),
+                        (speed: None, acceleration: 0.06272, max_speed: 2.8, ends: None),
+                    ]),
                 ],
                 weapon_class: Some("directorate_ship_weapons"),
                 upgrade_bonus_per_level: 1.0,
