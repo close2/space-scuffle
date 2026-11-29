@@ -2318,10 +2318,20 @@ fn minimap_remembered_child() {
 
 /// Name of the libtest entry of the budget child.
 const BUDGET_CHILD_TEST: &str = "minimap_budget_child";
-/// Frames drawn with the clock running after the armies are added and before the window opens.
+/// Frames drawn with the clock running after the armies are added and before the window opens,
+/// on the physical GPU.
 const BUDGET_WARM_FRAMES: u32 = 30;
-/// Frames of the measured window, with the clock running (A1.11).
+/// The same on `lavapipe` (see [`BUDGET_FRAMES_SOFTWARE`]).
+const BUDGET_WARM_FRAMES_SOFTWARE: u32 = 5;
+/// Frames of the measured window on the physical GPU, with the clock running (A1.11).
 const BUDGET_FRAMES: u32 = 120;
+/// Frames of the window on `lavapipe`, where nothing is asserted on the figure: a software
+/// rasteriser draws the 400-unit world at about one frame a second, and the full window would
+/// take the child to the harness's 300 s run limit.
+const BUDGET_FRAMES_SOFTWARE: u32 = 20;
+/// Environment variable carrying the warm-up and the window, `<warm>,<window>` frames, from the
+/// parent to the child.
+const BUDGET_FRAMES_VAR: &str = "SPACE_SCUFFLE_MINIMAP_BUDGET_FRAMES";
 /// Ticks the scouts watch the enemy structures before they are recalled.
 const BUDGET_SCOUT_TICKS: u32 = 3;
 /// Most ticks the child waits for every enemy structure to be remembered.
@@ -2373,13 +2383,17 @@ struct BudgetStaging {
     directory: PathBuf,
     phase: BudgetPhase,
     scouts: Vec<sim_types::EntityId>,
+    /// Frames of the warm-up and of the measured window, as the parent asked.
+    warm: u32,
+    window: u32,
     shot: BudgetShot,
 }
 
 /// M-B2: the minimap pass costs at most [`BUDGET_GPU_MS`] of GPU time per frame, on average, on
 /// the shipped skirmish with 400 units added and every enemy structure remembered (the bench
-/// M-B1's world), with the clock running. On `lavapipe` (CI) the figure is recorded and nothing
-/// is asserted on it: a software rasteriser's time is not the budget.
+/// M-B1's world), over [`BUDGET_FRAMES`] frames with the clock running. On `lavapipe` (CI) the
+/// figure is recorded over [`BUDGET_FRAMES_SOFTWARE`] frames and nothing is asserted on it: a
+/// software rasteriser's time is not the budget.
 #[test]
 fn m_b2_the_minimap_pass_stays_within_its_gpu_budget_at_400_units() -> TestResult {
     if gpu_run::gpu_tests_opted_out() {
@@ -2387,8 +2401,15 @@ fn m_b2_the_minimap_pass_stays_within_its_gpu_budget_at_400_units() -> TestResul
     }
     let directory = tempfile::tempdir()?;
     let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
+    let driver = gpu_run::selected_driver().driver;
+    let (warm, window) = if driver == gpu_run::GpuDriver::Radv {
+        (BUDGET_WARM_FRAMES, BUDGET_FRAMES)
+    } else {
+        (BUDGET_WARM_FRAMES_SOFTWARE, BUDGET_FRAMES_SOFTWARE)
+    };
     command.args(["--ignored", "--exact", "--nocapture", BUDGET_CHILD_TEST]);
     command.env(CHILD_OUT_VAR, directory.path());
+    command.env(BUDGET_FRAMES_VAR, format!("{warm},{window}"));
     command.allow_for_hex_tiling_driver_defect();
     command.assert_passes_validation("minimap budget");
     let shot: BudgetShot = ron::from_str(&std::fs::read_to_string(
@@ -2412,19 +2433,18 @@ fn m_b2_the_minimap_pass_stays_within_its_gpu_budget_at_400_units() -> TestResul
         "every scouted enemy structure is remembered"
     );
     assert!(
-        shot.drawn >= u64::from(BUDGET_FRAMES) / 2,
+        shot.drawn >= u64::from(window) / 2,
         "the node drew the window: {} frames",
         shot.drawn
     );
     let samples = shot.pass_gpu_ms.len();
     assert!(
-        samples >= BUDGET_FRAMES as usize / 2,
+        samples >= window as usize / 2,
         "the pass reported its GPU time on {samples} frames"
     );
     let mean = shot.pass_gpu_ms.iter().sum::<f64>() / samples as f64;
     let mut sorted = shot.pass_gpu_ms.clone();
     sorted.sort_by(f64::total_cmp);
-    let driver = gpu_run::selected_driver().driver;
     eprintln!(
         "M-B2 minimap pass GPU time on {driver:?}: mean {mean:.4} ms, median {:.4} ms, max {:.4} \
          ms over {samples} frames; {} bubbles, {} marks, {} remembered structures",
@@ -2498,14 +2518,14 @@ fn stage_budget(
                 minimap_budget_stage::add_armies(world).expect("both players have mobile units");
             BudgetPhase::Warming { frames: 0 }
         }
-        BudgetPhase::Warming { frames } if frames < BUDGET_WARM_FRAMES => BudgetPhase::Warming {
+        BudgetPhase::Warming { frames } if frames < staging.warm => BudgetPhase::Warming {
             frames: frames + 1,
         },
         BudgetPhase::Warming { .. } => BudgetPhase::Measuring {
             frames: 0,
             since: evidence.frames(),
         },
-        BudgetPhase::Measuring { frames, since } if frames < BUDGET_FRAMES => {
+        BudgetPhase::Measuring { frames, since } if frames < staging.window => {
             if let Some(ms) = diagnostics
                 .get(&bevy::diagnostic::DiagnosticPath::const_new(
                     MINIMAP_GPU_DIAGNOSTIC,
@@ -2591,8 +2611,15 @@ fn minimap_budget_child() {
     )
     .expect("the shipped assets must start the client");
     app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+    let frames = std::env::var(BUDGET_FRAMES_VAR).expect("the parent names the frames");
+    let (warm, window) = frames
+        .split_once(',')
+        .and_then(|(warm, window)| Some((warm.parse().ok()?, window.parse().ok()?)))
+        .expect("the frames are `<warm>,<window>`");
     app.insert_resource(BudgetStaging {
         directory: Path::new(&directory).to_path_buf(),
+        warm,
+        window,
         ..BudgetStaging::default()
     })
     .add_systems(Update, stage_budget.in_set(BattleSet::Present));
