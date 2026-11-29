@@ -739,7 +739,7 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
   charter's runtime-asset tests. If §8's policy proves insufficient, an owner question is the place for it.
 - **The old atlases on `main`** stay opaque and in use until WP-M4. No v2 matte is ever applied to a dark-backdrop
   clip: T-1 proves it would be refused.
-- **The bug register:** WP-R records B-258 (next free at the time): "baked matte hollows dark unit parts (branch
+- **The bug register:** WP-R records B-261 (reserved by the orchestrator; B-258 and B-259 went to the funnel plan, B-260 to WP-W2): "baked matte hollows dark unit parts (branch
   only, never on `main`)", closed by WP-M4. This follows the review's note on charter §8.
 - **`pulse_bot` `duration_ms`** (F-14): the re-bake records each clip's real length. WP-M4's evidence lists every
   playback period that changes.
