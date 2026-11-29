@@ -443,6 +443,7 @@ impl MovementMemory {
             abandoned_target: self.abandoned_target,
             abandoned_ticks: self.abandoned_ticks,
             flank_left: self.flank_left,
+            side_pref: self.side_pref,
             ..Self::default()
         };
     }
@@ -1117,6 +1118,7 @@ impl Entity {
     /// has already cleared velocity and funnel waypoints when the cast committed.
     pub(crate) fn replace_orders_after_mode_switch(&mut self) {
         self.movement.restart();
+        self.movement.side_pref = 0;
         self.abandon_task_leg();
         self.order_queue.clear();
         self.is_holding_position = false;
@@ -1250,6 +1252,7 @@ impl Entity {
         // `2026-11-24-fire-rules` D-1); acquisition chooses anew under the new order.
         self.weapon_target = None;
         self.movement.restart();
+        self.movement.side_pref = 0;
         self.abandon_task_leg();
         self.end_channeled_burst_for(&order);
         // An explicit non-attack order cancels the attack, and with it a running dash; an
@@ -1730,6 +1733,7 @@ impl Entity {
         self.current_target = None;
         self.velocity = SimVec2::ZERO;
         self.movement.restart();
+        self.movement.side_pref = 0;
     }
 
     /// Whether this entity is alive (`hp > 0`).

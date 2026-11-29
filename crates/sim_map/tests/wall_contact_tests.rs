@@ -422,3 +422,73 @@ fn blocking_contacts_within_equals_exhaustive_on_shipped_maps_with_structures() 
         assert!(non_empty >= 200, "{name}: {non_empty} non-empty queries");
     }
 }
+
+#[test]
+fn contact_free_box_and_is_clear_within_agree_with_exhaustive_reference() {
+    for name in ["default_arena.scmap.ron", "showcase_canyon.scmap.ron"] {
+        let mut map = shipped(name);
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x7091_4412);
+        let (width, height) = (map.width(), map.height());
+        for idx in 0..20_u32 {
+            let (x, y) = (
+                rng.gen_range::<u32, _>(1..width - 4),
+                rng.gen_range::<u32, _>(1..height - 4),
+            );
+            let _ = map.place_structure(
+                EntityId(5_000 + idx),
+                (x, y),
+                sim_map::StructureFootprint::square(2, 2),
+            );
+        }
+        let mut pathfinder = Pathfinder::new(&map);
+        let (fw, fh) = (f64::from(width), f64::from(height));
+        let all_known_mask = vec![true; (width * height) as usize];
+        let mut clearance_hits = 0_u32;
+        let mut box_hits = 0_u32;
+        for _ in 0..1_200 {
+            let ax = rng.gen_range::<f64, _>(0.5..fw - 0.5);
+            let ay = rng.gen_range::<f64, _>(0.5..fh - 0.5);
+            let a = at(ax, ay);
+            let b = at(
+                (ax + rng.gen_range::<f64, _>(-1.5..1.5)).clamp(0.25, fw - 0.25),
+                (ay + rng.gen_range::<f64, _>(-1.5..1.5)).clamp(0.25, fh - 0.25),
+            );
+            let radius = s(rng.gen_range::<f64, _>(0.35..4.5));
+            let req = PathRequestWithVision {
+                start: a,
+                goal: b,
+                radius,
+                vision: None,
+                block_unexplored_ramps: false,
+                known_structures: None,
+            };
+            if pathfinder.is_clear_within(&map, a, radius) {
+                clearance_hits += 1;
+                let exhaustive = pathfinder.blocking_contacts_within_exhaustive(&map, &req, a);
+                assert!(
+                    exhaustive.is_empty(),
+                    "{name}: is_clear_within false positive at {a:?}, r={radius:?}: {exhaustive:?}"
+                );
+            }
+            let box_free = pathfinder
+                .navmesh()
+                .expect("invariant: shipped map fits mesh")
+                .contact_free_box(&map, a, b, radius);
+            if box_free {
+                box_hits += 1;
+                // Passing `known_structures: Some(&all_known_mask)` sets `is_all_known() == false`
+                // while knowing every structure, exercising `segment_clear` directly!
+                let uncached_req = PathRequestWithVision {
+                    known_structures: Some(&all_known_mask),
+                    ..req
+                };
+                assert!(
+                    pathfinder.segment_is_passable(&map, &uncached_req, a, b),
+                    "{name}: contact_free_box false positive from {a:?} to {b:?}, r={radius:?}"
+                );
+            }
+        }
+        assert!(clearance_hits >= 50, "{name}: {clearance_hits} fast hits");
+        assert!(box_hits >= 50, "{name}: {box_hits} box hits");
+    }
+}

@@ -215,7 +215,7 @@ impl SimWorld {
                 },
                 &self.map,
                 (entry, position),
-                None,
+                SimScalar::ZERO,
                 &mut neighbours,
             );
         } else {
@@ -387,8 +387,14 @@ impl MotionDraft<'_> {
             .then_some(HorizonContext {
                 top_speed: self.entry.speed,
                 attacking_at_start: &scene.movement.attacking_at_start,
+                fresh_command_ids: &scene.movement.fresh_command_ids,
                 ignore_far: true,
                 melee_nudge: false,
+                order_continuing: scene
+                    .movement
+                    .fresh_command_ids
+                    .binary_search(&self.entry.id)
+                    .is_err(),
             });
         let context = self.step_context(scene.map, neighbours, intent, horizon);
         drop_passed_waypoints(&context, scene.pathfinder, self.actor, &mut self.proposal)

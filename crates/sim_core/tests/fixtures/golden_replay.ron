@@ -560,6 +560,13 @@
 // horizon steering, immediate choke-shoulder funnel unwrap, and hierarchical Jacobi relaxation with
 // unilateral anti-tunneling clamp). Verified bit-for-bit across native debug, native release, and
 // wasm32-wasip1.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 4 (WP6-WP7): co-moving pursuit
+// bumper, equal-priority engaged ring sharing, end-of-tick weapon-band clamping (`H-1b == 0`), E-2
+// enemy barrier with `enemy_pair_push` (`H-2 == 0`), Pythagorean + L1 boundary cone and dead-centre
+// yielder parity (`T1`), `(98, 2)` idle-mover shares, and canonical end-of-solve Sub-Pass B CSR
+// (`H-3 == 0`). Every checkpoint changed from checkpoint 1 (ticks 1 to 50), where `"blue_infantry"`
+// and `"blue_armor"` begin `AttackMove` at tick 5. Verified bit-for-bit across native debug and
+// native release.
 (
     checksum_schema: 64,
     seed: 0x5EED_0F_5CAFF1E,
@@ -587,25 +594,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x7b866cc33ddc4313,
-        0xb1f4999f9642ec0d,
-        0x60a0923c2307fceb,
-        0x1afa8ec8b0e01d62,
-        0xb8d5ec12105e3d78,
-        0xd067e20676a832de,
-        0xd01496b00fd669d7,
-        0x9e01602d54f271c8,
-        0xf04f0ad17623f6d5,
-        0xa78fd047a2bf3dda,
-        0xfb00b2177b24cd3b,
-        0xbd6a9f987bf6a1e1,
-        0xa1268ee19e4569e2,
-        0x8df6b5f056327fba,
-        0x3b30839a7d86cc59,
-        0x25ad2d1e6e7ae3ba,
-        0x3d17b8708355c273,
-        0x4cf59c9424b16e10,
-        0x83f1796e9cf50ae4,
-        0xd6e9f42aab368293,
+        0x55519089fc421137,
+        0x62bdfb4c994137ff,
+        0x1eb0ec925d55a9e4,
+        0x1071c05814d7741a,
+        0xa66874515506f1b1,
+        0xf2399ac5e1e0fab2,
+        0xdaec8dd91a97deba,
+        0xee51507029e48180,
+        0x38eb7c011f7f23cf,
+        0x94aeb3558120b8ae,
+        0xc737e1ec7a8edb2e,
+        0x91134f969a6f4481,
+        0x34945e1e9042d717,
+        0xfc6dd1e2cbef2c1c,
+        0xda53ba264f23ea9f,
+        0x37ec48e4372dd230,
+        0x48174c87eca11dce,
+        0x32e5e55791cf0c9d,
+        0x858331dadad2294d,
+        0x739755ed64655035,
     ],
 )

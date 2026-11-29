@@ -102,6 +102,7 @@ use super::{MotionPolicy, MovementInvariant, MovementMathError};
 use sim_map::{Pathfinder, SimMap};
 use sim_types::{EntityId, PlayerId, SimScalar, SimVec2};
 
+mod horizon_band;
 mod horizon_pass;
 
 /// What contact needs to know about one body to decide who gives way (C-2).

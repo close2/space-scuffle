@@ -173,21 +173,35 @@ pub(crate) const FULL_TURN: u32 = 65_536;
 /// Stack capacity of [`FreeArcList`] (covers up to 32 wrap-splitting blockers without heap use).
 const STACK_ARC_CAP: usize = 64;
 
+/// Losslessly wraps an unwrapped `u32` binary angle modulo `65_536` into [`SimAngle`].
+#[must_use]
+pub(crate) const fn wrap_binary_angle(raw: u32) -> SimAngle {
+    let [b0, b1, _, _] = raw.to_le_bytes();
+    SimAngle::from_raw(u16::from_le_bytes([b0, b1]))
+}
+
 /// Decays a Q10 lateral turn preference (`[-1024, 1024]`) when desired heading is clear.
 #[must_use]
-pub(crate) fn decay_side_pref(side_pref: i16) -> i16 {
-    i16::try_from(i32::from(side_pref) * 4 / 5).unwrap_or(0)
+pub(crate) const fn decay_side_pref(side_pref: i16) -> i16 {
+    (side_pref / 5) * 4 + ((side_pref % 5) * 4) / 5
 }
 
 /// Updates a Q10 lateral turn preference (`[-1024, 1024]`) after a signed binary-angle `turn`.
 #[must_use]
 pub(crate) fn update_side_pref(side_pref: i16, turn: i16) -> i16 {
-    if turn.unsigned_abs() <= 780 {
+    if turn.unsigned_abs() <= super::tuning::HORIZON_SIDE_TURN_DEADZONE {
         return decay_side_pref(side_pref);
     }
-    let target = if turn > 0 { 1024_i32 } else { -1024_i32 };
-    let blended = (i32::from(side_pref) * 3 + target) / 4;
-    i16::try_from(blended.clamp(-1024, 1024)).unwrap_or(0)
+    let clamped = side_pref.clamp(
+        -super::tuning::HORIZON_SIDE_MAX,
+        super::tuning::HORIZON_SIDE_MAX,
+    );
+    let target = if turn > 0 {
+        super::tuning::HORIZON_SIDE_MAX
+    } else {
+        -super::tuning::HORIZON_SIDE_MAX
+    };
+    i16::midpoint(clamped, target)
 }
 
 /// A maximal contiguous unblocked half-open interval `[start, end)` of binary angles on `S^1`.
@@ -372,15 +386,18 @@ impl FreeArcList {
         Self { arcs, len }
     }
 
-    /// Selects the free angle nearest `desired` with up to `max_margin` clearance from blockers,
-    /// applying `side_pref` hysteresis and `right_bias` rotary preference (ties clockwise).
+    /// Selects the free angle nearest `desired` within `max_turn` binary units and up to
+    /// `max_margin` clearance from blockers, applying `side_pref` hysteresis and `right_bias`
+    /// rotary preference (ties clockwise).
     #[must_use]
     pub(crate) fn closest_angle_with_margin(
         &self,
         desired: SimAngle,
         max_margin: u16,
+        max_turn: u16,
         side_pref: i16,
         right_bias: i32,
+        prev_heading: Option<SimAngle>,
     ) -> Option<(SimAngle, i16)> {
         if self.is_empty() {
             return None;
@@ -392,17 +409,31 @@ impl FreeArcList {
                 return Some((desired, decay_side_pref(side_pref)));
             }
             let inclusive_span = arc.width() - 1;
-            let margin = u32::from(max_margin).min(inclusive_span * 7 / 20);
+            let margin = u32::from(max_margin).min(
+                inclusive_span * super::tuning::HORIZON_ARC_MARGIN_NUM
+                    / super::tuning::HORIZON_ARC_MARGIN_DEN,
+            );
             let lo = arc.start + margin;
             let hi = arc.end - 1 - margin;
             if (lo..=hi).contains(&du) || (lo..=hi).contains(&(du + FULL_TURN)) {
                 return Some((desired, decay_side_pref(side_pref)));
             }
             for raw in [lo, hi] {
-                let cand = SimAngle::from_raw(u16::try_from(raw & 0xFFFF).unwrap_or(0));
+                let cand = wrap_binary_angle(raw);
                 let turn = desired.diff(cand);
+                if turn.unsigned_abs() > max_turn {
+                    continue;
+                }
                 let turn_i32 = i32::from(turn);
-                let cost = turn_i32.abs() * 1024 - i32::from(side_pref) * turn_i32.signum() * 5_460
+                let cont_pen = prev_heading.map_or(0, |prev| {
+                    let v_diff = i32::from(prev.diff(cand).unsigned_abs());
+                    let over = (v_diff - i32::from(super::tuning::HORIZON_CONTINUITY_KNEE)).max(0);
+                    over * super::tuning::HORIZON_CONTINUITY_WEIGHT
+                });
+                let cost = turn_i32.abs() * 1_024 + cont_pen
+                    - i32::from(side_pref)
+                        * turn_i32.signum()
+                        * super::tuning::HORIZON_SIDE_HYST_WEIGHT
                     + if turn_i32 < 0 { right_bias } else { 0 };
                 let key = (cost, turn_i32.abs(), turn_i32 >= 0);
                 if best.is_none_or(|(b_key, _, _)| key < b_key) {
@@ -547,7 +578,7 @@ mod tests {
             let mut counted = 0_u32;
             let mut k = 0_u32;
             while k < FULL_TURN {
-                let angle = SimAngle::from_raw(u16::try_from(k).unwrap_or(0));
+                let angle = wrap_binary_angle(k);
                 let expected = is_free(angle, &intervals);
                 assert_eq!(
                     free.contains_angle(angle),
@@ -571,7 +602,8 @@ mod tests {
     }
 
     #[test]
-    fn closest_angle_with_margin_has_no_zero_crossing_seam_and_respects_hysteresis() {
+    fn closest_angle_with_margin_has_no_zero_crossing_seam_and_respects_hysteresis(
+    ) -> Result<(), &'static str> {
         let mut scratch = Vec::new();
         // Single blocker at 180°: 2° lies well clear of blockers across 0° and stays unshifted.
         let opposite = [ArcInterval {
@@ -580,8 +612,8 @@ mod tests {
         }];
         let free = FreeArcList::subtract_intervals(&opposite, &mut scratch);
         let (chosen, pref) = free
-            .closest_angle_with_margin(SimAngle::from_raw(364), 522, 500, 0)
-            .unwrap_or((SimAngle::ZERO, 0));
+            .closest_angle_with_margin(SimAngle::from_raw(364), 522, u16::MAX, 500, 0, None)
+            .ok_or("expected open angle")?;
         assert_eq!(chosen, SimAngle::from_raw(364));
         assert_eq!(pref, 400);
 
@@ -592,17 +624,18 @@ mod tests {
         }];
         let free_ahead = FreeArcList::subtract_intervals(&ahead, &mut scratch);
         let (cw, cw_pref) = free_ahead
-            .closest_angle_with_margin(SimAngle::ZERO, 200, 0, 0)
-            .unwrap_or((SimAngle::ZERO, 0));
+            .closest_angle_with_margin(SimAngle::ZERO, 200, u16::MAX, 0, 0, None)
+            .ok_or("expected cw angle")?;
         assert!(SimAngle::ZERO.diff(cw) < 0, "ties break clockwise: {cw:?}");
         assert!(cw_pref < 0);
         let (ccw, ccw_pref) = free_ahead
-            .closest_angle_with_margin(SimAngle::ZERO, 200, 800, 0)
-            .unwrap_or((SimAngle::ZERO, 0));
+            .closest_angle_with_margin(SimAngle::ZERO, 200, u16::MAX, 800, 0, None)
+            .ok_or("expected ccw angle")?;
         assert!(
             SimAngle::ZERO.diff(ccw) > 0,
             "positive side_pref holds CCW: {ccw:?}"
         );
         assert!(ccw_pref > 0);
+        Ok(())
     }
 }

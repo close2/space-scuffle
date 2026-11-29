@@ -992,6 +992,48 @@ impl NavMesh {
         n == NONE || self.kinds[t as usize][k] == EdgeKind::Wall || !open(t) || !open(n)
     }
 
+    /// Whether no edge that blocks a request knowing every structure lies within the axis-aligned
+    /// box `[min(a.x, b.x) - radius, max(a.x, b.x) + radius] × [min(a.y, b.y) - radius,
+    /// max(a.y, b.y) + radius]`: every cell the closed box touches is open with no blocking side.
+    /// `false` when the box leaves the map or a coordinate overflows. Exact: `true` implies that
+    /// a disc of `radius` sweeping from `a` to `b` stays in open triangles and touches no blocking
+    /// edge; `false` decides nothing.
+    #[must_use]
+    pub fn contact_free_box(
+        &self,
+        map: &GameMap,
+        a: SimVec2,
+        b: SimVec2,
+        radius: SimScalar,
+    ) -> bool {
+        let (min_x, max_x) = (a.x.min(b.x), a.x.max(b.x));
+        let (min_y, max_y) = (a.y.min(b.y), a.y.max(b.y));
+        let (Some(lx), Some(ly), Some(hx), Some(hy)) = (
+            min_x.checked_sub(radius),
+            min_y.checked_sub(radius),
+            max_x.checked_add(radius),
+            max_y.checked_add(radius),
+        ) else {
+            return false;
+        };
+        let (Ok((x0, y0)), Ok((x1, y1))) = (
+            map.world_to_cell(SimVec2::new(lx, ly)),
+            map.world_to_cell(SimVec2::new(hx, hy)),
+        ) else {
+            return false;
+        };
+        let width = self.width as usize;
+        (y0..=y1).all(|y| {
+            let row = y as usize * width;
+            (x0..=x1).all(|x| {
+                self.contact_free
+                    .get(row + x as usize)
+                    .copied()
+                    .unwrap_or(false)
+            })
+        })
+    }
+
     /// Whether no edge that blocks a request knowing every structure lies within the square of
     /// half-side `radius` world units round `p`: every cell the square touches (its boundary
     /// included) is open with no blocking side. `false` when the square leaves the map or a
@@ -1001,31 +1043,7 @@ impl NavMesh {
     /// reference.
     #[must_use]
     pub fn contact_free_near(&self, map: &GameMap, p: SimVec2, radius: SimScalar) -> bool {
-        let corner = |sign_add: bool| {
-            let shift = |v: SimScalar| {
-                if sign_add {
-                    v.checked_add(radius)
-                } else {
-                    v.checked_sub(radius)
-                }
-            };
-            Some(SimVec2::new(shift(p.x)?, shift(p.y)?))
-        };
-        let (Some(low), Some(high)) = (corner(false), corner(true)) else {
-            return false;
-        };
-        let (Ok((x0, y0)), Ok((x1, y1))) = (map.world_to_cell(low), map.world_to_cell(high)) else {
-            return false;
-        };
-        let width = self.width as usize;
-        (y0..=y1).all(|y| {
-            (x0..=x1).all(|x| {
-                self.contact_free
-                    .get(y as usize * width + x as usize)
-                    .copied()
-                    .unwrap_or(false)
-            })
-        })
+        self.contact_free_box(map, p, p, radius)
     }
 
     /// Whether some edge at vertex `v` blocks: whether `v` is an obstacle point.

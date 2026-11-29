@@ -1,6 +1,6 @@
 # Unified SC2 Horizon Crowd, Combat & Push-Priority Movement (`UnifiedSC2Horizon`)
 
-**Status:** Active (WP1–WP5 built; Amendment 4 WP6–WP8 planned)
+**Status:** Done (WP1–WP8 built and verified across Development `1..=1,000`, Acceptance `300,001..=301,000`, and Held-Out `9,100,001..=9,101,000`)
 **Companion Evidence & Reference Study:** [docs/evidence/2026-11-28-unified-crowd-horizon.md](../evidence/2026-11-28-unified-crowd-horizon.md) and [docs/evidence/unified-crowd-horizon/](../evidence/unified-crowd-horizon/)
 
 ---

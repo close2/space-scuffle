@@ -73,7 +73,7 @@ const HALF_TURN_UNITS: i32 = 32_768;
 /// Whether a disc of the policy's terrain radius may sweep from `a` to `b`: the centre rule and,
 /// for a ground body on a meshed map, the mesh's disc predicate (plan
 /// `2026-11-11-contact-and-missiles` D-7). `a == b` asks whether the disc fits at `a`.
-fn disc_sweeps(
+pub(super) fn disc_sweeps(
     map: &SimMap,
     pathfinder: &mut Pathfinder,
     policy: MotionPolicy,
@@ -92,7 +92,7 @@ fn disc_sweeps(
 
 /// The walk round the ring from the unit's bearing, sampled every half radius of the unit and
 /// extended lazily, one side at a time: how far each side stays on the unit's ground.
-struct RingWalk {
+pub(super) struct RingWalk {
     centre: SimVec2,
     rho: SimScalar,
     bearing: SimAngle,
@@ -104,7 +104,12 @@ struct RingWalk {
 }
 
 impl RingWalk {
-    fn new(centre: SimVec2, rho: SimScalar, bearing: SimAngle, radius: SimScalar) -> Self {
+    pub(super) fn new(
+        centre: SimVec2,
+        rho: SimScalar,
+        bearing: SimAngle,
+        radius: SimScalar,
+    ) -> Self {
         // Half a radius of arc, (r / 2) / ρ radians, in binary units.
         let step = (i128::from(radius.raw()) * UNITS_PER_RADIAN
             / (2 * i128::from(rho.raw()).max(1)))
@@ -127,7 +132,7 @@ impl RingWalk {
 
     /// Whether the unit can walk the ring from its bearing to the angle `turn` binary units away
     /// (negative clockwise) and stand there.
-    fn reaches(
+    pub(super) fn reaches(
         &mut self,
         turn: i32,
         map: &SimMap,

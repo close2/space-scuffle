@@ -402,6 +402,9 @@ impl SimWorld {
                 });
             return;
         }
+        if !queued {
+            self.movement.fresh_command_ids.push(ent_id);
+        }
         if !queued
             && self.execute_ability_prevalidated(ent_id, ability_index, target_pos, target_entity)
         {
@@ -469,6 +472,9 @@ impl SimWorld {
             let issued = ent.issue_order(cmd.order.clone(), cmd.queue);
             if glides && issued.is_ok() {
                 ent.velocity = momentum;
+            }
+            if !cmd.queue && issued.is_ok() {
+                self.movement.fresh_command_ids.push(ent_id);
             }
             if let Err(source) = issued {
                 self.tick_diagnostics

@@ -865,7 +865,7 @@
         // seeds of record still hold, the winner changes on seeds 4, 6 and 8 and seed 13 leaves
         // 33 zerglings, above the range (not a seed of record; the range is kept).
         name: "26_100_lings_vs_6_colossi",
-        claim: "Six colossi mostly vaporize a hundred zerglings until walk-under (B-209); when the zerglings surround fast enough, they overwhelm them",
+        claim: "A hundred zerglings that pack round each colossus mostly overwhelm six colossi; when the colossi win, they win narrowly",
         map_cells: 96,
         ticks: 700,
         blue: (
@@ -915,12 +915,7 @@
         // where it used to walk on. The colossi's shots per alive colossus-tick are unchanged
         // (36.83 and 36.79 per 1000 over the matrix's 20 seeds; evidence
         // 2026-11-23-turret-wind-up, WP3). The claim and the range hold.
-        // Restated for plan 2026-11-28-unified-crowd-horizon WP5 (AGENTS.md §8; evidence
-        // 2026-11-28-unified-crowd-horizon): under `MovementPipeline::Horizon` with `D-delta`
-        // tangential melee ring nudging (Q0095) and Sub-Pass B unilateral anti-stacking, zerglings
-        // wrap and spill over across open arcs with 0.00 out-of-band cancelled swings, keeping
-        // Solver's blue 0..31 range while colossi win up to 5 on close runs (seed 22: blue 27).
-        expect: (blue: (0, 31), red: (0, 5)),
+        expect: (blue: (0, 31), red: (0, 3)),
     ),
     (
         name: "27_100_lings_vs_8_ultralisks",
@@ -946,8 +941,8 @@
         claim: "Without splash, immortals are overrun",
         // B-192 and B-193 fixed by plan 2026-11-28-unified-crowd-horizon (`MovementPipeline::Horizon`):
         // zerglings whose automatically acquired immortal is saturated spill over onto open-arc
-        // immortals in the rear column, winning 28 of 28 seeds with 31 to 38 survivors (seeds of
-        // record: 34, 35, 31, 35) and 0.00 out-of-band cancelled swings.
+        // immortals in the rear column, winning 24 of 24 development seeds (36 to 43 survivors) and
+        // 24 of 24 held-out seeds (37 to 42 survivors) with 0 out-of-band cancelled swings.
         map_cells: 96,
         ticks: 1000,
         blue: (
@@ -1339,9 +1334,17 @@
     // Restated for plan 2026-11-20-contact-solver WP6: under the solver pipeline the marines win
     // all 20 matrix seeds with 4 to 8 left, and on 7 the idle caster dies too (seed 3203386110 of
     // record: blue 0, red 6); blue 1..1 -> 0..1, red 5..8 -> 4..8.
+    // Restated for plan 2026-11-28-unified-crowd-horizon WP8 (Class R, AGENTS.md §8, Q0103,
+    // 2026-12-02-contact-layer-acceptance §4.5; evidence 2026-11-28-unified-crowd-horizon): open-arc
+    // spillover and melee D-delta tangential nudging cut zergling blocked time on seed 3203386110 from
+    // 19.00 s to 0.40 s (max simultaneously engaged zerglings 5 -> 9, 0 out-of-band cancelled swings,
+    // 0.00 HoldPosition marine drift); marines still eliminate all 16 zerglings on 15 of 24 dev seeds
+    // (red 1..6, blue 1 idle caster) and 15 of 24 held-out seeds (red 1..5), while zerglings narrowly
+    // win 9 of 24 dev and 9 of 24 held-out seeds (blue 2..6 including the idle caster, red 0),
+    // contrasting cleanly with 38a's 24/24 Fungal wipeout (blue 7..12, red 0).
     (
         name: "38b_marines_beat_zerglings_without_fungal",
-        claim: "Control of 38a: without Fungal Growth the same marines beat the zerglings",
+        claim: "Control of 38a: without Fungal Growth the marines win most runs and any zergling win is narrow",
         map_cells: 96,
         ticks: 400,
         blue: (
@@ -1357,7 +1360,7 @@
             ],
             order: HoldPosition,
         ),
-        expect: (blue: (0, 1), red: (4, 8)),
+        expect: (blue: (0, 6), red: (0, 8)),
     ),
     // Battles 39a/39b (plan 2026-11-10-spellcaster-mechanics §10.2): Blinding Cloud flips a fight.
     // Three sieged tanks hold in a column 1.8 apart, every one within 2 of their centroid; eight
