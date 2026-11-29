@@ -2943,6 +2943,10 @@
                 has_turret: false,
                 turret_turn_rate_deg_per_tick: 0.0,
                 turret_idle: Hold,
+                // A strafe fires on the move (plan 2026-12-03-movement-work-on-solver D-S4): the
+                // class description "constantly move forwards when attacking" (SC2Mapster
+                // Data/Weapons/Strafe); no CWeaponStrafe entry names AllowedMovement.
+                allowed_movement: Moving,
                 base_damage: 5.0,
                 attribute_bonuses: [],
                 attacks_count: 2,
@@ -2950,13 +2954,19 @@
                 period_ticks: 54,
                 damage_point_ticks: 3,
                 backswing_ticks: 9,
-                random_delay_ticks: (-1.1161, 2.2321),
+                // No random delay: RandomDelayMin and RandomDelayMax are CWeaponLegacy fields (core
+                // WeaponData:33-39), which CWeaponStrafe does not inherit (B-254).
+                random_delay_ticks: (0.0, 0.0),
                 splash: None,
                 projectile_speed: None,
                 // +1 per strike per air weapons level (libertymulti UpgradeData:47-49).
                 weapon_class: Some("enclave_air_weapons"),
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
+                // CWeaponStrafe defaults LoiterRadius 4, LoiterInnerRadius 2 (core WeaponData:40-44),
+                // which InterceptorBeam keeps (liberty WeaponData:626-637); edge to edge (Q0057;
+                // plan 2026-12-03-movement-work-on-solver D-S1, B-229).
+                strafe: Some((loiter_radius: 4.0, loiter_inner_radius: 2.0)),
             )),
             // The same weapon against air targets, as the catalog authors a weapon of both planes.
             air_weapon: Some((
@@ -2978,6 +2988,10 @@
                 has_turret: false,
                 turret_turn_rate_deg_per_tick: 0.0,
                 turret_idle: Hold,
+                // A strafe fires on the move (plan 2026-12-03-movement-work-on-solver D-S4): the
+                // class description "constantly move forwards when attacking" (SC2Mapster
+                // Data/Weapons/Strafe); no CWeaponStrafe entry names AllowedMovement.
+                allowed_movement: Moving,
                 base_damage: 5.0,
                 attribute_bonuses: [],
                 attacks_count: 2,
@@ -2985,13 +2999,19 @@
                 period_ticks: 54,
                 damage_point_ticks: 3,
                 backswing_ticks: 9,
-                random_delay_ticks: (-1.1161, 2.2321),
+                // No random delay: RandomDelayMin and RandomDelayMax are CWeaponLegacy fields (core
+                // WeaponData:33-39), which CWeaponStrafe does not inherit (B-254).
+                random_delay_ticks: (0.0, 0.0),
                 splash: None,
                 projectile_speed: None,
                 // +1 per strike per air weapons level (libertymulti UpgradeData:47-49).
                 weapon_class: Some("enclave_air_weapons"),
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
+                // CWeaponStrafe defaults LoiterRadius 4, LoiterInnerRadius 2 (core WeaponData:40-44),
+                // which InterceptorBeam keeps (liberty WeaponData:626-637); edge to edge (Q0057;
+                // plan 2026-12-03-movement-work-on-solver D-S1, B-229).
+                strafe: Some((loiter_radius: 4.0, loiter_inner_radius: 2.0)),
             )),
             capabilities: (
                 overclock: None,

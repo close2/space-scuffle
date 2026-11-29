@@ -75,7 +75,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 94,
+        count: 96,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
@@ -85,7 +85,8 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  spawn's search range, `DeathSpawnSpecDef`: plan \
                  `2026-12-01-death-spawns-and-hangar-commands` D-1; a missile phase's throw \
                  vector, bands, gravity and turn rate, `ThrowDef`, `AngleBandDef`: plan \
-                 `2026-11-27-missile-throws-and-escorts` D-1)",
+                 `2026-11-27-missile-throws-and-escorts` D-1; a strafe's loiter radii, \
+                 `StrafeDef`: plan `2026-12-03-movement-work-on-solver` D-S1)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/strike_validation.rs",

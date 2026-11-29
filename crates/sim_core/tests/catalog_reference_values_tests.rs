@@ -3240,7 +3240,9 @@ fn b30_turret_idle_follows_starcraft() -> TestResult {
 /// The 5.0.14 weapons that override it (`liberty` WeaponData:76–77 `PointDefenseLaser`, :285 and
 /// :297 the Battlecruiser's batteries, :336–337 `D8Charge`; `voidmulti` WeaponData:22–40,
 /// :68–69, :151–152, :165–166, :281–282: the Battlecruiser, Mothership Core, Oracle and
-/// `BypassArmorDroneWeapon`) belong to no shipped analogue, so every shipped weapon has it (B-3).
+/// `BypassArmorDroneWeapon`) belong to no shipped analogue, so every shipped legacy weapon has it
+/// (B-3). A strafing weapon is a `CWeaponStrafe`, a sibling of `CWeaponLegacy` that does not
+/// inherit the field (`core` WeaponData:40–44), so it has none (B-254).
 const SC2_RANDOM_DELAY_TICKS: (f32, f32) = (-1.1161, 2.2321);
 
 #[test]
@@ -3252,10 +3254,14 @@ fn b3_every_weapon_has_the_legacy_random_delay() {
         let blocks = weapon_blocks(archetype).into_iter().filter_map(|(_, w)| w);
         for weapon in blocks.chain(modes) {
             let got = (f(weapon.random_delay_min), f(weapon.random_delay_max));
-            let want = SC2_RANDOM_DELAY_TICKS;
+            let want = if weapon.strafe.is_some() {
+                (0.0, 0.0)
+            } else {
+                SC2_RANDOM_DELAY_TICKS
+            };
             assert!(
                 (got.0 - want.0).abs() < 0.001 && (got.1 - want.1).abs() < 0.001,
-                "{} {}: random delay {got:?} ticks, StarCraft II {want:?} (core WeaponData:35-36)",
+                "{} {}: random delay {got:?} ticks, StarCraft II {want:?} (core WeaponData:35-44)",
                 archetype.slug,
                 weapon.name
             );

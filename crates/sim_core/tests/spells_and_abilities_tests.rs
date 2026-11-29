@@ -322,6 +322,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         missile_movers: Vec::new(),
         magazine_launch: None,
         impact_spawn: None,
+        strafe: None,
     };
 
     let ability = AbilitySpec {
