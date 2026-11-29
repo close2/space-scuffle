@@ -5947,8 +5947,18 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
         "Banshee",
         "ground_weapon",
         // BacklashRocketsLMWeapon (liberty MoverData:485-510): Guidance from Speed 10 accelerating 20
-        // to MaxSpeed 50; phases 1 and 2 set no speed value and carry phase 0's on (rule 2).
-        &[(None, &[(Some(0.56), 0.06272, 2.8, None, None, None)])],
+        // to MaxSpeed 50, turning YawPitchRoll 719.2968 (40.28 per tick) until Outro 2.5; phase 1
+        // sets only Outro -1 and carries phase 0's speeds and turn on (S11's carry-over); phase 2's
+        // YawPitchRoll MAX is instant for the last unit (B-253; plan
+        // 2026-11-27-missile-throws-and-escorts census, plan 2026-11-28-missile-movers-b52 S8).
+        &[(
+            None,
+            &[
+                (Some(0.56), 0.06272, 2.8, Some(End::Flown(2.5)), None, Some(40.28)),
+                (None, 0.06272, 2.8, Some(End::Remaining(1.0)), None, Some(40.28)),
+                (None, 0.06272, 2.8, None, None, None),
+            ],
+        )],
         2.8,
         "BacklashRocketsLM, liberty EffectData:2558-2563 (plan 2026-11-28-missile-movers-b52 S8)",
     ),

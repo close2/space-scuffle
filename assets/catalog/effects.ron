@@ -1656,7 +1656,8 @@
             ],
         ),
         // Ultralisk analogue's cleave (`stag_behemoth`, WP7; scale-out round 2): a heavy blow
-        // driven into the ground at the struck unit's near edge (zones 0.5 / 1.0 / 1.5). Frame 0
+        // driven into the ground at the struck unit's near edge (one zone of 2 in a 180° arc
+        // since plan 2026-11-05-sc2-deviation-fixes WP8c; drawn as a full disc, B-257). Frame 0
         // shows the blow: a short warm flash and glint with sparks at the struck point, a crack
         // and dark churned earth over the full-damage zone, dark soil clods thrown on arcs. A
         // noise-broken dust front, lighter at its leading edge and darker soil behind it, races

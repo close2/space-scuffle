@@ -463,13 +463,17 @@
 // the next free at merge): each unit's strafe exit and each weapon's strafe encoded; with the schema at 66
 // and both fields unhashed every checkpoint reproduced. Behaviour: none in these worlds (no hangar unit, so no
 // strafing member and no leash). Proved on native debug and release and wasm32-wasip1 release and debug.
-// Re-recorded for plan 2026-11-28-unified-crowd-horizon (WP1-WP8 & Amendment 5, checksum schema 67 -> 68):
+// Re-recorded for plan 2026-11-05-sc2-deviation-fixes WP8c (checksum schema 67 -> 68, provisional, the next free at
+// merge): the splash shape gains tag 2, `SplashShape::Arc`, and its half angle, so every checkpoint changed. No
+// behaviour did: with the schema left at 67 both fixtures reproduce as recorded for plan
+// 2026-12-03-movement-work-on-solver WP-I1. Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon (WP1-WP12 & Amendment 6, checksum schema 68 -> 69):
 // `MovementMemory` encodes `side_pref: i16`, `contact.pipeline: Horizon`, and `"blue_plug"` holds the ramp
 // from tick 0 until tick 130 so `"blue_column"` and `"blue_armor"` exercise mid-route stall repaths
-// (`upkeep_route` before `decide_arrival`) alongside same-tick reveal + acquisition. Verified bit-for-bit
-// across native debug and native release.
+// (`upkeep_route` before `decide_arrival`) alongside same-tick reveal + acquisition. Proved on native debug and
+// release and wasm32-wasip1 release and debug.
 (
-    checksum_schema: 68,
+    checksum_schema: 69,
     seed: 0x0DE5_0F_0D3125,
     total_ticks: 600,
     checkpoint_interval: 10,

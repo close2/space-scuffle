@@ -1,7 +1,8 @@
-//! The full cut of a 45° staircase's convex corner: which cells the straight diagonal cliff cuts,
-//! and along which line (plan `docs/plans/2026-12-02-diagonal-cliff-walkability.md` D-1; the
-//! predicate of plan `docs/plans/2026-12-01-straight-diagonal-cliffs.md` D-1, owner questions
-//! Q0136 (c) and Q0139).
+//! The clipped corners of plateaus: the full cut of a 45° staircase's convex corner (plan
+//! `docs/plans/2026-12-02-diagonal-cliff-walkability.md` D-1; the predicate of plan
+//! `docs/plans/2026-12-01-straight-diagonal-cliffs.md` D-1, owner questions Q0136 (c) and Q0139),
+//! and the convex bevel of every other convex plateau corner (the same plan's Amendment 3, D-1′;
+//! owner question Q0146 (b), bug B-250).
 //!
 //! # Responsibility
 //! A 45° staircase cliff alternates convex corners `C` and concave corners `V`. The straight line
@@ -11,21 +12,48 @@
 //! ([`marching_level`]), the map-level query ([`GameMap::diagonal_cut`]) and the exact side test
 //! against the foot ([`DiagonalCut::beyond`]).
 //!
+//! Every other convex corner of a plateau is drawn **bevelled**: the terrain mesher's marching
+//! squares draw a lone high corner of a dual cell as the triangle through the corner cell's centre
+//! and the two dual-edge midpoints beside the corner (`client::terrain::mesher`,
+//! `MARCHING_CASES`, the regions `CUT_BL` and its rotations), so the plateau's floor stops on the
+//! 45° **toe** through those midpoints, `dx·x + dy·y = κ` with `κ = dx·Cx + dy·Cy − ½`, at
+//! `1/(2√2)` from the corner `C`. Its wall profile rows lie on lines parallel to the toe, and every
+//! threshold of a drop of several levels draws the same toe. This module owns the rule that
+//! decides which corners are bevelled ([`ConvexBevel::corners_of_block`]), the per-cell set of
+//! them ([`BevelCorners`]), the map-level query ([`GameMap::convex_bevels`]) and the exact side
+//! test against the toe ([`ConvexBevel::beyond`]). Cell `X` has a bevel at its corner in
+//! direction `(dx, dy)` when:
+//! 1. none of the four cells of the dual cell at `C` (`X`, `L₁ = X + (dx, 0)`, `L₂ = X + (0, dy)`
+//!    and `K = X + (dx, dy)`) is a ramp;
+//! 2. `X` is higher than both `L₁` and `L₂` in marching levels (`K` may be high: a saddle);
+//! 3. `X` has no full cut in direction `(dx, dy)`: where it has one, the mesher clears `X`'s bit
+//!    in that dual cell and draws the chamfer, whose outer triangle contains the bevel's.
+//!
 //! # How it fits
-//! The rule is terrain: a pure function of nine cells' levels, abyss and ramp flags. The client's
-//! terrain mesher draws the chamfer from it (`client::terrain::mesher::diagonal` builds its `Cut`
-//! from a [`DiagonalCut`]), so the drawing reads the simulation's rule and the two cannot drift
-//! apart (charter §5: `client` depends on `sim_map`, never the reverse). The simulation's
-//! walkability clip of the triangle beyond the foot (plan D-2 to D-6) reads the same rule.
+//! The rules are terrain: pure functions of a few cells' levels, abyss and ramp flags. The
+//! client's terrain mesher draws the chamfer from the cut rule (`client::terrain::mesher::diagonal`
+//! builds its `Cut` from a [`DiagonalCut`]), so the drawing reads the simulation's rule and the two
+//! cannot drift apart (charter §5: `client` depends on `sim_map`, never the reverse). The
+//! simulation's walkability clip of the triangle beyond the foot (plan D-2 to D-6) reads the same
+//! rule. The bevel is the drawing's own marching-squares geometry; the bevel rule restates it in
+//! the simulation's terms, and the client test `the_simulation_bevels_where_the_mesher_cuts_*`
+//! holds the two equal on every shipped map. Nothing in the simulation reads the bevels yet: their
+//! clip (Amendment 3, `WP4b`) is a later package, so the query changes no world.
 //!
 //! # Invariants
 //! - **Pure:** a cut is a function of the 3x3 block of cells around `X` alone, evaluated on
 //!   demand. The map keeps only a summary of which cells are cut, built with the map and dropped
 //!   by every mutable access to its cells, so editing a cell can never leave a stale cut behind.
+//!   A bevel is a function of its dual cell's four cells plus the cut test of `X`'s 3x3 block,
+//!   evaluated on demand with no summary.
 //! - **At most one cut per cell:** the directions are tried in one fixed order and the first that
 //!   holds is the cell's cut.
-//! - **No ramp in the block:** a block holding a ramp cell has no cut.
-//! - **Exact:** levels are small integers and the side test is an integer comparison on raw
+//! - **No ramp in the block:** a block holding a ramp cell has no cut. A dual cell holding a ramp
+//!   cell has no bevel; a ramp elsewhere in the block does not matter to a bevel.
+//! - **At most four bevels per cell**, one per corner, none at a full cut's corner `C` and none in
+//!   a void cell. A cell whose cut's backing is lower than the cell itself (the cut holds below
+//!   the cell's level only) may carry a bevel at another corner.
+//! - **Exact:** levels are small integers and the side tests are integer comparisons on raw
 //!   Q32.32 coordinates in `i128`; nothing here uses a float (charter §3.1).
 
 use sim_types::SimVec2;
@@ -138,6 +166,144 @@ impl DiagonalCut {
     }
 }
 
+/// The convex bevel of cell `cell` at its corner in direction `dir` (plan
+/// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-1′): the drawn 45° toe through the two
+/// edge midpoints beside the corner `C`, and the open triangle `{C, B, L}` beyond it, inside the
+/// cell, which the drawing shows as low floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ConvexBevel {
+    /// The bevelled cell `X`, in grid cells.
+    pub cell: (u32, u32),
+    /// The corner direction `(dx, dy)`, each `±1`: from `X`'s centre towards its corner `C`.
+    pub dir: (i8, i8),
+}
+
+impl ConvexBevel {
+    /// The bevelled corners of the cell at the centre of the 3x3 block `block` (rows and columns
+    /// as [`BlockLevels`] documents them), by the three conditions of the module documentation:
+    /// for each direction `(dx, dy)`, the four cells of the dual cell at the corner are not ramps,
+    /// the centre is higher than both of its neighbours towards the corner, and the centre has no
+    /// full cut in that direction ([`DiagonalCut::of_block`], evaluated once). A void centre has
+    /// no bevel.
+    #[must_use]
+    pub fn corners_of_block(block: &BlockLevels) -> BevelCorners {
+        let at = |a: i8, b: i8| {
+            block[usize::from((b + 1).unsigned_abs())][usize::from((a + 1).unsigned_abs())]
+        };
+        let Some(la) = at(0, 0).filter(|&l| l >= 0) else {
+            return BevelCorners::NONE;
+        };
+        // The cell coordinate is carried into the cut only; its direction is all that is read.
+        let cut_dir = DiagonalCut::of_block((0, 0), block).map(|cut| cut.dir);
+        let mut bits = 0_u8;
+        for (bit, (dx, dy)) in DIRECTIONS.into_iter().enumerate() {
+            let (Some(l1), Some(l2), Some(_)) = (at(dx, 0), at(0, dy), at(dx, dy)) else {
+                continue;
+            };
+            if la > l1.max(l2) && cut_dir != Some((dx, dy)) {
+                bits |= 1 << bit;
+            }
+        }
+        BevelCorners(bits)
+    }
+
+    /// The corner `C` the bevel cuts, as a grid point (world units, one per cell):
+    /// `X + ((dx > 0), (dy > 0))`.
+    #[must_use]
+    #[inline]
+    pub fn corner(&self) -> (i64, i64) {
+        (
+            i64::from(self.cell.0) + i64::from(self.dir.0 > 0),
+            i64::from(self.cell.1) + i64::from(self.dir.1 > 0),
+        )
+    }
+
+    /// The toe's constant doubled, `2κ`, an odd integer: the toe is the line
+    /// `dx·x + dy·y = κ` (world units) through the two edge midpoints `C − (0, dy/2)` and
+    /// `C − (dx/2, 0)`, with `κ = dx·Cx + dy·Cy − ½`, so `1/(2√2)` from `C`.
+    #[must_use]
+    #[inline]
+    pub fn foot_constant_doubled(&self) -> i64 {
+        let (dx, dy) = (i64::from(self.dir.0), i64::from(self.dir.1));
+        let (cx, cy) = self.corner();
+        2 * (dx * cx + dy * cy) - 1
+    }
+
+    /// Whether world point `p` (world units, one per cell) lies in the open half-plane beyond the
+    /// toe, towards `C`: `dx·x + dy·y > κ`. A point on the toe is not beyond it.
+    ///
+    /// Exact: evaluated as `2·(dx·x_raw + dy·y_raw) > 2κ·2³²` on the raw Q32.32 coordinates in
+    /// `i128` (each raw value is below `2⁶³` in magnitude, so the doubled sum is below `2⁶⁶`, and
+    /// `|2κ| < 2³⁴` for any map, so its product with `2³²` is below `2⁶⁶`).
+    #[must_use]
+    #[inline]
+    pub fn beyond(&self, p: SimVec2) -> bool {
+        let (dx, dy) = (i128::from(self.dir.0), i128::from(self.dir.1));
+        let side = dx * i128::from(p.x.raw()) + dy * i128::from(p.y.raw());
+        2 * side > i128::from(self.foot_constant_doubled()) << 32
+    }
+}
+
+/// The set of a cell's bevelled corners ([`ConvexBevel`]): four bits, bit `i` for the `i`-th corner
+/// direction of the order `(1, 1), (1, -1), (-1, 1), (-1, -1)`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BevelCorners(u8);
+
+impl BevelCorners {
+    /// No corner bevelled.
+    pub const NONE: Self = Self(0);
+
+    /// The set whose bits are the low four bits of `bits`, in the order of the type's
+    /// documentation; higher bits are dropped.
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & 0b1111)
+    }
+
+    /// The four bits of the set, in the order of the type's documentation.
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Whether no corner is bevelled.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// How many corners are bevelled, `0..=4`.
+    #[must_use]
+    pub const fn len(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    /// Whether the corner in direction `dir` (`(dx, dy)`, each `±1`) is bevelled. A `dir` that is
+    /// no corner direction is not.
+    #[must_use]
+    pub fn contains(self, dir: (i8, i8)) -> bool {
+        DIRECTIONS
+            .iter()
+            .position(|&d| d == dir)
+            .is_some_and(|bit| self.0 & (1 << bit) != 0)
+    }
+
+    /// The bevelled corner directions, in the order of the type's documentation.
+    pub fn directions(self) -> impl Iterator<Item = (i8, i8)> {
+        DIRECTIONS
+            .into_iter()
+            .enumerate()
+            .filter(move |&(bit, _)| self.0 & (1 << bit) != 0)
+            .map(|(_, dir)| dir)
+    }
+
+    /// The bevels of cell `cell` (grid cells) whose corners this set holds, in the order of the
+    /// type's documentation.
+    pub fn bevels(self, cell: (u32, u32)) -> impl Iterator<Item = ConvexBevel> {
+        self.directions().map(move |dir| ConvexBevel { cell, dir })
+    }
+}
+
 /// The marching level of cell `(x, y)` for the cut rule: the cliff level of a plateau, `-1` for
 /// the void (the abyss, or any cell off the map), `None` for a ramp cell. Grid cells; `x` and `y`
 /// may lie off the map, which is the void.
@@ -192,6 +358,27 @@ impl GameMap {
             return None;
         }
         self.diagonal_cut_of_plateau(x, y)
+    }
+
+    /// The bevelled corners of cell `(x, y)` (grid cells; plan
+    /// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-1′): [`ConvexBevel::corners_of_block`]
+    /// on the 3x3 block around it, read through [`marching_level`]. Empty for a cell off the map.
+    ///
+    /// Evaluated on demand from the cells, with no summary: nothing in the simulation reads it
+    /// on a hot path yet (the clip that will is `WP4b` of that amendment).
+    #[must_use]
+    pub fn convex_bevels(&self, x: u32, y: u32) -> BevelCorners {
+        if x >= self.width() || y >= self.height() {
+            return BevelCorners::NONE;
+        }
+        let (cx, cy) = (i64::from(x), i64::from(y));
+        let mut block: BlockLevels = [[None; 3]; 3];
+        for (b, row) in (-1..=1).zip(block.iter_mut()) {
+            for (a, slot) in (-1..=1).zip(row.iter_mut()) {
+                *slot = marching_level(self, cx + a, cy + b);
+            }
+        }
+        ConvexBevel::corners_of_block(&block)
     }
 
     /// [`Self::diagonal_cut`] of a plateau cell `(x, y)` on the map above level 0: the
@@ -508,6 +695,195 @@ mod tests {
             }
         }
         out
+    }
+
+    /// One case of T-BV1: why, the block, a ramp cell if any, and the bevelled directions of the
+    /// centre cell `(1, 1)`.
+    type BevelCase = (
+        &'static str,
+        [[i8; 3]; 3],
+        Option<(u32, u32)>,
+        &'static [(i8, i8)],
+    );
+
+    /// T-BV1 (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3, A3.6): the convex bevel
+    /// follows its block, read through `GameMap::convex_bevels` and through
+    /// `ConvexBevel::corners_of_block` directly.
+    #[test]
+    fn the_bevel_follows_its_block() {
+        // Rows bottom to top; the centre (1, 1) is X, the corner (1, 1) of every case but the
+        // rotations has L1 = (2, 1), L2 = (1, 2) and K = (2, 2).
+        let lone_high = [[1, 1, 0], [1, 1, 0], [0, 0, 0]];
+        let saddle = [[1, 1, 0], [1, 1, 0], [0, 0, 1]];
+        let k_higher = [[1, 1, 0], [1, 1, 0], [0, 0, 2]];
+        let two_level = [[2, 2, 1], [2, 2, 1], [0, 0, 0]];
+        let pillar = [[0, 0, 0], [0, 1, 0], [0, 0, 0]];
+        let void_side = [[1, 1, -1], [1, 1, -1], [-1, -1, -1]];
+        let void_x = [[1, 1, 0], [1, -1, 0], [0, 0, 0]];
+        let low_backing = [[2, 2, 2], [2, 3, 0], [3, 0, 0]];
+        let all: &'static [(i8, i8)] = &DIRECTIONS;
+        let mut cases: Vec<BevelCase> = vec![
+            ("a lone-high corner", lone_high, None, &[(1, 1)]),
+            ("a saddle: K high", saddle, None, &[(1, 1)]),
+            ("K higher than X", k_higher, None, &[(1, 1)]),
+            (
+                "a two-level corner: X 2, L1 1, L2 0",
+                two_level,
+                None,
+                &[(1, 1)],
+            ),
+            ("a one-cell pillar: four bevels", pillar, None, all),
+            ("a void-side corner", void_side, None, &[(1, 1)]),
+            ("a void X", void_x, None, &[]),
+            ("a full cut's C", RUN_CELL, None, &[]),
+            (
+                "a cut whose backing is lower than X: the three other corners",
+                low_backing,
+                None,
+                &[(1, -1), (-1, 1), (-1, -1)],
+            ),
+        ];
+        for ramp in [(1, 1), (2, 1), (1, 2), (2, 2)] {
+            cases.push(("a ramp in the dual cell", lone_high, Some(ramp), &[]));
+        }
+        for ramp in [(0, 0), (1, 0), (2, 0), (0, 1), (0, 2)] {
+            cases.push((
+                "a ramp elsewhere in the block: the cut refused, the bevel kept",
+                RUN_CELL,
+                Some(ramp),
+                &[(1, 1)],
+            ));
+        }
+        let mut failures = Vec::new();
+        for (why, levels, ramp, expected) in &cases {
+            let map = block_map(*levels, *ramp);
+            let got: Vec<(i8, i8)> = map.convex_bevels(1, 1).directions().collect();
+            if got != *expected {
+                failures.push(format!(
+                    "{why} (ramp {ramp:?}): bevels {got:?}, expected {expected:?}"
+                ));
+            }
+        }
+        // The control of the ramp cases: the same blocks without a ramp.
+        if !block_map(lone_high, None)
+            .convex_bevels(1, 1)
+            .contains((1, 1))
+        {
+            failures.push("the lone-high corner without a ramp: expected a bevel".to_owned());
+        }
+        if block_map(RUN_CELL, None).diagonal_cut(1, 1).is_none() {
+            failures.push("premise: the run cell without a ramp is cut".to_owned());
+        }
+        // All four directions: the lone-high corner turned a quarter at a time.
+        let mut levels = lone_high;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            levels = rotate(levels);
+            let bevels = block_map(levels, None).convex_bevels(1, 1);
+            if bevels.len() != 1 {
+                failures.push(format!(
+                    "rotated {levels:?}: {bevels:?}, expected one bevel"
+                ));
+            }
+            seen.extend(bevels.directions());
+        }
+        seen.sort_unstable();
+        let mut want = all.to_vec();
+        want.sort_unstable();
+        if seen != want {
+            failures.push(format!(
+                "the rotations bevel {seen:?}, expected every direction"
+            ));
+        }
+        // The map's query equals the block rule read directly.
+        for (why, levels, _, _) in cases.iter().filter(|case| case.2.is_none()) {
+            let block = levels.map(|row| row.map(Some));
+            let direct = ConvexBevel::corners_of_block(&block);
+            if direct != block_map(*levels, None).convex_bevels(1, 1) {
+                failures.push(format!(
+                    "{why}: corners_of_block {direct:?} differs from the map"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// T-BV1, the map: a flat map's four corner cells are bevelled towards the void off the map
+    /// and no other cell is; a cell off the map has no bevel.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a failed fixture is a failed test")]
+    fn a_flat_map_is_bevelled_at_its_four_corners() {
+        let map = GameMap::new(3, 3, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: 3x3 is a valid map size");
+        let mut bevels = Vec::new();
+        for y in 0..3 {
+            for x in 0..3 {
+                bevels.extend(map.convex_bevels(x, y).bevels((x, y)));
+            }
+        }
+        let corner = |cell: (u32, u32), dir: (i8, i8)| ConvexBevel { cell, dir };
+        assert_eq!(
+            bevels,
+            vec![
+                corner((0, 0), (-1, -1)),
+                corner((2, 0), (1, -1)),
+                corner((0, 2), (-1, 1)),
+                corner((2, 2), (1, 1)),
+            ]
+        );
+        assert_eq!(map.convex_bevels(3, 0), BevelCorners::NONE);
+    }
+
+    /// T-BV1, the side test: a point on the toe is not beyond it, one raw unit towards `C` is, one
+    /// raw unit back is not, in all four directions; `C` is beyond, the cell's centre is not.
+    #[test]
+    fn beyond_is_the_open_half_plane_past_the_toe() {
+        for dir in DIRECTIONS {
+            let bevel = ConvexBevel { cell: (5, 7), dir };
+            let (cx, cy) = bevel.corner();
+            assert_eq!(
+                bevel.corner(),
+                (5 + i64::from(dir.0 > 0), 7 + i64::from(dir.1 > 0))
+            );
+            assert_eq!(
+                bevel.foot_constant_doubled().rem_euclid(2),
+                1,
+                "{dir:?}: 2κ is odd"
+            );
+            // The midpoint B = C − (0, dy/2) of the edge X|L₁ lies on the toe.
+            let half = SimScalar::HALF.raw();
+            let on_toe = SimVec2::new(
+                SimScalar::from_raw(cx << 32),
+                SimScalar::from_raw((cy << 32) - i64::from(dir.1) * half),
+            );
+            let nudge = |steps: i64| {
+                SimVec2::new(
+                    SimScalar::from_raw(on_toe.x.raw() + steps * i64::from(dir.0)),
+                    on_toe.y,
+                )
+            };
+            assert!(!bevel.beyond(on_toe), "{dir:?}: the toe itself");
+            assert!(bevel.beyond(nudge(1)), "{dir:?}: one raw unit beyond");
+            assert!(!bevel.beyond(nudge(-1)), "{dir:?}: one raw unit behind");
+            let corner = SimVec2::new(SimScalar::from_raw(cx << 32), SimScalar::from_raw(cy << 32));
+            let centre = SimVec2::new(
+                SimScalar::from_num(5) + SimScalar::HALF,
+                SimScalar::from_num(7) + SimScalar::HALF,
+            );
+            assert!(bevel.beyond(corner), "{dir:?}: the corner C");
+            assert!(!bevel.beyond(centre), "{dir:?}: the cell's centre");
+        }
+    }
+
+    /// `BevelCorners` keeps four bits in the direction order and drops higher ones.
+    #[test]
+    fn bevel_corners_are_four_bits_in_direction_order() {
+        let set = BevelCorners::from_bits(0b1111_0101);
+        assert_eq!(set.bits(), 0b0101);
+        assert_eq!(set.len(), 2);
+        assert!(!set.is_empty() && BevelCorners::NONE.is_empty());
+        assert_eq!(set.directions().collect::<Vec<_>>(), vec![(1, 1), (-1, 1)]);
+        assert!(set.contains((1, 1)) && !set.contains((1, -1)) && !set.contains((0, 1)));
     }
 
     /// `marching_level` reads off-map cells and the abyss as the void and ramps as `None`.

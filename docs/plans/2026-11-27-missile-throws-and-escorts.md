@@ -838,3 +838,29 @@ its footprint, where no unit stands, so they keep the terrain-only rule and no d
 unit check at range 0 would leave one candidate point and refuse most of a death's Broodlings among units, which the
 answer does not ask for. Accepted as recorded in §14, Q0145's Resolution and the evidence; a death spawn authored with
 a range above 0 follows the new rule (test DS-16).
+
+## As built
+
+| Package | Commit | What landed |
+|---|---|---|
+| WP0 | `2188c413` | B-231 and B-235 restated (S1–S16); census (stop rule 9 holds; B-253 registered from it), probe and control (throw rows in matrix battles 12c, 19, 20 and 35 only; no Liberator analogue missile in any measured world), frozen close list (14, 26, 31, 33, 35, 38a, 38b), four-build baseline 8 of 8 at schema 62, throughput |
+| WP1 | `5140105d`, `baeb2610` | `MissilePhase::{throw, turn_rate}`, `ThrowSpec`, `AngleBand`, `ActiveProjectile::{frame, heading, throw_draw}`, validation; latent proof 8 of 8; schema 64 provisional, merged as **65** (`abd32b74`; 63 and 64 went to hangar commands and the transport load), goldens re-recorded and proved 8 of 8 |
+| WP2a | `faa1f722` | The Phoenix, Viking, Spine Crawler (short band) and Brood Lord analogue rows throw; T-11 to T-13; battles 20 and 35 moved by class T only, outcomes unchanged; +0.44 % instructions. Merged as `6c5bb163` with WP0 and WP1 |
+| WP2b | `2f2598a0` | The Liberator analogue draws its band per missile and turns back at 20.12° per tick; every flight lands within 21 ticks (T-9); no world moved |
+| WP3 | `c4c8c3e9`, `48497e9a`, `98f580ed` | The renderer event's `bend` and the bent travel; reviewed capture; C7 ratchet. Merged with WP2b as `15651bd1`; +0.0002 % instructions |
+| WP4 | — | **Outstanding.** The escorts drawn (B-235) wait on the escort's real Veo clip (Q0144 (b), Amendment 1) |
+| WP5 | `4ccf29cd`, `3b8af923` | Under Amendment 1 a simulation package: created units with placement enabled land clear of the units they collide with (Q0145 (c), B-236 fixed); battle 20 moved, winner unchanged; Amendment 2 records the death-spawn reading. Merged as `75006783` |
+| WP6 | `b9c55327`, the records commit | Held-out seeds (§7.3), the `salvo` bench row, B-231 fixed, cross-references (§13). With it, the data-only follow-up B-253 (`6d46c2c9`) |
+
+Deviations and findings:
+- **The held-out comparison's base.** §7.3 compares `main` with the final tree once. `main` had moved far beyond WP0's
+  tree by WP6 (other plans' packages), so a comparison with WP0's tree would mix their changes in. WP6 compares
+  instead the final `main` with a control built from it that removes every throw and turn rate from the catalog (the
+  mechanism latent, the plan's rows as before WP2a and WP2b): the plan's data is the only difference, which is what
+  §7.3 asks to confirm. WP5's placement is code, not data, and stays in both; WP5 measured it on its own.
+- **B-253's row is three phases, not one.** The census registered B-253 as the first phase's turn. The data's phase 1
+  sets only `Outro -1` and carries phase 0's turn on (S11's carry-over, as for the speeds), and phase 2's
+  `YawPitchRoll MAX` is instant, so the row authors those three phases with the speeds unchanged.
+- **The `salvo` row** names its squads by slug in the bench table (data, as a spell load's casters are), adds a
+  generic `squads` field to the benchmark, and reports the missiles in flight per measured tick.
+- WP4 remains: the plan's README row is `Partly done` until the escort clip exists.

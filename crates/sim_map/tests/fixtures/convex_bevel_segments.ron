@@ -1,0 +1,20 @@
+[
+    (
+        map: "bevel_fixture",
+        pairs: 374394,
+        connected: 187128,
+        digest: 18263623262165944079,
+    ),
+    (
+        map: "showcase_canyon",
+        pairs: 632833,
+        connected: 75661,
+        digest: 1177998209676687256,
+    ),
+    (
+        map: "default_arena",
+        pairs: 8323,
+        connected: 3362,
+        digest: 424202036003946095,
+    ),
+]

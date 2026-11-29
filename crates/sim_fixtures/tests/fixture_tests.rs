@@ -190,11 +190,13 @@ use std::path::PathBuf;
 /// left out at schema 66 a copy of the merged WP-I1 tree reproduces `6_997_287_039_720_618_011` on
 /// all four builds. Behaviour: none (no hangar unit appears in the sandbox). (67 is provisional,
 /// the next free at merge.)
-/// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP1/WP4/Amendment 5 (checksum schema
-/// 67 -> 68): each unit encodes `MovementMemory::side_pref` (`i16`, initially `0` at tick 0) after
-/// `side_left`; tick-0 spawn placement is unchanged, only schema 68 and the 2-byte `0_i16` per
-/// unit move the tick-0 digest from `17_655_688_719_100_597_720` to
-/// `17_450_054_272_570_191_268`.
+/// Re-recorded for plan 2026-11-05-sc2-deviation-fixes `WP8c` (checksum schema 67 -> 68): the splash
+/// shape gains the arc's tag; with the schema left at 67 a copy of the `WP8c` tree reproduces
+/// `17_655_688_719_100_597_720` on all four builds. Behaviour: none (no arc is authored yet). (68 is
+/// provisional, the next free at merge.)
+/// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP9 / Amendment 6 (checksum schema
+/// 68 -> 69, on merging `main`'s 68): each unit encodes `MovementMemory::side_pref` (`i16`,
+/// initially `0` at tick 0) after `side_left`; tick-0 spawn placement is unchanged.
 const DEFAULT_SANDBOX_CHECKSUM: u64 = 17_450_054_272_570_191_268;
 
 fn shipped_catalog_dir() -> PathBuf {
