@@ -9,7 +9,7 @@
 // a mark darkens the ground, its shadows included, and never lightens it (WP8 review 2); the
 // other pipeline draws every other decal.
 #import bevy_render::view::View
-#import space_scuffle::effects::common::{
+#import "shaders/effects/common.wgsl"::{
     DecalInstance, ramp_lookup, erosion_step, breakup_order, self_shade, noise_sample, clip_fade,
     derivative_mip_level, flipbook_sample, premultiply, darkening_factor, NOWHERE,
 }

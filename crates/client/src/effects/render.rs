@@ -119,14 +119,15 @@ pub const MAX_CARD_RUNS: usize = 64;
 const CARD_VERTICES: u32 = 6;
 /// Vertices of one decal box (twelve triangles).
 const DECAL_VERTICES: u32 = 36;
+// The four shaders below import `shaders/effects/common.wgsl` by asset path, so each one's
+// loader loads and holds the import and the pipeline cache holds a pipeline back until it is
+// there (B-256); a named import would not be waited for.
 /// Shader of the cards.
 const CARD_SHADER: &str = "shaders/effects/sprite.wgsl";
 /// Shader of the decals.
 const DECAL_SHADER: &str = "shaders/effects/decal.wgsl";
 /// Distortion shader, below the assets root.
 const DISTORTION_SHADER: &str = "shaders/effects/distortion.wgsl";
-/// Shared import of both.
-const COMMON_SHADER: &str = "shaders/effects/common.wgsl";
 /// Decal aging compute shader, below the assets root.
 const DECAL_AGE_SHADER: &str = "shaders/effects/decal_age.wgsl";
 /// Threads per workgroup of the aging entry points (`decal_age.wgsl`'s `WORKGROUP`).
@@ -1201,8 +1202,6 @@ struct EffectPipeline {
     decal_shader: Handle<Shader>,
     /// Distortion shader.
     distortion_shader: Handle<Shader>,
-    /// The shared import, held so the composer keeps it.
-    _common_shader: Handle<Shader>,
 }
 
 impl FromWorld for EffectPipeline {
@@ -1257,7 +1256,6 @@ impl FromWorld for EffectPipeline {
             card_shader: assets.load(CARD_SHADER),
             decal_shader: assets.load(DECAL_SHADER),
             distortion_shader: assets.load(DISTORTION_SHADER),
-            _common_shader: assets.load(COMMON_SHADER),
         }
     }
 }
