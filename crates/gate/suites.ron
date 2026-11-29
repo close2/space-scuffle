@@ -127,8 +127,8 @@ SuiteCatalog(
             "crates/client/src/{battle_hud/**,battle_pipeline/fog.rs,bubble_shader.rs,effects/catalog/**}",
             "assets/catalog/effects.ron",
         ]),
-        // The minimap on the real shader (plan 2026-12-01-minimap G-1 to G-6): children that read
-        // the minimap texture back and shoot the window. Four parents, each a whole skirmish
+        // The minimap on the real shader (plan 2026-12-01-minimap G-1 to G-7, M-B2): children that
+        // read the minimap texture back and shoot the window. Seven parents, each a whole skirmish
         // client in its child: on lavapipe (CI) four threads ran four clients at once and lost the
         // 16 GB runner (run 45994749351, 2.6 GB left and falling); one thread, as for the status
         // looks.
