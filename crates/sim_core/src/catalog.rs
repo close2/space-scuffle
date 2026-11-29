@@ -26,16 +26,18 @@ use sim_map::MAX_SIGHT_RADIUS_CELLS;
 use sim_types::{
     default_projectile_lifetime_ticks, AbilitySpec, AllowedMovement, AngleBand, AnimState,
     ArchetypeCapabilities, ArmorClassId, AttackCommand, AttackDashSpec, AttackVisibility,
-    Attribute, AttributeBonuses, AttributeFlags, AutoRallySpec, BarrierSpec, CollisionClass,
-    DeathSpawnSpec, FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn,
-    MagazineLaunch, MissileMover, MissilePhase, MissileValidation, MoverType, OverclockSpec,
-    PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior, ResourceKind,
-    ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder,
-    SplashArc, SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin,
-    SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, ThrowSpec,
-    TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    Attribute, AttributeBonuses, AttributeFlags, AutoRallySpec, BarrierSpec, BounceSpec,
+    BounceStep, CollisionClass, DeathSpawnSpec, FactionId, FootprintShape, HangarDeath, HangarSpec,
+    HarvesterSpec, ImpactSpawn, MagazineLaunch, MissileMover, MissilePhase, MissileValidation,
+    MoverType, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
+    ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
+    SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
+    SplashLineAxis, SplashLineOrigin, SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec,
+    StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
+    WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
+mod bounce_validation;
 mod collision_classes;
 mod effects;
 mod factions;
@@ -985,6 +987,7 @@ impl UnitCatalog {
         self.validate_hangar_members()?;
         self.validate_impact_spawns()?;
         self.validate_strafes()?;
+        self.validate_bounces()?;
         self.validate_death_spawns()
     }
 
@@ -1804,6 +1807,51 @@ struct WeaponSpecDef {
     /// `2026-12-03-movement-work-on-solver` D-S1); omitted, none: the unit stands in range.
     #[serde(default)]
     pub(crate) strafe: Option<StrafeDef>,
+    /// The bounce chain the weapon's missile starts where it lands (plan
+    /// `2026-11-05-sc2-deviation-fixes` WP8d, B-20); omitted, none: the missile ends where it
+    /// lands.
+    #[serde(default)]
+    pub(crate) bounce: Option<BounceDef>,
+}
+
+/// An authored bounce chain (plan `2026-11-05-sc2-deviation-fixes` WP8d): the search radius in
+/// world units and each bounce's damage, converted to [`BounceSpec`] in fixed point
+/// (`SimScalar::from_f32_lossy`, as every authored value). Unknown fields are refused; the
+/// values and the weapon they sit on are validated on the loaded catalog.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BounceDef {
+    /// Radius of each bounce's search around the landing point (`AreaArray Radius`).
+    pub(crate) search_radius: f32,
+    /// The bounces in order.
+    pub(crate) steps: Vec<BounceStepDef>,
+}
+
+/// An authored bounce: its damage and its damage per upgrade level.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BounceStepDef {
+    /// Damage of the bounce's strike (`Amount`).
+    pub(crate) damage: f32,
+    /// Damage gained per level of the weapon's class.
+    pub(crate) upgrade_per_level: f32,
+}
+
+impl BounceDef {
+    /// The chain in fixed point.
+    fn to_spec(&self) -> BounceSpec {
+        BounceSpec {
+            search_radius: SimScalar::from_f32_lossy(self.search_radius),
+            steps: self
+                .steps
+                .iter()
+                .map(|step| BounceStep {
+                    damage: SimScalar::from_f32_lossy(step.damage),
+                    upgrade_per_level: SimScalar::from_f32_lossy(step.upgrade_per_level),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// An authored strafe (plan `2026-12-03-movement-work-on-solver` D-S1): `StarCraft` II's
@@ -2348,6 +2396,7 @@ impl UnitArchetypeDef {
             magazine_launch: w.magazine_launch,
             impact_spawn,
             strafe: w.strafe.map(StrafeDef::to_spec),
+            bounce: w.bounce.as_ref().map(BounceDef::to_spec),
         })
     }
 

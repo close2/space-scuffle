@@ -79,6 +79,7 @@ fn weapon(damage: i32, period: u16) -> WeaponSpec {
         magazine_launch: None,
         impact_spawn: None,
         strafe: None,
+        bounce: None,
     }
 }
 

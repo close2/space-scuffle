@@ -317,6 +317,12 @@ pub struct ActiveProjectile {
     /// The direction drawn at the release for its mover's banded throw phase, if it has one
     /// (plan `2026-11-27-missile-throws-and-escorts` D-3).
     pub throw_draw: Option<ThrowDraw>,
+    /// The units a bounce chain's missiles were aimed at, in launch order, this missile's own
+    /// target last (plan `2026-11-05-sc2-deviation-fixes` WP8d, B-20): its length less one is
+    /// the step this missile flies (0 for the weapon's own missile), and the chain's searches
+    /// never choose a unit in it (`ExcludeArray Target` and `Outer`). Empty for a missile whose
+    /// weapon does not bounce.
+    pub chain: Vec<EntityId>,
 }
 
 /// The direction one missile's banded throw phase flies, drawn once at its release from the

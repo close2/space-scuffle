@@ -686,6 +686,54 @@ pub struct WeaponSpec {
     /// only on a weapon of an air unit.
     #[serde(default)]
     pub strafe: Option<StrafeSpec>,
+    /// The chain of further missiles this weapon's missile starts where it lands: `StarCraft`
+    /// II's `CEffectEnumArea` of one unit run by the missile's impact set, launching the next
+    /// missile of the chain (the Mutalisk's `GlaiveWurm`; plan `2026-11-05-sc2-deviation-fixes`
+    /// WP8d, B-20). `None`, the default, for every weapon whose missile ends where it lands.
+    /// Catalog validation allows it only on a missile weapon with a constant speed and no area,
+    /// impact spawn or launch channel.
+    #[serde(default)]
+    pub bounce: Option<BounceSpec>,
+}
+
+/// Most bounces one chain may make, which bounds the units a chain remembers (plan
+/// `2026-11-05-sc2-deviation-fixes` WP8d). The 5.0.14 glaive makes two.
+pub const MAX_BOUNCE_STEPS: usize = 8;
+
+/// A weapon missile's bounce chain (plan `2026-11-05-sc2-deviation-fixes` WP8d, B-20): the
+/// Mutalisk's `GlaiveWurmS1` and `GlaiveWurmS2` sets (`liberty` EffectData:2189–2226), each a
+/// damage effect on the struck unit and a `CEffectEnumArea` of `MaxCount 1` that launches the
+/// next missile.
+///
+/// Where a missile of the chain lands, on its target or, its target lost, on the point it flew
+/// to, it searches `search_radius` world units around that point for one enemy the weapon's
+/// filters admit (seen, targetable, its attributes in the weapon's target flags, on any plane
+/// and any cliff level), never one the chain was already aimed at (`ExcludeArray Target` and
+/// `Outer`), reaching a unit whose edge lies within the radius (owner answer Q0063). The nearest
+/// by that edge distance, then the lowest `EntityId`, is chosen (the data leave the order of an
+/// unsorted search unstated; plan Amendment 29 D-8d-1). The next missile leaves the landing point
+/// at once, flies the weapon's `projectile_speed` and strikes once with its step's damage. The
+/// chain ends after the last step or when the search finds nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BounceSpec {
+    /// Radius of each bounce's search around the landing point, world units (`AreaArray
+    /// Radius`), in `(0, 16]`.
+    pub search_radius: SimScalar,
+    /// The bounces in order, 1 to [`MAX_BOUNCE_STEPS`]: step `k` (from 0) is the missile
+    /// launched by the `k + 1`-th landing of the chain.
+    pub steps: Vec<BounceStep>,
+}
+
+/// One bounce of a chain: its own damage effect (`GlaiveWurmU2`, `GlaiveWurmU3`), which takes
+/// the struck unit's armour like any strike and carries no attribute bonus, unit stat bonus or
+/// weapon-hit effect of the weapon's own strike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BounceStep {
+    /// Damage of the bounce's one strike before armour and upgrades (`Amount`), at least 0.
+    pub damage: SimScalar,
+    /// Damage the bounce gains per level of the weapon's class (`UpgradeData`
+    /// `Effect,<damage>,Amount`), at least 0.
+    pub upgrade_per_level: SimScalar,
 }
 
 /// How a strafing weapon's unit flies its passes (plan `2026-12-03-movement-work-on-solver`
@@ -1345,6 +1393,7 @@ mod tests {
             magazine_launch: None,
             impact_spawn: None,
             strafe: None,
+            bounce: None,
         }
     }
 
