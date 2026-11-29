@@ -1649,6 +1649,7 @@ mod tests {
         let proj = CombatEventVisual::ProjectileVisual {
             pos: [2.0, 5.0, 1.7],
             vel: [9.0 - 2.0, 0.0, 0.0],
+            bend: None,
             owner: PlayerId(0),
             duration_secs: Some(1.0),
             source: EffectSource {
