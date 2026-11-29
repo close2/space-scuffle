@@ -197,7 +197,7 @@ use std::path::PathBuf;
 /// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP9 / Amendment 6 (checksum schema
 /// 68 -> 69, on merging `main`'s 68): each unit encodes `MovementMemory::side_pref` (`i16`,
 /// initially `0` at tick 0) after `side_left`; tick-0 spawn placement is unchanged.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 17_450_054_272_570_191_268;
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 14_080_881_444_822_235_362;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

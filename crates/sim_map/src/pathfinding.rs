@@ -609,6 +609,20 @@ impl Pathfinder {
         start: SimVec2,
         goal: SimVec2,
     ) -> bool {
+        // PERFORMANCE RATIONALE:
+        // Why: Engagement-ring slot probing (`disc_fits_at`) calls `segment_is_passable` with
+        //      `start == goal` up to 24 times per ringed target; scanning a cell box on every
+        //      point probe repeats work already answered by the 1-byte clearance transform.
+        // What: When `start == goal` and the request knows the whole map, return `true` in O(1)
+        //       whenever `is_clear_within` proves zero blocking edges within `request.radius`.
+        // Trade-off: One branch and table read before `navmesh::search::segment_is_passable`;
+        //            `false` falls through to the exact mesh query, keeping behaviour identical.
+        let all_known = request.vision.is_none()
+            && request.known_structures.is_none()
+            && !request.block_unexplored_ramps;
+        if start == goal && all_known && self.is_clear_within(map, start, request.radius) {
+            return true;
+        }
         self.navmesh.as_ref().is_some_and(|mesh| {
             navmesh::search::segment_is_passable(
                 mesh,

@@ -36,8 +36,9 @@ use crate::movement::math::{
 use crate::movement::tuning::{
     SOLVER_HEAVY_PUSHER_SHARE, SOLVER_HELD_BY_ENEMY_MAX_L1, SOLVER_HORIZON_CROWD_ITERATIONS,
     SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS, SOLVER_IDLE_YIELDER_SHARE, SOLVER_LATERAL_IMPULSE_CAP,
-    SOLVER_LATERAL_OVERLAP_GAIN, SOLVER_LATERAL_PARTING_ITERATIONS, SOLVER_LATERAL_TIE_EPS,
-    SOLVER_LIGHT_YIELDER_SHARE, SOLVER_MOVER_IDLE_SHARE, SOLVER_STEP_RADIUS_CAP,
+    SOLVER_LATERAL_OVERLAP_GAIN, SOLVER_LATERAL_PARTING_ITERATIONS, SOLVER_LATERAL_PINCH_CONE,
+    SOLVER_LATERAL_TIE_EPS, SOLVER_LIGHT_YIELDER_SHARE, SOLVER_MOVER_IDLE_SHARE,
+    SOLVER_STEP_RADIUS_CAP,
 };
 use sim_types::{EntityId, SimScalar, SimVec2};
 
@@ -290,11 +291,17 @@ fn lateral_parting_impulse(
         Err(_) => direction(yielder.position, mover.position)?,
     };
     let side = checked_dot(rel_dir, perp)?;
-    // Unidirectional tie-break on `yielder.id` alone (`WP6` `T1` fix): consecutive movers in a
-    // column meeting the same dead-centre idle ally part it consistently to one side.
-    let flip = if side < -SOLVER_LATERAL_TIE_EPS {
+    // Unidirectional tie-break on `yielder.id` alone (`WP6` `T1` fix & `WP9` anti-pinch cone):
+    // consecutive or straddling movers approaching an idle ally from behind (`dot(rel_dir, v_hat) > 0`)
+    // part it consistently to one side instead of cancelling `±y` impulses to zero.
+    let tie_cone = if checked_dot(rel_dir, v_hat)? > SimScalar::ZERO {
+        SOLVER_LATERAL_PINCH_CONE
+    } else {
+        SOLVER_LATERAL_TIE_EPS
+    };
+    let flip = if side < -tie_cone {
         true
-    } else if side <= SOLVER_LATERAL_TIE_EPS {
+    } else if side <= tie_cone {
         yielder.id.0 & 1 == 1
     } else {
         false
@@ -312,10 +319,15 @@ pub(super) fn clamped_body_step_and_enemy(
     acc: WideAccum,
     enemy_acc: (i128, i128),
     radius: SimScalar,
+    air: bool,
 ) -> Result<(SimVec2, SimVec2), MovementMathError> {
     let c = i128::from(acc.count.max(1));
-    let denom = (95 * c).max(100);
-    let numer = 125_i128.min(denom);
+    let (numer, denom) = if air {
+        (1_i128, 2 * c)
+    } else {
+        let d = (95 * c).max(100);
+        (125_i128.min(d), d)
+    };
     let to_i64 = |val: i128| -> Result<i64, MovementMathError> {
         let scaled = val * numer;
         if let (Ok(s64), Ok(d64)) = (i64::try_from(scaled), i64::try_from(denom)) {
@@ -1229,6 +1241,51 @@ mod tests {
             let d_tgt = distance(solver.bodies[idx].position, solver.bodies[0].position)?;
             assert!(d_tgt <= ring.max, "stayed inside weapon band: {d_tgt:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn straddling_movers_part_idle_ally_unidirectionally_via_rear_pinch_cone(
+    ) -> Result<(), MovementMathError> {
+        // Two straddling eastbound movers at `(9.0, 9.65)` and `(9.0, 10.35)` (`±0.35` off
+        // `y = 10.0`, within `SOLVER_LATERAL_PINCH_CONE = 0.50`) nudge `yielder` consistently to
+        // the same side (`yielder.id` parity) instead of cancelling `±y` to zero.
+        let yielder_even = make_body(
+            (10, 0, 10),
+            (false, false, true),
+            (pt(10, 1, 10, 1), pt(10, 1, 10, 1)),
+            s(5, 8),
+        );
+        let yielder_odd = make_body(
+            (11, 0, 10),
+            (false, false, true),
+            (pt(10, 1, 10, 1), pt(10, 1, 10, 1)),
+            s(5, 8),
+        );
+        let mover_south = make_body(
+            (2, 0, 10),
+            (false, false, false),
+            (pt(90, 10, 965, 100), pt(92, 10, 965, 100)),
+            s(3, 8),
+        );
+        let mover_north = make_body(
+            (3, 0, 10),
+            (false, false, false),
+            (pt(90, 10, 1035, 100), pt(92, 10, 1035, 100)),
+            s(3, 8),
+        );
+        let step = pt(2, 10, 0, 1);
+        let imp_s_even =
+            lateral_parting_impulse(&mover_south, &yielder_even, step, s(2, 10), s(1, 5))?;
+        let imp_n_even =
+            lateral_parting_impulse(&mover_north, &yielder_even, step, s(2, 10), s(1, 5))?;
+        assert!(imp_s_even.y > SimScalar::ZERO && imp_n_even.y > SimScalar::ZERO);
+
+        let imp_s_odd =
+            lateral_parting_impulse(&mover_south, &yielder_odd, step, s(2, 10), s(1, 5))?;
+        let imp_n_odd =
+            lateral_parting_impulse(&mover_north, &yielder_odd, step, s(2, 10), s(1, 5))?;
+        assert!(imp_s_odd.y < SimScalar::ZERO && imp_n_odd.y < SimScalar::ZERO);
         Ok(())
     }
 }

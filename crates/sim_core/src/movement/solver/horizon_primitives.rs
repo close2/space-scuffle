@@ -162,8 +162,13 @@ impl ContactSolver {
         let mut longest = 0_i128;
         for (b, walk) in self.bodies.iter().zip(&self.walks) {
             if !b.ghost && !b.party.fixed {
-                if let Ok(step) = walk.step() {
-                    longest = longest.max(l1_raw(step));
+                match walk.step() {
+                    Ok(step) => longest = longest.max(l1_raw(step)),
+                    Err(source) => report(MovementInvariant::Arithmetic {
+                        entity: b.id,
+                        operation: "contact solver committed walk",
+                        source,
+                    }),
                 }
             }
         }
@@ -185,10 +190,12 @@ impl ContactSolver {
         self.rebuild_horizon_pairs((map_size, settings), extra, true, connected, report);
         self.planned.clear();
         for (body, walk) in self.bodies.iter().zip(&self.walks) {
-            let step = walk.step();
-            let still = step.is_ok_and(|step| step == SimVec2::ZERO);
-            self.planned
-                .push((!body.ghost && !body.party.fixed && !still).then_some(step));
+            let Ok(step) = walk.step() else {
+                self.planned.push(None);
+                continue;
+            };
+            let active = !body.ghost && !body.party.fixed && step != SimVec2::ZERO;
+            self.planned.push(active.then_some(Ok(step)));
         }
         if !self.enemy_pairs.is_empty() {
             self.bound_enemy_steps(report);
@@ -202,18 +209,21 @@ impl ContactSolver {
             .enumerate()
         {
             let bounded = match *planned {
-                Some(Ok(step)) if walk.step().is_ok_and(|whole| whole != step) => step,
+                Some(Ok(step)) if walk.step().ok() != Some(step) => step,
                 _ => {
                     body.position = walk.committed;
                     continue;
                 }
             };
-            let target = checked_vec_add(walk.from, bounded);
-            let next = target.and_then(|target| terrain(body, target));
-            match next {
-                Ok(Some(next))
-                    if Some(next) != target.ok()
-                        && closes_too_far(limits, slot, body.position, next) => {}
+            let step_res = checked_vec_add(walk.from, bounded).and_then(|target| {
+                let next = terrain(body, target)?;
+                let over = match next {
+                    Some(pos) if pos != target => closes_too_far(limits, slot, body.position, pos)?,
+                    _ => false,
+                };
+                Ok(next.filter(|_| !over))
+            });
+            match step_res {
                 Ok(Some(next)) => body.position = next,
                 Ok(None) => {}
                 Err(source) => report(MovementInvariant::Arithmetic {
@@ -438,10 +448,26 @@ impl ContactSolver {
             let at = self.centres[slot];
             walk.map_or([at; 3], |w| [at, w.from, w.committed])
         });
-        let admitted = |next: SimVec2| {
-            (Some(next) == attempted || !closes_too_far(&self.limits, slot, from, next))
+        let too_far = match next {
+            Some(pos) if Some(pos) != attempted => {
+                match closes_too_far(&self.limits, slot, from, pos) {
+                    Ok(v) => v,
+                    Err(source) => {
+                        report(MovementInvariant::Arithmetic {
+                            entity: body.id,
+                            operation: "contact solver terrain step",
+                            source,
+                        });
+                        true
+                    }
+                }
+            }
+            _ => false,
+        };
+        let admitted = |pos: SimVec2| {
+            !too_far
                 && ring.zip(centres).is_none_or(|(ring, centres)| {
-                    centres.iter().all(|&c| band_admits(from, next, c, ring))
+                    centres.iter().all(|&c| band_admits(from, pos, c, ring))
                 })
         };
         match next {
@@ -455,9 +481,17 @@ impl ContactSolver {
         }
         let wanted = self.wanted.get(slot).copied().unwrap_or_default();
         if ring.is_some() && wanted != SimVec2::ZERO {
-            let pinned = checked_vec_add(from, wanted).map_or(true, |whole| {
-                refused_by_terrain(from, Some(whole), Some(body.position))
-            });
+            let pinned = match checked_vec_add(from, wanted) {
+                Ok(whole) => refused_by_terrain(from, Some(whole), Some(body.position)),
+                Err(source) => {
+                    report(MovementInvariant::Arithmetic {
+                        entity: body.id,
+                        operation: "contact solver terrain step",
+                        source,
+                    });
+                    true
+                }
+            };
             if pinned != self.pinned[slot] {
                 self.pinned[slot] = pinned;
                 last.moves = last.moves.wrapping_add(1);
@@ -534,14 +568,18 @@ impl ContactSolver {
             let Some(step) = *planned else {
                 continue;
             };
-            let target = step.and_then(|step| checked_vec_add(body.position, step));
-            match target.and_then(|target| Ok((target, terrain(body, target)?))) {
-                Ok((target, Some(next)))
-                    if next == target || !closes_too_far(limits, slot, body.position, next) =>
-                {
-                    body.position = next;
-                }
-                Ok(_) => {}
+            let step_res = step.and_then(|step| {
+                let target = checked_vec_add(body.position, step)?;
+                let next = terrain(body, target)?;
+                let over = match next {
+                    Some(pos) if pos != target => closes_too_far(limits, slot, body.position, pos)?,
+                    _ => false,
+                };
+                Ok(next.filter(|_| !over))
+            });
+            match step_res {
+                Ok(Some(next)) => body.position = next,
+                Ok(None) => {}
                 Err(source) => report(MovementInvariant::Arithmetic {
                     entity: body.id,
                     operation: "contact solver band restore",
@@ -718,22 +756,26 @@ fn band_scale(
 }
 
 /// Whether moving `slot` from `from` to `to` closes on any enemy in `limits` past its allowance.
-pub(super) fn closes_too_far(limits: &[Limit], slot: usize, from: SimVec2, to: SimVec2) -> bool {
-    let Ok(step) = checked_vec_sub(to, from) else {
-        return true;
-    };
-    limits.iter().any(|limit| {
+pub(super) fn closes_too_far(
+    limits: &[Limit],
+    slot: usize,
+    from: SimVec2,
+    to: SimVec2,
+) -> Result<bool, MovementMathError> {
+    let step = checked_vec_sub(to, from)?;
+    for limit in limits {
         let (toward, allow) = if limit.a as usize == slot {
-            (Ok(limit.toward_b), limit.allow_a)
+            (limit.toward_b, limit.allow_a)
         } else if limit.b as usize == slot {
-            (checked_vec_neg(limit.toward_b), limit.allow_b)
+            (checked_vec_neg(limit.toward_b)?, limit.allow_b)
         } else {
-            return false;
+            continue;
         };
-        toward
-            .and_then(|toward| checked_dot(step, toward))
-            .map_or(true, |closing| closing > allow)
-    })
+        if checked_dot(step, toward)? > allow {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether `projected` neither lengthens `step` nor reverses against it beyond [`CONTRACTION_SLACK`].
@@ -870,4 +912,257 @@ pub(super) fn enemy_weights(
         .map(SimScalar::from_raw)
         .ok_or(MovementMathError::Unrepresentable)?;
     Ok((weight_a, one.saturating_sub(weight_a)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::movement::math::distance;
+    use crate::movement::solver::{BodyStep, ContactParty};
+    use crate::movement::{MotionPolicy, MovementLayer};
+    use sim_types::{CollisionClass, EntityId, PlayerId};
+
+    fn s(num: i32, den: i32) -> SimScalar {
+        SimScalar::from_i32(num) / SimScalar::from_i32(den)
+    }
+
+    fn pt(x_num: i32, x_den: i32, y_num: i32, y_den: i32) -> SimVec2 {
+        SimVec2::new(s(x_num, x_den), s(y_num, y_den))
+    }
+
+    fn test_settings() -> SolverSettings {
+        SolverSettings {
+            iterations: 12,
+            crowd_iterations: 12,
+            dead_band_permille: 10,
+            moving_overlap_permille: 50,
+            moving_friends_push: true,
+        }
+    }
+
+    fn make_body(
+        (id, owner): (u32, u8),
+        (holding, engaged): (bool, bool),
+        (start, position): (SimVec2, SimVec2),
+        radius: SimScalar,
+    ) -> SolverBody {
+        SolverBody {
+            id: EntityId(id),
+            party: ContactParty {
+                owner: PlayerId(owner),
+                push_priority: 10,
+                fixed: false,
+                holding,
+                engaged,
+                idle: false,
+                moving: position != start,
+                nudge: None,
+            },
+            policy: MotionPolicy {
+                layer: MovementLayer::Ground,
+                radius,
+                terrain: radius,
+                class: CollisionClass::GROUND,
+            },
+            start,
+            position,
+            ghost: false,
+        }
+    }
+
+    #[test]
+    fn walk_step_and_place_committed_bound_closing_against_stationary_enemy(
+    ) -> Result<(), MovementMathError> {
+        let mut solver = ContactSolver::default();
+        let walker_from = pt(35, 4, 10, 1);
+        let walker_committed = pt(38, 4, 10, 1);
+        let enemy_pos = pt(10, 1, 10, 1);
+        let walk = Walk {
+            from: walker_from,
+            committed: walker_committed,
+        };
+        assert_eq!(walk.step()?, pt(3, 4, 0, 1));
+
+        solver.bodies.push(make_body(
+            (1, 0),
+            (false, false),
+            (walker_from, walker_committed),
+            s(1, 2),
+        ));
+        solver.bodies.push(make_body(
+            (2, 1),
+            (false, false),
+            (enemy_pos, enemy_pos),
+            s(1, 2),
+        ));
+        solver.walks = vec![
+            walk,
+            Walk {
+                from: enemy_pos,
+                committed: enemy_pos,
+            },
+        ];
+        solver.steps = vec![BodyStep::default(); 2];
+        let mut faults = Vec::new();
+        solver.place_committed(
+            ((24, 24), test_settings()),
+            &mut |_, _| true,
+            &mut |_, target| Ok(Some(target)),
+            &mut |f| faults.push(f),
+        );
+        assert!(faults.is_empty(), "{faults:?}");
+        assert_eq!(solver.bodies[1].position, enemy_pos);
+        let sep = distance(solver.bodies[0].position, enemy_pos)?;
+        assert!(
+            sep >= SimScalar::ONE - SimScalar::from_raw(32) && sep <= s(101, 100),
+            "bounded right at contact gap: {sep:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn bound_enemy_steps_scales_simultaneous_multi_enemy_guards() -> Result<(), MovementMathError> {
+        let mut solver = ContactSolver::default();
+        let start = pt(10, 1, 10, 1);
+        let e1 = pt(111, 10, 106, 10);
+        let e2 = pt(111, 10, 94, 10);
+        solver
+            .bodies
+            .push(make_body((1, 0), (false, false), (start, start), s(1, 2)));
+        solver
+            .bodies
+            .push(make_body((2, 1), (true, false), (e1, e1), s(1, 2)));
+        solver
+            .bodies
+            .push(make_body((3, 1), (true, false), (e2, e2), s(1, 2)));
+        solver.walks = vec![
+            Walk {
+                from: start,
+                committed: pt(108, 10, 10, 1),
+            },
+            Walk {
+                from: e1,
+                committed: e1,
+            },
+            Walk {
+                from: e2,
+                committed: e2,
+            },
+        ];
+        let mut faults = Vec::new();
+        solver.rebuild_horizon_pairs(
+            ((24, 24), test_settings()),
+            SimScalar::ONE,
+            true,
+            &mut |_, _| true,
+            &mut |f| faults.push(f),
+        );
+        solver.planned = vec![Some(Ok(pt(8, 10, 0, 1))), None, None];
+        solver.bound_enemy_steps(&mut |f| faults.push(f));
+        assert!(faults.is_empty(), "{faults:?}");
+        let bounded = planned_step(solver.planned[0]);
+        let next = checked_vec_add(start, bounded)?;
+        assert!(!closes_too_far(&solver.limits, 0, start, next)?);
+        Ok(())
+    }
+
+    #[test]
+    fn ring_step_in_band_band_admits_and_keep_bands_preserve_weapon_ring(
+    ) -> Result<(), MovementMathError> {
+        let centre = pt(10, 1, 10, 1);
+        let from = pt(17, 2, 10, 1);
+        let curved = ring_step(from, pt(0, 1, 1, 1), centre)?;
+        let end = checked_vec_add(from, curved)?;
+        let r_after = distance(end, centre)?;
+        assert!(r_after <= s(151, 100) && r_after >= s(149, 100));
+
+        let ring = Ring {
+            target: 0,
+            min: s(1, 1),
+            max: s(2, 1),
+        };
+        assert!(in_band(from, centre, ring));
+        assert!(!in_band(pt(7, 1, 10, 1), centre, ring));
+        assert!(band_admits(from, end, centre, ring));
+        assert!(!band_admits(from, pt(75, 10, 10, 1), centre, ring));
+
+        let mut solver = ContactSolver::default();
+        solver
+            .bodies
+            .push(make_body((1, 1), (true, false), (centre, centre), s(1, 2)));
+        solver
+            .bodies
+            .push(make_body((2, 0), (false, true), (from, from), s(1, 2)));
+        solver.rings = vec![None, Some(ring)];
+        solver.walks = vec![
+            Walk {
+                from: centre,
+                committed: centre,
+            },
+            Walk {
+                from,
+                committed: from,
+            },
+        ];
+        solver.planned = vec![None, Some(Ok(pt(-3, 4, 0, 1)))];
+        let mut faults = Vec::new();
+        solver.keep_bands(&mut |f| faults.push(f));
+        assert!(faults.is_empty(), "{faults:?}");
+        let kept = checked_vec_add(from, planned_step(solver.planned[1]))?;
+        assert!(in_band(kept, centre, ring));
+        Ok(())
+    }
+
+    #[test]
+    fn restore_bands_pulls_displaced_attacker_back_into_band() {
+        let mut solver = ContactSolver::default();
+        let centre = pt(10, 1, 10, 1);
+        let committed = pt(82, 10, 10, 1);
+        let pushed_out = pt(75, 10, 10, 1);
+        let ring = Ring {
+            target: 0,
+            min: SimScalar::ZERO,
+            max: s(2, 1),
+        };
+        solver
+            .bodies
+            .push(make_body((1, 1), (true, false), (centre, centre), s(1, 2)));
+        solver.bodies.push(make_body(
+            (2, 0),
+            (false, true),
+            (committed, pushed_out),
+            s(1, 2),
+        ));
+        solver.rings = vec![None, Some(ring)];
+        solver.walks = vec![
+            Walk {
+                from: centre,
+                committed: centre,
+            },
+            Walk {
+                from: committed,
+                committed,
+            },
+        ];
+        let mut done = SolveReport::default();
+        let mut faults = Vec::new();
+        solver.rebuild_horizon_pairs(
+            ((24, 24), test_settings()),
+            SimScalar::ZERO,
+            true,
+            &mut |_, _| true,
+            &mut |f| faults.push(f),
+        );
+        solver.restore_bands(
+            ((24, 24), test_settings(), &mut done),
+            (&mut |_, _| true, &mut |_, target| Ok(Some(target))),
+            &mut |f| faults.push(f),
+        );
+        assert!(faults.is_empty(), "{faults:?}");
+        assert!(
+            in_band(solver.bodies[1].position, centre, ring),
+            "restored inside weapon band: {:?}",
+            solver.bodies[1].position
+        );
+    }
 }

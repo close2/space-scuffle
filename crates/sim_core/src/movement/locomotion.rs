@@ -39,7 +39,7 @@
 use super::contact::{probe_permits, settle_on_terrain, slide_along_wall};
 use super::frontier::{is_unpushable_by_obstacle, FrontierAim, FrontierQuery};
 use super::grid::BodyGrid;
-use super::horizon::{horizon_step, HorizonInput, HorizonScratch};
+use super::horizon::{horizon_step, AttackWalkMode, HorizonInput, HorizonScratch};
 use super::intent::{intent_heading, IntentInput, SideMemory};
 use super::math::{
     checked_dot, checked_vec_add, checked_vec_scale, checked_vec_sub, difference_product,
@@ -47,9 +47,11 @@ use super::math::{
 };
 use super::ring::{RingAim, RingChase};
 use super::tuning::{
-    ABANDONED_TARGET_TICKS, ARRIVAL_WITNESS_REACH, FLANK_REVERSE_TICKS, HORIZON_BODY_MIN_LOOKAHEAD,
-    HORIZON_REVERSE_SETTLE_ANGLE, HORIZON_WALL_RADIUS_FACTOR, HORIZON_WALL_SPEED_TICKS,
-    PURSUIT_ROUTE_DRIFT, REPATH_COOLDOWN_TICKS, ROUTE_CHECK_PERIOD, ROUTE_START_TOLERANCE,
+    ABANDONED_TARGET_TICKS, ARRIVAL_WITNESS_REACH, FLANK_REVERSE_TICKS,
+    HORIZON_ASSIST_CLEAR_MARGIN, HORIZON_BODY_MIN_LOOKAHEAD, HORIZON_CONCAVE_FOCUS_SPAN,
+    HORIZON_MELEE_NUDGE_MAX_SLACK, HORIZON_MELEE_NUDGE_RADIUS_FACTOR, HORIZON_REVERSE_SETTLE_ANGLE,
+    HORIZON_WALL_RADIUS_FACTOR, HORIZON_WALL_SPEED_TICKS, PURSUIT_ROUTE_DRIFT,
+    REPATH_COOLDOWN_TICKS, ROUTE_CHECK_PERIOD, ROUTE_START_TOLERANCE, SOLVER_M1_MIN_SPEED_DIV,
     STALL_ABANDON_TICKS, STALL_ARRIVAL_REACH, STALL_PROGRESS, STALL_REPATH_TICKS, STANDING_DRIFT,
     STEERING_LOOKAHEAD, TERRAIN_GUARD_HORIZON, WAIT_THRESHOLD, WAYPOINT_HANDOFF_MARGIN,
 };
@@ -336,6 +338,7 @@ pub(super) struct HorizonContext<'a> {
     pub(super) fresh_command_ids: &'a [EntityId],
     pub(super) ignore_far: bool,
     pub(super) melee_nudge: bool,
+    pub(super) attack_walk: AttackWalkMode,
     pub(super) order_continuing: bool,
 }
 
@@ -1956,6 +1959,84 @@ struct MotionDraft<'a> {
     cooled_down: bool,
 }
 
+/// For an unengaged `AttackMove` walker with an empty route, returns `(target_pos, gap)` of the
+/// nearest nearby engaged squadmate's tick-start target (`WP9`, Battle 31 & `S01`), ordered
+/// canonically by `(distance, ally_id)` (`PermDiff == 0`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "split borrows of map, pathfinder, and movement tables alongside context"
+)]
+fn engaged_ally_assist_goal(
+    map: &SimMap,
+    pathfinder: &mut Pathfinder,
+    attacking: &[(EntityId, super::AttackBand)],
+    tick_start: &[(EntityId, SimVec2, SimVec2)],
+    entry: MotionEntry,
+    owner: sim_types::PlayerId,
+    pos: SimVec2,
+    ground: bool,
+    neighbours: &[SteeringObstacle],
+) -> Result<Option<(SimVec2, SimScalar)>, MovementMathError> {
+    if attacking.is_empty() {
+        return Ok(None);
+    }
+    if ground
+        && !pathfinder.is_clear_within(
+            map,
+            pos,
+            entry
+                .policy
+                .radius
+                .saturating_add(HORIZON_ASSIST_CLEAR_MARGIN),
+        )
+    {
+        return Ok(None);
+    }
+    let mut best: Option<(SimScalar, EntityId, SimVec2)> = None;
+    let mut min_x = SimScalar::MAX;
+    let mut max_x = SimScalar::MIN;
+    let mut min_y = SimScalar::MAX;
+    let mut max_y = SimScalar::MIN;
+    for other in neighbours {
+        if other.owner != owner || other.id == entry.id {
+            continue;
+        }
+        let Ok(idx) = attacking.binary_search_by_key(&other.id, |&(id, _)| id) else {
+            continue;
+        };
+        let target_id = attacking[idx].1.target;
+        let Ok(t_idx) = tick_start.binary_search_by_key(&target_id, |&(id, _, _)| id) else {
+            continue;
+        };
+        let t_pos = tick_start[t_idx].1;
+        min_x = min_x.min(t_pos.x);
+        max_x = max_x.max(t_pos.x);
+        min_y = min_y.min(t_pos.y);
+        max_y = max_y.max(t_pos.y);
+        let d = distance(other.pos, pos)?;
+        let key = (d, other.id);
+        if best.is_none_or(|(bd, bid, _)| key < (bd, bid)) {
+            best = Some((d, other.id, t_pos));
+        }
+    }
+    let Some((_, _, target_pos)) = best else {
+        return Ok(None);
+    };
+    let span = distance(SimVec2::new(min_x, min_y), SimVec2::new(max_x, max_y))?;
+    if span > HORIZON_CONCAVE_FOCUS_SPAN {
+        return Ok(None);
+    }
+    if ground
+        && (!on_connected_ground(map, pos, target_pos)
+            || (wall_within_horizon(map, pathfinder, entry, pos)
+                && !probe_permits(map, pathfinder, entry.policy, pos, target_pos)))
+    {
+        return Ok(None);
+    }
+    let gap = distance(target_pos, pos)?;
+    Ok((gap > SimScalar::EPSILON).then_some((target_pos, gap)))
+}
+
 impl MotionDraft<'_> {
     fn fault(&self) -> impl Fn(MovementMathError) -> MovementInvariant {
         let id = self.entry.id;
@@ -2058,12 +2139,47 @@ impl MotionDraft<'_> {
             self.actor.order_queue.front(),
             Some(UnitOrder::AttackMove { .. })
         );
+        let open_field_attack = use_horizon
+            && attack_moving
+            && self.proposal.route(self.actor).len() <= 1
+            && (!self.ground
+                || scene.pathfinder.is_clear_within(
+                    scene.map,
+                    self.actor.position,
+                    self.entry
+                        .policy
+                        .radius
+                        .saturating_add(HORIZON_ASSIST_CLEAR_MARGIN),
+                ));
+        let assist_goal = if open_field_attack {
+            engaged_ally_assist_goal(
+                scene.map,
+                scene.pathfinder,
+                &scene.movement.attacking_at_start,
+                &scene.movement.tick_start,
+                self.entry,
+                self.actor.owner,
+                self.actor.position,
+                self.ground,
+                neighbours,
+            )
+            .map_err(self.fault())?
+        } else {
+            None
+        };
         let horizon = use_horizon.then_some(HorizonContext {
             top_speed: self.entry.speed,
             attacking_at_start: &scene.movement.attacking_at_start,
             fresh_command_ids: &scene.movement.fresh_command_ids,
             ignore_far: false,
             melee_nudge: false,
+            attack_walk: if !attack_moving {
+                AttackWalkMode::None
+            } else if open_field_attack && assist_goal.is_none() {
+                AttackWalkMode::LineCap
+            } else {
+                AttackWalkMode::Standard
+            },
             order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
         });
         let intent = scene.intent().or_else(|| {
@@ -2080,17 +2196,16 @@ impl MotionDraft<'_> {
             ControlFlow::Break(()) => return Ok(()),
         };
         let (next, gap) = self.next_waypoint(&context, scene.pathfinder)?;
-        // An attack-move queued behind a friend that holds its ground is not stalled (D-4); a
-        // plain move into a blocked spot still is.
-        // Under the solver the stall rule reads no class of another body (plan Amendment 7,
-        // item 1): a unit with no room stands by the ring rule instead.
+        // An attack-move queued behind a friend that holds its ground or converging on a nearby
+        // engaged squadmate's fight is not stalled (D-4); a plain move into a blocked spot still is.
         let queued = attack_moving
             && intent.is_none()
-            && friend_holds_ahead(
-                &context,
-                direction(next, self.actor.position).map_err(self.fault())?,
-            )
-            .map_err(self.fault())?;
+            && (assist_goal.is_some()
+                || friend_holds_ahead(
+                    &context,
+                    direction(next, self.actor.position).map_err(self.fault())?,
+                )
+                .map_err(self.fault())?);
         let routes = &mut scene.movement.route_outcomes;
         let reported = routes.len();
         if self
@@ -2107,12 +2222,13 @@ impl MotionDraft<'_> {
             }
             return Ok(());
         }
+        let (step_next, step_gap) = assist_goal.unwrap_or((next, gap));
         self.propose_step(
             &context,
             scene.pathfinder,
             &mut scene.movement.horizon_scratch,
-            next,
-            gap,
+            step_next,
+            step_gap,
         )
     }
 
@@ -2138,15 +2254,27 @@ impl MotionDraft<'_> {
         Ok(())
     }
 
-    /// Immediate active-leg disc passability check (`MovementPipeline::Horizon`, WP3): when crowd
-    /// separation pushes a straight-line walker behind a choke shoulder (`route.len() == 1`), drops
-    /// the straight leg and unlocks an immediate CDT `NavMesh` funnel search.
+    /// Immediate active-leg disc passability check (`MovementPipeline::Horizon`, WP3 / WP10): when
+    /// crowd separation pushes a straight-line walker behind a choke shoulder (`route.len() == 1`),
+    /// drops the straight leg and unlocks an immediate CDT `NavMesh` funnel search.
+    // PERFORMANCE RATIONALE:
+    // Why: Checking `first_leg_disc_blocked` across long open-field segments on every tick of a
+    //      400-unit march (`128x128, 400`) scanned full-map diagonals when zero walls lay near the
+    //      walker, duplicating `upkeep_route`'s `ROUTE_CHECK_PERIOD` check.
+    // What: Gate `first_leg_disc_blocked` on `wall_within_horizon` (mirroring `chase`), so open
+    //      ground returns in O(1) while any walker within `max(speed * 18, radius * 3.5, 2.0)` of
+    //      a wall or cliff still unwraps an obstructed leg immediately.
+    // Trade-off: One `wall_contact` lookup (`contact_free_near` O(1) table check in open ground)
+    //      before testing full-leg disc passability.
     fn unwrap_horizon_walk_leg(&mut self, scene: &mut MotionScene<'_>) {
         if !(self.ground && scene.contact.pipeline.runs_horizon()) {
             return;
         }
-        let policy = self.entry.policy;
         let pos = self.actor.position;
+        if !wall_within_horizon(scene.map, scene.pathfinder, self.entry, pos) {
+            return;
+        }
+        let policy = self.entry.policy;
         match *self.proposal.route(self.actor) {
             [only]
                 if first_leg_disc_blocked(
@@ -2423,15 +2551,22 @@ impl MotionDraft<'_> {
             None,
         )
         .map_err(self.fault())?;
-        let leg_blocked = !policy.permits_segment(map, actor.position, next)
-            || (context.horizon.is_some()
-                && self.proposal.route(actor).len() <= 1
-                && !probe_permits(map, pathfinder, policy, actor.position, next));
+        // PERFORMANCE RATIONALE:
+        // Why: Evaluating `permits_segment` and `probe_permits` eagerly into a local boolean on
+        //      every tick ran 400 full-map Bresenham and CDT sweeps on unrefused open-field steps
+        //      (`72.9%` of `128x128, 400` Callgrind instructions) and discarded the result.
+        // What: Short-circuit the segment passability tests behind `refused && self.ground &&
+        //      self.cooled_down && !self.proposal.route(actor).is_empty()`.
+        // Trade-off: None — `permits_segment` and `probe_permits` are pure queries, so behaviour is
+        //      100% bit-identical.
         if refused
             && self.ground
             && self.cooled_down
             && !self.proposal.route(actor).is_empty()
-            && leg_blocked
+            && (!policy.permits_segment(map, actor.position, next)
+                || (context.horizon.is_some()
+                    && self.proposal.route(actor).len() <= 1
+                    && !probe_permits(map, pathfinder, policy, actor.position, next)))
         {
             self.proposal.drop_route();
         }
@@ -2490,12 +2625,13 @@ impl MotionDraft<'_> {
                 return Ok(());
             }
         }
+        let max_reach = pursuit_max_scalar(pursuit.max).map_err(self.fault())?;
         // Brake to stop on the edge of the weapon's band rather than within a tick (B-39), or on
         // the gap point, which lies on that edge.
         let reach = if pursuit.gap.is_some() {
             SimScalar::ZERO
         } else {
-            SimScalar::from_raw(i64::try_from(pursuit.max).unwrap_or(i64::MAX))
+            max_reach
         };
         self.brake(reach)?;
         let use_horizon = self.uses_horizon_crowd(scene) && pursuit.max > 0;
@@ -2506,8 +2642,10 @@ impl MotionDraft<'_> {
             fresh_command_ids: &scene.movement.fresh_command_ids,
             ignore_far: pursuit.gap.is_none(),
             melee_nudge: scene.contact.nudge_engaged_along_ring
-                && SimScalar::from_raw(i64::try_from(pursuit.max).unwrap_or(i64::MAX))
-                    <= self.entry.policy.radius * SimScalar::from_i32(4) + SimScalar::from_i32(2),
+                && max_reach
+                    <= self.entry.policy.radius * HORIZON_MELEE_NUDGE_RADIUS_FACTOR
+                        + HORIZON_MELEE_NUDGE_MAX_SLACK,
+            attack_walk: AttackWalkMode::None,
             order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
         });
         let intent = scene.intent().or_else(|| {
@@ -2666,6 +2804,12 @@ impl MotionDraft<'_> {
 /// ([`MovementMemory::corner_round`]), was taken against one snapshot and is not undone by the
 /// next while its cause persists, or the unit would turn back to the corner as soon as the body
 /// it rounds starts to walk (plan `2026-11-19-parked-body-aim` D-1, B-145).
+fn pursuit_max_scalar(max: i128) -> Result<SimScalar, MovementMathError> {
+    i64::try_from(max)
+        .map(SimScalar::from_raw)
+        .map_err(|_| MovementMathError::Unrepresentable)
+}
+
 /// Whether a blocking wall lies within polar-horizon lookahead of `origin`, so a direct chase
 /// unwraps its route around the obstacle before wall shadows deflect it.
 fn wall_within_horizon(
@@ -2674,9 +2818,9 @@ fn wall_within_horizon(
     entry: MotionEntry,
     origin: SimVec2,
 ) -> bool {
-    let reach = (entry.speed * SimScalar::from_i32(18))
-        .max(entry.policy.radius * SimScalar::from_i32(7) / SimScalar::from_i32(2))
-        .max(SimScalar::from_i32(2))
+    let reach = (entry.speed * HORIZON_WALL_SPEED_TICKS)
+        .max(entry.policy.radius * HORIZON_WALL_RADIUS_FACTOR)
+        .max(TERRAIN_GUARD_HORIZON)
         .saturating_add(entry.policy.terrain_radius())
         .saturating_add(SimScalar::HALF);
     let req = super::contact::contact_request(origin, reach);
@@ -2930,6 +3074,11 @@ fn compute_step_velocity(
                 ignored,
                 ignore_far: hctx.ignore_far,
                 melee_nudge: hctx.melee_nudge,
+                attack_walk: if ignored.is_none() {
+                    hctx.attack_walk
+                } else {
+                    AttackWalkMode::None
+                },
                 neighbours: context.neighbours,
                 attacking_at_start: hctx.attacking_at_start,
                 fresh_command_ids: hctx.fresh_command_ids,
@@ -2973,7 +3122,7 @@ fn snap_reverses_horizon(
     let Some(hctx) = horizon.filter(|h| h.order_continuing) else {
         return Ok(false);
     };
-    let min_spd = hctx.top_speed / SimScalar::from_i32(4);
+    let min_spd = hctx.top_speed / SOLVER_M1_MIN_SPEED_DIV;
     if distance(prev_vel, SimVec2::ZERO)? <= min_spd || distance(snap_vel, SimVec2::ZERO)? < min_spd
     {
         return Ok(false);

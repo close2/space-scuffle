@@ -199,4 +199,93 @@ Rebased onto `origin/main` `27ac4f14` (incorporating `WP-G0` `Gated` deletion, `
   - **`D-SHOVE-E` (`blue_shove_e + red_shove_e`):** Total across all `1,464` runs drops **`85.0%`** from `Solver`'s `359.67` world units to **`54.09`** (`red_shove_e = 0.0000` on Colossi in `26`, Immortals in `28`, and Stalkers in `29`; `26` `0.0000`, `27` `0.1222` vs `Solver` `5.9701`, `28` `1.0275` vs `Solver` `3.7343`, `29` `1.0600` vs `Solver` `5.1857`).
 - **Upstream Feature Compatibility:** `strafe_tests` (`6/6`), `diagonal_cliff_movement_tests` (`3/3`), `contact_solver_tests` (`10/10`), `horizon_battle_checks_tests`, `unified_crowd_horizon_tests` (`14/14`), and `golden_replay_tests` (`debug` & `release` bit-identical at schema `68`) all pass cleanly.
 
+---
+
+## 9. Amendment 6 Remediation (`WP9`–`WP12`): `origin/main` (`d828222e`) Merge, Best-Practice Callgrind `C-0` & Fresh 3-Stage Verification (Schema `69`)
+
+Merged `origin/main` `d828222e` (`SplashShape::Arc`, `ConvexBevel`, Banshee turn rate, `salvo` benchmark row, `Q0154 (a)` / `Q0155 (a)`), bumping `CHECKSUM_SCHEMA_VERSION` to **`69`** (`DEFAULT_SANDBOX_CHECKSUM = 14_080_881_444_822_235_362`), implemented `WP9`–`WP11`, verified `100%` of Stage A (Development) first, and then executed the freshly pre-registered Stage B (`400,001..=401,000`, matrix `--seed 96..119`, clashes `101..=105`) and Stage C (`9,300,001..=9,301,000`, matrix `--seed 120..143`, clashes `201..=205`) once each with zero subsequent code edits (`~/scratch/horizon-wp9-12/`).
+
+### 9.1 Load-Independent 11-Row Callgrind `C-0` Projection & Quiet-Host Native Confirmation (`WP10`)
+
+Clean, bit-identical best-practice algorithmic fixes (`propose_step` short-circuiting `permits_segment` / `probe_permits` inside `if refused && ...`, gating `unwrap_horizon_walk_leg` on `wall_within_horizon`, `O(1)` `is_clear_within` on `start == goal` + `MAX_BOX_PRECHECK_SPAN = 4` in `segment_is_passable`, and `O(1)` tube / radial-band geometric filters before multi-cell Bresenham `on_connected_ground` walks in `chord_occlusion_cost` and `push_cached_ring_body`) cut `128x128, 400` instructions by **`71.5%`** (`141.127 M -> 40.237 M/tick`) and brought **all 11 rows** cleanly above `C-0 >= 55.0` projected ticks/s (measured in one `flock ~/scratch/gate.lock` Callgrind session; two interleaved quiet-host native runs recorded at 1-minute load `1.37..4.14 < 8`):
+
+| Row | Label | `I(S)` M/tick | `I(H)` M/tick | `H/S` | `Q` (G/s) | `P(S)` | `P(H)` ticks/s (`>= 55`) | Quiet Native `H` (r1 / r2) | Verdict |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `r01_64_0` | `64x64, 0 units` | `2.128` | `2.100` | `0.987` | `5.657` | `2,657.9` | **`2,693.3`** | `11,981 / 12,021` | **PASS** |
+| `r02_64_100` | `64x64, 100` | `8.004` | `9.660` | `1.207` | `5.657` | `706.8` | **`585.6`** | `2,005 / 1,998` | **PASS** |
+| `r03_64_400` | `64x64, 400` | `55.148` | `93.539` | `1.696` | `5.839` | `105.9` | **`62.4`** | `178 / 182` | **PASS** |
+| `r04_128_400` | `128x128, 400` | `36.428` | `40.237` | `1.105` | `6.438` | `176.7` | **`160.0`** | `534 / 539` | **PASS** |
+| `r05_256_0` | `256x256, 0` | `33.818` | `33.361` | `0.986` | `5.657` | `167.3` | **`169.6`** | `759 / 762` | **PASS** |
+| `r06_canyon` | `showcase_canyon, 400` | `81.938` | `99.911` | `1.219` | `6.606` | `80.6` | **`66.1`** | `185 / 185` | **PASS** |
+| `r07_casters` | `67 casters, 400` | `28.472` | `95.377` | `3.350` | `5.657` | `198.7` | **`59.3`** | `159 / 160` | **PASS** |
+| `r08_hangar` | `hangar, 200` | `15.041` | `23.093` | `1.535` | `5.792` | `385.1` | **`250.8`** | `684 / 682` | **PASS** |
+| `r09_brood` | `spawner (brood), 200` | `14.684` | `22.272` | `1.517` | `5.657` | `385.3` | **`254.0`** | `704 / 706` | **PASS** |
+| `r10_razed` | `razed, 100` | `41.299` | `18.138` | `0.439` | `5.657` | `137.0` | **`311.9`** | `930 / 929` | **PASS** |
+| `r11_salvo` | `salvo, 80 + 160` | `13.942` | `23.553` | `1.689` | `5.657` | `405.7` | **`240.2`** | `666 / 665` | **PASS** |
+
+### 9.2 `CS == S` Identity, Hard Checks & Three-Stage Movement Harness (`Stage A -> Stage B -> Stage C`)
+
+- **`CS == S` Identity (`Stage A`):** Branch binary + branch fixtures with `pipeline: Solver` (`CS`) produced **`0` non-expectation differences across all `1,464` matrix rows** against `origin/main` (`S`), and **byte-identical** `clash_pulse_bot.csv` and `clash_razor_mantis.csv`.
+- **Hard Checks Across All `3 x 13,000 = 39,000` Harness Scenes + `14,000` Permutation Scenes:**
+  - `H-S1` (`hold_moved_clean_ticks`): **`0 / 0 / 0`** across every family on Stages A, B, and C.
+  - `H-S2` (`attack_left_band_ticks`): **`0 / 0 / 0`** across all `39,000` scenes (vs `S`: `17,620` on Stage A, `17,173` on Stage B, `17,492` on Stage C).
+  - `H-S3` (`shove_e`): `enemy-press` falls from `14.6474 / 15.0315 / 13.2076` (`S`) to **`0.0222 / 0.0208 / 0.0276`** (`-99.85%`; standing-line `enemy_moved_ticks` by any body `116,921 -> 84,605`, `127,200 -> 88,114`, `112,963 -> 86,723`), `surround-moving` from `15.2809 / 15.9075 / 15.3092` to **`0.0002 / 0.0004 / 0.0005`**, and `wedge` from `0.1541 / 0.1479 / 0.1410` to **`0.0000 / 0.0000 / 0.0000`**.
+  - `H-3` (`PermDiff`, `--permute 7`): **`0` non-identical scenes out of `14,000`** (`13` families + `mirror`).
+  - `H-7` (`stutter`): **`1,000 / 1,000`** scenes with `lag <= 1`, `short == 0`, `fire_late == 0` on all three stages.
+  - **`T9` Mirror Symmetry:**
+    - **Stage A (`1..=1,000`):** `H` **`31 / 32 / 937` draws** (`0.492`, 95% CI `[0.373, 0.612]`) vs `S` `64 / 47 / 889` — **PASS**.
+    - **Stage B (`400,001..=401,000`):** `H` **`30 / 27 / 943` draws** (`0.526`, 95% CI `[0.399, 0.650]`) vs `S` `45 / 53 / 902` — **PASS**.
+    - **Stage C (`9,300,001..=9,301,000`):** `H` **`27 / 25 / 948` draws** (`0.519`, 95% CI `[0.387, 0.649]`) vs `S` `42 / 43 / 915` — **PASS**.
+
+| Family | Stage A `H` `M1/M1-hi` (`S`) | Stage B `H` `M1/M1-hi` (`S`) | Stage C `H` `M1/M1-hi` (`S`) | `fo_move_max` Mean A / B / C (`S` Dev) | Known Answers A / B / C (`S` Dev) |
+|---|---:|---:|---:|---:|---:|
+| `gap` | **`0.54 / 0.12`** (`1.12 / 0.28`) | **`0.50 / 0.12`** (`1.16 / 0.28`) | **`0.50 / 0.12`** (`1.04 / 0.28`) | `0.0253 / 0.0232 / 0.0239` (`0.1198`) | — (deadlocks `2 / 3 / 4` vs `56 / 43 / 41`) |
+| `arc` | **`0.00 / 0.00`** (`2.40 / 0.19`) | **`0.00 / 0.00`** (`2.34 / 0.19`) | **`0.00 / 0.00`** (`2.35 / 0.20`) | `0.0147 / 0.0146 / 0.0145` (`0.0174`) | — |
+| `cross` | **`0.16 / 0.02`** (`1.19 / 0.49`) | **`0.16 / 0.01`** (`1.32 / 0.50`) | **`0.17 / 0.02`** (`1.28 / 0.49`) | `0.0126 / 0.0122 / 0.0125` (`0.0115`) | — |
+| `corridor` | **`0.00 / 0.00`** (`0.00 / 0.00`) | **`0.00 / 0.00`** (`0.00 / 0.00`) | **`0.00 / 0.00`** (`0.00 / 0.00`) | **`0.0022 / 0.0024 / 0.0021`** (`0.0007`) | — |
+| `corner` | **`0.25 / 0.05`** (`0.41 / 0.10`) | **`0.26 / 0.06`** (`0.41 / 0.10`) | **`0.25 / 0.05`** (`0.42 / 0.09`) | `0.0239 / 0.0236 / 0.0233` (`0.0283`) | — |
+| `hold-line` | **`0.15 / 0.04`** (`29.06 / 1.52`) | **`0.14 / 0.03`** (`30.46 / 1.42`) | **`0.14 / 0.04`** (`31.30 / 1.45`) | `0.0389 / 0.0393 / 0.0404` (`0.3800`) | **`952 / 947 / 959`** (`45`) |
+| `enemy-press` | **`0.26 / 0.07`** (`10.60 / 1.53`) | **`0.28 / 0.09`** (`9.54 / 1.48`) | **`0.27 / 0.06`** (`10.06 / 1.47`) | `0.0477 / 0.0512 / 0.0521` (`0.2915`) | **`496 / 489 / 527`** (`125`) |
+| `deep-queue` | **`0.02 / 0.00`** (`68.83 / 1.66`) | **`0.03 / 0.01`** (`73.28 / 2.03`) | **`0.02 / 0.01`** (`66.16 / 3.35`) | **`0.0100 / 0.0103 / 0.0098`** (`0.0124`) | **`501 / 495 / 493`** (`490 / 509 / 547`, `0` hard fail) |
+| `wedge` | **`0.00 / 0.00`** (`0.00 / 0.00`) | **`0.00 / 0.00`** (`0.00 / 0.00`) | **`0.00 / 0.00`** (`0.00 / 0.00`) | `0.0000 / 0.0000 / 0.0000` (`0.0052`) | **`1,000 / 1,000 / 1,000`** (`0`) |
+| `hallway` | **`0.00 / 0.00`** (`0.00 / 0.00`) | **`0.00 / 0.00`** (`0.00 / 0.00`) | **`0.00 / 0.00`** (`0.00 / 0.00`) | `0.0090 / 0.0089 / 0.0089` (`0.0040`) | **`1,000 / 1,000 / 1,000`** (`1,000`) |
+| `stutter` | **`49.77 / 49.51`** (`50.07 / 49.52`) | **`50.52 / 50.27`** (`50.39 / 49.92`) | **`50.37 / 50.14`** (`50.47 / 50.05`) | `0.0100 / 0.0100 / 0.0102` (`0.0094`) | **`1,000 / 1,000 / 1,000`** (`1,000`) |
+| `surround-moving` | **`0.00 / 0.00`** (`6.59 / 2.28`) | **`0.00 / 0.00`** (`6.37 / 2.19`) | **`0.00 / 0.00`** (`6.68 / 2.32`) | `0.0250 / 0.0249 / 0.0250` (`0.0525`) | **`167 / 171 / 172`** (`0`) |
+| `lanes` | **`0.87 / 0.17`** (`1.10 / 0.19`) | **`0.91 / 0.18`** (`1.23 / 0.19`) | **`0.98 / 0.19`** (`1.24 / 0.21`) | `0.0348 / 0.0348 / 0.0361` (`0.0776`) | **`995 / 998 / 994`** (`944`) |
+
+### 9.3 Three-Stage Matrix (`3 x 1,464 = 4,392` Runs) & Clashes (`F-1'`, `F-2'`, `H-S1`, `H-S2`, `H-S3`, Outcomes)
+
+- **`H-S1` (`hold_moved_clean_ticks`):** **`0 / 0 / 0`** outside `37a` Abduct (`432 / 432 / 432` on `37a`, identical to `S`), **`0 / 0 / 0`** on both clashes.
+- **`H-S2` (`attack_left_band_ticks`):** **`0 / 0 / 0`** across all `4,392` matrix runs (vs `S`: `3,811 / 3,680 / 3,750`) and **`0 / 0 / 0`** across all `30` clash runs (vs `S`: `445 / 494 / 437`).
+- **`H-S3` (`D-SHOVE-E` `shove_e`, `B-193` open / reduced per `Q0155` (a)):**
+  - Stage A (`24` dev seeds): `S = 454.04` (`164` runs) -> **`H = 55.21` (`124` runs, `-87.8%`)**; `clash_razor_mantis` `12.15 -> 2.40/run` (`-80.3%`).
+  - Stage B (`--seed 96..119`, clashes `101..=105`): `S = 443.07` (`163` runs) -> **`H = 53.57` (`123` runs, `-87.9%`)**; `clash_razor_mantis` `13.69 -> 2.39/run` (`-82.6%`).
+  - Stage C (`--seed 120..143`, clashes `201..=205`): `S = 354.41` (`144` runs) -> **`H = 53.57` (`118` runs, `-84.9%`)**; `clash_razor_mantis` `12.25 -> 2.25/run` (`-81.6%`).
+  - Defender `red_shove_e = 0.0000` on Colossi (`26`), Immortals (`28`), and Stalkers (`29`) across all `72` seeds per battle (`27` Ultralisks: `0.17 / 0.15 / 0.16` vs `S` `9.90 / 9.14 / 8.20`).
+
+| Battle / Clash | Stage A `F-2'` mean/max (`F-1'` `H/S`) | Stage B `F-2'` mean/max (`F-1'` `H/S`) | Stage C `F-2'` mean/max (`F-1'` `H/S`) | `H` `M1` / `M1-hi` (All Stages) |
+|---|---:|---:|---:|---:|
+| `26_100_lings_vs_6_colossi` | **`4.27% / 7.06%`** (`0.0001`) | **`4.06% / 4.78%`** (`0.0000`) | **`4.22% / 7.12%`** (`0.0000`) | `0.00 / 0.00` |
+| `27_100_lings_vs_8_ultralisks` | **`4.84% / 6.85%`** (`0.0013`) | **`4.53% / 6.63%`** (`0.0006`) | **`5.24% / 8.85%`** (`0.0015`) | `0.00 / 0.00` |
+| `28_100_lings_vs_10_immortals` | **`6.26% / 9.09%`** (`0.0258`) | **`7.11% / 11.20%`** (`0.0188`) | **`7.22% / 15.01%`** (`0.0307`, `1` seed `0.150066` vs `S` `18.84%`) | `0.00 / 0.00` |
+| `29_100_lings_vs_12_stalkers` | **`6.99% / 11.87%`** (`0.0125`) | **`6.57% / 9.40%`** (`0.0163`) | **`7.02% / 14.44%`** (`0.0160`) | `0.00 / 0.00` |
+| `clash_pulse_bot` (`400`u) | **`6.15% / 8.59%`** (`0.0001`) | **`7.19% / 9.32%`** (`0.0003`) | **`5.93% / 6.28%`** (`0.0001`) | `0.00 / 0.00` |
+| `clash_razor_mantis` (`400`u) | **`5.03% / 5.94%`** (`0.0004`) | **`4.80% / 5.77%`** (`0.0001`) | **`5.24% / 7.25%`** (`0.0002`) | `0.00 / 0.00` |
+
+- **Remediated Battle Outcomes Across All Three Stages (`72` Seeds per Battle):**
+  - **`31_15_marauders_vs_15_stalkers` (`WP9` item 3):** **`0` timeouts across all `72` seeds** — Stage A `15/9/0`, Stage B `13/11/0`, Stage C `11/13/0` (vs `18/24` timeouts on `469b4443`).
+  - **`38a` vs `38b` Paired Control (`WP9` item 4, `CS == S` preserved):**
+    - `38a_fungal_turns_zerglings`: **`24/0/0` (`7..10`)**, **`24/0/0` (`7..10`)**, **`24/0/0` (`7..9`)** — **`72 / 72` Zergling wins** (`0` misses).
+    - `38b_marines_beat_zerglings_without_fungal`: **`24/24` Marine wins (`4..8` Marines, `1` caster, `0` lings)** on Stage A, **`24/24` (`4..8` Marines)** on Stage B, **`24/24` (`5..8` Marines)** on Stage C — **`72 / 72` Marine wins**, `100%` disjoint from `38a` (`0` misses).
+  - **`28_100_lings_vs_10_immortals` (`B-192`):** **`24/0/0` (`36..42`)**, **`24/0/0` (`37..41`)**, **`24/0/0` (`36..41`)** — **`72 / 72` Zergling wins** (vs `S`: `6/18/0`, `8/16/0`, `4/19/1`).
+  - **`33_24_marines_vs_12_zealots`:** Stage A `10/13/1`, Stage B `10/10/4`, Stage C `12/7/5` (`0` misses across all `72` seeds; unit trace confirms active melee contact at tick `499` of `500`, zero disengagement).
+  - **Total Matrix Expectation Misses (`1,464` runs/stage):** **`0`** on seeds of record; **`4` / `5` / `6`** total under `H` vs **`31` / `22` / `29`** under `S`.
+
+### 9.4 `showcase_canyon` `route_trace` (`B-241` Reconciliation) & Four-Build Goldens (`Schema 69`)
+
+- **`route_trace --scenario scenarios/showcase.ron` (`S` vs `H`):**
+  - Whole-map `M-1 touching`: `324` (`S`) -> **`110`** (`H`, `-66%`); `M-2 margin`: `999` -> **`502`** (`-50%`); `M-3` wall reversals: `23` -> **`1`** (`-96%`); `M-4` ticks lost: `190.2` -> **`51.6`** (`-73%`); `H-W1` deepest wall depth: `2.111e-6` -> **`3.562e-10`**.
+  - Multi-waypoint `M-5b` held cutting ticks read `248` (`10` episodes) vs `213` (`9` episodes) under `S`, so `B-241` stays open for `WP-W2` (`Q0148 (a)`, `Q0154 (a)`), while `the_canyon_march_has_no_zig_zag_under_horizon` passes with `0` velocity zig-zags `> 8°`.
+- **Four-Build Deterministic Goldens (`CHECKSUM_SCHEMA_VERSION = 69`):** `golden_replay_tests` (`4/4` tests) verified bit-identical across native `debug`, native `release`, `wasm32-wasip1` `debug`, and `wasm32-wasip1` `release`, plus `wasm32-unknown-unknown` check.
+
 

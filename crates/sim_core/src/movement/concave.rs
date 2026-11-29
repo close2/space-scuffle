@@ -183,7 +183,9 @@ pub(crate) const fn wrap_binary_angle(raw: u32) -> SimAngle {
 /// Decays a Q10 lateral turn preference (`[-1024, 1024]`) when desired heading is clear.
 #[must_use]
 pub(crate) const fn decay_side_pref(side_pref: i16) -> i16 {
-    (side_pref / 5) * 4 + ((side_pref % 5) * 4) / 5
+    let num = super::tuning::HORIZON_SIDE_DECAY_NUM;
+    let den = super::tuning::HORIZON_SIDE_DECAY_DEN;
+    (side_pref / den) * num + ((side_pref % den) * num) / den
 }
 
 /// Updates a Q10 lateral turn preference (`[-1024, 1024]`) after a signed binary-angle `turn`.
