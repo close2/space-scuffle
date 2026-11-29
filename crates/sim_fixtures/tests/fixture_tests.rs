@@ -190,7 +190,11 @@ use std::path::PathBuf;
 /// left out at schema 66 a copy of the merged WP-I1 tree reproduces `6_997_287_039_720_618_011` on
 /// all four builds. Behaviour: none (no hangar unit appears in the sandbox). (67 is provisional,
 /// the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 17_655_688_719_100_597_720;
+/// Re-recorded for plan 2026-11-05-sc2-deviation-fixes `WP8c` (checksum schema 67 -> 68): the splash
+/// shape gains the arc's tag; with the schema left at 67 a copy of the `WP8c` tree reproduces
+/// `17_655_688_719_100_597_720` on all four builds. Behaviour: none (no arc is authored yet). (68 is
+/// provisional, the next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 7_512_840_770_502_345_976;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

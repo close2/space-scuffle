@@ -184,7 +184,10 @@ use std::collections::BTreeMap;
 /// then its loiter radius and inner loiter radius), after `impact_spawn` (plan
 /// `2026-12-03-movement-work-on-solver` WP-I1, D-S1, D-S2, B-229). The number is provisional,
 /// the next free at merge (66 is diagonal walkability WP2's, on `main`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 67;
+/// Schema 68 adds the splash shape's tag 2, `SplashShape::Arc`, and its half angle (plan
+/// `2026-11-05-sc2-deviation-fixes` `WP8c`, B-19), wherever a weapon's splash is hashed. The number
+/// is provisional, the next free at merge.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 68;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
