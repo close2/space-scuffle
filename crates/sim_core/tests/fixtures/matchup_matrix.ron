@@ -627,8 +627,10 @@
     // liberty AbilData:3808-3824: two at the start, one rebuilt per 45 ticks), thrown along
     // BroodLordWeaponRight (MoverData:44-69, 13 ticks of flight here), each landing as a
     // Broodling that turns the held roach (BroodlingEscortImpactA, EffectData:2684-2692); plan
-    // 2026-11-28-broodlings WP2 to WP4 (B-21, B-232, B-233). The roach dies on tick 163 to 167 of
-    // 400 (evidence docs/evidence/2026-11-28-broodlings.md); the outcome never moved.
+    // 2026-11-28-broodlings WP2 to WP4 (B-21, B-232, B-233). The roach dies on tick 166 to 170 of
+    // 400 since the escorts fly their throw and land beside the roach, never inside it (plan
+    // 2026-11-27-missile-throws-and-escorts WP2a and WP5, B-236; evidence
+    // docs/evidence/2026-11-27-missile-throws-and-escorts.md); the outcome never moved.
     (
         name: "20_brood_lord_vs_roach",
         claim: "A ground-only roach cannot answer a brood lord",
@@ -865,7 +867,7 @@
         // seeds of record still hold, the winner changes on seeds 4, 6 and 8 and seed 13 leaves
         // 33 zerglings, above the range (not a seed of record; the range is kept).
         name: "26_100_lings_vs_6_colossi",
-        claim: "A hundred zerglings that pack round each colossus mostly overwhelm six colossi; when the colossi win, they win narrowly",
+        claim: "A hundred zerglings walk beneath six colossi and overwhelm them",
         map_cells: 96,
         ticks: 700,
         blue: (
@@ -915,7 +917,20 @@
         // where it used to walk on. The colossi's shots per alive colossus-tick are unchanged
         // (36.83 and 36.79 per 1000 over the matrix's 20 seeds; evidence
         // 2026-11-23-turret-wind-up, WP3). The claim and the range hold.
-        expect: (blue: (0, 31), red: (0, 3)),
+        // Restated for plan 2026-12-03-movement-work-on-solver WP-C1 (B-209 fixed; AGENTS.md
+        // section 8, Q0103, the owner's answers Q0149 (a) and Q0152 (a)); the claim was "A hundred
+        // zerglings that pack round each colossus mostly overwhelm six colossi; when the colossi
+        // win, they win narrowly". The colossus analogue now authors the collision class
+        // `tall_walker` (5.0.14's Colossus collides with Colossus, Structure and Flying only,
+        // liberty UnitData:4066-4068), so the zerglings walk beneath it instead of forming a ring
+        // round its body. On the seeds of record and seeds 1 to 20 the zerglings win all 24 with
+        // 25 to 45 left (seeds of record 29, 27, 40 and 45), against 20 of 24 before; on the
+        // held-out seeds 144 to 167 they win all 24 with 19 to 43 left. The first difference
+        // (seed 33 tick 43, seed 1 tick 41) is in steering neighbours and attack rings, no
+        // zergling standing within the radius sum of a colossus; no body of another class is ever
+        // corrected (evidence 2026-11-25-collision-classes sections 5 and 6). The lower bound 1 is
+        // the claim; the upper bound is the largest count over the 24 seeds.
+        expect: (blue: (1, 45), red: (0, 0)),
     ),
     (
         name: "27_100_lings_vs_8_ultralisks",

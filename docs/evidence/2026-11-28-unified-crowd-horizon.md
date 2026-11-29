@@ -183,3 +183,20 @@ Across all 13 families + `mirror` (`1,000` scenes per family per stage):
 - **Battle 38a / 38b (`38b_marines_beat_zerglings_without_fungal`, Class `R`, Charter §8 & `Q0103`):** First-difference trace on seed `3203386110` shows `H`'s open-arc spillover + melee `D-delta` tangential nudging cuts Zergling blocked-behind-allies time from `19.00 s` (`S`) to `0.40 s` (`H`), raising peak simultaneously engaged Zerglings from `5` to `9` (`0` out-of-band cancelled swings, `0.00` `HoldPosition` Marine drift). Across 24 dev seeds and 24 held-out seeds, Marines still eliminate all 16 Zerglings on **15 of 24 (`62.5%`)** dev seeds (`red 1..6`, `blue 1` idle caster) and **15 of 24 (`62.5%`)** held-out seeds (`red 1..5`, `blue 1` idle caster), while Zerglings narrowly win **9 of 24 (`37.5%`)** on both sets (`blue 2..6` including the idle caster, `red 0`), contrasting cleanly with `38a` Fungal Growth's **24 of 24 (`100%`)** decisive Zergling wipeout (`blue 7..12`, `red 0` on both dev and held-out). Restated `expect: (blue: (0, 6), red: (0, 8))` holds on **24 of 24 (`100%`)** dev and **24 of 24 (`100%`)** held-out seeds (`>= 2/3` rule met cleanly).
 - **Overall Matrix Score (`1,464` runs):** Record misses drop from `6` (`S`) to **`0`** (`H`), and total misses across all 1,464 runs drop from `41` (`S`) to **`10`** (`H`) on Dev and from `32` (`S`) to **`9`** (`H`) on Held-Out.
 
+---
+
+## 8. Amendment 5 Rebase Verification onto `origin/main` `27ac4f14` (Schema 68, `WP-G0`, `WP-I1`, `WP-C1`, `WP-H3`)
+
+Rebased onto `origin/main` `27ac4f14` (incorporating `WP-G0` `Gated` deletion, `WP-I1` Interceptor strafe + schema `67` + `Entity` 16-byte alignment, `WP-C1` `tall_walker` Colossus walk-under, `diagonal-cuts`, and `WP-H3` `D-SHOVE-E` `shove_e`), bumping `CHECKSUM_SCHEMA_VERSION` to **`68`** (`DEFAULT_SANDBOX_CHECKSUM = 17_450_054_272_570_191_268`):
+
+- **Battle 26 (`26_100_lings_vs_6_colossi`) with `tall_walker` Colossus Walk-Under (`WP-C1` / `Q0149` (a) / `Q0152` (a), 24 Dev Seeds):**
+  - **Outcome:** Zerglings walk beneath the 6 Colossi and win **24 of 24 (`100%`)** with `19..38` survivors (`red = 0..0`), satisfying `origin/main`'s `expect: (blue: (1, 45), red: (0, 0))` across all 24 seeds without restatement.
+  - **Crowd Overlap (`F-1'` & `F-2'`):** `F-2'` mean = **`4.38%`**, max = **`6.35%`** (vs `Solver` `40.20%`); `F-1'` pair-ticks `> 5%` = **`6` across all 24 seeds (`0.25`/seed)** vs `Solver`'s `2,261.0`/seed (**`99.989%` reduction**).
+  - **Weapon Band & Enemy Shove (`H-1b` & `D-SHOVE-E`):** `attack_left_band_ticks = 0` across all 24 seeds (resolving `Q0152`'s `43.79`/seed under `Solver`), and `blue_shove_e + red_shove_e = 0.000000`.
+- **Full 24-Seed Rebased Matrix (`1,464` runs across 61 battles) & `WP-H3` `D-SHOVE-E` (`H-S3`):**
+  - **Expectations:** **`0`** failures on seeds of record (`sc2_who_wins_matchup_matrix_tests` `4/4` green) and **`6`** total misses over all `1,464` runs (down from `41` under `Solver`).
+  - **Hard Checks:** `H-1` (`hold_moved_clean_ticks` outside `37b` Abduct) = **`0`**; `H-1b` (`attack_left_band_ticks`) = **`0`** across all `1,464` runs.
+  - **`D-SHOVE-E` (`blue_shove_e + red_shove_e`):** Total across all `1,464` runs drops **`85.0%`** from `Solver`'s `359.67` world units to **`54.09`** (`red_shove_e = 0.0000` on Colossi in `26`, Immortals in `28`, and Stalkers in `29`; `26` `0.0000`, `27` `0.1222` vs `Solver` `5.9701`, `28` `1.0275` vs `Solver` `3.7343`, `29` `1.0600` vs `Solver` `5.1857`).
+- **Upstream Feature Compatibility:** `strafe_tests` (`6/6`), `diagonal_cliff_movement_tests` (`3/3`), `contact_solver_tests` (`10/10`), `horizon_battle_checks_tests`, `unified_crowd_horizon_tests` (`14/14`), and `golden_replay_tests` (`debug` & `release` bit-identical at schema `68`) all pass cleanly.
+
+

@@ -27,7 +27,6 @@ use super::solver::{bodies_touch, terrain_step, ContactParty, SolverBody, Solver
 use super::tuning::STANDING_DRIFT;
 use super::tuning::{SOFT_PUSH_FLOOR, SOFT_PUSH_SPEED_SHARE};
 use super::{MovementInvariant, MovementMathError};
-use crate::catalog::MovementPipeline;
 use crate::entity::Entity;
 use crate::steering::{
     compute_push_displacement_with_mobility, CollisionMobility, PushEntityParams,
@@ -465,20 +464,18 @@ impl SimWorld {
     /// step of the legacy phase, and each body's velocity becomes what it achieved this tick.
     fn solve_contacts(&mut self, entries: &[MotionEntry], entries_were_fresh: bool) {
         let contact = self.catalog.movement_rules().contact();
-        let gated = contact.pipeline == MovementPipeline::Gated;
         let horizon = contact.pipeline.runs_horizon();
         let mut solver = std::mem::take(&mut self.movement.solver);
         self.populate_solver_bodies(&mut solver, entries, horizon);
-        if gated || (horizon && entries_were_fresh) {
-            self.gated_bodies(&mut solver, horizon);
+        if horizon && entries_were_fresh {
+            self.horizon_bodies(&mut solver);
         }
         let settings = SolverSettings {
             iterations: contact.iterations,
-            crowd_iterations: contact.solver_crowd_iterations(),
+            crowd_iterations: contact.crowd_iterations,
             dead_band_permille: contact.dead_band_permille,
             moving_overlap_permille: contact.moving_overlap_permille,
             moving_friends_push: contact.moving_friends_push,
-            gated,
         };
         let (map, pathfinder) = (&self.map, &mut self.pathfinder);
         let diagnostics = &mut self.tick_diagnostics;
@@ -512,9 +509,6 @@ impl SimWorld {
         };
         self.movement.contact_iterations = solved.iterations;
         self.movement.contact_rebuilds = solved.rebuilds;
-        if gated || horizon {
-            self.record_gated_probes(&solver);
-        }
         for body in &solver.bodies {
             if let Some(actor) = self.entities.get_mut(&body.id) {
                 actor.position = body.position;
@@ -527,15 +521,9 @@ impl SimWorld {
         self.movement.fresh_command_ids.clear();
     }
 
-    /// The `Gated` pipeline's additions to the solver's bodies (plan `2026-11-27-gated-movement`
-    /// C′, Amendments 3 and 3a): each body's walk for E-2 (where its committed walk began: its
-    /// tick-start position when the movement phase recorded a step for it this tick, its
-    /// committed position otherwise, as for a body a cast placed); "attacking" read from the
-    /// tick-start snapshot ([`SimWorld::attack_band_at_tick_start`]) instead of the committed
-    /// positions; and for an attacking unit D-δ's radial (the unit vector from its target to it)
-    /// and its ring ([`super::solver::Ring`]: its target's slot and its weapon band, Amendment
-    /// 3b), so friends nudge it round its target and never out of its band.
-    fn gated_bodies(&self, solver: &mut super::solver::ContactSolver, preserve_melee_nudge: bool) {
+    /// Populates `Horizon`'s per-body walks (for `E-2` unilateral anti-tunneling) and tick-start
+    /// weapon rings (`H-1b` in-band clamping, preserving `D-δ` melee `nudge`).
+    fn horizon_bodies(&self, solver: &mut super::solver::ContactSolver) {
         solver.walks.clear();
         solver.rings.clear();
         let mut slots = std::mem::take(&mut solver.slots);
@@ -571,34 +559,12 @@ impl SimWorld {
                         min: band.min,
                         max: band.max,
                     };
-                    if preserve_melee_nudge {
-                        return Some((ring, body.party.nudge));
-                    }
-                    let centre = self.entities.get(&band.target)?.position;
-                    let radial = super::math::direction(body.position, centre).ok()?;
-                    (radial != SimVec2::ZERO).then_some((ring, Some(radial)))
+                    Some((ring, body.party.nudge))
                 });
             body.party.nudge = ring_and_nudge.and_then(|(_, nudge)| nudge);
             solver.rings.push(ring_and_nudge.map(|(ring, _)| ring));
         }
         solver.slots = slots;
-    }
-
-    /// Records the `Gated` / `Horizon` solve's probes: C′-3's transfers, and each body's push by
-    /// enemy pairs (H-2's probe, [`SimWorld::enemy_pair_push`]), by entity id.
-    fn record_gated_probes(&mut self, solver: &super::solver::ContactSolver) {
-        self.movement.probes.terrain_transfers = solver.transfers;
-        let pushes = &mut self.movement.enemy_pushes;
-        pushes.clear();
-        pushes.extend(
-            solver
-                .bodies
-                .iter()
-                .zip(&solver.enemy_push)
-                .filter(|(_, &push)| push > SimScalar::ZERO)
-                .map(|(body, &push)| (body.id, push)),
-        );
-        pushes.sort_unstable_by_key(|&(id, _)| id);
     }
 
     /// Fills `solver.bodies` (and `Horizon` parallel slices) from `entries` respecting rotation.
@@ -677,6 +643,7 @@ impl SimWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::MovementPipeline;
 
     /// A flat 40 × 40 world with a 3×3 structure at cells (18, 18) and, beside its west face,
     /// two ground units of different collision radii; returns the world, the structure and the
@@ -737,7 +704,11 @@ mod tests {
     fn a_registered_structure_is_no_collision_body() -> Result<(), Box<dyn std::error::Error>> {
         // Both pipelines (plan `2026-11-20-contact-solver` §8.1, restated for the solver's bodies
         // at WP6): the legacy pass's body list and the contact solver's.
-        for pipeline in [MovementPipeline::Legacy, MovementPipeline::Solver] {
+        for pipeline in [
+            MovementPipeline::Legacy,
+            MovementPipeline::Solver,
+            MovementPipeline::Horizon,
+        ] {
             let (mut world, structure, _) = structure_and_units()?;
             let rules = world.catalog.movement_rules();
             world
@@ -755,15 +726,13 @@ mod tests {
                     .iter()
                     .map(|body| body.entry.id)
                     .collect(),
-                MovementPipeline::Solver | MovementPipeline::Gated | MovementPipeline::Horizon => {
-                    world
-                        .movement
-                        .solver
-                        .bodies
-                        .iter()
-                        .map(|body| body.id)
-                        .collect()
-                }
+                MovementPipeline::Solver | MovementPipeline::Horizon => world
+                    .movement
+                    .solver
+                    .bodies
+                    .iter()
+                    .map(|body| body.id)
+                    .collect(),
             };
             assert_eq!(ids.len(), 2, "{pipeline:?}, the two units: {ids:?}");
             assert!(!ids.contains(&structure), "{pipeline:?}: {ids:?}");

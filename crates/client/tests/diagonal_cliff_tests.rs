@@ -1,7 +1,7 @@
 //! Straight diagonal cliffs: every 45° staircase draws as one straight chamfer through its low
 //! cells' corners, wholly on the high side, and every void diagonal as a straight wall through
 //! its edge midpoints (plan `docs/plans/2026-12-01-straight-diagonal-cliffs.md` §4.1, T-S1, T-S2,
-//! T-S3, T-S4 and T-K; owner question Q0136, answer (c)).
+//! T-S3, T-S4 and T-K, the last now as T-K′; owner question Q0136, answer (c)).
 //!
 //! # Responsibility
 //! These tests mesh whole maps with the production mesher and read the triangles back. They find
@@ -23,12 +23,17 @@
 //!   over.
 //! - **T-S4** (`chunk_seams_through_a_run_are_watertight`): the chunk-seam comparison of
 //!   `terrain_tests.rs` on the diagonal fixture, whose runs cross the seam `x = 15.5`.
-//! - **T-K** (`brink_drop_under_a_body_is_bounded_*`): for every ground archetype's terrain radius
-//!   from the real catalog, how far the drawn terrain under a body's centre lies below the cell's
-//!   surface: at most `0.2` outside the cut cells (the terrain plan's brink limit), at most the
-//!   cut's cliff height inside them, where it is reported (plan D-8, owner question Q0139). The
-//!   quadrants an uncut cell's convex 45° half cut draws are reported, not limited: a body at
-//!   such a corner already stands over the half cut's foot before this plan.
+//! - **T-K′** (`brink_drop_where_the_simulation_admits_a_body_*`; plan
+//!   `2026-12-02-diagonal-cliff-walkability` §6.3, B-251): for every ground archetype's terrain
+//!   radius from the real catalog, how far the drawn terrain under a body's centre lies below the
+//!   cell's surface, at every centre the simulation admits (`sim_map`'s wall contact and segment
+//!   predicate for that radius report it free): at most `0.2` (the terrain plan's brink limit) in
+//!   cut and uncut cells alike, now that the simulation is clipped to the drawn diagonal (owner
+//!   question Q0139). The quadrants an uncut cell's convex 45° half cut draws are reported, not
+//!   limited: a body at such a corner stands over the half cut's foot (B-250, owner question
+//!   Q0146). It replaced this plan's T-K (`brink_drop_under_a_body_is_bounded_*`, the same measure
+//!   at every centre clear of the cliff edges, with cut cells bounded by their cliff height) when
+//!   the clip landed (that plan's WP2).
 //!
 //! Altitudes are compared exactly (`clippy::float_cmp` is allowed): the mesher writes every row
 //! at a level's height or a fixed offset from it, bit for bit.
@@ -64,8 +69,9 @@ use client::terrain::mesher::{
     cliff_level_height, dual_corner_levels, full_cut, ABYSS_WALL_BOTTOM_Y, FOOT_RISE, FOOT_WIDTH,
     RIM_DROP, RIM_WIDTH, WALL_JITTER_AMPLITUDE, WALL_ROW_SPACING,
 };
-use sim_map::grid::{GameMap, CLIFF_LEVEL_HEIGHT};
-use sim_types::{MoverType, ShapeKind};
+use sim_map::grid::GameMap;
+use sim_map::{PathRequestWithVision, Pathfinder};
+use sim_types::{MoverType, ShapeKind, SimScalar, SimVec2};
 use terrain_mesh::{
     diagonal_cuts, diagonal_fixture, diagonal_runs, load_shipped_map, void_runs, DiagonalCut,
     MapMesh,
@@ -78,7 +84,7 @@ const ROUNDING_ULPS: f64 = 16.0;
 /// drawn terrain under a body's centre may lie below its cell's surface, world units.
 const BRINK_LIMIT: f32 = 0.2;
 
-/// Steps per cell of the lattice of body centres T-K samples.
+/// Steps per cell of the lattice of body centres T-K′ samples.
 const BRINK_LATTICE: u32 = 16;
 
 /// `1/√2` in `f64`.
@@ -550,7 +556,7 @@ fn chunk_seams_through_a_run_are_watertight() {
     assert!(leaks.is_empty(), "{}", leaks.join("\n"));
 }
 
-// --- T-K -----------------------------------------------------------------------------------------
+// --- T-K′ ----------------------------------------------------------------------------------------
 
 /// Every distinct terrain radius of a ground unit archetype (a mobile `UnitSphere`, not a
 /// structure's dome) in the shipped catalog, read through the runtime loader (charter §3.3: no
@@ -633,7 +639,7 @@ struct BrinkDrops {
 /// 45° cut through the two edge midpoints, which removes solid below the plateau's floor (module
 /// documentation of `mesher.rs`, W1). That cut is the same before and after this plan wherever no
 /// full cut replaces it, and a body at the corner stands over its foot: the terrain plan's brink
-/// limit was set for straight walls, so T-K reports these quadrants beside the limit instead of
+/// limit was set for straight walls, so T-K′ reports these quadrants beside the limit instead of
 /// holding them to it.
 fn convex_quadrants(map: &GameMap, x: i32, y: i32) -> [bool; 4] {
     // Quadrant q of the cell lies in the dual cell centred on the cell's corner q, where the cell
@@ -656,10 +662,29 @@ fn quadrants_of(x: i32, y: i32, p: (f32, f32)) -> [bool; 4] {
     [left && bottom, right && bottom, right && top, left && top]
 }
 
-/// T-K's measure on `map`: every walkable plateau cell near a cliff, every body centre on the
-/// `1/16` lattice that keeps its terrain radius clear of every cliff edge.
+/// Whether the simulation admits a body of terrain radius `r` with its centre at `p` (world XZ):
+/// `sim_map`'s wall contact finds no wall within `r` and the segment predicate lets it stand.
+fn simulation_admits(map: &GameMap, pathfinder: &mut Pathfinder, p: (f32, f32), r: f32) -> bool {
+    let at = SimVec2::new(SimScalar::from_num(p.0), SimScalar::from_num(p.1));
+    let request = PathRequestWithVision {
+        start: at,
+        goal: at,
+        radius: SimScalar::from_num(r),
+        vision: None,
+        block_unexplored_ramps: false,
+        known_structures: None,
+    };
+    pathfinder.wall_contact(map, &request, at).is_none()
+        && pathfinder.segment_is_passable(map, &request, at, at)
+}
+
+/// T-K′'s measure on `map`: every walkable plateau cell near a cliff, every body centre on the
+/// `1/16` lattice that the simulation admits for its terrain radius. The cliff edges of the
+/// cell's block are a first, cheaper filter: the simulation's walls include them, so a centre
+/// within `r` of one is never admitted.
 fn brink_drops(map: &GameMap, radii: &BTreeMap<u32, usize>) -> (BrinkDrops, Vec<String>) {
     let mesh = MapMesh::build(map);
+    let mut pathfinder = Pathfinder::new(map);
     let cuts: BTreeMap<(i32, i32), DiagonalCut> = diagonal_cuts(map)
         .into_iter()
         .map(|c| (c.cell, c))
@@ -690,7 +715,9 @@ fn brink_drops(map: &GameMap, radii: &BTreeMap<u32, usize>) -> (BrinkDrops, Vec<
                 for j in 0..=BRINK_LATTICE {
                     for i in 0..=BRINK_LATTICE {
                         let p = (x as f32 + i as f32 * step, y as f32 + j as f32 * step);
-                        if edges.iter().any(|&e| segment_distance(p, e) < r) {
+                        if edges.iter().any(|&e| segment_distance(p, e) < r)
+                            || !simulation_admits(map, &mut pathfinder, p, r)
+                        {
                             continue;
                         }
                         let Some(top) = mesh.top_at(ux, uy, p.0, p.1) else {
@@ -703,10 +730,7 @@ fn brink_drops(map: &GameMap, radii: &BTreeMap<u32, usize>) -> (BrinkDrops, Vec<
                             .zip(convex)
                             .any(|(&inside, convex)| inside && convex);
                         let (bound, slot) = match cut {
-                            Some(c) => (
-                                CLIFF_LEVEL_HEIGHT as f32 * (c.la - c.lb) as f32,
-                                &mut drops.cut,
-                            ),
+                            Some(_) => (BRINK_LIMIT, &mut drops.cut),
                             None if in_convex => (f32::INFINITY, &mut drops.convex),
                             None => (BRINK_LIMIT, &mut drops.uncut),
                         };
@@ -729,7 +753,7 @@ fn brink_drops(map: &GameMap, radii: &BTreeMap<u32, usize>) -> (BrinkDrops, Vec<
     (drops, failures)
 }
 
-/// T-K on `map`: prints the per-radius maxima and fails on a drop beyond its bound.
+/// T-K′ on `map`: prints the per-radius maxima and fails on a drop beyond its bound.
 fn assert_brink_drops(name: &str, map: &GameMap) {
     let radii = ground_radii();
     let archetypes: usize = radii.values().sum();
@@ -767,11 +791,11 @@ fn assert_brink_drops(name: &str, map: &GameMap) {
 }
 
 #[test]
-fn brink_drop_under_a_body_is_bounded_showcase_canyon() {
+fn brink_drop_where_the_simulation_admits_a_body_showcase_canyon() {
     assert_brink_drops("showcase_canyon", &showcase_canyon());
 }
 
 #[test]
-fn brink_drop_under_a_body_is_bounded_diagonal_fixture() {
+fn brink_drop_where_the_simulation_admits_a_body_diagonal_fixture() {
     assert_brink_drops("diagonal_fixture", &diagonal_fixture());
 }

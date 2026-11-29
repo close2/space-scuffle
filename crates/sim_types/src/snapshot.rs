@@ -177,6 +177,14 @@ pub enum CombatEventVisual {
         /// B-128).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ends: Option<StrikeEnds>,
+        /// Where a thrown missile's predicted path leaves its last throw phase, `[x, y, z]` in
+        /// the same world units as `pos` (map plane, then height): the release's still-target
+        /// flight, its height the throw's rise less its fall under gravity (plan
+        /// `2026-11-27-missile-throws-and-escorts` D-6). The client draws the travel through it.
+        /// `None` for a missile without a throw, or one predicted to land inside its throw;
+        /// such an event writes no key, so its frame keeps its bytes. Presentation only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bend: Option<[f32; 3]>,
     },
     /// Continuous laser beam or jagged lightning arc.
     BeamVisual {
@@ -530,6 +538,7 @@ mod tests {
             duration_secs,
             source: SOURCE,
             ends: None,
+            bend: None,
         };
         assert_eq!(shot(Some(0.5)).anchor(), [3.0, 1.0]);
         assert_eq!(

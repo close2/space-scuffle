@@ -1,0 +1,873 @@
+//! Exact fixed-point weapon-band, ring-projection, and `E-2` enemy gap-closing primitives for
+//! `MovementPipeline::Horizon` (plan `docs/plans/2026-11-28-unified-crowd-horizon.md` WP6 &
+//! Amendment 5).
+//!
+//! # Responsibility
+//! Provides the self-contained fixed-point contact primitives invoked by [`super::horizon_pass`]
+//! and [`super::horizon_band`]:
+//! - [`Walk`], [`EnemyPair`], [`Limit`], and [`Ring`]: per-body and per-enemy-pair geometry records
+//!   kept alongside [`ContactSolver::bodies`] under `Horizon`;
+//! - [`ContactSolver::place_committed`] & [`ContactSolver::bound_enemy_steps`]: `E-2` unilateral
+//!   enemy gap-closing bounds (both on Phase 5 committed walks and on each Jacobi/clamp step);
+//! - [`ring_step`], [`band_admits`], [`in_band`], [`ContactSolver::keep_bands`],
+//!   [`ContactSolver::move_planned`], and [`ContactSolver::restore_bands`]: exact Q32.32 weapon
+//!   band projection, bisection scaling, two-stage body application, and end-of-tick band restore.
+//!
+//! # How it fits
+//! Submodule of [`super`] (`solver.rs`) isolating `Horizon`'s band and `E-2` geometry so
+//! `MovementPipeline::Solver` carries zero unused state or code paths after `Q0150` (a).
+//!
+//! # Invariants
+//! - 100% platform-independent Q32.32 / `i128` integer arithmetic (zero floats, zero `unwrap_or`
+//!   math fallbacks).
+//! - Order-independent (`PermDiff == 0`): enemy projections sum in exact Q32.32 and guard scales
+//!   take exact minima over canonical `(id_a, id_b)` enemy pairs; `move_planned` steps non-ringed
+//!   bodies before snapshotting target centres and stepping ringed bodies.
+
+use super::{
+    step_scale, ContactSolver, MovementInvariant, MovementMathError, Pair, SolveReport, SolverBody,
+    SolverSettings, PAIR_SLACK,
+};
+use crate::movement::math::{
+    checked_dot, checked_vec_add, checked_vec_neg, checked_vec_scale, checked_vec_sub,
+    unit_components, within_distance,
+};
+use crate::movement::{checked_distance, integer_sqrt};
+use sim_types::{SimScalar, SimVec2};
+
+/// Extra closing (`8` raw units of Q32.32) removed by `E-2`'s projection beyond each excess so
+/// truncated unit-vector components never leave a projected step above its allowance.
+const PROJECTION_SLACK: SimScalar = SimScalar::from_raw(8);
+
+/// Maximum Verlet rebuild rounds within one `Horizon` application (`apply_horizon_iteration`).
+pub(super) const REACH_ROUNDS: usize = 4;
+
+/// Maximum rounds of [`ContactSolver::restore_bands`] at the end of a `Horizon` solve.
+const RESTORE_ROUNDS: usize = 4;
+
+/// Bisection steps of [`band_scale`] and [`restore_step`] (`2^-16` scale precision).
+const BAND_BISECTIONS: u32 = 16;
+
+/// Rounding slack (`2^-24` world units squared in raw `Q32.32^2`) allowed by [`contracts`].
+const CONTRACTION_SLACK: i128 = 1 << 40;
+
+/// One body's committed walk this tick (`E-2`, `Horizon` only), parallel to [`ContactSolver::bodies`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Walk {
+    /// Committed Phase 5 proposal position, world units: where the body enters the solve.
+    pub committed: SimVec2,
+    /// Start of the body's committed walk this tick (`body.start` when Phase 5 recorded a step,
+    /// otherwise `committed` for teleports/spawns).
+    pub from: SimVec2,
+}
+
+impl Walk {
+    /// The walk vector `committed - from`, world units.
+    pub(super) fn step(self) -> Result<SimVec2, MovementMathError> {
+        checked_vec_sub(self.committed, self.from)
+    }
+}
+
+/// An enemy pair indexed in [`ContactSolver::pairs`] together with `E-2`'s frozen gap shares.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct EnemyPair {
+    pub(super) pair: u32,
+    pub(super) gap_shares: (SimScalar, SimScalar),
+}
+
+/// One enemy pair examined by `E-2` in the current application, with each body's gap allowance.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Limit {
+    pub(super) a: u32,
+    pub(super) b: u32,
+    pub(super) toward_b: SimVec2,
+    pub(super) allow_a: SimScalar,
+    pub(super) allow_b: SimScalar,
+}
+
+/// An attacking unit's weapon-band constraint (`Horizon` `WP6`): its target slot in
+/// [`ContactSolver::bodies`] and centre-to-centre `[min, max]` weapon band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ring {
+    /// Slot of the unit's attack target in [`ContactSolver::bodies`].
+    pub target: u32,
+    /// Nearest centre distance the weapon reaches, world units (`0` when no minimum range).
+    pub min: SimScalar,
+    /// Farthest centre distance the weapon reaches, world units.
+    pub max: SimScalar,
+}
+
+/// A body's planned step in the current application (`None` when stationary/fixed).
+pub(super) type Planned = Option<Result<SimVec2, MovementMathError>>;
+
+/// Clamps `2 * longest` raw units into a non-negative `SimScalar` extra reach.
+fn clamped_extra_reach(longest: i128) -> SimScalar {
+    match i64::try_from(2 * longest) {
+        Ok(raw) => SimScalar::from_raw(raw),
+        Err(_) => SimScalar::MAX,
+    }
+}
+
+impl ContactSolver {
+    /// Resets per-solve `Horizon` terrain-hold, pin, and extra-reach buffers.
+    pub(super) fn start_horizon(&mut self) {
+        self.list_extra = SimScalar::ZERO;
+        self.held_by_terrain.clear();
+        self.held_by_terrain.resize(self.bodies.len(), false);
+        self.pinned.clear();
+        self.pinned.resize(self.bodies.len(), false);
+    }
+
+    /// Whether any body has moved by more than half of `PAIR_SLACK + self.list_extra` since the
+    /// last `Horizon` pair rebuild.
+    pub(super) fn horizon_list_is_stale(&self) -> bool {
+        let slack = i128::from(PAIR_SLACK.raw()) + i128::from(self.list_extra.raw());
+        let half = slack / 2;
+        self.bodies
+            .iter()
+            .zip(&self.anchors)
+            .any(|(body, &anchor)| !within_distance(body.position, anchor, half))
+    }
+
+    /// Whether the current pair list may miss an enemy pair that steps of up to `longest` raw L1
+    /// units could bring into contact.
+    pub(super) fn reach_is_short(&self, longest: i128) -> bool {
+        let slack = i128::from(PAIR_SLACK.raw()) + i128::from(self.list_extra.raw());
+        let margin = slack / 2 - longest;
+        margin < 0
+            || self
+                .bodies
+                .iter()
+                .zip(&self.anchors)
+                .any(|(body, &anchor)| !within_distance(body.position, anchor, margin))
+    }
+
+    /// `E-2` Application 0 (`Horizon`): bounds Phase 5 committed walks from `Walk::from` against
+    /// tick-start enemies before friendly Jacobi relaxation begins.
+    // PERFORMANCE RATIONALE:
+    // Why: Phase 5 walks must be bounded against tick-start enemies before friendly relaxation,
+    //      requiring an enemy pair scan with reach `2 * longest_walk` when enemies move.
+    // What: Skip completely when fewer than two owners or zero walk length exist; otherwise build
+    //       only enemy pairs (`enemies_only = true`) using L1 reach without square roots.
+    // Trade-off: One enemy-only spatial-hash pass per active combat tick in exchange for exact
+    //            unilateral `E-2` gap-closing bounds (`H-2`).
+    pub(super) fn place_committed(
+        &mut self,
+        (map_size, settings): ((u32, u32), SolverSettings),
+        connected: &mut impl FnMut(&SolverBody, &SolverBody) -> bool,
+        terrain: &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+        report: &mut impl FnMut(MovementInvariant),
+    ) {
+        self.limits.clear();
+        let mut longest = 0_i128;
+        for (b, walk) in self.bodies.iter().zip(&self.walks) {
+            if !b.ghost && !b.party.fixed {
+                if let Ok(step) = walk.step() {
+                    longest = longest.max(l1_raw(step));
+                }
+            }
+        }
+        let mut owners = self
+            .bodies
+            .iter()
+            .filter(|b| !b.ghost)
+            .map(|b| b.party.owner);
+        let first = owners.next();
+        if longest == 0 || owners.all(|owner| Some(owner) == first) {
+            return;
+        }
+        let extra = clamped_extra_reach(longest);
+        for (body, walk) in self.bodies.iter_mut().zip(&self.walks) {
+            if !body.party.fixed {
+                body.position = walk.from;
+            }
+        }
+        self.rebuild_horizon_pairs((map_size, settings), extra, true, connected, report);
+        self.planned.clear();
+        for (body, walk) in self.bodies.iter().zip(&self.walks) {
+            let step = walk.step();
+            let still = step.is_ok_and(|step| step == SimVec2::ZERO);
+            self.planned
+                .push((!body.ghost && !body.party.fixed && !still).then_some(step));
+        }
+        if !self.enemy_pairs.is_empty() {
+            self.bound_enemy_steps(report);
+        }
+        let limits = &self.limits[..];
+        for (slot, ((body, planned), walk)) in self
+            .bodies
+            .iter_mut()
+            .zip(&self.planned)
+            .zip(&self.walks)
+            .enumerate()
+        {
+            let bounded = match *planned {
+                Some(Ok(step)) if walk.step().is_ok_and(|whole| whole != step) => step,
+                _ => {
+                    body.position = walk.committed;
+                    continue;
+                }
+            };
+            let target = checked_vec_add(walk.from, bounded);
+            let next = target.and_then(|target| terrain(body, target));
+            match next {
+                Ok(Some(next))
+                    if Some(next) != target.ok()
+                        && closes_too_far(limits, slot, body.position, next) => {}
+                Ok(Some(next)) => body.position = next,
+                Ok(None) => {}
+                Err(source) => report(MovementInvariant::Arithmetic {
+                    entity: body.id,
+                    operation: "contact solver committed walk",
+                    source,
+                }),
+            }
+        }
+    }
+
+    /// `E-2` (`B-193`): bounds every planned step so no body closes on an enemy by more than its
+    /// frozen share of their current gap.
+    // PERFORMANCE RATIONALE:
+    // Why: `bound_enemy_steps` runs every iteration, while most contact pairs are friendly.
+    // What: Scan only `self.enemy_pairs`, skip stationary pairs, and apply an L1 reach filter
+    //       before taking `integer_sqrt`.
+    // Trade-off: Retains `enemy_pairs`, `adjust`, and `limits` buffers so enemy bounding scales
+    //            only with active enemy contacts.
+    pub(super) fn bound_enemy_steps(&mut self, report: &mut impl FnMut(MovementInvariant)) {
+        let fault = |entity, source| MovementInvariant::Arithmetic {
+            entity,
+            operation: "contact solver enemy bound",
+            source,
+        };
+        self.adjust.clear();
+        self.adjust.resize(self.bodies.len(), SimVec2::ZERO);
+        self.limits.clear();
+        for enemy in &self.enemy_pairs {
+            let pair = &self.pairs[enemy.pair as usize];
+            let (ia, ib) = (pair.a as usize, pair.b as usize);
+            let steps = (
+                planned_step(self.planned[ia]),
+                planned_step(self.planned[ib]),
+            );
+            if steps == (SimVec2::ZERO, SimVec2::ZERO) {
+                continue;
+            }
+            let (a, b) = (&self.bodies[ia], &self.bodies[ib]);
+            let projected = enemy_limit(pair, enemy.gap_shares, (a, b), steps).and_then(|limit| {
+                let Some(limit) = limit else {
+                    return Ok(());
+                };
+                let away = checked_vec_neg(limit.toward_b)?;
+                let excess_a = excess(steps.0, limit.toward_b, limit.allow_a)?;
+                let excess_b = excess(steps.1, away, limit.allow_b)?;
+                self.adjust[ia] = checked_vec_add(self.adjust[ia], excess_a)?;
+                self.adjust[ib] = checked_vec_add(self.adjust[ib], excess_b)?;
+                self.limits.push(limit);
+                Ok(())
+            });
+            if let Err(source) = projected {
+                report(fault(a.id, source));
+            }
+        }
+        for ((planned, &adjust), body) in
+            self.planned.iter_mut().zip(&self.adjust).zip(&self.bodies)
+        {
+            if adjust == SimVec2::ZERO {
+                continue;
+            }
+            if let Some(Ok(step)) = *planned {
+                match checked_vec_sub(step, adjust) {
+                    Ok(projected) if !contracts(step, projected) => {}
+                    projected => {
+                        if let Err(source) = projected {
+                            report(fault(body.id, source));
+                        }
+                        *planned = Some(projected);
+                    }
+                }
+            }
+        }
+        self.guard_enemy_steps(report);
+    }
+
+    /// Scales each projected step by the smallest factor in `[0, 1]` that respects every examined
+    /// enemy's gap allowance simultaneously.
+    fn guard_enemy_steps(&mut self, report: &mut impl FnMut(MovementInvariant)) {
+        self.scales.clear();
+        self.scales.resize(self.bodies.len(), SimScalar::ONE);
+        for limit in &self.limits {
+            let (ia, ib) = (limit.a as usize, limit.b as usize);
+            let scales = checked_vec_neg(limit.toward_b).and_then(|away| {
+                Ok((
+                    step_scale(
+                        planned_step(self.planned[ia]),
+                        limit.toward_b,
+                        limit.allow_a,
+                    )?,
+                    step_scale(planned_step(self.planned[ib]), away, limit.allow_b)?,
+                ))
+            });
+            match scales {
+                Ok((scale_a, scale_b)) => {
+                    self.scales[ia] = self.scales[ia].min(scale_a);
+                    self.scales[ib] = self.scales[ib].min(scale_b);
+                }
+                Err(source) => report(MovementInvariant::Arithmetic {
+                    entity: self.bodies[ia].id,
+                    operation: "contact solver enemy guard",
+                    source,
+                }),
+            }
+        }
+        for (planned, &scale) in self.planned.iter_mut().zip(&self.scales) {
+            if let Some(Ok(step)) = planned {
+                if scale < SimScalar::ONE {
+                    *step =
+                        SimVec2::new(step.x.saturating_mul(scale), step.y.saturating_mul(scale));
+                }
+            }
+        }
+    }
+
+    /// Shortens each ringed attacker's bounded step so it stays inside `[ring.min, ring.max]`
+    /// round every candidate end-of-tick position of its target (`H-1b`).
+    pub(super) fn keep_bands(&mut self, report: &mut impl FnMut(MovementInvariant)) {
+        self.scales.clear();
+        self.scales.resize(self.bodies.len(), SimScalar::ONE);
+        for (slot, ring) in self.rings.iter().enumerate() {
+            let (Some(ring), Some(Ok(step))) = (ring, self.planned[slot]) else {
+                continue;
+            };
+            let (body, target) = (&self.bodies[slot], ring.target as usize);
+            let at = self.bodies[target].position;
+            let ahead = checked_vec_add(at, planned_step(self.planned[target]));
+            let walk = self.walks.get(target).copied();
+            let centres = ahead.map(|ahead| {
+                let (from, committed) = walk.map_or((at, at), |w| (w.from, w.committed));
+                [at, ahead, from, committed]
+            });
+            match centres.and_then(|centres| band_scale(body.position, step, &centres, *ring)) {
+                Ok(scale) => self.scales[slot] = scale,
+                Err(source) => {
+                    self.scales[slot] = SimScalar::ZERO;
+                    report(MovementInvariant::Arithmetic {
+                        entity: body.id,
+                        operation: "contact solver band",
+                        source,
+                    });
+                }
+            }
+        }
+        for (planned, &scale) in self.planned.iter_mut().zip(&self.scales) {
+            if let Some(Ok(step)) = planned {
+                if scale < SimScalar::ONE {
+                    *step =
+                        SimVec2::new(step.x.saturating_mul(scale), step.y.saturating_mul(scale));
+                }
+            }
+        }
+    }
+
+    /// Two-stage body step application (`H-1b`): moves non-ringed bodies first, snapshots target
+    /// centres into `self.centres`, and then moves ringed bodies while verifying `band_admits`.
+    pub(super) fn move_planned(
+        &mut self,
+        terrain: &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+        report: &mut impl FnMut(MovementInvariant),
+    ) -> bool {
+        let mut moved = false;
+        let ringed = |rings: &[Option<Ring>], slot: usize| rings.get(slot).copied().flatten();
+        for slot in 0..self.bodies.len() {
+            if ringed(&self.rings, slot).is_none() {
+                moved |= self.move_body(slot, terrain, report);
+            }
+        }
+        self.centres.clear();
+        self.centres.resize(self.bodies.len(), SimVec2::ZERO);
+        for slot in 0..self.bodies.len() {
+            if let Some(ring) = ringed(&self.rings, slot) {
+                self.centres[slot] = self.bodies[ring.target as usize].position;
+            }
+        }
+        for slot in 0..self.bodies.len() {
+            if ringed(&self.rings, slot).is_some() {
+                moved |= self.move_body(slot, terrain, report);
+            }
+        }
+        moved
+    }
+
+    /// Applies one body's planned step through `terrain`, updating `held_by_terrain` and `pinned`.
+    fn move_body(
+        &mut self,
+        slot: usize,
+        terrain: &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+        report: &mut impl FnMut(MovementInvariant),
+    ) -> bool {
+        let Some(step) = self.planned[slot] else {
+            return false;
+        };
+        let (body, last) = (&mut self.bodies[slot], &mut self.steps[slot]);
+        let target = step.and_then(|step| checked_vec_add(body.position, step));
+        if target.is_ok() && target.ok() == last.held {
+            return false;
+        }
+        let (attempted, from) = (target.ok(), body.position);
+        last.held = None;
+        let next = match target.and_then(|target| terrain(body, target)) {
+            Ok(next) => next,
+            Err(source) => {
+                report(MovementInvariant::Arithmetic {
+                    entity: body.id,
+                    operation: "contact solver terrain step",
+                    source,
+                });
+                return false;
+            }
+        };
+        let mut moved = false;
+        let refused = refused_by_terrain(from, attempted, next);
+        if refused != self.held_by_terrain[slot] {
+            self.held_by_terrain[slot] = refused;
+            last.moves = last.moves.wrapping_add(1);
+            moved = true;
+        }
+        let ring = self.rings.get(slot).copied().flatten();
+        let centres = ring.map(|ring| {
+            let walk = self.walks.get(ring.target as usize).copied();
+            let at = self.centres[slot];
+            walk.map_or([at; 3], |w| [at, w.from, w.committed])
+        });
+        let admitted = |next: SimVec2| {
+            (Some(next) == attempted || !closes_too_far(&self.limits, slot, from, next))
+                && ring.zip(centres).is_none_or(|(ring, centres)| {
+                    centres.iter().all(|&c| band_admits(from, next, c, ring))
+                })
+        };
+        match next {
+            Some(next) if !admitted(next) => {}
+            Some(next) if next != from => {
+                body.position = next;
+                last.moves = last.moves.wrapping_add(1);
+                moved = true;
+            }
+            _ => last.held = attempted,
+        }
+        let wanted = self.wanted.get(slot).copied().unwrap_or_default();
+        if ring.is_some() && wanted != SimVec2::ZERO {
+            let pinned = checked_vec_add(from, wanted).map_or(true, |whole| {
+                refused_by_terrain(from, Some(whole), Some(body.position))
+            });
+            if pinned != self.pinned[slot] {
+                self.pinned[slot] = pinned;
+                last.moves = last.moves.wrapping_add(1);
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// End-of-tick pass (`H-1b == 0`): pulls any ringed attacker whose target moved away from its
+    /// band boundary back inside `[ring.min, ring.max]` toward `Walk::committed`, subject to `E-2`
+    /// and `terrain`.
+    pub(super) fn restore_bands(
+        &mut self,
+        (map_size, settings, done): ((u32, u32), SolverSettings, &mut SolveReport),
+        (connected, terrain): (
+            &mut impl FnMut(&SolverBody, &SolverBody) -> bool,
+            &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+        ),
+        report: &mut impl FnMut(MovementInvariant),
+    ) {
+        for _ in 0..RESTORE_ROUNDS {
+            let context = (map_size, settings, &mut *done);
+            if !self.restore_round(context, (&mut *connected, &mut *terrain), report) {
+                break;
+            }
+        }
+    }
+
+    /// One round of [`Self::restore_bands`].
+    fn restore_round(
+        &mut self,
+        (map_size, settings, done): ((u32, u32), SolverSettings, &mut SolveReport),
+        (connected, terrain): (
+            &mut impl FnMut(&SolverBody, &SolverBody) -> bool,
+            &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+        ),
+        report: &mut impl FnMut(MovementInvariant),
+    ) -> bool {
+        self.planned.clear();
+        self.limits.clear();
+        let mut longest = 0_i128;
+        for (slot, body) in self.bodies.iter().enumerate() {
+            let back = self
+                .rings
+                .get(slot)
+                .copied()
+                .flatten()
+                .zip(self.walks.get(slot));
+            let step = back.and_then(|(ring, walk)| {
+                let centre = self.bodies[ring.target as usize].position;
+                let out =
+                    !in_band(body.position, centre, ring) && in_band(walk.committed, centre, ring);
+                out.then(|| restore_step(body.position, walk.committed, centre, ring))
+            });
+            if let Some(Ok(step)) = step {
+                longest = longest.max(l1_raw(step));
+            }
+            self.planned.push(step);
+        }
+        if longest == 0 {
+            return false;
+        }
+        if self.reach_is_short(longest) {
+            let extra = clamped_extra_reach(longest);
+            self.rebuild_horizon_pairs((map_size, settings), extra, true, connected, report);
+            done.rebuilds = done.rebuilds.saturating_add(1);
+        }
+        if !self.enemy_pairs.is_empty() {
+            self.bound_enemy_steps(report);
+        }
+        let limits = &self.limits[..];
+        for (slot, (body, planned)) in self.bodies.iter_mut().zip(&self.planned).enumerate() {
+            let Some(step) = *planned else {
+                continue;
+            };
+            let target = step.and_then(|step| checked_vec_add(body.position, step));
+            match target.and_then(|target| Ok((target, terrain(body, target)?))) {
+                Ok((target, Some(next)))
+                    if next == target || !closes_too_far(limits, slot, body.position, next) =>
+                {
+                    body.position = next;
+                }
+                Ok(_) => {}
+                Err(source) => report(MovementInvariant::Arithmetic {
+                    entity: body.id,
+                    operation: "contact solver band restore",
+                    source,
+                }),
+            }
+        }
+        true
+    }
+}
+
+/// Whether `terrain` refused more than half of the attempted step (`4 * |next - from|^2 <
+/// |target - from|^2` in exact integer raw units).
+pub(super) fn refused_by_terrain(
+    from: SimVec2,
+    target: Option<SimVec2>,
+    next: Option<SimVec2>,
+) -> bool {
+    let Some(target) = target else {
+        return true;
+    };
+    if next == Some(target) {
+        return false;
+    }
+    let squared = |to: SimVec2| {
+        let x = i128::from(to.x.raw()) - i128::from(from.x.raw());
+        let y = i128::from(to.y.raw()) - i128::from(from.y.raw());
+        x.unsigned_abs()
+            .checked_mul(x.unsigned_abs())
+            .and_then(|xx| {
+                y.unsigned_abs()
+                    .checked_mul(y.unsigned_abs())
+                    .and_then(|yy| xx.checked_add(yy))
+            })
+    };
+    let moved = next.map_or(Some(0), squared);
+    match (moved, squared(target)) {
+        (Some(moved), Some(wanted)) => moved.checked_mul(4).is_none_or(|four| four < wanted),
+        _ => true,
+    }
+}
+
+/// Curves `step` from `from` onto the circle round `centre` of radius `|from - centre|`,
+/// truncating toward `centre` so distance never grows.
+pub(super) fn ring_step(
+    from: SimVec2,
+    step: SimVec2,
+    centre: SimVec2,
+) -> Result<SimVec2, MovementMathError> {
+    let raw = |v: SimVec2| (i128::from(v.x.raw()), i128::from(v.y.raw()));
+    let length = |(x, y): (i128, i128)| {
+        x.checked_mul(x)
+            .zip(y.checked_mul(y))
+            .and_then(|(xx, yy)| xx.checked_add(yy))
+            .and_then(|sq| u128::try_from(sq).ok())
+            .and_then(|sq| i128::try_from(integer_sqrt(sq)).ok())
+            .ok_or(MovementMathError::Unrepresentable)
+    };
+    let to = checked_vec_add(from, step)?;
+    let v = raw(checked_vec_sub(to, centre)?);
+    let (radius, reach) = (length(raw(checked_vec_sub(from, centre)?))?, length(v)?);
+    if radius == 0 || reach == 0 {
+        return Ok(step);
+    }
+    let scaled = |c: i128| {
+        c.checked_mul(radius)
+            .map(|m| m / reach)
+            .and_then(|r| i64::try_from(r).ok())
+            .map(SimScalar::from_raw)
+            .ok_or(MovementMathError::Unrepresentable)
+    };
+    let end = checked_vec_add(centre, SimVec2::new(scaled(v.0)?, scaled(v.1)?))?;
+    checked_vec_sub(end, from)
+}
+
+/// Whether moving from `from` to `to` stays inside `[ring.min, ring.max]` round `centre` (or no
+/// farther outside if `from` already stood outside).
+pub(super) fn band_admits(from: SimVec2, to: SimVec2, centre: SimVec2, ring: Ring) -> bool {
+    let squared = |p: SimVec2| {
+        let x = i128::from(p.x.raw()) - i128::from(centre.x.raw());
+        let y = i128::from(p.y.raw()) - i128::from(centre.y.raw());
+        x.checked_mul(x)
+            .zip(y.checked_mul(y))
+            .and_then(|(xx, yy)| xx.checked_add(yy))
+    };
+    let edge = |r: SimScalar| i128::from(r.raw()).checked_mul(i128::from(r.raw()));
+    match (squared(from), squared(to), edge(ring.min), edge(ring.max)) {
+        (Some(now), Some(then), Some(near), Some(far)) => {
+            then <= far.max(now) && then >= near.min(now)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `position` lies inside `[ring.min, ring.max]` round `centre` in exact squared units.
+pub(super) fn in_band(position: SimVec2, centre: SimVec2, ring: Ring) -> bool {
+    let x = i128::from(position.x.raw()) - i128::from(centre.x.raw());
+    let y = i128::from(position.y.raw()) - i128::from(centre.y.raw());
+    let edge = |r: SimScalar| i128::from(r.raw()).checked_mul(i128::from(r.raw()));
+    let squared = x
+        .checked_mul(x)
+        .zip(y.checked_mul(y))
+        .and_then(|(xx, yy)| xx.checked_add(yy));
+    match (squared, edge(ring.min), edge(ring.max)) {
+        (Some(squared), Some(near), Some(far)) => squared >= near && squared <= far,
+        _ => false,
+    }
+}
+
+/// Smallest bisection step from `position` back toward `committed` that lands inside `ring`
+/// narrowed halfway toward `|committed - centre|`.
+fn restore_step(
+    position: SimVec2,
+    committed: SimVec2,
+    centre: SimVec2,
+    ring: Ring,
+) -> Result<SimVec2, MovementMathError> {
+    let way = checked_vec_sub(committed, position)?;
+    let held = checked_distance(committed, centre).ok_or(MovementMathError::Unrepresentable)?;
+    let halfway = |edge: SimScalar| SimScalar::from_raw(edge.raw() / 2 + held.raw() / 2);
+    let ring = Ring {
+        min: if ring.min > SimScalar::ZERO {
+            halfway(ring.min).max(ring.min)
+        } else {
+            SimScalar::ZERO
+        },
+        max: halfway(ring.max).min(ring.max),
+        ..ring
+    };
+    let scaled =
+        |scale: SimScalar| SimVec2::new(way.x.saturating_mul(scale), way.y.saturating_mul(scale));
+    let (mut low, mut high) = (0_i64, SimScalar::ONE.raw());
+    for _ in 0..BAND_BISECTIONS {
+        let middle = low + (high - low) / 2;
+        let end = checked_vec_add(position, scaled(SimScalar::from_raw(middle)))?;
+        if in_band(end, centre, ring) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    Ok(scaled(SimScalar::from_raw(high)))
+}
+
+/// Largest bisection factor in `[0, 1]` keeping `from + scale * step` inside `ring` round every
+/// centre in `centres`.
+fn band_scale(
+    from: SimVec2,
+    step: SimVec2,
+    centres: &[SimVec2],
+    ring: Ring,
+) -> Result<SimScalar, MovementMathError> {
+    let scaled =
+        |scale: SimScalar| SimVec2::new(step.x.saturating_mul(scale), step.y.saturating_mul(scale));
+    let admits = |scale: SimScalar| -> Result<bool, MovementMathError> {
+        let to = checked_vec_add(from, scaled(scale))?;
+        Ok(centres
+            .iter()
+            .all(|&centre| band_admits(from, to, centre, ring)))
+    };
+    if admits(SimScalar::ONE)? {
+        return Ok(SimScalar::ONE);
+    }
+    let (mut low, mut high) = (0_i64, SimScalar::ONE.raw());
+    for _ in 0..BAND_BISECTIONS {
+        let middle = low + (high - low) / 2;
+        if admits(SimScalar::from_raw(middle))? {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    Ok(SimScalar::from_raw(low))
+}
+
+/// Whether moving `slot` from `from` to `to` closes on any enemy in `limits` past its allowance.
+pub(super) fn closes_too_far(limits: &[Limit], slot: usize, from: SimVec2, to: SimVec2) -> bool {
+    let Ok(step) = checked_vec_sub(to, from) else {
+        return true;
+    };
+    limits.iter().any(|limit| {
+        let (toward, allow) = if limit.a as usize == slot {
+            (Ok(limit.toward_b), limit.allow_a)
+        } else if limit.b as usize == slot {
+            (checked_vec_neg(limit.toward_b), limit.allow_b)
+        } else {
+            return false;
+        };
+        toward
+            .and_then(|toward| checked_dot(step, toward))
+            .map_or(true, |closing| closing > allow)
+    })
+}
+
+/// Whether `projected` neither lengthens `step` nor reverses against it beyond [`CONTRACTION_SLACK`].
+fn contracts(step: SimVec2, projected: SimVec2) -> bool {
+    let raw = |v: SimVec2| (i128::from(v.x.raw()), i128::from(v.y.raw()));
+    let ((sx, sy), (px, py)) = (raw(step), raw(projected));
+    let dot = |(ax, ay): (i128, i128), (bx, by): (i128, i128)| {
+        ax.checked_mul(bx)
+            .zip(ay.checked_mul(by))
+            .and_then(|(x, y)| x.checked_add(y))
+    };
+    match (
+        dot((sx, sy), (sx, sy)),
+        dot((px, py), (px, py)),
+        dot((sx, sy), (px, py)),
+    ) {
+        (Some(whole), Some(length), Some(along)) => {
+            length <= whole.saturating_add(CONTRACTION_SLACK) && along >= -CONTRACTION_SLACK
+        }
+        _ => false,
+    }
+}
+
+/// Extracts `step` from `planned`, or zero.
+pub(super) fn planned_step(planned: Planned) -> SimVec2 {
+    match planned {
+        Some(Ok(step)) => step,
+        _ => SimVec2::ZERO,
+    }
+}
+
+/// Exact raw Q32.32 L1 norm of `step`.
+pub(super) fn l1_raw(step: SimVec2) -> i128 {
+    i128::from(step.x.raw()).abs() + i128::from(step.y.raw()).abs()
+}
+
+/// Excess closing of `step` along `toward` beyond `allow` (plus [`PROJECTION_SLACK`]).
+fn excess(step: SimVec2, toward: SimVec2, allow: SimScalar) -> Result<SimVec2, MovementMathError> {
+    let closing = checked_dot(step, toward)?;
+    if closing <= allow {
+        return Ok(SimVec2::ZERO);
+    }
+    let amount = closing
+        .checked_sub(allow)
+        .and_then(|over| over.checked_add(PROJECTION_SLACK))
+        .ok_or(MovementMathError::Unrepresentable)?;
+    checked_vec_scale(toward, amount)
+}
+
+/// `E-2` limit for enemy pair `(a, b)` with frozen `gap_shares` and planned `steps`.
+fn enemy_limit(
+    pair: &Pair,
+    gap_shares: (SimScalar, SimScalar),
+    (a, b): (&SolverBody, &SolverBody),
+    steps: (SimVec2, SimVec2),
+) -> Result<Option<Limit>, MovementMathError> {
+    let x = i128::from(b.position.x.raw()) - i128::from(a.position.x.raw());
+    let y = i128::from(b.position.y.raw()) - i128::from(a.position.y.raw());
+    let reach = i128::from(pair.radius_sum.raw()) + l1_raw(steps.0) + l1_raw(steps.1);
+    let (ux, uy, reach) = (x.unsigned_abs(), y.unsigned_abs(), reach.unsigned_abs());
+    let squared = ux
+        .checked_mul(ux)
+        .and_then(|xx| uy.checked_mul(uy).and_then(|yy| xx.checked_add(yy)))
+        .ok_or(MovementMathError::Unrepresentable)?;
+    if reach
+        .checked_mul(reach)
+        .is_some_and(|limit| squared > limit)
+    {
+        return Ok(None);
+    }
+    let norm = integer_sqrt(squared);
+    let distance = i64::try_from(norm)
+        .map(SimScalar::from_raw)
+        .map_err(|_| MovementMathError::Unrepresentable)?;
+    let gap = distance
+        .saturating_sub(pair.radius_sum)
+        .max(SimScalar::ZERO);
+    let toward_b = match unit_components((x, y), norm)? {
+        toward if toward == SimVec2::ZERO => SimVec2::new(SimScalar::ONE, SimScalar::ZERO),
+        toward => toward,
+    };
+    Ok(Some(Limit {
+        a: pair.a,
+        b: pair.b,
+        toward_b,
+        allow_a: gap.saturating_mul(gap_shares.0),
+        allow_b: gap.saturating_mul(gap_shares.1),
+    }))
+}
+
+/// Frozen `E-2` gap shares for enemy walks `(walk_a, walk_b)` with base immobility shares:
+/// any standing/engaged enemy with zero Phase 5 closing receives `0` gap share when the other
+/// body closes (`κ_a : κ_b`).
+pub(super) fn enemy_weights(
+    (walk_a, walk_b): (Walk, Walk),
+    (share_a, share_b): (SimScalar, SimScalar),
+) -> Result<(SimScalar, SimScalar), MovementMathError> {
+    let (zero, one) = (SimScalar::ZERO, SimScalar::ONE);
+    if share_a == zero {
+        return Ok((zero, one));
+    }
+    if share_b == zero {
+        return Ok((one, zero));
+    }
+    let mut normal = (
+        i128::from(walk_b.from.x.raw()) - i128::from(walk_a.from.x.raw()),
+        i128::from(walk_b.from.y.raw()) - i128::from(walk_a.from.y.raw()),
+    );
+    if normal == (0, 0) {
+        normal = (1, 0);
+    }
+    let along = |walk: SimVec2| -> Result<i128, MovementMathError> {
+        let x = i128::from(walk.x.raw()).checked_mul(normal.0);
+        let y = i128::from(walk.y.raw()).checked_mul(normal.1);
+        x.zip(y)
+            .and_then(|(x, y)| x.checked_add(y))
+            .ok_or(MovementMathError::Unrepresentable)
+    };
+    let closing_a = along(walk_a.step()?)?.max(0);
+    let closing_b = along(walk_b.step()?)?
+        .checked_neg()
+        .ok_or(MovementMathError::Unrepresentable)?
+        .max(0);
+    let sum = closing_a
+        .checked_add(closing_b)
+        .ok_or(MovementMathError::Unrepresentable)?;
+    if sum == 0 {
+        return Ok((SimScalar::HALF, SimScalar::HALF));
+    }
+    let weight_a = closing_a
+        .checked_mul(1_i128 << 32)
+        .map(|scaled| scaled / sum)
+        .and_then(|raw| i64::try_from(raw).ok())
+        .map(SimScalar::from_raw)
+        .ok_or(MovementMathError::Unrepresentable)?;
+    Ok((weight_a, one.saturating_sub(weight_a)))
+}

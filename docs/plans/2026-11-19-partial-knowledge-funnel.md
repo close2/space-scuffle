@@ -691,3 +691,337 @@ route (K2/U4 offset (1, 1), r 0.75) already falls back on `main`.
    removes them.
 
 WP3 then lands from `partial-knowledge-funnel-wp3-wip`, with the four-build pin proof. WP4 and WP5 follow.
+
+## Amendment 2 (orchestrator, 2026-11-29): D-3 keeps a circle only under an obstacle corner's arc (B-255)
+
+**Why.** Bug **B-255** (`DESIGN.md` §4, registered on branch `ci-fix-pp`, `273ee87b`). Under partial knowledge the
+funnel falls back to portal midpoints from a fitting start when D-3 gives a free vertex a circle because of an
+obstacle vertex beside which the clearance region is straight. CI run 46190767125 (`main` `e20a8b30`) failed
+`funnel_paths_are_legal_and_no_shorter_than_a_straight_line` on such a case, which is about one case in 2,500 of
+that property's distribution. D-3 was adopted as "a measured rule, not a derived one", and WP3 says that changing
+its reach is an amendment. This amendment derives that reach from the geometry D-3 protects and narrows D-3 to it.
+The work is one package, **WP6** (A2.8). Scratch material is in `~/scratch/b255-plan/`.
+
+### A2.1 The defect, located
+
+**The shrunk case.**
+- Map: flat, 16 × 16. Every cell is blocked except a corridor: cells x 12 to 14 in rows 0 to 2, x 11 to 14 in rows 3
+  and 4, then from row 5 north an exact fit of two cells, x 13 and 14.
+- Structure: an unknown 3 × 3 at cell (12, 1). No structure is known.
+- Request: r 1.0, (13.5, 1.5) → (13.5, 12.5).
+
+For this request the structure is open ground. Its outline and interior cell lines are free mesh edges, and their
+lattice points are free vertices (D-1). The planning probe (A2.7) lists every obstacle vertex closer than `rho` to a
+free vertex of the channel. Two kinds of pair make D-3 fire, and either kind alone makes the route fall back:
+
+| Free vertex `v` | Obstacle vertex `O` | What `O` is | `v − O` |
+|---|---|---|---|
+| (14, 3), the structure's interior line y = 3 | (15, 3), where that line meets the corridor's east wall | a point of a straight wall (x = 15, y 0 to 5) | (−1, 0), along the wall's normal |
+| (13, 4) and (12, 4), on the structure's top outline | (13, 5) and (12, 5), the corners of the blocked cell (12, 5) | real convex corners | (0, −1): at exactly a right angle to the cell's south edge, which runs from one to the other |
+
+- **The first kind closes the corridor at y = 3.** The disc's centre must keep `r` from the real corner (12, 3), the
+  corner of the blocked cell (11, 2). It must now also keep `rho` from (14, 3), two units away. That needs
+  `r + rho ≤ 2`, which no pull has, since `rho > r`. Passing east of (14, 3) leaves no room either.
+- **The second kind closes the corridor at y = 4.** There the corridor is x 11 to 15, so the centre lies in x 12 to
+  14. A circle of `rho > 1` at (13, 4) covers all of that.
+- **Result.** The full, fitted and zero-room pulls all fail, and the route falls back from a fitting start (12.707
+  through portal midpoints).
+- **With D-3 off**, the free vertices are points. The refinement rounds the obstacle vertices themselves where a leg
+  comes near them. The route is then the structure-free map's: zero-room, 11.125, legal.
+
+### A2.2 What D-3 protects, derived
+
+**The clearance region.** Let `B` be the request's blocked region: its closed triangles, its `Wall` edges and the
+map's outside. Its clearance region is `C = B ⊕ disc(rho)`, the set the disc's centre must not enter at the pull's
+margin. The funnel represents `C` by circles of `rho` at the channel's obstacle vertices, and the segment predicate
+judges the legs exactly.
+
+**Where the boundary of `C` is an arc of `O`.** Take a point `p` near an obstacle vertex `O`. Let `e` be a blocking
+edge at `O` with `(p − O) · e ≥ 0`. Then the foot of `p` on `e`'s line falls on `e` or at `O`, so `e` (its offset
+line) bounds `C` at `p` at least as near as `O` does. Only when `(p − O) · e < 0` for **every** blocking edge `e` at
+`O` is `O` the only nearest point of its edges to `p`. Then the boundary of `C` towards `p` is the arc of `O`'s
+circle. Those directions form a wedge of angle `θ − π` inside an open sector of angle `θ`, so they exist only at a
+corner (`θ > π`): a convex corner of a structure, a cliff or a contour's chamfer, or the end of a thin wall. A
+straight wall point (two edges at exactly a half turn) has no such direction. Nor does a reflex corner, two blocked
+cells meeting diagonally, a point of the map's border or a diagonal-walkability chain.
+
+**What a circle at `v` does in each case.**
+- **Under the arc** (`v − O` strictly obtuse to every blocking edge at `O`). D-3's stated reason holds: `v` is "a
+  corner of the obstacle's clearance region". The route must turn round `O`'s arc where it passes `v`. The clamp
+  (D-2) alone moved one portal end out of disc(`O`, `rho`) while the next portal at `v` did not see `O`, and the pull
+  alternated (the prototype's NEWFB2, §5 D-3). Rounding `v` stands in for rounding that arc.
+- **Beside an edge** (`(v − O) · e ≥ 0` for some blocking edge `e` at `O`). The boundary of `C` near `v` is `e`'s
+  straight offset line, and there is no arc to stand in for:
+  - The route needs no turn at `v`. Where a leg comes within `rho` of `O`, the refinement already inserts `O`
+    itself (funnel-fallbacks D-3). That circle lies inside `C`, so it never blocks room the disc has.
+  - A circle at `v` reaches `d` beyond `C`, where `d` is `v`'s distance from `e`'s line. That is 1.0 in both kinds of
+    the shrunk case: a wall the map does not have.
+  - The boundary case `(v − O) · e = 0` (the second kind in A2.1) is beside an edge: the offset line meets the arc
+    tangentially there, and the circle at `v` reaches `d = |v − O|` beyond it.
+
+So this amendment adds no measured threshold. It states D-3's own reason as the exact test of when that reason holds.
+
+### A2.3 The rule (D-3, as amended)
+
+A free vertex `v` keeps its circle iff some obstacle vertex `O` of the channel satisfies all four conditions:
+- `O` is a portal or end-triangle vertex not in the free list;
+- `O` is not `v`'s partner across a portal;
+- `|v − O| < rho`;
+- **`v` lies under `O`'s arc**: `lattice_dot(O, v, w) < 0` for every vertex `w` such that the mesh edge `(O, w)`
+  blocks the request (`edge_blocks` under the request's `Access`, the map's border included).
+
+The test is on lattice integers in `i64`: no rounding, no tolerance, no constant. It implies that `O` is a corner for
+the request, so no separate corner test is needed.
+
+**What stays as it is.** The partner rule (a free vertex whose partner is an obstacle vertex at most `rho` away stays
+free and is clamped, D-2), the judged list (no cascade), the exact squared distances, the pull's own `rho`, and every
+other decision of this plan (D-1, D-2, D-4, D-5) and of Amendment 1. D-2's clamp keeps flooding every obstacle
+vertex, corner or not: moving a free end out of disc(`O`, `rho`) is sound for any `O`, because that disc lies inside
+`C`.
+
+**All-known requests.** `keep_clearance_corners` returns before the test when the pull has no free vertex. Under full
+knowledge no portal vertex of the measured corpora is free (§3.2), so their routes keep their bytes.
+
+**On whole-cell geometry the rule never keeps a circle** (while `rho < √2`, as for every shipped radius). Square
+structures and blocked cells have their vertices on whole cells, so `v − O` is a nonzero integer vector. Being strictly
+obtuse to both edges of an axis corner needs both components nonzero, so `|v − O| ≥ √2 > rho`. D-3 therefore acts only
+where contours put vertices on quarter cells (chamfers, half-cell faces). That is where WP3 measured its benefit
+(NEWFB2, the golden request 75.77, the per-cell contour layouts). On whole-cell geometry the amended rule is exactly
+"D-3 off", and the planning sweep confirms this byte for byte (A2.7).
+
+**No fitting.** The rule was found on one shrunk case. It is judged on constructed geometry (A2.5) and on the plan's
+pre-registered corpora (A2.6), never on the shrunk case alone.
+
+**Alternatives.**
+
+| Alternative | Verdict |
+|---|---|
+| Drop D-3 | Rejected. WP3 measured it on and off. With it off, one golden request starts to fall back, one golden route gets 0.48 % longer, the per-cell contour layouts gain 3 new fallbacks and the stress search 3 new ones (evidence, "WP3 under Amendment 1") |
+| Count `O` only when it is a corner (some open sector at `O` wider than a half turn), whatever side `v` is on | **Measured and insufficient.** It removes the first kind of A2.1 but keeps the second, `v` beside the south edge of the real corner (13, 5), so the shrunk case still falls back (A2.7). A corner's circle stands in for its arc only where `v` is under the arc |
+| Keep the free vertex a point **and** exempt it from D-2's clamp, so that only the refinement rounds the wall point (the diagnosing agent's second candidate, read strictly) | **Measured and rejected.** On top of the amended rule it removes the golden route that gets 1.09 % longer (A2.7). But it adds a `CONTOUR_PATH_GOLDEN` fallback (6 → 7), raises the per-cell contour layouts' fitting-start fallbacks from 2 to 3, and adds 2 wedged sweep fallbacks. The clamp stays as D-2 states it |
+| Round `O` instead of `v` (the anchor keeps `v`'s portal place but takes `O`'s centre) | Sound in principle, since disc(`O`) ⊂ `C`. A crude scratch form (a centre substitution only, sides unchanged) still fell back on the shrunk case. A real form needs side rules and changes to the emission and `MeshRoute::turns`: more code than the defect calls for. Out of scope, recorded (charter §8) |
+
+### A2.4 Code scope and the order with movement Amendment 3
+
+**WP6, files.**
+- `crates/sim_map/src/navmesh/mod.rs`:
+  - a new `pub(crate) fn arc_covers(&self, o: u32, p: LatticePoint, open: impl Fn(u32) -> bool + Copy) -> bool`
+    beside `vertex_blocks`, whose `///` docs state the rule and its exact test. It walks the fan round `o` (both ways
+    from `vertex_triangle`, as a border fan is open) and tests every blocking edge's far end. It is `false` when
+    `o` has no blocking edge.
+  - its unit tests.
+- `crates/sim_map/src/navmesh/funnel.rs`:
+  - `keep_clearance_corners` takes the request's `Access`. It counts an obstacle vertex only when `arc_covers`
+    holds, and evaluates that test after the cheaper distance test.
+  - its `///` doc, and its `PERFORMANCE RATIONALE`: one fan walk per obstacle vertex within `rho` of a free vertex,
+    only on pulls that have free vertices; no cache, as a pull asks a few times at most.
+  - the call in `radius_funnel`.
+  - the module's invariants bullet "Except inside an obstacle's clearance": D-3's clause says "under that obstacle
+    vertex's arc".
+- `crates/sim_map/tests/pathfinding_properties.rs` and its `.proptest-regressions`, `funnel_tests.rs` (A2.5).
+- **Not touched:** D-2 (`clamp`, `clamp_free_end`), the refinement, the emission, `search.rs`, the TA* budgets,
+  `CORNER_SAFETY_MARGIN`, `sim_core`.
+
+**Order with movement plan `2026-12-03-movement-work-on-solver` Amendment 3 (D-A3, WP-W2).**
+- **What each changes.** D-A3 changes `emit_waypoints` and adds a departure helper in `funnel.rs`. WP6 changes
+  `keep_clearance_corners` and the call that fills the free list. The hunks do not overlap.
+- **How they interact.** Through the free list. D-A3 applies to the first vertex a route rounds "with a circle (not
+  free)". WP6 takes phantom circles away, so under partial knowledge D-A3 applies to fewer starts, never to more.
+- **Tests.** D-A3's tests are all-known (no free vertex), so neither package's tests move the other's.
+- **Order: WP6 lands first.** `main`'s CI is red on a random seed, and WP6 is small. WP-W2 rebases on it and takes
+  its golden census on a tree that has WP6 (it re-records goldens anyway).
+- **If WP-W2 lands first**, WP6's base is WP-W2's tree and WP6 takes its census there. Nothing in this amendment
+  changes.
+
+**Base.** WP6 branches from `main` after `ci-fix-pp` has merged, since that branch holds the B-255 row and the
+ignored red test.
+
+### A2.5 Red-first tests
+
+Each test is written first, on WP6's base. Where a test is red on the base, that is stated.
+
+1. **`an_unknown_footprint_beside_a_straight_wall_does_not_force_a_fallback`** (`pathfinding_properties.rs`,
+   committed ignored on `ci-fix-pp`). The `#[ignore]` is removed. Red on the base: a fallback from a fitting start.
+   Measured in scratch: red on the base and with the corner-only alternative, green with the amended rule.
+2. **The proptest seed** of CI run 46190767125 (`~/scratch/ci-fix-pp-seed.proptest-regressions`, the line
+   `cc 70c04755…`) goes into `pathfinding_properties.proptest-regressions`. With it,
+   `funnel_paths_are_legal_and_no_shorter_than_a_straight_line` replays the case on every run. Red on the base,
+   green with the amended rule (measured).
+3. **`arc_covers_holds_only_under_a_corner_s_arc`** (unit, `navmesh/mod.rs`), on hand-built maps. Each expected answer
+   is derived in A2.2:
+   - **Holds (true):** a convex corner `O` of a blocked block with `p` diagonally beyond it; a known contour's chamfer
+     corner with `p` strictly inside its outward wedge.
+   - **Fails (false):**
+     - the same corner with `p` straight beside either of its edges, and with `p` exactly on an edge's normal
+       through `O` (the second kind of A2.1);
+     - a point of a straight axis wall, and of a straight diagonal wall chain, with `p` on its normal;
+     - a reflex corner;
+     - two blocked cells meeting diagonally;
+     - a point of the map's border, and a corner of the map;
+     - a point on the straight line between the known and the unknown cells of one structure;
+     - a free vertex as `O`, which has no blocking edge.
+   - Where the mesh has a thin `Wall` edge, also its end with `p` beyond it (true) and a point in its middle (false).
+
+   Green on the candidate only, since the function is new.
+4. **`keep_clearance_corners_keeps_a_circle_only_under_an_arc`** (unit, `funnel.rs`), on hand-built channels. A free
+   vertex diagonally beyond a contour's convex corner, within `rho`, leaves the free list (D-3 still applies). A free
+   vertex straight beside a wall point, or on an edge's normal through a corner, within `rho`, stays in it. A free
+   vertex whose partner is within `rho` stays in it, as before. Red on the base for the "beside" cases.
+5. **`free_vertices_beside_a_wall_stay_points`** (property, `funnel_tests.rs`). The geometry is constructed, not the
+   shrunk map.
+   - **Construction:** a straight wall; an unknown square structure of side 2 to 4 flush against it, so that the end
+     of one of its interior cell lines lies on the wall; opposite the wall, a real convex corner at the distance that
+     makes the passage beside the wall an exact fit for the radius. Both kinds of A2.1 are present.
+   - **Varied:** all four orientations of the wall and both mirror images; the structure's offset along the wall
+     over its whole range; each shipped radius tier. The start is on the structure and the goal beyond the passage.
+   - **Asserts**, in every case where the disc fits at the start:
+     - no fallback;
+     - every leg passes the segment predicate;
+     - the length is at most 1.01 times the same request's length on the map without the structure (D-8 rule 8's
+       oracle bound).
+   - Red on the base at least for the shrunk case's orientation. WP6 records how many cases are red on the base. A
+     case that fails only the length bound stops the WP and is traced; it does not loosen the bound.
+
+**Tests restated, test-only, before the change (D-8 rule 10).** The planning scratch moves two pinned lengths, both
+shorter. Each is restated in its own commit with the trace, before WP6's change lands:
+- `funnel_tests::a_free_end_inside_the_clearance_is_clamped_out` (N4): 15.51 → 15.361. The free chamfer corner
+  (13.5, 10) is 0.707 from the known chamfer corner (13, 10.5), and `v − O = (0.5, −0.5)` is at a right angle to that
+  chamfer's edge, so it lies beside the edge. It is released to D-2's clamp, and the route rounds (13, 10.5) itself
+  (verify the trace at WP6).
+- `pathfinding_properties::a_wedged_start_beside_unknown_cells_takes_the_short_channel` (T3 of plan
+  `2026-11-20-tastar-budget`): 19.876 → 19.471, now a zero-room route.
+
+WP6 confirms both values on its tree; any other test that moves stops the WP.
+`funnel_paths_are_legal_and_no_shorter_than_a_straight_line` and the plan's other tests stay green unchanged.
+
+### A2.6 Pre-registered acceptance
+
+**Method.** D-8's method, on WP6's tree against its base. The base is reproduced by a scratch flag that switches the
+arc test off (rule 5, never committed). The expected values are the planning scratch's (A2.7). The amended rule is
+exact and has no constant, so the clean implementation must reproduce them request for request; a difference is
+traced before anything else is judged.
+
+**Hard checks.** A breach stops the WP.
+
+1. **Tests.** The tests of A2.5 are green; `cargo gate quick` passes, then `package` by the verifier.
+2. **Route legality.** On every corpus below, every route from a fitting start passes the segment predicate on every
+   leg, or is a counted fallback.
+3. **Fallbacks.** No request of the golden corpora or of §4.3's layouts falls back that did not on the base (rule 9),
+   and per corpus the fitting-start and wedged counts are at most the base's. Expected:
+
+   | Corpus | Base: fitting-start / wedged | Amended rule |
+   |---|---|---|
+   | `PATH_GOLDEN` | 0 / 2 | 0 / 2, the same requests |
+   | `CONTOUR_PATH_GOLDEN` | 0 / 6 | 0 / 6, the same requests |
+   | Layouts: whole squares, whole contours, per-cell squares, per-cell contours | 0, 1, 1, 2 (all fallbacks 0, 1, 2, 3) | 0, 1, 1, **1** (0, 1, 2, 2): per-cell contours layout 59 q 9 no longer falls back |
+   | Stress search | 0 | 0 |
+   | All-known corpora (150, 1,000, 2,000 flush) | 0 | 0 |
+   | Sweep of 100,000 cases of the property's distribution | 6 / 341 | **4 / 341** |
+
+   **The sweep's wedged starts are D-3-off's (accepted).** Six wedged starts newly fall back and six others no longer
+   do. Both sets are exactly those of switching D-3 off (A2.7), as on whole-cell geometry the amended rule is D-3 off
+   (A2.3). The phantom circles of the base had closed channels that TA* then avoided. Wedged starts are counted
+   fallbacks (pathfinding D-3), the sweep is not one of rule 9's corpora, and its wedged count is not worse.
+4. **Oracle** (§4.4's corpus): at least the base's 1,815 of 1,820 within 1.01, worst 1.0193 (expected unchanged:
+   one route changes, by no length); none shorter than the oracle by more than 10⁻³.
+5. **Changed routes' length** (rule 8). No route this amendment changes gets longer than on the base by more than
+   0.5 %, **except these four, accepted by name**:
+   - `CONTOUR_PATH_GOLDEN`: r 1.0, (23.25, 34.5) → (49.75, 49.5), 38.279 → 38.697 (+1.09 %). The free vertex is now
+     a point. D-2 clamps its portal end to (31.55, 49.89), and the refinement then rounds the wall points (30.5, 49)
+     and (31, 49) one by one. With the clamp exempted (the rejected alternative) the route is not longer.
+   - Per-cell contour layouts: layout 71 q 4 (+7.12 %), 79 q 11 (+1.32 %), 142 q 0 (+0.76 %), each traced at WP6
+     with its free vertex and the obstacle it lies beside.
+
+   **Why they are accepted rather than stopped on.** Each one was shaped by a circle that A2.2 shows is false: a
+   wall the map does not have. The base's shorter route there is an accident of that phantom, not a property D-3
+   was adopted for. Every other changed route is shorter or within 0.5 %, and the totals shrink. This is the same
+   standing as Amendment 1's accepted residual: the plan's rule and a derived design contradict each other, and the
+   contradiction is named, not hidden by a looser bound. Rule 8's 0.5 % is not raised.
+6. **Pins.**
+   - `contour_route_checksum`, `VALIDATION_GOLDEN`, `DECODE_GOLDEN`, `SHOWCASE_MESH_DIGEST` and `EXPECTED_CHECKSUM`
+     must not move. They are all-known or mesh-only, so they have no free vertex.
+   - `PATH_GOLDEN` and `CONTOUR_PATH_GOLDEN` move. The census is 6 of 174 routed requests (5 shorter, 1 longer by
+     0.20 %) and 12 of 257 (9 shorter, 3 longer: the accepted +1.09 %, then +0.10 % and +0.01 %). No request changes
+     its fallback status. The scratch values (native release): `PATH_GOLDEN` `0x8fcd_24a1_44de_9cee`,
+     `CONTOUR_PATH_GOLDEN` `0x0acb_a4b6_ac5b_061c`.
+   - Each re-recorded value carries D-8 rule 6's proof header (the requests by class, and the old value reproduced
+     with the flag off). It is identical in native debug, native release, `wasm32-wasip1` release and
+     `wasm32-wasip1` debug.
+7. **Battles and world goldens.**
+   - **Why they can move.** Routes are hashed (`current_funnel_waypoints`, `sim_core/src/checksum/encoding.rs`), so
+     a battle route that changes moves its world.
+   - **Expected:** bit-identical. In scratch, `golden_replay_tests`, `fog_of_war_pathfinding_tests`,
+     `wall_contact_tests` and `route_following_tests` pass unchanged with the rule. D-8's battle set (the matrix,
+     battle 33, battle 31, and the showcase on nine seeds) is WP6's to run. The matrix maps have no structures, so
+     their pulls have no free vertex.
+   - **If a world moves**, it is traced to its first divergent tick, entity and request. It is accepted only if that
+     request changed under this rule and stop rules 1 to 4 hold. The goldens are then re-recorded with D-8 rule 6's
+     proof header.
+8. **Throughput**, D-8 rule 7: every scenario within 5 % of the base on instructions retired, and at least 25
+   ticks/s. The battle scenarios have no structures, so their pulls skip the test.
+
+**Census** (reported, not stopped on). Every request that changes on the corpora above, by class (fallback → legal,
+legal → shorter, legal → longer), with the free vertex and the obstacle vertex whose edge it lies beside.
+
+**Schema.** No hashed field and no encoding changes, so `CHECKSUM_SCHEMA_VERSION` stays (66 at the time of writing).
+World digests can move only through route changes, which hard check 7 measures.
+
+### A2.7 Planning scratch (not committed)
+
+**Where.**
+- Scratch tree: `.claude/worktrees/b255-scratch`, detached at `origin/main` `5d1656f9`, with the plan's measurement
+  diff (`~/scratch/pkf/impl/measure3.diff`), its corpus and probe tests, and the ignored red test.
+- Flags (off by default):
+  - `B255_WEDGE`: the amended rule (`NavMesh::arc_covers`);
+  - `B255_CORNER`: the corner-only alternative (`NavMesh::vertex_is_corner`);
+  - `B255_NOCLAMP`: the clamp exemption;
+  - `B255_PROXY`: the crude centre substitution;
+  - `PKF_OFF_D3`: D-3 off.
+- A seeded sweep of the property's distribution: `crates/sim_map/tests/zz_b255_sweep.rs`, 100,000 cases.
+- Scripts: `~/scratch/b255-plan/scripts/`; results: `~/scratch/b255-plan/{base,corner,wedge,noclamp,d3off}/`.
+- All runs are release builds, under `flock -o ~/scratch/gate.lock` except a few single-test reruns.
+
+**The shrunk case.** Red on the base and with `B255_CORNER`. The probe shows (15, 3) released, but (13, 4) beside the
+real corner (13, 5) still circled. Green with `B255_WEDGE`.
+
+**Sweep of 100,000 cases** (39,511 routed):
+
+| Variant | Fitting-start fallbacks | Wedged fallbacks | Changed routes (longer; over +0.5 %) | Total length vs base |
+|---|---|---|---|---|
+| Base (`main`) | 6 | 341 | — | — |
+| Corner only | 5 | 343 | — | — |
+| **Amended rule** | **4** (none new) | 341 (6 new, 6 gone) | 173 (34; 22) | −0.018 % |
+| Amended rule, clamp exempted | 4 | 343 | 169 (32; 23) | −0.012 % |
+| D-3 off | 4 | 341 | identical to the amended rule, byte for byte | −0.018 % |
+
+The amended rule's sweep is D-3 off's exactly, as A2.3 derives for whole-cell geometry. Its 22 routes longer by more
+than 0.5 % include the 6 new wedged fallbacks. The largest legal increase is +28.6 % (case 72305, not changed by the
+clamp exemption). They are D-3-off's on square geometry, the cost WP3 measured, and not on rule 8's corpora.
+
+**Plan corpora, amended rule against the base:**
+- **Golden corpora:** fallbacks 2 and 6, the same requests. Changed routes 6 and 12, as in A2.6.
+- **Layouts:**
+  - whole squares: 1 changed (equal length);
+  - whole contours: 4 changed (3 legal, none longer);
+  - per-cell squares: 23 changed, none longer, least 0.954;
+  - per-cell contours: 108 changed, 17 longer, 3 by more than 0.5 % (A2.6); fallbacks 3 → 2, fitting-start 2 → 1.
+- **Oracle:** 1,815 of 1,820 within 1.01 on both, worst 1.0193.
+- **Stress search:** 0 fallbacks on both. 5 routes become zero-room (K1/U1 (1, 0) r 1.0; K4/U0 (1, 1) r 0.75;
+  K4/U1 (2, 1) r 1.0; K4/U4 (1, 0) r 0.75 and (2, 0) r 1.0), all legal.
+- **All-known corpora:** 0 fallbacks on both.
+- **`sim_map` tests:** only the four of A2.5 and A2.6 move: N4, T3 and the two path pins. The B-255 seed replays
+  green.
+- **`sim_core`:** the four test binaries of A2.6 hard check 7 pass unchanged.
+
+**Not run in planning.** The battle set, throughput, `wasm32-wasip1`, and the constructed property of A2.5 item 5
+(WP6 writes it).
+
+### A2.8 WP6 (S, `sim_map`) and records
+
+- **Change:** A2.4. **Tests:** A2.5. **Measure:** A2.6, appended to this plan's evidence file as "WP6 (Amendment 2,
+  B-255)".
+- **Records:**
+  - `DESIGN.md` §4: B-255 leaves the register as fixed, with the census and the four accepted longer routes.
+  - B-146's row gains "D-3 keeps a circle only under an obstacle corner's arc (Amendment 2, B-255)".
+  - This plan's row in `docs/plans/README.md` notes Amendment 2.
+- **Gate:** `quick` and the tests above; `package` by the verifier.

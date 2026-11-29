@@ -21,9 +21,14 @@
 //!   predicates only and no Steiner points.
 //! - Constraints are the map border, every cell edge where terrain does not connect, every cell
 //!   edge where the `(cliff_level, ramp)` tag changes, the boundary of every structure's
-//!   footprint shape, and every interior cell line of a structure's footprint clipped to its
-//!   shape. Each triangle therefore lies in one region of uniform label, and a structure triangle
-//!   in one cell, so knowledge stays per cell.
+//!   footprint shape, every interior cell line of a structure's footprint clipped to its
+//!   shape, and the foot of every diagonal cut (`crate::diagonal`, plan
+//!   `2026-12-02-diagonal-cliff-walkability` D-3): a chain of north-east or north-west unit
+//!   edges of kind `Wall` along the cut cell's anti-diagonal. Each triangle therefore lies in one
+//!   region of uniform label, and a structure triangle in one cell, so knowledge stays per cell.
+//! - Every triangle whose centroid lies beyond a cut's foot, in the cut cell's outer triangle, is
+//!   `Blocked`: no ground unit stands there, from either level (D-2). Placement keeps structures
+//!   and resource nodes off cut cells, so a foot meets no other constraint inside its cell.
 //! - No two constraints cross: a diagonal unit edge crosses no lattice line inside, axis-aligned
 //!   unit edges meet only at lattice points, and a lattice point where edges branch, turn or
 //!   change kind is a vertex. `NavMeshError::ConstraintRecovery` guards the rule.
@@ -232,7 +237,7 @@ struct CellClass {
     structure: bool,
 }
 
-/// Constraint kinds of every unit cell edge of a map.
+/// Constraint kinds of every unit cell edge of a map, and the diagonal cut of every cell.
 struct EdgeGrid {
     width: usize,
     height: usize,
@@ -240,6 +245,45 @@ struct EdgeGrid {
     horizontal: Vec<Option<EdgeKind>>,
     /// Edge from lattice `(x, y)` to `(x, y + 1)`, at `y * (width + 1) + x`.
     vertical: Vec<Option<EdgeKind>>,
+    /// Per cell, row-major: its diagonal cut's direction ([`CutFoot::code`]), `0` for none (plan
+    /// `2026-12-02-diagonal-cliff-walkability` D-3).
+    cuts: Vec<u8>,
+}
+
+/// The foot of a cell's diagonal cut on the quarter lattice: the line `dx·x + dy·y = k` in grid
+/// cells, so `dx·X + dy·Y = LATTICE_PER_CELL·k` for lattice coordinates `(X, Y)` (plan
+/// `2026-12-02-diagonal-cliff-walkability` D-3).
+#[derive(Clone, Copy)]
+struct CutFoot {
+    /// The cut's corner direction `(dx, dy)`, each `±1`.
+    dir: (i64, i64),
+    /// The foot's constant `k`, in grid cells.
+    k: i64,
+}
+
+impl CutFoot {
+    /// The code of direction `dir` stored in [`EdgeGrid::cuts`]: `1 + [dx > 0] + 2·[dy > 0]`.
+    fn code(dir: (i8, i8)) -> u8 {
+        1 + u8::from(dir.0 > 0) + 2 * u8::from(dir.1 > 0)
+    }
+
+    /// The foot of cell `(x, y)` (grid cells) whose stored code is `code`; `None` for `0`.
+    fn of(cell: (usize, usize), code: u8) -> Option<Self> {
+        let bits = code.checked_sub(1)?;
+        let dx = if bits & 1 == 0 { -1 } else { 1 };
+        let dy = if bits & 2 == 0 { -1 } else { 1 };
+        let corner = |v: usize, d: i64| i64::try_from(v).unwrap_or(i64::MAX) + i64::from(d > 0);
+        Some(Self {
+            dir: (dx, dy),
+            k: dx * corner(cell.0, dx) + dy * corner(cell.1, dy) - 1,
+        })
+    }
+
+    /// `dx·X + dy·Y` against the foot at scale `scale` (lattice units times `scale`): positive
+    /// beyond the foot, zero on it.
+    fn side(&self, (x, y): (i64, i64), scale: i64) -> i64 {
+        self.dir.0 * x + self.dir.1 * y - scale * i64::from(LATTICE_PER_CELL) * self.k
+    }
 }
 
 impl EdgeGrid {
@@ -273,12 +317,42 @@ impl EdgeGrid {
                 };
             }
         }
+        let cuts = (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                map.diagonal_cut(x, y)
+                    .map_or(0, |cut| CutFoot::code(cut.dir))
+            })
+            .collect();
         Self {
             width,
             height,
             horizontal,
             vertical,
+            cuts,
         }
+    }
+
+    /// The foot of cell `(x, y)`'s diagonal cut, if it has one.
+    fn foot(&self, x: usize, y: usize) -> Option<CutFoot> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        CutFoot::of((x, y), self.cuts[y * self.width + x])
+    }
+
+    /// The terrain kind of the diagonal unit lattice edge from lattice point `(x, y)` one step
+    /// along `(dx, dy)` (each `±1`): `Wall` when it lies on the foot of the cut of the cell that
+    /// contains it (plan `2026-12-02-diagonal-cliff-walkability` D-3 item 2). A foot runs along
+    /// its cell's anti-diagonal for its direction: north-west for `dx·dy = 1`, north-east for
+    /// `dx·dy = -1`. The edge's midpoint `(2x + dx, 2y + dy) / 2` never lies on a cell line, so
+    /// its cell is the one whose interior holds the edge.
+    fn diagonal_kind(&self, (x, y): (i32, i32), (dx, dy): (i32, i32)) -> Option<EdgeKind> {
+        let mid = (i64::from(2 * x + dx), i64::from(2 * y + dy));
+        let cell = |v: i64| usize::try_from(v.div_euclid(2 * i64::from(LATTICE_PER_CELL))).ok();
+        let foot = self.foot(cell(mid.0)?, cell(mid.1)?)?;
+        let along = foot.dir.0 * foot.dir.1 == -i64::from(dx * dy);
+        (along && foot.side(mid, 2) == 0).then_some(EdgeKind::Wall)
     }
 
     fn east(&self, x: usize, y: usize) -> Option<EdgeKind> {
@@ -309,8 +383,11 @@ impl EdgeGrid {
             .flat_map(|y| (0..w).map(move |x| (x, y)))
             .map(|(x, y)| {
                 let own = class(x, y);
+                // A cut cell's foot is a wall inside it (plan
+                // `2026-12-02-diagonal-cliff-walkability` D-3 item 1).
                 own.usable
                     && !own.structure
+                    && self.cuts[y * w + x] == 0
                     && !blocks(self.horizontal[y * w + x], y.checked_sub(1).map(|y| (x, y)))
                     && !blocks(
                         self.horizontal[(y + 1) * w + x],
@@ -491,7 +568,8 @@ impl ConstraintGraph<'_> {
     }
 
     /// The terrain kind of a unit edge: that of the whole-cell edge containing it, if it lies on
-    /// a cell line; diagonal edges are never terrain.
+    /// a cell line; a diagonal edge is terrain exactly when it lies on a diagonal cut's foot
+    /// ([`EdgeGrid::diagonal_kind`]).
     fn terrain_kind(&self, (x, y): (i32, i32), (dx, dy): (i32, i32)) -> Option<EdgeKind> {
         let cell = |v: i32| usize::try_from(v.div_euclid(LATTICE_PER_CELL)).ok();
         match (dx, dy) {
@@ -503,6 +581,7 @@ impl ConstraintGraph<'_> {
                 let row = cell(y.min(y + dy))?;
                 self.terrain.north(cell(x)?, row)
             }
+            (1 | -1, 1 | -1) => self.terrain.diagonal_kind((x, y), (dx, dy)),
             _ => None,
         }
     }
@@ -694,7 +773,7 @@ impl NavMesh {
         }
         tri.make_delaunay();
         let contact_free = edges.contact_free_cells(map);
-        Ok(Self::finish(map, tri, runs, contact_free))
+        Ok(Self::finish(map, tri, runs, contact_free, &edges))
     }
 
     fn finish(
@@ -702,6 +781,7 @@ impl NavMesh {
         tri: Triangulation,
         runs: Vec<ConstraintRun>,
         contact_free: Vec<bool>,
+        edges: &EdgeGrid,
     ) -> Self {
         let mut mesh = Self {
             width: map.width(),
@@ -719,7 +799,7 @@ impl NavMesh {
             runs,
         };
         mesh.labels = (0..mesh.triangles.len())
-            .map(|t| mesh.label_triangle(map, t))
+            .map(|t| mesh.label_triangle(map, edges, t))
             .collect();
         mesh.index_cells();
         let all_known = |t: u32| mesh.labels[t as usize].kind == TriangleKind::Open;
@@ -739,7 +819,7 @@ impl NavMesh {
         mesh
     }
 
-    fn label_triangle(&self, map: &GameMap, t: usize) -> TriangleLabel {
+    fn label_triangle(&self, map: &GameMap, edges: &EdgeGrid, t: usize) -> TriangleLabel {
         let [a, b, c] = self.triangles[t].map(|v| self.vertices[v as usize]);
         let (sx, sy) = (
             i64::from(a.x) + i64::from(b.x) + i64::from(c.x),
@@ -772,11 +852,17 @@ impl NavMesh {
             .and_then(|cell| cell.occupying_structure)
             .and_then(|id| map.structures().get(&id))
             .filter(|placed| placed.contains_open_scaled(sx, sy, 3));
+        // A triangle beyond a cut's foot is terrain no ground unit enters (plan
+        // `2026-12-02-diagonal-cliff-walkability` D-2, D-3 item 5): exact on three times the
+        // centroid, which never lies on the foot, a constraint.
+        let beyond_foot = edges
+            .foot(cx as usize, cy as usize)
+            .is_some_and(|foot| foot.side((sx, sy), 3) > 0);
         let kind = if let Some(node) = resource {
             TriangleKind::Resource(node)
         } else if let Some(placed) = occupant {
             TriangleKind::Structure(placed.id)
-        } else if class.usable {
+        } else if class.usable && !beyond_foot {
             TriangleKind::Open
         } else {
             TriangleKind::Blocked

@@ -136,6 +136,8 @@ fn battles_26_to_29_hold_h1_h1b_h2_f1_f2_and_t1_under_horizon() {
         let mut h_ov_sum = 0.0_f64;
         let mut h_ov_ticks = 0_u64;
         let mut s_ov_ticks = 0_u64;
+        let mut h_shove_e = Vec::new();
+        let mut s_shove_e = Vec::new();
         let mut h_m1 = [Vec::new(), Vec::new()];
         let mut h_m1_hi = [Vec::new(), Vec::new()];
         let mut s_m1 = [Vec::new(), Vec::new()];
@@ -154,11 +156,13 @@ fn battles_26_to_29_hold_h1_h1b_h2_f1_f2_and_t1_under_horizon() {
                     hm.sides[side].attack_left_band_ticks, 0,
                     "{name} seed {seed} side {side}: H-1b attack_left_band_ticks"
                 );
-                assert!(
-                    hm.sides[side].shove_e_pair <= 1e-12,
-                    "{name} seed {seed} side {side}: H-2 shove_e_pair={}",
-                    hm.sides[side].shove_e_pair
-                );
+                if side == 1 && name != "27_100_lings_vs_8_ultralisks" {
+                    assert!(
+                        hc.sides[side].shove_e <= 1e-12,
+                        "{name} seed {seed} ranged defender side: D-SHOVE-E shove_e={}",
+                        hc.sides[side].shove_e
+                    );
+                }
                 h_m1[side].push(rate_per_1000(
                     hm.sides[side].reversals,
                     hm.sides[side].moving_ticks,
@@ -176,6 +180,8 @@ fn battles_26_to_29_hold_h1_h1b_h2_f1_f2_and_t1_under_horizon() {
                     sm.sides[side].moving_ticks,
                 ));
             }
+            h_shove_e.push(hc.sides[0].shove_e + hc.sides[1].shove_e);
+            s_shove_e.push(sc.sides[0].shove_e + sc.sides[1].shove_e);
             assert!(
                 hc.enemy_overlap <= 0.005,
                 "{name} seed {seed}: H-2 enemy_overlap={:.5}",
@@ -201,6 +207,12 @@ fn battles_26_to_29_hold_h1_h1b_h2_f1_f2_and_t1_under_horizon() {
         assert!(
             h_ov_ticks * 5 <= s_ov_ticks.max(1),
             "{name}: F-1' corrected_overlap_ticks {h_ov_ticks} > 20% of Solver's {s_ov_ticks}"
+        );
+        let h_shove_mean = mean(&h_shove_e);
+        let s_shove_upper = bootstrap_mean_upper(&s_shove_e);
+        assert!(
+            h_shove_mean <= s_shove_upper + 1e-12,
+            "{name}: H-S3 (A5.3) blue_shove_e + red_shove_e mean {h_shove_mean:.4} > Solver 95% upper {s_shove_upper:.4}"
         );
         for side in 0..2 {
             let hm = mean(&h_m1[side]);

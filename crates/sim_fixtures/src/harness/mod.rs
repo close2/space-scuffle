@@ -761,9 +761,8 @@ pub mod cli {
                     pipeline = Some(match value()?.as_str() {
                         "legacy" => MovementPipeline::Legacy,
                         "solver" => MovementPipeline::Solver,
-                        "gated" => MovementPipeline::Gated,
                         "horizon" => MovementPipeline::Horizon,
-                        _ => return Err(usage("--pipeline legacy|solver|gated|horizon")),
+                        _ => return Err(usage("--pipeline legacy|solver|horizon")),
                     });
                 }
                 "--crowd-iterations" => {

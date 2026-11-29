@@ -1,0 +1,236 @@
+# Evidence: Diagonal Cliff Walkability, the Simulation Clipped to the Drawn Diagonal (B-251, Q0139)
+
+Measurements of plan [`2026-12-02-diagonal-cliff-walkability`](../plans/2026-12-02-diagonal-cliff-walkability.md):
+the census of WP0, the red runs of every new test, the WP1 proof that the predicate moved without change, and WP2's
+green runs (§4), measured worlds (§5), latent proof and re-record (§6), throughput (§7) and four builds (§8).
+Scratch material (logs, the census probe) is under `~/scratch/diagonal-walk/`; none of it is committed.
+
+## 1. WP0: the census (§7.4)
+
+Base: `main` at `8ee093f1`, branch `diagonal-walk`. The probe (`~/scratch/diagonal-walk/census/diagonal_census.rs`,
+run as a temporary `sim_fixtures` example and deleted) counts `GameMap::diagonal_cut` (the WP1 predicate, equal to the
+independent rule by T-D2) over every map a measured set builds through its own constructor. Output `census.txt`.
+
+| Measured set | Map | Cuts |
+|---|---|---:|
+| Golden replays (`golden_replay.ron`, `golden_replay_orders.ron`), the `default_arena` tests | `default_arena` | 0 |
+| Showcase, effects showcase, skirmish and default-battle scenarios, the route traces of `measure.sh`, the canyon throughput row, the `sim_core` and `sim_map` tests that load the canyon | `showcase_canyon` | 24 |
+| Matchup matrix (`sim_fixtures::matchup::arena`, 61 battles, 3 with terrain regions) | flat 0 plus rectangles | 0 |
+| Sandbox (`DEFAULT_SANDBOX_CHECKSUM`), the flat throughput rows, the harness and held-out worlds, `mirror`, the crowd, clash, blocking and route-overlap traces | `GameMap::new` at one level (blocked cells by flags only) | 0 by construction |
+
+- `showcase_canyon`: 24 cut cells, two runs of 12 at threshold 2, all `la 2, lb 1, t_hi 2`; 4 of them on a chunk seam
+  (`(24, 15)`, `(15, 24)`, `(47, 40)`, `(40, 47)`), as the plan's §1.5 states.
+- **Stop rule 5 holds.** No resource anchor, placed node cell, watchtower or start footprint of either shipped map
+  lies on a cut cell, and neither shipped scenario order cell (`(52, 52)`, `(11, 11)`) is one. Map validation of both
+  shipped maps reports 0 errors.
+- Worlds with 0 cuts are predicted byte-identical by Lemma L-2 and are checked by digest in WP2. The worlds that may
+  move are those on `showcase_canyon`.
+
+## 2. WP0: red runs
+
+Every new test was run alone on the WP0 tree (`4a90f380`, the predicate stubbed to `None` for T-D1 and T-D2; every
+other test reads the cuts through the independent rule of `crates/sim_map/tests/support/diagonal.rs`, so the stub
+does not affect it). Tests that need the clip are `#[ignore]`d with "diagonal-walk WP2" so the gate stays green until
+WP2; the guards run. Logs: `~/scratch/diagonal-walk/red-*.log`.
+
+| Test | Where | Result on `main` | Why red (or guard) |
+|---|---|---|---|
+| T-D1 `the_cut_follows_its_block` | `sim_map::diagonal` unit | red (stub), 8 expectations | the WP0 stub cuts nothing; green in WP1 |
+| T-D2 `predicate_matches_the_plan` | `diagonal_walkability_tests` | red (stub): 105 fixture and 24 canyon cuts missing | guard after WP1 |
+| T-W1 `no_disc_stands_beyond_the_foot_*` | same | red: fixture 427,665 of 2,784,810, canyon 97,752 of 636,528 centres closer than `r` to the foot stand free; 0 of the 118,650 / 27,120 centres that keep their radius from every wall are refused | the outer corner admits a body |
+| T-W2 `no_route_lost_across_diagonals_*` | same | guard, recorded: fixture 501 samples in 21, 21, 21, 46, 87, 105, 105 classes for the seven radii; canyon 128 samples in 1 class each | — |
+| T-W3 `routes_and_contact_agree_on_the_clip` | same | red: 387 goals in outer triangles answered with the cut cell's centre, on the foot; all 25,142 + 11,018 funnel legs pass | the cut cell's centre is reachable |
+| T-M1 `the_foot_is_a_wall_and_beyond_is_blocked` | same | red: 510 failures (all 420 foot edges are no wall; the triangles beyond them are `Open`) | no diagonal terrain wall |
+| T-L `lane_cuts_ignore_diagonal_walls` | same | guard, recorded (cut lists of the three maps, `max_edge_crossings` of `default_arena`) | — |
+| T-T1 `segments_ending_beyond_the_foot_are_not_connected` | same | red: 387 segments ending in `T(X)` connected | no endpoint test |
+| T-T1, guard half `segments_between_legal_points_answer_as_on_main` | same | guard, recorded: 1,977,462 fixture and 475,224 canyon segments | — |
+| T-P1 `buildings_and_nodes_refuse_cut_cells` | same | red: 105 one-cell buildings and 105 mineral nodes on cut cells admitted; a canyon watchtower on cut cell `(25, 14)` adds no validation error | placement reads whole cells |
+| T-C1 `cut_cells_never_overstate_clearance_*` | `clearance_field_tests` | red: all 105 + 24 cut cells claim 8 eighths, the closed half behind the foot holds at most 5 | the corner opposite `C` fits a disc of 1 on `main` |
+| T-G1 `swept_bodies_refuse_the_outer_triangle` | `sim_core::movement::geometry` unit | red: 856 of 5,996 swept bodies wrongly admitted, 0 wrongly refused | the square envelope reads whole cells |
+| T-G2 `a_unit_ordered_to_a_step_corner_stops_behind_the_foot` | `diagonal_cliff_movement_tests` | red: radii 0.3125, 0.375 and 0.5 stop at the cut cell's centre `(14.5, 25.5)`, on the foot | the order is clamped to the cut cell's centre |
+| T-G3 `crowds_pressed_on_a_diagonal_stay_behind_it` | same | red: 1,029 body-ticks closer than `r − 2⁻²⁰` behind a foot | — |
+| T-G4 `spawns_and_blinks_avoid_the_outer_triangle` | same | red: 407 violations (a Blink lands in `T(3, 8)`, the death spawn is placed there, egress units stand in it) | — |
+| T-K′ `brink_drop_where_the_simulation_admits_a_body_*` | client `diagonal_cliff_tests` | red: canyon 1,920 and fixture 8,400 admitted centres over drops above 0.2, up to 3.0 | the simulation admits the drawn low floor |
+
+Findings while writing the tests (none changes the plan's design):
+- **T-W3, funnel fallbacks.** At radius 0.75 on the fixture, twelve legs of routes that fall back to portal midpoints
+  fail the segment predicate on `main`: exact pinches of the diagonal bands, which B-141 keeps by design ("a diagonal
+  exact pinch keeps the counted fallback"). T-W3 checks funnel routes only (`Pathfinder::mesh_funnel_fallbacks`
+  unchanged across the search), and exempts legs from a point where the disc does not fit (pathfinding plan D-3).
+- **T-G2's goal.** `C` is also the corner of the diagonal low cell, and a move to a blocked goal is clamped to the
+  centre of the goal's cell (`nearest_reachable_point`), so an order to `C` exactly walks to the low side. The order
+  goes an eighth of a cell inside `C`, in `T(X)`, which on `main` is clamped to the cut cell's centre.
+- **T-K and T-K′.** The drawing plan's T-K stays as it is and keeps guarding the uncut cells until WP2; T-K′ is its
+  measure with the simulation's admission and the 0.2 limit in cut cells, `#[ignore]`d until WP2 replaces T-K with it.
+- **Radii in `sim_map`.** `sim_map` cannot depend on `sim_core`'s catalog loader (charter §5), so its tests read
+  `assets/catalog/units.ron` through `ron` into the loader's fields, with its documented default (an omitted
+  `terrain_radius` equals `collision_radius`): seven radii, 0.3125 to 1.0, the counts of the plan's table.
+
+## 3. WP1: the predicate moved without change
+
+- `sim_map::diagonal::DiagonalCut::of_block` is the client's `Cut::of_block` verbatim (same direction order, same
+  `find_map`, same `t_hi` and `lb < t_hi`), on `i8` levels; `marching_level` is the client's `cut_level` with its
+  `// PERFORMANCE RATIONALE:` block; `GameMap::diagonal_cut` reads the cell and its four 4-neighbours first and the
+  3x3 block only when two perpendicular neighbours are lower (unit test `the_early_out_never_drops_a_cut`).
+- The client builds its `Cut` from `DiagonalCut` (`Cut::from`), `DualCuts::read` hands each 3x3 window of its single
+  4x4 read to `DiagonalCut::of_block`, and `cut_level` is gone; the drawing plan's T-S2 table moved to `sim_map` as
+  T-D1.
+- Green: T-D1, T-D2; `mesher_golden_tests` (6, hashes unchanged), `terrain_tests` (14, counts unchanged),
+  `diagonal_cliff_tests` (9, and T-K′'s two ignored), `cliff_boundary_tests` (10), the mesher's unit tests (11). No simulation function reads
+  the module yet, so no checksum and no world can change.
+- Throughput (callgrind, §7.5's procedure, one session under one hold of the gate lock, load average 5.9 to 2.4):
+  the 64x64, 400-unit row, release bench binaries, instructions at 300 measured ticks less those at 0, over 300.
+  `main` `cd11ec75`: 54.454 M per tick; branch `7d8fc8cd`: 54.455 M per tick (+0.0008 %). No simulation path calls
+  the new module in WP1, as expected.
+
+## 4. WP2: the clip, green (§9.1 to §9.3)
+
+Branch `diagonal-walk-wp2`, on `main` at `ed47e1ea` (Amendment 1: on the shipped `Solver`). Logs:
+`~/scratch/diagonal-walk/wp2/`.
+
+| Test | Result |
+|---|---|
+| T-D1, `a_level_zero_cell_is_never_cut` (new, the early-out's premise on all 65,536 blocks round a level-0 centre), `the_early_out_never_drops_a_cut` | green |
+| T-D2 `predicate_matches_the_plan` | green: fixture 105, canyon 24, `default_arena` 0 cut cells |
+| T-W1 `no_disc_stands_beyond_the_foot_*` | green, no tolerance: fixture 2,784,810 centres refused and 118,650 free, canyon 636,528 and 27,120, 0 failures |
+| T-W2 `no_route_lost_across_diagonals_*` | green against `main`'s funnel-route record (see the finding below) |
+| T-W3 `routes_and_contact_agree_on_the_clip` | green: 25,270 + 11,019 funnel legs pass, 735 + 168 goals in outer triangles answered behind the foot |
+| T-M1 `the_foot_is_a_wall_and_beyond_is_blocked` | green: 420 foot edges, 758 triangles beyond the feet `Blocked` |
+| T-L `lane_cuts_ignore_diagonal_walls` | green (record unchanged) |
+| T-T1, both halves | green: 1,977,462 fixture and 475,224 canyon segments between legal points answer as on `main` |
+| T-P1 `buildings_and_nodes_refuse_cut_cells` | green: 105 buildings and 105 nodes refused, the canyon watchtower on `(25, 14)` raises `EntityOnDiagonalCliff` |
+| T-C1 `cut_cells_never_overstate_clearance_*` | green: 105 + 24 cut cells |
+| T-G1 `swept_bodies_refuse_the_outer_triangle` | green (exact agreement with the half-plane reference, tangency included) |
+| T-G2, T-G3, T-G4 | green: 7 radii stop behind the foot of `(14, 25)`; 20 bodies of radius 0.3125, 0 violations in any tick; the Blink, the death spawn and 3 egress units at cut `(3, 8)` stay behind it |
+| T-K′ `brink_drop_where_the_simulation_admits_a_body_*` (replaces T-K) | green: the deepest drop under an admitted centre in a cut cell is 0.0219 (radius 0.3125, both maps), 0 for every larger radius; uncut cells at most 0.16; the convex half cuts (B-250) are reported, up to 3.0 on the fixture |
+| `scenario_tests::cell_orders_refuse_cells_where_no_ground_unit_can_stand` | extended: a skirmish order cell on a cut cell is `OrderCellNotStandable` |
+| Mesher goldens (6), pick hashes, `terrain_tests` (14), `cliff_boundary_tests` (10), `diagonal_cliff_tests` (9) | unchanged and green (stop rule 1 holds) |
+| `sim_map`, `sim_core` packages whole (debug); workspace clippy | green; the matchup matrix and `sc2_battle_benchmarks_tests` green, outcomes unchanged |
+
+Pinned values re-pinned on `showcase_canyon` only, each with a reason line: `SHOWCASE_MESH_DIGEST`,
+`SQUARE_STRUCTURES_MESH_DIGEST`, `CONTOUR_STRUCTURES_MESH_DIGEST` (`navmesh_tests`), `SHOWCASE_RESOURCE_MESH_DIGEST`
+(`resource_footprint_tests`), `PATH_GOLDEN` and `CONTOUR_PATH_GOLDEN` (`validation_golden_tests`). The two path
+corpora route `default_arena` first: the hasher's state after its half is unchanged in both corpora
+(`0x9e48_1e0b_f0b6_cfeb`, `0x1ef4_5821_1ccd_628d`), so only canyon routes moved. The validation corpus digest is
+unchanged. One law changed: `navmesh_tests::check_labels` reads a cut cell an eighth of a cell behind its foot (its
+centre lies on the foot, which the mesh resolves to either side, plan D-3 item 6) and checks `Blocked` beyond it.
+
+Findings while making the tests green:
+- **T-W2's record (stop rule 4, explained).** Against WP0's record, 28 pairs of fixture samples at radius 0.75
+  lost a route, all in the two three-cell diagonal bands (`(40..46, 15..20)` and `(23..26, 17..18)`); no other
+  radius and no canyon pair changed. Two causes, neither a lost passage: (a) WP0's classes joined samples through
+  portal-midpoint fallback routes (B-141's kept fallbacks), which are no routes a body can walk and make the classes
+  depend on the representatives' order; (b) a band is √2 wide behind its two feet, narrower than a disc of radius
+  0.75, and on `main` such a disc stood in the band only by reaching into an outer triangle, the ground the clip
+  removes. T-W2 now joins classes by funnel routes only, records whether the disc fits at each sample, and compares
+  pairs where the disc fits on both trees; a sample whose disc the clip unseated must overlap an outer triangle,
+  and none may gain a fit. The record was re-made on `main` (`ed47e1ea`) by the new test in record mode. Result: 12
+  fixture samples unseated at radius 0.75, every one reaching an outer triangle; every other pair as on `main`.
+  Recorded as a deviation of the test, for the orchestrator.
+- **T-W3's start.** Its "cell behind the cut" could itself be a cut cell (stacked staircases), whose centre lies on
+  its own foot; the walk may locate that point in the blocked triangle (`InvalidStart`). The start now skips cut
+  cells.
+- **Placement reasons.** A viewer hears `SiteRefusal::UnbuildableTerrain` for `PlacementFailureReason::DiagonalCliff`
+  (no new `sim_types` variant); the client's reason text is "the site lies on a cliff edge".
+
+## 5. WP2: measured worlds (§7.3, §7.4)
+
+Release builds of `main` (`ed47e1ea`) and of the WP2 tree in its latent form (`0e57733b`: the clip, the checksum
+without the section at schema 64), from `git archive` copies in their own target directories, run under the gate
+lock in one session (`scripts/measure.sh`, `scripts/worlds.py`). Every output file is compared byte for byte.
+
+| Measured set | Map (cuts) | Runs | Result |
+|---|---|---:|---|
+| Matchup matrix, 61 battles × 20 runs (seeds of record and 1 to 16) | flat and rectangles (0) | 1,220 | byte-identical (`matrix.csv`, `matrix.md`) |
+| Battle 31, 100 seeds; battle 33, 64 seeds | flat (0) | 164 | byte-identical |
+| `showcase`, `showcase_effects`, `skirmish`, `default_battle` route traces, default seed and seeds 1 to 8, 6,000 ticks | `showcase_canyon` (24) | 36 | byte-identical: `units.csv` (every unit every tick), passes, overlap, reversals, groups, the route-clearance meter |
+| Golden replays, sandbox | `default_arena`, flat (0) | 3 | every checkpoint as recorded (§6) |
+
+**No measured world moved.** A per-tick probe (`diag_probe.rs`, a scratch example) tested, exactly on raw
+coordinates, every living ground body of the 36 canyon runs against every cut: on `main` no body's disc ever came
+within its terrain radius of a foot or beyond it (0 of 164,015 body-ticks lists), and the nearest any unit's centre came
+to a cut cell's centre was 2.52 cells (`default_battle` seed 1, tick 116). The clip never acts in these worlds, so
+they move only by the checksum's bytes: the probe's per-tick world checksums differ from tick 0 because the hashed
+clearance field marks the cut cells' centres (D-4), which is navigation state, not behaviour.
+
+**For WP-W2** (`2026-12-03-movement-work-on-solver`): WP2 moved none of the measured worlds; its baselines need no
+re-run for this package's behaviour, only for the checksum's bytes (schema 66, the `diagonal-cuts` section, the
+clearance field on `showcase_canyon`).
+
+## 6. WP2: checksum, latent proof and re-record (§7.1, §7.2)
+
+- **Section `diagonal-cuts`** after the map's watchtowers: the count, then per cut its row-major cell index (`u32`),
+  direction (two `i8`), `lb` and `t_hi` (`i8`), read from `Pathfinder::diagonal_cuts` (terrain only, built once
+  with the pathfinder, as the lane cuts are), so the per-tick checksum costs O(cuts), not a scan of the cells.
+- **Schema 64 -> 66, provisional:** `main` is at 64 (transport-load, `ed47e1ea`), the missiles package holds 65.
+- **Latent proof** (`scripts/proof.sh latent 0e57733b`: the WP2 tree merged with `main`, every behaviour change in,
+  the section left out, schema 64, a fresh target directory, `git archive` copy): both golden replays reproduce every
+  recorded checkpoint on native debug and release and on `wasm32-wasip1` release and debug, **8 of 8**, and the
+  sandbox (`DEFAULT_SANDBOX_CHECKSUM` `5_660_790_611_332_926_540`) on all four. The re-pinned `sim_map` mesh and path
+  digests (`navmesh_tests`, `validation_golden_tests`, `resource_footprint_tests`) agree on all four builds too.
+- **Re-record:** both fixtures under the header the plan gives (schema 64 -> 66, every checkpoint changed, no
+  behaviour), the sandbox constant `6_997_287_039_720_618_011`, the encoding unit tests' header byte 66 and
+  `the_schema_is_66`.
+
+## 7. WP2: throughput (§7.5) and the mesh build time (T-P)
+
+`scripts/cg.sh`: one hold of the gate lock, release bench binaries of `main` (`ed47e1ea`) and the branch
+(`a5448821`), every row of `throughput_scenarios.ron` alone, `valgrind --tool=callgrind` instructions at 300 measured
+ticks less those at 0, over 300 (counts do not depend on load).
+
+| Row | `main` (M instr/tick) | branch | Change |
+|---|---:|---:|---:|
+| 64x64, 0 units | 2.100 | 2.100 | −0.003 % |
+| 64x64, 100 | 7.904 | 7.909 | +0.058 % |
+| **64x64, 400 (B1)** | 54.453 | 54.506 | **+0.097 %** |
+| 128x128, 400 | 35.960 | 35.971 | +0.030 % |
+| 256x256, 0 | 33.359 | 33.360 | +0.000 % |
+| **showcase_canyon 64x64, 400 (B3)** | 79.761 | 80.570 | **+1.013 %** |
+| 64x64, 400, spells | 28.203 | 28.226 | +0.082 % |
+| 64x64, 200, hangars | 15.002 | 15.016 | +0.095 % |
+| 64x64, 200, spawners | 14.436 | 14.450 | +0.093 % |
+| 64x64, 100, razed | 39.926 | 39.947 | +0.053 % |
+
+- **B1** (≤ 0.5 %) and **B2** (every flat row ≤ 0.5 %) hold; **B3** (≤ 2 %) holds, and the canyon row projects
+  5.55 G instr/s (the 400-unit row's 54.453 M × 102 ticks/s, `main`, the least loaded native round) / 80.570 M =
+  **69 ticks/s** (bar 50).
+- **B4:** native ticks/s, two interleaved rounds per tree in the same session, load average 9.8 to 121 (the machine
+  is shared): every row at least 38 (floor 25); the canyon row 38 to 76 on `main` and 65 to 72 on the branch.
+- **How the bars were met.** The plan's design put the endpoint test (D-5) and the cut predicate on the hot path
+  with a five-read early-out (D-9). Measured, that cost +4.1 % on the 100-unit row and +1.7 % on B1's, and +5.5 % on
+  the canyon row once flat rows were fixed. The branch's answer, in three steps (each commit's tree measured): the
+  predicate rejects a level-0, abyss or ramp cell from one read (`a_level_zero_cell_is_never_cut` proves no level-0
+  cell is ever cut); `GameMap` keeps a **summary of its cut cells, a bit per cell**, built with the map and dropped by
+  every mutable access to its cells (it only skips work whose answer it knows, so it cannot go stale:
+  `the_cut_summary_never_hides_a_cut`); the traversal predicate clears both endpoint cells from their bits inline and
+  runs the endpoint test out of line. No answer changed (the goldens, sandbox and pins reproduce, §6, §8). This
+  departs from D-1's "never cached in `GameMap`" by keeping a derived summary that cannot be stale; recorded as a
+  decision for the orchestrator. Stop rule 7's fallback (moving the test to callers) was not needed.
+- **T-P, `NavMesh::build` of `showcase_canyon`** (`navmesh_measure`, release, three interleaved rounds per tree in one
+  session at load 10, branch `7a2e2d0e`, whose mesh construction equals the final tree's): `main` 1,554 / 1,566 /
+  1,566 µs, branch 1,799 / 1,810 / 1,808 µs, **1.155×** (stop rule 7: 1.2×); 256 → 260 vertices, 494 → 502 triangles.
+  `default_arena`: 1,033 → 1,158 µs (1.12×; the cut table and contact-free scan run on every map). A repeat on the
+  final tree ran at load 190 to 210 and is not used.
+
+## 8. WP2: the four builds on the final tree
+
+`scripts/proof.sh final a5448821` (fresh target directory, `git archive` copy): both golden replays at schema 66
+reproduce every re-recorded checkpoint on native debug and release and `wasm32-wasip1` release and debug (8 of 8),
+the sandbox reproduces `6_997_287_039_720_618_011` on all four, and the re-pinned `sim_map` mesh and path digests
+agree on all four.
+
+## 9. WP2 on `main` after the missiles package (schema 65 -> 66)
+
+`main` moved to `6c5bb163` (missiles, schema 65, its throw fields hashed, goldens and sandbox re-recorded). The merge
+`19110aef` takes `main`'s checksum, encoding tests, both golden fixtures and sandbox constant whole, so it is WP2's
+latent form at schema 65; `13fde65b` adds the `diagonal-cuts` section again and steps the schema to 66 (provisional).
+
+- **Latent proof** (`proof.sh latent2 19110aef`): `main`'s goldens and sandbox (`2_003_385_666_676_532_727`)
+  reproduce on native debug and release and `wasm32-wasip1` release and debug.
+- **Re-record and four builds** (`proof.sh final2 13fde65b`): both goldens under the header "schema 65 -> 66"
+  and the sandbox `6_997_287_039_720_618_011` reproduce on the four builds.
+- **Measured worlds**, `main` `6c5bb163` against the latent merge `19110aef`, the set of §5: every output file
+  byte-identical, the matrix included (battles 20 and 35, which missiles moved, are not moved further), battles 31
+  and 33 and the 36 canyon route traces. No ground body's disc reached an outer triangle on either tree (0 of
+  164,015 tick lists); only the probes' per-tick checksums differ, by the clearance field.
+- `cargo gate quick` green on `13fde65b`.

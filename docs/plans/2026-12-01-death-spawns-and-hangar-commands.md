@@ -888,7 +888,9 @@ pointer; `## As built` (part B). Commit `docs: close B-230 (plan … WPB3)`.
   needs them; `death_spawn` is general enough for a unit row that spawns on death.
 - **A `CreateUnit` node in the spell graph** with death and finish hooks: the future home of both `impact_spawn` and
   `death_spawn` when a third creator needs it (D-1).
-- **Placement among units** (B-236): kept terrain-only; D-4's fallback is an amendment, not part of the plan.
+- **Placement among units** (B-236): kept terrain-only; D-4's fallback is an amendment, not part of the plan. *Taken up
+  by plan `2026-11-27-missile-throws-and-escorts` WP5 (Amendment 1, Q0145 (c)): B-236 fixed; this plan's structure
+  deaths author `Placement 0` (search range 0) and are unchanged.*
 - **Shift-queued builds, build alerts, the enemy's hangar count** (A-8 to A-10): details.
 - **Hangar upgrades** (Graviton Catapult, capacity, leash): as the Carrier plan's §14.
 - **A matrix battle with a Swarm base or a Carrier**: needs a sourced expectation; left to the matrix capability work.

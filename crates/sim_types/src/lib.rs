@@ -84,11 +84,12 @@ pub use upgrades::{
     PlayerUpgradeState, UnitStatDeltas, UpgradeApplicationError, UpgradeEffect, UpgradeStat,
 };
 pub use weapon::{
-    default_projectile_lifetime_ticks, AllowedMovement, AttackVisibility, Attribute,
+    default_projectile_lifetime_ticks, AllowedMovement, AngleBand, AttackVisibility, Attribute,
     AttributeBonuses, ImpactSpawn, MagazineLaunch, MissileMover, MissilePhase, MissileValidation,
     PhaseEnd, ProjectileTargetLossBehavior, SpawnOrder, SplashCliff, SplashImpact, SplashLine,
-    SplashLineAxis, SplashLineOrigin, SplashShape, SplashSpec, SplashZone, StructureStrike,
-    TimedLifeSpec, TurretIdle, WeaponSpec, DEFAULT_PROJECTILE_LIFETIME_TICKS,
+    SplashLineAxis, SplashLineOrigin, SplashShape, SplashSpec, SplashZone, StrafeSpec,
+    StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle, WeaponSpec,
+    DEFAULT_PROJECTILE_LIFETIME_TICKS,
 };
 
 /// Simulation ticks per second of game time: the one fixed tick rate of every match (25 Hz,

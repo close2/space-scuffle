@@ -206,6 +206,7 @@ struct TargetSpec {
     pos: SimVec2,
     pred: SimVec2,
     r_eng: SimScalar,
+    inner_ring: Option<SimScalar>,
     is_melee: bool,
     ground: bool,
     foundation: bool,
@@ -640,6 +641,7 @@ fn melee_skirt_aim(
 ) -> SimVec2 {
     let turn = bearing.diff(cand_angle);
     if !spec.is_melee
+        || spec.inner_ring.is_some()
         || turn.unsigned_abs() <= FRONTIER_SKIRT_MIN_TURN
         || actor_dist >= spec.r_eng.saturating_add(FRONTIER_SKIRT_MAX_GAP)
     {
@@ -676,11 +678,13 @@ fn build_candidate_angles(
         out[0] = bearing;
         len = 1;
     }
-    if let Some((_, slot_pt)) = query.kept_slot.filter(|&(t, _)| t == spec.id) {
-        let kept_ang = angle_from(spec.pred, slot_pt);
-        if free_arcs.contains_angle(kept_ang) && len < out.len() {
-            out[len] = kept_ang;
-            len += 1;
+    if free_arcs.total_free_units() < FULL_TURN {
+        if let Some((_, slot_pt)) = query.kept_slot.filter(|&(t, _)| t == spec.id) {
+            let kept_ang = angle_from(spec.pred, slot_pt);
+            if free_arcs.contains_angle(kept_ang) && len < out.len() {
+                out[len] = kept_ang;
+                len += 1;
+            }
         }
     }
     for arc in free_arcs.as_slice() {
@@ -730,12 +734,60 @@ fn maybe_ring_walk(
     Some(RingWalk::new(spec.pred, spec.r_eng, bearing, policy.radius))
 }
 
-/// Builds the fallback standby evaluation when every reachable angle on `spec`'s ring is full.
-fn standby_target_eval(
+/// Whether `query` touches a standing or engaged same-class blocker ahead toward `spec.pred`, so
+/// a full-ring pursuer settles in rank behind its crowd instead of stopping in open ground.
+fn touching_standing_blocker_ahead(
+    tables: FrontierTables<'_>,
     query: &FrontierQuery,
     spec: &TargetSpec,
-    bearing: SimAngle,
-    hyst: SimScalar,
+    actor_dist: SimScalar,
+) -> Result<bool, MovementMathError> {
+    let r_actor = query.entry.policy.radius;
+    let reach = r_actor
+        .saturating_add(tables.largest_radius)
+        .saturating_add(FRONTIER_MELEE_RING_MARGIN);
+    let mut found = false;
+    let mut fault: Option<MovementMathError> = None;
+    tables.grid.for_each_near(query.position, reach, |idx| {
+        if found || fault.is_some() {
+            return;
+        }
+        let other = &tables.obstacles[idx];
+        if other.id == query.entry.id || other.id == spec.id {
+            return;
+        }
+        let standing = other.velocity == SimVec2::ZERO
+            || obstacle_holds_ground(other, tables.attacking_at_start);
+        let touch = r_actor
+            .saturating_add(other.radius)
+            .saturating_add(FRONTIER_MELEE_RING_MARGIN);
+        if !standing || !within_distance(query.position, other.pos, i128::from(touch.raw())) {
+            return;
+        }
+        if query.entry.policy.layer == MovementLayer::Ground
+            && !on_connected_ground(tables.map, query.position, other.pos)
+        {
+            return;
+        }
+        match distance(other.pos, spec.pred) {
+            Ok(d_other) if d_other <= actor_dist.saturating_add(r_actor) => found = true,
+            Ok(_) => {}
+            Err(err) => fault = Some(err),
+        }
+    });
+    if let Some(err) = fault {
+        return Err(err);
+    }
+    Ok(found)
+}
+
+/// Builds the fallback standby evaluation when every reachable angle on `spec`'s ring is full.
+fn standby_target_eval(
+    tables: FrontierTables<'_>,
+    query: &FrontierQuery,
+    spec: &TargetSpec,
+    (bearing, own_pt): (SimAngle, SimVec2),
+    (actor_dist, hyst): (SimScalar, SimScalar),
 ) -> Result<EvaluatedTarget, MovementMathError> {
     let standby_r = spec
         .r_eng
@@ -744,13 +796,14 @@ fn standby_target_eval(
     let stand_pt = slot_point(spec.pred, standby_r, bearing)?;
     let standby_score =
         i128::from((distance(query.position, stand_pt)? + FRONTIER_STANDBY_PENALTY - hyst).raw());
+    let stand_now = touching_standing_blocker_ahead(tables, query, spec, actor_dist)?;
     Ok(EvaluatedTarget {
         id: spec.id,
-        aim_point: stand_pt,
-        ring_point: stand_pt,
+        aim_point: own_pt,
+        ring_point: own_pt,
         kind: EvalKind::Standby {
-            straight: false,
-            stand_now: true,
+            straight: !stand_now,
+            stand_now,
         },
         score_raw: standby_score,
     })
@@ -1004,7 +1057,7 @@ fn evaluate_target_frontier(
             score_raw,
         });
     }
-    standby_target_eval(query, spec, bearing, hyst)
+    standby_target_eval(tables, query, spec, (bearing, own_pt), (actor_dist, hyst))
 }
 
 /// Upper bound on centre distance for any spillover enemy that can beat `best_open_raw`.
@@ -1315,7 +1368,39 @@ impl SimWorld {
             largest_radius: self.movement.largest_radius[class],
             attacking_at_start: &self.movement.attacking_at_start,
         };
-        evaluate_target_frontier(tables, &mut self.pathfinder, query, spec, &free)
+        let outer = evaluate_target_frontier(tables, &mut self.pathfinder, query, spec, &free)?;
+        if let Some(inner_r) = spec
+            .inner_ring
+            .filter(|&r| r < spec.r_eng && !outer.is_unoccluded_direct())
+        {
+            let inner_spec = TargetSpec {
+                r_eng: inner_r,
+                inner_ring: None,
+                ..*spec
+            };
+            let inner_free =
+                self.cached_open_engagement_arcs(query, &inner_spec, intervals, arc_scratch)?;
+            let inner_tables = FrontierTables {
+                map: &self.map,
+                grid: &self.movement.grids[class],
+                obstacles: &self.movement.obstacles[class],
+                largest_radius: self.movement.largest_radius[class],
+                attacking_at_start: &self.movement.attacking_at_start,
+            };
+            let inner = evaluate_target_frontier(
+                inner_tables,
+                &mut self.pathfinder,
+                query,
+                &inner_spec,
+                &inner_free,
+            )?;
+            if (inner.is_open() && !outer.is_open())
+                || (inner.is_open() == outer.is_open() && inner.score_raw < outer.score_raw)
+            {
+                return Ok(inner);
+            }
+        }
+        Ok(outer)
     }
 
     /// Evaluates the open-arc engagement frontier (and `Acquired` spillover candidates) for
@@ -1487,12 +1572,21 @@ impl SimWorld {
             r_eng,
         )
         .map_err(fault)?;
+        let inner_ring = (is_melee
+            && !query.entry.policy.class.touches(target_policy.class)
+            && pursuit.min <= 0)
+            .then(|| {
+                (query.entry.policy.radius * SimScalar::from_i32(2))
+                    .min(r_eng)
+                    .max(query.entry.policy.radius)
+            });
         Ok(Some((
             TargetSpec {
                 id: target_id,
                 pos,
                 pred,
                 r_eng,
+                inner_ring,
                 is_melee,
                 ground: target_policy.layer == MovementLayer::Ground,
                 foundation: self.map.structures().contains_key(&target_id),
@@ -1756,6 +1850,7 @@ mod tests {
             pos: pt(12, 1, 12, 1),
             pred: pt(12, 1, 12, 1),
             r_eng,
+            inner_ring: None,
             is_melee: true,
             ground: true,
             foundation: false,

@@ -27,7 +27,9 @@
 //! `effect-prompt`, `effect-image`, `effect-image-preflight`, `effect-veo`; plan
 //! `docs/plans/2026-11-09-effect-visualization.md` §6) live in `effect_cli`; the mode-media
 //! commands (`mode-veo`, `mode-reject`, `install-mode-clip`, `bake-mode-videos`; the same plan's
-//! WP13) live in `mode_cli`.
+//! WP13) live in `mode_cli`; the commands for an outside generator's hand-ins (`import-handin`,
+//! `install-pin`; `docs/media/README.md`) live in `handin_cli`. A handed-in clip, once
+//! imported, goes through `review`, `install-clip` and `bake-unit-videos` like a download.
 //!
 //! # Invariants
 //! - The catalog is read once per run, from disk; nothing is compiled in.
@@ -65,6 +67,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod effect_cli;
+mod handin_cli;
 mod mode_cli;
 
 #[derive(Parser, Debug)]
@@ -419,6 +422,11 @@ enum Commands {
     /// clips, their review, installation and the mode atlas bake.
     #[command(flatten)]
     Modes(mode_cli::ModeCommand),
+
+    /// Clips and start pictures handed in by an outside generator (`docs/media/README.md`):
+    /// their import into the ledger and the installation of pins.
+    #[command(flatten)]
+    Handins(handin_cli::HandinCommand),
 }
 
 /// Result of a subcommand; any error ends the process with a nonzero status.
@@ -547,6 +555,7 @@ fn run(cli: Cli) -> RunResult {
         }
         Commands::Effects(command) => effect_cli::run(assets, command),
         Commands::Modes(command) => mode_cli::run(assets, command),
+        Commands::Handins(command) => handin_cli::run(assets, command),
     }
 }
 
@@ -1193,7 +1202,8 @@ fn run_review(
         framing,
     };
     let keyframes = asset_baker::resolve_assets_root(assets)?.join("ai_keyframes");
-    let history = LedgerHistory::load(target.ledger)?;
+    let records = ledger::read_ledger(target.ledger)?;
+    let history = LedgerHistory::from_records(&records);
     let dirs = target.dirs();
     let mut written = 0;
     for state in published_states(&catalog, target.unit, None)? {
@@ -1226,6 +1236,12 @@ fn run_review(
             sheets_dir.join(&framed_name).display(),
             bar_note(bar)
         );
+        let sha256 = ledger::sha256_file(&clip)?;
+        if let Some(note) =
+            asset_baker::handin::external_note(&records, target.unit, state, &sha256)
+        {
+            println!("  {note}");
+        }
         if atlas_loops(state) {
             let check_target = LoopCheckTarget {
                 catalog: &catalog,
@@ -1472,7 +1488,7 @@ fn clip_origins(
             let sha256 = ledger::sha256_file(&path)?;
             provenance::veo_origin_from_ledger(&records, unit, state, &sha256).ok_or_else(|| {
                 format!(
-                    "{unit} {}: '{}' has no `downloaded` line in the ledger and no --legacy-veo origin; its provenance is unknown",
+                    "{unit} {}: '{}' has no `downloaded` or `external_downloaded` line in the ledger and no --legacy-veo origin; its provenance is unknown",
                     state_slug(state),
                     path.display()
                 )

@@ -215,6 +215,7 @@ impl TestStream {
                 from: anchor,
                 to,
                 seen,
+                control: None,
             }
         });
         let bound = bound(seed).with(
