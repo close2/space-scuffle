@@ -50,3 +50,7 @@ Carried out as **(a)** by plan `2026-12-03-movement-work-on-solver` WP-C1 (Amend
 §6), H-S2 in battle 26 reads 43.79 zergling-ticks per seed against the base's 21.12 (95 % interval 18.96 to 23.17), and
 43.96 against 19.79 to 25.46 on the held-out seeds: 0.105 % → 0.230 % of zergling-ticks, the figures of the question.
 They are recorded in B-225's row, which stays open. H-S1 and H-S3 stay 0, and B-209 is fixed.
+
+**Correction (2026-11-29, movement plan Amendment 5):** the "enemies never push (H-S3: 0)" above was read from a
+column that `Solver` never fills. With the real meter (D-SHOVE-E), battle 26's enemy pushes fall from 6.41 world units
+per seed to 0 with the walk-under, so the answer stands. Enemy pushes elsewhere on `main` are not 0 (B-193, Q0155).
