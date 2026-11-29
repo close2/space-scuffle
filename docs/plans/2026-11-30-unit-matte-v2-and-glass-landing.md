@@ -1,0 +1,760 @@
+# Blueprint: Unit Matte v2 on a Declared Key Colour, and Landing the Raised Bubble and Soap-Film Glass
+
+The owner's decision (chat, 2026-11-29, binding): the bubble look of branch
+`origin/feat/raised-bubble-mist-pillar-rebased` lands: natural soap-film glass over unit atlases whose backdrop is
+matted away. To make the matte sound:
+
+- The owner **re-creates every unit video on one flat background colour** (or nearly one), with an outside
+  generator at no cost to the project. Videos whose backgrounds are unsuitable are already being redone.
+- We **improve the background-removal (matte) algorithm in one of the next rounds**. Where it still fails on a clip,
+  the owner re-creates that video.
+- The units must be clearly visible.
+
+This plan turns that into:
+
+- a background specification (one key colour chosen from measured unit colours),
+- a matte algorithm v2 in `asset_baker` keyed on that declared colour, which refuses loudly when a clip cannot be
+  keyed,
+- tests that would have caught the failures of the review
+  `docs/reviews/2026-11-29-raised-bubble-mist-pillar-review.md` (branch `bubble-review-doc`, `4b6e9c93`; findings
+  F-1 to F-16),
+- the landing order of the branch's salvage,
+- a repository-size policy for atlases.
+
+**Status of this document:** a stage 1 blueprint under charter §6, written on 2026-11-30 against `main` at
+`e6757e5e`. It covers presentation and baking only. No simulation crate, golden, checksum or catalog gameplay value
+changes. Measurements were made on this server (ffmpeg `7.1.5-0+deb13u1`); the scripts and raw output are in
+`~/scratch/matte-v2-plan/{scripts,data}/`.
+
+- Line numbers drift, so search for the quoted symbol.
+- Claims not confirmed while planning are marked **verify**.
+- Later decisions are appended as `## Amendment N (orchestrator, YYYY-MM-DD): <decision>`, numbered from 1.
+- An `## As built` section follows each merge.
+- Question numbers are the next free ones at filing. Today the highest is Q0155, and §11 gives the order.
+
+---
+
+## Contents
+
+1. [What exists today](#1-what-exists-today)
+2. [Requirements and charter mapping](#2-requirements-and-charter-mapping)
+3. [The background specification](#3-the-background-specification)
+4. [Survey: how to pull a matte, and the choice](#4-survey-how-to-pull-a-matte-and-the-choice)
+5. [Design decisions: matte v2](#5-design-decisions-matte-v2)
+6. [Tests](#6-tests)
+7. [Landing order of the branch's salvage](#7-landing-order-of-the-branchs-salvage)
+8. [Repository size](#8-repository-size)
+9. [Work packages](#9-work-packages)
+10. [Stop rules](#10-stop-rules)
+11. [Owner questions and numbering](#11-owner-questions-and-numbering)
+12. [Addendum for the Veo request documents (draft)](#12-addendum-for-the-veo-request-documents-draft)
+13. [Out of scope and recorded decisions](#13-out-of-scope-and-recorded-decisions)
+14. [Risks](#14-risks)
+
+---
+
+## 1. What exists today
+
+**Clips.** `assets/videos/` holds 102 clips for 39 atlases (140.3 MB in the tree). `ffprobe` on all 102 gives
+H.264, 1280×720, `yuv420p`, 24/1 fps. 74 of them are tagged `tv` range, `smpte170m` matrix, `bt709` primaries, and
+28 are untagged. The branch did not change any clip (`git diff origin/main origin/feat/… -- assets/videos` is
+empty), so "the branch's clips" and `main`'s are the same files.
+
+**The backdrop prompt is not what came back.** `media_style.ron` asks for "plain flat uniform dark slate-indigo
+studio backdrop (#0B101B)". The median border colour of six frames per clip, measured on 320×180 frames, was never
+`#0B101B`. It ranges from `#1B212A` to `#3E3D59`, and 44 of 612 sampled frames are pure black (`pulse_bot`,
+`rhino_beetle`, `psi_grey`, the `foundry_core_dome` walk). A generator treats a hex value as a hint, so the bake
+must **measure** the key and check it against the declared one. It must never trust the declared one.
+
+**Uniformity decides the outcome.** OKLab distance of the 16-pixel border band (native 1280×720, one frame) to its
+median:
+
+| Clip | p50 | p99 | Review verdict on its branch atlas |
+|---|---:|---:|---|
+| `welder_drone_idle` | 0.000 | 0.008 | acceptable |
+| `specter_android_idle` | 0.004 | 0.013 | acceptable |
+| `brood_mite_walk` | 0.003 | 0.027 | skeletal |
+| `cloak_gunship_idle` | 0.022 | 0.072 | almost fully transparent |
+| `shock_golem_idle` | 0.029 | 0.079 | hollowed torso |
+| `pulse_bot_idle` | 0.000 | 0.082 | armour cut away |
+| `sky_bastion_idle` | 0.034 | 0.102 | skeletal |
+| `napalm_wheeler_walk` | 0.025 | 0.164 | skeletal, floor glow kept |
+| `rhino_beetle_idle` | 0.018 | 0.239 | left unmatted |
+| `fusion_reactor_dome_idle` | 0.005 | 0.280 | skeletal |
+
+The clean clips have a border p99 ≤ 0.03. The failing ones carry vignettes, gradients or floor glows (p99 0.07 to
+0.30). `brood_mite` is clean, yet it failed, most likely through the second cause: dark chitin close to a dark backdrop
+(inferred from its atlas, not measured per pixel). **No algorithm can separate a dark unit from a dark backdrop by colour.** The branch's matte tried
+it by topology (grow from the edges through backdrop-like pixels), and that is F-1: every dark plate touching the
+silhouette edge was classed as background.
+
+**The pipeline.** `ffmpeg_importer::extract_clip_frames` runs `ffmpeg -i clip -vf <crop/scale/fps> frame_%05d.png`.
+The crop, scale (swscale, bicubic) and fps selection run inside FFmpeg, so the decoded RGB bytes depend on the FFmpeg
+build. The branch's atlases came from `n9.1`. A re-bake here on `7.1.5` matched the outcomes, but alpha flipped
+fully at isolated boundary pixels (F-10). The branch's `matte.rs` also uses `powf` for sRGB conversion (F-13).
+
+**Atlases.** The 39 top-level unit atlases on `main` are 236.0 MB of PNG blobs, and the branch's are 257.1 MB. Each
+is a 512-pixel-wide vertical RGBA strip (`pulse_bot.png` is 512×15360). `.git` packs are 1.10 GiB, and history
+already holds 63 atlas blobs (302.7 MB on disk). The branch's re-bake adds 216.9 MB (review §3).
+
+---
+
+## 2. Requirements and charter mapping
+
+| Requirement | Charter | Where |
+|---|---|---|
+| Matte pulled from the real clips; no runtime key; no faked or hand-painted alpha | §1.2 | D-3 to D-8 |
+| A clip that cannot be keyed fails loudly with a typed error and is regenerated, never patched | §1.2, C14 | D-9 |
+| Key colour, tolerances and per-clip declarations are data, not Rust constants | §1.1, §3.3, C5, C6 | D-2 |
+| Bit-identical output on every host, whatever the FFmpeg build | §1.1 ("do it right"), F-10, F-13 | D-1, D-10 |
+| Tests that catch edge-connected holes and interior holes on every atlas | §1.2, §4, C15 | §6 |
+| No simulation change | §3.1 | every WP |
+| Functions ≤ 100 lines, module docs, `PERFORMANCE RATIONALE` | §2 | every WP |
+| Plan first; question file for the owner's shadow decision | §6, §8 | §11 |
+
+---
+
+## 3. The background specification
+
+### 3.1 Method
+
+For every one of the 102 clips, six evenly spaced frames were decoded with nearest-neighbour scaling to 320×180
+(no blending, so every pixel is a real clip colour). A pixel counts as a **unit pixel** if its OKLab distance to
+that frame's median border colour is above 0.06, which drops the backdrop. It also drops very dark unit pixels, but
+every candidate key below is at least 0.43 from any dark colour (`#FF00AA` to black: 0.715, to `#2A3045`: 0.439), so
+those pixels cannot decide the choice. Unit pixels were binned per atlas (6 bits per channel; 117,166 to 1,036,800
+pixels per atlas).
+
+- **Search:** every colour on the surface of the sRGB cube in steps of 17 (at least one channel 0 or 255; 1,352
+  candidates), against the union of all atlases' 5-bit bins seen at least three times.
+- **Per-atlas table:** for each candidate, the minimum distance to any of that atlas's colours, and the 0.1st
+  percentile distance (robust to a few compression outliers).
+- **Distance:** OKLab Euclidean (Ottosson 2020). A JND is about 0.02, and the matte's soft band (D-5) is about 0.05
+  wide.
+
+### 3.2 Results
+
+Top of the search: `#0000FF` 0.118, then `#0011FF` and `#1100FF` (0.112), then the rose-magenta family
+`#FF00AA` (0.104), `#FF0099` (0.102), `#FF00BB` (0.100). Reference keys: chroma green `#00FF00` 0.014, broadcast
+green `#00B140` 0.021, cyan 0.008, yellow 0.018, pure magenta `#FF00FF` 0.075, red 0.068. (Black scores 0.107 only
+because dark pixels were dropped; it is the failing key of today and is excluded.)
+
+The current roster is only half the question. The owner is regenerating, and the batch-2 requests on
+`veo-media-requests` add two factions. Their image prompts name green 24 times (the Sylvan Swarm's "dark green
+chitin", "bright green acid sac", "emerald"), violet 26, cyan 19, amber and gold 37 each, and blue 5 ("deep blue
+energy veil", "blue-violet energy", "blue muzzles"). Red, pink and magenta are named 0 times. Distances from those
+named colours to the candidates:
+
+| Named colour (typical sRGB) | `#0000FF` | `#FF00AA` | `#FF00FF` | `#00FF00` |
+|---|---:|---:|---:|---:|
+| violet `#8F00FF` | 0.206 | 0.270 | 0.222 | 0.659 |
+| blue-violet `#8A2BE2` | 0.207 | 0.250 | 0.226 | 0.631 |
+| deep blue `#1E3CFF` | **0.060** | 0.403 | 0.372 | 0.625 |
+| navy blue `#0000CD` | **0.083** | 0.460 | 0.449 | 0.688 |
+| cyan `#00FFFF` | 0.542 | 0.487 | 0.488 | 0.238 |
+| emerald `#50C878` | 0.497 | 0.437 | 0.482 | 0.186 |
+| acid green `#7FFF00` | 0.680 | 0.566 | 0.614 | **0.050** |
+| amber `#FFBF00` | 0.622 | 0.381 | 0.449 | 0.253 |
+| heat red-orange `#FF4500` | 0.538 | 0.201 | 0.317 | 0.471 |
+| gold `#D4AF37` | 0.550 | 0.349 | 0.419 | 0.255 |
+
+- **Green is out.** `rhino_beetle` carries bright green (`#3AFE12`, 0.011 from `#00FF00`), and the coming Sylvan
+  Swarm is green.
+- **Blue is out for the coming roster.** It wins on today's clips, but the Enclave's portals and gate are deep blue
+  (0.06 to 0.08), and `psi_grey`'s violet glow is already at 0.077.
+- **Pure magenta `#FF00FF`** sits on `psi_grey`'s glow (0.046).
+- **Rose-magenta `#FF00AA`** keeps at least 0.10 from every measured atlas and at least 0.20 from every colour the
+  batch-2 prompts name.
+
+### 3.3 Recommendation: key `#FF00AA`, measured tolerance 0.08
+
+**Key colour: `#FF00AA` (sRGB 255, 0, 170; OKLab L 0.660, a 0.271, b −0.049), called "rose-magenta"** in prompts,
+with the hex value given too.
+
+Per-atlas distance from each candidate key to the atlas's nearest unit colour, as min / 0.1st percentile in OKLab.
+For `#FF00AA` the nearest colour is also given, and rows are sorted by that column.
+
+| Unit (atlas) | Sampled px | `#FF00AA` min / p0.1 (nearest colour) | `#0000FF` min / p0.1 | `#00FF00` min / p0.1 | `#FF00FF` min / p0.1 |
+|---|---:|---|---|---|---|
+| `plasma_siphon_dome` | 186605 | 0.100 / 0.123 (`#CE4EAA`) | 0.143 / 0.181 | 0.216 / 0.253 | 0.094 / 0.118 |
+| `psi_grey` | 726270 | 0.107 / 0.142 (`#D222CE`) | 0.077 / 0.161 | 0.243 / 0.287 | 0.046 / 0.114 |
+| `specter_android` | 144375 | 0.115 / 0.160 (`#FE466E`) | 0.218 / 0.247 | 0.210 / 0.239 | 0.217 / 0.248 |
+| `napalm_wheeler` | 486430 | 0.143 / 0.221 (`#CE6E9E`) | 0.244 / 0.260 | 0.206 / 0.237 | 0.222 / 0.257 |
+| `covert_ops_nexus_dome` | 225811 | 0.163 / 0.177 (`#BA66DE`) | 0.189 / 0.222 | 0.221 / 0.239 | 0.154 / 0.180 |
+| `burrow_scorpion-burrowed` | 632020 | 0.169 / 0.232 (`#D6727E`) | 0.263 / 0.270 | 0.155 / 0.199 | 0.239 / 0.274 |
+| `foundry_core_dome` | 770361 | 0.171 / 0.215 (`#DA6666`) | 0.200 / 0.248 | 0.184 / 0.206 | 0.264 / 0.289 |
+| `duplicator_module_pod` | 244639 | 0.172 / 0.236 (`#E65E56`) | 0.203 / 0.232 | 0.185 / 0.218 | 0.278 / 0.301 |
+| `welder_drone` | 304858 | 0.179 / 0.214 (`#CE6E72`) | 0.129 / 0.160 | 0.188 / 0.215 | 0.257 / 0.287 |
+| `machining_plant_dome` | 293569 | 0.191 / 0.218 (`#E66E5A`) | 0.214 / 0.238 | 0.162 / 0.198 | 0.279 / 0.302 |
+| `burrow_scorpion` | 475976 | 0.199 / 0.224 (`#D27262`) | 0.257 / 0.267 | 0.162 / 0.194 | 0.279 / 0.299 |
+| `jet_jumper` | 180424 | 0.199 / 0.226 (`#C67A7A`) | 0.178 / 0.205 | 0.191 / 0.207 | 0.267 / 0.293 |
+| `vector_interceptor` | 176320 | 0.206 / 0.244 (`#AE7E9A`) | 0.216 / 0.237 | 0.234 / 0.256 | 0.247 / 0.270 |
+| `brood_mite` | 247055 | 0.207 / 0.242 (`#CA7E76`) | 0.245 / 0.262 | 0.268 / 0.286 | 0.276 / 0.299 |
+| `omni_probe_drone` | 117166 | 0.208 / 0.248 (`#BE726A`) | 0.256 / 0.265 | 0.236 / 0.255 | 0.278 / 0.298 |
+| `cloak_gunship` | 444490 | 0.209 / 0.236 (`#D27E6E`) | 0.255 / 0.269 | 0.227 / 0.272 | 0.272 / 0.296 |
+| `spore_matriarch` | 173880 | 0.210 / 0.230 (`#BE7A76`) | 0.235 / 0.259 | 0.213 / 0.230 | 0.276 / 0.293 |
+| `rhino_beetle` | 1036800 | 0.211 / 0.257 (`#C2766A`) | 0.254 / 0.283 | **0.011** / 0.061 | 0.281 / 0.305 |
+| `shock_golem` | 498019 | 0.213 / 0.245 (`#BA6E62`) | 0.214 / 0.240 | 0.201 / 0.235 | 0.287 / 0.309 |
+| `sky_bastion` | 397010 | 0.215 / 0.246 (`#C67662`) | 0.191 / 0.209 | 0.219 / 0.264 | 0.283 / 0.306 |
+| `weapons_arsenal_dome` | 189834 | 0.222 / 0.239 (`#CA826E`) | 0.241 / 0.261 | 0.183 / 0.220 | 0.283 / 0.302 |
+| `repair_shuttle` | 136316 | 0.223 / 0.268 (`#AE7672`) | 0.201 / 0.226 | 0.147 / 0.210 | 0.278 / 0.304 |
+| `tech_module_pod` | 215885 | 0.224 / 0.257 (`#A68296`) | 0.214 / 0.231 | 0.203 / 0.218 | 0.258 / 0.284 |
+| `fortress_bunker_dome` | 269550 | 0.224 / 0.263 (`#B27266`) | 0.243 / 0.258 | 0.225 / 0.242 | 0.285 / 0.308 |
+| `planetary_bulwark_dome` | 174547 | 0.229 / 0.249 (`#C28676`) | 0.197 / 0.225 | 0.198 / 0.227 | 0.290 / 0.307 |
+| `radar_beacon_dome` | 156013 | 0.230 / 0.249 (`#C68A7A`) | 0.229 / 0.241 | 0.219 / 0.235 | 0.291 / 0.309 |
+| `mechanics_lab_dome` | 218269 | 0.230 / 0.243 (`#AA8EAA`) | 0.253 / 0.265 | 0.240 / 0.257 | 0.264 / 0.281 |
+| `fusion_reactor_dome` | 254595 | 0.232 / 0.248 (`#A6828A`) | 0.192 / 0.222 | 0.202 / 0.234 | 0.273 / 0.293 |
+| `orbital_relay_dome` | 165276 | 0.232 / 0.250 (`#AE8A92`) | 0.181 / 0.202 | 0.173 / 0.206 | 0.274 / 0.291 |
+| `flak_array_dome` | 141426 | 0.232 / 0.254 (`#D2968E`) | 0.212 / 0.238 | 0.183 / 0.207 | 0.285 / 0.307 |
+| `railgun_crawler-siege_mode` | 643510 | 0.233 / 0.262 (`#B66E52`) | 0.208 / 0.242 | 0.219 / 0.258 | 0.290 / 0.316 |
+| `assembly_bay_dome` | 244154 | 0.235 / 0.250 (`#AE8E9A`) | 0.228 / 0.252 | 0.218 / 0.234 | 0.272 / 0.289 |
+| `colossus_mech` | 330856 | 0.236 / 0.261 (`#B67A62`) | 0.217 / 0.236 | 0.235 / 0.267 | 0.289 / 0.312 |
+| `capacitor_dome` | 167330 | 0.236 / 0.259 (`#A66E62`) | 0.191 / 0.219 | 0.232 / 0.245 | 0.286 / 0.307 |
+| `saucer_interceptor` | 408561 | 0.241 / 0.254 (`#D6865A`) | 0.277 / 0.297 | 0.187 / 0.217 | 0.299 / 0.316 |
+| `mothership_carrier` | 717914 | 0.241 / 0.256 (`#A2766E`) | 0.232 / 0.287 | 0.221 / 0.255 | 0.282 / 0.306 |
+| `aerospace_hangar_dome` | 259180 | 0.235 / 0.254 (`#BE826A`) | 0.220 / 0.241 | 0.230 / 0.256 | 0.272 / 0.297 |
+| `railgun_crawler` | 607124 | 0.242 / 0.262 (`#9A8AA6`) | 0.206 / 0.240 | 0.215 / 0.253 | 0.284 / 0.305 |
+| `pulse_bot` | 792931 | 0.243 / 0.277 (`#A27266`) | 0.172 / 0.195 | 0.202 / 0.238 | 0.288 / 0.316 |
+| **Worst over all 39** | | **0.100** (`plasma_siphon_dome`) / **0.123** | 0.077 (`psi_grey`) / 0.160 | 0.011 (`rhino_beetle`) / 0.061 | 0.046 (`psi_grey`) / 0.114 |
+
+These distances are measured on today's clips. The regenerated clips will differ in detail, which is why the bake
+re-measures the separation per clip (D-9, R-4) and does not rely on this table.
+
+**Tolerances (data, D-2):**
+
+- `declared_tolerance: 0.08`. The measured border colour must lie within 0.08 OKLab of `#FF00AA`. That admits
+  `#FF0080` (0.063), `#E0009A` (0.064) and `#FF33BB` (0.033), the drift a generator shows. It refuses `#FF00FF`
+  (0.127), since pure magenta crowds `psi_grey`'s glow, and anything that is not this backdrop. The matte keys on the
+  **measured** colour, not on the declared one.
+- `uniformity_p99: 0.035`. The 99th percentile OKLab distance of the border band to the measured key, over every
+  frame. The clean clips of today measure 0.008 to 0.027, and every clip that failed measures 0.07 or more (§1).
+  The value is set from that physical split. It is not fitted to a matte output.
+- `separation_min: 0.09`. The nearest unit colour must lie at least this far from the measured key, and every pixel
+  in between is ambiguous (D-9 R-4). It equals the soft band's top (D-5) plus one JND, so a unit pixel cannot fall
+  inside the band. Today's worst atlas, `plasma_siphon_dome` at 0.100, clears it.
+
+**Lighting and framing guidance (for the owner and the outside generator):**
+
+1. One flat, evenly lit rose-magenta `#FF00AA` backdrop from edge to edge. No gradient, vignette, darker corners,
+   texture, noise pattern, banding or glow.
+2. No floor, ground plane, horizon, pedestal, reflection or cast shadow. The unit floats in front of the colour, and
+   the backdrop is lit separately so that the unit throws nothing onto it.
+3. The unit is lit by neutral white key and fill light from the front. No coloured rim light, and no magenta
+   reflection or spill on the unit: a soft white rim is fine.
+4. The unit has no rose, pink or magenta parts, lights or effects. Violet, red and orange are fine. A unit whose
+   design needs pink, or whose acceptance fails R-4 (D-9), gets a per-clip key instead (D-2, §13).
+5. The whole unit, with weapons, legs, effects and muzzle flashes, stays inside the frame with a margin of at least
+   5 % of the frame height on every side, in every frame.
+6. Static camera; the start picture (pin) uses the same backdrop. Image-to-video keeps the pin's backdrop, so a pin
+   on the old dark backdrop gives a dark-backdrop clip.
+7. Effects that would add a colour cast to the backdrop (smoke clouds, light bloom, haze, lens flare) stay on the
+   unit and do not reach the frame edge.
+
+---
+
+## 4. Survey: how to pull a matte, and the choice
+
+| Approach | How it works | Fit for this project |
+|---|---|---|
+| **Luma or "backdrop-like" topology key** (the branch's matte) | Grow background from the frame edges through pixels near a fitted dark backdrop | **Rejected.** It fails by design when the unit shares the backdrop's colour (F-1), and no threshold fixes that. |
+| **Colour-difference keying** (Vlahos, the blue/green-screen patents; Keylight, Primatte) | α from how much the pixel's dominant key channel exceeds the others, e.g. `G − max(R, B)` for green; despill by clamping the key channel | **Adopted as the independent reference** (D-11). It is simple and well understood, but tied to an RGB primary as key. `#FF00AA` is no primary, so production uses a general distance. |
+| **Distance keying in a perceptual space** (keyers working in Lab, YCbCr or HSV) | α from the distance to a measured key colour, with a soft band; unmix `C_fg = (C − (1 − α)·K)/α` | **Adopted** (D-5, D-7). It works for any key colour, is deterministic, and is exact under the compositing model for a flat known backdrop (Smith and Blinn 1996, the known-background case). |
+| **Difference (clean-plate) matting** | Subtract a shot of the empty backdrop | Not possible: the generator cannot shoot an empty plate with the same lighting, and a flat key makes the plate one colour anyway, which reduces to distance keying. |
+| **Triangulation matting** (Smith and Blinn 1996, two backdrops) | Shoot the subject on two known backdrops and solve α exactly | Used for effect stills (`media_style.ron` `on_white_edit`). Not possible for video: a generator cannot repeat the same motion on a second backdrop. |
+| **Bayesian, closed-form, KNN matting** (Chuang 2001; Levin, Lischinski and Weiss 2008; Chen 2013) | Solve α in an unknown band given a trimap, from local colour models or a sparse matting Laplacian | **Deferred** (§13). Better on hair and smoke. But it needs a trimap (which our key gives), a large sparse solve per frame, and an iterative floating-point solver whose result depends on summation order. Use it only if the contact sheet shows edge problems the key cannot fix. |
+| **Learned matting** (MODNet, RobustVideoMatting, BiRefNet, SAM-based) | A neural net predicts α | **Rejected.** It needs downloaded weights (the owner's rule against running downloaded binaries), its results are not reproducible across GPUs and drivers, it can hallucinate, and a flat key makes it unnecessary. |
+
+**Choice:** distance keying on a per-clip **measured** key colour in OKLab, with a soft band set from the clip's own
+noise, exact unmixing and band-limited despill. A topology rule only ever **adds** opacity and never removes a pixel
+that is not key-coloured. Temporal stability comes from per-clip constants, not filtering. A loud refusal covers
+every clip that breaks the model. An independent colour-difference matte serves as the test reference.
+
+---
+
+## 5. Design decisions: matte v2
+
+### D-1. Canonical decode: FFmpeg only decodes, Rust does the rest
+
+H.264 decoding is bit-exact by specification: a conforming decoder gives identical YUV samples for a given stream.
+Scaling and colour conversion are not specified, and swscale has changed across versions (F-10). So:
+
+- `asset_baker` calls FFmpeg **only** to decode: `ffmpeg -nostdin -i <clip> -map 0:v:0 -an -sn -fps_mode passthrough
+  -f rawvideo -pix_fmt yuv420p -` (the source format, so no conversion runs), with frame timestamps from
+  `ffprobe -show_frames` (`pts_time`). A clip that is not 8-bit 4:2:0 H.264 at a constant rate is refused
+  (`DecodeError::UnsupportedStream`). Converting a future format would need its own decision.
+- **New module `canonical_decode.rs`:**
+  - YUV to RGB in fixed-point integer arithmetic, using the clip's tagged matrix and range (`smpte170m` =
+    BT.601, `bt709` = BT.709; untagged = BT.601 limited, which is what FFmpeg assumes, **verify** against the 28
+    untagged clips' look). Chroma is upsampled from the 4:2:0 siting by a fixed integer filter.
+  - Crop, letterbox and scale run on integer RGB with a fixed separable kernel (an area filter for downscaling, in
+    `u32` accumulators). They replace the `crop`/`scale` filter strings of `BakeFraming::ffmpeg_filter` and
+    `ffmpeg_filter_supersampled`, and keep their geometry.
+  - Frame selection for the target fps happens in integer arithmetic on frame indices,
+    `round(i · src_fps / dst_fps)`, replacing FFmpeg's `fps` filter. The seam repair, scale lock and frame budget
+    keep their current inputs.
+- **Provenance records the decode:** per clip, `decoded_sha256` (SHA-256 of the raw YUV stream) and the decoder
+  version string. `bake_integrity_tests` re-decodes one clip per atlas and compares. A mismatch is a typed error
+  that names both FFmpeg versions, never a silent re-bake (stop rule S-1).
+
+```text
+// PERFORMANCE RATIONALE:
+// Why: scaling 1280×720 frames in Rust replaces SIMD swscale; a bake decodes about 10,000 frames.
+// What: integer separable area filter with per-row u32 accumulators allocated once per clip.
+// Trade-off: slower than swscale (bake time only, measured in WP-M1), but bit-identical on every host.
+```
+
+All later arithmetic uses only IEEE-exact operations (`+ − × ÷ sqrt`) on `f32` in a fixed order, or integers. The
+sRGB→linear step is a 256-entry table and linear→sRGB a 4096-entry table, both **checked into source** as `const`
+arrays, with a unit test that regenerates them in `f64` and checks every entry within one unit. OKLab's cube root is
+a fixed three-step Newton iteration from a fixed bit-trick seed. No `powf`, `cbrt` or `exp` runs at bake time (F-13;
+the same rule C23 enforces for smog math).
+
+### D-2. The key is declared in data and measured in the clip
+
+`assets/catalog/media_style.ron` replaces the branch's `matte` block with:
+
+```ron
+matte: (
+    // Plan 2026-11-30-unit-matte-v2-and-glass-landing D-2. OKLab distances.
+    key: (srgb: (255, 0, 170), declared_tolerance: 0.08),
+    uniformity_p99: 0.035,      // border-band noise limit (D-4, R-2)
+    separation_min: 0.09,       // nearest unit colour to the measured key (R-4)
+    soft_width: 0.05,           // width of the alpha ramp above the noise floor (D-5)
+    noise_floor_min: 0.01,      // the ramp never starts below this
+    edge_margin_permille: 50,   // required free border, per mille of frame height (R-3)
+    despill_band_px: 3,         // despill acts only this close to α < 1 (D-7)
+    pad_px: 4,                  // edge-colour padding into α = 0 (D-7)
+    hole_min_px: 64,            // an enclosed key region smaller than this stays opaque (D-6)
+    // Atlas or clip stem -> a declared key of its own, or Opaque for media that is not a studio clip
+    // (the burrowed dirt clips). Every entry is listed in provenance and in the contact sheet.
+    per_clip: {
+        "burrow_scorpion-burrowed": Opaque,
+    },
+),
+```
+
+- `MatteSpec::validate` checks every field (finite, in range, `soft_width > 0`, a key's sRGB in gamut) and returns
+  one `MatteError` variant per rule (C14).
+- The key appears nowhere in Rust: the catalog value is the only source (C5, C6).
+- The house style sentence in `media_style.ron` (`style:`) changes from the dark backdrop to the §3.3 wording. That
+  changes every prompt hash, so the orchestrator checks that `audit-media --strict` reads old prompt hashes from
+  provenance and not from the live style string (**verify**). Clips in history keep their recorded prompts.
+
+### D-3. Measuring the key
+
+Per clip, over every decoded frame (not per frame, so that frames cannot disagree):
+
+1. Take the border band (`short_side / BAND_DIVISOR`, as `framing.rs`) of the native frame, before letterboxing.
+2. Convert to OKLab and take the per-component median: the **measured key** `K`.
+3. Check `|K − declared| ≤ declared_tolerance`, or refuse (R-1).
+4. Compute the distances `d` of all border pixels to `K`. Their p99 is the clip's **noise** `n`. If
+   `n > uniformity_p99`, refuse (R-2).
+5. Per frame, the median border colour must lie within `n` of `K`, so the backdrop cannot pulse or fade between
+   frames (R-2).
+
+Letterbox bars are synthesised by the framing, so they are written as α = 0 directly and never keyed.
+
+### D-4. Distance and noise floor
+
+Each pixel's distance is `d(p) = |OKLab(p) − K|`. The clip's ramp start is `t₀ = max(n, noise_floor_min)` and its
+end `t₁ = t₀ + soft_width`. All three values come from the clip (`n`) and data, with no per-unit tuning. On today's
+clean clips `t₁` would be 0.06 to 0.08. `separation_min` (0.09) sits above any `t₁` a clip can reach without being
+refused, so R-4 guarantees that unit colours lie above the ramp.
+
+### D-5. Soft alpha
+
+`α_c(p) = clamp((d(p) − t₀) / (t₁ − t₀), 0, 1)`: the colour alpha. A linear ramp is used, not a smoothstep: unmixing
+(D-7) assumes alpha is linear in the mix fraction. For a straight mix `C = α·F + (1 − α)·K` with `|F − K| ≥ t₁`, the
+ramp reproduces α to within the OKLab non-linearity. The unit tests bound that error on synthetic mixes.
+
+### D-6. Topology: it may only add opacity
+
+The rule that replaces the branch's flood fill:
+
+- A pixel with `d ≥ t₁` is **opaque, always**. No connectivity, darkness or position rule may lower it. This
+  invariant is the direct fix of F-1, and a test pins it (T-4).
+- The **background** is the set of pixels with `d < t₁` that are 8-connected to the frame border **through pixels
+  with `d < t₁`**. Only key-coloured pixels conduct, so a dark plate or a shadowed joint can never carry background
+  into the unit.
+- An enclosed region of key-coloured pixels (not connected to the border) is a real hole the backdrop shows through,
+  such as between legs. It keeps its colour alpha if it holds at least `hole_min_px` pixels **and** its median
+  distance is at most `t₀`, so it is truly backdrop. Otherwise it becomes opaque: a few key-like pixels inside the
+  unit are taken as unit colour. If such opaque-forced pixels exceed R-4's limits, the clip is refused.
+- No morphological opening or closing changes a pixel with `d ≥ t₁`.
+
+### D-7. Unmixing, despill and edge padding
+
+- **Unmix** where 0 < α < 1: `F = clamp((C − (1 − α)·K_rgb) / α)` in linear RGB, with `K_rgb` the measured key. This
+  is exact under the compositing model and removes the backdrop from edge pixels.
+- **Despill** only within `despill_band_px` of a pixel with α < 1 (the rim, where the backdrop's light reflects).
+  Remove the component of the pixel's OKLab chroma along the key's chroma direction `û = (a_K, b_K)/|…|`, by at most
+  the amount that brings that component to 0: `c' = c − max(0, c·û)·û`, scaled by `(1 − d/separation_min)` clamped
+  to [0, 1]. A pixel far from the key keeps its colour, so genuine red and violet parts are untouched. Pixels deeper
+  in the unit are never despilled.
+- **Padding:** α = 0 pixels within `pad_px` of a unit pixel take the nearest unit pixel's colour, so bilinear sampling
+  does not pull in magenta. **Every other α = 0 pixel is written as (0, 0, 0, 0).** That canonical value makes the
+  transparent area compress to almost nothing in the PNG (§8).
+
+The atlas stores straight alpha, as the branch's shader expects (it premultiplies).
+
+### D-8. Temporal stability without a fitted bound
+
+Flicker comes from per-frame decisions. Here every threshold (`K`, `n`, `t₀`, `t₁`) is a constant per clip, so a
+pixel whose colour does not change has the same alpha in every frame. No temporal median is applied: it smears
+moving limbs and needed a fitted bound (F-15). The test (T-7) uses a bound derived from the clip's own noise: where
+consecutive frames differ by less than `n` in colour, α may differ by at most `n / (t₁ − t₀)` (the ramp's
+sensitivity), plus one quantisation step (1/255).
+
+### D-9. Refusal: a clip that cannot be keyed fails loudly
+
+Each rule is a `MatteError` variant naming the clip, frame, rule and measured numbers. It ends the bake of that atlas
+with a non-zero exit, and the message tells the owner to re-create that video (charter §1.2). No state is left
+"silently opaque" (the branch's `Skipped` outcome is removed; only `per_clip: Opaque` in data makes a state opaque,
+and that is listed).
+
+| Rule | Refused when | Typical cause |
+|---|---|---|
+| R-1 `KeyMismatch` | `|K − declared| > declared_tolerance` | Old dark backdrop; wrong colour |
+| R-2 `BackdropNotUniform` | border p99 `n > uniformity_p99`, or a frame's border median is more than `n` from `K` | Vignette, gradient, floor glow, flicker |
+| R-3 `UnitAtEdge` | any pixel with `d ≥ t₁` within `edge_margin_permille` of the frame edge, in any frame | Unit or effect leaves the frame |
+| R-4 `KeyInUnit` | inside the silhouette (the filled opaque region), pixels with `t₀ < d < separation_min` that are not within 2 px of the background exceed 0.1 % of the silhouette, or form a connected blob of more than `hole_min_px` | Pink parts, magenta spill, a shadow of the key colour |
+| R-5 `CoverageOutOfRange` | opaque share of a frame below 0.5 % or above 80 % | Empty frame; backdrop missing |
+
+The four fixed limits (2 px, 0.1 %, 0.5 %, 80 %) are part of the rule's definition and live in `MatteSpec` with the
+rest. Changing them needs an amendment (stop rule S-3).
+
+### D-10. Provenance and determinism
+
+- Provenance `format_version` 3:
+  - per clip: `decoded_sha256` and `decoder`;
+  - per state: `matte: Keyed { spec_sha256, key_oklab_milli, noise_milli, coverage_permille }` or
+    `Opaque { reason: PerClipOpaque }`.
+- The branch's provenance v2 reader is taken over (§7), and v1 and v2 records still read.
+- `rebake --changed-only` (WP-M4) re-bakes an atlas only when its inputs change: clip bytes, spec hash, frame budget
+  or baker matte version.
+- Byte identity is a test (T-9): two bakes of one clip give identical PNG bytes, and a decode on this server matches
+  the recorded `decoded_sha256`.
+
+### D-11. The independent reference matte (tests only)
+
+`crates/asset_baker/tests/common/reference_matte.rs` computes a **colour-difference** matte in linear RGB, written
+independently of D-4 to D-6 (Vlahos style), for the declared key's dominant channels:
+
+- The key score is `s(p) = min(R, B) − G` for a red-blue key like `#FF00AA`. In general it is the smaller of the
+  key's two largest channels minus its third channel.
+- `α_ref = clamp(1 − s(p) / s_K, 0, 1)`, where `s_K` is the median score of the same clip's border band.
+- It has no connectivity rule, no OKLab and no per-clip noise floor at all.
+
+It serves as the reference mask: binarised at 0.5, hole-filled (a pixel enclosed by the reference silhouette and not
+key-coloured by the reference rule is inside), then eroded by 2 px for the interior. It is built from the clip, by a
+different formula, with no hand-painted region and no per-unit parameter. That makes it a fair witness for the
+review's failures, which were geometric.
+
+---
+
+## 6. Tests
+
+All tests run on real clips from `assets/videos/` and the runtime atlas paths (charter §1.2), except the unit tests
+marked as synthetic, which use temporary in-memory fixtures (never under `assets/`).
+
+**Unit tests (`matte.rs`, `canonical_decode.rs`, `#[cfg(test)]`):**
+
+- **U-1 decode determinism:** YUV→RGB of fixed sample triples equals hand-computed BT.601 and BT.709 values; the
+  scaler's output on a fixed pattern equals a reference in exact integers.
+- **U-2 tables:** the sRGB tables and the Newton cube root match `f64` references within one unit, and the Newton cube
+  root uses no host transcendental (grep test in the style of C23).
+- **U-3 synthetic straight mixes:** `C = α·F + (1 − α)·K` over a grid of F (dark, saturated, near-separation) and α
+  recovers α within 2/255 and F within 2/255 after unmixing.
+- **U-4 regression of F-1 (synthetic):** a dark-grey plate (`#202020`) touching the unit's silhouette edge and
+  4-connected to the frame border through other dark pixels. On a `#FF00AA` backdrop every plate pixel is α = 255.
+  The same frame through the branch's rule (grow through `d < 0.14` of a dark backdrop) is the documented failure;
+  only the v2 assertion is kept.
+- **U-5 holes:** an enclosed backdrop region of `hole_min_px` + 1 pixels is transparent, one of `hole_min_px` − 1 is
+  opaque, and an enclosed near-key region at median distance > `t₀` is opaque.
+- **U-6 every refusal:** one synthetic case per R-1 to R-5 returns its variant with the measured numbers.
+- **U-7 despill:** a rim pixel tinted toward the key loses the tint, a red pixel 0.2 from the key keeps its colour
+  within 1/255, and a pixel 4 px inside the unit is unchanged.
+
+**Integration tests (`crates/asset_baker/tests/matte_v2_tests.rs`, new; and `bake_integrity_tests.rs`):**
+
+- **T-1 refusal on today's clips:** run v2 on `pulse_bot`, `cloak_gunship`, `shock_golem`, `napalm_wheeler`,
+  `sky_bastion` and `fusion_reactor_dome` as they are (dark backdrops), declaring the house key. Each must be refused
+  with R-1. Declaring each clip's own measured dark key, each must be refused with R-2: their border p99 is 0.072 to
+  0.280 (§1). `brood_mite` (border p99 0.027) is expected to be refused with R-4 for its dark chitin (**verify**). If it
+  is not, T-2 to T-5 must hold on its matte. **No hollow atlas can come out of
+  these clips.** This test needs no new video and runs from WP-M2 onward.
+- **T-2 coverage against the reference, every atlas:** for every keyed state and every frame, the share of the
+  reference interior (D-11) with α ≥ 250/255 is ≥ 99.5 %. For the hard units of the review (`cloak_gunship`,
+  `shock_golem`, `pulse_bot`, `napalm_wheeler`, `jet_jumper`, `brood_mite`, `sky_bastion`,
+  `fusion_reactor_dome`) it is also reported per frame in the test output.
+- **T-3 interior holes:** inside the hole-filled reference silhouette, no 4-connected region of pixels with
+  α < 128 that is not reference background exceeds 4 pixels. This is the `shock_golem` torso check.
+- **T-4 edge holes:** within the reference silhouette's outer 6-pixel band, every pixel with `d ≥ t₁` has α = 255,
+  which is the D-6 invariant on real data. Separately, every reference-interior pixel with OKLab L < 0.35 has
+  α = 255 (dark armour, wheels and hulls: the `pulse_bot` and `napalm_wheeler` failure).
+- **T-5 alpha mean and minimum per atlas:** the mean α of each frame lies within ±0.01 of the reference mask's
+  coverage of that frame, and the minimum α over the reference interior is ≥ 250/255. The bounds come from the
+  reference, so there is no per-unit number. `cloak_gunship`'s 0.034 would fail by an order of magnitude.
+- **T-6 no backdrop kept:** pixels of the reference background farther than 8 px from the silhouette have α = 0. This
+  catches a floor glow or shadow kept as an opaque patch, which on a v2 clip must already have been refused by R-2
+  or R-4.
+- **T-7 temporal:** the D-8 bound, on every keyed state.
+- **T-8 provenance:** every atlas's provenance records `Keyed` or a `per_clip` `Opaque`, and the `spec_sha256`
+  matches today's `media_style.ron`.
+- **T-9 byte identity:** two bakes of one hard-unit clip in one process are identical, and a fresh decode matches
+  `decoded_sha256`.
+- **T-10 shader (client, GPU, through `gpu_run.rs`):** the branch's G-2 is rewritten to sample frame 0 of **every**
+  unit atlas through the real shader. The centre pixel of the composited bubble over the reference interior must
+  differ from the ground colour by at least the ΔE of an opaque unit. This replaces G-2's single-atlas check (F-4).
+
+**The contact sheet (owner review before any PNG commit):** `asset_baker matte-sheet --out ~/scratch/<dir>/` writes,
+per atlas:
+
+- frames 0 and middle of each state, composited on the sand terrain colour, on black and on a checkerboard;
+- the α channel;
+- the reference-minus-matte difference, in red where the matte is more transparent.
+
+It also writes one summary page with T-2 and T-5 numbers per atlas. It writes outside the repository, and the PNGs
+are committed only after the owner has looked at the sheet (stop rule S-4). The approval is recorded in the evidence
+file and the commit message.
+
+All new targets are entered in `crates/gate/suites.ron` (C22). The bake-time tests read the clips once per process
+and share decoded frames across tests. The full-roster tests (T-2 to T-7) are in the `package` tier, not `quick`.
+
+---
+
+## 7. Landing order of the branch's salvage
+
+The reviewed branch is **never** merged or committed to. Each step takes commits into a new branch from `main`.
+
+| Commit on the branch | What | How it lands | Step |
+|---|---|---|---|
+| `43ff71b9` pillar WP1 | `RaisedBody` catalog block, validation, structure refusal | **Cherry-pick**, then a fix-up commit: `cargo fmt`, F-12 (restore `validate_hull_turning`'s doc, call `UnitArchetype::drawn_radius`, drop the unreachable arm) | (a) |
+| `ffa5fd0e` pillar WP2 | Lift pass, `body_ground`, capsule picking, foot box | **Cherry-pick** + fmt | (a) |
+| `8a2828dd` pillar WP3 | `StrikePlanes`, `FootRippleState`, underside muzzle | **Cherry-pick** + fmt. Inert without a raised archetype in production data | (a) |
+| `dff1f99e` plans + Q0153 | Raised-bubble plan and the Tripod question | **Rewritten:** question renumbered (§11) and the 8 citing files updated; plan rows and hashes corrected (F-5, F-11) | (a) |
+| `bd8e5d0d` pillar docs, evidence | As built, evidence | **Rewritten** with the new hashes; the pillar rendering marked "waits for a production user" | (a) |
+| `6d5a8fca` glass WP1 | Provenance v2, `MatteParams` plumbing, the matte | **Partly taken:** provenance v2 and the bake plumbing in `ffmpeg_importer.rs` and `provenance.rs` (path checkout, then edited). **`matte.rs` is rewritten** (D-3 to D-9), and `MatteParams` becomes `MatteSpec` | (b) |
+| `8cec6eca` glass WP3 | 36 re-baked PNGs + `rebake-provenance` CLI + tests | **PNGs discarded.** The CLI (`main.rs`) is taken and extended to `rebake --changed-only`. B-9, B-10 and the quality gate are replaced by T-1 to T-9, and `runtime_media_tests.rs` additions are kept where they still apply | (b) |
+| `f31a7e0d` soap-film plan | Plan + lab archive | Plan file landed with status `Partly done`, superseded for the matte by this plan; lab archive kept | (c) |
+| `4041b2e8` optics + burrowed disc + lab | Burrowed flat disc, optics constants, WebGL2 lab | **Cherry-pick**, then: drop the unpinned `gstatic.com/antigravity` script and label the lab superseded (F-9); README row reworded (F-11) | (c) |
+| `e0beb95f` glass WP2 | Soap-film shader, `GlassStyleGpu`, `film` block, premultiplied | **Cherry-pick** + fmt; judged on the v2 atlases | (c) |
+| `9bbf6775` glass WP4 | Glass-shadow decal, `NotShadowCaster` | **Held** until the shadow question (§11) is answered. Default: sphere shadows stay, no decal. Answer (b) or (c) lands it as is or rewritten | (c) |
+| `7a2a49c4` glass WP5 | G-2/G-6 GPU tests, evidence | **Rewritten:** G-2 becomes T-10 (every atlas); G-6 taken; evidence redone on the v2 atlases | (c) |
+| `e40ef757` pillar WP4 | Mist pillar shader, material, children | **Rewritten** (F-6): pillar children spawned only for archetypes in `RaisedLooks`, materials shared where the uniform allows, the column made to read at battle zoom; lands only with a production user | (d) |
+| `2e50d595` | `bend: None` fix-up | Folded into whichever step first compiles `struck.rs` | (a) |
+| `e4180c6d` | Merge commit | Not taken | — |
+
+**(a) Raised-body logic (WP-R).** No rendering change for any shipped unit, since no production archetype carries
+`raised_body`, and no PNG. Gated as one package.
+
+**(b) Matte v2 (WP-M1 to WP-M4).** Code and tests first, with no atlas change (WP-M1 to WP-M3). Then **one** re-bake
+after the owner's new videos land and the contact sheet is approved (WP-M4). A later reshoot re-bakes only its own
+atlas (`--changed-only`).
+
+**(c) Soap-film glass (WP-G1, WP-G2).** On the v2 atlases, only when **every** unit atlas in the shipped roster is
+`Keyed`. That avoids the two-looks army of the review (§4). Structures follow the same rule as a class: if the owner
+does not re-create the dome videos, every dome is `per_clip: Opaque` and keeps today's media disc behind the film.
+Shadows stay as on `main` until the question is answered.
+
+**(d) Mist pillar (WP-P).** Only when a raised archetype has media framed for the raised bubble (upper body). That
+needs the Tripod's prompt reconciled with `veo-media-requests` first (F-8): its batch-2 prompt asks for the walker
+"whole from body to feet", which contradicts the raised design. Until then nothing of (d) lands.
+
+---
+
+## 8. Repository size
+
+**Measured today:**
+
+- 39 unit atlases on `main`: 236.0 MB of PNG blobs. The branch's 39: 257.1 MB (36 re-baked).
+- Clips: 140.3 MB. `.git` packs: 1.10 GiB. Atlas blobs already in history: 63 (302.7 MB on disk).
+- One full re-bake therefore adds about 200 to 260 MB to history, about a fifth of the repository.
+
+**Policy (binding for this plan's packages):**
+
+1. **Atlases are re-baked once per media generation, not per algorithm change.** A matte, framing or decode change
+   is proven on scratch bakes (`~/scratch/`), with the contact sheet and the T-tests, and is committed as code only.
+   Its PNGs wait for the next media generation, unless the owner approves an earlier re-bake for a visible defect,
+   on a contact sheet.
+2. **Incremental re-bakes.** `rebake --changed-only` re-bakes only atlases whose inputs changed (D-10), and T-9
+   proves that unchanged inputs give unchanged bytes. A reshoot of one unit adds one atlas.
+3. **Transparent pixels are canonical** (D-7: (0, 0, 0, 0) beyond the padding). WP-M3 measures the effect on three
+   scratch bakes and records it. A keyed atlas is expected to be smaller than today's opaque one, since about two
+   thirds of each frame becomes one constant value. The measurement replaces this expectation.
+4. **A commit of more than 300 MB of PNGs needs the owner's approval first** (stop rule S-5).
+5. Moving atlases out of git history (Git LFS, a release artifact, or baking at build time) is out of scope (§13).
+
+---
+
+## 9. Work packages
+
+Sizes are production lines plus test lines, estimated.
+
+| WP | Content | Size | Files | Depends on | Acceptance |
+|---|---|---|---|---|---|
+| **WP-R** | Step (a): cherry-picks and fix-ups of §7, question renumber, plans README rows, hashes | M (about 3,600 code lines carried; 300 new) | `crates/sim_core/src/catalog/{raised_body.rs,validation.rs,…}`, `crates/client/src/raised/{looks,ground,lift,…}.rs`, `crates/client/src/effects/struck.rs`, `assets/catalog/units.ron`, `crates/client/tests/data/raised_body_fixture.ron`, `docs/questions/closed/<renumbered>`, `docs/plans/2026-11-28-raised-bubble-mist-pillar.md`, `docs/plans/README.md`, `DESIGN.md` | — | `cargo gate package` green on the final tree; no PNG or shader in the diff; `raised_body` absent from every production archetype; F-5, F-11 and F-12 closed |
+| **WP-M0** | Orchestrator: file the shadow question; the Veo addendum (§12) on `veo-media-requests`; `media_style.ron` `style:` wording (short note) | S (docs and data) | `docs/questions/open/…`, `docs/media/veo-video-requests*.md`, `assets/catalog/media_style.ron` | — | `audit-media --strict` still passes (**verify** D-2) |
+| **WP-M1** | Canonical decode (D-1), tables and cube root, provenance `decoded_sha256`; matte not yet on | M (about 900 + 500 test lines) | `crates/asset_baker/src/{canonical_decode.rs (new), ffmpeg_importer.rs, framing.rs, provenance.rs, error.rs, lib.rs}`, `tests/{ffmpeg_tests.rs, framing_tests.rs, provenance_tests.rs}`, `crates/gate/suites.ron` | — | U-1, U-2, T-9 green. A scratch re-bake of three atlases is byte-identical across two runs. Its RGB differs from `main`'s atlases by a mean absolute error that is recorded, not asserted. Bake time is recorded. No PNG committed |
+| **WP-M2** | Matte v2 (D-2 to D-10), `MatteSpec`, refusals, provenance v3; branch plumbing from `6d5a8fca` and `8cec6eca` taken as §7 says | L (about 1,400 + 900 test lines) | `crates/asset_baker/src/{matte.rs (new, rewritten), ffmpeg_importer.rs, provenance.rs, main.rs, mode_cli.rs, error.rs}`, `assets/catalog/media_style.ron`, `tests/{matte_v2_tests.rs (new), provenance_tests.rs}` | WP-M1 | U-3 to U-7 and T-1 green. T-1 shows every review hard unit refused on today's clips. No PNG committed |
+| **WP-M3** | Reference matte (D-11), T-2 to T-8, `matte-sheet` CLI, size measurement (§8.3) | M (about 400 + 700 test lines) | `crates/asset_baker/src/{main.rs, matte_sheet.rs (new)}`, `tests/common/reference_matte.rs (new)`, `tests/{bake_integrity_tests.rs, matte_v2_tests.rs}`, `crates/gate/suites.ron` | WP-M2 | Tests compile and run. On today's atlases (all opaque, `per_clip` unchanged) they are skipped by data: a state that is not `Keyed` is listed, never silently passed. Proven on any owner-regenerated clip already available, or on the synthetic fixture. Sheet written to scratch |
+| **WP-M4** | The re-bake: the owner's new clips installed by the hand-in process, `rebake` of every changed atlas, contact sheet, owner approval, one PNG commit; `pulse_bot`'s `duration_ms` change (F-14) recorded | data (about 200 MB of PNG, measured before commit) | `assets/videos/*`, `assets/textures/*.{png,flipbook.ron,provenance.ron}`, `docs/evidence/2026-11-30-unit-matte-v2.md` (new) | WP-M3, the owner's videos | Every unit atlas `Keyed` or listed `Opaque`; T-1 to T-10 green; owner approved the sheet; S-5 respected |
+| **WP-G1** | Step (c): `4041b2e8` (fixed), `e0beb95f`, G-6, T-10; the plan file `2026-11-28-natural-soap-film-glass.md` landed with its README row | M (about 3,300 lines carried; 400 new) | `assets/shaders/bubble_dome.wgsl`, `crates/client/src/bubble_shader.rs`, `assets/catalog/bubble_optics.ron`, `crates/client/tests/{soap_film_gpu_tests.rs, …}`, smog goldens (re-recorded once, offsets pinned, as the branch's D-9), `docs/evidence/…` | WP-M4 | `cargo gate package` green; radv captures of scenario 200 at distances 22 and 9 show opaque units in clear glass, judged by the owner; frame time p50 within +0.5 ms of `main` under the gate lock |
+| **WP-G2** | Shadow per the owner's answer (§11) | S (0 to 950 lines) | `crates/client/src/{bubble_shader.rs, scene_controller.rs}`, decal shader | WP-G1, answer | Per the answer; with the default, no change |
+| **WP-P** | Step (d): pillar rendering rewritten (F-6) | M to L | `crates/client/src/raised/pillar.rs`, `scene_controller.rs`, `assets/shaders/mist_pillar.wgsl`, tests | WP-R, WP-G1, a raised unit with media | Children exist only for raised archetypes (an entity-count test over a 400-unit battle); pillar visible at battle zoom (owner capture); 12-raised-unit budget ≤ 1.5 ms measured |
+
+Each WP hands back after `cargo gate quick` and its own tests. The verifier runs `cargo gate package` on the final
+tree (charter §4.3). Builds go in `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree>`, and bakes and sheets
+in `~/scratch/`.
+
+---
+
+## 10. Stop rules
+
+- **S-1 Decode drift.** If a fresh decode does not match a recorded `decoded_sha256`, stop and report both FFmpeg
+  versions. Never re-bake over it. If H.264 decoding really differs between versions, the remedy is to pin the
+  decoder (an owner question), not a tolerance.
+- **S-2 A clip refuses.** The owner re-creates the video. The agent never tunes a threshold, adds a `per_clip`
+  exception or edits the clip to make it pass. A `per_clip` key or `Opaque` entry needs the owner's word, recorded in
+  the plan.
+- **S-3 Thresholds are fixed.** `uniformity_p99`, `separation_min`, `soft_width` and R-4's limits change only by an
+  amendment that cites a physical measurement, never because a test fails. If more than five of the owner's new
+  clips refuse for the same rule, stop and bring the evidence (contact sheet and numbers) to the orchestrator.
+- **S-4 Contact sheet first.** No atlas PNG is committed before the owner has seen its contact sheet.
+- **S-5 Size.** A PNG commit above 300 MB, or a second full re-bake within one media generation, needs the owner's
+  approval first.
+- **S-6 Glass on a mixed roster.** WP-G1 does not land while any shipped unit atlas is neither `Keyed` nor a listed
+  class-wide `Opaque`.
+- **S-7 Reference disagreement.** If T-2 fails on an atlas and the contact sheet shows the reference is wrong (not
+  the matte), stop. Do not loosen T-2: fix the reference by amendment, with the frame shown.
+- **S-8 Simulation boundary.** Any diff under `crates/sim_*` other than WP-R's catalog block, or any golden change
+  other than WP-G1's smog uniform re-record, stops the package.
+
+---
+
+## 11. Owner questions and numbering
+
+Highest number today: Q0155 (`open/` and `closed/` share one sequence). Numbers are taken at filing, in this order:
+
+1. **The shadow question**, filed by WP-M0. Today that is **Q0156**.
+2. **The branch's Tripod question** (`closed/0153-thermal-tripod-raised-media.md`, colliding with `main`'s Q0153),
+   renumbered when WP-R lands, to the next free number. That is **Q0157** if the shadow question was filed first,
+   and all 8 citing files follow.
+
+### Draft: Q0156 — How should a glass unit bubble meet the ground?
+
+```markdown
+# Q0156: How should a glass unit bubble meet the ground?
+
+- **Asked:** 2026-11-30
+- **Blocking:** no
+- **Default until answered:** (a) — unit bubbles keep today's shadow-map drop shadow; no glass-shadow decal.
+
+## Question
+
+The soap-film glass you chose (branch `feat/raised-bubble-mist-pillar-rebased`, plan
+`2026-11-28-natural-soap-film-glass`) also changed shadows: unit bubbles stopped casting a shadow
+(`NotShadowCaster`) and got a faint "glass" decal instead, a light disc with a bright ring, as a real soap bubble
+would cast. The review (`docs/reviews/2026-11-29-raised-bubble-mist-pillar-review.md`, F-7, contact sheet row 2)
+found that on light terrain the decal does not ground units: they seem to hover, and the army is harder to read.
+
+Options:
+
+- **(a) Keep the sphere shadows** of today: a dark drop shadow of the whole bubble. Grounded and readable, but
+  physically a solid ball, not glass. No new cost.
+- **(b) The branch's decal** as built: faint disc and caustic ring, no shadow-map shadow. Most natural, weakest
+  grounding. One decal entity and material per bubble.
+- **(c) A stronger contact shadow:** the decal's caustic ring kept, plus a darker, soft contact shadow under the
+  unit's own silhouette (from the matted atlas), so the unit, not the glass, casts the shadow. Grounded and
+  plausible; about the decal's cost.
+
+Recommendation: (c) for its look, if the captures on the new atlases confirm it. Until you answer, (a) keeps the
+battlefield as readable as today.
+
+## Answer
+
+```
+
+---
+
+## 12. Addendum for the Veo request documents (draft)
+
+The orchestrator adds this text on branch `veo-media-requests`, as a new section at the top of
+`docs/media/veo-video-requests.md` §2 and `docs/media/veo-video-requests-batch-2.md` §2, and changes the "Camera,
+view, background" row and acceptance criterion 5 to match. Every image prompt's "plain dark backdrop" and the house
+style sentence change with it (the prompt hashes change, so the per-clip `prompt_sha256` values are recomputed
+there).
+
+```markdown
+### Background colour (from 2026-11-30, replaces the dark slate-indigo backdrop)
+
+Every clip and every start picture (pin) is made on **one flat rose-magenta backdrop, `#FF00AA`
+(sRGB 255, 0, 170)**. The game removes this colour to show the unit inside a clear glass bubble, so the backdrop
+must be easy to remove and the unit must contain none of it.
+
+Prompt wording (replaces "plain flat uniform dark slate-indigo studio backdrop (#0B101B) …"):
+"on a solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, with no floor, no
+shadow, no gradient, no vignette and no reflections; the subject lit by neutral white light from the front".
+
+Why this colour: it was measured against every colour of every existing unit clip and the colours named in the
+batch-2 prompts. It keeps the largest distance from all of them. Green is used by the Sylvan Swarm and the Rhino
+Beetle, blue by the Enclave's portals, and pure magenta (#FF00FF) by the Psi Grey's glow.
+
+Rules (a clip that breaks one is refused by the baker and must be re-created):
+
+1. One even colour to every edge, in every frame: no gradient, vignette, darker corners, texture, banding, flicker
+   or glow. The baker measures the border; it must be within a small tolerance of #FF00AA (a near shade such as
+   #FF0080 or #E0009A is accepted; pure magenta #FF00FF is not).
+2. No floor, ground plane, horizon, pedestal, reflection or cast shadow. The unit floats in front of the colour.
+3. The unit is lit by neutral white light. No pink or magenta rim light, reflection or spill on the unit.
+4. The unit has no pink, rose or magenta parts, lights or effects. Violet, red and orange are fine.
+5. The whole unit, with weapons, legs and effects, stays inside the frame with a margin of at least 5 % of the
+   frame height on every side, in every frame. Smoke, bloom and haze stay on the unit and do not reach the edge.
+6. The start picture (pin) uses the same backdrop. A clip made from an old dark-backdrop pin keeps the dark
+   backdrop and is refused.
+
+Everything else in this document is unchanged: model, 16:9, 720p, 4 s, 24 fps, audio, static camera, loop pinning,
+hand-in format and attempt records. Criterion 5 of the acceptance list now reads: "Plain backdrop: one even
+rose-magenta #FF00AA to every edge, as in the background rules above."
+```
+
+The Tripod's framing conflict (F-8) is settled separately before its clip is requested: the raised bubble needs the
+upper body framed in the bubble's centre, and the batch-2 prompt asks for the whole walker.
+
+---
+
+## 13. Out of scope and recorded decisions
+
+- **Closed-form or Bayesian refinement of the edge band:** deferred. Add it by amendment only if the contact sheet
+  shows edge defects (hair, smoke, thin antennae) that distance keying cannot fix. The keyed trimap already exists
+  for it.
+- **Learned matting:** rejected (§4).
+- **Per-clip keys:** supported by data (`per_clip`), used only with the owner's word (S-2). Example: a future unit
+  that must be pink is shot on another key.
+- **Structures:** keyed like units when the owner re-creates their videos. Otherwise they are all `Opaque` as a
+  class, with no mix within the class (S-6).
+- **Burrowed dirt clips** (`burrow_scorpion-burrowed`): `per_clip: Opaque`, as on the branch. The flat burrowed disc
+  shows them as media.
+- **Git LFS, release-artifact atlases, or baking at build time:** out of scope. Each changes the clone, CI and the
+  charter's runtime-asset tests. If §8's policy proves insufficient, an owner question is the place for it.
+- **The old atlases on `main`** stay opaque and in use until WP-M4. No v2 matte is ever applied to a dark-backdrop
+  clip: T-1 proves it would be refused.
+- **The bug register:** WP-R records B-261 (reserved by the orchestrator; B-258 and B-259 went to the funnel plan, B-260 to WP-W2): "baked matte hollows dark unit parts (branch
+  only, never on `main`)", closed by WP-M4. This follows the review's note on charter §8.
+- **`pulse_bot` `duration_ms`** (F-14): the re-bake records each clip's real length. WP-M4's evidence lists every
+  playback period that changes.
+
+---
+
+## 14. Risks
+
+| # | Risk | Mitigation |
+|---|---|---|
+| K-1 | The generator does not render a flat `#FF00AA` (gradient, vignette, wrong shade) | R-1 and R-2 refuse loudly; the owner re-creates. The tolerance admits normal drift. If most clips fail, S-3 applies |
+| K-2 | Magenta spill on silver and gold units reads pink in the glass | Prompt rule 3; band-limited despill (D-7); the contact sheet on sand shows it before commit |
+| K-3 | A coming unit has pink or magenta parts | R-4 refuses; a `per_clip` key with the owner's word |
+| K-4 | Rust scaling looks softer or sharper than swscale | WP-M1 records the RGB difference and shows a sheet; the kernel is a design choice, fixed once |
+| K-5 | The 28 untagged clips used a different matrix than assumed | WP-M1 compares both matrices on one untagged clip against today's atlas and records the choice; the new videos are re-checked |
+| K-6 | T-2's reference is itself wrong on smoke or translucent effects | S-7; the reference is shown on the contact sheet next to the matte |
+| K-7 | Bake time grows (Rust scaling, full-frame OKLab) | Measured in WP-M1 and WP-M2; bake time only, no runtime cost |
+| K-8 | The owner's videos arrive piecemeal | `--changed-only` re-bakes; glass waits for the whole roster (S-6) |
