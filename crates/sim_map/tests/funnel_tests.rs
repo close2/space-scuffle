@@ -23,7 +23,7 @@ mod oracle;
 
 #[path = "support/radii.rs"]
 mod radii;
-use radii::{MEDIUM_RADIUS, SMALL_RADIUS};
+use radii::{ALL_RADII, MEDIUM_RADIUS, SMALL_RADIUS};
 
 use sim_map::{
     CellFlags, CliffLevel, GameMap, LatticePoint, MapCell, MapError, MapFile, PathRequest,
@@ -980,4 +980,184 @@ fn a_free_end_across_a_narrow_portal_is_passed_on_its_far_side() {
             "r {radius}: the route turns at the free corner (35, 46.5): {route:?}"
         );
     }
+}
+
+// --- Free vertices beside a wall (plan `2026-11-19-partial-knowledge-funnel` Amendment 2, B-255):
+// a free vertex keeps its circle only under an obstacle corner's arc. Beside a straight wall the
+// clearance is the wall's offset line, and a circle there is a wall the map does not have.
+
+/// Side of the constructed map, in cells.
+const BESIDE_SIDE: i32 = 16;
+/// Row of the passage's entrance: the south face of the known block west of the passage.
+const BESIDE_ENTRANCE: i32 = 9;
+/// The canonical wall's west face, in cells: every cell `x >= BESIDE_WALL` is blocked.
+const BESIDE_WALL: i32 = 12;
+
+/// One of the square map's eight symmetries applied to a point in `unit`ths of a cell: the
+/// mirror `x -> side - x` when bit 2 is set, then a quarter turn counter-clockwise per unit of
+/// the low two bits.
+fn beside_symmetry(symmetry: u8, unit: i32, (x, y): (i32, i32)) -> (i32, i32) {
+    let n = unit * BESIDE_SIDE;
+    let (x, y) = if symmetry & 4 == 0 { (x, y) } else { (n - x, y) };
+    match symmetry & 3 {
+        0 => (x, y),
+        1 => (n - y, x),
+        2 => (n - x, n - y),
+        _ => (y, n - x),
+    }
+}
+
+/// The cell rectangle at `cell` of `size` cells under `symmetry`: its new lowest cell and size.
+fn beside_rect(symmetry: u8, cell: (i32, i32), size: (i32, i32)) -> ((u32, u32), (u32, u32)) {
+    let a = beside_symmetry(symmetry, 1, cell);
+    let b = beside_symmetry(symmetry, 1, (cell.0 + size.0, cell.1 + size.1));
+    let low = (a.0.min(b.0).unsigned_abs(), a.1.min(b.1).unsigned_abs());
+    (low, ((a.0 - b.0).unsigned_abs(), (a.1 - b.1).unsigned_abs()))
+}
+
+/// The constructed map of A2.5 item 5 in its canonical orientation, then turned by `symmetry`,
+/// for a disc whose diameter is `diameter_q` quarter cells. A straight wall fills `x >= 12`. North
+/// of row 9 a known block fills the west, its east face `diameter_q` quarters from the wall, so
+/// the passage between them is an exact fit for the disc; the face is a known 2-wide contour of
+/// full height whose south-east corner is a real convex corner. With `unknown = Some((side, y0))`
+/// an unknown square structure of `side` cells stands flush against the wall at row `y0`, below
+/// the passage: its interior cell lines end on the wall, and its top outline lies below the
+/// corner. Returns the map and the mask that knows the contour.
+fn beside_map(
+    symmetry: u8,
+    diameter_q: i32,
+    unknown: Option<(i32, i32)>,
+) -> (GameMap, Vec<bool>) {
+    let side = BESIDE_SIDE.unsigned_abs();
+    let mut map = GameMap::new(side, side, MapCell::default_ground(CliffLevel(1))).unwrap();
+    let face_q = 4 * BESIDE_WALL - diameter_q;
+    let east_cell = (face_q + 3) / 4;
+    let mut block = |cell: (i32, i32), size: (i32, i32)| {
+        let ((x0, y0), (w, h)) = beside_rect(symmetry, cell, size);
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                map.cell_mut(x, y).unwrap().flags = CellFlags::empty();
+            }
+        }
+    };
+    block((BESIDE_WALL, 0), (BESIDE_SIDE - BESIDE_WALL, BESIDE_SIDE));
+    block((0, BESIDE_ENTRANCE), (east_cell - 2, BESIDE_SIDE - BESIDE_ENTRANCE));
+    let height = BESIDE_SIDE - BESIDE_ENTRANCE;
+    let ((x0, y0), (w, h)) = beside_rect(symmetry, (east_cell - 2, BESIDE_ENTRANCE), (2, height));
+    let half_across = u16::try_from(face_q - 4 * (east_cell - 1)).unwrap();
+    let half_along = u16::try_from(2 * height).unwrap();
+    let (half_width_q, half_height_q) = if symmetry & 1 == 0 {
+        (half_across, half_along)
+    } else {
+        (half_along, half_across)
+    };
+    let contour = sim_map::StructureFootprint {
+        width: u8::try_from(w).unwrap(),
+        height: u8::try_from(h).unwrap(),
+        shape: sim_types::FootprintShape::Box {
+            half_width_q,
+            half_height_q,
+            chamfer_q: 0,
+        },
+    };
+    map.place_structure(EntityId(42_000), (x0, y0), contour)
+        .unwrap();
+    let mut known = vec![false; (side * side) as usize];
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            known[(y * side + x) as usize] = true;
+        }
+    }
+    if let Some((size, row)) = unknown {
+        let ((x, y), _) = beside_rect(symmetry, (BESIDE_WALL - size, row), (size, size));
+        let square = sim_map::StructureFootprint::square(
+            u8::try_from(size).unwrap(),
+            u8::try_from(size).unwrap(),
+        );
+        map.place_structure(EntityId(42_001), (x, y), square).unwrap();
+    }
+    (map, known)
+}
+
+/// A2.5 item 5 (B-255): free vertices beside a wall stay points. On the constructed map of
+/// [`beside_map`], in all eight orientations, for every structure side 2 to 4 and every row
+/// it can stand at below the passage, at each sample radius, a disc starting on the unknown
+/// structure where it fits reaches the passage's far end with no fallback, every leg passes
+/// the segment predicate, and the route is at most 1.01 times as long as the same request's on
+/// the map without the structure (D-8 rule 8's oracle bound). Before Amendment 2 the circles of
+/// the structure's free vertices beside the wall and beside the corner's face closed the passage.
+#[test]
+fn free_vertices_beside_a_wall_stay_points() {
+    let eighth = |v: i32| SimScalar::from_raw(i64::from(v) << 29);
+    let point = |symmetry: u8, p: (i32, i32)| {
+        let (x, y) = beside_symmetry(symmetry, 8, p);
+        SimVec2::new(eighth(x), eighth(y))
+    };
+    let (mut cases, mut failures) = (0, Vec::new());
+    for symmetry in 0..8 {
+        for radius in ALL_RADII {
+            let diameter_q = i32::try_from(radius.raw() >> 29).unwrap();
+            let goal = point(symmetry, (8 * BESIDE_WALL - diameter_q, 8 * BESIDE_SIDE - 8));
+            let free_map = beside_map(symmetry, diameter_q, None);
+            for size in 2..=4 {
+                for row in 0..=BESIDE_ENTRANCE - size {
+                    let (map, known) = beside_map(symmetry, diameter_q, Some((size, row)));
+                    let start = point(
+                        symmetry,
+                        (8 * BESIDE_WALL - 4 * size, 8 * row + 4 * size),
+                    );
+                    let request = PathRequestWithVision {
+                        known_structures: Some(&known),
+                        ..mesh_request(start, goal, radius)
+                    };
+                    let mut pathfinder = Pathfinder::new(&map);
+                    if !pathfinder.segment_is_passable(&map, &request, start, start) {
+                        continue;
+                    }
+                    cases += 1;
+                    let label = format!("symmetry {symmetry}, r {radius}, side {size}, row {row}");
+                    let route = match pathfinder.find_route_mesh(&map, &request) {
+                        Ok(route) => route,
+                        Err(error) => {
+                            failures.push(format!("{label}: {error}"));
+                            continue;
+                        }
+                    };
+                    if route.fallback {
+                        failures.push(format!("{label}: fallback {route:?}"));
+                        continue;
+                    }
+                    let illegal = route.waypoints.windows(2).find(|leg| {
+                        !pathfinder.segment_is_passable(&map, &request, leg[0], leg[1])
+                    });
+                    if let Some(leg) = illegal {
+                        failures.push(format!("{label}: illegal leg {leg:?} of {route:?}"));
+                        continue;
+                    }
+                    let free_request = PathRequestWithVision {
+                        known_structures: Some(&free_map.1),
+                        ..request
+                    };
+                    let reference = Pathfinder::new(&free_map.0)
+                        .find_route_mesh(&free_map.0, &free_request)
+                        .expect("the map without the structure has a route");
+                    let bound = reference.total_length.to_f32() * 1.01;
+                    if route.total_length.to_f32() > bound {
+                        failures.push(format!(
+                            "{label}: {} against the structure-free {}",
+                            route.total_length.to_f32(),
+                            reference.total_length.to_f32()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(cases >= 8 * 3 * 10, "only {cases} cases fit at the start");
+    assert!(
+        failures.is_empty(),
+        "{} of {cases} cases fail:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

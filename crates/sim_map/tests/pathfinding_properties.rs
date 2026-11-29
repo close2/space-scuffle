@@ -1230,10 +1230,9 @@ fn map_of_rows(rows: &[&str; SIDE as usize]) -> Result<GameMap, TestCaseError> {
 /// the free interior vertex (14, 3), 1.0 from (15, 3), the structure's interior cell line where
 /// it meets the corridor's straight east wall; that phantom corner blocks the exact fit, every
 /// retry fails and the route falls back to portal midpoints from a fitting start. With D-3 off
-/// the route is the structure-free map's: zero-room, 11.125, no fallback. Red on `main` until a
-/// plan amendment changes D-3's reach.
+/// the route is the structure-free map's: zero-room, 11.125, no fallback. Green since the plan's
+/// Amendment 2 (WP6): a free vertex keeps its circle only under an obstacle corner's arc.
 #[test]
-#[ignore = "B-255: red on main until plan 2026-11-19-partial-knowledge-funnel D-3 is amended"]
 fn an_unknown_footprint_beside_a_straight_wall_does_not_force_a_fallback(
 ) -> Result<(), TestCaseError> {
     let mut map = map_of_rows(&[
