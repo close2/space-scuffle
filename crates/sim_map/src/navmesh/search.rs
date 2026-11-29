@@ -1270,6 +1270,17 @@ pub fn segment_is_passable(
     b: SimVec2,
 ) -> bool {
     let access = Access::new(mesh, map, request);
+    // PERFORMANCE RATIONALE:
+    // Why: Local steering (`probe_permits`) and engagement-ring probes (`disc_fits_at`) test short
+    //      ground segments thousands of times per tick in 400-unit clashes, mostly in open ground.
+    // What: Exact early-out mirroring `wall_contact`: if the request knows every structure and
+    //      every cell of the swept disc's bounding box is `contact_free`, no blocking edge meets
+    //      the swept capsule and the CDT locate + triangle flood is skipped.
+    // Trade-off: A cell-box table scan before the flood, verified against `segment_clear` in
+    //      `wall_contact_tests.rs`.
+    if access.is_all_known() && mesh.contact_free_box(map, a, b, request.radius) {
+        return true;
+    }
     segment_clear(mesh, &access, &mut search.segment, a, b, request.radius)
 }
 

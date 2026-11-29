@@ -829,3 +829,57 @@ fn a_cooling_weapon_starts_its_next_swing_when_the_cooldown_ends() {
         );
     }
 }
+
+/// I2-T11 / H-7 (`WP8`): under `MovementPipeline::Horizon`, every `Move` cue in `Family::Stutter`
+/// (seeds 1..=5, with two `Role::Stand` friends packed behind each attacker) steps on the very next
+/// tick (`stutter_lag_max == 1`) and achieves full displacement (`stutter_short == 0`).
+#[test]
+fn a_move_order_steps_on_the_next_tick_under_horizon() {
+    use sim_fixtures::harness::{corpus, run_scenario, Family, RunOptions};
+    let options = RunOptions::with_pipeline(MovementPipeline::Horizon)
+        .expect("invariant: valid Horizon options");
+    for seed in 1..=5 {
+        let scenario = corpus::generate(Family::Stutter, seed, false);
+        let row = run_scenario(&scenario, &options).expect("invariant: stutter scene plays");
+        let (_, known) = row.known.expect("invariant: stutter carries known row");
+        assert!(
+            known.stutter_windows > 0 && known.stutter_lag_max == 1,
+            "seed {seed}: expected lag 1, got windows={} lag_max={}",
+            known.stutter_windows,
+            known.stutter_lag_max
+        );
+        assert_eq!(
+            known.stutter_short, 0,
+            "seed {seed}: stutter displacement fell short ({})",
+            known.stutter_short
+        );
+    }
+}
+
+/// I2-T11 / H-7 (`WP8`): under `MovementPipeline::Horizon`, every `Attack` cue following a stutter
+/// move-back resumes fire within one weapon period (`stutter_fire_late == 0`, `answers::judge` clean).
+#[test]
+fn an_attack_order_resumes_fire_under_horizon() {
+    use sim_fixtures::harness::{answers, corpus, run_scenario, Family, RunOptions};
+    let options = RunOptions::with_pipeline(MovementPipeline::Horizon)
+        .expect("invariant: valid Horizon options");
+    for seed in 1..=5 {
+        let scenario = corpus::generate(Family::Stutter, seed, false);
+        let row = run_scenario(&scenario, &options).expect("invariant: stutter scene plays");
+        let (ans, known) = row
+            .known
+            .clone()
+            .expect("invariant: stutter carries known row");
+        assert_eq!(
+            known.stutter_fire_late, 0,
+            "seed {seed}: resumed fire late ({})",
+            known.stutter_fire_late
+        );
+        let verdict = answers::judge(ans, &row, &known);
+        assert!(
+            verdict.failed.is_empty(),
+            "seed {seed}: stutter answer failed: {:?}",
+            verdict.failed
+        );
+    }
+}

@@ -293,8 +293,17 @@ pub(crate) struct MovementWorkspace {
     arc_scratch: Vec<(u32, u32)>,
     /// Retained entity-id buffer for `frontier.rs` spillover candidate scans.
     frontier_ids: Vec<EntityId>,
+    /// Retained per-tick target ring cache entries for `frontier.rs` (`WP7`).
+    frontier_ring_cache: Vec<frontier::FrontierRingCacheEntry>,
+    frontier_ring_used: usize,
+    /// Retained tagged body intervals for `frontier_ring_cache`.
+    frontier_ring_bodies: Vec<frontier::CachedRingBody>,
+    /// Retained blocked terrain sample intervals for `frontier_ring_cache`.
+    frontier_ring_terrain: Vec<concave::ArcInterval>,
     /// Retained scratch buffers for `horizon.rs` polar-horizon steering.
     horizon_scratch: horizon::HorizonScratch,
+    /// Entities whose non-queued orders were freshly replaced by player commands this tick.
+    pub(crate) fresh_command_ids: Vec<EntityId>,
     /// P8 (plan Amendment 11): this tick's rings already scanned, the first `ring_cache_used`
     /// of them, each with its span of `ring_tagged`.
     ring_cache: Vec<RingCacheEntry>,
@@ -777,6 +786,11 @@ impl SimWorld {
                 entity.commit_follow_order(target, kind, queue);
             }
         }
+        if !queue {
+            self.movement
+                .fresh_command_ids
+                .extend_from_slice(&self.movement.recipients);
+        }
         Ok(receipt)
     }
 
@@ -877,6 +891,11 @@ impl SimWorld {
             }
         }
         let recipients = std::mem::take(&mut self.movement.recipients);
+        if !queue {
+            self.movement
+                .fresh_command_ids
+                .extend_from_slice(&recipients);
+        }
         self.form_route_group(player, &recipients, order);
         self.movement.recipients = recipients;
         Ok(receipt)

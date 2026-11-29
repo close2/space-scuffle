@@ -58,6 +58,55 @@ pub(super) struct CollisionBody {
     idle: bool,
 }
 
+/// Fast clearance-gated terrain settlement for `MovementPipeline::Horizon` (`WP7`).
+// PERFORMANCE RATIONALE:
+// Why: `solve_horizon` runs up to 56 Jacobi iterations per tick in 400-unit ramp chokes; calling
+//      `wall_contact` on both `body.position` and `target` for every open-ground body move spent
+//      ~4.5 B instructions per 300 ticks.
+// What: When `Pathfinder::is_clear_within` proves `target` has full clearance `terrain_radius` and
+//      `permits_segment` admits the centre move from both `body.position` and `body.start`, return
+//      `Ok(Some(target))` in O(1) without querying `NavMesh` wall contacts.
+// Trade-off: One byte clearance lookup before `terrain_step`, bit-identical because full clearance
+//      at `target` always satisfies `reached >= floor` in `settle_on_terrain`.
+fn horizon_terrain_step(
+    map: &sim_map::SimMap,
+    pathfinder: &mut sim_map::Pathfinder,
+    body: &SolverBody,
+    target: SimVec2,
+) -> Result<Option<SimVec2>, MovementMathError> {
+    if body.policy.layer == super::MovementLayer::Ground && target != body.position {
+        if let (Some(dx_pos), Some(dy_pos), Some(dx_start), Some(dy_start)) = (
+            target.x.checked_sub(body.position.x),
+            target.y.checked_sub(body.position.y),
+            target.x.checked_sub(body.start.x),
+            target.y.checked_sub(body.start.y),
+        ) {
+            let step_l1 = dx_pos.abs().saturating_add(dy_pos.abs());
+            let start_l1 = dx_start.abs().saturating_add(dy_start.abs());
+            let sweep_r = body
+                .policy
+                .terrain_radius()
+                .saturating_add(step_l1.max(start_l1));
+            if pathfinder.is_clear_within(map, target, sweep_r) {
+                return Ok(Some(target));
+            }
+            if pathfinder.is_clear_within(map, target, body.policy.terrain_radius())
+                && body.policy.permits_segment(map, body.position, target)
+                && body.policy.permits_segment(map, body.start, target)
+            {
+                return Ok(Some(target));
+            }
+        }
+    }
+    terrain_step(
+        map,
+        pathfinder,
+        body.policy,
+        (body.start, body.position),
+        target,
+    )
+}
+
 /// Corrections accumulated for one body, kept apart because only friendly ones are speed capped.
 #[derive(Clone, Copy, Default)]
 pub(super) struct BodyPush {
@@ -405,6 +454,7 @@ impl SimWorld {
         self.movement.pushes = pushes;
         self.movement.collision_grid = grid;
         self.movement.class_largest = largest;
+        self.movement.fresh_command_ids.clear();
     }
 }
 
@@ -418,9 +468,9 @@ impl SimWorld {
         let gated = contact.pipeline == MovementPipeline::Gated;
         let horizon = contact.pipeline.runs_horizon();
         let mut solver = std::mem::take(&mut self.movement.solver);
-        self.populate_solver_bodies(&mut solver, entries, horizon, entries_were_fresh);
-        if gated {
-            self.gated_bodies(&mut solver);
+        self.populate_solver_bodies(&mut solver, entries, horizon);
+        if gated || (horizon && entries_were_fresh) {
+            self.gated_bodies(&mut solver, horizon);
         }
         let settings = SolverSettings {
             iterations: contact.iterations,
@@ -437,15 +487,7 @@ impl SimWorld {
             solver.solve_horizon(
                 (settings, (map.width(), map.height())),
                 |a, b| bodies_touch(map, a, b),
-                |body, target| {
-                    terrain_step(
-                        map,
-                        pathfinder,
-                        body.policy,
-                        (body.start, body.position),
-                        target,
-                    )
-                },
+                |body, target| horizon_terrain_step(map, pathfinder, body, target),
                 &mut |source| {
                     diagnostics.push(SimulationDiagnostic::MovementInvariant { tick, source });
                 },
@@ -470,10 +512,8 @@ impl SimWorld {
         };
         self.movement.contact_iterations = solved.iterations;
         self.movement.contact_rebuilds = solved.rebuilds;
-        if gated {
+        if gated || horizon {
             self.record_gated_probes(&solver);
-        } else if horizon {
-            self.movement.probes.terrain_transfers = solver.transfers;
         }
         for body in &solver.bodies {
             if let Some(actor) = self.entities.get_mut(&body.id) {
@@ -484,6 +524,7 @@ impl SimWorld {
             }
         }
         self.movement.solver = solver;
+        self.movement.fresh_command_ids.clear();
     }
 
     /// The `Gated` pipeline's additions to the solver's bodies (plan `2026-11-27-gated-movement`
@@ -494,7 +535,7 @@ impl SimWorld {
     /// positions; and for an attacking unit D-δ's radial (the unit vector from its target to it)
     /// and its ring ([`super::solver::Ring`]: its target's slot and its weapon band, Amendment
     /// 3b), so friends nudge it round its target and never out of its band.
-    fn gated_bodies(&self, solver: &mut super::solver::ContactSolver) {
+    fn gated_bodies(&self, solver: &mut super::solver::ContactSolver, preserve_melee_nudge: bool) {
         solver.walks.clear();
         solver.rings.clear();
         let mut slots = std::mem::take(&mut solver.slots);
@@ -504,7 +545,7 @@ impl SimWorld {
                 .bodies
                 .iter()
                 .enumerate()
-                .map(|(slot, body)| (body.id, u32::try_from(slot).unwrap_or(u32::MAX))),
+                .filter_map(|(slot, body)| u32::try_from(slot).ok().map(|s| (body.id, s))),
         );
         slots.sort_unstable_by_key(|&(id, _)| id);
         for body in &mut solver.bodies {
@@ -519,29 +560,32 @@ impl SimWorld {
             });
             let band = self.attack_band_at_tick_start(body.id);
             body.party.engaged = band.is_some();
-            let ring = band
+            let ring_and_nudge = band
                 .filter(|band| !body.party.holding && band.min <= band.max)
                 .and_then(|band| {
                     let slot = slots
                         .binary_search_by_key(&band.target, |&(entity, _)| entity)
                         .ok()?;
-                    let centre = self.entities.get(&band.target)?.position;
-                    let radial = super::math::direction(body.position, centre).ok()?;
                     let ring = super::solver::Ring {
                         target: slots[slot].1,
                         min: band.min,
                         max: band.max,
                     };
-                    (radial != SimVec2::ZERO).then_some((ring, radial))
+                    if preserve_melee_nudge {
+                        return Some((ring, body.party.nudge));
+                    }
+                    let centre = self.entities.get(&band.target)?.position;
+                    let radial = super::math::direction(body.position, centre).ok()?;
+                    (radial != SimVec2::ZERO).then_some((ring, Some(radial)))
                 });
-            body.party.nudge = ring.map(|(_, radial)| radial);
-            solver.rings.push(ring.map(|(ring, _)| ring));
+            body.party.nudge = ring_and_nudge.and_then(|(_, nudge)| nudge);
+            solver.rings.push(ring_and_nudge.map(|(ring, _)| ring));
         }
         solver.slots = slots;
     }
 
-    /// Records the `Gated` solve's probes: C′-3's transfers, and each body's push by enemy pairs
-    /// (H-2's probe, [`SimWorld::enemy_pair_push`]), by entity id.
+    /// Records the `Gated` / `Horizon` solve's probes: C′-3's transfers, and each body's push by
+    /// enemy pairs (H-2's probe, [`SimWorld::enemy_pair_push`]), by entity id.
     fn record_gated_probes(&mut self, solver: &super::solver::ContactSolver) {
         self.movement.probes.terrain_transfers = solver.transfers;
         let pushes = &mut self.movement.enemy_pushes;
@@ -563,32 +607,19 @@ impl SimWorld {
         solver: &mut super::solver::ContactSolver,
         entries: &[MotionEntry],
         horizon: bool,
-        entries_were_fresh: bool,
     ) {
         solver.bodies.clear();
         if horizon {
             solver.horizon.top_speeds.clear();
             solver.horizon.follows.clear();
-            solver.horizon.melee_rings.clear();
+            solver.horizon.prev_velocities.clear();
+            solver.horizon.order_continuing.clear();
         }
         for entry in
             super::rotated(entries, self.movement.order_rotation).filter(|entry| !entry.foundation)
         {
             if let Some(actor) = self.entities.get(&entry.id) {
-                let mut body = self.solver_body(*entry, actor);
-                let mut melee_ring = None;
-                if horizon && entries_were_fresh {
-                    let band = self.attack_band_at_tick_start(entry.id);
-                    body.party.engaged = band.is_some();
-                    if body.party.nudge.is_some() {
-                        melee_ring = band.and_then(|b| {
-                            let tgt = self.entities.get(&b.target)?;
-                            let max_r = b.max.saturating_sub(SimScalar::ONE / 200);
-                            Some((tgt.pos_at_tick_start, max_r))
-                        });
-                    }
-                }
-                solver.bodies.push(body);
+                solver.bodies.push(self.solver_body(*entry, actor));
                 if horizon {
                     solver.horizon.top_speeds.push(entry.speed);
                     let followed = match actor.order_queue.front() {
@@ -596,7 +627,25 @@ impl SimWorld {
                         _ => None,
                     };
                     solver.horizon.follows.push(followed);
-                    solver.horizon.melee_rings.push(melee_ring);
+                    solver
+                        .horizon
+                        .prev_velocities
+                        .push(self.tick_start_motion(entry.id).1);
+                    let is_combat = matches!(
+                        actor.order_queue.front(),
+                        Some(
+                            sim_types::UnitOrder::AttackMove { .. }
+                                | sim_types::UnitOrder::AttackTarget { .. }
+                        )
+                    );
+                    solver.horizon.order_continuing.push(
+                        is_combat
+                            && self
+                                .movement
+                                .fresh_command_ids
+                                .binary_search(&entry.id)
+                                .is_err(),
+                    );
                 }
             }
         }

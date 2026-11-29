@@ -632,39 +632,29 @@ pub(crate) fn blocking_contacts_within_exhaustive(
     };
     let radius_sq = radius_sq_raw(radius);
     let total = mesh.triangle_count();
-    let count = u32::try_from(total).unwrap_or(u32::MAX);
     let mut reached = vec![false; total];
+    let mut queue = vec![start];
     reached[start as usize] = true;
-    loop {
-        let mut progressed = false;
-        for t in 0..count {
-            if !reached[t as usize] {
+    let mut head = 0_usize;
+    while let Some(&t) = queue.get(head) {
+        head += 1;
+        for k in 0..3 {
+            if mesh.edge_blocks(t, k, |x| access.open(x)) {
                 continue;
             }
-            for k in 0..3 {
-                if mesh.edge_blocks(t, k, |x| access.open(x)) {
-                    continue;
-                }
-                let n = mesh.triangle_neighbors(t)[k];
-                if reached[n as usize] {
-                    continue;
-                }
-                let (u, v) = (mesh.corner(t, next(k)), mesh.corner(t, prev(k)));
-                if nearest_on_lattice_segment(p, u, v).1 <= radius_sq {
-                    reached[n as usize] = true;
-                    progressed = true;
-                }
+            let n = mesh.triangle_neighbors(t)[k];
+            if reached[n as usize] {
+                continue;
             }
-        }
-        if !progressed {
-            break;
+            let (u, v) = (mesh.corner(t, next(k)), mesh.corner(t, prev(k)));
+            if nearest_on_lattice_segment(p, u, v).1 <= radius_sq {
+                reached[n as usize] = true;
+                queue.push(n);
+            }
         }
     }
     let mut out = Vec::new();
-    for t in 0..count {
-        if !reached[t as usize] {
-            continue;
-        }
+    for &t in &queue {
         for k in 0..3 {
             if !mesh.edge_blocks(t, k, |x| access.open(x)) {
                 continue;

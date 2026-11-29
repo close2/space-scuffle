@@ -1,80 +1,126 @@
-//! Hierarchical push-priority Jacobi relaxation, lateral lane-parting, and pure-Jacobi unilateral
-//! anti-tunneling clamp (`MovementPipeline::Horizon`, plan
-//! `docs/plans/2026-11-28-unified-crowd-horizon.md` WP4).
+//! Hierarchical push-priority Jacobi relaxation, lateral lane-parting, and `C'`-coupled band &
+//! enemy-contact solve (`MovementPipeline::Horizon`, plan
+//! `docs/plans/2026-11-28-unified-crowd-horizon.md` WP4, WP6 & WP7).
 //!
 //! # Responsibility
 //! Implements [`ContactSolver::solve_horizon`], resolving body-body and body-terrain contacts in
-//! two deterministic, order-independent sub-passes:
-//! - **Sub-Pass A:** Canonical `(low_id, high_id)` Jacobi relaxation in wide `i128` accumulators
-//!   implementing the full SC1 + SC2 push-priority matrix (`D-4`), perpendicular lateral
-//!   lane-parting on lower-priority and idle friendly bodies (`it < 6`), and `B-220` terrain-held
-//!   share transfer.
-//! - **Sub-Pass B:** Pure-Jacobi unilateral hard clamp reading strictly from a frozen `pre_pos`
-//!   snapshot with `EntityId`-sorted neighbours and tick-start `start` orientation guard (`S13`),
-//!   followed by `terrain_step` (`settle_on_terrain`).
+//! deterministic, order-independent passes:
+//! - **Application 0 (`place_committed`):** bounds Phase 5 committed walks against tick-start
+//!   enemies (`E-2`) before friendly relaxation begins.
+//! - **Sub-Pass A (Averaged Jacobi + C-3' Crowd Extension):** canonical `(low_id, high_id)`
+//!   relaxation in wide `i128` accumulators implementing the SC1 + SC2 push-priority matrix
+//!   (`D-4`), engaged `(50, 50)` separation (`F-1'`/`F-2'`), perpendicular lateral lane-parting
+//!   (`yielder.id` parity), terrain/enemy/pin `0 / 100` share transfer (`B-220`, `A-2`), and
+//!   two-stage weapon-band-preserving step application (`H-1b`).
+//! - **Sub-Pass B + `restore_bands`:** single end-of-solve CSR unilateral anti-tunneling clamp
+//!   (`S07`, `S13`) followed by `restore_bands` against end-of-tick target positions (`H-1b == 0`).
 //!
 //! # How it fits
 //! Invoked by `SimWorld::solve_contacts` whenever `contact.pipeline.runs_horizon()`, leaving the
-//! historical `Solver` and `Gated` paths in [`super`] completely unchanged.
+//! `Solver` and `Gated` paths in [`super`] completely unchanged.
 //!
 //! # Invariants
 //! - Exact permutation invariance (`PermDiff == 0`): pair visitation is sorted by canonical
-//!   `(EntityId, EntityId)` and neighbour clamps sort by `EntityId` over `pre_pos`.
-//! - `HoldPosition` and fixed bodies receive zero displacement (`0` raw units) in both sub-passes,
-//!   regardless of the pusher's `push_priority`.
+//!   `(EntityId, EntityId)` and CSR neighbour clamps visit neighbours in ascending `EntityId`.
+//! - `HoldPosition` and fixed bodies receive zero displacement (`0` raw units) in every pass.
 //! - Zero floating-point arithmetic and zero per-tick heap allocations in steady state.
 
 use super::{
-    ContactSolver, MovementInvariant, MovementMathError, SolveReport, SolverBody, SolverSettings,
+    approach_shares, enemy_weights, l1_raw, refused_by_terrain, BodyStep, ContactSolver, EnemyPair,
+    MovementInvariant, MovementMathError, Pair, SolveReport, SolverBody, SolverSettings, Walk,
     PAIR_SLACK,
 };
 use crate::movement::math::{
-    checked_dot, checked_vec_add, checked_vec_scale, checked_vec_sub, direction, distance,
-    within_distance,
+    checked_dot, checked_vec_scale, checked_vec_sub, direction, distance, within_distance,
+};
+use crate::movement::tuning::{
+    SOLVER_HEAVY_PUSHER_SHARE, SOLVER_HORIZON_CROWD_ITERATIONS,
+    SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS, SOLVER_IDLE_YIELDER_SHARE, SOLVER_LATERAL_IMPULSE_CAP,
+    SOLVER_LATERAL_OVERLAP_GAIN, SOLVER_LATERAL_PARTING_ITERATIONS, SOLVER_LATERAL_TIE_EPS,
+    SOLVER_LIGHT_YIELDER_SHARE, SOLVER_MOVER_IDLE_SHARE, SOLVER_STEP_RADIUS_CAP,
 };
 use sim_types::{EntityId, SimScalar, SimVec2};
 
-/// Number of outer Jacobi relaxation iterations in `solve_horizon`.
-const HORIZON_JACOBI_ITERATIONS: u8 = 12;
+/// Raw L1 displacement threshold (`~0.001` world units) below which a Phase 5 walk shortened by
+/// `place_committed` marks its body `held_by_enemy` at iteration 1.
+const INITIAL_HELD_BY_ENEMY_MAX_L1: i128 = 1_i128 << 22;
 
-/// Number of initial iterations applying perpendicular lateral lane-parting impulses.
-const LATERAL_PARTING_ITERATIONS: u8 = 6;
+/// Cached pure-radial contribution of a [`HorizonPair`] once lateral parting ends (`K-1`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct CachedHorizonPair {
+    dx_a: i128,
+    dy_a: i128,
+    dx_b: i128,
+    dy_b: i128,
+    pair_excess: i128,
+    flags: u8,
+}
+
+const FLAG_ACTIVE: u8 = 1 << 0;
+const FLAG_HAS_A: u8 = 1 << 1;
+const FLAG_HAS_B: u8 = 1 << 2;
+const FLAG_ENEMY: u8 = 1 << 3;
+const FLAG_TRANSFERRED: u8 = 1 << 4;
 
 /// Canonical pair of body indices where `bodies[a].id < bodies[b].id`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HorizonPair {
-    a: u32,
-    b: u32,
-    id_key: (EntityId, EntityId),
+    pub(super) a: u32,
+    pub(super) b: u32,
+    pub(super) id_key: (EntityId, EntityId),
+    pub(super) cached_at: (u32, u32),
+    pub(super) cached_held: (bool, bool),
+    pub(super) cached: Option<CachedHorizonPair>,
 }
 
 /// Exact wide accumulator per body slot within one Jacobi iteration.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WideAccum {
-    dx: i128,
-    dy: i128,
-    count: u32,
+    pub(super) dx: i128,
+    pub(super) dy: i128,
+    pub(super) count: u32,
 }
 
 /// Retained buffers for [`ContactSolver::solve_horizon`].
+// PERFORMANCE RATIONALE:
+// Why: `solve_horizon` runs up to 21–64 Jacobi iterations over 400 bodies and ~1,500 contact pairs
+//      per tick; per-tick heap allocations or per-body neighbour sorts would violate steady-state
+//      zero-allocation and the >= 55 TPS Callgrind floor.
+// What: Store canonical `(id_a, id_b)` pairs, wide `i128` accumulators (order-independent integer
+//      addition without intermediate clamping), and flat CSR slices (`csr_offsets`, `csr_nbrs`) in
+//      retained `Vec`s inside `ContactSolver`.
+// Trade-off: Retains high-water capacity across ticks (~48 KiB at 400 units) for zero steady-state
+//      allocations and O(pairs) linear scans.
 #[derive(Debug, Default)]
 pub(crate) struct HorizonSolverScratch {
     /// Each body's effective top speed in world units per tick, parallel to `ContactSolver::bodies`.
     pub top_speeds: Vec<SimScalar>,
     /// Optional `Follow` leader entity per body slot, parallel to `ContactSolver::bodies`.
     pub follows: Vec<Option<EntityId>>,
-    /// Optional `(target_pos, max_reach)` for `D-δ` melee attackers nudged along their ring.
-    pub melee_rings: Vec<Option<(SimVec2, SimScalar)>>,
-    /// Committed Phase 5 step `position - start` per body slot.
-    committed_steps: Vec<SimVec2>,
-    /// Canonical pairs within `r_a + r_b + PAIR_SLACK`, sorted by `(id_a, id_b)`.
-    pairs: Vec<HorizonPair>,
-    /// Wide `i128` accumulators per body slot.
-    accum: Vec<WideAccum>,
-    /// Frozen positions at the start of a Sub-Pass B unilateral clamp.
-    pre_pos: Vec<SimVec2>,
-    /// Candidate neighbour slots for one body in Sub-Pass B, sorted by `EntityId`.
-    sorted_nbrs: Vec<usize>,
+    /// Previous tick's achieved displacement per body slot (`T1` contact oscillation guard).
+    pub prev_velocities: Vec<SimVec2>,
+    /// Whether each body's order continued from last tick without a fresh player command.
+    pub order_continuing: Vec<bool>,
+    /// Committed Phase 5 step `committed - from` per body slot.
+    pub(super) committed_steps: Vec<SimVec2>,
+    /// Per body: whether `E-2` blocked its previous step at contact with an enemy (`A-2`).
+    pub(super) held_by_enemy: Vec<bool>,
+    /// Planned steps snapshot prior to `bound_enemy_steps` for computing `held_by_enemy`.
+    pub(super) pre_e2: Vec<SimVec2>,
+    /// Canonical pairs within `r_a + r_b + PAIR_SLACK + extra`, sorted by `(id_a, id_b)`.
+    pub(super) pairs: Vec<HorizonPair>,
+    /// Wide `i128` total correction accumulators per body slot.
+    pub(super) accum: Vec<WideAccum>,
+    /// Wide `(dx, dy)` enemy-only correction accumulators per body slot (`H-2` probe).
+    pub(super) enemy_accum: Vec<(i128, i128)>,
+    /// Frozen positions at the start of Sub-Pass B.
+    pub(super) pre_pos: Vec<SimVec2>,
+    /// CSR row offsets (`len = n + 1`) built from `pairs` for Sub-Pass B.
+    pub(super) csr_offsets: Vec<u32>,
+    /// CSR write cursors (`len = n`) for populating `csr_nbrs`.
+    pub(super) csr_write: Vec<u32>,
+    /// CSR flat neighbour slot indices (`len = 2 * pairs.len()`), in ascending `EntityId` per row.
+    pub(super) csr_nbrs: Vec<u32>,
 }
 
 /// Pairwise share decision `(w_a, w_b)` in parts of `100`, plus whether either body parts the other.
@@ -87,50 +133,64 @@ struct PairAction {
     transferred: bool,
 }
 
-/// Shares `(w_a, w_b)` in parts of `100` for an enemy pair `(a, b)`.
-fn enemy_pair_action(
-    a: &SolverBody,
-    b: &SolverBody,
-    (step_a, step_b): (SimVec2, SimVec2),
-) -> Result<PairAction, MovementMathError> {
-    let plain = |w_a, w_b| PairAction {
+const fn plain_action(w_a: i128, w_b: i128) -> PairAction {
+    PairAction {
         w_a,
         w_b,
         a_parts_b: false,
         b_parts_a: false,
         transferred: false,
-    };
-    let a_immov = a.party.fixed || a.party.holding;
-    let b_immov = b.party.fixed || b.party.holding;
-    if a_immov && b_immov {
-        return Ok(plain(0, 0));
     }
-    if a_immov {
-        return Ok(plain(0, 100));
-    }
-    if b_immov {
-        return Ok(plain(100, 0));
-    }
-    if a.party.engaged && b.party.engaged {
-        return Ok(plain(50, 50));
-    }
-    if a.party.engaged {
-        return Ok(plain(0, 100));
-    }
-    if b.party.engaged {
-        return Ok(plain(100, 0));
-    }
-    let spd_a = distance(step_a, SimVec2::ZERO)?;
-    let spd_b = distance(step_b, SimVec2::ZERO)?;
-    let sum = spd_a.saturating_add(spd_b);
-    if sum <= SimScalar::EPSILON {
-        return Ok(plain(50, 50));
-    }
-    let w_a = (i128::from(spd_a.raw()) * 100 / i128::from(sum.raw())).clamp(0, 100);
-    Ok(plain(w_a, 100 - w_a))
 }
 
-/// Computes `D-4` shares `(w_a, w_b)` in parts of `100` and lateral-parting flags for `(a, b)`.
+/// Shares `(w_a, w_b)` in parts of `100` for an enemy pair `(a, b)` (`H-2`).
+fn enemy_pair_action(
+    a: &SolverBody,
+    b: &SolverBody,
+    (step_a, step_b): (SimVec2, SimVec2),
+) -> Result<PairAction, MovementMathError> {
+    let a_immov = a.party.fixed || a.party.holding;
+    let b_immov = b.party.fixed || b.party.holding;
+    match (a_immov, b_immov) {
+        (true, true) => return Ok(plain_action(0, 0)),
+        (true, false) => return Ok(plain_action(0, 100)),
+        (false, true) => return Ok(plain_action(100, 0)),
+        (false, false) => {}
+    }
+    if a.party.engaged && b.party.engaged {
+        let min_r = i128::from(a.policy.radius.saturating_add(b.policy.radius).raw()) - 1;
+        let spawned_overlapping = within_distance(a.start, b.start, min_r);
+        return Ok(if spawned_overlapping {
+            plain_action(50, 50)
+        } else {
+            plain_action(0, 0)
+        });
+    }
+    if a.party.engaged {
+        return Ok(plain_action(0, 100));
+    }
+    if b.party.engaged {
+        return Ok(plain_action(100, 0));
+    }
+    let mut toward_b = direction(b.start, a.start)?;
+    if toward_b == SimVec2::ZERO {
+        toward_b = SimVec2::X_AXIS;
+    }
+    let closing_a = checked_dot(step_a, toward_b)?.max(SimScalar::ZERO);
+    let closing_b = (-checked_dot(step_b, toward_b)?).max(SimScalar::ZERO);
+    let sum = closing_a.saturating_add(closing_b);
+    if sum > SimScalar::EPSILON {
+        let w_a = (i128::from(closing_a.raw()) * 100 / i128::from(sum.raw())).clamp(0, 100);
+        return Ok(plain_action(w_a, 100 - w_a));
+    }
+    match (a.position != a.start, b.position != b.start) {
+        (true, false) => Ok(plain_action(100, 0)),
+        (false, true) => Ok(plain_action(0, 100)),
+        _ => Ok(plain_action(50, 50)),
+    }
+}
+
+/// Computes `D-4` + `WP6` shares `(w_a, w_b)` in parts of `100` and lateral-parting flags.
 fn horizon_pair_action(
     a: &SolverBody,
     b: &SolverBody,
@@ -142,87 +202,89 @@ fn horizon_pair_action(
     if a.party.owner != b.party.owner {
         return enemy_pair_action(a, b, (step_a, step_b));
     }
-    let a_immov = a.party.fixed || a.party.holding;
-    let b_immov = b.party.fixed || b.party.holding;
-    let plain = |w_a, w_b| PairAction {
-        w_a,
-        w_b,
-        a_parts_b: false,
-        b_parts_a: false,
-        transferred: false,
-    };
-    if a_immov && b_immov {
-        return Ok(plain(0, 0));
-    }
-    if a_immov {
-        return Ok(plain(0, 100));
-    }
-    if b_immov {
-        return Ok(plain(100, 0));
-    }
-    if held_a && !held_b {
-        return Ok(PairAction {
-            transferred: true,
-            ..plain(0, 100)
-        });
-    }
-    if held_b && !held_a {
-        return Ok(PairAction {
-            transferred: true,
-            ..plain(100, 0)
-        });
+    match (
+        a.party.fixed || a.party.holding,
+        b.party.fixed || b.party.holding,
+    ) {
+        (true, true) => return Ok(plain_action(0, 0)),
+        (true, false) => return Ok(plain_action(0, 100)),
+        (false, true) => return Ok(plain_action(100, 0)),
+        (false, false) => {}
     }
     if follows_a == Some(b.id) && !b.party.moving {
-        return Ok(plain(100, 0));
+        return Ok(plain_action(100, 0));
     }
     if follows_b == Some(a.id) && !a.party.moving {
-        return Ok(plain(0, 100));
+        return Ok(plain_action(0, 100));
     }
     if a.party.push_priority > b.party.push_priority {
+        let shares = if held_b && !held_a {
+            (50, 50)
+        } else {
+            (SOLVER_HEAVY_PUSHER_SHARE, SOLVER_LIGHT_YIELDER_SHARE)
+        };
         return Ok(PairAction {
             a_parts_b: true,
-            ..plain(8, 92)
+            ..plain_action(shares.0, shares.1)
         });
     }
     if b.party.push_priority > a.party.push_priority {
+        let shares = if held_a && !held_b {
+            (50, 50)
+        } else {
+            (SOLVER_LIGHT_YIELDER_SHARE, SOLVER_HEAVY_PUSHER_SHARE)
+        };
         return Ok(PairAction {
             b_parts_a: true,
-            ..plain(92, 8)
+            ..plain_action(shares.0, shares.1)
         });
+    }
+    match (held_a, held_b) {
+        (true, false) => {
+            return Ok(PairAction {
+                transferred: true,
+                ..plain_action(0, 100)
+            })
+        }
+        (false, true) => {
+            return Ok(PairAction {
+                transferred: true,
+                ..plain_action(100, 0)
+            })
+        }
+        (true, true) | (false, false) => {}
     }
     if a.party.engaged && b.party.engaged {
-        return Ok(plain(0, 0));
+        return Ok(plain_action(50, 50));
     }
-    let a_firm = a.party.engaged && a.party.nudge.is_none();
-    let b_firm = b.party.engaged && b.party.nudge.is_none();
-    if a_firm {
-        return Ok(plain(0, 100));
+    if a.party.engaged && a.party.nudge.is_none() {
+        return Ok(plain_action(0, 100));
     }
-    if b_firm {
-        return Ok(plain(100, 0));
+    if b.party.engaged && b.party.nudge.is_none() {
+        return Ok(plain_action(100, 0));
     }
-    if a.party.nudge.is_some() || b.party.nudge.is_some() {
-        return Ok(plain(50, 50));
+    if a.party.engaged || b.party.engaged {
+        return Ok(plain_action(50, 50));
     }
-    if a.party.idle && b.party.moving {
+    if a.party.idle_standing() && b.party.moving {
         return Ok(PairAction {
             b_parts_a: true,
-            ..plain(88, 12)
+            ..plain_action(SOLVER_IDLE_YIELDER_SHARE, SOLVER_MOVER_IDLE_SHARE)
         });
     }
-    if b.party.idle && a.party.moving {
+    if b.party.idle_standing() && a.party.moving {
         return Ok(PairAction {
             a_parts_b: true,
-            ..plain(12, 88)
+            ..plain_action(SOLVER_MOVER_IDLE_SHARE, SOLVER_IDLE_YIELDER_SHARE)
         });
     }
     if a.party.moving && b.party.moving && !moving_friends_push {
         let normal = direction(a.position, b.position)?;
-        let (sa, _) = super::approach_shares(normal, step_a, step_b)?;
+        let (sa, _) = approach_shares(normal, step_a, step_b)?;
         let w_a = (i128::from(sa.raw()) * 100 / (1_i128 << 32)).clamp(0, 100);
-        return Ok(plain(w_a, 100 - w_a));
+        return Ok(plain_action(w_a, 100 - w_a));
     }
-    Ok(plain(50, 50))
+    Ok(plain_action(50, 50))
 }
 
 /// Computes the perpendicular lateral lane-parting impulse placed on `yielder` by `mover`.
@@ -240,47 +302,127 @@ fn lateral_parting_impulse(
     }
     let v_hat = direction(mover_step, SimVec2::ZERO)?;
     let mut perp = SimVec2::new(-v_hat.y, v_hat.x);
-    let rel_dir = direction(yielder.start, mover.start)?;
+    let rel_dir = match direction(yielder.start, mover.start) {
+        Ok(dir) => dir,
+        Err(_) => direction(yielder.position, mover.position)?,
+    };
     let side = checked_dot(rel_dir, perp)?;
-    let eps = SimScalar::ONE / SimScalar::from_i32(1_000);
-    let flip = if side < -eps {
+    // Unidirectional tie-break on `yielder.id` alone (`WP6` `T1` fix): consecutive movers in a
+    // column meeting the same dead-centre idle ally part it consistently to one side.
+    let flip = if side < -SOLVER_LATERAL_TIE_EPS {
         true
-    } else if side <= eps {
-        (mover.id.0.wrapping_add(yielder.id.0)) & 1 == 1
+    } else if side <= SOLVER_LATERAL_TIE_EPS {
+        yielder.id.0 & 1 == 1
     } else {
         false
     };
     if flip {
         perp = -perp;
     }
-    let cap = SimScalar::from_i32(11) / SimScalar::from_i32(200);
-    let mag = (overlap * SimScalar::from_i32(19) / SimScalar::from_i32(20)).min(cap);
+    let mag = (overlap * SOLVER_LATERAL_OVERLAP_GAIN).min(SOLVER_LATERAL_IMPULSE_CAP);
     checked_vec_scale(perp, mag)
 }
 
-/// Converts a damped `(dx_raw, dy_raw)` correction into a `SimVec2` capped at `0.45 * radius`.
-fn clamped_body_step(acc: WideAccum, radius: SimScalar) -> Result<SimVec2, MovementMathError> {
-    let c = i128::from(acc.count);
-    let denom = (75 * c).max(100);
-    let numer = 135_i128.min(denom);
-    let dx =
-        i64::try_from((acc.dx * numer / denom).clamp(i128::from(i64::MIN), i128::from(i64::MAX)))
-            .unwrap_or(0);
-    let dy =
-        i64::try_from((acc.dy * numer / denom).clamp(i128::from(i64::MIN), i128::from(i64::MAX)))
-            .unwrap_or(0);
-    let raw_step = SimVec2::new(SimScalar::from_raw(dx), SimScalar::from_raw(dy));
-    let len = distance(raw_step, SimVec2::ZERO)?;
-    let max_step = radius * SimScalar::from_i32(9) / SimScalar::from_i32(20);
-    if len <= max_step || len <= SimScalar::EPSILON {
-        return Ok(raw_step);
+/// Converts wide `(acc, enemy_acc)` sums into a strictly convergent damped Jacobi
+/// (`125 / max(95 * count, 100)`) `(step, enemy_step)` pair capped at `SOLVER_STEP_RADIUS_CAP * radius`.
+pub(super) fn clamped_body_step_and_enemy(
+    acc: WideAccum,
+    enemy_acc: (i128, i128),
+    radius: SimScalar,
+) -> Result<(SimVec2, SimVec2), MovementMathError> {
+    let c = i128::from(acc.count.max(1));
+    let denom = (95 * c).max(100);
+    let numer = 125_i128.min(denom);
+    let to_i64 = |val: i128| -> Result<i64, MovementMathError> {
+        let scaled = val * numer;
+        if let (Ok(s64), Ok(d64)) = (i64::try_from(scaled), i64::try_from(denom)) {
+            return Ok(s64 / d64);
+        }
+        let clamped = (scaled / denom).clamp(i128::from(i64::MIN), i128::from(i64::MAX));
+        i64::try_from(clamped).map_err(|_| MovementMathError::Unrepresentable)
+    };
+    let raw_step = SimVec2::new(
+        SimScalar::from_raw(to_i64(acc.dx)?),
+        SimScalar::from_raw(to_i64(acc.dy)?),
+    );
+    let raw_enemy = SimVec2::new(
+        SimScalar::from_raw(to_i64(enemy_acc.0)?),
+        SimScalar::from_raw(to_i64(enemy_acc.1)?),
+    );
+    let max_step = radius * SOLVER_STEP_RADIUS_CAP;
+    if within_distance(raw_step, SimVec2::ZERO, i128::from(max_step.raw())) {
+        return Ok((raw_step, raw_enemy));
     }
+    let len = distance(raw_step, SimVec2::ZERO)?;
+    if len <= max_step || len <= SimScalar::EPSILON {
+        return Ok((raw_step, raw_enemy));
+    }
+    let scale = max_step / len;
     let dir = direction(raw_step, SimVec2::ZERO)?;
-    checked_vec_scale(dir, max_step)
+    let capped = checked_vec_scale(dir, max_step)?;
+    let capped_enemy = SimVec2::new(
+        raw_enemy.x.saturating_mul(scale),
+        raw_enemy.y.saturating_mul(scale),
+    );
+    Ok((capped, capped_enemy))
+}
+
+const fn res_is_active(c: CachedHorizonPair) -> bool {
+    c.flags & FLAG_ACTIVE != 0
+}
+
+fn div_100_fast(val: i128) -> i128 {
+    if let Ok(v64) = i64::try_from(val) {
+        i128::from(v64 / 100)
+    } else {
+        val / 100
+    }
+}
+
+fn build_cached_pair_contrib(
+    n: SimVec2,
+    overlap: SimScalar,
+    friends: bool,
+    pair_excess: i128,
+    action: PairAction,
+) -> CachedHorizonPair {
+    let ov_raw = i128::from(overlap.raw());
+    let nx = i128::from(n.x.raw()) * ov_raw / (1_i128 << 32);
+    let ny = i128::from(n.y.raw()) * ov_raw / (1_i128 << 32);
+    let (dx_a, dy_a) = (
+        div_100_fast(-nx * action.w_a),
+        div_100_fast(-ny * action.w_a),
+    );
+    let (dx_b, dy_b) = (div_100_fast(nx * action.w_b), div_100_fast(ny * action.w_b));
+    let mut flags = 0_u8;
+    if action.transferred {
+        flags |= FLAG_TRANSFERRED;
+    }
+    if action.w_a > 0 || action.w_b > 0 {
+        flags |= FLAG_ACTIVE;
+    }
+    if action.w_a > 0 {
+        flags |= FLAG_HAS_A;
+    }
+    if action.w_b > 0 {
+        flags |= FLAG_HAS_B;
+    }
+    if !friends {
+        flags |= FLAG_ENEMY;
+    }
+    CachedHorizonPair {
+        dx_a,
+        dy_a,
+        dx_b,
+        dy_b,
+        pair_excess,
+        flags,
+    }
 }
 
 impl ContactSolver {
-    /// Resolves contacts under `MovementPipeline::Horizon` (Sub-Pass A + Sub-Pass B).
+    /// Resolves contacts under `MovementPipeline::Horizon` (`place_committed` + Sub-Pass A +
+    /// Sub-Pass B + `restore_bands`).
     pub(crate) fn solve_horizon(
         &mut self,
         (settings, map_size): (SolverSettings, (u32, u32)),
@@ -289,71 +431,201 @@ impl ContactSolver {
         report: &mut impl FnMut(MovementInvariant),
     ) -> SolveReport {
         let n = self.bodies.len();
-        self.transfers = 0;
+        self.start_gated();
         if n == 0 {
             return SolveReport::default();
         }
-        self.prepare_horizon_state(n);
-        let mut rebuilds = 0_u8;
-        self.rebuild_horizon_pairs(map_size, &mut connected);
+        self.prepare_horizon_state(n, report);
+        self.place_committed((map_size, settings), &mut connected, &mut terrain, report);
+        self.record_initial_enemy_holds();
 
-        let mut ran = 0_u16;
-        for it in 0..HORIZON_JACOBI_ITERATIONS {
-            if it > 0 && self.horizon_needs_rebuild() {
-                self.rebuild_horizon_pairs(map_size, &mut connected);
-                rebuilds = rebuilds.saturating_add(1);
-            }
-            let moved_a = self.run_horizon_subpass_a(
-                settings,
-                it < LATERAL_PARTING_ITERATIONS,
-                &mut terrain,
-                report,
-            );
-            let run_hard = it % 3 == 2 || it + 1 == HORIZON_JACOBI_ITERATIONS;
-            let moved_b = if run_hard {
-                self.run_horizon_subpass_b(map_size, &mut connected, &mut terrain, report)
-            } else {
-                false
-            };
-            ran += 1;
-            if !moved_a && !moved_b && it >= 2 {
+        let mut done = SolveReport::default();
+        self.rebuild_horizon_pairs(
+            (map_size, settings),
+            SimScalar::ZERO,
+            &mut connected,
+            report,
+        );
+
+        let fixed = u16::from(settings.iterations);
+        let max_iters = if settings.crowd_iterations > fixed {
+            settings.crowd_iterations
+        } else if fixed >= 16 {
+            SOLVER_HORIZON_CROWD_ITERATIONS
+        } else {
+            fixed
+        };
+        let mut best_excess: Option<i128> = None;
+        let mut flat_iters = 0_u8;
+
+        for iteration in 1..=max_iters {
+            let allow_lateral = iteration <= SOLVER_LATERAL_PARTING_ITERATIONS;
+            let (any_active, excess) = self.accumulate_horizon(settings, allow_lateral, report);
+            if !any_active {
                 break;
             }
+            if !self.should_continue_crowd_extension(
+                iteration,
+                fixed,
+                excess,
+                &mut best_excess,
+                &mut flat_iters,
+            ) {
+                break;
+            }
+            done.iterations += 1;
+            let moved = self.apply_horizon_iteration(
+                (map_size, settings, &mut done),
+                (&mut connected, &mut terrain),
+                report,
+            );
+            if !moved {
+                break;
+            }
+            if self.list_is_stale::<true>() {
+                self.rebuild_horizon_pairs(
+                    (map_size, settings),
+                    SimScalar::ZERO,
+                    &mut connected,
+                    report,
+                );
+                done.rebuilds = done.rebuilds.saturating_add(1);
+            }
         }
-        SolveReport {
-            iterations: ran,
-            pairs: self.horizon.pairs.len(),
-            rebuilds,
+
+        if self.list_is_stale::<true>() {
+            self.rebuild_horizon_pairs(
+                (map_size, settings),
+                SimScalar::ZERO,
+                &mut connected,
+                report,
+            );
+            done.rebuilds = done.rebuilds.saturating_add(1);
+        }
+        self.run_horizon_subpass_b(
+            (map_size, settings, &mut done),
+            &mut connected,
+            &mut terrain,
+            report,
+        );
+        self.restore_bands(
+            (map_size, settings, &mut done),
+            (&mut connected, &mut terrain),
+            report,
+        );
+        done.pairs = self.horizon.pairs.len();
+        done
+    }
+
+    fn should_continue_crowd_extension(
+        &self,
+        iteration: u16,
+        fixed: u16,
+        excess: i128,
+        best_excess: &mut Option<i128>,
+        flat_iters: &mut u8,
+    ) -> bool {
+        if iteration <= fixed {
+            *best_excess = Some(excess);
+            return true;
+        }
+        let held_walls = self.held_by_terrain.iter().filter(|&&h| h).count();
+        let terrain_pinched = self.bodies.len() >= 64 && held_walls >= 4;
+        if excess <= 0 || (terrain_pinched && iteration > SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS) {
+            return false;
+        }
+        let min_drop = if terrain_pinched {
+            best_excess.map_or(1, |b| (b / 64).max(1))
+        } else {
+            1
+        };
+        if best_excess.is_none_or(|best| excess + min_drop <= best) {
+            *best_excess = Some(excess);
+            *flat_iters = 0;
+            true
+        } else {
+            *flat_iters += 1;
+            let flat_cap = if terrain_pinched { 1 } else { 4 };
+            *flat_iters <= flat_cap
         }
     }
 
-    fn prepare_horizon_state(&mut self, n: usize) {
-        self.held_by_terrain.clear();
-        self.held_by_terrain.resize(n, false);
+    fn prepare_horizon_state(&mut self, n: usize, report: &mut impl FnMut(MovementInvariant)) {
+        self.steps.clear();
+        self.steps.resize(n, BodyStep::default());
+        self.sums.clear();
+        self.sums.resize(
+            n,
+            super::Accumulator {
+                sum: SimVec2::ZERO,
+                count: 1,
+            },
+        );
+        self.enemy_sums.clear();
+        self.enemy_sums.resize(n, SimVec2::ZERO);
+        self.horizon.held_by_enemy.clear();
+        self.horizon.held_by_enemy.resize(n, false);
         self.horizon.top_speeds.resize(n, SimScalar::ONE / 8);
         self.horizon.follows.resize(n, None);
-        self.horizon.melee_rings.resize(n, None);
+        self.horizon.prev_velocities.resize(n, SimVec2::ZERO);
+        self.horizon.order_continuing.resize(n, false);
+        if self.walks.len() != n {
+            self.walks.clear();
+            for body in &self.bodies {
+                self.walks.push(Walk {
+                    committed: body.position,
+                    from: body.position,
+                });
+            }
+        }
+        if self.rings.len() != n {
+            self.rings.clear();
+            self.rings.resize(n, None);
+        }
         self.horizon.committed_steps.clear();
-        for body in &self.bodies {
-            let step = checked_vec_sub(body.position, body.start).unwrap_or(SimVec2::ZERO);
-            self.horizon.committed_steps.push(step);
+        for (slot, walk) in self.walks.iter().enumerate() {
+            match walk.step() {
+                Ok(step) => self.horizon.committed_steps.push(step),
+                Err(source) => {
+                    report(MovementInvariant::Arithmetic {
+                        entity: self.bodies[slot].id,
+                        operation: "horizon committed walk",
+                        source,
+                    });
+                    self.horizon.committed_steps.push(SimVec2::ZERO);
+                }
+            }
         }
     }
 
-    fn horizon_needs_rebuild(&self) -> bool {
-        let half_slack = i128::from((PAIR_SLACK * SimScalar::HALF).raw());
-        self.bodies
-            .iter()
-            .zip(&self.anchors)
-            .any(|(body, &anchor)| !within_distance(body.position, anchor, half_slack))
+    fn record_initial_enemy_holds(&mut self) {
+        for (slot, (body, walk)) in self.bodies.iter().zip(&self.walks).enumerate() {
+            let full = self.horizon.committed_steps[slot];
+            if full == SimVec2::ZERO {
+                continue;
+            }
+            if let Ok(taken) = checked_vec_sub(body.position, walk.from) {
+                if refused_by_terrain(SimVec2::ZERO, Some(full), Some(taken))
+                    && l1_raw(taken) <= INITIAL_HELD_BY_ENEMY_MAX_L1
+                {
+                    self.horizon.held_by_enemy[slot] = true;
+                }
+            }
+        }
     }
 
-    fn rebuild_horizon_pairs(
+    /// Rebuilds canonical `self.horizon.pairs` and `E-2`'s `self.pairs` / `self.enemy_pairs` index.
+    pub(super) fn rebuild_horizon_pairs(
         &mut self,
-        map_size: (u32, u32),
+        (map_size, _settings): ((u32, u32), SolverSettings),
+        extra: SimScalar,
         connected: &mut impl FnMut(&SolverBody, &SolverBody) -> bool,
+        report: &mut impl FnMut(MovementInvariant),
     ) {
         self.horizon.pairs.clear();
+        self.pairs.clear();
+        self.enemy_pairs.clear();
+        self.list_extra = extra;
         self.anchors.clear();
         self.anchors.extend(self.bodies.iter().map(|b| b.position));
         crate::movement::largest_by_class(
@@ -367,6 +639,7 @@ impl ContactSolver {
             map_size.1,
             self.bodies.iter().map(|b| b.position),
         );
+        let slack = PAIR_SLACK.saturating_add(extra);
         let mut near = std::mem::take(&mut self.near);
         for idx_a in 0..self.bodies.len() {
             let a = self.bodies[idx_a];
@@ -378,14 +651,14 @@ impl ContactSolver {
                 .policy
                 .radius
                 .saturating_add(self.largest[class.index()])
-                .saturating_add(PAIR_SLACK);
+                .saturating_add(slack);
             near.clear();
             self.grid.for_each_near(a.position, reach, |idx_b| {
                 let b = self.bodies[idx_b];
                 if !b.ghost && class.touches(b.policy.class) && a.id < b.id {
                     let limit = i128::from(a.policy.radius.raw())
                         + i128::from(b.policy.radius.raw())
-                        + i128::from(PAIR_SLACK.raw());
+                        + i128::from(slack.raw());
                     if within_distance(a.position, b.position, limit) {
                         near.push(idx_b);
                     }
@@ -393,54 +666,213 @@ impl ContactSolver {
             });
             for &idx_b in &near {
                 let b = self.bodies[idx_b];
-                if connected(&a, &b) {
-                    self.horizon.pairs.push(HorizonPair {
-                        a: u32::try_from(idx_a).unwrap_or(0),
-                        b: u32::try_from(idx_b).unwrap_or(0),
-                        id_key: (a.id, b.id),
-                    });
+                if !connected(&a, &b) {
+                    continue;
                 }
+                let (Ok(ua), Ok(ub)) = (u32::try_from(idx_a), u32::try_from(idx_b)) else {
+                    report(MovementInvariant::Arithmetic {
+                        entity: a.id,
+                        operation: "horizon pair index",
+                        source: MovementMathError::Unrepresentable,
+                    });
+                    continue;
+                };
+                self.horizon.pairs.push(HorizonPair {
+                    a: ua,
+                    b: ub,
+                    id_key: (a.id, b.id),
+                    cached_at: (u32::MAX, u32::MAX),
+                    cached_held: (false, false),
+                    cached: None,
+                });
             }
         }
         self.near = near;
         self.horizon.pairs.sort_unstable_by_key(|p| p.id_key);
+        self.populate_horizon_enemy_pairs(report);
     }
 
-    fn accumulate_horizon_pair(
+    fn populate_horizon_enemy_pairs(&mut self, report: &mut impl FnMut(MovementInvariant)) {
+        for &pair in &self.horizon.pairs {
+            let (ia, ib) = (pair.a as usize, pair.b as usize);
+            let (a, b) = (&self.bodies[ia], &self.bodies[ib]);
+            if a.party.owner == b.party.owner {
+                continue;
+            }
+            let a_immov = a.party.fixed || a.party.holding;
+            let b_immov = b.party.fixed || b.party.holding;
+            if a_immov && b_immov {
+                continue;
+            }
+            let base_shares = match (a_immov, b_immov) {
+                (true, false) => (SimScalar::ZERO, SimScalar::ONE),
+                (false, true) => (SimScalar::ONE, SimScalar::ZERO),
+                _ => (SimScalar::HALF, SimScalar::HALF),
+            };
+            let res =
+                (|| -> Result<(SimScalar, (SimScalar, SimScalar), u32), MovementMathError> {
+                    let radius_sum = a
+                        .policy
+                        .radius
+                        .checked_add(b.policy.radius)
+                        .ok_or(MovementMathError::Unrepresentable)?;
+                    let gap_shares = enemy_weights((self.walks[ia], self.walks[ib]), base_shares)?;
+                    let p_idx = u32::try_from(self.pairs.len())
+                        .map_err(|_| MovementMathError::Unrepresentable)?;
+                    Ok((radius_sum, gap_shares, p_idx))
+                })();
+            match res {
+                Ok((radius_sum, gap_shares, p_idx)) => {
+                    self.enemy_pairs.push(EnemyPair {
+                        pair: p_idx,
+                        gap_shares,
+                    });
+                    self.pairs.push(Pair {
+                        a: pair.a,
+                        b: pair.b,
+                        share_a: base_shares.0,
+                        share_b: base_shares.1,
+                        hard: true,
+                        last: true,
+                        nudge_a: None,
+                        nudge_b: None,
+                        radius_sum,
+                        dead_band: SimScalar::ZERO,
+                        moving_bound: None,
+                        cached: None,
+                        cached_at: (0, 0),
+                    });
+                }
+                Err(source) => report(MovementInvariant::Arithmetic {
+                    entity: a.id,
+                    operation: "horizon enemy pair",
+                    source,
+                }),
+            }
+        }
+    }
+
+    fn accumulate_horizon(
         &mut self,
-        pair: HorizonPair,
         settings: SolverSettings,
         allow_lateral: bool,
-    ) -> Result<(), MovementMathError> {
+        report: &mut impl FnMut(MovementInvariant),
+    ) -> (bool, i128) {
+        let n = self.bodies.len();
+        self.horizon.accum.clear();
+        self.horizon.accum.resize(n, WideAccum::default());
+        self.horizon.enemy_accum.clear();
+        self.horizon.enemy_accum.resize(n, (0, 0));
+
+        let mut any_active = false;
+        let mut excess = 0_i128;
+        for p_idx in 0..self.horizon.pairs.len() {
+            match self.accumulate_horizon_pair(p_idx, settings, allow_lateral) {
+                Ok((pair_active, pair_excess)) => {
+                    any_active |= pair_active;
+                    excess += pair_excess;
+                }
+                Err(source) => report(MovementInvariant::Arithmetic {
+                    entity: self.horizon.pairs[p_idx].id_key.0,
+                    operation: "horizon contact pair",
+                    source,
+                }),
+            }
+        }
+        (any_active, excess)
+    }
+
+    fn apply_cached_horizon_pair(
+        &mut self,
+        ia: usize,
+        ib: usize,
+        c: CachedHorizonPair,
+    ) -> (bool, i128) {
+        if c.flags & FLAG_TRANSFERRED != 0 {
+            self.transfers = self.transfers.saturating_add(1);
+        }
+        if c.flags & FLAG_ACTIVE == 0 {
+            return (false, c.pair_excess);
+        }
+        let enemy = c.flags & FLAG_ENEMY != 0;
+        if c.flags & FLAG_HAS_A != 0 {
+            self.horizon.accum[ia].dx += c.dx_a;
+            self.horizon.accum[ia].dy += c.dy_a;
+            self.horizon.accum[ia].count += 1;
+            if enemy {
+                self.horizon.enemy_accum[ia].0 += c.dx_a;
+                self.horizon.enemy_accum[ia].1 += c.dy_a;
+            }
+        }
+        if c.flags & FLAG_HAS_B != 0 {
+            self.horizon.accum[ib].dx += c.dx_b;
+            self.horizon.accum[ib].dy += c.dy_b;
+            self.horizon.accum[ib].count += 1;
+            if enemy {
+                self.horizon.enemy_accum[ib].0 += c.dx_b;
+                self.horizon.enemy_accum[ib].1 += c.dy_b;
+            }
+        }
+        (true, c.pair_excess)
+    }
+
+    // PERFORMANCE RATIONALE:
+    // Why: Across 21–56 Jacobi iterations, most pairs either stay outside `min_d - dead_band` in
+    //      the Verlet shell or connect bodies whose positions did not move in the previous step.
+    // What: Reject non-overlapping Verlet pairs via `within_distance` before `isqrt`, and cache
+    //      each pair's exact `i128` contributions keyed by `(moves_a, moves_b)` and `held` (`K-1`)
+    //      once `allow_lateral` ends.
+    // Trade-off: One `CachedHorizonPair` record per Verlet pair for zero redundant `isqrt` and
+    //      128-bit normalizations, bit-identical to recomputing.
+    fn accumulate_horizon_pair(
+        &mut self,
+        p_idx: usize,
+        settings: SolverSettings,
+        allow_lateral: bool,
+    ) -> Result<(bool, i128), MovementMathError> {
+        let pair = self.horizon.pairs[p_idx];
         let (ia, ib) = (pair.a as usize, pair.b as usize);
+        let held = (
+            self.held_by_terrain[ia] || self.horizon.held_by_enemy[ia] || self.pinned[ia],
+            self.held_by_terrain[ib] || self.horizon.held_by_enemy[ib] || self.pinned[ib],
+        );
+        let moves = (self.steps[ia].moves, self.steps[ib].moves);
+        if !allow_lateral && pair.cached_at == moves && pair.cached_held == held {
+            if let Some(cached) = pair.cached {
+                return Ok(self.apply_cached_horizon_pair(ia, ib, cached));
+            }
+        }
         let (a, b) = (self.bodies[ia], self.bodies[ib]);
         let min_d = a.policy.radius.saturating_add(b.policy.radius);
-        let dist = distance(a.position, b.position)?;
-        let hard_pair = a.party.owner != b.party.owner
-            || a.party.holding
-            || b.party.holding
-            || a.party.fixed
-            || b.party.fixed;
+        let friends = a.party.owner == b.party.owner;
+        let hard_pair =
+            !friends || a.party.holding || b.party.holding || a.party.fixed || b.party.fixed;
         let dead_band = if hard_pair {
             SimScalar::ZERO
         } else {
             min_d * SimScalar::from_i32(i32::from(settings.dead_band_permille))
                 / SimScalar::from_i32(1_000)
         };
-        if dist.saturating_add(dead_band) >= min_d {
-            return Ok(());
+        let active_thresh = min_d.saturating_sub(dead_band);
+        if !within_distance(a.position, b.position, i128::from(active_thresh.raw()) + 1) {
+            if !allow_lateral {
+                self.horizon.pairs[p_idx].cached_at = moves;
+                self.horizon.pairs[p_idx].cached_held = held;
+                self.horizon.pairs[p_idx].cached = Some(CachedHorizonPair::default());
+            }
+            return Ok((false, 0));
+        }
+        let dist = distance(a.position, b.position)?;
+        if dist >= active_thresh {
+            if !allow_lateral {
+                self.horizon.pairs[p_idx].cached_at = moves;
+                self.horizon.pairs[p_idx].cached_held = held;
+                self.horizon.pairs[p_idx].cached = Some(CachedHorizonPair::default());
+            }
+            return Ok((false, 0));
         }
         let overlap = min_d - dist;
-        let n = if dist > min_d * SimScalar::ONE / SimScalar::from_i32(4) {
-            direction(b.position, a.position)?
-        } else {
-            let snap_n = direction(b.start, a.start)?;
-            if snap_n == SimVec2::ZERO {
-                SimVec2::X_AXIS
-            } else {
-                snap_n
-            }
-        };
+        let n = self.pair_separation_normal((ia, &a), (ib, &b), (min_d, dist))?;
         let action = horizon_pair_action(
             &a,
             &b,
@@ -448,41 +880,28 @@ impl ContactSolver {
                 self.horizon.committed_steps[ia],
                 self.horizon.committed_steps[ib],
             ),
-            (self.held_by_terrain[ia], self.held_by_terrain[ib]),
+            held,
             (self.horizon.follows[ia], self.horizon.follows[ib]),
             settings.moving_friends_push,
         )?;
-        if action.transferred {
-            self.transfers = self.transfers.saturating_add(1);
+        let pair_excess = if friends && !(a.party.holding && b.party.holding) {
+            let target_permille = i32::from(settings.moving_overlap_permille) * 4 / 5;
+            let mov_bound =
+                min_d * SimScalar::from_i32(target_permille) / SimScalar::from_i32(1_000);
+            i128::from((overlap - mov_bound).max(SimScalar::ZERO).raw())
+        } else {
+            0
+        };
+        let contrib = build_cached_pair_contrib(n, overlap, friends, pair_excess, action);
+        if !allow_lateral {
+            self.horizon.pairs[p_idx].cached_at = moves;
+            self.horizon.pairs[p_idx].cached_held = held;
+            self.horizon.pairs[p_idx].cached = Some(contrib);
         }
-        if action.w_a == 0 && action.w_b == 0 {
-            return Ok(());
+        if !res_is_active(contrib) {
+            return Ok(self.apply_cached_horizon_pair(ia, ib, contrib));
         }
-        let ov_raw = i128::from(overlap.raw());
-        let nx = i128::from(n.x.raw()) * ov_raw / (1_i128 << 32);
-        let ny = i128::from(n.y.raw()) * ov_raw / (1_i128 << 32);
-        if action.w_a > 0 {
-            let (mut dx, mut dy) = (-nx * action.w_a / 100, -ny * action.w_a / 100);
-            if a.party.owner == b.party.owner {
-                if let Some(rad) = a.party.nudge {
-                    (dx, dy) = project_ring_tangent(dx, dy, rad);
-                }
-            }
-            self.horizon.accum[ia].dx += dx;
-            self.horizon.accum[ia].dy += dy;
-            self.horizon.accum[ia].count += 1;
-        }
-        if action.w_b > 0 {
-            let (mut dx, mut dy) = (nx * action.w_b / 100, ny * action.w_b / 100);
-            if a.party.owner == b.party.owner {
-                if let Some(rad) = b.party.nudge {
-                    (dx, dy) = project_ring_tangent(dx, dy, rad);
-                }
-            }
-            self.horizon.accum[ib].dx += dx;
-            self.horizon.accum[ib].dy += dy;
-            self.horizon.accum[ib].count += 1;
-        }
+        let res = self.apply_cached_horizon_pair(ia, ib, contrib);
         if allow_lateral && action.a_parts_b && !action.b_parts_a {
             let lat = lateral_parting_impulse(
                 &a,
@@ -504,336 +923,54 @@ impl ContactSolver {
             self.horizon.accum[ia].dx += i128::from(lat.x.raw());
             self.horizon.accum[ia].dy += i128::from(lat.y.raw());
         }
-        Ok(())
+        Ok(res)
     }
 
-    fn run_horizon_subpass_a(
-        &mut self,
-        settings: SolverSettings,
-        allow_lateral: bool,
-        terrain: &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
-        report: &mut impl FnMut(MovementInvariant),
-    ) -> bool {
-        let n = self.bodies.len();
-        self.horizon.accum.clear();
-        self.horizon.accum.resize(n, WideAccum::default());
-        for p_idx in 0..self.horizon.pairs.len() {
-            let pair = self.horizon.pairs[p_idx];
-            if let Err(source) = self.accumulate_horizon_pair(pair, settings, allow_lateral) {
-                report(MovementInvariant::Arithmetic {
-                    entity: pair.id_key.0,
-                    operation: "horizon contact pair",
-                    source,
-                });
-            }
-        }
-        let mut any_moved = false;
-        for slot in 0..n {
-            let body = self.bodies[slot];
-            let acc = self.horizon.accum[slot];
-            if body.party.fixed || body.party.holding || acc.count == 0 {
-                continue;
-            }
-            let step = match clamped_body_step(acc, body.policy.radius) {
-                Ok(s) => s,
-                Err(source) => {
-                    report(MovementInvariant::Arithmetic {
-                        entity: body.id,
-                        operation: "horizon contact step",
-                        source,
-                    });
-                    continue;
-                }
-            };
-            if step == SimVec2::ZERO {
-                continue;
-            }
-            let Ok(mut wanted) = checked_vec_add(body.position, step) else {
-                continue;
-            };
-            if let Some((tgt_pos, max_r)) = self.horizon.melee_rings[slot] {
-                if let Ok(d_tgt) = distance(wanted, tgt_pos) {
-                    if d_tgt > max_r {
-                        if let Ok(rad) = direction(wanted, tgt_pos) {
-                            if let Ok(pulled) = checked_vec_add(
-                                tgt_pos,
-                                checked_vec_scale(rad, max_r).unwrap_or(SimVec2::ZERO),
-                            ) {
-                                wanted = pulled;
-                            }
-                        }
-                    }
-                }
-            }
-            let step_len = distance(step, SimVec2::ZERO).unwrap_or(SimScalar::ZERO);
-            match terrain(&body, wanted) {
-                Ok(Some(admitted)) => {
-                    let actual = distance(admitted, body.position).unwrap_or(SimScalar::ZERO);
-                    self.held_by_terrain[slot] =
-                        admitted != wanted && actual < step_len * SimScalar::HALF;
-                    if admitted != body.position {
-                        self.bodies[slot].position = admitted;
-                        any_moved = true;
-                    }
-                }
-                Ok(None) => {
-                    self.held_by_terrain[slot] = true;
-                }
-                Err(source) => report(MovementInvariant::Arithmetic {
-                    entity: body.id,
-                    operation: "horizon terrain step",
-                    source,
-                }),
-            }
-        }
-        any_moved
-    }
-
-    fn run_horizon_subpass_b(
-        &mut self,
-        map_size: (u32, u32),
-        connected: &mut impl FnMut(&SolverBody, &SolverBody) -> bool,
-        terrain: &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
-        report: &mut impl FnMut(MovementInvariant),
-    ) -> bool {
-        let n = self.bodies.len();
-        self.horizon.pre_pos.clear();
-        self.horizon
-            .pre_pos
-            .extend(self.bodies.iter().map(|b| b.position));
-        self.grid
-            .rebuild(map_size.0, map_size.1, self.horizon.pre_pos.iter().copied());
-        let mut sorted_nbrs = std::mem::take(&mut self.horizon.sorted_nbrs);
-        let mut any_moved = false;
-
-        for slot_i in 0..n {
-            let body_i = self.bodies[slot_i];
-            if body_i.ghost || body_i.party.fixed || body_i.party.holding {
-                continue;
-            }
-            let mut cur_i = self.horizon.pre_pos[slot_i];
-            let class = body_i.policy.class;
-            let reach = body_i
-                .policy
-                .radius
-                .saturating_add(self.largest[class.index()])
-                .saturating_add(PAIR_SLACK);
-            sorted_nbrs.clear();
-            self.grid.for_each_near(cur_i, reach, |slot_j| {
-                if slot_j != slot_i {
-                    let body_j = self.bodies[slot_j];
-                    if !body_j.ghost && class.touches(body_j.policy.class) {
-                        sorted_nbrs.push(slot_j);
-                    }
-                }
-            });
-            sorted_nbrs.sort_unstable_by_key(|&slot_j| self.bodies[slot_j].id);
-
-            for &slot_j in &sorted_nbrs {
-                let body_j = self.bodies[slot_j];
-                if !connected(&body_i, &body_j) {
-                    continue;
-                }
-                let leader_i = self.horizon.follows[slot_i];
-                match clamp_against_neighbour(
-                    &body_i,
-                    leader_i,
-                    cur_i,
-                    &body_j,
-                    self.horizon.pre_pos[slot_j],
-                ) {
-                    Ok(next_i) => cur_i = next_i,
-                    Err(source) => report(MovementInvariant::Arithmetic {
-                        entity: body_i.id,
-                        operation: "horizon hard clamp",
-                        source,
-                    }),
-                }
-            }
-            if cur_i == self.horizon.pre_pos[slot_i] {
-                continue;
-            }
-            match terrain(&body_i, cur_i) {
-                Ok(Some(mut settled)) => {
-                    if settled != cur_i {
-                        if let Ok(unpinched) = self.resolve_wall_body_pinch(
-                            (&body_i, self.horizon.follows[slot_i]),
-                            cur_i,
-                            settled,
-                            &sorted_nbrs,
-                            connected,
-                            terrain,
-                        ) {
-                            settled = unpinched;
-                        }
-                    }
-                    if settled != body_i.position {
-                        self.bodies[slot_i].position = settled;
-                        any_moved = true;
-                    }
-                }
-                Ok(None) => {}
-                Err(source) => report(MovementInvariant::Arithmetic {
-                    entity: body_i.id,
-                    operation: "horizon hard clamp terrain",
-                    source,
-                }),
-            }
-        }
-        self.horizon.sorted_nbrs = sorted_nbrs;
-        any_moved
-    }
-
-    /// Slides `settled` along the wall tangent when a wall-clamp cancelled the inward component of
-    /// an unpushable body's hard clamp (`S13` plug-plus-wall pinch).
-    fn resolve_wall_body_pinch(
+    /// Computes the unit separation normal from `a` toward `b`, peeling deeply stacked engaged
+    /// allies onto the ring tangent and head-on continuing combat allies onto the perpendicular.
+    fn pair_separation_normal(
         &self,
-        (body_i, follows_i): (&SolverBody, Option<EntityId>),
-        clamped: SimVec2,
-        mut settled: SimVec2,
-        sorted_nbrs: &[usize],
-        connected: &mut impl FnMut(&SolverBody, &SolverBody) -> bool,
-        terrain: &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+        (ia, a): (usize, &SolverBody),
+        (_ib, b): (usize, &SolverBody),
+        (min_d, dist): (SimScalar, SimScalar),
     ) -> Result<SimVec2, MovementMathError> {
-        let wall_n = direction(settled, clamped)?;
-        if wall_n == SimVec2::ZERO {
-            return Ok(settled);
-        }
-        for &slot_j in sorted_nbrs {
-            let body_j = self.bodies[slot_j];
-            if !is_unilaterally_hard(body_i, follows_i, &body_j) || !connected(body_i, &body_j) {
-                continue;
-            }
-            let pos_j = self.horizon.pre_pos[slot_j];
-            let min_d = body_i.policy.radius.saturating_add(body_j.policy.radius);
-            let d = distance(settled, pos_j)?;
-            if d >= min_d {
-                continue;
-            }
-            let mut tang = SimVec2::new(-wall_n.y, wall_n.x);
-            let snap_dir = direction(body_i.start, body_j.start)?;
-            if checked_dot(snap_dir, tang)? < SimScalar::ZERO {
-                tang = -tang;
-            }
-            let rel = checked_vec_sub(settled, pos_j)?;
-            let b_proj = checked_dot(rel, tang)?;
-            let min_sq = min_d
-                .checked_mul(min_d)
-                .ok_or(MovementMathError::Unrepresentable)?;
-            let d_sq = d.checked_mul(d).ok_or(MovementMathError::Unrepresentable)?;
-            let b_sq = b_proj
-                .checked_mul(b_proj)
-                .ok_or(MovementMathError::Unrepresentable)?;
-            let perp_sq = d_sq.saturating_sub(b_sq).max(SimScalar::ZERO);
-            if perp_sq >= min_sq {
-                continue;
-            }
-            let target_along = (min_sq - perp_sq)
-                .sqrt()
-                .map_err(|_| MovementMathError::Unrepresentable)?
-                .saturating_add(SimScalar::from_raw(64));
-            let slide = target_along.saturating_sub(b_proj);
-            if slide <= SimScalar::ZERO {
-                continue;
-            }
-            let cand = checked_vec_add(settled, checked_vec_scale(tang, slide)?)?;
-            if let Some(admitted) = terrain(body_i, cand)? {
-                settled = admitted;
-            }
-        }
-        Ok(settled)
-    }
-}
-
-/// Projects `(dx, dy)` onto the tangent perpendicular to unit vector `radial` (`D-δ`).
-fn project_ring_tangent(dx: i128, dy: i128, radial: SimVec2) -> (i128, i128) {
-    let tx = -i128::from(radial.y.raw());
-    let ty = i128::from(radial.x.raw());
-    let proj = (dx * tx + dy * ty) >> 32;
-    ((proj * tx) >> 32, (proj * ty) >> 32)
-}
-
-/// Whether `body_j` unilaterally blocks `body_i` in Sub-Pass B.
-fn is_unilaterally_hard(
-    body_i: &SolverBody,
-    follows_i: Option<EntityId>,
-    body_j: &SolverBody,
-) -> bool {
-    let j_immov = body_j.party.fixed || body_j.party.holding;
-    if j_immov {
-        return true;
-    }
-    if body_j.party.owner == body_i.party.owner {
-        (follows_i == Some(body_j.id) && !body_j.party.moving)
-            || (!body_i.party.engaged
-                && body_j.party.engaged
-                && body_j.party.push_priority >= body_i.party.push_priority)
-            || (body_j.party.push_priority > body_i.party.push_priority && !body_j.party.moving)
-    } else {
-        !body_i.party.engaged && (body_j.party.engaged || !body_j.party.moving)
-    }
-}
-
-/// Applies one unilateral or symmetric-enemy anti-tunneling clamp on `cur_i` against `pos_j`.
-fn clamp_against_neighbour(
-    body_i: &SolverBody,
-    follows_i: Option<EntityId>,
-    cur_i: SimVec2,
-    body_j: &SolverBody,
-    pos_j: SimVec2,
-) -> Result<SimVec2, MovementMathError> {
-    let min_d = body_i.policy.radius.saturating_add(body_j.policy.radius);
-    let d = distance(cur_i, pos_j)?;
-    if d >= min_d {
-        return Ok(cur_i);
-    }
-    let j_immov = body_j.party.fixed || body_j.party.holding;
-    let (unilateral, active) = if j_immov {
-        (true, true)
-    } else if body_j.party.owner != body_i.party.owner {
-        if body_i.party.engaged {
-            (false, body_j.party.engaged)
-        } else if body_j.party.engaged || !body_j.party.moving {
-            (true, true)
+        let mut n = if dist > min_d / SimScalar::from_i32(4) {
+            direction(b.position, a.position)?
         } else {
-            (false, true)
-        }
-    } else {
-        let holds_line = is_unilaterally_hard(body_i, follows_i, body_j);
-        (holds_line, holds_line)
-    };
-    if !active {
-        return Ok(cur_i);
-    }
-    let cur_diff = checked_vec_sub(cur_i, pos_j)?;
-    let snap_n = direction(body_i.start, body_j.start)?;
-    let use_cur = d > min_d * SimScalar::from_i32(7) / SimScalar::from_i32(20)
-        && checked_dot(cur_diff, snap_n)? >= SimScalar::ZERO;
-    let (n, raw_pen) = if use_cur {
-        (direction(cur_i, pos_j)?, min_d - d)
-    } else {
-        let fallback_n = if snap_n != SimVec2::ZERO {
-            snap_n
-        } else if body_i.id < body_j.id {
-            -SimVec2::X_AXIS
-        } else {
-            SimVec2::X_AXIS
+            let snap_n = match direction(b.start, a.start) {
+                Ok(dir) => dir,
+                Err(_) => direction(b.position, a.position)?,
+            };
+            if snap_n == SimVec2::ZERO {
+                SimVec2::X_AXIS
+            } else {
+                snap_n
+            }
         };
-        let proj = checked_dot(cur_diff, fallback_n)?;
-        (fallback_n, (min_d - proj).max(SimScalar::ZERO))
-    };
-    let pen = if unilateral {
-        raw_pen
-    } else {
-        raw_pen * SimScalar::HALF
-    };
-    checked_vec_add(cur_i, checked_vec_scale(n, pen)?)
+        if a.party.owner == b.party.owner
+            && a.party.engaged
+            && b.party.engaged
+            && dist <= min_d * SimScalar::from_i32(3) / SimScalar::from_i32(4)
+        {
+            if let Some(ring_a) = self.rings.get(ia).copied().flatten() {
+                let centre = self.bodies[ring_a.target as usize].position;
+                let rad = direction(a.position, centre)?;
+                if rad != SimVec2::ZERO {
+                    let tang = SimVec2::new(-rad.y, rad.x);
+                    if checked_dot(n, tang)?.abs() < SimScalar::ONE / SimScalar::from_i32(4) {
+                        n = tang;
+                    }
+                }
+            }
+        }
+        Ok(n)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::movement::solver::ContactParty;
+    use crate::movement::solver::{ContactParty, Ring};
     use crate::movement::{MotionPolicy, MovementLayer};
     use sim_types::{CollisionClass, PlayerId};
 
@@ -948,12 +1085,11 @@ mod tests {
         assert_eq!(canonical, solve_order(&[5, 4, 3, 2, 1, 0]));
         assert_eq!(canonical, solve_order(&[3, 0, 5, 1, 4, 2]));
         assert_eq!(canonical, solve_order(&[2, 5, 0, 4, 3, 1]));
-        // HoldPosition body 3 moved by literally 0 raw units!
         assert_eq!(canonical[2].1, pt(10, 1, 11, 1));
     }
 
     #[test]
-    fn twenty_four_body_crush_cannot_breach_hold_position_plug() {
+    fn twenty_four_body_crush_cannot_breach_hold_position_plug() -> Result<(), MovementMathError> {
         let mut solver = ContactSolver::default();
         let plug_pos = pt(12, 1, 12, 1);
         solver.bodies.push(make_body(
@@ -962,10 +1098,12 @@ mod tests {
             (plug_pos, plug_pos),
             s(1, 2),
         ));
-        for row in 0..6_i32 {
-            for col in 0..4_i32 {
-                let id = u32::try_from(row * 4 + col + 1).unwrap_or(1);
-                let start = SimVec2::new(s(110 - row * 7, 10), s(114 + col * 4, 10));
+        for row in 0..6_u32 {
+            for col in 0..4_u32 {
+                let id = row * 4 + col + 1;
+                let rx = i32::try_from(row).map_err(|_| MovementMathError::Unrepresentable)?;
+                let cy = i32::try_from(col).map_err(|_| MovementMathError::Unrepresentable)?;
+                let start = SimVec2::new(s(110 - rx * 7, 10), s(114 + cy * 4, 10));
                 solver.bodies.push(make_body(
                     (id, 0, 10),
                     (false, false, false),
@@ -976,13 +1114,23 @@ mod tests {
         }
         solver.horizon.top_speeds = vec![s(3, 10); solver.bodies.len()];
         let mut faults = Vec::new();
-        // Run 40 consecutive ticks of all 24 movers pressing east into the sealed 2.0-wide choke
-        // (`y` walls at `11.0` and `13.0`, disc radius `0.375` -> centre clamped to `[11.375, 12.625]`).
         for _ in 0..40 {
-            for b in &mut solver.bodies[1..] {
-                b.start = b.position;
-                b.position = SimVec2::new(b.position.x + s(6, 100), b.position.y);
-                b.party.moving = true;
+            solver.walks.clear();
+            for b in &mut solver.bodies {
+                if b.id == EntityId(100) {
+                    solver.walks.push(Walk {
+                        committed: b.position,
+                        from: b.start,
+                    });
+                } else {
+                    b.start = b.position;
+                    b.position = SimVec2::new(b.position.x + s(6, 100), b.position.y);
+                    b.party.moving = true;
+                    solver.walks.push(Walk {
+                        committed: b.position,
+                        from: b.start,
+                    });
+                }
             }
             solver.solve_horizon(
                 (test_settings(), (32, 32)),
@@ -999,7 +1147,7 @@ mod tests {
         assert!(faults.is_empty(), "unexpected faults: {faults:?}");
         assert_eq!(solver.bodies[0].position, plug_pos, "zero holder drift");
         for b in &solver.bodies[1..] {
-            let d = distance(b.position, plug_pos).unwrap_or(SimScalar::ZERO);
+            let d = distance(b.position, plug_pos)?;
             assert!(
                 d >= s(7, 8) - SimScalar::from_raw(32),
                 "no overlap with plug: {d:?}"
@@ -1010,12 +1158,12 @@ mod tests {
                 b.position
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn terrain_held_friend_transfers_full_share_to_partner() {
+    fn terrain_held_friend_transfers_full_share_to_partner() -> Result<(), MovementMathError> {
         let mut solver = ContactSolver::default();
-        // Body 1 is against a west wall at x = 2.0; body 2 overlaps it at x = 2.4.
         solver.bodies.push(make_body(
             (1, 0, 10),
             (false, false, false),
@@ -1038,8 +1186,65 @@ mod tests {
         );
         assert!(faults.is_empty(), "unexpected faults: {faults:?}");
         assert!(solver.transfers >= 1, "terrain transfer fired");
-        let sep = distance(solver.bodies[0].position, solver.bodies[1].position)
-            .unwrap_or(SimScalar::ZERO);
+        let sep = distance(solver.bodies[0].position, solver.bodies[1].position)?;
         assert!(sep >= s(99, 100), "full separation achieved: {sep:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn stacked_engaged_friends_peel_apart_along_ring_without_leaving_band(
+    ) -> Result<(), MovementMathError> {
+        let mut solver = ContactSolver::default();
+        let target_pos = pt(10, 1, 10, 1);
+        solver.bodies.push(make_body(
+            (1, 1, 10),
+            (true, false, false),
+            (target_pos, target_pos),
+            s(1, 2),
+        ));
+        let mut a = make_body(
+            (2, 0, 10),
+            (false, true, false),
+            (pt(89, 10, 10, 1), pt(89, 10, 10, 1)),
+            s(1, 2),
+        );
+        let mut b = make_body(
+            (3, 0, 10),
+            (false, true, false),
+            (pt(891, 100, 10, 1), pt(891, 100, 10, 1)),
+            s(1, 2),
+        );
+        a.party.nudge = Some(-SimVec2::X_AXIS);
+        b.party.nudge = Some(-SimVec2::X_AXIS);
+        solver.bodies.push(a);
+        solver.bodies.push(b);
+        let ring = Ring {
+            target: 0,
+            min: SimScalar::ZERO,
+            max: s(12, 10),
+        };
+        solver.rings = vec![None, Some(ring), Some(ring)];
+        solver.horizon.top_speeds = vec![s(1, 8); 3];
+        let mut settings = test_settings();
+        settings.iterations = 21;
+        settings.crowd_iterations = 21;
+        let mut faults = Vec::new();
+        solver.solve_horizon(
+            (settings, (24, 24)),
+            |_, _| true,
+            |_, target| Ok(Some(target)),
+            &mut |f| faults.push(f),
+        );
+        assert!(faults.is_empty(), "{faults:?}");
+        let sep = distance(solver.bodies[1].position, solver.bodies[2].position)?;
+        assert!(
+            sep >= s(95, 100),
+            "stacked engaged allies peeled apart: {sep:?}"
+        );
+        for idx in [1, 2] {
+            let d_tgt = distance(solver.bodies[idx].position, solver.bodies[0].position)?;
+            assert!(d_tgt <= ring.max, "stayed inside weapon band: {d_tgt:?}");
+        }
+        Ok(())
     }
 }

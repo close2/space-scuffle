@@ -27,15 +27,36 @@ use super::contact::{contact_request, probe_permits};
 use super::frontier::{is_unpushable_by_obstacle, obstacle_holds_ground};
 use super::math::{
     asin_half_angle, checked_dot, checked_vec_add, checked_vec_scale, checked_vec_sub, direction,
-    distance,
+    distance, within_distance,
 };
 use super::ring::angle_from;
+use super::tuning::{
+    HORIZON_BODY_MAX_HALF, HORIZON_BODY_MIN_LOOKAHEAD, HORIZON_BODY_SHADOW_PAD,
+    HORIZON_BOXED_THROTTLE, HORIZON_BUMPER_CONE, HORIZON_BUMPER_MAX_HALF,
+    HORIZON_BUMPER_RADIUS_FACTOR, HORIZON_CLEARANCE_MARGIN, HORIZON_CLOSE_TARGET_SHELL,
+    HORIZON_COMOVING_COS, HORIZON_GAP_OVERSHOOT, HORIZON_HEAVY_SHELL_FACTOR,
+    HORIZON_IDLE_OCCLUDER_CONE, HORIZON_MARCH_RECOVERY_MAX_DIFF, HORIZON_MARCH_RECOVERY_RATE,
+    HORIZON_MAX_TURN, HORIZON_MOVING_PEER_SPEED_FRAC, HORIZON_ONCOMING_CONE, HORIZON_ONCOMING_COS,
+    HORIZON_ONCOMING_DIST_FACTOR, HORIZON_REVERSE_SETTLE_ANGLE, HORIZON_RIGHT_HAND_BIAS,
+    HORIZON_ROTARY_MAX_HALF, HORIZON_ROTARY_RADIUS_FACTOR, HORIZON_SAME_TARGET_NUDGE_FACTOR,
+    HORIZON_SLOW_PEER_MAX_HALF, HORIZON_SLOW_PEER_RADIUS_FACTOR, HORIZON_SLOW_PEER_SHELL,
+    HORIZON_TURN_DROP_DEN, HORIZON_TURN_DROP_NUM, HORIZON_TURN_MIN_SCALE,
+    HORIZON_WALL_CORNER_SETTLE_ANGLE, HORIZON_WALL_MAX_HALF, HORIZON_WALL_MIN_LOOKAHEAD,
+    HORIZON_WALL_RADIUS_FACTOR, HORIZON_WALL_SPEED_TICKS, HORIZON_WALL_SUBDIV_MIN_LEN,
+    HORIZON_WALL_SUBDIV_MIN_SPAN, HORIZON_WALL_SUBDIV_STEPS,
+};
 use super::{AttackBand, MotionPolicy, MovementLayer, MovementMathError};
 use crate::steering::{ContactBody, SteeringObstacle};
 use sim_map::{Pathfinder, SimMap, WallSegment};
 use sim_types::{EntityId, SimAngle, SimScalar, SimVec2};
 
 /// Reusable scratch buffers for [`horizon_step`], stored inside `MovementWorkspace`.
+// PERFORMANCE RATIONALE:
+// Why: `horizon_step` runs for every moving unit on every tick (400 calls/tick in large clashes);
+//      allocating wall-segment or angular-interval `Vec`s per unit would allocate in steady state.
+// What: Retain cleared `Vec`s in `MovementWorkspace` so steady-state ticks perform zero heap
+//      allocations (`sync_allocation_count_tests.rs`).
+// Trade-off: Retains high-water capacity for one unit's local neighbourhood (< 4 KiB).
 #[derive(Default)]
 pub(crate) struct HorizonScratch {
     /// Nearby blocking `NavMesh` wall segments for ground horizon projection.
@@ -73,14 +94,79 @@ pub(crate) struct HorizonInput<'a> {
     pub neighbours: &'a [SteeringObstacle],
     /// Sorted tick-start attacking units (`(id, band)`).
     pub attacking_at_start: &'a [(EntityId, AttackBand)],
+    /// Sorted entities whose non-queued orders were replaced by player commands this tick.
+    pub fresh_command_ids: &'a [EntityId],
+    /// Mover's tick-start achieved velocity, in world units per tick (`T1` continuity).
+    pub prev_velocity: SimVec2,
+    /// Whether the mover's current order was already active before this tick (`T1` continuity).
+    pub order_continuing: bool,
     /// Current Q10 lateral turn preference (`[-1024, 1024]`).
     pub side_pref: i16,
+}
+
+/// Returns `Some(prev_heading)` when the mover's ongoing order achieved `> top_speed / 4` last tick.
+fn active_prev_heading(input: &HorizonInput<'_>) -> Result<Option<SimAngle>, MovementMathError> {
+    if !input.order_continuing {
+        return Ok(None);
+    }
+    let prev_spd = distance(input.prev_velocity, SimVec2::ZERO)?;
+    if prev_spd <= input.top_speed / SimScalar::from_i32(4) {
+        return Ok(None);
+    }
+    Ok(Some(angle_from(SimVec2::ZERO, input.prev_velocity)))
 }
 
 #[derive(Clone, Copy, Default)]
 struct BodyScanModifiers {
     parting_throttle: bool,
     right_bias: i32,
+    front_idle_ally: Option<(SimAngle, SimScalar)>,
+}
+
+/// Finds the nearest equal-priority `idle` ally directly ahead of `input.body`, if any (`E2-T5`).
+fn find_front_idle_ally(
+    input: &HorizonInput<'_>,
+    desired_angle: SimAngle,
+) -> Result<Option<(SimAngle, SimScalar)>, MovementMathError> {
+    let body = input.body;
+    let mut best: Option<(SimAngle, SimScalar)> = None;
+    for other in input.neighbours {
+        if other.id == body.id
+            || other.owner != body.owner
+            || other.push_priority != body.push_priority
+            || is_unpushable_by_obstacle(
+                other,
+                input.attacking_at_start,
+                body.owner,
+                body.push_priority,
+            )
+        {
+            continue;
+        }
+        let other_idle = other.idle || other.settled_on.is_some() || other.resting_on.is_some();
+        if !other_idle {
+            continue;
+        }
+        let max_d = body
+            .radius
+            .saturating_add(other.radius)
+            .saturating_add(input.step_budget)
+            .saturating_add(SimScalar::HALF);
+        if !within_distance(other.pos, body.pos, i128::from(max_d.raw()) + 1) {
+            continue;
+        }
+        let d = distance(other.pos, body.pos)?;
+        if d <= SimScalar::EPSILON || d > max_d {
+            continue;
+        }
+        let phi = angle_from(body.pos, other.pos);
+        if desired_angle.diff(phi).unsigned_abs() <= HORIZON_IDLE_OCCLUDER_CONE
+            && best.is_none_or(|(_, bd)| d < bd)
+        {
+            best = Some((phi, d));
+        }
+    }
+    Ok(best)
 }
 
 /// Casts angular wall shadows from nearby `NavMesh` blocking edges onto `intervals` (ground only).
@@ -97,6 +183,16 @@ fn cast_wall_shadows(
     let origin = input.body.pos;
     let terrain_r = input.policy.terrain_radius();
     let max_reach = lookahead.saturating_add(terrain_r);
+    // PERFORMANCE RATIONALE:
+    // Why: When peer body shadows make `intervals` non-empty in open-field 400-unit clashes, an
+    //      unconditional mesh query would still inspect an 81-cell box per unit.
+    // What: Skip `blocking_segments_within` in O(1) whenever `Pathfinder::is_clear_within` proves
+    //      zero blocking edges lie within `max_reach` of `origin`.
+    // Trade-off: None — `blocking_segments_within` produces an empty slice whenever `is_clear_within`
+    //      returns `true`, keeping results bit-identical.
+    if pathfinder.navmesh().is_none() || pathfinder.is_clear_within(input.map, origin, max_reach) {
+        return Ok(());
+    }
     let req = contact_request(origin, max_reach);
     pathfinder.blocking_segments_within(input.map, &req, origin, wall_segments);
 
@@ -109,9 +205,9 @@ fn cast_wall_shadows(
             angle_from(origin, foot)
         };
         let half_foot = if d_foot <= terrain_r {
-            15_800_u16
+            HORIZON_WALL_MAX_HALF
         } else {
-            asin_half_angle(terrain_r, d_foot).min(15_800)
+            asin_half_angle(terrain_r, d_foot)?.min(HORIZON_WALL_MAX_HALF)
         };
         intervals.push(ArcInterval {
             centre: phi_foot,
@@ -119,7 +215,7 @@ fn cast_wall_shadows(
         });
 
         let edge_len = distance(seg.start, seg.end)?;
-        if edge_len <= SimScalar::from_i32(9) / SimScalar::from_i32(20) {
+        if edge_len <= HORIZON_WALL_SUBDIV_MIN_LEN {
             continue;
         }
         let edge_dir = direction(seg.end, seg.start)?;
@@ -128,19 +224,19 @@ fn cast_wall_shadows(
         let t_lo = (foot_t - max_reach).max(SimScalar::ZERO);
         let t_hi = (foot_t + max_reach).min(edge_len);
         let span = t_hi - t_lo;
-        if span <= SimScalar::ONE / 5 {
+        if span <= HORIZON_WALL_SUBDIV_MIN_SPAN {
             continue;
         }
-        let steps = 8_i32;
-        for k in 0..=steps {
-            let t = t_lo + span * SimScalar::from_i32(k) / SimScalar::from_i32(steps);
+        for k in 0..=HORIZON_WALL_SUBDIV_STEPS {
+            let t = t_lo
+                + span * SimScalar::from_i32(k) / SimScalar::from_i32(HORIZON_WALL_SUBDIV_STEPS);
             let sample = checked_vec_add(seg.start, checked_vec_scale(edge_dir, t)?)?;
             let ds = distance(sample, origin)?;
             if ds > SimScalar::EPSILON && ds <= max_reach {
                 let half = if ds <= terrain_r {
-                    15_800_u16
+                    HORIZON_WALL_MAX_HALF
                 } else {
-                    asin_half_angle(terrain_r, ds).min(15_800)
+                    asin_half_angle(terrain_r, ds)?.min(HORIZON_WALL_MAX_HALF)
                 };
                 intervals.push(ArcInterval {
                     centre: angle_from(origin, sample),
@@ -153,100 +249,184 @@ fn cast_wall_shadows(
 }
 
 /// Casts angular shadow (or rotary counterflow / parting modifier) for one neighbour `other`.
+// PERFORMANCE RATIONALE:
+// Why: In 400-unit marches each unit gathers ~70 deferred horizon neighbours; calling
+//      `admits` (`on_connected_ground` Bresenham walk), `distance` (`isqrt`), and `atan2` on
+//      co-moving or idle peers that cast zero shadow burned ~60% of `step_toward` instructions.
+// What: Reject out-of-range, `idle`, and non-bumper co-moving peers via `within_distance` and
+//      heading-dot filters first, invoking `admits`, `distance`, and `angle_from` only on
+//      neighbours that can emit a shadow or parting modifier.
+// Trade-off: A few extra integer comparisons on active blockers to skip >95% of Bresenham walks,
+//      roots, and `atan2` calls with bit-identical results.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "borrows horizon inputs, precomputed desired direction, admits closure, and scratch"
+)]
 fn cast_single_body_shadow(
     input: &HorizonInput<'_>,
     other: &SteeringObstacle,
     lookahead: SimScalar,
     desired_dir: SimVec2,
     desired_angle: SimAngle,
+    admits: &mut impl FnMut(&SteeringObstacle) -> bool,
     modifiers: &mut BodyScanModifiers,
     intervals: &mut Vec<ArcInterval>,
 ) -> Result<(), MovementMathError> {
     let body = input.body;
     let origin = body.pos;
-    let d = distance(other.pos, origin)?;
-    if d <= SimScalar::EPSILON || d > lookahead.saturating_add(other.radius) {
+    let max_reach = lookahead.saturating_add(other.radius);
+    if !within_distance(other.pos, origin, i128::from(max_reach.raw()) + 1) {
         return Ok(());
     }
     let r_base = body.radius.saturating_add(other.radius);
-    if input.ignored == Some(other.id)
-        && (input.ignore_far
-            || d <= r_base.saturating_add(SimScalar::from_i32(3) / SimScalar::from_i32(4)))
-    {
+    if input.ignored == Some(other.id) && input.ignore_far {
         return Ok(());
     }
     if other.owner == body.owner
         && body.push_priority > other.push_priority
         && !obstacle_holds_ground(other, input.attacking_at_start)
     {
-        let rel = checked_vec_sub(other.pos, origin)?;
-        if d < r_base * SimScalar::from_i32(23) / SimScalar::from_i32(20)
-            && checked_dot(rel, desired_dir)? > SimScalar::ZERO
-        {
-            modifiers.parting_throttle = true;
+        if !modifiers.parting_throttle {
+            let shell = r_base * HORIZON_HEAVY_SHELL_FACTOR;
+            let rel = checked_vec_sub(other.pos, origin)?;
+            if within_distance(other.pos, origin, i128::from(shell.raw()) + 1)
+                && checked_dot(rel, desired_dir)? > SimScalar::ZERO
+                && admits(other)
+            {
+                let d = distance(other.pos, origin)?;
+                if d > SimScalar::EPSILON && d <= max_reach && d < shell {
+                    modifiers.parting_throttle = true;
+                }
+            }
         }
         return Ok(());
     }
 
-    let phi = angle_from(origin, other.pos);
-    let comb_r = r_base.saturating_add(SimScalar::ONE / 200);
-    if is_unpushable_by_obstacle(
+    let comb_r = r_base.saturating_add(HORIZON_BODY_SHADOW_PAD);
+    if !is_unpushable_by_obstacle(
         other,
         input.attacking_at_start,
         body.owner,
         body.push_priority,
     ) {
-        let heavy_approaching = other.owner == body.owner
-            && other.push_priority > body.push_priority
-            && !other.is_standing();
-        let nudges_same_target = input.melee_nudge
-            && other.owner == body.owner
-            && other.push_priority == body.push_priority
-            && !obstacle_holds_ground(other, input.attacking_at_start)
-            && input.ignored.is_some_and(|tgt| {
-                input
-                    .attacking_at_start
-                    .binary_search_by_key(&other.id, |&(id, _)| id)
-                    .is_ok_and(|idx| input.attacking_at_start[idx].1.target == tgt)
-            });
-        let eff_r = if heavy_approaching {
-            r_base * SimScalar::from_i32(23) / SimScalar::from_i32(20)
-        } else if nudges_same_target {
-            r_base * SimScalar::from_i32(11) / SimScalar::from_i32(20)
-        } else {
-            comb_r
-        };
-        let half = if d <= eff_r {
-            16_384_u16
-        } else {
-            asin_half_angle(eff_r, d)
-        };
-        intervals.push(ArcInterval {
-            centre: phi,
-            half: half.min(16_384),
-        });
-        return Ok(());
+        let other_idle = other.idle || other.settled_on.is_some() || other.resting_on.is_some();
+        if other_idle {
+            return Ok(());
+        }
+        return cast_moving_ally_shadow(
+            input,
+            other,
+            max_reach,
+            r_base,
+            comb_r,
+            desired_dir,
+            desired_angle,
+            admits,
+            modifiers,
+            intervals,
+        );
     }
 
-    let other_idle = other.idle || other.settled_on.is_some() || other.resting_on.is_some();
-    if other_idle {
+    if !admits(other) {
         return Ok(());
     }
-    cast_moving_ally_shadow(
+    cast_unpushable_body_shadow(
         input,
         other,
-        d,
-        phi,
+        max_reach,
         r_base,
         comb_r,
-        desired_dir,
-        desired_angle,
-        modifiers,
+        modifiers.front_idle_ally,
         intervals,
     )
 }
 
-/// Casts asymmetric right-hand rotary shadow for oncoming/crossing equal-priority peers (`D-4`).
+/// Appends the hard horizon shadow cast by an admitted unpushable neighbour `other`.
+fn cast_unpushable_body_shadow(
+    input: &HorizonInput<'_>,
+    other: &SteeringObstacle,
+    max_reach: SimScalar,
+    r_base: SimScalar,
+    comb_r: SimScalar,
+    front_idle_ally: Option<(SimAngle, SimScalar)>,
+    intervals: &mut Vec<ArcInterval>,
+) -> Result<(), MovementMathError> {
+    let body = input.body;
+    let origin = body.pos;
+    let d = distance(other.pos, origin)?;
+    if d <= SimScalar::EPSILON || d > max_reach {
+        return Ok(());
+    }
+    if input.ignored == Some(other.id) && d <= r_base.saturating_add(HORIZON_CLOSE_TARGET_SHELL) {
+        return Ok(());
+    }
+    let phi = angle_from(origin, other.pos);
+    if let Some((idle_phi, idle_d)) = front_idle_ally {
+        if other.owner != body.owner
+            && idle_phi.diff(phi).unsigned_abs() <= HORIZON_IDLE_OCCLUDER_CONE
+            && d > idle_d.saturating_add(other.radius)
+        {
+            return Ok(());
+        }
+    }
+    let heavy_approaching = other.owner == body.owner
+        && other.push_priority > body.push_priority
+        && !other.is_standing();
+    let nudges_same_target = input.melee_nudge
+        && other.owner == body.owner
+        && other.push_priority == body.push_priority
+        && !obstacle_holds_ground(other, input.attacking_at_start)
+        && input.ignored.is_some_and(|tgt| {
+            input
+                .attacking_at_start
+                .binary_search_by_key(&other.id, |&(id, _)| id)
+                .is_ok_and(|idx| input.attacking_at_start[idx].1.target == tgt)
+        });
+    let eff_r = if heavy_approaching {
+        r_base * HORIZON_HEAVY_SHELL_FACTOR
+    } else if nudges_same_target {
+        r_base * HORIZON_SAME_TARGET_NUDGE_FACTOR
+    } else {
+        comb_r
+    };
+    let half = if d <= eff_r {
+        HORIZON_BODY_MAX_HALF
+    } else {
+        asin_half_angle(eff_r, d)?
+    };
+    intervals.push(ArcInterval {
+        centre: phi,
+        half: half.min(HORIZON_BODY_MAX_HALF),
+    });
+    Ok(())
+}
+
+/// Emits a clockwise-biased rotary shadow when an oncoming peer approaches within [`HORIZON_ONCOMING_CONE`].
+fn emit_oncoming_rotary(
+    origin: SimVec2,
+    other_pos: SimVec2,
+    d: SimScalar,
+    comb_r: SimScalar,
+    desired_angle: SimAngle,
+    modifiers: &mut BodyScanModifiers,
+    intervals: &mut Vec<ArcInterval>,
+) -> Result<(), MovementMathError> {
+    let phi = angle_from(origin, other_pos);
+    if desired_angle.diff(phi).unsigned_abs() < HORIZON_ONCOMING_CONE {
+        let raw_hw = asin_half_angle(comb_r * HORIZON_ROTARY_RADIUS_FACTOR, d.max(comb_r))?;
+        let shift = (raw_hw / 20) * 7 + ((raw_hw % 20) * 7) / 20;
+        let half = ((raw_hw / 4) * 3 + ((raw_hw % 4) * 3) / 4).min(HORIZON_ROTARY_MAX_HALF);
+        intervals.push(ArcInterval {
+            centre: SimAngle::from_raw(phi.raw().wrapping_add(shift)),
+            half,
+        });
+        modifiers.right_bias = HORIZON_RIGHT_HAND_BIAS;
+    }
+    Ok(())
+}
+
+/// Casts asymmetric right-hand rotary shadow for oncoming/crossing equal-priority peers (`D-4`),
+/// plus a narrow bumper shadow for immediately touching co-moving pursuers (`F-1'`).
 #[expect(
     clippy::too_many_arguments,
     reason = "internal helper sharing precomputed geometry from cast_single_body_shadow"
@@ -254,91 +434,159 @@ fn cast_single_body_shadow(
 fn cast_moving_ally_shadow(
     input: &HorizonInput<'_>,
     other: &SteeringObstacle,
-    d: SimScalar,
-    phi: SimAngle,
+    max_reach: SimScalar,
     r_base: SimScalar,
     comb_r: SimScalar,
     desired_dir: SimVec2,
     desired_angle: SimAngle,
+    admits: &mut impl FnMut(&SteeringObstacle) -> bool,
     modifiers: &mut BodyScanModifiers,
     intervals: &mut Vec<ArcInterval>,
 ) -> Result<(), MovementMathError> {
-    let ospd = distance(other.velocity, SimVec2::ZERO)?;
-    if ospd > input.top_speed / SimScalar::from_i32(5) {
-        let odir = direction(other.velocity, SimVec2::ZERO)?;
-        let cos_align = checked_dot(odir, desired_dir)?;
-        if cos_align > SimScalar::from_i32(7) / SimScalar::from_i32(20) {
-            return Ok(());
-        }
-        if cos_align < SimScalar::from_i32(3) / SimScalar::from_i32(20)
-            && d < r_base * SimScalar::from_i32(16) / SimScalar::from_i32(5)
-            && desired_angle.diff(phi).unsigned_abs() < 10_200
-        {
-            let raw_hw = asin_half_angle(
-                comb_r * SimScalar::from_i32(17) / SimScalar::from_i32(20),
-                d.max(comb_r),
-            );
-            let shift = u16::try_from(u32::from(raw_hw) * 7 / 20).unwrap_or(0);
-            let half = u16::try_from((u32::from(raw_hw) * 3 / 4).min(13_762)).unwrap_or(13_762);
-            intervals.push(ArcInterval {
-                centre: SimAngle::from_raw(phi.raw().wrapping_add(shift)),
-                half,
-            });
-            modifiers.right_bias = -1_872 * 1_024;
-        }
-    } else if input.ignored.is_some()
-        && !input.ignore_far
-        && d < comb_r.saturating_add(SimScalar::from_i32(11) / SimScalar::from_i32(20))
+    let origin = input.body.pos;
+    let oncoming_lim = r_base * HORIZON_ONCOMING_DIST_FACTOR;
+    let slow_lim = comb_r.saturating_add(HORIZON_SLOW_PEER_SHELL);
+    let peer_lim = oncoming_lim.max(slow_lim);
+    if !within_distance(other.pos, origin, i128::from(peer_lim.raw()) + 1) {
+        return Ok(());
+    }
+    let other_vel = if !input.fresh_command_ids.is_empty()
+        && input.fresh_command_ids.binary_search(&other.id).is_ok()
     {
-        let half = asin_half_angle(
-            comb_r * SimScalar::from_i32(19) / SimScalar::from_i32(25),
-            d.max(comb_r),
-        );
-        intervals.push(ArcInterval {
-            centre: phi,
-            half: half.min(14_000),
-        });
+        SimVec2::ZERO
+    } else {
+        other.velocity
+    };
+    let v_dot = checked_dot(other_vel, desired_dir)?;
+    let v_l1 = other_vel.x.abs().saturating_add(other_vel.y.abs());
+    if input.ignored.is_none() && v_dot >= v_l1 * HORIZON_ONCOMING_COS {
+        return Ok(());
+    }
+    let min_peer_spd = input.top_speed * HORIZON_MOVING_PEER_SPEED_FRAC;
+    let fast_possible = !within_distance(other_vel, SimVec2::ZERO, i128::from(min_peer_spd.raw()));
+    let ospd = if fast_possible {
+        distance(other_vel, SimVec2::ZERO)?
+    } else {
+        SimScalar::ZERO
+    };
+    if ospd > min_peer_spd {
+        if v_dot > ospd * HORIZON_COMOVING_COS {
+            return emit_comoving_bumper(
+                input,
+                other,
+                max_reach,
+                comb_r,
+                desired_angle,
+                admits,
+                intervals,
+            );
+        }
+        if v_dot < ospd * HORIZON_ONCOMING_COS
+            && within_distance(other.pos, origin, i128::from(oncoming_lim.raw()) + 1)
+            && admits(other)
+        {
+            let d = distance(other.pos, origin)?;
+            if d > SimScalar::EPSILON
+                && d <= max_reach
+                && d < oncoming_lim
+                && !(input.ignored == Some(other.id)
+                    && d <= r_base.saturating_add(HORIZON_CLOSE_TARGET_SHELL))
+            {
+                emit_oncoming_rotary(
+                    origin,
+                    other.pos,
+                    d,
+                    comb_r,
+                    desired_angle,
+                    modifiers,
+                    intervals,
+                )?;
+            }
+        }
+    } else {
+        emit_slow_pursuit_shadow(
+            input, other, max_reach, r_base, comb_r, slow_lim, admits, intervals,
+        )?;
     }
     Ok(())
 }
 
-/// Computes `(velocity, updated_side_pref)` for one mover using the 1D polar horizon.
-pub(crate) fn horizon_step(
+/// Emits a soft ring-wrapping shadow around slow pursuing peers.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper sharing precomputed geometry from cast_moving_ally_shadow"
+)]
+fn emit_slow_pursuit_shadow(
     input: &HorizonInput<'_>,
-    pathfinder: &mut Pathfinder,
-    scratch: &mut HorizonScratch,
-    mut admits: impl FnMut(&SteeringObstacle) -> bool,
-) -> Result<(SimVec2, i16), MovementMathError> {
-    if input.gap <= SimScalar::EPSILON || input.step_budget <= SimScalar::ZERO {
-        return Ok((SimVec2::ZERO, decay_side_pref(input.side_pref)));
-    }
-    let desired_dir = direction(input.goal, input.body.pos)?;
-    if desired_dir == SimVec2::ZERO {
-        return Ok((SimVec2::ZERO, decay_side_pref(input.side_pref)));
-    }
-    let desired_angle = angle_from(input.body.pos, input.goal);
-    let wall_horizon = (input.top_speed * SimScalar::from_i32(18))
-        .max(input.policy.radius * SimScalar::from_i32(7) / SimScalar::from_i32(2))
-        .max(SimScalar::from_i32(17) / SimScalar::from_i32(10));
-    let body_horizon = wall_horizon.max(SimScalar::from_i32(18) / SimScalar::from_i32(5));
-    let wall_lookahead = wall_horizon.min(input.gap.saturating_add(SimScalar::ONE / 4));
-    let body_lookahead = body_horizon.min(input.gap.saturating_add(SimScalar::ONE / 4));
-
-    scratch.intervals.clear();
-    let mut modifiers = BodyScanModifiers::default();
-    for other in input.neighbours {
-        if other.id != input.body.id && admits(other) {
-            cast_single_body_shadow(
-                input,
-                other,
-                body_lookahead,
-                desired_dir,
-                desired_angle,
-                &mut modifiers,
-                &mut scratch.intervals,
-            )?;
+    other: &SteeringObstacle,
+    max_reach: SimScalar,
+    r_base: SimScalar,
+    comb_r: SimScalar,
+    slow_lim: SimScalar,
+    admits: &mut impl FnMut(&SteeringObstacle) -> bool,
+    intervals: &mut Vec<ArcInterval>,
+) -> Result<(), MovementMathError> {
+    let origin = input.body.pos;
+    if input.ignored.is_some()
+        && !input.ignore_far
+        && within_distance(other.pos, origin, i128::from(slow_lim.raw()) + 1)
+        && admits(other)
+    {
+        let d = distance(other.pos, origin)?;
+        if d > SimScalar::EPSILON
+            && d <= max_reach
+            && d < slow_lim
+            && !(input.ignored == Some(other.id)
+                && d <= r_base.saturating_add(HORIZON_CLOSE_TARGET_SHELL))
+        {
+            let half = asin_half_angle(comb_r * HORIZON_SLOW_PEER_RADIUS_FACTOR, d.max(comb_r))?;
+            intervals.push(ArcInterval {
+                centre: angle_from(origin, other.pos),
+                half: half.min(HORIZON_SLOW_PEER_MAX_HALF),
+            });
         }
     }
+    Ok(())
+}
+
+/// Emits a narrow overlapping co-moving pursuit bumper when two peers step onto the same ring slot.
+fn emit_comoving_bumper(
+    input: &HorizonInput<'_>,
+    other: &SteeringObstacle,
+    max_reach: SimScalar,
+    comb_r: SimScalar,
+    desired_angle: SimAngle,
+    admits: &mut impl FnMut(&SteeringObstacle) -> bool,
+    intervals: &mut Vec<ArcInterval>,
+) -> Result<(), MovementMathError> {
+    let origin = input.body.pos;
+    if input.ignored.is_none()
+        || !within_distance(other.pos, origin, i128::from(comb_r.raw()) + 1)
+        || !admits(other)
+    {
+        return Ok(());
+    }
+    let d = distance(other.pos, origin)?;
+    if d > SimScalar::EPSILON && d <= max_reach && d < comb_r {
+        let phi = angle_from(origin, other.pos);
+        if desired_angle.diff(phi).unsigned_abs() < HORIZON_BUMPER_CONE {
+            let half = asin_half_angle(comb_r * HORIZON_BUMPER_RADIUS_FACTOR, comb_r)?
+                .min(HORIZON_BUMPER_MAX_HALF);
+            intervals.push(ArcInterval { centre: phi, half });
+        }
+    }
+    Ok(())
+}
+
+/// Casts wall shadows only when the direct step hits terrain or peer bodies deflected the mover,
+/// so units walking tangent to a structure face or onto a resource/foundation stay on their line.
+fn maybe_cast_wall_shadows(
+    input: &HorizonInput<'_>,
+    pathfinder: &mut Pathfinder,
+    desired_dir: SimVec2,
+    wall_lookahead: SimScalar,
+    scratch: &mut HorizonScratch,
+) -> Result<(), MovementMathError> {
     let direct_step = checked_vec_add(
         input.body.pos,
         checked_vec_scale(desired_dir, input.step_budget.min(input.gap))?,
@@ -361,31 +609,127 @@ pub(crate) fn horizon_step(
             &mut scratch.intervals,
         )?;
     }
+    Ok(())
+}
+
+/// Applies `T1` snap-back settling and smooth march recovery to `chosen_angle`; returns `None`
+/// when `chosen_angle` reverses `prev_heading` past the settle threshold.
+fn apply_heading_continuity(
+    input: &HorizonInput<'_>,
+    free_arcs: &FreeArcList,
+    has_walls: bool,
+    desired_angle: SimAngle,
+    prev_heading: Option<SimAngle>,
+    mut chosen_angle: SimAngle,
+) -> Option<SimAngle> {
+    let Some(prev) = prev_heading else {
+        return Some(chosen_angle);
+    };
+    let prev_diff = prev.diff(chosen_angle).unsigned_abs();
+    let settle_limit = if input.ignored.is_none() && has_walls {
+        HORIZON_WALL_CORNER_SETTLE_ANGLE
+    } else {
+        HORIZON_REVERSE_SETTLE_ANGLE
+    };
+    if prev_diff > settle_limit {
+        return None;
+    }
+    if input.ignored.is_none()
+        && chosen_angle == desired_angle
+        && prev_diff > HORIZON_MARCH_RECOVERY_RATE
+        && prev_diff <= HORIZON_MARCH_RECOVERY_MAX_DIFF
+    {
+        let eased = prev.rotate_towards(chosen_angle, HORIZON_MARCH_RECOVERY_RATE);
+        if free_arcs.contains_angle(eased) {
+            chosen_angle = eased;
+        }
+    }
+    Some(chosen_angle)
+}
+
+/// Computes `(velocity, updated_side_pref)` for one mover using the 1D polar horizon.
+pub(crate) fn horizon_step(
+    input: &HorizonInput<'_>,
+    pathfinder: &mut Pathfinder,
+    scratch: &mut HorizonScratch,
+    mut admits: impl FnMut(&SteeringObstacle) -> bool,
+) -> Result<(SimVec2, i16), MovementMathError> {
+    if input.gap <= SimScalar::EPSILON || input.step_budget <= SimScalar::ZERO {
+        return Ok((SimVec2::ZERO, decay_side_pref(input.side_pref)));
+    }
+    let desired_dir = direction(input.goal, input.body.pos)?;
+    if desired_dir == SimVec2::ZERO {
+        return Ok((SimVec2::ZERO, decay_side_pref(input.side_pref)));
+    }
+    let desired_angle = angle_from(input.body.pos, input.goal);
+    let wall_horizon = (input.top_speed * HORIZON_WALL_SPEED_TICKS)
+        .max(input.policy.radius * HORIZON_WALL_RADIUS_FACTOR)
+        .max(HORIZON_WALL_MIN_LOOKAHEAD);
+    let body_horizon = wall_horizon.max(HORIZON_BODY_MIN_LOOKAHEAD);
+    let gap_cap = input.gap.saturating_add(HORIZON_GAP_OVERSHOOT);
+    let wall_lookahead = wall_horizon.min(gap_cap);
+    let body_lookahead = body_horizon.min(gap_cap);
+
+    scratch.intervals.clear();
+    scratch.wall_segments.clear();
+    let mut modifiers = BodyScanModifiers {
+        front_idle_ally: find_front_idle_ally(input, desired_angle)?,
+        ..BodyScanModifiers::default()
+    };
+    for other in input.neighbours {
+        if other.id != input.body.id {
+            cast_single_body_shadow(
+                input,
+                other,
+                body_lookahead,
+                desired_dir,
+                desired_angle,
+                &mut admits,
+                &mut modifiers,
+                &mut scratch.intervals,
+            )?;
+        }
+    }
+    maybe_cast_wall_shadows(input, pathfinder, desired_dir, wall_lookahead, scratch)?;
 
     let free_arcs = FreeArcList::subtract_intervals(&scratch.intervals, &mut scratch.arc_scratch);
     let mut budget = input.step_budget.min(input.gap);
     if modifiers.parting_throttle {
         budget *= SimScalar::HALF;
     }
-    let Some((chosen_angle, next_pref)) = free_arcs.closest_angle_with_margin(
+    let prev_heading = active_prev_heading(input)?;
+    let Some((raw_angle, next_pref)) = free_arcs.closest_angle_with_margin(
         desired_angle,
-        522,
+        HORIZON_CLEARANCE_MARGIN,
+        HORIZON_MAX_TURN,
         input.side_pref,
         modifiers.right_bias,
+        prev_heading,
     ) else {
-        let boxed = input.step_budget * SimScalar::from_i32(9) / SimScalar::from_i32(50);
+        if prev_heading.is_some() {
+            return Ok((SimVec2::ZERO, decay_side_pref(input.side_pref)));
+        }
+        let boxed = input.step_budget * HORIZON_BOXED_THROTTLE;
         let damped = budget.min(boxed);
         return Ok((
             checked_vec_scale(desired_dir, damped)?,
             decay_side_pref(input.side_pref),
         ));
     };
+    let Some(chosen_angle) = apply_heading_continuity(
+        input,
+        &free_arcs,
+        !scratch.wall_segments.is_empty(),
+        desired_angle,
+        prev_heading,
+        raw_angle,
+    ) else {
+        return Ok((SimVec2::ZERO, next_pref));
+    };
 
     let turn_abs = i32::from(desired_angle.diff(chosen_angle).unsigned_abs());
-    let turn_drop =
-        SimScalar::from_i32(turn_abs) * SimScalar::from_i32(9) / SimScalar::from_i32(25 * 32_768);
-    let cos_scale =
-        (SimScalar::ONE - turn_drop).max(SimScalar::from_i32(11) / SimScalar::from_i32(20));
+    let turn_drop = SimScalar::from_i32(turn_abs) * HORIZON_TURN_DROP_NUM / HORIZON_TURN_DROP_DEN;
+    let cos_scale = (SimScalar::ONE - turn_drop).max(HORIZON_TURN_MIN_SCALE);
     let final_speed = (budget * cos_scale).min(input.gap);
     let chosen_dir = SimVec2::new(chosen_angle.cos(), chosen_angle.sin());
     Ok((checked_vec_scale(chosen_dir, final_speed)?, next_pref))
@@ -466,6 +810,9 @@ mod tests {
                 melee_nudge: false,
                 neighbours: &[b_obs],
                 attacking_at_start: &[],
+                fresh_command_ids: &[],
+                prev_velocity: a_obs.velocity,
+                order_continuing: true,
                 side_pref: 0,
             },
             &mut pathfinder,
@@ -492,6 +839,9 @@ mod tests {
                 melee_nudge: false,
                 neighbours: &[a_obs],
                 attacking_at_start: &[],
+                fresh_command_ids: &[],
+                prev_velocity: b_obs.velocity,
+                order_continuing: true,
                 side_pref: 0,
             },
             &mut pathfinder,
@@ -555,6 +905,9 @@ mod tests {
                 melee_nudge: false,
                 neighbours: &[idle_ally],
                 attacking_at_start: &[],
+                fresh_command_ids: &[],
+                prev_velocity: SimVec2::ZERO,
+                order_continuing: false,
                 side_pref: 0,
             },
             &mut pathfinder,
@@ -590,6 +943,9 @@ mod tests {
                 melee_nudge: false,
                 neighbours: &[hold_ally],
                 attacking_at_start: &[],
+                fresh_command_ids: &[],
+                prev_velocity: SimVec2::ZERO,
+                order_continuing: false,
                 side_pref: 0,
             },
             &mut pathfinder,

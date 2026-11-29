@@ -100,3 +100,216 @@ pub(crate) const WALL_CONTACT_PASSES: usize = 3;
 /// predicate's rounding of the point down and of the radius up to that lattice cannot refuse a
 /// step along the wall (plan `2026-11-11-contact-and-missiles` D-3, R-3).
 pub(crate) const WALL_PROBE_SLACK: SimScalar = SimScalar::from_raw(1 << 18);
+
+// --- Unified SC2 Horizon (`MovementPipeline::Horizon`, plan `2026-11-28-unified-crowd-horizon`) ---
+
+/// Signed binary-angle deadzone (`~4.3°`) within which `side_pref` decays instead of latching.
+pub(crate) const HORIZON_SIDE_TURN_DEADZONE: u16 = 780;
+/// Full Q10 commitment magnitude of `MovementMemory::side_pref`.
+pub(crate) const HORIZON_SIDE_MAX: i16 = 1_024;
+/// Q10 binary-angle hysteresis weight per unit of `side_pref` (`30°` at full `1024` commitment).
+pub(crate) const HORIZON_SIDE_HYST_WEIGHT: i32 = 5_460;
+/// Numerator of the fraction (`7 / 20`) of a narrow free arc's span allowed as endpoint margin.
+pub(crate) const HORIZON_ARC_MARGIN_NUM: u32 = 7;
+/// Denominator of the fraction (`7 / 20`) of a narrow free arc's span allowed as endpoint margin.
+pub(crate) const HORIZON_ARC_MARGIN_DEN: u32 = 20;
+
+/// Maximum angular clearance margin (`~2.87°`) kept from blocked horizon shadow endpoints.
+pub(crate) const HORIZON_CLEARANCE_MARGIN: u16 = 522;
+/// Maximum deflection (`~160°`) accepted by local polar-horizon steering: admits wide `90°–155°`
+/// wraps round multi-unit `HoldPosition` barriers and firing ranks while rejecting `~180°`
+/// pure-backward corridor dead-ends (`E2-T5`).
+pub(crate) const HORIZON_MAX_TURN: u16 = 29_127;
+/// Heading-change knee (`~80°`) from previous tick's achieved step above which `horizon_step`
+/// penalizes sharp lateral side flips across V-pockets (`T1`).
+pub(crate) const HORIZON_CONTINUITY_KNEE: u16 = 14_564;
+/// Q10 binary-angle cost multiplier (`2x`) per binary unit above [`HORIZON_CONTINUITY_KNEE`].
+pub(crate) const HORIZON_CONTINUITY_WEIGHT: i32 = 2_048;
+/// Snap-back angle (`~95°`, leaving `25°` margin inside `M1`'s `120°` cone) from previous tick's
+/// velocity above which a continuing pursuit/open order settles for one tick (`T1`).
+pub(crate) const HORIZON_REVERSE_SETTLE_ANGLE: u16 = 17_292;
+/// Relaxed snap-back angle (`~113° < 120°`) when a non-pursuit march actively rounds a blocking
+/// terrain wall corner (`wall_contact_tests`).
+pub(crate) const HORIZON_WALL_CORNER_SETTLE_ANGLE: u16 = 20_570;
+/// Maximum angular offset (`~32°`) within which an unobstructed non-pursuit march eases back onto
+/// `desired_angle` after a neighbour contact deflection instead of snapping in one tick.
+pub(crate) const HORIZON_MARCH_RECOVERY_MAX_DIFF: u16 = 5_825;
+/// Per-tick angular recovery step (`~7.14° < 8°`) when easing back onto `desired_angle` on march.
+pub(crate) const HORIZON_MARCH_RECOVERY_RATE: u16 = 1_300;
+/// Maximum half-angle (`~86.8°`) of a single wall contact shadow on `S^1`.
+pub(crate) const HORIZON_WALL_MAX_HALF: u16 = 15_800;
+/// Minimum wall edge length, in world units, subdivided into interior horizon shadow samples.
+pub(crate) const HORIZON_WALL_SUBDIV_MIN_LEN: SimScalar = ratio(9, 20);
+/// Minimum reachable wall span, in world units, subdivided into interior horizon shadow samples.
+pub(crate) const HORIZON_WALL_SUBDIV_MIN_SPAN: SimScalar = ratio(1, 5);
+/// Interior sample subdivisions along a nearby blocking wall segment.
+pub(crate) const HORIZON_WALL_SUBDIV_STEPS: i32 = 8;
+
+/// Close pursuit target exemption shell beyond `r_a + r_b`, in world units.
+pub(crate) const HORIZON_CLOSE_TARGET_SHELL: SimScalar = ratio(3, 4);
+/// Heavy-mover forward parting shell factor (`23 / 20 = 1.15`).
+pub(crate) const HORIZON_HEAVY_SHELL_FACTOR: SimScalar = ratio(23, 20);
+/// Reduced shadow radius factor (`11 / 20 = 0.55`) for `D-δ` allies engaged on the same target.
+pub(crate) const HORIZON_SAME_TARGET_NUDGE_FACTOR: SimScalar = ratio(11, 20);
+/// Small clearance pad added to body shadow radii, in world units (`1 / 200 = 0.005`).
+pub(crate) const HORIZON_BODY_SHADOW_PAD: SimScalar = ratio(1, 200);
+/// Maximum half-angle (`90°`) of a single unpushable body shadow on `S^1`.
+pub(crate) const HORIZON_BODY_MAX_HALF: u16 = 16_384;
+/// Half-cone (`~30°`) within which a yielding `idle` friend directly ahead occludes a farther
+/// stationary body (`E2-T5` open-field press).
+pub(crate) const HORIZON_IDLE_OCCLUDER_CONE: u16 = 5_461;
+
+/// Minimum fraction (`1 / 5`) of top speed for a peer to count as actively moving in horizon scans.
+pub(crate) const HORIZON_MOVING_PEER_SPEED_FRAC: SimScalar = ratio(1, 5);
+/// Heading cosine above which a moving ally is co-moving (`7 / 20 = 0.35`).
+pub(crate) const HORIZON_COMOVING_COS: SimScalar = ratio(7, 20);
+/// Heading cosine below which a moving ally is oncoming or crossing (`3 / 20 = 0.15`).
+pub(crate) const HORIZON_ONCOMING_COS: SimScalar = ratio(3, 20);
+/// Distance multiple of `r_a + r_b` (`16 / 5 = 3.2`) within which oncoming rotary shadows apply.
+pub(crate) const HORIZON_ONCOMING_DIST_FACTOR: SimScalar = ratio(16, 5);
+/// Forward cone (`~56°`) within which oncoming peers cast rotary counterflow shadows.
+pub(crate) const HORIZON_ONCOMING_CONE: u16 = 10_200;
+/// Effective radius scale (`17 / 20 = 0.85`) for oncoming rotary counterflow shadows.
+pub(crate) const HORIZON_ROTARY_RADIUS_FACTOR: SimScalar = ratio(17, 20);
+/// Maximum half-angle (`~75.6°`) of an oncoming rotary shadow.
+pub(crate) const HORIZON_ROTARY_MAX_HALF: u16 = 13_762;
+/// Clockwise Q10 binary-angle cost bonus (`-10.3°`) encouraging right-hand counterflow lanes.
+pub(crate) const HORIZON_RIGHT_HAND_BIAS: i32 = -1_872 * 1_024;
+/// Forward cone (`~12°`) of the overlapping co-moving pursuit bumper (`< 22.5°` so radial 16-unit
+/// ambush rings `S22` are never deflected).
+pub(crate) const HORIZON_BUMPER_CONE: u16 = 2_184;
+/// Effective radius scale (`4 / 5 = 0.80`) of the overlapping co-moving pursuit bumper.
+pub(crate) const HORIZON_BUMPER_RADIUS_FACTOR: SimScalar = ratio(4, 5);
+/// Maximum half-angle (`~20°`) of the overlapping co-moving pursuit bumper.
+pub(crate) const HORIZON_BUMPER_MAX_HALF: u16 = 3_640;
+/// Distance shell (`11 / 20 = 0.55`) around slow pursuing peers while wrapping a ring.
+pub(crate) const HORIZON_SLOW_PEER_SHELL: SimScalar = ratio(11, 20);
+/// Effective radius scale (`19 / 25 = 0.76`) for slow pursuing peers while wrapping a ring.
+pub(crate) const HORIZON_SLOW_PEER_RADIUS_FACTOR: SimScalar = ratio(19, 25);
+/// Maximum half-angle (`~76.9°`) of a slow pursuing peer shadow.
+pub(crate) const HORIZON_SLOW_PEER_MAX_HALF: u16 = 14_000;
+
+/// Ticks of top speed (`18` ticks = `0.72` s) used for wall horizon lookahead.
+pub(crate) const HORIZON_WALL_SPEED_TICKS: SimScalar = SimScalar::from_raw(18 << 32);
+/// Radius multiple (`7 / 2 = 3.5`) floor for wall horizon lookahead.
+pub(crate) const HORIZON_WALL_RADIUS_FACTOR: SimScalar = ratio(7, 2);
+/// Absolute floor (`17 / 10 = 1.7` world units) for wall horizon lookahead.
+pub(crate) const HORIZON_WALL_MIN_LOOKAHEAD: SimScalar = ratio(17, 10);
+/// Minimum body horizon lookahead (`18 / 5 = 3.6` world units).
+pub(crate) const HORIZON_BODY_MIN_LOOKAHEAD: SimScalar = ratio(18, 5);
+/// Overshoot slack (`1 / 4 = 0.25` world units) added to `gap` when capping horizon lookahead.
+pub(crate) const HORIZON_GAP_OVERSHOOT: SimScalar = ratio(1, 4);
+/// Step throttle (`9 / 50 = 0.18`) when 360° boxed or blocked across the forward hemisphere.
+pub(crate) const HORIZON_BOXED_THROTTLE: SimScalar = ratio(9, 50);
+/// Turn-angle speed drop numerator (`9 / 25 = 0.36` over `180°`).
+pub(crate) const HORIZON_TURN_DROP_NUM: SimScalar = SimScalar::from_raw(9 << 32);
+/// Turn-angle speed drop denominator (`25 * 32_768`).
+pub(crate) const HORIZON_TURN_DROP_DEN: SimScalar = SimScalar::from_raw((25 * 32_768) << 32);
+/// Minimum turn-angle speed factor (`11 / 20 = 0.55`).
+pub(crate) const HORIZON_TURN_MIN_SCALE: SimScalar = ratio(11, 20);
+
+/// Maximum visible enemy candidates evaluated per `AttackOrigin::Acquired` tick (`frontier.rs`).
+pub(crate) const FRONTIER_MAX_CANDIDATES: usize = 8;
+/// Open-ring binary units below which pocket-occlusion penalty ramps up (`~22%` of `65_536`).
+pub(crate) const FRONTIER_POCKET_OPEN_UNITS: u32 = 14_418;
+/// Evenly spaced terrain samples round a ground engagement ring.
+pub(crate) const FRONTIER_TERRAIN_SAMPLES: u32 = 24;
+/// Half-width in binary units of one blocked terrain ring sample (`> 65_536 / 48`).
+pub(crate) const FRONTIER_TERRAIN_SAMPLE_HALF: u16 = 1_900;
+/// Engagement-band threshold (`5 / 4 = 1.25`) separating tight melee margin from ranged margin.
+pub(crate) const FRONTIER_RANGED_BAND_CUTOFF: SimScalar = ratio(5, 4);
+/// Ranged engagement-ring safety margin inside `band.max` (`1 / 50 = 0.02`).
+pub(crate) const FRONTIER_RANGED_RING_MARGIN: SimScalar = ratio(1, 50);
+/// Melee engagement-ring safety margin inside `band.max` (`3 / 50 = 0.06`).
+pub(crate) const FRONTIER_MELEE_RING_MARGIN: SimScalar = ratio(3, 50);
+/// Minimum clearance above ` band.min ` (`1 / 25 = 0.04`).
+pub(crate) const FRONTIER_MIN_RANGE_MARGIN: SimScalar = ratio(1, 25);
+/// Weapon reach cutoff (`11 / 20 = 0.55` world units) classifying a pursuit as melee.
+pub(crate) const FRONTIER_MELEE_REACH_CUTOFF: SimScalar = ratio(11, 20);
+/// Target velocity floor (`1 / 50 = 0.02` world units/tick) below which lead prediction is skipped.
+pub(crate) const FRONTIER_LEAD_DRIFT_FLOOR: SimScalar = ratio(1, 50);
+/// Maximum raw pursuit lead horizon (`9` ticks) before damping.
+pub(crate) const FRONTIER_LEAD_MAX_TICKS: SimScalar = SimScalar::from_raw(9 << 32);
+/// Lead damping factor (`13 / 20 = 0.65`) preventing overshoot when target turns.
+pub(crate) const FRONTIER_LEAD_DAMPING: SimScalar = ratio(13, 20);
+/// Radial slack (`2 / 25 = 0.08`) for ahead-tie ordering on an engagement ring.
+pub(crate) const FRONTIER_AHEAD_SLACK: SimScalar = ratio(2, 25);
+/// Outer melee ring shadow cutoff (`41 / 50 = 0.82`) of `r_actor + r_other` (`S22`).
+pub(crate) const FRONTIER_MELEE_OUTER_FACTOR: SimScalar = ratio(41, 50);
+/// Outer ranged ring shadow margin (`7 / 20 = 0.35` world units) beyond `r_actor + r_other`.
+pub(crate) const FRONTIER_RANGED_OUTER_MARGIN: SimScalar = ratio(7, 20);
+/// Inner ring shadow cutoff (`3 / 5 = 0.60` world units) inside `r_eng`.
+pub(crate) const FRONTIER_INNER_RING_CUTOFF: SimScalar = ratio(3, 5);
+/// Melee `D-δ` sliding ring chord factor (`29 / 50 = 0.58` of `r_actor + r_other`) on medium/large
+/// targets (`r_eng >= (4 / 3) * (r_actor + r_other)`), matching surround capacity (`S22`).
+pub(crate) const FRONTIER_MELEE_PACK_FACTOR: SimScalar = ratio(29, 50);
+/// Minimum `r_eng / (r_actor + r_other)` ratio (`4 / 3`) for sliding melee chord packing; smaller
+/// single-unit rings (`r_eng < (4 / 3) * r_sum`) use `1.0 * r_sum` so 8 discs do not form a
+/// self-wedging octagon arch outside `band.max`.
+pub(crate) const FRONTIER_MELEE_SLIDE_RING_RATIO: SimScalar = ratio(4, 3);
+/// Endpoint margin (`260` binary units, `~1.4°`) inside free engagement-ring arcs.
+pub(crate) const FRONTIER_ARC_ENDPOINT_MARGIN: u32 = 260;
+/// Standby ring extra offset (`1 / 2 = 0.5` world units) beyond `r_eng + 2 * r_actor`.
+pub(crate) const FRONTIER_STANDBY_OFFSET: SimScalar = ratio(1, 2);
+/// Penalty (`60` world units) added to full-ring standby evaluations so open targets always win.
+pub(crate) const FRONTIER_STANDBY_PENALTY: SimScalar = SimScalar::from_raw(60 << 32);
+/// Current-target stickiness bonus (`9 / 20 = 0.45` world units) preventing retarget ping-pong.
+pub(crate) const FRONTIER_STICKINESS_BONUS: SimScalar = ratio(9, 20);
+/// Kept-slot stickiness bonus (`7 / 10 = 0.70` world units) within [`FRONTIER_KEPT_SLOT_TOL`].
+pub(crate) const FRONTIER_KEPT_SLOT_BONUS: SimScalar = ratio(7, 10);
+/// Angular tolerance (`3_640` binary units, `~20°`) matching `kept_slot` as ring shadows shift.
+pub(crate) const FRONTIER_KEPT_SLOT_TOL: u16 = 3_640;
+/// Score penalty (`5 / 2 = 2.5` world units) when a ring candidate reverses previous tick's walk.
+pub(crate) const FRONTIER_REVERSE_VEL_PENALTY: SimScalar = ratio(5, 2);
+/// Direct-distance weight (`3 / 5 = 0.60`) in frontier candidate scoring.
+pub(crate) const FRONTIER_DIRECT_DIST_WEIGHT: SimScalar = ratio(3, 5);
+/// Binary-angle-to-radian divisor (`65_536 / (2 * pi) ≈ 10_430`).
+pub(crate) const FRONTIER_RAD_DIVISOR: SimScalar = SimScalar::from_raw(10_430 << 32);
+/// Terrain-blocked chord penalty (`6` world units) in frontier candidate scoring.
+pub(crate) const FRONTIER_TERRAIN_CHORD_PENALTY: SimScalar = SimScalar::from_raw(6 << 32);
+/// Pocket-spike occlusion threshold (`26 / 5 = 5.2` world units) on `Acquired` melee targets.
+pub(crate) const FRONTIER_POCKET_SPIKE_THRESHOLD: SimScalar = ratio(26, 5);
+/// Pocket-spike score penalty (`18` world units) encouraging spillover out of choked pockets.
+pub(crate) const FRONTIER_POCKET_SPIKE_PENALTY: SimScalar = SimScalar::from_raw(18 << 32);
+/// Chord-corridor half-width factor (`9 / 10 = 0.90`) of `r_actor + r_other`.
+pub(crate) const FRONTIER_CHORD_WIDTH_FACTOR: SimScalar = ratio(9, 10);
+/// Target-body chord occlusion weight (`13 / 5 = 2.6`).
+pub(crate) const FRONTIER_CHORD_TARGET_WEIGHT: SimScalar = ratio(13, 5);
+/// Non-target unpushable chord occlusion weight (`11 / 5 = 2.2`).
+pub(crate) const FRONTIER_CHORD_BLOCKER_WEIGHT: SimScalar = ratio(11, 5);
+/// Base penetration offset (`9 / 20 = 0.45`) in chord occlusion cost.
+pub(crate) const FRONTIER_CHORD_BASE_PEN: SimScalar = ratio(9, 20);
+/// Minimum turn (`6_900` binary units, `~38°`) before melee outer-skirt tangent aim activates.
+pub(crate) const FRONTIER_SKIRT_MIN_TURN: u16 = 6_900;
+/// Maximum per-tick angular lead (`10_800` binary units, `~59°`) of melee outer-skirt aim.
+pub(crate) const FRONTIER_SKIRT_MAX_STEP: u16 = 10_800;
+/// Maximum distance beyond `r_eng` (`16 / 5 = 3.2` world units) for melee outer-skirt aim.
+pub(crate) const FRONTIER_SKIRT_MAX_GAP: SimScalar = ratio(16, 5);
+/// Outer skirt radius offset factor (`33 / 20 = 1.65`) of `r_actor`.
+pub(crate) const FRONTIER_SKIRT_RADIUS_FACTOR: SimScalar = ratio(33, 20);
+
+/// Default C-3' adaptive crowd iteration ceiling under `Horizon` when `crowd_iterations == iterations`.
+pub(crate) const SOLVER_HORIZON_CROWD_ITERATIONS: u16 = 96;
+/// C-3' crowd iteration ceiling when a large (`>= 64`) crowd is already pinched against walls.
+pub(crate) const SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS: u16 = 22;
+/// Initial Jacobi iterations applying perpendicular lateral lane-parting impulses.
+pub(crate) const SOLVER_LATERAL_PARTING_ITERATIONS: u16 = 6;
+/// Heavy-vs-light friendly push shares (`8` vs `92` parts of `100`).
+pub(crate) const SOLVER_HEAVY_PUSHER_SHARE: i128 = 8;
+/// Yielding share (`92` parts of `100`) of a lower-priority friendly body.
+pub(crate) const SOLVER_LIGHT_YIELDER_SHARE: i128 = 92;
+/// Yielding share (`98` parts of `100`) of an `idle_standing` ally parted by a moving friend.
+pub(crate) const SOLVER_IDLE_YIELDER_SHARE: i128 = 98;
+/// Residual share (`2` parts of `100`) kept on a moving friend against an `idle_standing` ally so
+/// two crossing movers sandwiching one idle friend still separate cleanly (`cross`).
+pub(crate) const SOLVER_MOVER_IDLE_SHARE: i128 = 2;
+/// Lateral parting dead-centre tie threshold (`1 / 1000` world units).
+pub(crate) const SOLVER_LATERAL_TIE_EPS: SimScalar = ratio(1, 1_000);
+/// Per-iteration lateral parting impulse cap (`11 / 200 = 0.055` world units).
+pub(crate) const SOLVER_LATERAL_IMPULSE_CAP: SimScalar = ratio(11, 200);
+/// Lateral parting overlap gain (`19 / 20 = 0.95`).
+pub(crate) const SOLVER_LATERAL_OVERLAP_GAIN: SimScalar = ratio(19, 20);
+/// Per-iteration body displacement cap (`9 / 20 = 0.45` of collision radius).
+pub(crate) const SOLVER_STEP_RADIUS_CAP: SimScalar = ratio(9, 20);
+/// Anti-tunneling centre-distance ratio (`7 / 20 = 0.35`) below which Sub-Pass B reads `start`.
+pub(crate) const SOLVER_ANTITUNNEL_RATIO: SimScalar = ratio(7, 20);

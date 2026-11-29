@@ -1,5 +1,5 @@
 //! Open-arc engagement frontier, moving-target velocity lead, and spillover retargeting
-//! (`MovementPipeline::Horizon`, plan `docs/plans/2026-11-28-unified-crowd-horizon.md` WP2).
+//! (`MovementPipeline::Horizon`, plan `docs/plans/2026-11-28-unified-crowd-horizon.md` WP2 & WP7).
 //!
 //! # Responsibility
 //! Computes where an out-of-range pursuer aims on the engagement frontier this tick:
@@ -8,8 +8,9 @@
 //! - [`SimWorld::frontier_aim`]: evaluates open engagement-ring arcs around a predicted moving
 //!   target centre, filtering outer melee standby rows (`S22`), exempting lower-priority friendly
 //!   bodies for heavy pushers (`S11`), preserving `AttackOrigin::Explicit` focus-fire snipes
-//!   (`S14`), and spilling `AttackOrigin::Acquired` chases from saturated/occluded vanguard
-//!   enemies onto adjacent open enemies within scan and leash range (`S02`, `S09`, `S20`, `B-192`).
+//!   (`S14`), halting queued rear ranks behind full rings (`T1`), and spilling
+//!   `AttackOrigin::Acquired` chases from saturated/occluded vanguard enemies onto adjacent open
+//!   enemies within scan and leash range (`S02`, `S09`, `S20`, `B-192`).
 //!
 //! # How it fits
 //! [`SimWorld::prepare_pursuit`] invokes [`SimWorld::frontier_aim`] once per out-of-range chase
@@ -25,36 +26,94 @@
 //!   `(threat, attack_target_priority, primary)` rank within `AcquireLeashRadius`.
 
 use super::concave::{
-    blocking_interval, slot_point, ArcInterval, FreeArcList, FULL_TURN, HALF_TURN,
+    blocking_interval, slot_point, wrap_binary_angle, ArcInterval, FreeArcList, FULL_TURN,
+    HALF_TURN,
 };
 use super::contact::{contact_request, probe_permits};
 use super::locomotion::{on_connected_ground, MotionEntry};
 use super::math::{
-    asin_half_angle, checked_dot, checked_vec_add, checked_vec_scale, checked_vec_sub, distance,
-    squared_distance, within_distance,
+    asin_half_angle, checked_dot, checked_vec_add, checked_vec_scale, checked_vec_sub, direction,
+    distance, squared_distance, within_distance,
 };
-use super::ring::angle_from;
+use super::ring::{angle_from, disc_sweeps, RingWalk};
+use super::tuning::{
+    FRONTIER_AHEAD_SLACK, FRONTIER_ARC_ENDPOINT_MARGIN, FRONTIER_CHORD_BASE_PEN,
+    FRONTIER_CHORD_BLOCKER_WEIGHT, FRONTIER_CHORD_TARGET_WEIGHT, FRONTIER_CHORD_WIDTH_FACTOR,
+    FRONTIER_DIRECT_DIST_WEIGHT, FRONTIER_INNER_RING_CUTOFF, FRONTIER_KEPT_SLOT_BONUS,
+    FRONTIER_KEPT_SLOT_TOL, FRONTIER_LEAD_DAMPING, FRONTIER_LEAD_DRIFT_FLOOR,
+    FRONTIER_LEAD_MAX_TICKS, FRONTIER_MAX_CANDIDATES, FRONTIER_MELEE_OUTER_FACTOR,
+    FRONTIER_MELEE_PACK_FACTOR, FRONTIER_MELEE_REACH_CUTOFF, FRONTIER_MELEE_RING_MARGIN,
+    FRONTIER_MELEE_SLIDE_RING_RATIO, FRONTIER_MIN_RANGE_MARGIN, FRONTIER_POCKET_OPEN_UNITS,
+    FRONTIER_POCKET_SPIKE_PENALTY, FRONTIER_POCKET_SPIKE_THRESHOLD, FRONTIER_RAD_DIVISOR,
+    FRONTIER_RANGED_BAND_CUTOFF, FRONTIER_RANGED_OUTER_MARGIN, FRONTIER_RANGED_RING_MARGIN,
+    FRONTIER_REVERSE_VEL_PENALTY, FRONTIER_SKIRT_MAX_GAP, FRONTIER_SKIRT_MAX_STEP,
+    FRONTIER_SKIRT_MIN_TURN, FRONTIER_SKIRT_RADIUS_FACTOR, FRONTIER_STANDBY_OFFSET,
+    FRONTIER_STANDBY_PENALTY, FRONTIER_STICKINESS_BONUS, FRONTIER_TERRAIN_CHORD_PENALTY,
+    FRONTIER_TERRAIN_SAMPLES, FRONTIER_TERRAIN_SAMPLE_HALF, HORIZON_ARC_MARGIN_DEN,
+    HORIZON_ARC_MARGIN_NUM,
+};
 use super::{AttackBand, MotionPolicy, MovementInvariant, MovementLayer, MovementMathError};
 use crate::combat::is_threat_to;
 use crate::steering::SteeringObstacle;
 use crate::SimWorld;
 use sim_map::{Pathfinder, SimMap};
-use sim_types::{AttackOrigin, EntityId, PlayerId, SimAngle, SimScalar, SimVec2};
-
-/// Maximum number of visible enemy candidates evaluated per `AttackOrigin::Acquired` tick.
-const MAX_SPILLOVER_CANDIDATES: usize = 8;
-
-/// Open-ring binary units below which pocket-occlusion penalty ramps up (`~22%` of `65_536`).
-const POCKET_OPEN_THRESHOLD: u32 = 14_418;
-
-/// Number of evenly spaced terrain samples round a ground engagement ring.
-const TERRAIN_RING_SAMPLES: u32 = 24;
-
-/// Half-width in binary units of one blocked terrain ring sample (`> 65_536 / 48` so neighbours merge).
-const TERRAIN_SAMPLE_HALF: u16 = 1_900;
+use sim_types::{AttackOrigin, CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2};
 
 /// Acquisition priority tuple `(is_threat, attack_target_priority, primary_weapon_reaches)`.
 type TargetRank = (bool, u8, bool);
+
+/// Key identifying one per-tick cached target engagement ring in `MovementWorkspace`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FrontierRingKey {
+    target_id: EntityId,
+    pred: SimVec2,
+    r_eng: SimScalar,
+    actor_r: SimScalar,
+    terrain_r: SimScalar,
+    layer: MovementLayer,
+    class: CollisionClass,
+    owner: PlayerId,
+    is_melee: bool,
+    ground: bool,
+}
+
+/// Cached spans of body and terrain shadow intervals for one [`FrontierRingKey`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FrontierRingCacheEntry {
+    key: FrontierRingKey,
+    body_span: (usize, usize),
+    terrain_span: (usize, usize),
+    terrain_fault: Option<MovementMathError>,
+}
+
+/// Precomputed body ring shadow stored in `MovementWorkspace::frontier_ring_bodies`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum CachedRingBody {
+    /// Enemy blocker casting an unconditional shadow on the engagement ring.
+    Enemy {
+        /// Blocker entity id.
+        id: EntityId,
+        /// Blocked angular interval on `S^1`.
+        interval: ArcInterval,
+    },
+    /// Friendly blocker filtered per chaser by `(push_priority, actor_dist, actor_id)`.
+    Ally {
+        /// Blocker entity id.
+        id: EntityId,
+        /// Blocker's push priority.
+        prio: u8,
+        /// Whether blocker was anchored at tick start.
+        anchored: bool,
+        /// Whether blocker holds ground unconditionally (`HoldPosition` / immobile).
+        holds_ground: bool,
+        /// Distance from blocker to `spec.pred`, world units.
+        d_ek: SimScalar,
+        /// Blocked angular interval on `S^1`.
+        interval: ArcInterval,
+    },
+    /// Arithmetic fault recorded in deterministic grid order.
+    Fault(MovementMathError),
+}
 
 /// Whether `other` holds its ground unconditionally (`HoldPosition`, immobile, or `unpushable`),
 /// read from the tick-start snapshot (`anchored` minus `attacking_at_start`).
@@ -110,7 +169,8 @@ pub(crate) enum FrontierAim {
         /// Remembered point on the engagement ring (`MovementMemory::slot`).
         ring_point: SimVec2,
     },
-    /// Every reachable candidate's ring is saturated and the pursuer is already at standby depth.
+    /// Every reachable candidate's ring is saturated and the pursuer is at standby or behind a
+    /// standing ally queue.
     Stand {
         /// Retained enemy target.
         target: EntityId,
@@ -134,6 +194,8 @@ pub(crate) struct FrontierQuery {
     pub leash: Option<(SimVec2, SimScalar)>,
     /// Optional remembered ring slot from the previous tick.
     pub kept_slot: Option<(EntityId, SimVec2)>,
+    /// Pursuer's tick-start achieved velocity, in world units per tick (`T1` continuity).
+    pub prev_velocity: SimVec2,
     /// Lateral preference from `MovementMemory::side_pref` (`[-1024, 1024]`).
     pub side_pref: i16,
 }
@@ -150,14 +212,49 @@ struct TargetSpec {
 }
 
 #[derive(Clone, Copy)]
+enum EvalKind {
+    Open {
+        straight: bool,
+        unoccluded_direct: bool,
+    },
+    Standby {
+        straight: bool,
+        stand_now: bool,
+    },
+}
+
+#[derive(Clone, Copy)]
 struct EvaluatedTarget {
     id: EntityId,
     aim_point: SimVec2,
     ring_point: SimVec2,
-    straight: bool,
-    open: bool,
-    stand_now: bool,
+    kind: EvalKind,
     score_raw: i128,
+}
+
+impl EvaluatedTarget {
+    const fn is_open(self) -> bool {
+        matches!(self.kind, EvalKind::Open { .. })
+    }
+
+    const fn is_unoccluded_direct(self) -> bool {
+        matches!(
+            self.kind,
+            EvalKind::Open {
+                unoccluded_direct: true,
+                ..
+            }
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FrontierTables<'a> {
+    map: &'a SimMap,
+    grid: &'a super::grid::BodyGrid,
+    obstacles: &'a [SteeringObstacle],
+    largest_radius: SimScalar,
+    attacking_at_start: &'a [(EntityId, AttackBand)],
 }
 
 /// Whether `policy`'s terrain disc fits at `point`.
@@ -183,27 +280,31 @@ fn engagement_ring_radius(
     target_radius: SimScalar,
     band_min: i128,
     band_max: i128,
-) -> SimScalar {
-    let max_s = SimScalar::from_raw(i64::try_from(band_max).unwrap_or(i64::MAX));
-    let min_s = SimScalar::from_raw(i64::try_from(band_min).unwrap_or(0));
-    let margin = if max_s >= SimScalar::from_i32(5) / SimScalar::from_i32(4) {
-        SimScalar::ONE / 50
+) -> Result<SimScalar, MovementMathError> {
+    let max_s = SimScalar::from_raw(
+        i64::try_from(band_max).map_err(|_| MovementMathError::Unrepresentable)?,
+    );
+    let min_s = SimScalar::from_raw(
+        i64::try_from(band_min.max(0)).map_err(|_| MovementMathError::Unrepresentable)?,
+    );
+    let margin = if max_s >= FRONTIER_RANGED_BAND_CUTOFF {
+        FRONTIER_RANGED_RING_MARGIN
     } else {
-        SimScalar::from_i32(3) / SimScalar::from_i32(50)
+        FRONTIER_MELEE_RING_MARGIN
     };
     let touch_floor = actor_radius
         .saturating_add(target_radius)
-        .saturating_add(SimScalar::ONE / 50);
+        .saturating_add(FRONTIER_RANGED_RING_MARGIN);
     let min_floor = if band_min > 0 {
-        min_s.saturating_add(SimScalar::ONE / 25)
+        min_s.saturating_add(FRONTIER_MIN_RANGE_MARGIN)
     } else {
         SimScalar::ZERO
     };
-    max_s
+    Ok(max_s
         .saturating_sub(margin)
         .max(touch_floor)
         .max(min_floor)
-        .min(max_s)
+        .min(max_s))
 }
 
 /// Predicts a moving target's near-term centre, validated by [`probe_permits`] so lead prediction
@@ -215,35 +316,95 @@ fn predicted_target_center(
     (target_pos, target_vel): (SimVec2, SimVec2),
     target_policy: MotionPolicy,
     r_eng: SimScalar,
-) -> SimVec2 {
-    let drift_floor = SimScalar::ONE / 50;
+) -> Result<SimVec2, MovementMathError> {
     if actor_speed <= SimScalar::ZERO
-        || within_distance(target_vel, SimVec2::ZERO, i128::from(drift_floor.raw()))
+        || within_distance(
+            target_vel,
+            SimVec2::ZERO,
+            i128::from(FRONTIER_LEAD_DRIFT_FLOOR.raw()),
+        )
     {
-        return target_pos;
+        return Ok(target_pos);
     }
-    let Ok(sep) = distance(actor_pos, target_pos) else {
-        return target_pos;
+    let sep = distance(actor_pos, target_pos)?;
+    if sep <= SimScalar::EPSILON {
+        return Ok(target_pos);
+    }
+    let u = direction(target_pos, actor_pos)?;
+    let rad_v = checked_dot(target_vel, u)?;
+    let eff_vel = if rad_v < SimScalar::ZERO {
+        if r_eng >= FRONTIER_RANGED_BAND_CUTOFF {
+            return Ok(target_pos);
+        }
+        checked_vec_sub(target_vel, checked_vec_scale(u, rad_v)?)?
+    } else {
+        target_vel
     };
+    if within_distance(
+        eff_vel,
+        SimVec2::ZERO,
+        i128::from(FRONTIER_LEAD_DRIFT_FLOOR.raw()),
+    ) {
+        return Ok(target_pos);
+    }
     let gap = sep.saturating_sub(r_eng).max(SimScalar::ZERO);
-    let ticks = (gap / actor_speed).clamp(SimScalar::ZERO, SimScalar::from_i32(9))
-        * SimScalar::from_i32(13)
-        / SimScalar::from_i32(20);
-    let Ok(offset) = checked_vec_scale(target_vel, ticks) else {
-        return target_pos;
-    };
-    let Ok(pred) = checked_vec_add(target_pos, offset) else {
-        return target_pos;
-    };
+    let ticks =
+        (gap / actor_speed).clamp(SimScalar::ZERO, FRONTIER_LEAD_MAX_TICKS) * FRONTIER_LEAD_DAMPING;
+    let offset = checked_vec_scale(eff_vel, ticks)?;
+    let pred = checked_vec_add(target_pos, offset)?;
     if !target_policy.contains(map, pred) {
-        return target_pos;
+        return Ok(target_pos);
     }
     if target_policy.layer == MovementLayer::Ground
         && !probe_permits(map, pathfinder, target_policy, target_pos, pred)
     {
-        return target_pos;
+        return Ok(target_pos);
     }
-    pred
+    Ok(pred)
+}
+
+/// Computes the ring shadow interval of a friendly `body` on `spec.r_eng`, if within radial band.
+fn compute_ally_ring_interval(
+    spec: &TargetSpec,
+    actor_r: SimScalar,
+    body: &SteeringObstacle,
+    d_ek: SimScalar,
+) -> Result<Option<ArcInterval>, MovementMathError> {
+    let r_sum = actor_r.saturating_add(body.radius);
+    let radial_off = d_ek - spec.r_eng;
+    let outer_lim = if spec.is_melee {
+        r_sum * FRONTIER_MELEE_OUTER_FACTOR
+    } else {
+        r_sum.saturating_add(FRONTIER_RANGED_OUTER_MARGIN)
+    };
+    let inner_lim = if spec.is_melee {
+        FRONTIER_INNER_RING_CUTOFF
+    } else {
+        r_sum.saturating_add(FRONTIER_RANGED_OUTER_MARGIN)
+    };
+    if radial_off < -inner_lim || radial_off > outer_lim {
+        return Ok(None);
+    }
+    if spec.is_melee && spec.r_eng < r_sum * SimScalar::from_i32(2) {
+        let centre = angle_from(spec.pred, body.pos);
+        let eff_chord = if spec.r_eng >= r_sum * FRONTIER_MELEE_SLIDE_RING_RATIO {
+            r_sum * FRONTIER_MELEE_PACK_FACTOR
+        } else {
+            r_sum
+        };
+        let half_chord =
+            asin_half_angle(eff_chord, spec.r_eng.saturating_mul(SimScalar::from_i32(2)))?;
+        let half = half_chord.saturating_mul(2).min(HALF_TURN);
+        Ok(Some(ArcInterval { centre, half }))
+    } else {
+        blocking_interval(
+            spec.pred,
+            spec.r_eng,
+            actor_r.saturating_add(FRONTIER_RANGED_RING_MARGIN),
+            body.pos,
+            body.radius,
+        )
+    }
 }
 
 /// Appends the ring shadow cast by `body` onto `spec.r_eng` around `spec.pred`, if any.
@@ -269,12 +430,11 @@ fn push_body_ring_shadow(
     if policy.layer == MovementLayer::Ground && !on_connected_ground(map, ref_pt, body.pos) {
         return Ok(());
     }
-    let ring_pad = SimScalar::ONE / 50;
     if body.owner != query.owner {
         if let Some(iv) = blocking_interval(
             spec.pred,
             spec.r_eng,
-            actor_r.saturating_add(ring_pad),
+            actor_r.saturating_add(FRONTIER_RANGED_RING_MARGIN),
             body.pos,
             body.radius,
         )? {
@@ -288,54 +448,51 @@ fn push_body_ring_shadow(
         return Ok(());
     }
     let d_ek = distance(body.pos, spec.pred)?;
-    let slack_eps = SimScalar::from_i32(2) / SimScalar::from_i32(25);
     let fixed = is_unpushable_by_obstacle(
         body,
         attacking_at_start,
         query.owner,
         query.entry.push_priority,
     );
-    let ahead = d_ek.saturating_add(slack_eps) < actor_dist
-        || ((d_ek - actor_dist).abs() <= slack_eps && body.id < query.entry.id);
+    let ahead = d_ek.saturating_add(FRONTIER_AHEAD_SLACK) < actor_dist
+        || ((d_ek - actor_dist).abs() <= FRONTIER_AHEAD_SLACK && body.id < query.entry.id);
     if !(fixed || ahead) {
         return Ok(());
     }
-    let r_sum = actor_r.saturating_add(body.radius);
-    let radial_off = d_ek - spec.r_eng;
-    let outer_lim = if spec.is_melee {
-        r_sum * SimScalar::from_i32(41) / SimScalar::from_i32(50)
-    } else {
-        r_sum.saturating_add(SimScalar::from_i32(7) / SimScalar::from_i32(20))
-    };
-    if radial_off < -(SimScalar::from_i32(3) / SimScalar::from_i32(5)) || radial_off > outer_lim {
-        return Ok(());
-    }
-    if spec.is_melee {
-        let centre = angle_from(spec.pred, body.pos);
-        let eff_chord = if spec.r_eng >= r_sum * SimScalar::from_i32(3) / SimScalar::from_i32(2) {
-            r_sum * SimScalar::from_i32(17) / SimScalar::from_i32(20)
-        } else {
-            r_sum
-        };
-        let half_chord =
-            asin_half_angle(eff_chord, spec.r_eng.saturating_mul(SimScalar::from_i32(2)));
-        let half = u16::try_from((2 * u32::from(half_chord)).min(u32::from(HALF_TURN)))
-            .unwrap_or(HALF_TURN);
-        intervals.push(ArcInterval { centre, half });
-    } else if let Some(iv) = blocking_interval(
-        spec.pred,
-        spec.r_eng,
-        actor_r.saturating_add(ring_pad),
-        body.pos,
-        body.radius,
-    )? {
+    if let Some(iv) = compute_ally_ring_interval(spec, actor_r, body, d_ek)? {
         intervals.push(iv);
     }
     Ok(())
 }
 
-/// Computes open engagement-ring arcs around `spec.pred`, filtering outer melee standby rows
-/// (`S22`) and exempting lower-priority non-holding allies (`S11`).
+/// Appends blocked terrain sample intervals round `spec.pred` for ground pursuers.
+fn append_terrain_ring_samples(
+    map: &SimMap,
+    pathfinder: &mut Pathfinder,
+    policy: MotionPolicy,
+    spec: &TargetSpec,
+    ref_pt: SimVec2,
+    intervals: &mut Vec<ArcInterval>,
+) -> Result<(), MovementMathError> {
+    if policy.layer != MovementLayer::Ground {
+        return Ok(());
+    }
+    for s in 0..FRONTIER_TERRAIN_SAMPLES {
+        let raw = (s * FULL_TURN + FULL_TURN / 2) / FRONTIER_TERRAIN_SAMPLES;
+        let ang = wrap_binary_angle(raw);
+        let pt = slot_point(spec.pred, spec.r_eng, ang)?;
+        let disconnected = spec.is_melee && spec.ground && !on_connected_ground(map, ref_pt, pt);
+        if disconnected || !disc_fits_at(map, pathfinder, policy, pt) {
+            intervals.push(ArcInterval {
+                centre: ang,
+                half: FRONTIER_TERRAIN_SAMPLE_HALF,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Computes open engagement-ring arcs around `spec.pred` directly without consulting the cache.
 #[expect(
     clippy::too_many_arguments,
     reason = "borrows disjoint map, pathfinder, grid, obstacle, and scratch slices without cloning"
@@ -380,36 +537,13 @@ fn compute_open_engagement_arcs(
     if let Some(err) = fault {
         return Err(err);
     }
-    if policy.layer == MovementLayer::Ground {
-        let ref_pt = if spec.foundation {
-            query.position
-        } else {
-            spec.pred
-        };
-        for s in 0..TERRAIN_RING_SAMPLES {
-            let raw = (s * FULL_TURN + FULL_TURN / 2) / TERRAIN_RING_SAMPLES;
-            let ang = SimAngle::from_raw(u16::try_from(raw & 0xFFFF).unwrap_or(0));
-            let pt = slot_point(spec.pred, spec.r_eng, ang)?;
-            let disconnected =
-                spec.is_melee && spec.ground && !on_connected_ground(map, ref_pt, pt);
-            if disconnected || !disc_fits_at(map, pathfinder, policy, pt) {
-                intervals.push(ArcInterval {
-                    centre: ang,
-                    half: TERRAIN_SAMPLE_HALF,
-                });
-            }
-        }
-    }
+    let ref_pt = if spec.foundation {
+        query.position
+    } else {
+        spec.pred
+    };
+    append_terrain_ring_samples(map, pathfinder, policy, spec, ref_pt, intervals)?;
     Ok(FreeArcList::subtract_intervals(intervals, arc_scratch))
-}
-
-#[derive(Clone, Copy)]
-struct FrontierTables<'a> {
-    map: &'a SimMap,
-    grid: &'a super::grid::BodyGrid,
-    obstacles: &'a [SteeringObstacle],
-    largest_radius: SimScalar,
-    attacking_at_start: &'a [(EntityId, AttackBand)],
 }
 
 /// Occlusion cost in world units of unpushable bodies along the straight chord `[actor_pos, ring_pt]`.
@@ -437,15 +571,14 @@ fn chord_occlusion_cost(
         seg_len * SimScalar::HALF + query.entry.policy.radius + largest_radius + SimScalar::HALF;
     let margin_end = seg_len / SimScalar::from_i32(25);
     let mut cost = SimScalar::ZERO;
+    let mut fault: Option<MovementMathError> = None;
 
     grid.for_each_near(mid, span, |idx| {
-        let other = &obstacles[idx];
-        if other.id == query.entry.id {
+        if fault.is_some() {
             return;
         }
-        if query.entry.policy.layer == MovementLayer::Ground
-            && !on_connected_ground(map, query.position, other.pos)
-        {
+        let other = &obstacles[idx];
+        if other.id == query.entry.id {
             return;
         }
         if !is_unpushable_by_obstacle(
@@ -456,37 +589,42 @@ fn chord_occlusion_cost(
         ) {
             return;
         }
-        let Ok(rel) = checked_vec_sub(other.pos, query.position) else {
-            return;
-        };
-        let Ok(along) = checked_dot(rel, dir) else {
-            return;
-        };
-        if along <= margin_end || along >= seg_len - margin_end {
+        if query.entry.policy.layer == MovementLayer::Ground
+            && !on_connected_ground(map, query.position, other.pos)
+        {
             return;
         }
-        let Ok(proj) = checked_vec_add(
-            query.position,
-            checked_vec_scale(dir, along).unwrap_or(SimVec2::ZERO),
-        ) else {
-            return;
-        };
-        let Ok(perp) = distance(other.pos, proj) else {
-            return;
-        };
-        let r_sum = query.entry.policy.radius.saturating_add(other.radius);
-        let thresh = r_sum * SimScalar::from_i32(9) / SimScalar::from_i32(10);
-        if perp < thresh && thresh > SimScalar::ZERO {
-            let pen = SimScalar::ONE - perp / thresh;
-            let weight = if other.id == target_id {
-                SimScalar::from_i32(13) / SimScalar::from_i32(5)
+        let calc = (|| -> Result<Option<SimScalar>, MovementMathError> {
+            let rel = checked_vec_sub(other.pos, query.position)?;
+            let along = checked_dot(rel, dir)?;
+            if along <= margin_end || along >= seg_len - margin_end {
+                return Ok(None);
+            }
+            let proj = checked_vec_add(query.position, checked_vec_scale(dir, along)?)?;
+            let perp = distance(other.pos, proj)?;
+            let r_sum = query.entry.policy.radius.saturating_add(other.radius);
+            let thresh = r_sum * FRONTIER_CHORD_WIDTH_FACTOR;
+            if perp < thresh && thresh > SimScalar::ZERO {
+                let pen = SimScalar::ONE - perp / thresh;
+                let weight = if other.id == target_id {
+                    FRONTIER_CHORD_TARGET_WEIGHT
+                } else {
+                    FRONTIER_CHORD_BLOCKER_WEIGHT
+                };
+                Ok(Some(weight * r_sum * (FRONTIER_CHORD_BASE_PEN + pen)))
             } else {
-                SimScalar::from_i32(11) / SimScalar::from_i32(5)
-            };
-            let add = weight * r_sum * (SimScalar::from_i32(9) / SimScalar::from_i32(20) + pen);
-            cost = cost.saturating_add(add);
+                Ok(None)
+            }
+        })();
+        match calc {
+            Ok(Some(add)) => cost = cost.saturating_add(add),
+            Ok(None) => {}
+            Err(err) => fault = Some(err),
         }
     });
+    if let Some(err) = fault {
+        return Err(err);
+    }
     Ok(cost)
 }
 
@@ -502,15 +640,12 @@ fn melee_skirt_aim(
 ) -> SimVec2 {
     let turn = bearing.diff(cand_angle);
     if !spec.is_melee
-        || turn.unsigned_abs() <= 6_900
-        || actor_dist
-            >= spec
-                .r_eng
-                .saturating_add(SimScalar::from_i32(16) / SimScalar::from_i32(5))
+        || turn.unsigned_abs() <= FRONTIER_SKIRT_MIN_TURN
+        || actor_dist >= spec.r_eng.saturating_add(FRONTIER_SKIRT_MAX_GAP)
     {
         return ring_pt;
     }
-    let clamped_step = turn.unsigned_abs().min(10_800);
+    let clamped_step = turn.unsigned_abs().min(FRONTIER_SKIRT_MAX_STEP);
     let step_ang = if turn > 0 {
         SimAngle::from_raw(bearing.raw().wrapping_add(clamped_step))
     } else {
@@ -518,7 +653,7 @@ fn melee_skirt_aim(
     };
     let outer = spec
         .r_eng
-        .saturating_add(policy.radius * SimScalar::from_i32(33) / SimScalar::from_i32(20));
+        .saturating_add(policy.radius * FRONTIER_SKIRT_RADIUS_FACTOR);
     let skirt_r = actor_dist
         .min(outer)
         .max(spec.r_eng.saturating_add(SimScalar::ONE / 20));
@@ -552,9 +687,10 @@ fn build_candidate_angles(
         if arc.width() >= FULL_TURN {
             break;
         }
-        let margin = 260_u32.min((arc.width() - 1) * 7 / 20);
-        let lo = SimAngle::from_raw(u16::try_from((arc.start + margin) & 0xFFFF).unwrap_or(0));
-        let hi = SimAngle::from_raw(u16::try_from((arc.end - 1 - margin) & 0xFFFF).unwrap_or(0));
+        let margin = FRONTIER_ARC_ENDPOINT_MARGIN
+            .min((arc.width() - 1) * HORIZON_ARC_MARGIN_NUM / HORIZON_ARC_MARGIN_DEN);
+        let lo = wrap_binary_angle(arc.start + margin);
+        let hi = wrap_binary_angle(arc.end - 1 - margin);
         for endpoint in [lo, hi] {
             if len < out.len() {
                 out[len] = endpoint;
@@ -562,134 +698,228 @@ fn build_candidate_angles(
             }
         }
         if spec.foundation && len < out.len() {
-            out[len] = SimAngle::from_raw(
-                u16::try_from(u32::midpoint(arc.start, arc.end) & 0xFFFF).unwrap_or(0),
-            );
+            out[len] = wrap_binary_angle(u32::midpoint(arc.start, arc.end));
             len += 1;
         }
     }
     len
 }
 
-/// Builds the fallback standby evaluation when every angle on `spec`'s engagement ring is full.
-fn standby_target_eval(
+/// Builds a lazy [`RingWalk`] when `own_pt` fits on ground near walls, so slots behind a plugged
+/// corridor (`corridor`, `deep-queue`) are rejected just like `RingAim` in `ring.rs`.
+fn maybe_ring_walk(
     map: &SimMap,
     pathfinder: &mut Pathfinder,
     query: &FrontierQuery,
     spec: &TargetSpec,
     bearing: SimAngle,
-    actor_dist: SimScalar,
+    own_pt: SimVec2,
+) -> Option<RingWalk> {
+    let policy = query.entry.policy;
+    if spec.foundation
+        || policy.layer != MovementLayer::Ground
+        || pathfinder.is_clear_within(
+            map,
+            spec.pred,
+            spec.r_eng.saturating_add(policy.terrain_radius()),
+        )
+        || !disc_sweeps(map, pathfinder, policy, own_pt, own_pt)
+    {
+        return None;
+    }
+    Some(RingWalk::new(spec.pred, spec.r_eng, bearing, policy.radius))
+}
+
+/// Builds the fallback standby evaluation when every reachable angle on `spec`'s ring is full.
+fn standby_target_eval(
+    query: &FrontierQuery,
+    spec: &TargetSpec,
+    bearing: SimAngle,
     hyst: SimScalar,
 ) -> Result<EvaluatedTarget, MovementMathError> {
-    let policy = query.entry.policy;
     let standby_r = spec
         .r_eng
-        .saturating_add(policy.radius * SimScalar::from_i32(2))
-        .saturating_add(SimScalar::HALF);
+        .saturating_add(query.entry.policy.radius * SimScalar::from_i32(2))
+        .saturating_add(FRONTIER_STANDBY_OFFSET);
     let stand_pt = slot_point(spec.pred, standby_r, bearing)?;
-    let leashed = query
-        .leash
-        .is_none_or(|(origin, limit)| within_distance(origin, stand_pt, i128::from(limit.raw())));
-    let stand_fits = leashed && disc_fits_at(map, pathfinder, policy, stand_pt);
-    let stand_now = !stand_fits
-        || actor_dist <= standby_r.saturating_add(SimScalar::from_i32(2) / SimScalar::from_i32(5));
     let standby_score =
-        i128::from((distance(query.position, stand_pt)? + SimScalar::from_i32(60) - hyst).raw());
+        i128::from((distance(query.position, stand_pt)? + FRONTIER_STANDBY_PENALTY - hyst).raw());
     Ok(EvaluatedTarget {
         id: spec.id,
         aim_point: stand_pt,
         ring_point: stand_pt,
-        straight: false,
-        open: false,
-        stand_now,
+        kind: EvalKind::Standby {
+            straight: false,
+            stand_now: true,
+        },
         score_raw: standby_score,
     })
 }
 
-/// Scores open-arc candidates on `spec` and falls back to [`standby_target_eval`] when `free_arcs`
-/// has no admissible angle.
 #[derive(Clone, Copy)]
 struct TargetScoringContext {
     bearing: SimAngle,
-    actor_dist: SimScalar,
     hyst: SimScalar,
     pocket_pen: SimScalar,
 }
 
-/// Scores one candidate angle `cand_ang` on `spec`'s engagement ring, returning `(score_raw, aim, ring, straight)`.
-fn score_candidate_angle(
-    tables: FrontierTables<'_>,
+#[derive(Clone, Copy, Default)]
+struct BaseCandidate {
+    base_raw: i128,
+    orig_idx: usize,
+    cand_ang: SimAngle,
+    ring_pt: SimVec2,
+    base_score: SimScalar,
+    terrain_clear: bool,
+}
+
+/// Penalty added to `base_score` when `[query.position, ring_pt]` opposes `query.prev_velocity`.
+fn velocity_reversal_penalty(
+    query: &FrontierQuery,
+    ring_pt: SimVec2,
+    direct_d: SimScalar,
+) -> Result<SimScalar, MovementMathError> {
+    let prev_spd = distance(query.prev_velocity, SimVec2::ZERO)?;
+    if prev_spd <= query.entry.step / SimScalar::from_i32(4) || direct_d <= SimScalar::EPSILON {
+        return Ok(SimScalar::ZERO);
+    }
+    let chord = checked_vec_sub(ring_pt, query.position)?;
+    let align = checked_dot(chord, query.prev_velocity)?;
+    let thresh = -(direct_d * prev_spd / SimScalar::from_i32(4));
+    Ok(if align < thresh {
+        FRONTIER_REVERSE_VEL_PENALTY
+    } else {
+        SimScalar::ZERO
+    })
+}
+
+/// Computes the cheap geometric lower-bound score (excluding non-negative `occ + pocket_spike`)
+/// for `cand_ang` if `ring_pt` is inside leash and walkable.
+fn prefilter_candidate_angle(
+    map: &SimMap,
     pathfinder: &mut Pathfinder,
     query: &FrontierQuery,
     spec: &TargetSpec,
     ctx: TargetScoringContext,
+    orig_idx: usize,
     cand_ang: SimAngle,
-) -> Result<Option<(i128, SimVec2, SimVec2, bool)>, MovementMathError> {
+) -> Result<Option<BaseCandidate>, MovementMathError> {
     let policy = query.entry.policy;
     let ring_pt = slot_point(spec.pred, spec.r_eng, cand_ang)?;
     let leashed = query
         .leash
         .is_none_or(|(origin, limit)| within_distance(origin, ring_pt, i128::from(limit.raw())));
-    if !leashed || !disc_fits_at(tables.map, pathfinder, policy, ring_pt) {
+    if !leashed || !disc_fits_at(map, pathfinder, policy, ring_pt) {
         return Ok(None);
     }
     let direct_d = distance(query.position, ring_pt)?;
     let turn = ctx.bearing.diff(cand_ang);
-    let arc_rad = SimScalar::from_i32(i32::from(turn.unsigned_abs())) / SimScalar::from_i32(10_430);
-    let occ = if spec.is_melee || query.origin == AttackOrigin::Acquired {
-        chord_occlusion_cost(tables, query, spec.id, ring_pt)?
-    } else {
+    let arc_rad = SimScalar::from_i32(i32::from(turn.unsigned_abs())) / FRONTIER_RAD_DIVISOR;
+    let terrain_clear = policy.layer != MovementLayer::Ground
+        || policy.permits_segment(map, query.position, ring_pt);
+    let terrain_pen = if terrain_clear {
         SimScalar::ZERO
-    };
-    let terrain_pen = if policy.layer == MovementLayer::Ground
-        && !policy.permits_segment(tables.map, query.position, ring_pt)
-    {
-        SimScalar::from_i32(6)
     } else {
-        SimScalar::ZERO
+        FRONTIER_TERRAIN_CHORD_PENALTY
     };
+    let rev_pen = velocity_reversal_penalty(query, ring_pt, direct_d)?;
     let side_bonus = SimScalar::from_i32(i32::from(query.side_pref) * i32::from(turn.signum()))
         / SimScalar::from_i32(8_192);
-    let pocket_spike = if spec.is_melee
-        && query.origin == AttackOrigin::Acquired
-        && occ > SimScalar::from_i32(26) / SimScalar::from_i32(5)
-    {
-        SimScalar::from_i32(18)
-    } else {
-        SimScalar::ZERO
-    };
     let kept_bonus = if query.kept_slot.is_some_and(|(t, p)| {
-        t == spec.id && angle_from(spec.pred, p).diff(cand_ang).unsigned_abs() <= 300
+        t == spec.id
+            && angle_from(spec.pred, p).diff(cand_ang).unsigned_abs() <= FRONTIER_KEPT_SLOT_TOL
     }) {
-        SimScalar::ONE / 5
+        FRONTIER_KEPT_SLOT_BONUS
     } else {
         SimScalar::ZERO
     };
-    let total = direct_d * SimScalar::from_i32(3) / SimScalar::from_i32(5)
+    let base_score = direct_d * FRONTIER_DIRECT_DIST_WEIGHT
         + (arc_rad * spec.r_eng) * SimScalar::HALF
-        + occ
         + ctx.pocket_pen
-        + pocket_spike
         + terrain_pen
+        + rev_pen
         - ctx.hyst
         - kept_bonus
         - side_bonus;
-    let score_raw = i128::from(total.raw());
-    let aim_pt = melee_skirt_aim(
-        tables.map,
-        pathfinder,
-        policy,
-        spec,
-        ctx.actor_dist,
-        (ctx.bearing, cand_ang),
+    Ok(Some(BaseCandidate {
+        base_raw: i128::from(base_score.raw()),
+        orig_idx,
+        cand_ang,
         ring_pt,
-    );
-    let straight = cand_ang == ctx.bearing && aim_pt == ring_pt;
-    Ok(Some((score_raw, aim_pt, ring_pt, straight)))
+        base_score,
+        terrain_clear,
+    }))
 }
 
-/// Scores open-arc candidates on `spec` and falls back to [`standby_target_eval`] when `free_arcs`
-/// has no admissible angle.
+/// Selects the lowest-cost `(score_raw, BaseCandidate, occ)` using exact lower-bound pruning.
+// PERFORMANCE RATIONALE:
+// Why: Evaluating `chord_occlusion_cost` across up to 40+ ring endpoints per spillover target
+//      performed millions of spatial-grid body-chord `isqrt` tests per tick in 400-unit clashes.
+// What: Compute `base_score` (all terms except `occ + pocket_spike`, both >= 0) first on a fixed
+//      stack array, sort by `(base_raw, orig_idx)`, and stop as soon as `base_raw >= best_raw` —
+//      when the direct bearing has zero chord occlusion, all remaining endpoints prune on step 1.
+// Trade-off: Sorting up to 98 stack records to skip 95%+ of spatial-grid chord scans while
+//      returning the exact same minimum score and tie-break order.
+fn find_best_open_candidate(
+    tables: FrontierTables<'_>,
+    pathfinder: &mut Pathfinder,
+    query: &FrontierQuery,
+    spec: &TargetSpec,
+    ctx: TargetScoringContext,
+    own_pt: SimVec2,
+    cands: &[SimAngle],
+) -> Result<Option<(i128, BaseCandidate, SimScalar)>, MovementMathError> {
+    let mut base_cands = [BaseCandidate::default(); 98];
+    let mut valid_len = 0_usize;
+    for (idx, &cand_ang) in cands.iter().enumerate() {
+        if let Some(bc) =
+            prefilter_candidate_angle(tables.map, pathfinder, query, spec, ctx, idx, cand_ang)?
+        {
+            base_cands[valid_len] = bc;
+            valid_len += 1;
+        }
+    }
+    base_cands[..valid_len].sort_unstable_by_key(|c| (c.base_raw, c.orig_idx));
+    let mut ring_walk = maybe_ring_walk(tables.map, pathfinder, query, spec, ctx.bearing, own_pt);
+
+    let mut best_open: Option<(i128, usize, BaseCandidate, SimScalar)> = None;
+    for &bc in &base_cands[..valid_len] {
+        if let Some((best_raw, best_idx, _, _)) = best_open {
+            if bc.base_raw > best_raw || (bc.base_raw == best_raw && bc.orig_idx > best_idx) {
+                break;
+            }
+        }
+        if let Some(rw) = ring_walk.as_mut() {
+            let turn = i32::from(ctx.bearing.diff(bc.cand_ang));
+            if !rw.reaches(turn, tables.map, pathfinder, query.entry.policy)? {
+                continue;
+            }
+        }
+        let occ = if spec.is_melee || query.origin == AttackOrigin::Acquired {
+            chord_occlusion_cost(tables, query, spec.id, bc.ring_pt)?
+        } else {
+            SimScalar::ZERO
+        };
+        let pocket_spike = if spec.is_melee
+            && query.origin == AttackOrigin::Acquired
+            && occ > FRONTIER_POCKET_SPIKE_THRESHOLD
+        {
+            FRONTIER_POCKET_SPIKE_PENALTY
+        } else {
+            SimScalar::ZERO
+        };
+        let total_raw = i128::from((bc.base_score + occ + pocket_spike).raw());
+        let beats =
+            best_open.is_none_or(|(b_raw, b_idx, _, _)| (total_raw, bc.orig_idx) < (b_raw, b_idx));
+        if beats {
+            best_open = Some((total_raw, bc.orig_idx, bc, occ));
+        }
+    }
+    Ok(best_open.map(|(raw, _, bc, occ)| (raw, bc, occ)))
+}
+
+/// Scores open-arc candidates on `spec` with exact lower-bound pruning (`WP7`) and falls back to
+/// [`standby_target_eval`] when `free_arcs` has no admissible angle.
 fn evaluate_target_frontier(
     tables: FrontierTables<'_>,
     pathfinder: &mut Pathfinder,
@@ -702,17 +932,15 @@ fn evaluate_target_frontier(
     let own_leashed = query
         .leash
         .is_none_or(|(origin, limit)| within_distance(origin, own_pt, i128::from(limit.raw())));
-    // When the unit's own bearing point lies beyond the leash (or off walkable ground while no
-    // body blocks that bearing), let `chase_target` run directly so `beyond_leash` /
-    // `reroute_pursuit` fire cleanly (`ring.rs:233`, C-10).
     if spec.id == query.current_target && !own_leashed && free_arcs.contains_angle(bearing) {
         return Ok(EvaluatedTarget {
             id: spec.id,
             aim_point: spec.pos,
             ring_point: own_pt,
-            straight: true,
-            open: false,
-            stand_now: false,
+            kind: EvalKind::Standby {
+                straight: true,
+                stand_now: false,
+            },
             score_raw: i128::from(
                 (distance(query.position, own_pt)? + SimScalar::from_i32(50)).raw(),
             ),
@@ -720,57 +948,387 @@ fn evaluate_target_frontier(
     }
     let actor_dist = distance(query.position, spec.pred)?;
     let hyst = if spec.id == query.current_target {
-        SimScalar::from_i32(9) / SimScalar::from_i32(20)
+        FRONTIER_STICKINESS_BONUS
     } else {
         SimScalar::ZERO
     };
     let open_units = free_arcs.total_free_units();
-    let pocket_pen = if query.origin == AttackOrigin::Acquired && open_units < POCKET_OPEN_THRESHOLD
-    {
-        let deficit = i32::try_from(POCKET_OPEN_THRESHOLD - open_units).unwrap_or(0);
-        let denom = i32::try_from(2 * POCKET_OPEN_THRESHOLD).unwrap_or(1);
-        SimScalar::from_i32(5) * SimScalar::from_i32(deficit) / SimScalar::from_i32(denom)
-    } else {
-        SimScalar::ZERO
-    };
+    let pocket_pen =
+        if query.origin == AttackOrigin::Acquired && open_units < FRONTIER_POCKET_OPEN_UNITS {
+            let deficit = i32::try_from(FRONTIER_POCKET_OPEN_UNITS - open_units)
+                .map_err(|_| MovementMathError::Unrepresentable)?;
+            let denom = i32::try_from(2 * FRONTIER_POCKET_OPEN_UNITS)
+                .map_err(|_| MovementMathError::Unrepresentable)?;
+            SimScalar::from_i32(5) * SimScalar::from_i32(deficit) / SimScalar::from_i32(denom)
+        } else {
+            SimScalar::ZERO
+        };
     let ctx = TargetScoringContext {
         bearing,
-        actor_dist,
         hyst,
         pocket_pen,
     };
-
     let mut cands = [SimAngle::ZERO; 98];
     let cand_len = build_candidate_angles(query, spec, bearing, free_arcs, &mut cands);
-    let mut best_open: Option<(i128, SimVec2, SimVec2, bool)> = None;
-    for &cand_ang in &cands[..cand_len] {
-        if let Some(scored) = score_candidate_angle(tables, pathfinder, query, spec, ctx, cand_ang)?
-        {
-            if best_open.is_none_or(|(b_score, _, _, _)| scored.0 < b_score) {
-                best_open = Some(scored);
+    if let Some((score_raw, bc, occ)) = find_best_open_candidate(
+        tables,
+        pathfinder,
+        query,
+        spec,
+        ctx,
+        own_pt,
+        &cands[..cand_len],
+    )? {
+        let aim_point = melee_skirt_aim(
+            tables.map,
+            pathfinder,
+            query.entry.policy,
+            spec,
+            actor_dist,
+            (bearing, bc.cand_ang),
+            bc.ring_pt,
+        );
+        let straight = bc.cand_ang == bearing && aim_point == bc.ring_pt;
+        let unoccluded_direct = straight
+            && occ == SimScalar::ZERO
+            && bc.terrain_clear
+            && open_units >= FRONTIER_POCKET_OPEN_UNITS;
+        return Ok(EvaluatedTarget {
+            id: spec.id,
+            aim_point,
+            ring_point: bc.ring_pt,
+            kind: EvalKind::Open {
+                straight,
+                unoccluded_direct,
+            },
+            score_raw,
+        });
+    }
+    standby_target_eval(query, spec, bearing, hyst)
+}
+
+/// Upper bound on centre distance for any spillover enemy that can beat `best_open_raw`.
+fn spillover_dist_cap(
+    best_open_raw: Option<i128>,
+    cur_r_eng: SimScalar,
+) -> Result<Option<SimScalar>, MovementMathError> {
+    let Some(b_raw) = best_open_raw else {
+        return Ok(None);
+    };
+    let clamped = b_raw.clamp(0, i128::from(i64::MAX / 4));
+    let raw_i64 = i64::try_from(clamped).map_err(|_| MovementMathError::Unrepresentable)?;
+    let s_pos = SimScalar::from_raw(raw_i64);
+    Ok(Some(
+        (s_pos.saturating_add(SimScalar::ONE / 4)) * SimScalar::from_i32(5)
+            / SimScalar::from_i32(3)
+            + cur_r_eng
+            + SimScalar::from_i32(5),
+    ))
+}
+
+impl SimWorld {
+    /// Converts a winning [`EvaluatedTarget`] into the public [`FrontierAim`] decision.
+    fn finish_frontier_aim(current_target: EntityId, chosen: EvaluatedTarget) -> FrontierAim {
+        match chosen.kind {
+            EvalKind::Standby {
+                straight,
+                stand_now,
+            } => {
+                if straight {
+                    FrontierAim::Straight {
+                        target: current_target,
+                        ring_point: chosen.ring_point,
+                    }
+                } else if stand_now {
+                    FrontierAim::Stand {
+                        target: current_target,
+                    }
+                } else {
+                    FrontierAim::Gap {
+                        target: current_target,
+                        aim_point: chosen.aim_point,
+                        ring_point: chosen.ring_point,
+                    }
+                }
+            }
+            EvalKind::Open { straight, .. } => {
+                if straight {
+                    FrontierAim::Straight {
+                        target: chosen.id,
+                        ring_point: chosen.ring_point,
+                    }
+                } else {
+                    FrontierAim::Gap {
+                        target: chosen.id,
+                        aim_point: chosen.aim_point,
+                        ring_point: chosen.ring_point,
+                    }
+                }
             }
         }
     }
 
-    if let Some((score_raw, aim_point, ring_point, straight)) = best_open {
-        return Ok(EvaluatedTarget {
-            id: spec.id,
-            aim_point,
-            ring_point,
-            straight,
-            open: true,
-            stand_now: false,
-            score_raw,
-        });
+    /// Computes or retrieves cached open engagement-ring arcs for `(query, spec)` this tick.
+    // PERFORMANCE RATIONALE:
+    // Why: In Battles 26–29 and 400-unit clashes, dozens of friendly chasers evaluate the exact
+    //      same enemy's engagement ring on the same tick; scanning 24 `disc_fits_at` terrain probes
+    //      and `blocking_interval` trig per chaser repeated identical geometry 50x–100x.
+    // What: Cache per-tick terrain ring blocks and tagged neighbour intervals keyed by
+    //      `FrontierRingKey` in `MovementWorkspace`, filtering only `(id, push_priority, ahead)`
+    //      per chaser; bypassed for structure foundations (whose `ref_pt` is `query.position`) and
+    //      when `ring_cache_disabled` is set in tests.
+    // Trade-off: Retained flat workspace `Vec`s cleared once per tick, verified bit-identical to
+    //      uncached scans by `frontier_ring_cache_is_bit_identical_to_uncached_evaluation`.
+    fn cached_open_engagement_arcs(
+        &mut self,
+        query: &FrontierQuery,
+        spec: &TargetSpec,
+        intervals: &mut Vec<ArcInterval>,
+        arc_scratch: &mut Vec<(u32, u32)>,
+    ) -> Result<FreeArcList, MovementMathError> {
+        let policy = query.entry.policy;
+        let class = policy.class.index();
+        if spec.foundation || self.movement.ring_cache_disabled {
+            return compute_open_engagement_arcs(
+                &self.map,
+                &mut self.pathfinder,
+                &self.movement.grids[class],
+                &self.movement.obstacles[class],
+                self.movement.largest_radius[class],
+                &self.movement.attacking_at_start,
+                query,
+                spec,
+                intervals,
+                arc_scratch,
+            );
+        }
+        let key = FrontierRingKey {
+            target_id: spec.id,
+            pred: spec.pred,
+            r_eng: spec.r_eng,
+            actor_r: policy.radius,
+            terrain_r: policy.terrain,
+            layer: policy.layer,
+            class: policy.class,
+            owner: query.owner,
+            is_melee: spec.is_melee,
+            ground: spec.ground,
+        };
+        let entry = if let Some(found) = self.movement.frontier_ring_cache
+            [..self.movement.frontier_ring_used]
+            .iter()
+            .copied()
+            .find(|e| e.key == key)
+        {
+            found
+        } else {
+            self.populate_frontier_ring_cache(key, spec)
+        };
+        intervals.clear();
+        let actor_dist = distance(query.position, spec.pred)?;
+        for item in &self.movement.frontier_ring_bodies[entry.body_span.0..entry.body_span.1] {
+            match *item {
+                CachedRingBody::Fault(err) => return Err(err),
+                CachedRingBody::Enemy { id, interval } => {
+                    if id != query.entry.id {
+                        intervals.push(interval);
+                    }
+                }
+                CachedRingBody::Ally {
+                    id,
+                    prio,
+                    anchored,
+                    holds_ground,
+                    d_ek,
+                    interval,
+                } => {
+                    if id == query.entry.id || (query.entry.push_priority > prio && !holds_ground) {
+                        continue;
+                    }
+                    let fixed = if !anchored {
+                        prio > query.entry.push_priority
+                    } else if holds_ground {
+                        true
+                    } else {
+                        prio >= query.entry.push_priority
+                    };
+                    let ahead = d_ek.saturating_add(FRONTIER_AHEAD_SLACK) < actor_dist
+                        || ((d_ek - actor_dist).abs() <= FRONTIER_AHEAD_SLACK
+                            && id < query.entry.id);
+                    if fixed || ahead {
+                        intervals.push(interval);
+                    }
+                }
+            }
+        }
+        if let Some(err) = entry.terrain_fault {
+            return Err(err);
+        }
+        intervals.extend_from_slice(
+            &self.movement.frontier_ring_terrain[entry.terrain_span.0..entry.terrain_span.1],
+        );
+        Ok(FreeArcList::subtract_intervals(intervals, arc_scratch))
     }
-    standby_target_eval(
-        tables.map, pathfinder, query, spec, bearing, actor_dist, hyst,
-    )
-}
 
-impl SimWorld {
+    /// Appends one nearby obstacle's ring shadow into `bodies_out`, returning `true` on math fault.
+    fn push_cached_ring_body(
+        map: &SimMap,
+        attacking: &[(EntityId, AttackBand)],
+        key: FrontierRingKey,
+        spec: &TargetSpec,
+        body: &SteeringObstacle,
+        bodies_out: &mut Vec<CachedRingBody>,
+    ) -> bool {
+        if body.id == spec.id {
+            return false;
+        }
+        if key.layer == MovementLayer::Ground && !on_connected_ground(map, spec.pred, body.pos) {
+            return false;
+        }
+        if body.owner != key.owner {
+            match blocking_interval(
+                spec.pred,
+                spec.r_eng,
+                key.actor_r.saturating_add(FRONTIER_RANGED_RING_MARGIN),
+                body.pos,
+                body.radius,
+            ) {
+                Ok(Some(interval)) => bodies_out.push(CachedRingBody::Enemy {
+                    id: body.id,
+                    interval,
+                }),
+                Ok(None) => {}
+                Err(err) => {
+                    bodies_out.push(CachedRingBody::Fault(err));
+                    return true;
+                }
+            }
+            return false;
+        }
+        let step = distance(body.pos, spec.pred).and_then(|d_ek| {
+            Ok((
+                d_ek,
+                compute_ally_ring_interval(spec, key.actor_r, body, d_ek)?,
+            ))
+        });
+        match step {
+            Ok((d_ek, Some(interval))) => bodies_out.push(CachedRingBody::Ally {
+                id: body.id,
+                prio: body.push_priority,
+                anchored: body.anchored,
+                holds_ground: obstacle_holds_ground(body, attacking),
+                d_ek,
+                interval,
+            }),
+            Ok((_, None)) => {}
+            Err(err) => {
+                bodies_out.push(CachedRingBody::Fault(err));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Scans `key`'s body and terrain ring shadows once into `MovementWorkspace` and returns its entry.
+    fn populate_frontier_ring_cache(
+        &mut self,
+        key: FrontierRingKey,
+        spec: &TargetSpec,
+    ) -> FrontierRingCacheEntry {
+        let class = key.class.index();
+        let body_start = self.movement.frontier_ring_bodies.len();
+        let reach = spec
+            .r_eng
+            .saturating_add(key.actor_r)
+            .saturating_add(self.movement.largest_radius[class])
+            .saturating_add(SimScalar::ONE);
+        let map = &self.map;
+        let obstacles = &self.movement.obstacles[class];
+        let attacking = &self.movement.attacking_at_start;
+        let bodies_out = &mut self.movement.frontier_ring_bodies;
+        let mut faulted = false;
+
+        self.movement.grids[class].for_each_near(spec.pred, reach, |idx| {
+            if !faulted {
+                faulted = Self::push_cached_ring_body(
+                    map,
+                    attacking,
+                    key,
+                    spec,
+                    &obstacles[idx],
+                    bodies_out,
+                );
+            }
+        });
+        let body_span = (body_start, self.movement.frontier_ring_bodies.len());
+        let terrain_start = self.movement.frontier_ring_terrain.len();
+        let policy = MotionPolicy {
+            layer: key.layer,
+            radius: key.actor_r,
+            terrain: key.terrain_r,
+            class: key.class,
+        };
+        let terrain_fault = if faulted {
+            None
+        } else {
+            append_terrain_ring_samples(
+                &self.map,
+                &mut self.pathfinder,
+                policy,
+                spec,
+                spec.pred,
+                &mut self.movement.frontier_ring_terrain,
+            )
+            .err()
+        };
+        let terrain_span = (terrain_start, self.movement.frontier_ring_terrain.len());
+        let entry = FrontierRingCacheEntry {
+            key,
+            body_span,
+            terrain_span,
+            terrain_fault,
+        };
+        let slot = self.movement.frontier_ring_used;
+        if slot < self.movement.frontier_ring_cache.len() {
+            self.movement.frontier_ring_cache[slot] = entry;
+        } else {
+            self.movement.frontier_ring_cache.push(entry);
+        }
+        self.movement.frontier_ring_used += 1;
+        entry
+    }
+
+    /// Evaluates one [`TargetSpec`] through the per-tick ring cache and candidate scorer.
+    fn eval_single_frontier_target(
+        &mut self,
+        query: &FrontierQuery,
+        spec: &TargetSpec,
+        intervals: &mut Vec<ArcInterval>,
+        arc_scratch: &mut Vec<(u32, u32)>,
+    ) -> Result<EvaluatedTarget, MovementMathError> {
+        let free = self.cached_open_engagement_arcs(query, spec, intervals, arc_scratch)?;
+        let class = query.entry.policy.class.index();
+        let tables = FrontierTables {
+            map: &self.map,
+            grid: &self.movement.grids[class],
+            obstacles: &self.movement.obstacles[class],
+            largest_radius: self.movement.largest_radius[class],
+            attacking_at_start: &self.movement.attacking_at_start,
+        };
+        evaluate_target_frontier(tables, &mut self.pathfinder, query, spec, &free)
+    }
+
     /// Evaluates the open-arc engagement frontier (and `Acquired` spillover candidates) for
     /// `query` under `MovementPipeline::Horizon`.
+    // PERFORMANCE RATIONALE:
+    // Why: Querying `spatial_hash` and building `TargetSpec`s for up to 7 spillover enemies on
+    //      every approaching unit wasted >70% of `frontier_aim` time when `current_target` was
+    //      already the nearest enemy with a completely open, unoccluded direct approach.
+    // What: Evaluate `current_target` first; return `Straight` immediately for `Explicit` orders
+    //      or when `kept_slot.is_none()` and `current_target` is open and unoccluded, and prune
+    //      any farther spillover candidate whose pure distance lower bound cannot beat `best`.
+    // Trade-off: None — Phase 4 already picked the Euclidean-nearest top-rank enemy when
+    //      `kept_slot.is_none()`, so `-0.45` stickiness beats `-0.125` max side bonus everywhere.
     pub(crate) fn frontier_aim(
         &mut self,
         query: FrontierQuery,
@@ -780,45 +1338,76 @@ impl SimWorld {
             operation: "frontier aim",
             source,
         };
-        let (candidates, cand_count) = self.collect_frontier_targets(&query)?;
-        let class = query.entry.policy.class.index();
+        let Some((cur_spec, cur_rank)) = self.build_target_spec(&query, query.current_target)?
+        else {
+            let pos = self.tick_start_position(query.current_target);
+            return Ok(FrontierAim::Straight {
+                target: query.current_target,
+                ring_point: pos,
+            });
+        };
         let mut intervals = std::mem::take(&mut self.movement.ring_intervals);
         let mut arc_scratch = std::mem::take(&mut self.movement.arc_scratch);
-        let mut best: Option<EvaluatedTarget> = None;
-        let mut eval_err: Option<MovementMathError> = None;
+        let first_res =
+            self.eval_single_frontier_target(&query, &cur_spec, &mut intervals, &mut arc_scratch);
+        let mut best = match first_res {
+            Ok(ev) => ev,
+            Err(err) => {
+                self.movement.ring_intervals = intervals;
+                self.movement.arc_scratch = arc_scratch;
+                return Err(fault(err));
+            }
+        };
+        let unbeatable_open =
+            best.is_open() && best.score_raw <= i128::from((-SimScalar::ONE / 8).raw());
+        if query.origin == AttackOrigin::Explicit
+            || unbeatable_open
+            || (query.kept_slot.is_none() && best.is_unoccluded_direct())
+        {
+            self.movement.ring_intervals = intervals;
+            self.movement.arc_scratch = arc_scratch;
+            return Ok(Self::finish_frontier_aim(query.current_target, best));
+        }
 
-        for spec in &candidates[..cand_count] {
-            let arcs = compute_open_engagement_arcs(
-                &self.map,
-                &mut self.pathfinder,
-                &self.movement.grids[class],
-                &self.movement.obstacles[class],
-                self.movement.largest_radius[class],
-                &self.movement.attacking_at_start,
-                &query,
-                spec,
-                &mut intervals,
-                &mut arc_scratch,
-            );
-            let tables = FrontierTables {
-                map: &self.map,
-                grid: &self.movement.grids[class],
-                obstacles: &self.movement.obstacles[class],
-                largest_radius: self.movement.largest_radius[class],
-                attacking_at_start: &self.movement.attacking_at_start,
-            };
-            let evaluated = arcs.and_then(|free| {
-                evaluate_target_frontier(tables, &mut self.pathfinder, &query, spec, &free)
-            });
-            match evaluated {
+        let spill_res = self.collect_spillover_specs(
+            &query,
+            &cur_spec,
+            cur_rank,
+            best.is_open().then_some(best.score_raw),
+        );
+        let (spill_specs, spill_len) = match spill_res {
+            Ok(pair) => pair,
+            Err(inv) => {
+                self.movement.ring_intervals = intervals;
+                self.movement.arc_scratch = arc_scratch;
+                return Err(inv);
+            }
+        };
+        let mut eval_err: Option<MovementMathError> = None;
+        for spec in &spill_specs[..spill_len] {
+            if best.is_open() {
+                let d_pred = match distance(query.position, spec.pred) {
+                    Ok(d) => d,
+                    Err(err) => {
+                        eval_err = Some(err);
+                        break;
+                    }
+                };
+                let min_ring_d = d_pred.saturating_sub(spec.r_eng).max(SimScalar::ZERO);
+                let lb = min_ring_d * FRONTIER_DIRECT_DIST_WEIGHT - SimScalar::ONE / 8;
+                if i128::from(lb.raw()) >= best.score_raw {
+                    continue;
+                }
+            }
+            match self.eval_single_frontier_target(&query, spec, &mut intervals, &mut arc_scratch) {
                 Ok(cand) => {
-                    let better = match best {
-                        None => true,
-                        Some(prev) if cand.open != prev.open => cand.open,
-                        Some(prev) => (cand.score_raw, cand.id) < (prev.score_raw, prev.id),
+                    let better = if cand.is_open() == best.is_open() {
+                        (cand.score_raw, cand.id) < (best.score_raw, best.id)
+                    } else {
+                        cand.is_open()
                     };
                     if better {
-                        best = Some(cand);
+                        best = cand;
                     }
                 }
                 Err(err) => {
@@ -832,42 +1421,7 @@ impl SimWorld {
         if let Some(err) = eval_err {
             return Err(fault(err));
         }
-        let Some(chosen) = best else {
-            let pos = self.tick_start_position(query.current_target);
-            return Ok(FrontierAim::Straight {
-                target: query.current_target,
-                ring_point: pos,
-            });
-        };
-        if !chosen.open {
-            let keep_id = query.current_target;
-            if chosen.straight {
-                return Ok(FrontierAim::Straight {
-                    target: keep_id,
-                    ring_point: chosen.ring_point,
-                });
-            }
-            if chosen.stand_now {
-                return Ok(FrontierAim::Stand { target: keep_id });
-            }
-            return Ok(FrontierAim::Gap {
-                target: keep_id,
-                aim_point: chosen.aim_point,
-                ring_point: chosen.ring_point,
-            });
-        }
-        if chosen.straight {
-            Ok(FrontierAim::Straight {
-                target: chosen.id,
-                ring_point: chosen.ring_point,
-            })
-        } else {
-            Ok(FrontierAim::Gap {
-                target: chosen.id,
-                aim_point: chosen.aim_point,
-                ring_point: chosen.ring_point,
-            })
-        }
+        Ok(Self::finish_frontier_aim(query.current_target, best))
     }
 
     /// Builds [`TargetSpec`] for `target_id` if `actor` has a valid weapon against it.
@@ -876,6 +1430,11 @@ impl SimWorld {
         query: &FrontierQuery,
         target_id: EntityId,
     ) -> Result<Option<(TargetSpec, TargetRank)>, MovementInvariant> {
+        let fault = |source| MovementInvariant::Arithmetic {
+            entity: query.entry.id,
+            operation: "frontier target spec",
+            source,
+        };
         let Some(actor) = self.entities.get(&query.entry.id) else {
             return Ok(None);
         };
@@ -906,16 +1465,18 @@ impl SimWorld {
             target_policy.radius,
             pursuit.min,
             pursuit.max,
+        )
+        .map_err(fault)?;
+        let max_raw =
+            i64::try_from(pursuit.max).map_err(|_| fault(MovementMathError::Unrepresentable))?;
+        let weapon_reach = SimScalar::from_raw(max_raw).saturating_sub(
+            query
+                .entry
+                .policy
+                .radius
+                .saturating_add(target_policy.radius),
         );
-        let weapon_reach = SimScalar::from_raw(i64::try_from(pursuit.max).unwrap_or(i64::MAX))
-            .saturating_sub(
-                query
-                    .entry
-                    .policy
-                    .radius
-                    .saturating_add(target_policy.radius),
-            );
-        let is_melee = weapon_reach <= SimScalar::from_i32(11) / SimScalar::from_i32(20);
+        let is_melee = weapon_reach <= FRONTIER_MELEE_REACH_CUTOFF;
         let (pos, vel) = self.tick_start_motion(target_id);
         let pred = predicted_target_center(
             &self.map,
@@ -924,7 +1485,8 @@ impl SimWorld {
             (pos, vel),
             target_policy,
             r_eng,
-        );
+        )
+        .map_err(fault)?;
         Ok(Some((
             TargetSpec {
                 id: target_id,
@@ -939,31 +1501,40 @@ impl SimWorld {
         )))
     }
 
-    /// Collects `[current_target]` for `Explicit` orders, or up to 8 visible equal-or-higher-rank
-    /// enemy candidates within scan/leash range for `Acquired` orders, on the stack.
-    fn collect_frontier_targets(
+    /// Collects up to `FRONTIER_MAX_CANDIDATES - 1` visible equal-or-higher-rank spillover enemies.
+    fn collect_spillover_specs(
         &mut self,
         query: &FrontierQuery,
-    ) -> Result<([TargetSpec; MAX_SPILLOVER_CANDIDATES], usize), MovementInvariant> {
-        let mut out = [TargetSpec::default(); MAX_SPILLOVER_CANDIDATES];
-        let Some((cur_spec, cur_rank)) = self.build_target_spec(query, query.current_target)?
-        else {
+        cur_spec: &TargetSpec,
+        cur_rank: TargetRank,
+        best_open_raw: Option<i128>,
+    ) -> Result<([TargetSpec; FRONTIER_MAX_CANDIDATES], usize), MovementInvariant> {
+        let mut out = [TargetSpec::default(); FRONTIER_MAX_CANDIDATES];
+        let Some(actor) = self.entities.get(&query.entry.id) else {
             return Ok((out, 0));
         };
-        out[0] = cur_spec;
-        let mut len = 1_usize;
-        if query.origin == AttackOrigin::Explicit {
-            return Ok((out, len));
-        }
-        let Some(actor) = self.entities.get(&query.entry.id) else {
-            return Ok((out, len));
-        };
         let abandoned = actor.movement.abandoned_target;
-        let scan_span = query
+        let cur_dist = distance(query.position, cur_spec.pos).map_err(|source| {
+            MovementInvariant::Arithmetic {
+                entity: query.entry.id,
+                operation: "frontier spillover scan",
+                source,
+            }
+        })?;
+        let max_cand_dist =
+            spillover_dist_cap(best_open_raw, cur_spec.r_eng).map_err(|source| {
+                MovementInvariant::Arithmetic {
+                    entity: query.entry.id,
+                    operation: "frontier spillover cap",
+                    source,
+                }
+            })?;
+        let raw_span = query
             .entry
             .scan_range
-            .max(distance(query.position, cur_spec.pos).unwrap_or(SimScalar::ZERO))
+            .max(cur_dist)
             .saturating_add(SimScalar::from_i32(4));
+        let scan_span = max_cand_dist.map_or(raw_span, |cap| raw_span.min(cap));
         let mut nearby_ids = std::mem::take(&mut self.movement.frontier_ids);
         self.spatial_hash
             .query_radius_unordered(query.position, scan_span, &mut nearby_ids);
@@ -985,25 +1556,12 @@ impl SimWorld {
                 continue;
             }
             let cand_pos = self.tick_start_position(cand_id);
-            let revealed = cand_ent.is_attack_revealed_to(query.owner);
-            let visible = if cand_ent.is_concealed() {
-                Self::is_cloak_revealed(
-                    &self.map,
-                    &self.vision_maps,
-                    query.owner,
-                    cand_pos,
-                    revealed,
-                )
-            } else {
-                Self::sees_point(
-                    &self.map,
-                    &self.vision_maps,
-                    query.owner,
-                    cand_pos,
-                    revealed,
-                )
-            };
-            if !visible {
+            if let Some(cap_d) = max_cand_dist {
+                if !within_distance(query.position, cand_pos, i128::from(cap_d.raw()) + 1) {
+                    continue;
+                }
+            }
+            if !self.is_spillover_visible(query.owner, cand_ent, cand_pos) {
                 continue;
             }
             if let Some((leash_orig, leash_r)) = query.leash {
@@ -1029,8 +1587,9 @@ impl SimWorld {
         self.movement.frontier_ids = nearby_ids;
         ranked[..ranked_len].sort_unstable();
 
+        let mut len = 0_usize;
         for &(_, cand_id) in &ranked[..ranked_len] {
-            if len >= MAX_SPILLOVER_CANDIDATES {
+            if len + 1 >= FRONTIER_MAX_CANDIDATES {
                 break;
             }
             if let Some((spec, rank)) = self.build_target_spec(query, cand_id)? {
@@ -1041,6 +1600,21 @@ impl SimWorld {
             }
         }
         Ok((out, len))
+    }
+
+    /// Whether `cand_ent` at `cand_pos` is visible (including cloak detection) to `owner`.
+    fn is_spillover_visible(
+        &self,
+        owner: PlayerId,
+        cand_ent: &crate::entity::Entity,
+        cand_pos: SimVec2,
+    ) -> bool {
+        let revealed = cand_ent.is_attack_revealed_to(owner);
+        if cand_ent.is_concealed() {
+            Self::is_cloak_revealed(&self.map, &self.vision_maps, owner, cand_pos, revealed)
+        } else {
+            Self::sees_point(&self.map, &self.vision_maps, owner, cand_pos, revealed)
+        }
     }
 }
 
@@ -1085,21 +1659,18 @@ mod tests {
             id: attacker_id,
             ..holder
         };
-        // Friendly HoldPosition blocks even higher push_priority (20 > 10).
         assert!(is_unpushable_by_obstacle(
             &holder,
             &attacking,
             PlayerId(0),
             20
         ));
-        // Equal-priority attacker blocks equal-priority mover (10 == 10).
         assert!(is_unpushable_by_obstacle(
             &attacker,
             &attacking,
             PlayerId(0),
             10
         ));
-        // Higher-priority mover (20 > 10) CAN push through lower-priority attacking ally!
         assert!(!is_unpushable_by_obstacle(
             &attacker,
             &attacking,
@@ -1121,7 +1692,6 @@ mod tests {
         let r_u = s(3, 8);
         let r_e = s(3, 4);
         let r_eng = r_u + r_e + s(1, 25);
-        // Outer standby ally standing 1.5 world units outside `r_eng` at 0°, plus engaged ally at 90°.
         let standby = SteeringObstacle {
             id: EntityId(2),
             pos: SimVec2::new(s(12, 1) + r_eng + s(3, 2), s(12, 1)),
@@ -1155,7 +1725,7 @@ mod tests {
             layer: MovementLayer::Ground,
             radius: r_u,
             terrain: r_u,
-            class: sim_types::CollisionClass::GROUND,
+            class: CollisionClass::GROUND,
         };
         let entry = MotionEntry {
             id: EntityId(1),
@@ -1178,6 +1748,7 @@ mod tests {
             origin: AttackOrigin::Acquired,
             leash: None,
             kept_slot: None,
+            prev_velocity: SimVec2::ZERO,
             side_pref: 0,
         };
         let spec = TargetSpec {
@@ -1203,11 +1774,9 @@ mod tests {
             &mut intervals,
             &mut scratch,
         )?;
-        // 0° (behind outer standby unit) remains 100% open; 90° (engaged equal-tier ally) is blocked.
         assert!(free.contains_angle(SimAngle::ZERO));
         assert!(!free.contains_angle(SimAngle::DEG_90));
 
-        // Heavy pusher (`push_priority: 20`) ignores equal-10 engaged ally at 90° too!
         let heavy_query = FrontierQuery {
             entry: MotionEntry {
                 push_priority: 20,
@@ -1229,6 +1798,76 @@ mod tests {
         )?;
         assert!(free_heavy.contains_angle(SimAngle::DEG_90));
         assert_eq!(free_heavy.total_free_units(), FULL_TURN);
+        Ok(())
+    }
+
+    #[test]
+    fn frontier_ring_cache_is_bit_identical_to_uncached_evaluation(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use sim_types::{MoverType, PlayerCommand, Tick, TickBundle, UnitOrder};
+        let run = |cache_on: bool| -> Result<u64, Box<dyn std::error::Error>> {
+            let mut map = sim_map::GameMap::new(
+                32,
+                32,
+                sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+            )?;
+            for y in 13..18 {
+                map.cell_mut(16, y)?.flags = sim_map::CellFlags::UNPASSABLE_CLIFF;
+            }
+            let mut world = crate::test_support::world(map, 0xCA0E_2026);
+            world.set_ring_interval_cache(cache_on);
+            let melee_kind = world
+                .catalog
+                .archetypes()
+                .filter(|a| {
+                    a.mover_type == MoverType::Ground
+                        && a.max_speed > SimScalar::ZERO
+                        && a.weapon_against(MoverType::Ground, None)
+                            .is_some_and(|w| w.melee)
+                })
+                .map(|a| a.unit_type_id)
+                .min()
+                .ok_or("melee ground archetype")?;
+            let mut blue = Vec::new();
+            for i in 0..16_i32 {
+                let pos = SimVec2::new(s(6 + (i % 4), 1), s(10 + (i / 4) * 2, 1));
+                blue.push(world.spawn_unit(melee_kind, PlayerId(0), pos)?);
+            }
+            let mut red = Vec::new();
+            for j in 0..4_i32 {
+                let pos = SimVec2::new(s(20, 1), s(11 + j * 2, 1));
+                red.push(world.spawn_unit(melee_kind, PlayerId(1), pos)?);
+            }
+            world.step(&TickBundle {
+                tick: Tick(0),
+                commands: vec![
+                    PlayerCommand {
+                        player_id: PlayerId(0),
+                        entities: blue,
+                        order: UnitOrder::AttackMove {
+                            target: pt(24, 1, 14, 1),
+                        },
+                        queue: false,
+                    },
+                    PlayerCommand {
+                        player_id: PlayerId(1),
+                        entities: red,
+                        order: UnitOrder::HoldPosition,
+                        queue: false,
+                    },
+                ],
+                state_checksum: None,
+            });
+            for t in 1..60_u32 {
+                world.step(&TickBundle {
+                    tick: Tick(t),
+                    commands: Vec::new(),
+                    state_checksum: None,
+                });
+            }
+            Ok(world.compute_checksum())
+        };
+        assert_eq!(run(true)?, run(false)?);
         Ok(())
     }
 }

@@ -1,0 +1,222 @@
+//! Automated contact-layer, crowd-overlap, and zig-zag (`T1`) regression checks on Battles 26–29
+//! (`MovementPipeline::Horizon`, plan `docs/plans/2026-11-28-unified-crowd-horizon.md` WP8).
+//!
+//! # Responsibility
+//! Plays Battles `26_100_lings_vs_6_colossi`, `27_100_lings_vs_8_ultralisks`,
+//! `28_100_lings_vs_10_immortals`, and `29_100_lings_vs_12_stalkers` across the matrix's four
+//! seeds of record under both `MovementPipeline::Horizon` and `MovementPipeline::Solver`,
+//! asserting the registered hard checks (`H-1`, `H-1b`, `H-2`), crowd-overlap bounds (`F-1'`,
+//! `F-2'`), and per-side reversal bounds (`T1`, 95 % `SplitMix64(7)` bootstrap upper bound of
+//! `Solver` over per-seed rates, or `1.0 / 0.25` where `Solver` meets that floor).
+
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::cast_precision_loss,
+    clippy::too_many_lines
+)]
+
+use sim_core::catalog::{ContactRules, MovementPipeline, RuntimeCatalogs};
+use sim_fixtures::harness::corpus::SplitMix64;
+use sim_fixtures::harness::report::RESAMPLES;
+use sim_fixtures::matchup::{Battle, BattleRun, Matrix};
+use sim_fixtures::trace::contact_checks::{ContactChecks, ContactMeter, MovementChecks};
+use std::path::PathBuf;
+
+const BATTLES: [&str; 4] = [
+    "26_100_lings_vs_6_colossi",
+    "27_100_lings_vs_8_ultralisks",
+    "28_100_lings_vs_10_immortals",
+    "29_100_lings_vs_12_stalkers",
+];
+
+fn load_matrix() -> Matrix {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/matchup_matrix.ron");
+    let text = std::fs::read_to_string(&path).expect("invariant: matchup_matrix.ron exists");
+    Matrix::from_ron_str(&text).expect("invariant: matchup_matrix.ron parses")
+}
+
+fn catalogs_on(pipeline: MovementPipeline) -> RuntimeCatalogs {
+    let mut catalogs = sim_fixtures::shipped_catalogs().clone();
+    let rules = catalogs.units.movement_rules();
+    let updated = rules
+        .with_contact(ContactRules {
+            pipeline,
+            ..rules.contact()
+        })
+        .expect("invariant: shipped contact rules accept pipeline switch");
+    catalogs.units.set_movement_rules(updated);
+    catalogs
+}
+
+fn play_metered(
+    matrix: &Matrix,
+    battle: &Battle,
+    catalogs: &RuntimeCatalogs,
+    seed: u64,
+) -> (ContactChecks, MovementChecks) {
+    let mut run = BattleRun::new(battle, catalogs.clone(), seed, matrix.jitter_for(seed))
+        .expect("invariant: battle constructs");
+    let mut meter = ContactMeter::new();
+    meter.observe(&run.world);
+    while !run.is_finished() {
+        let diags = run.step();
+        meter.observe(&run.world);
+        assert!(
+            diags.is_empty(),
+            "{} seed {seed} tick {}: diagnostics {diags:?}",
+            battle.name,
+            run.ticks_played()
+        );
+    }
+    (meter.total(), meter.movement())
+}
+
+fn rate_per_1000(num: u32, den: u32) -> f64 {
+    if den == 0 {
+        0.0
+    } else {
+        1_000.0 * f64::from(num) / f64::from(den)
+    }
+}
+
+fn mean(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        0.0
+    } else {
+        values.iter().sum::<f64>() / (values.len() as f64)
+    }
+}
+
+/// 97.5th-percentile upper bound of the mean of `values` across `RESAMPLES` bootstrap draws
+/// seeded with `SplitMix64::new(7)` (`sim_fixtures::harness::report::bootstrap`).
+fn bootstrap_mean_upper(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let mut rng = SplitMix64::new(7);
+    let n = values.len();
+    let mut sims: Vec<f64> = (0..RESAMPLES)
+        .map(|_| {
+            let mut sum = 0.0;
+            for _ in 0..n {
+                let idx = usize::try_from(rng.below(n as u64)).unwrap_or(0);
+                sum += values[idx];
+            }
+            sum / (n as f64)
+        })
+        .collect();
+    sims.sort_by(f64::total_cmp);
+    sims[RESAMPLES * 975 / 1000]
+}
+
+fn t1_cap(solver_rates: &[f64], floor: f64) -> f64 {
+    let s_mean = mean(solver_rates);
+    let s_upper = bootstrap_mean_upper(solver_rates).max(s_mean);
+    if s_mean <= floor {
+        floor.min(s_upper)
+    } else {
+        s_upper
+    }
+}
+
+#[test]
+fn battles_26_to_29_hold_h1_h1b_h2_f1_f2_and_t1_under_horizon() {
+    let matrix = load_matrix();
+    let horizon_cat = catalogs_on(MovementPipeline::Horizon);
+    let solver_cat = catalogs_on(MovementPipeline::Solver);
+
+    for name in BATTLES {
+        let battle = matrix
+            .battles
+            .iter()
+            .find(|b| b.name == name)
+            .unwrap_or_else(|| panic!("missing battle {name}"));
+
+        let mut h_ov_sum = 0.0_f64;
+        let mut h_ov_ticks = 0_u64;
+        let mut s_ov_ticks = 0_u64;
+        let mut h_m1 = [Vec::new(), Vec::new()];
+        let mut h_m1_hi = [Vec::new(), Vec::new()];
+        let mut s_m1 = [Vec::new(), Vec::new()];
+        let mut s_m1_hi = [Vec::new(), Vec::new()];
+
+        for &seed in &matrix.seeds {
+            let (hc, hm) = play_metered(&matrix, battle, &horizon_cat, seed);
+            let (sc, sm) = play_metered(&matrix, battle, &solver_cat, seed);
+
+            for side in 0..2 {
+                assert_eq!(
+                    hm.sides[side].hold_moved_clean_ticks, 0,
+                    "{name} seed {seed} side {side}: H-1 hold_moved_clean_ticks"
+                );
+                assert_eq!(
+                    hm.sides[side].attack_left_band_ticks, 0,
+                    "{name} seed {seed} side {side}: H-1b attack_left_band_ticks"
+                );
+                assert!(
+                    hm.sides[side].shove_e_pair <= 1e-12,
+                    "{name} seed {seed} side {side}: H-2 shove_e_pair={}",
+                    hm.sides[side].shove_e_pair
+                );
+                h_m1[side].push(rate_per_1000(
+                    hm.sides[side].reversals,
+                    hm.sides[side].moving_ticks,
+                ));
+                h_m1_hi[side].push(rate_per_1000(
+                    hm.sides[side].reversals_hi,
+                    hm.sides[side].moving_ticks,
+                ));
+                s_m1[side].push(rate_per_1000(
+                    sm.sides[side].reversals,
+                    sm.sides[side].moving_ticks,
+                ));
+                s_m1_hi[side].push(rate_per_1000(
+                    sm.sides[side].reversals_hi,
+                    sm.sides[side].moving_ticks,
+                ));
+            }
+            assert!(
+                hc.enemy_overlap <= 0.005,
+                "{name} seed {seed}: H-2 enemy_overlap={:.5}",
+                hc.enemy_overlap
+            );
+            let h_crowd = hc.crowd.expect("invariant: ContactMeter populates crowd");
+            let s_crowd = sc.crowd.expect("invariant: ContactMeter populates crowd");
+            assert!(
+                h_crowd.corrected_overlap <= 0.15,
+                "{name} seed {seed}: F-2' max corrected_overlap={:.4} > 0.15",
+                h_crowd.corrected_overlap
+            );
+            h_ov_sum += h_crowd.corrected_overlap;
+            h_ov_ticks += u64::from(h_crowd.corrected_overlap_ticks);
+            s_ov_ticks += u64::from(s_crowd.corrected_overlap_ticks);
+        }
+
+        let mean_ov = h_ov_sum / (matrix.seeds.len() as f64);
+        assert!(
+            mean_ov <= 0.10,
+            "{name}: F-2' mean corrected_overlap={mean_ov:.4} > 0.10"
+        );
+        assert!(
+            h_ov_ticks * 5 <= s_ov_ticks.max(1),
+            "{name}: F-1' corrected_overlap_ticks {h_ov_ticks} > 20% of Solver's {s_ov_ticks}"
+        );
+        for side in 0..2 {
+            let hm = mean(&h_m1[side]);
+            let sm = mean(&s_m1[side]);
+            let m1_bound = t1_cap(&s_m1[side], 1.0);
+            assert!(
+                hm <= m1_bound + 1e-9,
+                "{name} side {side}: T1 M1={hm:.2} > cap {m1_bound:.2} (Solver mean {sm:.2})"
+            );
+            let hm_hi = mean(&h_m1_hi[side]);
+            let sm_hi = mean(&s_m1_hi[side]);
+            let m1_hi_bound = t1_cap(&s_m1_hi[side], 0.25);
+            assert!(
+                hm_hi <= m1_hi_bound + 1e-9,
+                "{name} side {side}: T1 M1-hi={hm_hi:.2} > cap {m1_hi_bound:.2} (Solver mean {sm_hi:.2})"
+            );
+        }
+    }
+}

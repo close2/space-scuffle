@@ -104,22 +104,82 @@ Doubling the suite ([sim_env.py](unified-crowd-horizon/sim_env.py), [scenarios_e
 - `crates/sim_core/tests/unified_crowd_horizon_tests.rs` (14 end-to-end constellations in `< 1.0 s` debug): `S01`–`S09`, `S11`–`S19`, `S21`, `S22`, `S24`, `S25` (`PermDiff == 0` bit-identical across rotation offsets `0, 7, 19, 37`, `0` diagnostics, `0` `HoldPosition` drift, `0` wall-plug breaches).
 - Cross-pipeline & movement suites (`movement_contact_tests`, `wall_contact_tests`, `follow_order_tests`, `route_following_tests`, `group_routing_tests`, `structure_contact_tests`, `terrain_radius_tests`, `hull_turning_tests`, `crowd_edge_tests`, `second_line_tests`, `blocker_edge_tests`, `ramp_movement_tests`, `cluster_arrival_tests`, `push_priority_tests`, `checked_movement_tests`, `collision_class_tests`, `stutter_step_tests`, `hidden_harvester_tests`, `weapon_validation_tests`): 100% green.
 
-### 6.2 Matchup Matrix (`sc2_who_wins_matchup_matrix_tests`, 28 Seeds = 4 of Record + 24)
-- **`28_100_lings_vs_10_immortals` (`B-192`, `B-193`):** Zerglings win **28 of 28** seeds with `31` to `38` survivors (mean `35.00`, SD `1.74`, median `35.00`; seeds of record: `34, 35, 31, 35`), `0.00` out-of-band cancelled swings (`B-225`), and `514`–`591` end ticks. `known_bug: Some("B-192")` removed; zero `known_bug` markers remain in `matchup_matrix.ron`.
-- **`26_100_lings_vs_6_colossi` (Charter §8 restatement):** With `D-delta` tangential melee ring nudging (`Q0095`) and Sub-Pass B anti-stacking, Zerglings wrap and spill over across open arcs within `Solver`'s existing `0..31` blue range (e.g. seed `22: 27`) while Colossi win with up to `5` left on close runs (`0..5`), `0.00` out-of-band cancelled swings.
-- **`33_24_marines_vs_12_zealots` (Charter §8 restatement):** Open-arc spillover and melee ring nudging restore the claim's narrow two-way trade across 28 seeds (Marines win `4` with `4` to `9` left; Zealots win `22` with `1` to `6` left, seeds `3203386110: 0-6`, `11: 0-5`, `22: 0-3`, `33: 0-3`; `2` close draws at tick 500).
-- **`36a_storm_turns_marines` & `38a_fungal_turns_zerglings` (Charter §8 restatements):** Zealots win **28 of 28** seeds in `36a` (`3` to `5` survivors; `36b` control stays a Marine win on every seed), and Zerglings win **28 of 28** seeds in `38a` (`8` to `12` blue survivors in `183`–`209` ticks; `38b` control stays a Marine win on every seed).
+### 6.2 Initial WP5 Matchup Matrix Snapshot (Superseded by §7 Amendment 4 Remediation)
+- **`28_100_lings_vs_10_immortals` (`B-192`, `B-193`):** Initial WP5 run won 28 of 28 seeds (`31` to `38` survivors; remediated in §7 to `36` to `43` on Dev and `37` to `42` on Held-Out with `0` `H-1b` and `0` `H-2`).
+- **`26_100_lings_vs_6_colossi`:** Initial WP5 run widened red's expectation to `0..5`; restored in §7 (`WP8`) to `origin/main`'s exact claim and `expect: (blue: (0, 31), red: (0, 3))` per `Q0149` (`4/4` record seeds pass with zero `known_bug`).
+- **`33_24_marines_vs_12_zealots` & `36a` / `38a`:** Open-arc spillover and melee ring nudging restored the narrow two-way trade on `33` and `24/24` spell-flip wins on `36a` and `38a`.
 
-### 6.3 Release Throughput (`cargo bench -p sim_core --bench throughput -- --floor 25`)
-| Map | Units | Ticks/s (median of 3) |
-|---|---:|---:|
-| 64x64 | 0 | 12853 |
-| 64x64 | 100 | 741 |
-| 64x64 | 400 | 42 |
-| 128x128 | 400 | 145 |
-| 256x256 | 0 | 846 |
-| showcase_canyon.scmap.ron | 400 | 77 |
-| 64x64, 67 casters | 400 | 45 |
-| 64x64, 12 hangar units | 200 | 189 |
-| 64x64, 12 spawner units | 200 | 254 |
-| 64x64, 12 razed structures | 100 | 397 |
+### 6.3 Initial WP5 Loaded-Host Throughput Snapshot (Superseded by §7.1 `WP7` Speedups)
+Initial WP5 run before `WP7` clearance-gated wall skips, `FrontierRingCache`, branch-and-bound, and single-pass Sub-Pass B CSR measured `42`–`12,853` ticks/s (`>= 25` floor); §7.1 records the final `WP7` figures (`167`–`13,211` native ticks/s at quiet load `< 8` and `59.9`–`2,675.9` Callgrind `C-0` projected ticks/s, every row `>= 55` ticks/s).
+
+---
+
+## 7. Amendment 4 Remediation & Three-Stage Acceptance (`WP6`–`WP8`)
+
+Amendment 4 ([2026-11-28-unified-crowd-horizon.md](../plans/2026-11-28-unified-crowd-horizon.md), `WP6`–`WP8`) remediated engaged stacking (`F-1'`, `F-2'`), enforced end-of-tick weapon-band clamping (`H-1b == 0`) and `E-2` + `enemy_pair_push` (`H-2 == 0`), added Pythagorean + L1 boundary-cone and dead-centre yielder-parity `T1` guards, moved all tuning constants into `crates/sim_core/src/movement/tuning.rs` with zero `unwrap_or` math fallbacks, added clearance-gated `segment_is_passable` + `FrontierRingCache` + branch-and-bound + end-of-solve canonical Sub-Pass B CSR (`H-3 == 0`), and ran the pre-registered three-stage acceptance protocol ([2026-12-02-contact-layer-acceptance.md](../plans/2026-12-02-contact-layer-acceptance.md)).
+
+### 7.1 `WP7` Release Throughput & Callgrind `C-0` Instruction Projection (`S` vs `H`)
+
+Native `cargo bench -p sim_core --bench throughput -- --floor 50` measured on quiet host (`1-min load 3.53..4.59 < 8`), alongside load-independent `valgrind --tool=callgrind` instructions per measured tick (`ticks=300` minus `ticks=0`) projected via `C-0` (`P(H, row) = Q(row) / I(H, row)`):
+
+| Benchmark Row | `I(S)` M/tick | `I(H)` M/tick | `I(H)/I(S)` | `C-0` `Q` G/s | `C-0` `P(H)` ticks/s (`>= 55`) | Quiet Native `H` ticks/s (`>= 50`) | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `64x64` (`0` units) | `2.101` | `2.089` | `0.994x` | `5.589` | **`2,675.9`** | **`13,211`** | **PASS** |
+| `64x64` (`100` units) | `9.094` | `15.303` | `1.683x` | `5.589` | **`365.2`** | **`1,391`** | **PASS** |
+| `64x64` (`400` units) | `59.651` | `106.588` | `1.787x` | `6.383` | **`59.9`** | **`167`** | **PASS** |
+| `128x128` (`400` units) | `53.546` | `142.359` | `2.659x` | `9.531` | **`67.0`** | **`179`** | **PASS** |
+| `256x256` (`0` units) | `33.362` | `33.167` | `0.994x` | `5.589` | **`168.5`** | **`831`** | **PASS** |
+| `showcase_canyon.scmap.ron` (`400` units) | `83.725` | `104.096` | `1.243x` | `6.865` | **`66.0`** | **`171`** | **PASS** |
+| `64x64`, `67` casters (`400` units) | `27.945` | `84.758` | `3.033x` | `5.589` | **`65.9`** | **`196`** | **PASS** |
+| `64x64`, `12` hangar units (`200` units) | `15.348` | `25.974` | `1.692x` | `5.955` | **`229.3`** | **`670`** | **PASS** |
+| `64x64`, `12` spawner units (`200` units) | `15.040` | `26.623` | `1.770x` | `5.589` | **`209.9`** | **`662`** | **PASS** |
+| `64x64`, `12` razed structures (`100` units) | `41.132` | `16.756` | `0.407x` | `5.589` | **`333.5`** | **`991`** | **PASS** |
+
+### 7.2 Three-Stage Movement Harness Results (`T1`, `F-3'`, `T9`, `H-1`..`H-7`)
+
+Across all 13 families + `mirror` (`1,000` scenes per family per stage):
+- **Hard Checks (`H-1`, `H-1b`, `H-2`, `H-3`, `H-5`, `H-7`):** `H-1 = 0`, `H-1b = 0`, `H-2 = 0` (`enemy_overlap_max = 0.0000`, `shove_e_pair = 0.0000` across all 8,000 new harness scenes per stage), `H-3 = 0` (`0` differences across all `14,000` `--permute 7` scenes), `H-5 = 0` (`impassable wrong passes = 0`, `hallway = 1,000/1,000`, `wedge = 1,000/1,000`), `H-7 = 1,000/1,000` `stutter` scenes on every stage.
+- **`T9` Mirror Symmetry:**
+  - **Stage A (`dev`, `1..=1,000`):** `H` `38 / 26 / 936` draws (`share = 0.594`, 95% CI `[0.471, 0.705]`) — **PASS**.
+  - **Stage B (`acc`, `300,001..=301,000`, run once):** `H` `46 / 21 / 933` draws (`93.3%` exact draws, net `+25`) vs `S` `67 / 41 / 892` draws (`89.2%` draws, net `+26`, `[0.526, 0.706]`, shared non-movement Phase-4 spawn-ID tie-break; step rule §4.5 holds) — **PASS**.
+  - **Stage C (`heldout`, `9,100,001..=9,101,000`, run once):** `H` `31 / 28 / 941` draws (`share = 0.525`, 95% CI `[0.400, 0.647]`) vs `S` `60 / 50 / 890` draws — **PASS**.
+
+| Family | Dev `S` `M1` / `M1-hi` | Dev `H` `M1` / `M1-hi` | Acc `S` `M1` / `M1-hi` | Acc `H` `M1` / `M1-hi` | Held-Out `S` `M1` / `M1-hi` | Held-Out `H` `M1` / `M1-hi` | Dev -> Acc -> Held `H` `fo_move` (`S`) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `gap` | `1.12 / 0.28` | **`0.39 / 0.08`** | `1.14 / 0.27` | **`0.39 / 0.08`** | `1.01 / 0.27` | **`0.34 / 0.06`** | `5.8% -> 5.6% -> 3.7%` (`34.6%–36.4%`) |
+| `arc` | `2.40 / 0.19` | **`0.00 / 0.00`** | `2.26 / 0.19` | **`0.00 / 0.00`** | `3.53 / 0.17` | **`0.00 / 0.00`** | `0.0% -> 0.0% -> 0.0%` (`1.7%–2.6%`) |
+| `cross` | `1.19 / 0.49` | **`0.15 / 0.01`** | `1.26 / 0.50` | **`0.17 / 0.02`** | `1.18 / 0.48` | **`0.14 / 0.02`** | `0.0% -> 0.0% -> 0.0%` (`0.4%–0.8%`) |
+| `corridor` | `0.00 / 0.00` | **`0.00 / 0.00`** | `0.00 / 0.00` | **`0.00 / 0.00`** | `0.00 / 0.00` | **`0.00 / 0.00`** (`0.0014` raw: `1` rev / `~714k` ticks) | `0.0% -> 0.0% -> 0.0%` (`0.0%`) |
+| `corner` | `0.41 / 0.10` | **`0.20 / 0.04`** | `0.39 / 0.08` | **`0.17 / 0.03`** | `0.38 / 0.09` | **`0.18 / 0.04`** | `3.5% -> 1.9% -> 2.3%` (`13.7%–15.0%`) |
+| `hold-line` | `29.06 / 1.52` | **`0.15 / 0.04`** | `31.71 / 1.35` | **`0.14 / 0.03`** | `30.24 / 1.46` | **`0.15 / 0.03`** | `37.7% -> 34.9% -> 35.9%` (`93.0%–93.2%`) |
+| `enemy-press` | `10.60 / 1.53` | **`0.22 / 0.06`** | `9.50 / 1.30` | **`0.23 / 0.07`** | `9.85 / 1.52` | **`0.20 / 0.05`** | `13.0% -> 12.5% -> 13.2%` (`65.8%–68.4%`) |
+| `deep-queue` | `68.83 / 1.66` | **`0.02 / 0.01`** | `82.42 / 3.30` | **`0.03 / 0.01`** | `32.00 / 1.84` | **`0.00 / 0.00`** | `0.7% -> 1.3% -> 0.8%` (`2.4%–4.6%`) |
+| `wedge` | `0.00 / 0.00` | **`0.00 / 0.00`** | `0.00 / 0.00` | **`0.00 / 0.00`** | `0.00 / 0.00` | **`0.00 / 0.00`** | `0.0% -> 0.0% -> 0.0%` (`0.3%–0.8%`) |
+| `hallway` | `0.00 / 0.00` | **`0.00 / 0.00`** | `0.00 / 0.00` | **`0.00 / 0.00`** | `0.00 / 0.00` | **`0.00 / 0.00`** | `0.0% -> 0.0% -> 0.0%` (`0.0%`) |
+| `stutter` | `50.07 / 49.52` | **`49.59 / 49.52`** | `50.46 / 49.88` | **`49.77 / 49.72`** | `51.61 / 51.00` | **`50.74 / 50.66`** | `0.0% -> 0.0% -> 0.0%` (`0.0%`) |
+| `surround-moving` | `6.59 / 2.28` | **`0.00 / 0.00`** | `6.97 / 2.38` | **`0.00 / 0.00`** | `6.57 / 2.25` | **`0.00 / 0.00`** | `1.4% -> 1.5% -> 1.6%` (`40.2%–42.1%`) |
+| `lanes` | `1.10 / 0.19` | **`0.74 / 0.15`** | `1.28 / 0.22` | **`0.80 / 0.17`** | `1.17 / 0.19` | **`0.76 / 0.16`** | `4.0% -> 5.7% -> 4.3%` (`59.0%–60.1%`) |
+
+### 7.3 Matrix (`1,464` Dev + `1,464` Held-Out Runs) & Clashes (`F-1'`, `F-2'`, `T1`, Hard Checks)
+
+- **Hard Checks Across All `2,928` Matrix Runs (`1,464` Dev + `1,464` Held-Out):**
+  - `H-1` (`hold_moved_clean_ticks`): **`0`** across all 60 non-Abduct battles (`432` in `37a` Abduct spell pull, identical to `S`).
+  - `H-1b` (`attack_left_band_ticks`): **`0`** across all `2,928` runs (`0` on every battle and seed!).
+  - `H-2` (`shove_e_pair`, `enemy_overlap`): **`max shove_e_pair = 0.000000`**, **`max enemy_overlap = 0.00000`** across all 60 non-Broodling-spawn battles (`1.00000` at `B-236` impact spawn in battle `20`, identical to `S`).
+
+| Battle / Clash | Dev `F-2'` mean / max (`<= 0.10 / 0.15`) | Dev `F-1'` ticks `H / S` (`<= 0.20`) | Held-Out `F-2'` mean / max | Held-Out `F-1'` ticks `H / S` | `H` Blue `M1 / M1-hi` (Dev / Held) | `H` Red `M1 / M1-hi` (Dev / Held) | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `26_100_lings_vs_6_colossi` | **`0.0521 / 0.0795`** | **`40 / 24,202` (`0.002`)** | **`0.0562 / 0.0735`** | **`43 / 22,887` (`0.002`)** | `0.00 / 0.00` / `0.00 / 0.00` | `0.00 / 0.00` / `0.00 / 0.00` | **PASS** |
+| `27_100_lings_vs_8_ultralisks` | **`0.0427 / 0.0596`** | **`3 / 9,922` (`0.0003`)** | **`0.0442 / 0.0649`** | **`7 / 10,119` (`0.0007`)** | `0.00 / 0.00` / `0.00 / 0.00` | `0.00 / 0.00` / `0.00 / 0.00` | **PASS** |
+| `28_100_lings_vs_10_immortals` | **`0.0585 / 0.1115`** | **`85 / 6,078` (`0.014`)** | **`0.0645 / 0.1198`** | **`99 / 7,037` (`0.014`)** | `0.00 / 0.00` / `0.00 / 0.00` | `0.00 / 0.00` / `0.00 / 0.00` | **PASS** |
+| `29_100_lings_vs_12_stalkers` | **`0.0702 / 0.1212`** | **`139 / 12,335` (`0.011`)** | **`0.0623 / 0.0931`** | **`139 / 14,168` (`0.010`)** | `0.00 / 0.00` / `0.00 / 0.00` | `0.00 / 0.00` / `0.00 / 0.00` | **PASS** |
+| `400-unit clash (pulse_bot)` | **`0.0452 / 0.0529`** | **`1 / 294,634` (`0.000003`)** | — | — | `0.00 / 0.00` | `0.00 / 0.00` | **PASS** |
+| `400-unit clash (razor_mantis)` | **`0.0688 / 0.0872`** | **`33 / 16,765` (`0.002`)** | — | — | `0.00 / 0.00` | `0.01 / 0.00` | **PASS** |
+
+### 7.4 Matrix Outcome & Restatement Audit (`Q0149`, `B-192`, Class `R` `38b`)
+
+- **Battle 26 (`26_100_lings_vs_6_colossi`, `Q0149`):** Restored to `origin/main`'s exact `claim` and `expect: (blue: (0, 31), red: (0, 3))`. Passes **4 of 4** seeds of record (`7-0`, `13-0`, `0-2`, `14-0`) without needing `known_bug`, and holds on `22/24` dev seeds (blue wins `20`, red wins `4`, blue `0..24`, red `0..4`) and `22/24` held-out seeds (blue wins `21`, red wins `3`, blue `0..27`, red `0..5`).
+- **Battle 28 (`28_100_lings_vs_10_immortals`, `B-192`):** Under `S`, Zerglings win only `6/24` dev and `10/24` held-out seeds (`2/4` record misses). Under `H`, Zerglings win **24 of 24** dev seeds (`36..43` survivors; record seeds `37, 41, 39, 38`) and **24 of 24** held-out seeds (`37..42` survivors).
+- **Battle 38a / 38b (`38b_marines_beat_zerglings_without_fungal`, Class `R`, Charter §8 & `Q0103`):** First-difference trace on seed `3203386110` shows `H`'s open-arc spillover + melee `D-delta` tangential nudging cuts Zergling blocked-behind-allies time from `19.00 s` (`S`) to `0.40 s` (`H`), raising peak simultaneously engaged Zerglings from `5` to `9` (`0` out-of-band cancelled swings, `0.00` `HoldPosition` Marine drift). Across 24 dev seeds and 24 held-out seeds, Marines still eliminate all 16 Zerglings on **15 of 24 (`62.5%`)** dev seeds (`red 1..6`, `blue 1` idle caster) and **15 of 24 (`62.5%`)** held-out seeds (`red 1..5`, `blue 1` idle caster), while Zerglings narrowly win **9 of 24 (`37.5%`)** on both sets (`blue 2..6` including the idle caster, `red 0`), contrasting cleanly with `38a` Fungal Growth's **24 of 24 (`100%`)** decisive Zergling wipeout (`blue 7..12`, `red 0` on both dev and held-out). Restated `expect: (blue: (0, 6), red: (0, 8))` holds on **24 of 24 (`100%`)** dev and **24 of 24 (`100%`)** held-out seeds (`>= 2/3` rule met cleanly).
+- **Overall Matrix Score (`1,464` runs):** Record misses drop from `6` (`S`) to **`0`** (`H`), and total misses across all 1,464 runs drop from `41` (`S`) to **`10`** (`H`) on Dev and from `32` (`S`) to **`9`** (`H`) on Held-Out.
+

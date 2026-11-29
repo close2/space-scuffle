@@ -47,10 +47,11 @@ use super::math::{
 };
 use super::ring::{RingAim, RingChase};
 use super::tuning::{
-    ABANDONED_TARGET_TICKS, ARRIVAL_WITNESS_REACH, FLANK_REVERSE_TICKS, PURSUIT_ROUTE_DRIFT,
-    REPATH_COOLDOWN_TICKS, ROUTE_CHECK_PERIOD, ROUTE_START_TOLERANCE, STALL_ABANDON_TICKS,
-    STALL_ARRIVAL_REACH, STALL_PROGRESS, STALL_REPATH_TICKS, STANDING_DRIFT, STEERING_LOOKAHEAD,
-    TERRAIN_GUARD_HORIZON, WAIT_THRESHOLD, WAYPOINT_HANDOFF_MARGIN,
+    ABANDONED_TARGET_TICKS, ARRIVAL_WITNESS_REACH, FLANK_REVERSE_TICKS, HORIZON_BODY_MIN_LOOKAHEAD,
+    HORIZON_REVERSE_SETTLE_ANGLE, HORIZON_WALL_RADIUS_FACTOR, HORIZON_WALL_SPEED_TICKS,
+    PURSUIT_ROUTE_DRIFT, REPATH_COOLDOWN_TICKS, ROUTE_CHECK_PERIOD, ROUTE_START_TOLERANCE,
+    STALL_ABANDON_TICKS, STALL_ARRIVAL_REACH, STALL_PROGRESS, STALL_REPATH_TICKS, STANDING_DRIFT,
+    STEERING_LOOKAHEAD, TERRAIN_GUARD_HORIZON, WAIT_THRESHOLD, WAYPOINT_HANDOFF_MARGIN,
 };
 use super::{
     MotionPolicy, MovementInvariant, MovementLayer, MovementMathError, MovementWorkspace,
@@ -332,8 +333,10 @@ enum RouteSearch {
 pub(super) struct HorizonContext<'a> {
     pub(super) top_speed: SimScalar,
     pub(super) attacking_at_start: &'a [(EntityId, super::AttackBand)],
+    pub(super) fresh_command_ids: &'a [EntityId],
     pub(super) ignore_far: bool,
     pub(super) melee_nudge: bool,
+    pub(super) order_continuing: bool,
 }
 
 /// Everything the step toward a waypoint reads.
@@ -509,13 +512,10 @@ fn gather_neighbours(
     index: &NeighbourIndex<'_>,
     map: &SimMap,
     (entry, position): (MotionEntry, SimVec2),
-    horizon: Option<u8>,
+    horizon_reach: SimScalar,
     out: &mut Vec<SteeringObstacle>,
 ) {
     out.clear();
-    let horizon_reach = horizon.map_or(SimScalar::ZERO, |factor| {
-        (entry.policy.radius + index.largest_radius).saturating_mul(SimScalar::from_num(factor))
-    });
     let near = near_margin(entry);
     let margin = near + horizon_reach;
     let reach = entry.policy.radius + index.largest_radius + margin;
@@ -973,6 +973,11 @@ impl SimWorld {
         );
         self.movement.ring_cache_used = 0;
         self.movement.ring_tagged.clear();
+        self.movement.frontier_ring_used = 0;
+        self.movement.frontier_ring_bodies.clear();
+        self.movement.frontier_ring_terrain.clear();
+        self.movement.fresh_command_ids.sort_unstable();
+        self.movement.fresh_command_ids.dedup();
         for &id in &ids {
             if let Some(actor) = self.entities.get(&id) {
                 self.movement
@@ -1509,6 +1514,7 @@ impl SimWorld {
             origin: pursuit.origin,
             leash,
             kept_slot,
+            prev_velocity: proposal.velocity,
             side_pref: proposal.memory.side_pref,
         })?;
         let chosen_target = match decision {
@@ -1859,20 +1865,26 @@ impl MotionScene<'_> {
         out: &mut Vec<SteeringObstacle>,
     ) {
         let class = entry.policy.class.index();
+        let largest_radius = self.movement.largest_radius[class];
+        let horizon_reach = if self.contact.pipeline.runs_horizon() {
+            let body_horizon = (entry.step * HORIZON_WALL_SPEED_TICKS)
+                .max(entry.policy.radius * HORIZON_WALL_RADIUS_FACTOR)
+                .max(HORIZON_BODY_MIN_LOOKAHEAD);
+            body_horizon.saturating_sub(entry.policy.radius + near_margin(entry))
+        } else {
+            self.intent().map_or(SimScalar::ZERO, |factor| {
+                (entry.policy.radius + largest_radius).saturating_mul(SimScalar::from_num(factor))
+            })
+        };
         gather_neighbours(
             &NeighbourIndex {
                 grid: &self.movement.grids[class],
                 obstacles: &self.movement.obstacles[class],
-                largest_radius: if self.contact.pipeline.runs_horizon() {
-                    self.movement.largest_radius[class]
-                        .max(SimScalar::from_i32(3) / SimScalar::from_i32(2))
-                } else {
-                    self.movement.largest_radius[class]
-                },
+                largest_radius,
             },
             self.map,
             (entry, position),
-            self.intent(),
+            horizon_reach,
             out,
         );
     }
@@ -1909,6 +1921,19 @@ impl MotionDraft<'_> {
     fn fault(&self) -> impl Fn(MovementMathError) -> MovementInvariant {
         let id = self.entry.id;
         move |source| arithmetic(id, source)
+    }
+
+    /// Whether `self.actor` is continuing an active walk or ongoing combat order from a prior tick.
+    fn is_order_continuing(&self, fresh_command_ids: &[EntityId]) -> bool {
+        if fresh_command_ids.binary_search(&self.entry.id).is_ok() {
+            return false;
+        }
+        matches!(
+            self.actor.order_queue.front(),
+            Some(UnitOrder::AttackMove { .. } | UnitOrder::AttackTarget { .. })
+        ) || self.actor.movement.progress_best.is_some()
+            || self.actor.movement.slot.is_some()
+            || self.actor.movement.side_pref != 0
     }
 
     /// What the step toward a waypoint reads, over this tick's `neighbours`.
@@ -1995,8 +2020,10 @@ impl MotionDraft<'_> {
             .then_some(HorizonContext {
                 top_speed: self.entry.speed,
                 attacking_at_start: &scene.movement.attacking_at_start,
+                fresh_command_ids: &scene.movement.fresh_command_ids,
                 ignore_far: false,
                 melee_nudge: false,
+                order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
             });
         let context = StepContext {
             surround: (self.entry.surround_walk && attack_moving && intent.is_none())
@@ -2435,11 +2462,13 @@ impl MotionDraft<'_> {
             .then_some(HorizonContext {
                 top_speed: self.entry.speed,
                 attacking_at_start: &scene.movement.attacking_at_start,
+                fresh_command_ids: &scene.movement.fresh_command_ids,
                 ignore_far: pursuit.gap.is_none(),
                 melee_nudge: scene.contact.nudge_engaged_along_ring
                     && SimScalar::from_raw(i64::try_from(pursuit.max).unwrap_or(i64::MAX))
                         <= self.entry.policy.radius * SimScalar::from_i32(4)
                             + SimScalar::from_i32(2),
+                order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
             });
         let context = StepContext {
             surround: (self.entry.surround_walk && intent.is_none())
@@ -2859,6 +2888,9 @@ fn compute_step_velocity(
                 melee_nudge: hctx.melee_nudge,
                 neighbours: context.neighbours,
                 attacking_at_start: hctx.attacking_at_start,
+                fresh_command_ids: hctx.fresh_command_ids,
+                prev_velocity: proposal.velocity,
+                order_continuing: hctx.order_continuing,
                 side_pref: proposal.memory.side_pref,
             },
             pathfinder,
@@ -2886,6 +2918,25 @@ fn compute_step_velocity(
         }
     }
     Ok((velocity, crowded, false))
+}
+
+/// Whether snapping straight to `next` reverses an ongoing `Horizon` order's previous-tick step.
+fn snap_reverses_horizon(
+    horizon: Option<HorizonContext<'_>>,
+    prev_vel: SimVec2,
+    snap_vel: SimVec2,
+) -> Result<bool, MovementMathError> {
+    let Some(hctx) = horizon.filter(|h| h.order_continuing) else {
+        return Ok(false);
+    };
+    let min_spd = hctx.top_speed / SimScalar::from_i32(4);
+    if distance(prev_vel, SimVec2::ZERO)? <= min_spd || distance(snap_vel, SimVec2::ZERO)? < min_spd
+    {
+        return Ok(false);
+    }
+    let prev_ang = SimAngle::atan2(prev_vel.y, prev_vel.x);
+    let snap_ang = SimAngle::atan2(snap_vel.y, snap_vel.x);
+    Ok(prev_ang.diff(snap_ang).unsigned_abs() > HORIZON_REVERSE_SETTLE_ANGLE)
 }
 
 /// Takes one step toward `next`, `gap` world units away, avoiding `neighbours`.
@@ -2930,8 +2981,14 @@ fn step_toward(
         })
     });
     if gap <= speed && !blocked_at_snap && probe_permits(map, pathfinder, policy, origin, next) {
+        let snap_vel = checked_vec_sub(next, origin)?;
+        if snap_reverses_horizon(context.horizon, proposal.velocity, snap_vel)? {
+            proposal.velocity = SimVec2::ZERO;
+            proposal.anim = AnimState::Idle;
+            return Ok(false);
+        }
         proposal.position = next;
-        proposal.velocity = checked_vec_sub(next, origin)?;
+        proposal.velocity = snap_vel;
         proposal.anim = AnimState::Walk;
         gate_step_by_facing(hull, origin, proposal);
         return Ok(false);

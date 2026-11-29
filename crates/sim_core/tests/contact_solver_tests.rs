@@ -1228,3 +1228,196 @@ fn enemies_pushed_together_by_friends_never_overlap_under_gated() -> TestResult 
     assert!(worst <= 0.005, "enemy overlap {worst}");
     Ok(())
 }
+
+/// E2-T3 under `Horizon` (`WP8`): a walker on `Move` due east that starts touching a standing
+/// enemy post on its south-east slides past the post (`end.0 > CENTRE.0 + sum`), never moves the
+/// post (`0` raw units), and keeps overlap within [`ROUNDING`] on every tick.
+#[test]
+fn a_grazing_walker_slides_along_an_enemy_under_horizon() -> TestResult {
+    let mut world = scratch_world(rules_on(MovementPipeline::Horizon)?, 0x0E2_0003)?;
+    let sum = world_units(SMALL) + world_units(LARGE);
+    let post = world.spawn_unit(UnitTypeId(POST), RED, at(CENTRE.0, CENTRE.1))?;
+    let lane = CENTRE.1 + sum / 3.0;
+    let west = (sum * sum - (sum / 3.0) * (sum / 3.0)).sqrt();
+    let walker = world.spawn_unit(UnitTypeId(WALKER), BLUE, at(CENTRE.0 - west, lane))?;
+    let start = position(&world, post)?;
+    step(
+        &mut world,
+        vec![order(
+            BLUE,
+            &[walker],
+            UnitOrder::Move {
+                target: at(CENTRE.0 + 6.0, lane),
+            },
+        )],
+    );
+    for tick in 0..100 {
+        step(&mut world, vec![]);
+        assert_eq!(
+            position(&world, post)?,
+            start,
+            "the post moved at tick {tick}"
+        );
+        let gap = exact_distance(position(&world, walker)?, start) - sum;
+        assert!(gap >= -ROUNDING, "tick {tick}: overlap {}", -gap);
+    }
+    let end = xy(position(&world, walker)?);
+    assert!(
+        end.0 > CENTRE.0 + sum,
+        "the walker did not get past under Horizon: {end:?}"
+    );
+    Ok(())
+}
+
+/// E2-T5's scene under `Horizon` (`WP8`): both 2-cell corridor and open field.
+fn press_through_a_friend_on_horizon(rows: Option<u32>) -> Result<f64, Box<dyn Error>> {
+    let horizon = rules_on(MovementPipeline::Horizon)?;
+    let mut world = match rows {
+        Some(rows) => {
+            let mut map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+            let walkable = CORRIDOR_ROW..CORRIDOR_ROW + rows;
+            for y in (0..64).filter(|y| !walkable.contains(y)) {
+                for x in 0..64 {
+                    map.cell_mut(x, y)?.flags = sim_map::CellFlags::empty();
+                }
+            }
+            let mut w = sim_fixtures::try_world(map, 0x0E2_0005)?;
+            w.catalog = scratch_catalog(horizon)?;
+            w
+        }
+        None => scratch_world(horizon, 0x0E2_0005)?,
+    };
+    let (big, block) = (world_units(LARGE), 1.0);
+    let centre = f64::from(CORRIDOR_ROW) + 1.0;
+    let post = world.spawn_unit(UnitTypeId(POST), RED, at(CENTRE.0, centre))?;
+    let idle = world.spawn_unit(
+        UnitTypeId(BLOCK),
+        BLUE,
+        at(CENTRE.0 - big - block - 1.0, centre),
+    )?;
+    let walker = world.spawn_unit(
+        UnitTypeId(BLOCK),
+        BLUE,
+        at(CENTRE.0 - big - 3.0 * block - 2.0, centre),
+    )?;
+    let start = position(&world, post)?;
+    step(
+        &mut world,
+        vec![order(
+            BLUE,
+            &[walker],
+            UnitOrder::Move {
+                target: at(CENTRE.0 + 12.0, centre),
+            },
+        )],
+    );
+    let mut worst = 0.0_f64;
+    for tick in 0..150 {
+        step(&mut world, vec![]);
+        assert_eq!(
+            position(&world, post)?,
+            start,
+            "{rows:?}: the post moved at tick {tick}"
+        );
+        let gap = exact_distance(position(&world, idle)?, start) - (big + block);
+        assert!(gap >= -ROUNDING, "{rows:?}: tick {tick}: overlap {}", -gap);
+        let friends = exact_distance(position(&world, idle)?, position(&world, walker)?);
+        worst = worst.max((2.0 * block - friends) / (2.0 * block));
+    }
+    let gap = exact_distance(position(&world, idle)?, start) - (big + block);
+    assert!(
+        gap <= 1.0 / 64.0,
+        "{rows:?}: the idle friend stopped {gap} short of the post"
+    );
+    Ok(worst)
+}
+
+/// E2-T5 under `Horizon` (`WP8`): walker pushes idle friend up to standing enemy post (`gap <= 1/64`),
+/// post moves `0`, and `held_by_enemy` transfer bounds friend overlap to `<= 5%` in both corridor
+/// and open field.
+#[test]
+fn a_body_pressed_by_friends_stops_at_an_enemy_under_horizon() -> TestResult {
+    let corridor = press_through_a_friend_on_horizon(Some(2))?;
+    let open = press_through_a_friend_on_horizon(None)?;
+    assert!(
+        corridor <= 0.05,
+        "corridor friend overlap exceeded 5%: {corridor:.4}"
+    );
+    assert!(open <= 0.05, "open friend overlap exceeded 5%: {open:.4}");
+    Ok(())
+}
+
+/// A3-T1 under `Horizon` (`WP8`): neither a melee nor a ranged attacker whose target walks away is
+/// pushed out of its weapon band by pressing allies (`left_band == false` on every tick).
+#[test]
+fn an_attacker_whose_target_steps_away_is_not_pushed_out_of_its_band_under_horizon() -> TestResult {
+    use sim_fixtures::trace::contact_checks::{left_band, standing_of};
+    for ranged in [false, true] {
+        let mut world = scratch_world(rules_on(MovementPipeline::Horizon)?, 0x0A3_0001)?;
+        let attacker_kind = if ranged { FIGHTER } else { ATTACKER };
+        let r_small = world_units(SMALL);
+        let r_att = if ranged { world_units(LARGE) } else { r_small };
+        let reach = if ranged { 3.0 } else { MELEE };
+        let target = world.spawn_unit(UnitTypeId(WALKER), RED, at(CENTRE.0, CENTRE.1))?;
+        let x = CENTRE.0 - r_att - r_small - reach + MELEE / 2.0;
+        let attacker = world.spawn_unit(UnitTypeId(attacker_kind), BLUE, at(x, CENTRE.1))?;
+        let pressers: Vec<EntityId> = (0..3)
+            .map(|k| {
+                let p = at(x - r_att - r_small - 0.01 - 0.8 * f64::from(k), CENTRE.1);
+                world.spawn_unit(UnitTypeId(WALKER), BLUE, p)
+            })
+            .collect::<Result<_, _>>()?;
+        step(
+            &mut world,
+            vec![
+                order(
+                    BLUE,
+                    &[attacker],
+                    UnitOrder::AttackTarget {
+                        target,
+                        origin: AttackOrigin::Explicit,
+                    },
+                ),
+                order(
+                    BLUE,
+                    &pressers,
+                    UnitOrder::Move {
+                        target: at(CENTRE.0 + 12.0, CENTRE.1),
+                    },
+                ),
+            ],
+        );
+        let mut stepped_out = 0_u32;
+        for tick in 0..120 {
+            let arch = world
+                .catalog
+                .get(UnitTypeId(attacker_kind))
+                .map_err(|e| e.to_string())?
+                .clone();
+            let unit = world.entities.get(&attacker).ok_or("the attacker")?;
+            let held = standing_of(&world, unit, &arch).held;
+            let before = unit.position;
+            let cmds = if tick == 10 {
+                let away = at(CENTRE.0 + 20.0, CENTRE.1);
+                vec![order(RED, &[target], UnitOrder::Move { target: away })]
+            } else {
+                vec![]
+            };
+            step(&mut world, cmds);
+            let unit = world.entities.get(&attacker).ok_or("the attacker")?;
+            let proposed = world.proposed_step(attacker).unwrap_or(SimVec2::ZERO);
+            if held && proposed == SimVec2::ZERO {
+                assert!(
+                    !left_band(&world, attacker, before),
+                    "ranged={ranged}, tick {tick}: a friend pushed the attacker out of its band"
+                );
+                stepped_out += u32::from(!standing_of(&world, unit, &arch).held);
+            }
+        }
+        assert!(
+            stepped_out > 0,
+            "ranged={ranged}: no tick began in band and ended out of it"
+        );
+    }
+    Ok(())
+}
