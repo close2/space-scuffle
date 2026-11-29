@@ -1135,7 +1135,9 @@ fn a_capped_state_keeps_the_straight_channel() -> Result<(), MapError> {
 
 /// T3 of plan `2026-11-20-tastar-budget` (B-149): per-cell squares layout 19 q 8, a wedged
 /// start of radius 1.0 beside unknown cells, takes the channel south of a structure. On `main`
-/// 26.195 (19.951 before B-146's fix, the partial-knowledge funnel's 31 % observation).
+/// 26.195 (19.951 before B-146's fix, the partial-knowledge funnel's 31 % observation). Restated
+/// with plan `2026-11-19-partial-knowledge-funnel` Amendments 2 and 3 (B-255), test-only: 19.463,
+/// a zero-room route turning at (30, 22) and (27, 21) on the left.
 #[test]
 fn a_wedged_start_beside_unknown_cells_takes_the_short_channel() -> Result<(), MapError> {
     let layout = layouts::layout(19, LayoutKind::PER_CELL_SQUARES);
@@ -1149,8 +1151,8 @@ fn a_wedged_start_beside_unknown_cells_takes_the_short_channel() -> Result<(), M
     );
     let route = pathfinder.find_route_mesh(&layout.map, &request)?;
     assert!(
-        within_a_thousandth(route.total_length, 19.876),
-        "length {} is not 19.876: {route:?}",
+        within_a_thousandth(route.total_length, 19.463),
+        "length {} is not 19.463: {route:?}",
         route.total_length.to_f32()
     );
     Ok(())
