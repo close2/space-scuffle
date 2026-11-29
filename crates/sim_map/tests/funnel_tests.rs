@@ -1079,75 +1079,97 @@ fn beside_map(
     (map, known)
 }
 
+/// The cases of [`free_vertices_beside_a_wall_stay_points`] that bug B-258 fails (plan
+/// `2026-11-19-partial-knowledge-funnel` Amendment 3, A3.1 kind B): the free end sits in an exact
+/// pinch between two obstacle vertices, every near exit of the clamp lies in the other disc, and
+/// the clamp takes a far exit across an obstacle vertex. Each fails on the base too. When B-258
+/// is fixed the property's assertion that they still fail turns red, and this list is deleted.
+const B258_CASES: [(u8, i64, i32, i32); 3] = [(2, 8, 4, 5), (6, 8, 4, 5), (5, 8, 3, 6)];
+
+/// One case of [`free_vertices_beside_a_wall_stay_points`]: `symmetry`, the radius in eighths of
+/// a cell (3, 5 or 8, the sample radii), the structure's side and row. `None` when the disc does
+/// not fit at the start; else `Err` with the reason when the route falls back, has an illegal
+/// leg or is more than 1.01 times the same request's route on the map without the structure.
+fn beside_case(symmetry: u8, eighths: i64, size: i32, row: i32) -> Option<Result<(), String>> {
+    let eighth = |v: i32| SimScalar::from_raw(i64::from(v) << 29);
+    let point = |p: (i32, i32)| {
+        let (x, y) = beside_symmetry(symmetry, 8, p);
+        SimVec2::new(eighth(x), eighth(y))
+    };
+    let radius = SimScalar::from_raw(eighths << 29);
+    let diameter_q = i32::try_from(eighths).unwrap();
+    let goal = point((8 * BESIDE_WALL - diameter_q, 8 * BESIDE_SIDE - 8));
+    let start = point((8 * BESIDE_WALL - 4 * size, 8 * row + 4 * size));
+    let (map, known) = beside_map(symmetry, diameter_q, Some((size, row)));
+    let request = PathRequestWithVision {
+        known_structures: Some(&known),
+        ..mesh_request(start, goal, radius)
+    };
+    let mut pathfinder = Pathfinder::new(&map);
+    if !pathfinder.segment_is_passable(&map, &request, start, start) {
+        return None;
+    }
+    let route = match pathfinder.find_route_mesh(&map, &request) {
+        Ok(route) => route,
+        Err(error) => return Some(Err(error.to_string())),
+    };
+    if route.fallback {
+        return Some(Err(format!("fallback {route:?}")));
+    }
+    let illegal = route
+        .waypoints
+        .windows(2)
+        .find(|leg| !pathfinder.segment_is_passable(&map, &request, leg[0], leg[1]));
+    if let Some(leg) = illegal {
+        return Some(Err(format!("illegal leg {leg:?} of {route:?}")));
+    }
+    let (free_map, free_known) = beside_map(symmetry, diameter_q, None);
+    let free_request = PathRequestWithVision {
+        known_structures: Some(&free_known),
+        ..request
+    };
+    let reference = Pathfinder::new(&free_map)
+        .find_route_mesh(&free_map, &free_request)
+        .expect("the map without the structure has a route");
+    let bound = reference.total_length.to_f32() * 1.01;
+    if route.total_length.to_f32() > bound {
+        return Some(Err(format!(
+            "{} against the structure-free {}",
+            route.total_length.to_f32(),
+            reference.total_length.to_f32()
+        )));
+    }
+    Some(Ok(()))
+}
+
 /// A2.5 item 5 (B-255): free vertices beside a wall stay points. On the constructed map of
 /// [`beside_map`], in all eight orientations, for every structure side 2 to 4 and every row
 /// it can stand at below the passage, at each sample radius, a disc starting on the unknown
 /// structure where it fits reaches the passage's far end with no fallback, every leg passes
 /// the segment predicate, and the route is at most 1.01 times as long as the same request's on
 /// the map without the structure (D-8 rule 8's oracle bound). Before Amendment 2 the circles of
-/// the structure's free vertices beside the wall and beside the corner's face closed the passage.
+/// the structure's free vertices beside the wall and beside the corner's face closed the passage;
+/// before Amendment 3 a clamped point on the circle of the corner the route rounds cut its arc.
+/// The three cases of [`B258_CASES`] are bug B-258's and are asserted to fail still, so none
+/// leaves the property silently.
 #[test]
 fn free_vertices_beside_a_wall_stay_points() {
-    let eighth = |v: i32| SimScalar::from_raw(i64::from(v) << 29);
-    let point = |symmetry: u8, p: (i32, i32)| {
-        let (x, y) = beside_symmetry(symmetry, 8, p);
-        SimVec2::new(eighth(x), eighth(y))
-    };
-    let (mut cases, mut failures) = (0, Vec::new());
+    let (mut cases, mut failures, mut b258_passing) = (0, Vec::new(), Vec::new());
     for symmetry in 0..8 {
         for radius in ALL_RADII {
-            let diameter_q = i32::try_from(radius.raw() >> 29).unwrap();
-            let goal = point(symmetry, (8 * BESIDE_WALL - diameter_q, 8 * BESIDE_SIDE - 8));
-            let free_map = beside_map(symmetry, diameter_q, None);
+            let eighths = radius.raw() >> 29;
             for size in 2..=4 {
                 for row in 0..=BESIDE_ENTRANCE - size {
-                    let (map, known) = beside_map(symmetry, diameter_q, Some((size, row)));
-                    let start = point(
-                        symmetry,
-                        (8 * BESIDE_WALL - 4 * size, 8 * row + 4 * size),
-                    );
-                    let request = PathRequestWithVision {
-                        known_structures: Some(&known),
-                        ..mesh_request(start, goal, radius)
-                    };
-                    let mut pathfinder = Pathfinder::new(&map);
-                    if !pathfinder.segment_is_passable(&map, &request, start, start) {
+                    let Some(result) = beside_case(symmetry, eighths, size, row) else {
                         continue;
-                    }
+                    };
                     cases += 1;
                     let label = format!("symmetry {symmetry}, r {radius}, side {size}, row {row}");
-                    let route = match pathfinder.find_route_mesh(&map, &request) {
-                        Ok(route) => route,
-                        Err(error) => {
-                            failures.push(format!("{label}: {error}"));
-                            continue;
-                        }
-                    };
-                    if route.fallback {
-                        failures.push(format!("{label}: fallback {route:?}"));
-                        continue;
-                    }
-                    let illegal = route.waypoints.windows(2).find(|leg| {
-                        !pathfinder.segment_is_passable(&map, &request, leg[0], leg[1])
-                    });
-                    if let Some(leg) = illegal {
-                        failures.push(format!("{label}: illegal leg {leg:?} of {route:?}"));
-                        continue;
-                    }
-                    let free_request = PathRequestWithVision {
-                        known_structures: Some(&free_map.1),
-                        ..request
-                    };
-                    let reference = Pathfinder::new(&free_map.0)
-                        .find_route_mesh(&free_map.0, &free_request)
-                        .expect("the map without the structure has a route");
-                    let bound = reference.total_length.to_f32() * 1.01;
-                    if route.total_length.to_f32() > bound {
-                        failures.push(format!(
-                            "{label}: {} against the structure-free {}",
-                            route.total_length.to_f32(),
-                            reference.total_length.to_f32()
-                        ));
+                    let b258 = B258_CASES.contains(&(symmetry, eighths, size, row));
+                    match (result, b258) {
+                        (Ok(()), true) => b258_passing.push(label),
+                        (Err(reason), false) => failures.push(format!("{label}: {reason}")),
+                        _ => {}
                     }
                 }
             }
@@ -1160,4 +1182,25 @@ fn free_vertices_beside_a_wall_stay_points() {
         failures.len(),
         failures.join("\n")
     );
+    assert!(
+        b258_passing.is_empty(),
+        "B-258's cases pass now; delete B258_CASES and un-ignore \
+         b258_the_clamp_keeps_to_the_near_exit: {b258_passing:?}"
+    );
+}
+
+/// B-258 (plan `2026-11-19-partial-knowledge-funnel` Amendment 3, A3.6): the three cases of
+/// [`B258_CASES`] pass once the clamp keeps to a disc's near exit. Ignored until B-258's own plan
+/// fixes the clamp's far exit.
+#[test]
+#[ignore = "B-258: the clamp takes a disc's far exit at an exact pinch; un-ignored by B-258's plan"]
+fn b258_the_clamp_keeps_to_the_near_exit() {
+    for (symmetry, eighths, size, row) in B258_CASES {
+        let result = beside_case(symmetry, eighths, size, row)
+            .expect("the disc fits at the start of every B-258 case");
+        assert!(
+            result.is_ok(),
+            "symmetry {symmetry}, r {eighths}/8, side {size}, row {row}: {result:?}"
+        );
+    }
 }

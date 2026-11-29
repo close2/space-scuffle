@@ -1281,3 +1281,57 @@ fn an_unknown_footprint_beside_a_straight_wall_does_not_force_a_fallback(
     );
     Ok(())
 }
+
+/// Sweep case 11816 of plan `2026-11-19-partial-knowledge-funnel` Amendment 3 (A3.4 item 2), kind
+/// A of A3.1: a disc of radius 1.0 leaves (6.5, 10.5) for (6.5, 1.5) on an unknown 2 x 2 at
+/// (6, 0), through the exact two-wide gap between the map's border and the blocked cell (8, 2).
+/// Amendment 2 leaves the free vertices beside that gap points, and D-2 clamps a free end onto
+/// the circle of (8, 2), which the route rounds on the same side: the clamped point turned that
+/// arc into a chord, every pull failed and the route fell back from a fitting start. Since
+/// Amendment 3 the clamped point gives way to the circle it lies on.
+#[test]
+fn an_exact_pinch_beside_an_unknown_footprint_does_not_fall_back() -> Result<(), TestCaseError> {
+    let mut map = map_of_rows(&[
+        ".#.##........#..",
+        "#.....##.#....#.",
+        ".#..........#...",
+        ".##..#..##.....#",
+        "...........#....",
+        "................",
+        "...##.........#.",
+        "...........#.##.",
+        "................",
+        "..........#.....",
+        ".#..#.#.......#.",
+        "..#.............",
+        "..#....#........",
+        "........#......#",
+        "................",
+        "...#............",
+    ])?;
+    for (id, cell, size) in [(60_000, (6, 0), 2), (60_001, (0, 6), 1)] {
+        map.place_structure(
+            sim_types::EntityId(id),
+            cell,
+            sim_map::StructureFootprint::square(size, size),
+        )
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    }
+    let unknown = vec![false; CELLS];
+    let request = PathRequestWithVision {
+        known_structures: Some(unknown.as_slice()),
+        ..mesh_request(centre(6, 10), centre(6, 1), LARGE_RADIUS)
+    };
+    let mut pathfinder = Pathfinder::new(&map);
+    prop_assert!(pathfinder.segment_is_passable(&map, &request, request.start, request.start));
+    let route = pathfinder
+        .find_route_mesh(&map, &request)
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    prop_assert!(!route.fallback, "fallback from a fitting start: {:?}", route);
+    prop_assert!(
+        route_is_legal(&mut pathfinder, &map, &request, &route.waypoints),
+        "an illegal leg: {:?}",
+        route
+    );
+    Ok(())
+}
