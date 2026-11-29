@@ -44,6 +44,7 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
 | [Q0154](../questions/open/0154-corner-fix-and-an-uninvolved-dodge.md): may an own-step dodge of a unit neither WP-W2 rule touched be judged over the 1,000 scenes? | **Filed in Amendment 3**; default (b) | WP-W2 |
+| [Q0155](../questions/open/0155-enemies-push-under-solver.md): enemies push under `Solver` (B-193); keep working at "not worse" or plan a solver fix? | **Filed in Amendment 5**; default (a) | §4.2, H-S3 |
 
 ---
 
@@ -227,7 +228,7 @@ as Abduct in battle 37a, and spawn placement in battle 20.
 |---|---|---|---|
 | **H-S1** | Hold Position units moved by any body (H-1 holding) | matrix (24 seeds), harness `hold-line`, crowd scenes, showcases | **0**, as on base outside the exclusions |
 | **H-S2** | Attackers moved by allies outside their weapon band (B-225's count, H-1b out of band) | matrix, harness `surround-moving` and `enemy-press`, clashes | Not above base beyond noise |
-| **H-S3** | Engaged units moved by enemy contact (B-193's figure; H-2) | matrix, harness `enemy-press`, clashes | Not above base beyond noise |
+| **H-S3** | Engaged units moved by enemy contact (B-193's figure, D-SHOVE-E `*_shove_e`; harness `enemy_moved_ticks`; read as Amendment 5 A5.3) | matrix, harness `enemy-press`, clashes | Not above base beyond noise |
 
 "Beyond noise" means the candidate's per-seed mean lies outside the base's 95 % bootstrap interval of the mean (2,000
 resamples, seed 7), on the worse side, as `Gated` §6.1 defines it.
@@ -1079,6 +1080,118 @@ addendum to plan `2026-11-09-sc2-pathfinding` (funnel) cites D-A3 as an amendmen
 ## Amendment 4 (orchestrator, 2026-11-28): WP-I1's census reading
 
 Stop rule I-2 names worlds outside WP-I0's census. Three test files outside it reach the strafe code: `sim_core/tests/effect_snapshot_tests.rs` (3 tests), `sim_core/tests/published_actions_tests.rs` (`every_archetype_fighting_and_casting_…`) and `client/tests/battle_hud_tests.rs` (HC-14, added by hangar commands after the census). Each fights every shipped unit type with its shipped weapons, so the interceptors strafe there by design. They assert behaviour properties, not recorded worlds, and all pass unchanged. No measured world outside the census moves (555 of 555 files byte-identical on each comparison). I-2 is read as applying to measured worlds and recorded checksums; tests that exercise every archetype are covered by their own assertions. Accepted.
+
+## Amendment 5 (orchestrator, 2026-11-29): H-S3 read from a meter that sees `Solver`
+
+Binding on every package that still runs (WP-W2, WP-W3, WP-T1, WP-G0) and on any re-check. It replaces how §4.2 reads
+H-S3. The check and its rule stay as they are: not above base beyond noise.
+
+### A5.1 The finding
+
+WP-G0 found it (branch `gated-delete-g0`, evidence `2026-12-03-gated-deletion` §4). H-S3 was read from the matrix
+columns `*_shove_e_pair`. Those count D-SHOVE-E only on ticks on which `SimWorld::enemy_pair_push` is positive, and
+only the `Gated` solver filled that probe. Under `Solver` the columns are therefore 0 by construction. The harness
+column `enemy_pair_moved_*` reads the same probe. So every H-S3 figure measured so far under `Solver` carries no
+information:
+- WP-C1's "H-S3 0" (collision-classes evidence §6; the B-209 and B-225 rows; Q0149, Q0152; Amendment 2 item 2);
+- the same reading anywhere else.
+
+### A5.2 What the meters measure
+
+- **`*_shove_e` (D-SHOVE-E, B-193's figure; `sim_fixtures::trace::contact_checks::shove_e_of`):** per unit and tick,
+  for a unit that proposed no motion and was not holding (attack target in its band, or no order, `Idle` or
+  `Stop`), it takes the largest outward part of its displacement, measured along the line from each enemy body of
+  its class that touched it at the tick's start. Summed per side, in world units. Such a unit has no own step, so
+  what it measures is contact. Only a correction away from a touching enemy counts in full. A nudge along the ring
+  counts only to second order, and a friend's press from behind points toward the enemy, so it does not count. The
+  meter reads nothing inside the solver, so it does not depend on the pipeline, and it survives WP-G0.
+- **`enemy_moved_ticks` / `_max` (harness, `enemy-press` known answer):** unit-ticks on which a unit of the standing
+  line (owner 1) that proposed no motion was moved by others, by more than 2⁻²⁰. It does not depend on the pipeline,
+  but it counts owner 1 only. It includes moves by the unit's own line friends.
+- **`*_shove_e_pair`, `enemy_pair_moved_*`:** `Gated` only, empty after WP-G0. **Not read.**
+
+**Attribution check (planning, scratch only).** A scratch copy of `main` `b623c653` gave `Solver` the same probe:
+the enemy pairs' part of each body's applied correction, in the averaged and summed applications
+(`~/scratch/hs3-measure/trees/probe`, never committed). Its worlds are identical to `main`'s in every column
+outside the probe columns: matrix, three harness families, both clashes. On the matrix, 351.16 of D-SHOVE-E's
+359.67 world units (**97.6 %**) fall on ticks on which an enemy pair moved the unit. In battles 27 to 29 the share is
+97 to 98 %. So D-SHOVE-E measures what the rule names. The probe is not kept: it would edit `movement/solver.rs`,
+which §4.1 closes.
+
+### A5.3 The reading (binding)
+
+| Where | H-S3 reads | Judged |
+|---|---|---|
+| Matrix (24 development seeds, §4.5) | per run `blue_shove_e + red_shove_e` | per battle: the candidate's per-seed mean against the base's 95 % bootstrap interval (2,000 resamples, seed 7), §4.2; battles 20 and 37a keep §4.2's exclusions (both read 0 today) |
+| Clashes `pulse_bot`, `razor_mantis` (seed of record and 4) | the same columns of `clash_<unit>.csv` | the same rule over the 5 seeds |
+| Harness `enemy-press` (seeds 1 to 1,000) | `enemy_moved_ticks` per scene | the same rule over the 1,000 scenes; `enemy_moved_max` reported |
+| Showcases | reported only, from a scratch meter; no tool writes D-SHOVE-E per scenario | not judged (§4.2 does not list them) |
+
+The bootstrap script is `~/scratch/hs3-measure/scripts/hs3.py <base matrix.csv> <candidate matrix.csv>`. Read it by
+path; do not copy it.
+
+**Known gap: a plan item, not a blocker.** The harness has no per-scene D-SHOVE-E, and `enemy_moved_ticks` sees
+only owner 1. So in `surround-moving` it reads 0, though the scratch probe shows the walking target's enemy
+corrections moving its engaged attackers on 476,892 unit-ticks in 985 of 1,000 scenes (largest 0.33).
+
+**WP-H3** (XS; `sim_fixtures` only, no simulation file) closes the gap. It adds `shove_e` to the harness's known-answer
+row for every family: D-SHOVE-E of both sides, summed per scene, computed by `shove_e_of` with the matrix meter's
+touching rule. Then it reads H-S3 also on `surround-moving`.
+- It is a new column at the end, so older tables still parse.
+- It is red-first on a constructed two-body scene: an enemy pair corrected apart counts; a friend behind pressing
+  toward the enemy does not.
+- No world moves.
+- It can run beside any package, since it touches no simulation file.
+- Until it merges, the harness reading is `enemy-press` only, as §4.2 lists.
+
+### A5.4 The base on `main` `b623c653` (`Solver`; `~/scratch/hs3-measure/summary.md`)
+
+| Where | D-SHOVE-E (or harness count) | Notes |
+|---|---|---|
+| Matrix, all 61 battles × 24 seeds | **359.67** world units; 164 of 1,464 runs > 0 | battle 27 5.9701 per seed (95 % 4.9890 to 6.9955; largest 11.08), 28 3.7343 (2.1954 to 5.4676; 15.68), 29 5.1857 (4.2946 to 6.1002; 9.75); all others under 0.05 per seed (10, 9a, 24a, 38a, 38b, 23a, 33, 36a, 24b, 23b); battle 26 0 (WP-C1) |
+| Clash `razor_mantis` | 16.11, 13.01, 8.23, 12.27, 11.12 (mean **12.15**) | melee 400-unit clash |
+| Clash `pulse_bot` | 0 on every seed | ranged |
+| `enemy-press` | **116,921** unit-ticks (116.92 per scene, 95 % 101.67 to 133.51), 345 scenes, largest 3.9363 | the same as `Gated` WP1's S arm (evidence `2026-11-27-gated-movement` §9.3); probe: 355,874 enemy-pair unit-ticks over both sides |
+| `hold-line`, `surround-moving` | 0, 0 (probe: 0; 476,892, the gap above) | — |
+| Showcases (both scenarios, default and seeds 1 to 8, 1,500 ticks) | 0 in all 18 | H-S1 0 too |
+
+WP-I1 (`528d5a19`) merged after this base. Its own matrix tables (`~/scratch/strafe-wp-i1/world-pbase`, `-phead`) are
+byte-identical in every battle, so it does not move this base.
+
+**The owner's rule is broken on `main`.** Enemies push engaged units in every dense melee fight. This is B-193:
+under C-8 an enemy pair is corrected evenly, so the bodies are separated by moving both. No new bug row is opened.
+B-193's row gets today's figures, the owner rule and this amendment. **B-256 is not taken.** Whether to keep working
+at "not worse" or plan a solver fix is the owner's call: **Q0155**, default (a), keep working at "not worse". Until
+it is answered:
+- Amendment 2 item 2's "H-S1 … and H-S3 (enemy pushes) stay hard checks at 0" reads, for H-S3, as §4.2's "not above
+  base beyond noise". H-S1 stays 0.
+- §0's row ("`Solver` breaks the first and third today") stands.
+
+### A5.5 Packages already judged under the empty reading
+
+- **WP-C1 (merged `4644b3b7`).** Re-checked here without a re-run, from its own tables
+  (`~/scratch/collision-classes/worlds/c1bmbase` and `c1bmcand`, `matrix-solver` and `matrix-solver-hd`, which
+  carry `*_shove_e`):
+  - battle 26 falls from 6.4054 per seed (5.7563 to 6.9957) to 0.0000, and on HD from 6.0758 (5.1209 to 7.0212) to
+    0.0000;
+  - no battle is above its base on either set.
+
+  **H-S3 holds.** Q0149 (a) and Q0152 (a) stand, on correct figures. Corrections are added to the B-209 and B-225
+  rows, to collision-classes evidence §6 and to both closed questions.
+- **WP-I1 (merged `528d5a19`).** It made no H-S3 claim. By its own tables, every matrix row is byte-identical to its
+  base, and Amendment 4 records every measured world outside the census identical. So H-S3 holds by identity. No
+  re-run.
+- **WP-T1 (not started), WP-W2, WP-W3.** They read H-S3 as A5.3 at their package run, against their own fresh base
+  (§4.4).
+- **WP-G0 (branch `gated-delete-g0`).** Its acceptance is "every `Solver` world byte-identical", so H-S3 holds by
+  identity. Before it merges, its evidence §4 cites this amendment as the answer to its finding.
+
+### A5.6 Records
+
+- `DESIGN.md`: B-193 (figures, owner rule, guard, Q0155); B-209 and B-225 (corrected H-S3 sentences).
+- Evidence `2026-11-25-collision-classes` §6, and Q0149 and Q0152: correction notes.
+- Q0155 is filed in `docs/questions/open/`.
+- WP-H3 is added to the build order as an XS package that may run at any time.
 
 ## As built
 
