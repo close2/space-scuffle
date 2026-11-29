@@ -921,10 +921,12 @@ fn open_ground_is_not_a_gap() {
 /// N4 (plan §3.4): a known 3×3 contour at (10, 10) and an unknown 2×2 contour at (13, 10). The
 /// unknown contour's corner (13.5, 10) is 0.707 from the known chamfer corner (13, 10.5), inside
 /// the clearance of r 0.75: pulled as a point it would lead the disc into the known structure, so
-/// it is clamped out of that clearance (D-2) and kept round (D-3). Before the plan the route fell
-/// back on this map (on a 28 × 28 map it was legal but zigzagged through the unknown contour,
-/// 21.03 long). The expected length is the prototype's (its adopted build gives 15.510 on both
-/// maps; the plan's 15.614 is not what that build produces, evidence WP1).
+/// it is clamped out of that clearance (D-2). Before the plan the route fell back on this map (on
+/// a 28 × 28 map it was legal but zigzagged through the unknown contour, 21.03 long). Restated
+/// with Amendment 2 (B-255), test-only: `v − O` = (0.5, −0.5) is at a right angle to the known
+/// chamfer's edge, beside it, so D-3 no longer keeps the free corner's circle; the route turns at
+/// the known chamfer corners (13, 10.5) and (13, 12.5) themselves, at x = 13.8, 15.361 long (the
+/// prototype's 15.510 rounded the free corner too).
 #[test]
 fn a_free_end_inside_the_clearance_is_clamped_out() {
     let layout = pkf_map(
@@ -935,7 +937,7 @@ fn a_free_end_inside_the_clearance_is_clamped_out() {
         ],
     );
     let route = pkf_route(&layout, at(12.5, 7.5), at(12.5, 22.5), 0.75);
-    assert_length_near(&route, 15.510);
+    assert_length_near(&route, 15.361);
 }
 
 /// The far-side case (plan §3.5): request 1 of the `CONTOUR_PATH_GOLDEN` corpus's showcase
