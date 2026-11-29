@@ -14,9 +14,9 @@
 //! # How it fits
 //! `movement_harness --permute <offset>` writes one family's rows as CSV ([`permutation_csv`]).
 //! Relabelling (`--relabel`) permutes entity ids, which changes id tie-breaks; the rotation keeps
-//! the ids and changes only the order, so a difference here is order dependence. The plan judges
-//! it only under the `Gated` pipeline (H-3), where every read is of the tick-start snapshot; for
-//! the shipped pipelines it is reported.
+//! the ids and changes only the order, so a difference here is order dependence. The plan judged
+//! it only under its `Gated` pipeline (H-3), deleted since (owner answer Q0150 (a)); for the
+//! pipelines that remain it is reported.
 //!
 //! # Invariants
 //! - Offset 0 plays the same world twice, so it reports no difference.
