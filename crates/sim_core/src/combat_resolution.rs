@@ -501,10 +501,17 @@ impl SimWorld {
                 &[point],
                 (index, view.count),
             );
-            self.strike_area(source, splash, area, &[point], Some(&mut pending.struck));
+            // A pending search belongs to a line, whose reach reads no direction.
+            self.strike_area(
+                source,
+                splash,
+                area,
+                (&[point], SimVec2::ZERO),
+                Some(&mut pending.struck),
+            );
             let period = match &splash.shape {
                 SplashShape::Line(line) => line.period_ticks,
-                SplashShape::Circle => 0,
+                SplashShape::Circle | SplashShape::Arc(_) => 0,
             };
             if !pending.points.is_empty() && period > 0 {
                 pending.ticks_until_next = period;
@@ -1634,14 +1641,20 @@ impl SimWorld {
         let line = splash_line_view(splash, source.origin, impact, direction);
         let period = match &splash.shape {
             SplashShape::Line(line) => line.period_ticks,
-            SplashShape::Circle => 0,
+            SplashShape::Circle | SplashShape::Arc(_) => 0,
         };
         let count = u8::try_from(points.len()).unwrap_or(u8::MAX);
         match (source.attacker, primary) {
             (Some(attacker), Some(target)) if period > 0 && points.len() > 1 => {
                 let mut struck = Vec::new();
                 self.emit_search_visuals(source, splash, hit.plane, line, &points[..1], (0, count));
-                self.strike_area(source, splash, area, &points[..1], Some(&mut struck));
+                self.strike_area(
+                    source,
+                    splash,
+                    area,
+                    (&points[..1], direction),
+                    Some(&mut struck),
+                );
                 if let Some(entity) = self.entities.get_mut(&attacker) {
                     entity.pending_line = Some(PendingLine {
                         points: points[1..].to_vec(),
@@ -1660,17 +1673,20 @@ impl SimWorld {
             }
             _ => {
                 self.emit_search_visuals(source, splash, hit.plane, line, &points, (0, count));
-                self.strike_area(source, splash, area, &points, None);
+                self.strike_area(source, splash, area, (&points, direction), None);
             }
         }
         self.combat.splash_points = points;
     }
 
-    /// Strikes every unit `splash` reaches from the search centres `points` on `area`'s plane.
+    /// Strikes every unit `splash` reaches from the search centres `points` on `area`'s plane,
+    /// for an attack along the unit vector `direction` (`points` and `direction` come as one
+    /// pair).
     ///
     /// A zone reaches a unit whose edge lies within it: the distance is measured from the search
     /// point to the unit's centre, less the unit's collision radius, and never below zero (owner
-    /// answer to Q0063). A unit inside several searches is struck once, at the fraction of its
+    /// answer to Q0063); an arc reaches only a unit whose disc meets its wedge, at the distance
+    /// of [`SplashSpec::reach_distance`] (B-19). A unit inside several searches is struck once, at the fraction of its
     /// nearest search point, and a unit in `struck` not at all (the game's `noMarkers` validator
     /// on the damage effect); each unit struck is appended to `struck`. An area kept to its level
     /// ([`SplashCliff::Same`]) counts only the search points whose cliff span overlaps the
@@ -1684,7 +1700,7 @@ impl SimWorld {
         source: HitSource<'_>,
         splash: &SplashSpec,
         area: AreaStrike,
-        points: &[SimVec2],
+        (points, direction): (&[SimVec2], SimVec2),
         struck: Option<&mut Vec<EntityId>>,
     ) {
         let mut splash_hits = std::mem::take(&mut self.combat.splash_hits);
@@ -1712,11 +1728,16 @@ impl SimWorld {
                 continue;
             };
             let edge_distance = |point: &SimVec2| {
-                (point.distance(other.position) - other_arch.collision_radius).max(SimScalar::ZERO)
+                splash.reach_distance(
+                    *point,
+                    direction,
+                    other.position,
+                    other_arch.collision_radius,
+                )
             };
             let Some(mut distance) = points
                 .iter()
-                .map(edge_distance)
+                .filter_map(edge_distance)
                 .min()
                 .filter(|&distance| distance <= reach)
             else {
@@ -1730,7 +1751,7 @@ impl SimWorld {
                     .iter()
                     .zip(&levels)
                     .filter(|&(_, &level)| level.overlaps(own))
-                    .map(|(point, _)| edge_distance(point))
+                    .filter_map(|(point, _)| edge_distance(point))
                     .min()
                     .filter(|&distance| distance <= reach)
                 else {
