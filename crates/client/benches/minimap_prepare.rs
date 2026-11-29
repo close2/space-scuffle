@@ -139,6 +139,40 @@ fn stage(
     Ok((snapshot, view, added))
 }
 
+/// Times the work done on every frame: the layout for the map and the image, and the shipped
+/// camera's ground trapezoid with the camera on the map's centre. Returns the median in
+/// microseconds.
+fn time_per_frame(width: u32, height: u32, style: &MinimapStyle) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a map's size in cells is far below f32's exact integer range"
+    )]
+    let centre = Vec2::new(width as f32, height as f32) * 0.5;
+    let rts = RtsCamera {
+        target: centre,
+        ..RtsCamera::default()
+    };
+    let pose = GlobalTransform::from(rts.compute_transform());
+    let clip_from_view = PerspectiveProjection {
+        aspect_ratio: VIEWPORT.x / VIEWPORT.y,
+        ..PerspectiveProjection::default()
+    }
+    .get_clip_from_view();
+    let max_distance = style.frustum_max_distance;
+    time(|| {
+        black_box(MinimapLayout::new(
+            black_box(width),
+            black_box(height),
+            black_box(SIDE),
+        ));
+        black_box(trapezoid_from_rays(
+            &corner_rays(black_box(&pose), black_box(clip_from_view)),
+            black_box(rts.look_at_y),
+            black_box(max_distance),
+        ));
+    })
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let root = client::ResolvedAssetsRoot::from_directory(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
@@ -211,34 +245,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }));
         black_box(&bytes);
     });
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a map's size in cells is far below f32's exact integer range"
-    )]
-    let centre = Vec2::new(world.map.width() as f32, world.map.height() as f32) * 0.5;
-    let rts = RtsCamera {
-        target: centre,
-        ..RtsCamera::default()
-    };
-    let pose = GlobalTransform::from(rts.compute_transform());
-    let clip_from_view = PerspectiveProjection {
-        aspect_ratio: VIEWPORT.x / VIEWPORT.y,
-        ..PerspectiveProjection::default()
-    }
-    .get_clip_from_view();
-    let max_distance = style.frustum_max_distance;
-    let per_frame = time(|| {
-        black_box(MinimapLayout::new(
-            black_box(world.map.width()),
-            black_box(world.map.height()),
-            black_box(SIDE),
-        ));
-        black_box(trapezoid_from_rays(
-            &corner_rays(black_box(&pose), black_box(clip_from_view)),
-            black_box(rts.look_at_y),
-            black_box(max_distance),
-        ));
-    });
+    let per_frame = time_per_frame(world.map.width(), world.map.height(), &style);
     println!(
         "minimap_prepare: {} bubbles ({added} added), {} remembered structures, {} cells in fog \
          of player 0, {} marks",
