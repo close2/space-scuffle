@@ -118,7 +118,17 @@ const PATH_SEED: u64 = 0x0009_2a7e_45ee_d500;
 /// `showcase_canyon` meet its diagonal cuts' walls. The digest of the `default_arena` half of the
 /// corpus, printed per map by the measurement tree, is unchanged (`0x1ef4_5821_1ccd_628d`); the
 /// corpus's cornered paths go from 256 to 255 and its failures from 141 to 142, all on the canyon.
-const CONTOUR_PATH_GOLDEN: u64 = 0xd9c6_d0fd_244d_d2b0;
+///
+/// Re-recorded for plan `2026-11-19-partial-knowledge-funnel` WP6 (Amendments 2 and 3, B-255:
+/// D-3 keeps a free vertex's circle only under an obstacle corner's arc, and a clamped point gives
+/// way to the circle it lies on; before, `0xd9c6_d0fd_244d_d2b0`, which the measurement tree
+/// reproduces with both amendments switched off, and `0x0acb_a4b6_ac5b_061c` with Amendment 2 alone).
+/// Of the 257 requests TA* routes, 11 change, all under partial knowledge and none all-known: 10
+/// get shorter (least 0.954 of their length, (26.75, 25.5) -> (54.5, 18.5), r 1.0, wedged) and one
+/// gets longer, (47.25, 13.5) -> (36, 50.5), r 1.0, fitting, 38.716 -> 38.721 (+0.01 %). No request
+/// changes its fallback status (6, all wedged starts). The new value is the same in native debug
+/// and release and in `wasm32-wasip1` release and debug.
+const CONTOUR_PATH_GOLDEN: u64 = 0x13d0_1f0d_8f7b_4b44;
 /// Documents at the head of the validation corpus: both shipped maps, the short grid and the
 /// walled arena.
 const FIXED_DOCUMENTS: usize = 4;
@@ -214,7 +224,16 @@ const DECODE_GOLDEN: u64 = 0x8aa3_3f5e_c0af_266e;
 /// `showcase_canyon` meet its diagonal cuts' walls. The digest of the `default_arena` half of the
 /// corpus, printed per map by the measurement tree, is unchanged (`0x9e48_1e0b_f0b6_cfeb`); the
 /// corpus's cornered paths go from 167 to 166 and its failures from 199 to 200, all on the canyon.
-const PATH_GOLDEN: u64 = 0x5ecd_7578_fc4e_fece;
+///
+/// Re-recorded for plan `2026-11-19-partial-knowledge-funnel` WP6 (Amendments 2 and 3, B-255;
+/// before, `0x5ecd_7578_fc4e_fece`, which the measurement tree reproduces with both amendments
+/// switched off; Amendment 2 alone gives this same value, as no clamped point of this corpus lies
+/// on a circle the route rounds). Of the 174 requests TA* routes, 6 change, all r 1.0 under partial
+/// knowledge: 5 get shorter (least 0.994) and one gets longer, (17.5, 6.5) -> (18.25, 54.5),
+/// fitting, 58.611 -> 58.729 (+0.20 %). No request changes its fallback status (2, both wedged
+/// starts). The new value is the same in native debug and release and in `wasm32-wasip1` release
+/// and debug.
+const PATH_GOLDEN: u64 = 0x8fcd_24a1_44de_9cee;
 
 /// Builds the validation corpus: both shipped maps, then the seeded mutations.
 fn document_corpus() -> Vec<MapDocument> {
