@@ -181,65 +181,126 @@ fn non_unicode_root_is_preserved_and_never_lossily_passed_to_bevy() -> TestResul
     Ok(())
 }
 
+/// The test-only raised-body fixture of `tests/data/raised_body_fixture.ron`.
+#[derive(serde::Deserialize)]
+struct RaisedBodyFixture {
+    /// The archetype the block is authored on in the temporary catalog copy.
+    host_slug: String,
+    /// The owner-tuned block (plan `2026-11-28-raised-bubble-mist-pillar` D-1).
+    raised_body: sim_core::catalog::RaisedBody,
+}
+
+/// Copies every catalog file of `catalog_dir` into `target` and authors `body` on `host_slug`'s
+/// entry of the copy's `units.ron`.
+fn stage_raised_catalog(
+    catalog_dir: &Path,
+    target: &Path,
+    host_slug: &str,
+    body: &sim_core::catalog::RaisedBody,
+) -> TestResult {
+    for entry in std::fs::read_dir(catalog_dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), target.join(entry.file_name()))?;
+        }
+    }
+    let units_copy = target.join("units.ron");
+    let raw = std::fs::read_to_string(&units_copy)?;
+    let marker = format!("slug: \"{host_slug}\",");
+    let block = ron::to_string(body)?;
+    let edited = raw.replacen(
+        &marker,
+        &format!("{marker}\n raised_body: Some({block}),"),
+        1,
+    );
+    assert_ne!(edited, raw, "{host_slug} must have an entry in units.ron");
+    std::fs::write(&units_copy, edited)?;
+    Ok(())
+}
+
+/// I-1 (plan `2026-11-28-raised-bubble-mist-pillar` §6, landed by plan
+/// `2026-11-30-unit-matte-v2-and-glass-landing` §7 (a)): the shipped catalog raises no archetype,
+/// and `RaisedLooks` follows a `raised_body` authored in a catalog copy, and an edit of it, with
+/// no recompilation.
 #[test]
-fn i1_shipped_catalog_drives_raised_looks_and_reacts_to_file_edits() -> TestResult {
+fn i1_raised_looks_follow_catalog_files_and_shipped_catalog_raises_nothing() -> TestResult {
     use client::raised::RaisedLooks;
     use sim_core::catalog::RuntimeCatalogs;
 
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let catalog_dir = std::fs::canonicalize(manifest.join("../../assets/catalog"))?;
     let shipped = RuntimeCatalogs::load_from_directory(&catalog_dir)?;
-    let looks = RaisedLooks::from_catalog(&shipped.units);
+    let shipped_looks = RaisedLooks::from_catalog(&shipped.units);
+    for arch in shipped.units.archetypes() {
+        assert!(arch.raised_body.is_none(), "{} is raised", arch.slug);
+        assert!(!shipped_looks.is_raised(arch.unit_type_id), "{}", arch.slug);
+    }
 
-    let tripod = shipped
+    let fixture: RaisedBodyFixture = ron::from_str(&std::fs::read_to_string(
+        manifest.join("tests/data/raised_body_fixture.ron"),
+    )?)?;
+    let temporary = tempfile::tempdir()?;
+    stage_raised_catalog(
+        &catalog_dir,
+        temporary.path(),
+        &fixture.host_slug,
+        &fixture.raised_body,
+    )?;
+    let staged = RuntimeCatalogs::load_from_directory(temporary.path())?;
+    let looks = RaisedLooks::from_catalog(&staged.units);
+    let host = staged
         .units
         .archetypes()
-        .find(|arch| arch.slug == "tripod_annihilator")
-        .ok_or("tripod_annihilator missing from shipped units.ron")?;
+        .find(|arch| arch.slug == fixture.host_slug)
+        .ok_or("fixture host missing from the staged units.ron")?;
     let look = looks
-        .get(tripod.unit_type_id)
-        .ok_or("tripod_annihilator missing RaisedLook in RaisedLooks")?;
+        .get(host.unit_type_id)
+        .ok_or("fixture host missing its RaisedLook")?;
 
-    assert!((look.hover_height - 3.0).abs() < 1e-6);
-    assert!((look.glide_radius - 1.6).abs() < 1e-6);
-    assert!((look.drawn_radius - 1.0).abs() < 1e-6);
-    assert!((look.pillar.top_radius - 1.0).abs() < 1e-6);
-    assert!((look.pillar.foot_radius - 0.85).abs() < 1e-6);
-    assert!((look.pillar.spread - 1.45).abs() < 1e-6);
-    assert!((look.pillar.flow_speed - 1.8).abs() < 1e-6);
-    assert!((look.pillar.density - 1.2).abs() < 1e-6);
-    assert!((look.pillar.noise_scale - 3.7).abs() < 1e-6);
-    assert!((look.pillar.lean_seconds - 0.35).abs() < 1e-6);
-    assert!((look.pillar.lean_limit - 0.8).abs() < 1e-6);
-    assert!((look.pillar.ripple_speed - 7.5).abs() < 1e-6);
-    assert!((look.muzzle.drop - 0.8).abs() < 1e-6);
-    assert!((look.muzzle.reach - 0.35).abs() < 1e-6);
-    assert!((look.sheet_radius - 0.85 * 1.45).abs() < 1e-5);
+    let body = fixture.raised_body;
+    let close =
+        |actual: f32, authored: sim_types::SimScalar| (actual - authored.to_f32()).abs() < 1e-6;
+    assert!(close(look.hover_height, body.hover_height));
+    assert!(close(look.glide_radius, body.glide_radius));
+    assert!(close(look.drawn_radius, host.drawn_radius()));
+    assert!(close(look.pillar.top_radius, body.pillar.top_radius));
+    assert!(close(look.pillar.foot_radius, body.pillar.foot_radius));
+    assert!(close(look.pillar.spread, body.pillar.spread));
+    assert!(close(look.pillar.flow_speed, body.pillar.flow_speed));
+    assert!(close(look.pillar.density, body.pillar.density));
+    assert!(close(look.pillar.noise_scale, body.pillar.noise_scale));
+    assert!(close(look.pillar.lean_seconds, body.pillar.lean_seconds));
+    assert!(close(look.pillar.lean_limit, body.pillar.lean_limit));
+    assert!(close(look.pillar.ripple_speed, body.pillar.ripple_speed));
+    assert!(close(look.muzzle.drop, body.muzzle.drop));
+    assert!(close(look.muzzle.reach, body.muzzle.reach));
+    let sheet = body.pillar.foot_radius.to_f32() * body.pillar.spread.to_f32();
+    assert!((look.sheet_radius - sheet).abs() < 1e-5);
 
-    // Every non-raised archetype stays absent from RaisedLooks.
-    for arch in shipped.units.archetypes() {
-        assert_eq!(looks.is_raised(arch.unit_type_id), arch.raised_body.is_some());
+    // Only the archetype that authors the block is raised.
+    for arch in staged.units.archetypes() {
+        assert_eq!(
+            looks.is_raised(arch.unit_type_id),
+            arch.raised_body.is_some()
+        );
     }
 
-    // Modifying a temporary copy's units.ron changes RaisedLooks with no recompilation.
-    let temporary = tempfile::tempdir()?;
-    for entry in std::fs::read_dir(&catalog_dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_file() {
-            std::fs::copy(entry.path(), temporary.path().join(entry.file_name()))?;
-        }
-    }
-    let units_copy = temporary.path().join("units.ron");
-    let raw = std::fs::read_to_string(&units_copy)?;
-    let edited = raw.replacen("hover_height: 3.0,", "hover_height: 4.5,", 1);
-    assert_ne!(edited, raw, "units.ron must contain tripod hover_height");
-    std::fs::write(&units_copy, edited)?;
-
-    let reloaded = RuntimeCatalogs::load_from_directory(temporary.path())?;
+    // Editing the copy's `units.ron` changes RaisedLooks with no recompilation.
+    let mut edited_body = body;
+    edited_body.hover_height = body.hover_height + body.hover_height / 2;
+    let edited = tempfile::tempdir()?;
+    stage_raised_catalog(
+        &catalog_dir,
+        edited.path(),
+        &fixture.host_slug,
+        &edited_body,
+    )?;
+    let reloaded = RuntimeCatalogs::load_from_directory(edited.path())?;
     let reloaded_looks = RaisedLooks::from_catalog(&reloaded.units);
     let reloaded_look = reloaded_looks
-        .get(tripod.unit_type_id)
-        .ok_or("reloaded tripod look missing")?;
-    assert!((reloaded_look.hover_height - 4.5).abs() < 1e-6);
+        .get(host.unit_type_id)
+        .ok_or("reloaded fixture host missing its RaisedLook")?;
+    assert!(close(reloaded_look.hover_height, edited_body.hover_height));
+    assert!(reloaded_look.hover_height > look.hover_height);
     Ok(())
 }

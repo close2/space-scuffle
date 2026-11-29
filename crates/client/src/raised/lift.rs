@@ -32,7 +32,12 @@ use super::looks::{RaisedLook, RaisedLooks};
 /// `body_ground(x, y) + look.hover_height - record.radius`, leaving `record.ground_z` unchanged.
 #[inline]
 pub fn lift_record(record: &mut BubbleRenderInstance, look: RaisedLook, map: &SimMap) {
-    let ground = body_ground(map, record.world_pos[0], record.world_pos[1], look.glide_radius);
+    let ground = body_ground(
+        map,
+        record.world_pos[0],
+        record.world_pos[1],
+        look.glide_radius,
+    );
     record.world_pos[2] = ground + look.hover_height - record.radius;
 }
 
@@ -110,7 +115,13 @@ mod tests {
         looks
     }
 
-    fn sample_instance(entity_id: u32, unit_type: UnitTypeId, x: f32, y: f32, ground_z: f32) -> BubbleRenderInstance {
+    fn sample_instance(
+        entity_id: u32,
+        unit_type: UnitTypeId,
+        x: f32,
+        y: f32,
+        ground_z: f32,
+    ) -> BubbleRenderInstance {
         BubbleRenderInstance {
             entity_id: EntityId(entity_id),
             shape: ShapeKind::UnitSphere,
@@ -169,9 +180,18 @@ mod tests {
         let expected_ground = body_ground(&map, 12.4, 10.5, 1.6);
         let expected_z = expected_ground + 3.0 - raised_before.radius;
         assert!((records[0].world_pos[2] - expected_z).abs() < 1e-6);
-        assert_eq!(records[0].ground_z.to_bits(), raised_before.ground_z.to_bits());
-        assert_eq!(records[0].world_pos[0].to_bits(), raised_before.world_pos[0].to_bits());
-        assert_eq!(records[0].world_pos[1].to_bits(), raised_before.world_pos[1].to_bits());
+        assert_eq!(
+            records[0].ground_z.to_bits(),
+            raised_before.ground_z.to_bits()
+        );
+        assert_eq!(
+            records[0].world_pos[0].to_bits(),
+            raised_before.world_pos[0].to_bits()
+        );
+        assert_eq!(
+            records[0].world_pos[1].to_bits(),
+            raised_before.world_pos[1].to_bits()
+        );
         // Rest of record identical when world_pos[2] is restored.
         let mut restored = records[0].clone();
         restored.world_pos[2] = raised_before.world_pos[2];

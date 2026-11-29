@@ -480,7 +480,9 @@ impl HeldBeams {
                 return false;
             };
             let target_foot = match (looks, planes) {
-                (Some(looks), Some(planes)) if planes.plane_for(slot.source) == StrikePlane::Foot => {
+                (Some(looks), Some(planes))
+                    if planes.plane_for(slot.source) == StrikePlane::Foot =>
+                {
                     looks
                         .get(target.unit_type)
                         .map(|look| (look.pillar.foot_radius, [0.0, 0.0]))

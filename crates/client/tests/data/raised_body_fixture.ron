@@ -1,0 +1,27 @@
+// Test-only raised-body fixture (plan docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md
+// §7 (a); the block's design is docs/plans/2026-11-28-raised-bubble-mist-pillar.md D-1).
+//
+// No shipped archetype carries `raised_body` until the mist pillar lands with a production user
+// (§7 (d)): a raised bubble without its pillar would float. Tests copy `assets/catalog/` to a
+// temporary directory and author this block on `host_slug`'s entry there. The values are the
+// owner-tuned ones of the 2026-11-28 lab, written for the Thermal Tripod (drawn radius 1.0).
+// This is test data, never production data (charter §1.2, §3.3).
+(
+    host_slug: "tripod_annihilator",
+    raised_body: (
+        hover_height: 3.0,      // bubble centre above the body ground, world units
+        glide_radius: 1.6,      // half-width of the ramp the body glides over a cliff on, world units
+        pillar: (
+            top_radius: 1.0,    // under the bubble, world units
+            foot_radius: 0.85,  // at the ground, world units
+            spread: 1.45,       // ground sheet radius as a multiple of foot_radius
+            flow_speed: 1.8,    // downward scroll, world units per second
+            density: 1.2,       // extinction scale
+            noise_scale: 3.7,   // noise cells per world unit
+            lean_seconds: 0.35, // the foot trails velocity × this
+            lean_limit: 0.8,    // the largest trail, world units
+            ripple_speed: 7.5,  // a foot hit's ripple up the column, world units per second
+        ),
+        muzzle: (drop: 0.8, reach: 0.35), // a shot leaves the underside: × drawn radius down and towards the target
+    ),
+)

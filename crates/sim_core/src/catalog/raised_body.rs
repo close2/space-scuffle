@@ -20,7 +20,7 @@
 //!   positive except `pillar.lean_limit`, which is nonnegative, with `hover_height > drawn_radius`,
 //!   `top_radius <= drawn_radius`, `spread >= 1`, `muzzle.drop <= 1` and `muzzle.reach <= 1`.
 
-use super::CatalogError;
+use super::{CatalogError, UnitArchetype};
 use crate::error::SimResult;
 use serde::{Deserialize, Serialize};
 use sim_types::{ShapeKind, SimScalar};
@@ -75,6 +75,20 @@ pub struct MuzzleLook {
     pub drop: SimScalar,
     /// Forward offset towards the target as a multiple of `drawn_radius` (`0 < reach <= 1`).
     pub reach: SimScalar,
+}
+
+impl UnitArchetype {
+    /// Checks this archetype's `raised_body`, when authored, against its shape and
+    /// [`UnitArchetype::drawn_radius`] (plan `2026-11-28-raised-bubble-mist-pillar` D-1). Runs on
+    /// the converted archetype, so the bounds use the one `drawn_radius` rule the renderer reads.
+    ///
+    /// # Errors
+    /// Returns the typed [`CatalogError`] variant of the first violated D-1 rule.
+    pub(super) fn validate_raised_body(&self) -> SimResult<()> {
+        self.raised_body.map_or(Ok(()), |raised_body| {
+            raised_body.validate(&self.slug, self.shape, self.drawn_radius())
+        })
+    }
 }
 
 impl RaisedBody {
@@ -213,10 +227,9 @@ mod tests {
 
     #[test]
     fn unknown_key_and_non_finite_values_are_refused() {
-        assert!(ron::from_str::<RaisedBody>(&VALID_RON.replace(
-            "glide_radius: 1.6,",
-            "glide_radius: 1.6, extra: 1.0,"
-        ))
+        assert!(ron::from_str::<RaisedBody>(
+            &VALID_RON.replace("glide_radius: 1.6,", "glide_radius: 1.6, extra: 1.0,")
+        )
         .is_err());
         assert!(ron::from_str::<PillarLook>(
             r"(
@@ -381,31 +394,63 @@ mod tests {
         Ok(())
     }
 
+    /// Inserts `raised_body: Some(<block>)` into `slug`'s entry of the shipped `units.ron` text.
+    fn units_ron_with_raised_body(units_ron: &str, slug: &str, block: &str) -> String {
+        let marker = format!("slug: \"{slug}\",");
+        let edited = units_ron.replacen(
+            &marker,
+            &format!("{marker}\n            raised_body: Some({block}),"),
+            1,
+        );
+        assert_ne!(edited, units_ron, "{slug} has an entry in units.ron");
+        edited
+    }
+
+    /// Plan `2026-11-30-unit-matte-v2-and-glass-landing` §7 (a): no shipped archetype is raised
+    /// until the mist pillar lands with a production user (step (d)); an omitted key is `None`.
+    /// An authored block on a unit sphere loads unchanged through the catalog loader, which
+    /// checks it against [`UnitArchetype::drawn_radius`].
     #[test]
-    fn absent_key_is_none_and_shipped_catalog_loads_owner_tuned_raised_body() -> TestResult {
-        let catalogs = crate::test_support::shipped_catalogs();
-        let raised: Vec<_> = catalogs
-            .units
-            .archetypes()
-            .filter_map(|arch| arch.raised_body.map(|body| (arch, body)))
-            .collect();
-        assert_eq!(raised.len(), 1, "exactly one shipped archetype is raised");
-        let (arch, body) = raised[0];
-        assert_eq!(body, valid_body());
-        assert_eq!(arch.drawn_radius(), SimScalar::ONE);
-
-        // Any archetype omitting `raised_body` has `None`.
-        let unraised_count = catalogs
-            .units
-            .archetypes()
-            .filter(|arch| arch.raised_body.is_none())
-            .count();
-        assert!(unraised_count > 0);
-
-        // Parsing a unit definition with `raised_body` absent leaves it `None`.
+    fn shipped_catalog_has_no_raised_body_and_an_authored_block_loads() -> TestResult {
+        let factions = crate::test_support::shipped_factions();
         let units_ron = include_str!("../../../../assets/catalog/units.ron");
+        let shipped = UnitCatalog::from_ron_str(&factions, units_ron)?;
+        assert!(
+            shipped.archetypes().all(|arch| arch.raised_body.is_none()),
+            "no shipped archetype carries raised_body before the pillar has a production user"
+        );
         let file: CatalogFile = ron::from_str(units_ron)?;
-        assert!(file.units.iter().any(|u| u.raised_body.is_none()));
+        assert!(file.units.iter().all(|u| u.raised_body.is_none()));
+
+        // A unit sphere whose drawn radius admits the block (top_radius 1.0 <= r < hover 3.0).
+        let host = shipped
+            .archetypes()
+            .find(|arch| {
+                matches!(arch.shape, ShapeKind::UnitSphere)
+                    && arch.drawn_radius() >= SimScalar::ONE
+                    && arch.drawn_radius() < SimScalar::from_num(3)
+            })
+            .expect("invariant: the shipped roster has a unit sphere of radius in [1, 3)");
+        let edited = units_ron_with_raised_body(units_ron, &host.slug, VALID_RON);
+        let loaded = UnitCatalog::from_ron_str(&factions, &edited)?;
+        let raised: Vec<_> = loaded
+            .archetypes()
+            .filter_map(|arch| arch.raised_body.map(|body| (arch.slug.clone(), body)))
+            .collect();
+        assert_eq!(raised, vec![(host.slug.clone(), valid_body())]);
+
+        // The loader checks hover_height against the archetype's drawn radius.
+        let mut low = valid_body();
+        low.hover_height = host.drawn_radius();
+        low.pillar.top_radius = SimScalar::HALF;
+        let low_ron = ron::to_string(&low)?;
+        let refused = units_ron_with_raised_body(units_ron, &host.slug, &low_ron);
+        match UnitCatalog::from_ron_str(&factions, &refused) {
+            Err(SimCoreError::SpellCatalog(CatalogError::RaisedBodyHoverTooLow { definition })) => {
+                assert_eq!(definition, host.slug);
+            }
+            other => return Err(format!("expected RaisedBodyHoverTooLow, got {other:?}").into()),
+        }
         Ok(())
     }
 
@@ -417,7 +462,10 @@ mod tests {
 
         let parsed: StructureCatalogFile = ron::from_str(structures_ron)?;
         assert!(
-            parsed.structures.iter().all(|s| !s.raised_body.is_present()),
+            parsed
+                .structures
+                .iter()
+                .all(|s| !s.raised_body.is_present()),
             "shipped structures carry no raised_body"
         );
 

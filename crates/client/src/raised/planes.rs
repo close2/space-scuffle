@@ -263,8 +263,7 @@ mod tests {
         let twin_id = units
             .archetypes()
             .find(|arch| {
-                arch.air_weapon.is_some()
-                    && (arch.ground_weapon.is_some() || arch.weapon.is_some())
+                arch.air_weapon.is_some() && (arch.ground_weapon.is_some() || arch.weapon.is_some())
             })
             .expect("shipped catalog has a twin-weapon archetype")
             .unit_type_id;
