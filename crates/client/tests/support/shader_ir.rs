@@ -291,9 +291,10 @@ pub fn compose_and_validate(
     Ok(ValidatedShader { module, info })
 }
 
-/// Composes `source` after registering `modules` (`(path, source)` of shipped WGSL files that
-/// declare `#define_import_path`) beside Bevy's library, under the boolean `defs`, then
-/// validates it strictly. The effect shaders import `space_scuffle::effects::common` this way.
+/// Composes `source` after registering `modules` (`(asset path, source)` of shipped WGSL files,
+/// such as `shaders/effects/common.wgsl`, which importers name by that asset path) beside Bevy's
+/// library, under the boolean `defs`, then validates it strictly. The effect shaders import
+/// `"shaders/effects/common.wgsl"` this way.
 ///
 /// # Errors
 /// As [`compose_and_validate`].
@@ -349,6 +350,53 @@ pub fn shipped_source(file_name: &str) -> String {
     let path = client::resolve_assets_dir().join("shaders").join(file_name);
     std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{} must be readable: {error}", path.display()))
+}
+
+/// Returns every shipped shader under `assets/shaders`, discovered at run time, parsed by Bevy's
+/// own preprocessor and labelled with the asset path the game loads it by (for example
+/// `shaders/effects/common.wgsl`), so its `import_path` is the one the pipeline cache sees.
+pub fn shipped_shaders() -> Vec<Shader> {
+    let assets = client::resolve_assets_dir();
+    let mut pending = vec![assets.join("shaders")];
+    let mut shaders = Vec::new();
+    while let Some(directory) = pending.pop() {
+        let entries = std::fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("{} must be listable: {error}", directory.display()));
+        for entry in entries {
+            let path = entry
+                .unwrap_or_else(|error| panic!("{} must be listable: {error}", directory.display()))
+                .path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "wgsl") {
+                let source = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|error| panic!("{} must be readable: {error}", path.display()));
+                let relative = path
+                    .strip_prefix(&assets)
+                    .expect("invariant: the walk starts inside the assets directory");
+                let asset_path = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                shaders.push(Shader::from_wgsl(source, asset_path));
+            }
+        }
+    }
+    shaders.sort_by(|a, b| a.path.cmp(&b.path));
+    shaders
+}
+
+/// Returns the import path of every module Bevy's plugins register while the app is built
+/// (`load_internal_asset!`), so before any pipeline can be queued.
+pub fn bevy_import_paths() -> BTreeSet<String> {
+    bevy_shader_library()
+        .iter()
+        .filter_map(|shader| match shader.import_path() {
+            ShaderImport::Custom(name) => Some(name.clone()),
+            ShaderImport::AssetPath(_) => None,
+        })
+        .collect()
 }
 
 /// Composes a shipped shader under the production opaque variant, panicking with the diagnostic.

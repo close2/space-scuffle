@@ -21,6 +21,8 @@
 //! - An offscreen child (plan `2026-11-17-gpu-test-readback`, D-7, T-5) starts with no display
 //!   wrapper and none of the display variables, keeps the driver, the lock and the test-display
 //!   flag, and is recorded as `display=offscreen`; a windowed child keeps its virtual display.
+//! - Every `#import` of a shipped shader is one Bevy's pipeline cache waits for: a named import is
+//!   a Bevy module, a shipped module is imported by its asset path (B-256).
 
 #![allow(clippy::expect_used, clippy::panic)]
 
@@ -1195,7 +1197,7 @@ fn effect_shaders_compose_and_validate() {
             "common.wgsl must define {function}"
         );
     }
-    let modules = [("effects/common.wgsl", common)];
+    let modules = [("shaders/effects/common.wgsl", common)];
     let mut failures = Vec::new();
     for shader in ["sprite.wgsl", "decal.wgsl", "distortion.wgsl"] {
         let source = read(shader);
@@ -1222,7 +1224,7 @@ fn effect_shaders_compose_and_validate() {
 #[test]
 fn decal_age_shader_composes_and_validates() {
     let read = |name: &str| shader_ir::shipped_source(&format!("effects/{name}"));
-    let modules = [("effects/common.wgsl", read("common.wgsl"))];
+    let modules = [("shaders/effects/common.wgsl", read("common.wgsl"))];
     let validated =
         shader_ir::compose_with_modules("decal_age.wgsl", &read("decal_age.wgsl"), &[], &modules)
             .unwrap_or_else(|error| panic!("decal_age.wgsl failed:\n{error}"));
@@ -1269,6 +1271,65 @@ fn decal_age_shader_composes_and_validates() {
             "{name} has the size of its Rust twin"
         );
     }
+}
+
+/// Every `#import` of a shipped shader is one Bevy's pipeline cache waits for (B-256).
+///
+/// Bevy 0.15's `ShaderCache` holds a pipeline back (`ShaderImportNotYetAvailable`, retried) only
+/// while an *asset-path* import (`#import "shaders/…"`) is unresolved. A named import
+/// (`#import a::b`) is not waited for: when the importing shader loads before the module that
+/// declares that `#define_import_path`, the composer fails with "required import not found", the
+/// cache records the error as final and never retries. Bevy's own modules are registered while
+/// the app is built, before any pipeline exists, so they are safe to import by name; a shipped
+/// module is loaded from disk at run time like its importer, so it must be imported by asset path
+/// (which also makes the importer's loader load and hold it) and must not declare a
+/// `#define_import_path`, or the cache would file it under a name no importer asks for.
+#[test]
+fn shipped_shader_imports_are_awaited_by_the_pipeline_cache() {
+    use bevy::render::render_resource::ShaderImport;
+    let bevy = shader_ir::bevy_import_paths();
+    let shipped = shader_ir::shipped_shaders();
+    assert!(
+        shipped.len() > 5,
+        "only {} shipped shaders were found",
+        shipped.len()
+    );
+    let mut failures = Vec::new();
+    for shader in &shipped {
+        if let ShaderImport::Custom(name) = shader.import_path() {
+            failures.push(format!(
+                "{} declares `#define_import_path {name}`; a shipped module is imported by its \
+                 asset path, which the pipeline cache waits for",
+                shader.path
+            ));
+        }
+        for import in shader.imports() {
+            match import {
+                ShaderImport::Custom(name) if bevy.contains(name) => {}
+                ShaderImport::Custom(name) => failures.push(format!(
+                    "{} imports `{name}` by name, which no Bevy plugin registers before the first \
+                     frame; the pipeline cache does not wait for it",
+                    shader.path
+                )),
+                ShaderImport::AssetPath(path) => {
+                    if !shipped
+                        .iter()
+                        .any(|module| module.import_path() == import)
+                    {
+                        failures.push(format!(
+                            "{} imports \"{path}\", which no shipped shader provides",
+                            shader.path
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "shader imports the pipeline cache would not wait for:\n{}",
+        failures.join("\n")
+    );
 }
 
 /// A child's log timestamps are read in UTC with their fraction, and lines without one are not
