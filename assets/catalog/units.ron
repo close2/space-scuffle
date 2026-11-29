@@ -4133,11 +4133,12 @@
                 backswing_ticks: 9,
                 random_delay_ticks: (-1.1161, 2.2321),
                 splash: Some((
-                    zones: [
-                        (radius: 0.5, fraction: 1.0),
-                        (radius: 1.0, fraction: 0.5),
-                        (radius: 1.5, fraction: 0.25),
-                    ],
+                    // KaiserBladesDamage's area (swarm EffectData:2272-2281; void EffectData:1167-1170 sets only the amount):
+                    // AreaArray Arc 45 and Arc 180, both Radius 2 Fraction 0.33. The 45-degree entry lies inside the
+                    // 180-degree one at the same fraction, so one zone. The arc faces the attack (OffsetAreaByAngle 1 from
+                    // DU_WEAP, core EffectData:129); ExcludeArray Target spares the struck target (B-19).
+                    zones: [(radius: 2.0, fraction: 0.33)],
+                    shape: Arc(arc_deg: 180.0),
                     friendly_fire: false,
                     // KaiserBladesDamage keeps to its level (SameCliff 1 from CEffectDamage, core EffectData:67; swarm EffectData:2272-2281): cliff Same by default.
                     offset_by_unit_radius: true,
