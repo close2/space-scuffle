@@ -413,6 +413,49 @@ pub fn shove_e_of(
         .fold(0.0, f64::max)
 }
 
+/// A body as D-SHOVE-E's touching rule reads it at a tick's start (module documentation): its
+/// owner, centre (world units), radius and collision class. The battle meter
+/// ([`ContactMeter`]) and the harness's known-answer meter
+/// ([`crate::harness::metrics::known::KnownMeter`]) both read touching through it, so the matrix
+/// and the harness count one D-SHOVE-E.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactBody {
+    /// The body's owner.
+    pub owner: PlayerId,
+    /// Its centre, world units.
+    pub at: Point,
+    /// Its collision radius, world units.
+    pub radius: f64,
+    /// Its collision class ([`SimWorld::collision_class`]).
+    pub class: CollisionClass,
+}
+
+impl ContactBody {
+    /// `entity` (archetype `arch`) as a body of `world`; `None` when it is dead, has no
+    /// collision class, passes through units, or is immobile by default (a structure).
+    #[must_use]
+    pub fn of(world: &SimWorld, entity: &Entity, arch: &UnitArchetype) -> Option<Self> {
+        let class = world.collision_class(entity.id)?;
+        let body = entity.is_alive() && !entity.passes_through_units();
+        (body && !arch.is_immobile_by_default()).then(|| Self {
+            owner: entity.owner,
+            at: point(entity.position),
+            radius: to_f64(arch.collision_radius),
+            class,
+        })
+    }
+
+    /// The offset `s_u − s_e` from `other` to this body when `other` is an enemy body of a class
+    /// that touches this one within [`SHOVE_TOUCH_SLACK`] of the radius sum; `None` otherwise.
+    #[must_use]
+    pub fn enemy_offset(&self, other: &Self) -> Option<Point> {
+        let touching = other.owner != self.owner
+            && other.class.touches(self.class)
+            && distance(other.at, self.at) <= other.radius + self.radius + SHOVE_TOUCH_SLACK;
+        touching.then_some((self.at.0 - other.at.0, self.at.1 - other.at.1))
+    }
+}
+
 /// D-SHOVE for one unit and one tick: `moved` (world units) counts when the unit proposed no
 /// motion, was not holding, and an enemy touched it at the tick's start; otherwise nothing.
 #[must_use]
@@ -489,6 +532,18 @@ struct Seen {
     heading: SimAngle,
     /// B8's premise: its weapon `Ready` at cooldown 0 and an enemy body in its band.
     able: bool,
+}
+
+impl Seen {
+    /// The unit as D-SHOVE-E's touching rule reads it; `None` when it is no body.
+    fn contact_body(&self) -> Option<ContactBody> {
+        self.body.then_some(ContactBody {
+            owner: self.owner,
+            at: self.at,
+            radius: self.radius,
+            class: self.class,
+        })
+    }
 }
 
 /// The meter of the module documentation.
@@ -683,20 +738,13 @@ impl ContactMeter {
     /// The offsets from every enemy body of `before`'s class that touched it at the tick's start
     /// to it (`s_u − s_e`); empty when none did or it is no body.
     fn touching_enemies(&self, id: EntityId, before: &Seen) -> Vec<Point> {
-        if !before.body {
+        let Some(unit) = before.contact_body() else {
             return Vec::new();
-        }
+        };
         self.seen
             .iter()
-            .filter(|(&other, body)| {
-                other != id
-                    && body.body
-                    && body.owner != before.owner
-                    && body.class.touches(before.class)
-                    && distance(body.at, before.at)
-                        <= body.radius + before.radius + SHOVE_TOUCH_SLACK
-            })
-            .map(|(_, body)| (before.at.0 - body.at.0, before.at.1 - body.at.1))
+            .filter(|(&other, _)| other != id)
+            .filter_map(|(_, body)| unit.enemy_offset(&body.contact_body()?))
             .collect()
     }
 
@@ -1005,6 +1053,34 @@ mod tests {
     /// 0.1 straight away from a touching enemy counts 0.1; a unit nudged 0.1 along its ring
     /// round the touching enemy counts at most `0.1 · 0.1 / (r + r_e)` (second order); a walking
     /// unit, a holder and a unit pushed towards the enemy count 0; the largest enemy counts.
+    /// WP-H3: the touching rule the matrix and the harness share. An enemy body of a touching
+    /// class within the radius sum plus 1/64 gives the offset from it to the unit; a friend, an
+    /// enemy beyond the slack and an enemy of a class that does not touch give none.
+    #[test]
+    fn a_contact_body_is_touched_only_by_enemies_of_its_class_within_the_slack() {
+        let body = |owner: u8, x: f64, class: CollisionClass| ContactBody {
+            owner: PlayerId(owner),
+            at: (x, 2.0),
+            radius: 0.5,
+            class,
+        };
+        let unit = body(1, 10.0, CollisionClass::GROUND);
+        let enemy = body(0, 11.0 + SHOVE_TOUCH_SLACK, CollisionClass::GROUND);
+        assert_eq!(
+            unit.enemy_offset(&enemy),
+            Some((-1.0 - SHOVE_TOUCH_SLACK, 0.0))
+        );
+        assert_eq!(
+            unit.enemy_offset(&body(1, 11.0, CollisionClass::GROUND)),
+            None
+        );
+        assert_eq!(
+            unit.enemy_offset(&body(0, 11.1, CollisionClass::GROUND)),
+            None
+        );
+        assert_eq!(unit.enemy_offset(&body(0, 11.0, CollisionClass::AIR)), None);
+    }
+
     #[test]
     fn shove_e_counts_only_the_outward_part_from_touching_enemies() {
         let away = [(1.0, 0.0)];
