@@ -102,10 +102,10 @@ impl SimWorld {
             });
     }
 
-    /// Directs the launched member `member` of `hangar` (D-6) and docks it when it is home: beyond
-    /// the leash it returns; inside it, it attacks the hangar's target while that is a valid
-    /// target for it, and returns otherwise. A member whose hangar unit is dead is left to the
-    /// death hook.
+    /// Directs the launched member `member` of `hangar` (D-6) and docks it when it is home: it
+    /// attacks the hangar's target while that is a valid target for it and the leash holds
+    /// ([`leash_holds`]), and returns otherwise. A member whose hangar unit is dead is left to
+    /// the death hook.
     pub(super) fn direct_member(&mut self, hangar: EntityId, member: EntityId) {
         let Some(home) = self.entities.get(&hangar) else {
             self.report_hangar_invariant(HangarInvariant::OrphanLink { member, hangar });
@@ -145,7 +145,16 @@ impl SimWorld {
         let centre = unit.position.distance(home_position);
         let touch =
             home_arch.collision_radius + member_arch.collision_radius + ARRIVAL_TOUCH_MARGIN;
-        let attack = target.filter(|&t| centre <= spec.leash && self.may_attack(member, t));
+        let was_returning = unit.hangar_link.is_none_or(|link| link.returning);
+        let attack = target.filter(|&t| {
+            let target_centre = self
+                .entities
+                .get(&t)
+                .map(|victim| victim.position.distance(home_position));
+            target_centre.is_some_and(|target_centre| {
+                leash_holds(spec.leash, was_returning, centre, target_centre)
+            }) && self.may_attack(member, t)
+        });
         let order = attack.map_or(
             UnitOrder::Follow {
                 target: hangar,
@@ -380,6 +389,28 @@ impl SimWorld {
     }
 }
 
+/// Whether the leash `leash` (world units, centre to centre) lets a member attack (owner's answer
+/// to Q0151, option (a); plan `2026-12-03-movement-work-on-solver` Amendment 2 item 4, which
+/// replaces D-3 of the carrier plan's member-to-Carrier measure for attacking members):
+///
+/// - a member that is attacking (`returning` false) keeps on while the Carrier is within the
+///   leash of the hangar's target (`target_centre`, Carrier to target), wherever the member is,
+///   so a strafe pass that runs beyond the leash from the Carrier is never cut;
+/// - a returning member is judged Carrier to member (`member_centre`), as before, and needs the
+///   target within the leash as well, or it would turn back at once.
+///
+/// `StarCraft` II's `CarrierHangar` gives `Leash 12` without saying what it is measured between;
+/// Liquipedia's "the Carrier can move back to a leash range of 12 before the Interceptors
+/// disengage" reads as Carrier to target (evidence `2026-12-03-interceptor-strafe` §3).
+fn leash_holds(
+    leash: SimScalar,
+    returning: bool,
+    member_centre: SimScalar,
+    target_centre: SimScalar,
+) -> bool {
+    target_centre <= leash && (!returning || member_centre <= leash)
+}
+
 /// Whether `active`, a member's active order, already is `wanted`: the same kind on the same
 /// target (an attack's origin and a follow's kind compared too).
 fn holds_order(active: Option<&UnitOrder>, wanted: &UnitOrder) -> bool {
@@ -399,5 +430,35 @@ fn holds_order(active: Option<&UnitOrder>, wanted: &UnitOrder) -> bool {
             },
         ) => target == want && kind == want_kind,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Q0151 (a): the leash of an attacking member is measured Carrier to target, of a
+    //! returning one Carrier to member as well.
+    use super::leash_holds;
+    use sim_types::SimScalar;
+
+    fn s(value: i32) -> SimScalar {
+        SimScalar::from_i32(value)
+    }
+
+    /// An attacking member far from its Carrier keeps on while the target is within the leash;
+    /// the Carrier moving the target beyond it ends the attack.
+    #[test]
+    fn an_attacking_member_is_leashed_by_the_targets_distance() {
+        assert!(leash_holds(s(12), false, s(15), s(10)));
+        assert!(leash_holds(s(12), false, s(15), s(12)));
+        assert!(!leash_holds(s(12), false, s(5), s(13)));
+    }
+
+    /// A returning member resumes only within the leash of its Carrier, with the target within
+    /// it too.
+    #[test]
+    fn a_returning_member_needs_both_within_the_leash() {
+        assert!(!leash_holds(s(12), true, s(13), s(10)));
+        assert!(!leash_holds(s(12), true, s(5), s(13)));
+        assert!(leash_holds(s(12), true, s(12), s(12)));
     }
 }

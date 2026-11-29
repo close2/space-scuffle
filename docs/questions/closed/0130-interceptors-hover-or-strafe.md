@@ -26,3 +26,8 @@ damage per second; it is easier to hit with splash and short-range weapons while
 
 Answered (a), the default built by plan `2026-11-28-carrier-interceptors` (merged `4ff8402f`): interceptors hover at
 range 2 under existing orders; the strafe (`CWeaponStrafe`) stays B-229, to be built after the Gated movement redesign.
+
+Superseded by plan `2026-12-03-movement-work-on-solver` WP-I1 (B-229 fixed): the strafe is built. Interceptors no
+longer hover; they fly `CWeaponStrafe` passes through their target (loiter radii 4 and 2) and fire on the move, under
+the leash of [Q0151](0151-strafe-passes-and-the-carrier-leash.md) (a). Evidence
+`docs/evidence/2026-12-03-interceptor-strafe.md`, WP-I1.
