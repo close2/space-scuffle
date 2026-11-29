@@ -109,6 +109,24 @@ struct Scenario {
     /// expiries.
     #[serde(default)]
     razed_structures: u32,
+    /// Squads of named archetypes added to the armies on a flat map, each behind its army's
+    /// formation, attack-moving with it (plan `2026-11-27-missile-throws-and-escorts` §5, the
+    /// `salvo` row: missile throws, band draws and turn-limited guidance measured). The slugs
+    /// are data, as a spell load's `caster_slug` is.
+    #[serde(default)]
+    squads: Vec<SquadLoad>,
+}
+
+/// One squad of a squad scenario: `count` units of `unit_slug` for player `player` (0 or 1),
+/// placed in formation rows after its army's.
+#[derive(Debug, Clone, Deserialize)]
+struct SquadLoad {
+    /// Catalog slug of the squad's unit.
+    unit_slug: String,
+    /// The owning player, 0 (the first army) or 1 (the second).
+    player: u8,
+    /// Number of units.
+    count: u32,
 }
 
 /// One kind of spellcaster in a spell scenario: `casters` units of `caster_slug` for the
@@ -147,6 +165,9 @@ impl Scenario {
             format!("{map}, {} spawner units", self.spawner_units)
         } else if self.razed_structures > 0 {
             format!("{map}, {} razed structures", self.razed_structures)
+        } else if !self.squads.is_empty() {
+            let units: u32 = self.squads.iter().map(|squad| squad.count).sum();
+            format!("{map}, {units} squad units")
         } else if self.spells.is_empty() {
             map
         } else {
@@ -233,6 +254,7 @@ fn build_world(
     }
     blue.extend(spawn_hangar_units(&mut world, scenario.hangar_units)?);
     blue.extend(spawn_spawner_units(&mut world, scenario.spawner_units)?);
+    spawn_squads(&mut world, scenario, [&mut blue, &mut red])?;
     let far_target = scenario.map_cells - ORDER_MARGIN;
     let mut tick = 0;
     step_with(
@@ -310,6 +332,44 @@ fn spawn_spawner_units(world: &mut SimWorld, count: u32) -> Result<Vec<EntityId>
             Ok(world.spawn_unit(kind, PlayerId(0), spawn)?)
         })
         .collect()
+}
+
+/// Spawns every squad of `scenario` into its player's army, in formation rows continuing after
+/// that army's units (mirrored for the second player, as its army is); none without squads.
+fn spawn_squads(
+    world: &mut SimWorld,
+    scenario: &Scenario,
+    armies: [&mut Vec<EntityId>; 2],
+) -> Result<(), Box<dyn Error>> {
+    let far_edge = scenario.map_cells - 1 - FORMATION_MARGIN;
+    let [blue, red] = armies;
+    for squad in &scenario.squads {
+        let kind = world
+            .catalog
+            .id_by_slug(&squad.unit_slug)
+            .ok_or("a squad's unit_slug is not in the catalog")?;
+        let army = match squad.player {
+            0 => &mut *blue,
+            1 => &mut *red,
+            _ => return Err("a squad's player is 0 or 1".into()),
+        };
+        for _ in 0..squad.count {
+            let index = u32::try_from(army.len())?;
+            let (column, row) = (index % FORMATION_COLUMNS, index / FORMATION_COLUMNS);
+            let spawn = if squad.player == 0 {
+                position(FORMATION_MARGIN + column, FORMATION_MARGIN + row)?
+            } else {
+                position(far_edge - column, far_edge - row)?
+            };
+            army.push(world.spawn_unit(kind, PlayerId(squad.player), spawn)?);
+        }
+    }
+    Ok(())
+}
+
+/// Missiles in flight in `world`.
+fn missiles_in_flight(world: &SimWorld) -> usize {
+    world.projectiles.len()
 }
 
 /// Columns of the razed structures' grid, centred on the map between the armies.
@@ -651,11 +711,15 @@ fn measure(
             if scenario.spawner_units > 0 || scenario.razed_structures > 0 {
                 members += timed_units(&world);
             }
+            if !scenario.squads.is_empty() {
+                members += missiles_in_flight(&world);
+            }
         }
         let rate = f64::from(config.ticks) / started.elapsed().as_secs_f64();
         let counted = scenario.hangar_units > 0
             || scenario.spawner_units > 0
-            || scenario.razed_structures > 0;
+            || scenario.razed_structures > 0
+            || !scenario.squads.is_empty();
         return Ok((rate, counted.then(|| (mean(members, config.ticks), 0.0))));
     }
     if scenario.map_file.is_some() {
@@ -723,6 +787,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 } else if scenario.hangar_units > 0 {
                     format!(
                         "{}: {first:.1} launched members per measured tick (the clock includes counting them)",
+                        scenario.label()
+                    )
+                } else if !scenario.squads.is_empty() {
+                    format!(
+                        "{}: {first:.1} missiles in flight per measured tick (the clock includes counting them)",
                         scenario.label()
                     )
                 } else {
