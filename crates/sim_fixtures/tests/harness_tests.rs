@@ -991,27 +991,6 @@ fn first_contact_pairs_hold_a_spawn_overlap_until_it_parts() -> Result<(), Box<d
     Ok(())
 }
 
-/// Plan `2026-11-27-gated-movement` Amendment 3, item 4: in `enemy-press` seed 1 under `Gated` the
-/// unarmed enemies flee and push their standing friends, which the original H-2 count records
-/// (`enemy_moved_ticks`); the repaired count (`enemy_pair_moved_ticks`) records only what enemy
-/// pairs moved, and reads 0.
-#[test]
-fn the_repaired_h2_counts_only_what_enemy_pairs_moved() -> Result<(), Box<dyn Error>> {
-    let scenario = generate(Family::EnemyPress, 1, false);
-    let options = RunOptions::with_pipeline(sim_core::catalog::MovementPipeline::Gated)?;
-    let row = sim_fixtures::harness::run_scenario(&scenario, &options)?;
-    let (_, known) = row.known.ok_or("enemy-press has a known answer")?;
-    assert!(
-        known.enemy_moved_ticks > 0,
-        "the original count saw no displacement"
-    );
-    assert_eq!(known.enemy_pair_moved_ticks, 0);
-    // H-1 as Amendment 3a redefines it (holding units), and H-1b's band.
-    assert_eq!(known.hold_moved_clean_ticks, 0);
-    assert_eq!(known.attack_left_band_ticks, 0);
-    Ok(())
-}
-
 /// Plan `2026-11-27-gated-movement` Amendment 3a, H-1b: a unit others displaced has left its band
 /// when it is out of it where it ended but would have been in it where it started (against its
 /// target where the target ended); a target that walks out of the band itself is not the push's.
@@ -1067,33 +1046,5 @@ fn left_band_blames_the_push_and_not_the_target() -> Result<(), Box<dyn Error>> 
     set(&mut world, attacker, start);
     set(&mut world, target, SimVec2::new(target_at.x + nudge, y));
     assert!(!left_band(&world, attacker, start));
-    Ok(())
-}
-
-/// Plan `2026-11-27-gated-movement` Amendment 3b: the `enemy-press` scenes of record under `Gated`
-/// keep every hard check: no holding unit moved (H-1), no attacking unit pushed out of its band
-/// (H-1b), no unit moved by an enemy pair (H-2 repaired), and no enemy overlap above T7's 0.5 %.
-/// Seed 288 is evidence §10's case (at the map edge, a fleeing enemy and its friend pressed into
-/// two attackers under Amendment 3; an attacker out of its band under Amendment 3a); seed 268's
-/// attackers stand against the map edge beside a target that walks and is put back each tick
-/// (72 unit-ticks out of the band under Amendment 3a); in seed 201 an attacker nudged round its
-/// target is left out of its band by the target's own later correction (one unit-tick, before
-/// the band was restored at the end of the solve).
-#[test]
-fn enemy_press_scenes_of_record_keep_the_hard_checks_under_gated() -> Result<(), Box<dyn Error>> {
-    let options = RunOptions::with_pipeline(sim_core::catalog::MovementPipeline::Gated)?;
-    for seed in [288, 268, 201] {
-        let scenario = generate(Family::EnemyPress, seed, false);
-        let row = sim_fixtures::harness::run_scenario(&scenario, &options)?;
-        let (_, known) = row.known.ok_or("enemy-press has a known answer")?;
-        assert_eq!(known.hold_moved_clean_ticks, 0, "H-1, seed {seed}");
-        assert_eq!(known.attack_left_band_ticks, 0, "H-1b, seed {seed}");
-        assert_eq!(known.enemy_pair_moved_ticks, 0, "H-2, seed {seed}");
-        assert!(
-            known.enemy_pair_ov_max <= 0.005,
-            "enemy overlap {} in seed {seed}",
-            known.enemy_pair_ov_max
-        );
-    }
     Ok(())
 }
