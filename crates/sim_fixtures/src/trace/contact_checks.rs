@@ -67,16 +67,17 @@
 //!   ([`crate::harness::metrics::reverses`]): a moving unit-tick is a step above `v / 8`; a
 //!   reversal two consecutive steps of at least `v / 4` (`v / 2` for M1-hi) whose cosine is
 //!   below −0.5;
-//! - the cost probes of the world ([`sim_core::movement::MovementProbes`]), summed over the run;
-//! - Amendment 3 of that plan (items 4 and 6): H-1 split by the first-contact exclusion
+//! - Amendment 3 of that plan (item 6): H-1 split by the first-contact exclusion
 //!   ([`MovementSide::held_moved_first_contact_ticks`], [`MovementSide::held_moved_clean_ticks`],
 //!   [`MovementSide::held_moved_clean_max`]: a displacement of a unit that, at the tick's start,
 //!   was in a pair that already overlapped beyond the dead band when it first met, a spawn or an
-//!   unload, [`FirstContactPairs`], is excluded and counted apart), and H-2 as repaired
-//!   ([`MovementSide::shove_e_pair`]: D-SHOVE-E counted only on ticks on which enemy pairs moved
-//!   the unit, [`SimWorld::enemy_pair_push`], outside the exclusion; the original D-SHOVE-E stays
-//!   reported). The world's enemy-pair probe exists under the `Gated` pipeline only, so the
-//!   repaired H-2 reads 0 under every other pipeline and is defined for `Gated`.
+//!   unload, [`FirstContactPairs`], is excluded and counted apart).
+//!
+//! The cost probes (`gate_rays`, `orbit_refusals`, `terrain_transfers`) and H-2 as repaired
+//! (`shove_e_pair`, item 4) read probes of the `Gated` pipeline only, and were deleted with it
+//! (owner answer Q0150 (a)). Under every other pipeline they read 0. `matrix.csv` keeps their
+//! columns, written empty, so that tables written before and after line up; the original
+//! D-SHOVE-E ([`SideChecks::shove_e`]) stays the enemy-contact check.
 //!
 //! A body, for the overlaps and for "touching", is a living unit that does not pass through
 //! units (`Entity::passes_through_units`: hidden, mineral walking or collision suppressed) and
@@ -104,7 +105,7 @@ use super::activity::{classify, Activity, ActivityInput};
 use super::{attack_target, in_band, in_band_at, to_f64};
 use crate::harness::metrics::{reverses, Point};
 use crate::harness::room::{classify_room, RingQuery, RoomClass};
-use sim_core::movement::{CollisionClass, MovementLayer, MovementProbes};
+use sim_core::movement::{CollisionClass, MovementLayer};
 use sim_core::{is_threat_to, Entity, SimWorld, UnitArchetype, WeaponPhase};
 use sim_types::{AttackOrigin, EntityId, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder};
 use std::collections::BTreeMap;
@@ -144,9 +145,6 @@ pub struct MovementSide {
     pub held_moved_clean_ticks: u32,
     /// H-1 as judged: the largest displacement of [`Self::held_moved_clean_ticks`], world units.
     pub held_moved_clean_max: f64,
-    /// H-2 as repaired (Amendment 3, item 4): D-SHOVE-E counted only on unit-ticks on which
-    /// enemy pairs moved the unit and its tick-start state was outside the exclusion, world units.
-    pub shove_e_pair: f64,
     /// H-1 as Amendment 3a redefines it (holding units only), judged: unit-ticks a unit holding at
     /// the tick's start, outside the first-contact exclusion, was displaced by others.
     pub hold_moved_clean_ticks: u32,
@@ -246,17 +244,11 @@ impl FirstContactPairs {
     }
 }
 
-/// Both sides' columns of plan `2026-11-27-gated-movement`, and the cost probes, over a run.
+/// Both sides' columns of plan `2026-11-27-gated-movement` over a run.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MovementChecks {
     /// Per side, indexed by owner (player 0, player 1).
     pub sides: [MovementSide; 2],
-    /// The world's cost probes ([`SimWorld::movement_probes`]) summed over the run's ticks.
-    pub gate_rays: u64,
-    /// See [`Self::gate_rays`].
-    pub orbit_refusals: u64,
-    /// See [`Self::gate_rays`].
-    pub terrain_transfers: u64,
 }
 
 /// What a unit was doing at a tick's start, as the checks read it.
@@ -617,12 +609,6 @@ impl ContactMeter {
             u32::from(world.contact_iterations()).saturating_sub(u32::from(contact.iterations));
         self.crowd.extended_ticks += u32::from(beyond > 0);
         self.crowd.extended_iterations = self.crowd.extended_iterations.saturating_add(beyond);
-        if !self.seen.is_empty() {
-            let probes: MovementProbes = world.movement_probes();
-            self.movement.gate_rays += u64::from(probes.gate_rays);
-            self.movement.orbit_refusals += u64::from(probes.orbit_refusals);
-            self.movement.terrain_transfers += u64::from(probes.terrain_transfers);
-        }
         self.count_movement(world, &now);
         self.first.observe(world);
         self.seen = now;
@@ -705,12 +691,7 @@ impl ContactMeter {
             !away.is_empty(),
             moved,
         );
-        let shove_e = shove_e_of(before.proposed_none, before.holding, delta, away);
-        checks.shove_e += shove_e;
-        let pushed = to_f64(world.enemy_pair_push(id)) > HELD_EPSILON;
-        if pushed && !self.first.involves(id) {
-            self.movement.sides[side].shove_e_pair += shove_e;
-        }
+        checks.shove_e += shove_e_of(before.proposed_none, before.holding, delta, away);
         checks.shots += u32::from(entity.weapon_cooldown_remaining > before.cooldown);
         checks.blocked += u32::from(is_blocked(world, entity, arch));
         let still = entity.position == before.position && entity.heading == before.heading;
