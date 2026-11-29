@@ -1312,10 +1312,7 @@ fn shipped_shader_imports_are_awaited_by_the_pipeline_cache() {
                     shader.path
                 )),
                 ShaderImport::AssetPath(path) => {
-                    if !shipped
-                        .iter()
-                        .any(|module| module.import_path() == import)
-                    {
+                    if !shipped.iter().any(|module| module.import_path() == import) {
                         failures.push(format!(
                             "{} imports \"{path}\", which no shipped shader provides",
                             shader.path
