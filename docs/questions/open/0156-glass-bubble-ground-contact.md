@@ -26,3 +26,5 @@ Recommendation: (c) for its look, if the captures on the new atlases confirm it.
 battlefield as readable as today.
 
 ## Answer
+
+- **Option (c): Stronger contact shadow (caustic ring + darker soft contact shadow under the unit's own silhouette from the matted atlas)**, provided the captures on the new atlases confirm clear grounding and battlefield readability on light terrain. Gives both transparent-glass plausibility and clear ground contact.
