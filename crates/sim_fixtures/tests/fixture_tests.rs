@@ -194,7 +194,11 @@ use std::path::PathBuf;
 /// shape gains the arc's tag; with the schema left at 67 a copy of the `WP8c` tree reproduces
 /// `17_655_688_719_100_597_720` on all four builds. Behaviour: none (no arc is authored yet). (68 is
 /// provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 7_512_840_770_502_345_976;
+/// Re-recorded for plan 2026-11-05-sc2-deviation-fixes WP8d (checksum schema 68 -> 69): each
+/// weapon's bounce chain and each missile's chain are encoded; with both left out at schema 68 a
+/// copy of the WP8d tree reproduces `7_512_840_770_502_345_976` on all four builds. Behaviour: none
+/// (no chain is authored yet). (69 is provisional, the next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 13_069_620_688_733_648_469;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

@@ -111,6 +111,7 @@ fn custom_projectile_weapon(
         magazine_launch: None,
         impact_spawn: None,
         strafe: None,
+        bounce: None,
     }
 }
 
