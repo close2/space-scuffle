@@ -1331,7 +1331,11 @@ fn an_exact_pinch_beside_an_unknown_footprint_does_not_fall_back() -> Result<(),
     let route = pathfinder
         .find_route_mesh(&map, &request)
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
-    prop_assert!(!route.fallback, "fallback from a fitting start: {:?}", route);
+    prop_assert!(
+        !route.fallback,
+        "fallback from a fitting start: {:?}",
+        route
+    );
     prop_assert!(
         route_is_legal(&mut pathfinder, &map, &request, &route.waypoints),
         "an illegal leg: {:?}",

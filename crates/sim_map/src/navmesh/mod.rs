@@ -1737,7 +1737,13 @@ mod arc_tests {
     }
 
     /// Places a structure of `size` × `size` cells at `cell`, its contour `shape`.
-    fn place(map: &mut GameMap, id: u32, cell: (u32, u32), size: u8, shape: Option<FootprintShape>) {
+    fn place(
+        map: &mut GameMap,
+        id: u32,
+        cell: (u32, u32),
+        size: u8,
+        shape: Option<FootprintShape>,
+    ) {
         let footprint = match shape {
             None => StructureFootprint::square(size, size),
             Some(shape) => StructureFootprint {
@@ -1781,10 +1787,22 @@ mod arc_tests {
         let corner = at(32, 32);
         assert!(covers(&map, None, corner, at(35, 35)), "diagonally beyond");
         assert!(covers(&map, None, corner, at(33, 37)), "inside the wedge");
-        assert!(!covers(&map, None, corner, at(35, 30)), "beside the east face");
-        assert!(!covers(&map, None, corner, at(30, 35)), "beside the north face");
-        assert!(!covers(&map, None, corner, at(32, 36)), "on the west edge's normal");
-        assert!(!covers(&map, None, corner, at(36, 32)), "on the south edge's normal");
+        assert!(
+            !covers(&map, None, corner, at(35, 30)),
+            "beside the east face"
+        );
+        assert!(
+            !covers(&map, None, corner, at(30, 35)),
+            "beside the north face"
+        );
+        assert!(
+            !covers(&map, None, corner, at(32, 36)),
+            "on the west edge's normal"
+        );
+        assert!(
+            !covers(&map, None, corner, at(36, 32)),
+            "on the south edge's normal"
+        );
     }
 
     /// A reflex corner of an L-shaped block and two blocked cells meeting diagonally have no
@@ -1792,11 +1810,20 @@ mod arc_tests {
     #[test]
     fn reflex_and_diagonal_contacts_cover_nothing() {
         let l_shape = flat(&[((4, 8), (4, 6)), ((4, 6), (6, 8))]);
-        assert!(!covers(&l_shape, None, at(24, 24), at(27, 27)), "reflex corner");
-        assert!(!covers(&l_shape, None, at(24, 24), at(26, 25)), "reflex corner");
+        assert!(
+            !covers(&l_shape, None, at(24, 24), at(27, 27)),
+            "reflex corner"
+        );
+        assert!(
+            !covers(&l_shape, None, at(24, 24), at(26, 25)),
+            "reflex corner"
+        );
         let touching = flat(&[((4, 5), (4, 5)), ((5, 6), (5, 6))]);
         for p in [at(22, 18), at(18, 22), at(23, 23), at(17, 17)] {
-            assert!(!covers(&touching, None, at(20, 20), p), "diagonal contact, {p:?}");
+            assert!(
+                !covers(&touching, None, at(20, 20), p),
+                "diagonal contact, {p:?}"
+            );
         }
     }
 
@@ -1812,14 +1839,32 @@ mod arc_tests {
         place(&mut map, 2, (0, 10), 3, None);
         let unknown = vec![false; 16 * 16];
         let known = Some(unknown.as_slice());
-        assert!(!covers(&map, known, at(40, 24), at(36, 24)), "interior line on the wall");
-        assert!(!covers(&map, known, at(40, 24), at(37, 26)), "beside the wall");
-        assert!(!covers(&map, known, at(40, 20), at(36, 16)), "outline corner on the wall");
-        assert!(!covers(&map, known, at(0, 44), at(4, 44)), "interior line on the border");
+        assert!(
+            !covers(&map, known, at(40, 24), at(36, 24)),
+            "interior line on the wall"
+        );
+        assert!(
+            !covers(&map, known, at(40, 24), at(37, 26)),
+            "beside the wall"
+        );
+        assert!(
+            !covers(&map, known, at(40, 20), at(36, 16)),
+            "outline corner on the wall"
+        );
+        assert!(
+            !covers(&map, known, at(0, 44), at(4, 44)),
+            "interior line on the border"
+        );
         assert!(!covers(&map, known, at(0, 0), at(2, 2)), "the map's corner");
-        assert!(!covers(&map, known, at(32, 24), at(30, 26)), "a free vertex");
+        assert!(
+            !covers(&map, known, at(32, 24), at(30, 26)),
+            "a free vertex"
+        );
         // Known, the same structure's corner off the wall is a real convex corner.
-        assert!(covers(&map, None, at(28, 32), at(26, 34)), "known structure's corner");
+        assert!(
+            covers(&map, None, at(28, 32), at(26, 34)),
+            "known structure's corner"
+        );
     }
 
     /// One structure known on its west column only: the line between its known and unknown
@@ -1833,10 +1878,22 @@ mod arc_tests {
             known[y * 16 + 3] = true;
         }
         let known = Some(known.as_slice());
-        assert!(!covers(&map, known, at(16, 16), at(20, 16)), "on the line's normal");
-        assert!(!covers(&map, known, at(16, 16), at(19, 17)), "beside the line");
-        assert!(!covers(&map, known, at(20, 16), at(22, 18)), "a free interior vertex");
-        assert!(covers(&map, known, at(16, 24), at(18, 26)), "the known part's outer corner");
+        assert!(
+            !covers(&map, known, at(16, 16), at(20, 16)),
+            "on the line's normal"
+        );
+        assert!(
+            !covers(&map, known, at(16, 16), at(19, 17)),
+            "beside the line"
+        );
+        assert!(
+            !covers(&map, known, at(20, 16), at(22, 18)),
+            "a free interior vertex"
+        );
+        assert!(
+            covers(&map, known, at(16, 24), at(18, 26)),
+            "the known part's outer corner"
+        );
     }
 
     /// A known 5 × 5 contour with a chamfer of 1.5 cells: its chamfer corner covers its outward
@@ -1852,12 +1909,30 @@ mod arc_tests {
         };
         place(&mut map, 1, (4, 4), 5, Some(shape));
         let corner = at(22, 16);
-        assert!(covers(&map, None, corner, at(21, 14)), "inside the outward wedge");
-        assert!(!covers(&map, None, corner, at(24, 14)), "beside the bottom face");
-        assert!(!covers(&map, None, corner, at(21, 15)), "on the chamfer's normal");
-        assert!(!covers(&map, None, corner, at(22, 13)), "on the bottom face's normal");
-        assert!(!covers(&map, None, at(20, 18), at(19, 17)), "a chamfer point's normal");
-        assert!(!covers(&map, None, at(20, 18), at(18, 18)), "beside the chamfer");
+        assert!(
+            covers(&map, None, corner, at(21, 14)),
+            "inside the outward wedge"
+        );
+        assert!(
+            !covers(&map, None, corner, at(24, 14)),
+            "beside the bottom face"
+        );
+        assert!(
+            !covers(&map, None, corner, at(21, 15)),
+            "on the chamfer's normal"
+        );
+        assert!(
+            !covers(&map, None, corner, at(22, 13)),
+            "on the bottom face's normal"
+        );
+        assert!(
+            !covers(&map, None, at(20, 18), at(19, 17)),
+            "a chamfer point's normal"
+        );
+        assert!(
+            !covers(&map, None, at(20, 18), at(18, 18)),
+            "beside the chamfer"
+        );
     }
 
     /// Ramp E's side wall on the showcase canyon is a thin wall: its west end (35, 52) covers
@@ -1874,7 +1949,10 @@ mod arc_tests {
             .expect("invariant: the shipped map converts");
         let end = LatticePoint::cell_corner(35, 52);
         assert!(covers(&map, None, end, at(138, 208)), "beyond the end");
-        assert!(covers(&map, None, end, at(137, 209)), "beyond the end, off the line");
+        assert!(
+            covers(&map, None, end, at(137, 209)),
+            "beyond the end, off the line"
+        );
         assert!(!covers(&map, None, end, at(140, 210)), "beside the wall");
     }
 }
