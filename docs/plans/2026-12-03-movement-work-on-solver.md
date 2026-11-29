@@ -1112,7 +1112,7 @@ information:
 
 **Attribution check (planning, scratch only).** A scratch copy of `main` `b623c653` gave `Solver` the same probe:
 the enemy pairs' part of each body's applied correction, in the averaged and summed applications
-(`~/scratch/hs3-measure/trees/probe`, never committed). Its worlds are identical to `main`'s in every column
+(`~/scratch/hs3-measure/probe.patch`, never committed). Its worlds are identical to `main`'s in every column
 outside the probe columns: matrix, three harness families, both clashes. On the matrix, 351.16 of D-SHOVE-E's
 359.67 world units (**97.6 %**) fall on ticks on which an enemy pair moved the unit. In battles 27 to 29 the share is
 97 to 98 %. So D-SHOVE-E measures what the rule names. The probe is not kept: it would edit `movement/solver.rs`,
