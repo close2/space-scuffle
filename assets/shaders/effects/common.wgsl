@@ -2,7 +2,9 @@
 // §5.1): ramp lookup, noise breakup and erosion step, soft depth, flipbook frame blend and
 // premultiplication.
 // The records match client::effects::instances byte for byte.
-#define_import_path space_scuffle::effects::common
+// Importers name this module by its asset path, "shaders/effects/common.wgsl", so
+// Bevy's pipeline cache holds their pipelines back until it has loaded (B-256); it declares no
+// `#define_import_path`, which the cache would not wait for.
 
 struct SpriteInstance {
     center: vec3<f32>,
