@@ -312,7 +312,7 @@ plus the turn back, about 1 tick for the Viking, the Phoenix and the tentacle, a
 Liberator (3 units thrown, at worst away from the target, at 0.896). Deferred: the path's shape decides nothing else
 (attack missiles home; plan `2026-11-05-sc2-deviation-fixes` §8 narrowed B-52 to flight times), and the frame of
 `ThrowVector` is not documented (Q0008 searched, 2026-11-26)." It replaces weapon-delivery R-1's "verify" with a
-tracked row.
+tracked row. *Taken up by plan [`2026-11-27-missile-throws-and-escorts`](2026-11-27-missile-throws-and-escorts.md): B-231 fixed by its WP1, WP2a, WP2b and WP3.*
 
 ### D-8. The client
 
