@@ -189,7 +189,7 @@ use std::collections::BTreeMap;
 /// is provisional, the next free at merge.
 /// Schema 69 adds each weapon's bounce chain, `WeaponSpec::bounce` (an option tag, then its search
 /// radius and its steps), after `strafe`, and each missile's chain, `ActiveProjectile::chain` (a
-/// length prefix, then the ids), after `throw_draw` (plan `2026-11-05-sc2-deviation-fixes` WP8d,
+/// length prefix, then the ids), after `throw_draw` (plan `2026-11-05-sc2-deviation-fixes` `WP8d`,
 /// B-20). The number is provisional, the next free at merge.
 pub const CHECKSUM_SCHEMA_VERSION: u32 = 69;
 

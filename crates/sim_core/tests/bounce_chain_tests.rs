@@ -1,4 +1,4 @@
-//! # Integration Test: bounce chains (plan `2026-11-05-sc2-deviation-fixes` WP8d, B-20)
+//! # Integration Test: bounce chains (plan `2026-11-05-sc2-deviation-fixes` `WP8d`, B-20)
 //!
 //! # Responsibility
 //! The `WeaponSpec::bounce` capability played through `SimWorld::step` on a small flat map

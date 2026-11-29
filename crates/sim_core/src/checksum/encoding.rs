@@ -1396,14 +1396,14 @@ mod tests {
         assert_eq!(digest(&vec![first, route]), xxh64(&bytes, 0));
     }
 
-    /// Plan `2026-11-05-sc2-deviation-fixes` WP8d (B-20): the schema the bounce chain is hashed
+    /// Plan `2026-11-05-sc2-deviation-fixes` `WP8d` (B-20): the schema the bounce chain is hashed
     /// under, after the splash arc (68, `WP8c`). The number is provisional, the next free at merge.
     #[test]
     fn the_schema_is_69() {
         assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 69);
     }
 
-    /// WP8d (B-20): no chain encodes its option tag 0 alone; a chain its tag 1, its search
+    /// `WP8d` (B-20): no chain encodes its option tag 0 alone; a chain its tag 1, its search
     /// radius's eight bytes, its step count's eight bytes, then each step's damage and upgrade.
     #[test]
     fn a_bounce_chain_encodes_its_tag_radius_and_steps() {
