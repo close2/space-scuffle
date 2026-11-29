@@ -443,12 +443,14 @@ fn a_new_release_sends_the_members_at_the_new_target() -> TestResult {
     Ok(())
 }
 
-/// H-7: a Move given to the hangar unit alone recalls nothing; once it is beyond the leash a
-/// member returns.
+/// H-7: a Move given to the hangar unit alone recalls nothing; once it is beyond the leash of
+/// its target, every member returns. The leash of an attacking member is measured from the
+/// hangar unit to the hangar's target (Q0151 (a), plan `2026-12-03-movement-work-on-solver`
+/// Amendment 2 item 4).
 #[test]
 fn the_leash_recalls_members_and_a_move_alone_does_not() -> TestResult {
     let mut bay = bay()?;
-    let (host, _) = bay.engaged()?;
+    let (host, target) = bay.engaged()?;
     bay.steps(40);
     let away = at(60, 32);
     bay.step_with(vec![command(
@@ -466,19 +468,26 @@ fn the_leash_recalls_members_and_a_move_alone_does_not() -> TestResult {
         bay.step();
         // The positions the hangar phase read: it runs before the movement phase.
         let home = bay.world.entities[&host].pos_at_tick_start;
+        let Some(victim) = bay.world.entities.get(&target) else {
+            break;
+        };
+        if victim.pos_at_tick_start.distance(home) <= SimScalar::from_i32(12) {
+            continue;
+        }
         for m in bay.members(host) {
             let member = &bay.world.entities[&m];
-            if member.pos_at_tick_start.distance(home) > SimScalar::from_i32(12) {
-                leashed = true;
-                assert!(member.hangar_link().is_some_and(|link| link.returning));
-                assert!(matches!(
-                    member.order_queue.front(),
-                    Some(UnitOrder::Follow { target, .. }) if *target == host
-                ));
-            }
+            leashed = true;
+            assert!(member.hangar_link().is_some_and(|link| link.returning));
+            assert!(matches!(
+                member.order_queue.front(),
+                Some(UnitOrder::Follow { target, .. }) if *target == host
+            ));
         }
     }
-    assert!(leashed, "the host outran its members");
+    assert!(
+        leashed,
+        "the host left the leash of its target with members out"
+    );
     Ok(())
 }
 
@@ -741,7 +750,7 @@ fn the_shipped_carrier_launches_four_and_builds_four() -> TestResult {
 }
 
 /// H-15: changing the shipped hangar in a catalog directory copy changes the fight in the same
-/// binary: `max_count: 4` builds nothing; `leash: 6.0` recalls members earlier; a Carrier
+/// binary: `max_count: 4` builds nothing; `leash: 11.0` recalls members earlier; a Carrier
 /// without its hangar is refused, since its launch weapon has nothing to launch.
 #[test]
 fn the_hangar_is_data_changed_without_recompiling() -> TestResult {
@@ -764,14 +773,36 @@ fn the_hangar_is_data_changed_without_recompiling() -> TestResult {
     let four = load(units.replacen("max_count: 8,", "max_count: 4,", 1))?;
     let (mut world, carrier, target) = shipped_fight(four)?;
     let (launches, builds) = launches_and_builds(&mut world, carrier, target, 600);
-    assert_eq!((launches.len(), builds.len()), (4, 0));
+    // Start members that docked while the unarmed target fled beyond the leash may launch again
+    // once the target reaches the map edge, as in `the_shipped_carrier_launches_four_and_builds_four`;
+    // `max_count: 4` queues and builds nothing, keeping total capacity at 4 and all 60 minerals.
+    assert!(
+        launches.len() >= 4,
+        "at least the four start members launch: {launches:?}"
+    );
+    assert_eq!(builds, Vec::<u32>::new(), "max_count: 4 builds nothing");
+    assert_eq!(
+        world.entities[&carrier]
+            .hangar()
+            .map(sim_core::hangar::HangarState::total),
+        Some(4)
+    );
+    let slot = ME.slot().ok_or("slot")?;
+    assert_eq!(
+        world.player_resources[slot].minerals, 60,
+        "no build paid for"
+    );
 
+    // The first tick a member returns: the hangar unit closes on its target, launches, and at
+    // tick 61 is ordered away. Under the leash measured from the Carrier to the target (Q0151
+    // (a)), the retreat takes the Carrier beyond a leash of 11 before one of 12. (A leash
+    // below the launch range, Carrier to target, would dock every member the tick after it
+    // launches.)
     let recall = |catalogs| -> Result<u32, Box<dyn Error>> {
-        let (mut world, carrier, target) = shipped_fight(catalogs)?;
-        launches_and_builds(&mut world, carrier, target, 60);
+        let (mut world, carrier, _) = shipped_fight(catalogs)?;
         let mut out = RenderSnapshot::default();
         let away = SimVec2::from_i32(2, 60);
-        for tick in 61..600 {
+        for tick in 1..600 {
             let commands = if tick == 61 {
                 vec![command(ME, vec![carrier], UnitOrder::Move { target: away })]
             } else {
@@ -797,10 +828,10 @@ fn the_hangar_is_data_changed_without_recompiling() -> TestResult {
         Err("no member returned".into())
     };
     let twelve = recall(load(units.clone())?)?;
-    let six = recall(load(units.replacen("leash: 12.0,", "leash: 6.0,", 1))?)?;
+    let eleven = recall(load(units.replacen("leash: 12.0,", "leash: 11.0,", 1))?)?;
     assert!(
-        six < twelve,
-        "leash 6 recalls at {six}, leash 12 at {twelve}"
+        eleven < twelve,
+        "leash 11 recalls at {eleven}, leash 12 at {twelve}"
     );
 
     let start = units.find("hangar: Some((").ok_or("the shipped hangar")?;

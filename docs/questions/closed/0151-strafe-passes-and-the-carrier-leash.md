@@ -43,3 +43,17 @@ one sentence we have, if you would rather follow it.
 
 ## Answer
 
+- **Option (a): Measure the leash from the Carrier to the target while an Interceptor is attacking** (disengaging when the Carrier moves more than `12` from the hangar's target; returning members still judged Carrier-to-member).
+
+**Reasoning:** Matches StarCraft II's actual Carrier leash behaviour (*"the Carrier can move back to a leash range of 12 before the Interceptors disengage"*) and avoids a structural flaw in Option (b): at attack range `8` (~`9.9` centre-to-centre), an outbound strafe pass finishes at `~14.7 > 12`, so checking Carrier-to-Interceptor between passes under (b) would recall the Interceptor back to the Carrier after every single outbound pass instead of looping cleanly.
+
+## Resolution
+
+Answered (a); built by plan `2026-12-03-movement-work-on-solver` WP-I1 (Amendment 2 item 4, which replaces Amendment 1
+item 2). `hangar/phase.rs` `leash_holds`: a member that is attacking keeps on while the Carrier is within the leash (12,
+centre to centre) of the hangar's target, wherever the member's pass takes it; a returning member resumes only within the
+leash of its Carrier, with the target within it too. No `strafe_exit` exemption exists. `hangar_tests.rs` H-7 and H-15
+were re-read against the rule (H-15 compares leash 11 with 12: a leash below the Carrier's launch distance to its
+target would dock every member the tick after it launches); `strafe_tests.rs` checks on every tick that no member
+returns while the Carrier is within the leash of its target, while passes run up to about 14 from the Carrier. Evidence
+`docs/evidence/2026-12-03-interceptor-strafe.md`, WP-I1.

@@ -303,7 +303,7 @@ pub fn reject_clip(
 }
 
 /// Copies `src` to `dst` through a temporary file and an atomic rename.
-fn atomic_copy(src: &Path, dst: &Path, replace: bool) -> Result<(), BakerError> {
+pub(crate) fn atomic_copy(src: &Path, dst: &Path, replace: bool) -> Result<(), BakerError> {
     let parent = dst.parent().unwrap_or(Path::new("."));
     let io = |path: &Path, source| BakerError::Io {
         path: path.to_path_buf(),

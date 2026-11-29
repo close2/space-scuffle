@@ -548,6 +548,9 @@ fn a_missile_at_a_worker_that_goes_inside_lands_on_the_point() -> TestResult {
         mover: None,
         phase: 0,
         travelled: SimScalar::ZERO,
+        frame: sim_types::SimAngle::ZERO,
+        heading: sim_types::SimAngle::ZERO,
+        throw_draw: None,
     });
     let worker_vitals = vitals(&scene.world, housed);
     for _ in 0..5 {

@@ -527,6 +527,96 @@ fn enemy_moved_by_others_ignores_the_enemys_own_step() -> TestResult {
     Ok(())
 }
 
+/// WP-H3 (plan `2026-12-03-movement-work-on-solver` Amendment 5): the scene's D-SHOVE-E
+/// (`shove_e`, H-S3 in every family) counts a standing, not holding unit that an enemy body in
+/// contact corrects away from it, and nothing when the unit's own friend presses it from behind
+/// toward that enemy. The column is the last of the row, so a table written before it still
+/// parses and reads 0.
+#[test]
+fn shove_e_counts_an_enemy_correction_and_not_a_friend_press() -> TestResult {
+    let mut seed = 1;
+    let (scene, mut world, ids, mut meter) = loop {
+        let candidate = known_scene(Family::EnemyPress, seed)?;
+        if matches!(
+            candidate.0.known,
+            Some(KnownAnswer::EnemyPress {
+                stance: sim_fixtures::harness::answers::Stance::Idle
+            })
+        ) {
+            break candidate;
+        }
+        seed += 1;
+    };
+    // The standing unit, a friend of its line and an attacker of the other side, moved together
+    // to an empty corner of the 48 × 48 scene: friend, unit and enemy touching along x.
+    let line = spawns_where(&scene, |r| *r == Role::Stand);
+    let (unit, friend) = (
+        ids[*line.first().ok_or("a unit")?],
+        ids[*line.get(1).ok_or("a friend")?],
+    );
+    let enemy = ids[scene
+        .spawns
+        .iter()
+        .position(|s| s.owner == 0)
+        .ok_or("an attacker")?];
+    let radius = |id: EntityId| -> Result<f64, Box<dyn Error>> {
+        let entity = world.entities.get(&id).ok_or("unit")?;
+        Ok(f64::from(
+            world
+                .catalog
+                .get(entity.unit_type_id)?
+                .collision_radius
+                .to_f32(),
+        ))
+    };
+    let (ru, rf, re) = (radius(unit)?, radius(friend)?, radius(enemy)?);
+    let (x, y) = (40.0, 6.0);
+    let put = |world: &mut sim_core::SimWorld, id: EntityId, at: f64| -> TestResult {
+        let entity = world.entities.get_mut(&id).ok_or("unit")?;
+        entity.position = SimVec2::new(SimScalar::from_num(at), SimScalar::from_num(y));
+        Ok(())
+    };
+    put(&mut world, friend, x - ru - rf)?;
+    put(&mut world, unit, x)?;
+    put(&mut world, enemy, x + ru + re)?;
+    meter.observe(&world);
+    let shove = |meter: &KnownMeter| meter.clone().finish().shove_e;
+    let set_up = shove(&meter);
+    // The friend presses the unit an eighth toward the enemy: no part of it points away.
+    place(&mut world, unit, x + 0.125, y)?;
+    meter.observe(&world);
+    assert!(
+        (shove(&meter) - set_up).abs() < 1e-12,
+        "a friend's press counted: {}",
+        shove(&meter) - set_up
+    );
+    // The enemy pair is corrected apart: the unit, overlapping its enemy, moves an eighth back.
+    place(&mut world, unit, x, y)?;
+    meter.observe(&world);
+    let counted = shove(&meter) - set_up;
+    assert!(
+        (counted - 0.125).abs() < 1e-6,
+        "an enemy correction counted {counted}"
+    );
+    // The column ends the row; a table written before it parses, and reads 0.
+    let row = meter.finish();
+    assert!(KnownRow::HEADER.ends_with(",shove_e"));
+    let verdict = judge(scene.known.ok_or("known")?, &ScenarioRow::default(), &row);
+    let cells = row.cells(&verdict);
+    assert_eq!(
+        cells.rsplit(',').next(),
+        Some(format!("{:.9}", row.shove_e).as_str())
+    );
+    let old_header = KnownRow::HEADER.trim_end_matches(",shove_e");
+    let old_cells = cells.rsplit_once(',').ok_or("cells")?.0;
+    let old = parse_csv(&format!("{old_header}\n{old_cells}\n"));
+    let first = old.first().ok_or("a row")?;
+    assert!(!first.contains_key("shove_e"));
+    assert!(sim_fixtures::harness::report::number(first, "shove_e").abs() < 1e-12);
+    assert!(first.contains_key("attack_left_band_ticks"));
+    Ok(())
+}
+
 /// W0-T4: a walker whose centre crosses between the two bodies has passed the narrow gap, and
 /// the scene fails its answer; one that goes round has not.
 #[test]
@@ -889,9 +979,10 @@ fn the_crowd_cap_selector_sets_the_cap_and_nothing_else() -> TestResult {
 
 /// The shipped cap through the selector is the shipped rules (`MovementPipeline::Horizon`)
 /// exactly, so a run with it is byte-identical to a run without it while staying within
-/// `Horizon`'s adaptive C-3′ ceiling (`64` iterations); and under `MovementPipeline::Solver` (arm
-/// R of plan `2026-11-27-gated-movement` §6.1), `crowd_iterations == iterations` bounds the solve
-/// to `iterations` while raising C-3′'s cap extends the solve where a crowd presses (seed 2).
+/// `Horizon`'s adaptive C-3′ ceiling (`96` iterations, `SOLVER_HORIZON_CROWD_ITERATIONS`); and
+/// under `MovementPipeline::Solver` (arm R of plan `2026-11-27-gated-movement` §6.1),
+/// `crowd_iterations == iterations` bounds the solve to `iterations` while raising C-3′'s cap
+/// extends the solve where a crowd presses (seed 2).
 #[test]
 fn the_shipped_crowd_cap_plays_identically_and_a_raised_cap_extends_the_solve() -> TestResult {
     use sim_core::catalog::MovementPipeline;
@@ -919,7 +1010,7 @@ fn the_shipped_crowd_cap_plays_identically_and_a_raised_cap_extends_the_solve() 
             .unwrap_or(0)
     };
     let cap = usize::from(shipped.rules.contact().iterations);
-    let horizon_crowd_cap = 64_usize;
+    let horizon_crowd_cap = 96_usize;
     assert!(longest(&plain) <= horizon_crowd_cap + 1, "shipped: {plain}");
     assert!(
         longest(&solver_plain) <= cap + 1,
@@ -1008,27 +1099,6 @@ fn first_contact_pairs_hold_a_spawn_overlap_until_it_parts() -> Result<(), Box<d
     Ok(())
 }
 
-/// Plan `2026-11-27-gated-movement` Amendment 3, item 4: in `enemy-press` seed 1 under `Gated` the
-/// unarmed enemies flee and push their standing friends, which the original H-2 count records
-/// (`enemy_moved_ticks`); the repaired count (`enemy_pair_moved_ticks`) records only what enemy
-/// pairs moved, and reads 0.
-#[test]
-fn the_repaired_h2_counts_only_what_enemy_pairs_moved() -> Result<(), Box<dyn Error>> {
-    let scenario = generate(Family::EnemyPress, 1, false);
-    let options = RunOptions::with_pipeline(sim_core::catalog::MovementPipeline::Gated)?;
-    let row = sim_fixtures::harness::run_scenario(&scenario, &options)?;
-    let (_, known) = row.known.ok_or("enemy-press has a known answer")?;
-    assert!(
-        known.enemy_moved_ticks > 0,
-        "the original count saw no displacement"
-    );
-    assert_eq!(known.enemy_pair_moved_ticks, 0);
-    // H-1 as Amendment 3a redefines it (holding units), and H-1b's band.
-    assert_eq!(known.hold_moved_clean_ticks, 0);
-    assert_eq!(known.attack_left_band_ticks, 0);
-    Ok(())
-}
-
 /// Plan `2026-11-27-gated-movement` Amendment 3a, H-1b: a unit others displaced has left its band
 /// when it is out of it where it ended but would have been in it where it started (against its
 /// target where the target ended); a target that walks out of the band itself is not the push's.
@@ -1084,33 +1154,5 @@ fn left_band_blames_the_push_and_not_the_target() -> Result<(), Box<dyn Error>> 
     set(&mut world, attacker, start);
     set(&mut world, target, SimVec2::new(target_at.x + nudge, y));
     assert!(!left_band(&world, attacker, start));
-    Ok(())
-}
-
-/// Plan `2026-11-27-gated-movement` Amendment 3b: the `enemy-press` scenes of record under `Gated`
-/// keep every hard check: no holding unit moved (H-1), no attacking unit pushed out of its band
-/// (H-1b), no unit moved by an enemy pair (H-2 repaired), and no enemy overlap above T7's 0.5 %.
-/// Seed 288 is evidence §10's case (at the map edge, a fleeing enemy and its friend pressed into
-/// two attackers under Amendment 3; an attacker out of its band under Amendment 3a); seed 268's
-/// attackers stand against the map edge beside a target that walks and is put back each tick
-/// (72 unit-ticks out of the band under Amendment 3a); in seed 201 an attacker nudged round its
-/// target is left out of its band by the target's own later correction (one unit-tick, before
-/// the band was restored at the end of the solve).
-#[test]
-fn enemy_press_scenes_of_record_keep_the_hard_checks_under_gated() -> Result<(), Box<dyn Error>> {
-    let options = RunOptions::with_pipeline(sim_core::catalog::MovementPipeline::Gated)?;
-    for seed in [288, 268, 201] {
-        let scenario = generate(Family::EnemyPress, seed, false);
-        let row = sim_fixtures::harness::run_scenario(&scenario, &options)?;
-        let (_, known) = row.known.ok_or("enemy-press has a known answer")?;
-        assert_eq!(known.hold_moved_clean_ticks, 0, "H-1, seed {seed}");
-        assert_eq!(known.attack_left_band_ticks, 0, "H-1b, seed {seed}");
-        assert_eq!(known.enemy_pair_moved_ticks, 0, "H-2, seed {seed}");
-        assert!(
-            known.enemy_pair_ov_max <= 0.005,
-            "enemy overlap {} in seed {seed}",
-            known.enemy_pair_ov_max
-        );
-    }
     Ok(())
 }

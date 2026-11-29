@@ -16,9 +16,9 @@
 //!   `self.horizon.pairs`.
 //!
 //! # How it fits
-//! Submodule of [`super`] sharing `ContactSolver`'s exact fixed-point `C'` primitives
+//! Submodule of [`super`] sharing [`super::horizon_primitives`]'s exact fixed-point primitives
 //! (`ring_step`, `in_band`, `band_admits`, `bound_enemy_steps`, `keep_bands`, `move_planned`,
-//! `closes_too_far`) while leaving `Solver` and `Gated` untouched.
+//! `closes_too_far`) while leaving `Solver` untouched.
 //!
 //! # Invariants
 //! - Zero floating-point arithmetic and zero steady-state heap allocations.
@@ -28,24 +28,22 @@
 //!   displaced by an enemy pair in Sub-Pass B (`H-2`).
 
 use super::horizon_pass::{clamped_body_step_and_enemy, HorizonPair};
-use super::{
+use super::horizon_primitives::{
     band_admits, closes_too_far, in_band, l1_raw, planned_step, refused_by_terrain, ring_step,
-    ContactSolver, MovementInvariant, MovementMathError, SolveReport, SolverBody, SolverSettings,
     REACH_ROUNDS,
+};
+use super::{
+    ContactSolver, MovementInvariant, MovementMathError, SolveReport, SolverBody, SolverSettings,
 };
 use crate::movement::math::{
     checked_dot, checked_vec_add, checked_vec_scale, checked_vec_sub, direction, distance,
     within_distance,
 };
-use crate::movement::tuning::SOLVER_ANTITUNNEL_RATIO;
+use crate::movement::tuning::{
+    SOLVER_ANTITUNNEL_RATIO, SOLVER_HELD_BY_ENEMY_MAX_L1, SOLVER_REVERSE_SPEED_CAP,
+    SOLVER_SETTLED_STEP_MIN_L1,
+};
 use sim_types::{EntityId, SimScalar, SimVec2};
-
-/// Raw L1 displacement threshold (`~0.001` world units) below which an `E-2`-shortened step marks
-/// its body `held_by_enemy` for friendly share transfer (`A-2`, `E2-T5`).
-const HELD_BY_ENEMY_MAX_L1: i128 = 1_i128 << 22;
-/// Minimum raw L1 Jacobi step (`2^-18` world units, inside `WALL_CONTACT_TOLERANCE` and `2500x`
-/// smaller than the `1%` dead band) below which a body is treated as settled.
-const SETTLED_STEP_MIN_L1: i128 = 1_i128 << 14;
 
 /// Clamps `2 * longest` raw units into a positive `SimScalar`.
 fn extra_reach_scalar(longest: i128) -> SimScalar {
@@ -80,7 +78,7 @@ fn bound_friendly_horizon_step(
     }
     let next_pos = checked_vec_add(base_pos, step)?;
     let cur_vel = checked_vec_sub(next_pos, start_pos)?;
-    let max_rev_spd = top_speed * SimScalar::from_i32(7) / SimScalar::from_i32(32);
+    let max_rev_spd = top_speed.saturating_mul(SOLVER_REVERSE_SPEED_CAP);
     if within_distance(cur_vel, SimVec2::ZERO, i128::from(max_rev_spd.raw()) + 1)
         || checked_dot(cur_vel, prev_vel)? >= SimScalar::ZERO
     {
@@ -128,7 +126,7 @@ impl ContactSolver {
             let enemy_acc = self.horizon.enemy_accum[slot];
             let step_res = clamped_body_step_and_enemy(acc, enemy_acc, body.policy.radius)
                 .and_then(|(raw_step, enemy_step)| {
-                    if l1_raw(raw_step) <= SETTLED_STEP_MIN_L1 {
+                    if l1_raw(raw_step) <= SOLVER_SETTLED_STEP_MIN_L1 {
                         return Ok((raw_step, enemy_step));
                     }
                     let friend_raw = checked_vec_sub(raw_step, enemy_step)?;
@@ -148,7 +146,7 @@ impl ContactSolver {
                 });
             match step_res {
                 Ok((step, enemy_step)) => {
-                    if l1_raw(step) <= SETTLED_STEP_MIN_L1 && enemy_step == SimVec2::ZERO {
+                    if l1_raw(step) <= SOLVER_SETTLED_STEP_MIN_L1 && enemy_step == SimVec2::ZERO {
                         self.enemy_sums[slot] = SimVec2::ZERO;
                         self.planned.push(None);
                     } else {
@@ -186,8 +184,9 @@ impl ContactSolver {
                     return Ok((friend, step));
                 }
                 let direct_end = checked_vec_add(body.position, friend)?;
-                let use_direct =
-                    body.party.nudge.is_none() && in_band(direct_end, centre.position, *ring);
+                let same_class = body.policy.class.touches(centre.policy.class);
+                let use_direct = (!same_class || body.party.nudge.is_none())
+                    && in_band(direct_end, centre.position, *ring);
                 let raw_adjusted = if use_direct {
                     friend
                 } else {
@@ -241,7 +240,7 @@ impl ContactSolver {
             }
             let after = planned_step(self.planned[slot]);
             let blocked = refused_by_terrain(SimVec2::ZERO, Some(before), Some(after))
-                && l1_raw(after) <= HELD_BY_ENEMY_MAX_L1;
+                && l1_raw(after) <= SOLVER_HELD_BY_ENEMY_MAX_L1;
             if blocked != self.horizon.held_by_enemy[slot] {
                 self.horizon.held_by_enemy[slot] = blocked;
                 changed = true;
@@ -279,6 +278,7 @@ impl ContactSolver {
             self.rebuild_horizon_pairs(
                 (map_size, settings),
                 extra_reach_scalar(longest),
+                false,
                 connected,
                 report,
             );
@@ -288,7 +288,7 @@ impl ContactSolver {
             return flag_changed;
         }
         self.clamp_wall_clipped_reversals(terrain);
-        self.move_planned(false, terrain, report) || flag_changed
+        self.move_planned(terrain, report) || flag_changed
     }
 
     /// Re-bounds purely friendly diagonal steps whose sideways component would be clipped by a
@@ -341,7 +341,7 @@ impl ContactSolver {
                         true,
                         step,
                     ) {
-                        self.planned[slot] = if l1_raw(rebounded) <= SETTLED_STEP_MIN_L1 {
+                        self.planned[slot] = if l1_raw(rebounded) <= SOLVER_SETTLED_STEP_MIN_L1 {
                             None
                         } else {
                             Some(Ok(rebounded))
@@ -462,6 +462,7 @@ impl ContactSolver {
             self.rebuild_horizon_pairs(
                 (map_size, settings),
                 extra_reach_scalar(longest),
+                false,
                 connected,
                 report,
             );

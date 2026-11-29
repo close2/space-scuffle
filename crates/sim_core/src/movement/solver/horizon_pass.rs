@@ -17,7 +17,7 @@
 //!
 //! # How it fits
 //! Invoked by `SimWorld::solve_contacts` whenever `contact.pipeline.runs_horizon()`, leaving the
-//! `Solver` and `Gated` paths in [`super`] completely unchanged.
+//! `Solver` path in [`super`] completely unchanged.
 //!
 //! # Invariants
 //! - Exact permutation invariance (`PermDiff == 0`): pair visitation is sorted by canonical
@@ -25,25 +25,21 @@
 //! - `HoldPosition` and fixed bodies receive zero displacement (`0` raw units) in every pass.
 //! - Zero floating-point arithmetic and zero per-tick heap allocations in steady state.
 
+use super::horizon_primitives::{enemy_weights, l1_raw, refused_by_terrain, EnemyPair, Walk};
 use super::{
-    approach_shares, enemy_weights, l1_raw, refused_by_terrain, BodyStep, ContactSolver, EnemyPair,
-    MovementInvariant, MovementMathError, Pair, SolveReport, SolverBody, SolverSettings, Walk,
-    PAIR_SLACK,
+    approach_shares, BodyStep, ContactSolver, MovementInvariant, MovementMathError, Pair,
+    SolveReport, SolverBody, SolverSettings, PAIR_SLACK,
 };
 use crate::movement::math::{
     checked_dot, checked_vec_scale, checked_vec_sub, direction, distance, within_distance,
 };
 use crate::movement::tuning::{
-    SOLVER_HEAVY_PUSHER_SHARE, SOLVER_HORIZON_CROWD_ITERATIONS,
+    SOLVER_HEAVY_PUSHER_SHARE, SOLVER_HELD_BY_ENEMY_MAX_L1, SOLVER_HORIZON_CROWD_ITERATIONS,
     SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS, SOLVER_IDLE_YIELDER_SHARE, SOLVER_LATERAL_IMPULSE_CAP,
     SOLVER_LATERAL_OVERLAP_GAIN, SOLVER_LATERAL_PARTING_ITERATIONS, SOLVER_LATERAL_TIE_EPS,
     SOLVER_LIGHT_YIELDER_SHARE, SOLVER_MOVER_IDLE_SHARE, SOLVER_STEP_RADIUS_CAP,
 };
 use sim_types::{EntityId, SimScalar, SimVec2};
-
-/// Raw L1 displacement threshold (`~0.001` world units) below which a Phase 5 walk shortened by
-/// `place_committed` marks its body `held_by_enemy` at iteration 1.
-const INITIAL_HELD_BY_ENEMY_MAX_L1: i128 = 1_i128 << 22;
 
 /// Cached pure-radial contribution of a [`HorizonPair`] once lateral parting ends (`K-1`).
 #[derive(Debug, Clone, Copy, Default)]
@@ -60,7 +56,6 @@ const FLAG_ACTIVE: u8 = 1 << 0;
 const FLAG_HAS_A: u8 = 1 << 1;
 const FLAG_HAS_B: u8 = 1 << 2;
 const FLAG_ENEMY: u8 = 1 << 3;
-const FLAG_TRANSFERRED: u8 = 1 << 4;
 
 /// Canonical pair of body indices where `bodies[a].id < bodies[b].id`.
 #[derive(Debug, Clone, Copy)]
@@ -130,7 +125,6 @@ struct PairAction {
     w_b: i128,
     a_parts_b: bool,
     b_parts_a: bool,
-    transferred: bool,
 }
 
 const fn plain_action(w_a: i128, w_b: i128) -> PairAction {
@@ -139,7 +133,6 @@ const fn plain_action(w_a: i128, w_b: i128) -> PairAction {
         w_b,
         a_parts_b: false,
         b_parts_a: false,
-        transferred: false,
     }
 }
 
@@ -240,18 +233,8 @@ fn horizon_pair_action(
         });
     }
     match (held_a, held_b) {
-        (true, false) => {
-            return Ok(PairAction {
-                transferred: true,
-                ..plain_action(0, 100)
-            })
-        }
-        (false, true) => {
-            return Ok(PairAction {
-                transferred: true,
-                ..plain_action(100, 0)
-            })
-        }
+        (true, false) => return Ok(plain_action(0, 100)),
+        (false, true) => return Ok(plain_action(100, 0)),
         (true, true) | (false, false) => {}
     }
     if a.party.engaged && b.party.engaged {
@@ -395,9 +378,6 @@ fn build_cached_pair_contrib(
     );
     let (dx_b, dy_b) = (div_100_fast(nx * action.w_b), div_100_fast(ny * action.w_b));
     let mut flags = 0_u8;
-    if action.transferred {
-        flags |= FLAG_TRANSFERRED;
-    }
     if action.w_a > 0 || action.w_b > 0 {
         flags |= FLAG_ACTIVE;
     }
@@ -431,7 +411,7 @@ impl ContactSolver {
         report: &mut impl FnMut(MovementInvariant),
     ) -> SolveReport {
         let n = self.bodies.len();
-        self.start_gated();
+        self.start_horizon();
         if n == 0 {
             return SolveReport::default();
         }
@@ -443,6 +423,7 @@ impl ContactSolver {
         self.rebuild_horizon_pairs(
             (map_size, settings),
             SimScalar::ZERO,
+            false,
             &mut connected,
             report,
         );
@@ -482,10 +463,11 @@ impl ContactSolver {
             if !moved {
                 break;
             }
-            if self.list_is_stale::<true>() {
+            if self.horizon_list_is_stale() {
                 self.rebuild_horizon_pairs(
                     (map_size, settings),
                     SimScalar::ZERO,
+                    false,
                     &mut connected,
                     report,
                 );
@@ -493,10 +475,11 @@ impl ContactSolver {
             }
         }
 
-        if self.list_is_stale::<true>() {
+        if self.horizon_list_is_stale() {
             self.rebuild_horizon_pairs(
                 (map_size, settings),
                 SimScalar::ZERO,
+                false,
                 &mut connected,
                 report,
             );
@@ -606,7 +589,7 @@ impl ContactSolver {
             }
             if let Ok(taken) = checked_vec_sub(body.position, walk.from) {
                 if refused_by_terrain(SimVec2::ZERO, Some(full), Some(taken))
-                    && l1_raw(taken) <= INITIAL_HELD_BY_ENEMY_MAX_L1
+                    && l1_raw(taken) <= SOLVER_HELD_BY_ENEMY_MAX_L1
                 {
                     self.horizon.held_by_enemy[slot] = true;
                 }
@@ -619,6 +602,7 @@ impl ContactSolver {
         &mut self,
         (map_size, _settings): ((u32, u32), SolverSettings),
         extra: SimScalar,
+        enemies_only: bool,
         connected: &mut impl FnMut(&SolverBody, &SolverBody) -> bool,
         report: &mut impl FnMut(MovementInvariant),
     ) {
@@ -655,7 +639,11 @@ impl ContactSolver {
             near.clear();
             self.grid.for_each_near(a.position, reach, |idx_b| {
                 let b = self.bodies[idx_b];
-                if !b.ghost && class.touches(b.policy.class) && a.id < b.id {
+                if !b.ghost
+                    && (!enemies_only || a.party.owner != b.party.owner)
+                    && class.touches(b.policy.class)
+                    && a.id < b.id
+                {
                     let limit = i128::from(a.policy.radius.raw())
                         + i128::from(b.policy.radius.raw())
                         + i128::from(slack.raw());
@@ -788,9 +776,6 @@ impl ContactSolver {
         ib: usize,
         c: CachedHorizonPair,
     ) -> (bool, i128) {
-        if c.flags & FLAG_TRANSFERRED != 0 {
-            self.transfers = self.transfers.saturating_add(1);
-        }
         if c.flags & FLAG_ACTIVE == 0 {
             return (false, c.pair_excess);
         }
@@ -989,7 +974,6 @@ mod tests {
             dead_band_permille: 10,
             moving_overlap_permille: 50,
             moving_friends_push: true,
-            gated: false,
         }
     }
 
@@ -1185,7 +1169,7 @@ mod tests {
             &mut |f| faults.push(f),
         );
         assert!(faults.is_empty(), "unexpected faults: {faults:?}");
-        assert!(solver.transfers >= 1, "terrain transfer fired");
+        assert!(solver.held_by_terrain[0], "body 0 held by terrain");
         let sep = distance(solver.bodies[0].position, solver.bodies[1].position)?;
         assert!(sep >= s(99, 100), "full separation achieved: {sep:?}");
         Ok(())

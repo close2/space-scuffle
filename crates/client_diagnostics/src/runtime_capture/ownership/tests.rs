@@ -216,6 +216,7 @@ pub(in crate::runtime_capture) fn preparation_app(
             duration_secs: Some(1.2),
             source: sim_types::EffectSource::default(),
             ends: None,
+            bend: None,
         }));
     app.update();
     evidence.apply(

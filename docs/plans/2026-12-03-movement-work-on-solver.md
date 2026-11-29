@@ -41,8 +41,10 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | Owner, 2026-11-20: no fitting to the test set; simpler deviations allowed; survey first | Standing | §3, §4.1 |
 | Owner, 2026-11-29: allies nudge attackers only within their band; Hold Position never moves; enemies never push | Standing; `Solver` breaks the first and third today (B-225, B-193) | §4.2 |
 | [Q0148](../questions/open/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the zig-zag guards split? | **Filed here**; default (b) | WP-W2, WP-W3 |
-| [Q0149](../questions/open/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
+| [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
+| [Q0154](../questions/open/0154-corner-fix-and-an-uninvolved-dodge.md): may an own-step dodge of a unit neither WP-W2 rule touched be judged over the 1,000 scenes? | **Filed in Amendment 3**; default (b) | WP-W2 |
+| [Q0155](../questions/open/0155-enemies-push-under-solver.md): enemies push under `Solver` (B-193); keep working at "not worse" or plan a solver fix? | **Filed in Amendment 5**; default (a) | §4.2, H-S3 |
 
 ---
 
@@ -226,7 +228,7 @@ as Abduct in battle 37a, and spawn placement in battle 20.
 |---|---|---|---|
 | **H-S1** | Hold Position units moved by any body (H-1 holding) | matrix (24 seeds), harness `hold-line`, crowd scenes, showcases | **0**, as on base outside the exclusions |
 | **H-S2** | Attackers moved by allies outside their weapon band (B-225's count, H-1b out of band) | matrix, harness `surround-moving` and `enemy-press`, clashes | Not above base beyond noise |
-| **H-S3** | Engaged units moved by enemy contact (B-193's figure; H-2) | matrix, harness `enemy-press`, clashes | Not above base beyond noise |
+| **H-S3** | Engaged units moved by enemy contact (B-193's figure, D-SHOVE-E `*_shove_e`; harness `enemy_moved_ticks`, and per-scene `shove_e` once WP-H3 merges; read as Amendment 5 A5.3) | matrix, harness `enemy-press`, clashes | Not above base beyond noise |
 
 "Beyond noise" means the candidate's per-seed mean lies outside the base's 95 % bootstrap interval of the mean (2,000
 resamples, seed 7), on the worse side, as `Gated` §6.1 defines it.
@@ -744,7 +746,7 @@ branch is B-252.
 
 - [Q0148](../questions/open/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the
   zig-zag guards split by cause? Default (b): the original rules.
-- [Q0149](../questions/open/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix. Default (b):
+- [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix. Default (b):
   re-measure, merge only if clean.
 - [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline. Default (b):
   keep it latent, with its tests green.
@@ -813,3 +815,391 @@ From `docs/evidence/2026-12-03-interceptor-strafe.md` (WP-I0, branch `wp-i0` 451
    counter (not committed) in the strafe branch and lists every test that enters it; any test outside the census is
    stop rule I-2.
 5. **Radii measure.** No source says; edge to edge stays (Q0057).
+
+## Amendment 2 (orchestrator, 2026-11-28): the owner's answers to Q0148 to Q0152
+
+Binding on the packages named. Each package closes its questions (Resolution section, `git mv` to `closed/`) in its
+records commit.
+
+1. **WP-W2 and WP-W3: Q0148 (a).** The two marching-column guard tests judge each unit's own steering turns only. A
+   pre-registered check shows the changed guards still catch the original canyon steering defect: they are red on the
+   defect's reproduction. Neighbour contact bumps are judged through the 1,000-scene zig-zag suite instead, "not worse
+   than base". WP-W3 applies the same reading if it meets the same two tests. H-W2 reads "at most the base's" (§5,
+   WP-W2's clarification). WP-W2 closes Q0148.
+2. **WP-C1: Q0149 (a) with Q0152 (a).** The colossus data line merges once it is re-measured on the current `main`, with
+   these three checks holding:
+   - B8: no unit stands while able to fight;
+   - B9: no cross-class contact correction;
+   - every non-Colossus world byte-identical.
+   Battle 26 is restated (the zerglings win every run) in its matrix fixture and `DESIGN.md` with a reason line. The
+   denser-crowd overlap figures (B4, B6, B7′) are recorded in B-219's row. The H-S2 band-nudge figure (0.10 % → 0.23 %
+   of zergling-ticks) is recorded in B-225's row. B-219 and B-225 stay open, and B-209 is fixed. H-S1 (Hold Position)
+   and H-S3 (enemy pushes) stay hard checks at 0. WP-C1 closes Q0149 and Q0152.
+3. **New package WP-G0: delete the latent `Gated` pipeline (Q0150 (a)).** It deletes, in one package:
+   - the `Gated` variant;
+   - its solver and intent paths;
+   - the `gated` section of `movement_rules.ron`;
+   - its tests;
+   - every `Gated`-only checksum field.
+
+   `Legacy` stays as the test reference. The branches `gated-wp2` and `gated-wp2-eval` stay as the record.
+
+   Acceptance:
+   - every `Solver` world byte-identical, so goldens change only if a `Gated`-only field was hashed;
+   - in that case the latent proof first, then a schema step at the next free number;
+   - throughput not worse.
+
+   It edits movement files, so it builds one at a time with WP-W2 and WP-W3: after WP-W2 merges, or before it if
+   WP-W2 has not started. §4's rule "no package edits the solver" is lifted for WP-G0's deletions only. WP-G0 closes
+   Q0150.
+4. **WP-I1: Q0151 (a).** It replaces Amendment 1 item 2. While a member attacks, the leash is measured from the Carrier
+   to the hangar's target: members disengage when the Carrier is more than 12 from the target. Returning members are
+   still judged Carrier-to-member, as today. So a strafe pass that runs beyond 12 from the Carrier is never cut, and
+   no `strafe_exit` exemption is needed. The leash check in `crates/sim_core/src/hangar/phase.rs` stays in WP-I1's
+   file row. Tests I-A2 and I-A4 are re-read against this rule. WP-I1 closes Q0151.
+
+## Amendment 3 (orchestrator, 2026-11-28): WP-W2's stop, and a start inside a corner's rounding circle
+
+WP-W2 stopped on a failed hard check (stop rule G-2): both split guards of D-W2a were red on rhino beetle 13. The
+record is in evidence `2026-11-29-wall-clearance` §"WP-W2 on `Solver`" (branch `wall-clearance-w2`, `46531278`).
+This amendment is WP-W2's one amendment under G-4. It names the cause, surveys the options, and adds one rule to the
+pathfinder's emission of the route's first leg. It is binding on WP-W2's re-run. Scratch material:
+`~/scratch/w2-plan/`.
+
+### A3.1 The cause, located
+
+The evidence traced the zig-zag to the re-search's first leg: from (25.5497, 11.7826) it went 0.050 to
+(25.5047, 11.7609), "back and to the left", then on to (25.7076, 11.5342). Planning measured where that point comes
+from:
+- The route's next points (25.5047, 11.7609), (25.7076, 11.5342) and (26.0000, 11.4500) lie on one circle: centre
+  (26.000, 11.999), radius 0.5489. That centre is the ramp-top corner vertex, and the radius is `r +
+  CORNER_SAFETY_MARGIN` (`r` = 0.5 for the rhino, the margin about 0.05). This is the funnel's rounding circle `rho`.
+- The start is 0.50003 from the vertex. It lies inside that circle, by 0.049, and just outside the disc's own
+  radius.
+- The first waypoint is the start's **radial projection** onto the circle: (start − c) / |start − c| · rho + c
+  gives (25.5049, 11.7610).
+
+The mechanism is in `sim_map`, `navmesh/funnel.rs`:
+- `tangent_between` computes the tangent from the start to the vertex's circle. For a point inside the circle,
+  `|d|² − k² < 0` is clamped to zero, so the "tangent" runs perpendicular to the radius. Its touch point `to` is
+  then the radial projection.
+- `emit_waypoints` (every pull but the zero-room retry) pushes that touch point as the arc's entry and emits the arc
+  from there.
+
+So a start inside the circle of the first vertex it rounds always gets a first leg straight out along the radius, as
+long as its depth inside the circle (here 0.049), and then turns about 90° onto the arc. The rhino's own step
+followed that route exactly (−154°, then −73°). The direction of the first leg is **discontinuous** in the start
+position. Just outside the circle the first leg is (nearly) the circle's tangent. Just inside, it is the radius, 90°
+away.
+
+Nothing in the step rule, steering, the side rule or contact is involved, so G-1 does not apply and no `Solver` row is
+filed. WP-W2's rule makes the case common, though not new. It drops a route at a body that contact pushed into a
+corner's margin, and the re-search then starts inside the circle. The same first leg follows any order given to a
+unit standing in a corner's margin.
+
+### A3.2 Options surveyed
+
+| Option | What it does | Verdict |
+|---|---|---|
+| (a) Snap (today) | The start is projected to the nearest point of the free space at `rho`, as navigation-mesh libraries do with a start off the mesh (Recast/Detour's nearest-point query), and the route begins there | It is the defect: a sub-step leg sideways or back, and a 90° jump in the first leg's direction |
+| (b) Merge a sub-step first leg into the next leg, in route following (`locomotion.rs`), when the step rule permits the merged leg | Line-of-sight waypoint skipping, restricted to a first waypoint within one step | **Fails on the measured geometry.** The merged leg from the start to (25.7076, 11.5342) passes 0.4966 from the vertex, deeper than the start's own 0.50003. `probe_permits` sweeps at the start's clearance less `WALL_PROBE_SLACK` and refuses it, so the merge falls back to the radial leg. In general a chord from inside the circle to a later arc point dips inward, so the rule can never apply where it is needed. It also adds a condition (one step) to route following that the route does not need |
+| (c) Exempt the vertex from rounding when the start is inside its circle (extending D-2.2, `approached_at_an_end`, from refinement candidates to channel vertices) | The route goes straight on to the next anchor | Wrong: the start is not where the leg comes nearest the vertex, so the straight leg cuts the corner. It is refused by the segment predicate and by `probe_permits` |
+| (d) Round the first vertex at the start's own clearance `d_s < rho` (like the fitted-margin pull, contour-footprints Amendment 1) | The whole arc at `d_s` | Hugs the corner at less than the margin for the whole arc, against the funnel's invariant that legs keep `r + margin/2`. It needs tangents between circles of two radii (a `tangent_between` change), so more code and more worlds move than the defect calls for |
+| **(e) Depart along the start's own tangent (chosen)** | See A3.3 | Local to the start of the first arc, uses no constant, and continuous in the start position |
+
+### A3.3 The rule (D-A3)
+
+A pull's route starts at a point anchor `S`. The first anchor it rounds is a vertex `c` with a circle (not free),
+rounded on side `σ` (`arc_sign`). Let `d = |S − c|`.
+
+If `0 < d < rho` and the arc's leave point `L` lies ahead of `S` in the arc's sense by less than a half turn
+(`cross(n_s, n_out) · σ > 0`, where `n_s = (S − c)/d` and `n_out = (L − c)/rho`), then:
+1. **Straight to the leave point** when it lies in the band the start's own tangent keeps: `(L − c) · n_s ≥ d`. The
+   route goes `S → L`, and on from `L` as now.
+2. **Otherwise along the tangent first.** The route leaves `S` along the tangent of its own circle about `c`,
+   `T = perp(n_s) · σ`. It follows that line until it meets the circle of `rho`, at `P₁ = S + T · sqrt(rho² − d²)`.
+   It then follows the arc from `P₁` to `L` with today's `arc_points` and floor, and leaves at `L`.
+
+Every other case is emitted exactly as today:
+- the start outside the circle;
+- a start ahead of nothing;
+- the goal end;
+- any vertex but the first;
+- the zero-room emission.
+
+**Properties** (each is a test, A3.5):
+- **P1, continuity.** As `d → rho⁻`, `P₁ → S` and the first leg's direction tends to `T`. That is the limit of the
+  ordinary tangent from outside as `d → rho⁺`. The first leg's direction becomes continuous in the start position,
+  so a body pushed a hair across the circle no longer turns its route 90°.
+- **P2, the clearance never drops.** Along the first leg the distance to `c` is `sqrt(d² + t²) ≥ d` (case 2), or at
+  least `d` (case 1, since every point of the leg is at least `d` along `n_s`). So the first leg passes
+  `probe_permits` at the start's clearance, which WP-W2's rule asks. It passes the search's `is_legal` whenever
+  today's radial leg does.
+- **P3, never longer.** The tangent-and-arc length from `S` to `L` is `rho · sin α + rho · (θ_L − θ_s − α)`, with
+  `α = acos(d / rho)`. Today's is `rho · (1 − cos α) + rho · (θ_L − θ_s)`. The first is never larger, since
+  `sin α ≤ α`. The emitted polylines differ from these lengths only by the arc floor's chords.
+- **P4, nothing else moves.** A route whose start lies outside every circle it rounds is byte-identical.
+
+**Sources.**
+- Demyen and Buro (2006) give the tangent-and-arc route for endpoints outside every circle. D-A3 is the continuous
+  extension of that construction to a start inside the first circle.
+- The project's own rules already treat a start inside a circle as a case of its own:
+  - the zero-room emission (`emit_zero_room`, plan `2026-11-19-funnel-fallbacks` D-2): "the tangent from a point
+    inside the circle is degenerate";
+  - D-2.2 and its WP2 deviation 1: the disc "stands at that point already, fitting or wedged, so the approach is not
+    the leg's to fix".
+  
+  D-A3 applies that reading to the clearance the start lacks. The first leg does not restore it radially; the route
+  regains it on the way.
+- **Unverified observation, not a claim:** in StarCraft II a unit pressed against a corner walks round it at once.
+  No source here states the engine's rule.
+
+**No fitting.** D-A3 has no constant, tolerance or threshold: `rho`, `d` and the arc floor already exist. It was
+derived from the geometry of one traced case, and it is judged on constructed geometry (A3.5) and on the
+pre-registered and held-out seeds (A3.6), never on the canyon scene alone.
+
+**Out of scope (charter §8, recorded).**
+- The symmetric goal case (the goal inside the last circle, so the last leg runs radially inward). It has no measured
+  defect, and arrival rules own the last leg.
+- The zero-room emission, which runs in no measured battle.
+- A start behind the leave point. Today's long arc is kept there; it is a separate defect if a trace ever shows it.
+
+### A3.4 Code scope and file row
+
+WP-W2's §6 row gains:
+- `crates/sim_map/src/navmesh/funnel.rs`: `emit_waypoints`, one new private helper (the departure of D-A3), and the
+  module's invariants list (one bullet);
+- `crates/sim_map/tests/funnel_tests.rs` (the new tests).
+
+§6's "not touched by any package: `sim_map` (diagonal walkability's)" was a hold for diagonal WP2, which merged at
+`e20a8b30`. It is lifted for these two files only. §4.1's files stay untouched, and `locomotion.rs` keeps exactly
+WP-W2's two changes.
+
+No hashed field or encoding changes, so the schema stays at the number WP-W2 merges on. The routes are hashed
+(`current_funnel_waypoints`), so worlds whose re-searches start inside a circle move. WP-W2 re-records goldens
+anyway.
+
+Cost: one `sqrt` and two dot products per route whose start is inside its first circle. The prediction is within WP-W2's
+cost line, ±0.1 percentage points.
+
+### A3.5 Red-first tests
+
+All are written first, on WP-W2's base with D-A3 absent.
+
+- **`funnel_tests::a_start_inside_the_rounding_circle_leaves_along_its_own_tangent`** (constructed geometry, not the
+  canyon). The scene is a flat 24 × 24 map with a 4 × 4 structure at cell (10, 10) and `r` = 0.5. The starts are at
+  `d = r + f · CORNER_SAFETY_MARGIN` with `f` ∈ {0.25, 0.5, 0.75, 0.9}, at 190° to 210° from the corner (10, 10), and
+  the goal is at (16, 8). For each start:
+  - the first leg does not approach the vertex: its radial component is ≥ 0, to the raw grid's rounding;
+  - it is parallel to `T` (case 2): `along_t` ≥ `along_n` and the cross product with `T` is zero to rounding.
+  
+  **Measured in scratch:** on the base the first leg is radial (`along_t` = 0.0000, `along_n` = 1.0000, length
+  0.025 at `f` = 0.5). It is red there and green with the scratch D-A3, which gives `along_t` = 1.0000 for all four
+  starts.
+- **`funnel_tests::a_start_inside_the_rounding_circle_keeps_its_clearance_and_is_no_longer`** (property). Starts are
+  on a deterministic grid in the same scene: angles 185° to 265° in 5° steps, and `f` in eighths from 1/8 to 7/8.
+  - P2: every point of the first leg is at least `d` minus one raw step from the vertex.
+  - P3: the first leg plus the arc from `P₁` to `L` is no longer than `(rho − d)` plus the arc from the radial
+    point to `L`, both computed analytically in the test from the emitted `P₁` and `L`.
+  - The route passes the segment predicate.
+  - The first leg heads forward: `along_t > along_n`, the same companion assertion as the first test.
+  
+  It is red on the base through that last assertion, since the base's first leg has `along_n` = 1.
+- **`funnel_tests::a_start_outside_every_circle_routes_as_before`** (P4, guard). For starts at `d ≥ rho` in the same
+  scene, the waypoints equal those of a reference route stored as literals, recorded on the base before D-A3. It is
+  green on base and candidate.
+- **`route_following_tests::a_unit_in_a_corners_margin_walks_round_it_without_stepping_out`** (movement level). A
+  ground unit stands at `d = r + margin / 2` from a structure corner, as in the funnel scene, and is ordered to the
+  far side. Its first `SimWorld::proposed_step` has a tangent component larger than its radial one. It is red on the
+  base (the step is radial).
+
+The existing suites must stay green: `funnel_tests` (the oracle-length tests), `pathfinding_properties`,
+`navmesh_tests` and `determinism_tests` of `sim_map`, and the 15 tests of `route_following_tests.rs`.
+
+### A3.6 Acceptance additions and what stays
+
+- **The guards stay exactly as D-W2a defines them:** own-step zig-zags, zero, with their window, seed, thresholds
+  and sign rule. The L24 check is re-run on the new base and must still be red.
+- **D-W2a gains one sentence.** "A residual own-step zig-zag on a unit WP-W2's rule acted on is traced too. If it
+  comes from the route the re-search returned, it is a failure of this amendment (G-4: a second failure ends the
+  package)."
+- **H-W4, split in two.**
+  - Arm A3 is the base plus D-A3 alone, a scratch build, as the rule's own `probe_permits` changes have no switch.
+    Its moved worlds and matrix winners are reported, so D-A3's effect is read apart from the rule's.
+  - H-W4 reads: "the rule off over arm A3 reproduces arm A3 byte for byte".
+- **`sim_map` route counters.** On the matrix and showcase corpora, `MeshSearch::fallbacks` and the zero-room retry
+  count are at most the base's.
+- **New target T-A3.** The four tests of A3.5 pass. The trace of rhino beetle 13 on the canyon guard's seed, ticks 110
+  to 125, is reported. It is a report, not a criterion.
+- Every other row of WP-W2's acceptance stands: targets, H-W1 to H-W6, H-S1 to H-S3, not worse, battles, held-out HC
+  and cost. The comparison is against `main`.
+
+### A3.7 What planning measured on the canyon (a report, not the decision)
+
+Planning built a scratch copy of `wall-clearance-w2` (`46531278`) with D-A3 behind an environment flag. The flag is
+in `sim_map`, never committed, at `~/scratch/w2-plan/cand`. It then ran the two guards and a trace of units 7 and 13
+on the canyon march.
+
+**The funnel test of A3.5.** With the flag off, the first leg is radial: `along_t` 0.0000, `along_n` 1.0000. With it
+on, `along_t` is 1.0000 for all four starts, with first legs 0.074 to 0.200 long (`funnel-test.log`).
+
+**Rhino beetle 13.** D-A3 acts twice, both times at tick 115 at (25.5497, 11.7826), `d` = 0.5000, `rho` = 0.5500.
+- The re-search's route now starts along the tangent.
+- The own step turns once, from −31.8° (tick 113) to −74.5° (tick 114). It then stays within 6° a tick (−68.8°,
+  −74.0°, −74.1°, −74.2°, −72.5°, −69.0°) while contact holds the body. It walks on round the corner from tick 121.
+- The −154° / −73° own-step zig-zag is gone. The rhino now appears only among the contact bumps: ticks 119 and 120
+  in the canyon guard, 120 and 121 in the bubble guard.
+
+**Both guards are still red, on unit 7** (canyon tick 123, bubble tick 124; `guards2.log`, `trace-0.txt`,
+`trace-1.txt`). Neither the rule nor D-A3 acts on unit 7: its route keeps the same 13 waypoints throughout, and
+D-A3's trace names only the rhino. Its own step dodges a neighbour and returns:
+
+| Run | Own-step headings | Turns |
+|---|---|---|
+| Flag off, ticks 120–124 | 15.1°, 7.2°, −2.9°, −6.5°, 17.9° | −7.9°, −10.1°, −3.6°, +24.4° |
+| Flag on, ticks 120–123 | 17.2°, 8.1°, −0.7°, 17.3° | −9.1°, −8.8°, +18.0° |
+
+The dodge is the same in both runs. With the flag on, the rhino walks on instead of standing, so the timing shifts.
+The dodge's middle turn then crosses the guard's 8° line by 0.8°, where with the flag off it stayed 4.4° under it.
+Which neighbour unit 7 dodges was not identified in planning. The re-run's trace names it in the bug row.
+
+**What this means for the re-run, fixed now.** If WP-W2 with D-A3 is red on the guards only through own-step
+zig-zags of units that neither the rule nor D-A3 acted on, D-W2a's existing sentence applies: "If it comes from
+steering or the side rule, it is a `Solver` bug row and a stop (G-1)". The package then records the row and stops
+before merge with its full figures. It is not a G-4 second failure of this amendment, since D-A3 did what it is for.
+That outcome is likely, so planning files **Q0154** now: may such dodges be judged across the 1,000 scenes, as Q0148
+(a) did for contact bumps? Its default is (b), stop. As with Q0148, the re-run is built and measured on the default
+so that an answer needs no re-run. The decision to adopt D-A3 does not rest on this scene. It rests on A3.1's
+geometry and A3.5's constructed tests.
+
+### A3.8 Records
+
+WP-W2's evidence section records D-A3 and the arm A3 figures. B-241's row names D-A3. If WP-W2 merges, a short
+addendum to plan `2026-11-09-sc2-pathfinding` (funnel) cites D-A3 as an amendment to that plan's D-6 emission.
+
+## Amendment 4 (orchestrator, 2026-11-28): WP-I1's census reading
+
+Stop rule I-2 names worlds outside WP-I0's census. Three test files outside it reach the strafe code: `sim_core/tests/effect_snapshot_tests.rs` (3 tests), `sim_core/tests/published_actions_tests.rs` (`every_archetype_fighting_and_casting_…`) and `client/tests/battle_hud_tests.rs` (HC-14, added by hangar commands after the census). Each fights every shipped unit type with its shipped weapons, so the interceptors strafe there by design. They assert behaviour properties, not recorded worlds, and all pass unchanged. No measured world outside the census moves (555 of 555 files byte-identical on each comparison). I-2 is read as applying to measured worlds and recorded checksums; tests that exercise every archetype are covered by their own assertions. Accepted.
+
+## Amendment 5 (orchestrator, 2026-11-29): H-S3 read from a meter that sees `Solver`
+
+Binding on every package that still runs (WP-W2, WP-W3, WP-T1, WP-G0) and on any re-check. It replaces how §4.2 reads
+H-S3. The check and its rule stay as they are: not above base beyond noise.
+
+### A5.1 The finding
+
+WP-G0 found it (branch `gated-delete-g0`, evidence `2026-12-03-gated-deletion` §4). H-S3 was read from the matrix
+columns `*_shove_e_pair`. Those count D-SHOVE-E only on ticks on which `SimWorld::enemy_pair_push` is positive, and
+only the `Gated` solver filled that probe. Under `Solver` the columns are therefore 0 by construction. The harness
+column `enemy_pair_moved_*` reads the same probe. So every H-S3 figure measured so far under `Solver` carries no
+information:
+- WP-C1's "H-S3 0" (collision-classes evidence §6; the B-209 and B-225 rows; Q0149, Q0152; Amendment 2 item 2);
+- the same reading anywhere else.
+
+### A5.2 What the meters measure
+
+- **`*_shove_e` (D-SHOVE-E, B-193's figure; `sim_fixtures::trace::contact_checks::shove_e_of`):** per unit and tick,
+  for a unit that proposed no motion and was not holding (attack target in its band, or no order, `Idle` or
+  `Stop`), it takes the largest outward part of its displacement, measured along the line from each enemy body of
+  its class that touched it at the tick's start. Summed per side, in world units. Such a unit has no own step, so
+  what it measures is contact. Only a correction away from a touching enemy counts in full. A nudge along the ring
+  counts only to second order, and a friend's press from behind points toward the enemy, so it does not count. The
+  meter reads nothing inside the solver, so it does not depend on the pipeline, and it survives WP-G0.
+- **`enemy_moved_ticks` / `_max` (harness, `enemy-press` known answer):** unit-ticks on which a unit of the standing
+  line (owner 1) that proposed no motion was moved by others, by more than 2⁻²⁰. It does not depend on the pipeline,
+  but it counts owner 1 only. It includes moves by the unit's own line friends.
+- **`*_shove_e_pair`, `enemy_pair_moved_*`:** `Gated` only, empty after WP-G0. **Not read.**
+
+**Attribution check (planning, scratch only).** A scratch copy of `main` `b623c653` gave `Solver` the same probe:
+the enemy pairs' part of each body's applied correction, in the averaged and summed applications
+(`~/scratch/hs3-measure/probe.patch`, never committed). Its worlds are identical to `main`'s in every column
+outside the probe columns: matrix, three harness families, both clashes. On the matrix, 351.16 of D-SHOVE-E's
+359.67 world units (**97.6 %**) fall on ticks on which an enemy pair moved the unit. In battles 27 to 29 the share is
+97 to 98 %. So D-SHOVE-E measures what the rule names. The probe is not kept: it would edit `movement/solver.rs`,
+which §4.1 closes.
+
+### A5.3 The reading (binding)
+
+| Where | H-S3 reads | Judged |
+|---|---|---|
+| Matrix (24 development seeds, §4.5) | per run `blue_shove_e + red_shove_e` | per battle: the candidate's per-seed mean against the base's 95 % bootstrap interval (2,000 resamples, seed 7), §4.2; battles 20 and 37a keep §4.2's exclusions (both read 0 today) |
+| Clashes `pulse_bot`, `razor_mantis` (seed of record and 4) | the same columns of `clash_<unit>.csv` | the same rule over the 5 seeds |
+| Harness `enemy-press` (seeds 1 to 1,000) | `enemy_moved_ticks` per scene | the same rule over the 1,000 scenes; `enemy_moved_max` reported |
+| Showcases | reported only, from a scratch meter; no tool writes D-SHOVE-E per scenario | not judged (§4.2 does not list them) |
+
+The bootstrap script is `~/scratch/hs3-measure/scripts/hs3.py <base matrix.csv> <candidate matrix.csv>`. Read it by
+path; do not copy it.
+
+**Known gap: a plan item, not a blocker.** The harness has no per-scene D-SHOVE-E, and `enemy_moved_ticks` sees
+only owner 1. So in `surround-moving` it reads 0, though the scratch probe shows the walking target's enemy
+corrections moving its engaged attackers on 476,892 unit-ticks in 985 of 1,000 scenes (largest 0.33).
+
+**WP-H3** (XS; `sim_fixtures` only, no simulation file) closes the gap. It adds `shove_e` to the harness's known-answer
+row for every family: D-SHOVE-E of both sides, summed per scene, computed by `shove_e_of` with the matrix meter's
+touching rule. Then it reads H-S3 also on `surround-moving`.
+- It is a new column at the end, so older tables still parse.
+- It is red-first on a constructed two-body scene: an enemy pair corrected apart counts; a friend behind pressing
+  toward the enemy does not.
+- No world moves.
+- It can run beside any package, since it touches no simulation file.
+- Until it merges, the harness reading is `enemy-press` only, as §4.2 lists.
+- **As built (WP-H3, branch `harness-h3`).** Once it merges, the harness reads H-S3 as per-scene `shove_e` in
+  every family that has a known answer, by A5.3's rule over the 1,000 scenes against the base in A5.4.
+  `enemy_moved_ticks` stays reported for `enemy-press`.
+
+### A5.4 The base on `main` `b623c653` (`Solver`; `~/scratch/hs3-measure/summary.md`)
+
+| Where | D-SHOVE-E (or harness count) | Notes |
+|---|---|---|
+| Matrix, all 61 battles × 24 seeds | **359.67** world units; 164 of 1,464 runs > 0 | battle 27 5.9701 per seed (95 % 4.9890 to 6.9955; largest 11.08), 28 3.7343 (2.1954 to 5.4676; 15.68), 29 5.1857 (4.2946 to 6.1002; 9.75); all others under 0.05 per seed (10, 9a, 24a, 38a, 38b, 23a, 33, 36a, 24b, 23b); battle 26 0 (WP-C1) |
+| Clash `razor_mantis` | 16.11, 13.01, 8.23, 12.27, 11.12 (mean **12.15**) | melee 400-unit clash |
+| Clash `pulse_bot` | 0 on every seed | ranged |
+| `enemy-press` | **116,921** unit-ticks (116.92 per scene, 95 % 101.67 to 133.51), 345 scenes, largest 3.9363 | the same as `Gated` WP1's S arm (evidence `2026-11-27-gated-movement` §9.3); probe: 355,874 enemy-pair unit-ticks over both sides |
+| `hold-line`, `surround-moving` | 0, 0 (probe: 0; 476,892, the gap above) | — |
+| Harness `shove_e` (WP-H3, `main` `16230b68`, seeds 1 to 1,000) | per scene: `enemy-press` **14.6474** (95 % 13.0640 to 16.1744; 344 scenes, largest 122.95); `surround-moving` **15.2809** (14.7884 to 15.7447; 983 scenes, largest 46.44); `wedge` **0.1541** (0.1424 to 0.1670; 514 scenes, largest 0.87); `hold-line`, `deep-queue`, `hallway`, `stutter`, `lanes` 0 | world units; evidence `2026-11-27-gated-movement` §13. Every other column and the matrix are identical to `main`'s |
+| Showcases (both scenarios, default and seeds 1 to 8, 1,500 ticks) | 0 in all 18 | H-S1 0 too |
+
+WP-I1 (`528d5a19`) merged after this base. Its own matrix tables (`~/scratch/strafe-wp-i1/world-pbase`, `-phead`) are
+byte-identical in every battle, so it does not move this base.
+
+**The owner's rule is broken on `main`.** Enemies push engaged units in every dense melee fight. This is B-193:
+under C-8 an enemy pair is corrected evenly, so the bodies are separated by moving both. No new bug row is opened.
+B-193's row gets today's figures, the owner rule and this amendment. **B-256 is not taken.** Whether to keep working
+at "not worse" or plan a solver fix is the owner's call: **Q0155**, default (a), keep working at "not worse". Until
+it is answered:
+- Amendment 2 item 2's "H-S1 … and H-S3 (enemy pushes) stay hard checks at 0" reads, for H-S3, as §4.2's "not above
+  base beyond noise". H-S1 stays 0.
+- §0's row ("`Solver` breaks the first and third today") stands.
+
+### A5.5 Packages already judged under the empty reading
+
+- **WP-C1 (merged `4644b3b7`).** Re-checked here without a re-run, from its own tables
+  (`~/scratch/collision-classes/worlds/c1bmbase` and `c1bmcand`, `matrix-solver` and `matrix-solver-hd`, which
+  carry `*_shove_e`):
+  - battle 26 falls from 6.4054 per seed (5.7563 to 6.9957) to 0.0000, and on HD from 6.0758 (5.1209 to 7.0212) to
+    0.0000;
+  - no battle is above its base on either set.
+
+  **H-S3 holds.** Q0149 (a) and Q0152 (a) stand, on correct figures. Corrections are added to the B-209 and B-225
+  rows, to collision-classes evidence §6 and to both closed questions.
+- **WP-I1 (merged `528d5a19`).** It made no H-S3 claim. By its own tables, every matrix row is byte-identical to its
+  base, and Amendment 4 records every measured world outside the census identical. So H-S3 holds by identity. No
+  re-run.
+- **WP-T1 (not started), WP-W2, WP-W3.** They read H-S3 as A5.3 at their package run, against their own fresh base
+  (§4.4).
+- **WP-G0 (branch `gated-delete-g0`).** Its acceptance is "every `Solver` world byte-identical", so H-S3 holds by
+  identity. Before it merges, its evidence §4 cites this amendment as the answer to its finding.
+
+### A5.6 Records
+
+- `DESIGN.md`: B-193 (figures, owner rule, guard, Q0155); B-209 and B-225 (corrected H-S3 sentences).
+- Evidence `2026-11-25-collision-classes` §6, and Q0149 and Q0152: correction notes.
+- Q0155 is filed in `docs/questions/open/`.
+- WP-H3 is added to the build order as an XS package that may run at any time.
+
+## As built
+
+| WP | State | Branch, evidence |
+|---|---|---|
+| WP-H3 | **Built**, not merged. The known-answer row gains `shove_e`, the last column: D-SHOVE-E of both sides per scene, with the matrix's touching rule (`ContactBody::enemy_offset`, which both meters now call). It is red-first, and no world moves: every harness CSV outside the column is identical to `main`'s, and the matrix is byte-identical. The base is in A5.4. B-193 stays open | branch `harness-h3`; evidence `2026-11-27-gated-movement` §13 |
+| WP-C1 | **Done** under Q0149 (a) and Q0152 (a) (Amendment 2 item 2). The data line (`c43acf19`: `tripod_annihilator`'s `tall_walker` class, A-11, A-12) was re-measured on `main` `b28dc64c`, and re-based on `f212ec63` (missiles) under §4.4. Only battle 26 moves, byte-identical to the measurement on `c0d17532`. B8, B9, H-S1 and H-S3 hold, every world without a colossus is byte-identical, and throughput is +0.023 % (64 × 64) and +0.013 % (canyon) in callgrind instructions. Battle 26 is restated (zerglings win 24 of 24). B4, B6 and B7′ go to B-219 and H-S2 to B-225. B-209 is fixed. No golden or sandbox changed, so the schema stays at 65. Q0149 and Q0152 are closed | branch `colossus-c1b`; evidence `2026-11-25-collision-classes` §6 |

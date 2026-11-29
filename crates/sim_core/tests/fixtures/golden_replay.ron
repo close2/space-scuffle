@@ -554,21 +554,28 @@
 // hangar's auto-build switch encoded; with the schema at 62 and the field unhashed every checkpoint
 // reproduced. Behaviour: none in these worlds (no hangar command). Proved on native debug and release
 // and wasm32-wasip1 release and debug, each in a fresh target directory.
-// Re-recorded for plan 2026-11-28-unified-crowd-horizon (checksum schema 63 -> 64): MovementMemory
-// encodes `side_pref: i16`, and `assets/catalog/movement_rules.ron` selects
-// `contact.pipeline: Horizon` (open-arc engagement frontier with spillover retargeting, 1D polar
-// horizon steering, immediate choke-shoulder funnel unwrap, and hierarchical Jacobi relaxation with
-// unilateral anti-tunneling clamp). Verified bit-for-bit across native debug, native release, and
-// wasm32-wasip1.
-// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 4 (WP6-WP7): co-moving pursuit
-// bumper, equal-priority engaged ring sharing, end-of-tick weapon-band clamping (`H-1b == 0`), E-2
-// enemy barrier with `enemy_pair_push` (`H-2 == 0`), Pythagorean + L1 boundary cone and dead-centre
-// yielder parity (`T1`), `(98, 2)` idle-mover shares, and canonical end-of-solve Sub-Pass B CSR
-// (`H-3 == 0`). Every checkpoint changed from checkpoint 1 (ticks 1 to 50), where `"blue_infantry"`
-// and `"blue_armor"` begin `AttackMove` at tick 5. Verified bit-for-bit across native debug and
-// native release.
+// Re-recorded for plan 2026-12-03-movement-work-on-solver WP-T1 (checksum schema 63 -> 64, the next free
+// at merge): the `LoadUnit` order's tag (23) and passenger encoded; unreachable in these worlds. With the order
+// present and its arm unencoded at schema 63 every checkpoint reproduced. Behaviour: none (no transport is
+// told to pick a unit up). Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 64 -> 65): missile
+// throws and turn rates encoded; with the schema at 64 and the fields unhashed every checkpoint reproduced.
+// Behaviour: none (no throw row releases in these worlds). Proved on native debug and release and wasm32-wasip1
+// release and debug, each in a fresh target directory.
+// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability WP2 (checksum schema 65 -> 66, provisional, the next
+// free at merge): the checksum also encodes the map's diagonal cuts (empty on this map), so every checkpoint
+// changed. No behaviour did: with the section left out at schema 65, both fixtures reproduce as recorded for plan
+// 2026-11-27-missile-throws-and-escorts WP1. Proved on native debug and release and wasm32-wasip1 release and
+// debug.
+// Re-recorded for plan 2026-12-03-movement-work-on-solver WP-I1 (checksum schema 66 -> 67, provisional,
+// the next free at merge): each unit's strafe exit and each weapon's strafe encoded; with the schema at 66
+// and both fields unhashed every checkpoint reproduced. Behaviour: none in these worlds (no hangar unit, so no
+// strafing member and no leash). Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon (WP1-WP8 & Amendment 5, checksum schema 67 -> 68):
+// `MovementMemory` encodes `side_pref: i16` after `side_left`, and `assets/catalog/movement_rules.ron`
+// selects `contact.pipeline: Horizon`. Verified bit-for-bit across native debug and native release.
 (
-    checksum_schema: 64,
+    checksum_schema: 68,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -594,25 +601,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x55519089fc421137,
-        0x62bdfb4c994137ff,
-        0x1eb0ec925d55a9e4,
-        0x1071c05814d7741a,
-        0xa66874515506f1b1,
-        0xf2399ac5e1e0fab2,
-        0xdaec8dd91a97deba,
-        0xee51507029e48180,
-        0x38eb7c011f7f23cf,
-        0x94aeb3558120b8ae,
-        0xc737e1ec7a8edb2e,
-        0x91134f969a6f4481,
-        0x34945e1e9042d717,
-        0xfc6dd1e2cbef2c1c,
-        0xda53ba264f23ea9f,
-        0x37ec48e4372dd230,
-        0x48174c87eca11dce,
-        0x32e5e55791cf0c9d,
-        0x858331dadad2294d,
-        0x739755ed64655035,
+        0x5fb6c7a8ec48072f,
+        0x931a748d964f6868,
+        0xa504d19427fe02dd,
+        0x17e6ac52f21da121,
+        0x970e0bf82f2249ec,
+        0xcffc09ed979f1670,
+        0xdcf1e71370299281,
+        0x8f2b5681c1bd1a1c,
+        0xe30f08f415703b2a,
+        0x7e2784113a4d80be,
+        0xd53476e19f36df2c,
+        0xdd673220915c1ce5,
+        0x7217639b1351c12a,
+        0xeecab281231ecf5a,
+        0xccc95d0f855d2fe5,
+        0xc179dce2e7779a60,
+        0xa1ff668882e22a20,
+        0xc998984a8f6ae7d0,
+        0x9d7498f921faa1df,
+        0xcb1934fca2c1e40f,
     ],
 )

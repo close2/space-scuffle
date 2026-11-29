@@ -305,6 +305,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         missile_movers: Vec::new(),
         magazine_launch: None,
         impact_spawn: None,
+        strafe: None,
     };
 
     let air_weapon_high_dps = WeaponSpec {
@@ -351,6 +352,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         missile_movers: Vec::new(),
         magazine_launch: None,
         impact_spawn: None,
+        strafe: None,
     };
 
     let arch = UnitArchetype {

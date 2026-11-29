@@ -128,8 +128,8 @@ SuiteCatalog(
             "crates/client/src/{battle_hud/**,battle_pipeline/fog.rs,bubble_shader.rs,effects/catalog/**}",
             "assets/catalog/effects.ron",
         ]),
-        // The minimap on the real shader (plan 2026-12-01-minimap G-1 to G-6): children that read
-        // the minimap texture back and shoot the window. Four parents, each a whole skirmish
+        // The minimap on the real shader (plan 2026-12-01-minimap G-1 to G-7, M-B2): children that
+        // read the minimap texture back and shoot the window. Seven parents, each a whole skirmish
         // client in its child: on lavapipe (CI) four threads ran four clients at once and lost the
         // 16 GB runner (run 45994749351, 2.6 GB left and falling); one thread, as for the status
         // looks.
@@ -270,6 +270,19 @@ SuiteCatalog(
             name: "GPU renderer",
             paths: ["crates/client/src/{bubble_shader.rs,bubble_optics.rs,render_compatibility.rs,flipbook_clock.rs,vfx.rs,vfx/**,effects/**,terrain/**,smog/**,camera.rs,lab_stage.rs,scene_controller.rs,editor/**,offscreen.rs}"],
             targets: ["client/@gpu"],
+        ),
+        (
+            // The terrain mesher draws diagonal cliffs from `sim_map`'s cut rule (plan
+            // 2026-12-02-diagonal-cliff-walkability D-1), so a change to the rule is a change to
+            // the drawing: its CPU terrain tests run, as a change under crates/client would run them.
+            name: "diagonal cut rule",
+            paths: ["crates/sim_map/src/diagonal.rs"],
+            targets: [
+                "client/diagonal_cliff_tests",
+                "client/terrain_tests",
+                "client/cliff_boundary_tests",
+                "client/mesher_golden_tests",
+            ],
         ),
         (
             name: "HUD windows",

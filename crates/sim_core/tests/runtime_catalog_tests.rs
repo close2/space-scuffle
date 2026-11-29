@@ -4309,7 +4309,7 @@ fn edited_missile_movers_change_a_flight_without_recompiling() -> TestResult {
         at_five.1 > at_five.0,
         "a slower long band flies longer: {at_five:?}"
     );
-    let short_band = "(up_to_range: Some(3.0), phases: [(speed: Some(0.056), acceleration: 0.03136, max_speed: 1.12, ends: Some(Flown(0.3))), (speed: None, acceleration: 0.43904, max_speed: 11.2, ends: None)]),";
+    let short_band = "(up_to_range: Some(3.0), phases: [(speed: Some(0.056), acceleration: 0.03136, max_speed: 1.12, ends: Some(Flown(0.3)), throw: Some((vector: (0.0, -1.0, 0.6)))), (speed: None, acceleration: 0.43904, max_speed: 11.2, ends: None, turn_rate: Some(10.08))]),";
     let at_two = (shipped(2.0)?, edited("no-short-band", short_band, "", 2.0)?);
     assert!(
         at_two.1 < at_two.0,
@@ -4648,6 +4648,118 @@ fn an_edited_death_spawn_changes_the_units_and_their_tick() -> TestResult {
     assert_ne!(edited, text, "premise: the shipped rows carry the fields");
     std::fs::write(&path, edited)?;
     assert_eq!(razed(bundle.load()?)?, (2, 20), "edited: 2 units, 20 ticks");
+    bundle.finish()?;
+    Ok(())
+}
+
+/// The greatest edge separation, world units, the first launched hangar member reaches from a
+/// held air target over 400 ticks, from its first pass on, under a catalog: how far its strafe
+/// passes fly (plan
+/// `2026-12-03-movement-work-on-solver` D-S1, D-S2). The shipped hangar unit and the target are
+/// found by property.
+fn strafe_reach(catalogs: RuntimeCatalogs) -> Result<f64, Box<dyn std::error::Error>> {
+    let mut world = SimWorld::with_catalogs(
+        GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?,
+        0x0B_A7,
+        catalogs.units,
+        catalogs.upgrades,
+    )?;
+    let (host, member) = world
+        .catalog
+        .archetypes()
+        .find_map(|a| a.capabilities.hangar.map(|h| (a.unit_type_id, h.member)))
+        .ok_or("a hangar unit")?;
+    let target_type = world
+        .catalog
+        .archetypes()
+        .filter(|a| a.mover_type == sim_types::MoverType::Air && a.max_speed > SimScalar::ZERO)
+        .filter(|a| a.capabilities.hangar.is_none() && a.unit_type_id != member)
+        .filter(|a| a.weapon.is_some() || a.air_weapon.is_some())
+        .map(|a| a.unit_type_id)
+        .min()
+        .ok_or("an armed air unit")?;
+    let target_arch = world.catalog.get_mut(target_type)?;
+    target_arch.weapon = None;
+    target_arch.ground_weapon = None;
+    target_arch.air_weapon = None;
+    target_arch.max_hp = SimScalar::from_i32(50_000);
+    let radii = (world.catalog.get(member)?.collision_radius
+        + world.catalog.get(target_type)?.collision_radius)
+        .0
+        .to_num::<f64>();
+    let carrier = world.spawn_unit(host, PlayerId(0), SimVec2::from_i32(10, 32))?;
+    let target = world.spawn_unit(target_type, PlayerId(1), SimVec2::from_i32(21, 32))?;
+    world
+        .entities
+        .get_mut(&target)
+        .ok_or("target")?
+        .issue_order(sim_types::UnitOrder::HoldPosition, false)?;
+    world
+        .entities
+        .get_mut(&carrier)
+        .ok_or("carrier")?
+        .issue_order(sim_types::UnitOrder::attack(target), false)?;
+    let target_at = world.entities[&target].position;
+    let mut first = None;
+    let mut passing = false;
+    let mut farthest = 0.0_f64;
+    for tick in 1..=400 {
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+        if first.is_none() {
+            first = world
+                .entities
+                .values()
+                .find(|e| e.hangar_link().is_some_and(|l| l.hangar == carrier))
+                .map(|e| e.id);
+        }
+        if let Some(entity) = first.and_then(|id| world.entities.get(&id)) {
+            let edge = entity.position.distance(target_at).0.to_num::<f64>() - radii;
+            // From its first pass on, not from the launch.
+            passing |= entity.movement.strafe_exit.is_some();
+            if passing {
+                farthest = farthest.max(edge);
+            }
+        }
+    }
+    Ok(farthest)
+}
+
+/// Plan `2026-12-03-movement-work-on-solver` D-S1 (B-229): in a catalog directory copy, a beam
+/// loiter radius of 6 instead of 4 sends the passes further out in the same binary, and an inner
+/// radius above it is refused with the file's path.
+#[test]
+fn an_edited_strafe_changes_the_passes_without_recompiling() -> TestResult {
+    let bundle = Bundle::new("strafe")?;
+    let shipped = strafe_reach(bundle.load()?)?;
+    assert!(
+        (3.5..4.5).contains(&shipped),
+        "the shipped passes reach about 4 beyond the target: {shipped}"
+    );
+    let path = bundle.directory.join(FILES[0]);
+    let text = std::fs::read_to_string(&path)?;
+    let edited = text.replace("loiter_radius: 4.0,", "loiter_radius: 6.0,");
+    assert_ne!(edited, text, "premise: the shipped beam authors a strafe");
+    std::fs::write(&path, &edited)?;
+    let wider = strafe_reach(bundle.load()?)?;
+    assert!(
+        (5.5..6.5).contains(&wider),
+        "the edited passes reach about 6 beyond the target: {wider}"
+    );
+    std::fs::write(
+        &path,
+        edited.replace("loiter_inner_radius: 2.0", "loiter_inner_radius: 7.0"),
+    )?;
+    assert!(matches!(
+        bundle.load(),
+        Err(CatalogLoadError::Invalid {
+            path: failed,
+            source: SimCoreError::CatalogInvalidValue { field, .. },
+        }) if failed == path && field.ends_with(".strafe.loiter_radius")
+    ));
     bundle.finish()?;
     Ok(())
 }

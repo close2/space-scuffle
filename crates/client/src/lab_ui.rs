@@ -113,6 +113,7 @@ impl LabVfxTrigger {
                 duration_secs: Some(1.2),
                 source: sim_types::EffectSource::default(),
                 ends: None,
+                bend: None,
             },
             Self::LaserBeam => CombatEventVisual::BeamVisual {
                 from: origin,

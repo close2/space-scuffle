@@ -853,41 +853,50 @@ impl SimWorld {
     }
 
     /// The target and weapon band of `actor`, which stands in range of a live target
-    /// ([`Self::in_range_of_live_target`]), for the `Gated` contact solve (plan
-    /// `2026-11-27-gated-movement` Amendment 3b). A band that cannot be resolved (no weapon
-    /// against the target, a fault) is empty, `min` above `max`, and keeps no ring: the solve
-    /// then leaves the unit to no friend, as an anchored body.
-    fn attack_band(&self, entry: MotionEntry, actor: &Entity) -> super::AttackBand {
-        let target = engaged_target(actor);
-        let band = target
-            .and_then(|id| self.entities.get(&id).map(|t| (id, t)))
-            .and_then(|(id, t)| {
-                self.pursuit_band(entry, actor, t, id, AttackOrigin::Explicit)
-                    .ok()
-                    .flatten()
-            });
-        let scalar = |raw: i128| SimScalar::from_raw(i64::try_from(raw).unwrap_or(i64::MAX));
-        match (target, band) {
-            (Some(target), Some(band)) => super::AttackBand {
-                target,
-                min: scalar(band.min),
-                max: scalar(band.max),
-            },
-            (target, _) => super::AttackBand {
-                target: target.unwrap_or(entry.id),
+    /// ([`Self::in_range_of_live_target`]), for the `Horizon` contact solve (`WP6`). A band that
+    /// cannot be resolved (no weapon against the target) is empty (`min > max`) and keeps no ring.
+    fn attack_band(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+    ) -> Result<super::AttackBand, MovementInvariant> {
+        let Some(target) = engaged_target(actor) else {
+            return Ok(super::AttackBand {
+                target: entry.id,
                 min: SimScalar::ONE,
                 max: SimScalar::ZERO,
-            },
-        }
+            });
+        };
+        let Some(target_entity) = self.entities.get(&target) else {
+            return Ok(super::AttackBand {
+                target,
+                min: SimScalar::ONE,
+                max: SimScalar::ZERO,
+            });
+        };
+        let Some(band) =
+            self.pursuit_band(entry, actor, target_entity, target, AttackOrigin::Explicit)?
+        else {
+            return Ok(super::AttackBand {
+                target,
+                min: SimScalar::ONE,
+                max: SimScalar::ZERO,
+            });
+        };
+        let min = i64::try_from(band.min)
+            .map(SimScalar::from_raw)
+            .map_err(|_| arithmetic(entry.id, MovementMathError::Unrepresentable))?;
+        let max = i64::try_from(band.max)
+            .map(SimScalar::from_raw)
+            .map_err(|_| arithmetic(entry.id, MovementMathError::Unrepresentable))?;
+        Ok(super::AttackBand { target, min, max })
     }
 
     /// Deviation D-δ (Q0095, plan Amendment 15, N): when the catalog's
     /// `contact.nudge_engaged_along_ring` is on, the unit vector from `actor`'s target to it if
     /// `actor` is a melee attacker in range of a live target that allies may nudge along its
     /// ring: never on Hold Position (nor immobile or unpushable), and only under the `Solver`
-    /// pipeline: under `Gated` the collision phase gives every attacking unit its ring and band
-    /// itself (C′-1 of plan `2026-11-27-gated-movement`, Amendments 3a and 3b), whatever the
-    /// switch says. `None` otherwise.
+    /// pipeline. `None` otherwise.
     pub(crate) fn nudge_radial(&self, entry: MotionEntry, actor: &Entity) -> Option<SimVec2> {
         let rules = self.catalog.movement_rules().contact();
         if !rules.nudge_engaged_along_ring
@@ -967,10 +976,12 @@ impl SimWorld {
         // `ids` follow the entity table's order, so the record is sorted by id.
         self.movement.tick_start.clear();
         self.movement.attacking_at_start.clear();
-        let track_attacking = matches!(
-            self.catalog.movement_rules().contact().pipeline,
-            MovementPipeline::Gated | MovementPipeline::Horizon
-        );
+        let track_attacking = self
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_horizon();
         self.movement.ring_cache_used = 0;
         self.movement.ring_tagged.clear();
         self.movement.frontier_ring_used = 0;
@@ -995,12 +1006,11 @@ impl SimWorld {
                         .filter(|a| !entry.foundation && !a.passes_through_units())
                     {
                         let obstacle = self.obstacle_of(entry, actor);
-                        // C′-1 (Amendment 3, item 1): under `Gated` and `Horizon`, "attacking" is
-                        // read here, from the snapshot, once per tick, before any body moves, with
-                        // the target and band the solve keeps it in (Amendment 3b).
                         if track_attacking && obstacle.anchored && !actor.cannot_be_pushed() {
-                            let band = self.attack_band(entry, actor);
-                            self.movement.attacking_at_start.push((id, band));
+                            match self.attack_band(entry, actor) {
+                                Ok(band) => self.movement.attacking_at_start.push((id, band)),
+                                Err(error) => self.report_movement_invariant(error),
+                            }
                         }
                         let class = entry.policy.class.index();
                         self.movement.obstacles[class].push(obstacle);
@@ -1042,8 +1052,6 @@ impl SimWorld {
         casts.clear();
         self.prepare_movement_snapshot(&mut entries);
         self.movement.proposed_steps.clear();
-        self.movement.probes = super::MovementProbes::default();
-        self.movement.enemy_pushes.clear();
         // The determinism probe (`set_movement_order_rotation`): the visit starts `offset` places
         // in and wraps round; offset 0 visits in entity order, as shipped.
         for &entry in super::rotated(&entries, self.movement.order_rotation) {
@@ -1435,11 +1443,11 @@ impl SimWorld {
             PursuitStart::Chase(proposal, pursuit) => (proposal, pursuit),
         };
         let pipeline = self.catalog.movement_rules().contact().pipeline;
-        if pipeline.runs_horizon() {
+        if pipeline.runs_horizon() && pursuit.max > 0 {
             if self.apply_horizon_frontier(entry, &mut target_id, &mut pursuit, &mut proposal)? {
                 return Ok(proposal);
             }
-        } else if pipeline.runs_solver() {
+        } else if pipeline.runs_solver() && pursuit.max > 0 {
             let position = self
                 .entities
                 .get(&entry.id)
@@ -1619,6 +1627,30 @@ impl SimWorld {
             return Ok(PursuitStart::Settled(proposal));
         };
         let (target_at, _) = self.pursued_motion(target_id, target);
+        // A strafing weapon never stands in range to aim (plan
+        // `2026-12-03-movement-work-on-solver` D-S2): the unit flies its pass's goal at top
+        // speed, and has no band ring to stand on, so the ring rule leaves its chase straight.
+        if let Some((strafe, target_radius)) = self.strafe_against(id, actor, target)? {
+            let tick = super::strafe::StrafeTick {
+                position: actor.position,
+                heading: actor.heading,
+                radius: entry.policy.radius,
+                target_at,
+                target_radius,
+                step: entry.step,
+            };
+            let goal = super::strafe::strafe_goal(strafe, tick, &mut proposal.memory, |point| {
+                clamp_into_domain(entry.policy, &self.map, point)
+            })
+            .map_err(|e| arithmetic(id, e))?;
+            let pass = Pursuit {
+                max: 0,
+                min: 0,
+                gap: Some(goal),
+                ..pursuit
+            };
+            return Ok(PursuitStart::Chase(proposal, pass));
+        }
         if pursuit.aim_if_in_range(id, actor, target_at, &mut proposal)? {
             return Ok(PursuitStart::Settled(proposal));
         }
@@ -1862,18 +1894,25 @@ impl MotionScene<'_> {
         &self,
         entry: MotionEntry,
         position: SimVec2,
+        use_horizon: bool,
         out: &mut Vec<SteeringObstacle>,
     ) {
         let class = entry.policy.class.index();
         let largest_radius = self.movement.largest_radius[class];
-        let horizon_reach = if self.contact.pipeline.runs_horizon() {
+        let horizon_reach = if use_horizon {
             let body_horizon = (entry.step * HORIZON_WALL_SPEED_TICKS)
                 .max(entry.policy.radius * HORIZON_WALL_RADIUS_FACTOR)
                 .max(HORIZON_BODY_MIN_LOOKAHEAD);
             body_horizon.saturating_sub(entry.policy.radius + near_margin(entry))
         } else {
-            self.intent().map_or(SimScalar::ZERO, |factor| {
-                (entry.policy.radius + largest_radius).saturating_mul(SimScalar::from_num(factor))
+            let factor = self.intent().or_else(|| {
+                self.contact
+                    .pipeline
+                    .runs_horizon()
+                    .then_some(self.contact.side_horizon_factor)
+            });
+            factor.map_or(SimScalar::ZERO, |f| {
+                (entry.policy.radius + largest_radius).saturating_mul(SimScalar::from_num(f))
             })
         };
         gather_neighbours(
@@ -1923,8 +1962,14 @@ impl MotionDraft<'_> {
         move |source| arithmetic(id, source)
     }
 
+    /// Whether `self.actor` uses polar-horizon crowd steering (hangar escorts fly ballistic
+    /// strafe and recall passes instead).
+    pub(super) fn uses_horizon_crowd(&self, scene: &MotionScene<'_>) -> bool {
+        scene.contact.pipeline.runs_horizon() && self.actor.hangar_link.is_none()
+    }
+
     /// Whether `self.actor` is continuing an active walk or ongoing combat order from a prior tick.
-    fn is_order_continuing(&self, fresh_command_ids: &[EntityId]) -> bool {
+    pub(super) fn is_order_continuing(&self, fresh_command_ids: &[EntityId]) -> bool {
         if fresh_command_ids.binary_search(&self.entry.id).is_ok() {
             return false;
         }
@@ -2007,24 +2052,24 @@ impl MotionDraft<'_> {
         if self.upkeep_route(scene, check_route)?.is_break() {
             return Ok(());
         }
-        scene.gather_neighbours(self.entry, self.actor.position, neighbours);
+        let use_horizon = self.uses_horizon_crowd(scene);
+        scene.gather_neighbours(self.entry, self.actor.position, use_horizon, neighbours);
         let attack_moving = matches!(
             self.actor.order_queue.front(),
             Some(UnitOrder::AttackMove { .. })
         );
-        let intent = scene.intent();
-        let horizon = scene
-            .contact
-            .pipeline
-            .runs_horizon()
-            .then_some(HorizonContext {
-                top_speed: self.entry.speed,
-                attacking_at_start: &scene.movement.attacking_at_start,
-                fresh_command_ids: &scene.movement.fresh_command_ids,
-                ignore_far: false,
-                melee_nudge: false,
-                order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
-            });
+        let horizon = use_horizon.then_some(HorizonContext {
+            top_speed: self.entry.speed,
+            attacking_at_start: &scene.movement.attacking_at_start,
+            fresh_command_ids: &scene.movement.fresh_command_ids,
+            ignore_far: false,
+            melee_nudge: false,
+            order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
+        });
+        let intent = scene.intent().or_else(|| {
+            (horizon.is_none() && scene.contact.pipeline.runs_horizon())
+                .then_some(scene.contact.side_horizon_factor)
+        });
         let context = StepContext {
             surround: (self.entry.surround_walk && attack_moving && intent.is_none())
                 .then_some(None),
@@ -2453,23 +2498,22 @@ impl MotionDraft<'_> {
             SimScalar::from_raw(i64::try_from(pursuit.max).unwrap_or(i64::MAX))
         };
         self.brake(reach)?;
-        scene.gather_neighbours(self.entry, self.actor.position, neighbours);
-        let intent = scene.intent();
-        let horizon = scene
-            .contact
-            .pipeline
-            .runs_horizon()
-            .then_some(HorizonContext {
-                top_speed: self.entry.speed,
-                attacking_at_start: &scene.movement.attacking_at_start,
-                fresh_command_ids: &scene.movement.fresh_command_ids,
-                ignore_far: pursuit.gap.is_none(),
-                melee_nudge: scene.contact.nudge_engaged_along_ring
-                    && SimScalar::from_raw(i64::try_from(pursuit.max).unwrap_or(i64::MAX))
-                        <= self.entry.policy.radius * SimScalar::from_i32(4)
-                            + SimScalar::from_i32(2),
-                order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
-            });
+        let use_horizon = self.uses_horizon_crowd(scene) && pursuit.max > 0;
+        scene.gather_neighbours(self.entry, self.actor.position, use_horizon, neighbours);
+        let horizon = use_horizon.then_some(HorizonContext {
+            top_speed: self.entry.speed,
+            attacking_at_start: &scene.movement.attacking_at_start,
+            fresh_command_ids: &scene.movement.fresh_command_ids,
+            ignore_far: pursuit.gap.is_none(),
+            melee_nudge: scene.contact.nudge_engaged_along_ring
+                && SimScalar::from_raw(i64::try_from(pursuit.max).unwrap_or(i64::MAX))
+                    <= self.entry.policy.radius * SimScalar::from_i32(4) + SimScalar::from_i32(2),
+            order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
+        });
+        let intent = scene.intent().or_else(|| {
+            (horizon.is_none() && scene.contact.pipeline.runs_horizon())
+                .then_some(scene.contact.side_horizon_factor)
+        });
         let context = StepContext {
             surround: (self.entry.surround_walk && intent.is_none())
                 .then_some(Some(pursuit.target)),

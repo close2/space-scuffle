@@ -305,6 +305,30 @@ pub struct ActiveProjectile {
     /// Path flown since the release, world units, which ends each phase (`Outro`); zero for a
     /// constant missile, whose flight reads no phase.
     pub travelled: SimScalar,
+    /// The release's forward, a binary angle: the bearing from the launch point to the aim point
+    /// at the release, or the launcher's heading for a target on the launcher (plan
+    /// `2026-11-27-missile-throws-and-escorts` D-2). Zero for a missile whose mover has neither
+    /// a throw nor a turn-limited phase.
+    pub frame: SimAngle,
+    /// The direction the missile flies now, a binary angle: the frame at the release, set to the
+    /// frame plus the throw's yaw on entering a throw phase, turned by a turn-limited guidance
+    /// phase; zero for a missile whose mover has neither.
+    pub heading: SimAngle,
+    /// The direction drawn at the release for its mover's banded throw phase, if it has one
+    /// (plan `2026-11-27-missile-throws-and-escorts` D-3).
+    pub throw_draw: Option<ThrowDraw>,
+}
+
+/// The direction one missile's banded throw phase flies, drawn once at its release from the
+/// world's seeded generator (plan `2026-11-27-missile-throws-and-escorts` D-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThrowDraw {
+    /// Yaw from the release's forward, a binary angle, counter-clockwise positive: the band's
+    /// drawn magnitude on the drawn side, or the throw's own yaw without a yaw band.
+    pub yaw: SimAngle,
+    /// Horizontal share of the path, in (0, 1]: the cosine of the drawn elevation, or the
+    /// throw's own share without a pitch band.
+    pub horizontal: SimScalar,
 }
 
 /// What a unit remembers about its movement order between ticks.
@@ -403,6 +427,13 @@ pub struct MovementMemory {
     /// once its target's tick-start position lies more than the movement rules'
     /// `follow_range_slop` from here. `None` while it walks, and under any other order.
     pub follow_rest: Option<SimVec2>,
+    /// The exit point of the strafe pass this unit is flying, world units: fixed when its edge
+    /// separation from its attack target fell to its weapon's `loiter_inner_radius`, at
+    /// `loiter_radius` beyond the target, edge to edge, along the approach (plan
+    /// `2026-12-03-movement-work-on-solver` D-S2, B-229). The unit flies to it, and the pass ends
+    /// when it reaches it. `None` between passes, and under any weapon without a strafe; a new
+    /// order clears it with the rest of the order's memory.
+    pub strafe_exit: Option<SimVec2>,
 }
 
 /// The last sighting of an attack order's target by the attacker's player (plan
@@ -595,8 +626,15 @@ impl BarrierState {
 }
 
 /// Authoritative simulation entity state for a single unit or building dome.
+// PERFORMANCE RATIONALE:
+// Why: Hot loops inline `SimWorld::entities`' BTreeMap key search, and at an entity size of 8
+//      modulo 16 LLVM gives it 13 instructions a key instead of 10 (+3.2 % on the 400-unit row).
+// What: The entity is aligned to 16 bytes, so its size stays a multiple of 16 as fields are
+//       added (plan `2026-12-03-movement-work-on-solver` WP-I1, evidence §9).
+// Trade-off: Up to 8 bytes of padding per entity; layout only, no state or checksum change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
+#[repr(align(16))]
 pub struct Entity {
     /// Unique simulation identifier.
     pub id: EntityId,
@@ -1079,6 +1117,7 @@ impl Entity {
                     | UnitOrder::Construct { .. }
                     | UnitOrder::Load { .. }
                     | UnitOrder::UnloadAll
+                    | UnitOrder::LoadUnit { .. }
             )
         )
     }
@@ -1884,7 +1923,8 @@ mod order_walks_tests {
             | UnitOrder::Build { .. }
             | UnitOrder::Construct { .. }
             | UnitOrder::Load { .. }
-            | UnitOrder::UnloadAll => task_goal,
+            | UnitOrder::UnloadAll
+            | UnitOrder::LoadUnit { .. } => task_goal,
             UnitOrder::Idle
             | UnitOrder::AttackTarget { .. }
             | UnitOrder::HoldPosition
@@ -1963,6 +2003,9 @@ mod order_walks_tests {
             UnitOrder::HangarBuild,
             UnitOrder::HangarCancelLast,
             UnitOrder::SetHangarAutoBuild { enabled: false },
+            UnitOrder::LoadUnit {
+                passenger: EntityId(99),
+            },
         ];
         let entity = world.entities.get_mut(&unit).ok_or("unit")?;
         for order in orders {
@@ -2097,6 +2140,9 @@ mod weapon_target_tests {
             UnitOrder::HangarBuild,
             UnitOrder::HangarCancelLast,
             UnitOrder::SetHangarAutoBuild { enabled: false },
+            UnitOrder::LoadUnit {
+                passenger: EntityId(99),
+            },
         ];
         for order in &orders {
             match order {
@@ -2122,7 +2168,8 @@ mod weapon_target_tests {
                 | UnitOrder::Follow { .. }
                 | UnitOrder::HangarBuild
                 | UnitOrder::HangarCancelLast
-                | UnitOrder::SetHangarAutoBuild { .. } => {}
+                | UnitOrder::SetHangarAutoBuild { .. }
+                | UnitOrder::LoadUnit { .. } => {}
             }
         }
         orders

@@ -172,11 +172,30 @@ use std::path::PathBuf;
 /// 63): each hangar encodes its auto-build switch; with the field left out at schema 62 a copy of
 /// the WPB1 tree reproduces `2_323_604_560_490_998_891` on all four builds. Behaviour: none (no
 /// hangar command is given). (63 is provisional, the next free at merge.)
-/// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP1/WP4 (checksum schema 63 -> 64):
-/// each unit encodes `MovementMemory::side_pref` (`i16`, initially `0` at tick 0) after `side_left`;
-/// tick-0 spawn placement is unchanged, only schema 64 and the 2-byte `0_i16` per unit move the
-/// tick-0 digest from `7_726_200_156_173_230_158` to `11_439_890_791_408_444_366`.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 11_439_890_791_408_444_366;
+/// Re-recorded for plan 2026-12-03-movement-work-on-solver WP-T1 (checksum schema 63 -> 64): the
+/// `LoadUnit` order encodes its tag and passenger; with its arm left unencoded at schema 63 a copy
+/// of the WP-T1 tree reproduces `7_726_200_156_173_230_158` on all four builds. Behaviour: none (no
+/// transport is told to pick a unit up). (64 is the next free at merge.)
+/// Re-recorded for plan 2026-11-27-missile-throws-and-escorts WP1 (checksum schema 64 -> 65, on
+/// merging `main`'s 64): each missile phase encodes its throw and turn rate, each projectile its
+/// frame, heading and throw draw; with those left out at schema 64 a copy of the merged tree
+/// reproduces `5_660_790_611_332_926_540` on all four builds. Behaviour: none (no throw row appears in the
+/// sandbox). (65 is provisional, the next free at merge.)
+/// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability WP2 (checksum schema 65 -> 66): the
+/// checksum encodes the map's diagonal cuts (none on this flat map); with the section left out at
+/// schema 65 a copy of the WP2 tree reproduces `2_003_385_666_676_532_727` on all four builds.
+/// Behaviour: none (Lemma L-2). (66 is provisional, the next free at merge.)
+/// Re-recorded for plan 2026-12-03-movement-work-on-solver WP-I1 (checksum schema 66 -> 67, on
+/// merging `main`'s 66): each unit's strafe exit and each weapon's strafe are encoded; with both
+/// left out at schema 66 a copy of the merged WP-I1 tree reproduces `6_997_287_039_720_618_011` on
+/// all four builds. Behaviour: none (no hangar unit appears in the sandbox). (67 is provisional,
+/// the next free at merge.)
+/// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP1/WP4/Amendment 5 (checksum schema
+/// 67 -> 68): each unit encodes `MovementMemory::side_pref` (`i16`, initially `0` at tick 0) after
+/// `side_left`; tick-0 spawn placement is unchanged, only schema 68 and the 2-byte `0_i16` per
+/// unit move the tick-0 digest from `17_655_688_719_100_597_720` to
+/// `17_450_054_272_570_191_268`.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 17_450_054_272_570_191_268;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

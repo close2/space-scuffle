@@ -6,6 +6,12 @@
 //! model of contact and routes, so a point placement admits is one the contact rule holds. It is
 //! used for production egress and endpoint-only placement; only producer egress may explicitly
 //! exempt its own foundation, never terrain.
+//!
+//! A cell with a diagonal cut (`sim_map::diagonal`) is terrain only behind its foot: the open
+//! outer triangle `T(X)` beyond it is a wall for every ground body (plan
+//! `2026-12-02-diagonal-cliff-walkability` D-2, D-6). The square envelope meets `T(X)` exactly
+//! when the segment meets the open hexagon `T(X) ⊕ (−r, r)²`, the cell's expanded box cut by the
+//! foot moved `2r` along its normal towards the plateau; tangency is not overlap.
 
 use sim_map::{CellFlags, FootprintOccupant, GameMap};
 use sim_types::{EntityId, SimScalar, SimVec2};
@@ -42,7 +48,9 @@ pub(crate) fn ground_footprint_connected(
     // segment/cell intersection without sampling, division or temporary buffers.
     // Trade-off: Against terrain cells a conservative square envelope covers the circular
     // collider, and its integer cell coverage is independent of step length or origin;
-    // structures are tested by the exact disc against their shape after the loop.
+    // structures are tested by the exact disc against their shape after the loop. A touched
+    // cell's diagonal cut costs five cell reads on flat ground (`GameMap::diagonal_cut`'s
+    // early-out) and the hexagon test only on a cut cell.
     let touches = |x: u32, y: u32| {
         let x0 = i128::from(x) << 32;
         let y0 = i128::from(y) << 32;
@@ -80,6 +88,12 @@ pub(crate) fn ground_footprint_connected(
             if !allowed || !map.terrain_step_is_connected(cell, cell) {
                 return false;
             }
+            if map
+                .diagonal_cut(cell.0, cell.1)
+                .is_some_and(|cut| segment_meets_outer_triangle(&cut, (sx, sy), (ex, ey), r))
+            {
+                return false;
+            }
             for neighbor in [
                 (cell.0.checked_sub(1), Some(cell.1)),
                 (Some(cell.0), cell.1.checked_sub(1)),
@@ -97,6 +111,101 @@ pub(crate) fn ground_footprint_connected(
             exempt.map(FootprintOccupant::Structure) != Some(occupant)
                 && footprint.capsule_meets(start, end, radius)
         })
+}
+
+/// Whether the segment from `start` to `end` (raw Q32.32 world coordinates) meets the open hexagon
+/// `T(X) ⊕ (−r, r)²` of cut `cut`, with `r` the raw half-side of the square envelope: the open
+/// box of cell `X` widened by `r` on every side, intersected with the open half-plane
+/// `dx·x + dy·y > k − 2r` (raw units). Tangency is not overlap.
+///
+/// The caller bounds both full-radius endpoints inside the map, so raw endpoints lie in
+/// `[r, M]` with `M = i64::MAX`, as for [`segment_overlaps_open_box`].
+fn segment_meets_outer_triangle(
+    cut: &sim_map::DiagonalCut,
+    start: (i128, i128),
+    end: (i128, i128),
+    r: i128,
+) -> bool {
+    let unit = 1_i128 << 32;
+    let (x0, y0) = (i128::from(cut.cell.0) * unit, i128::from(cut.cell.1) * unit);
+    let normal = (i128::from(cut.dir.0), i128::from(cut.dir.1));
+    let threshold = i128::from(cut.foot_constant()) * unit - 2 * r;
+    segment_overlaps_open_cut_box(
+        start,
+        end,
+        (x0 - r, y0 - r, x0 + unit + r, y0 + unit + r),
+        normal,
+        threshold,
+    )
+}
+
+/// Whether the closed segment from `start` to `end` meets the open convex polygon
+/// `P = box ∩ {n·p > threshold}`, with `bounds` an open box `(x_min, y_min, x_max, y_max)` and
+/// `normal` a diagonal `(±1, ±1)`. Exact, by separating axes: the segment misses the open `P`
+/// exactly when the projections of the segment and of `P`'s closure onto one of `P`'s edge
+/// normals (the two axes and `normal`) or onto the segment's own normal overlap at most in a
+/// point.
+///
+/// Overflow: `P`'s vertices lie on the box boundary, so with raw endpoints in `[r, M]` and
+/// `M = i64::MAX` every coordinate is at most `M + r + 2U` in magnitude (`U = 2³²`) and every
+/// segment delta at most `M − r`; a projection onto `normal` is a sum of two coordinates, below
+/// `2⁶⁵`, and a projection onto the segment's normal a sum of two products below `2¹²⁶`, so
+/// below `2¹²⁷`.
+fn segment_overlaps_open_cut_box(
+    start: (i128, i128),
+    end: (i128, i128),
+    bounds: (i128, i128, i128, i128),
+    normal: (i128, i128),
+    threshold: i128,
+) -> bool {
+    let (x_min, y_min, x_max, y_max) = bounds;
+    let corners = [
+        (x_min, y_min),
+        (x_max, y_min),
+        (x_max, y_max),
+        (x_min, y_max),
+    ];
+    let side = |p: (i128, i128)| normal.0 * p.0 + normal.1 * p.1 - threshold;
+    if corners.iter().all(|&p| side(p) <= 0) {
+        // The open box holds no point beyond the line: `P` is empty.
+        return false;
+    }
+    // The closure of `P`: the box clipped to `side >= 0` (Sutherland and Hodgman). A crossing of
+    // an axis-aligned box edge by a diagonal line lies on the integer grid, since `normal` is
+    // `(±1, ±1)`: on `y = c`, `x = normal.0 · (threshold − normal.1 · c)`, and symmetrically.
+    let mut vertices = [(0_i128, 0_i128); 6];
+    let mut count = 0;
+    for (i, &a) in corners.iter().enumerate() {
+        let b = corners[(i + 1) % 4];
+        let (fa, fb) = (side(a), side(b));
+        if fa >= 0 {
+            vertices[count] = a;
+            count += 1;
+        }
+        if (fa > 0 && fb < 0) || (fa < 0 && fb > 0) {
+            vertices[count] = if a.1 == b.1 {
+                (normal.0 * (threshold - normal.1 * a.1), a.1)
+            } else {
+                (a.0, normal.1 * (threshold - normal.0 * a.0))
+            };
+            count += 1;
+        }
+    }
+    let polygon = &vertices[..count];
+    let separated = |project: &dyn Fn((i128, i128)) -> i128| {
+        let (s, e) = (project(start), project(end));
+        let (lo, hi) = polygon
+            .iter()
+            .map(|&v| project(v))
+            .fold((i128::MAX, i128::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        s.max(e) <= lo || s.min(e) >= hi
+    };
+    let delta = (end.0 - start.0, end.1 - start.1);
+    let axes_separate = separated(&|p| p.0)
+        || separated(&|p| p.1)
+        || separated(&|p| normal.0 * p.0 + normal.1 * p.1)
+        || (delta != (0, 0) && separated(&|p| p.1 * delta.0 - p.0 * delta.1));
+    !axes_separate
 }
 
 /// Exact open-interior slab intersection; mere tangency is not footprint overlap.
@@ -138,4 +247,159 @@ pub(crate) fn segment_overlaps_open_box(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    //! T-G1 (plan `2026-12-02-diagonal-cliff-walkability` §6.2, B-251): a swept ground body
+    //! keeps its square envelope out of every cut cell's outer triangle.
+    use super::*;
+    use sim_map::{CliffLevel, MapCell};
+
+    /// Side of the test maps, in cells.
+    const SIDE: u32 = 24;
+
+    /// The staircase's constant: high cells (level 1) are `i + j <= STAIR`, low ones (level 0)
+    /// `i + j >= STAIR + 1`, in the frame of direction `(1, 1)`. Every step cell `i + j = STAIR`
+    /// away from the map's edges is cut, with its foot on `x + y = STAIR + 1`.
+    const STAIR: u32 = 23;
+
+    /// A map of the staircase mirrored into direction `dir`: cell `(i, j)` of the `(1, 1)` frame
+    /// is cell `(mirror(i), mirror(j))`, mirroring an axis whose component is negative.
+    fn staircase(dir: (i8, i8)) -> Result<GameMap, sim_map::MapError> {
+        let mut map = GameMap::new(SIDE, SIDE, MapCell::default_ground(CliffLevel(0)))?;
+        for j in 0..SIDE {
+            for i in 0..SIDE {
+                if i + j <= STAIR {
+                    let (x, y) = (mirror(i, dir.0), mirror(j, dir.1));
+                    map.cell_mut(x, y)?.cliff_level = CliffLevel(1);
+                }
+            }
+        }
+        Ok(map)
+    }
+
+    /// Cell index `v` of the `(1, 1)` frame on an axis of sign `s`.
+    fn mirror(v: u32, s: i8) -> u32 {
+        if s > 0 {
+            v
+        } else {
+            SIDE - 1 - v
+        }
+    }
+
+    /// Raw coordinate `v` of the `(1, 1)` frame on an axis of sign `s`.
+    fn mirror_raw(v: i64, s: i8) -> i64 {
+        if s > 0 {
+            v
+        } else {
+            (i64::from(SIDE) << 32) - v
+        }
+    }
+
+    /// The reference: in the `(1, 1)` frame the walls a body on the plateau may not reach are the
+    /// low cells and the step cells' outer triangles, whose union away from the staircase's ends
+    /// is the open half-plane `x + y > STAIR + 1`. The open square of half-side `r` round a centre
+    /// meets it exactly when `cx + cy + 2r > STAIR + 1`, and `cx + cy` is linear along a segment,
+    /// so the swept body is admitted exactly when both endpoints keep `cx + cy + 2r <= STAIR + 1`
+    /// (tangency is not overlap).
+    fn admitted(a: (i64, i64), b: (i64, i64), r: i64) -> bool {
+        let limit = i64::from(STAIR + 1) << 32;
+        a.0 + a.1 + 2 * r <= limit && b.0 + b.1 + 2 * r <= limit
+    }
+
+    /// A deterministic sequence for the sampled endpoints (`SplitMix64`).
+    struct Sequence(u64);
+
+    impl Sequence {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            (z ^ (z >> 31)) % n
+        }
+    }
+
+    #[test]
+    fn swept_bodies_refuse_the_outer_triangle() -> Result<(), sim_map::MapError> {
+        // Terrain radii in sixteenths of a cell: every distinct value of the shipped catalog's
+        // ground bodies (0.3125 to 1.0) and the smallest and largest admissible quarters.
+        let radii = [4_i64, 5, 6, 8, 9, 12, 14, 16];
+        let sixteenth = 1_i64 << 28;
+        let mut failures = Vec::new();
+        let mut checked = 0_u32;
+        for dir in [(1_i8, 1_i8), (1, -1), (-1, 1), (-1, -1)] {
+            let map = staircase(dir)?;
+            let mut sequence = Sequence(0x7E57_D1A6);
+            for r16 in radii {
+                let r = r16 * sixteenth;
+                // Endpoints in the frame's box [9, 14]², on the sixty-fourth lattice: the middle of
+                // the staircase, more than two cells from its ends and the map's edges.
+                let mut cases: Vec<((i64, i64), (i64, i64))> = Vec::new();
+                let point = |sequence: &mut Sequence| {
+                    let at = |s: &mut Sequence| (9_i64 << 32) + to_raw64(s.below(5 * 64));
+                    (at(sequence), at(sequence))
+                };
+                for _ in 0..400 {
+                    cases.push((point(&mut sequence), point(&mut sequence)));
+                }
+                // Tangency: both endpoints on the line x + y + 2r = STAIR + 1, and one raw unit
+                // beyond it.
+                let on = |x: i64| (x, (i64::from(STAIR + 1) << 32) - 2 * r - x);
+                cases.push((on(11 << 32), on((12 << 32) + (1 << 31))));
+                cases.push((on(11 << 32), (on(12 << 32).0, on(12 << 32).1 + 1)));
+                for (a, b) in cases {
+                    // Only segments whose endpoints stand on the plateau in the frame.
+                    if a.0 + a.1 > i64::from(STAIR + 1) << 32
+                        || b.0 + b.1 > i64::from(STAIR + 1) << 32
+                    {
+                        continue;
+                    }
+                    let world = |p: (i64, i64)| {
+                        SimVec2::new(
+                            SimScalar::from_raw(mirror_raw(p.0, dir.0)),
+                            SimScalar::from_raw(mirror_raw(p.1, dir.1)),
+                        )
+                    };
+                    let got = ground_footprint_connected(
+                        &map,
+                        world(a),
+                        world(b),
+                        SimScalar::from_raw(r),
+                        None,
+                    );
+                    let want = admitted(a, b, r);
+                    checked += 1;
+                    if got != want {
+                        failures.push(format!(
+                            "dir {dir:?} r {r16}/16: {a:?} -> {b:?} admitted {got}, expected {want}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(checked > 1_000, "premise: enough segments on the plateau");
+        let wrongly_refused = failures
+            .iter()
+            .filter(|f| f.contains("admitted false"))
+            .count();
+        assert!(
+            failures.is_empty(),
+            "{} of {checked} segments disagree ({wrongly_refused} wrongly refused), e.g.:\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .take(12)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        Ok(())
+    }
+
+    /// `v` sixty-fourths of a cell in raw units.
+    fn to_raw64(v: u64) -> i64 {
+        i64::try_from(v).map_or(i64::MAX, |v| v << 26)
+    }
 }

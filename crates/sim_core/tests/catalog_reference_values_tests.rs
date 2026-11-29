@@ -3240,7 +3240,9 @@ fn b30_turret_idle_follows_starcraft() -> TestResult {
 /// The 5.0.14 weapons that override it (`liberty` WeaponData:76–77 `PointDefenseLaser`, :285 and
 /// :297 the Battlecruiser's batteries, :336–337 `D8Charge`; `voidmulti` WeaponData:22–40,
 /// :68–69, :151–152, :165–166, :281–282: the Battlecruiser, Mothership Core, Oracle and
-/// `BypassArmorDroneWeapon`) belong to no shipped analogue, so every shipped weapon has it (B-3).
+/// `BypassArmorDroneWeapon`) belong to no shipped analogue, so every shipped legacy weapon has it
+/// (B-3). A strafing weapon is a `CWeaponStrafe`, a sibling of `CWeaponLegacy` that does not
+/// inherit the field (`core` WeaponData:40–44), so it has none (B-254).
 const SC2_RANDOM_DELAY_TICKS: (f32, f32) = (-1.1161, 2.2321);
 
 #[test]
@@ -3252,10 +3254,14 @@ fn b3_every_weapon_has_the_legacy_random_delay() {
         let blocks = weapon_blocks(archetype).into_iter().filter_map(|(_, w)| w);
         for weapon in blocks.chain(modes) {
             let got = (f(weapon.random_delay_min), f(weapon.random_delay_max));
-            let want = SC2_RANDOM_DELAY_TICKS;
+            let want = if weapon.strafe.is_some() {
+                (0.0, 0.0)
+            } else {
+                SC2_RANDOM_DELAY_TICKS
+            };
             assert!(
                 (got.0 - want.0).abs() < 0.001 && (got.1 - want.1).abs() < 0.001,
-                "{} {}: random delay {got:?} ticks, StarCraft II {want:?} (core WeaponData:35-36)",
+                "{} {}: random delay {got:?} ticks, StarCraft II {want:?} (core WeaponData:35-44)",
                 archetype.slug,
                 weapon.name
             );
@@ -5808,11 +5814,29 @@ enum End {
     Remaining(f32),
 }
 
+/// A `ThrowBandYaw` or `ThrowBandPitch` of 5.0.14, degrees: its inner and outer magnitude (plan
+/// `2026-11-27-missile-throws-and-escorts` S3, rule 2).
+type BandRow = (f32, f32);
+
+/// A 5.0.14 phase's `Throw` (plan `2026-11-27-missile-throws-and-escorts` D-1): its
+/// `ThrowVector` `(x, y, z)`, its `Gravity` converted to world units per tick squared
+/// (`× 0.003136`), and its yaw and pitch bands, if any.
+type ThrowRow = ((f32, f32, f32), f32, Option<BandRow>, Option<BandRow>);
+
 /// One speed phase of a 5.0.14 missile mover in world units and ticks (`Speed`, `Acceleration`,
 /// `MaxSpeed`, `Outro`), converted as the catalog's speeds and accelerations are: a Normal speed
 /// `v` is `0.056 v` per tick, a Normal acceleration `a` is `0.003136 a` per tick squared (plan
-/// `2026-11-27-weapon-delivery` §2).
-type PhaseRow = (Option<f32>, f32, f32, Option<End>);
+/// `2026-11-27-weapon-delivery` §2); then its throw, if it has one, and its turn limit in degrees
+/// per tick (`YawPitchRoll × 0.056`; `None` for `MAX` or a turn of 180° or more per tick, plan
+/// `2026-11-27-missile-throws-and-escorts` D-1, T-11).
+type PhaseRow = (
+    Option<f32>,
+    f32,
+    f32,
+    Option<End>,
+    Option<ThrowRow>,
+    Option<f32>,
+);
 
 /// One mover of a launch effect's `Movers`: its `IfRangeLTE` bound (`None` on the last, which
 /// admits any distance) and its phases.
@@ -5827,15 +5851,19 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
         &[
             // MissileDefault (core MoverData:13-25): Acceleration 3200 reaches MaxSpeed 18.75
             // within a tenth of a tick, so a constant 1.05.
-            (Some(1.0), &[(Some(1.05), 0.0, 1.05, None)]),
-            // IonCannonsWeapon{Left,Right} (liberty MoverData:446-484): Throw Speed 6 MaxSpeed 6
-            // to Outro 1,1.5 (phases 0 and 1 merged, midpoint 1.25), then Guidance Acceleration
-            // 60 to MaxSpeed 40; its IfRangeLTE 6 is the last band, so unbounded.
+            (Some(1.0), &[(Some(1.05), 0.0, 1.05, None, None, None)]),
+            // IonCannonsWeaponLeft (liberty MoverData:463-473, parent :446-462; Right, :474-484, its
+            // mirror): Throw Speed 6 MaxSpeed 6 along 1.75,-1.25,-0.7 to Outro 0.4,0.85 (midpoint
+            // 0.625), then a Throw carrying the speed along -0.75,-1.25,0.2 to Outro 1,1.5
+            // (midpoint 1.25), then Guidance Acceleration 60 to MaxSpeed 40, YawPitchRoll MAX; its
+            // IfRangeLTE 6 is the last band, so unbounded (plan 2026-11-27-missile-throws-and-escorts
+            // S1).
             (
                 None,
                 &[
-                    (Some(0.336), 0.0, 0.336, Some(End::Flown(1.25))),
-                    (None, 0.18816, 2.24, None),
+                    (Some(0.336), 0.0, 0.336, Some(End::Flown(0.625)), Some(((1.75, -1.25, -0.7), 0.0, None, None)), None),
+                    (None, 0.0, 0.336, Some(End::Flown(1.25)), Some(((-0.75, -1.25, 0.2), 0.0, None, None)), None),
+                    (None, 0.18816, 2.24, None, None, None),
                 ],
             ),
         ],
@@ -5847,18 +5875,19 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
         "ground_weapon",
         &[
             // SpineCrawlerTentacleExtendShort (liberty MoverData:243-265): Throw Speed 1,
-            // Acceleration 10, MaxSpeed 20, Outro 0.2,0.4 (midpoint 0.3); Guidance Acceleration
-            // 140, MaxSpeed 200.
+            // Acceleration 10, MaxSpeed 20, Outro 0.2,0.4 (midpoint 0.3) along ThrowVector 0,-1,0.6;
+            // Guidance Acceleration 140, MaxSpeed 200, YawPitchRoll 180 (10.08 per tick; plan
+            // 2026-11-27-missile-throws-and-escorts S4).
             (
                 Some(3.0),
                 &[
-                    (Some(0.056), 0.03136, 1.12, Some(End::Flown(0.3))),
-                    (None, 0.43904, 11.2, None),
+                    (Some(0.056), 0.03136, 1.12, Some(End::Flown(0.3)), Some(((0.0, -1.0, 0.6), 0.0, None, None)), None),
+                    (None, 0.43904, 11.2, None, None, Some(10.08)),
                 ],
             ),
             // SpineCrawlerTentacleExtendLong (:266-278): Guidance Speed 12, Acceleration 140,
             // MaxSpeed 200; its IfRangeLTE 7 is the weapon's range and the last band.
-            (None, &[(Some(0.672), 0.43904, 11.2, None)]),
+            (None, &[(Some(0.672), 0.43904, 11.2, None, None, None)]),
         ],
         11.2,
         "ImpalerTentacleLM, liberty EffectData:2151-2162 (S10, S11)",
@@ -5871,11 +5900,13 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
             // mover (UnitData:6901-6905): two Throw phases at Speed 2 merged (rule 2), switched at
             // phase 1's Outro 0.625,0.75 (midpoint 0.6875); then Guidance from Speed 2 accelerating
             // 56 to MaxSpeed 28, phase 3 carrying the acceleration (S11), so phases 2 and 3 merge.
+            // The throw drops along ThrowVector 0,-1,0 under phase 1's Gravity 30; the guidance's
+            // YawPitchRoll MAX and 5568.75 are instant (plan 2026-11-27-missile-throws-and-escorts S2).
             (
                 None,
                 &[
-                    (Some(0.112), 0.0, 0.112, Some(End::Flown(0.6875))),
-                    (Some(0.112), 0.175_616, 1.568, None),
+                    (Some(0.112), 0.0, 0.112, Some(End::Flown(0.6875)), Some(((0.0, -1.0, 0.0), 0.094_08, None, None)), None),
+                    (Some(0.112), 0.175_616, 1.568, None, None, None),
                 ],
             ),
         ],
@@ -5888,13 +5919,24 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
         &[
             // LiberatorMissile (void MoverData:384-422), the ammo unit LiberatorDamageMissile's mover
             // (UnitData:3411-3415): Throw reaching MaxSpeed 8 at Acceleration 3200 (instant, rule 4)
-            // to Outro 2.5,3.5 (midpoint 3); then Guidance at MaxSpeed 16, phase 2 carrying it on and
-            // phase 1's Outro -2.5,-1.5 changing no speed (rule 2).
+            // to Outro 2.5,3.5 (midpoint 3) along ThrowVector 0,-1,0 deflected by ThrowBandYaw
+            // 74.9926,-74.9926,64.995,-64.995 and ThrowBandPitch 45,-45,4.9987,-4.9987; then
+            // Guidance at MaxSpeed 16 turning YawPitchRoll 359.2968 (20.12 per tick) until Outro
+            // -2.5,-1.5 (2 left); then Guidance carrying the speed, YawPitchRoll 5759.6484 (above
+            // 180 per tick: instant). Plan 2026-11-27-missile-throws-and-escorts S3, D-5.
             (
                 None,
                 &[
-                    (Some(0.448), 0.0, 0.448, Some(End::Flown(3.0))),
-                    (Some(0.896), 0.0, 0.896, None),
+                    (
+                        Some(0.448),
+                        0.0,
+                        0.448,
+                        Some(End::Flown(3.0)),
+                        Some(((0.0, -1.0, 0.0), 0.0, Some((64.995, 74.9926)), Some((4.9987, 45.0)))),
+                        None,
+                    ),
+                    (Some(0.896), 0.0, 0.896, Some(End::Remaining(2.0)), None, Some(20.12)),
+                    (None, 0.0, 0.896, None, None, None),
                 ],
             ),
         ],
@@ -5906,7 +5948,7 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
         "ground_weapon",
         // BacklashRocketsLMWeapon (liberty MoverData:485-510): Guidance from Speed 10 accelerating 20
         // to MaxSpeed 50; phases 1 and 2 set no speed value and carry phase 0's on (rule 2).
-        &[(None, &[(Some(0.56), 0.06272, 2.8, None)])],
+        &[(None, &[(Some(0.56), 0.06272, 2.8, None, None, None)])],
         2.8,
         "BacklashRocketsLM, liberty EffectData:2558-2563 (plan 2026-11-28-missile-movers-b52 S8)",
     ),
@@ -5920,8 +5962,8 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
             (
                 None,
                 &[
-                    (Some(0.56), 0.0, 0.56, Some(End::Remaining(4.0))),
-                    (None, 0.6272, 1.12, None),
+                    (Some(0.56), 0.0, 0.56, Some(End::Remaining(4.0)), None, None),
+                    (None, 0.6272, 1.12, None, None, None),
                 ],
             ),
         ],
@@ -5935,12 +5977,14 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
             // BroodLordWeaponRight (liberty MoverData:44-69; Left, :620-644, its mirror): Throw from
             // Speed 5 accelerating 3 to MaxSpeed 8 until Outro 1.5,4.5 (midpoint 3); then Guidance
             // accelerating 20 to MaxSpeed 40 with no Speed, carrying the speed in. Both bands are
-            // IfRangeLTE 500, so one unbounded mover.
+            // IfRangeLTE 500, so one unbounded mover. The throw flies ThrowVector 0.8,-1,0.75 under
+            // Gravity 5; the guidance's YawPitchRoll MAX is instant (plan
+            // 2026-11-27-missile-throws-and-escorts S5).
             (
                 None,
                 &[
-                    (Some(0.28), 0.009_408, 0.448, Some(End::Flown(3.0))),
-                    (None, 0.062_72, 2.24, None),
+                    (Some(0.28), 0.009_408, 0.448, Some(End::Flown(3.0)), Some(((0.8, -1.0, 0.75), 0.015_68, None, None)), None),
+                    (None, 0.062_72, 2.24, None, None, None),
                 ],
             ),
         ],
@@ -5948,6 +5992,50 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
         "BroodlingEscortLaunchA, liberty EffectData:2664-2672 (plan 2026-11-28-broodlings S9, S19, D-2)",
     ),
 ];
+
+/// T-11: whether a shipped band is the row's, each magnitude within 0.01°.
+fn same_band(got: Option<sim_types::AngleBand>, want: Option<BandRow>) -> bool {
+    match (got, want) {
+        (None, None) => true,
+        (Some(got), Some((inner, outer))) => {
+            (got.inner.to_degrees_f32() - inner).abs() < 0.01
+                && (got.outer.to_degrees_f32() - outer).abs() < 0.01
+        }
+        _ => false,
+    }
+}
+
+/// T-11 (plan `2026-11-27-missile-throws-and-escorts` D-1): whether a shipped phase's resolved
+/// throw is the 5.0.14 row's: none for none; else its yaw `atan2(x, −y)` within 0.02°, its
+/// horizontal share and rise (the cosine and sine of `atan2(z, √(x² + y²))`) within 0.001, its
+/// gravity within 0.0001, and its bands the row's ([`same_band`]).
+fn same_throw(got: Option<sim_types::ThrowSpec>, want: Option<ThrowRow>) -> bool {
+    match (got, want) {
+        (None, None) => true,
+        (Some(got), Some(((x, y, z), gravity, yaw_band, pitch_band))) => {
+            let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+            let yaw = x.atan2(-y).to_degrees().rem_euclid(360.0);
+            let elevation = z.atan2(x.hypot(y));
+            let off = (f64::from(got.yaw.to_degrees_f32()) - yaw + 180.0).rem_euclid(360.0) - 180.0;
+            off.abs() < 0.02
+                && (f64::from(f(got.horizontal)) - elevation.cos()).abs() < 0.001
+                && (f64::from(f(got.rise)) - elevation.sin()).abs() < 0.001
+                && (f(got.gravity) - gravity).abs() < 0.0001
+                && same_band(got.yaw_band, yaw_band)
+                && same_band(got.pitch_band, pitch_band)
+        }
+        _ => false,
+    }
+}
+
+/// T-11: whether a shipped phase's turn limit is the row's, in degrees per tick within 0.01°.
+fn same_turn(got: Option<SimAngle>, want: Option<f32>) -> bool {
+    match (got, want) {
+        (None, None) => true,
+        (Some(got), Some(want)) => (got.to_degrees_f32() - want).abs() < 0.01,
+        _ => false,
+    }
+}
 
 /// W-18: the movers and top speed of every shipped weapon that has movers follow 5.0.14, and
 /// every row names a shipped weapon.
@@ -5987,7 +6075,9 @@ fn missile_movers_follow_starcraft() -> TestResult {
                     "{name} {block} mover {index} bound ({source})"
                 );
                 assert_eq!(mover.phases.len(), phases.len(), "{name} mover {index}");
-                for (phase, &(start, acceleration, max, ends)) in mover.phases.iter().zip(*phases) {
+                for (phase, &(start, acceleration, max, ends, throw, turn)) in
+                    mover.phases.iter().zip(*phases)
+                {
                     let same = |got: Option<SimScalar>, want: Option<f32>| match (got, want) {
                         (Some(got), Some(want)) => close(got, want),
                         (None, None) => true,
@@ -6005,7 +6095,9 @@ fn missile_movers_follow_starcraft() -> TestResult {
                         same(phase.speed, start)
                             && close(phase.acceleration, acceleration)
                             && close(phase.max_speed, max)
-                            && same_end,
+                            && same_end
+                            && same_throw(phase.throw, throw)
+                            && same_turn(phase.turn_rate, turn),
                         "{name} {block} mover {index}: {phase:?} ({source})"
                     );
                 }

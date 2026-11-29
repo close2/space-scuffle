@@ -167,15 +167,51 @@ use std::collections::BTreeMap;
 /// `channel`, and the `UnitOrder` tags 20 to 22 (`HangarBuild`, `HangarCancelLast`,
 /// `SetHangarAutoBuild` and its `bool`) (plan `2026-12-01-death-spawns-and-hangar-commands` D-6,
 /// D-7). The number is the next free at merge.
-/// Schema 64 adds each unit's polar-horizon lateral turn preference, `MovementMemory::side_pref`
-/// (an `i16`), immediately after `side_left` (plan `2026-11-28-unified-crowd-horizon` §3).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 64;
+/// Schema 64 adds the `UnitOrder` tag 23, `LoadUnit`, and its passenger's id (plan
+/// `2026-12-03-movement-work-on-solver` WP-T1, B-247). The number is the next free at merge.
+/// Schema 65 adds each missile phase's throw and turn rate, `MissilePhase::{throw, turn_rate}`
+/// (option tags, then the throw's yaw, horizontal share, bands, rise and gravity, and the turn),
+/// after `ends`, and each projectile's frame, heading and throw draw,
+/// `ActiveProjectile::{frame, heading, throw_draw}`, after `travelled` (plan
+/// `2026-11-27-missile-throws-and-escorts` D-1, D-2). The number is provisional, the next free at
+/// merge (63 is the hangar commands', 64 the transport load's, on `main`).
+/// Schema 66 adds the map's diagonal cuts, a section `diagonal-cuts` (their count, then each cut's
+/// cell index, direction, foot level and highest threshold), after the map (plan
+/// `2026-12-02-diagonal-cliff-walkability` D-1, §7.1). The number is provisional, the next free
+/// at merge.
+/// Schema 67 adds each unit's strafe exit, `MovementMemory::strafe_exit` (an option tag, then the
+/// point), after `follow_rest`, and each weapon's strafe, `WeaponSpec::strafe` (an option tag,
+/// then its loiter radius and inner loiter radius), after `impact_spawn` (plan
+/// `2026-12-03-movement-work-on-solver` WP-I1, D-S1, D-S2, B-229). The number is provisional,
+/// the next free at merge (66 is diagonal walkability WP2's, on `main`).
+/// Schema 68 adds each unit's polar-horizon lateral turn preference, `MovementMemory::side_pref`
+/// (an `i16`), immediately after `side_left` (plan `2026-11-28-unified-crowd-horizon` §3,
+/// Amendment 5). The number is the next free at merge after `main`'s schema 67.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 68;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
 // What: Stream canonical fields directly into xxHash64 without cloning world state.
 // Trade-off: Full coverage scans map cells for each player as well as dynamic objects;
 // this costs more than hashing only kinematics, but detects hidden divergence.
+
+/// Encodes the map's diagonal cuts (`sim_map::diagonal`), as the pathfinder holds them in
+/// row-major order: their count, then each cut's row-major cell index, direction `(dx, dy)`, foot
+/// level `lb` and highest threshold `t_hi`. The cuts are a pure function of the hashed cells;
+/// encoding them makes the walkable rule of plan `2026-12-02-diagonal-cliff-walkability` a
+/// hashed fact, so a replay recorded under another rule fails at its first checkpoint.
+fn encode_diagonal_cuts(world: &SimWorld, encoder: &mut Encoder) {
+    let cuts = world.pathfinder.diagonal_cuts();
+    encoder.length(cuts.len());
+    for cut in cuts {
+        let (x, y) = cut.cell;
+        (y * world.map.width() + x).encode(encoder);
+        cut.dir.0.encode(encoder);
+        cut.dir.1.encode(encoder);
+        cut.lb.encode(encoder);
+        cut.t_hi.encode(encoder);
+    }
+}
 
 /// Computes a partial entity/projectile digest using ticks and an initial RNG seed.
 ///
@@ -249,6 +285,8 @@ pub fn compute_simulation_checksum(world: &SimWorld) -> u64 {
     "resource-lines".encode(&mut encoder);
     world.resource_lines.release_ticks().encode(&mut encoder);
     world.map.watchtowers().encode(&mut encoder);
+    "diagonal-cuts".encode(&mut encoder);
+    encode_diagonal_cuts(world, &mut encoder);
 
     "vision".encode(&mut encoder);
     encoder.length(world.vision_maps.as_slice().len());

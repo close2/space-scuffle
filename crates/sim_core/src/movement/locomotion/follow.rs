@@ -377,25 +377,21 @@ impl MotionDraft<'_> {
             return Ok(Stage::Break(()));
         }
         self.brake(touch + ARRIVAL_TOUCH_MARGIN)?;
-        scene.gather_neighbours(self.entry, self.actor.position, neighbours);
+        let use_horizon = self.uses_horizon_crowd(scene);
+        scene.gather_neighbours(self.entry, self.actor.position, use_horizon, neighbours);
         self.brake_for_rests(neighbours, target)?;
-        let intent = scene.intent();
-        let horizon = scene
-            .contact
-            .pipeline
-            .runs_horizon()
-            .then_some(HorizonContext {
-                top_speed: self.entry.speed,
-                attacking_at_start: &scene.movement.attacking_at_start,
-                fresh_command_ids: &scene.movement.fresh_command_ids,
-                ignore_far: true,
-                melee_nudge: false,
-                order_continuing: scene
-                    .movement
-                    .fresh_command_ids
-                    .binary_search(&self.entry.id)
-                    .is_err(),
-            });
+        let horizon = use_horizon.then_some(HorizonContext {
+            top_speed: self.entry.speed,
+            attacking_at_start: &scene.movement.attacking_at_start,
+            fresh_command_ids: &scene.movement.fresh_command_ids,
+            ignore_far: true,
+            melee_nudge: false,
+            order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
+        });
+        let intent = scene.intent().or_else(|| {
+            (horizon.is_none() && scene.contact.pipeline.runs_horizon())
+                .then_some(scene.contact.side_horizon_factor)
+        });
         let context = self.step_context(scene.map, neighbours, intent, horizon);
         drop_passed_waypoints(&context, scene.pathfinder, self.actor, &mut self.proposal)
             .map_err(self.fault())?;

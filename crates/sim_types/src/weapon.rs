@@ -603,6 +603,31 @@ pub struct WeaponSpec {
     /// instant weapon.
     #[serde(default)]
     pub impact_spawn: Option<ImpactSpawn>,
+    /// The strafe its unit flies while it attacks with this weapon: `StarCraft` II's
+    /// `CWeaponStrafe` (plan `2026-12-03-movement-work-on-solver` D-S1, B-229). `None`, the
+    /// default, for every weapon whose unit stands in range to fire. Catalog validation allows it
+    /// only on a weapon of an air unit.
+    #[serde(default)]
+    pub strafe: Option<StrafeSpec>,
+}
+
+/// How a strafing weapon's unit flies its passes (plan `2026-12-03-movement-work-on-solver`
+/// D-S1, D-S2): `StarCraft` II's `CWeaponStrafe` loiter radii (`core` WeaponData:40-44, the
+/// defaults 4 and 2 that the Interceptor's `InterceptorBeam` keeps). Both are world units
+/// measured edge to edge, as weapon ranges are.
+///
+/// A pass flies at the target until the edge separation falls to `loiter_inner_radius`, then
+/// on through it to a point `loiter_radius` beyond it (edge to edge, along the approach), and
+/// turns back. Catalog validation keeps `0 < loiter_inner_radius <= loiter_radius`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrafeSpec {
+    /// How far beyond the target, edge to edge in world units, a pass flies before it turns
+    /// back (`LoiterRadius`).
+    pub loiter_radius: SimScalar,
+    /// The edge separation, world units, at which an approaching pass fixes its exit point and
+    /// flies on through the target (`LoiterInnerRadius`; plan Amendment 1 item 1 records the
+    /// minor deviation from the editor's turn-start reading).
+    pub loiter_inner_radius: SimScalar,
 }
 
 /// What a weapon's finishing missile creates (plan `2026-11-28-broodlings` D-4): `StarCraft` II's
@@ -670,9 +695,11 @@ pub struct MissileMover {
     pub phases: Vec<MissilePhase>,
 }
 
-/// One `MotionPhases` entry of a missile mover, reduced to its speed profile: the path's shape
-/// (`Throw`, `Guidance`) is not modelled, only how fast the missile covers it (plan
-/// `2026-11-27-weapon-delivery` D-2, D-3).
+/// One `MotionPhases` entry of a missile mover: its speed profile (plan
+/// `2026-11-27-weapon-delivery` D-2, D-3) and its path's shape in the plane (plan
+/// `2026-11-27-missile-throws-and-escorts` D-1): a `Throw` phase flies a straight line fixed at
+/// the release ([`Self::throw`]); a `Guidance` phase homes on the target, at once or turning at
+/// most [`Self::turn_rate`] per tick. Heights and gravity stay out of the 2D flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MissilePhase {
     /// Speed the phase starts at, world units per tick (`Speed`); `None` carries the speed the
@@ -686,6 +713,61 @@ pub struct MissilePhase {
     /// Where the phase ends and the next begins (`Outro`, plan `2026-11-28-missile-movers-b52`
     /// D-2): `None` on the last phase and only there.
     pub ends: Option<PhaseEnd>,
+    /// The straight line this phase flies instead of homing (`StarCraft` II's `Throw` driver;
+    /// plan `2026-11-27-missile-throws-and-escorts` D-1). `None`, the default, is guidance.
+    /// Catalog validation gives a throw phase a `Flown` end and never makes it the last phase.
+    #[serde(default)]
+    pub throw: Option<ThrowSpec>,
+    /// Greatest turn of a guidance phase's heading per tick, a binary angle (`YawPitchRoll`,
+    /// degrees per Normal second times 0.056, converted); `None`, the default, re-aims at the
+    /// target every tick. Catalog validation refuses it on a throw phase and keeps it below
+    /// 180° per tick.
+    #[serde(default)]
+    pub turn_rate: Option<SimAngle>,
+}
+
+/// A throw's direction in the release's frame, whose forward is the bearing from the launch
+/// point to the target at the release (plan `2026-11-27-missile-throws-and-escorts` D-1, D-2),
+/// resolved once at catalog load in fixed point from `StarCraft` II's `ThrowVector` (local
+/// axes: −y forward, +z up) and its `ThrowBandYaw` / `ThrowBandPitch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThrowSpec {
+    /// Yaw from forward, a binary angle, counter-clockwise positive (`atan2(x, −y)` of
+    /// `ThrowVector`).
+    pub yaw: SimAngle,
+    /// Horizontal share of the path flown, the cosine of the vector's elevation, in (0, 1]: a
+    /// tick that covers `step` of path moves the missile `step × horizontal` in the plane.
+    pub horizontal: SimScalar,
+    /// A yaw drawn per missile in place of [`Self::yaw`]: a magnitude between the band's bounds
+    /// on a side drawn at random (`ThrowBandYaw`). `None` without a band.
+    pub yaw_band: Option<AngleBand>,
+    /// An elevation drawn per missile in place of the vector's, up or down
+    /// (`ThrowBandPitch`); its cosine replaces [`Self::horizontal`]. `None` without a band.
+    pub pitch_band: Option<AngleBand>,
+    /// The vertical share of the path, the sine of the vector's elevation; presentation only,
+    /// never read by the flight.
+    pub rise: SimScalar,
+    /// The phase's `Gravity`, world units per tick squared; presentation only, never read by
+    /// the flight.
+    pub gravity: SimScalar,
+}
+
+impl ThrowSpec {
+    /// Whether the throw draws its direction per missile (a yaw or a pitch band).
+    #[must_use]
+    pub const fn is_banded(&self) -> bool {
+        self.yaw_band.is_some() || self.pitch_band.is_some()
+    }
+}
+
+/// An angle band (plan `2026-11-27-missile-throws-and-escorts` D-1): magnitudes from `inner` to
+/// `outer` inclusive, binary angles, on either side of the core axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AngleBand {
+    /// Smallest magnitude, a binary angle above zero.
+    pub inner: SimAngle,
+    /// Largest magnitude, a binary angle at least `inner` and at most 90°.
+    pub outer: SimAngle,
 }
 
 /// The end of a missile phase: `StarCraft` II's `Outro`, whose sign picks the reference point
@@ -790,8 +872,9 @@ pub struct StructureStrike {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attribute, AttributeBonuses, AttributeFlags, SimScalar, SimVec2, SplashCliff, SplashImpact,
-        SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, SplashSpec, SplashZone,
+        Attribute, AttributeBonuses, AttributeFlags, SimAngle, SimScalar, SimVec2, SplashCliff,
+        SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, SplashSpec,
+        SplashZone,
     };
 
     #[test]
@@ -1039,6 +1122,7 @@ mod tests {
             missile_movers: Vec::new(),
             magazine_launch: None,
             impact_spawn: None,
+            strafe: None,
         }
     }
 
@@ -1092,6 +1176,30 @@ mod tests {
         let authored = format!("impact_spawn:Some({})", ron::to_string(&spawn)?);
         let read: WeaponSpec = ron::from_str(&text.replace(field, &authored))?;
         assert_eq!(read.impact_spawn, Some(spawn));
+        Ok(())
+    }
+
+    /// Plan `2026-12-03-movement-work-on-solver` D-S1: a weapon that leaves its strafe out
+    /// stands in range to fire (`None`); an authored strafe reads both loiter radii.
+    #[test]
+    fn strafe_defaults_to_none_and_reads_its_radii() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{StrafeSpec, WeaponSpec};
+        let text = ron::to_string(&missile_weapon())?;
+        let field = "strafe:None";
+        assert!(text.contains(field), "premise: the field is written");
+        let omitted: WeaponSpec = ron::from_str(&text.replace(&format!(",{field}"), ""))?;
+        assert_eq!(omitted.strafe, None);
+        let read: WeaponSpec = ron::from_str(&text.replace(
+            field,
+            "strafe:Some((loiter_radius:4.0,loiter_inner_radius:2.0))",
+        ))?;
+        assert_eq!(
+            read.strafe,
+            Some(StrafeSpec {
+                loiter_radius: SimScalar::from_i32(4),
+                loiter_inner_radius: SimScalar::from_i32(2),
+            })
+        );
         Ok(())
     }
 
@@ -1161,18 +1269,24 @@ mod tests {
                             acceleration: SimScalar::ZERO,
                             max_speed: SimScalar::HALF,
                             ends: Some(PhaseEnd::Flown(SimScalar::ONE)),
+                            throw: None,
+                            turn_rate: None,
                         },
                         MissilePhase {
                             speed: None,
                             acceleration: SimScalar::HALF,
                             max_speed: SimScalar::from_i32(2),
                             ends: Some(PhaseEnd::Remaining(SimScalar::HALF)),
+                            throw: None,
+                            turn_rate: None,
                         },
                         MissilePhase {
                             speed: None,
                             acceleration: SimScalar::ZERO,
                             max_speed: SimScalar::from_i32(2),
                             ends: None,
+                            throw: None,
+                            turn_rate: None,
                         },
                     ],
                 },
@@ -1183,10 +1297,56 @@ mod tests {
                         acceleration: SimScalar::HALF,
                         max_speed: SimScalar::from_i32(2),
                         ends: None,
+                        throw: None,
+                        turn_rate: None,
                     }],
                 },
             ]
         );
+        Ok(())
+    }
+
+    /// Plan `2026-11-27-missile-throws-and-escorts` D-1, T-10: a phase that leaves its throw and
+    /// turn rate out reads `None` for both (every phase written before the plan reads as
+    /// guidance that re-aims every tick); an authored throw reads its yaw, horizontal share,
+    /// bands, rise and gravity, and a turn rate its binary angle, and both round-trip.
+    #[test]
+    fn a_phase_reads_its_throw_and_turn_rate_and_defaults_to_neither(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use super::{AngleBand, MissilePhase, PhaseEnd, ThrowSpec};
+        let scalar = |raw: i64| format!("\"q32.32:v1:{raw}\"");
+        let one = SimScalar::ONE.raw();
+        let written = format!(
+            "(speed:Some({one}),acceleration:{zero},max_speed:{one},ends:Some(Flown({one})))",
+            one = scalar(one),
+            zero = scalar(0),
+        );
+        let omitted: MissilePhase = ron::from_str(&written)?;
+        assert_eq!((omitted.throw, omitted.turn_rate), (None, None));
+        let thrown = MissilePhase {
+            throw: Some(ThrowSpec {
+                yaw: SimAngle::from_raw(7_000),
+                horizontal: SimScalar::HALF,
+                yaw_band: Some(AngleBand {
+                    inner: SimAngle::from_raw(100),
+                    outer: SimAngle::from_raw(200),
+                }),
+                pitch_band: None,
+                rise: SimScalar::from_raw(3),
+                gravity: SimScalar::from_raw(5),
+            }),
+            ..omitted
+        };
+        let read: MissilePhase = ron::from_str(&ron::to_string(&thrown)?)?;
+        assert_eq!(read, thrown);
+        assert!(thrown.throw.is_some_and(|t| t.is_banded()));
+        let turned = MissilePhase {
+            ends: None::<PhaseEnd>,
+            turn_rate: Some(SimAngle::from_raw(3_663)),
+            ..omitted
+        };
+        let read: MissilePhase = ron::from_str(&ron::to_string(&turned)?)?;
+        assert_eq!(read, turned);
         Ok(())
     }
 }

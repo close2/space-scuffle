@@ -313,3 +313,12 @@ pub(crate) const SOLVER_LATERAL_OVERLAP_GAIN: SimScalar = ratio(19, 20);
 pub(crate) const SOLVER_STEP_RADIUS_CAP: SimScalar = ratio(9, 20);
 /// Anti-tunneling centre-distance ratio (`7 / 20 = 0.35`) below which Sub-Pass B reads `start`.
 pub(crate) const SOLVER_ANTITUNNEL_RATIO: SimScalar = ratio(7, 20);
+/// Raw L1 displacement threshold (`~0.001` world units, `2^-10`) below which an `E-2`-shortened
+/// walk or Jacobi step marks its body `held_by_enemy` for friendly `A-2` share transfer (`E2-T5`).
+pub(crate) const SOLVER_HELD_BY_ENEMY_MAX_L1: i128 = 1_i128 << 22;
+/// Minimum raw L1 Jacobi step (`2^-18` world units, inside `WALL_CONTACT_TOLERANCE` and `2500x`
+/// smaller than the `1%` dead band) below which a body is treated as settled.
+pub(crate) const SOLVER_SETTLED_STEP_MIN_L1: i128 = 1_i128 << 14;
+/// Maximum backward speed (`7 / 32 = 0.21875 < 1 / 4` of top speed) allowed on wall-clipped
+/// friendly Jacobi steps so wall contact never triggers an `M1` reversal (`>= v / 4`).
+pub(crate) const SOLVER_REVERSE_SPEED_CAP: SimScalar = ratio(7, 32);
