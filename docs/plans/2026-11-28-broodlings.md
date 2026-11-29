@@ -527,12 +527,12 @@ re-measures see battle 20 with Broodlings, which its own baseline step absorbs.
 
 | # | What | Ours | Game | Record |
 |---|---|---|---|---|
-| A-1 | Throw path | Counted as progress to the target | `Throw` with `ThrowVector ±0.8,−1,0.75`, `Gravity 5`, a wave overlay | **B-231** (generic; the Brood Lord row is added to it in WP7) |
+| A-1 | Throw path | Counted as progress to the target | `Throw` with `ThrowVector ±0.8,−1,0.75`, `Gravity 5`, a wave overlay | **B-231** (generic; the Brood Lord row is added to it in WP7). *Taken up by plan [`2026-11-27-missile-throws-and-escorts`](2026-11-27-missile-throws-and-escorts.md): B-231 fixed by its WP1, WP2a, WP2b and WP3.* |
 | A-2 | Two escorts thrown together | One projectile with 2 strikes | Two missiles, Right and Left | None: equal flight times (S19); D-3 |
-| A-3 | Launch point and the escorts' orbit | The Brood Lord's centre; escorts not drawn | From the escort, at ±150° behind the Brood Lord (`ExternalAngle`), drawn orbiting | Launch point: detail, within the orbit's radius of the path (not in the data). Orbit not drawn: **B-235**, deferred (presentation) |
+| A-3 | Launch point and the escorts' orbit | The Brood Lord's centre; escorts not drawn | From the escort, at ±150° behind the Brood Lord (`ExternalAngle`), drawn orbiting | Launch point: detail, within the orbit's radius of the path (not in the data). Orbit not drawn: **B-235**, deferred (presentation). *Taken up by plan [`2026-11-27-missile-throws-and-escorts`](2026-11-27-missile-throws-and-escorts.md) WP4 (Q0144 (b)), outstanding.* |
 | A-4 | Who triggers the throw | The Brood Lord's weapon swing, gated by an armed charge | Each escort's own weapon (`BroodlingEscort`, range 9, from its orbit) under the hangar's `Retarget` | Detail: the period and the release tick follow the same rebuild and arming; the escort's range 9 from behind is within a radius of the Brood Lord's 10 (**verify** in WP0's census that no further limit applies) |
 | A-5 | Precursor | None; the Broodling first acts on the next tick | Invulnerable, undrawn, about one tick | Detail |
-| A-6 | Spawn placement among units | Terrain and structures only; units do not block; overlap separated | `CreateUnit` placement (whether units block is not in the data) | **B-236**, deferred, **verify** |
+| A-6 | Spawn placement among units | Terrain and structures only; units do not block; overlap separated | `CreateUnit` placement (whether units block is not in the data) | **B-236**, deferred, **verify**. *Taken up by plan [`2026-11-27-missile-throws-and-escorts`](2026-11-27-missile-throws-and-escorts.md) WP5 (Q0145 (c)): B-236 fixed.* |
 | A-7 | Leash 9, `Manage Recall` | Not modelled | Escorts return to the Brood Lord | None: escorts are not entities (D-1) |
 | A-8 | Kill credit to the Brood Lord; `NoScore` | No kill accounting exists | Credited | None (§3 item 8) |
 | A-9 | Timed-life random extra | Integer 0 to 5 ticks | Uniform 0 to 0.3 Normal s (5.36 ticks) | Detail; **verify** that `UseDuration` keeps it (S14) |
@@ -957,7 +957,7 @@ and 5 hold; B-21, B-232, B-233 fixed. Commit `docs: close B-21, B-232 and B-233 
   second finish effect needs it.
 - **Queen's `SpawnBroodlings`** (`void AbilData:1471`): campaign data, not multiplayer; not shipped.
 - **Hallucination** (S15's fallback missile): not modelled anywhere.
-- **The throw's path** (B-231): unchanged generic deferral.
+- **The throw's path** (B-231): unchanged generic deferral. *Taken up by plan [`2026-11-27-missile-throws-and-escorts`](2026-11-27-missile-throws-and-escorts.md): B-231 fixed by its WP1, WP2a, WP2b and WP3.*
 
 ---
 
