@@ -603,6 +603,31 @@ pub struct WeaponSpec {
     /// instant weapon.
     #[serde(default)]
     pub impact_spawn: Option<ImpactSpawn>,
+    /// The strafe its unit flies while it attacks with this weapon: `StarCraft` II's
+    /// `CWeaponStrafe` (plan `2026-12-03-movement-work-on-solver` D-S1, B-229). `None`, the
+    /// default, for every weapon whose unit stands in range to fire. Catalog validation allows it
+    /// only on a weapon of an air unit.
+    #[serde(default)]
+    pub strafe: Option<StrafeSpec>,
+}
+
+/// How a strafing weapon's unit flies its passes (plan `2026-12-03-movement-work-on-solver`
+/// D-S1, D-S2): `StarCraft` II's `CWeaponStrafe` loiter radii (`core` WeaponData:40-44, the
+/// defaults 4 and 2 that the Interceptor's `InterceptorBeam` keeps). Both are world units
+/// measured edge to edge, as weapon ranges are.
+///
+/// A pass flies at the target until the edge separation falls to `loiter_inner_radius`, then
+/// on through it to a point `loiter_radius` beyond it (edge to edge, along the approach), and
+/// turns back. Catalog validation keeps `0 < loiter_inner_radius <= loiter_radius`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrafeSpec {
+    /// How far beyond the target, edge to edge in world units, a pass flies before it turns
+    /// back (`LoiterRadius`).
+    pub loiter_radius: SimScalar,
+    /// The edge separation, world units, at which an approaching pass fixes its exit point and
+    /// flies on through the target (`LoiterInnerRadius`; plan Amendment 1 item 1 records the
+    /// minor deviation from the editor's turn-start reading).
+    pub loiter_inner_radius: SimScalar,
 }
 
 /// What a weapon's finishing missile creates (plan `2026-11-28-broodlings` D-4): `StarCraft` II's
@@ -1097,6 +1122,7 @@ mod tests {
             missile_movers: Vec::new(),
             magazine_launch: None,
             impact_spawn: None,
+            strafe: None,
         }
     }
 
@@ -1150,6 +1176,30 @@ mod tests {
         let authored = format!("impact_spawn:Some({})", ron::to_string(&spawn)?);
         let read: WeaponSpec = ron::from_str(&text.replace(field, &authored))?;
         assert_eq!(read.impact_spawn, Some(spawn));
+        Ok(())
+    }
+
+    /// Plan `2026-12-03-movement-work-on-solver` D-S1: a weapon that leaves its strafe out
+    /// stands in range to fire (`None`); an authored strafe reads both loiter radii.
+    #[test]
+    fn strafe_defaults_to_none_and_reads_its_radii() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{StrafeSpec, WeaponSpec};
+        let text = ron::to_string(&missile_weapon())?;
+        let field = "strafe:None";
+        assert!(text.contains(field), "premise: the field is written");
+        let omitted: WeaponSpec = ron::from_str(&text.replace(&format!(",{field}"), ""))?;
+        assert_eq!(omitted.strafe, None);
+        let read: WeaponSpec = ron::from_str(&text.replace(
+            field,
+            "strafe:Some((loiter_radius:4.0,loiter_inner_radius:2.0))",
+        ))?;
+        assert_eq!(
+            read.strafe,
+            Some(StrafeSpec {
+                loiter_radius: SimScalar::from_i32(4),
+                loiter_inner_radius: SimScalar::from_i32(2),
+            })
+        );
         Ok(())
     }
 

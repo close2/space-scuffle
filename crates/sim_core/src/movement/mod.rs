@@ -20,6 +20,7 @@ mod locomotion;
 pub(crate) mod math;
 mod ring;
 pub mod solver;
+mod strafe;
 pub(crate) mod tuning;
 pub use math::MovementMathError;
 

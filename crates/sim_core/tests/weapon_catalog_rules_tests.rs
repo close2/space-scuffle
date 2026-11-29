@@ -1993,7 +1993,7 @@ fn b81_first_strike_delay_follows_starcraft() -> TestResult {
 /// the Siege Tank's `90mmCannons` and `CrucioShockCannon`, the Hellion's `InfernalFlameThrower` and
 /// the Lurker's `LurkerMP` (S8). The Void Ray's options that would clear the attack-order
 /// condition are commented out (`void` WeaponData:171–174), so it keeps it.
-const SC2_WEAPON_MOVEMENT: [(&str, AllowedMovement, bool, &str); 14] = [
+const SC2_WEAPON_MOVEMENT: [(&str, AllowedMovement, bool, &str); 15] = [
     (
         "Phoenix",
         AllowedMovement::Moving,
@@ -2077,6 +2077,13 @@ const SC2_WEAPON_MOVEMENT: [(&str, AllowedMovement, bool, &str); 14] = [
         AllowedMovement::Slowing,
         false,
         "BroodlingStrike AllowedMovement Slowing: liberty WeaponData:418",
+    ),
+    (
+        "Interceptor",
+        AllowedMovement::Moving,
+        false,
+        "InterceptorBeam is a CWeaponStrafe (liberty WeaponData:626-637), which fires on the move: \
+         plan 2026-12-03-movement-work-on-solver D-S4",
     ),
 ];
 
