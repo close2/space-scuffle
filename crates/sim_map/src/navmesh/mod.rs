@@ -1720,8 +1720,11 @@ mod arc_tests {
         LatticePoint::new(x, y)
     }
 
-    /// A flat 16 × 16 map with the cells `x0..x1` × `y0..y1` of each rectangle blocked.
-    fn flat(blocked: &[((u32, u32), (u32, u32))]) -> GameMap {
+    /// A rectangle of cells, `((x0, x1), (y0, y1))`: columns `x0..x1`, rows `y0..y1`.
+    type CellRect = ((u32, u32), (u32, u32));
+
+    /// A flat 16 × 16 map with the cells of each rectangle blocked.
+    fn flat(blocked: &[CellRect]) -> GameMap {
         let mut map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(1)))
             .expect("invariant: 16 × 16 is a valid map size");
         for &((x0, x1), (y0, y1)) in blocked {
@@ -1757,8 +1760,8 @@ mod arc_tests {
     }
 
     /// The answer of `arc_covers` for the mesh vertex at `o` and the point `p`, for a request
-    /// knowing the structure cells marked in `known` (`None`: every structure). Panics with the
-    /// blocking edges at `o` when `o` is no vertex, so a fixture's slip shows.
+    /// knowing the structure cells marked in `known` (`None`: every structure). Fails the test
+    /// when `o` is no mesh vertex, so a fixture's slip shows.
     fn covers(map: &GameMap, known: Option<&[bool]>, o: LatticePoint, p: LatticePoint) -> bool {
         let mesh = NavMesh::build(map).expect("invariant: a valid map builds a mesh");
         let request = PathRequestWithVision {
@@ -1775,7 +1778,7 @@ mod arc_tests {
             .iter()
             .position(|&w| w == o)
             .and_then(|i| u32::try_from(i).ok())
-            .unwrap_or_else(|| panic!("{o:?} is no mesh vertex"));
+            .expect("invariant: every fixture point is a mesh vertex");
         mesh.arc_covers(v, p, |t| access.open(t))
     }
 
