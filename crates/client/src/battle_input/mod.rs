@@ -339,8 +339,7 @@ impl BattleView<'_, '_> {
             ) else {
                 continue;
             };
-            if !nearest_pillar.is_some_and(|(_, closest)| distance >= closest) && can_pick(bubble)
-            {
+            if !nearest_pillar.is_some_and(|(_, closest)| distance >= closest) && can_pick(bubble) {
                 let unit = PickedUnit {
                     id: bubble.entity_id,
                     owner: bubble.owner,

@@ -433,7 +433,9 @@ pub fn at_struck_surface_on_plane(
         (Some(bubble), Some(looks), Some(planes))
             if planes.for_event(event) == StrikePlane::Foot =>
         {
-            looks.get(bubble.unit_type).map(|look| look.pillar.foot_radius)
+            looks
+                .get(bubble.unit_type)
+                .map(|look| look.pillar.foot_radius)
         }
         _ => None,
     };
@@ -455,7 +457,11 @@ pub fn at_struck_surface_on_plane(
                         length * MOST_PULL,
                     );
                 } else {
-                    *to = [foot_centre.x, foot_centre.y, bubble.ground_z + FOOT_HIT_HEIGHT];
+                    *to = [
+                        foot_centre.x,
+                        foot_centre.y,
+                        bubble.ground_z + FOOT_HIT_HEIGHT,
+                    ];
                 }
             } else {
                 let back = Vec2::new(from[0] - to[0], from[1] - to[1]);
@@ -1121,10 +1127,7 @@ mod tests {
             footprint_h: 3,
             shape: sim_types::FootprintShape::full(3, 3),
         };
-        assert_eq!(
-            StruckBubble::of(&presented),
-            simple_bubble(2.0, 0.3, true),
-        );
+        assert_eq!(StruckBubble::of(&presented), simple_bubble(2.0, 0.3, true),);
     }
 
     #[test]
@@ -1527,7 +1530,13 @@ mod tests {
         }
     }
 
-    fn u6_fixture() -> (UnitTypeId, UnitTypeId, UnitTypeId, RaisedLooks, StrikePlanes) {
+    fn u6_fixture() -> (
+        UnitTypeId,
+        UnitTypeId,
+        UnitTypeId,
+        RaisedLooks,
+        StrikePlanes,
+    ) {
         let (raised_type, ground_shooter, air_shooter) =
             (UnitTypeId(40), UnitTypeId(41), UnitTypeId(42));
         let looks = RaisedLooks::from_entries([(raised_type, raised_test_look())]);
@@ -1631,7 +1640,10 @@ mod tests {
         );
         assert_eq!(radius_blow, Some(0.85));
         let pos_blow = hit_point(&moved_blow);
-        assert!(near(pos_blow[0], foot_x) && near(pos_blow[1], foot_y + reach), "{pos_blow:?}");
+        assert!(
+            near(pos_blow[0], foot_x) && near(pos_blow[1], foot_y + reach),
+            "{pos_blow:?}"
+        );
         assert!(near(pos_blow[2], 1.2 + FOOT_HIT_HEIGHT), "{pos_blow:?}");
     }
 
@@ -1674,7 +1686,10 @@ mod tests {
         assert_eq!(radius_proj, Some(0.85));
         let proj_to = arrival(&moved_proj);
         assert!(near(proj_to[2], 1.2 + FOOT_HIT_HEIGHT), "{proj_to:?}");
-        assert!(near((proj_to[0] - foot_x).hypot(proj_to[1] - foot_y), reach), "{proj_to:?}");
+        assert!(
+            near((proj_to[0] - foot_x).hypot(proj_to[1] - foot_y), reach),
+            "{proj_to:?}"
+        );
 
         // Air weapon against the same raised target lands Aloft on the bubble, not the foot.
         let aa_shot = CombatEventVisual::HitscanTracer {

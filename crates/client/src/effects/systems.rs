@@ -686,8 +686,9 @@ fn dispatch_combat_event(
     delta: f64,
     battle_now: f64,
 ) {
-    let (event, struck_radius) =
-        super::struck::on_bubbles_with_raised(event, struck, presented, previous, looks, planes, view);
+    let (event, struck_radius) = super::struck::on_bubbles_with_raised(
+        event, struck, presented, previous, looks, planes, view,
+    );
     let shot = travel_request(&event, tables, catalog);
     let held = beams.as_deref_mut().is_some_and(|beams| {
         let mut context = super::beams::BeamContext {
@@ -697,13 +698,19 @@ fn dispatch_combat_event(
             now,
             battle_now,
         };
-        beams.strike(&event, shot.and_then(|shot| shot.line), presented, &mut context)
+        beams.strike(
+            &event,
+            shot.and_then(|shot| shot.line),
+            presented,
+            &mut context,
+        )
     });
     if let Some(shot) = shot.filter(|_| !held) {
         let owner = event.owner();
         let clip = match fog {
             Some(fog) if fog.viewer() != Some(owner) => shot_clip(
-                shot.line.unwrap_or(WorldLine::whole(shot.anchor, shot.anchor)),
+                shot.line
+                    .unwrap_or(WorldLine::whole(shot.anchor, shot.anchor)),
                 catalog
                     .effect(shot.effect)
                     .map_or(ShotReach::default(), |effect| effect.shot_reach),
@@ -715,8 +722,8 @@ fn dispatch_combat_event(
             runtime.set_fog_clip(handle, clip);
         }
     }
-    if let Some(ready) =
-        spawn_request_struck(&event, struck_radius, tables, catalog).and_then(|request| lines.push(request))
+    if let Some(ready) = spawn_request_struck(&event, struck_radius, tables, catalog)
+        .and_then(|request| lines.push(request))
     {
         let burn = runtime.spawn(catalog, &ready, now);
         // A held beam's burn follows the beam's end (review round 2, R3-1).
@@ -1413,7 +1420,13 @@ mod tests {
         // Presented instant is (Tick(1), 0.5) => 1.5 / 25 = 0.06 s.
         frames.present(0.5).expect("presented");
 
-        (app, raised_entity, plain_entity, ground_attacker, air_attacker)
+        (
+            app,
+            raised_entity,
+            plain_entity,
+            ground_attacker,
+            air_attacker,
+        )
     }
 
     #[test]

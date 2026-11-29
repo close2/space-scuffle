@@ -38,8 +38,8 @@ use crate::indicators::{
     attach_bubble_indicators_with_looks, IndicatorAssets, IndicatorPose, IndicatorWriter,
     SelectionRingMaterial,
 };
-use crate::raised::RaisedLooks;
 use crate::lab_ui::{LabState, LabTab};
+use crate::raised::RaisedLooks;
 use crate::selection::{HeroLineupIndex, SelectionState};
 use crate::CatalogResource;
 use bevy::app::AppExit;
@@ -952,7 +952,11 @@ fn spawn_live_instance(
         &instance,
         material,
         frame.translation,
-        (marker, frame.phase, crate::raised::FootRippleState::default()),
+        (
+            marker,
+            frame.phase,
+            crate::raised::FootRippleState::default(),
+        ),
         style,
     )
 }

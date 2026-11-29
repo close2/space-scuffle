@@ -188,10 +188,8 @@ mod tests {
         for dx in [-0.1_f32, 0.0, 0.1] {
             let x = 8.5 + dx;
             let y = 8.5;
-            let exact = map.terrain_altitude_at(SimVec2::new(
-                SimScalar::from_num(x),
-                SimScalar::from_num(y),
-            ));
+            let exact = map
+                .terrain_altitude_at(SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y)));
             let got = body_ground(&map, x, y, small_glide);
             assert!(
                 (got - exact).abs() < 1e-3,

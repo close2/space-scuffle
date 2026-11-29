@@ -178,7 +178,10 @@ impl RaisedLooks {
     /// Returns the raised look for `unit_type`, or `None` if the archetype is not drawn raised.
     #[must_use]
     pub fn get(&self, unit_type: UnitTypeId) -> Option<RaisedLook> {
-        self.by_type.get(usize::from(unit_type.0)).copied().flatten()
+        self.by_type
+            .get(usize::from(unit_type.0))
+            .copied()
+            .flatten()
     }
 
     /// Returns `true` if `unit_type` is drawn raised on a mist pillar.

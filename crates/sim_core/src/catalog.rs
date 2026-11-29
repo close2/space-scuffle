@@ -640,7 +640,9 @@ impl UnitCatalog {
         };
         catalog.register_authored_batch(catalog_file.units.into_iter().map(|def| {
             def.validate()?;
-            def.into_archetype(factions, &classes, &unit_ids)
+            let archetype = def.into_archetype(factions, &classes, &unit_ids)?;
+            archetype.validate_raised_body()?;
+            Ok(archetype)
         }))?;
         catalog.collision_classes = classes.into_names();
         catalog.slug_index();
