@@ -3744,7 +3744,7 @@ mod tests {
             first_refused.len(),
             &first_refused[..first_refused.len().min(5)]
         );
-        // B-265: four fresh routes whose later legs (not D-K's) the disc predicate refuses under
+        // B-267: four fresh routes whose later legs (not D-K's) the disc predicate refuses under
         // every knowledge. They hold 35 to 49 points on this 48 × 48 map; one starts wedged. They
         // are pinned by their exact start and goal until that bug's own fix.
         let raw = |x: i64, y: i64| SimVec2::new(SimScalar::from_raw(x), SimScalar::from_raw(y));
@@ -3772,7 +3772,7 @@ mod tests {
             .collect();
         assert_eq!(
             found, b265,
-            "fresh routes refused by the route check other than B-265's: {refused:?}"
+            "fresh routes refused by the route check other than B-267's: {refused:?}"
         );
         Ok(())
     }
