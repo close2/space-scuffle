@@ -23,6 +23,7 @@
 use super::catalog::schema::EmitterShape;
 use super::catalog::{EffectId, Emitter, EmitterId};
 use super::placement::{hash3, unit_float};
+use super::sector::{Opening, Sector};
 use bevy::math::Vec3;
 
 /// The most landings queued by one step.
@@ -72,6 +73,8 @@ pub struct ParticlePool {
     ground: Vec<f32>,
     /// Clip window of each particle.
     clip: Vec<LineClip>,
+    /// Frontal sector each particle is drawn within, if its effect has one (B-257).
+    sector: Vec<Option<Sector>>,
     /// Landings of the last step, for the runtime to spawn.
     landings: Vec<Landing>,
     /// Capacity, fixed.
@@ -95,6 +98,8 @@ pub struct ParticleView {
     pub seed: u32,
     /// Clip window along the event line.
     pub clip: LineClip,
+    /// Frontal sector it is drawn within, if its effect has one (B-257).
+    pub sector: Option<Sector>,
 }
 
 /// Where and how a burst spawns.
@@ -112,6 +117,20 @@ pub struct Burst {
     pub seed: u32,
     /// Clip window of its particles.
     pub clip: LineClip,
+    /// The frontal sector's opening its particles are thrown into (B-257): their places on a
+    /// disc or ring shape and the azimuths of their directions are spread over it; `None`
+    /// spreads both over the whole turn.
+    pub opening: Option<Opening>,
+    /// The frontal sector its particles are drawn within (their cards fade outside it like
+    /// every other card of the effect, so one that strays past the edge thins out); `None` for
+    /// none.
+    pub sector: Option<Sector>,
+}
+
+/// The angle a draw `u` in `[0, 1)` stands for: spread over `opening`, or over the whole turn
+/// without one (exactly the angle drawn before sectors existed).
+fn turn(opening: Option<Opening>, u: f32) -> f32 {
+    opening.map_or(std::f32::consts::TAU * u, |opening| opening.angle(u))
 }
 
 impl ParticlePool {
@@ -129,6 +148,7 @@ impl ParticlePool {
             seed: Vec::with_capacity(capacity),
             ground: Vec::with_capacity(capacity),
             clip: Vec::with_capacity(capacity),
+            sector: Vec::with_capacity(capacity),
             landings: Vec::with_capacity(LANDING_CAPACITY),
             capacity,
         }
@@ -162,7 +182,7 @@ impl ParticlePool {
             let offset = match emitter.shape {
                 EmitterShape::Point => Vec3::ZERO,
                 EmitterShape::Disc | EmitterShape::Ring => {
-                    let angle = std::f32::consts::TAU * draw(1);
+                    let angle = turn(burst.opening, draw(1));
                     let distance = if emitter.shape == EmitterShape::Disc {
                         burst.radius * draw(2).sqrt()
                     } else {
@@ -171,7 +191,7 @@ impl ParticlePool {
                     Vec3::new(angle.cos() * distance, 0.0, angle.sin() * distance)
                 }
             };
-            let azimuth = std::f32::consts::TAU * draw(3);
+            let azimuth = turn(burst.opening, draw(3));
             let polar = emitter.cone * draw(4).sqrt();
             let direction = Vec3::new(
                 polar.sin() * azimuth.cos(),
@@ -188,6 +208,7 @@ impl ParticlePool {
             self.seed.push(hash3(burst.seed, index, 8));
             self.ground.push(burst.origin.y + offset.y);
             self.clip.push(burst.clip);
+            self.sector.push(burst.sector);
         }
         u32::try_from(count).unwrap_or(u32::MAX)
     }
@@ -248,6 +269,7 @@ impl ParticlePool {
         self.seed.clear();
         self.ground.clear();
         self.clip.clear();
+        self.sector.clear();
         self.landings.clear();
     }
 
@@ -262,6 +284,7 @@ impl ParticlePool {
         self.seed.swap_remove(index);
         self.ground.swap_remove(index);
         self.clip.swap_remove(index);
+        self.sector.swap_remove(index);
     }
 
     /// Every live particle.
@@ -274,6 +297,7 @@ impl ParticlePool {
             emitter: self.emitter[index],
             seed: self.seed[index],
             clip: self.clip[index],
+            sector: self.sector[index],
         })
     }
 }
@@ -322,7 +346,36 @@ mod tests {
             count,
             seed: 7,
             clip: [0.0; 4],
+            opening: None,
+            sector: None,
         }
+    }
+
+    #[test]
+    fn a_burst_into_an_opening_throws_every_particle_into_it() {
+        // A half disc opening along +x (B-257): every place and every direction lies ahead.
+        let opening = Opening {
+            middle: 0.0,
+            half: std::f32::consts::FRAC_PI_2,
+        };
+        let mut wide = emitter(0.0, 0.0);
+        wide.shape = EmitterShape::Disc;
+        wide.cone = 1.2;
+        let mut pool = ParticlePool::with_capacity(64);
+        let into = Burst {
+            count: 64,
+            opening: Some(opening),
+            ..burst(64)
+        };
+        assert_eq!(pool.spawn(&into, &wide), 64);
+        for particle in pool.iter() {
+            assert!(particle.position.x >= -1e-6, "{:?}", particle.position);
+            assert!(particle.velocity.x >= -1e-6, "{:?}", particle.velocity);
+        }
+        // Without an opening the same burst throws particles all round.
+        let mut all_round = ParticlePool::with_capacity(64);
+        all_round.spawn(&burst(64), &wide);
+        assert!(all_round.iter().any(|particle| particle.velocity.x < 0.0));
     }
 
     #[test]

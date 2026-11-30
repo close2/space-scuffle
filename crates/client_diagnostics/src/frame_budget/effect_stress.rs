@@ -478,6 +478,7 @@ pub fn stress_event(
         center,
         zones: source.zones,
         line,
+        arc: None,
         source: source.source,
         owner: PlayerId(0),
     }
