@@ -1,6 +1,6 @@
 # Unified SC2 Horizon Crowd, Combat & Push-Priority Movement (`UnifiedSC2Horizon`)
 
-**Status:** Active (WP1–WP8 & Amendment 5 reviewed on `469b4443`; Amendment 6 `WP9`–`WP12` active for `origin/main` `d828222e` merge, second-review remediation, and fresh 3-stage acceptance)
+**Status:** Active (Amendment 7 `WP13`–`WP20` active on branch `horizon-fix` at the owner's request of 2026-11-30; WP1–WP8 & Amendment 5 reviewed on `469b4443`; Amendment 6 `WP9`–`WP12` done on `3cc363b0`, third review NOT READY; earlier: for `origin/main` `d828222e` merge, second-review remediation, and fresh 3-stage acceptance)
 **Companion Evidence & Reference Study:** [docs/evidence/2026-11-28-unified-crowd-horizon.md](../evidence/2026-11-28-unified-crowd-horizon.md) and [docs/evidence/unified-crowd-horizon/](../evidence/unified-crowd-horizon/)
 
 ---
@@ -660,3 +660,481 @@ Every performance change in `WP10` is strictly a clean, idiomatic, best-practice
    - **Plan Status While Unmerged:** Keep both `docs/plans/2026-11-28-unified-crowd-horizon.md` (`Status: Active`) and its chronological row in `docs/plans/README.md` (`Active`, keeping the `[evidence](../evidence/2026-11-28-unified-crowd-horizon.md)` link) at **`Active`** on the branch while unmerged; flip to `Done` only when merging to `main`.
 
 
+
+---
+
+## 11. Amendment 7 — The Owner's Request to Fix Horizon: Target Commitment, Merge of `main` (Schema 70), Queue Completion, Charter Remnants, B-241 on Horizon and Fresh Acceptance (`WP13`–`WP20`)
+
+- **Date:** 2026-11-30. **Author:** planning agent for the orchestrator (charter §6, full plan level: the work moves
+  battle outcomes, goldens and the checksum schema).
+- **Branch:** `horizon-fix`, cut from `origin/unified-crowd-horizon` `3cc363b0`. `unified-crowd-horizon` itself is
+  never pushed to or rewritten; every package below commits on `horizon-fix` (or on branches cut from it).
+- **Inputs:** the third review (`docs/reviews/2026-11-30-unified-crowd-horizon-third-review.md` on `main`, verdict
+  NOT READY narrowly), the re-review (`2026-11-29-unified-crowd-horizon-re-review.md`), evidence and scripts under
+  `~/scratch/horizon-review-3/`, WP-W2's instruments under `~/scratch/wall-clearance-w2/`, and planning's own scratch
+  measurements under `~/scratch/horizon-fix/` (§11.3; development seeds only).
+
+### 11.1 The owner's request, and how Q0153 and Q0147 now read
+
+> *"please fix the unified-crowd-horizon in one of the following rounds. I hope that the remaining problems are easy
+> to fix. (I think it could also fix the wall-clearance bug)"* (owner, 2026-11-30, verbatim)
+
+- **Q0153** was closed (a): Horizon stays on its branch while movement work continues on `Solver`. The request is a
+  later, explicit owner direction that chooses what Q0153 offered as (b), "fix and re-judge". It is recorded here as
+  the authority for this amendment. Q0153 stays closed; its resolution gains a line pointing at this amendment (WP19).
+- **Q0147** (a) said "no further solver redesign rounds". This amendment is not a new design round: it fixes the
+  defects three reviews found in an existing pipeline, at the owner's request. Any package below that would need a new
+  mechanism beyond those named here stops (§11.6) instead of growing into one.
+- **Still open: switching `main`'s pipeline.** Merging this branch makes `Horizon` the shipped pipeline (D-1) and
+  moves every battle. "Fix" reads naturally as "fix it so that it can ship", but the owner has not said that the
+  shipped default changes, and work in flight on `Solver` (WP-W2, WP-W3) depends on the answer. The orchestrator files
+  it on `main` as **Q0159** (draft in §11.8), default (a): Horizon replaces `Solver` as the shipped pipeline once WP20's
+  final review finds it merge ready; `Solver` stays selectable in the catalog.
+
+### 11.2 Scope: every open item, mapped to a package
+
+| # | Item (third review §8 and the orchestrator's brief) | Package |
+|---|---|---|
+| 0 | **Blocker:** zergling target churn against large targets (battle 27 seed 1: 807 switches vs `Solver`'s 126; engaged share 0.073 vs 0.222) and battle 26 seed 16 lost | WP14 (+ guard in WP18) |
+| 1 | Merge `main` (now `f7394bb2`, 77 commits past `d828222e`): schema 70, conflicts, goldens on four builds, sandbox checksum, battles 16b and 34 re-measured | WP13 |
+| 2 | Battle 26 seed 16 and 36a seed 21 misses: explain or restate | WP14 (traced), WP19 (records) |
+| 3 | Queue completion in single-file queues (`corridor` 1,636 → 1,366 of 1,803; `deep-queue` 3,525 → 3,290 of 3,809) | WP15 |
+| 4 | Charter remnants (two dropped errors, inline tuned numbers, WP9 values vs plan, constants documented by battle, the assist goal's SC2 basis, three new `too_many_arguments`, a test doc/assert mismatch) | WP17 |
+| 5 | General guard: no matrix battle times out where `Solver` resolves | WP18 |
+| 6 | Battle 28's fixture comment (B-193 is open), battle 31's 20/4 → 15/9, record of misses | WP19 |
+| 7 | Seeds: Stage B/C played HB's and HC's matrix columns; new acceptance needs fresh, registered sets | §11.7 (registered here) |
+| 8 | The owner's hint: does Horizon fix B-241? Port D-A3? | §11.4 (measured), WP16 |
+| 9 | WP-W2's fate | §11.5 (recommendation) |
+
+### 11.3 What planning measured (scratch, development seeds only)
+
+Everything here used the matrix's 24 development seeds (4 of record and the tool's first 20 others), the showcase
+seeds `default` and 1 to 8, and the crowd scenes 1 to 8, all already played by earlier reviews. No acceptance or
+held-out seed was touched. Prototype binaries are scratch builds of `3cc363b0` with an environment switch; nothing
+from them is committed. Scripts: `~/scratch/horizon-fix/scripts/` (`churn.py`, `churn2.py`, `snap.py`, `orbit.py`,
+`eng.py`, `boot.py`, `queue1.sh`, `wc_legs_horizon.rs`); outputs `~/scratch/horizon-fix/out/`; the prototype diff
+(P1 and P2 behind environment switches, scratch only) `~/scratch/horizon-fix/proto-p1-p2.diff`.
+
+#### 11.3.1 The churn, located
+
+From the review's traces (`~/scratch/horizon-review-3/out/trace/{S,H}/27_100_lings_vs_8_ultralisks/seed_1_units.csv`),
+counting a switch whenever a zergling's `target` changes:
+
+| Arm | Switches | Median ticks since that unit's previous switch | Switches within 2 / 5 ticks | To an enemy that is not the nearest | Consecutive "not nearest → not nearest" | Activity at the switch |
+|---|---:|---:|---|---:|---:|---|
+| S (`Solver`) | 126 | 23 | 12 / 25 | 15 | 3 | 87 approaching, 19 flanking, 16 engaged |
+| H (`3cc363b0`) | **807** | **3** | 361 / 612 | **585** | **338** | 589 approaching, 206 flanking, 3 engaged |
+
+Battle 26 seed 16 reads the same (H: 512 of 693 switches to an enemy that is not the nearest; S 14 of 161).
+
+**Mechanism.** In `SimWorld::frontier_aim` (`frontier.rs`), an `Acquired` chaser whose current target is *open* but
+not "unbeatable" or "unoccluded direct" re-scores up to seven other enemies every tick and takes the lowest score.
+The score has discrete terms that jump by much more than the current-target stickiness
+(`FRONTIER_STICKINESS_BONUS` = 0.45): one chord blocker adds `FRONTIER_CHORD_BLOCKER_WEIGHT` = 2.2, the pocket
+penalty up to 2.5, the pocket spike 18. As the crowd moves, a single body crossing a chord flips the arg-min, so a
+zergling approaching a clump of eight large ultralisks is re-pointed every few ticks, mostly to a farther enemy, and
+walks a different line each time. Phase 4 (`target_acquisition.rs`, B-9 rule) does not cause it: Amendment 1's
+cooperation already defers to the frontier while the chaser holds a slot.
+
+**The fix is a commitment rule, not a retuned weight** (WP14, D-H7a). Prototype P1 adds one condition: an `Acquired`
+chaser keeps its current target while that target's engagement ring has an admissible open angle; spill-over is
+evaluated only when the current target evaluates to `Standby` (no admissible angle). Measured on the 24 development
+seeds (whole matrix, 1,464 runs):
+
+| Battle (blue = zerglings) | S engaged / strikes per 1,000 unit-ticks [95 % CI] | H | P1 (commitment rule) | Wins b/r/− S → H → P1 |
+|---|---|---|---|---|
+| 26 vs colossi | 0.310 / 26.2 [0.304–0.315 / 25.7–26.6] | 0.323 / 27.1 | 0.314 / 26.3 | 24/0/0 → 23/1/0 → 23/1/0 |
+| **27 vs ultralisks** | **0.222 / 20.4** [0.213–0.231 / 19.7–21.2] | **0.073 / 7.1** | **0.106 / 10.7** [0.100–0.113 / 10.1–11.2] | 0/24/0 all arms |
+| 28 vs immortals (B-192) | 0.205 / 17.4 | 0.280 / 23.3 | 0.269 / 22.3 | 6/18/0 → 24/0/0 → **24/0/0** |
+| 29 vs stalkers | 0.125 / 10.8 | 0.174 / 14.7 | 0.168 / 14.1 | 24/0/0 all arms |
+| 31 marauders vs stalkers | — | — | — | 20/4/0 → 15/9/0 → 16/8/0 |
+| 33 marines vs zealots | — | — | — | 24/0/0 → 10/13/1 → 15/6/3 |
+| 36a storm | — | — | — | 24/0/0 → 23/1/0 → **24/0/0** |
+
+On battle 27 seed 1, P1 switches **40** times (807 under H), never to a farther enemy, 35 of them while engaged; the
+median gap between a unit's switches is 66 ticks. B-192 stays fixed (28: 24 of 24). 36a seed 21 resolves. Battle 26
+seed 16 still loses, and seed 8 now loses instead (one colossus left): battle 26's miss is not churn alone (WP14 item 3).
+
+**What P1 does not fix.** Battle 27's engaged share rises only from 0.073 to 0.106, against `Solver`'s 0.222. The
+churn was half the story. In P1's seed-1 trace (ticks 100–130), the approaching zerglings walk a median 3.58 world
+units while closing only 0.98 on their (mostly stationary, engaged) target and sweeping 16° around it (ticks 130–160:
+3.92 walked, 0.49 closed, 55° swept); under S they walk 1.81 to close 0.78. At tick 120, 51 zerglings are
+"approaching" at a median 4.2 units from their target's centre under P1, against 18 at 2.5 under S, where 12 more
+stand "blocked", pressed against the front. Horizon's zerglings travel round the clump towards open arcs on its far
+side while the cleave kills them; `Solver`'s press in at the near side and take the first slot that opens. A second
+prototype (P2: the kept slot stored in the target's frame so a moving target does not invalidate it) changed nothing
+(seed 1: 680 switches alone, 38 with P1, engaged share no better); it is recorded as a negative result and not
+carried. WP14 item 2 traces and fixes this second cause.
+
+**P1 in the harness** (seeds 1–1,000, six families): `corridor`, `deep-queue`, `surround-moving`, `hold-line` and
+`wedge` are byte-identical to H, so the commitment rule does not touch the queue-completion loss (WP15 is a separate
+cause). `enemy-press` moves in 999 scenes: answers 496 → 494, hard failures 665 → 670, completions 229 → 236, but
+`rev_amp` 3,756 → 4,318 (+15 %) and `fo_move_over` 5,955 → 7,591. WP14 must read `enemy-press`'s T1 (M1, M1-hi)
+against S's bound before accepting D-H7a; a rise there is traced, not tolerated.
+
+**P1's other movements** (24 development seeds): misses of record 0 → 3 (`38a` seed 11, `38b` seed 11, `40` seed of
+record), all on bounds that WP9 set to Horizon's own measured range ("tightened to exact post-fix … range",
+Amendment 6 WP9 item 4): 38b's marines win with 9 left against a bound of 8, 38a's zerglings win with 6 left against
+7. Bounds fitted to one build are a test-set fit (owner, 2026-11-20); WP19 restates them from the claim.
+
+#### 11.3.2 B-241 on Horizon (the owner's hint), measured with WP-W2's own instruments
+
+Arms: **CS** = the branch binary with `pipeline: Solver` (proven identical to `main`'s `Solver` by the third review;
+its ramp-W figures below equal WP-W2's base `pb` exactly), **H** = Horizon, and WP-W2's candidate **pc** (`Solver` with
+the held-leg rule and D-A3, from `~/scratch/wall-clearance-w2/cmp/pc/`). Instruments: `wc_legs` (WP-W2's per-leg
+M-5b meter, `~/scratch/wall-clearance-w2/scripts/wc_legs.rs`, built on the Horizon tree with a `solver|horizon`
+argument), `route_trace`'s clearance meter (M-1 to M-4, H-W1 deepest, H-W2 deeper unit-ticks), WP-W2's `legs.py` and
+wall-clearance's `compare.py`. Showcase and showcase_effects, seeds `default` and 1 to 8, 3,000 ticks; crowd scenes
+seeds 1 to 8 (144 scenes). Output: `~/scratch/horizon-fix/out/b241/` (`legs-CS-H.md`, `cmp-CS-H.md`).
+
+| Figure | CS (`Solver`) | **H (Horizon)** | pc (WP-W2 on `Solver`) | WP-W2 target / hard check |
+|---|---:|---:|---:|---|
+| M-5b longest held cutting walk leg, showcases (18 runs) | 122 | **151** | 8 | ≤ 19 |
+| Held legs over 19 ticks, showcases | 27 | **27** | 0 | 0 |
+| M-5b longest held leg, crowd scenes | 110 | **89** | 19 | ≤ 19 |
+| Held legs over 19 ticks, crowd scenes | 367 | **451** | 0 | 0 |
+| M-3 reversals, ramp W channel, nine seeds (`showcase`) | 9 | **9** | 0 | the rhino-13 reversal gone |
+| M-1 / M-4, ramp W channel (`showcase`) | 333 / 235.4 | **504 / 279.1** | 366 / 246.3 | not worse |
+| M-1 / M-2 / M-3 / M-4, whole map (`showcase`) | 3,844 / 10,537 / 259 / 3,309 | **935 / 4,509 / 9 / 492** | 2,784 / 9,454 / 91 / 1,865 | not worse |
+| H-W1 deepest unit-tick | ≤ 2.1 × 10⁻⁶ | **≤ 9.4 × 10⁻¹⁰** | ≤ 5.1 × 10⁻⁶ | ≤ 2.4 × 10⁻⁵ |
+| H-W2 deeper unit-ticks, nine seeds, both scenarios | 2 | **0** | 1 | ≤ base |
+
+**Answer to the owner's hint: no, Horizon does not fix the wall-clearance bug.** Horizon removes most wall contact in
+crowds (whole-map wall ticks −76 %, reversals 259 → 9, the central block 3,268 → 232) and never presses a body into a
+wall (H-W1, H-W2). But B-241 itself, a unit holding a route leg that cuts a wall corner, is unchanged or worse: the
+longest held cutting leg is 151 ticks (122 under `Solver`), 27 legs on the showcases still exceed 19 ticks, the crowd
+scenes have more of them (451 against 367), the ramp-W reversal count stays 9, and ramp W's wall contact rises.
+Horizon's `unwrap_horizon_walk_leg` acts only on a leg's first disc test near walls and never refuses a held leg that a
+crowd pushed off its line. WP-W2's two rules address exactly that and reach the target (8 and 0) on `Solver`. Also
+measured: the `showcase` battle's outcome differs on eight of the nine seeds (player 1 wins six under CS and none
+under H; player 0 wins six under H; time-outs move from three seeds to three others); WP20 reports it with the
+showcase battle's claim, if any.
+
+So the two are complementary: Horizon fixes crowd-on-wall contact, WP-W2 fixes held legs. WP16 carries WP-W2's
+mechanism onto Horizon.
+
+### 11.4 Decision on D-A3 and the held-leg rule
+
+- **D-A3** (WP-W2 Amendment 3: a route starting inside the first corner's rounding circle leaves along its own
+  tangent) is a route-emission rule in `sim_map` (`navmesh/funnel.rs`). It reads no pipeline, has no constant, and is
+  proved on constructed geometry (A3.5). It applies to Horizon unchanged: any re-search that starts in a corner's
+  margin, which Horizon's crowd also produces, otherwise gets the radial first leg. **Port it** (WP16 step 1).
+- **The held-leg rule** (WP-W2 D-2 items 1–2: `probe_permits` instead of `permits_segment` in `route_is_usable`'s
+  first-leg test and in `propose_step`'s refusal) is what moves M-5b. On `Solver` it stopped on own-step zig-zags after
+  re-plans (B-260 on the W2 branch, Q0154 (a)); a diagnosis agent is on that now (`w2-a9-plan` / `w2-diag`). Horizon's
+  `propose_step` already applies `probe_permits` when the route has one leg left, so on Horizon the rule is a
+  narrower change. **Port it as a measured step** (WP16 step 2), after the diagnosis agent reports, with WP-W2's own
+  acceptance (M-5b ≤ 19 per held leg; H-W1, H-W2; the split zig-zag guards of Q0154 (a), now run under Horizon) and
+  stop rule S-H5.
+
+### 11.5 Recommendation on WP-W2 (the orchestrator decides)
+
+**Pause WP-W2 on `Solver` after its diagnosis round reports; do not supersede it yet; port its mechanism to Horizon in
+WP16.**
+- Do not stop the diagnosis agent now (it is running, and its finding about re-plan jitter is needed by WP16 either
+  way).
+- Do not start another `Solver` build round for WP-W2 while Q0159 is open: if Horizon ships, a `Solver`-only fix to
+  route following would be measured and merged for a pipeline that is about to stop being the default.
+- D-A3 is independent of either pipeline. If the orchestrator wants it on `main` sooner, it can be extracted from
+  `e9b35ad1`/`25b3f1cc` (the `funnel.rs` part, its tests and the `contour_route_checksum` re-pin) as its own small
+  package on `main`; WP16 then only re-measures it under Horizon.
+- If the owner answers Q0159 (b) (keep `Solver`), WP-W2 resumes on `Solver` as planned and WP16 step 2 is dropped.
+- WP-W3 (B-242) waits for the same answer; its seed set HE stays reserved to it.
+
+Side finding: the W2 branch's `8e4a6e5e` files bug **B-260**, but `main` now uses numbers up to B-262; WP-W2's records
+must renumber it at its merge (next free on `main`: B-263; this amendment takes B-263 below).
+
+### 11.6 Work packages
+
+Order is binding: WP13 first, so that every later measurement is taken on the merged tree. One building agent at a
+time on `horizon-fix` (charter §4.3); WP17 may run beside WP15 only in a separate worktree, since they touch different
+files. Sizes: XS < ½ day, S ≈ 1 day, M ≈ 2–3 days.
+
+#### WP13 — Merge `main` (`f7394bb2` or newer), schema 70 (M)
+
+**Files:** `crates/sim_core/src/checksum.rs`, `crates/sim_core/src/checksum/encoding.rs`,
+`crates/sim_core/tests/checksum_state_tests.rs`, `crates/sim_core/tests/fixtures/golden_replay.ron`,
+`golden_replay_orders.ron`, `crates/sim_fixtures/tests/fixture_tests.rs` (`DEFAULT_SANDBOX_CHECKSUM`), `DESIGN.md`,
+`docs/plans/README.md`, `crates/sim_core/tests/fixtures/matchup_matrix.ron` (only if a bound must be restated).
+
+1. `git merge origin/main` (never chained with a gate in one command; inspect the conflicts first). A trial merge on
+   2026-11-30 conflicts in **seven** files: the five the review named (`checksum.rs`, `checksum/encoding.rs`, both
+   goldens, `fixture_tests.rs`), plus `DESIGN.md` and `docs/plans/README.md`.
+2. **Schema 70.** `main`'s WP8d took 69 (bounce chains). Horizon's `MovementMemory::side_pref` encoding becomes 70;
+   the schema comment states both additions (69: bounce chains; 70: `side_pref`). `checksum_state_tests.rs` asserts
+   70.
+3. **Semantic checks the textual merge cannot show.** `main` changed the funnel (`B-255`, `B-259`: the one-triangle
+   shortcut is now held to the segment predicate) and `navmesh/search.rs`, the file in which WP10 added the
+   `MAX_BOX_PRECHECK_SPAN` guard in `segment_is_passable`. The implementer reads both diffs together and states in
+   the commit that the guard still only skips the rectangle pre-check (the `segment_clear` test still runs) on every
+   path through the merged function; `wall_contact_tests.rs` and the funnel/arc tests must pass unchanged.
+4. **Goldens re-recorded once on the merged tree**, then verified bit-identical on four builds: native debug, native
+   release, `wasm32-wasip1` debug and release, plus `cargo check -p sim_types -p sim_map -p sim_core --target
+   wasm32-unknown-unknown`. The first differing checkpoint of each golden, old against new, is traced and named in
+   the commit (expected: the first tick at which a `Horizon` movement or a `main` funnel change moves a body; a first
+   difference inside an unrelated system is a stop, S-H1).
+5. **Re-measure on the merged tree** (development seeds, arms S = `main` `Solver`, H = merged branch): the whole
+   matrix (main's funnel WP6 moved routes for every battle), with battles **16b** (main's glaive restatement, made
+   under `Solver`) and **34** called out; both clashes; the harness families. Any battle whose expectation now
+   misses under H is traced and restated from its claim (charter §8), never by widening to the measured range.
+6. `cargo gate package` on the merged tree; the stamp is reported.
+
+**Acceptance:** goldens green on four builds; 16b and 34 hold or are restated with a trace; package gate green.
+
+#### WP14 — Target commitment and the large-target approach (M; the blocker)
+
+**Files:** `crates/sim_core/src/movement/frontier.rs`, `crates/sim_core/src/movement/locomotion.rs`
+(`apply_horizon_frontier`), `crates/sim_core/src/movement/tuning.rs`, `crates/sim_core/tests/horizon_battle_checks_tests.rs`,
+`crates/sim_core/tests/target_selection_tests.rs` (or a new `frontier_commitment_tests.rs`).
+
+**StarCraft II basis.** Liquipedia, *Automatic Targeting* (wikitext read 2026-11-05, quoted in
+`docs/evidence/2026-11-05-sc2-deviation-fixes.md` §4.1): "Once a target is chosen, it will remain the target until it
+ceases being a valid target …, leaves the weapon range or a higher-priority target enters the weapon range"; the
+closest-candidate tie-break applies "only if it lost its previous target". The project's B-9 rule
+(`target_acquisition.rs` module doc, item 3) implements this. Horizon's spill-over (B-192's fix) is a recorded
+deviation that lets an out-of-reach chaser leave a target whose ring is full; SC2 has no explicit rule for it (no
+source here states one). D-H7a narrows the deviation to that case, so that everywhere else the unit behaves as SC2's
+keep-target rule says.
+
+1. **D-H7a — commit while the ring is open.** An `AttackOrigin::Acquired` chaser keeps its current target while the
+   frontier finds an admissible open angle on that target's engagement ring (`EvalKind::Open`). Spill-over candidates
+   are collected and scored only when the current target evaluates to `EvalKind::Standby`.
+   - **D-H7b — spill only to an open ring.** A spill-over candidate replaces the current target only if it is `Open`;
+     a `Standby` candidate never replaces a `Standby` current target (today the two are compared by score, which can
+     move a queued unit between two full rings).
+   - Both are conditions on states the frontier already computes; no constant is added, and
+     `FRONTIER_STICKINESS_BONUS` keeps its present role (choosing among angles and among open spill candidates).
+   - `Explicit` orders are unchanged (S14). Phase 4's B-9 rule and Amendment 1's cooperation are unchanged.
+   - Cost: fewer spill evaluations than today; measured in WP20 (C-0).
+   - Red-first tests: (i) a chaser whose current target has one open angle and whose neighbour enemy scores lower by
+     more than the stickiness keeps its target (red on `3cc363b0`); (ii) a chaser whose target's ring is full spills to
+     an open neighbour (B-192; green before and after); (iii) a chaser between two full rings stands at its current
+     target's standby point and keeps its target (D-H7b; red if today's score comparison switches it).
+2. **Trace and fix the large-target approach (the second cause of §11.3.1).** With D-H7a in, trace battle 27 seed 1
+   and battle 26 seeds 8 and 16 per zergling: the frontier's decision each tick (`Straight`, `Gap` with the chosen
+   angle and its distance from the bearing, `Stand`), the chord-occlusion count, and the open-arc list of the
+   current target. Instrument as unhashed diagnostic output, as WP-W2 Amendment 6 item 1 did. The question to answer
+   is why approaching zerglings walk round the clump instead of taking the nearest slot that opens. Candidate
+   mechanisms to test, in this order, each a stated rule rather than a weight:
+   - (h1) chord occlusion counts *engaged allies standing on the target's ring* as blockers of the near-side chord, so
+     every near slot reads occluded and the far arc wins (the score should count bodies between the unit and the ring,
+     not bodies on it);
+   - (h2) the arc search scores the ring endpoint by straight chord plus half the swept arc, so a far arc behind a clump
+     of other large targets is under-costed (the cost should be the walk round the obstacles the unit must pass, which
+     the frontier already knows as occupied intervals);
+   - (h3) the unit gives up a near slot that opens because its kept slot elsewhere carries the kept-slot bonus.
+   The fix is the located mechanism. If the trace shows that the gap comes from the owner's contact rules themselves
+   (zerglings no longer compress into one another, F-2′ 4 % against `Solver`'s 18 %, so fewer fit at the front),
+   that part is not a bug: it is recorded with its figures as a consequence of Q0155/Q0152's rules and the guard bar
+   below is restated by the orchestrator in a short amendment, never by the implementer.
+3. **Battle 26 seeds 8 and 16, battle 36a seed 21.** Traced after items 1–2; each ends as fixed, or as a recorded
+   close-battle result (charter §8: a close battle whose winner flips because of better movement is restated, not a
+   bug).
+
+**Acceptance (development seeds; registered now, before any build):**
+- battle 27, zerglings: switches per run not above `Solver`'s 95 % upper bound; engaged share and strikes per 1,000
+  unit-ticks not below `Solver`'s 95 % lower bound (today 0.213 and 19.7), unless item 2 records the contact-rule
+  residual as above;
+- battle 26, zerglings: engaged share and strikes not below `Solver`'s lower bound (0.304, 25.7), and 24 of 24 wins
+  (the Q0149/Q0152 claim), or each loss traced and restated with the owner if it is the claim that is wrong;
+- battle 28: 24 of 24 zergling wins (B-192 stays fixed); battle 29 unchanged in winner;
+- no other matrix battle's zergling or zealot target switches above twice `Solver`'s per run without a trace;
+- every Stage A check of Amendment 6 still holds (T1 everywhere, H-S1 = 0, H-S2 = 0, H-S3, F-1′/F-2′, `deep-queue`
+  answers, battles 31 and 38a/38b).
+
+#### WP15 — Queue completion in single-file queues (M; fix or recorded decision)
+
+**Files:** `crates/sim_core/src/movement/frontier.rs` (`standby_target_eval`, `compute_open_engagement_arcs`),
+`tuning.rs`, `crates/sim_core/tests/horizon_battle_checks_tests.rs`.
+
+**Located cause (review §3.3, confirmed by reading the code).** `standby_target_eval` returns `stand_now: true`
+whenever the target's ring has no admissible open angle, and `apply_horizon_frontier` then zeroes the velocity: the unit
+stands **where it is**, however far from weapon range. For a ranged attacker the engagement region is the whole band
+inside weapon range, not the ring at its outer edge; in a one-cell corridor the ring's only open arc is taken by the
+first attacker, so every attacker behind it stands, although the next several could step forward and fire over the
+first (corridor ranges 4–6 against body diameters near 1). `Solver`'s ring aim lets them walk on until they are in
+range. PRE's `stand_now: true` and `3cc363b0`'s are identical, so this is not a merge regression; `469b4443`'s attempt
+(`touching_standing_blocker_ahead`) failed because it let rear ranks walk full speed into the rank ahead, which
+contact then pushed back (T1 zig-zag).
+
+**Rule (D-H7c): a full ring stops a ranged unit only where it would touch the unit ahead.** When a ranged chaser's
+target ring is full and the unit is outside weapon range, it keeps walking its own approach line toward the target,
+with its step limited to the free distance to the nearest body ahead on that line (the gap minus contact slack), and
+stands once that gap is zero or once it is inside weapon range. This is car-following, not pushing: the proposal never
+enters the body ahead, so contact has nothing to push back, which is what broke `469b4443`. Melee units keep today's
+stand (their engagement region is the ring).
+
+**Acceptance:** `corridor` attackers in their slot ≥ `Solver`'s 95 % lower bound (S 1,636 of 1,803 on seeds 1–1,000),
+`deep-queue` likewise (S 3,525 of 3,809); `corridor` and `deep-queue` T1 (M1, M1-hi) stay 0.00 / 0.00; `deep-queue`
+`fo_move_max` and known answers not worse than `3cc363b0`; every other family not worse.
+
+**Fallback (stop rule S-H4).** If D-H7c cannot meet T1 and completion together, the package stops, `3cc363b0`'s stand is
+kept, and the completion loss is recorded in `DESIGN.md` §4 as bug **B-263** ("Horizon: ranged attackers queued
+behind a full engagement ring stand out of range in single-file queues", with the figures) with an owner question
+drafted for the orchestrator. Charter §8 counts "units stalling instead of engaging reachable targets" as a bug, so it
+is never recorded as a deviation without the owner.
+
+#### WP16 — B-241 on Horizon: port D-A3, then the held-leg rule (S + M)
+
+**Files:** step 1: `crates/sim_map/src/navmesh/funnel.rs`, `crates/sim_map/tests/funnel_tests.rs`, the route-checksum
+pins (`contour_route_checksum`, `PATH_GOLDEN`); step 2: `crates/sim_core/src/movement/locomotion.rs`
+(`route_is_usable`, `propose_step`), `crates/sim_core/tests/route_following_tests.rs`,
+`crates/sim_core/tests/solver_pipeline_tests.rs`, `collision_and_immobility_tests.rs`.
+
+1. **D-A3, as specified in `2026-12-03-movement-work-on-solver` Amendment 3 (§A3.3) on branch `wall-clearance-w2`**,
+   re-applied (not cherry-picked: `main`'s funnel WP6 moved the code) with its four red-first tests (A3.5), the
+   departure flag of Amendment 6 item 1 if WP-W2's split guards are used, and the route pins re-recorded. Its
+   acceptance is WP-W2's A3.5/A3.6 rows. If the orchestrator lands D-A3 on `main` first (§11.5), this step is only the
+   re-measurement.
+2. **The held-leg rule** (WP-W2 D-2 items 1–2), only after the WP-W2 diagnosis agent reports, and incorporating its
+   finding if it names a cause in route following rather than in `Solver`'s steering.
+   **Acceptance (WP-W2's, read under Horizon):** M-5b no held cutting walk leg longer than 19 ticks on the nine
+   showcase seeds of both scenarios and the crowd scenes 1–8; the rhino-13 ramp-W reversal gone; H-W1 ≤ 2.4 × 10⁻⁵;
+   H-W2 ≤ base (base = Horizon at the end of WP15); the two split zig-zag guards under Q0154 (a) green for the
+   acted-on set (run under Horizon); the 1,000-scene T1 not worse; whole-map M-1 to M-4 not worse beyond noise.
+3. **Stop rule S-H5.** If step 2 fails a hard check, it is reverted, the step-1 result stands, and B-241 stays open on
+   Horizon with WP16's figures. It does not block WP20 (B-241 was open before this amendment).
+
+#### WP17 — Charter remnants (S)
+
+**Files:** `solver/horizon_primitives.rs`, `solver/horizon_pass.rs`, `frontier.rs`, `horizon.rs`, `locomotion.rs`,
+`tuning.rs`, `tests/collision_and_immobility_tests.rs`, `DESIGN.md` §4 (assist deviation).
+
+1. **Errors (§1.1, C12).** `place_committed`: the `let Ok(step) = walk.step() else { … continue }` and the
+   `walk.step().ok() != Some(step)` comparison both report through `MovementInvariant::Arithmetic { operation:
+   "horizon committed walk", .. }` (WP11 item 1 named it). `record_initial_enemy_holds`: `if let Ok(taken) =
+   checked_vec_sub(..)` becomes a propagated error (`"horizon enemy hold record"`). A unit test per site injects an
+   unrepresentable step and asserts the diagnostic.
+2. **Inline tuned numbers → `tuning.rs`, each documented by mechanism.** `horizon_pass.rs`: the Jacobi damping
+   `(95 * c).max(100)` and `125`; `mover_top_speed / 10` and `ONE / 64` in the lateral parting; `* 4 / 5` of
+   `moving_overlap_permille`; the `ONE / 8` top-speed default; the `/ 64` excess step. `frontier.rs`
+   `spillover_dist_cap`: `(s + 1/4) · 5/3 + r_eng + 5` — derive it from the score's lower bound
+   (`FRONTIER_DIRECT_DIST_WEIGHT` = 3/5 is the 5/3; the `1/4` and `5` must be named as what they bound) and the
+   leash's `+ 3`. Exact arithmetic must not change (worlds byte-identical; asserted by the goldens).
+3. **WP9 lone-idle values.** The built values differ from Amendment 6: radius plan 3/4 of r, built 1; half-angle plan
+   30°, built 70° (`12_743`); shell plan 1.5, built 2. This amendment **adopts the built values** (they are what
+   Stage A measured; changing them now would move worlds for no defect) and records the difference here. The
+   no-op ratio `HORIZON_IDLE_PART_RADIUS_NUM / _DEN` (1/1) is deleted.
+4. **Constants documented by mechanism, not battle.** Every `tuning.rs` doc that names a battle as its reason
+   (`HORIZON_CONCAVE_FOCUS_SPAN` "Battle 31", `HORIZON_ASSIST_CLEAR_MARGIN` "deep-queue, 40", the `WP9`
+   firing-line pair, and any other) is rewritten to say what geometric situation the value separates and why that
+   value; the battle may follow as an example. Owner rule 2026-11-20 (no test-set fitting).
+5. **`engaged_ally_assist_goal`.** An unengaged attack-moving unit walks to a nearby engaged ally's target when the
+   allies' targets lie within 3.25 units: an assist response beyond its own scan range. No StarCraft II rule found by
+   this project says an attack-moving unit does this (5.0.14's alert is for idle units hit nearby, which
+   `alert_idle_allies` already models). So: either remove it (first, measure whether D-H7a/WP14 makes it unnecessary
+   for battle 31 and S01), or keep it as a **recorded deviation that allows more** (charter §8), listed in `DESIGN.md`
+   §4's deviation notes with its trigger and figures. The orchestrator records which in a short note before WP20.
+6. **The three new `#[expect(clippy::too_many_arguments)]`** (`horizon.rs` twice, `locomotion.rs` once on
+   `engaged_ally_assist_goal`) are replaced by small parameter structs (the split-borrow reason is met by passing
+   `&SimMap`, `&mut Pathfinder` and a borrowed `MovementTables` view). The other four pre-existing ones in Horizon
+   modules are reported in the commit; replacing them is optional.
+7. **Test doc/assert mismatch.** `test_higher_priority_melee_slides_around_engaged_ranged_ally`: its doc says axial
+   drift `< 0.25`, it asserts `<= r_melee`. Assert what the doc promises if it holds on every tick; otherwise correct
+   the doc to the asserted bound and state why `r_melee` is the right one.
+
+**Acceptance:** worlds byte-identical to the tree before WP17 except where item 5 removes the assist (then that
+change is measured like WP14); clippy, C3, C10–C14 green.
+
+#### WP18 — Guards (S)
+
+**File:** `crates/sim_core/tests/horizon_battle_checks_tests.rs`.
+1. **Zergling engagement against `Solver`**, battles 26 and 27, the 24 development seeds: engaged share and strikes per
+   1,000 unit-ticks of the zerglings under Horizon not below `Solver`'s per-seed mean minus its 95 % bootstrap
+   half-width, computed in the test from both pipelines' runs (so a later change to `Solver` cannot silently move
+   the bar). Target switches per run of the zerglings in 27 not above `Solver`'s upper bound. If WP14 item 2 records a
+   contact-rule residual, the bound is the orchestrator's restated one.
+2. **The general time-out guard** (WP11 item 4c, still unwritten): on the 24 development seeds, no matrix battle times
+   out under Horizon on a seed where `Solver` resolves it. Battle 33's seed-18 photo finish, if it persists, is the
+   only allowed exception, named in the test with its trace (`out/trace-H-33_24_marines_vs_12_zealots-18.log` in the
+   third review: both sides engaged at tick 500).
+3. Unit-level guards from WP14's red-first tests stay in `frontier.rs`'s test module.
+Runtime: both guards replay 2 × 48 runs; if that exceeds the gate's budget for its tier, they are placed in the
+`full` tier of `crates/gate/suites.ron`, never `#[ignore]`d.
+
+#### WP19 — Records (XS)
+
+- `matchup_matrix.ron`: battle 28's comment says "B-192 fixed"; B-193 stays open (it said both). Battles 38a/38b and
+  any bound WP9 set to a measured range are restated from their claims. Battle 31's split (`Solver` 20/4, Horizon
+  15/9 on `3cc363b0`): restated as a close-battle shift from movement (charter §8, owner rule 2026-11-24), with the
+  final figure from WP20.
+- `DESIGN.md` §4: B-241 with §11.3.2's figures and WP16's outcome; B-263 if WP15 falls back; the assist deviation if
+  kept; battle 26 seed 16 / 36a seed 21 as WP14 traced them.
+- Evidence `docs/evidence/2026-11-28-unified-crowd-horizon.md`: a section for Amendment 7 (churn traces, P1/P2,
+  B-241 table, WP13–WP16 results, the seed sets of §11.7 and their single runs).
+- Q0153's resolution gains a line: "Reopened in effect by the owner's request of 2026-11-30; see plan Amendment 7".
+- `docs/plans/README.md`: the plan row stays `Active` and names Amendment 7.
+
+#### WP20 — Verification and review (M)
+
+1. **Stage A (development):** Amendment 6's Stage A list in full (harness 1–1,000 with `--permute 7`, matrix 24 seeds,
+   clashes 5 seeds, C-0 callgrind on all 11 rows ≥ 55 projected, CS = S identity) plus WP14–WP16's acceptance and
+   WP18's guards. Stage B and C do not start until every Stage A item passes.
+2. **Stage B (acceptance) and Stage C (held-out)** on the sets of §11.7, each run once, arms S and H; no tuning from
+   them. A contradiction of a development direction in either is a stop (S-H6).
+3. Goldens on four builds; `cargo gate package` on the final tree (merged with the newest `main` again if `main` moved;
+   a schema bump by `main` after WP13 takes the next number).
+4. A fourth review by an agent that did not build any package, re-running the third review's table and this
+   amendment's acceptance rows.
+
+### 11.7 Fresh seed sets (registered now, before any build)
+
+Checked unused with `git grep` over `docs/` on `main` `f7394bb2`, `wall-clearance-w2` `8e4a6e5e`, `w2-a9-plan`, and
+`origin/unified-crowd-horizon` `3cc363b0` (Amendment 8 of the movement-on-solver plan: the open branches are checked
+too). Matrix seeds are the tool's non-record seeds by ordinal; `--seed n` plays the (n − 3)th, as Amendment 6's
+`--seed 96` = 93rd shows.
+
+| Set | Harness (13 families + mirror) | Matrix (every battle) | Clashes (`pulse_bot`, `razor_mantis`) | Showcases (both scenarios), crowd scenes (WP16) |
+|---|---|---|---|---|
+| **HZ-A** (acceptance, Stage B) | 600,001–601,000 | 189th–212th (`--seed 192` … `--seed 215`) | 301–305 | showcases 1,073–1,096; crowd 1,121–1,128 |
+| **HZ-H** (held-out, Stage C) | 9,400,001–9,401,000 | 213th–236th (`--seed 216` … `--seed 239`) | 401–405 | showcases 1,097–1,120; crowd 1,129–1,136 |
+
+- **Never played by this branch again:** Amendment 6's Stage B/C sets (400,001–401,000; 9,300,001–9,301,000; matrix
+  93rd–140th; clashes 101–105 and 201–205), HA to HE, the Gated and collision-classes sets, and 500,001–500,016.
+- **Owed to WP-W2/WP-W3:** Horizon's Stage B and C played HB's matrix column (already withdrawn and replaced by HE,
+  movement-on-solver Amendment 8) and **HC's matrix column** (117th–140th, `--seed 120..143`), which WP-W2 still holds
+  as its held-out set. WP-W2 has not read Horizon's tables; if WP-W2 resumes on `Solver` (Q0159 (b)), the orchestrator
+  decides whether HC's matrix column is replaced as HB's was. Recorded here so it is not missed.
+- **Development** stays as Amendment 6's Stage A. Only development seeds may be used for design and tracing.
+
+### 11.8 Owner question to file (Q0159, drafted; the orchestrator files it on `main`)
+
+> **Q0159: When the fixed Horizon passes its review, does it replace `Solver` as the shipped movement?**
+> - Blocking: no. Default until answered: **(a)**.
+> - (a) Yes: Horizon merges as the shipped pipeline, `Solver` stays selectable in the catalog; WP-W2's route rules
+>   are carried onto Horizon (plan `2026-11-28-unified-crowd-horizon` Amendment 7, WP16), and WP-W2/WP-W3 on `Solver`
+>   pause.
+> - (b) No: Horizon merges latent (`pipeline: Solver` stays shipped), and WP-W2/WP-W3 resume on `Solver`.
+> - (c) Something else.
+> - Background: §11.3's figures; Horizon clears most crowd-contact rules `Solver` fails (H-S2 0, H-S3 −88 %, friend
+>   overlap a tenth), costs 0.45–3.3× `Solver`'s instructions per tick (all rows ≥ 55 projected), and does not by itself
+>   fix B-241.
+
+### 11.9 Stop rules (fixed in advance)
+
+- **S-H1.** A golden's first difference after WP13 lies in a system neither `main` nor Horizon changed: stop and trace.
+- **S-H2.** WP14's D-H7a/b breaks B-192 (battle 28 below 24 of 24 on development seeds) or a T1 figure: stop; no
+  weight is retuned to compensate. One amendment by the orchestrator is allowed.
+- **S-H3.** WP14 item 2 finds no mechanism (the trace explains less than half of the engaged-share gap): stop with the
+  traces; the orchestrator decides between a restated bar (with the owner if a claim changes) and a further package.
+- **S-H4.** WP15's fallback, above.
+- **S-H5.** WP16 step 2 fails a hard check: revert step 2 only.
+- **S-H6.** Stage B or C contradicts a development direction: stop before merging; report.
+- **S-H7.** Any change to `Solver`'s behaviour (CS ≠ S): stop; Horizon work must leave `Solver` byte-identical.
+
+### 11.10 Risks
+
+| Risk | Mitigation |
+|---|---|
+| The large-target approach gap (§11.3.1, second cause) is the contact rules' own consequence and cannot reach `Solver`'s engaged share | WP14 item 2 separates it by trace; S-H3; the bar is restated by the orchestrator, not the implementer |
+| `main` keeps moving (77 commits since `d828222e`) and another schema bump lands | WP13 first; WP20 re-merges and takes the next number |
+| D-H7c reintroduces corridor zig-zags | car-following never proposes into a body; S-H4 fallback |
+| Porting the held-leg rule brings WP-W2's re-plan jitter to Horizon | it waits for the diagnosis agent; S-H5 |
+| Fitted bounds (38a/38b) hide real movement changes | restated from claims in WP19 |
+
+### 11.11 Out of scope (recorded, charter §8)
+
+- New crowd-contact mechanisms; the owner's contact rules (Q0152, Q0155) stand as they are.
+- B-193 (enemy pushes) beyond Amendment 6's reduction; it stays open.
+- `Solver` itself (S-H7).
+- The showcase battle's winner flip under Horizon is reported in WP20, not fixed, unless a claim on it exists.
