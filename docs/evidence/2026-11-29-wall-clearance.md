@@ -579,7 +579,7 @@ fallback (the terrain rule with unseen structure cells read as open) is not need
   draft's corpus. Its draws were then given fixed widths (charter check C25, B-140), which re-drew the corpus: there
   `main`'s first-leg rule (`permits_segment`) refuses 32 of 541 first legs, and D-K none. Four routes are still refused
   by **later** legs, which D-K does not touch, under every knowledge (35 to 49 points each, one from a wedged start; e.g.
-  (44.4866, 22.4956) → (17.4828, 35.9049), radius 0.7464, leg (41.5, 17.875) → (41.75, 23.25)). Filed as **B-265** and
+  (44.4866, 22.4956) → (17.4828, 35.9049), radius 0.7464, leg (41.5, 17.875) → (41.75, 23.25)). Filed as **B-267** and
   pinned in the test by exact start and goal.
 - `a_seen_structure_refuses_the_leg_and_the_route_goes_round_it`: green on both (the guard of D-K's other side: once
   the whole structure is known the route goes round it and the centre never enters its shape).
