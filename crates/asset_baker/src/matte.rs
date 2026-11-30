@@ -9,7 +9,9 @@
 //!   (D-3), with the refusals R-1 (`KeyMismatch`) and R-2 (`BackdropNotUniform`).
 //! - [`alpha`]: each frame's alpha: the linear ramp above the noise floor (D-4, D-5), the
 //!   topology that may only add opacity (D-6), and the refusals R-3 to R-5.
-//! - [`refine`]: unmixing, band-limited despill and edge padding (D-7).
+//! - [`refine`] and [`rim`]: the edge refinement of Amendment 2 (rim pixels fitted as mixes of
+//!   a nearby donor and the key, alpha lowered where the fit is accepted, colour unmixed in
+//!   encoded sRGB values, key-ward chroma limited to the donor's) and the edge padding (D-7).
 //! - [`record`]: [`StateMatte`], what provenance keeps of a state's matte (D-10), and the reader
 //!   of the branch's format-2 records.
 //! - [`key_clip`] runs the whole matte on one clip's kept frames.
@@ -26,8 +28,10 @@
 //! - **Per-clip constants.** The key `K`, the noise `n` and the ramp `t₀`, `t₁` are measured
 //!   once per clip, so a pixel whose colour does not change has the same alpha in every frame
 //!   (D-8); no temporal filter runs.
-//! - **Opacity is never taken away.** A pixel at least `t₁` from the key is opaque, whatever
-//!   its darkness, position or connectivity (D-6; the fix of review finding F-1).
+//! - **Opacity is never taken away by topology.** A pixel at least `t₁` from the key is opaque,
+//!   whatever its darkness, position or connectivity (D-6; the fix of review finding F-1),
+//!   outside the rim; on the rim it is opaque unless an accepted foreground fit shows it is a
+//!   mix with the key (Amendment 2, A2.6).
 //! - **Host-independent.** Only IEEE-exact `f32` operations (`+ − × ÷ sqrt`) in a fixed order,
 //!   integer arithmetic and the checked-in tables of `canonical_decode::colour` run here, so a
 //!   clip gives the same bytes on every host.
@@ -39,18 +43,21 @@ mod grid;
 pub mod measure;
 pub mod record;
 pub mod refine;
+pub mod rim;
 pub mod spec;
 
 pub use measure::KeyMeasurement;
 pub use record::{LegacyMatteOutcome, LegacyMatteRecord, OpaqueReason, StateMatte};
+pub use rim::{RimCase, RimCounts};
 pub use spec::{ClipMatte, KeySpec, MatteSpec};
 
 use image::RgbaImage;
 
 /// Version of the matte algorithm. It is part of every keyed state's
 /// [`MatteSpec::clip_sha256`], so a change of the algorithm changes the recorded hash and
-/// `rebake --changed-only` re-bakes the atlas (D-10). Version 1 was the branch's matte.
-pub const MATTE_ALGORITHM_VERSION: u32 = 2;
+/// `rebake --changed-only` re-bakes the atlas (D-10). Version 1 was the branch's matte,
+/// version 2 WP-M2's, version 3 adds the edge refinement of Amendment 2 (WP-M2b).
+pub const MATTE_ALGORITHM_VERSION: u32 = 3;
 
 /// Thousandths in a whole: the unit of every `_permille` value.
 pub const PER_MILLE: u32 = 1000;
@@ -232,8 +239,13 @@ pub struct KeyedClip {
     pub frames: Vec<RgbaImage>,
     /// The clip's measured key and noise (D-3).
     pub measurement: KeyMeasurement,
-    /// Opaque pixels (alpha 255) per mille of all pixels of all frames, rounded down.
+    /// Opaque pixels (alpha 255) of the stored frames, after the rim's refinement, per mille
+    /// of all pixels of all frames, rounded down (Amendment 2, A2.5: R-5 judges `α₆`, the record
+    /// counts what the atlas stores).
     pub coverage_permille: u32,
+    /// The rim pixels of all frames by case (Amendment 2, A2.5): diagnostics for the contact
+    /// sheet, not recorded in provenance.
+    pub rim: RimCounts,
 }
 
 /// Keys one clip: measures its key on the border of `frames` (D-3), pulls each frame's alpha
@@ -256,17 +268,18 @@ pub fn key_clip(
     let mut keyed = Vec::with_capacity(frames.len());
     let mut opaque = 0_u64;
     let mut total = 0_u64;
+    let mut rim = RimCounts::default();
     for (index, frame) in frames.iter().enumerate() {
         let matte = alpha::frame_alpha(frame, &measurement, spec, &mut scratch, (clip, index))?;
-        opaque += matte.opaque_px;
+        let (refined, counts) =
+            refine::refine_frame(frame, &matte, &measurement, spec, &mut scratch);
+        opaque += refined
+            .pixels()
+            .map(|p| u64::from(p[3] == u8::MAX))
+            .sum::<u64>();
         total += u64::from(frame.width()) * u64::from(frame.height());
-        keyed.push(refine::refine_frame(
-            frame,
-            &matte,
-            &measurement,
-            spec,
-            &mut scratch,
-        ));
+        rim.merge(counts);
+        keyed.push(refined);
     }
     let coverage_permille =
         u32::try_from(opaque * u64::from(PER_MILLE) / total.max(1)).unwrap_or(u32::MAX);
@@ -274,7 +287,26 @@ pub fn key_clip(
         frames: keyed,
         measurement,
         coverage_permille,
+        rim,
     })
+}
+
+/// One frame keyed with the clip's `measurement`, and the rim case of each of its pixels in
+/// scan order (Amendment 2, A2.5): what [`key_clip`] does to that frame, exposed for the tests
+/// and the contact sheet that locate the cases.
+///
+/// # Errors
+/// The refusals R-3 to R-5 of the frame.
+pub fn key_frame_with_cases(
+    frame: &RgbaImage,
+    measurement: &KeyMeasurement,
+    spec: &MatteSpec,
+    at: (&str, usize),
+) -> Result<(RgbaImage, Vec<RimCase>), MatteError> {
+    let mut scratch = alpha::FrameScratch::default();
+    let matte = alpha::frame_alpha(frame, measurement, spec, &mut scratch, at)?;
+    let (refined, _) = refine::refine_frame(frame, &matte, measurement, spec, &mut scratch);
+    Ok((refined, std::mem::take(&mut scratch.cases)))
 }
 
 /// A spec with the plan's §3.3 numbers, for the synthetic unit tests (the shipped spec lives
@@ -368,18 +400,28 @@ mod tests {
         frame.get_pixel(x, y)[3]
     }
 
-    /// U-3. Under D-5 the ramp maps distance, not the mix fraction, to alpha, so the true `α`
-    /// and `F` of a straight mix cannot be recovered when `|F − K| > t₁` (As built, WP-M2).
-    /// What unmixing guarantees, and what is checked here, is that the stored pixel composited
-    /// over the key gives the observed colour back within 2/255, that a mix the ramp calls
-    /// backdrop lies within the noise floor, and that an unmixed pure foreground is exact.
-    #[test]
-    fn u3_straight_mixes_unmix_and_composite_back_to_the_observed_colour() {
-        let spec = test_spec();
-        let key = spec.key.srgb;
-        let m = key_measurement(&spec);
-        let near_separation = colour_at(key, [255, 255, 255], spec.separation_min + 0.005);
-        let foregrounds = [
+    /// `α·F + (1 − α)·K` in encoded sRGB values, rounded: the mix the decode's area scaler and
+    /// 4:2:0 chroma make (Amendment 2, A2.1 cause 3).
+    fn mix_encoded(foreground: [u8; 3], key: [u8; 3], alpha: f32) -> [u8; 3] {
+        [0, 1, 2].map(|c| {
+            (alpha * f32::from(foreground[c]) + (1.0 - alpha) * f32::from(key[c])).round() as u8
+        })
+    }
+
+    /// The first encoded mix from `key` toward `toward` whose distance to the key reaches
+    /// `target`.
+    fn encoded_colour_at(key: [u8; 3], toward: [u8; 3], target: f32) -> [u8; 3] {
+        (1..=1000)
+            .map(|step| mix_encoded(toward, key, step as f32 / 1000.0))
+            .find(|colour| distance(*colour, key) >= target)
+            .expect("the mix reaches the target distance")
+    }
+
+    /// U-3's and U-8's seven foregrounds: dark, light, saturated and near separation.
+    fn foregrounds(spec: &MatteSpec) -> [[u8; 3]; 7] {
+        let near_separation =
+            encoded_colour_at(spec.key.srgb, [255, 255, 255], spec.separation_min + 0.005);
+        [
             [16, 16, 16],
             [200, 200, 200],
             [0, 90, 255],
@@ -387,12 +429,26 @@ mod tests {
             [40, 200, 60],
             [130, 20, 200],
             near_separation,
-        ];
-        for foreground in foregrounds {
+        ]
+    }
+
+    /// U-3 (Amendment 1's form, with Amendment 2's encoded mixes): over seven foregrounds and 21
+    /// mix fractions, (1) the ramp alpha never falls as the mix fraction rises; (2) a mix the
+    /// ramp calls backdrop lies within the noise floor `t₀`; (3) the pure foreground is opaque
+    /// and exact; (4) the stored pixel, unmixed in encoded values at the ramp alpha and mixed
+    /// back over the measured key, returns the observed colour within 2/255 (before despill).
+    #[test]
+    fn u3_straight_mixes_unmix_and_composite_back_to_the_observed_colour() {
+        let spec = test_spec();
+        let key = spec.key.srgb;
+        let m = key_measurement(&spec);
+        let key8 = m.key_srgb();
+        assert_eq!(key8, key, "the key quantises back to its bytes");
+        for foreground in foregrounds(&spec) {
             let mut previous = 0_u8;
             for step in 0..=20 {
                 let true_alpha = step as f32 / 20.0;
-                let observed = mix(foreground, key, true_alpha);
+                let observed = mix_encoded(foreground, key, true_alpha);
                 let d = distance(observed, key);
                 let alpha = quantise(ramp_alpha(d, &m));
                 assert!(
@@ -404,20 +460,16 @@ mod tests {
                     assert!(d <= m.ramp_start, "{foreground:?} {true_alpha}: {d}");
                     continue;
                 }
+                let stored = rim::fit::unmix(observed, key8, alpha);
                 if alpha == u8::MAX {
+                    assert_eq!(stored, observed);
                     continue;
                 }
-                let [r, g, b] = observed;
-                let stored = refine::unmix(Rgba([r, g, b, alpha]), m.key_linear);
-                let a = f32::from(alpha) / 255.0;
+                let back = rim::fit::mix(stored, key8, i64::from(alpha));
                 for c in 0..3 {
-                    let back = linear_to_srgb(
-                        a * srgb_to_linear(stored[c]) + (1.0 - a) * m.key_linear[c].clamp(0.0, 1.0),
-                    );
                     assert!(
-                        back.abs_diff(observed[c]) <= 2,
-                        "{foreground:?} at {true_alpha}: {back} vs {}",
-                        observed[c]
+                        back[c].abs_diff(observed[c]) <= 2,
+                        "{foreground:?} at {true_alpha}: {back:?} vs {observed:?}"
                     );
                 }
             }
@@ -427,6 +479,122 @@ mod tests {
                 "{foreground:?}: the pure colour is opaque"
             );
         }
+    }
+
+    /// A 40×40 frame of the key with a 16×16 block of `foreground` whose one-pixel border is the
+    /// encoded mix at `true_alpha`: (frame, the border's pixel indices).
+    fn rim_frame(key: [u8; 3], foreground: [u8; 3], true_alpha: f32) -> (RgbaImage, Vec<usize>) {
+        let mut frame = canvas(40, 40, key);
+        fill(&mut frame, (12, 12), (16, 16), foreground);
+        let ring = mix_encoded(foreground, key, true_alpha);
+        let mut border = Vec::new();
+        for y in 12..28_u32 {
+            for x in 12..28_u32 {
+                if x == 12 || y == 12 || x == 27 || y == 27 {
+                    frame.put_pixel(x, y, rgba(ring));
+                    border.push((y * 40 + x) as usize);
+                }
+            }
+        }
+        (frame, border)
+    }
+
+    /// U-8: exact recovery at the rim. A frame with an interior of foreground F, a one-pixel rim
+    /// of the encoded mix `αF + (1 − α)K` and the key beyond, for U-3's seven foregrounds and 21
+    /// fractions: every rim pixel is fitted; above the snap `|α − α_true| ≤ 1` step and F is
+    /// within 2/255 per channel; below the snap α = 0; above `1 − s` α = 255
+    /// (`s = t₀ / d(F)`). Within one step of either snap threshold, either side is allowed.
+    #[test]
+    fn u8_a_one_pixel_rim_of_a_straight_mix_is_recovered_exactly() {
+        let spec = test_spec();
+        let key = spec.key.srgb;
+        let m = key_measurement(&spec);
+        let mut worst = (0.0_f32, 0_u8, String::new());
+        for foreground in foregrounds(&spec) {
+            let share = m.ramp_start / distance(foreground, key);
+            let (low, high) = (255.0 * share, 255.0 * (1.0 - share));
+            for step in 0..=20 {
+                let true_alpha = step as f32 / 20.0;
+                let target = 255.0 * true_alpha;
+                let (frame, border) = rim_frame(key, foreground, true_alpha);
+                let (out, cases) =
+                    key_frame_with_cases(&frame, &m, &spec, ("u8", 0)).expect("keys");
+                for index in border {
+                    let pixel = out.as_raw()[4 * index..4 * index + 4].to_vec();
+                    let alpha = pixel[3];
+                    let at = format!("{foreground:?} at {true_alpha}, pixel {index}: {pixel:?}");
+                    if cases[index] == RimCase::NotRim {
+                        assert!(alpha == 0 && target <= low + 1.0, "not on the rim: {at}");
+                        continue;
+                    }
+                    assert_eq!(cases[index], RimCase::Fitted, "{at}");
+                    if target < low - 1.0 {
+                        assert_eq!(alpha, 0, "below the snap: {at}");
+                    } else if target > high + 1.0 {
+                        assert_eq!(alpha, 255, "above the snap: {at}");
+                    } else if target > low + 1.0 && target < high - 1.0 {
+                        let error = (f32::from(alpha) - target).abs();
+                        let colour = (0..3)
+                            .map(|c| pixel[c].abs_diff(foreground[c]))
+                            .max()
+                            .unwrap_or(0);
+                        if (error, colour) > (worst.0, worst.1) {
+                            worst = (error, colour, at.clone());
+                        }
+                        assert!(error <= 1.0, "alpha off by {error}: {at}");
+                        assert!(colour <= 2, "colour off by {colour}: {at}");
+                    }
+                }
+            }
+        }
+        println!(
+            "U-8 worst: alpha {:.2} steps, colour {} ({})",
+            worst.0, worst.1, worst.2
+        );
+    }
+
+    /// U-9: refinement never removes a pixel that is its own foreground. On U-4's dark plate and
+    /// a grey box, every pixel equal to a donor colour is opaque, no pixel deeper than
+    /// `despill_band_px` (an opaque pixel the refinement does not reach) changes a byte, and no
+    /// pixel's alpha exceeds its D-6 alpha.
+    #[test]
+    fn u9_refinement_keeps_every_pixel_that_is_its_own_foreground() {
+        let mut spec = test_spec();
+        spec.edge_margin_permille = 0;
+        let key = spec.key.srgb;
+        let dark = [0x20, 0x20, 0x20];
+        let grey = [128, 128, 128];
+        let mut frame = canvas(96, 96, key);
+        fill(&mut frame, (30, 30), (36, 36), grey);
+        fill(&mut frame, (20, 40), (10, 16), dark);
+        fill(&mut frame, (0, 46), (20, 2), dark);
+        let m = measure::measure_key(std::slice::from_ref(&frame), &spec.key, &spec, "u9")
+            .expect("measures");
+        let matte = alpha::frame_alpha(
+            &frame,
+            &m,
+            &spec,
+            &mut alpha::FrameScratch::default(),
+            ("u9", 0),
+        )
+        .expect("keys");
+        let (out, cases) = key_frame_with_cases(&frame, &m, &spec, ("u9", 0)).expect("keys");
+        let mut rim = 0;
+        for (index, (before, after)) in frame.pixels().zip(out.pixels()).enumerate() {
+            let rgb = [before[0], before[1], before[2]];
+            assert!(
+                after[3] <= matte.alpha[index],
+                "pixel {index} rose above alpha6"
+            );
+            if rgb == dark || rgb == grey {
+                assert_eq!(after[3], 255, "pixel {index} equals a donor colour");
+            }
+            if cases[index] == RimCase::NotRim && matte.alpha[index] == u8::MAX {
+                assert_eq!(before, after, "pixel {index} off the rim changed");
+            }
+            rim += usize::from(cases[index] != RimCase::NotRim);
+        }
+        assert!(rim > 300, "the rim is exercised: {rim}");
     }
 
     /// U-4: the regression of review finding F-1. A dark plate touches the silhouette and is

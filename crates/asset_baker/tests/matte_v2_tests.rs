@@ -18,7 +18,9 @@
     clippy::panic,
     clippy::unwrap_used,
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    clippy::doc_markdown
 )]
 
 use asset_baker::ffmpeg_importer::{bake_slices_with_matte, FrameSpec};
@@ -1324,4 +1326,62 @@ fn the_cross_fade_of_identical_frames_is_the_identity() {
             );
         }
     }
+}
+
+/// E-4 (Amendment 2, A2.8): on the bake path, the rim cases are counted, no-donor pixels lie
+/// only within `foreground_radius_px` of the antenna, and fitted pixels are at least 90 % of the
+/// rim pixels away from the antenna and the plate junction.
+#[test]
+fn e4_rim_cases_are_counted_and_no_donor_pixels_stay_at_the_antenna() {
+    use asset_baker::matte::RimCase;
+    let style = shipped_style();
+    let slug = letterboxed_identity(&style);
+    let root = work_root();
+    let (record, state) = bake_edge_clip(root.path(), &slug, &style);
+    let geometry =
+        record
+            .bake
+            .framing
+            .decode_geometry(EDGE_SOURCE.0, EDGE_SOURCE.1, record.bake.frame_size);
+    let truth = EdgeTruth::of(geometry, style.matte.key.srgb);
+    let (_, cases) = asset_baker::matte::key_frame_with_cases(
+        &state.observed[0],
+        &state.measurement,
+        &style.matte,
+        ("edge fixture", 0),
+    )
+    .expect("keys");
+    let size = (truth.width as usize, truth.height as usize);
+    let radius = style.matte.foreground_radius_px;
+    let near = |test: &dyn Fn(u8) -> bool| {
+        asset_baker::matte_reference::chebyshev_distance(size, |i| test(truth.parts[i]))
+            .into_iter()
+            .map(|d| d <= radius)
+            .collect::<Vec<bool>>()
+    };
+    let antenna = near(&|parts| parts & EdgePart::Antenna.bit() != 0);
+    let junction_bits = EdgePart::Plate.bit() | EdgePart::Body.bit() | EdgePart::Key.bit();
+    let junction = near(&|parts| parts & junction_bits == junction_bits);
+    let mut counts = asset_baker::matte::RimCounts::default();
+    let mut away = asset_baker::matte::RimCounts::default();
+    let mut stray_no_donor = Vec::new();
+    for (index, case) in cases.iter().enumerate() {
+        counts.add(*case);
+        if *case == RimCase::NoDonor && !antenna[index] {
+            stray_no_donor.push((index % size.0, index / size.0));
+        }
+        if !antenna[index] && !junction[index] {
+            away.add(*case);
+        }
+    }
+    let share = away.fitted as f64 / away.total().max(1) as f64;
+    println!(
+        "E-4 bake: rim {counts:?}; away from the antenna and the plate junction {away:?}, fitted share {share:.4}; no-donor pixels away from the antenna {}",
+        stray_no_donor.len()
+    );
+    assert!(
+        stray_no_donor.is_empty(),
+        "no-donor pixels away from the antenna: {stray_no_donor:?}"
+    );
+    assert!(share >= 0.9, "fitted share {share:.4} of {away:?}");
 }
