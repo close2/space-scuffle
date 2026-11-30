@@ -1197,6 +1197,24 @@ it is answered:
 - Q0155 is filed in `docs/questions/open/`.
 - WP-H3 is added to the build order as an XS package that may run at any time.
 
+## Amendment 6 (orchestrator, 2026-11-30): HB's matrix seeds were played elsewhere; WP-W3 gets HE
+
+The third review of `unified-crowd-horizon` (`docs/reviews/2026-11-30-unified-crowd-horizon-third-review.md`) found
+that the Horizon branch ran its Stage B matrix on `--seed 96..119`, which is HB's matrix column (the tool's 93rd to
+116th non-record seeds), under both `Solver` and Horizon. Its Stage C ran `--seed 120..143`, which is HC's matrix column
+(117th to 140th).
+
+- **HB's matrix column is withdrawn.** WP-W3 has not started and has never seen it, but its results now sit in another
+  branch's evidence that any agent may read. WP-W3 uses a new set **HE** for its matrix: the tool's **165th to 188th**
+  non-record seeds, every battle (after HD; no plan or branch on record uses them, checked with `git grep` over
+  `docs/` on `main` and on `origin/unified-crowd-horizon`). HB's showcase, harness and crowd-scene columns are
+  untouched and stay WP-W3's.
+- **HC stays WP-W2's.** WP-W2 registered it before Horizon ran it and is using it now; its agent has not read the
+  Horizon evidence. WP-W2's evidence states that, and no agent working on `Solver` reads the Horizon branch's Stage C
+  tables before WP-W2 merges.
+- **Rule from here:** a plan that registers a held-out set also checks the open branches named in
+  `docs/reviews/`, not only `main`, and a review that finds a branch using a registered set says so (as this one did).
+
 ## As built
 
 | WP | State | Branch, evidence |
