@@ -613,8 +613,13 @@ fn bake_synthetic_unit(root: &Path, slug: &str) {
 /// The synthetic bundle's directory: a temporary one, or `MATTE_V2_KEEP_DIR` when set, so the
 /// contact sheet of the proof can be looked at (written outside the repository by the caller).
 fn synthetic_root() -> (Option<tempfile::TempDir>, PathBuf) {
+    kept_root(None)
+}
+
+/// A temporary bundle directory, or `MATTE_V2_KEEP_DIR` (joined with `sub` when given) when set.
+fn kept_root(sub: Option<&str>) -> (Option<tempfile::TempDir>, PathBuf) {
     if let Some(dir) = std::env::var_os("MATTE_V2_KEEP_DIR") {
-        let dir = PathBuf::from(dir);
+        let dir = sub.map_or_else(|| PathBuf::from(&dir), |sub| Path::new(&dir).join(sub));
         for sub in ["videos", "textures"] {
             std::fs::create_dir_all(dir.join(sub)).expect("dir");
         }
@@ -821,4 +826,502 @@ fn tampered_atlases_are_caught(state: &KeyedState) {
             .any(|f| matches!(f, Finding::CoverageNotRecorded { .. })),
         "{faint:?}"
     );
+}
+
+// --- Amendment 2 (WP-M2b): the edge fixture and E-1 to E-4 ------------------------------------
+
+/// Width and height of the edge fixture's source frame.
+const EDGE_SOURCE: (u32, u32) = (1280, 720);
+
+/// The red part of the edge fixture (Amendment 2, A2.8).
+const EDGE_RED: [u8; 3] = [200, 40, 30];
+
+/// The violet part of the edge fixture (Amendment 2, A2.8).
+const EDGE_VIOLET: [u8; 3] = [143, 0, 255];
+
+/// The dark plate (review finding F-1, as WP-M3's fixture).
+const EDGE_PLATE: [u8; 3] = [0x20, 0x20, 0x20];
+
+/// The antenna's grey.
+const EDGE_ANTENNA: [u8; 3] = [160, 160, 150];
+
+/// The parts of the edge fixture, one per source pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EdgePart {
+    Key,
+    Body,
+    Plate,
+    Red,
+    Violet,
+    Antenna,
+}
+
+impl EdgePart {
+    /// The part's bit in a [`EdgeTruth::parts`] mask.
+    fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
+/// The part at source pixel `(x, y)` of the edge fixture: a shaded grey body (an ellipse of
+/// 180×150 px about the frame centre) with a hole, a dark plate on its left silhouette edge, a
+/// red and a violet disc that both cross its edge, and a grey antenna 5 source pixels wide (2 px
+/// at a 512 px bake) rising from its top. Edges are hard: every source pixel is one part.
+fn edge_part(x: u32, y: u32) -> EdgePart {
+    let (dx, dy) = (f64::from(x) - 640.0, f64::from(y) - 360.0);
+    let disc = |cx: f64, cy: f64, r: f64| (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r;
+    let body = (dx / 180.0).powi(2) + (dy / 150.0).powi(2) <= 1.0;
+    if (-250.0..=-160.0).contains(&dx) && (-35.0..=35.0).contains(&dy) {
+        EdgePart::Plate
+    } else if disc(172.0, 40.0, 40.0) {
+        EdgePart::Red
+    } else if disc(-40.0, 146.0, 40.0) {
+        EdgePart::Violet
+    } else if (700..705).contains(&x) && (100..235).contains(&y) {
+        EdgePart::Antenna
+    } else if body && !disc(-60.0, -20.0, 45.0) {
+        EdgePart::Body
+    } else {
+        EdgePart::Key
+    }
+}
+
+/// The encoded sRGB colour of source pixel `(x, y)` on the key `key`.
+fn edge_colour(x: u32, y: u32, key: [u8; 3]) -> [u8; 3] {
+    match edge_part(x, y) {
+        EdgePart::Key => key,
+        EdgePart::Plate => EDGE_PLATE,
+        EdgePart::Red => EDGE_RED,
+        EdgePart::Violet => EDGE_VIOLET,
+        EdgePart::Antenna => EDGE_ANTENNA,
+        EdgePart::Body => {
+            let (dx, dy) = (f64::from(x) - 640.0, f64::from(y) - 360.0);
+            let shade = (150.0 - 0.3 * dy + 0.1 * dx).clamp(60.0, 230.0) as u8;
+            [shade, shade, shade.saturating_sub(10)]
+        }
+    }
+}
+
+/// The edge fixture's source frame on `key`.
+fn edge_frame(key: [u8; 3]) -> image::RgbaImage {
+    image::RgbaImage::from_fn(EDGE_SOURCE.0, EDGE_SOURCE.1, |x, y| {
+        let [r, g, b] = edge_colour(x, y, key);
+        image::Rgba([r, g, b, 255])
+    })
+}
+
+/// The exact area-filter taps of one axis, `source` to `output` pixels: per output pixel, the
+/// source pixels it covers and their integer weights (the rule of
+/// `canonical_decode::area_scale`: output `i` covers `[i·S, (i + 1)·S)` in units of `1/D`).
+fn exact_taps(source: u32, output: u32) -> Vec<Vec<(u32, u64)>> {
+    let (s, d) = (u64::from(source), u64::from(output));
+    (0..d)
+        .map(|i| {
+            let (start, end) = (i * s, (i + 1) * s);
+            (start / d..=(end - 1) / d)
+                .map(|k| (k as u32, end.min((k + 1) * d) - start.max(k * d)))
+                .collect()
+        })
+        .collect()
+}
+
+/// The ground truth of the edge fixture at bake scale: the coverage `α_t` (0 to 1) and the
+/// straight encoded colour `F_t = scaled(mask·colour) / α_t` of every output pixel, from the
+/// same area filter as the decode's scaler, evaluated without its final rounding so that `F_t`
+/// of a faintly covered pixel is not dominated by a rounding step; and which parts each output
+/// pixel's area holds.
+struct EdgeTruth {
+    width: u32,
+    height: u32,
+    alpha: Vec<f64>,
+    colour: Vec<[u8; 3]>,
+    parts: Vec<u8>,
+}
+
+impl EdgeTruth {
+    /// The truth for the decode geometry `geometry` of the fixture on `key`.
+    fn of(geometry: asset_baker::framing::DecodeGeometry, key: [u8; 3]) -> Self {
+        let crop = geometry.crop;
+        let columns = exact_taps(crop.width, geometry.width);
+        let rows = exact_taps(crop.height, geometry.height);
+        let whole = f64::from(crop.width) * f64::from(crop.height);
+        let mut truth = Self {
+            width: geometry.width,
+            height: geometry.height,
+            alpha: Vec::new(),
+            colour: Vec::new(),
+            parts: Vec::new(),
+        };
+        for row in &rows {
+            for column in &columns {
+                let (mut covered, mut premultiplied, mut parts) = (0.0, [0.0_f64; 3], 0_u8);
+                for (sy, wy) in row {
+                    for (sx, wx) in column {
+                        let (x, y) = (crop.x + sx, crop.y + sy);
+                        let part = edge_part(x, y);
+                        parts |= part.bit();
+                        if part != EdgePart::Key {
+                            let weight = (wx * wy) as f64;
+                            covered += weight;
+                            let colour = edge_colour(x, y, key);
+                            for c in 0..3 {
+                                premultiplied[c] += weight * f64::from(colour[c]);
+                            }
+                        }
+                    }
+                }
+                truth.alpha.push(covered / whole);
+                truth.colour.push(if covered > 0.0 {
+                    premultiplied.map(|v| (v / covered).round().clamp(0.0, 255.0) as u8)
+                } else {
+                    [0, 0, 0]
+                });
+                truth.parts.push(parts);
+            }
+        }
+        truth
+    }
+
+    /// Whether pixel `index` lies within `band` (Chebyshev) of a pixel the unit does not fully
+    /// cover (`α_t < 1`): the rim band of the truth.
+    fn rim_band(&self, band: u32) -> Vec<bool> {
+        let size = (self.width as usize, self.height as usize);
+        asset_baker::matte_reference::chebyshev_distance(size, |i| self.alpha[i] < 1.0)
+            .into_iter()
+            .map(|d| d <= band)
+            .collect()
+    }
+}
+
+/// The house key's OKLab chroma direction under the clip's measured key.
+fn keyward(rgb: [u8; 3], key_oklab: [f32; 3]) -> f32 {
+    let direction = asset_baker::matte_check::key_direction(key_oklab).expect("the key has chroma");
+    asset_baker::matte_check::keyward_chroma(rgb, direction)
+}
+
+/// One measured path of the edge fixture: the stored frame and its truth.
+struct EdgeCase<'a> {
+    name: &'a str,
+    stored: &'a image::RgbaImage,
+    truth: &'a EdgeTruth,
+    measurement: &'a asset_baker::matte::KeyMeasurement,
+    spec: &'a MatteSpec,
+}
+
+/// E-1's measure: the visible rim pixels with `α_t > 0` whose key-ward chroma exceeds the
+/// truth's by more than 0.01, and the largest excess with its pixel.
+fn e1_rim_chroma(case: &EdgeCase<'_>) -> (usize, usize, f32, (u32, u32)) {
+    let band = case.truth.rim_band(case.spec.despill_band_px + 1);
+    let (mut checked, mut over, mut worst, mut at) = (0, 0, f32::NEG_INFINITY, (0, 0));
+    for (index, pixel) in case.stored.pixels().enumerate() {
+        if !band[index] || case.truth.alpha[index] <= 0.0 || pixel[3] == 0 {
+            continue;
+        }
+        checked += 1;
+        let key = case.measurement.key_oklab;
+        let excess =
+            keyward([pixel[0], pixel[1], pixel[2]], key) - keyward(case.truth.colour[index], key);
+        if excess > worst {
+            worst = excess;
+            at = (
+                index as u32 % case.truth.width,
+                index as u32 / case.truth.width,
+            );
+        }
+        over += usize::from(excess > 0.01);
+    }
+    (checked, over, worst, at)
+}
+
+/// Linear light of `a·F + (1 − a)·G`.
+fn composite(alpha: f64, colour: [u8; 3], ground: [u8; 3]) -> [f32; 3] {
+    use asset_baker::canonical_decode::colour::srgb_to_linear;
+    [0, 1, 2].map(|c| {
+        (alpha * f64::from(srgb_to_linear(colour[c]))
+            + (1.0 - alpha) * f64::from(srgb_to_linear(ground[c]))) as f32
+    })
+}
+
+/// E-2's measure over one ground: the mean and 99th percentile OKLab difference between the
+/// stored and the true composite over the truth's rim band, and the ten worst pixels. The band's
+/// pure backdrop, transparent in both the truth and the matte, is left out: it holds no edge,
+/// and the frame's backdrop would otherwise dilute the mean and the percentile.
+fn e2_composite(case: &EdgeCase<'_>, ground: [u8; 3]) -> (f64, f32, Vec<(f32, u32, u32)>) {
+    use asset_baker::canonical_decode::colour::{oklab_distance, oklab_from_linear};
+    let band = case.truth.rim_band(case.spec.despill_band_px + 1);
+    let mut errors: Vec<(f32, u32, u32)> = Vec::new();
+    for (index, pixel) in case.stored.pixels().enumerate() {
+        if !band[index] || (case.truth.alpha[index] <= 0.0 && pixel[3] == 0) {
+            continue;
+        }
+        let stored = composite(
+            f64::from(pixel[3]) / 255.0,
+            [pixel[0], pixel[1], pixel[2]],
+            ground,
+        );
+        let truth = composite(case.truth.alpha[index], case.truth.colour[index], ground);
+        let error = oklab_distance(oklab_from_linear(stored), oklab_from_linear(truth));
+        let width = case.truth.width;
+        errors.push((error, index as u32 % width, index as u32 / width));
+    }
+    errors.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mean = errors.iter().map(|e| f64::from(e.0)).sum::<f64>() / errors.len().max(1) as f64;
+    let p99 = errors[errors.len() / 100].0;
+    (mean, p99, errors.into_iter().take(10).collect())
+}
+
+/// E-3's measure for `part`: rim pixels whose covered area is only `part`, with `α_t ≥ 0.5`
+/// and visible: how many, how many lose more than 0.02 of key-ward chroma or keep less than
+/// 0.9 of the truth's chroma, and the worst key-ward loss and chroma ratio.
+fn e3_genuine_colour(case: &EdgeCase<'_>, part: EdgePart) -> (usize, usize, f32, f32) {
+    use asset_baker::canonical_decode::colour::oklab_from_srgb;
+    let band = case.truth.rim_band(case.spec.despill_band_px + 1);
+    let only = part.bit() | EdgePart::Key.bit();
+    let (mut checked, mut failing, mut worst_loss, mut worst_ratio) = (0, 0, 0.0_f32, f32::MAX);
+    for (index, pixel) in case.stored.pixels().enumerate() {
+        let parts = case.truth.parts[index];
+        let ours = parts & part.bit() != 0 && parts & !only == 0;
+        if !band[index] || !ours || case.truth.alpha[index] < 0.5 || pixel[3] == 0 {
+            continue;
+        }
+        checked += 1;
+        let stored = [pixel[0], pixel[1], pixel[2]];
+        let key = case.measurement.key_oklab;
+        let loss = keyward(case.truth.colour[index], key) - keyward(stored, key);
+        let chroma = |rgb| {
+            let lab = oklab_from_srgb(rgb);
+            (lab[1] * lab[1] + lab[2] * lab[2]).sqrt()
+        };
+        let ratio = chroma(stored) / chroma(case.truth.colour[index]);
+        worst_loss = worst_loss.max(loss);
+        worst_ratio = worst_ratio.min(ratio);
+        failing += usize::from(loss > 0.02 || ratio < 0.9);
+    }
+    (checked, failing, worst_loss, worst_ratio)
+}
+
+/// E-1 to E-3 on one path: prints every measure, then asserts the bounds of Amendment 2.
+/// `exact_mix` adds E-2's library-path bound `p99 ≤ t₀ + rim_fit_margin`.
+fn assert_edge_bounds(case: &EdgeCase<'_>, ground: [u8; 3], exact_mix: bool) {
+    let (checked, over, worst, at) = e1_rim_chroma(case);
+    println!(
+        "E-1 {}: {over} of {checked} visible rim px over kappa_t + 0.01; largest excess {worst:.4} at {at:?}",
+        case.name
+    );
+    let mut failures = Vec::new();
+    if over > 0 {
+        failures.push(format!(
+            "E-1: {over} px, largest excess {worst:.4} at {at:?}"
+        ));
+    }
+    let fit_bound = case.measurement.ramp_start + case.spec.rim_fit_margin;
+    for (label, background) in [("ground", ground), ("black", [0, 0, 0])] {
+        let (mean, p99, worst) = e2_composite(case, background);
+        println!(
+            "E-2 {} over {label}: mean {mean:.4}, p99 {p99:.4}; ten worst {worst:?}",
+            case.name
+        );
+        if mean > 0.01 || p99 > 0.04 || (exact_mix && p99 > fit_bound) {
+            failures.push(format!(
+                "E-2 over {label}: mean {mean:.4} (bound 0.01), p99 {p99:.4} (bound 0.04{})",
+                if exact_mix {
+                    format!(", and {fit_bound:.4}")
+                } else {
+                    String::new()
+                }
+            ));
+        }
+    }
+    for part in [EdgePart::Red, EdgePart::Violet] {
+        let (checked, failing, loss, ratio) = e3_genuine_colour(case, part);
+        println!(
+            "E-3 {} {part:?}: {failing} of {checked} rim px fail; largest kappa loss {loss:.4}, least chroma ratio {ratio:.3}",
+            case.name
+        );
+        assert!(checked > 20, "E-3 {part:?}: too few rim pixels ({checked})");
+        if failing > 0 {
+            failures.push(format!(
+                "E-3 {part:?}: {failing} px, kappa loss {loss:.4}, chroma ratio {ratio:.3}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}: {failures:#?}", case.name);
+}
+
+/// The edge fixture through the library: the source frame scaled by the decode's own area
+/// scaler to the letterbox geometry of a 512 px bake (1280×720 to 512×288), keyed by
+/// `matte::key_clip` with the shipped spec. Every edge is an exact encoded-space two-colour mix.
+fn edge_library_path(style: &MediaStyle) -> (image::RgbaImage, asset_baker::matte::KeyedClip) {
+    let geometry = asset_baker::BakeFraming::Letterbox {
+        feather_permille: 0,
+    }
+    .decode_geometry(EDGE_SOURCE.0, EDGE_SOURCE.1, 512);
+    let source = edge_frame(style.matte.key.srgb);
+    let rgb: Vec<u8> = source.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let observed = asset_baker::canonical_decode::area_scale::AreaScaler::new(
+        EDGE_SOURCE,
+        (geometry.width, geometry.height),
+    )
+    .expect("scaler")
+    .scale(&rgb)
+    .expect("scales");
+    let keyed = asset_baker::matte::key_clip(
+        std::slice::from_ref(&observed),
+        &style.matte.key,
+        &style.matte,
+        "edge fixture",
+    )
+    .expect("the edge fixture keys");
+    (observed, keyed)
+}
+
+/// E-1 to E-3 on the library path (Amendment 2, A2.8).
+#[test]
+fn e1_to_e3_hold_on_the_edge_fixture_through_the_library() {
+    let style = shipped_style();
+    let (observed, keyed) = edge_library_path(&style);
+    let geometry = asset_baker::BakeFraming::Letterbox {
+        feather_permille: 0,
+    }
+    .decode_geometry(EDGE_SOURCE.0, EDGE_SOURCE.1, 512);
+    let truth = EdgeTruth::of(geometry, style.matte.key.srgb);
+    assert_eq!(
+        (truth.width, truth.height),
+        observed.dimensions(),
+        "the truth has the bake's geometry"
+    );
+    let ground = asset_baker::matte_sheet::ground_colour(&shipped_assets()).expect("ground");
+    assert_edge_bounds(
+        &EdgeCase {
+            name: "library",
+            stored: &keyed.frames[0],
+            truth: &truth,
+            measurement: &keyed.measurement,
+            spec: &style.matte,
+        },
+        ground,
+        true,
+    );
+}
+
+/// Frames of the static edge clip.
+const EDGE_CLIP_FRAMES: u32 = 8;
+
+/// An identity that publishes Idle and is letterboxed by the shipped framing policy, so its
+/// 512 px bake has the library path's geometry (1280×720 to 512×288) and the antenna is 2 px
+/// wide in both paths.
+fn letterboxed_identity(style: &MediaStyle) -> String {
+    let catalog = common::cli::shipped_catalog();
+    let slug = catalog
+        .archetypes()
+        .find(|archetype| {
+            let idle = catalog
+                .publishable_actions(archetype)
+                .iter()
+                .any(|state| state == AnimState::Idle);
+            let framing = style.framing.framing_for(&archetype.slug, &archetype.shape);
+            idle && matches!(framing, asset_baker::BakeFraming::Letterbox { .. })
+        })
+        .map(|archetype| archetype.slug.clone())
+        .expect("the shipped catalog has a letterboxed identity that publishes Idle");
+    slug
+}
+
+/// Bakes the edge fixture, repeated as a static lossless 4:2:0 H.264 clip, as `slug`'s Idle at
+/// 512 px and 15 fps through `bake-unit-videos` into `root`, and returns the keyed state.
+fn bake_edge_clip(root: &Path, slug: &str, style: &MediaStyle) -> (MediaProvenance, KeyedState) {
+    let frame = edge_frame(style.matte.key.srgb);
+    let frames = vec![frame; EDGE_CLIP_FRAMES as usize];
+    let clip =
+        common::loop_clip::encode_clip(&root.join("videos"), &format!("{slug}_idle.mp4"), &frames);
+    let output = common::cli::baker()
+        .args(["bake-unit-videos", "--unit", slug, "--idle"])
+        .arg(&clip)
+        .arg("--videos-dir")
+        .arg(root.join("videos"))
+        .arg("--output-dir")
+        .arg(root.join("textures"))
+        .args(["--legacy-veo", &format!("idle={LEGACY_COMMIT}")])
+        .args(["--size", "512", "--fps", "15"])
+        .output()
+        .expect("run baker");
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    let record = record(root, slug);
+    let png = load_atlas(&root.join("textures"), slug).expect("atlas");
+    let state = load_keyed_state(StateSource {
+        record: &record,
+        slot: SliceKey::Action(AnimState::Idle),
+        atlas: &png,
+        videos_dir: &root.join("videos"),
+        style,
+    })
+    .expect("the edge clip is keyed");
+    (record, state)
+}
+
+/// E-1 to E-3 on the bake path (Amendment 2, A2.8): the static clip carries real 4:2:0 chroma.
+/// The seam repair of a static clip is the identity (the plan's **verify**): every kept frame
+/// equals frame 0 byte for byte, and the scale lock enlarged nothing.
+#[test]
+fn e1_to_e3_hold_on_the_edge_fixture_through_the_bake() {
+    let style = shipped_style();
+    let slug = letterboxed_identity(&style);
+    let (_guard, root) = kept_root(Some("edge"));
+    let (record, state) = bake_edge_clip(&root, &slug, &style);
+    let idle = &record.states[&AnimState::Idle];
+    println!(
+        "bake path: framing {:?}, seam {:?}",
+        record.bake.framing, idle.seam
+    );
+    assert_eq!(idle.seam.map(|seam| seam.scale_permille), Some(0));
+    for (index, frame) in state.observed.iter().enumerate() {
+        assert!(
+            *frame == state.observed[0],
+            "kept frame {index} differs from frame 0: the seam repair is not the identity"
+        );
+    }
+    let geometry =
+        record
+            .bake
+            .framing
+            .decode_geometry(EDGE_SOURCE.0, EDGE_SOURCE.1, record.bake.frame_size);
+    let truth = EdgeTruth::of(geometry, style.matte.key.srgb);
+    assert_eq!((truth.width, truth.height), state.matted[0].dimensions());
+    let ground = asset_baker::matte_sheet::ground_colour(&shipped_assets()).expect("ground");
+    assert_edge_bounds(
+        &EdgeCase {
+            name: "bake",
+            stored: &state.matted[0],
+            truth: &truth,
+            measurement: &state.measurement,
+            spec: &style.matte,
+        },
+        ground,
+        false,
+    );
+}
+
+/// The plan's **verify** of Amendment 2 (A2.8): the seam repair's cross-fade returns identical
+/// frames byte for byte, for every byte value of every channel and every allowed length, so a
+/// static clip's kept frames are its decoded frames, whatever cross-fade its state declares.
+#[test]
+fn the_cross_fade_of_identical_frames_is_the_identity() {
+    let frame = image::RgbaImage::from_fn(256, 3, |x, y| {
+        let byte = x as u8;
+        let mut pixel = [byte.wrapping_add(85 * y as u8); 4];
+        pixel[3] = 255;
+        pixel[y as usize] = byte;
+        image::Rgba(pixel)
+    });
+    for crossfade in 1..=usize::from(asset_baker::prompts::MAX_CROSSFADE_FRAMES) {
+        let mut frames = vec![frame.clone(); crossfade + 2];
+        asset_baker::loop_metrics::crossfade_into_first(&mut frames, crossfade)
+            .expect("the cross-fade runs");
+        for (index, blended) in frames.iter().enumerate() {
+            assert!(
+                *blended == frame,
+                "{crossfade} frames: frame {index} changed"
+            );
+        }
+    }
 }

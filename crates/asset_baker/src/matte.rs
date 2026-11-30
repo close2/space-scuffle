@@ -294,6 +294,8 @@ pub(crate) fn test_spec() -> MatteSpec {
         despill_band_px: 3,
         pad_px: 4,
         hole_min_px: 64,
+        foreground_radius_px: 6,
+        rim_fit_margin: 0.02,
         key_in_unit_clearance_px: 2,
         key_in_unit_max_share: 0.001,
         coverage_min: 0.005,

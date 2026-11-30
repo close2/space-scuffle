@@ -32,6 +32,7 @@ use crate::ffmpeg_importer::{decode_repaired_content, frames_per_state, FrameSpe
 use crate::manifest::SliceKey;
 use crate::matte::measure::{measure_key, KeyMeasurement};
 use crate::matte::{ClipMatte, MatteError, MatteSpec, StateMatte, PER_MILLE};
+use crate::matte_reference::chebyshev_distance;
 use crate::matte_reference::{
     ratio, ReferenceError, ReferenceFrame, ReferenceKey, ReferenceRegion,
 };
@@ -50,9 +51,10 @@ pub const T3_TRANSPARENT_BELOW: u8 = 128;
 /// T-3: the largest 4-connected transparent region allowed inside the reference silhouette
 /// that is not reference background, in pixels.
 pub const T3_MAX_REGION_PX: usize = 4;
-/// T-4: width of the silhouette's outer band in which every unit-coloured pixel is opaque,
-/// in pixels from the reference outside.
-pub const T4_EDGE_BAND_PX: u32 = 6;
+/// T-3 as restated by Amendment 2 (A2.6): the reference inside is eroded by this many pixels
+/// (Chebyshev) from every reference background pixel before transparent regions are measured,
+/// since a pixel about half covered lies on either side of 128 between two correct mattes.
+pub const T3_EROSION_PX: u32 = 1;
 /// T-4: an interior pixel darker than this OKLab lightness must be opaque (dark armour).
 pub const T4_DARK_LIGHTNESS: f32 = 0.35;
 /// T-5: how far a frame's mean alpha may lie from the reference mask's coverage (0 to 1).
@@ -61,6 +63,9 @@ pub const T5_MEAN_TOLERANCE: f64 = 0.01;
 pub const T6_FAR_BACKGROUND_PX: u32 = 8;
 /// T-7: the quantisation allowance added to the ramp's sensitivity, in alpha steps.
 pub const T7_QUANTISATION_STEPS: f32 = 1.0;
+/// T-11 (Amendment 2, A2.8): how far a rim pixel's key-ward chroma may exceed the largest
+/// key-ward chroma of the stored reference-interior colours near it, in OKLab: half a JND.
+pub const T11_KEYWARD_TOLERANCE: f32 = 0.01;
 
 /// Why a matte check could not run.
 #[derive(Debug, thiserror::Error)]
@@ -391,6 +396,9 @@ pub struct KeyedState {
     pub measurement: KeyMeasurement,
     /// The opaque share the record holds, per mille.
     pub recorded_coverage_permille: u32,
+    /// The matte spec the state was checked under (today's `media_style.ron` block): T-4 and
+    /// T-11 read its `despill_band_px` and `foreground_radius_px`.
+    pub spec: MatteSpec,
 }
 
 /// Where a keyed state is read from.
@@ -517,6 +525,7 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
         declared_key: key.srgb,
         measurement,
         recorded_coverage_permille: *coverage_permille,
+        spec: style.matte.clone(),
     })
 }
 
@@ -553,9 +562,10 @@ pub struct FrameCheck {
     /// T-2: of those, pixels with alpha at least [`T2_OPAQUE_ALPHA`].
     pub interior_opaque_px: u64,
     /// T-3: the largest 4-connected region of alpha below [`T3_TRANSPARENT_BELOW`] inside the
-    /// reference silhouette that is not reference background.
+    /// reference inside eroded by [`T3_EROSION_PX`] from the reference background.
     pub largest_transparent_region_px: usize,
-    /// T-4: pixels of the outer band at least `t₁` from the key.
+    /// T-4 (first part, as Amendment 2 restates it): pixels at least `t₁` from the key and
+    /// farther than `despill_band_px` (Chebyshev) from every pixel nearer than `t₁`.
     pub edge_unit_px: u64,
     /// T-4: of those, pixels that are not opaque.
     pub edge_unit_not_opaque_px: u64,
@@ -575,6 +585,17 @@ pub struct FrameCheck {
     pub far_background_visible_px: u64,
     /// Pixels with alpha 255, for the coverage the record holds.
     pub opaque_px: u64,
+    /// T-11: visible pixels within `despill_band_px` of a stored transparent pixel that have a
+    /// reference-interior pixel within `foreground_radius_px`, so a bound.
+    pub rim_bounded_px: u64,
+    /// T-11: of those, pixels more key-ward than the bound allows.
+    pub rim_over_px: u64,
+    /// T-11: the largest key-ward chroma excess `κ − λ_ref` of a bounded rim pixel (OKLab);
+    /// `None` without one.
+    pub rim_worst_excess: Option<f32>,
+    /// T-11: visible rim pixels with no reference-interior pixel in their window (not
+    /// bounded; Amendment 2's no-donor case), counted.
+    pub rim_unbounded_px: u64,
 }
 
 impl FrameCheck {
@@ -685,6 +706,15 @@ pub enum Finding {
         /// The bound, in alpha steps.
         bound_steps: f32,
     },
+    /// T-11: rim pixels are more key-ward than the reference interior near them.
+    RimKeyward {
+        /// The frame.
+        frame: usize,
+        /// How many pixels.
+        px: u64,
+        /// The largest excess over the bound's reference, OKLab.
+        worst_excess: f32,
+    },
     /// T-8: the atlas's opaque share is not the recorded one.
     CoverageNotRecorded {
         /// Recorded, per mille.
@@ -761,6 +791,13 @@ fn frame_findings(check: &FrameCheck, findings: &mut Vec<Finding>) {
             px: check.far_background_visible_px,
         });
     }
+    if check.rim_over_px > 0 {
+        findings.push(Finding::RimKeyward {
+            frame,
+            px: check.rim_over_px,
+            worst_excess: check.rim_worst_excess.unwrap_or(0.0),
+        });
+    }
 }
 
 /// The reference key of a keyed state's clip (D-11: the declared key's channels, the clip's own
@@ -796,7 +833,13 @@ pub fn check_state(state: &KeyedState) -> Result<StateCheck, CheckError> {
             .map(|p| oklab_from_srgb([p[0], p[1], p[2]]))
             .collect();
         let reference = ReferenceFrame::of(observed, &key);
-        let check = check_frame(index, &oklab, matted, &reference, measurement);
+        let check = check_frame(
+            index,
+            (&oklab, matted),
+            &reference,
+            measurement,
+            &state.spec,
+        );
         opaque += check.opaque_px;
         total += u64::from(observed.width()) * u64::from(observed.height());
         frames.push(check);
@@ -822,15 +865,15 @@ pub fn check_state(state: &KeyedState) -> Result<StateCheck, CheckError> {
     })
 }
 
-/// T-2 to T-6 of one frame. `oklab` holds the observed frame's colours, `matted` the atlas's
-/// frame cut to the same region.
+/// T-2 to T-6 and T-11 of one frame. `oklab` holds the observed frame's colours, `matted` the
+/// atlas's frame cut to the same region; `spec` gives T-4's and T-11's pixel distances.
 #[must_use]
 pub fn check_frame(
     frame: usize,
-    oklab: &[[f32; 3]],
-    matted: &RgbaImage,
+    (oklab, matted): (&[[f32; 3]], &RgbaImage),
     reference: &ReferenceFrame,
     measurement: &KeyMeasurement,
+    spec: &MatteSpec,
 ) -> FrameCheck {
     let alpha: Vec<u8> = matted.pixels().map(|p| p[3]).collect();
     let mut check = FrameCheck {
@@ -848,29 +891,39 @@ pub fn check_frame(
         far_background_px: 0,
         far_background_visible_px: 0,
         opaque_px: 0,
+        rim_bounded_px: 0,
+        rim_over_px: 0,
+        rim_worst_excess: None,
+        rim_unbounded_px: 0,
     };
+    let size = (reference.width as usize, reference.height as usize);
+    let distance: Vec<f32> = oklab
+        .iter()
+        .map(|lab| oklab_distance(*lab, measurement.key_oklab))
+        .collect();
+    let to_keyish = chebyshev_distance(size, |index| distance[index] < measurement.ramp_end);
     let mut alpha_sum = 0_u64;
-    for (index, (&a, lab)) in alpha.iter().zip(oklab).enumerate() {
+    for (index, &a) in alpha.iter().enumerate() {
         alpha_sum += u64::from(a);
         let opaque = a == u8::MAX;
         check.opaque_px += u64::from(opaque);
-        let region = reference.region[index];
         if reference.interior[index] {
             check.interior_px += 1;
             check.interior_opaque_px += u64::from(a >= T2_OPAQUE_ALPHA);
             check.interior_min_alpha = Some(check.interior_min_alpha.map_or(a, |m| m.min(a)));
-            if lab[0] < T4_DARK_LIGHTNESS {
+            if oklab[index][0] < T4_DARK_LIGHTNESS {
                 check.dark_interior_px += 1;
                 check.dark_interior_not_opaque_px += u64::from(!opaque);
             }
         }
-        let in_band =
-            region == ReferenceRegion::Inside && reference.to_outside[index] <= T4_EDGE_BAND_PX;
-        if in_band && oklab_distance(*lab, measurement.key_oklab) >= measurement.ramp_end {
+        let deep = to_keyish[index] > spec.despill_band_px;
+        if deep && distance[index] >= measurement.ramp_end {
             check.edge_unit_px += 1;
             check.edge_unit_not_opaque_px += u64::from(!opaque);
         }
-        if region.is_background() && reference.to_inside[index] > T6_FAR_BACKGROUND_PX {
+        if reference.region[index].is_background()
+            && reference.to_inside[index] > T6_FAR_BACKGROUND_PX
+        {
             check.far_background_px += 1;
             check.far_background_visible_px += u64::from(a != 0);
         }
@@ -880,16 +933,81 @@ pub fn check_frame(
     let (sum, pixels) = (alpha_sum as f64, alpha.len().max(1) as f64);
     check.mean_alpha = sum / f64::from(u8::MAX) / pixels;
     check.largest_transparent_region_px = largest_region(&alpha, reference);
+    rim_chroma(matted, reference, measurement, spec, &mut check);
     check
 }
 
-/// T-3: the largest 4-connected region of pixels inside the reference silhouette, not
-/// reference background, with alpha below [`T3_TRANSPARENT_BELOW`].
+/// The key-ward chroma `κ(X) = (a_X, b_X)·û` of an sRGB colour, with `û` the unit chroma
+/// direction `direction` of the key (Amendment 2, A2.5).
+#[must_use]
+pub fn keyward_chroma(rgb: [u8; 3], direction: [f32; 2]) -> f32 {
+    let lab = oklab_from_srgb(rgb);
+    lab[1] * direction[0] + lab[2] * direction[1]
+}
+
+/// The unit OKLab chroma direction `û` of a key, `None` for a grey key.
+#[must_use]
+pub fn key_direction(key_oklab: [f32; 3]) -> Option<[f32; 2]> {
+    let [_, a, b] = key_oklab;
+    let chroma = (a * a + b * b).sqrt();
+    (chroma > 0.0).then(|| [a / chroma, b / chroma])
+}
+
+/// T-11 of one frame (Amendment 2, A2.8): every visible pixel within `despill_band_px` of a
+/// stored transparent pixel has `κ ≤ λ_ref + T11_KEYWARD_TOLERANCE`, where `λ_ref` is the
+/// largest `κ` among the stored colours of reference-interior pixels within
+/// `foreground_radius_px`. A rim pixel with no such pixel is counted as unbounded.
+fn rim_chroma(
+    matted: &RgbaImage,
+    reference: &ReferenceFrame,
+    measurement: &KeyMeasurement,
+    spec: &MatteSpec,
+    check: &mut FrameCheck,
+) {
+    let Some(direction) = key_direction(measurement.key_oklab) else {
+        return;
+    };
+    let (width, height) = (reference.width as usize, reference.height as usize);
+    let raw = matted.as_raw();
+    let rgb = |index: usize| [raw[4 * index], raw[4 * index + 1], raw[4 * index + 2]];
+    let to_clear = chebyshev_distance((width, height), |index| raw[4 * index + 3] == 0);
+    let kappa: Vec<Option<f32>> = (0..width * height)
+        .map(|index| reference.interior[index].then(|| keyward_chroma(rgb(index), direction)))
+        .collect();
+    let radius = spec.foreground_radius_px as usize;
+    for index in 0..width * height {
+        if raw[4 * index + 3] == 0 || to_clear[index] > spec.despill_band_px {
+            continue;
+        }
+        let (x, y) = (index % width, index / width);
+        let mut bound: Option<f32> = None;
+        for wy in y.saturating_sub(radius)..=(y + radius).min(height - 1) {
+            for wx in x.saturating_sub(radius)..=(x + radius).min(width - 1) {
+                if let Some(k) = kappa[wy * width + wx] {
+                    bound = Some(bound.map_or(k, |b: f32| b.max(k)));
+                }
+            }
+        }
+        let Some(bound) = bound else {
+            check.rim_unbounded_px += 1;
+            continue;
+        };
+        let excess = keyward_chroma(rgb(index), direction) - bound;
+        check.rim_bounded_px += 1;
+        check.rim_worst_excess = Some(check.rim_worst_excess.map_or(excess, |w| w.max(excess)));
+        check.rim_over_px += u64::from(excess > T11_KEYWARD_TOLERANCE);
+    }
+}
+
+/// T-3: the largest 4-connected region of pixels with alpha below [`T3_TRANSPARENT_BELOW`]
+/// inside the reference, farther than [`T3_EROSION_PX`] from every reference background pixel.
 fn largest_region(alpha: &[u8], reference: &ReferenceFrame) -> usize {
     let width = reference.width as usize;
     let height = reference.height as usize;
     let candidate = |index: usize| {
-        reference.region[index] == ReferenceRegion::Inside && alpha[index] < T3_TRANSPARENT_BELOW
+        reference.region[index] == ReferenceRegion::Inside
+            && reference.to_background[index] > T3_EROSION_PX
+            && alpha[index] < T3_TRANSPARENT_BELOW
     };
     let mut seen = vec![false; alpha.len()];
     let mut stack = Vec::new();
@@ -1070,6 +1188,7 @@ mod tests {
             declared_key: spec.key.srgb,
             measurement: keyed.measurement,
             recorded_coverage_permille: keyed.coverage_permille,
+            spec,
         }
     }
 

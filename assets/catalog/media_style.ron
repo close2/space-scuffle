@@ -522,6 +522,10 @@
         despill_band_px: 3,         // despill acts only this close to alpha < 1 (D-7)
         pad_px: 4,                  // edge-colour padding into alpha = 0 (D-7)
         hole_min_px: 64,            // an enclosed key region smaller than this stays opaque (D-6)
+        // Edge refinement (plan Amendment 2, WP-M2b): rim pixels are fitted as mixes of a nearby
+        // opaque unit pixel (a donor) and the measured key.
+        foreground_radius_px: 6,    // donor search window radius around a rim pixel (Amendment 2)
+        rim_fit_margin: 0.02,       // OKLab: a fit is accepted within t0 plus this (one JND)
         // The fixed limits of D-9, part of the rules' definitions:
         key_in_unit_clearance_px: 2, // near-key pixels this close to the background are edge (R-4)
         key_in_unit_max_share: 0.001, // share of the silhouette near-key pixels may hold (R-4)

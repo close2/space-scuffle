@@ -243,6 +243,9 @@ pub struct ReferenceFrame {
     /// Whether each pixel is interior: inside, farther than [`INTERIOR_EROSION_PX`] from every
     /// background pixel and from the frame's edge.
     pub interior: Vec<bool>,
+    /// Chebyshev distance of each pixel to the nearest reference background pixel, outside or
+    /// hole (0 for a background pixel), in pixels; [`UNREACHED`] when the frame has none.
+    pub to_background: Vec<u32>,
     /// Chebyshev distance of each pixel to the nearest outside pixel (0 for an outside pixel),
     /// in pixels; [`UNREACHED`] when the frame has none.
     pub to_outside: Vec<u32>,
@@ -291,6 +294,7 @@ impl ReferenceFrame {
             alpha,
             region,
             interior,
+            to_background,
             to_outside,
             to_inside,
         }
