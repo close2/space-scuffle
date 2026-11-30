@@ -387,6 +387,8 @@ fn legend(program: &LabProgram, effect: &str, lifetime: f32, look: Look) -> Stri
         Binding::SplashReach,
         Binding::LineLength,
         Binding::LineSpacing,
+        Binding::Facing,
+        Binding::SplashArc,
     ]
     .iter()
     .filter(|binding| bound.get(**binding) > 0.0)

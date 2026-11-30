@@ -9,10 +9,10 @@
 )]
 
 use sim_types::{
-    AbilitySource, AnimState, AreaView, AttackSwing, BubbleRenderInstance, CombatEventVisual,
-    Concealment, EffectSource, EntityId, LineView, LinkView, ModeTransitionView, PlayerId,
-    PlayerView, RenderSnapshot, ShapeKind, SilhouetteClass, StanceView, StatusFlags, StatusId,
-    StatusView, StrikeEnds, Tick, UnitTypeId, WeaponKey, WeaponSlot, WeaponVisualKind,
+    AbilitySource, AnimState, ArcView, AreaView, AttackSwing, BubbleRenderInstance,
+    CombatEventVisual, Concealment, EffectSource, EntityId, LineView, LinkView, ModeTransitionView,
+    PlayerId, PlayerView, RenderSnapshot, ShapeKind, SilhouetteClass, StanceView, StatusFlags,
+    StatusId, StatusView, StrikeEnds, Tick, UnitTypeId, WeaponKey, WeaponSlot, WeaponVisualKind,
 };
 
 /// Strike ends with distinct, non-default ids.
@@ -247,6 +247,18 @@ fn test_render_snapshot_full_serialization() {
             center: [24.0, 29.0, 0.0],
             zones: [0.4687, 0.7812, 1.25],
             line: None,
+            arc: None,
+            source: SOURCE,
+            owner: PlayerId(1),
+        },
+        CombatEventVisual::SplashVisual {
+            center: [18.0, 22.0, 0.0],
+            zones: [2.0, 2.0, 2.0],
+            line: None,
+            arc: Some(ArcView {
+                facing_rad: 2.5,
+                half_angle_rad: std::f32::consts::FRAC_PI_2,
+            }),
             source: SOURCE,
             owner: PlayerId(1),
         },
@@ -260,6 +272,7 @@ fn test_render_snapshot_full_serialization() {
                 index: 1,
                 count: 9,
             }),
+            arc: None,
             source: SOURCE,
             owner: PlayerId(2),
         },
@@ -392,6 +405,7 @@ fn every_event_preserves_sparse_and_neutral_owner_and_rejects_legacy_team_keys(
                 center: [0.0; 3],
                 zones: [0.5, 1.0, 1.5],
                 line: None,
+                arc: None,
                 source: SOURCE,
                 owner,
             },
@@ -611,10 +625,48 @@ fn a_splash_is_anchored_at_its_centre() {
             index: 1,
             count: 8,
         }),
+        arc: None,
         source: SOURCE,
         owner: PlayerId(3),
     };
     assert_eq!(event.anchor(), [7.5, 3.25]);
+}
+
+/// A splash written before it carried its frontal arc (B-257) reads `arc: None`, a splash
+/// without an arc writes no `arc` field, and an arc's unknown field is rejected.
+#[test]
+fn a_splash_written_before_its_arc_still_reads_and_an_arcless_one_writes_none() {
+    let old = "SplashVisual(center:(1.0,2.0,0.0),zones:(0.5,1.0,1.5),line:None,\
+        source:(unit_type:(38),weapon:(slot:Air,mode:Some(2))),owner:(2))";
+    let event: CombatEventVisual =
+        ron::from_str(old).expect("invariant: a splash without an arc still reads");
+    assert!(
+        matches!(event, CombatEventVisual::SplashVisual { arc: None, .. }),
+        "{event:?}"
+    );
+    let text = ron::to_string(&event).expect("invariant: valid event serialization");
+    assert!(
+        !text.contains("arc"),
+        "an arcless splash writes no arc: {text}"
+    );
+    let arc = CombatEventVisual::SplashVisual {
+        center: [1.0, 2.0, 0.0],
+        zones: [2.0; 3],
+        line: None,
+        arc: Some(ArcView {
+            facing_rad: 1.0,
+            half_angle_rad: 0.5,
+        }),
+        source: SOURCE,
+        owner: PlayerId(2),
+    };
+    let text = ron::to_string(&arc).expect("invariant: valid event serialization");
+    let decoded: CombatEventVisual = ron::from_str(&text).expect("invariant: an arc reads back");
+    assert_eq!(decoded, arc);
+    assert!(
+        ron::from_str::<ArcView>("(facing_rad:1.0,half_angle_rad:0.5,width:2.0)").is_err(),
+        "an unknown arc field is rejected"
+    );
 }
 
 /// Clearing a view empties its revealed list along with the rest.
