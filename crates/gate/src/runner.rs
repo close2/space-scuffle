@@ -1223,6 +1223,7 @@ fn run_tests(
         memory,
         stop_file: options.stop_file.clone(),
         on_finish: Some(&record),
+        target_memory_limit_mib: options.target_memory_limit_mib,
         gpu_ledger: Some(&ledger.path),
     };
     let lanes = run_targets(&run, scheduler);
@@ -1600,6 +1601,7 @@ mod tests {
                 lane: crate::schedule::Lane::General(1),
                 start: Duration::from_secs(start_s),
                 peak_anon_mib: Some(1024),
+                peak_resident_mib: Some(1536),
                 estimate_mib: Some(1000),
             }),
         }
