@@ -37,14 +37,14 @@ use super::tuning::{
     HORIZON_COMOVING_COS, HORIZON_FIRING_LINE_MAX_TURN, HORIZON_FIRING_LINE_WAIT_SHELL,
     HORIZON_GAP_OVERSHOOT, HORIZON_HEAVY_SHELL_FACTOR, HORIZON_IDLE_BACKSTOP_REACH,
     HORIZON_IDLE_CLEAR_MARGIN, HORIZON_IDLE_CLUSTER_GAP, HORIZON_IDLE_OCCLUDER_CONE,
-    HORIZON_IDLE_PART_MAX_HALF, HORIZON_IDLE_PART_RADIUS_DEN, HORIZON_IDLE_PART_RADIUS_NUM,
-    HORIZON_IDLE_PART_SHELL, HORIZON_MARCH_RECOVERY_MAX_DIFF, HORIZON_MARCH_RECOVERY_RATE,
-    HORIZON_MAX_TURN, HORIZON_MOVING_PEER_SPEED_FRAC, HORIZON_ONCOMING_CONE, HORIZON_ONCOMING_COS,
-    HORIZON_ONCOMING_DIST_FACTOR, HORIZON_REVERSE_SETTLE_ANGLE, HORIZON_RIGHT_HAND_BIAS,
-    HORIZON_ROTARY_HALF_DEN, HORIZON_ROTARY_HALF_NUM, HORIZON_ROTARY_MAX_HALF,
-    HORIZON_ROTARY_RADIUS_FACTOR, HORIZON_ROTARY_SHIFT_DEN, HORIZON_ROTARY_SHIFT_NUM,
-    HORIZON_SAME_TARGET_NUDGE_FACTOR, HORIZON_SLOW_PEER_MAX_HALF, HORIZON_SLOW_PEER_RADIUS_FACTOR,
-    HORIZON_SLOW_PEER_SHELL, HORIZON_TURN_DROP_DEN, HORIZON_TURN_DROP_NUM, HORIZON_TURN_MIN_SCALE,
+    HORIZON_IDLE_PART_MAX_HALF, HORIZON_IDLE_PART_SHELL, HORIZON_MARCH_RECOVERY_MAX_DIFF,
+    HORIZON_MARCH_RECOVERY_RATE, HORIZON_MAX_TURN, HORIZON_MOVING_PEER_SPEED_FRAC,
+    HORIZON_ONCOMING_CONE, HORIZON_ONCOMING_COS, HORIZON_ONCOMING_DIST_FACTOR,
+    HORIZON_REVERSE_SETTLE_ANGLE, HORIZON_RIGHT_HAND_BIAS, HORIZON_ROTARY_HALF_DEN,
+    HORIZON_ROTARY_HALF_NUM, HORIZON_ROTARY_MAX_HALF, HORIZON_ROTARY_RADIUS_FACTOR,
+    HORIZON_ROTARY_SHIFT_DEN, HORIZON_ROTARY_SHIFT_NUM, HORIZON_SAME_TARGET_NUDGE_FACTOR,
+    HORIZON_SLOW_PEER_MAX_HALF, HORIZON_SLOW_PEER_RADIUS_FACTOR, HORIZON_SLOW_PEER_SHELL,
+    HORIZON_TURN_DROP_DEN, HORIZON_TURN_DROP_NUM, HORIZON_TURN_MIN_SCALE,
     HORIZON_WALL_CORNER_SETTLE_ANGLE, HORIZON_WALL_MAX_HALF, HORIZON_WALL_MIN_LOOKAHEAD,
     HORIZON_WALL_RADIUS_FACTOR, HORIZON_WALL_SPEED_TICKS, HORIZON_WALL_SUBDIV_MIN_LEN,
     HORIZON_WALL_SUBDIV_MIN_SPAN, HORIZON_WALL_SUBDIV_STEPS, SOLVER_M1_MIN_SPEED_DIV,
@@ -362,15 +362,14 @@ fn cast_single_body_shadow(
     ) {
         let other_idle = other.idle || other.settled_on.is_some() || other.resting_on.is_some();
         if other_idle {
-            return cast_lone_idle_ally_shadow(
-                input,
-                pathfinder,
-                other,
+            let geometry = ShadowGeometry {
                 max_reach,
                 r_base,
+                comb_r,
                 desired_dir,
-                admits,
-                intervals,
+            };
+            return cast_lone_idle_ally_shadow(
+                input, pathfinder, other, geometry, admits, intervals,
             );
         }
         if input.attack_walk.is_active() && other.owner == body.owner && other.is_standing() {
@@ -402,16 +401,24 @@ fn cast_single_body_shadow(
     if !admits(other) {
         return Ok(());
     }
-    cast_unpushable_body_shadow(
-        input,
-        other,
+    let geometry = ShadowGeometry {
         max_reach,
         r_base,
         comb_r,
         desired_dir,
-        modifiers,
-        intervals,
-    )
+    };
+    cast_unpushable_body_shadow(input, other, geometry, modifiers, intervals)
+}
+
+/// Geometry `cast_single_body_shadow` precomputes for one neighbour and shares with its helpers:
+/// the neighbour's reach (lookahead plus its radius), the radius sum `r_a + r_b` and its padded
+/// shadow radius, world units, and the unit desired direction of the walker.
+#[derive(Clone, Copy)]
+struct ShadowGeometry {
+    max_reach: SimScalar,
+    r_base: SimScalar,
+    comb_r: SimScalar,
+    desired_dir: SimVec2,
 }
 
 /// Emits a gentle core deflection shadow around a lone open-terrain `idle` ally so marching squads
@@ -419,20 +426,20 @@ fn cast_single_body_shadow(
 /// suppressing the shadow in narrow corridors (`S10`, `E2-T5`), behind enemy/holding backstops
 /// (`E2-T5`), when touching at tick start (`push_priority_tests`), or inside multi-unit idle
 /// clusters (`S06`).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal helper sharing precomputed geometry from cast_single_body_shadow"
-)]
 fn cast_lone_idle_ally_shadow(
     input: &HorizonInput<'_>,
     pathfinder: &Pathfinder,
     other: &SteeringObstacle,
-    max_reach: SimScalar,
-    r_base: SimScalar,
-    desired_dir: SimVec2,
+    geometry: ShadowGeometry,
     admits: &mut impl FnMut(&SteeringObstacle) -> bool,
     intervals: &mut Vec<ArcInterval>,
 ) -> Result<(), MovementMathError> {
+    let ShadowGeometry {
+        max_reach,
+        r_base,
+        desired_dir,
+        ..
+    } = geometry;
     let body = input.body;
     if !input.attack_walk.is_active()
         || other.owner != body.owner
@@ -493,8 +500,7 @@ fn cast_lone_idle_ally_shadow(
             }
         }
     }
-    let eff_r = (r_base * HORIZON_IDLE_PART_RADIUS_NUM / HORIZON_IDLE_PART_RADIUS_DEN)
-        .min(d.saturating_sub(SimScalar::EPSILON));
+    let eff_r = r_base.min(d.saturating_sub(SimScalar::EPSILON));
     if eff_r > SimScalar::ZERO {
         let half = asin_half_angle(eff_r, d)?.min(HORIZON_IDLE_PART_MAX_HALF);
         intervals.push(ArcInterval {
@@ -506,20 +512,19 @@ fn cast_lone_idle_ally_shadow(
 }
 
 /// Appends the hard horizon shadow cast by an admitted unpushable neighbour `other`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal helper sharing precomputed geometry and modifiers from cast_single_body_shadow"
-)]
 fn cast_unpushable_body_shadow(
     input: &HorizonInput<'_>,
     other: &SteeringObstacle,
-    max_reach: SimScalar,
-    r_base: SimScalar,
-    comb_r: SimScalar,
-    desired_dir: SimVec2,
+    geometry: ShadowGeometry,
     modifiers: &mut BodyScanModifiers,
     intervals: &mut Vec<ArcInterval>,
 ) -> Result<(), MovementMathError> {
+    let ShadowGeometry {
+        max_reach,
+        r_base,
+        comb_r,
+        desired_dir,
+    } = geometry;
     let body = input.body;
     let origin = body.pos;
     let d = distance(other.pos, origin)?;

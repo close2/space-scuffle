@@ -53,9 +53,10 @@ use super::tuning::{
     FRONTIER_RANGED_RING_MARGIN, FRONTIER_REVERSE_VEL_DIV, FRONTIER_REVERSE_VEL_PENALTY,
     FRONTIER_SIDE_PREF_DIV, FRONTIER_SKIRT_MAX_GAP, FRONTIER_SKIRT_MAX_STEP,
     FRONTIER_SKIRT_MIN_OFFSET, FRONTIER_SKIRT_MIN_TURN, FRONTIER_SKIRT_RADIUS_FACTOR,
-    FRONTIER_STANDBY_OFFSET, FRONTIER_STANDBY_PENALTY, FRONTIER_STICKINESS_BONUS,
-    FRONTIER_TERRAIN_CHORD_PENALTY, FRONTIER_TERRAIN_SAMPLES, FRONTIER_TERRAIN_SAMPLE_HALF,
-    FRONTIER_UNLEASHED_STANDBY_PENALTY, HORIZON_ARC_MARGIN_DEN, HORIZON_ARC_MARGIN_NUM,
+    FRONTIER_SPILL_LEASH_SLACK, FRONTIER_SPILL_SCAN_MARGIN, FRONTIER_STANDBY_OFFSET,
+    FRONTIER_STANDBY_PENALTY, FRONTIER_STICKINESS_BONUS, FRONTIER_TERRAIN_CHORD_PENALTY,
+    FRONTIER_TERRAIN_SAMPLES, FRONTIER_TERRAIN_SAMPLE_HALF, FRONTIER_UNLEASHED_STANDBY_PENALTY,
+    HORIZON_ARC_MARGIN_DEN, HORIZON_ARC_MARGIN_NUM,
 };
 use super::{AttackBand, MotionPolicy, MovementInvariant, MovementLayer, MovementMathError};
 use crate::combat::is_threat_to;
@@ -1597,7 +1598,7 @@ impl SimWorld {
             .entry
             .scan_range
             .max(cur_dist)
-            .saturating_add(SimScalar::from_i32(4));
+            .saturating_add(FRONTIER_SPILL_SCAN_MARGIN);
         let mut nearby_ids = std::mem::take(&mut self.movement.frontier_ids);
         self.spatial_hash
             .query_radius_unordered(query.position, scan_span, &mut nearby_ids);
@@ -1624,7 +1625,7 @@ impl SimWorld {
                 continue;
             }
             if let Some((leash_orig, leash_r)) = query.leash {
-                let allow = leash_r.saturating_add(SimScalar::from_i32(3));
+                let allow = leash_r.saturating_add(FRONTIER_SPILL_LEASH_SLACK);
                 if !within_distance(leash_orig, cand_pos, i128::from(allow.raw())) {
                     continue;
                 }

@@ -35,10 +35,13 @@ use crate::movement::math::{
 };
 use crate::movement::tuning::{
     SOLVER_HEAVY_PUSHER_SHARE, SOLVER_HELD_BY_ENEMY_MAX_L1, SOLVER_HORIZON_CROWD_ITERATIONS,
-    SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS, SOLVER_IDLE_YIELDER_SHARE, SOLVER_LATERAL_IMPULSE_CAP,
-    SOLVER_LATERAL_OVERLAP_GAIN, SOLVER_LATERAL_PARTING_ITERATIONS, SOLVER_LATERAL_PINCH_CONE,
-    SOLVER_LATERAL_TIE_EPS, SOLVER_LIGHT_YIELDER_SHARE, SOLVER_MOVER_IDLE_SHARE,
-    SOLVER_STEP_RADIUS_CAP,
+    SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS, SOLVER_IDLE_YIELDER_SHARE, SOLVER_JACOBI_FLOOR,
+    SOLVER_JACOBI_NUM, SOLVER_JACOBI_PER_CONTACT, SOLVER_LATERAL_IMPULSE_CAP,
+    SOLVER_LATERAL_MIN_SPEED_DIV, SOLVER_LATERAL_MIN_SPEED_FLOOR, SOLVER_LATERAL_OVERLAP_GAIN,
+    SOLVER_LATERAL_PARTING_ITERATIONS, SOLVER_LATERAL_PINCH_CONE, SOLVER_LATERAL_TIE_EPS,
+    SOLVER_LIGHT_YIELDER_SHARE, SOLVER_MOVER_IDLE_SHARE, SOLVER_MOVING_EXCESS_SHARE_DEN,
+    SOLVER_MOVING_EXCESS_SHARE_NUM, SOLVER_PINCHED_EXCESS_DROP_DIV, SOLVER_STEP_RADIUS_CAP,
+    SOLVER_UNRECORDED_TOP_SPEED,
 };
 use sim_types::{EntityId, SimScalar, SimVec2};
 
@@ -280,7 +283,8 @@ fn lateral_parting_impulse(
     overlap: SimScalar,
 ) -> Result<SimVec2, MovementMathError> {
     let spd = distance(mover_step, SimVec2::ZERO)?;
-    let min_spd = (mover_top_speed / SimScalar::from_i32(10)).max(SimScalar::ONE / 64);
+    let min_spd = (mover_top_speed / SimScalar::from_i32(SOLVER_LATERAL_MIN_SPEED_DIV))
+        .max(SOLVER_LATERAL_MIN_SPEED_FLOOR);
     if spd <= min_spd {
         return Ok(SimVec2::ZERO);
     }
@@ -314,7 +318,8 @@ fn lateral_parting_impulse(
 }
 
 /// Converts wide `(acc, enemy_acc)` sums into a strictly convergent damped Jacobi
-/// (`125 / max(95 * count, 100)`) `(step, enemy_step)` pair capped at `SOLVER_STEP_RADIUS_CAP * radius`.
+/// (`SOLVER_JACOBI_NUM / max(SOLVER_JACOBI_PER_CONTACT * count, SOLVER_JACOBI_FLOOR)`, that is
+/// `125 / max(95 * count, 100)`) `(step, enemy_step)` pair capped at `SOLVER_STEP_RADIUS_CAP * radius`.
 pub(super) fn clamped_body_step_and_enemy(
     acc: WideAccum,
     enemy_acc: (i128, i128),
@@ -325,8 +330,8 @@ pub(super) fn clamped_body_step_and_enemy(
     let (numer, denom) = if air {
         (1_i128, 2 * c)
     } else {
-        let d = (95 * c).max(100);
-        (125_i128.min(d), d)
+        let d = (SOLVER_JACOBI_PER_CONTACT * c).max(SOLVER_JACOBI_FLOOR);
+        (SOLVER_JACOBI_NUM.min(d), d)
     };
     let to_i64 = |val: i128| -> Result<i64, MovementMathError> {
         let scaled = val * numer;
@@ -429,7 +434,7 @@ impl ContactSolver {
         }
         self.prepare_horizon_state(n, report);
         self.place_committed((map_size, settings), &mut connected, &mut terrain, report);
-        self.record_initial_enemy_holds();
+        self.record_initial_enemy_holds(report);
 
         let mut done = SolveReport::default();
         self.rebuild_horizon_pairs(
@@ -530,7 +535,7 @@ impl ContactSolver {
             return false;
         }
         let min_drop = if terrain_pinched {
-            best_excess.map_or(1, |b| (b / 64).max(1))
+            best_excess.map_or(1, |b| (b / SOLVER_PINCHED_EXCESS_DROP_DIV).max(1))
         } else {
             1
         };
@@ -560,7 +565,9 @@ impl ContactSolver {
         self.enemy_sums.resize(n, SimVec2::ZERO);
         self.horizon.held_by_enemy.clear();
         self.horizon.held_by_enemy.resize(n, false);
-        self.horizon.top_speeds.resize(n, SimScalar::ONE / 8);
+        self.horizon
+            .top_speeds
+            .resize(n, SOLVER_UNRECORDED_TOP_SPEED);
         self.horizon.follows.resize(n, None);
         self.horizon.prev_velocities.resize(n, SimVec2::ZERO);
         self.horizon.order_continuing.resize(n, false);
@@ -593,18 +600,27 @@ impl ContactSolver {
         }
     }
 
-    fn record_initial_enemy_holds(&mut self) {
+    /// Marks every body whose committed walk the enemy bound of `place_committed` cut to almost
+    /// nothing as held by an enemy; an unrepresentable walk is reported to `report`.
+    fn record_initial_enemy_holds(&mut self, report: &mut impl FnMut(MovementInvariant)) {
         for (slot, (body, walk)) in self.bodies.iter().zip(&self.walks).enumerate() {
             let full = self.horizon.committed_steps[slot];
             if full == SimVec2::ZERO {
                 continue;
             }
-            if let Ok(taken) = checked_vec_sub(body.position, walk.from) {
-                if refused_by_terrain(SimVec2::ZERO, Some(full), Some(taken))
-                    && l1_raw(taken) <= SOLVER_HELD_BY_ENEMY_MAX_L1
-                {
-                    self.horizon.held_by_enemy[slot] = true;
+            match checked_vec_sub(body.position, walk.from) {
+                Ok(taken) => {
+                    if refused_by_terrain(SimVec2::ZERO, Some(full), Some(taken))
+                        && l1_raw(taken) <= SOLVER_HELD_BY_ENEMY_MAX_L1
+                    {
+                        self.horizon.held_by_enemy[slot] = true;
+                    }
                 }
+                Err(source) => report(MovementInvariant::Arithmetic {
+                    entity: body.id,
+                    operation: "horizon enemy hold record",
+                    source,
+                }),
             }
         }
     }
@@ -882,7 +898,9 @@ impl ContactSolver {
             settings.moving_friends_push,
         )?;
         let pair_excess = if friends && !(a.party.holding && b.party.holding) {
-            let target_permille = i32::from(settings.moving_overlap_permille) * 4 / 5;
+            let target_permille = i32::from(settings.moving_overlap_permille)
+                * SOLVER_MOVING_EXCESS_SHARE_NUM
+                / SOLVER_MOVING_EXCESS_SHARE_DEN;
             let mov_bound =
                 min_d * SimScalar::from_i32(target_permille) / SimScalar::from_i32(1_000);
             i128::from((overlap - mov_bound).max(SimScalar::ZERO).raw())
@@ -1017,6 +1035,40 @@ mod tests {
             position,
             ghost: false,
         }
+    }
+
+    /// Amendment 7 `WP17` item 1: a walk whose step is not representable in Q32.32 is reported as
+    /// `horizon enemy hold record` by `record_initial_enemy_holds`, not skipped silently.
+    #[test]
+    fn an_unrepresentable_walk_is_reported_by_the_enemy_hold_record() {
+        let mut solver = ContactSolver::default();
+        let far = SimVec2::new(SimScalar::from_raw(i64::MAX), SimScalar::ZERO);
+        let near = SimVec2::new(SimScalar::from_raw(i64::MIN + 1), SimScalar::ZERO);
+        solver.bodies.push(make_body(
+            (1, 0, 10),
+            (false, false, false),
+            (near, far),
+            s(1, 2),
+        ));
+        solver.walks = vec![Walk {
+            from: near,
+            committed: far,
+        }];
+        solver.horizon.committed_steps = vec![pt(1, 4, 0, 1)];
+        solver.horizon.held_by_enemy = vec![false];
+        let mut faults = Vec::new();
+        solver.record_initial_enemy_holds(&mut |f| faults.push(f));
+        assert!(
+            faults.iter().any(|f| matches!(
+                f,
+                MovementInvariant::Arithmetic {
+                    operation: "horizon enemy hold record",
+                    ..
+                }
+            )),
+            "{faults:?}"
+        );
+        assert!(!solver.horizon.held_by_enemy[0]);
     }
 
     #[test]
