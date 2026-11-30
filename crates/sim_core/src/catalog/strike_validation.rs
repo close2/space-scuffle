@@ -342,7 +342,7 @@ impl UnitCatalog {
 }
 
 /// Every weapon of `archetype`: its weapon, ground and air weapons and its modes' weapons.
-fn weapons_of(archetype: &UnitArchetype) -> impl Iterator<Item = &WeaponSpec> {
+pub(super) fn weapons_of(archetype: &UnitArchetype) -> impl Iterator<Item = &WeaponSpec> {
     let modes = archetype
         .modes
         .iter()

@@ -187,7 +187,11 @@ use std::collections::BTreeMap;
 /// Schema 68 adds the splash shape's tag 2, `SplashShape::Arc`, and its half angle (plan
 /// `2026-11-05-sc2-deviation-fixes` `WP8c`, B-19), wherever a weapon's splash is hashed. The number
 /// is provisional, the next free at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 68;
+/// Schema 69 adds each weapon's bounce chain, `WeaponSpec::bounce` (an option tag, then its search
+/// radius and its steps), after `strafe`, and each missile's chain, `ActiveProjectile::chain` (a
+/// length prefix, then the ids), after `throw_draw` (plan `2026-11-05-sc2-deviation-fixes` `WP8d`,
+/// B-20). The number is provisional, the next free at merge.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 69;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

@@ -85,6 +85,7 @@ use sim_types::{
     SplashShape, StrikeEnds, Tick, UnitOrder, UnitTypeId, WeaponVisualKind,
 };
 
+mod bounce;
 mod impact_spawn;
 mod missile_flight;
 
@@ -193,6 +194,19 @@ struct ResolvedHit {
     plane: MoverType,
     /// Collision radius of the struck target in world units; zero for a hit on a point.
     radius: SimScalar,
+}
+
+/// What a missile's renderer event shows besides its flight: where it leaves, the unit it
+/// leaves (the attacker, or for a bounce the unit it bounces from; `None` for a bounce from a
+/// bare point), the unit it is aimed at, its owner and the source whose looks it uses.
+/// Presentation only.
+#[derive(Clone, Copy)]
+struct MissileView {
+    origin: SimVec2,
+    launcher: Option<EntityId>,
+    target: EntityId,
+    owner: PlayerId,
+    source: EffectSource,
 }
 
 /// Where an area strikes: the plane it reaches, the direction its hits come from, and the
@@ -1091,23 +1105,20 @@ impl SimWorld {
         }
     }
 
-    /// The drawn radii of `shot`'s attacker and target ([`UnitArchetype::drawn_radius`]), world
-    /// units, looked up as [`Self::launch_projectile`] looks up their range radii.
-    fn drawn_radii(&self, shot: &PreparedShot) -> (SimScalar, SimScalar) {
-        let attacker = self
-            .catalog
-            .get(
-                self.entities
-                    .get(&shot.attacker)
-                    .map_or(UnitTypeId(0), |a| a.unit_type_id),
-            )
-            .map_or(SimScalar::HALF, UnitArchetype::drawn_radius);
-        let target = self
-            .entities
-            .get(&shot.target)
-            .and_then(|t| self.catalog.get(t.unit_type_id).ok())
-            .map_or(SimScalar::HALF, UnitArchetype::drawn_radius);
-        (attacker, target)
+    /// The drawn radii of the units `view`'s missile joins, the unit it leaves and its target
+    /// ([`UnitArchetype::drawn_radius`]), world units: half a unit for a unit that no longer
+    /// exists, zero for a missile that leaves a bare point.
+    fn drawn_radii(&self, view: MissileView) -> (SimScalar, SimScalar) {
+        let drawn = |id: EntityId| {
+            self.entities
+                .get(&id)
+                .and_then(|unit| self.catalog.get(unit.unit_type_id).ok())
+                .map_or(SimScalar::HALF, UnitArchetype::drawn_radius)
+        };
+        (
+            view.launcher.map_or(SimScalar::ZERO, drawn),
+            drawn(view.target),
+        )
     }
 
     /// Spawns the projectile for `shot` and emits its renderer event, then records what the
@@ -1176,7 +1187,13 @@ impl SimWorld {
             );
         }
         self.emit_projectile_visual(
-            &shot,
+            MissileView {
+                origin: shot.origin,
+                launcher: Some(shot.attacker),
+                target: shot.target,
+                owner: shot.owner,
+                source: shot.source,
+            },
             target_pos,
             delta.normalize_or_zero(),
             ticks_to_impact,
@@ -1190,6 +1207,13 @@ impl SimWorld {
             .get(&shot.target)
             .map_or(0, |target| target.teleport_count);
         let (cause, aimed_at) = (AttackCause::launch(&shot), shot.target);
+        // A bouncing weapon's missile starts its chain with its own target (plan
+        // `2026-11-05-sc2-deviation-fixes` WP8d); any other missile keeps none.
+        let chain = if shot.weapon.bounce.is_some() {
+            vec![shot.target]
+        } else {
+            Vec::new()
+        };
         self.projectiles.push(ActiveProjectile {
             id,
             owner: shot.owner,
@@ -1211,6 +1235,7 @@ impl SimWorld {
             frame: course.frame,
             heading: course.heading,
             throw_draw: course.draw,
+            chain,
         });
         self.record_attack_presentation(cause, aimed_at);
     }
@@ -1242,13 +1267,13 @@ impl SimWorld {
         missile_flight::Course::new(frame, draw)
     }
 
-    /// Emits the renderer event of `shot`'s missile, flying along `dir` toward `target_pos` for
+    /// Emits the renderer event of `view`'s missile, flying along `dir` toward `target_pos` for
     /// `ticks_to_impact` ticks. Its ends lie on the drawn bubbles, so a projectile lands on a
     /// dome's glass (plan `2026-11-18-structure-radius` D-6); a thrown missile's predicted
     /// `bend` ([`Self::bend_point`]) rides along. Presentation only.
     fn emit_projectile_visual(
         &mut self,
-        shot: &PreparedShot,
+        view: MissileView,
         target_pos: SimVec2,
         dir: SimVec2,
         ticks_to_impact: u32,
@@ -1260,8 +1285,8 @@ impl SimWorld {
         )]
         let flight_duration_secs =
             (ticks_to_impact as f32) / f32::from(sim_types::TICKS_PER_SECOND);
-        let (attacker_drawn, target_drawn) = self.drawn_radii(shot);
-        let spawn_pos_2d = shot.origin + dir * attacker_drawn;
+        let (attacker_drawn, target_drawn) = self.drawn_radii(view);
+        let spawn_pos_2d = view.origin + dir * attacker_drawn;
         let impact_pos_2d = target_pos - dir * target_drawn;
         let z_spawn = self.map.terrain_altitude_at(spawn_pos_2d);
         let z_impact = self.map.terrain_altitude_at(impact_pos_2d);
@@ -1278,12 +1303,12 @@ impl SimWorld {
                     z_spawn + 0.5,
                 ],
                 vel: [vx, vy, vz],
-                owner: shot.owner,
+                owner: view.owner,
                 duration_secs: Some(flight_duration_secs),
-                source: shot.source,
-                ends: Some(StrikeEnds {
-                    attacker: shot.attacker,
-                    target: shot.target,
+                source: view.source,
+                ends: view.launcher.map(|attacker| StrikeEnds {
+                    attacker,
+                    target: view.target,
                 }),
                 bend: bend.map(|bend| Self::bend_point(bend, spawn_pos_2d, dir, z_spawn + 0.5)),
             });
@@ -2212,7 +2237,8 @@ impl SimWorld {
     }
 
     /// Applies the damage of a landed projectile, fired by `effect`: on its target, or on bare
-    /// ground.
+    /// ground; then, for a missile of a bounce chain, launches the chain's next missile from
+    /// where it landed ([`Self::launch_bounce`]).
     fn resolve_projectile_impact(&mut self, proj: &ActiveProjectile, effect: EffectSource) {
         let source = HitSource {
             weapon: &proj.weapon_spec,
@@ -2223,22 +2249,29 @@ impl SimWorld {
             strikes: proj.strikes,
             effect,
         };
-        if let Some(target_id) = proj.target_id {
+        let landing = if let Some(target_id) = proj.target_id {
             let Some(hit) = self.apply_weapon_hit(source, target_id) else {
                 return;
             };
             if let Some(splash) = &proj.weapon_spec.splash {
                 self.apply_splash(source, splash, hit, Some(target_id));
             }
-        } else if let Some(splash) = &proj.weapon_spec.splash {
-            // Ballistic impact at ground coordinate (ImpactLastKnownPosition) with splash
-            let hit = ResolvedHit {
-                position: proj.target_pos,
-                angle: hit_angle(proj.source_pos, proj.target_pos),
-                plane: proj.target_mover,
-                radius: SimScalar::ZERO,
-            };
-            self.apply_splash(source, splash, hit, None);
+            hit.position
+        } else {
+            if let Some(splash) = &proj.weapon_spec.splash {
+                // Ballistic impact at ground coordinate (ImpactLastKnownPosition) with splash
+                let hit = ResolvedHit {
+                    position: proj.target_pos,
+                    angle: hit_angle(proj.source_pos, proj.target_pos),
+                    plane: proj.target_mover,
+                    radius: SimScalar::ZERO,
+                };
+                self.apply_splash(source, splash, hit, None);
+            }
+            proj.target_pos
+        };
+        if proj.weapon_spec.bounce.is_some() {
+            self.launch_bounce(proj, landing, effect);
         }
     }
 }
@@ -2578,6 +2611,7 @@ mod tests {
             frame: sim_types::SimAngle::ZERO,
             heading: sim_types::SimAngle::ZERO,
             throw_draw: None,
+            chain: Vec::new(),
         });
         let unit = EffectTarget::Unit(target);
         world.effects.missiles.push(ActiveMissile {
