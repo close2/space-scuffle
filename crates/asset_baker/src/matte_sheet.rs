@@ -11,7 +11,8 @@
 //!    first terrain theme's `dirt` albedo, the light ground units stand on);
 //! 2. composited on black;
 //! 3. composited on a checkerboard;
-//! 4. its alpha channel, white for opaque;
+//! 4. its alpha channel, white for opaque, with pixels the chroma-reach rule cleared in
+//!    [`BLEED_MARK`] (Amendment 3, A3.7);
 //! 5. the reference minus the matte: red where the matte is more transparent than the
 //!    reference, blue where it is more opaque.
 //!
@@ -30,8 +31,9 @@
 use crate::canonical_decode::colour::{linear_to_srgb, srgb_to_linear};
 use crate::manifest::SliceKey;
 use crate::matte_check::{
-    check_state, load_atlas, load_keyed_state, reference_key, survey, CheckError, FrameCheck,
-    KeyedState, StateCheck, StateSource, Survey, T2_MIN_INTERIOR_OPAQUE_SHARE,
+    check_state, load_atlas, load_keyed_state, reference_key, survey, CheckError, Finding,
+    FrameCheck, KeyedState, StateCheck, StateSource, Survey, T11_KEYWARD_TOLERANCE,
+    T2_MIN_INTERIOR_OPAQUE_SHARE,
 };
 use crate::matte_reference::ReferenceFrame;
 use crate::prompts::MediaStyle;
@@ -47,6 +49,9 @@ pub const CHECKER_CELL_PX: u32 = 8;
 pub const CHECKER_LIGHT: u8 = 204;
 /// The checkerboard's dark grey, sRGB.
 pub const CHECKER_DARK: u8 = 153;
+/// The alpha tile's colour for a pixel the chroma-reach rule cleared (plan Amendment 3, A3.7:
+/// the owner sees where the rule acted): orange, which no grey alpha value can be.
+pub const BLEED_MARK: [u8; 3] = [255, 140, 0];
 /// Tiles per row: ground, black, checkerboard, alpha, difference.
 pub const TILES_PER_ROW: u32 = 5;
 /// The terrain theme catalog, relative to the asset bundle.
@@ -294,6 +299,13 @@ fn state_row(state: &KeyedState, frame: usize, ground: [u8; 3]) -> Result<RgbaIm
         return Ok(RgbaImage::new(0, 0));
     };
     let reference = ReferenceFrame::of(observed, &key);
+    let (_, cases) = crate::matte::key_frame_with_cases(
+        observed,
+        &state.measurement,
+        &state.spec,
+        (&state.atlas, frame),
+    )
+    .map_err(CheckError::from)?;
     let (width, height) = matted.dimensions();
     let mut row = RgbaImage::new(width * TILES_PER_ROW, height);
     for (x, y, pixel) in matted.enumerate_pixels() {
@@ -309,7 +321,11 @@ fn state_row(state: &KeyedState, frame: usize, ground: [u8; 3]) -> Result<RgbaIm
             over(*pixel, ground),
             over(*pixel, [0, 0, 0]),
             over(*pixel, [checker; 3]),
-            Rgba([alpha, alpha, alpha, u8::MAX]),
+            if cases.get(index) == Some(&crate::matte::RimCase::Bleed) {
+                Rgba([BLEED_MARK[0], BLEED_MARK[1], BLEED_MARK[2], u8::MAX])
+            } else {
+                Rgba([alpha, alpha, alpha, u8::MAX])
+            },
             Rgba([
                 unit_byte(difference.max(0.0)),
                 0,
@@ -402,21 +418,41 @@ fn state_line(check: &StateCheck) -> String {
     let edge: u64 = frames.iter().map(|f| f.edge_unit_not_opaque_px).sum();
     let dark: u64 = frames.iter().map(|f| f.dark_interior_not_opaque_px).sum();
     let kept: u64 = frames.iter().map(|f| f.far_background_visible_px).sum();
-    let findings = check.findings();
-    let verdict = if findings.is_empty() {
-        "pass".to_string()
-    } else {
-        format!("FAIL {findings:?}")
+    let rim_over: u64 = frames.iter().map(|f| f.rim_over_px).sum();
+    let rim_unbounded: u64 = frames.iter().map(|f| f.rim_unbounded_px).sum();
+    let rim_worst = frames
+        .iter()
+        .filter_map(|f| f.rim_worst_excess)
+        .fold(None, |worst: Option<f32>, e| {
+            Some(worst.map_or(e, |w| w.max(e)))
+        });
+    let rim_worst = rim_worst.map_or_else(|| "-".to_string(), |w| format!("{w:.4}"));
+    let failures = check.failures();
+    let reported: Vec<Finding> = check
+        .findings()
+        .into_iter()
+        .filter(Finding::is_reported)
+        .collect();
+    let verdict = match (failures.is_empty(), reported.is_empty()) {
+        (true, true) => "pass".to_string(),
+        (true, false) => format!("pass; reported (Amendment 5) {reported:?}"),
+        (false, _) => format!("FAIL {failures:?}; reported {reported:?}"),
     };
     format!(
         "{} {}: T-2 {least_share:.4} (bound {T2_MIN_INTERIOR_OPAQUE_SHARE}), T-5 {worst_mean:.4} / \
          {least_alpha:?}, T-3 {hole:?} px, T-4 {edge}+{dark} px, T-6 {kept} px, T-7 {} of {} \
-         steady px over {:.2} steps, coverage {}/{} - {verdict}",
+         steady px over {:.2} steps, T-11 worst excess {rim_worst} (bound \
+         {T11_KEYWARD_TOLERANCE}), {rim_over} px over, {rim_unbounded} px unbounded, rim px fitted {} / unfitted {} / no donor {} / bleed {}, coverage {}/{} \
+         - {verdict}",
         check.atlas,
         check.slot,
         check.temporal.violations,
         check.temporal.steady_px,
         check.temporal.bound_steps,
+        check.rim.fitted,
+        check.rim.unfitted,
+        check.rim.no_donor,
+        check.rim.bleed,
         check.recorded_coverage_permille,
         check.atlas_coverage_permille,
     )
