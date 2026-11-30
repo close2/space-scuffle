@@ -1135,7 +1135,9 @@ fn a_capped_state_keeps_the_straight_channel() -> Result<(), MapError> {
 
 /// T3 of plan `2026-11-20-tastar-budget` (B-149): per-cell squares layout 19 q 8, a wedged
 /// start of radius 1.0 beside unknown cells, takes the channel south of a structure. On `main`
-/// 26.195 (19.951 before B-146's fix, the partial-knowledge funnel's 31 % observation).
+/// 26.195 (19.951 before B-146's fix, the partial-knowledge funnel's 31 % observation). Restated
+/// with plan `2026-11-19-partial-knowledge-funnel` Amendments 2 and 3 (B-255), test-only: 19.463,
+/// a zero-room route turning at (30, 22) and (27, 21) on the left.
 #[test]
 fn a_wedged_start_beside_unknown_cells_takes_the_short_channel() -> Result<(), MapError> {
     let layout = layouts::layout(19, LayoutKind::PER_CELL_SQUARES);
@@ -1149,8 +1151,8 @@ fn a_wedged_start_beside_unknown_cells_takes_the_short_channel() -> Result<(), M
     );
     let route = pathfinder.find_route_mesh(&layout.map, &request)?;
     assert!(
-        within_a_thousandth(route.total_length, 19.876),
-        "length {} is not 19.876: {route:?}",
+        within_a_thousandth(route.total_length, 19.463),
+        "length {} is not 19.463: {route:?}",
         route.total_length.to_f32()
     );
     Ok(())
@@ -1178,6 +1180,8 @@ fn the_anytime_loop_runs_to_the_incumbent() -> Result<(), MapError> {
 /// Plan `2026-11-20-tastar-budget` D-3: per-cell contours layout 58 q 13 (the partial-knowledge
 /// funnel's accepted residual) has a channel with a legal pull, so it does not fall back to the
 /// portal midpoints. On `main` no pull of the channel TA* returns is legal, and it falls back.
+/// Restated with plan `2026-11-19-partial-knowledge-funnel` Amendment 3, test-only: 50.403 →
+/// 48.591, a shorter legal route (a clamped point no longer kinks the arc it lies on).
 #[test]
 fn a_legal_channel_is_sought_before_the_midpoints() -> Result<(), MapError> {
     let (_, route) = b149_case(
@@ -1186,8 +1190,8 @@ fn a_legal_channel_is_sought_before_the_midpoints() -> Result<(), MapError> {
     )?;
     assert!(!route.fallback, "{route:?}");
     assert!(
-        within_a_thousandth(route.total_length, 50.403),
-        "length {} is not 50.403: {route:?}",
+        within_a_thousandth(route.total_length, 48.591),
+        "length {} is not 48.591: {route:?}",
         route.total_length.to_f32()
     );
     Ok(())
@@ -1230,10 +1234,9 @@ fn map_of_rows(rows: &[&str; SIDE as usize]) -> Result<GameMap, TestCaseError> {
 /// the free interior vertex (14, 3), 1.0 from (15, 3), the structure's interior cell line where
 /// it meets the corridor's straight east wall; that phantom corner blocks the exact fit, every
 /// retry fails and the route falls back to portal midpoints from a fitting start. With D-3 off
-/// the route is the structure-free map's: zero-room, 11.125, no fallback. Red on `main` until a
-/// plan amendment changes D-3's reach.
+/// the route is the structure-free map's: zero-room, 11.125, no fallback. Green since the plan's
+/// Amendment 2 (WP6): a free vertex keeps its circle only under an obstacle corner's arc.
 #[test]
-#[ignore = "B-255: red on main until plan 2026-11-19-partial-knowledge-funnel D-3 is amended"]
 fn an_unknown_footprint_beside_a_straight_wall_does_not_force_a_fallback(
 ) -> Result<(), TestCaseError> {
     let mut map = map_of_rows(&[
@@ -1281,4 +1284,157 @@ fn an_unknown_footprint_beside_a_straight_wall_does_not_force_a_fallback(
         route
     );
     Ok(())
+}
+
+/// Sweep case 11816 of plan `2026-11-19-partial-knowledge-funnel` Amendment 3 (A3.4 item 2), kind
+/// A of A3.1: a disc of radius 1.0 leaves (6.5, 10.5) for (6.5, 1.5) on an unknown 2 x 2 at
+/// (6, 0), through the exact two-wide gap between the map's border and the blocked cell (8, 2).
+/// Amendment 2 leaves the free vertices beside that gap points, and D-2 clamps a free end onto
+/// the circle of (8, 2), which the route rounds on the same side: the clamped point turned that
+/// arc into a chord, every pull failed and the route fell back from a fitting start. Since
+/// Amendment 3 the clamped point gives way to the circle it lies on.
+#[test]
+fn an_exact_pinch_beside_an_unknown_footprint_does_not_fall_back() -> Result<(), TestCaseError> {
+    let mut map = map_of_rows(&[
+        ".#.##........#..",
+        "#.....##.#....#.",
+        ".#..........#...",
+        ".##..#..##.....#",
+        "...........#....",
+        "................",
+        "...##.........#.",
+        "...........#.##.",
+        "................",
+        "..........#.....",
+        ".#..#.#.......#.",
+        "..#.............",
+        "..#....#........",
+        "........#......#",
+        "................",
+        "...#............",
+    ])?;
+    for (id, cell, size) in [(60_000, (6, 0), 2), (60_001, (0, 6), 1)] {
+        map.place_structure(
+            sim_types::EntityId(id),
+            cell,
+            sim_map::StructureFootprint::square(size, size),
+        )
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    }
+    let unknown = vec![false; CELLS];
+    let request = PathRequestWithVision {
+        known_structures: Some(unknown.as_slice()),
+        ..mesh_request(centre(6, 10), centre(6, 1), LARGE_RADIUS)
+    };
+    let mut pathfinder = Pathfinder::new(&map);
+    prop_assert!(pathfinder.segment_is_passable(&map, &request, request.start, request.start));
+    let route = pathfinder
+        .find_route_mesh(&map, &request)
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    prop_assert!(
+        !route.fallback,
+        "fallback from a fitting start: {:?}",
+        route
+    );
+    prop_assert!(
+        route_is_legal(&mut pathfinder, &map, &request, &route.waypoints),
+        "an illegal leg: {:?}",
+        route
+    );
+    Ok(())
+}
+
+/// Routes `start -> goal` for a disc of `radius` on `map`, knowing every structure, and fails on
+/// a route with a leg the segment predicate refuses (B-259). `NoPathFound` is an answer, not a
+/// failure.
+fn assert_route_legal(
+    map: &GameMap,
+    (start, goal): (SimVec2, SimVec2),
+    radius: SimScalar,
+) -> Result<(), TestCaseError> {
+    let request = mesh_request(start, goal, radius);
+    let mut pathfinder = Pathfinder::new(map);
+    prop_assert!(pathfinder.segment_is_passable(map, &request, start, start));
+    let route = match pathfinder.find_route_mesh(map, &request) {
+        Ok(route) => route,
+        Err(MapError::NoPathFound { .. }) => return Ok(()),
+        Err(error) => return Err(TestCaseError::fail(error.to_string())),
+    };
+    prop_assert!(
+        !route.fallback,
+        "fallback from a fitting start: {:?}",
+        route
+    );
+    for leg in route.waypoints.windows(2) {
+        prop_assert!(
+            pathfinder.segment_is_passable(map, &request, leg[0], leg[1]),
+            "leg {:?} fails the segment predicate: {:?}",
+            leg,
+            route
+        );
+    }
+    Ok(())
+}
+
+/// B-259: `mesh_routes_agree_with_the_exact_oracle`'s shrunk case of the WP6 package gate
+/// (seed `cc b496c5b0…`). Start (9.5, 1.5) and goal (7.5, 1.5) lie in one mesh triangle, and
+/// `route` returned the straight leg for one triangle without the segment predicate: the leg
+/// passes 0.5 below the blocked cell (8, 2), inside a disc of radius 0.6. The one-triangle
+/// shortcut must hold the leg to the predicate and search when it fails.
+#[test]
+fn a_one_triangle_request_is_held_to_the_segment_predicate() -> Result<(), TestCaseError> {
+    let map = map_of_rows(&[
+        "##..#...........",
+        ".....#..##......",
+        ".##....#..#...##",
+        "#...........#...",
+        "................",
+        "................",
+        "..........#....#",
+        "#............#..",
+        "#....#..........",
+        "..##....#.#.##..",
+        ".#..##.#.......#",
+        ".#.......#......",
+        "........#.......",
+        "........#...##..",
+        "................",
+        "#..............#",
+    ])?;
+    assert_route_legal(&map, (centre(9, 1), centre(7, 1)), SimScalar::from_num(0.6))
+}
+
+/// B-259, sweep case 74749 of plan `2026-11-19-partial-knowledge-funnel` WP6 (A3.6): all known,
+/// r 0.625, (5.5, 2.5) -> (10.5, 1.5) in one triangle whose straight leg passes 0.588 from the
+/// convex corner (6, 3) of the blocked cells (6, 3) and (7, 3).
+#[test]
+fn a_one_triangle_leg_past_a_corner_is_held_to_the_segment_predicate() -> Result<(), TestCaseError>
+{
+    let mut map = map_of_rows(&[
+        "...#............",
+        "................",
+        "#........#......",
+        ".#..............",
+        "..#...........##",
+        "........#.......",
+        "................",
+        "....#.......#...",
+        "................",
+        ".......#........",
+        "#.........#.....",
+        "#....#..........",
+        "#.....##.....#..",
+        ".#..........##..",
+        "............#...",
+        "..............#.",
+    ])?;
+    for (id, cell, size) in [(60_000, (5, 10), 1), (60_001, (5, 12), 3)] {
+        map.place_structure(
+            sim_types::EntityId(id),
+            cell,
+            sim_map::StructureFootprint::square(size, size),
+        )
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    }
+    assert_route_legal(&map, (centre(5, 2), centre(10, 1)), MEDIUM_RADIUS)
 }
