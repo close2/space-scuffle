@@ -1149,10 +1149,10 @@ fn the_centre_line_under_complete_knowledge_is_the_terrain_rule() -> TestResult 
     for name in ["default_arena.scmap.ron", "showcase_canyon.scmap.ron"] {
         let mut map = shipped_map(name)?;
         for index in 0..12_u32 {
-            let (size, half, chamfer) = CONTOURS[rng.gen_range(0..CONTOURS.len())];
+            let (size, half, chamfer) = CONTOURS[usize::try_from(rng.gen_range::<u32, _>(0..5))?];
             let cell = (
-                rng.gen_range(0..map.width() - 5),
-                rng.gen_range(0..map.height() - 5),
+                rng.gen_range::<u32, _>(0..map.width() - 5),
+                rng.gen_range::<u32, _>(0..map.height() - 5),
             );
             let footprint = StructureFootprint {
                 width: size,
@@ -1181,7 +1181,7 @@ fn the_centre_line_under_complete_knowledge_is_the_terrain_rule() -> TestResult 
                 )
             };
             let (start, goal, beside) = (draw(), draw(), draw());
-            let radius = SimScalar::from_num(rng.gen_range(0.375..=1.0));
+            let radius = SimScalar::from_num(rng.gen_range::<f64, _>(0.375..=1.0));
             let Ok(path) = pathfinder.find_path(
                 &map,
                 &PathRequest {

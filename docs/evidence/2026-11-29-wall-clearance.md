@@ -575,10 +575,12 @@ fallback (the terrain rule with unseen structure cells read as open) is not need
   straight leg through an unseen 4 × 4 structure is dropped and searched again on each of eight map-news ticks); green
   with D-K.
 - `locomotion::tests::a_fresh_route_passes_the_route_check_under_its_own_knowledge` (the A9.5 property; a 48 × 48 map,
-  twelve contours, each structure cell known with even odds): red, 25 of 540 fresh routes refused; with D-K no first leg
-  is refused. One route is still refused by its **later** leg, which D-K does not touch: a wedged start (34.9140,
-  37.5057) to (5.2583, 13.1084), radius 0.4757, whose leg (14.75, 20.25) → (14.25, 20.5) at a partly known 3 × 3 contour
-  the disc predicate refuses under every knowledge. Filed as **B-265** and pinned in the test by its exact start and goal.
+  twelve contours, each structure cell known with even odds): red on `main`, 25 of 540 fresh routes refused on the first
+  draft's corpus. Its draws were then given fixed widths (charter check C25, B-140), which re-drew the corpus: there
+  `main`'s first-leg rule (`permits_segment`) refuses 32 of 541 first legs, and D-K none. Four routes are still refused
+  by **later** legs, which D-K does not touch, under every knowledge (35 to 49 points each, one from a wedged start; e.g.
+  (44.4866, 22.4956) → (17.4828, 35.9049), radius 0.7464, leg (41.5, 17.875) → (41.75, 23.25)). Filed as **B-265** and
+  pinned in the test by exact start and goal.
 - `a_seen_structure_refuses_the_leg_and_the_route_goes_round_it`: green on both (the guard of D-K's other side: once
   the whole structure is known the route goes round it and the centre never enters its shape).
 - W9-1 (the disc sweep) belongs to WP-W2b: `main` has no sweep in the route check, so there is nothing to extend here.
