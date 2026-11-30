@@ -28,3 +28,7 @@ battlefield as readable as today.
 ## Answer
 
 - **Option (c): Stronger contact shadow (caustic ring + darker soft contact shadow under the unit's own silhouette from the matted atlas)**, provided the captures on the new atlases confirm clear grounding and battlefield readability on light terrain. Gives both transparent-glass plausibility and clear ground contact.
+
+## Resolution
+
+Acted on (c): recorded for the glass landing (WP-G1/WP-G2) of plan `2026-11-30-unit-matte-v2-and-glass-landing`: a caustic ring plus a darker soft contact shadow under the unit's own silhouette, taken from the matted atlas, confirmed on captures over the new atlases on light terrain. WP-G1/WP-G2 follow WP-M4. Closed 2026-11-30.

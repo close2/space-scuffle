@@ -1391,6 +1391,16 @@ Each one's trigger is the WP-M4 sheet. No bug number: no shipped atlas is keyed,
 in the package. No owner question: the method changes no owner decision, the scope cut is recorded here (charter §8),
 and the WP-M4 sheet remains the owner's review.
 
+## Amendment 4 (orchestrator, 2026-11-30): S-13 fired; Q0158 filed
+
+WP-M2b under Amendment 3 (branch `matte-wp-m2b`, head `ac518b9e`) passes every composite test (E-1 to E-5, T-12,
+T-2 to T-6 on both fixtures) but fails four asserted ones: T-7 (45 of 3.4 M steady pixels, donor sets moving with the
+unit), T-11 (self-donating hole-edge mixes), U-7 (b) (0.0158 against 0.01, the gamut clamp re-adding chroma) and U-8
+(gamut-floor and quantisation effects). S-13 gives the orchestrator two remedies; it takes the owner question,
+**Q0158**, because the failures are invisible on every sheet and the fallback costs edge quality the owner will see.
+Default meanwhile: the branch stays unmerged; if WP-M4 is ready first, the fallback of A3.11 lands for it. No
+constant, bound, `r_c` or `n_Y` floor changes (S-10).
+
 ## As built
 
 ### WP-R (step (a)), branch `matte-wp-r`
