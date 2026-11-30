@@ -1343,3 +1343,98 @@ fn an_exact_pinch_beside_an_unknown_footprint_does_not_fall_back() -> Result<(),
     );
     Ok(())
 }
+
+/// Routes `start -> goal` for a disc of `radius` on `map`, knowing every structure, and fails on
+/// a route with a leg the segment predicate refuses (B-259). `NoPathFound` is an answer, not a
+/// failure.
+fn assert_route_legal(
+    map: &GameMap,
+    (start, goal): (SimVec2, SimVec2),
+    radius: SimScalar,
+) -> Result<(), TestCaseError> {
+    let request = mesh_request(start, goal, radius);
+    let mut pathfinder = Pathfinder::new(map);
+    prop_assert!(pathfinder.segment_is_passable(map, &request, start, start));
+    let route = match pathfinder.find_route_mesh(map, &request) {
+        Ok(route) => route,
+        Err(MapError::NoPathFound { .. }) => return Ok(()),
+        Err(error) => return Err(TestCaseError::fail(error.to_string())),
+    };
+    prop_assert!(
+        !route.fallback,
+        "fallback from a fitting start: {:?}",
+        route
+    );
+    for leg in route.waypoints.windows(2) {
+        prop_assert!(
+            pathfinder.segment_is_passable(map, &request, leg[0], leg[1]),
+            "leg {:?} fails the segment predicate: {:?}",
+            leg,
+            route
+        );
+    }
+    Ok(())
+}
+
+/// B-259: `mesh_routes_agree_with_the_exact_oracle`'s shrunk case of the WP6 package gate
+/// (seed `cc b496c5b0…`). Start (9.5, 1.5) and goal (7.5, 1.5) lie in one mesh triangle, and
+/// `route` returned the straight leg for one triangle without the segment predicate: the leg
+/// passes 0.5 below the blocked cell (8, 2), inside a disc of radius 0.6. The one-triangle
+/// shortcut must hold the leg to the predicate and search when it fails.
+#[test]
+fn a_one_triangle_request_is_held_to_the_segment_predicate() -> Result<(), TestCaseError> {
+    let map = map_of_rows(&[
+        "##..#...........",
+        ".....#..##......",
+        ".##....#..#...##",
+        "#...........#...",
+        "................",
+        "................",
+        "..........#....#",
+        "#............#..",
+        "#....#..........",
+        "..##....#.#.##..",
+        ".#..##.#.......#",
+        ".#.......#......",
+        "........#.......",
+        "........#...##..",
+        "................",
+        "#..............#",
+    ])?;
+    assert_route_legal(&map, (centre(9, 1), centre(7, 1)), SimScalar::from_num(0.6))
+}
+
+/// B-259, sweep case 74749 of plan `2026-11-19-partial-knowledge-funnel` WP6 (A3.6): all known,
+/// r 0.625, (5.5, 2.5) -> (10.5, 1.5) in one triangle whose straight leg passes 0.588 from the
+/// convex corner (6, 3) of the blocked cells (6, 3) and (7, 3).
+#[test]
+fn a_one_triangle_leg_past_a_corner_is_held_to_the_segment_predicate() -> Result<(), TestCaseError>
+{
+    let mut map = map_of_rows(&[
+        "...#............",
+        "................",
+        "#........#......",
+        ".#..............",
+        "..#...........##",
+        "........#.......",
+        "................",
+        "....#.......#...",
+        "................",
+        ".......#........",
+        "#.........#.....",
+        "#....#..........",
+        "#.....##.....#..",
+        ".#..........##..",
+        "............#...",
+        "..............#.",
+    ])?;
+    for (id, cell, size) in [(60_000, (5, 10), 1), (60_001, (5, 12), 3)] {
+        map.place_structure(
+            sim_types::EntityId(id),
+            cell,
+            sim_map::StructureFootprint::square(size, size),
+        )
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    }
+    assert_route_legal(&map, (centre(5, 2), centre(10, 1)), MEDIUM_RADIUS)
+}
