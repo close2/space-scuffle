@@ -28,7 +28,7 @@ holds the paths named in this table to existence, as it does for the charter and
 | C19 | No `file:///` links; lost `/tmp` evidence is marked |
 | C20 | Paths named in the charter and in the guides under `docs/guides/` exist |
 | C21 | No test builds a render device in its own process; GPU tests go through the harness of charter §7 |
-| C22 | `crates/gate/suites.ron` names existing targets, classes every GPU and valgrind test, and covers every tracked path |
+| C22 | `crates/gate/suites.ron` names existing targets, classes every GPU and valgrind test, covers every tracked path, and CI runs it with a per-target memory limit below the runner |
 | C23 | Smog production code calls no host transcendental function outside `crates/client/src/smog/math.rs` |
 | C24 | `README.md` exists, its links resolve, and its showcase image and link use the site of `.github/workflows/showcase.yml` and the file names `showcase assemble` writes |
 | C25 | Every `gen_range` and `gen` draw in the simulation crates and `sim_fixtures`, tests included, names its type with a turbofish, and that type is not `usize` or `isize` (B-140) |
