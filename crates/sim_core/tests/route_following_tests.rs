@@ -19,6 +19,11 @@
 //! beside its arc; B-240), checked against the route-clearance meter. The plan's tests of WP1 and
 //! WP2 on these scenes and three more are ignored until its window W opens (plan §5.2).
 //!
+//! Plan `2026-12-03-movement-work-on-solver` WP-K (D-K, B-263): the route check asks a stored
+//! route's first leg with the knowledge its search planned under, so a leg through a structure
+//! the owner has not seen is kept under map news, and refused and re-planned once it is seen;
+//! with complete knowledge the centre line the check asks is the terrain rule it replaced.
+//!
 //! # How it fits
 //! Runs whole ticks through `SimWorld::step` with scratch archetypes written in this file, so a
 //! rebalance of the shipped catalog cannot move these results. The trajectory metrics are those of
@@ -38,9 +43,12 @@
 use sim_core::catalog::UnitCatalog;
 use sim_core::SimWorld;
 use sim_fixtures::trace::route::{first_pass, RouteBox, RouteSample};
-use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, PathRequest, Pathfinder};
+use sim_map::{
+    CellFlags, CliffLevel, GameMap, MapCell, PathRequest, Pathfinder, StructureFootprint,
+};
 use sim_types::{
-    EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
+    EntityId, FootprintShape, PlayerCommand, PlayerId, ShapeKind, SimScalar, SimVec2, Tick,
+    TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -947,4 +955,278 @@ fn beside_wall(
         contact.point.y + SimScalar::from_num(dy / length * offset),
     );
     SimWorld::is_position_pathable(&world.map, start, start).then_some(start)
+}
+
+/// The enemy of [`BLUE`] in the unseen-structure scenes.
+const RED: PlayerId = PlayerId(1);
+
+/// Registers a scratch structure of `cells` × `cells` cells whose pathing shape is the full box,
+/// copied from the first shipped dome structure with no weapon (charter §3.3: no slug is named),
+/// and returns its type.
+fn scratch_structure(world: &mut SimWorld, cells: u8) -> Result<UnitTypeId, Box<dyn Error>> {
+    let shipped = sim_fixtures::shipped_catalogs();
+    let mut arch = shipped
+        .units
+        .archetypes()
+        .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }) && a.weapon.is_none())
+        .ok_or("a shipped dome structure with no weapon")?
+        .clone();
+    let free = (100..=u16::MAX)
+        .map(UnitTypeId)
+        .find(|id| world.catalog.get(*id).is_err())
+        .ok_or("a free unit type id")?;
+    arch.unit_type_id = free;
+    let slug = format!("route_scratch_structure_{cells}");
+    slug.clone_into(&mut arch.slug);
+    slug.clone_into(&mut arch.name);
+    let half = u16::from(cells) * 2;
+    let radius = SimScalar::from_num(cells) * SimScalar::HALF;
+    arch.collision_radius = radius;
+    arch.separation_radius = radius;
+    arch.terrain_radius = radius;
+    arch.shape = ShapeKind::BuildingDome {
+        footprint_w: cells,
+        footprint_h: cells,
+        shape: FootprintShape::Box {
+            half_width_q: half,
+            half_height_q: half,
+            chamfer_q: 0,
+        },
+    };
+    world.catalog.register(arch);
+    Ok(free)
+}
+
+/// A flat 64 × 24 map with a 4 × 4 structure of [`RED`] at cells x 20–23, y 10–13, and a blue
+/// walker at (4, 12) ordered to (40, 12): the straight leg runs through the structure, which lies
+/// 16 world units ahead, twice the walker's sight. Returns the world after the order's tick, the
+/// walker, the scratch 2 × 2 structure that a scene places for map news, and the walker's route.
+fn unseen_structure_scene() -> Result<(SimWorld, EntityId, UnitTypeId, Vec<SimVec2>), Box<dyn Error>>
+{
+    let map = GameMap::new(64, 24, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = world_on(map)?;
+    let wall = scratch_structure(&mut world, 4)?;
+    let news = scratch_structure(&mut world, 2)?;
+    world.spawn_structure(wall, RED, 20, 10)?;
+    let unit = spawn(&mut world, at(4.0, 12.0))?;
+    order(
+        &mut world,
+        &[unit],
+        UnitOrder::Move {
+            target: at(40.0, 12.0),
+        },
+    );
+    let first = route(&world, unit);
+    Ok((world, unit, news, first))
+}
+
+/// How many of the 16 cells of the structure at cells x 20–23, y 10–13 [`BLUE`] knows.
+fn blue_known_cells(world: &SimWorld) -> usize {
+    let width = world.map.width() as usize;
+    let known = &world.known_blocked_cells[BLUE.slot().expect("invariant: blue has a slot")];
+    (10..14)
+        .flat_map(|y| (20..24).map(move |x| y * width + x))
+        .filter(|&index| known.get(index).copied().unwrap_or(false))
+        .count()
+}
+
+/// Plan `2026-12-03-movement-work-on-solver` WP-K (D-K, B-263), red on `main`: a unit whose
+/// straight leg runs through a structure its owner has not seen keeps the route its search
+/// returned, over eight ticks of map news. Each tick a scratch structure appears far beyond the
+/// goal, where no blue body sees it, so the navigation mesh changes and every route is checked
+/// (`recheck_routes`). Before D-K the check asked the true map, refused the leg through the
+/// unseen structure and searched again every tick, to be handed the same leg.
+#[test]
+fn a_route_through_an_unseen_structure_is_kept_under_map_news() -> TestResult {
+    let (mut world, unit, news, first) = unseen_structure_scene()?;
+    assert_eq!(
+        first.len(),
+        1,
+        "a straight route through the unseen structure: {first:?}"
+    );
+    assert!(!SimWorld::is_position_pathable(
+        &world.map,
+        world.entities[&unit].position,
+        first[0]
+    ));
+    let searches = world.path_search_count();
+    for index in 0..8_u32 {
+        let version = world.pathfinder.nav_version();
+        world.spawn_structure(news, RED, 50 + 3 * (index % 4), 1 + 19 * (index / 4))?;
+        assert_ne!(
+            world.pathfinder.nav_version(),
+            version,
+            "map news on tick {index}"
+        );
+        tick(&mut world, Vec::new());
+        assert_eq!(blue_known_cells(&world), 0, "tick {index}: still unseen");
+        assert_eq!(
+            route(&world, unit),
+            first,
+            "tick {index}: the route is kept"
+        );
+    }
+    assert_eq!(
+        world.path_search_count(),
+        searches,
+        "no search re-plans a route the search returned under the same knowledge"
+    );
+    assert_eq!(world.diagnostics(), []);
+    Ok(())
+}
+
+/// WP-K, the other side of D-K: once the walker has seen the whole structure, its owner knows it,
+/// the route check refuses the leg through it under the new knowledge, and the re-search routes
+/// round it. (While only part of it is known, a route may still cross its unknown cells.) The
+/// walker reaches its goal without its centre ever entering the structure's shape.
+#[test]
+fn a_seen_structure_refuses_the_leg_and_the_route_goes_round_it() -> TestResult {
+    let (mut world, unit, _, first) = unseen_structure_scene()?;
+    let goal = at(40.0, 12.0);
+    let (mut seen_at, mut replanned) = (None, false);
+    for _ in 0..600 {
+        let before = world.entities[&unit].position;
+        tick(&mut world, Vec::new());
+        let now = world.entities[&unit].position;
+        assert!(
+            SimWorld::is_position_pathable(&world.map, before, now),
+            "tick {}: the walker's centre crossed the structure from {before:?} to {now:?}",
+            world.current_tick
+        );
+        if seen_at.is_none() && blue_known_cells(&world) == 16 {
+            seen_at = Some(world.current_tick);
+        }
+        if let Some(seen) = seen_at {
+            let held = route(&world, unit);
+            if world.current_tick > seen + 1 && !held.is_empty() {
+                replanned |= held != first;
+                let mut from = now;
+                for &point in &held {
+                    assert!(
+                        SimWorld::is_position_pathable(&world.map, from, point),
+                        "tick {}: the re-planned route {held:?} crosses the structure",
+                        world.current_tick
+                    );
+                    from = point;
+                }
+            }
+        }
+        if world.entities[&unit].order_queue.is_empty() {
+            break;
+        }
+    }
+    assert!(seen_at.is_some(), "the walker saw the structure");
+    assert!(
+        replanned,
+        "the leg through the seen structure was re-planned round it"
+    );
+    let end = world.entities[&unit].position;
+    assert!(
+        end.distance(goal) < SimScalar::from_num(0.1),
+        "the walker reached its goal: {end:?}"
+    );
+    assert_eq!(world.diagnostics(), []);
+    Ok(())
+}
+
+/// WP-K's verification (D-K): with complete knowledge, the centre line asked of the navigation
+/// mesh (a disc of radius zero through every triangle the request may enter) gives the terrain
+/// rule's verdict ([`SimWorld::is_position_pathable`]) on every leg of a routing corpus: both
+/// shipped maps, each with twelve seeded 5.0.14 contour structures, seeded starts and goals and
+/// radii 0.375 to 1. The legs are the first leg from the start and every later leg of each route,
+/// and a first leg from a seeded point beside the start, as a pushed body holds. D-K asks the
+/// route check's first leg this way, so where the owner knows every structure the check is the
+/// one it replaced.
+#[test]
+fn the_centre_line_under_complete_knowledge_is_the_terrain_rule() -> TestResult {
+    use rand::{Rng, SeedableRng};
+    use sim_map::PathRequestWithVision;
+    const CONTOURS: [(u8, u16, u16); 5] = [(5, 10, 6), (3, 6, 2), (3, 6, 3), (2, 4, 2), (2, 2, 1)];
+    let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0B_0263);
+    let (mut legs, mut placed, mut disagreements) = (0_u32, 0_u32, Vec::new());
+    for name in ["default_arena.scmap.ron", "showcase_canyon.scmap.ron"] {
+        let mut map = shipped_map(name)?;
+        for index in 0..12_u32 {
+            let (size, half, chamfer) = CONTOURS[rng.gen_range(0..CONTOURS.len())];
+            let cell = (
+                rng.gen_range(0..map.width() - 5),
+                rng.gen_range(0..map.height() - 5),
+            );
+            let footprint = StructureFootprint {
+                width: size,
+                height: size,
+                shape: FootprintShape::Box {
+                    half_width_q: half,
+                    half_height_q: half,
+                    chamfer_q: chamfer,
+                },
+            };
+            // A refused placement is part of the seeded corpus and leaves the map as it was.
+            if map
+                .place_structure(EntityId(9_300 + index), cell, footprint)
+                .is_ok()
+            {
+                placed += 1;
+            }
+        }
+        let mut pathfinder = Pathfinder::new(&map);
+        let (w, h) = (f64::from(map.width()), f64::from(map.height()));
+        for _ in 0..400 {
+            let mut draw = || {
+                at(
+                    rng.gen_range::<f64, _>(1.0..w - 1.0),
+                    rng.gen_range::<f64, _>(1.0..h - 1.0),
+                )
+            };
+            let (start, goal, beside) = (draw(), draw(), draw());
+            let radius = SimScalar::from_num(rng.gen_range(0.375..=1.0));
+            let Ok(path) = pathfinder.find_path(
+                &map,
+                &PathRequest {
+                    start,
+                    goal,
+                    radius,
+                },
+            ) else {
+                continue;
+            };
+            let near = start + (beside - start) * SimScalar::from_num(1.0 / 16.0);
+            let first = path.waypoints.first().copied().unwrap_or(goal);
+            let pairs = std::iter::once((start, first))
+                .chain(std::iter::once((near, first)))
+                .chain(path.waypoints.windows(2).map(|leg| (leg[0], leg[1])));
+            for (a, b) in pairs {
+                let centre = PathRequestWithVision {
+                    start: a,
+                    goal: b,
+                    radius: SimScalar::ZERO,
+                    vision: None,
+                    block_unexplored_ramps: false,
+                    known_structures: None,
+                };
+                legs += 1;
+                let mesh = pathfinder.segment_is_passable(&map, &centre, a, b);
+                if mesh != SimWorld::is_position_pathable(&map, a, b) {
+                    disagreements.push((name, a, b, mesh));
+                }
+            }
+        }
+    }
+    assert!(legs >= 1_000, "only {legs} legs asked");
+    assert!(placed >= 12, "only {placed} structures placed");
+    assert!(
+        disagreements.is_empty(),
+        "{} of {legs} legs disagree, e.g. {:?}",
+        disagreements.len(),
+        &disagreements[..disagreements.len().min(5)]
+    );
+    Ok(())
+}
+
+/// Loads a shipped map from `assets/maps`.
+fn shipped_map(name: &str) -> Result<GameMap, Box<dyn Error>> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/maps")
+        .join(name);
+    Ok(sim_map::MapFile::load(&path)?.decode()?.to_game_map()?)
 }
