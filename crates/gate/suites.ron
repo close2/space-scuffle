@@ -37,10 +37,14 @@
 // A `targets` entry may set `shard: Some(k)`: CI's job for shard k of its matrix runs it
 // (`cargo gate full` with SPACE_SCUFFLE_GATE_SHARD=k/n, crates/gate/src/shard.rs); the last shard
 // runs every target with no `shard`, clippy, the doc tests and the commands. Shards 1 and 2 hold
-// the long lavapipe GPU and valgrind targets. On 2026-11-29 (run 46291532483) the shards' tests
-// took 35, 40 and 59 minutes on CI's 4-CPU runner, the last before its longer build and clippy;
-// moving 9 minutes of GPU targets to the first shard and 4 to the second leaves about 45, 44 and
-// 47 minutes.
+// the long lavapipe GPU and valgrind targets; the last shard also builds the whole workspace and
+// runs clippy, about 21 minutes of each job against about 8 for the others, so it holds the
+// fewest test minutes. Moving a target between shards leaves every peak as it is: CI runs one
+// executable at a time (SPACE_SCUFFLE_GATE_JOBS=1), so only `test_threads` bounds a peak. On
+// 2026-11-30 (runs 46381859129 and 46385176701, the mean of the two) the jobs took 56.5, 48.9 and
+// 55.5 minutes, with 47.8, 41.5 and 34.9 minutes of tests; moving client/minimap_gpu_tests
+// (3.4 min) from the first shard to the second and client/battle_hud_tests (1.6 min) from the
+// last to the second leaves about 53, 54 and 54 minutes per job.
 //
 // When `cargo gate full` or CI finds a failure that `package` did not select, the fix adds the
 // missing rule here in the same commit (blueprint section 3.5, step 4).
@@ -95,7 +99,7 @@ SuiteCatalog(
         "client/battle_context_order_tests": (class: Slow, test_threads: Some(2)),
         "client/battle_flipbook_tests": (class: Slow, test_threads: Some(3)),
         "client/battle_fog_tests": (class: Slow, test_threads: Some(2)),
-        "client/battle_hud_tests": (class: Slow, test_threads: Some(2)),
+        "client/battle_hud_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
         // The minimap's CPU claims (plan 2026-12-01-minimap §6): several tests each boot the
         // production client on the shipped skirmish, so they are capped like the HUD's.
         "client/minimap_tests": (class: Slow, test_threads: Some(2)),
@@ -145,7 +149,7 @@ SuiteCatalog(
         // client in its child: on lavapipe (CI) four threads ran four clients at once and lost the
         // 16 GB runner (run 45994749351, 2.6 GB left and falling); one thread, as for the status
         // looks.
-        "client/minimap_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(1), triggers: [
+        "client/minimap_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(2), triggers: [
             "crates/client/src/{minimap/**,battle_hud/**,battle_pipeline/fog.rs}",
             "assets/{shaders/minimap.wgsl,catalog/minimap.ron}",
         ]),
