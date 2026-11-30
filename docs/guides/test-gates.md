@@ -55,4 +55,12 @@ batch pushes to a few a day, and run at most one or two building agents at once.
   `SPACE_SCUFFLE_GATE_SHARD=<k>/3`. A target's `shard: Some(k)` in `crates/gate/suites.ron` assigns it to shard
   `k`; the last shard runs every unassigned target, clippy, the doc tests and the golden replays, so the shards
   together run the complete suite, each target once. A shard writes no stamp. Assign a long GPU or valgrind target
-  to the lighter shard when it would push a shard past about 40 minutes of tests on CI.
+  to the lighter shard when it would push a shard past about 45 minutes of tests on CI.
+- **Memory on CI.** CI's runner has 16 GB. The full gate there runs one executable at a time with
+  `SPACE_SCUFFLE_GATE_TARGET_MEMORY_GIB` set: the gate kills a test executable whose process tree passes that many
+  GiB of anonymous plus shared memory and fails it with the advice to lower its `test_threads`, instead of losing
+  the runner and its logs. A `lavapipe` child under Xvfb holds about as much shared memory as anonymous memory,
+  and on `lavapipe` nothing serialises the children, so each parent test that runs at once with another and
+  starts a whole client child adds a whole client; choose a GPU target's `test_threads` with that count. When a
+  CI shard is red for memory, lower the target's `test_threads` in `crates/gate/suites.ron`, and keep the
+  target's peak in the job's result table well below the limit.

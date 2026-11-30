@@ -49,6 +49,10 @@ options:
   --memory-budget-gib <x>   most the running targets' recorded peaks may sum to (default 40)
   --memory-ceiling-gib <x>  most the slice's live anon plus a starting target's peak may reach
                       (default: the cgroup limit minus 10 GiB)
+  --target-memory-limit-gib <x>
+                      kill and fail a test executable whose process tree passes x GiB of
+                      anonymous memory (default $SPACE_SCUFFLE_GATE_TARGET_MEMORY_GIB, else no
+                      limit; CI sets one below its runner's memory)
   --no-reuse          test even when a green stamp of this tree exists
   --resume            reuse the passes of this tier's last runs on this tree (same rustc and
                       suites.ron) and run only the targets and steps that did not pass
@@ -66,6 +70,10 @@ pub const JOBS_VAR: &str = "SPACE_SCUFFLE_GATE_JOBS";
 
 /// The environment variable that sets the shard of `full` when `--shard` is absent.
 pub const SHARD_VAR: &str = "SPACE_SCUFFLE_GATE_SHARD";
+
+/// The environment variable that sets the per-target memory limit, in GiB, when
+/// `--target-memory-limit-gib` is absent.
+pub const TARGET_MEMORY_VAR: &str = "SPACE_SCUFFLE_GATE_TARGET_MEMORY_GIB";
 
 /// The lanes when neither `--jobs` nor [`JOBS_VAR`] sets them: one GPU lane and two general
 /// lanes. The A/B of 2026-11-11 measured the test phase of the complete suite at 2,842 s against
@@ -98,6 +106,9 @@ pub struct RunOptions {
     pub memory_budget_mib: Option<u64>,
     /// The live memory ceiling of admission in MiB, if not the cgroup limit minus the margin.
     pub memory_ceiling_mib: Option<u64>,
+    /// The most one target's process tree may hold in MiB before the gate kills it and fails
+    /// it, or `None` for no limit.
+    pub target_memory_limit_mib: Option<u64>,
     /// Test even when a green stamp of the same tree could be reused.
     pub no_reuse: bool,
     /// Reuse the passed targets and steps of this tier's recorded runs on the same tree, and
@@ -120,6 +131,7 @@ impl Default for RunOptions {
             no_run: false,
             memory_budget_mib: None,
             memory_ceiling_mib: None,
+            target_memory_limit_mib: None,
             no_reuse: false,
             resume: false,
             stop_file: None,
@@ -247,6 +259,11 @@ fn parse_flags(rest: &[String]) -> Result<Flags, GateError> {
                 let text = value("--memory-ceiling-gib")?;
                 options.memory_ceiling_mib = Some(gib_option("--memory-ceiling-gib", &text)?);
             }
+            "--target-memory-limit-gib" => {
+                let text = value("--target-memory-limit-gib")?;
+                options.target_memory_limit_mib =
+                    Some(gib_option("--target-memory-limit-gib", &text)?);
+            }
             "--no-reuse" => options.no_reuse = true,
             "--resume" => options.resume = true,
             "--log-dir" => options.log_dir = Some(PathBuf::from(value("--log-dir")?)),
@@ -283,7 +300,29 @@ fn parse_flags(rest: &[String]) -> Result<Flags, GateError> {
 /// [`GateError::Usage`] for anything that is not one of the forms in [`USAGE`].
 pub fn parse_args(args: &[String]) -> Result<Command, GateError> {
     let command = parse_args_with(args, std::env::var(JOBS_VAR).ok().as_deref())?;
-    with_shard_var(command, std::env::var(SHARD_VAR).ok().as_deref())
+    let command = with_shard_var(command, std::env::var(SHARD_VAR).ok().as_deref())?;
+    with_target_memory_var(command, std::env::var(TARGET_MEMORY_VAR).ok().as_deref())
+}
+
+/// Sets the per-target memory limit of a test run (`quick`, `package`, `full`, `merge`) from
+/// `limit_var`, the value of [`TARGET_MEMORY_VAR`] in GiB, when `--target-memory-limit-gib` did
+/// not.
+///
+/// # Errors
+/// [`GateError::Usage`] when the variable is set for a test run but is not a positive number.
+pub fn with_target_memory_var(
+    mut command: Command,
+    limit_var: Option<&str>,
+) -> Result<Command, GateError> {
+    let (Command::Run { options, .. } | Command::Merge { options, .. }, Some(text)) =
+        (&mut command, limit_var)
+    else {
+        return Ok(command);
+    };
+    if options.target_memory_limit_mib.is_none() {
+        options.target_memory_limit_mib = Some(gib_option(TARGET_MEMORY_VAR, text.trim())?);
+    }
+    Ok(command)
 }
 
 /// Sets the shard of a `full` run from `shard_var`, the value of [`SHARD_VAR`], when `--shard`
@@ -438,13 +477,38 @@ mod tests {
     }
 
     #[test]
+    fn the_target_memory_variable_sets_the_limit_of_test_runs_only() -> Result<(), GateError> {
+        let limit = |line: &str, var: Option<&str>| -> Result<Option<u64>, GateError> {
+            let command = with_target_memory_var(parse(line)?, var)?;
+            Ok(options_of(Ok(command)).and_then(|o| o.target_memory_limit_mib))
+        };
+        assert_eq!(limit("full", Some("10"))?, Some(10_240));
+        assert_eq!(limit("package", Some(" 9.5 "))?, Some(9_728));
+        assert_eq!(limit("full", None)?, None);
+        assert_eq!(
+            limit("full --target-memory-limit-gib 8", Some("10"))?,
+            Some(8_192),
+            "the option wins over the variable"
+        );
+        assert!(limit("full", Some("zero")).is_err());
+        assert!(limit("full", Some("0")).is_err());
+        assert!(
+            with_target_memory_var(parse("timings")?, Some("zero")).is_ok(),
+            "a command that runs no tests ignores it"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn memory_options_and_no_reuse_parse() {
         let options = options_of(parse(
-            "full --memory-budget-gib 40 --memory-ceiling-gib 55.5 --no-reuse",
+            "full --memory-budget-gib 40 --memory-ceiling-gib 55.5 --target-memory-limit-gib 9.5 \
+             --no-reuse",
         ));
         let expected = RunOptions {
             memory_budget_mib: Some(40 * 1024),
             memory_ceiling_mib: Some(56_832),
+            target_memory_limit_mib: Some(9_728),
             no_reuse: true,
             ..RunOptions::default()
         };
@@ -452,6 +516,7 @@ mod tests {
         for bad in ["0", "-3", "x", "inf"] {
             assert!(parse(&format!("full --memory-budget-gib {bad}")).is_err());
             assert!(parse(&format!("full --memory-ceiling-gib {bad}")).is_err());
+            assert!(parse(&format!("full --target-memory-limit-gib {bad}")).is_err());
         }
     }
 

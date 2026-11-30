@@ -3749,6 +3749,18 @@
                 weapon_class: Some("swarm_flyer_attacks"),
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
+                // 5.0.14 GlaiveWurm chain (B-20): the impact sets GlaiveWurmS1 and S2 search AreaArray Radius 3 for
+                // MaxCount 1 enemy (SearchFilters Visible; Player,Ally,Neutral,Missile,Stasis,Dead,Hidden,Invulnerable;
+                // ExcludeArray Outer and Target) and launch GlaiveWurmM2 and M3 (liberty EffectData:2189-2226), whose
+                // damage is GlaiveWurmU2 Amount 3 and GlaiveWurmU3 Amount 1 (:2232-2241), +0.333 and +0.111 per level
+                // (liberty UpgradeData:671-672); the bounce missile flies its parent's 18.75 (MoverData:126-148).
+                bounce: Some((
+                    search_radius: 3.0,
+                    steps: [
+                        (damage: 3.0, upgrade_per_level: 0.333),
+                        (damage: 1.0, upgrade_per_level: 0.111),
+                    ],
+                )),
             )),
             air_weapon: Some((
                 name: "Glaive Stinger",
@@ -3781,6 +3793,18 @@
                 weapon_class: Some("swarm_flyer_attacks"),
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
+                // 5.0.14 GlaiveWurm chain (B-20): the impact sets GlaiveWurmS1 and S2 search AreaArray Radius 3 for
+                // MaxCount 1 enemy (SearchFilters Visible; Player,Ally,Neutral,Missile,Stasis,Dead,Hidden,Invulnerable;
+                // ExcludeArray Outer and Target) and launch GlaiveWurmM2 and M3 (liberty EffectData:2189-2226), whose
+                // damage is GlaiveWurmU2 Amount 3 and GlaiveWurmU3 Amount 1 (:2232-2241), +0.333 and +0.111 per level
+                // (liberty UpgradeData:671-672); the bounce missile flies its parent's 18.75 (MoverData:126-148).
+                bounce: Some((
+                    search_radius: 3.0,
+                    steps: [
+                        (damage: 3.0, upgrade_per_level: 0.333),
+                        (damage: 1.0, upgrade_per_level: 0.111),
+                    ],
+                )),
             )),
             capabilities: (
                 overclock: None,
