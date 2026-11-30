@@ -31,6 +31,23 @@ pub enum YuvMatrix {
     Bt709,
 }
 
+/// The denominator of [`YuvMatrix::luma_weights`]: weights are in units of 2⁻¹⁶.
+pub const LUMA_WEIGHT_ONE: u32 = 1 << 16;
+
+impl YuvMatrix {
+    /// The matrix's luma weights `(Kr, Kg, Kb)` in units of 2⁻¹⁶, each the nearest integer and
+    /// `Kg` the remainder, so they sum to exactly [`LUMA_WEIGHT_ONE`]: `Y′ = Kr·R′ + Kg·G′ + Kb·B′`
+    /// of encoded bytes (plan 2026-11-30-unit-matte-v2, Amendment 3, A3.3).
+    #[must_use]
+    pub fn luma_weights(self) -> [u32; 3] {
+        let (kr, kb) = match self {
+            Self::Bt601 => (19_595, 7_471),
+            Self::Bt709 => (13_933, 4_732),
+        };
+        [kr, LUMA_WEIGHT_ONE - kr - kb, kb]
+    }
+}
+
 /// The value range of a YUV stream.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -320,7 +337,8 @@ impl YuvConversion {
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::float_cmp,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
 )]
 mod tests {
     use super::*;
@@ -344,6 +362,20 @@ mod tests {
             g_from_u: fixed(2.0 * kb * (1.0 - kb) / kg * cs),
             g_from_v: fixed(2.0 * kr * (1.0 - kr) / kg * cs),
             b_from_u: fixed(2.0 * (1.0 - kb) * cs),
+        }
+    }
+
+    #[test]
+    fn the_luma_weights_are_kr_and_kb_and_sum_to_one() {
+        for (matrix, kr, kb) in [
+            (YuvMatrix::Bt601, 0.299_f64, 0.114_f64),
+            (YuvMatrix::Bt709, 0.2126, 0.0722),
+        ] {
+            let [r, g, b] = matrix.luma_weights();
+            assert_eq!(r, (kr * 65_536.0).round() as u32);
+            assert_eq!(b, (kb * 65_536.0).round() as u32);
+            assert!((f64::from(g) - (1.0 - kr - kb) * 65_536.0).abs() <= 1.0);
+            assert_eq!(r + g + b, LUMA_WEIGHT_ONE);
         }
     }
 

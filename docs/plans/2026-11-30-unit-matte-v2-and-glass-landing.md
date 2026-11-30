@@ -1669,3 +1669,84 @@ Built on `main` at `6bba2d4f`. As D-11, §6 and §8.3, with these details and de
 - `suites.ron`: no new target; `matte_v2_tests` stays `Slow` and is selected by the catalog and media rules, which
   cover `terrain_themes.ron` and the dirt albedo the sheet reads (comment updated). No PNG, record, clip or
   simulation file changed. No bug or question number was taken.
+
+### WP-M2b (edge refinement), branch `matte-wp-m2b` — stopped (S-10, S-11)
+
+Built on `main` at `24627c01`. Amendment 2 implemented as written; the package stops because tests it names fail
+with the method as specified. Numbers and findings in the
+[evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m2b-edge-refinement-2026-11-30-branch-matte-wp-m2b--stopped-by-s-10-and-s-11).
+
+- **Red first:** commit `6665a7e2` adds the edge fixture, E-1 to E-3, T-11, the restated T-3 and T-4, the two spec
+  fields and the verify test; on version 2 E-1 and E-2 fail (S-9 satisfied). The implementation commit follows.
+- **Modules.** `matte/rim.rs` (A2.3 to A2.5: depth, donors, selection, snap, the three cases, donor-limited and
+  no-donor despill), `matte/rim/fit.rs` (A2.4's integer fit, unmix and order, no float, pinned by U-10),
+  `refine.rs` (depth, rim loop, padding; linear `unmix` removed), `matte::key_frame_with_cases` (per-pixel cases
+  for E-4), `KeyedClip.rim` and `StateCheck.rim` counts on the sheet summary; coverage counts stored opacity.
+- **Decisions.** The unfitted despill reference is the donor with the smallest residual, ties by depth, reach,
+  scan index. T-4's first part is checked over the whole frame (the restated sentence has no band). T-3 erodes the
+  reference inside by 1 px from all reference background (outside and holes). The truth of E-1 to E-3 is the area
+  filter evaluated without the final byte rounding. E-1/E-2's band leaves out pixels transparent in both truth and
+  matte. The bake path uses a letterboxed identity found in data (centre crop makes the 5 px antenna 3.6 px), so
+  both paths are 1280×720 to 512×288. T-11 reads `KeyedState.spec`.
+- **Stop.** S-10: E-1 (both paths), E-2 (library over black p99 0.0358 > 0.030; bake p99 0.0676 and 0.6025),
+  E-3 violet on the bake path, T-3 and T-11 on WP-M3's fixture, U-3 clause (4), U-8 colour on a dark foreground, and
+  U-7's red clause fail. S-11: T-4 (second part), T-5 (minimum, 135) and T-7 fail on WP-M3's fixture because
+  rim pixels of the seam cross-fade frames were lowered. Nothing was tuned; the orchestrator decides by amendment.
+- No PNG, record, clip or simulation file changed. No bug or question number was taken.
+
+### WP-M2b continued (Amendment 3), branch `matte-wp-m2b` — stopped (S-13)
+
+Merged `main` at `dcb6beca`, then A3.10 was built. Numbers are in the
+[evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m2b-continued-under-amendment-3-2026-11-30-branch-matte-wp-m2b--stopped-by-s-13).
+
+- **Red first:** commit `18b19443` holds the restated E-1 to E-3, E-5, T-2..T-8 on the edge fixture, T-12 (an
+  independent keyed cross-fade in the test) and the restated U-7 and U-8, run against `815d2ffb`. E-5 bake (317 px)
+  and T-12 (frames 13 and 14) fail there, as A3.10 requires.
+- **Built (A3.10, items 1 to 6):**
+  - `decode_repaired_source` (no cross-fade) and `keyed_crossfade`. `prepare_slice` keys, then cross-fades with
+    `loop_metrics::crossfade_keyed_into_first`, then pads again (`refine::pad_frame`).
+  - `crossfade_into_first` uses D-1's tables. The **verify** found that `loop_metrics_tests` pinned the
+    `powf`-derived `terrain_texture::linear_to_srgb`; it is re-derived from `canonical_decode::colour`.
+  - `YuvMatrix::luma_weights`; `KeyInputs` (luma weights and `r_c` from the decode geometry and the scale lock)
+    passed to `key_clip` and `measure_key`; `KeyMeasurement.luma_noise`.
+  - In `rim.rs`: the bleed candidates, excluded from donors; `RimCase::Bleed` and `RimCounts.bleed`; fitted alpha
+    replacing `α₆`; the gamut floor (`fit::gamut_floor`, integers).
+  - `ReferenceKey::gamut_alpha` with `α_ref = max(α_cd, α_g)`.
+  - `matte_check` checks unblended atlas frames against the re-keyed source frames (`AtlasNotRekeyed`) and the
+    blended frames against `keyed_crossfade` (T-12, `CrossfadeMismatch`), and runs T-2..T-7 and T-11 on the source
+    frames.
+  - The sheet marks `Bleed` pixels orange on the alpha tile and counts them.
+- **Decisions:**
+  - U-3's clause (4) is asserted for every mix with the ramp alpha raised to the floor, so no Bleed exclusion is
+    needed in U-3; Bleed is U-11's.
+  - E-2's "p99 ≤ 0.04 over the ground on both paths" is asserted on the library path only. The bake's p99s are held
+    to version 2's (A3.8, A3.9).
+  - The bake's E-1 strict form is reported. The donor bound is asserted on both paths.
+  - The truth-side bleed for `α′` uses the truth's encoded mix over the key, `n_Y` measured on the observed
+    frames, and a fully covered luma-distinct truth pixel within `r_c`.
+  - U-7 (b) uses E-1's 0.01 as the κ tolerance.
+  - T-12 lives in `matte_check` and is also witnessed by an independent test.
+- **Stop (S-13):**
+  - U-7 (b): κ 0.0158 against 0.01 after the gamut clamp.
+  - U-8: the gamut floor 1.25–1.5 steps over; violet colour 2 > 1.66 levels; `Bleed` on iso-luminant ring mixes
+    at 0.05; ring pixels with `α₆ = 0` above the snap stay 0.
+  - T-7: 45 px on WP-M3's fixture, where donor sets move with the unit.
+  - T-11 on both fixtures: WP-M3's 7,248 px, worst 0.175; the edge fixture's 350 px, worst 0.052.
+  - Every E test, E-4, E-5 and T-12 pass, and T-2..T-6 pass on both fixtures.
+  - The orchestrator chooses between A3.11's fallback and an owner question.
+- No PNG, record, clip or simulation file changed. No bug or question number was taken.
+
+### WP-M2b final (Q0158 (a), Amendment 5), branch `matte-wp-m2b`
+
+The owner answered Q0158 with (a): the full refinement is on. As Amendment 5 decides, T-7, T-11, U-7 (b) and
+U-8's failing clauses are reported measurements, and nothing else changed:
+- `matte_check::Finding::is_reported` (T-7 `Flicker`, T-11 `RimKeyward`) and `StateCheck::failures`. The tests, the
+  `matte-sheet` exit status and the summary verdict use `failures()`. `findings()` still lists everything, so the
+  tamper test still catches the flicker.
+- U-7 (b) prints its κ against its bound.
+- U-8 prints a count, the bound and the first pixel for each reported clause. Its snap clauses stay asserted, and a
+  pixel off the rim must still keep alpha 0.
+
+Final figures are in the
+[evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m2b-final-full-refinement-on-four-tests-reported-q0158-a-amendment-5).
+No constant, bound, PNG, record or clip changed.

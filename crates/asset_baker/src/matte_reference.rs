@@ -11,7 +11,13 @@
 //!   channel, in linear light: `s(p) = min(R, B) − G` for `#FF00AA`, D-11's formula, and
 //!   `G − max(R, B)` for green, the classic one.
 //! - `s_K` is the median score of the border band of every frame of the clip
-//!   ([`ReferenceKey::measure`]), and `α_ref = clamp(1 − s(p) / s_K, 0, 1)`.
+//!   ([`ReferenceKey::measure`]), and `α_cd = clamp(1 − s(p) / s_K, 0, 1)`.
+//! - A colour-difference key cannot see hue within the key's channel family (violet on a
+//!   rose-magenta key scores like a key mix). So, as Amendment 3 (A3.6b) adds,
+//!   `α_ref = max(α_cd, α_g)`, where `α_g = max_c (C_c − K_c) / (B_c − K_c)` in this module's
+//!   linear light, `K` the border's per-channel median and `B_c` 1 where `C_c > K_c`, 0 where
+//!   `C_c < K_c`: the least fraction at which `C` can be a mix of an in-gamut colour over `K`.
+//!   For any true mix `α_g ≤ α`, so the term never claims more than the truth.
 //! - [`ReferenceFrame::of`] binarises `α_ref` at one half, floods the frame's **outside** from
 //!   its border through 4-connected pixels below one half, calls every other pixel below one
 //!   half a **hole** (enclosed and key-coloured by this rule) and every pixel at or above one
@@ -23,9 +29,11 @@
 //! The bake never calls this module.
 //!
 //! # Invariants
-//! - **Independent of the production matte.** No OKLab, no measured key colour, no noise
-//!   floor, no ramp, no 8-connected background and no hole size: a different formula on the
-//!   clip's own pixels, with no hand-painted region and no per-unit parameter. This module
+//! - **Independent of the production matte.** No OKLab, no noise floor, no ramp, no
+//!   8-connected background and no hole size: a different formula on the clip's own pixels,
+//!   with no hand-painted region and no per-unit parameter. The border colour it measures for
+//!   `α_g` is its own median in its own linear light; sharing the compositing model's gamut law
+//!   shares no code. This module
 //!   imports nothing from `crate::matte` or `crate::canonical_decode` (its sRGB decode is its
 //!   own), and a unit test reads this source to pin that.
 //! - Exact for a neutral foreground: a straight mix `α·F + (1 − α)·K` of a grey `F` over the key
@@ -89,6 +97,8 @@ pub struct ReferenceKey {
     pub dominant: [bool; 3],
     /// `s_K`: the median score of the border band over every frame, in linear light.
     pub backdrop_score: f64,
+    /// The border band's per-channel median over every frame, in linear light (A3.6b).
+    pub backdrop_linear: [f64; 3],
     /// sRGB byte to linear light, the IEC 61966-2-1 curve evaluated in `f64`.
     linear: [f64; 256],
 }
@@ -138,19 +148,28 @@ impl ReferenceKey {
             key_srgb,
             dominant: key_srgb.map(|channel| 2 * u16::from(channel) > midpoint),
             backdrop_score: 0.0,
+            backdrop_linear: [0.0; 3],
             linear,
         };
         let band = (width.min(height) / BAND_DIVISOR).max(1);
         let mut scores = Vec::new();
+        let mut channels: [Vec<f64>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         for frame in frames {
             for (x, y, pixel) in frame.enumerate_pixels() {
                 let in_band = x < band || y < band || x >= width - band || y >= height - band;
                 if in_band {
                     scores.push(key.score([pixel[0], pixel[1], pixel[2]]));
+                    for (c, values) in channels.iter_mut().enumerate() {
+                        values.push(key.linear[usize::from(pixel[c])]);
+                    }
                 }
             }
         }
         let middle = scores.len() / 2;
+        for (c, values) in channels.iter_mut().enumerate() {
+            let (_, median, _) = values.select_nth_unstable_by(middle, f64::total_cmp);
+            key.backdrop_linear[c] = *median;
+        }
         let (_, median, _) = scores.select_nth_unstable_by(middle, f64::total_cmp);
         key.backdrop_score = *median;
         if key.backdrop_score.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
@@ -179,10 +198,33 @@ impl ReferenceKey {
         dominant_min - other_max
     }
 
-    /// `α_ref = clamp(1 − s(p) / s_K, 0, 1)` of a pixel.
+    /// The gamut term `α_g` of a pixel (A3.6b): the least fraction at which it can be a mix of
+    /// an in-gamut colour over the border's median, in linear light (0 to 1).
+    #[must_use]
+    pub fn gamut_alpha(&self, rgb: [u8; 3]) -> f64 {
+        (0..3)
+            .map(|c| {
+                let seen = self.linear[usize::from(rgb[c])];
+                let back = self.backdrop_linear[c];
+                let (rise, room) = if seen > back {
+                    (seen - back, 1.0 - back)
+                } else {
+                    (back - seen, back)
+                };
+                if rise > 0.0 && room > 0.0 {
+                    rise / room
+                } else {
+                    0.0
+                }
+            })
+            .fold(0.0, f64::max)
+    }
+
+    /// `α_ref = max(clamp(1 − s(p) / s_K, 0, 1), α_g)` of a pixel (D-11, A3.6b).
     #[must_use]
     pub fn alpha(&self, rgb: [u8; 3]) -> f32 {
-        let alpha = (1.0 - self.score(rgb) / self.backdrop_score).clamp(0.0, 1.0);
+        let colour_difference = (1.0 - self.score(rgb) / self.backdrop_score).clamp(0.0, 1.0);
+        let alpha = colour_difference.max(self.gamut_alpha(rgb)).clamp(0.0, 1.0);
         // Narrowing a value in 0..=1 to `f32` loses only precision far below a byte step.
         #[allow(clippy::cast_possible_truncation)]
         let alpha = alpha as f32;
@@ -243,6 +285,9 @@ pub struct ReferenceFrame {
     /// Whether each pixel is interior: inside, farther than [`INTERIOR_EROSION_PX`] from every
     /// background pixel and from the frame's edge.
     pub interior: Vec<bool>,
+    /// Chebyshev distance of each pixel to the nearest reference background pixel, outside or
+    /// hole (0 for a background pixel), in pixels; [`UNREACHED`] when the frame has none.
+    pub to_background: Vec<u32>,
     /// Chebyshev distance of each pixel to the nearest outside pixel (0 for an outside pixel),
     /// in pixels; [`UNREACHED`] when the frame has none.
     pub to_outside: Vec<u32>,
@@ -291,6 +336,7 @@ impl ReferenceFrame {
             alpha,
             region,
             interior,
+            to_background,
             to_outside,
             to_inside,
         }
@@ -463,6 +509,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A3.6b: violet `(143, 0, 255)` on the rose-magenta key scores as a key mix by colour
+    /// difference, but its blue above the key's cannot come from any mix below fraction 1, so
+    /// the reference calls it unit; the key itself stays backdrop.
+    #[test]
+    fn violet_is_inside_by_the_gamut_term() {
+        let violet = [143, 0, 255];
+        let mut frame = canvas(64, 48, KEY);
+        fill(&mut frame, (20, 14), (24, 20), violet);
+        let key = ReferenceKey::measure(std::slice::from_ref(&frame), KEY).expect("measures");
+        let colour_difference = 1.0 - key.score(violet) / key.backdrop_score;
+        assert!(colour_difference < 0.5, "{colour_difference}");
+        assert!(
+            (key.alpha(violet) - 1.0).abs() < 1e-6,
+            "{}",
+            key.alpha(violet)
+        );
+        assert!(key.alpha(KEY) < 1e-6);
+        let reference = ReferenceFrame::of(&frame, &key);
+        assert_eq!(reference.region[24 * 64 + 30], ReferenceRegion::Inside);
     }
 
     #[test]

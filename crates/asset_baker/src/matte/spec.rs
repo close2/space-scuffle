@@ -32,6 +32,11 @@ pub const MAX_OKLAB_LIMIT: f32 = 1.0;
 /// two margins would overlap.
 pub const MAX_EDGE_MARGIN_PERMILLE: u32 = 500;
 
+/// The largest donor window radius (Amendment 2, A2.7): a window of 33×33 pixels, beyond which
+/// a "nearby" foreground would sample another part of the unit and each rim pixel would test
+/// more than a thousand candidates.
+pub const MAX_FOREGROUND_RADIUS_PX: u32 = 16;
+
 /// A declared key colour and how far the measured backdrop may lie from it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +82,13 @@ pub struct MatteSpec {
     /// An enclosed key-coloured region smaller than this stays opaque (D-6); a blob of
     /// near-key pixels inside the unit larger than this is refused (R-4).
     pub hole_min_px: u32,
+    /// Radius, in pixels (Chebyshev), of the window searched for donors around a rim pixel
+    /// (Amendment 2, A2.3 and A2.7): above `despill_band_px`, at most
+    /// [`MAX_FOREGROUND_RADIUS_PX`].
+    pub foreground_radius_px: u32,
+    /// OKLab distance added to the ramp start `t₀` within which a rim pixel's two-colour fit
+    /// must explain its observed colour to be accepted (Amendment 2, A2.4): one JND.
+    pub rim_fit_margin: f32,
     /// Near-key pixels this close to the background are edge pixels, not unit colour (R-4).
     pub key_in_unit_clearance_px: u32,
     /// Largest share of the silhouette that may be near-key pixels away from its edge (R-4).
@@ -106,6 +118,8 @@ struct HashedSpec<'a> {
     despill_band_px: u32,
     pad_px: u32,
     hole_min_px: u32,
+    foreground_radius_px: u32,
+    rim_fit_margin: f32,
     key_in_unit_clearance_px: u32,
     key_in_unit_max_share: f32,
     coverage_min: f32,
@@ -129,9 +143,14 @@ impl MatteSpec {
     /// Provenance records it (D-10), and `rebake --changed-only` compares it.
     #[must_use]
     pub fn clip_sha256(&self, key: &KeySpec) -> String {
+        self.versioned_sha256(*key, MATTE_ALGORITHM_VERSION)
+    }
+
+    /// [`Self::clip_sha256`] under the algorithm version `algorithm`.
+    fn versioned_sha256(&self, key: KeySpec, algorithm: u32) -> String {
         let hashed = HashedSpec {
-            algorithm: MATTE_ALGORITHM_VERSION,
-            key,
+            algorithm,
+            key: &key,
             uniformity_p99: self.uniformity_p99,
             separation_min: self.separation_min,
             soft_width: self.soft_width,
@@ -140,6 +159,8 @@ impl MatteSpec {
             despill_band_px: self.despill_band_px,
             pad_px: self.pad_px,
             hole_min_px: self.hole_min_px,
+            foreground_radius_px: self.foreground_radius_px,
+            rim_fit_margin: self.rim_fit_margin,
             key_in_unit_clearance_px: self.key_in_unit_clearance_px,
             key_in_unit_max_share: self.key_in_unit_max_share,
             coverage_min: self.coverage_min,
@@ -164,7 +185,9 @@ impl MatteSpec {
     /// [`MatteError::SpecNotFinite`] for a NaN or infinite number,
     /// [`MatteError::SpecOutOfRange`] for a number outside its range (every distance in
     /// `0` to [`MAX_OKLAB_LIMIT`], positive where it divides or bounds, shares in `0` to `1`,
-    /// the edge margin at most [`MAX_EDGE_MARGIN_PERMILLE`], `hole_min_px` at least 1),
+    /// the edge margin at most [`MAX_EDGE_MARGIN_PERMILLE`], `hole_min_px` at least 1,
+    /// `foreground_radius_px` above `despill_band_px` and at most
+    /// [`MAX_FOREGROUND_RADIUS_PX`], `rim_fit_margin` above 0 and below `separation_min`),
     /// [`MatteError::SpecRampReachesSeparation`], [`MatteError::SpecCoverageOrder`] and
     /// [`MatteError::SpecEmptyClipName`].
     pub fn validate(&self) -> Result<(), MatteError> {
@@ -198,6 +221,7 @@ impl MatteSpec {
                 max: f64::from(u32::MAX),
             });
         }
+        self.validate_rim()?;
         let ramp_end = self.highest_ramp_end();
         if ramp_end >= self.separation_min {
             return Err(MatteError::SpecRampReachesSeparation {
@@ -212,6 +236,33 @@ impl MatteSpec {
             if let ClipMatte::Key(key) = treatment {
                 check_key(&format!("per_clip[{name:?}]"), *key)?;
             }
+        }
+        Ok(())
+    }
+}
+
+impl MatteSpec {
+    /// The edge refinement's fields (Amendment 2, A2.7): `despill_band_px <
+    /// foreground_radius_px ≤ MAX_FOREGROUND_RADIUS_PX`, so every rim pixel sees donors beyond
+    /// the band, and `0 < rim_fit_margin < separation_min`.
+    fn validate_rim(&self) -> Result<(), MatteError> {
+        let radius = self.foreground_radius_px;
+        if radius <= self.despill_band_px || radius > MAX_FOREGROUND_RADIUS_PX {
+            return Err(MatteError::SpecOutOfRange {
+                field: "foreground_radius_px".into(),
+                value: f64::from(radius),
+                min: f64::from(self.despill_band_px) + 1.0,
+                max: f64::from(MAX_FOREGROUND_RADIUS_PX),
+            });
+        }
+        check_finite("rim_fit_margin", self.rim_fit_margin)?;
+        if self.rim_fit_margin <= 0.0 || self.rim_fit_margin >= self.separation_min {
+            return Err(MatteError::SpecOutOfRange {
+                field: "rim_fit_margin".into(),
+                value: f64::from(self.rim_fit_margin),
+                min: 0.0,
+                max: f64::from(self.separation_min),
+            });
         }
         Ok(())
     }
@@ -333,6 +384,31 @@ mod tests {
             matches!(spec.validate(), Err(MatteError::SpecOutOfRange { field, .. }) if field == "hole_min_px")
         );
 
+        for radius in [3, 17] {
+            let mut spec = plan_spec();
+            spec.foreground_radius_px = radius;
+            assert!(
+                matches!(spec.validate(), Err(MatteError::SpecOutOfRange { field, .. }) if field == "foreground_radius_px"),
+                "{radius}"
+            );
+        }
+        let mut spec = plan_spec();
+        spec.foreground_radius_px = 4;
+        spec.validate().expect("one above the band is valid");
+        for margin in [0.0, -0.01, 0.09, 0.5] {
+            let mut spec = plan_spec();
+            spec.rim_fit_margin = margin;
+            assert!(
+                matches!(spec.validate(), Err(MatteError::SpecOutOfRange { field, .. }) if field == "rim_fit_margin"),
+                "{margin}"
+            );
+        }
+        let mut spec = plan_spec();
+        spec.rim_fit_margin = f32::INFINITY;
+        assert!(
+            matches!(spec.validate(), Err(MatteError::SpecNotFinite { field }) if field == "rim_fit_margin")
+        );
+
         let mut spec = plan_spec();
         spec.per_clip.insert(String::new(), ClipMatte::Opaque);
         assert!(matches!(
@@ -384,6 +460,21 @@ mod tests {
         let mut changed = spec.clone();
         changed.pad_px += 1;
         assert_ne!(changed.clip_sha256(&spec.key), base);
+        let mut radius = spec.clone();
+        radius.foreground_radius_px += 1;
+        assert_ne!(radius.clip_sha256(&spec.key), base);
+        let mut margin = spec.clone();
+        margin.rim_fit_margin = 0.03;
+        assert_ne!(margin.clip_sha256(&spec.key), base);
+        assert_eq!(
+            spec.versioned_sha256(spec.key, MATTE_ALGORITHM_VERSION),
+            base
+        );
+        assert_ne!(
+            spec.versioned_sha256(spec.key, MATTE_ALGORITHM_VERSION - 1),
+            base,
+            "a new algorithm version changes every keyed hash"
+        );
         let other_key = KeySpec {
             srgb: [255, 0, 160],
             ..spec.key
@@ -397,7 +488,7 @@ mod tests {
             key: (srgb: (255, 0, 170), declared_tolerance: 0.08),
             uniformity_p99: 0.035, separation_min: 0.09, soft_width: 0.05,
             noise_floor_min: 0.01, edge_margin_permille: 50, despill_band_px: 3, pad_px: 4,
-            hole_min_px: 64, key_in_unit_clearance_px: 2, key_in_unit_max_share: 0.001,
+            hole_min_px: 64, foreground_radius_px: 6, rim_fit_margin: 0.02, key_in_unit_clearance_px: 2, key_in_unit_max_share: 0.001,
             coverage_min: 0.005, coverage_max: 0.8,
             per_clip: { "dirt": Opaque, "pink_idle": Key((srgb: (0, 0, 255), declared_tolerance: 0.05)) },
         )"#;
