@@ -253,3 +253,116 @@ mod seam {
         assert!(after.seam.is_none());
     }
 }
+
+// --- Canonical decode (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`, D-1) -------------
+
+mod canonical {
+    use asset_baker::canonical_decode::{decode_clip, DecodeError, DecodeRequest};
+    use asset_baker::{BakeFraming, BakerError};
+    use std::path::Path;
+
+    const FFMPEG: &str = "/usr/bin/ffmpeg";
+
+    fn request(framing: BakeFraming) -> DecodeRequest {
+        DecodeRequest {
+            framing,
+            frame_size: 512,
+            fps: 15,
+            supersampled: false,
+        }
+    }
+
+    #[test]
+    fn a_veo_clip_decodes_to_the_framings_geometry_at_the_target_rate() {
+        let clip = super::common::cli::shipped_assets().join("videos/pulse_bot_idle.mp4");
+        let letterbox = BakeFraming::Letterbox {
+            feather_permille: 30,
+        };
+        let decoded = decode_clip(Path::new(FFMPEG), &clip, request(letterbox), |count| {
+            vec![0, count - 1, 0]
+        })
+        .unwrap();
+        // 96 frames at 24 fps are 60 at 15, as FFmpeg's fps filter gave.
+        assert_eq!(decoded.output_frames, 60);
+        assert_eq!(decoded.frames.len(), 3);
+        assert!(decoded.frames.iter().all(|f| f.dimensions() == (512, 288)));
+        assert_eq!(
+            decoded.frames[0], decoded.frames[2],
+            "a repeated index repeats the frame"
+        );
+        assert!(decoded
+            .frames
+            .iter()
+            .all(|f| f.pixels().all(|p| p[3] == 255)));
+        let crop = decode_clip(
+            Path::new(FFMPEG),
+            &clip,
+            request(BakeFraming::CenterCrop),
+            |_| vec![0],
+        )
+        .unwrap();
+        assert_eq!(crop.frames[0].dimensions(), (512, 512));
+        assert_eq!(
+            crop.record, decoded.record,
+            "the record is the stream's, not the framing's"
+        );
+    }
+
+    #[test]
+    fn a_clip_that_is_not_h264_420_is_refused_and_an_index_past_the_end_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let frames = vec![image::RgbaImage::from_pixel(64, 64, image::Rgba([9, 9, 9, 255])); 3];
+        let frames_dir = dir.path().join("frames");
+        std::fs::create_dir_all(&frames_dir).unwrap();
+        for (k, frame) in frames.iter().enumerate() {
+            frame
+                .save(frames_dir.join(format!("f_{k:04}.png")))
+                .unwrap();
+        }
+        let lossless = dir.path().join("ffv1.mkv");
+        let status = std::process::Command::new(FFMPEG)
+            .args(["-y", "-loglevel", "error", "-framerate", "15", "-i"])
+            .arg(frames_dir.join("f_%04d.png"))
+            .args(["-c:v", "ffv1", "-pix_fmt", "bgr0"])
+            .arg(&lossless)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        match decode_clip(
+            Path::new(FFMPEG),
+            &lossless,
+            request(BakeFraming::CenterCrop),
+            |_| vec![0],
+        ) {
+            Err(BakerError::Decode(error)) => {
+                assert!(
+                    matches!(*error, DecodeError::UnsupportedStream { .. }),
+                    "{error}"
+                );
+            }
+            other => panic!("expected an unsupported stream, got {other:?}"),
+        }
+        let clip = super::common::loop_clip::encode_clip(dir.path(), "h264.mkv", &frames);
+        match decode_clip(
+            Path::new(FFMPEG),
+            &clip,
+            request(BakeFraming::CenterCrop),
+            |count| vec![count],
+        ) {
+            Err(BakerError::Decode(error)) => {
+                assert!(
+                    matches!(
+                        *error,
+                        DecodeError::FrameIndex {
+                            frames: 3,
+                            index: 3,
+                            ..
+                        }
+                    ),
+                    "{error}"
+                );
+            }
+            other => panic!("expected a frame index error, got {other:?}"),
+        }
+    }
+}

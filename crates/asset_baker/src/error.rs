@@ -498,4 +498,28 @@ pub enum BakerError {
         /// Which limit the clip broke.
         reason: String,
     },
+
+    /// The canonical decode refused or failed a clip (plan
+    /// `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-1). Boxed, because its
+    /// drift variant carries two hashes and two decoder versions.
+    #[error(transparent)]
+    Decode(Box<crate::canonical_decode::DecodeError>),
+
+    /// Matte v2 refused a clip or its spec (plan
+    /// `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-9): the video is
+    /// re-created, never patched.
+    #[error(transparent)]
+    Matte(Box<crate::matte::MatteError>),
+}
+
+impl From<crate::canonical_decode::DecodeError> for BakerError {
+    fn from(error: crate::canonical_decode::DecodeError) -> Self {
+        Self::Decode(Box::new(error))
+    }
+}
+
+impl From<crate::matte::MatteError> for BakerError {
+    fn from(error: crate::matte::MatteError) -> Self {
+        Self::Matte(Box::new(error))
+    }
 }

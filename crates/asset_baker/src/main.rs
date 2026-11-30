@@ -69,6 +69,7 @@ use std::process::ExitCode;
 mod effect_cli;
 mod handin_cli;
 mod mode_cli;
+mod rebake_cli;
 
 #[derive(Parser, Debug)]
 #[command(name = "asset_baker")]
@@ -427,6 +428,11 @@ enum Commands {
     /// their import into the ledger and the installation of pins.
     #[command(flatten)]
     Handins(handin_cli::HandinCommand),
+
+    /// Re-bakes atlases from their provenance records with the `media_style.ron` matte (plan
+    /// `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10); `--changed-only` skips atlases
+    /// whose inputs are unchanged.
+    Rebake(rebake_cli::RebakeArgs),
 }
 
 /// Result of a subcommand; any error ends the process with a nonzero status.
@@ -556,6 +562,7 @@ fn run(cli: Cli) -> RunResult {
         Commands::Effects(command) => effect_cli::run(assets, command),
         Commands::Modes(command) => mode_cli::run(assets, command),
         Commands::Handins(command) => handin_cli::run(assets, command),
+        Commands::Rebake(args) => rebake_cli::run(assets, &args),
     }
 }
 
@@ -1418,13 +1425,14 @@ fn run_bake_unit_videos(
         fps: target.fps,
         framing,
     };
-    let record = provenance::bake_with_provenance_and_seams(
+    let record = provenance::bake_with_provenance_with_matte(
         unit,
         &clips,
         &target.videos_dir,
         &target.output_dir,
         spec,
         &seams,
+        Some(&style.matte),
     )?;
     println!(
         "    Successfully generated multi-action atlas '{}' ({} states at {}x{} @ {} fps) with its provenance record.",
@@ -1447,8 +1455,32 @@ fn run_bake_unit_videos(
             let [r, g, b] = bar;
             println!("    {}: bars #{r:02x}{g:02x}{b:02x}", state_slug(*state));
         }
+        print_matte(state_slug(*state), entry.matte.as_ref());
     }
     Ok(())
+}
+
+/// Prints what matte v2 did to one slice (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`
+/// D-10): the measured key, noise and coverage of a keyed clip, or that a `per_clip` entry
+/// baked it opaque. Prints nothing for a slice baked without a matte spec.
+fn print_matte(label: &str, matte: Option<&provenance::StateMatte>) {
+    match matte {
+        Some(provenance::StateMatte::Keyed {
+            key_oklab_milli,
+            noise_milli,
+            coverage_permille,
+            ..
+        }) => println!(
+            "    {label}: keyed, measured key OKLab {key_oklab_milli:?} milli, noise {noise_milli} milli, opaque {coverage_permille} per mille"
+        ),
+        Some(provenance::StateMatte::Opaque { reason }) => {
+            println!("    {label}: opaque by media_style.ron per_clip ({reason:?})");
+        }
+        Some(provenance::StateMatte::LegacyV2(_)) => {
+            println!("    {label}: the reviewed branch's format 2 matte");
+        }
+        None => {}
+    }
 }
 
 /// Parses `--legacy-veo STATE=COMMIT` values.

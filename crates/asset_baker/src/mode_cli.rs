@@ -40,7 +40,7 @@ use asset_baker::prompts::{
     compose_negative_prompt, ComposedPrompt, DrawingKind, KeyframeSource, MEDIA_STYLE_FILE,
 };
 use asset_baker::provenance::{
-    bake_mode_with_provenance, veo_origin_of_mode_clip, ReframeRecord, SliceClip,
+    bake_mode_with_provenance_with_matte, veo_origin_of_mode_clip, ReframeRecord, SliceClip,
 };
 use asset_baker::veo_client::{
     VeoParameters, VeoRequestSettings, DEFAULT_VEO_MODEL, VEO_REQUEST_FILE,
@@ -807,14 +807,14 @@ fn run_bake(
         id.atlas_name(),
         dirs.output_dir
     );
-    let record = bake_mode_with_provenance(
+    let record = bake_mode_with_provenance_with_matte(
         &id.atlas_name(),
         &clips,
         &dirs.videos_dir,
         &dirs.output_dir,
         FrameSpec { size, fps, framing },
-        &seams,
-        reframe_record(spec, id, &dirs.keyframes_dir)?,
+        (&seams, reframe_record(spec, id, &dirs.keyframes_dir)?),
+        Some(&style.matte),
     )?;
     println!(
         "    Wrote '{}': {} states and {} morphs at {}x{} @ {} fps, with its provenance record.",
@@ -825,5 +825,14 @@ fn run_bake(
         record.bake.frame_size,
         record.bake.fps
     );
+    for (state, entry) in &record.states {
+        crate::print_matte(
+            asset_baker::veo_plan::state_slug(*state),
+            entry.matte.as_ref(),
+        );
+    }
+    for (morph, entry) in &record.morphs {
+        crate::print_matte(morph.stem(), entry.matte.as_ref());
+    }
     Ok(())
 }

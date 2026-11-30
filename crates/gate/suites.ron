@@ -113,6 +113,9 @@ SuiteCatalog(
         "asset_baker/procedural_tests": (class: Slow),
         "asset_baker/loop_check_tests": (class: Slow),
         "asset_baker/veo_cli_tests": (class: Slow),
+        // Matte v2's T-1 (plan 2026-11-30-unit-matte-v2-and-glass-landing §6): decodes the 23
+        // real clips of the review's hard units twice, about 100 s.
+        "asset_baker/matte_v2_tests": (class: Slow),
 
         // GPU: every target that runs children through crates/client/tests/support/gpu_run.rs.
         // Each also runs when its own file or a support file it loads changes; the rules below
@@ -366,6 +369,12 @@ SuiteCatalog(
                 "asset_baker/media_tests",
                 "asset_baker/provenance_tests",
                 "asset_baker/prompt_tests",
+                // `media_style.ron`'s house style and prompt limit (plan
+                // 2026-11-30-unit-matte-v2-and-glass-landing WP-M0): both read the shipped style.
+                "asset_baker/veo_tests",
+                "asset_baker/veo_cli_tests",
+                // The `matte` block of `media_style.ron` (matte v2, WP-M2).
+                "asset_baker/matte_v2_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/effect_veo_tests",
                 "asset_baker/mode_media_tests",
@@ -413,6 +422,8 @@ SuiteCatalog(
             targets: [
                 "asset_baker/media_tests",
                 "asset_baker/bake_integrity_tests",
+                // T-1 reads today's clips of the review's hard units and their records.
+                "asset_baker/matte_v2_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/image_client_tests",
                 "asset_baker/effect_veo_tests",

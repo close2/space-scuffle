@@ -1,0 +1,219 @@
+//! Re-baking an atlas from its provenance record, and deciding whether it needs one (plan
+//! `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, §7 step (b), §8 and D-10).
+//!
+//! # Responsibility
+//! - [`rebake_from_provenance`] bakes an atlas again from the clips, slice order, origins,
+//!   frame size, rate, framing and reframe record its record names, with the seam repairs and
+//!   the matte spec given now, and writes a new record (taken from the reviewed branch's
+//!   `rebake-provenance`, `8cec6eca`, and extended).
+//! - [`rebake_reasons`] lists why an atlas must be re-baked: a clip's bytes, its matte (the
+//!   spec hash, which includes the matte algorithm's version), the frame budget, or a seam
+//!   repair changed. An empty list means the same inputs, so `rebake --changed-only` leaves the
+//!   atlas alone and its bytes stay (policy 2 of §8).
+//!
+//! # How it fits
+//! The `rebake` command of the baker binary loads every `*.provenance.ron`, derives each
+//! atlas's seam repairs from `media_style.ron` as the bakes do, and calls these functions.
+//!
+//! # Invariants
+//! - A re-bake keeps what the record says about the clips and never invents an origin.
+//! - Nothing is written for an atlas whose re-bake fails (a refused clip keeps its old atlas).
+
+use crate::ffmpeg_importer::{frames_per_state, FrameSpec};
+use crate::loop_metrics::SeamRepair;
+use crate::manifest::SliceKey;
+use crate::matte::{ClipMatte, MatteSpec, StateMatte};
+use crate::provenance::{
+    bake_named_slices, canonical, file_name_inside, file_sha256, MediaProvenance, ProvenanceError,
+    SliceClip, StateProvenance,
+};
+use sim_types::enums::AnimState;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Why an atlas needs a re-bake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RebakeReason {
+    /// A clip's bytes differ from its recorded SHA-256, or the clip is gone.
+    ClipChanged {
+        /// The slice.
+        slot: SliceKey,
+        /// The clip's file name.
+        clip: String,
+    },
+    /// The matte a clip would get now differs from the recorded one: another spec hash (which
+    /// covers the matte algorithm's version), another treatment, or no matte recorded at all.
+    MatteChanged {
+        /// The slice.
+        slot: SliceKey,
+    },
+    /// The frame budget per state differs from the recorded one.
+    BudgetChanged {
+        /// The recorded budget.
+        recorded: u32,
+        /// The budget now.
+        now: u32,
+    },
+    /// A state's seam repair differs from the recorded one.
+    SeamChanged {
+        /// The state.
+        state: AnimState,
+    },
+}
+
+impl std::fmt::Display for RebakeReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ClipChanged { slot, clip } => write!(f, "{slot}: clip '{clip}' changed"),
+            Self::MatteChanged { slot } => write!(f, "{slot}: matte changed"),
+            Self::BudgetChanged { recorded, now } => {
+                write!(f, "frame budget {recorded} is now {now}")
+            }
+            Self::SeamChanged { state } => write!(f, "{state:?}: seam repair changed"),
+        }
+    }
+}
+
+/// Every slice of `prior` with its record, in atlas order (by first frame).
+fn slices(prior: &MediaProvenance) -> Vec<(SliceKey, &StateProvenance)> {
+    let mut ordered: Vec<(SliceKey, &StateProvenance)> = prior
+        .states
+        .iter()
+        .map(|(state, record)| (SliceKey::Action(*state), record))
+        .chain(
+            prior
+                .morphs
+                .iter()
+                .map(|(morph, record)| (SliceKey::Morph(*morph), record)),
+        )
+        .collect();
+    ordered.sort_by_key(|(slot, record)| (record.start_frame, *slot));
+    ordered
+}
+
+/// Whether the `recorded` matte of clip `clip` in atlas `atlas` is the one `matte` would give
+/// it now, as far as that is known without baking: the treatment and, for a keyed clip, the
+/// spec hash.
+fn matte_matches(
+    recorded: Option<&StateMatte>,
+    atlas: &str,
+    clip: &str,
+    matte: &MatteSpec,
+) -> bool {
+    let stem = Path::new(clip)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default();
+    match (matte.treatment(atlas, stem), recorded) {
+        (ClipMatte::Key(key), Some(StateMatte::Keyed { spec_sha256, .. })) => {
+            *spec_sha256 == matte.clip_sha256(&key)
+        }
+        (ClipMatte::Opaque, Some(StateMatte::Opaque { .. })) => true,
+        _ => false,
+    }
+}
+
+/// Whether `seam`, the repair asked for now, would repeat the recorded one.
+fn seam_matches(recorded: &StateProvenance, seam: Option<&SeamRepair>) -> bool {
+    match (recorded.seam, seam) {
+        (None, None) => true,
+        (Some(record), Some(seam)) => {
+            record.crossfade_frames == seam.crossfade_frames
+                && (seam.scale_lock || record.scale_permille == 0)
+        }
+        _ => false,
+    }
+}
+
+/// Why `prior` would bake differently now from the clips in `videos_dir` with the seam
+/// repairs `seams` and the matte spec `matte`; empty when its inputs are unchanged (D-10).
+///
+/// # Errors
+/// [`ProvenanceError::Io`] when a present clip cannot be read.
+pub fn rebake_reasons(
+    prior: &MediaProvenance,
+    videos_dir: &Path,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    matte: &MatteSpec,
+) -> Result<Vec<RebakeReason>, ProvenanceError> {
+    let mut reasons = Vec::new();
+    let ordered = slices(prior);
+    for (slot, record) in &ordered {
+        let path = videos_dir.join(&record.clip);
+        let same_bytes = path.is_file() && file_sha256(&path)? == record.clip_sha256;
+        if !same_bytes {
+            reasons.push(RebakeReason::ClipChanged {
+                slot: *slot,
+                clip: record.clip.clone(),
+            });
+        }
+        if !matte_matches(record.matte.as_ref(), &prior.name, &record.clip, matte) {
+            reasons.push(RebakeReason::MatteChanged { slot: *slot });
+        }
+        if let SliceKey::Action(state) = slot {
+            if !seam_matches(record, seams.get(state)) {
+                reasons.push(RebakeReason::SeamChanged { state: *state });
+            }
+        }
+    }
+    let now =
+        u32::try_from(frames_per_state(prior.bake.frame_size, ordered.len())).unwrap_or(u32::MAX);
+    if now != prior.bake.max_frames_per_state {
+        reasons.push(RebakeReason::BudgetChanged {
+            recorded: prior.bake.max_frames_per_state,
+            now,
+        });
+    }
+    Ok(reasons)
+}
+
+/// Re-bakes the atlas `prior` describes from its recorded clips inside `videos_dir` into
+/// `output_dir`, keeping its frame size, rate, framing, reframe record, slice order and clip
+/// origins, with the seam repairs `seams` and matte v2 under `matte`. Writes the atlas, its
+/// manifest and a new provenance record, and returns the record.
+///
+/// # Errors
+/// [`ProvenanceError::SliceOutsideVideos`] for a recorded clip that is not in `videos_dir`, and
+/// every error of `provenance::bake_with_provenance_with_matte`, the matte's refusals among
+/// them. Nothing is written on error.
+pub fn rebake_from_provenance(
+    prior: &MediaProvenance,
+    videos_dir: &Path,
+    output_dir: &Path,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    matte: &MatteSpec,
+) -> Result<MediaProvenance, ProvenanceError> {
+    let videos = canonical(videos_dir)?;
+    let mut clips = Vec::new();
+    let mut names = Vec::new();
+    for (slot, record) in slices(prior) {
+        let path = videos_dir.join(&record.clip);
+        let name = file_name_inside(&videos, &path).ok_or_else(|| {
+            ProvenanceError::SliceOutsideVideos {
+                slot,
+                clip: path.clone(),
+                videos: videos_dir.to_path_buf(),
+            }
+        })?;
+        names.push(name);
+        clips.push(SliceClip {
+            slot,
+            path,
+            origin: record.origin.clone(),
+        });
+    }
+    let spec = FrameSpec {
+        size: prior.bake.frame_size,
+        fps: prior.bake.fps,
+        framing: prior.bake.framing,
+    };
+    bake_named_slices(
+        &prior.name,
+        &clips,
+        names,
+        output_dir,
+        spec,
+        (seams, prior.bake.reframe.clone()),
+        Some(matte),
+    )
+}

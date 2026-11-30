@@ -761,6 +761,24 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
 
 ---
 
+## Amendment 1 (orchestrator, 2026-11-30): U-3 is replaced by what unmixing guarantees
+
+WP-M2 showed U-3 (§6) contradicts D-5 and D-6: the ramp maps OKLab distance to alpha, and D-6 never lowers it, so a
+straight mix `α·F + (1 − α)·K` with `|F − K| > t₁` is opaque once its distance reaches `t₁` and over-opaque below
+that. Neither `α` nor `F` is recoverable for any colour R-4 admits, so U-3 as worded cannot pass for a correct matte.
+
+- **U-3 now reads:** on a grid of at least seven foregrounds (dark, light, saturated, near separation) and at least
+  21 mix fractions, (1) ramp alpha never falls as the mix fraction rises; (2) a mix the ramp calls backdrop lies
+  within the noise floor `t₀`; (3) the pure foreground is opaque and exact; (4) the stored pixel composited over the
+  measured key returns the observed colour within 2/255.
+- **Why this is enough for now:** (4) means no edge pixel invents colour; the cost is an edge up to one ramp width
+  more opaque than the true mix, carrying some key-ward tint that the D-7 despill band limits. WP-M4's contact sheet,
+  over the game's own ground and the glass, is where the owner judges it.
+- **Exact recovery** needs a local foreground estimate, which stays §13's deferred refinement. If the WP-M4 sheet
+  shows magenta fringes the owner rejects, that refinement becomes a work package before WP-M4 commits atlases.
+- WP-M2's other recorded decisions (measurement at the bake's scale, despill scale after unmixing, R-4 counting
+  forced-opaque key pixels, the spec hash excluding `per_clip`) are accepted as built.
+
 ## As built
 
 ### WP-R (step (a)), branch `matte-wp-r`
@@ -792,3 +810,148 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
 - **Records:** the raised plan from the branch with Q0157, the rebased and landed hashes (F-11) and Amendment 1;
   its README row (`Partly done`); [`docs/evidence/2026-11-28-raised-bubble-mist-pillar.md`](../evidence/2026-11-28-raised-bubble-mist-pillar.md)
   rewritten for what landed; `DESIGN.md`'s bubble row.
+
+### WP-M0 and WP-M1, branch `matte-wp-m1` (and `matte-wp-m0-veo-docs` for the request documents)
+
+**WP-M0 (data and documents; short note, commit `61d1419f` on `matte-wp-m1`).**
+
+- `media_style.ron` `style:` carries the §12 wording ("on a solid flat rose-magenta chroma-key background
+  (#FF00AA), evenly lit from edge to edge, …; the subject lit by neutral white light from the front").
+- **Decision (scope widened, recorded here):** five action texts and four authored Idle prompts (`units.ron`) said
+  "The plain dark backdrop stays unchanged" or "plain dark backdrop", which would contradict the key colour inside
+  the same prompt; they now say "plain backdrop".
+- **Decision:** `max_prompt_chars` 1024 → 1200. The new sentence is 101 characters longer, and 1024 was a project
+  choice (the model's own limit is unpublished); the longest composed prompt is now 1125 characters.
+- **D-2 verified:** `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl` prints the same report before
+  and after the change (34 of 34 verified). Provenance and the audit read a clip's `prompt_sha256` from its ledger
+  line, never from the live style; `import-handin` compares a hand-in with the catalog prompt at import, so future
+  hand-ins must send the new text. No recorded hash had to change on `main`. `unit_prompts_golden.txt` (the
+  prompt-hash guard of `prompt_tests`) was re-taken from `build_action_prompt`.
+- **The request documents do not exist on `main`.** `docs/media/veo-video-requests.md`, `…-batch-2.md` and its
+  JSON twin live only on `veo-media-requests` (`f14edc0a`), whose catalog also carries the batch-2 prompts the
+  documents quote. The addendum was therefore applied on a new local branch `matte-wp-m0-veo-docs` from
+  `origin/veo-media-requests` (commit `fe58874c`, not pushed): the §12 section at the top of both §2s, batch 1's
+  background row and criterion 5, batch 2's §4.3 backdrop rule, the same catalog edit as above, and every prompt
+  and image prompt with its `prompt_sha256` and character count recomputed. All 144 clip prompts of the JSON twin
+  and batch 1's `colossus_mech` Walk equal what `generate-veo --dry-run` prints on the edited catalog (the polish
+  pass planned against an empty ledger and install folder, as its §8 did); the 59 image prompts and the escort
+  prompt, which no code composes, got the same two substitutions. The orchestrator decides how that branch reaches
+  `veo-media-requests`; when both reach `main`, `unit_prompts_golden.txt` is re-taken once more.
+- Q0156 was already filed and answered; nothing was filed.
+
+**WP-M1 (canonical decode; commit `71f55f5c`).** As D-1 and D-10, with these details:
+
+- `canonical_decode` (`yuv`, `area_scale`, `colour`, `colour_tables`): `ffprobe` refuses anything but 8-bit 4:2:0
+  H.264 (`yuv420p`, or `yuvj420p` as full range) and a stream whose packet timestamps leave the rate grid by more
+  than half a tick of the time base (a Matroska millisecond clock rounds 1/15 s; that is not a variable rate).
+  **Deviation:** the timestamps are the packets' (`-show_entries packet=pts`, sorted), not `-show_frames`, which
+  would decode every clip twice (0.9 s per clip); the decode then checks that FFmpeg wrote exactly one frame per
+  packet. Chroma is upsampled by a bilinear filter in quarters that honours `chroma_location` (all six sitings;
+  unspecified = H.264's `left`).
+- **Stills.** Review's framed sheet and `loop-check` frame the start picture (PNG or JPEG) through the bake's path,
+  so a still is read by the `image` crate and cropped and scaled by the same Rust code (`DecodedSource::Still`).
+  FFmpeg never touches it; no shipped atlas is baked from a still.
+- The scaler's second pass accumulates in `u64` (the first in `u32`, as D-1's rationale says); the plan's
+  `PERFORMANCE RATIONALE` block is in `AreaScaler::new`.
+- The OKLab matrices and the tables are `f32` constants; the Newton cube root is within one ulp of the correctly
+  rounded root on 1.3 million inputs (U-2), and scales subnormal and very large inputs by exact powers of two.
+- Provenance keeps `format_version` 1: `StateProvenance.decode` (`decoded_sha256`, `decoder`, `source`) is
+  defaulted and written only when present, like `seam`, so every committed record keeps its bytes. WP-M2 moves
+  to v3 as D-10 says. `verify_decoded` is the S-1 check (`DecodeError::DecodedHashMismatch` names both decoders);
+  `bake_integrity_tests`' per-atlas re-decode waits for WP-M3, since no committed record has a decode yet.
+- `BakeFraming::ffmpeg_filter{,_supersampled}` became `crop_rect` and `decode_geometry{,_supersampled}`, with the
+  filters' geometry kept and pinned by unit tests.
+- Tests: U-1 and U-2 (unit tests in the modules), T-9 (`provenance_tests::t9`, `shock_golem_idle`: two bakes
+  byte-identical, a fresh decode matches, a tampered record names both decoders), probe refusals and the rate
+  grid, the real-clip geometry (`ffmpeg_tests::canonical`). The synthetic loop clips are now lossless 4:2:0 H.264
+  instead of FFV1, and `states_without_a_seam_bake_byte_for_byte_as_before` compares against the canonical decode
+  instead of FFmpeg's crop filter. `suites.ron`'s catalog rule now selects `veo_tests` and `veo_cli_tests`, which
+  read `media_style.ron` and broke on WP-M0 without being selected.
+- **Measurements** ([evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m1-canonical-decode-2026-11-30-branch-matte-wp-m1)):
+  a scratch re-bake of `shock_golem`, `brood_mite` and `foundry_core_dome` is byte-identical across two runs, and
+  `main`'s binary reproduces the committed atlases exactly; RGB mean absolute error against `main`'s atlases 1.93,
+  1.83 and 1.73 levels (FFmpeg's default conversion is itself about 1.1 levels off an exact one); bake time 17.6 s
+  against 11.6 s for the three (about 1.5×); K-5: BT.601 is closer than BT.709 on both untagged clips measured, so
+  untagged stays BT.601 limited and is recorded as assumed. No PNG committed.
+
+### WP-M2 (matte v2), branch `matte-wp-m2`
+
+Built on `matte-wp-m1`. As D-2 to D-10, with these details and deviations:
+
+- **Modules.** `asset_baker::matte` (`spec`, `measure`, `alpha`, `refine`, `record`, and a private `grid` of
+  breadth-first searches) and `asset_baker::rebake`; `canonical_decode::colour` gained the inverse OKLab
+  (`linear_from_oklab`, `srgb_from_oklab`, exact operations only) for the despill and the measured key's linear RGB.
+- **Where the matte runs.** On the clip's own pixels at the decode geometry (512×288 for a letterbox, 512×512 for a
+  centre crop), after the seam repair and before the square is completed (`ffmpeg_importer::prepare_slice`).
+  **Decision:** "the native frame" of D-3 is read as the clip's kept region at the bake's scale, not the 1280×720
+  source: the matte keys the frames the atlas keeps, and a second full-resolution conversion would be needed for the
+  border alone. The border band, R-3's margin and every pixel size are pixels of that frame. The key is measured
+  over the frames the atlas keeps, not every decoded frame. Keyed frames go on a transparent square
+  (`framing::keyed_to_square`: bars `(0, 0, 0, 0)`, no feather, `bar_rgb: None`); the strip is packed with
+  `imageops::replace` instead of `overlay` (from `8cec6eca`), so straight alpha reaches the PNG unblended.
+- **`MatteSpec` (D-2, D-9).** The block of D-2 plus the four fixed limits of D-9 as data fields:
+  `key_in_unit_clearance_px: 2`, `key_in_unit_max_share: 0.001`, `coverage_min: 0.005`, `coverage_max: 0.80`.
+  `per_clip` keys are a clip stem (wins) or an atlas name. `validate` has one `MatteError` variant per rule, and also
+  refuses a spec whose highest reachable ramp end `max(uniformity_p99, noise_floor_min) + soft_width` is not below
+  `separation_min` (D-4's premise; 0.085 < 0.09 today). `spec_sha256` hashes the matte algorithm version
+  (`MATTE_ALGORITHM_VERSION = 2`), the clip's effective key and every global parameter, but not `per_clip`, so a
+  declaration for one clip does not change another's hash; the algorithm version folded in is D-10's "baker matte
+  version".
+- **D-6 and R-4.** Classes: unit (`d ≥ t₁`, opaque always), background, hole, forced opaque. **Decision:** R-4's
+  ambiguous pixels are the silhouette's unit pixels with `t₀ < d < separation_min` **and** the forced-opaque
+  pixels (D-6: "if such opaque-forced pixels exceed R-4's limits, the clip is refused"), in both cases only farther
+  than `key_in_unit_clearance_px` (Chebyshev) from every background or hole pixel. The blob limit is `hole_min_px`
+  (8-connected), the share limit is against the hole-filled silhouette.
+- **D-7 despill. Decision:** the scale `clamp(1 − d / separation_min, 0, 1)` uses the distance of the pixel's colour
+  **after unmixing** to the key. With the observed colour's distance, every unmixed edge pixel (observed near the
+  key) would lose the key-ward chroma of its recovered colour, so the rim of a genuinely red or violet unit would be
+  greyed, against D-7's "genuine red and violet parts are untouched". For an opaque pixel both readings agree.
+- **Deviation, U-3 (the plan is inconsistent here; amendment needed).** U-3 asks the matte to recover a straight
+  mix's `α` and `F` within 2/255. Under D-5 the ramp maps OKLab *distance* to alpha, so a mix of a colour farther
+  than `t₁` from the key is opaque as soon as its distance reaches `t₁` (D-6 forbids lowering it), and below that its
+  ramp alpha exceeds the mix fraction; neither `α` nor `F` can be recovered for `|F − K| > t₁`, which is every unit
+  colour R-4 admits. U-3 as built checks what unmixing does guarantee: ramp alpha never falls as the mix fraction
+  rises, a mix the ramp calls backdrop lies within the noise floor `t₀`, the pure colour is opaque and exact, and the
+  stored pixel composited over the measured key returns the observed colour within 2/255 on a grid of seven
+  foregrounds (dark, light, saturated, near separation) and 21 fractions. Exact recovery needs a local foreground
+  estimate (§13's deferred refinement); the orchestrator decides by amendment.
+- **D-9.** Every refusal names the clip and file, the frame where it applies, the rule and the measured numbers, and
+  ends "re-create this video on the declared backdrop"; `BakerError::Matte` carries it, and the CLI exits non-zero
+  with nothing written.
+- **Provenance format 3 (D-10).** `StateProvenance.matte: Option<StateMatte>`: `Keyed { spec_sha256,
+  key_oklab_milli, noise_milli, coverage_permille }` or `Opaque { reason: PerClipOpaque }`; `None` (not written)
+  for a bake without a spec and for format 1 records. The branch's format 2 shape (`(params_sha256, outcome:
+  Matted(…) | Skipped(…))`) reads as `StateMatte::LegacyV2` and writes back in its own shape; RON's self-describing
+  reader drops struct-variant names, so the shapes are told apart by field names. The identity check accepts
+  formats 1 to 3. The committed records stay format 1 (no PNG or record changed).
+- **What was taken from the branch (§7).** From `6d5a8fca`: the bake plumbing (`*_with_matte` entry points of
+  `ffmpeg_importer` and `provenance`, the `prepare_slice` split, `BakerError::Matte`, `MediaStyle.matte` validated in
+  `load_for_catalog`, the CLI's per-state print), rewritten for `MatteSpec`; its `matte.rs`, `MatteParams` and its
+  media-style block were not taken. From `8cec6eca`: `pack_strip`'s `replace`, the `rebake-provenance` CLI, renamed
+  `rebake` and extended with `--changed-only` (clip bytes, matte treatment and spec hash, frame budget, seam
+  repairs; `asset_baker::rebake::rebake_reasons`), seams derived from `media_style.ron` as the bakes derive them;
+  and `runtime_media_tests`' C-4 (atlas format and alpha bytes on the GPU image), without its count of matted
+  atlases, which waits for WP-M4. Not taken: the 36 PNGs and records, B-9, B-10 and the quality gate, the branch's
+  framing-test and `bake_integrity_tests` additions.
+- **The entry points without `_with_matte`** (`bake_slices`, `bake_repaired_action_videos`, `bake_with_provenance*`,
+  `bake_mode_with_provenance`, the single-clip and fixture bakes) key nothing and record no matte, as before. The
+  production commands (`bake-unit-videos`, the mode bake, `rebake`) always key with the shipped spec. **Consequence
+  until WP-M4:** a re-bake of any of today's dark-backdrop clips through them is refused by R-1, as intended; the
+  shipped atlases are untouched. Tests that bake fixture clips through the commands for framing, seams or hand-ins
+  declare their unit `Opaque` in a bundle copy (`common::style_text::with_opaque_clips`).
+- **Tests.** U-3 (as above) to U-7 and the spec, record and grid tests in the modules; `matte_v2_tests.rs`: T-1,
+  a keyed bake through `bake-unit-videos` (canonical transparency, format 3 `Keyed` with the shipped spec hash),
+  refusal and `per_clip: Opaque` through the command, transparent letterbox bars, and `rebake --changed-only`
+  (unchanged inputs skipped, a full re-bake byte-identical, a parameter change re-baked with the new hash);
+  `provenance_tests` reads formats 1, 2 and 3. `matte_v2_tests` is `Slow` in `suites.ron` and selected by the
+  catalog and media rules.
+- **T-1** ([evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m2-matte-v2-2026-11-30-branch-matte-wp-m2)): all
+  23 clips of the eight review hard units are refused by R-1 under the house key (backdrops 0.395 to 0.611 from
+  `#FF00AA`). With each clip's own measured dark key declared: R-2 for every clip of `cloak_gunship`,
+  `shock_golem`, `pulse_bot`, `napalm_wheeler`, `sky_bastion` and `fusion_reactor_dome` (border p99 0.071 to
+  0.697); R-4 for all three `brood_mite` clips (the plan's **verify** confirmed: 6,202 to 7,652 near-key pixels in a
+  silhouette of about 38,000); R-3 for all three `jet_jumper` clips (a backdrop gradient at the top edge). No clip of
+  these units yields an atlas.
+- **Bake time (K-7).** A synthetic 1280×720, 4 s clip at 512 px letterbox, 32 kept frames: about 4.8 s keyed
+  against 4.2 s opaque (`per_clip: Opaque`), so the matte adds about 0.6 s per clip.
+- No PNG, record, clip or simulation file changed. No bug or question number was taken.
