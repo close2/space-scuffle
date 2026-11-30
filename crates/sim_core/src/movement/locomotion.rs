@@ -3631,7 +3631,7 @@ mod tests {
         )?;
         let mut placed = 0_u32;
         for index in 0..12_u32 {
-            let (size, half, chamfer) = CONTOURS[rng.gen_range(0..CONTOURS.len())];
+            let (size, half, chamfer) = CONTOURS[usize::try_from(rng.gen_range::<u32, _>(0..5))?];
             let footprint = StructureFootprint {
                 width: size,
                 height: size,
@@ -3641,7 +3641,10 @@ mod tests {
                     chamfer_q: chamfer,
                 },
             };
-            let cell = (rng.gen_range(2..40), rng.gen_range(2..40));
+            let cell = (
+                rng.gen_range::<u32, _>(2..40),
+                rng.gen_range::<u32, _>(2..40),
+            );
             if map
                 .place_structure(EntityId(9_400 + index), cell, footprint)
                 .is_ok()
@@ -3679,15 +3682,21 @@ mod tests {
         let (mut first_refused, mut refused) = (Vec::new(), Vec::new());
         for _ in 0..600 {
             let (start, goal) = (
-                v(rng.gen_range(1.0..47.0), rng.gen_range(1.0..47.0)),
-                v(rng.gen_range(1.0..47.0), rng.gen_range(1.0..47.0)),
+                v(
+                    rng.gen_range::<f64, _>(1.0..47.0),
+                    rng.gen_range::<f64, _>(1.0..47.0),
+                ),
+                v(
+                    rng.gen_range::<f64, _>(1.0..47.0),
+                    rng.gen_range::<f64, _>(1.0..47.0),
+                ),
             );
             if !SimWorld::is_position_pathable(&map, start, start)
                 || !SimWorld::is_position_pathable(&map, goal, goal)
             {
                 continue;
             }
-            let radius = SimScalar::from_num(rng.gen_range(0.375..=1.0));
+            let radius = SimScalar::from_num(rng.gen_range::<f64, _>(0.375..=1.0));
             let policy = MotionPolicy {
                 layer: MovementLayer::Ground,
                 radius,
@@ -3735,14 +3744,28 @@ mod tests {
             first_refused.len(),
             &first_refused[..first_refused.len().min(5)]
         );
-        // B-265: one fresh route from a wedged start whose later leg, at the corner of a partly
-        // known contour, the disc predicate refuses whatever the knowledge. The later legs' test
-        // is not D-K's; the case is pinned by its exact start and goal until its own fix.
+        // B-265: four fresh routes whose later legs (not D-K's) the disc predicate refuses under
+        // every knowledge. They hold 35 to 49 points on this 48 × 48 map; one starts wedged. They
+        // are pinned by their exact start and goal until that bug's own fix.
         let raw = |x: i64, y: i64| SimVec2::new(SimScalar::from_raw(x), SimScalar::from_raw(y));
-        let b265 = [(
-            raw(149_954_653_091, 161_085_550_741),
-            raw(22_584_405_898, 56_300_161_067),
-        )];
+        let b265 = [
+            (
+                raw(191_068_478_800, 96_617_951_491),
+                raw(75_087_896_232, 154_210_420_631),
+            ),
+            (
+                raw(165_961_874_937, 29_908_200_349),
+                raw(156_809_006_416, 155_405_996_787),
+            ),
+            (
+                raw(177_475_525_724, 85_252_047_963),
+                raw(129_770_337_317, 191_909_688_107),
+            ),
+            (
+                raw(32_671_990_361, 121_935_450_270),
+                raw(38_739_918_424, 7_393_342_959),
+            ),
+        ];
         let found: Vec<_> = refused
             .iter()
             .map(|&(start, goal, _)| (start, goal))
