@@ -1296,3 +1296,23 @@ WP6 measures it as A2.6 says.
     (Amendment 3)".
   - This plan's row in `docs/plans/README.md` notes Amendments 2 and 3.
 - **Gate.** `quick` and the tests above; `package` by the verifier. The scratch flags of A3.3 are never committed.
+
+## As built: WP6 (Amendments 2 and 3)
+
+- **Code.** Amendment 2: `NavMesh::arc_covers` and the arc rule in `keep_clearance_corners` (`acf848ad`).
+  Amendment 3: `Anchor::Pass(SimVec2, Side)` and `implied_pass` in `refine`.
+- **Tests.** A2.5 items 1 to 5 and A3.4 items 1 to 3, red first. N4 (15.361), T3 (19.463) and
+  `a_legal_channel_is_sought_before_the_midpoints` were restated before the change.
+- **One deviation from A3.4.** That last test is **48.591**, not the scratch's 48.196, and `CONTOUR_PATH_GOLDEN` is
+  `0x13d0_1f0d_8f7b_4b44`, not `0x70bd_9293_11ca_cce5`.
+  - The scratch looked a clamped point's side up by position. A point that a left end and a right end of two portals
+    both clamp to therefore counted as both sides.
+  - The build keeps each clamped point's own side, as A3.2 states.
+  - Three requests differ from the scratch, all still shorter than on the base. Every other corpus is byte-identical
+    to the scratch.
+- **Acceptance.** Every row of A3.5 is met. Battles, showcases and golden replays are bit-identical, and throughput is
+  unchanged (evidence, "WP6 (Amendments 2 and 3, B-255)").
+- **Open.** B-258 (the clamp's far exit; `B258_CASES` and the ignored `b258_the_clamp_keeps_to_the_near_exit`).
+- **B-259, fixed in WP6 by short note.** It turned the package gate red on a random oracle case. The one-triangle
+  shortcut is now held to the segment predicate, and TA* routes a one-triangle request. `golden_replay` is
+  re-recorded from tick 263; the battles are byte-identical.

@@ -579,6 +579,13 @@
 // merge): each weapon's bounce chain (`WeaponSpec::bounce`) and each missile's chain (`ActiveProjectile::chain`) are
 // encoded, so every checkpoint changed. No behaviour did: with the schema left at 68 and both fields unhashed both
 // fixtures reproduce as recorded for WP8c. Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for B-259 (plan 2026-11-19-partial-knowledge-funnel A3.6, fixed on branch funnel-wp6): the straight leg
+// of a request whose start and goal share a mesh triangle is held to the segment predicate, and TA* routes it when the
+// leg fails. Checkpoints 1 to 5 (ticks 1 to 250) are unchanged; from checkpoint 6 (ticks 251 to 300) every checkpoint
+// changed. The first divergence is tick 263: entity 29 (r 0.375) asks (30.375, 29.994) -> (29.764, 29.572), the only
+// one-triangle request of this replay whose straight leg fails the predicate; before the fix it walked that leg. With
+// the old shortcut restored (scratch flag `B259_OFF`) both fixtures reproduce as recorded for WP8d. Proved on native
+// debug and release and wasm32-wasip1 release and debug.
 (
     checksum_schema: 69,
     seed: 0x5EED_0F_5CAFF1E,
@@ -611,20 +618,20 @@
         0x92d12ab9d3b8422c,
         0x7d01cf58409ae399,
         0xe28cf11df958ca4c,
-        0x5b308b040775a099,
-        0x5cdc7de51ee64d73,
-        0xf9b5ff54693edaac,
-        0xc3f5a4553a57e0b1,
-        0x76baa3aceff170e6,
-        0xf7aeecb0bb6ccfaf,
-        0x99f5ad7d089d90b3,
-        0x2c7bc53f235e6903,
-        0xb30904255b6f4349,
-        0xf84a36aa5e5f204d,
-        0xc4f4cd735f1b621e,
-        0x7763a62e23ef1428,
-        0xa7f12ef86e7c6c89,
-        0xcf56eeacee9d8a64,
-        0x68c9a03fde3b3cb6,
+        0x262800dafd7c2922,
+        0x62809dc6addb1864,
+        0xf5e01f1063b3266f,
+        0xe5f62dbe1b73b074,
+        0x24d80918ab8725ae,
+        0x2cabe4b2a7abb26d,
+        0x3f9683c877fc880f,
+        0xae0ef4eae992e75f,
+        0x94a4010ecb90faf4,
+        0xcfc7f63c1bf45b07,
+        0x8903736c4a5e0797,
+        0xa873327ff0acb05f,
+        0x75c5fcb772717090,
+        0xf611d2ecb341dc3e,
+        0x3db3db4baeff1c90,
     ],
 )
