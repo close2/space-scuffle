@@ -190,9 +190,17 @@ impl ContactSolver {
         self.rebuild_horizon_pairs((map_size, settings), extra, true, connected, report);
         self.planned.clear();
         for (body, walk) in self.bodies.iter().zip(&self.walks) {
-            let Ok(step) = walk.step() else {
-                self.planned.push(None);
-                continue;
+            let step = match walk.step() {
+                Ok(step) => step,
+                Err(source) => {
+                    report(MovementInvariant::Arithmetic {
+                        entity: body.id,
+                        operation: "horizon committed walk",
+                        source,
+                    });
+                    self.planned.push(None);
+                    continue;
+                }
             };
             let active = !body.ghost && !body.party.fixed && step != SimVec2::ZERO;
             self.planned.push(active.then_some(Ok(step)));
@@ -208,8 +216,18 @@ impl ContactSolver {
             .zip(&self.walks)
             .enumerate()
         {
-            let bounded = match *planned {
-                Some(Ok(step)) if walk.step().ok() != Some(step) => step,
+            // A step the enemy bound left as planned keeps the committed position.
+            let bounded = match (*planned, walk.step()) {
+                (Some(Ok(step)), Ok(full)) if full != step => step,
+                (_, Err(source)) => {
+                    report(MovementInvariant::Arithmetic {
+                        entity: body.id,
+                        operation: "horizon committed walk",
+                        source,
+                    });
+                    body.position = walk.committed;
+                    continue;
+                }
                 _ => {
                     body.position = walk.committed;
                     continue;
@@ -1018,6 +1036,63 @@ mod tests {
             "bounded right at contact gap: {sep:?}"
         );
         Ok(())
+    }
+
+    /// Amendment 7 `WP17` item 1: `place_committed` reports a walk whose step is not representable
+    /// as `horizon committed walk` and keeps that body at its committed position.
+    #[test]
+    fn place_committed_reports_an_unrepresentable_walk() {
+        let mut solver = ContactSolver::default();
+        let far = SimVec2::new(SimScalar::from_raw(i64::MAX), SimScalar::ZERO);
+        let near = SimVec2::new(SimScalar::from_raw(i64::MIN + 1), SimScalar::ZERO);
+        let (walker_from, walker_to) = (pt(5, 1, 5, 1), pt(11, 2, 5, 1));
+        let enemy = pt(8, 1, 5, 1);
+        solver
+            .bodies
+            .push(make_body((1, 0), (false, false), (near, far), s(1, 2)));
+        solver.bodies.push(make_body(
+            (2, 0),
+            (false, false),
+            (walker_from, walker_to),
+            s(1, 2),
+        ));
+        solver
+            .bodies
+            .push(make_body((3, 1), (false, false), (enemy, enemy), s(1, 2)));
+        solver.walks = vec![
+            Walk {
+                from: near,
+                committed: far,
+            },
+            Walk {
+                from: walker_from,
+                committed: walker_to,
+            },
+            Walk {
+                from: enemy,
+                committed: enemy,
+            },
+        ];
+        solver.steps = vec![BodyStep::default(); 3];
+        let mut faults = Vec::new();
+        solver.place_committed(
+            ((24, 24), test_settings()),
+            &mut |_, _| true,
+            &mut |_, target| Ok(Some(target)),
+            &mut |f| faults.push(f),
+        );
+        assert!(
+            faults.iter().any(|f| matches!(
+                f,
+                MovementInvariant::Arithmetic {
+                    entity: EntityId(1),
+                    operation: "horizon committed walk",
+                    ..
+                }
+            )),
+            "{faults:?}"
+        );
+        assert_eq!(solver.bodies[0].position, far);
     }
 
     #[test]

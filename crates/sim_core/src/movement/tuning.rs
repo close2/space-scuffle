@@ -124,16 +124,22 @@ pub(crate) const HORIZON_CLEARANCE_MARGIN: u16 = 522;
 /// wraps round multi-unit `HoldPosition` barriers and firing ranks while rejecting `~180°`
 /// pure-backward corridor dead-ends (`E2-T5`).
 pub(crate) const HORIZON_MAX_TURN: u16 = 29_127;
-/// Maximum lateral deflection (`~60°`) for unengaged `AttackMove` walkers blocked solely by a
-/// wide allied firing line (`WP9` Battle 31).
+/// Maximum lateral deflection (`~60°`) for an unengaged `AttackMove` walker blocked only by a line
+/// of allies that stand firing: wide enough to step round the line's end, narrow enough that the
+/// walker never turns back along the line (a turn beyond `90°`) and so keeps its place behind it.
+/// Example: battle 31's marauders behind their own firing rank (`WP9`).
 pub(crate) const HORIZON_FIRING_LINE_MAX_TURN: u16 = 10_923;
-/// Maximum target-cluster bounding-box span (`13 / 4 = 3.25` world units) within which nearby
-/// engaged allies are concentrating fire on a point/cluster (`S01`, `S02`, endgame cleanup) rather
-/// than trading across a wide battle line (`Battle 31`).
+/// Maximum span (`13 / 4 = 3.25` world units) of the bounding box of the targets nearby engaged
+/// allies fire at, below which they count as focusing one point or cluster rather than trading
+/// along a battle line: about two large bodies side by side (two ultralisk-class diameters with
+/// a ring margin), so a cluster of at most a few touching targets qualifies and a line does not.
+/// Examples: `S01`/`S02` (focus) against battle 31 (a line).
 pub(crate) const HORIZON_CONCAVE_FOCUS_SPAN: SimScalar = ratio(13, 4);
-/// Open-field clearance margin (`5` world units) around an unengaged `AttackMove` walker required
-/// before steering toward a nearby engaged squadmate's target cluster, keeping corridor queues
-/// (`deep-queue`) and ramp crests (`40_sieged_tanks_above_a_ramp`) on their approach axis (`WP9`).
+/// Open-field clearance (`5` world units) around an unengaged `AttackMove` walker required before it
+/// steers towards a nearby engaged squadmate's target cluster: where terrain is nearer, the walker
+/// is in a corridor or on a ramp and its only way in is its own approach axis, so the assist (a
+/// sideways goal) is not taken. Five units exceeds a corridor's half-width plus a weapon's reach.
+/// Examples: `deep-queue` queues and battle 40's ramp crest (`WP9`).
 pub(crate) const HORIZON_ASSIST_CLEAR_MARGIN: SimScalar = ratio(5, 1);
 /// Forward shell (`3 / 20 = 0.15` world units) beyond touching within which a rear `AttackMove`
 /// walker blocked by its own firing line waits cleanly behind Rank 1/2 (`WP9`).
@@ -176,16 +182,14 @@ pub(crate) const HORIZON_BODY_MAX_HALF: u16 = 16_384;
 /// Half-cone (`~30°`) within which a yielding `idle` friend directly ahead occludes a farther
 /// stationary body (`E2-T5` open-field press).
 pub(crate) const HORIZON_IDLE_OCCLUDER_CONE: u16 = 5_461;
-/// Numerator (`1`) of the deflection shadow radius (`1 / 1` of `r_a + r_b`) around a lone
-/// open-terrain `idle` ally (`WP9`, Battle `38b`).
-pub(crate) const HORIZON_IDLE_PART_RADIUS_NUM: SimScalar = SimScalar::from_raw(1 << 32);
-/// Denominator (`1`) of the deflection shadow radius (`1 / 1` of `r_a + r_b`) around a lone
-/// open-terrain `idle` ally (`WP9`, Battle `38b`).
-pub(crate) const HORIZON_IDLE_PART_RADIUS_DEN: SimScalar = SimScalar::from_raw(1 << 32);
-/// Maximum half-angle (`~70°`) of a lone-idle deflection shadow (`WP9`).
+/// Maximum half-angle (`~70°`) of the deflection shadow round a lone idle ally: below `90°`, so the
+/// walker is turned aside but never back, and wide enough to clear the ally's disc at the shell's
+/// near edge. The built value adopted by Amendment 7 `WP17` item 3 (the plan said `30°`).
 pub(crate) const HORIZON_IDLE_PART_MAX_HALF: u16 = 12_743;
-/// Distance shell (`2` world units) beyond `r_a + r_b` within which a lone open-terrain `idle`
-/// ally gently parts approaching walkers (`WP9`).
+/// Distance shell (`2` world units) beyond `r_a + r_b` within which a lone open-terrain `idle` ally
+/// turns approaching walkers aside: about one step-to-stop of a walker at top speed plus a body,
+/// so the walker turns before it would press the ally. Built value adopted by Amendment 7 `WP17`
+/// item 3 (the plan said `1.5`). Example: battle 38b's idle caster (`WP9`).
 pub(crate) const HORIZON_IDLE_PART_SHELL: SimScalar = ratio(2, 1);
 /// Wall clearance margin (`3 / 2 = 1.5` world units) required around an `idle` ally before casting
 /// a lone-idle deflection shadow, suppressing it in corridors and chokes (`E2-T5`, `S10`).
@@ -371,8 +375,10 @@ pub(crate) const SOLVER_IDLE_YIELDER_SHARE: i128 = 98;
 pub(crate) const SOLVER_MOVER_IDLE_SHARE: i128 = 2;
 /// Lateral parting dead-centre tie threshold (`1 / 1000` world units).
 pub(crate) const SOLVER_LATERAL_TIE_EPS: SimScalar = ratio(1, 1_000);
-/// Unidirectional rear-approach tie-break cone (`1 / 2 = sin(30°)`), preventing two straddling
-/// march columns from cancelling lateral impulses and snowplowing an `idle` ally (`WP9`, `38b`).
+/// Unidirectional rear-approach tie-break cone (`1 / 2 = sin(30°)`): a mover approaching an idle
+/// ally from behind within `30°` of its own line parts it to the side its id selects, so two
+/// columns straddling the ally do not cancel their lateral impulses and push it ahead of them.
+/// Example: battle 38b's caster between two marching columns (`WP9`).
 pub(crate) const SOLVER_LATERAL_PINCH_CONE: SimScalar = ratio(1, 2);
 /// Per-iteration lateral parting impulse cap (`11 / 200 = 0.055` world units).
 pub(crate) const SOLVER_LATERAL_IMPULSE_CAP: SimScalar = ratio(11, 200);
@@ -400,3 +406,42 @@ pub(crate) const SOLVER_REVERSE_CONE_SLOPE: SimScalar = SimScalar::from_raw(2 <<
 pub(crate) const SOLVER_RING_PIN_RATIO: i128 = 8;
 /// Q32.32 ulp safety slack (`64` raw units = `2^-26` world units) in `resolve_wall_body_pinch`.
 pub(crate) const SOLVER_WALL_PINCH_SLACK: SimScalar = SimScalar::from_raw(64);
+
+/// Damped Jacobi numerator of the horizon contact pass. With `c` contacts on a body, its correction
+/// is `min(125, d) / d` of its summed push, `d = max(95 c, 100)`: exactly the push for one contact
+/// (`100 / 100`), and `125 / (95 c)`, about `1.32 / c`, for two or more, so the corrections of `c`
+/// simultaneous contacts sum to a contraction instead of overshooting.
+pub(crate) const SOLVER_JACOBI_NUM: i128 = 125;
+/// Per-contact term of that damping denominator (see [`SOLVER_JACOBI_NUM`]).
+pub(crate) const SOLVER_JACOBI_PER_CONTACT: i128 = 95;
+/// Floor of that damping denominator, which makes a single contact's correction exactly its push
+/// (see [`SOLVER_JACOBI_NUM`]).
+pub(crate) const SOLVER_JACOBI_FLOOR: i128 = 100;
+/// A mover slower than its top speed divided by this (a tenth) parts no idle ally aside: it is
+/// effectively stopped, and a stopped body pushing allies sideways would only jitter them.
+pub(crate) const SOLVER_LATERAL_MIN_SPEED_DIV: i32 = 10;
+/// Absolute floor (`1 / 64` world units per tick) of that speed, for movers whose top speed is
+/// tiny: below it a step is within the solver's settling noise.
+pub(crate) const SOLVER_LATERAL_MIN_SPEED_FLOOR: SimScalar = SimScalar::from_raw(1 << 26);
+/// Numerator of the share (`4 / 5`) of `moving_overlap_permille` above which two moving friends'
+/// overlap counts as excess for the horizon pass's convergence test: the pass drives such pairs a
+/// margin below the tolerated overlap, so they do not hover at the threshold and flip each tick.
+pub(crate) const SOLVER_MOVING_EXCESS_SHARE_NUM: i32 = 4;
+/// Denominator of that share.
+pub(crate) const SOLVER_MOVING_EXCESS_SHARE_DEN: i32 = 5;
+/// In a terrain-pinched crowd the pass continues only while the total excess drops by at least
+/// the best excess divided by this (`1 / 64`) per iteration: slower progress is a pinch the
+/// terrain holds, not one the iterations resolve.
+pub(crate) const SOLVER_PINCHED_EXCESS_DROP_DIV: i128 = 64;
+/// Top speed (`1 / 8` world units per tick) assumed for a body the movement phase recorded none
+/// for; the movement phase records one for every body each tick, so only tests that drive the
+/// solver directly read it.
+pub(crate) const SOLVER_UNRECORDED_TOP_SPEED: SimScalar = SimScalar::from_raw(1 << 29);
+/// How far (`4` world units) beyond the farther of the pursuer's scan range and its current
+/// target the spill-over scan reaches: far enough to include the enemies standing round the
+/// current target's full ring, the candidates a spill can take (B-192).
+pub(crate) const FRONTIER_SPILL_SCAN_MARGIN: SimScalar = SimScalar::from_raw(4 << 32);
+/// How far (`3` world units) outside the acquire leash a spill-over candidate's centre may stand:
+/// the leash bounds where the chaser goes, a point on the candidate's engagement ring, which lies
+/// up to an engagement radius from the centre.
+pub(crate) const FRONTIER_SPILL_LEASH_SLACK: SimScalar = SimScalar::from_raw(3 << 32);

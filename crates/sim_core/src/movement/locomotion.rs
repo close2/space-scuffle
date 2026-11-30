@@ -1971,24 +1971,38 @@ struct MotionDraft<'a> {
     cooled_down: bool,
 }
 
-/// For an unengaged `AttackMove` walker with an empty route, returns `(target_pos, gap)` of the
-/// nearest nearby engaged squadmate's tick-start target (`WP9`, Battle 31 & `S01`), ordered
-/// canonically by `(distance, ally_id)` (`PermDiff == 0`).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "split borrows of map, pathfinder, and movement tables alongside context"
-)]
-fn engaged_ally_assist_goal(
-    map: &SimMap,
-    pathfinder: &mut Pathfinder,
-    attacking: &[(EntityId, super::AttackBand)],
-    tick_start: &[(EntityId, SimVec2, SimVec2)],
+/// What [`engaged_ally_assist_goal`] reads: the map, the tick-start records of attacking units and
+/// of every mover, and the walker (its entry, owner, position in world units, whether it walks on
+/// the ground, and its steering neighbours). The pathfinder is passed beside it, mutably.
+#[derive(Clone, Copy)]
+struct AssistQuery<'a> {
+    map: &'a SimMap,
+    attacking: &'a [(EntityId, super::AttackBand)],
+    tick_start: &'a [(EntityId, SimVec2, SimVec2)],
     entry: MotionEntry,
     owner: sim_types::PlayerId,
     pos: SimVec2,
     ground: bool,
-    neighbours: &[SteeringObstacle],
+    neighbours: &'a [SteeringObstacle],
+}
+
+/// For an unengaged `AttackMove` walker with an empty route, returns `(target_pos, gap)` of the
+/// nearest nearby engaged squadmate's tick-start target (`WP9`, Battle 31 & `S01`), ordered
+/// canonically by `(distance, ally_id)` (`PermDiff == 0`).
+fn engaged_ally_assist_goal(
+    query: &AssistQuery<'_>,
+    pathfinder: &mut Pathfinder,
 ) -> Result<Option<(SimVec2, SimScalar)>, MovementMathError> {
+    let AssistQuery {
+        map,
+        attacking,
+        tick_start,
+        entry,
+        owner,
+        pos,
+        ground,
+        neighbours,
+    } = *query;
     if attacking.is_empty() {
         return Ok(None);
     }
@@ -2164,18 +2178,17 @@ impl MotionDraft<'_> {
                         .saturating_add(HORIZON_ASSIST_CLEAR_MARGIN),
                 ));
         let assist_goal = if open_field_attack {
-            engaged_ally_assist_goal(
-                scene.map,
-                scene.pathfinder,
-                &scene.movement.attacking_at_start,
-                &scene.movement.tick_start,
-                self.entry,
-                self.actor.owner,
-                self.actor.position,
-                self.ground,
+            let query = AssistQuery {
+                map: scene.map,
+                attacking: &scene.movement.attacking_at_start,
+                tick_start: &scene.movement.tick_start,
+                entry: self.entry,
+                owner: self.actor.owner,
+                pos: self.actor.position,
+                ground: self.ground,
                 neighbours,
-            )
-            .map_err(self.fault())?
+            };
+            engaged_ally_assist_goal(&query, scene.pathfinder).map_err(self.fault())?
         } else {
             None
         };

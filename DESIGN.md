@@ -202,6 +202,19 @@ describes each one, cites the game data and schedules its fix. Accepted differen
 listed: the sanctioned items S-1 to S-7 and the addenda ([Q0052](docs/questions/closed/0052-sanctioned-sc2-deviations.md)) and the
 detail differences of the plan's Amendment 2. Each work package removes its IDs from this list when it lands.
 
+Recorded deviations that allow more under the `Horizon` pipeline (charter §8; plan
+[`2026-11-28-unified-crowd-horizon`](docs/plans/2026-11-28-unified-crowd-horizon.md) §11.13–§11.14), not bugs:
+- **Engaged-ally assist** (`engaged_ally_assist_goal`). An unengaged attack-moving unit in open terrain, with no
+  route, walks to the target of the nearest engaged ally. It does so when the targets those allies fire at lie
+  within a 3.25 box (`HORIZON_CONCAVE_FOCUS_SPAN`): an assist beyond the unit's own scan range. No StarCraft II rule
+  found by this project does this; 5.0.14's alert is for idle units hit nearby (`alert_idle_allies`). Without it,
+  the S03 concave-bloom and S09 melee-behind-ranged tests fail, and battle 31 ends later (mean tick 681 against 568;
+  16/8 becomes 18/6).
+- **Spill-over and its deferral** (B-192's fix with D-H7a, D-H7b, D-H7e). An automatic chase whose target's ring is
+  full takes an enemy whose ring has room, and automatic targeting does not swap it straight back to the target it
+  left (`MovementMemory::left_target`). Zergling target switches per run are therefore above `Solver`'s (battle 27:
+  190.5 against 101.2), a sanctioned consequence per the orchestrator note of 2026-11-30.
+
 | ID | Deviation | Package |
 |---|---|---|
 | B-5 | Whether damage point and backswing hold an automatically attacking unit (not yet sourced) | WP16 |
