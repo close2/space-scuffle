@@ -1312,5 +1312,7 @@ WP6 measures it as A2.6 says.
     to the scratch.
 - **Acceptance.** Every row of A3.5 is met. Battles, showcases and golden replays are bit-identical, and throughput is
   unchanged (evidence, "WP6 (Amendments 2 and 3, B-255)").
-- **Open.** B-258 (the clamp's far exit; `B258_CASES` and the ignored `b258_the_clamp_keeps_to_the_near_exit`) and
-  B-259 (the one-triangle shortcut).
+- **Open.** B-258 (the clamp's far exit; `B258_CASES` and the ignored `b258_the_clamp_keeps_to_the_near_exit`).
+- **B-259, fixed in WP6 by short note.** It turned the package gate red on a random oracle case. The one-triangle
+  shortcut is now held to the segment predicate, and TA* routes a one-triangle request. `golden_replay` is
+  re-recorded from tick 263; the battles are byte-identical.
