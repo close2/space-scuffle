@@ -276,6 +276,8 @@ pub struct DecodedClip {
     pub output_frames: usize,
     /// The record of the decode.
     pub record: DecodeRecord,
+    /// The region kept and the size it was scaled to.
+    pub geometry: DecodeGeometry,
 }
 
 /// The source frame shown at each output frame when a clip of `source_frames` frames at `rate`
@@ -568,6 +570,7 @@ pub fn decode_clip(
         .collect::<Result<Vec<_>, DecodeError>>()?;
     Ok(DecodedClip {
         frames,
+        geometry,
         output_frames: sources.len(),
         record: DecodeRecord {
             decoded_sha256,
@@ -644,6 +647,7 @@ fn decode_still(
         .collect::<Result<Vec<_>, DecodeError>>()?;
     Ok(DecodedClip {
         frames,
+        geometry,
         output_frames: 1,
         record: DecodeRecord {
             decoded_sha256: format!("{:x}", Sha256::digest(&pixels)),
