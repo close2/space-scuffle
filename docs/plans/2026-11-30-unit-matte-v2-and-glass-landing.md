@@ -758,3 +758,37 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
 | K-6 | T-2's reference is itself wrong on smoke or translucent effects | S-7; the reference is shown on the contact sheet next to the matte |
 | K-7 | Bake time grows (Rust scaling, full-frame OKLab) | Measured in WP-M1 and WP-M2; bake time only, no runtime cost |
 | K-8 | The owner's videos arrive piecemeal | `--changed-only` re-bakes; glass waits for the whole roster (S-6) |
+
+---
+
+## As built
+
+### WP-R (step (a)), branch `matte-wp-r`
+
+- **Cherry-picked, authorship kept:** `43ff71b9` (pillar WP1), `ffa5fd0e` (WP2), `8a2828dd` (WP3) and `2e50d595`
+  (the `bend: None` test fix), in that order, onto `main` at `d828222e`. All four applied without conflict and
+  compile on today's `main`; none of them needs the pillar material, the shader or the glass.
+- **Fix-up commit:** `cargo fmt`; F-12 (`validate_raised_body` moved onto the converted `UnitArchetype`, called
+  after `into_archetype`, using `UnitArchetype::drawn_radius`, so the second copy of the rule and its unreachable
+  `BuildingDome` arm are gone; `validate_hull_turning` has its doc comment back).
+- **Decision: no production archetype carries `raised_body`** (this plan's WP-R acceptance). `43ff71b9` authored
+  the Tripod's block in `units.ron`; WP-R leaves `units.ron` as on `main`, and the owner-tuned block moves into
+  the new test fixture `crates/client/tests/data/raised_body_fixture.ron`. Two tests that read the block from the
+  shipped catalog were rewritten: U-1's `shipped_catalog_has_no_raised_body_and_an_authored_block_loads`
+  (`sim_core`, pins the absence, then loads the block on a shipped unit sphere through the loader and checks the
+  loader's `drawn_radius` refusal) and I-1's
+  `i1_raised_looks_follow_catalog_files_and_shipped_catalog_raises_nothing` (`client/tests/runtime_assets_tests.rs`,
+  authors the fixture on a temporary catalog copy and edits it). The raised plan's Amendment 1 records this.
+- **Left out (later steps):** everything of `e40ef757` (pillar shader, `MistPillarMaterial`, pillar children,
+  `ShellUniformGpu::body`, `lower_glass_hit_glow`, `raised_body_gpu_tests.rs`, the raised S-1, S-2, I-2, I-5 tests
+  and `support/raised_fixture.rs`), all glass and matte commits, the 36 PNGs and every lab. The branch's
+  `raised_body_fixture.ron` format (host, small and attacker slugs for the GPU tests) is replaced by WP-R's,
+  which holds the block itself; WP-P extends it.
+- **Numbering:** the branch's `closed/0153-thermal-tripod-raised-media.md` is
+  `closed/0157-thermal-tripod-raised-media.md`; on `main` it is cited by the raised plan, its README row and its
+  evidence. The branch's other citing files (`2026-11-28-natural-soap-film-glass.md`, its evidence, and
+  `docs/evidence/raised-bubble-glass-lab/README.md`) are not on `main` yet: WP-G1 renumbers them when it lands
+  them. B-261 is recorded in `DESIGN.md` §4. No other bug or question number was taken.
+- **Records:** the raised plan from the branch with Q0157, the rebased and landed hashes (F-11) and Amendment 1;
+  its README row (`Partly done`); [`docs/evidence/2026-11-28-raised-bubble-mist-pillar.md`](../evidence/2026-11-28-raised-bubble-mist-pillar.md)
+  rewritten for what landed; `DESIGN.md`'s bubble row.
