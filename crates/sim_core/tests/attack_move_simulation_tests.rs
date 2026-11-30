@@ -306,6 +306,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         magazine_launch: None,
         impact_spawn: None,
         strafe: None,
+        bounce: None,
     };
 
     let air_weapon_high_dps = WeaponSpec {
@@ -353,6 +354,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         magazine_launch: None,
         impact_spawn: None,
         strafe: None,
+        bounce: None,
     };
 
     let arch = UnitArchetype {

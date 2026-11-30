@@ -575,8 +575,12 @@
 // merge): the splash shape gains tag 2, `SplashShape::Arc`, and its half angle, so every checkpoint changed. No
 // behaviour did: with the schema left at 67 both fixtures reproduce as recorded for plan
 // 2026-12-03-movement-work-on-solver WP-I1. Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-05-sc2-deviation-fixes WP8d (checksum schema 68 -> 69, provisional, the next free at
+// merge): each weapon's bounce chain (`WeaponSpec::bounce`) and each missile's chain (`ActiveProjectile::chain`) are
+// encoded, so every checkpoint changed. No behaviour did: with the schema left at 68 and both fields unhashed both
+// fixtures reproduce as recorded for WP8c. Proved on native debug and release and wasm32-wasip1 release and debug.
 (
-    checksum_schema: 68,
+    checksum_schema: 69,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -602,25 +606,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x4f08b2a38e5f3eef,
-        0x64ef9fadb292c384,
-        0x6fd0217b1e5faba4,
-        0xbaba649ec96e43c7,
-        0xb51e2daecf06671f,
-        0xdeb9aa2b8e2ce1cd,
-        0x306aebff1a8fcb54,
-        0x70dd5151457a9417,
-        0x8a80d87779e14ed6,
-        0x5b78ed8fc8ce2c80,
-        0x8ae50a17db5f3224,
-        0x64f43f67f9df650d,
-        0x84f2f89a7069b270,
-        0x1595dd9695f2526f,
-        0x3fe11f5e3741aa5f,
-        0x137ff7a422c299fc,
-        0x3c0d2765589c3e48,
-        0x00686b7d808508e5,
-        0xc395f501fa6ffd04,
-        0x7d11d0d540bb1e2c,
+        0x7599d14bef8cde3c,
+        0x33b08258b73c937e,
+        0x92d12ab9d3b8422c,
+        0x7d01cf58409ae399,
+        0xe28cf11df958ca4c,
+        0x5b308b040775a099,
+        0x5cdc7de51ee64d73,
+        0xf9b5ff54693edaac,
+        0xc3f5a4553a57e0b1,
+        0x76baa3aceff170e6,
+        0xf7aeecb0bb6ccfaf,
+        0x99f5ad7d089d90b3,
+        0x2c7bc53f235e6903,
+        0xb30904255b6f4349,
+        0xf84a36aa5e5f204d,
+        0xc4f4cd735f1b621e,
+        0x7763a62e23ef1428,
+        0xa7f12ef86e7c6c89,
+        0xcf56eeacee9d8a64,
+        0x68c9a03fde3b3cb6,
     ],
 )
