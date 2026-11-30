@@ -24,6 +24,12 @@
 //!   measured from each clip's border, the edge feather and the square composer.
 //! - [`matte`]: Matte v2: the alpha of a unit clip keyed on a declared and measured backdrop
 //!   colour (`media_style.ron` `matte`), with loud refusals of clips that cannot be keyed.
+//! - [`matte_reference`]: the independent colour-difference reference matte (D-11) that the
+//!   matte v2 tests and the contact sheet judge the production matte by; never used by a bake.
+//! - [`matte_check`]: the measures of tests T-2 to T-8 of a keyed atlas state against the
+//!   reference, and the survey that lists every state that is not keyed.
+//! - [`matte_sheet`]: the `matte-sheet` contact sheet for the owner's review before a keyed
+//!   atlas is committed.
 //! - [`veo_client`]: Strongly-typed Google Gemini and Vertex AI Veo Video Generation client.
 //! - [`omni_client`]: The Gemini Omni client on Vertex AI's Interactions API (the trial of the
 //!   Veo plan's Amendment 2), on the Veo client's transport.
@@ -66,6 +72,9 @@ pub mod ledger;
 pub mod loop_metrics;
 pub mod manifest;
 pub mod matte;
+pub mod matte_check;
+pub mod matte_reference;
+pub mod matte_sheet;
 pub mod media;
 pub mod media_audit;
 pub mod mode_media;

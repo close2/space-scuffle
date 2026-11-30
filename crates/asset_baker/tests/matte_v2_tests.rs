@@ -6,11 +6,28 @@
 //! can come out of these clips. The other tests bake synthetic clips on the declared key,
 //! written to temporary directories, through the `bake-unit-videos` command and the library.
 //! Nothing under `assets/` is written.
+//!
+//! T-2 to T-8 (WP-M3) judge the production matte of every keyed state by the independent
+//! colour-difference reference (`asset_baker::matte_reference`, D-11): on the shipped atlases,
+//! where a state that is not keyed is listed with its reason and checked to be opaque, and on a
+//! synthetic keyed atlas, where each failure of the review, done to the atlas by hand, must be
+//! caught. The `matte-sheet` command is run on the synthetic atlas.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
 
 use asset_baker::ffmpeg_importer::{bake_slices_with_matte, FrameSpec};
 use asset_baker::matte::{ClipMatte, KeySpec, MatteError, MatteSpec};
+use asset_baker::matte_check::{
+    check_state, load_atlas, load_keyed_state, survey, Finding, KeyedState, StateSource, Survey,
+    SurveyEntry,
+};
+use asset_baker::matte_reference::ReferenceFrame;
 use asset_baker::prompts::SeamRepair;
 use asset_baker::provenance::MediaProvenance;
 use asset_baker::{BakerError, MediaStyle, SliceKey};
@@ -415,4 +432,393 @@ fn rebake_changed_only_follows_the_inputs() {
     };
     let edited = MediaStyle::load(bundle.path()).expect("edited style");
     assert_eq!(*spec_sha256, edited.matte.clip_sha256(&edited.matte.key));
+}
+
+// --- T-2 to T-8: the production matte against the independent reference (D-11) -------------
+
+/// The shipped atlas directory.
+fn shipped_textures() -> PathBuf {
+    shipped_assets().join("textures")
+}
+
+/// Loads and checks every keyed state of `survey` in `textures`, printing each state's numbers
+/// (per frame for the review's hard units, plan §6 T-2), and returns the states with findings.
+fn check_every_keyed_state(
+    survey: &Survey,
+    textures: &Path,
+    videos: &Path,
+    style: &MediaStyle,
+) -> Vec<(String, Vec<Finding>)> {
+    let mut failing = Vec::new();
+    let mut atlases: BTreeMap<&str, Vec<SliceKey>> = BTreeMap::new();
+    for entry in survey.keyed() {
+        atlases
+            .entry(&entry.atlas)
+            .or_default()
+            .push(entry.slot.expect("a keyed entry names its slice"));
+    }
+    for (atlas, slots) in atlases {
+        let record = MediaProvenance::load(&textures.join(format!("{atlas}.provenance.ron")))
+            .expect("record loads");
+        let png = load_atlas(textures, atlas).expect("atlas decodes");
+        for slot in slots {
+            let state = load_keyed_state(StateSource {
+                record: &record,
+                slot,
+                atlas: &png,
+                videos_dir: videos,
+                style,
+            })
+            .unwrap_or_else(|error| panic!("{atlas} {slot}: {error}"));
+            let check = check_state(&state).expect("the reference computes");
+            println!(
+                "{}",
+                asset_baker::matte_sheet::summary_text(
+                    &Survey::default(),
+                    std::slice::from_ref(&check)
+                )
+                .lines()
+                .nth(3)
+                .unwrap_or_default()
+            );
+            if REVIEW_HARD_UNITS.contains(&atlas) {
+                for frame in &check.frames {
+                    println!(
+                        "    T-2 {atlas} {slot} frame {}: {:.4} of {} interior px opaque",
+                        frame.frame,
+                        frame.interior_opaque_share(),
+                        frame.interior_px
+                    );
+                }
+            }
+            let findings = check.findings();
+            if !findings.is_empty() {
+                failing.push((format!("{atlas} {slot}"), findings));
+            }
+        }
+    }
+    failing
+}
+
+/// T-2 to T-8 on the shipped atlases. Every state of every atlas is surveyed. A keyed state
+/// must pass T-2 to T-7 against the reference; a state that is not keyed is **listed** with
+/// its reason (on today's atlases: every one, since none is keyed before WP-M4), and what can
+/// be checked of it is: its frames in the atlas are fully opaque, so nothing transparent hides
+/// behind a missing record. No record may contradict today's `media_style.ron` (T-8).
+#[test]
+fn t2_to_t8_hold_on_every_keyed_shipped_state_and_every_other_state_is_listed_and_opaque() {
+    let style = shipped_style();
+    let textures = shipped_textures();
+    let survey = survey(&textures, &style.matte).expect("the shipped atlases survey");
+    let manifests = std::fs::read_dir(&textures)
+        .expect("textures")
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".flipbook.ron")
+        })
+        .count();
+    let atlases: std::collections::BTreeSet<&str> =
+        survey.entries.iter().map(|e| e.atlas.as_str()).collect();
+    assert_eq!(atlases.len(), manifests, "every atlas is surveyed");
+
+    let problems: Vec<String> = survey.problems().map(ToString::to_string).collect();
+    assert!(problems.is_empty(), "T-8: {problems:#?}");
+
+    let listed: Vec<&SurveyEntry> = survey.not_keyed().collect();
+    println!(
+        "T-2 to T-7 skipped by data for {} of {} states (not keyed; listed, never passed):",
+        listed.len(),
+        survey.entries.len()
+    );
+    let mut opaque_checked = BTreeMap::new();
+    for entry in &listed {
+        println!("  {entry}");
+        let atlas = opaque_checked
+            .entry(entry.atlas.clone())
+            .or_insert_with(|| load_atlas(&textures, &entry.atlas).expect("atlas decodes"));
+        let translucent = atlas.pixels().filter(|p| p[3] != u8::MAX).count();
+        assert_eq!(
+            translucent, 0,
+            "{entry}: a state without a Keyed record must be opaque in its atlas"
+        );
+    }
+    let keyed = survey.keyed().count();
+    println!("T-2 to T-7 run on {keyed} keyed states.");
+    assert_eq!(keyed + listed.len(), survey.entries.len());
+    let failing =
+        check_every_keyed_state(&survey, &textures, &shipped_assets().join("videos"), &style);
+    assert!(failing.is_empty(), "{failing:#?}");
+}
+
+/// Frames of the synthetic clip: one loop.
+const SYNTHETIC_FRAMES: u32 = 16;
+
+/// A synthetic unit filmed on the house key: a shaded grey body with an enclosed hole the
+/// backdrop shows through, a dark plate on its silhouette edge (review finding F-1), and a red
+/// part. It sways a few pixels in a closed loop over [`SYNTHETIC_FRAMES`] frames, as an idle
+/// does, so the bake's seam cross-fade blends near-identical frames; it stays inside the centre
+/// square of the frame with R-3's margin, so it keys under either framing. 1280×720.
+fn synthetic_unit_frame(frame: u32, key: [u8; 3]) -> image::RgbaImage {
+    let phase = std::f64::consts::TAU * f64::from(frame) / f64::from(SYNTHETIC_FRAMES);
+    let (cx, cy) = (640.0 + 6.0 * phase.sin(), 360.0 - 4.0 * phase.cos());
+    image::RgbaImage::from_fn(1280, 720, |x, y| {
+        let (dx, dy) = (f64::from(x) - cx, f64::from(y) - cy);
+        let body = (dx / 180.0).powi(2) + (dy / 150.0).powi(2) <= 1.0;
+        let hole = (dx + 60.0).powi(2) + (dy + 20.0).powi(2) <= 45.0_f64.powi(2);
+        let plate = (-250.0..=-160.0).contains(&dx) && (-35.0..=35.0).contains(&dy);
+        let red = (dx - 90.0).powi(2) + (dy - 40.0).powi(2) <= 45.0_f64.powi(2);
+        let colour = if plate {
+            [0x20, 0x20, 0x20]
+        } else if body && !hole {
+            if red {
+                [200, 40, 30]
+            } else {
+                let shade = (150.0 - 0.3 * dy + 0.1 * dx).clamp(60.0, 230.0) as u8;
+                [shade, shade, shade.saturating_sub(10)]
+            }
+        } else {
+            key
+        };
+        image::Rgba([colour[0], colour[1], colour[2], 255])
+    })
+}
+
+/// Bakes the synthetic unit as `slug`'s Idle at 512 px and 15 fps through `bake-unit-videos`
+/// into `root` (with `videos` and `textures`).
+fn bake_synthetic_unit(root: &Path, slug: &str) {
+    let key = house_key();
+    let frames: Vec<image::RgbaImage> = (0..SYNTHETIC_FRAMES)
+        .map(|f| synthetic_unit_frame(f, key))
+        .collect();
+    let clip =
+        common::loop_clip::encode_clip(&root.join("videos"), &format!("{slug}_idle.mp4"), &frames);
+    let output = common::cli::baker()
+        .args(["bake-unit-videos", "--unit", slug, "--idle"])
+        .arg(&clip)
+        .arg("--videos-dir")
+        .arg(root.join("videos"))
+        .arg("--output-dir")
+        .arg(root.join("textures"))
+        .args(["--legacy-veo", &format!("idle={LEGACY_COMMIT}")])
+        .args(["--size", "512", "--fps", "15"])
+        .output()
+        .expect("run baker");
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+}
+
+/// The synthetic bundle's directory: a temporary one, or `MATTE_V2_KEEP_DIR` when set, so the
+/// contact sheet of the proof can be looked at (written outside the repository by the caller).
+fn synthetic_root() -> (Option<tempfile::TempDir>, PathBuf) {
+    if let Some(dir) = std::env::var_os("MATTE_V2_KEEP_DIR") {
+        let dir = PathBuf::from(dir);
+        for sub in ["videos", "textures"] {
+            std::fs::create_dir_all(dir.join(sub)).expect("dir");
+        }
+        return (None, dir);
+    }
+    let root = work_root();
+    let path = root.path().to_path_buf();
+    (Some(root), path)
+}
+
+/// The findings of `state` with its matted frames changed by `edit`.
+fn findings_after(state: &KeyedState, edit: impl Fn(&mut Vec<image::RgbaImage>)) -> Vec<Finding> {
+    let mut tampered = state.clone();
+    edit(&mut tampered.matted);
+    check_state(&tampered).expect("checks").findings()
+}
+
+/// The proof of T-2 to T-8 and the contact sheet on a synthetic keyed atlas (no owner clip on
+/// `#FF00AA` exists yet): the production bake of a clip on the house key passes every bound
+/// against the reference, its record is `Keyed` with today's spec, `matte-sheet` writes its
+/// page and summary; and each failure of the review, done to the atlas by hand, is caught by
+/// its test: a hollow torso (T-2, T-3, T-5), the dark plate cut away (T-4, F-1), a backdrop
+/// patch kept (T-6), a flicker (T-7) and an almost transparent unit (T-5, `cloak_gunship`).
+#[test]
+fn t2_to_t8_and_the_contact_sheet_on_a_synthetic_keyed_atlas_and_each_failure_is_caught() {
+    let style = shipped_style();
+    let slug = common::cli::combat_unit(&common::cli::shipped_catalog());
+    let (_guard, root) = synthetic_root();
+    bake_synthetic_unit(&root, &slug);
+    let textures = root.join("textures");
+    let videos = root.join("videos");
+    let survey = survey(&textures, &style.matte).expect("survey");
+    assert_eq!(survey.keyed().count(), 1, "{:#?}", survey.entries);
+    let failing = check_every_keyed_state(&survey, &textures, &videos, &style);
+    assert!(
+        failing.is_empty(),
+        "the production matte fails its own tests: {failing:#?}"
+    );
+
+    let record = record(&root, &slug);
+    let png = load_atlas(&textures, &slug).expect("atlas");
+    let state = load_keyed_state(StateSource {
+        record: &record,
+        slot: SliceKey::Action(AnimState::Idle),
+        atlas: &png,
+        videos_dir: &videos,
+        style: &style,
+    })
+    .expect("loads");
+    let check = check_state(&state).expect("checks");
+    let first = &check.frames[0];
+    assert!(first.interior_px > 10_000, "{first:?}");
+    assert!(
+        first.dark_interior_px > 500,
+        "the plate is in the interior: {first:?}"
+    );
+    assert!(first.edge_unit_px > 500, "{first:?}");
+    assert!(first.far_background_px > 50_000, "{first:?}");
+    assert!(check.temporal.steady_px > 100_000, "{:?}", check.temporal);
+
+    sheet_on(&root, &slug);
+    tampered_atlases_are_caught(&state);
+}
+
+/// `matte-sheet` on the synthetic bundle: one page of two rows of five tiles, a summary that
+/// passes; and the command refuses to write into the bundle.
+fn sheet_on(root: &Path, slug: &str) {
+    let out = root.join("sheet");
+    let sheet = |out: &Path| {
+        common::cli::baker()
+            .arg("matte-sheet")
+            .arg("--out")
+            .arg(out)
+            .arg("--textures-dir")
+            .arg(root.join("textures"))
+            .arg("--videos-dir")
+            .arg(root.join("videos"))
+            .output()
+            .expect("run baker")
+    };
+    let output = sheet(&out);
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    let summary = std::fs::read_to_string(out.join("summary.txt")).expect("summary");
+    println!("{summary}");
+    assert!(summary.contains(&format!("{slug} idle: T-2")), "{summary}");
+    assert!(summary.contains(" - pass"), "{summary}");
+    let page = image::open(out.join(format!("{slug}.png")))
+        .expect("page")
+        .to_rgba8();
+    assert_eq!(page.width(), 512 * 5);
+    assert_eq!(page.height() % 2, 0, "two rows of equal height");
+
+    let inside = sheet(
+        &shipped_assets()
+            .join("textures")
+            .join("matte-sheet-must-not-exist"),
+    );
+    assert!(!inside.status.success());
+    assert!(
+        String::from_utf8_lossy(&inside.stderr).contains("inside the asset bundle"),
+        "{}",
+        common::cli::text(&inside)
+    );
+    assert!(!shipped_assets()
+        .join("textures")
+        .join("matte-sheet-must-not-exist")
+        .exists());
+}
+
+/// Each review failure, done to the synthetic atlas's frames, is caught by its test.
+fn tampered_atlases_are_caught(state: &KeyedState) {
+    let (width, height) = state.matted[0].dimensions();
+    let interior: Vec<(u32, u32)> = {
+        let key = asset_baker::matte_check::reference_key(state).expect("key");
+        let reference = ReferenceFrame::of(&state.observed[0], &key);
+        (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .filter(|(x, y)| reference.interior[(y * width + x) as usize])
+            .collect()
+    };
+    let (cx, cy) = interior[interior.len() / 2];
+    let hollow = findings_after(state, |frames| {
+        for y in cy - 15..cy + 15 {
+            for x in cx - 15..cx + 15 {
+                frames[0].put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+            }
+        }
+    });
+    assert!(
+        hollow
+            .iter()
+            .any(|f| matches!(f, Finding::InteriorNotOpaque { frame: 0, .. })),
+        "{hollow:?}"
+    );
+    assert!(
+        hollow
+            .iter()
+            .any(|f| matches!(f, Finding::InteriorHole { frame: 0, .. })),
+        "{hollow:?}"
+    );
+    assert!(
+        hollow
+            .iter()
+            .any(|f| matches!(f, Finding::InteriorMinimum { frame: 0, .. })),
+        "{hollow:?}"
+    );
+
+    let plate_cut = findings_after(state, |frames| {
+        for (x, y, pixel) in frames[0].enumerate_pixels_mut() {
+            let observed = state.observed[0].get_pixel(x, y);
+            if observed[0] < 0x30 && observed[1] < 0x30 && observed[2] < 0x30 {
+                *pixel = image::Rgba([0, 0, 0, 0]);
+            }
+        }
+    });
+    assert!(
+        plate_cut
+            .iter()
+            .any(|f| matches!(f, Finding::DarkNotOpaque { frame: 0, .. })),
+        "{plate_cut:?}"
+    );
+    assert!(
+        plate_cut
+            .iter()
+            .any(|f| matches!(f, Finding::EdgeNotOpaque { frame: 0, .. })),
+        "{plate_cut:?}"
+    );
+
+    let kept = findings_after(state, |frames| {
+        for y in 0..10 {
+            for x in 0..10 {
+                frames[0].put_pixel(x, y + height / 2, image::Rgba([40, 40, 60, 255]));
+            }
+        }
+    });
+    assert!(
+        kept.iter()
+            .any(|f| matches!(f, Finding::BackdropKept { frame: 0, .. })),
+        "{kept:?}"
+    );
+
+    let flicker = findings_after(state, |frames| {
+        frames[1].put_pixel(0, 0, image::Rgba([0, 0, 0, 200]));
+    });
+    assert!(
+        flicker.iter().any(|f| matches!(f, Finding::Flicker { .. })),
+        "{flicker:?}"
+    );
+
+    let faint = findings_after(state, |frames| {
+        for pixel in frames[2].pixels_mut() {
+            pixel[3] /= 8;
+        }
+    });
+    assert!(
+        faint
+            .iter()
+            .any(|f| matches!(f, Finding::MeanOff { frame: 2, .. })),
+        "{faint:?}"
+    );
+    assert!(
+        faint
+            .iter()
+            .any(|f| matches!(f, Finding::CoverageNotRecorded { .. })),
+        "{faint:?}"
+    );
 }

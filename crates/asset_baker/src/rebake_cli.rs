@@ -16,14 +16,12 @@
 //! - Every atlas asked for is accounted for: re-baked, left unchanged (and said so), or the
 //!   command fails naming it. A refused clip ends the command with its matte error.
 
-use asset_baker::mode_media::{ModeAtlasId, MODE_ATLAS_SEPARATOR};
-use asset_baker::prompts::{MediaStyle, SeamRepair};
+use asset_baker::prompts::MediaStyle;
 use asset_baker::provenance::MediaProvenance;
-use asset_baker::rebake::{rebake_from_provenance, rebake_reasons};
+use asset_baker::rebake::{rebake_from_provenance, rebake_reasons, seams_for};
 use asset_baker::veo_plan::state_slug;
 use clap::Args;
-use sim_types::enums::AnimState;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -53,30 +51,6 @@ pub struct RebakeArgs {
     /// treatment), the frame budget or a seam repair.
     #[arg(long)]
     pub changed_only: bool,
-}
-
-/// The seam repairs `media_style.ron` asks for each state of `prior`: the mode's `loops` for a
-/// mode atlas (`<slug>-<mode>`), the identity's `loops` otherwise.
-fn seams_for(style: &MediaStyle, prior: &MediaProvenance) -> BTreeMap<AnimState, SeamRepair> {
-    let mode = prior
-        .name
-        .split_once(MODE_ATLAS_SEPARATOR)
-        .and_then(|(slug, stance)| style.modes.spec(ModeAtlasId { slug, stance }));
-    match mode {
-        Some(spec) => spec
-            .loops
-            .iter()
-            .filter_map(|(state, loop_spec)| Some((*state, loop_spec.seam?)))
-            .collect(),
-        None => prior
-            .states
-            .keys()
-            .filter_map(|state| {
-                let seam = style.loops.spec_for(&prior.name, *state)?.seam?;
-                Some((*state, seam))
-            })
-            .collect(),
-    }
 }
 
 /// The provenance records in `dir`, sorted by path.
