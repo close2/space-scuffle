@@ -368,7 +368,7 @@ fn d2_long_placeholder_and_denied_prompts_are_refused() {
         .to_string();
     let keyframes = tempfile::tempdir().expect("tempdir");
 
-    let short = bundle_with_style(|s| s.replace("max_prompt_chars: 1024", "max_prompt_chars: 40"));
+    let short = bundle_with_style(|s| s.replace("max_prompt_chars: 1200", "max_prompt_chars: 40"));
     let report = validation_errors(short.path(), &unit, keyframes.path());
     assert!(report.contains("longer than 40"), "{report}");
 

@@ -1,6 +1,7 @@
 # Veo video requests for an outside generator
 
 - **Written:** 2026-11-28, from `main` at `1c0f922c`
+- **Updated:** 2026-11-30, rose-magenta backdrop `#FF00AA` (§2, background colour); prompts and hashes recomputed
 - **For:** an agent outside this repository that generates Veo clips with its own tokens and adds them to the branch
   `veo-media-requests`
 - **Reviewed and installed by:** this project's orchestrator, after hand-in (§6)
@@ -33,6 +34,41 @@ the bar each one must clear. Where something is not yet decided here, it names t
 
 ## 2. Request parameters shared by every clip
 
+### Background colour (from 2026-11-30, replaces the dark slate-indigo backdrop)
+
+Every clip and every start picture (pin) is made on **one flat rose-magenta backdrop, `#FF00AA`
+(sRGB 255, 0, 170)**. The game removes this colour to show the unit inside a clear glass bubble, so the backdrop
+must be easy to remove and the unit must contain none of it.
+
+Prompt wording (replaces "plain flat uniform dark slate-indigo studio backdrop (#0B101B) …"):
+"on a solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, with no floor, no
+shadow, no gradient, no vignette and no reflections; the subject lit by neutral white light from the front".
+
+Why this colour: it was measured against every colour of every existing unit clip and the colours named in the
+batch-2 prompts. It keeps the largest distance from all of them. Green is used by the Sylvan Swarm and the Rhino
+Beetle, blue by the Enclave's portals, and pure magenta (#FF00FF) by the Psi Grey's glow.
+
+Rules (a clip that breaks one is refused by the baker and must be re-created):
+
+1. One even colour to every edge, in every frame: no gradient, vignette, darker corners, texture, banding, flicker
+   or glow. The baker measures the border; it must be within a small tolerance of #FF00AA (a near shade such as
+   #FF0080 or #E0009A is accepted; pure magenta #FF00FF is not).
+2. No floor, ground plane, horizon, pedestal, reflection or cast shadow. The unit floats in front of the colour.
+3. The unit is lit by neutral white light. No pink or magenta rim light, reflection or spill on the unit.
+4. The unit has no pink, rose or magenta parts, lights or effects. Violet, red and orange are fine.
+5. The whole unit, with weapons, legs and effects, stays inside the frame with a margin of at least 5 % of the
+   frame height on every side, in every frame. Smoke, bloom and haze stay on the unit and do not reach the edge.
+6. The start picture (pin) uses the same backdrop. A clip made from an old dark-backdrop pin keeps the dark
+   backdrop and is refused.
+
+Everything else in this document is unchanged: model, 16:9, 720p, 4 s, 24 fps, audio, static camera, loop pinning,
+hand-in format and attempt records. Criterion 5 of the acceptance list now reads: "Plain backdrop: one even
+rose-magenta #FF00AA to every edge, as in the background rules above."
+
+Source: plan [`2026-11-30-unit-matte-v2-and-glass-landing`](../plans/2026-11-30-unit-matte-v2-and-glass-landing.md),
+§3 and §12. Every prompt below carries the new wording, and every `prompt_sha256` was recomputed for it (each
+action text and authored prompt that said "plain dark backdrop" now says "plain backdrop").
+
 These are the values the project's own pipeline sends, from `asset_baker generate-veo` and
 [`assets/media/veo_request.ron`](../../assets/media/veo_request.ron). Use them unchanged.
 
@@ -49,7 +85,7 @@ These are the values the project's own pipeline sends, from `asset_baker generat
 | End picture (`lastFrame`) | The same PNG as the start picture | Pins the loop: the clip must end on the picture it starts from. If your API cannot send `lastFrame`, say so in the notes. Do not fake the end. |
 | Seed | Any; record it | Use a different seed for each attempt. If your API takes no seed, record `null`. |
 | Negative prompt | As given per clip (§3) | Send it as `negativePrompt`. |
-| Camera, view, background | Set by the prompt text | A static tripod shot, a 3/4 isometric view from above, and a plain flat dark slate-indigo backdrop (#0B101B) with no floor, shadow, rays or gradient. The backdrop is not keyed: the baker letterboxes the clip with bars of the backdrop's own colour, so the backdrop must stay one even colour from edge to edge. |
+| Camera, view, background | Set by the prompt text | A static tripod shot, a 3/4 isometric view from above, and one flat rose-magenta backdrop (#FF00AA) with no floor, shadow, rays, gradient or vignette (background rules above). The baker removes (keys) this colour and refuses a clip whose backdrop is not one even colour from edge to edge. |
 
 The prompt is always three parts in this order: the identity's authored text, then the action text for the state,
 then the house style sentence. §3 gives the text already joined. Send it character for character: the
@@ -93,10 +129,10 @@ text-to-video seed with the same prompt, with no start picture. Hand in its fram
 `brood_mite_escort_idle.png` in the clip folder (§4.1). Then generate the pinned loops on that picture. Record both
 steps. The seed clip itself is a pin source, not a loop, and must not be handed in as one.
 
-**Prompt** (982 characters, `prompt_sha256` `0485a3020754b7926e9a45052f5a3811a7a8994bd91bedccca2925cfd6b2028b`):
+**Prompt** (1078 characters, `prompt_sha256` `7ef40924bf3a6f82f7bc1742c10738e3fcbc31bd0440c9f10e7d352a5339e267`):
 
 ```text
-Brood Mite Escort: the same small pale segmented larva as the Brood Mite, dark chitin plates, short hooked legs and two curved needle claws, carried through the air in the crouched pose of the start picture, seen from above at a three-quarter angle, front toward the lower right, whole in the middle of the frame, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the larva keeps the same size, pose and place in frame. It floats in place with a slow, gentle, even bob, legs and claws held still; it never turns or tilts and its colours never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.
+Brood Mite Escort: the same small pale segmented larva as the Brood Mite, dark chitin plates, short hooked legs and two curved needle claws, carried through the air in the crouched pose of the start picture, seen from above at a three-quarter angle, front toward the lower right, whole in the middle of the frame, lit softly from the front. Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the larva keeps the same size, pose and place in frame. It floats in place with a slow, gentle, even bob, legs and claws held still; it never turns or tilts and its colours never change. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, on a solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, with no floor, no shadow, no gradient, no vignette and no reflections; the subject lit by neutral white light from the front, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.
 ```
 
 This text is new, so the pipeline did not print it. It is written to the house pattern of
@@ -137,12 +173,12 @@ It faces the lower right of the frame.
 SHA-256 `2e3076d43adda5c42ac569ecd172c7927107a755d2ee934ad9e91c9b795725f4`. This is the identity's Idle pin, the same
 picture the installed Idle and Attack start from. Send it as both `image` and `lastFrame`.
 
-**Prompt**, exactly as the dry run prints it (930 characters, `prompt_sha256`
-`4a1d741d6ccc709ff493b93923c22317ce88e6bb166fc920f7cf7c076335c652`, the same hash as the last Walk request in the
+**Prompt**, exactly as the dry run prints it (1031 characters, `prompt_sha256`
+`45c0f5eaf7ac2d035f9dd3c0c186d382ce40e3594f43f932478597bffea33591`, the same hash as the last Walk request in the
 project's ledger):
 
 ```text
-Titan AA-Walker: Heavy lumbering marching steps of its massive mechanical legs. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the mech never turns, leans or steps toward the camera: its chest and feet keep facing the lower right of the frame, at the same place and size, from the first frame to the last. It marks time on the spot without travelling: short heavy steps, left, right, left, right, each foot lifting a little and stamping back down in the same footprint at an even pace, both arm-cannons hanging low at its sides. Nothing else appears in the frame. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.
+Titan AA-Walker: Heavy lumbering marching steps of its massive mechanical legs. Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the mech never turns, leans or steps toward the camera: its chest and feet keep facing the lower right of the frame, at the same place and size, from the first frame to the last. It marks time on the spot without travelling: short heavy steps, left, right, left, right, each foot lifting a little and stamping back down in the same footprint at an even pace, both arm-cannons hanging low at its sides. Nothing else appears in the frame. Seamless loop: the last frame matches the first. Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, on a solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, with no floor, no shadow, no gradient, no vignette and no reflections; the subject lit by neutral white light from the front, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.
 ```
 
 **Negative prompt**, as the dry run prints it:
@@ -265,8 +301,9 @@ meets all of them:
    the first frame to the last. No morph, no cut, no change of design or colour.
 4. **Static camera.** No zoom, push-in, pan or drift. The subject keeps its size and place in frame. Growth over the
    clip is at most 1.5 %.
-5. **Plain backdrop.** One even dark slate-indigo colour to every edge. No floor, ground plane, cast shadow, light
-   shafts, rays, radiating stripes, sunburst, gradient, vignette or scenery appears at any moment.
+5. **Plain backdrop.** One even rose-magenta #FF00AA to every edge, as in the background rules of §2. No floor,
+   ground plane, cast shadow, light shafts, rays, radiating stripes, sunburst, gradient, vignette or scenery appears
+   at any moment.
 6. **The action is right, and reads small.**
    - Escort: clearly airborne, with a gentle bob. It never turns toward the camera. It reads as the Broodling at the
      size of a Broodling's bubble.

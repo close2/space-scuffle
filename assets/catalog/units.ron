@@ -725,7 +725,7 @@
                 weapons: [(weapon: Air, travel: Some("plasma_bolt"), impact: Some("beam_burn"))],
             ),
             veo_prompts: {
-                Idle: "Roswell Flying Saucer: a single sleek silver saucer fighter, a thin flat disc with a small clear cockpit dome, fixed violet lights around its rim and a violet emitter lens at its front edge, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole saucer in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Roswell Flying Saucer: a single sleek silver saucer fighter, a thin flat disc with a small clear cockpit dome, fixed violet lights around its rim and a violet emitter lens at its front edge, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole saucer in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Roswell Flying Saucer: the same sleek silver saucer in fast level forward flight, its rim lights glowing bright, flying in place in the middle of the frame and fully visible, no other aircraft.",
                 Attack: "Roswell Flying Saucer: the same sleek silver saucer fires a thin steady violet beam forward from the emitter at its front edge.",
             },
@@ -1742,7 +1742,7 @@
                 weapons: [(weapon: Primary, impact: Some("weld_sparks"))],
             ),
             veo_prompts: {
-                Idle: "Levitation Drone: a single small silver alien worker drone, a rounded teardrop body with one large cyan crystal eye at its front, two short golden grippers and a soft cyan glow under it, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole drone in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Levitation Drone: a single small silver alien worker drone, a rounded teardrop body with one large cyan crystal eye at its front, two short golden grippers and a soft cyan glow under it, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole drone in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Levitation Drone: the same small silver drone gliding level and forward, flying in place in the middle of the frame and fully visible, no other machines.",
                 Attack: "Levitation Drone: the same small silver drone zaps a short bright cyan electric spark forward from its crystal eye.",
                 Cast: "Levitation Drone: the same small silver drone holds a steady thin green extraction beam from its crystal eye toward a point just outside the frame at the lower right.",
@@ -1855,7 +1855,7 @@
                 ],
             ),
             veo_prompts: {
-                Idle: "Phase Tripod: a single sleek alien three-legged walker, a compact silver-and-violet armoured body on three long jointed legs, a short cannon under its front, a cyan eye, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Phase Tripod: a single sleek alien three-legged walker, a compact silver-and-violet armoured body on three long jointed legs, a short cannon under its front, a cyan eye, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Phase Tripod: the same three-legged walker striding briskly, its three long legs stepping in turn.",
                 Attack: "Phase Tripod: the same three-legged walker fires a bright cyan particle bolt from the cannon under its front.",
             },
@@ -1939,7 +1939,7 @@
                 weapons: [(weapon: Primary, travel: Some("prism_beam"), impact: Some("beam_burn"))],
             ),
             veo_prompts: {
-                Idle: "Force-Matrix Grey: a single small alien support drone, a smooth silver sphere with one large cyan eye inside two thin fixed golden rings set with small violet crystals, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole drone in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Force-Matrix Grey: a single small alien support drone, a smooth silver sphere with one large cyan eye inside two thin fixed golden rings set with small violet crystals, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole drone in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Force-Matrix Grey: the same silver sphere drone in its two fixed golden rings gliding level and forward, flying in place in the middle of the frame and fully visible.",
                 Attack: "Force-Matrix Grey: the same silver sphere drone holds a thin steady azure beam forward from its eye.",
             },
@@ -2023,7 +2023,7 @@
                 weapons: [(weapon: Primary, travel: Some("plasma_bolt"), impact: Some("plasma_hit"))],
             ),
             veo_prompts: {
-                Idle: "Astral Projecting Grey: a single slender grey-skinned alien warrior with a large bald head and big violet eyes, silver armour with violet trim, a curved violet glaive held low, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Astral Projecting Grey: a single slender grey-skinned alien warrior with a large bald head and big violet eyes, silver armour with violet trim, a curved violet glaive held low, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Astral Projecting Grey: the same slender Grey warrior running lightly with its glaive held low.",
                 Attack: "Astral Projecting Grey: the same slender Grey warrior throws a glowing violet glaive blade forward.",
             },
@@ -2128,7 +2128,7 @@
                 abilities: { "Psionic Storm": "psionic_storm" },
             ),
             veo_prompts: {
-                Idle: "Mind-Storm Elder: a single ancient grey-skinned alien elder with a huge bald head and glowing violet eyes, in long gold-and-violet robes, seated cross-legged on a small flat golden disc, its hands resting on its knees, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Mind-Storm Elder: a single ancient grey-skinned alien elder with a huge bald head and glowing violet eyes, in long gold-and-violet robes, seated cross-legged on a small flat golden disc, its hands resting on its knees, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Mind-Storm Elder: the same robed elder seated on its golden disc, gliding forward in place in the middle of the frame and fully visible.",
                 Attack: "Mind-Storm Elder: the same robed elder raises both hands and a short crackling violet psionic bolt leaps from its palms.",
             },
@@ -2213,7 +2213,7 @@
                 weapons: [(weapon: Primary, impact: Some("psi_slash"))],
             ),
             veo_prompts: {
-                Idle: "Cloaked Abductor: a single tall lean grey-skinned alien assassin in close dark violet armour and a hood, two green eyes under the hood, a long curved green crystal scythe held low, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Cloaked Abductor: a single tall lean grey-skinned alien assassin in close dark violet armour and a hood, two green eyes under the hood, a long curved green crystal scythe held low, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Cloaked Abductor: the same hooded assassin stalking forward with long quiet strides, its scythe held low.",
                 Attack: "Cloaked Abductor: the same hooded assassin cleaves forward with its long curved green crystal scythe.",
             },
@@ -2318,7 +2318,7 @@
                 weapons: [(weapon: Primary, travel: Some("cannon_tracer"), impact: Some("plasma_hit"))],
             ),
             veo_prompts: {
-                Idle: "Hardened Shield Walker: a single heavy alien four-legged walker, a broad silver-and-gold armoured body on four thick jointed legs, two long forward cannons with blue muzzles, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Hardened Shield Walker: a single heavy alien four-legged walker, a broad silver-and-gold armoured body on four thick jointed legs, two long forward cannons with blue muzzles, standing still, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Hardened Shield Walker: the same heavy four-legged walker marching steadily, its four legs stepping in turn.",
                 Attack: "Hardened Shield Walker: the same heavy four-legged walker fires both disruptor cannons with heavy blue plasma bolts.",
             },
@@ -2430,7 +2430,7 @@
                 weapons: [(weapon: Primary, travel: Some("lance_beam"), impact: Some("lance_burn"), splash: Some("lance_sweep"))],
             ),
             veo_prompts: {
-                Idle: "Thermal Tripod: a single tall alien war walker, a compact gold-and-silver body with an orange lens on each side on three very long thin legs, two heat lances under it, standing still, seen from above at a three-quarter angle, front toward the lower right, whole from body to feet and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Thermal Tripod: a single tall alien war walker, a compact gold-and-silver body with an orange lens on each side on three very long thin legs, two heat lances under it, standing still, seen from above at a three-quarter angle, front toward the lower right, whole from body to feet and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Thermal Tripod: the same tall three-legged walker striding with long slow steps of its three long legs.",
                 Attack: "Thermal Tripod: the same tall three-legged walker fires two thin orange heat beams forward from the lances under its body.",
             },
@@ -2486,7 +2486,7 @@
                 is_resource_dropoff: false,
             ),
             veo_prompts: {
-                Idle: "Stealth Eye Orb: a single small alien scout probe, a smooth dark silver oval body with one large glowing cyan lens at its front and two short fixed fins, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole probe in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Stealth Eye Orb: a single small alien scout probe, a smooth dark silver oval body with one large glowing cyan lens at its front and two short fixed fins, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole probe in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Stealth Eye Orb: the same small dark silver probe gliding level and forward, flying in place in the middle of the frame and fully visible.",
             },
         ),
@@ -2540,7 +2540,7 @@
                 transport_capacity: 8,
             ),
             veo_prompts: {
-                Idle: "Phase Transporter: a single alien transport craft, a long faceted violet crystal hull set in a curved golden frame, two fixed golden side pods and a glowing cyan core inside the crystal, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole craft in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Phase Transporter: a single alien transport craft, a long faceted violet crystal hull set in a curved golden frame, two fixed golden side pods and a glowing cyan core inside the crystal, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole craft in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Phase Transporter: the same violet crystal transport in level forward flight, flying in place in the middle of the frame and fully visible, no other aircraft.",
             },
         ),
@@ -2665,7 +2665,7 @@
                 ],
             ),
             veo_prompts: {
-                Idle: "Prismatic Saucer: a single alien warship, a long flat gold-and-silver arrowhead hull with three fixed curved prongs at its front around a glowing white-violet prism core, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole warship in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Prismatic Saucer: a single alien warship, a long flat gold-and-silver arrowhead hull with three fixed curved prongs at its front around a glowing white-violet prism core, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole warship in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Prismatic Saucer: the same golden arrowhead warship in steady level forward flight, flying in place in the middle of the frame and fully visible, no other aircraft.",
                 Attack: "Prismatic Saucer: the same golden arrowhead warship fires a violet beam forward from its prism core.",
             },
@@ -2813,7 +2813,7 @@
                 weapons: [],
             ),
             veo_prompts: {
-                Idle: "Mothership Carrier: a single large golden carrier aircraft, a wide flat round disc with a low dome, a ring of glowing amber docking bays around its rim and a small cyan energy core glowing in the dome, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole carrier in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Mothership Carrier: a single large golden carrier aircraft, a wide flat round disc with a low dome, a ring of glowing amber docking bays around its rim and a small cyan energy core glowing in the dome, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole carrier in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Mothership Carrier: the same large golden saucer carrier in slow, heavy level forward flight, its rim bays glowing, flying in place in the middle of the frame and fully visible, no other aircraft.",
                 Attack: "Mothership Carrier: the same large golden saucer carrier launches tiny golden saucer drones from the glowing docking bays on its front rim.",
             },
@@ -2962,7 +2962,7 @@
                 ],
             ),
             veo_prompts: {
-                Idle: "Saucer Interceptor: a single small golden drone aircraft, a smooth flat round disc with a small domed top, a glowing amber core in the dome and a ring of small fixed amber lights around its rim, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole drone in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Saucer Interceptor: a single small golden drone aircraft, a smooth flat round disc with a small domed top, a glowing amber core in the dome and a ring of small fixed amber lights around its rim, held still, seen from above at a three-quarter angle looking down on its top, front toward the lower right, the whole drone in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Saucer Interceptor: the same small golden saucer drone in fast level forward flight, its rim lights glowing bright, flying in place in the middle of the frame and fully visible, no other aircraft.",
                 Attack: "Saucer Interceptor: the same small golden saucer drone fires two short amber energy beams forward from the front of its rim.",
             },
@@ -3057,7 +3057,7 @@
                 weapons: [(weapon: Primary, impact: Some("claw_rake"))],
             ),
             veo_prompts: {
-                Idle: "Forager Ant: a single large worker ant of iridescent dark green chitin, a big head with broad mandibles, two short antennae with amber tips, six legs, standing still, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Forager Ant: a single large worker ant of iridescent dark green chitin, a big head with broad mandibles, two short antennae with amber tips, six legs, standing still, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Forager Ant: the same large green worker ant scuttling quickly on its six legs, staying in place in the middle of the frame and fully visible.",
                 Attack: "Forager Ant: the same large green worker ant snaps its broad mandibles forward in a quick bite.",
                 Cast: "Forager Ant: the same large green worker ant works its mandibles at a point just outside the frame at the lower right.",
@@ -3142,7 +3142,7 @@
                 weapons: [(weapon: Primary, impact: Some("claw_rake"))],
             ),
             veo_prompts: {
-                Idle: "Razor Mantis: a single small lean predatory mantis of emerald green chitin, two long serrated scythe forelegs folded in front, four thin legs, a narrow head with amber eyes, crouched, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Razor Mantis: a single small lean predatory mantis of emerald green chitin, two long serrated scythe forelegs folded in front, four thin legs, a narrow head with amber eyes, crouched, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Razor Mantis: the same small green mantis sprinting low on its four thin legs, staying in place in the middle of the frame and fully visible.",
                 Attack: "Razor Mantis: the same small green mantis slashes with both serrated scythe forelegs.",
             },
@@ -3257,7 +3257,7 @@
                 weapons: [(weapon: Primary, splash: Some("acid_burst"))],
             ),
             veo_prompts: {
-                Idle: "Acid-Burst Beetle: a single small round tick-like beetle with a swollen translucent bright green acid sac on its back, dark brown chitin plates, six short legs, crouched low, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Acid-Burst Beetle: a single small round tick-like beetle with a swollen translucent bright green acid sac on its back, dark brown chitin plates, six short legs, crouched low, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Acid-Burst Beetle: the same small acid tick scuttling quickly on its six short legs, staying in place in the middle of the frame and fully visible.",
                 Attack: "Acid-Burst Beetle: the same small acid tick swells and sprays a burst of glowing green acid forward.",
             },
@@ -3346,7 +3346,7 @@
                 weapons: [(weapon: Primary, travel: Some("acid_spit"), impact: Some("acid_hit"))],
             ),
             veo_prompts: {
-                Idle: "Bile-Artillery Beetle: a single large stag beetle of dark brown chitin on long legs, two curved horns at its front, a tall curved tube cannon on its back glowing orange at its mouth, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Bile-Artillery Beetle: a single large stag beetle of dark brown chitin on long legs, two curved horns at its front, a tall curved tube cannon on its back glowing orange at its mouth, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Bile-Artillery Beetle: the same horned artillery beetle scuttling on its long legs, its cannon held up, staying in place in the middle of the frame and fully visible.",
                 Attack: "Bile-Artillery Beetle: the same horned artillery beetle lobs a glowing orange glob of bile from the cannon on its back.",
             },
@@ -3457,7 +3457,7 @@
                 ],
             ),
             veo_prompts: {
-                Idle: "Spine-Spitter Cobra: a single serpent creature rearing upright, a coiled body of dark green scales and brown chitin plates, a wide hood of bone spines, two small clawed arms, amber eyes, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Spine-Spitter Cobra: a single serpent creature rearing upright, a coiled body of dark green scales and brown chitin plates, a wide hood of bone spines, two small clawed arms, amber eyes, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Spine-Spitter Cobra: the same rearing spined serpent slithering forward, staying in place in the middle of the frame and fully visible.",
                 Attack: "Spine-Spitter Cobra: the same rearing spined serpent spits a quick volley of bone spines from its hood.",
             },
@@ -3724,7 +3724,7 @@
                 ],
             ),
             veo_prompts: {
-                Idle: "Glaive Wasp: a single winged predator wasp of dark green chitin, two pairs of long translucent amber-veined wings spread wide, a long segmented tail ending in a hooked stinger, glowing amber eyes, seen from above at a three-quarter angle, head toward the lower right, the whole wasp in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Glaive Wasp: a single winged predator wasp of dark green chitin, two pairs of long translucent amber-veined wings spread wide, a long segmented tail ending in a hooked stinger, glowing amber eyes, seen from above at a three-quarter angle, head toward the lower right, the whole wasp in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Glaive Wasp: the same winged green wasp flying forward in place, its wings beating, fully visible in the middle of the frame, no other creatures.",
                 Attack: "Glaive Wasp: the same winged green wasp flicks its tail and shoots a glowing amber barbed glaive forward.",
             },
@@ -3813,7 +3813,7 @@
                 weapons: [(weapon: Air, travel: Some("spore_bolt"), impact: Some("acid_hit"))],
             ),
             veo_prompts: {
-                Idle: "Sky Leviathan: a single heavy armoured flying beast shaped like a squid, a bulky body of dark green and brown chitin plates, a crown of short thick tentacles trailing behind it, glowing amber spore vents along its sides, seen from above at a three-quarter angle, head toward the lower right, the whole beast in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Sky Leviathan: a single heavy armoured flying beast shaped like a squid, a bulky body of dark green and brown chitin plates, a crown of short thick tentacles trailing behind it, glowing amber spore vents along its sides, seen from above at a three-quarter angle, head toward the lower right, the whole beast in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Sky Leviathan: the same armoured squid beast gliding forward in place, fully visible in the middle of the frame, no other creatures.",
                 Attack: "Sky Leviathan: the same armoured squid beast spews a stream of glowing amber spores forward from its front.",
             },
@@ -3991,7 +3991,7 @@
                 weapons: [(weapon: Primary, travel: Some("acid_spit"), impact: Some("acid_hit"))],
             ),
             veo_prompts: {
-                Idle: "Spore Matriarch: a single manta-ray-shaped swarm beast, broad dark green chitin wings edged with glowing amber spore pods, a thin tail, two pale larvae on its belly, seen from above at a three-quarter angle, head toward the lower right, wings spread wide and motionless, the whole beast in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Spore Matriarch: a single manta-ray-shaped swarm beast, broad dark green chitin wings edged with glowing amber spore pods, a thin tail, two pale larvae on its belly, seen from above at a three-quarter angle, head toward the lower right, wings spread wide and motionless, the whole beast in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Spore Matriarch: the same huge winged beast gliding forward in place, its broad wings rippling in slow even waves, fully visible in the middle of the frame, no other creatures.",
                 Attack: "Spore Matriarch: the same huge winged beast flings two small pale parasite larvae from under its belly toward the lower right.",
             },
@@ -4089,7 +4089,7 @@
                 weapons: [(weapon: Primary, impact: Some("claw_rake"), splash: Some("cleave_impact"))],
             ),
             veo_prompts: {
-                Idle: "Armored Stag Behemoth: a single enormous four-legged beast of thick dark brown chitin plates glowing amber between them, a low head with two huge curved scythe horns, standing still, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Armored Stag Behemoth: a single enormous four-legged beast of thick dark brown chitin plates glowing amber between them, a low head with two huge curved scythe horns, standing still, seen from above at a three-quarter angle, head toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Armored Stag Behemoth: the same huge horned beast charging heavily on its four thick legs, staying in place in the middle of the frame and fully visible.",
                 Attack: "Armored Stag Behemoth: the same huge horned beast swings its great scythe horns in a sweeping cleave.",
             },
@@ -4229,7 +4229,7 @@
                 ],
             ),
             veo_prompts: {
-                Idle: "Hive Matron: a single tall regal swarm creature on six thin legs, an upright dark green chitin body, a crowned head, two long talon arms folded in front, amber sacs on its back, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Hive Matron: a single tall regal swarm creature on six thin legs, an upright dark green chitin body, a crowned head, two long talon arms folded in front, amber sacs on its back, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Hive Matron: the same tall crowned swarm creature walking on its six thin legs, staying in place in the middle of the frame and fully visible.",
                 Attack: "Hive Matron: the same tall crowned swarm creature slashes forward with its long talon arms.",
             },
@@ -4303,7 +4303,7 @@
                 abilities: { "Fungal Growth": "fungal_missile" },
             ),
             veo_prompts: {
-                Idle: "Mycelium Shaman: a single bulbous fungal creature, a round swollen body of mottled brown and green skin dotted with amber spore sacs, small dark eyes at its front, stubby legs, crouched low, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain dark backdrop, lit softly from the front, no floor, no shadow.",
+                Idle: "Mycelium Shaman: a single bulbous fungal creature, a round swollen body of mottled brown and green skin dotted with amber spore sacs, small dark eyes at its front, stubby legs, crouched low, seen from above at a three-quarter angle, front toward the lower right, whole and centred, plain backdrop, lit softly from the front, no floor, no shadow.",
                 Walk: "Mycelium Shaman: the same bulbous fungal creature creeping forward on its stubby legs, staying in place in the middle of the frame and fully visible.",
             },
         ),
@@ -4404,7 +4404,7 @@
                 abilities: { "Abduct": "abduct_tether", "Blinding Cloud": "blinding_cloud" },
             ),
             veo_prompts: {
-                Idle: "Tongue Chameleon: a single flying serpent creature of iridescent green scales, two narrow membrane wings spread wide, a long curled tail, a chameleon-like head with bulging amber eyes, its long tongue rolled in its mouth, seen from above at a three-quarter angle, head toward the lower right, the whole creature in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Tongue Chameleon: a single flying serpent creature of iridescent green scales, two narrow membrane wings spread wide, a long curled tail, a chameleon-like head with bulging amber eyes, its long tongue rolled in its mouth, seen from above at a three-quarter angle, head toward the lower right, the whole creature in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Tongue Chameleon: the same winged green serpent gliding forward in place, its wings rippling, fully visible in the middle of the frame, no other creatures.",
             },
         ),
@@ -4456,7 +4456,7 @@
                 is_resource_dropoff: false,
             ),
             veo_prompts: {
-                Idle: "Amber Spore Balloon: a single huge gas-sac creature, a round translucent amber balloon body with glowing veins, a small dark chitin head plate at its front and a fringe of short tentacles hanging below it, seen from above at a three-quarter angle, head toward the lower right, the whole creature in the middle of the frame with wide margins, plain dark backdrop, lit softly from the front.",
+                Idle: "Amber Spore Balloon: a single huge gas-sac creature, a round translucent amber balloon body with glowing veins, a small dark chitin head plate at its front and a fringe of short tentacles hanging below it, seen from above at a three-quarter angle, head toward the lower right, the whole creature in the middle of the frame with wide margins, plain backdrop, lit softly from the front.",
                 Walk: "Amber Spore Balloon: the same amber balloon creature drifting slowly forward in place, fully visible in the middle of the frame, no other creatures.",
             },
         ),
@@ -4555,7 +4555,7 @@
                 weapons: [(weapon: Primary, impact: Some("claw_rake"))],
             ),
             veo_prompts: {
-                Idle: "Brood Mite: a single small parasitic larva creature, a pale segmented grub-like body with dark chitin plates, short hooked legs and two curved needle claws at its front, crouched still and twitching, seen from above at a three-quarter angle, its front toward the lower right, whole in the middle of the frame, on a plain dark backdrop, lit softly from the front, no other creatures.",
+                Idle: "Brood Mite: a single small parasitic larva creature, a pale segmented grub-like body with dark chitin plates, short hooked legs and two curved needle claws at its front, crouched still and twitching, seen from above at a three-quarter angle, its front toward the lower right, whole in the middle of the frame, on a plain backdrop, lit softly from the front, no other creatures.",
                 Walk: "Brood Mite: the same small parasitic larva scuttling quickly forward on its hooked legs, staying in place in the middle of the frame and fully visible, no other creatures.",
                 Attack: "Brood Mite: the same small parasitic larva lunges and stabs forward with its two curved needle claws toward the lower right.",
             },
