@@ -614,12 +614,44 @@ fn route_request<'a>(
     }
 }
 
-/// Whether a stored route still works from `position`.
+/// Whether a ground unit's centre may walk the straight leg from `start` to `end` as the route
+/// search sees the map (plan `2026-12-03-movement-work-on-solver` D-K, B-263): `end` lies in the
+/// body's terrain-radius domain ([`MotionPolicy::contains`]), and the centre line, a disc of
+/// radius zero, passes only triangles that `request`'s knowledge opens. A structure the owner has
+/// not seen is open ground here, as it is to the search; a structure it knows, and all terrain,
+/// close the leg as they do to the search. With complete knowledge this is the terrain rule
+/// ([`MotionPolicy::permits_segment`]) on every leg of the routing corpus (test
+/// `the_centre_line_under_complete_knowledge_is_the_terrain_rule`).
 ///
-/// The first leg asks only whether the unit can physically walk it. The remaining legs ask the
-/// mesh predicate whether the unit's disc fits along them. A body pushed into a narrow gap has a
-/// first leg its disc would not fit, and that must not cost it the route it is still able to
-/// follow.
+/// Recast/Detour re-checks a path corridor with the query filter it was planned with
+/// (`dtPathCorridor::isValid`, `movePosition` and `optimizePathVisibility` all take the
+/// planner's `dtQueryFilter`): a route is re-checked only against what its planner could have
+/// avoided. The step itself stays physical, so an unseen structure still stops the body; once it
+/// is seen the knowledge changes and this test refuses the leg.
+fn known_leg_permits(
+    map: &SimMap,
+    pathfinder: &mut Pathfinder,
+    request: &PathRequestWithVision<'_>,
+    policy: MotionPolicy,
+    start: SimVec2,
+    end: SimVec2,
+) -> bool {
+    let centre = PathRequestWithVision {
+        start,
+        goal: end,
+        radius: SimScalar::ZERO,
+        ..*request
+    };
+    policy.contains(map, end) && pathfinder.segment_is_passable(map, &centre, start, end)
+}
+
+/// Whether a stored route still works from `position`, asked with the knowledge `request` plans
+/// under: a route is refused only for what its search could have avoided (D-K, B-263).
+///
+/// The first leg asks only whether the unit's centre can walk it ([`known_leg_permits`]). The
+/// remaining legs ask the mesh predicate whether the unit's disc fits along them. A body pushed
+/// into a narrow gap has a first leg its disc would not fit, and that must not cost it the route
+/// it is still able to follow.
 fn route_is_usable(
     map: &SimMap,
     pathfinder: &mut Pathfinder,
@@ -631,7 +663,7 @@ fn route_is_usable(
     let Some(&first) = route.first() else {
         return false;
     };
-    if !policy.permits_segment(map, position, first) {
+    if !known_leg_permits(map, pathfinder, request, policy, position, first) {
         return false;
     }
     // Legs from waypoints where the disc does not fit, up to the first where it does, lead a
@@ -2112,7 +2144,8 @@ impl MotionDraft<'_> {
         Ok(Stage::Continue(()))
     }
 
-    /// The step: moves toward `next`, `gap` world units away, drops a route terrain refused,
+    /// The step: moves toward `next`, `gap` world units away, drops a route whose leg to `next`
+    /// the search's own knowledge refuses ([`known_leg_permits`], D-K) when the step was refused,
     /// and finishes a unit whose step also reaches the goal.
     fn propose_step(
         &mut self,
@@ -2128,7 +2161,7 @@ impl MotionDraft<'_> {
             && self.ground
             && self.cooled_down
             && !self.proposal.route(actor).is_empty()
-            && !policy.permits_segment(map, actor.position, next)
+            && !known_leg_permits(map, pathfinder, &self.request, policy, actor.position, next)
         {
             self.proposal.drop_route();
         }
@@ -3579,5 +3612,168 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A 48 × 48 map with twelve seeded 5.0.14 contour structures, and a knowledge mask that
+    /// knows each structure cell with even odds (WP-K's property).
+    fn partly_known_contours(
+        rng: &mut rand_chacha::ChaCha8Rng,
+    ) -> Result<(sim_map::GameMap, Vec<bool>), Box<dyn std::error::Error>> {
+        use rand::Rng;
+        use sim_map::{CellFlags, StructureFootprint};
+        use sim_types::{EntityId, FootprintShape};
+        const CONTOURS: [(u8, u16, u16); 5] =
+            [(5, 10, 6), (3, 6, 2), (3, 6, 3), (2, 4, 2), (2, 2, 1)];
+        let mut map = sim_map::GameMap::new(
+            48,
+            48,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
+        )?;
+        let mut placed = 0_u32;
+        for index in 0..12_u32 {
+            let (size, half, chamfer) = CONTOURS[usize::try_from(rng.gen_range::<u32, _>(0..5))?];
+            let footprint = StructureFootprint {
+                width: size,
+                height: size,
+                shape: FootprintShape::Box {
+                    half_width_q: half,
+                    half_height_q: half,
+                    chamfer_q: chamfer,
+                },
+            };
+            let cell = (
+                rng.gen_range::<u32, _>(2..40),
+                rng.gen_range::<u32, _>(2..40),
+            );
+            if map
+                .place_structure(EntityId(9_400 + index), cell, footprint)
+                .is_ok()
+            {
+                placed += 1;
+            }
+        }
+        assert!(placed >= 8, "only {placed} structures placed");
+        let known: Vec<bool> = map
+            .cells()
+            .iter()
+            .map(|cell| cell.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE) && rng.gen_bool(0.5))
+            .collect();
+        Ok((map, known))
+    }
+
+    /// Plan `2026-12-03-movement-work-on-solver` WP-K (D-K, B-263), the property: a route the
+    /// search has just returned passes the route check under the same knowledge, so no check
+    /// drops a route the next search would return unchanged. A 48 × 48 map with twelve seeded
+    /// 5.0.14 contour structures, each structure cell known with even odds (the knowledge a
+    /// partly scouted map gives); seeded starts and goals where a centre may stand, radii 0.375
+    /// to 1. Red before D-K, which asked the first leg of the true map: a leg through a structure
+    /// the owner had not seen was refused, searched again and handed back.
+    #[test]
+    fn a_fresh_route_passes_the_route_check_under_its_own_knowledge(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use super::{known_leg_permits, route_is_usable, MotionPolicy, MovementLayer};
+        use crate::SimWorld;
+        use rand::{Rng, SeedableRng};
+        use sim_map::{PathRequestWithVision, Pathfinder};
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0B_0263);
+        let (map, known) = partly_known_contours(&mut rng)?;
+        let mut pathfinder = Pathfinder::new(&map);
+        let (mut routes, mut through_unknown) = (0_u32, 0_u32);
+        let (mut first_refused, mut refused) = (Vec::new(), Vec::new());
+        for _ in 0..600 {
+            let (start, goal) = (
+                v(
+                    rng.gen_range::<f64, _>(1.0..47.0),
+                    rng.gen_range::<f64, _>(1.0..47.0),
+                ),
+                v(
+                    rng.gen_range::<f64, _>(1.0..47.0),
+                    rng.gen_range::<f64, _>(1.0..47.0),
+                ),
+            );
+            if !SimWorld::is_position_pathable(&map, start, start)
+                || !SimWorld::is_position_pathable(&map, goal, goal)
+            {
+                continue;
+            }
+            let radius = SimScalar::from_num(rng.gen_range::<f64, _>(0.375..=1.0));
+            let policy = MotionPolicy {
+                layer: MovementLayer::Ground,
+                radius,
+                terrain: radius,
+                class: sim_types::CollisionClass::GROUND,
+            };
+            let request = PathRequestWithVision {
+                start,
+                goal,
+                radius,
+                vision: None,
+                block_unexplored_ramps: false,
+                known_structures: Some(&known),
+            };
+            let Ok(path) = pathfinder.find_path_with_vision(&map, &request) else {
+                continue;
+            };
+            // The stored route, as `MotionProposal::adopt_route` installs it.
+            let route = match path.waypoints.split_first() {
+                Some((&first, rest)) if first == start => rest,
+                _ => &path.waypoints[..],
+            };
+            let Some(&first) = route.first() else {
+                continue;
+            };
+            routes += 1;
+            if !policy.permits_segment(&map, start, first) {
+                through_unknown += 1;
+            }
+            if !known_leg_permits(&map, &mut pathfinder, &request, policy, start, first) {
+                first_refused.push((start, goal, radius));
+            }
+            if !route_is_usable(&map, &mut pathfinder, &request, policy, start, route) {
+                refused.push((start, goal, radius));
+            }
+        }
+        assert!(routes >= 300, "only {routes} routes searched");
+        assert!(
+            through_unknown >= 10,
+            "only {through_unknown} first legs cross an unknown structure"
+        );
+        assert!(
+            first_refused.is_empty(),
+            "{} of {routes} fresh first legs refused by the route check, e.g. {:?}",
+            first_refused.len(),
+            &first_refused[..first_refused.len().min(5)]
+        );
+        // B-267: four fresh routes whose later legs (not D-K's) the disc predicate refuses under
+        // every knowledge. They hold 35 to 49 points on this 48 × 48 map; one starts wedged. They
+        // are pinned by their exact start and goal until that bug's own fix.
+        let raw = |x: i64, y: i64| SimVec2::new(SimScalar::from_raw(x), SimScalar::from_raw(y));
+        let b265 = [
+            (
+                raw(191_068_478_800, 96_617_951_491),
+                raw(75_087_896_232, 154_210_420_631),
+            ),
+            (
+                raw(165_961_874_937, 29_908_200_349),
+                raw(156_809_006_416, 155_405_996_787),
+            ),
+            (
+                raw(177_475_525_724, 85_252_047_963),
+                raw(129_770_337_317, 191_909_688_107),
+            ),
+            (
+                raw(32_671_990_361, 121_935_450_270),
+                raw(38_739_918_424, 7_393_342_959),
+            ),
+        ];
+        let found: Vec<_> = refused
+            .iter()
+            .map(|&(start, goal, _)| (start, goal))
+            .collect();
+        assert_eq!(
+            found, b265,
+            "fresh routes refused by the route check other than B-267's: {refused:?}"
+        );
+        Ok(())
     }
 }
