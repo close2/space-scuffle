@@ -23,7 +23,7 @@ mod oracle;
 
 #[path = "support/radii.rs"]
 mod radii;
-use radii::{MEDIUM_RADIUS, SMALL_RADIUS};
+use radii::{ALL_RADII, MEDIUM_RADIUS, SMALL_RADIUS};
 
 use sim_map::{
     CellFlags, CliffLevel, GameMap, LatticePoint, MapCell, MapError, MapFile, PathRequest,
@@ -921,10 +921,12 @@ fn open_ground_is_not_a_gap() {
 /// N4 (plan §3.4): a known 3×3 contour at (10, 10) and an unknown 2×2 contour at (13, 10). The
 /// unknown contour's corner (13.5, 10) is 0.707 from the known chamfer corner (13, 10.5), inside
 /// the clearance of r 0.75: pulled as a point it would lead the disc into the known structure, so
-/// it is clamped out of that clearance (D-2) and kept round (D-3). Before the plan the route fell
-/// back on this map (on a 28 × 28 map it was legal but zigzagged through the unknown contour,
-/// 21.03 long). The expected length is the prototype's (its adopted build gives 15.510 on both
-/// maps; the plan's 15.614 is not what that build produces, evidence WP1).
+/// it is clamped out of that clearance (D-2). Before the plan the route fell back on this map (on
+/// a 28 × 28 map it was legal but zigzagged through the unknown contour, 21.03 long). Restated
+/// with Amendment 2 (B-255), test-only: `v − O` = (0.5, −0.5) is at a right angle to the known
+/// chamfer's edge, beside it, so D-3 no longer keeps the free corner's circle; the route turns at
+/// the known chamfer corners (13, 10.5) and (13, 12.5) themselves, at x = 13.8, 15.361 long (the
+/// prototype's 15.510 rounded the free corner too).
 #[test]
 fn a_free_end_inside_the_clearance_is_clamped_out() {
     let layout = pkf_map(
@@ -935,7 +937,7 @@ fn a_free_end_inside_the_clearance_is_clamped_out() {
         ],
     );
     let route = pkf_route(&layout, at(12.5, 7.5), at(12.5, 22.5), 0.75);
-    assert_length_near(&route, 15.510);
+    assert_length_near(&route, 15.361);
 }
 
 /// The far-side case (plan §3.5): request 1 of the `CONTOUR_PATH_GOLDEN` corpus's showcase
@@ -978,6 +980,236 @@ fn a_free_end_across_a_narrow_portal_is_passed_on_its_far_side() {
         assert!(
             route.turns.iter().all(|&(p, _)| p != free),
             "r {radius}: the route turns at the free corner (35, 46.5): {route:?}"
+        );
+    }
+}
+
+// --- Free vertices beside a wall (plan `2026-11-19-partial-knowledge-funnel` Amendment 2, B-255):
+// a free vertex keeps its circle only under an obstacle corner's arc. Beside a straight wall the
+// clearance is the wall's offset line, and a circle there is a wall the map does not have.
+
+/// Side of the constructed map, in cells.
+const BESIDE_SIDE: i32 = 16;
+/// Row of the passage's entrance: the south face of the known block west of the passage.
+const BESIDE_ENTRANCE: i32 = 9;
+/// The canonical wall's west face, in cells: every cell `x >= BESIDE_WALL` is blocked.
+const BESIDE_WALL: i32 = 12;
+
+/// One of the square map's eight symmetries applied to a point in `unit`ths of a cell: the
+/// mirror `x -> side - x` when bit 2 is set, then a quarter turn counter-clockwise per unit of
+/// the low two bits.
+fn beside_symmetry(symmetry: u8, unit: i32, (x, y): (i32, i32)) -> (i32, i32) {
+    let n = unit * BESIDE_SIDE;
+    let (x, y) = if symmetry & 4 == 0 {
+        (x, y)
+    } else {
+        (n - x, y)
+    };
+    match symmetry & 3 {
+        0 => (x, y),
+        1 => (n - y, x),
+        2 => (n - x, n - y),
+        _ => (y, n - x),
+    }
+}
+
+/// The cell rectangle at `cell` of `size` cells under `symmetry`: its new lowest cell and size.
+fn beside_rect(symmetry: u8, cell: (i32, i32), size: (i32, i32)) -> ((u32, u32), (u32, u32)) {
+    let a = beside_symmetry(symmetry, 1, cell);
+    let b = beside_symmetry(symmetry, 1, (cell.0 + size.0, cell.1 + size.1));
+    let low = (a.0.min(b.0).unsigned_abs(), a.1.min(b.1).unsigned_abs());
+    (
+        low,
+        ((a.0 - b.0).unsigned_abs(), (a.1 - b.1).unsigned_abs()),
+    )
+}
+
+/// The constructed map of A2.5 item 5 in its canonical orientation, then turned by `symmetry`,
+/// for a disc whose diameter is `diameter_q` quarter cells. A straight wall fills `x >= 12`. North
+/// of row 9 a known block fills the west, its east face `diameter_q` quarters from the wall, so
+/// the passage between them is an exact fit for the disc; the face is a known 2-wide contour of
+/// full height whose south-east corner is a real convex corner. With `unknown = Some((side, y0))`
+/// an unknown square structure of `side` cells stands flush against the wall at row `y0`, below
+/// the passage: its interior cell lines end on the wall, and its top outline lies below the
+/// corner. Returns the map and the mask that knows the contour.
+fn beside_map(symmetry: u8, diameter_q: i32, unknown: Option<(i32, i32)>) -> (GameMap, Vec<bool>) {
+    let side = BESIDE_SIDE.unsigned_abs();
+    let mut map = GameMap::new(side, side, MapCell::default_ground(CliffLevel(1))).unwrap();
+    let face_q = 4 * BESIDE_WALL - diameter_q;
+    let east_cell = (face_q + 3) / 4;
+    let mut block = |cell: (i32, i32), size: (i32, i32)| {
+        let ((x0, y0), (w, h)) = beside_rect(symmetry, cell, size);
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                map.cell_mut(x, y).unwrap().flags = CellFlags::empty();
+            }
+        }
+    };
+    block((BESIDE_WALL, 0), (BESIDE_SIDE - BESIDE_WALL, BESIDE_SIDE));
+    block(
+        (0, BESIDE_ENTRANCE),
+        (east_cell - 2, BESIDE_SIDE - BESIDE_ENTRANCE),
+    );
+    let height = BESIDE_SIDE - BESIDE_ENTRANCE;
+    let ((x0, y0), (w, h)) = beside_rect(symmetry, (east_cell - 2, BESIDE_ENTRANCE), (2, height));
+    let half_across = u16::try_from(face_q - 4 * (east_cell - 1)).unwrap();
+    let half_along = u16::try_from(2 * height).unwrap();
+    let (half_width_q, half_height_q) = if symmetry & 1 == 0 {
+        (half_across, half_along)
+    } else {
+        (half_along, half_across)
+    };
+    let contour = sim_map::StructureFootprint {
+        width: u8::try_from(w).unwrap(),
+        height: u8::try_from(h).unwrap(),
+        shape: sim_types::FootprintShape::Box {
+            half_width_q,
+            half_height_q,
+            chamfer_q: 0,
+        },
+    };
+    map.place_structure(EntityId(42_000), (x0, y0), contour)
+        .unwrap();
+    let mut known = vec![false; (side * side) as usize];
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            known[(y * side + x) as usize] = true;
+        }
+    }
+    if let Some((size, row)) = unknown {
+        let ((x, y), _) = beside_rect(symmetry, (BESIDE_WALL - size, row), (size, size));
+        let square = sim_map::StructureFootprint::square(
+            u8::try_from(size).unwrap(),
+            u8::try_from(size).unwrap(),
+        );
+        map.place_structure(EntityId(42_001), (x, y), square)
+            .unwrap();
+    }
+    (map, known)
+}
+
+/// The cases of [`free_vertices_beside_a_wall_stay_points`] that bug B-258 fails (plan
+/// `2026-11-19-partial-knowledge-funnel` Amendment 3, A3.1 kind B): the free end sits in an exact
+/// pinch between two obstacle vertices, every near exit of the clamp lies in the other disc, and
+/// the clamp takes a far exit across an obstacle vertex. Each fails on the base too. When B-258
+/// is fixed the property's assertion that they still fail turns red, and this list is deleted.
+const B258_CASES: [(u8, i64, i32, i32); 3] = [(2, 8, 4, 5), (6, 8, 4, 5), (5, 8, 3, 6)];
+
+/// One case of [`free_vertices_beside_a_wall_stay_points`]: `symmetry`, the radius in eighths of
+/// a cell (3, 5 or 8, the sample radii), the structure's side and row. `None` when the disc does
+/// not fit at the start; else `Err` with the reason when the route falls back, has an illegal
+/// leg or is more than 1.01 times the same request's route on the map without the structure.
+fn beside_case(symmetry: u8, eighths: i64, size: i32, row: i32) -> Option<Result<(), String>> {
+    let eighth = |v: i32| SimScalar::from_raw(i64::from(v) << 29);
+    let point = |p: (i32, i32)| {
+        let (x, y) = beside_symmetry(symmetry, 8, p);
+        SimVec2::new(eighth(x), eighth(y))
+    };
+    let radius = SimScalar::from_raw(eighths << 29);
+    let diameter_q = i32::try_from(eighths).unwrap();
+    let goal = point((8 * BESIDE_WALL - diameter_q, 8 * BESIDE_SIDE - 8));
+    let start = point((8 * BESIDE_WALL - 4 * size, 8 * row + 4 * size));
+    let (map, known) = beside_map(symmetry, diameter_q, Some((size, row)));
+    let request = PathRequestWithVision {
+        known_structures: Some(&known),
+        ..mesh_request(start, goal, radius)
+    };
+    let mut pathfinder = Pathfinder::new(&map);
+    if !pathfinder.segment_is_passable(&map, &request, start, start) {
+        return None;
+    }
+    let route = match pathfinder.find_route_mesh(&map, &request) {
+        Ok(route) => route,
+        Err(error) => return Some(Err(error.to_string())),
+    };
+    if route.fallback {
+        return Some(Err(format!("fallback {route:?}")));
+    }
+    let illegal = route
+        .waypoints
+        .windows(2)
+        .find(|leg| !pathfinder.segment_is_passable(&map, &request, leg[0], leg[1]));
+    if let Some(leg) = illegal {
+        return Some(Err(format!("illegal leg {leg:?} of {route:?}")));
+    }
+    let (free_map, free_known) = beside_map(symmetry, diameter_q, None);
+    let free_request = PathRequestWithVision {
+        known_structures: Some(&free_known),
+        ..request
+    };
+    let reference = Pathfinder::new(&free_map)
+        .find_route_mesh(&free_map, &free_request)
+        .expect("the map without the structure has a route");
+    let bound = reference.total_length.to_f32() * 1.01;
+    if route.total_length.to_f32() > bound {
+        return Some(Err(format!(
+            "{} against the structure-free {}",
+            route.total_length.to_f32(),
+            reference.total_length.to_f32()
+        )));
+    }
+    Some(Ok(()))
+}
+
+/// A2.5 item 5 (B-255): free vertices beside a wall stay points. On the constructed map of
+/// [`beside_map`], in all eight orientations, for every structure side 2 to 4 and every row
+/// it can stand at below the passage, at each sample radius, a disc starting on the unknown
+/// structure where it fits reaches the passage's far end with no fallback, every leg passes
+/// the segment predicate, and the route is at most 1.01 times as long as the same request's on
+/// the map without the structure (D-8 rule 8's oracle bound). Before Amendment 2 the circles of
+/// the structure's free vertices beside the wall and beside the corner's face closed the passage;
+/// before Amendment 3 a clamped point on the circle of the corner the route rounds cut its arc.
+/// The three cases of [`B258_CASES`] are bug B-258's and are asserted to fail still, so none
+/// leaves the property silently.
+#[test]
+fn free_vertices_beside_a_wall_stay_points() {
+    let (mut cases, mut failures, mut b258_passing) = (0, Vec::new(), Vec::new());
+    for symmetry in 0..8 {
+        for radius in ALL_RADII {
+            let eighths = radius.raw() >> 29;
+            for size in 2..=4 {
+                for row in 0..=BESIDE_ENTRANCE - size {
+                    let Some(result) = beside_case(symmetry, eighths, size, row) else {
+                        continue;
+                    };
+                    cases += 1;
+                    let label = format!("symmetry {symmetry}, r {radius}, side {size}, row {row}");
+                    let b258 = B258_CASES.contains(&(symmetry, eighths, size, row));
+                    match (result, b258) {
+                        (Ok(()), true) => b258_passing.push(label),
+                        (Err(reason), false) => failures.push(format!("{label}: {reason}")),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    assert!(cases >= 8 * 3 * 10, "only {cases} cases fit at the start");
+    assert!(
+        failures.is_empty(),
+        "{} of {cases} cases fail:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert!(
+        b258_passing.is_empty(),
+        "B-258's cases pass now; delete B258_CASES and un-ignore \
+         b258_the_clamp_keeps_to_the_near_exit: {b258_passing:?}"
+    );
+}
+
+/// B-258 (plan `2026-11-19-partial-knowledge-funnel` Amendment 3, A3.6): the three cases of
+/// [`B258_CASES`] pass once the clamp keeps to a disc's near exit. Ignored until B-258's own plan
+/// fixes the clamp's far exit.
+#[test]
+#[ignore = "B-258: the clamp takes a disc's far exit at an exact pinch; un-ignored by B-258's plan"]
+fn b258_the_clamp_keeps_to_the_near_exit() {
+    for (symmetry, eighths, size, row) in B258_CASES {
+        let result = beside_case(symmetry, eighths, size, row)
+            .expect("the disc fits at the start of every B-258 case");
+        assert!(
+            result.is_ok(),
+            "symmetry {symmetry}, r {eighths}/8, side {size}, row {row}: {result:?}"
         );
     }
 }
