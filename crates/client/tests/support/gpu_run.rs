@@ -2850,8 +2850,9 @@ impl GpuCommand {
 ///
 /// `timeout` stays an unreaped zombie until step 3, which keeps its PID, and so the group's ID,
 /// from being reused while the group is watched and signalled. When the drain times out, the
-/// group is already empty: the pipe's holder left the group (`setsid`), the harness cannot name
-/// it, and the run fails with the lock released.
+/// group is already empty: the pipe's holder left the group (`setsid`), so it is not killed, and
+/// the run fails with the lock released and an error naming every process that still holds the
+/// pipe ([`pipe_holders`], register B-262).
 ///
 /// # Errors
 /// When the command cannot start, its exit cannot be awaited, the group cannot be signalled, a
@@ -2867,6 +2868,10 @@ pub fn run_to_end(launch: &mut Command) -> std::io::Result<Output> {
         .stderr(Stdio::piped());
     let mut child = launch.spawn()?;
     let group = child.id();
+    let pipes = [
+        child.stdout.as_ref().and_then(pipe_link),
+        child.stderr.as_ref().and_then(pipe_link),
+    ];
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     while !has_exited(group) {
@@ -2886,11 +2891,67 @@ pub fn run_to_end(launch: &mut Command) -> std::io::Result<Output> {
     }
     let status: ExitStatus = child.wait()?;
     let deadline = Instant::now() + Duration::from_secs(OUTPUT_DRAIN_SECS);
+    let [stdout_pipe, stderr_pipe] = pipes;
     Ok(Output {
         status,
-        stdout: received_by(&stdout, deadline)?,
-        stderr: received_by(&stderr, deadline)?,
+        stdout: received_by(&stdout, deadline, stdout_pipe.as_deref())?,
+        stderr: received_by(&stderr, deadline, stderr_pipe.as_deref())?,
     })
+}
+
+/// The `/proc` link text of the pipe `stream` reads, such as `pipe:[123]`, which every process
+/// holding either end of that pipe shows among its descriptors.
+#[cfg(target_os = "linux")]
+fn pipe_link(stream: &impl std::os::fd::AsRawFd) -> Option<String> {
+    std::fs::read_link(format!("/proc/self/fd/{}", stream.as_raw_fd()))
+        .ok()
+        .map(|link| link.to_string_lossy().into_owned())
+}
+
+/// The processes other than this one that hold a descriptor whose `/proc` link text is `link`,
+/// each as `<pid> (<command name>, group <pgid>, session <sid>): <command line>` (register
+/// B-262: the run used to fail without naming the pipe's holder).
+#[cfg(target_os = "linux")]
+pub fn pipe_holders(link: &str) -> Vec<String> {
+    let own = std::process::id();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut holders: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| *pid != own)
+        .filter(|pid| {
+            std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|descriptors| {
+                descriptors.filter_map(Result::ok).any(|descriptor| {
+                    std::fs::read_link(descriptor.path())
+                        .is_ok_and(|target| target.as_os_str() == OsStr::new(link))
+                })
+            })
+        })
+        .map(describe_pipe_holder)
+        .collect();
+    holders.sort();
+    holders
+}
+
+/// `<pid> (<command name>, group <pgid>, session <sid>): <command line>`, from `/proc`.
+#[cfg(target_os = "linux")]
+fn describe_pipe_holder(pid: u32) -> String {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let name = stat
+        .split_once('(')
+        .and_then(|(_, rest)| rest.rsplit_once(')'))
+        .map_or("?", |(name, _)| name);
+    let fields = stat_fields(&stat).unwrap_or_default();
+    let field = |index: usize| fields.get(index).copied().unwrap_or("?");
+    let command_line =
+        std::fs::read(format!("/proc/{pid}/cmdline")).map_or_default(|raw| command_line_text(&raw));
+    format!(
+        "{pid} ({name}, group {}, session {}): {command_line}",
+        field(2),
+        field(3)
+    )
 }
 
 /// Runs `launch` as `Command::output` does: the output once both pipes close. Without `/proc`,
@@ -2931,20 +2992,28 @@ fn drain(
 /// The bytes `receiver`'s reader sends before `deadline`.
 ///
 /// # Errors
-/// [`std::io::ErrorKind::TimedOut`] when the pipe is still open at `deadline`.
+/// [`std::io::ErrorKind::TimedOut`] when the pipe is still open at `deadline`; the message names
+/// every process that still holds `pipe` ([`pipe_holders`]), the pipe's `/proc` link text.
 #[cfg(target_os = "linux")]
 fn received_by(
     receiver: &std::sync::mpsc::Receiver<Vec<u8>>,
     deadline: Instant,
+    pipe: Option<&str>,
 ) -> std::io::Result<Vec<u8>> {
     receiver
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .map_err(|_| {
+            let holders = pipe.map_or_else(Vec::new, pipe_holders);
+            let named = if holders.is_empty() {
+                "no process holds it any longer".to_string()
+            } else {
+                format!("held by {}", holders.join("; "))
+            };
             std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
                 format!(
                     "a process outside the run's process group still held its output \
-                     {OUTPUT_DRAIN_SECS} s after the group was gone"
+                     {OUTPUT_DRAIN_SECS} s after the group was gone ({named})"
                 ),
             )
         })
