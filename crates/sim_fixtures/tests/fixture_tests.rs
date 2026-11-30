@@ -205,7 +205,10 @@ use std::path::PathBuf;
 /// `f7394bb2`; checksum schema 69 -> 70, `side_pref` numbered 70 after `main`'s `WP8d` 69): with the
 /// schema left at 69 and `main`'s bounce chains unhashed, the merged tree reproduces
 /// `14_080_881_444_822_235_362` (native debug). Behaviour: none.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 3_473_756_760_037_533_059;
+/// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 `WP14` (schema 70 gains
+/// `MovementMemory::spilled_from`, an option tag per unit): with it unhashed the tree reproduces
+/// `3_473_756_760_037_533_059`. Behaviour: none at tick 0.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 1_467_594_746_845_474_088;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

@@ -282,6 +282,56 @@ fn verify_four_enemy_spillover() -> TestResult {
     Ok(())
 }
 
+/// The front attack order's target of `id`, when that order is an automatic attack.
+fn acquired_target(world: &SimWorld, id: EntityId) -> Option<EntityId> {
+    match world.entities[&id].order_queue.front() {
+        Some(UnitOrder::AttackTarget {
+            target,
+            origin: AttackOrigin::Acquired,
+        }) => Some(*target),
+        _ => None,
+    }
+}
+
+/// Plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`: an automatic chase the frontier
+/// did not spill follows `StarCraft` II's rule for a target out of reach (the B-9 rule of
+/// `target_acquisition.rs`): when another enemy of the same rank comes closer, still out of reach,
+/// the chaser takes it. Before `D-H7e` the horizon pipeline kept the first target for as long as
+/// the chaser held a frontier slot on it.
+#[test]
+fn an_unspilled_out_of_reach_chase_takes_the_enemy_that_comes_closer() -> TestResult {
+    let mut world = flat_world(48, 0xD7E_2026)?;
+    let melee = find_small_melee(&world)?;
+    make_durable(&mut world, melee, 10_000)?;
+    let chaser = world.spawn_unit(melee, P0, pt(10, 24))?;
+    let first = world.spawn_unit(melee, P1, pt(16, 24))?;
+    issue_cmd(&mut world, P1, vec![first], UnitOrder::HoldPosition);
+    issue_cmd(
+        &mut world,
+        P0,
+        vec![chaser],
+        UnitOrder::AttackMove { target: pt(30, 24) },
+    );
+    step_clean(&mut world, 2);
+    let orders = &world.entities[&chaser].order_queue;
+    assert_eq!(acquired_target(&world, chaser), Some(first), "{orders:?}");
+    assert!(
+        world.entities[&chaser].movement.slot.is_some(),
+        "the frontier holds a slot on the first target"
+    );
+    let at = world.entities[&chaser].position;
+    let second = world.spawn_unit(melee, P1, SimVec2::new(at.x, at.y + SimScalar::from_i32(3)))?;
+    issue_cmd(&mut world, P1, vec![second], UnitOrder::HoldPosition);
+    step_clean(&mut world, 1);
+    assert_eq!(
+        acquired_target(&world, chaser),
+        Some(second),
+        "the closer enemy, out of reach, replaces the first target"
+    );
+    assert_eq!(world.entities[&chaser].movement.spilled_from, None);
+    Ok(())
+}
+
 #[test]
 fn melee_swarm_surrounds_single_and_spills_over_to_open_enemies() -> TestResult {
     // Part A (S01): 16 small melee units surround 1 large enemy across all 4 quadrants.

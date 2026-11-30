@@ -1038,6 +1038,15 @@ impl SimWorld {
         }
     }
 
+    /// Rebuilds the movement phase's tick-start snapshot outside a tick, so a unit test can
+    /// query the frontier against the world as it stands (plan `2026-11-28-unified-crowd-horizon`
+    /// Amendment 7, `WP14`'s red-first tests).
+    #[cfg(test)]
+    pub(crate) fn prepare_movement_snapshot_for_tests(&mut self) {
+        let mut entries = Vec::new();
+        self.prepare_movement_snapshot(&mut entries);
+    }
+
     pub(crate) fn advance_checked_movement(&mut self) {
         // PERFORMANCE RATIONALE:
         // Why: Proposals must not clone an Entity or allocate an ID vector per actor.
@@ -1544,6 +1553,9 @@ impl SimWorld {
                 self.pursuit_band(entry, actor, next_target, chosen_target, pursuit.origin)?
             {
                 proposal.switched_target = Some(chosen_target);
+                // `D-H7e`: automatic targeting will not take the unit back to the full ring it
+                // left while that ring is the enemy it would choose.
+                proposal.memory.spilled_from = Some(*target_id);
                 proposal.drop_route();
                 proposal.memory.progress_best = None;
                 proposal.memory.stalled_ticks = 0;

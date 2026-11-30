@@ -9,8 +9,10 @@
 //!   target centre, filtering outer melee standby rows (`S22`), exempting lower-priority friendly
 //!   bodies for heavy pushers (`S11`), preserving `AttackOrigin::Explicit` focus-fire snipes
 //!   (`S14`), halting queued rear ranks behind full rings (`T1`), and spilling
-//!   `AttackOrigin::Acquired` chases from saturated/occluded vanguard enemies onto adjacent open
-//!   enemies within scan and leash range (`S02`, `S09`, `S20`, `B-192`).
+//!   `AttackOrigin::Acquired` chases from saturated vanguard enemies onto adjacent open enemies
+//!   within scan and leash range (`S02`, `S09`, `S20`, `B-192`), under the commitment rule of
+//!   Amendment 7 (`D-H7a`, `D-H7b`; see `commits_to_current_target` and
+//!   `spill_candidate_replaces`).
 //!
 //! # How it fits
 //! [`SimWorld::prepare_pursuit`] invokes [`SimWorld::frontier_aim`] once per out-of-range chase
@@ -23,7 +25,8 @@
 //!   `SimAngle` binary units, and arc complements use stack-backed [`FreeArcList`].
 //! - `AttackOrigin::Explicit` never alters its target identity under any occlusion state.
 //! - `AttackOrigin::Acquired` only switches to visible, weapon-valid enemies of at least equal
-//!   `(threat, attack_target_priority, primary)` rank within `AcquireLeashRadius`.
+//!   `(threat, attack_target_priority, primary)` rank within `AcquireLeashRadius`, only while its
+//!   current target's ring has no admissible open angle, and only to an enemy whose ring has one.
 
 use super::concave::{
     blocking_interval, slot_point, wrap_binary_angle, ArcInterval, FreeArcList, FULL_TURN,
@@ -1028,23 +1031,30 @@ fn evaluate_target_frontier(
     standby_target_eval(query, spec, bearing, hyst)
 }
 
-/// Upper bound on centre distance for any spillover enemy that can beat `best_open_raw`.
-fn spillover_dist_cap(
-    best_open_raw: Option<i128>,
-    cur_r_eng: SimScalar,
-) -> Result<Option<SimScalar>, MovementMathError> {
-    let Some(b_raw) = best_open_raw else {
-        return Ok(None);
-    };
-    let clamped = b_raw.clamp(0, i128::from(i64::MAX / 4));
-    let raw_i64 = i64::try_from(clamped).map_err(|_| MovementMathError::Unrepresentable)?;
-    let s_pos = SimScalar::from_raw(raw_i64);
-    Ok(Some(
-        (s_pos.saturating_add(SimScalar::ONE / 4)) * SimScalar::from_i32(5)
-            / SimScalar::from_i32(3)
-            + cur_r_eng
-            + SimScalar::from_i32(5),
-    ))
+/// Whether a pursuer keeps its current target without evaluating any spill-over candidate
+/// (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7a`).
+///
+/// SC2 keeps an automatically chosen target "until it ceases being a valid target …,
+/// leaves the weapon range or a higher-priority target enters the weapon range" (Liquipedia,
+/// *Automatic Targeting*, quoted in `docs/evidence/2026-11-05-sc2-deviation-fixes.md` §4.1), and
+/// Phase 4's B-9 rule implements that. Horizon's spill-over (B-192's fix) is a recorded deviation
+/// that lets an `Acquired` chaser leave a target whose engagement ring is full; this rule narrows
+/// it to exactly that case. An `Explicit` order never spills (`S14`), and an `Acquired` chaser
+/// keeps its target while `current`, the frontier's evaluation of that target, found an
+/// admissible open angle on its ring ([`EvalKind::Open`]), however another enemy would score.
+const fn commits_to_current_target(origin: AttackOrigin, current: EvaluatedTarget) -> bool {
+    matches!(origin, AttackOrigin::Explicit) || current.is_open()
+}
+
+/// Whether the spill-over candidate `cand` replaces `best`, the evaluation chosen so far, which
+/// starts as the current target's own (`Standby`) evaluation (plan
+/// `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7b`).
+///
+/// Only a candidate whose ring has an admissible open angle replaces anything: a full ring never
+/// replaces a full ring, so a queued unit is not moved between two saturated targets by their
+/// standby scores. Among open candidates the lower score wins, ties broken by the lower id.
+fn spill_candidate_replaces(best: EvaluatedTarget, cand: EvaluatedTarget) -> bool {
+    cand.is_open() && (!best.is_open() || (cand.score_raw, cand.id) < (best.score_raw, best.id))
 }
 
 impl SimWorld {
@@ -1392,13 +1402,12 @@ impl SimWorld {
     /// `query` under `MovementPipeline::Horizon`.
     // PERFORMANCE RATIONALE:
     // Why: Querying `spatial_hash` and building `TargetSpec`s for up to 7 spillover enemies on
-    //      every approaching unit wasted >70% of `frontier_aim` time when `current_target` was
-    //      already the nearest enemy with a completely open, unoccluded direct approach.
-    // What: Evaluate `current_target` first; return `Straight` immediately for `Explicit` orders
-    //      or when `kept_slot.is_none()` and `current_target` is open and unoccluded, and prune
-    //      any farther spillover candidate whose pure distance lower bound cannot beat `best`.
-    // Trade-off: None — Phase 4 already picked the Euclidean-nearest top-rank enemy when
-    //      `kept_slot.is_none()`, so `-0.45` stickiness beats `-0.125` max side bonus everywhere.
+    //      every approaching unit wasted >70% of `frontier_aim` time.
+    // What: Evaluate `current_target` first and return at once when the commitment rule
+    //      (`commits_to_current_target`, `D-H7a`) keeps it; once a spill-over candidate is open,
+    //      skip any farther candidate whose pure distance lower bound cannot beat it.
+    // Trade-off: None — the early return is the rule itself, not a shortcut of it, and the
+    //      lower bound omits only non-negative score terms, so the chosen target is exact.
     pub(crate) fn frontier_aim(
         &mut self,
         query: FrontierQuery,
@@ -1428,23 +1437,13 @@ impl SimWorld {
                 return Err(fault(err));
             }
         };
-        let unbeatable_open =
-            best.is_open() && best.score_raw <= i128::from((-SimScalar::ONE / 8).raw());
-        if query.origin == AttackOrigin::Explicit
-            || unbeatable_open
-            || (query.kept_slot.is_none() && best.is_unoccluded_direct())
-        {
+        if commits_to_current_target(query.origin, best) {
             self.movement.ring_intervals = intervals;
             self.movement.arc_scratch = arc_scratch;
             return Ok(Self::finish_frontier_aim(query.current_target, best));
         }
 
-        let spill_res = self.collect_spillover_specs(
-            &query,
-            &cur_spec,
-            cur_rank,
-            best.is_open().then_some(best.score_raw),
-        );
+        let spill_res = self.collect_spillover_specs(&query, &cur_spec, cur_rank);
         let (spill_specs, spill_len) = match spill_res {
             Ok(pair) => pair,
             Err(inv) => {
@@ -1471,12 +1470,7 @@ impl SimWorld {
             }
             match self.eval_single_frontier_target(&query, spec, &mut intervals, &mut arc_scratch) {
                 Ok(cand) => {
-                    let better = if cand.is_open() == best.is_open() {
-                        (cand.score_raw, cand.id) < (best.score_raw, best.id)
-                    } else {
-                        cand.is_open()
-                    };
-                    if better {
+                    if spill_candidate_replaces(best, cand) {
                         best = cand;
                     }
                 }
@@ -1586,7 +1580,6 @@ impl SimWorld {
         query: &FrontierQuery,
         cur_spec: &TargetSpec,
         cur_rank: TargetRank,
-        best_open_raw: Option<i128>,
     ) -> Result<([TargetSpec; FRONTIER_MAX_CANDIDATES], usize), MovementInvariant> {
         let mut out = [TargetSpec::default(); FRONTIER_MAX_CANDIDATES];
         let Some(actor) = self.entities.get(&query.entry.id) else {
@@ -1600,20 +1593,11 @@ impl SimWorld {
                 source,
             }
         })?;
-        let max_cand_dist =
-            spillover_dist_cap(best_open_raw, cur_spec.r_eng).map_err(|source| {
-                MovementInvariant::Arithmetic {
-                    entity: query.entry.id,
-                    operation: "frontier spillover cap",
-                    source,
-                }
-            })?;
-        let raw_span = query
+        let scan_span = query
             .entry
             .scan_range
             .max(cur_dist)
             .saturating_add(SimScalar::from_i32(4));
-        let scan_span = max_cand_dist.map_or(raw_span, |cap| raw_span.min(cap));
         let mut nearby_ids = std::mem::take(&mut self.movement.frontier_ids);
         self.spatial_hash
             .query_radius_unordered(query.position, scan_span, &mut nearby_ids);
@@ -1636,11 +1620,6 @@ impl SimWorld {
                 continue;
             }
             let cand_pos = self.tick_start_position(cand_id);
-            if let Some(cap_d) = max_cand_dist {
-                if !within_distance(query.position, cand_pos, i128::from(cap_d.raw()) + 1) {
-                    continue;
-                }
-            }
             if !self.is_spillover_visible(query.owner, cand_ent, cand_pos) {
                 continue;
             }
@@ -1881,6 +1860,124 @@ mod tests {
         )?;
         assert!(free_heavy.contains_angle(SimAngle::DEG_90));
         assert_eq!(free_heavy.total_free_units(), FULL_TURN);
+        Ok(())
+    }
+
+    /// An evaluation of `id` for the decision-rule tests: open or standby, with `score` world
+    /// units as its score.
+    fn evaluated(id: u32, open: bool, score: i32) -> EvaluatedTarget {
+        EvaluatedTarget {
+            id: EntityId(id),
+            aim_point: SimVec2::ZERO,
+            ring_point: SimVec2::ZERO,
+            kind: if open {
+                EvalKind::Open {
+                    straight: false,
+                    unoccluded_direct: false,
+                }
+            } else {
+                EvalKind::Standby {
+                    straight: false,
+                    stand_now: true,
+                }
+            },
+            score_raw: i128::from(SimScalar::from_i32(score).raw()),
+        }
+    }
+
+    /// `D-H7a` (Amendment 7): an `Acquired` chaser commits to a current target whose ring is
+    /// open, whatever its score; it looks at spill-over candidates only when the current target
+    /// evaluates to `Standby`. An `Explicit` order always commits (`S14`).
+    #[test]
+    fn the_commitment_rule_keeps_an_open_target_and_spills_only_from_a_full_ring() {
+        let open_far = evaluated(7, true, 40);
+        let full = evaluated(7, false, 2);
+        assert!(commits_to_current_target(AttackOrigin::Acquired, open_far));
+        assert!(!commits_to_current_target(AttackOrigin::Acquired, full));
+        assert!(commits_to_current_target(AttackOrigin::Explicit, full));
+        assert!(commits_to_current_target(AttackOrigin::Explicit, open_far));
+    }
+
+    /// `D-H7b` (Amendment 7): a full ring never replaces a full ring, however much lower its
+    /// standby score; an open candidate replaces a full current target; among open candidates
+    /// the lower score wins, ties to the lower id.
+    #[test]
+    fn a_spill_candidate_replaces_only_with_an_open_ring() {
+        let current_full = evaluated(7, false, 60);
+        assert!(!spill_candidate_replaces(
+            current_full,
+            evaluated(3, false, 1)
+        ));
+        assert!(spill_candidate_replaces(
+            current_full,
+            evaluated(9, true, 80)
+        ));
+        let open_best = evaluated(9, true, 5);
+        assert!(spill_candidate_replaces(open_best, evaluated(4, true, 3)));
+        assert!(!spill_candidate_replaces(open_best, evaluated(4, true, 7)));
+        assert!(spill_candidate_replaces(open_best, evaluated(4, true, 5)));
+        assert!(!spill_candidate_replaces(open_best, evaluated(11, true, 5)));
+        assert!(!spill_candidate_replaces(
+            open_best,
+            evaluated(4, false, -9)
+        ));
+    }
+
+    /// `D-H7a` red-first test (i): an `Acquired` chaser whose current target, ten units away, has
+    /// an open ring keeps it although a second enemy four units away scores lower by far more than
+    /// the stickiness and kept-slot bonuses together. On `3cc363b0` the chaser, holding a kept
+    /// slot (so the early return did not apply), switched to the nearer enemy.
+    #[test]
+    fn an_acquired_chaser_keeps_an_open_target_against_a_nearer_open_enemy(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use sim_types::{MoverType, Tick, TickBundle};
+        let map = sim_map::GameMap::new(
+            48,
+            48,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )?;
+        let mut world = crate::test_support::world(map, 0xD7A_2026);
+        let melee_kind = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.mover_type == MoverType::Ground
+                    && a.max_speed > SimScalar::ZERO
+                    && a.weapon_against(MoverType::Ground, None)
+                        .is_some_and(|w| w.melee)
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("melee ground archetype")?;
+        let chaser = world.spawn_unit(melee_kind, PlayerId(0), pt(10, 1, 24, 1))?;
+        let far = world.spawn_unit(melee_kind, PlayerId(1), pt(20, 1, 24, 1))?;
+        let near = world.spawn_unit(melee_kind, PlayerId(1), pt(10, 1, 28, 1))?;
+        world.step(&TickBundle {
+            tick: Tick(0),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+        world.prepare_movement_snapshot_for_tests();
+        let entry = world.motion_entry(chaser)?;
+        let position = world.tick_start_position(chaser);
+        let query = FrontierQuery {
+            entry,
+            owner: PlayerId(0),
+            position,
+            current_target: far,
+            origin: AttackOrigin::Acquired,
+            leash: None,
+            kept_slot: Some((far, position)),
+            prev_velocity: SimVec2::ZERO,
+            side_pref: 0,
+        };
+        let aim = world.frontier_aim(query)?;
+        let target = match aim {
+            FrontierAim::Straight { target, .. }
+            | FrontierAim::Gap { target, .. }
+            | FrontierAim::Stand { target } => target,
+        };
+        assert_eq!(target, far, "kept the open target, not {near:?}");
         Ok(())
     }
 
