@@ -5,8 +5,9 @@
 //! test targets and reads their executables from Cargo's JSON messages ([`build_targets`]); runs
 //! those executables on the lanes of a [`Scheduler`] the way `cargo test` starts them
 //! ([`run_targets`]), measuring wall and CPU time and each process tree's memory peak, killing a
-//! tree past its time limit or on a stop request (plan 2026-11-11-faster-gates §3); and judges a
-//! failed target's immediate rerun ([`mark_flakes`]).
+//! tree past its time limit or on a stop request (plan 2026-11-11-faster-gates §3); prints why a
+//! failed target failed before its immediate rerun ([`first_failure_report`]), and judges that
+//! rerun ([`mark_flakes`]).
 //!
 //! # How it fits
 //! `runner.rs` decides what to run per tier; this module is the only place that spawns Cargo or
@@ -338,6 +339,48 @@ pub fn failed_tests(log: &str) -> Vec<String> {
     names.sort();
     names.dedup();
     names
+}
+
+/// Most lines [`failure_excerpt`] keeps. A GPU parent's panic carries the child's last 30 lines
+/// (`crates/client/tests/support/gpu_run.rs`), so this keeps three such failures whole.
+pub const FAILURE_EXCERPT_LINES: usize = 120;
+
+/// Why a libtest log failed, short enough for the gate's own output (register B-262: a flaky
+/// target's log stays on the runner, so its panic text was lost on CI).
+///
+/// Libtest's `failures:` section, which holds each failing test's output and panic message,
+/// with each `stack backtrace:` block cut to one line naming its length; when the log has no
+/// such section (the executable crashed or was killed), its last lines. At most `max_lines`
+/// lines; a longer excerpt ends with a line saying how many were left out.
+#[must_use]
+pub fn failure_excerpt(log: &str, max_lines: usize) -> String {
+    let lines: Vec<&str> = log.lines().collect();
+    let Some(start) = lines.iter().position(|line| *line == "failures:") else {
+        let from = lines.len().saturating_sub(max_lines);
+        return lines[from..].join("\n");
+    };
+    let mut kept: Vec<String> = Vec::new();
+    let mut rest = lines[start..].iter().peekable();
+    while let Some(line) = rest.next() {
+        if *line == "stack backtrace:" {
+            let mut frames = 0_usize;
+            while rest
+                .next_if(|frame| frame.starts_with(' ') && !frame.trim().is_empty())
+                .is_some()
+            {
+                frames += 1;
+            }
+            kept.push(format!("stack backtrace: {frames} line(s), in the log"));
+        } else {
+            kept.push((*line).to_string());
+        }
+    }
+    if kept.len() > max_lines {
+        let left_out = kept.len() - max_lines;
+        kept.truncate(max_lines);
+        kept.push(format!("[{left_out} more line(s) in the log]"));
+    }
+    kept.join("\n")
 }
 
 /// The arguments a test executable gets: `--test-threads=<n>` when the catalog caps the job,
@@ -808,6 +851,12 @@ pub fn rerun_alone(
         path: rerun_dir.clone(),
         source,
     })?;
+    for result in results
+        .iter()
+        .filter(|result| failed.iter().any(|job| job.target == result.target))
+    {
+        println!("{}", first_failure_report(result));
+    }
     println!(
         "rerunning {} failed target(s) once, alone, to tell a flake from a failure",
         failed.len()
@@ -824,6 +873,28 @@ pub fn rerun_alone(
         &rerun,
         Scheduler::new(1, failed, MemoryLimits::UNLIMITED),
     )))
+}
+
+/// What [`rerun_alone`] prints of a failed target before its rerun: its log's path and
+/// [`failure_excerpt`] of it, each line indented under a `|`. A green rerun or a green repeat of
+/// a `full` run keeps the log on the machine only (CI uploads logs of red jobs), so this is
+/// what is left of a flake on CI.
+#[must_use]
+pub fn first_failure_report(result: &TargetResult) -> String {
+    let excerpt = match std::fs::read(&result.log) {
+        Ok(bytes) => failure_excerpt(&String::from_utf8_lossy(&bytes), FAILURE_EXCERPT_LINES),
+        Err(error) => format!("the log cannot be read: {error}"),
+    };
+    let mut out = format!(
+        "{} {} on its first run ({}); its failure:",
+        result.target,
+        result.outcome.verdict(),
+        result.log.display()
+    );
+    for line in excerpt.lines() {
+        let _ = write!(out, "\n    | {line}");
+    }
+    out
 }
 
 /// How often the sampler scans `/proc` (plan §3.3).
@@ -935,6 +1006,93 @@ mod tests {
     fn failed_test_names_are_read_from_the_log() {
         let log = "running 3 tests\ntest a::b ... ok\ntest a::c ... FAILED\ntest d ... FAILED\n\nfailures:\n    a::c\n";
         assert_eq!(failed_tests(log), ["a::c", "d"]);
+    }
+
+    /// A GPU parent's failure as libtest prints it under `RUST_BACKTRACE=1`.
+    const GPU_PARENT_FAILURE: &str = "running 2 tests
+test parent ... FAILED
+test other ... ok
+
+failures:
+
+---- parent stdout ----
+thread 'parent' panicked at crates/client/tests/x.rs:9:5:
+attack snapshot: child exited with 101
+Last output:
+child line
+stack backtrace:
+   0: rust_begin_unwind
+             at /rustc/library/std/src/panicking.rs:665:5
+   1: x::parent
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    parent
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 57.70s
+";
+
+    #[test]
+    fn the_excerpt_keeps_the_panic_and_cuts_the_backtrace_to_one_line() {
+        let excerpt = failure_excerpt(GPU_PARENT_FAILURE, FAILURE_EXCERPT_LINES);
+        assert!(excerpt.starts_with("failures:\n"), "{excerpt}");
+        assert!(
+            excerpt.contains("attack snapshot: child exited with 101\nLast output:\nchild line")
+        );
+        assert!(excerpt.contains("stack backtrace: 3 line(s), in the log\nnote: Some details"));
+        assert!(!excerpt.contains("rust_begin_unwind"), "{excerpt}");
+        assert!(excerpt.ends_with("finished in 57.70s"), "{excerpt}");
+        assert!(!excerpt.contains("test other ... ok"), "{excerpt}");
+    }
+
+    #[test]
+    fn a_long_excerpt_is_capped_and_says_what_it_left_out() {
+        let excerpt = failure_excerpt(GPU_PARENT_FAILURE, 3);
+        assert_eq!(
+            excerpt,
+            "failures:\n\n---- parent stdout ----\n[12 more line(s) in the log]"
+        );
+    }
+
+    #[test]
+    fn a_log_without_a_failures_section_gives_its_last_lines() {
+        let log = "running 1 test\nsetting up\nSegmentation fault (core dumped)\n";
+        assert_eq!(
+            failure_excerpt(log, 2),
+            "setting up\nSegmentation fault (core dumped)"
+        );
+        assert_eq!(failure_excerpt("", 5), "");
+    }
+
+    #[test]
+    fn the_first_failure_report_names_the_log_and_quotes_its_failure() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut failed = result(
+            "wobbly",
+            Outcome::Failed {
+                tests: vec!["parent".to_string()],
+            },
+        );
+        failed.log = directory.path().join("core__wobbly.log");
+        std::fs::write(&failed.log, GPU_PARENT_FAILURE)?;
+        let report = first_failure_report(&failed);
+        let mut lines = report.lines();
+        assert_eq!(
+            lines.next(),
+            Some(
+                format!(
+                    "core/wobbly FAIL on its first run ({}); its failure:",
+                    failed.log.display()
+                )
+                .as_str()
+            )
+        );
+        assert!(lines.all(|line| line.starts_with("    | ")), "{report}");
+        assert!(report.contains("    | attack snapshot: child exited with 101"));
+        failed.log = directory.path().join("missing.log");
+        assert!(first_failure_report(&failed).contains("the log cannot be read"));
+        Ok(())
     }
 
     fn result(target: &str, outcome: Outcome) -> TargetResult {

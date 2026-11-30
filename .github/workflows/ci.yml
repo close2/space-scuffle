@@ -206,11 +206,24 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # A full run red only by flakes repeats once (blueprint §3.5), and a green repeat leaves the
+      # job green, so the flake's first log stayed on the runner and its panic was lost (register
+      # B-262). The gate now prints each failed target's failure before its rerun; this step also
+      # marks the run so the next one uploads the logs.
+      - name: Find a full run repeated for flakes
+        id: flakes
+        if: always()
+        run: |
+          if grep -q '^full: red only by flaky target' "$RUNNER_TEMP/cargo-gate.log" 2>/dev/null; then
+            echo "repeated=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # Also when the job is cancelled at its time limit: a full run red only by a flake repeats once
       # (blueprint §3.5), and the 150-minute limit used to cancel the repeat, which lost the logs
       # of the flake (register B-129). The repeat logs under repeat/, beside the first attempt.
-      - name: Upload the gate's logs of a red or cancelled run
-        if: failure() || cancelled()
+      # And when a green repeat followed flakes (B-262).
+      - name: Upload the gate's logs of a red, cancelled or flaky run
+        if: failure() || cancelled() || steps.flakes.outputs.repeated == 'true'
         uses: actions/upload-artifact@v4
         with:
           # One artifact per shard: artifact names are unique within a run.
