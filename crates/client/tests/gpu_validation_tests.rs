@@ -2336,6 +2336,37 @@ fn a_leftover_group_member_cannot_hold_the_output() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
+/// Register B-262, on Linux: a process that left the run's group (`setsid`) and still holds the
+/// output pipes fails the run after [`gpu_run::OUTPUT_DRAIN_SECS`], and the error names it, its
+/// group and its session, so a failure on a shared machine or CI says what held the output.
+#[test]
+fn a_pipe_holder_outside_the_group_is_named() -> Result<(), Box<dyn std::error::Error>> {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "/usr/bin/setsid /bin/sleep 60 & exit 0"]);
+    let error = match gpu_run::run_to_end(&mut command) {
+        Ok(output) => return Err(format!("the run returned {output:?}").into()),
+        Err(error) => error,
+    };
+    let message = error.to_string();
+    let holder = message
+        .split_once("held by ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|pid| pid.parse::<u32>().ok());
+    if let Some(pid) = holder {
+        // Clean up before asserting, so a failed assertion leaves nothing running.
+        Command::new("kill").arg(pid.to_string()).status()?;
+    }
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{message}");
+    let pid = holder.ok_or_else(|| format!("the error names no holder: {message}"))?;
+    assert!(
+        message.contains(&format!(
+            "held by {pid} (sleep, group {pid}, session {pid}): /bin/sleep 60"
+        )),
+        "{message}"
+    );
+    Ok(())
+}
+
 /// Re-review item 1, on Linux: a group member that finishes on its own within
 /// [`gpu_run::GROUP_EXIT_GRACE`] after the leader exits (as Xvfb does after `xvfb-run`'s
 /// `SIGTERM`, removing its lock file and socket) is not killed, and the run ends when it does.
