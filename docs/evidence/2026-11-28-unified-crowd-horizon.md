@@ -396,3 +396,9 @@ deviation and the re-picks that follow it; `Solver` has no spill-over.
 - **Switches: a sanctioned consequence of B-192's deviation.** The excess over `Solver` is the full-ring spill-over
   and the B-9 re-picks after it; `Solver` has no spill-over. The bar is now H14e's per-battle figures (battle 27:
   190.5 per run). A WP18 guard classifies every switch to a non-nearest enemy as a spill or a B-9 re-pick.
+
+### 10.6 `WP15`: car-following from the full-ring stand (D-H7c), measured and reverted
+
+Harness seeds 1–1,000. `corridor`: attackers in their slot S 1,636, WP14 1,366, D-H7c 1,437 of 1,803; stuck-with-room
+unit-ticks 2,502 / 921,696 / 505,593; T1 under D-H7c fails on 2 reversals (S's upper bound 0.00). `deep-queue`:
+3,525 / 3,290 / 3,291 of 3,809; stuck-with-room 21,968 / 1,373,316 / 1,360,360. S-H4: reverted, B-266 filed.

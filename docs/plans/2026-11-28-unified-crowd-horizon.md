@@ -1268,3 +1268,37 @@ details below them are the implementation agent's.
   Zergling switches per run are capped at H14e's figures (26: 126.7; 27: 190.5; 28: 1,012.5; 29: 1,220.2). A
   classifier checks that every switch to a non-nearest enemy is a full-ring spill or a B-9 re-pick.
 - **B-265** (`DESIGN.md` §4) is the unlocated part of battle 27's residual.
+
+### 11.14 As built: `WP15` to `WP19` (2026-11-30, implementation agent)
+
+#### `WP15` — queue completion: stopped under S-H4
+
+- **D-H7c built and measured, then reverted** (diff kept as `~/scratch/horizon-fix/wp15-dh7c-reverted.diff`). The
+  build added `FrontierAim::Queue`: a ranged chaser whose target's ring is full steps along its approach line no
+  further than where its disc would touch the next body ahead, less a 2⁻²⁰ slack. The step was taken as an exact
+  snap under the disc probe and the hull gate.
+- **Harness seeds 1–1,000:**
+
+  | Family | Arm | Attackers in their slot | Stuck-with-room unit-ticks | Give-ups | T1 (M1 / M1-hi) |
+  |---|---|---|---|---|---|
+  | `corridor` | S | 1,636 | 2,502 | 20 | 0.00 / 0.00 (upper 0.00) |
+  | `corridor` | WP14 | 1,366 | 921,696 | 90 | 0.00 / 0.00 |
+  | `corridor` | D-H7c | 1,437 | 505,593 | 90 | **> 0** (2 reversals in 2 scenes) |
+  | `deep-queue` | S | 3,525 | 21,968 | 142 | 68.83 / 1.66 |
+  | `deep-queue` | WP14 | 3,290 | 1,373,316 | 167 | 0.02 / 0.00 |
+  | `deep-queue` | D-H7c | 3,291 | 1,360,360 | 150 | 0.02 / 0.01 |
+
+- **Verdict.** Neither completion bar is met, and `corridor`'s T1 fails, so S-H4 applies: `3cc363b0`'s stand is kept
+  and the loss is recorded as **B-266** (the amendment's B-263 was taken). `deep-queue`'s stuck-with-room ticks barely
+  move, so most stalled units there do not stand through the full-ring path the review located. The rest of the cause
+  is not located, and finding it would be a new mechanism, beyond this package.
+- **Owner question, drafted for the orchestrator (Q0161, the next free number):**
+  > **Q0161: Under the shipped Horizon, ranged units in single-file queues stall out of range (B-266). Accept it
+  > until a separate package locates the cause, or hold Horizon's shipping for it?**
+  > - Blocking: no. Default until answered: **(a)**.
+  > - (a) Ship with B-266 open; a later package traces the stalls that are not full-ring stands.
+  > - (b) Hold the switch of the shipped pipeline until `corridor` and `deep-queue` reach `Solver`'s completion.
+  > - (c) Something else.
+  > - Background: `corridor` 1,366 / `Solver` 1,636 of 1,803; `deep-queue` 3,290 / 3,525 of 3,809 (seeds 1–1,000);
+  >   charter §8 counts units stalling instead of engaging reachable targets as a bug, so it is not a deviation
+  >   without the owner.
