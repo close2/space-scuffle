@@ -25,7 +25,7 @@ use asset_baker::{
     bake_framed_action_videos, BakeFraming, BakerError, FrameSpec, FramedBake, MediaStyle,
 };
 use common::cli::{baker, baker_with_assets, shipped_assets, shipped_catalog, text};
-use common::style_text::with_section_overrides;
+use common::style_text::{with_opaque_clips, with_section_overrides};
 use image::RgbaImage;
 use sim_types::enums::{AnimState, ShapeKind};
 use std::path::{Path, PathBuf};
@@ -73,9 +73,12 @@ fn edge_column_clip(dir: &Path, name: &str, width: u32, height: u32) -> PathBuf 
     output
 }
 
-/// Runs `bake-unit-videos` for `slug` with `clip` as its Idle clip and returns the atlas.
+/// Runs `bake-unit-videos` for `slug` with `clip` as its Idle clip and returns the atlas. The
+/// fixture clip is not shot on the matte key, so the bundle declares `slug` `Opaque` (matte
+/// v2's `per_clip`): these tests are about framing, which an opaque bake keeps as it was.
 fn bake_idle(slug: &str, clip: &Path, videos: &Path, textures: &Path) -> RgbaImage {
-    let output = baker()
+    let bundle = bundle_with_style(|style| with_opaque_clips(&style, &[slug]));
+    let output = baker_with_assets(bundle.path())
         .args(["bake-unit-videos", "--unit", slug, "--idle"])
         .arg(clip)
         .arg("--videos-dir")
@@ -365,9 +368,8 @@ fn a_unit_keeps_the_centre_crop_and_records_it() {
 #[test]
 fn an_override_in_data_letterboxes_one_unit() {
     let slug = unit_slug();
-    let bundle = bundle_with_style(with_overrides(format!(
-        "{{\"{slug}\": Letterbox(feather_permille: 0)}}"
-    )));
+    let letterbox = with_overrides(format!("{{\"{slug}\": Letterbox(feather_permille: 0)}}"));
+    let bundle = bundle_with_style(|style| with_opaque_clips(&letterbox(style), &[&slug]));
     let root = tempfile::tempdir().unwrap();
     let videos = root.path().join("videos");
     std::fs::create_dir_all(&videos).unwrap();
