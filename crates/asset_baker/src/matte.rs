@@ -499,7 +499,7 @@ mod tests {
         (frame, border)
     }
 
-    /// U-8: exact recovery at the rim. A frame with an interior of foreground F, a one-pixel rim
+    /// U-8 (A3.7's colour bound): exact recovery at the rim. A frame with an interior of foreground F, a one-pixel rim
     /// of the encoded mix `αF + (1 − α)K` and the key beyond, for U-3's seven foregrounds and 21
     /// fractions: every rim pixel is fitted; above the snap `|α − α_true| ≤ 1` step and F is
     /// within 2/255 per channel; below the snap α = 0; above `1 − s` α = 255
@@ -542,7 +542,14 @@ mod tests {
                             worst = (error, colour, at.clone());
                         }
                         assert!(error <= 1.0, "alpha off by {error}: {at}");
-                        assert!(colour <= 2, "colour off by {colour}: {at}");
+                        // A3.7: the unmix divides the observed colour's rounding (½ level) and
+                        // the alpha bound (1 step) by α, plus the final rounding.
+                        for c in 0..3 {
+                            let offset = (f32::from(foreground[c]) - f32::from(key[c])).abs();
+                            let bound = (0.5 * 255.0 + offset) / f32::from(alpha) + 0.5;
+                            let off = f32::from(pixel[c].abs_diff(foreground[c]));
+                            assert!(off <= bound, "colour off by {off} > {bound}: {at}");
+                        }
                     }
                 }
             }
@@ -765,10 +772,13 @@ mod tests {
         (c[1] * k[1] + c[2] * k[2]) / norm
     }
 
-    /// U-7: a rim pixel tinted toward the key loses tint, a red pixel 0.2 from the key keeps its
-    /// colour within 1/255, and a tinted pixel 4 px inside the unit is unchanged.
+    /// U-7 as Amendment 3 restates it (A3.6): a rim pixel tinted toward the key loses tint;
+    /// (a) a red pixel 0.2 from the key on the rim of a red part wide enough for donors of its
+    /// own colour keeps its colour within 1/255; (b) a lone red pixel on a grey rim, with no
+    /// donor of its colour, is limited to the key-ward chroma of its window's donors (grey);
+    /// (c) a tinted pixel 4 px inside the unit is unchanged.
     #[test]
-    fn u7_despill_acts_only_on_the_rim_and_only_near_the_key() {
+    fn u7_despill_acts_only_on_the_rim_and_is_limited_by_the_donors() {
         let spec = test_spec();
         let key = spec.key.srgb;
         let grey = [128, 128, 128];
@@ -785,6 +795,7 @@ mod tests {
         fill(&mut frame, (20, 48), (1, 1), tinted);
         fill(&mut frame, (20, 30), (1, 1), red);
         fill(&mut frame, (24, 60), (1, 1), tinted);
+        fill(&mut frame, (60, 30), (16, 10), red);
         let keyed = key_clip(&[frame], &spec.key, &spec, "u7").expect("keys");
         let out = &keyed.frames[0];
 
@@ -796,10 +807,20 @@ mod tests {
             "{rim_rgb:?} keeps the tint of {tinted:?}"
         );
 
-        let kept = out.get_pixel(20, 30);
-        for c in 0..3 {
-            assert!(kept[c].abs_diff(red[c]) <= 1, "{kept:?} vs {red:?}");
+        for (x, y) in [(75, 30), (75, 35), (70, 30)] {
+            let kept = out.get_pixel(x, y);
+            for c in 0..3 {
+                assert!(
+                    kept[c].abs_diff(red[c]) <= 1,
+                    "({x}, {y}): {kept:?} vs {red:?}"
+                );
+            }
         }
+        let lone = out.get_pixel(20, 30);
+        assert!(
+            along_key([lone[0], lone[1], lone[2]], key) <= along_key(grey, key) + 0.01,
+            "the lone red pixel is limited to grey's key-ward chroma: {lone:?}"
+        );
         assert_eq!(
             *out.get_pixel(24, 60),
             rgba(tinted),
