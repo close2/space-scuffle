@@ -31,7 +31,8 @@ use crate::canonical_decode::colour::{linear_to_srgb, srgb_to_linear};
 use crate::manifest::SliceKey;
 use crate::matte_check::{
     check_state, load_atlas, load_keyed_state, reference_key, survey, CheckError, FrameCheck,
-    KeyedState, StateCheck, StateSource, Survey, T2_MIN_INTERIOR_OPAQUE_SHARE,
+    KeyedState, StateCheck, StateSource, Survey, T11_KEYWARD_TOLERANCE,
+    T2_MIN_INTERIOR_OPAQUE_SHARE,
 };
 use crate::matte_reference::ReferenceFrame;
 use crate::prompts::MediaStyle;
@@ -402,6 +403,15 @@ fn state_line(check: &StateCheck) -> String {
     let edge: u64 = frames.iter().map(|f| f.edge_unit_not_opaque_px).sum();
     let dark: u64 = frames.iter().map(|f| f.dark_interior_not_opaque_px).sum();
     let kept: u64 = frames.iter().map(|f| f.far_background_visible_px).sum();
+    let rim_over: u64 = frames.iter().map(|f| f.rim_over_px).sum();
+    let rim_unbounded: u64 = frames.iter().map(|f| f.rim_unbounded_px).sum();
+    let rim_worst = frames
+        .iter()
+        .filter_map(|f| f.rim_worst_excess)
+        .fold(None, |worst: Option<f32>, e| {
+            Some(worst.map_or(e, |w| w.max(e)))
+        });
+    let rim_worst = rim_worst.map_or_else(|| "-".to_string(), |w| format!("{w:.4}"));
     let findings = check.findings();
     let verdict = if findings.is_empty() {
         "pass".to_string()
@@ -411,7 +421,9 @@ fn state_line(check: &StateCheck) -> String {
     format!(
         "{} {}: T-2 {least_share:.4} (bound {T2_MIN_INTERIOR_OPAQUE_SHARE}), T-5 {worst_mean:.4} / \
          {least_alpha:?}, T-3 {hole:?} px, T-4 {edge}+{dark} px, T-6 {kept} px, T-7 {} of {} \
-         steady px over {:.2} steps, coverage {}/{} - {verdict}",
+         steady px over {:.2} steps, T-11 worst excess {rim_worst} (bound \
+         {T11_KEYWARD_TOLERANCE}), {rim_over} px over, {rim_unbounded} px unbounded, coverage {}/{} \
+         - {verdict}",
         check.atlas,
         check.slot,
         check.temporal.violations,
