@@ -90,6 +90,30 @@ pub fn unmix(observed: [u8; 3], key: [u8; 3], alpha: u8) -> [u8; 3] {
     [0, 1, 2].map(|c| to_byte(i64::from(key[c]) + round_div(w[c] * FULL, alpha)))
 }
 
+/// The gamut floor `α_g(C) = ⌈255 · max_c (C_c − K₈,c) / (B_c − K₈,c)⌉` of an observed colour
+/// over the key (Amendment 3, A3.5), with `B_c` 255 where `C_c > K₈,c` and 0 where
+/// `C_c < K₈,c`, and a channel equal to the key's skipped: the least alpha at which the
+/// compositing model `C = αF + (1 − α)K` has an in-gamut `F`. In exact integers, `0..=255`.
+#[must_use]
+pub fn gamut_floor(observed: [u8; 3], key: [u8; 3]) -> i64 {
+    (0..3)
+        .map(|c| {
+            let (seen, back) = (i64::from(observed[c]), i64::from(key[c]));
+            let (rise, room) = if seen > back {
+                (seen - back, FULL - back)
+            } else {
+                (back - seen, back)
+            };
+            if rise == 0 || room == 0 {
+                0
+            } else {
+                (FULL * rise + room - 1) / room
+            }
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// `value` clamped to a byte.
 fn to_byte(value: i64) -> u8 {
     u8::try_from(value.clamp(0, FULL)).unwrap_or(u8::MAX)

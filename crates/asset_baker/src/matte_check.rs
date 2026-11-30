@@ -31,7 +31,9 @@
 use crate::canonical_decode::colour::{oklab_distance, oklab_from_srgb};
 use crate::clip_review::DEFAULT_FFMPEG_PATH;
 use crate::error::BakerError;
-use crate::ffmpeg_importer::{decode_repaired_content, frames_per_state, FrameSpec};
+use crate::ffmpeg_importer::{
+    decode_repaired_source, frames_per_state, keyed_crossfade, FrameSpec,
+};
 use crate::manifest::SliceKey;
 use crate::matte::measure::KeyMeasurement;
 use crate::matte::{key_clip, ClipMatte, MatteError, MatteSpec, RimCounts, StateMatte, PER_MILLE};
@@ -389,7 +391,8 @@ pub struct KeyedState {
     pub slot: SliceKey,
     /// The clip's file name.
     pub clip: String,
-    /// The bake's input: the kept and repaired frames at the decode geometry, opaque.
+    /// The bake's input: the kept frames at the decode geometry after the scale lock and before
+    /// the cross-fade (the source frames the matte keys, Amendment 3, A3.2), opaque.
     pub observed: Vec<RgbaImage>,
     /// The same frames as the atlas stores them (straight alpha), cut to the clip's own region.
     pub matted: Vec<RgbaImage>,
@@ -405,6 +408,10 @@ pub struct KeyedState {
     /// The rim cases of the state's frames as the production matte refines them again
     /// (Amendment 2, A2.5): diagnostics for the contact sheet.
     pub rim: RimCounts,
+    /// The source frames keyed again by the production matte, before the cross-fade (A3.2).
+    pub rekeyed: Vec<RgbaImage>,
+    /// How many last frames the bake cross-faded toward frame 0.
+    pub crossfade_frames: usize,
 }
 
 /// Where a keyed state is read from.
@@ -485,7 +492,7 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
         SliceKey::Morph(_) => None,
     };
     let label = format!("{} {slot}", record.name);
-    let content = decode_repaired_content(
+    let content = decode_repaired_source(
         Path::new(DEFAULT_FFMPEG_PATH),
         &videos_dir.join(&state.clip),
         spec,
@@ -501,7 +508,7 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
             decoded: content.frames.len(),
         });
     }
-    let keyed = key_clip(&content.frames, &key, &style.matte, &label)?;
+    let keyed = key_clip(&content.frames, &key, &style.matte, content.inputs, &label)?;
     let measurement = keyed.measurement;
     if measurement.key_oklab_milli() != *key_oklab_milli
         || measurement.noise_milli() != *noise_milli
@@ -534,6 +541,10 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
         recorded_coverage_permille: *coverage_permille,
         spec: style.matte.clone(),
         rim: keyed.rim,
+        rekeyed: keyed.frames,
+        crossfade_frames: content
+            .seam
+            .map_or(0, |seam| usize::from(seam.crossfade_frames)),
     })
 }
 
@@ -651,6 +662,12 @@ pub struct StateCheck {
     pub atlas_coverage_permille: u32,
     /// The rim cases of the state (Amendment 2, A2.5).
     pub rim: RimCounts,
+    /// Per frame, the pixels in which the atlas differs from the re-keyed source frame
+    /// (unblended frames) or from the keyed cross-fade of the re-keyed source frames (the last
+    /// `crossfade_frames`, T-12).
+    pub rekey_mismatch_px: Vec<u64>,
+    /// How many last frames are cross-faded.
+    pub crossfade_frames: usize,
 }
 
 /// A bound of §6 that a state breaks.
@@ -725,6 +742,21 @@ pub enum Finding {
         /// The largest excess over the bound's reference, OKLab.
         worst_excess: f32,
     },
+    /// An unblended atlas frame is not the re-keyed source frame (A3.2).
+    AtlasNotRekeyed {
+        /// The frame.
+        frame: usize,
+        /// Differing pixels.
+        px: u64,
+    },
+    /// T-12: a cross-faded atlas frame is not the keyed cross-fade of the re-keyed source
+    /// frames (A3.2).
+    CrossfadeMismatch {
+        /// The frame.
+        frame: usize,
+        /// Differing pixels.
+        px: u64,
+    },
     /// T-8: the atlas's opaque share is not the recorded one.
     CoverageNotRecorded {
         /// Recorded, per mille.
@@ -749,6 +781,14 @@ impl StateCheck {
                 worst_steps: self.temporal.worst_steps,
                 bound_steps: self.temporal.bound_steps,
             });
+        }
+        let unblended = self.rekey_mismatch_px.len() - self.crossfade_frames;
+        for (frame, px) in self.rekey_mismatch_px.iter().copied().enumerate() {
+            if px > 0 && frame < unblended {
+                findings.push(Finding::AtlasNotRekeyed { frame, px });
+            } else if px > 0 {
+                findings.push(Finding::CrossfadeMismatch { frame, px });
+            }
         }
         if self.recorded_coverage_permille != self.atlas_coverage_permille {
             findings.push(Finding::CoverageNotRecorded {
@@ -837,7 +877,16 @@ pub fn check_state(state: &KeyedState) -> Result<StateCheck, CheckError> {
     };
     let mut previous: Option<(Vec<[f32; 3]>, &RgbaImage)> = None;
     let (mut opaque, mut total) = (0_u64, 0_u64);
-    for (index, (observed, matted)) in state.observed.iter().zip(&state.matted).enumerate() {
+    let unblended = state.matted.len().saturating_sub(state.crossfade_frames);
+    for (index, (observed, stored)) in state.observed.iter().zip(&state.matted).enumerate() {
+        // A3.2: T-2 to T-7 and T-11 judge the matte on the source frames; an unblended atlas
+        // frame is one (checked to equal the re-keyed frame below), a cross-faded one is
+        // replaced by its re-keyed source frame.
+        let matted = if index < unblended {
+            stored
+        } else {
+            state.rekeyed.get(index).unwrap_or(stored)
+        };
         let oklab: Vec<[f32; 3]> = observed
             .pixels()
             .map(|p| oklab_from_srgb([p[0], p[1], p[2]]))
@@ -850,7 +899,10 @@ pub fn check_state(state: &KeyedState) -> Result<StateCheck, CheckError> {
             measurement,
             &state.spec,
         );
-        opaque += check.opaque_px;
+        opaque += stored
+            .pixels()
+            .map(|p| u64::from(p[3] == u8::MAX))
+            .sum::<u64>();
         total += u64::from(observed.width()) * u64::from(observed.height());
         frames.push(check);
         if let Some((before, matted_before)) = &previous {
@@ -873,7 +925,39 @@ pub fn check_state(state: &KeyedState) -> Result<StateCheck, CheckError> {
         recorded_coverage_permille: state.recorded_coverage_permille,
         atlas_coverage_permille,
         rim: state.rim,
+        rekey_mismatch_px: rekey_mismatch(state)?,
+        crossfade_frames: state.crossfade_frames,
     })
+}
+
+/// Per atlas frame, the pixels that differ from what the bake makes of the re-keyed source
+/// frames: the frame itself, or for the last `crossfade_frames` their keyed cross-fade (T-12).
+///
+/// # Errors
+/// [`CheckError::Baker`] for a cross-fade the frames cannot take.
+fn rekey_mismatch(state: &KeyedState) -> Result<Vec<u64>, CheckError> {
+    let expected = keyed_crossfade(
+        state.rekeyed.clone(),
+        state.crossfade_frames,
+        state.spec.pad_px,
+    )?;
+    Ok(state
+        .matted
+        .iter()
+        .enumerate()
+        .map(|(index, stored)| {
+            expected.get(index).map_or_else(
+                || u64::from(stored.width()) * u64::from(stored.height()),
+                |want| {
+                    stored
+                        .pixels()
+                        .zip(want.pixels())
+                        .map(|(a, b)| u64::from(a != b))
+                        .sum()
+                },
+            )
+        })
+        .collect())
 }
 
 /// T-2 to T-6 and T-11 of one frame. `oklab` holds the observed frame's colours, `matted` the
@@ -1189,18 +1273,27 @@ mod tests {
     fn keyed_state() -> KeyedState {
         let spec = test_spec();
         let observed = frames(spec.key.srgb);
-        let keyed = key_clip(&observed, &spec.key, &spec, "unit").expect("keys");
+        let keyed = key_clip(
+            &observed,
+            &spec.key,
+            &spec,
+            crate::matte::test_inputs(),
+            "unit",
+        )
+        .expect("keys");
         KeyedState {
             atlas: "unit".into(),
             slot: SliceKey::Action(AnimState::Idle),
             clip: "unit_idle.mp4".into(),
             observed,
-            matted: keyed.frames,
+            matted: keyed.frames.clone(),
             declared_key: spec.key.srgb,
             measurement: keyed.measurement,
             recorded_coverage_permille: keyed.coverage_permille,
             spec,
             rim: keyed.rim,
+            rekeyed: keyed.frames,
+            crossfade_frames: 0,
         }
     }
 

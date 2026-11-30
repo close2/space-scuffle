@@ -71,6 +71,7 @@ pub struct FrameScratch {
     pub(super) source: Vec<u32>,
     pub(super) queue: VecDeque<usize>,
     pub(super) depth: Vec<u32>,
+    pub(super) luma_edge: Vec<u32>,
     pub(super) cases: Vec<super::rim::RimCase>,
 }
 

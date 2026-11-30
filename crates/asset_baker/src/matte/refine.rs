@@ -59,11 +59,25 @@ pub fn refine_frame(
             .map(|d| if *d == UNREACHED { cap } else { *d }),
     );
     let constants = RimConstants::new(measurement, spec);
+    let raw = frame.as_raw();
+    grid::reach(
+        size,
+        |index| {
+            matte.alpha[index] == u8::MAX
+                && constants.luma_distinct([raw[4 * index], raw[4 * index + 1], raw[4 * index + 2]])
+        },
+        constants.chroma_reach(),
+        (&mut scratch.distance, &mut scratch.source),
+        &mut scratch.queue,
+    );
+    scratch.luma_edge.clear();
+    scratch.luma_edge.extend_from_slice(&scratch.distance);
     let rim_frame = RimFrame {
-        raw: frame.as_raw(),
+        raw,
         size,
         matte,
         depth: &scratch.depth,
+        luma_edge: &scratch.luma_edge,
     };
     let mut out = frame.clone();
     let mut counts = RimCounts::default();
@@ -83,6 +97,14 @@ pub fn refine_frame(
     }
     pad(&mut out, spec.pad_px, size, scratch);
     (out, counts)
+}
+
+/// The padding of D-7 on a frame refined elsewhere (the keyed cross-fade of A3.2 pads each
+/// blended frame again): transparent pixels within `pad_px` of a visible one take the nearest
+/// visible pixel's colour, every other transparent pixel is `(0, 0, 0, 0)`.
+pub fn pad_frame(frame: &mut RgbaImage, pad_px: u32) {
+    let size = (frame.width() as usize, frame.height() as usize);
+    pad(frame, pad_px, size, &mut FrameScratch::default());
 }
 
 /// The padding of D-7: transparent pixels near a visible one take its colour, the rest are
