@@ -44,7 +44,7 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
 | [Q0154](../questions/open/0154-corner-fix-and-an-uninvolved-dodge.md): may an own-step dodge of a unit neither WP-W2 rule touched be judged over the 1,000 scenes? | **Filed in Amendment 3**; default (b) | WP-W2 |
-| [Q0155](../questions/open/0155-enemies-push-under-solver.md): enemies push under `Solver` (B-193); keep working at "not worse" or plan a solver fix? | **Filed in Amendment 5**; default (a) | §4.2, H-S3 |
+| [Q0155](../questions/closed/0155-enemies-push-under-solver.md): enemies push under `Solver` (B-193); keep working at "not worse" or plan a solver fix? | **Filed in Amendment 5**; default (a) | §4.2, H-S3 |
 
 ---
 

@@ -49,3 +49,7 @@ dense melee crowds, and no package in the movement plan can remove them without 
 ## Answer
 
 - **Option (a): Keep `B-193` open and continue movement work under `Solver`, guarding with the real meter so nothing makes enemy pushing worse than `main`.** Consistent with `Q0147` (no further solver redesign on `main`) and `Q0153` (where `unified-crowd-horizon` is being reviewed separately).
+
+## Resolution
+
+Acted on (a): movement work continues under `Solver` with the real enemy-push meter (D-SHOVE-E) as a not-worse guard: movement plan `2026-12-03-movement-work-on-solver` Amendment 5 and WP-H3 (merged `27ac4f14`); B-193 stays open in `DESIGN.md` §4. Every later movement package (WP-W2 in progress) reads H-S3 against its own base. Closed 2026-11-30.
