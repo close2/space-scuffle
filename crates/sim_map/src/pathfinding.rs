@@ -93,6 +93,10 @@ pub struct PathResult {
     pub waypoints: Vec<SimVec2>,
     /// Total Euclidean length of the string-pulled path.
     pub total_length: SimScalar,
+    /// Whether the first leg departs from inside the rounding circle of the first corner the
+    /// path rounds ([`MeshRoute::departed`], plan `2026-12-03-movement-work-on-solver` D-A3). A
+    /// diagnostic; it never changes the waypoints.
+    pub departed: bool,
 }
 
 /// Reusable storage for the clearance distance transform.
@@ -551,6 +555,7 @@ impl Pathfinder {
         self.find_route_mesh(map, request).map(|route| PathResult {
             waypoints: route.waypoints,
             total_length: route.total_length,
+            departed: route.departed,
         })
     }
 
@@ -594,6 +599,7 @@ impl Pathfinder {
             .map(|route| PathResult {
                 waypoints: route.waypoints,
                 total_length: route.total_length,
+                departed: route.departed,
             })
     }
 

@@ -602,6 +602,11 @@
 // `blue_armor`, chasing `red_psi` entity 22 (5.84 away) whose engagement ring is open, keeps it under D-H7a, where the
 // WP13 rule spilled it to entity 23 (6.95 away) by score. Proved on native debug and release and wasm32-wasip1 release
 // and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP16 step 1 (D-A3 ported from plan
+// 2026-12-03-movement-work-on-solver Amendment 3: a route starting inside the rounding circle of the first vertex it
+// rounds leaves along its own tangent). Checkpoints 1 to 3 are unchanged; the first difference is tick 175, where the
+// five `red_psi` units 21 to 25 take a departure that D-A3 changed (sim_map's only behaviour change). Proved on native
+// debug and release and wasm32-wasip1 release and debug.
 (
     checksum_schema: 70,
     seed: 0x5EED_0F_5CAFF1E,
@@ -632,22 +637,22 @@
         0x42db5c84a927d074,
         0x8ca8e6eb8bf35d1e,
         0x86f87b9a205b6b30,
-        0x7e929c033d898b2f,
-        0x36ba2196911d3bb7,
-        0x10b36e16069a5262,
-        0xbef32c526899102e,
-        0xe86870cac36e8e02,
-        0xedd885f03cb54b62,
-        0x602b6f96333a5109,
-        0x5e7a088e7f11c499,
-        0x81c4a8bb589aa358,
-        0xc57879bacb7ef25a,
-        0x13625cf164760111,
-        0xa8242c8cb6306cf5,
-        0xbcdbbcc18552e875,
-        0x57d6ed7dd3e1716a,
-        0x74931b765eaa7e0c,
-        0x733150f34d5e8111,
-        0x2a1181696515e72f,
+        0x45ed93933807443e,
+        0x462bc75b6609631f,
+        0x2a1b743fb4e6c244,
+        0xbc38553fbddd81c8,
+        0x7f3cb342b50bb7f5,
+        0x51b5c2928c06edd2,
+        0xb13f6691520e71c4,
+        0x362f0231f149e3f1,
+        0x30c0fdb2758abe5b,
+        0x86737f21c4186f23,
+        0xb731ec984542fa42,
+        0xe9bcf51dec730ff8,
+        0x08326821dc50788d,
+        0xb13864a4b259e9c0,
+        0x351596174f20dcb8,
+        0x6f131c31d049b185,
+        0xc914650c072a243e,
     ],
 )
