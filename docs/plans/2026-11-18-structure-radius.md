@@ -545,3 +545,19 @@ A structure's terrain radius is its footprint shape's smaller half-extent, not h
 (this plan's D-5): unchanged for every full-box shape, 0.5 for the Spore Crawler analogue on its 2×2 cells, so
 `terrain_radius ≤ collision_radius` holds. Its D-4 floor and D-2.3 radius rule are replaced by the cover rule of plan
 [`2026-11-18-contour-footprints`](2026-11-18-contour-footprints.md) D-10 (Amendment 2 there confirms the D-5 change).
+
+## As built
+
+| Package | Commits | What |
+|---|---|---|
+| WP0 | `7b718151` | records |
+| WP1 | `7f43913e` | the `radius` field and the loader (bit-identical) |
+| WP2 | `bc3db024` | simulation readers and the presentation split (bit-identical) |
+| WP3 | `91ce9ac8` | client |
+| WP4 | `b4f1269b` | the 5.0.14 values (no flip; `golden_replay` unmoved) |
+| WP5, WP6 | `f0a6c5fc`; radv renders on branch `closing-wp` | storyboard text, throughput (within noise), bookkeeping; picture check and storyboard render on the RX 580 (evidence §5.1) |
+
+The picture check found no fault: projectiles land on the 3×3 dome's glass, an armed 2×2 dome's shots leave its own
+glass, and a melee unit strikes from 0.37 off the drawn glass at a face middle, the `E − h` gap of R-7. The Photon
+Cannon analogue has no media, so the shipped armed 2×2 dome with media (the Missile Turret analogue) stood in. No bug
+number was registered.

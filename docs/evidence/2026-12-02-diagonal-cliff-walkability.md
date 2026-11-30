@@ -2,7 +2,8 @@
 
 Measurements of plan [`2026-12-02-diagonal-cliff-walkability`](../plans/2026-12-02-diagonal-cliff-walkability.md):
 the census of WP0, the red runs of every new test, the WP1 proof that the predicate moved without change, and WP2's
-green runs (§4), measured worlds (§5), latent proof and re-record (§6), throughput (§7) and four builds (§8).
+green runs (§4), measured worlds (§5), latent proof and re-record (§6), throughput (§7) and four builds (§8), WP4a (§10), and
+WP3's review capture and T-K′ figures (§11).
 Scratch material (logs, the census probe) is under `~/scratch/diagonal-walk/`; none of it is committed.
 
 ## 1. WP0: the census (§7.4)
@@ -347,3 +348,43 @@ Each new target was run alone on the WP4a tree. Tests that need the clip are `#[
    the goal's own cell) and skips the pillar; T-BG2's "tick for tick as `main`" half is a recorded digest of each
    large body's path. The client test loads `sim_map`'s bevel and cut support by `#[path]`, so `suites.ron` gains the
    rule "bevel and cut test support" selecting `client/diagonal_cliff_tests` when either support file changes.
+
+## 11. WP3: review capture and T-K′ figures (§7.6, §9.8)
+
+Tree: `main` at `5ef53764` (WP2 merged at `e20a8b30`, then funnel WP6 and the other packages since). Capture under
+`~/scratch/closing-wp/diagonal-review/` (`contact_sheet.png`, `README.txt`, columns `main/` and `wp2/`), rendered on
+the RX 580 (`RADV POLARIS10`) by one offscreen child of `diagonal_cliff_review_gpu_tests.rs`, which `gpu_run.rs` runs
+under `with-gpu-lock` (`SPACE_SCUFFLE_GPU_TEST_DRIVER=radv`).
+
+**Staging.** The committed review child stages the drawing plan's poses (a unit at a cut cell's outer corner, which
+the clip now refuses). For this capture it was edited on the worktree only and not committed (the patch is
+`~/scratch/closing-wp/tools/diagonal_review_child.patch`): the unit stands at the deepest point on the cell's
+diagonal that T-K′'s rule admits (`sim_map`'s wall contact and segment predicate for its terrain radius), and at the
+admitted point nearest the next cut cell's centre (1/64 lattice). The `main` column is a copy of the drawing plan's
+fresh `brink_*` renders (`~/scratch/straight-diagonals/review/diagonals_wp2/`, commit `1fe78950`), the same cut cells
+`(44, 43)` and `(43, 44)` of `showcase_canyon`'s longest run.
+
+| Row | `main` (drawing plan, before the clip) | `wp2` (this tree) |
+|---|---|---|
+| `brink_0.3125` (`welder_drone`) | both bodies drawn over the sand, 3.0 below the plateau | at 0.3135 and 0.3204 behind the foot, both on the plateau's rim, the drawn diagonal in front of them |
+| `brink_0.5` (`rhino_beetle`) | both over the sand | at 0.5013 and 0.5082 behind the foot, on the plateau |
+| `crowd_run0`, `crowd_run1` (T-G3's scene on the shipped map) | — | 20 bodies of radius 0.3125 ordered to a point a quarter diagonal behind the middle cut of each 12-cut run, 150 ticks: least depth behind a foot 0.3125 on both runs, 0 bodies beyond a foot, 0 below the plateau; the crowd packs against the drawn line |
+
+Observation (not a fault): ordered to a goal **inside** the outer triangle (the cell centre plus 0.375 along the
+diagonal), the crowd of the second run walked round by a ramp and lined up on the low side along the foot, since the
+goal is nearer the low side's reachable ground than the plateau's. That is D-2's low-side rule as designed; the first
+run stayed on the plateau. The kept capture orders the crowd behind the foot.
+
+**T-K′** (`client/diagonal_cliff_tests`, `brink_drop_where_the_simulation_admits_a_body_*`, run alone on this tree,
+log `~/scratch/closing-wp/tk-prime.log`): largest drop of the drawn terrain under an admitted body centre.
+
+| Radius (archetypes) | Canyon: cut cells | Canyon: uncut cells | Fixture: cut cells | Fixture: uncut cells |
+|---|---:|---:|---:|---:|
+| 0.3125 (3) | 0.0219 | 0.0219 | 0.0219 | 0.1600 |
+| 0.375 (13) | 0 | 0 | 0 | 0.0767 |
+| 0.5, 0.5625 (8, 1) | 0 | 0 | 0 | 0 |
+| 0.75, 0.875, 1.0 | no cut-cell sample | 0 | no cut-cell sample | 0 |
+
+Every figure is within the 0.2 limit (stop rule 6 holds). The convex half cuts (B-250, Amendment 3's WP4) are
+reported, not limited: canyon 0.16 at radius 0.3125, fixture 3.0 at the dual cell with a ramp corner (as §10.4
+finding 1 records).

@@ -1280,3 +1280,20 @@ and large outputs under `~/scratch/convex-bevel/`. The verifier runs `cargo gate
 | `crates/client/tests/diagonal_cliff_tests.rs` | T-BD, T-K″ | 4a |
 | `crates/gate/suites.ron` | new targets, if needed | 4a |
 | `DESIGN.md`, evidence, drawing plan, this plan, `docs/plans/README.md`, `docs/questions/` | records, Q0146 closed | 4c |
+
+## As built (WP0 to WP3)
+
+Built on branches `diagonal-walk` (WP0, WP1), `diagonal-walk-wp2` and `closing-wp` (WP3). Figures are in the evidence
+file [`2026-12-02-diagonal-cliff-walkability`](../evidence/2026-12-02-diagonal-cliff-walkability.md).
+
+| Package | Commits | What |
+|---|---|---|
+| WP0 | `4a90f380` (merged `1c0f922c`) | census, `sim_map::diagonal` stub, the red tests and their `suites.ron` entries |
+| WP1 | `52acdae1` (merged `1c0f922c`) | the cut predicate in `sim_map`; the client's `Cut` built from `DiagonalCut`; no behaviour, golden or schema change |
+| WP2 | merged `e20a8b30` (final `13fde65b`) | the clip: foot walls and `Blocked` triangles in the mesh, clearance, the endpoint test, placement and validation, the `GameMap` cut summary; checksum section `diagonal-cuts`, schema 66; Amendment 2's two deviations |
+| WP3 | branch `closing-wp` | review capture (evidence §11, `~/scratch/closing-wp/diagonal-review/`) and the records of §9.8 |
+
+Records: B-251 fixed and B-246's status pointing here (`DESIGN.md` §4); the drawing plan's Amendment 2; no
+throughput figure of `DESIGN.md` §5 was restated (WP2's bars held, evidence §7). The review capture's brink poses
+needed the review child staged at legal points; that edit was made for the capture only and not committed (evidence
+§11). Amendment 3's WP4 (B-250): WP4a merged (`e6757e5e`); WP4b and WP4c are open, so this plan stays `Partly done`.
