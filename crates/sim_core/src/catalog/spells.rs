@@ -68,10 +68,76 @@ pub fn min_missile_speed() -> SimScalar {
 }
 
 /// A typed failure of the spell catalog (plan D-15, D-17), of a stance's authored orders
-/// (plan `2026-11-24-attack-orders` D-1), or of a structure's hidden harvesters (plan
-/// `2026-11-24-hidden-harvesters` D-1).
+/// (plan `2026-11-24-attack-orders` D-1), of a structure's hidden harvesters (plan
+/// `2026-11-24-hidden-harvesters` D-1), or of a unit's raised-body look (plan
+/// `2026-11-28-raised-bubble-mist-pillar` D-1).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CatalogError {
+    /// `raised_body` is only allowed on `ShapeKind::UnitSphere` archetypes; structures and
+    /// building domes refuse it (plan `2026-11-28-raised-bubble-mist-pillar` D-1).
+    #[error("'{definition}' carries `raised_body`, which requires `ShapeKind::UnitSphere`")]
+    RaisedBodyRequiresUnitSphere {
+        /// The archetype's slug.
+        definition: String,
+    },
+    /// A positive `raised_body` field was zero or negative (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1).
+    #[error("'{definition}' raised_body.{field} must be strictly positive")]
+    RaisedBodyNotPositive {
+        /// The archetype's slug.
+        definition: String,
+        /// The field path within `raised_body`.
+        field: &'static str,
+    },
+    /// `raised_body.hover_height` did not exceed the archetype's `drawn_radius` (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1).
+    #[error("'{definition}' raised_body.hover_height must exceed drawn_radius")]
+    RaisedBodyHoverTooLow {
+        /// The archetype's slug.
+        definition: String,
+    },
+    /// `raised_body.pillar.top_radius` exceeded the archetype's `drawn_radius` (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1).
+    #[error("'{definition}' raised_body.pillar.top_radius must not exceed drawn_radius")]
+    RaisedBodyTopExceedsBubble {
+        /// The archetype's slug.
+        definition: String,
+    },
+    /// `raised_body.pillar.foot_radius` was not strictly positive (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1).
+    #[error("'{definition}' raised_body.pillar.foot_radius must be strictly positive")]
+    RaisedBodyFootRadiusNotPositive {
+        /// The archetype's slug.
+        definition: String,
+    },
+    /// `raised_body.pillar.spread` was below `1` (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1).
+    #[error("'{definition}' raised_body.pillar.spread must be at least 1")]
+    RaisedBodySpreadTooSmall {
+        /// The archetype's slug.
+        definition: String,
+    },
+    /// `raised_body.pillar.lean_limit` was negative (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1).
+    #[error("'{definition}' raised_body.pillar.lean_limit must be nonnegative")]
+    RaisedBodyNegativeLeanLimit {
+        /// The archetype's slug.
+        definition: String,
+    },
+    /// `raised_body.muzzle.drop` exceeded `1` (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1).
+    #[error("'{definition}' raised_body.muzzle.drop must be at most 1")]
+    RaisedBodyMuzzleDropOutOfRange {
+        /// The archetype's slug.
+        definition: String,
+    },
+    /// `raised_body.muzzle.reach` exceeded `1` (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1).
+    #[error("'{definition}' raised_body.muzzle.reach must be at most 1")]
+    RaisedBodyMuzzleReachOutOfRange {
+        /// The archetype's slug.
+        definition: String,
+    },
     /// A stance authors Scan Move as its A command without Hold Position. Both are commands of
     /// `StarCraft` II's `move` ability (`core` AbilData:555-557), so a stance with one has the
     /// other (plan `2026-11-24-attack-orders` D-1).

@@ -44,6 +44,7 @@ mod factions;
 mod hangar_validation;
 mod movement_rules;
 mod placement_rules;
+mod raised_body;
 mod runtime;
 mod spells;
 mod strike_validation;
@@ -57,6 +58,7 @@ pub use movement_rules::{
     MAX_LANE_TOLERANCE_PERMILLE, REFERENCE_CROWD_DEPTH,
 };
 pub use placement_rules::{PlacementRules, ResourceHarvest, ResourceReach, MAX_REACH_SIDE};
+pub use raised_body::{MuzzleLook, PillarLook, RaisedBody};
 pub use runtime::{CatalogLoadError, RuntimeCatalogs};
 pub use spells::{
     min_missile_speed, CatalogError, EffectFacts, EffectNode, FlatNode, ResolvedFilter,
@@ -300,6 +302,12 @@ pub struct UnitArchetype {
     /// simulation never reads it and no entity copies it, so it is not hashed.
     #[serde(default)]
     pub effects: ArchetypeEffects,
+    /// Presentation (plan `2026-11-28-raised-bubble-mist-pillar` D-1): drawn raised above the
+    /// ground on a mist pillar; `None` for normal archetypes. Opaque presentation data for the
+    /// client: never copied onto an `Entity`, never read by any simulation system, and never
+    /// hashed.
+    #[serde(default)]
+    pub raised_body: Option<RaisedBody>,
     /// The placement flags this structure's site refuses beyond the rules every structure shares
     /// (5.0.14's placement footprint `Check` layer, plan `2026-11-19-footprint-flags` D-2). Empty
     /// for a mobile unit and for most structures.
@@ -634,7 +642,9 @@ impl UnitCatalog {
         };
         catalog.register_authored_batch(catalog_file.units.into_iter().map(|def| {
             def.validate()?;
-            def.into_archetype(factions, &classes, &unit_ids)
+            let archetype = def.into_archetype(factions, &classes, &unit_ids)?;
+            archetype.validate_raised_body()?;
+            Ok(archetype)
         }))?;
         catalog.collision_classes = classes.into_names();
         catalog.slug_index();
@@ -2251,6 +2261,10 @@ struct UnitArchetypeDef {
     modes: Vec<UnitModeSpecDef>,
     #[serde(default)]
     effects: ArchetypeEffects,
+    /// Presentation (plan `2026-11-28-raised-bubble-mist-pillar` D-1): raised bubble and mist
+    /// pillar look; `None` when omitted.
+    #[serde(default)]
+    raised_body: Option<RaisedBody>,
     /// The default stance's orders, authored only where the 5.0.14 unit type breaks the derived
     /// rule (plan `2026-11-24-attack-orders` D-1); omitted derives them.
     #[serde(default)]
@@ -2591,6 +2605,7 @@ impl UnitArchetypeDef {
             armor_class,
             modes,
             effects: self.effects,
+            raised_body: self.raised_body,
             placement_excludes: PlacementFlags::empty(),
             default_stance_orders: self.default_stance_orders,
             collision_class,
@@ -2625,6 +2640,28 @@ impl FootprintShapeDef {
             chamfer_q: quarters(self.chamfer),
         }
     }
+}
+
+/// Tracks whether an authored structure illegally includes a `raised_body` key (`Some` or `None`).
+#[derive(Debug, Default)]
+pub(crate) enum RefusedRaisedBody {
+    #[default]
+    Absent,
+    Present,
+}
+
+impl RefusedRaisedBody {
+    fn is_present(&self) -> bool {
+        matches!(self, Self::Present)
+    }
+}
+
+fn deserialize_present_raised_body<'de, D>(deserializer: D) -> Result<RefusedRaisedBody, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<RaisedBody>::deserialize(deserializer)?;
+    Ok(RefusedRaisedBody::Present)
 }
 
 #[derive(Debug, Deserialize)]
@@ -2786,6 +2823,12 @@ struct StructureArchetypeDef {
     /// data, empty when omitted.
     #[serde(default)]
     pub effects: ArchetypeEffects,
+    /// Refused: structures cannot carry `raised_body` (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1). Any authored key (`Some` or `None`) becomes
+    /// [`RefusedRaisedBody::Present`] here so `validate()` refuses it with [`CatalogError`];
+    /// omitting the key yields [`RefusedRaisedBody::Absent`].
+    #[serde(default, deserialize_with = "deserialize_present_raised_body")]
+    pub(crate) raised_body: RefusedRaisedBody,
 }
 
 impl StructureArchetypeDef {
@@ -2935,6 +2978,7 @@ impl StructureArchetypeDef {
             armor_class: None,
             modes: Vec::new(),
             effects: self.effects,
+            raised_body: None,
             placement_excludes: PlacementFlags::of(&self.placement_excludes),
             // Structures always derive their default stance (plan `2026-11-24-attack-orders`
             // D-1): every shipped one follows the rule.

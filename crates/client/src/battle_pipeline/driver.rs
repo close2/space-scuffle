@@ -146,7 +146,13 @@ impl BattleSession {
                 &mut self.sequences,
                 &mut self.rejected,
             )?;
-            world.step_into(&self.input, self.frames.begin_tick()?);
+            let snapshot = self.frames.begin_tick()?;
+            world.step_into(&self.input, snapshot);
+            crate::raised::lift_raised_records(
+                &mut snapshot.bubbles,
+                &self.raised_looks,
+                &world.map,
+            );
             let publication = self.frames.finish_tick();
             self.task_events.extend(world.drain_task_events());
             let outcomes = self.capture_outcomes(world);
