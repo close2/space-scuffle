@@ -1370,3 +1370,250 @@ New `crates/sim_core/tests/horizon_guard_tests.rs` (catalogue class `Slow`: run 
   (the assist, spill-over with D-H7e).
 - Q0153's resolution gains its line; `docs/plans/README.md` names Amendment 7.
 - Evidence §10.5–§10.7.
+
+## 12. Amendment 8 (orchestrator, 2026-11-30) — B-266 Located: the Engagement Ring's Terrain Samples; the Fix by Mechanism (`WP15b`)
+
+- **Date:** 2026-11-30. **Author:** a diagnosis agent for the orchestrator (charter §6, full plan level: the change
+  moves harness scenes and goldens). **Branch:** `horizon-fix` `c94561b2`.
+- **Scratch (never committed):** detached worktree `.claude/worktrees/horizon-b266`; everything else under
+  `~/scratch/horizon-fix/b266/`: `proto.diff` (instrumentation and prototypes as one diff, each behind an environment
+  switch), `b266_trace.rs` (the per-tick tracer), `tr/` (traces), `out/<arm>/` (harness CSVs, matrix, clashes),
+  `cmp.py`, `agg*/report.txt` (the harness's own `--aggregate` verdicts). Development seeds only: harness 1–1,000,
+  the matrix's 24, clashes 1–4. HZ-A and HZ-H not touched.
+- **Why.** `WP15` stopped under S-H4 with most of the stall unlocated (§11.14). A 60-fold rise of stuck-with-room
+  unit-ticks reads as charter §8's "units stalling instead of engaging reachable targets", so the orchestrator had it
+  traced before filing Q0161.
+- **Arms.** S = `main`'s `Solver` (`wp13m/out/S`); H = `horizon-fix` `c94561b2` (re-run here: byte-identical to
+  `wp13m/out/H16` in all 13 families); prototypes P1–P3 below, each H plus switches.
+
+### 12.1 Diagnosis
+
+#### 12.1.1 The located mechanism (M1): the ring's terrain is sampled at 15° and each failing sample blots out ±10.4°
+
+`append_terrain_ring_samples` (`frontier.rs`) tests 24 points of the target's engagement ring, at
+`(s + ½) · 15°`, with `disc_fits_at`. Each point whose disc does not fit pushes a blocked interval of fixed half-width
+`FRONTIER_TERRAIN_SAMPLE_HALF` = 1,900 binary units (±10.4°) round itself. Two consequences, both independent of the
+crowd:
+
+1. **The blocked set over-covers every wall edge by up to 10.4°.** The true boundary lies somewhere between a fitting
+   and a failing sample, 15° apart; the failing sample's interval reaches 10.4° back toward the fitting one whatever
+   the truth. A ring slot within that band is never offered.
+2. **A terrain-free arc that holds no fitting sample disappears.** When the ring's only open arc is narrower than the
+   sample pitch and lies between two failing samples, the whole ring reads blocked. In a corridor this happens when
+   the ring's free half-angle `asin((w/2 − r_t) / r_eng)` is below 7.5°, the angle of the nearest sample.
+
+When the ring has no admissible angle, `evaluate_target_frontier` falls back to `standby_target_eval`
+(`stand_now: true`) and `apply_horizon_frontier` zeroes the velocity: the pursuer stands **where it is**. `Solver`'s
+ring rule (`ring.rs`) has no sampled terrain arcs: it tests terrain only at the candidate angle (`RingWalk`), and when
+its own bearing point is not admissible it chases straight in. So `Solver` is unaffected.
+
+#### 12.1.2 Traces (development seeds; `tr/`)
+
+- **`corridor` seed 59** (`w=2; R=0.75; r=0.875; k=11`; pillar at (53, 8), band 2.625, Horizon ring 2.605). The
+  corridor admits ring points within ±2.7° of the axis; samples at ±7.5° fail, so all 24 do. Under H **every one of the
+  11 attackers, the leader included, receives `FrontierAim::Stand` on every tick from tick 0 to 1,380**
+  (15,180 = 11 × 1,380 stand decisions; nobody moves a lattice unit; the leader, unit 12, stands at x = 29 with nothing
+  in front of it). The meter counts the whole column as stuck with room from tick 250: 12,430 unit-ticks, the scene's
+  entire figure. Under S the leader is in range at tick 214 and the column queues behind it. With P1 (below) the
+  leader is in range at tick 214, as under S, and the scene's stuck count is 0.
+- **`corridor` as a family.** H completes nobody in **134 of 1,000 scenes** (S: 0), all `w = 2` with `r ∈ {0.75,
+  0.875}`, exactly the scenes whose free half-angle is under 7.5°. They hold 813,713 of H's 921,696 stuck unit-ticks
+  and 134 of its 270-unit completion deficit.
+- **`deep-queue` seed 412** (`w=6; ranks=12; files=6; R=0.25; r=0.375`; pillar (48, 8), band 3.625). Both pipelines
+  fill the front the same way, but S places 8 attackers in band and H 6: S's two extra stand in the corners against
+  the walls, at about 44.4° off the axis. The terrain admits the ring to 46.7°; the sample at 52.5° fails and blots out
+  everything beyond 42.1°, so H never offers the corner slots. Units 8 and 13, next in line, receive `Stand` every tick.
+  Because the two corner points stay free, **every one of the 66 queued units counts as stuck with room on every
+  tick** (37,302 unit-ticks; S 0). The 60-fold figure is mostly this amplification: one hidden slot multiplies by the
+  depth of the queue and the length of the scene.
+- **`deep-queue` seed 21** (`w=3; R=0.25; r=0.625`; one of the 27 scenes where H completes nobody). The two front
+  attackers' own bearings (15.1° off the axis) are terrain-free, but the failing sample at 22.5° blots out everything
+  beyond 12.1°. The frontier sends each to a `Gap` point at 10.6°, which lies inside its neighbour's disc; the pair press
+  into one another 0.02 outside the band for the whole scene (unit 2: 757 `Gap` and 23 `Straight` decisions; the scene
+  records 6 `NoProgress` give-ups). With P1 both bearings are open: `Straight`, in band, 814 `SETTLED`.
+- **Why `D-H7c` barely moved `deep-queue`.** `D-H7c` acted only on non-melee chasers whose ring was full; the stalls
+  are melee and ranged alike, and the rings were not full but **terrain-erased**. `WP15`'s located cause (§11.6: "ranged
+  attackers … corridor ranges 4–6") was also built on a wrong premise: the harness's corridor ranges are 0.25–1
+  (`CORRIDOR_RANGES`), so half the attackers are melee by `FRONTIER_MELEE_REACH_CUTOFF`.
+
+#### 12.1.3 How much of B-266 M1 explains
+
+Two measurements, development seeds 1–1,000:
+
+| Arm | `corridor` in slot (of 1,803) | stuck-with-room | give-ups | `deep-queue` in slot (of 3,809) | stuck-with-room | give-ups |
+|---|---:|---:|---:|---:|---:|---:|
+| S | 1,636 [95 % 1,571–1,704] | 2,502 [701–4,951] | 20 [12–29] | 3,525 [3,424–3,625] | 21,968 [14,298–30,389] | 142 [101–187] |
+| H (`c94561b2`) | 1,366 | 921,696 | 90 | 3,290 | 1,373,316 | 167 |
+| **Oracle** (H with 1,024 samples of ±33 units: terrain arcs nearly exact) | 1,587 | 22,529 | 216 | 3,681 | 33,978 | 139 |
+| **P1** (D-H7f items 1–2 below) | 1,597 | 13,871 | 209 | 3,682 | 25,384 | 191 |
+
+The oracle, which changes nothing but the resolution of the terrain arcs, removes **97.6 %** of `corridor`'s and
+**97.5 %** of `deep-queue`'s stuck-with-room ticks and all 161 scenes in which H completes nobody, and lifts both
+completions inside (`corridor`) or above (`deep-queue`) `Solver`'s interval. **M1 is the cause of B-266.** P1
+clears 98.6 % and 98.2 % (908,968 of 921,696 and 1,288,018 of 1,373,316 unit-ticks lie in scenes it clears
+entirely).
+
+#### 12.1.4 What M1's removal exposes (secondary mechanisms, traced)
+
+Once the hidden slots are offered, units walk to them, and two older behaviours surface:
+
+- **M2 — the stall rule abandons an order queued behind a friend Horizon may not push** (both families' give-ups).
+  `deep-queue` seed 920, unit 7: it walks to a corner `Gap` (45.585, 10.496) that units 5, 19 and 25 stand between; under
+  the owner's contact rules it may not press through them, so it gains no ground, wanders 2.9 units backward round the
+  crowd, and gives up at tick 285 (`NoProgress`, order dropped; 19 give-ups in the scene under P1). `corridor` seed 44
+  (`R = 0.25`, melee), units 3 and 4: the frontier aims them `Straight` at ring points beside the engaged leader that
+  overlap it, because an attacking ally is nudgeable (owner 2026-11-29, `obstacle_holds_ground` excludes attackers)
+  and the melee packing shadow (`FRONTIER_MELEE_PACK_FACTOR`) is narrower than the leader's disc; against the corridor
+  wall the nudge has nowhere to send the leader, so they press without progress and give up (6 give-ups). The stall rule's
+  D-4 exemption (`friend_holds_ahead`, plan `2026-11-19-crowd-edge-steering`) only covers *anchored* friends; under
+  `Solver` a unit may press a walking friend, so no progress there meant stuck, but under Horizon the contact rules
+  forbid the press, so the time is spent queued, not stalled. Give-ups by range under P1 show it: `corridor` all melee
+  (152 at 0.25, 57 at 0.5), `deep-queue` all non-melee (123 at 0.75, 67 at 1).
+- **M3 — slots that fit only at zero clearance are not taken** (`corridor`'s residual stuck ticks). `corridor` seed 78
+  (`w=3; r=0.5`): three bodies of diameter 1 fill the 3-wide corridor exactly; S puts two attackers beside the leader at
+  exactly 1.000 from it; Horizon's ring sits `FRONTIER_RANGED_RING_MARGIN` (0.02) inside the band and its shadows are
+  widened by the same 0.02, so the leader's shadow (±21.5°) meets the terrain edge (21.5°) and the slot reads full.
+  All of P2's `corridor` stuck ticks (14,034 in 15 scenes) are this class (`w=3, r=0.5`: 9,623; `w=4, r=0.375`:
+  4,411, where an in-band unit that settled first stands on the only path to the last corner slot — `corridor` seed 96).
+  It is not a stall of a unit that could reach a slot by Horizon's own contact slack; it is the slack itself.
+  `deep-queue`'s residual (P3: 30,407 unit-ticks in 19 scenes, all `w = 6`, `r ∈ {0.375, 0.5}`) was traced in one
+  scene of the subclass M3b (seed 721: unit 7, which settled in band first, stands 0.03 off the only path to the last
+  corner slot, which `Solver` fills by packing at exact contact); the other 18 scenes are not classified here and are
+  listed by the build.
+
+### 12.2 The fix by mechanism (`WP15b`)
+
+No constant is retuned and none is added; each item is a rule stated by its mechanism.
+
+#### `D-H7f` — the ring's terrain arcs are located, not sampled
+
+1. **Boundaries by bisection.** The 24 lattice samples stay as the classifier (fit / fail, with the existing
+   connectivity test for melee). Between every fitting sample and its failing neighbour, the boundary is located by
+   bisection on the angle with the *same* predicate (`disc_fits_at` and `on_connected_ground`), down to one binary
+   angle unit; a run of failing samples blocks exactly `[first failing angle, last failing angle]` of its run. The
+   resolution is the angle representation itself, so the frontier's terrain arcs and its candidate test
+   (`prefilter_candidate_angle`'s `disc_fits_at`) agree. `FRONTIER_TERRAIN_SAMPLE_HALF` is deleted. The cached path
+   (`populate_frontier_ring_cache`) stores the located intervals per target and tick, as today.
+2. **The bearing's own arc is carved.** When the pursuer's own bearing point fits but a terrain interval covers it
+   (a free arc narrower than the sample pitch between two failing samples, as in a corridor narrower than its ring),
+   its free arc is located by the same bisection, stepping a pitch at a time outward until a failing angle brackets
+   each side, and is removed from the terrain intervals. Per pursuer, only in that case. **Performance:** the carved arc
+   is the same for every pursuer whose bearing lies in it (a queue shares it); the build caches it per (target, failing
+   run) and tick in the frontier ring cache, with a `// PERFORMANCE RATIONALE:` block, and the cache's bit-identity test
+   is extended to it.
+3. **Terrain alone never makes a stand.** If, after 1–2, the ring has no admissible angle and no body interval took part
+   (terrain alone closes the ring, or the bearing's arc could not be carved because the bearing point does not fit),
+   the pursuer chases straight in, as `Solver`'s ring rule does when its bearing point is not admissible. A stand is
+   reserved for a ring that bodies fill. (Not prototyped. Its red-first test: a lone unit whose target's ring is
+   terrain-free only on an arc narrower than the sample pitch that neither a sample nor the unit's bearing falls in;
+   it must chase, not stand at spawn.)
+
+#### `D-H7g` — under Horizon, time queued behind a friend it may not push is not a stall
+
+The pursuit stall check (`check_pursuit_progress`) treats a tick as *queued* when, under `MovementPipeline::Horizon`,
+a friend that does not yield to the unit (`yields_to` false) lies within one step of its edge toward its next point,
+whether that friend is anchored, walking or attacking. This extends D-4's exemption (anchored friends) by the owner's
+contact rules: allies are not pushed except an attacker within its own band, so a unit stopped by a friend is waiting
+in a queue, not stuck. `Solver` is unchanged (S-H7). A unit that is truly stuck against terrain or an enemy still gives
+up after `STALL_ABANDON_TICKS`, as today.
+
+#### Not changed, and why
+
+- **M3 (zero-clearance slots)** is the 0.02 contact slack Horizon keeps everywhere (`FRONTIER_RANGED_RING_MARGIN`); a
+  slot that fits only at exact contact is not taken. That is recorded as a **minor deviation** (charter §8: minor
+  differences in details are allowed if recorded) in `DESIGN.md` §4 with this section's figures, not tuned away. The
+  harness's `w=3, r=0.5` and `w=4, r=0.375` corridors are built at or near exact fit, which is why the class is
+  visible there. If the orchestrator prefers to fix it, it is a separate package (taking the slot at the band's edge
+  with the touch tolerance of the solver), not part of `WP15b`.
+- **The body-fit test of a candidate against engaged allies** was prototyped (P2a: refuse a ring point whose disc
+  overlaps a friend that holds ground) and is **inert** (byte-identical to P1 on both families): attacking friends are
+  deliberately nudgeable by the owner's rule, so the overlapping candidates of M2 are admitted by design, and D-H7g is
+  what handles them. Not carried.
+- `D-H7c` (car-following from the full-ring stand) stays reverted; with D-H7f the rings it addressed are mostly not full.
+
+### 12.3 Prototype figures (development seeds; scratch only, not tuned to)
+
+Arms (`proto.diff`, environment switches on one scratch build of `c94561b2`): **P1** = D-H7f items 1–2
+(`HZ_EXACT`, `HZ_CARVE`); **P2** = P1 + D-H7g for chases to a `Gap` only (`HZ_QUEUE`); **P3** = P1 + D-H7g as
+specified (`HZ_QUEUE2`, any chase). P2a (P1 + the body-fit test, `HZ_BODYFIT`) was byte-identical to P1 and is
+dropped. Harness seeds 1–1,000; S's 95 % bootstrap intervals (per scene, 10,000 resamples) in brackets.
+
+| Family / figure | S | H | P1 | P2 | **P3** |
+|---|---:|---:|---:|---:|---:|
+| `corridor` in slot (of 1,803) | 1,636 [1,571–1,704] | 1,366 | 1,597 | 1,597 | **1,597** |
+| `corridor` scenes completing nobody | 0 | 134 | 0 | 0 | **0** |
+| `corridor` stuck-with-room | 2,502 [701–4,951] | 921,696 | 13,871 | 14,034 | **14,034** (all class M3) |
+| `corridor` give-ups | 20 [12–29] | 90 | 209 | 34 | **4** |
+| `corridor` reversals (`rev_amp`, sum) / T1 | 0 / holds | 0 / holds | 0 / holds | 0 / holds | **0 / holds** |
+| `deep-queue` in slot (of 3,809) | 3,525 [3,424–3,625] | 3,290 | 3,682 | 3,681 | **3,681** |
+| `deep-queue` scenes completing nobody | 0 | 27 | 0 | 0 | **0** |
+| `deep-queue` stuck-with-room | 21,968 [14,298–30,389] | 1,373,316 | 25,384 | 30,407 | **30,407** (class M3, 19 scenes, all `w = 6`) |
+| `deep-queue` give-ups | 142 [101–187] | 167 | 191 | 0 | **0** |
+| `deep-queue` T1 M1 / M1-hi (S bound 119.97 / 2.74) | 68.83 / 1.66 | 0.02 / 0.00 | 0.09 / 0.03 | 0.00 / 0.00 | **0.00 / 0.00** |
+| `deep-queue` known answer holds | 49.0 % | 50.1 % | 71.7 % | 71.7 % | **71.7 %** |
+| `deep-queue` `fo_move_max` | 0.190 | 0.161 | 0.244 | 0.244 | **0.244** (one scene, 655; all others ≤ 0.145) |
+| `enemy-press` give-ups / completions | — | 3,500 / 259 | 3,558 / 257 | 3,258 / 257 | **3,141 / 257** |
+| `surround-moving` give-ups / reversals | — | 1,470 / 9 | 1,469 / 9 | 1,423 / 10 | **1,177 / 0** |
+
+- **Other families.** P1 and P2 leave `gap`, `cross`, `corner`, `hold-line`, `wedge`, `hallway`, `stutter` and
+  `lanes` byte-identical to H; P2 moves `arc` (give-ups 170 → 139) and P1/P2 move `enemy-press` and
+  `surround-moving` as tabled. The harness's own verdicts (`agg1`, `agg2`): **no T1 to T7 or K verdict changes from
+  holds to fails in any family**; T1 holds everywhere (`corridor` 0.00 / 0.00).
+  P3 moves the same five families as P2 and no other; on `arc` it removes all give-ups (170 → 0, T4 now holds; S
+  318) while stuck-with-room rises 8,602 → 10,114 (S 104,464): a unit now waits where it used to abandon its order.
+  `agg3/report.txt` holds P3's verdicts.
+- **Matrix (24 development seeds, 1,464 runs) and clashes (`pulse_bot`, `razor_mantis`, seeds 1–4 and 7):** P1, P2
+  and P3 are **byte-identical to H** on every run (misses of record 0; 4 over all seeds, as H on this catalog). No matrix
+  battle puts an engagement ring against terrain that the samples misjudge.
+- **Not met by any prototype:** `corridor`'s stuck-with-room (14,034 against S's upper 4,951) and `deep-queue`'s by 18
+  unit-ticks (30,407 against 30,389), both entirely class M3; `deep-queue`'s `fo_move_max` in one scene (655). These
+  are what 12.4 makes the build trace and list, not tune.
+
+### 12.4 Acceptance (registered now, before the build; development seeds)
+
+- **`corridor`** (seeds 1–1,000): attackers in slot ≥ `Solver`'s 95 % lower bound (1,571); T1 M1 and M1-hi 0.00 /
+  0.00 with **0 reversals** (`rev_amp` sum 0); give-ups ≤ `Solver`'s 95 % upper bound (29); stuck-with-room
+  ≤ `Solver`'s upper bound (4,951) **once the M3 class is excluded** — every scene above zero stuck is listed with its
+  class (M3 or new), and any scene not of class M3 fails the row.
+- **`deep-queue`**: in slot ≥ 3,424; give-ups ≤ 187; T1 within `Solver`'s bound (M1 ≤ 119.97, M1-hi ≤ 2.74, as
+  today); stuck-with-room ≤ 30,389 under the same M3 rule as `corridor` (every scene listed and classed; a scene
+  outside M3/M3b fails the row); known answers not worse than H; `fo_move_max` not above `Solver`'s 0.190, and any
+  scene above H's 0.161 traced (P3: one, seed 655, at 0.244; a mechanism found there is fixed, not tolerated).
+- **No scene of either family completes nobody** (H: 134 and 27).
+- **Every other harness family** not worse than H on T1, give-ups, completion and known answers; scenes that move are
+  listed by family.
+- **WP14's guards hold**: `horizon_guard_tests.rs` (battle 26 against S, battle 27 floors 0.1768 / 17.62, switch caps
+  and classifier, the 18-run time-out list), B-192 (battle 28 24/24), S-H7 (CS = S), and the matrix's misses of record
+  0. On the development matrix P1 to P3 are byte-identical to H on all 1,464 runs, so any movement of a battle in the
+  build is traced.
+- **Unit tests (red first):** (i) a pursuer in a corridor whose ring's free half-angle is under 7.5° gets `Straight`,
+  not `Stand` (red on `c94561b2`); (ii) a ring slot 44° off a wall-bounded axis (deep-queue's corner) is offered
+  (red); (iii) the located boundary agrees with `disc_fits_at` to one binary unit on both sides; (iv) the carved arc is
+  bit-identical cached and uncached; (v) a pursuer behind a walking friend that does not yield accrues no stall under
+  Horizon and still accrues it under `Solver`; (vi) item 3's lone-unit test.
+- **Cost:** C-0 callgrind on all 11 rows ≥ 55 TPS projected (bisection runs per target only where its ring meets a
+  wall; the carve only for a pursuer whose bearing lies in a blocked run).
+- Goldens re-recorded once and proved on the four builds; the first differing checkpoint of each is traced to a ring
+  that meets terrain (S-H1 otherwise).
+
+### 12.5 Stop rules
+
+- **S-H8.** If D-H7f misses `corridor`'s or `deep-queue`'s completion bar, or `corridor` T1 shows any reversal, the
+  package stops and reports the traces; no constant is tuned. One orchestrator amendment is allowed.
+- **S-H9.** If D-H7g raises T1 or the stuck-with-room figure of any family beyond `Solver`'s bound (a waiting unit
+  that never gets a slot is a stall the meter sees), revert D-H7g only and report the give-up figures; D-H7f stands.
+- **S-H10.** If any matrix battle or clash moves, it is traced before acceptance; a move whose first difference lies in
+  a scene without terrain on an engagement ring stops the package.
+- S-H2 (B-192), S-H7 (`Solver` byte-identical) apply unchanged.
+
+### 12.6 Place in the work-package order
+
+`WP15b` comes **before `WP20`** and after `WP19` (one building agent at a time on `horizon-fix`): it reopens WP15
+under this amendment. B-266 is closed by it if 12.4 holds (`DESIGN.md` §4: fixed, with this section's figures; M3
+recorded as the minor deviation above). WP20's Stage A then re-measures every family on the `WP15b` tree.
+
+### 12.7 Q0161
+
+**Not filed.** The cause of B-266 is located (M1), a fix by mechanism exists and reaches both completion bars on
+development seeds, so the owner question drafted in §11.14 is moot. If `WP15b` stops under S-H8, the orchestrator files
+Q0161 as drafted, default (a) (ship with B-266 open), with this section's figures as background.
