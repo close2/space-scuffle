@@ -323,6 +323,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         magazine_launch: None,
         impact_spawn: None,
         strafe: None,
+        bounce: None,
     };
 
     let ability = AbilitySpec {

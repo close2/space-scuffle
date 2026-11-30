@@ -237,7 +237,8 @@ pub struct AbilitySource {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StrikeEnds {
-    /// The entity whose weapon struck.
+    /// The entity whose weapon struck; for a missile of a bounce chain, the unit it bounces
+    /// from, where its flight starts (plan `2026-11-05-sc2-deviation-fixes` `WP8d`).
     pub attacker: EntityId,
     /// The entity the strike hit.
     pub target: EntityId,
