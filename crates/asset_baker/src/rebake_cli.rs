@@ -27,6 +27,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+/// Result of the command; any error ends the process with a nonzero status.
+type RunResult = Result<(), Box<dyn Error>>;
+
 /// Arguments of `rebake`.
 #[derive(Args, Debug)]
 pub struct RebakeArgs {
@@ -96,7 +99,7 @@ fn records_in(dir: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
 }
 
 /// `rebake`: see the module docs.
-pub fn run(assets: Option<&Path>, args: &RebakeArgs) -> Result<(), Box<dyn Error>> {
+pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
     let root = asset_baker::resolve_assets_root(assets)?;
     let catalog = asset_baker::load_catalogs(&root)?.units;
     let style = MediaStyle::load_for_catalog(&root, &catalog)?;
