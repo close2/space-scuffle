@@ -60,6 +60,32 @@ pub fn baker_with_assets(bundle: &Path) -> Command {
     command
 }
 
+/// A temporary asset bundle holding the shipped `catalog` and `media` data, whose
+/// `media_style.ron` declares each of `names` `Opaque` in the matte's `per_clip` map
+/// ([`super::style_text::with_opaque_clips`]), so fixture clips not shot on the matte key bake.
+#[must_use]
+pub fn bundle_with_opaque_clips(names: &[&str]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for sub in ["catalog", "media"] {
+        std::fs::create_dir_all(dir.path().join(sub)).expect("bundle dir");
+        for entry in std::fs::read_dir(shipped_assets().join(sub)).expect("shipped dir") {
+            let entry = entry.expect("entry");
+            std::fs::copy(entry.path(), dir.path().join(sub).join(entry.file_name()))
+                .expect("copy data file");
+        }
+    }
+    declare_opaque(dir.path(), names);
+    dir
+}
+
+/// Declares each of `names` `Opaque` in the matte's `per_clip` map of the bundle at `root`.
+pub fn declare_opaque(root: &Path, names: &[&str]) {
+    let style = root.join(asset_baker::prompts::MEDIA_STYLE_FILE);
+    let text = std::fs::read_to_string(&style).expect("bundle style");
+    std::fs::write(&style, super::style_text::with_opaque_clips(&text, names))
+        .expect("write bundle style");
+}
+
 /// Writes `inner/.env` holding [`FAKE_KEY`] under `root` and returns `inner`.
 ///
 /// The key lives one level down so that the resolver's parent search stays inside `root`.
