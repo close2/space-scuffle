@@ -205,3 +205,73 @@ transparency it would be 0.97, so canonical `(0, 0, 0, 0)` is most of the saving
 to 0.87, bars included) overstates a correct matte's, since these mattes are partly hollow; a correct keyed atlas is
 expected between the two columns. A full re-bake of the 39 atlases at this ratio is about 195 MB, within S-5's
 300 MB.
+
+## WP-M2b: edge refinement (2026-11-30, branch `matte-wp-m2b`) — stopped by S-10 and S-11
+
+Amendment 2 as specified was implemented (`matte/rim.rs`, `matte/rim/fit.rs`, `refine.rs`,
+`MATTE_ALGORITHM_VERSION` 3, `foreground_radius_px: 6`, `rim_fit_margin: 0.02`). Several tests the amendment
+names fail with the method as specified, so the package stops (S-10, S-11); no constant or bound was changed.
+Raw logs: `~/scratch/matte-wp-m2b/red_*.log`, `after_all.log`.
+
+### Red first (version 2, commit `6665a7e2`)
+
+| Test | Library path | Bake path (lossless 4:2:0, letterboxed identity) |
+|---|---|---|
+| E-1 rim pixels over `κ_t + 0.01` | 540 of 3,790, worst 0.2395 | 872 of 3,812, worst 0.2350 |
+| E-2 over ground: mean / p99 | 0.0168 / 0.1983 | 0.0353 / 0.2141 |
+| E-2 over black: mean / p99 | 0.0250 / 0.3464 | 0.0715 / 0.6267 |
+| E-3 red: failing px, κ loss, chroma ratio | 0 of 287, 0.0000, 1.000 | 0 of 287, 0.0058, 0.958 |
+| E-3 violet | 0 of 283, 0.0000, 0.940 | 4 of 283, 0.0158, 0.874 |
+
+WP-M3's synthetic fixture on version 2: T-2 1.0000, T-3 (eroded) 0 px, T-4 (restated) 0+0 px, T-5 worst mean
+0.0078, least interior α 255, T-6 0, T-7 0, **T-11 worst excess 0.2477, 43,236 px over, 19 px unbounded**. E-1 and
+E-2 fail on version 2 as S-9 requires.
+
+### Version 3 (after)
+
+| Test | Library path | Bake path |
+|---|---|---|
+| E-1 | 2 of 3,790 over, worst 0.0809 at (222, 197) — **fails** | 20 of 3,812, worst 0.0692 — **fails** |
+| E-2 over ground: mean / p99 | 0.0005 / 0.0114 — passes | 0.0077 / **0.0676** — fails p99 |
+| E-2 over black: mean / p99 | 0.0023 / **0.0358** — fails the library bound `t₀ + rim_fit_margin` = 0.030 (passes 0.04) | **0.0322 / 0.6025** — fails |
+| E-3 red | 0 of 287 (loss 0.0007, ratio 0.990) | 0 of 287 (0.0058, 0.958) |
+| E-3 violet | 0 of 283 (0.0011, 0.982) | **4 of 283** (loss 0.0219, ratio 0.862) — fails |
+| E-4 (bake) | — | rim fitted 2,689 / unfitted 160 / no donor 0; away from antenna and plate junction 2,468 / 70 / 0, fitted share 0.9724 — passes |
+
+WP-M3's fixture (sheet summary): T-2 0.9977 (passes), **T-3 47 px**, **T-4 0+47 px (second part)**, T-5 worst mean
+**0.0029** (below 0.0078) but **least interior α 135**, T-6 0, **T-7 46 of 3,405,602 steady px**, **T-11 worst
+0.2049, 10,511 px over**, 18 unbounded; rim fitted 65,034 / unfitted 5,205 / no donor 0; coverage 157/157. The
+T-3, T-4, T-5-minimum and T-7 failures are in frames 13 and 14, the seam cross-fade frames: a cross-fade blends
+the moved unit over frame 0, so its ghost edges are genuine unit-key mixes that the refinement lowers as fitted
+rim pixels inside the reference interior (S-11).
+
+Unit tests: U-9, U-10 and the spec tests pass. **U-8** fails only for the dark foreground `#101010` at fractions
+0.05 to 0.25: α within 0.5 step everywhere, colour off by 3 to 6 levels (8-bit rounding of the observed colour
+magnified by `255/α`). **U-3** (encoded) fails clause (4) for three mixes (`#C8C8C8` at 0.10, the near-separation
+colour at 0.20 and 0.25): near the key the ramp alpha (3, 4, 15) lies below the encoded mix fraction, so the
+encoded unmix clamps. **U-7** (a WP-M2 test the amendment does not restate) fails its red-pixel clause: a single
+`#FF4500` pixel on a grey body's rim has only grey donors, so the A2.5 despill limits it to grey's κ
+(stored `(198, 131, 0)`).
+
+### Findings
+
+1. **4:2:0 chroma bleed widens the fringe beyond depth 1.** On the bake path, backdrop pixels next to a part keep the
+   key's luma but lose chroma; they lie on no key-donor line, are 2 px or more deep, and so are themselves donors
+   (pulse_bot hole edge: observed `(199, 34, 140)`, stored `(169, 54, 125)` α 171, fitted). This causes most T-11
+   failures, E-2 bake over black (light halo along the antenna and the plate, worst 0.60) and the antenna having
+   donors (no-donor count 0 on the bake path).
+2. **The cross-fade breaks A2.6's argument** that a lowered rim pixel cannot reach the reference interior.
+3. **The reference matte misreads violet `(143, 0, 255)`** as backdrop (`min(R, B) − G` = 143 against the key's
+   170 gives α_ref 0.16), so the edge fixture's T-6 reports 365 px "backdrop kept" per frame on both versions
+   (S-7's territory; T-2 to T-8 are asserted on WP-M3's fixture only).
+4. Visually (sheets below), the magenta rim is gone over the ground on both fixtures.
+
+### Seam repair verify
+
+`the_cross_fade_of_identical_frames_is_the_identity`: blending identical frames returns them byte for byte for every
+byte value and every allowed length; the static clip's kept frames are all equal (centre-crop bake with scale lock
+and a 2-frame cross-fade, scale 0 ‰). Verified.
+
+### Contact sheets (scratch, not committed)
+
+Before: `~/scratch/matte-wp-m2b/before/{synthetic,edge}/sheet/`; after: `~/scratch/matte-wp-m2b/after/{synthetic,edge}/sheet/`.

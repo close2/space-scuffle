@@ -38,7 +38,9 @@ const PERCENT: usize = 100;
 pub struct KeyMeasurement {
     /// The measured key `K` in OKLab `[L, a, b]`: the per-component median of the border band.
     pub key_oklab: [f32; 3],
-    /// The measured key in linear sRGB (not clamped), for unmixing (D-7).
+    /// The measured key in linear sRGB (not clamped). Since Amendment 2 the matte unmixes in
+    /// encoded values with [`Self::key_srgb`]; this stays for callers that composite in linear
+    /// light.
     pub key_linear: [f32; 3],
     /// The clip's noise `n`: the 99th percentile OKLab distance of the border to `K`.
     pub noise: f32,

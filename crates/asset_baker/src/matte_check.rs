@@ -11,8 +11,11 @@
 //! - [`load_keyed_state`] decodes a keyed state's clip again exactly as the bake did (frame size,
 //!   rate, framing, budget and seam repair), re-measures its key and checks it against the
 //!   record, and cuts the state's frames out of the atlas.
-//! - [`check_state`] measures each frame (T-2 to T-6) and each pair of consecutive frames (T-7)
-//!   against the reference, and [`StateCheck::findings`] lists every bound broken.
+//! - [`check_state`] measures each frame (T-2 to T-6, and T-11 of Amendment 2) and each pair of
+//!   consecutive frames (T-7) against the reference, and [`StateCheck::findings`] lists every
+//!   bound broken. T-3 and T-4's first part are measured as Amendment 2 (A2.6) restates them:
+//!   T-3 inside the reference eroded by 1 px, T-4 on pixels farther than `despill_band_px` from
+//!   every near-key pixel.
 //!
 //! # How it fits
 //! `tests/matte_v2_tests.rs` asserts that no finding exists on the shipped atlases and on a
@@ -30,8 +33,8 @@ use crate::clip_review::DEFAULT_FFMPEG_PATH;
 use crate::error::BakerError;
 use crate::ffmpeg_importer::{decode_repaired_content, frames_per_state, FrameSpec};
 use crate::manifest::SliceKey;
-use crate::matte::measure::{measure_key, KeyMeasurement};
-use crate::matte::{ClipMatte, MatteError, MatteSpec, StateMatte, PER_MILLE};
+use crate::matte::measure::KeyMeasurement;
+use crate::matte::{key_clip, ClipMatte, MatteError, MatteSpec, RimCounts, StateMatte, PER_MILLE};
 use crate::matte_reference::chebyshev_distance;
 use crate::matte_reference::{
     ratio, ReferenceError, ReferenceFrame, ReferenceKey, ReferenceRegion,
@@ -399,6 +402,9 @@ pub struct KeyedState {
     /// The matte spec the state was checked under (today's `media_style.ron` block): T-4 and
     /// T-11 read its `despill_band_px` and `foreground_radius_px`.
     pub spec: MatteSpec,
+    /// The rim cases of the state's frames as the production matte refines them again
+    /// (Amendment 2, A2.5): diagnostics for the contact sheet.
+    pub rim: RimCounts,
 }
 
 /// Where a keyed state is read from.
@@ -495,7 +501,8 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
             decoded: content.frames.len(),
         });
     }
-    let measurement = measure_key(&content.frames, &key, &style.matte, &label)?;
+    let keyed = key_clip(&content.frames, &key, &style.matte, &label)?;
+    let measurement = keyed.measurement;
     if measurement.key_oklab_milli() != *key_oklab_milli
         || measurement.noise_milli() != *noise_milli
     {
@@ -526,6 +533,7 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
         measurement,
         recorded_coverage_permille: *coverage_permille,
         spec: style.matte.clone(),
+        rim: keyed.rim,
     })
 }
 
@@ -641,6 +649,8 @@ pub struct StateCheck {
     pub recorded_coverage_permille: u32,
     /// The opaque share of the atlas's frames now, per mille, rounded down as the bake rounds.
     pub atlas_coverage_permille: u32,
+    /// The rim cases of the state (Amendment 2, A2.5).
+    pub rim: RimCounts,
 }
 
 /// A bound of §6 that a state breaks.
@@ -862,6 +872,7 @@ pub fn check_state(state: &KeyedState) -> Result<StateCheck, CheckError> {
         temporal,
         recorded_coverage_permille: state.recorded_coverage_permille,
         atlas_coverage_permille,
+        rim: state.rim,
     })
 }
 
@@ -1189,6 +1200,7 @@ mod tests {
             measurement: keyed.measurement,
             recorded_coverage_permille: keyed.coverage_permille,
             spec,
+            rim: keyed.rim,
         }
     }
 

@@ -1320,3 +1320,27 @@ Built on `main` at `6bba2d4f`. As D-11, §6 and §8.3, with these details and de
 - `suites.ron`: no new target; `matte_v2_tests` stays `Slow` and is selected by the catalog and media rules, which
   cover `terrain_themes.ron` and the dirt albedo the sheet reads (comment updated). No PNG, record, clip or
   simulation file changed. No bug or question number was taken.
+
+### WP-M2b (edge refinement), branch `matte-wp-m2b` — stopped (S-10, S-11)
+
+Built on `main` at `24627c01`. Amendment 2 implemented as written; the package stops because tests it names fail
+with the method as specified. Numbers and findings in the
+[evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m2b-edge-refinement-2026-11-30-branch-matte-wp-m2b--stopped-by-s-10-and-s-11).
+
+- **Red first:** commit `6665a7e2` adds the edge fixture, E-1 to E-3, T-11, the restated T-3 and T-4, the two spec
+  fields and the verify test; on version 2 E-1 and E-2 fail (S-9 satisfied). The implementation commit follows.
+- **Modules.** `matte/rim.rs` (A2.3 to A2.5: depth, donors, selection, snap, the three cases, donor-limited and
+  no-donor despill), `matte/rim/fit.rs` (A2.4's integer fit, unmix and order, no float, pinned by U-10),
+  `refine.rs` (depth, rim loop, padding; linear `unmix` removed), `matte::key_frame_with_cases` (per-pixel cases
+  for E-4), `KeyedClip.rim` and `StateCheck.rim` counts on the sheet summary; coverage counts stored opacity.
+- **Decisions.** The unfitted despill reference is the donor with the smallest residual, ties by depth, reach,
+  scan index. T-4's first part is checked over the whole frame (the restated sentence has no band). T-3 erodes the
+  reference inside by 1 px from all reference background (outside and holes). The truth of E-1 to E-3 is the area
+  filter evaluated without the final byte rounding. E-1/E-2's band leaves out pixels transparent in both truth and
+  matte. The bake path uses a letterboxed identity found in data (centre crop makes the 5 px antenna 3.6 px), so
+  both paths are 1280×720 to 512×288. T-11 reads `KeyedState.spec`.
+- **Stop.** S-10: E-1 (both paths), E-2 (library over black p99 0.0358 > 0.030; bake p99 0.0676 and 0.6025),
+  E-3 violet on the bake path, T-3 and T-11 on WP-M3's fixture, U-3 clause (4), U-8 colour on a dark foreground, and
+  U-7's red clause fail. S-11: T-4 (second part), T-5 (minimum, 135) and T-7 fail on WP-M3's fixture because
+  rim pixels of the seam cross-fade frames were lowered. Nothing was tuned; the orchestrator decides by amendment.
+- No PNG, record, clip or simulation file changed. No bug or question number was taken.

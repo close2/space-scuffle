@@ -70,6 +70,8 @@ pub struct FrameScratch {
     pub(super) distance: Vec<u32>,
     pub(super) source: Vec<u32>,
     pub(super) queue: VecDeque<usize>,
+    pub(super) depth: Vec<u32>,
+    pub(super) cases: Vec<super::rim::RimCase>,
 }
 
 /// One quantisation step of alpha: `255`.

@@ -143,9 +143,14 @@ impl MatteSpec {
     /// Provenance records it (D-10), and `rebake --changed-only` compares it.
     #[must_use]
     pub fn clip_sha256(&self, key: &KeySpec) -> String {
+        self.versioned_sha256(*key, MATTE_ALGORITHM_VERSION)
+    }
+
+    /// [`Self::clip_sha256`] under the algorithm version `algorithm`.
+    fn versioned_sha256(&self, key: KeySpec, algorithm: u32) -> String {
         let hashed = HashedSpec {
-            algorithm: MATTE_ALGORITHM_VERSION,
-            key,
+            algorithm,
+            key: &key,
             uniformity_p99: self.uniformity_p99,
             separation_min: self.separation_min,
             soft_width: self.soft_width,
@@ -461,6 +466,15 @@ mod tests {
         let mut margin = spec.clone();
         margin.rim_fit_margin = 0.03;
         assert_ne!(margin.clip_sha256(&spec.key), base);
+        assert_eq!(
+            spec.versioned_sha256(spec.key, MATTE_ALGORITHM_VERSION),
+            base
+        );
+        assert_ne!(
+            spec.versioned_sha256(spec.key, MATTE_ALGORITHM_VERSION - 1),
+            base,
+            "a new algorithm version changes every keyed hash"
+        );
         let other_key = KeySpec {
             srgb: [255, 0, 160],
             ..spec.key

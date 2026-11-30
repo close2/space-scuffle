@@ -422,13 +422,16 @@ fn state_line(check: &StateCheck) -> String {
         "{} {}: T-2 {least_share:.4} (bound {T2_MIN_INTERIOR_OPAQUE_SHARE}), T-5 {worst_mean:.4} / \
          {least_alpha:?}, T-3 {hole:?} px, T-4 {edge}+{dark} px, T-6 {kept} px, T-7 {} of {} \
          steady px over {:.2} steps, T-11 worst excess {rim_worst} (bound \
-         {T11_KEYWARD_TOLERANCE}), {rim_over} px over, {rim_unbounded} px unbounded, coverage {}/{} \
+         {T11_KEYWARD_TOLERANCE}), {rim_over} px over, {rim_unbounded} px unbounded, rim px fitted {} / unfitted {} / no donor {}, coverage {}/{} \
          - {verdict}",
         check.atlas,
         check.slot,
         check.temporal.violations,
         check.temporal.steady_px,
         check.temporal.bound_steps,
+        check.rim.fitted,
+        check.rim.unfitted,
+        check.rim.no_donor,
         check.recorded_coverage_permille,
         check.atlas_coverage_permille,
     )
