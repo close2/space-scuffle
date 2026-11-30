@@ -1540,12 +1540,12 @@ fn run_matte_sheet(assets: Option<&Path>, args: &MatteSheetArgs) -> RunResult {
     let failing = summary
         .checks
         .iter()
-        .filter(|check| !check.findings().is_empty())
+        .filter(|check| !check.failures().is_empty())
         .count();
     let problems = summary.survey.problems().count();
     if failing > 0 || problems > 0 {
         return Err(format!(
-            "{failing} keyed state(s) break a bound of T-2 to T-7 and {problems} record(s) contradict media_style.ron (T-8); see the summary"
+            "{failing} keyed state(s) break an asserted bound of T-2 to T-12 (T-7 and T-11 are reported, plan Amendment 5) and {problems} record(s) contradict media_style.ron (T-8); see the summary"
         )
         .into());
     }
