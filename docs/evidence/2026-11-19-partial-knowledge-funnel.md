@@ -369,5 +369,23 @@ bit-identical against `b623c653` too.
 **Records.**
 - B-255 is fixed.
 - B-146's row notes both amendments.
-- B-258 (the clamp's far exit) and B-259 (the one-triangle shortcut, sweep case 74749, illegal on every variant) stay
-  open.
+- B-258 (the clamp's far exit) stays open.
+
+**B-259, fixed on this branch by short note.** The package gate on `2d3d8bee` failed
+`mesh_routes_agree_with_the_exact_oracle` on a random case:
+- seed `cc b496c5b0…`, r 0.6, (9.5, 1.5) → (7.5, 1.5);
+- a straight leg 0.5 below the blocked cell (8, 2).
+
+It replays red on `main` `d828222e` too. It is B-259, the one-triangle shortcut, like sweep case 74749.
+
+The fix:
+- `route` takes the straight leg only when the segment predicate passes.
+- TA* accepts its root as a goal node when start and goal share a triangle, and still expands it.
+  - The predicate alone left the gate's case with no route, against the oracle's 2.052.
+
+Results:
+- Both regression tests pass, and so does the seed.
+- The `sim_map` pins and every `sim_map` test are unchanged.
+- The battle set (main `faf10121` against the branch merged with it) is byte-identical (555 files).
+- `golden_replay` changes from checkpoint 6. It has one refused one-triangle request: tick 263, entity 29. It is
+  re-recorded with its proof header, the old checksums reproduced with the shortcut restored, on four builds.
