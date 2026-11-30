@@ -39,14 +39,19 @@
 //!   was done, and `decode` only by a canonical decode (D-10 of plan
 //!   `2026-11-30-unit-matte-v2-and-glass-landing`); [`crate::canonical_decode::verify_decoded`]
 //!   re-decodes a clip against it.
+//! - **Format 3** (D-10 of that plan) adds each state's `matte` ([`StateMatte`]): `Keyed` with
+//!   the spec hash, measured key, noise and coverage, or `Opaque` for a `per_clip: Opaque`
+//!   clip. It is written only by a bake with a matte spec. Format 1 records (no matte) and the
+//!   reviewed branch's format 2 records (its own matte shape) still read.
 
 use crate::canonical_decode::DecodeRecord;
 use crate::error::BakerError;
-use crate::ffmpeg_importer::{bake_slices, FrameSpec};
+use crate::ffmpeg_importer::{bake_slices_with_matte, FrameSpec};
 use crate::framing::BakeFraming;
 use crate::ledger::{sha256_hex, LedgerEvent, LedgerRecord, NumberedRecord};
 use crate::loop_metrics::SeamRepair;
 use crate::manifest::{FlipbookAtlasMeta, Morph, SliceKey};
+pub use crate::matte::{MatteSpec, OpaqueReason, StateMatte};
 use crate::media::{media_paths, LoadedUnitMedia};
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
@@ -57,7 +62,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Version of the provenance file format written by this module.
-pub const PROVENANCE_FORMAT_VERSION: u32 = 1;
+/// Format 1 is the original; 2 was the reviewed branch's matte (read only); 3 adds matte v2
+/// (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`, D-10).
+pub const PROVENANCE_FORMAT_VERSION: u32 = 3;
+
+/// The oldest provenance format this module still reads and verifies.
+pub const OLDEST_PROVENANCE_FORMAT_VERSION: u32 = 1;
 
 /// Version of the required-set file format read by this module.
 pub const REQUIRED_SET_FORMAT_VERSION: u32 = 1;
@@ -243,6 +253,12 @@ pub struct StateProvenance {
     /// written, so such records keep their exact text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decode: Option<DecodeRecord>,
+    /// The matte of this state's frames (plan
+    /// `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-10): `Keyed` or a listed
+    /// `Opaque`. `None` for a bake without a matte spec and for records written before mattes
+    /// existed, whose frames are opaque; then not written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte: Option<StateMatte>,
 }
 
 /// How a state's kept frames were chosen from its decoded clip.
@@ -430,6 +446,27 @@ pub fn bake_with_provenance_and_seams(
     spec: FrameSpec,
     seams: &BTreeMap<AnimState, SeamRepair>,
 ) -> Result<MediaProvenance, ProvenanceError> {
+    bake_with_provenance_with_matte(slug, clips, videos_dir, output_dir, spec, seams, None)
+}
+
+/// [`bake_with_provenance_and_seams`] with matte v2: each clip is keyed as `matte` says, and the
+/// record keeps each state's [`StateMatte`] (plan
+/// `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-9 and D-10). `None` bakes
+/// without a matte, as [`bake_with_provenance_and_seams`].
+///
+/// # Errors
+/// As [`bake_with_provenance_and_seams`], and [`BakerError::Matte`] (through
+/// [`ProvenanceError::Bake`]) for an invalid spec or a clip the matte refuses. Nothing is
+/// written then.
+pub fn bake_with_provenance_with_matte(
+    slug: &str,
+    clips: &[BakeClip],
+    videos_dir: &Path,
+    output_dir: &Path,
+    spec: FrameSpec,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    matte: Option<&MatteSpec>,
+) -> Result<MediaProvenance, ProvenanceError> {
     let names = clip_names(clips, videos_dir)?;
     let slices: Vec<SliceClip> = clips
         .iter()
@@ -439,7 +476,7 @@ pub fn bake_with_provenance_and_seams(
             origin: clip.origin.clone(),
         })
         .collect();
-    bake_named_slices(slug, &slices, names, output_dir, spec, (seams, None))
+    bake_named_slices(slug, &slices, names, output_dir, spec, (seams, None), matte)
 }
 
 /// One clip of a mode atlas to bake, with its slice and origin.
@@ -473,6 +510,33 @@ pub fn bake_mode_with_provenance(
     seams: &BTreeMap<AnimState, SeamRepair>,
     reframe: Option<ReframeRecord>,
 ) -> Result<MediaProvenance, ProvenanceError> {
+    bake_mode_with_provenance_with_matte(
+        atlas,
+        clips,
+        videos_dir,
+        output_dir,
+        spec,
+        (seams, reframe),
+        None,
+    )
+}
+
+/// [`bake_mode_with_provenance`] with matte v2, as [`bake_with_provenance_with_matte`]; a
+/// `per_clip` entry may name the mode atlas or a clip's stem. The seam repairs and the reframe
+/// record come as one pair.
+///
+/// # Errors
+/// As [`bake_mode_with_provenance`], and [`BakerError::Matte`] (through
+/// [`ProvenanceError::Bake`]) for an invalid spec or a refused clip.
+pub fn bake_mode_with_provenance_with_matte(
+    atlas: &str,
+    clips: &[SliceClip],
+    videos_dir: &Path,
+    output_dir: &Path,
+    spec: FrameSpec,
+    (seams, reframe): (&BTreeMap<AnimState, SeamRepair>, Option<ReframeRecord>),
+    matte: Option<&MatteSpec>,
+) -> Result<MediaProvenance, ProvenanceError> {
     let videos = canonical(videos_dir)?;
     let names = clips
         .iter()
@@ -486,19 +550,29 @@ pub fn bake_mode_with_provenance(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    bake_named_slices(atlas, clips, names, output_dir, spec, (seams, reframe))
+    bake_named_slices(
+        atlas,
+        clips,
+        names,
+        output_dir,
+        spec,
+        (seams, reframe),
+        matte,
+    )
 }
 
-/// The shared bake of [`bake_with_provenance_and_seams`] and [`bake_mode_with_provenance`]:
-/// `names` holds each clip's file name inside the videos directory, in the order of `clips`;
-/// the seam repairs and the reframe record (if any) come as one pair.
-fn bake_named_slices(
+/// The shared bake of [`bake_with_provenance_with_matte`],
+/// [`bake_mode_with_provenance_with_matte`] and `rebake`: `names` holds each clip's file name
+/// inside the videos directory, in the order of `clips`; the seam repairs and the reframe
+/// record (if any) come as one pair.
+pub(crate) fn bake_named_slices(
     name: &str,
     clips: &[SliceClip],
     names: Vec<String>,
     output_dir: &Path,
     spec: FrameSpec,
     (seams, reframe): (&BTreeMap<AnimState, SeamRepair>, Option<ReframeRecord>),
+    matte_spec: Option<&MatteSpec>,
 ) -> Result<MediaProvenance, ProvenanceError> {
     let ffmpeg_version = ffmpeg_version(Path::new(FFMPEG_PATH))?;
     let pairs: Vec<(SliceKey, &Path)> = clips
@@ -510,7 +584,8 @@ fn bake_named_slices(
         bar_rgb,
         seam,
         decode,
-    } = bake_slices(name, &pairs, output_dir, spec, seams)?;
+        matte,
+    } = bake_slices_with_matte(name, &pairs, output_dir, spec, seams, matte_spec)?;
     let frame_size = spec.size;
     let (png, manifest) =
         media_paths(output_dir, name).map_err(|_| ProvenanceError::InvalidSlug {
@@ -536,6 +611,7 @@ fn bake_named_slices(
             bar_rgb: bar_rgb.get(&clip.slot).copied().flatten(),
             seam: seam.get(&clip.slot).copied().flatten(),
             decode: decode.get(&clip.slot).cloned(),
+            matte: matte.get(&clip.slot).cloned().flatten(),
         };
         match clip.slot {
             SliceKey::Action(state) => states.insert(state, record),
@@ -564,7 +640,7 @@ fn bake_named_slices(
 }
 
 /// The file name of `path` when it is a file directly inside the canonical directory `videos`.
-fn file_name_inside(videos: &Path, path: &Path) -> Option<String> {
+pub(crate) fn file_name_inside(videos: &Path, path: &Path) -> Option<String> {
     let path = std::fs::canonicalize(path).ok()?;
     let name = path.file_name()?.to_str()?.to_string();
     (path.parent() == Some(videos) && path.is_file()).then_some(name)
@@ -598,14 +674,14 @@ fn clip_names(clips: &[BakeClip], videos_dir: &Path) -> Result<Vec<String>, Prov
         .collect()
 }
 
-fn canonical(path: &Path) -> Result<PathBuf, ProvenanceError> {
+pub(crate) fn canonical(path: &Path) -> Result<PathBuf, ProvenanceError> {
     std::fs::canonicalize(path).map_err(|source| ProvenanceError::Io {
         path: path.to_path_buf(),
         source,
     })
 }
 
-fn file_sha256(path: &Path) -> Result<String, ProvenanceError> {
+pub(crate) fn file_sha256(path: &Path) -> Result<String, ProvenanceError> {
     let bytes = std::fs::read(path).map_err(|source| ProvenanceError::Io {
         path: path.to_path_buf(),
         source,
@@ -1249,7 +1325,9 @@ fn check_identity(slug: &str, provenance: &MediaProvenance, reasons: &mut Vec<Un
             message: format!("it is for '{}'", provenance.name),
         });
     }
-    if provenance.format_version != PROVENANCE_FORMAT_VERSION {
+    if !(OLDEST_PROVENANCE_FORMAT_VERSION..=PROVENANCE_FORMAT_VERSION)
+        .contains(&provenance.format_version)
+    {
         reasons.push(UnverifiedReason::ProvenanceMismatch {
             message: format!("format_version {}", provenance.format_version),
         });
@@ -1751,6 +1829,12 @@ mod tests {
                         crossfade_frames: 2,
                     }),
                     decode: None,
+                    matte: Some(StateMatte::Keyed {
+                        spec_sha256: "f".repeat(64),
+                        key_oklab_milli: [660, 271, -49],
+                        noise_milli: 9,
+                        coverage_permille: 320,
+                    }),
                 },
             )]),
         };
@@ -1773,6 +1857,7 @@ mod tests {
             },
             bar_rgb: None,
             seam: None,
+            matte: None,
             decode: None,
         };
         let mut reasons = Vec::new();

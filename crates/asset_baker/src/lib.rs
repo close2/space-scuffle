@@ -22,6 +22,8 @@
 //!   line fit, and the seam repair (scale lock and cross-fade) the bake runs on them.
 //! - [`framing`]: The framing policy per render shape (`media_style.ron`), the bar colour
 //!   measured from each clip's border, the edge feather and the square composer.
+//! - [`matte`]: Matte v2: the alpha of a unit clip keyed on a declared and measured backdrop
+//!   colour (`media_style.ron` `matte`), with loud refusals of clips that cannot be keyed.
 //! - [`veo_client`]: Strongly-typed Google Gemini and Vertex AI Veo Video Generation client.
 //! - [`omni_client`]: The Gemini Omni client on Vertex AI's Interactions API (the trial of the
 //!   Veo plan's Amendment 2), on the Veo client's transport.
@@ -38,6 +40,8 @@
 //!   review, installation, the bake and the strict audit treat them like the pipeline's own.
 //! - [`provenance`]: Provenance records written with each bake, the data-defined required set,
 //!   and the checks behind the audit's `Verified` status.
+//! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
+//!   and says whether its inputs changed (`rebake --changed-only`).
 //! - [`media_audit`]: The read-only audit of installed media; `--strict` over the required set.
 //! - [`procedural_generator`]: Pure-Rust sprite synthesizers that produce test fixtures only.
 //! - [`effects`]: The effect-texture pipeline: authored noise sheets, keying on black, channel
@@ -61,6 +65,7 @@ pub mod handin_pin;
 pub mod ledger;
 pub mod loop_metrics;
 pub mod manifest;
+pub mod matte;
 pub mod media;
 pub mod media_audit;
 pub mod mode_media;
@@ -69,6 +74,7 @@ pub mod paid_clip;
 pub mod procedural_generator;
 pub mod prompts;
 pub mod provenance;
+pub mod rebake;
 pub mod terrain_texture;
 pub mod terrain_theme;
 pub mod veo_client;
@@ -85,6 +91,7 @@ pub use ffmpeg_importer::{
 };
 pub use framing::{BakeFraming, FramingPolicy};
 pub use manifest::{ActionSlice, FlipbookAtlasMeta, FlipbookLayout, Morph, SliceKey};
+pub use matte::{ClipMatte, KeySpec, MatteError, MatteSpec, StateMatte};
 pub use omni_client::{is_omni_model, OmniClient, OmniPreflightReport, DEFAULT_OMNI_MODEL};
 pub use procedural_generator::{
     ensure_outside_runtime_assets, generate_procedural_atlas, generate_procedural_dome_atlas,

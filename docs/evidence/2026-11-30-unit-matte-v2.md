@@ -84,3 +84,53 @@ Wall time of `bake-unit-videos`, release, this server, three atlases (eight clip
 About 1.5 times the old bake, or roughly 0.7 s more per clip: the decode now writes the raw stream through a pipe
 and hashes all of it (about 133 MB per 4-second clip), and the conversion and scale run in Rust on the kept frames
 only. A full re-bake of 39 atlases stays in minutes. No runtime cost.
+
+## WP-M2: matte v2 (2026-11-30, branch `matte-wp-m2`)
+
+### T-1 on today's clips
+
+`cargo test -p asset_baker --test matte_v2_tests t1_ -- --nocapture`. Each clip is baked alone through
+`bake_slices_with_matte` with its record's frame size (512), rate (15), framing and seam repair, and the shipped
+`media_style.ron` matte. First with the house key `#FF00AA`, then with the clip's own measured key declared as a
+`per_clip` key (same tolerance). Distances are OKLab.
+
+| Clip | Measured backdrop | Distance to `#FF00AA` (R-1) | Own key declared |
+|---|---|---:|---|
+| `cloak_gunship_idle` | `#2f3c4d` | 0.416 | R-2, border p99 0.071 |
+| `cloak_gunship_walk` | `#2f3c4d` | 0.416 | R-2, 0.071 |
+| `cloak_gunship_attack` | `#323d4e` | 0.410 | R-2, 0.380 |
+| `shock_golem_idle` | `#272b39` | 0.458 | R-2, 0.081 |
+| `shock_golem_walk` | `#2b2e3c` | 0.446 | R-2, 0.081 |
+| `shock_golem_attack` | `#2a2b3a` | 0.452 | R-2, 0.144 |
+| `pulse_bot_idle` | `#02040e` | 0.611 | R-2, 0.125 |
+| `pulse_bot_walk` | `#070d15` | 0.575 | R-2, 0.697 |
+| `pulse_bot_attack` | `#030611` | 0.603 | R-2, 0.354 |
+| `napalm_wheeler_idle` | `#2b3245` | 0.435 | R-2, 0.165 |
+| `napalm_wheeler_walk` | `#2b3245` | 0.435 | R-2, 0.162 |
+| `napalm_wheeler_attack` | `#2c3245` | 0.435 | R-2, 0.533 |
+| `jet_jumper_idle` | `#3a3c50` | 0.398 | R-3, frame 0, (248, 12) at 0.084 inside the 14 px margin |
+| `jet_jumper_walk` | `#3b3c50` | 0.397 | R-3, frame 0, (248, 12) at 0.073 |
+| `jet_jumper_attack` | `#3b3c50` | 0.396 | R-3, frame 0, (248, 12) at 0.085 |
+| `brood_mite_idle` | `#292b3e` | 0.451 | R-4, frame 0: 6,202 of 37,911 silhouette px, largest blob 2,568 |
+| `brood_mite_walk` | `#292b3f` | 0.449 | R-4, frame 0: 6,498 of 38,800, blob 3,329 |
+| `brood_mite_attack` | `#2a2b3f` | 0.448 | R-4, frame 0: 7,652 of 39,827, blob 2,553 |
+| `sky_bastion_idle` | `#353f52` | 0.403 | R-2, 0.098 |
+| `sky_bastion_walk` | `#364053` | 0.400 | R-2, 0.225 |
+| `sky_bastion_attack` | `#384154` | 0.395 | R-2, 0.230 |
+| `fusion_reactor_dome_constructing` | `#2e3448` | 0.427 | R-2, 0.315 |
+| `fusion_reactor_dome_idle` | `#2c3448` | 0.431 | R-2, 0.276 |
+
+(`fusion_reactor_dome` has two states.) The border p99 here is measured on the kept frames at the bake's scale,
+over every kept frame, so it differs from §1's single native frame; every clip §1 lists as failing measures above
+0.035 again. `brood_mite`'s backdrop is uniform enough, but its dark chitin lies near the dark key: R-4, as the plan
+expected. `jet_jumper`'s top edge carries a gradient that reaches `t₁` inside the edge margin. No hollow atlas can
+come out of these clips; the test asserts R-1 for every clip, R-2 for §1's six clips, R-4 for `brood_mite`, and a
+refusal for every clip. It took 98 s for the 46 bakes.
+
+### Bake time (K-7)
+
+A synthetic clip (`color=0xFF00AA`, 1280×720, 24 fps, 4 s, a 300×320 grey box, libx264 CRF 18) baked as
+`sky_bastion`'s Idle (letterbox, 512 px, 32 kept frames) with the debug-profile binary (asset_baker at opt-level 2),
+three runs each while other builds ran: keyed 5.37, 4.78 s (one outlier of 22.9 s under load), opaque through a
+`per_clip: Opaque` bundle 4.40, 4.04, 4.31 s. The matte adds about 0.6 s per clip at bake time; nothing at run time.
+The keyed record: measured key OKLab (0.660, 0.271, −0.049), noise 0, 105 per mille opaque.

@@ -17,6 +17,15 @@
 //! `media_style.ron`; the single-clip bakes and [`bake_multi_action_videos_with_states`] keep
 //! the centre crop.
 //!
+//! # Matte
+//! The `_with_matte` bakes take the `matte` block of `media_style.ron` ([`MatteSpec`], plan
+//! `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`): every clip is keyed on its
+//! declared backdrop after the seam repair and before it is placed on the square, whose bars
+//! are then transparent ([`crate::framing::keyed_to_square`]). A clip the matte refuses ends the
+//! bake ([`BakerError::Matte`]); only a `per_clip: Opaque` declaration bakes a clip opaque, and
+//! the bake reports it ([`StateMatte::Opaque`]). The bakes without the suffix key nothing: they
+//! are the bakes of fixtures and single clips, and their states record no matte.
+//!
 //! # Seam repair
 //! A looping state can be given a seam repair ([`decode_repaired_clip`], plan
 //! `docs/plans/2026-11-04-veo-seamless-loops.md`, D-5): its frames are sampled over one loop
@@ -41,11 +50,12 @@
 
 use crate::canonical_decode::{decode_clip, DecodeRecord, DecodeRequest};
 use crate::error::BakerError;
-use crate::framing::{frame_to_square, BakeFraming, FramedFrames};
+use crate::framing::{frame_to_square, keyed_to_square, BakeFraming, FramedFrames};
 use crate::loop_metrics::{
     apply_scale_lock, crossfade_into_first, downsample_half, plan_scale_lock, SeamRepair,
 };
 use crate::manifest::{ActionSlice, FlipbookAtlasMeta, FlipbookLayout, SliceKey};
+use crate::matte::{key_clip, ClipMatte, MatteSpec, OpaqueReason, StateMatte};
 use crate::prompts::{atlas_loops, MAX_ATLAS_STRIP_HEIGHT};
 use crate::provenance::{FrameSampling, SeamRecord};
 use image::RgbaImage;
@@ -493,6 +503,8 @@ pub struct FramedBake {
     pub seam: BTreeMap<AnimState, Option<SeamRecord>>,
     /// The canonical decode of each state's clip.
     pub decode: BTreeMap<AnimState, DecodeRecord>,
+    /// The matte of each state's clip; `None` for a bake without a [`MatteSpec`].
+    pub matte: BTreeMap<AnimState, Option<StateMatte>>,
 }
 
 /// Bakes the clips of explicit animation states into one vertical strip PNG and
@@ -535,16 +547,34 @@ pub fn bake_repaired_action_videos<P: AsRef<Path>>(
     spec: FrameSpec,
     seams: &BTreeMap<AnimState, SeamRepair>,
 ) -> Result<FramedBake, BakerError> {
+    bake_repaired_action_videos_with_matte(unit_name, clips, output_dir, spec, seams, None)
+}
+
+/// [`bake_repaired_action_videos`] with matte v2: each clip is keyed as `matte` says
+/// ([`MatteSpec::treatment`]), or baked without a matte for `None`.
+///
+/// # Errors
+/// As [`bake_repaired_action_videos`], and [`BakerError::Matte`] for an invalid spec or a clip
+/// the matte refuses. Nothing is written on error.
+pub fn bake_repaired_action_videos_with_matte<P: AsRef<Path>>(
+    unit_name: &str,
+    clips: &[(AnimState, P)],
+    output_dir: &Path,
+    spec: FrameSpec,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    matte: Option<&MatteSpec>,
+) -> Result<FramedBake, BakerError> {
     let slices: Vec<(SliceKey, &Path)> = clips
         .iter()
         .map(|(state, path)| (SliceKey::Action(*state), path.as_ref()))
         .collect();
-    let baked = bake_slices(unit_name, &slices, output_dir, spec, seams)?;
+    let baked = bake_slices_with_matte(unit_name, &slices, output_dir, spec, seams, matte)?;
     Ok(FramedBake {
         meta: baked.meta,
         bar_rgb: by_state(baked.bar_rgb),
         seam: by_state(baked.seam),
         decode: by_state(baked.decode),
+        matte: by_state(baked.matte),
     })
 }
 
@@ -570,6 +600,8 @@ pub struct SliceBake {
     pub seam: BTreeMap<SliceKey, Option<SeamRecord>>,
     /// The canonical decode of each slice's clip.
     pub decode: BTreeMap<SliceKey, DecodeRecord>,
+    /// The matte of each slice's clip, as in [`FramedBake::matte`].
+    pub matte: BTreeMap<SliceKey, Option<StateMatte>>,
 }
 
 /// Bakes one clip per slice into one vertical strip PNG and `.flipbook.ron` manifest: the
@@ -590,6 +622,25 @@ pub fn bake_slices(
     spec: FrameSpec,
     seams: &BTreeMap<AnimState, SeamRepair>,
 ) -> Result<SliceBake, BakerError> {
+    bake_slices_with_matte(unit_name, clips, output_dir, spec, seams, None)
+}
+
+/// [`bake_slices`] with matte v2 ([`bake_repaired_action_videos_with_matte`]); `unit_name` is
+/// the atlas name a `per_clip` entry may name.
+///
+/// # Errors
+/// As [`bake_slices`], and [`BakerError::Matte`] for an invalid spec or a refused clip.
+pub fn bake_slices_with_matte(
+    unit_name: &str,
+    clips: &[(SliceKey, &Path)],
+    output_dir: &Path,
+    spec: FrameSpec,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    matte_spec: Option<&MatteSpec>,
+) -> Result<SliceBake, BakerError> {
+    if let Some(matte_spec) = matte_spec {
+        matte_spec.validate()?;
+    }
     let (output_png_path, output_meta_path) = atlas_output_paths(output_dir, unit_name)?;
     let ffmpeg_path = PathBuf::from("/usr/bin/ffmpeg");
     if !ffmpeg_path.exists() {
@@ -615,6 +666,7 @@ pub fn bake_slices(
     let mut bar_rgb = BTreeMap::new();
     let mut seam = BTreeMap::new();
     let mut decode = BTreeMap::new();
+    let mut matte = BTreeMap::new();
     let mut all_frames: Vec<RgbaImage> = Vec::new();
     for (slot, video_path) in clips {
         if bar_rgb.contains_key(slot) {
@@ -632,32 +684,31 @@ pub fn bake_slices(
         // What: We keep max_frames_per_clip = (16384 / frame_size) / K frames, sampled across each clip.
         // Trade-off: Guarantees total strip height <= 16384 px across any number of action clips,
         // at the cost of temporal resolution in clips that exceed their share.
-        let repaired = decode_repaired_clip(
+        let prepared = prepare_slice(
             &ffmpeg_path,
-            video_path,
+            (unit_name, *slot, video_path),
             spec,
-            max_frames_per_clip,
-            &format!("{unit_name} {slot}"),
-            repair,
+            (max_frames_per_clip, repair),
+            matte_spec,
         )?;
-        bar_rgb.insert(*slot, repaired.framed.bar_rgb);
-        seam.insert(*slot, repaired.seam);
-        decode.insert(*slot, repaired.decode);
+        bar_rgb.insert(*slot, prepared.bar_rgb);
+        seam.insert(*slot, prepared.seam);
+        decode.insert(*slot, prepared.decode);
+        matte.insert(*slot, prepared.matte);
         let start = all_frames.len() as u32;
-        let frames = repaired.framed.frames;
-        let count = frames.len() as u32;
+        let count = prepared.frames.len() as u32;
         match slot {
             SliceKey::Action(state) => {
                 actions.insert(
                     *state,
-                    pack_action(*state, start, count, repaired.duration_ms),
+                    pack_action(*state, start, count, prepared.duration_ms),
                 );
             }
             SliceKey::Morph(morph) => {
-                morphs.insert(*morph, pack_morph(start, count, repaired.duration_ms));
+                morphs.insert(*morph, pack_morph(start, count, prepared.duration_ms));
             }
         }
-        all_frames.extend(frames);
+        all_frames.extend(prepared.frames);
     }
 
     let meta = FlipbookAtlasMeta {
@@ -682,6 +733,70 @@ pub fn bake_slices(
         bar_rgb,
         seam,
         decode,
+        matte,
+    })
+}
+
+/// One slice's square frames and what was done to them.
+struct PreparedSlice {
+    frames: Vec<RgbaImage>,
+    bar_rgb: Option<[u8; 3]>,
+    seam: Option<SeamRecord>,
+    decode: DecodeRecord,
+    matte: Option<StateMatte>,
+    duration_ms: Option<u32>,
+}
+
+/// Decodes and repairs one slice's clip ([`decode_repaired_content`]), keys it as `matte_spec`
+/// says, and completes its frames to squares: transparent bars for a keyed clip
+/// ([`keyed_to_square`]), the measured bar colour otherwise ([`frame_to_square`]).
+fn prepare_slice(
+    ffmpeg_path: &Path,
+    (atlas, slot, video_path): (&str, SliceKey, &Path),
+    spec: FrameSpec,
+    (budget, repair): (usize, Option<SeamRepair>),
+    matte_spec: Option<&MatteSpec>,
+) -> Result<PreparedSlice, BakerError> {
+    let label = format!("{atlas} {slot}");
+    let content = decode_repaired_content(ffmpeg_path, video_path, spec, budget, &label, repair)?;
+    let stem = video_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default();
+    let treatment = matte_spec.map(|matte_spec| (matte_spec, matte_spec.treatment(atlas, stem)));
+    let (frames, bar_rgb, matte) = match treatment {
+        Some((matte_spec, ClipMatte::Key(key))) => {
+            let file = video_path.file_name().unwrap_or_default().to_string_lossy();
+            let clip = format!("{label} ({file})");
+            let keyed = key_clip(&content.frames, &key, matte_spec, &clip)?;
+            let record = StateMatte::Keyed {
+                spec_sha256: matte_spec.clip_sha256(&key),
+                key_oklab_milli: keyed.measurement.key_oklab_milli(),
+                noise_milli: keyed.measurement.noise_milli(),
+                coverage_permille: keyed.coverage_permille,
+            };
+            let frames = keyed_to_square(keyed.frames, spec.size)?;
+            (frames, None, Some(record))
+        }
+        Some((_, ClipMatte::Opaque)) => {
+            let framed = frame_to_square(content.frames, spec.size, spec.framing)?;
+            let record = StateMatte::Opaque {
+                reason: OpaqueReason::PerClipOpaque,
+            };
+            (framed.frames, framed.bar_rgb, Some(record))
+        }
+        None => {
+            let framed = frame_to_square(content.frames, spec.size, spec.framing)?;
+            (framed.frames, framed.bar_rgb, None)
+        }
+    };
+    Ok(PreparedSlice {
+        frames,
+        bar_rgb,
+        seam: content.seam,
+        decode: content.decode,
+        matte,
+        duration_ms: content.duration_ms,
     })
 }
 
@@ -822,6 +937,43 @@ pub fn decode_repaired_clip(
     label: &str,
     seam: Option<SeamRepair>,
 ) -> Result<RepairedClip, BakerError> {
+    let content = decode_repaired_content(ffmpeg_path, video_path, spec, budget, label, seam)?;
+    let content_size = content_size_of(&content.frames, spec.size);
+    Ok(RepairedClip {
+        framed: frame_to_square(content.frames, spec.size, spec.framing)?,
+        seam: content.seam,
+        content_size,
+        duration_ms: content.duration_ms,
+        decode: content.decode,
+    })
+}
+
+/// A clip's kept and repaired frames before they are completed to squares: the clip's own
+/// pixels, which matte v2 keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RepairedContent {
+    /// The kept frames at the decode geometry, after the seam repair, opaque.
+    pub frames: Vec<RgbaImage>,
+    /// What the repair did, `None` when no seam was asked for.
+    pub seam: Option<SeamRecord>,
+    /// As [`RepairedClip::duration_ms`].
+    pub duration_ms: Option<u32>,
+    /// As [`RepairedClip::decode`].
+    pub decode: DecodeRecord,
+}
+
+/// [`decode_repaired_clip`] without the last step: the frames are not completed to squares.
+///
+/// # Errors
+/// As [`decode_repaired_clip`].
+pub fn decode_repaired_content(
+    ffmpeg_path: &Path,
+    video_path: &Path,
+    spec: FrameSpec,
+    budget: usize,
+    label: &str,
+    seam: Option<SeamRepair>,
+) -> Result<RepairedContent, BakerError> {
     let request = DecodeRequest {
         framing: spec.framing,
         frame_size: spec.size,
@@ -834,11 +986,9 @@ pub fn decode_repaired_clip(
         })?;
         let duration_ms =
             clip_duration_ms(decoded.output_frames, spec.fps, FrameSampling::Span, label)?;
-        let content_size = content_size_of(&decoded.frames, spec.size);
-        return Ok(RepairedClip {
-            framed: frame_to_square(decoded.frames, spec.size, spec.framing)?,
+        return Ok(RepairedContent {
+            frames: decoded.frames,
             seam: None,
-            content_size,
             duration_ms,
             decode: decoded.record,
         });
@@ -866,17 +1016,15 @@ pub fn decode_repaired_clip(
             other => other,
         }
     })?;
-    let content_size = content_size_of(&frames, spec.size);
-    Ok(RepairedClip {
-        content_size,
-        duration_ms,
-        decode: decoded.record,
-        framed: frame_to_square(frames, spec.size, spec.framing)?,
+    Ok(RepairedContent {
+        frames,
         seam: Some(SeamRecord {
             sampling: FrameSampling::Loop,
             scale_permille,
             crossfade_frames: seam.crossfade_frames,
         }),
+        duration_ms,
+        decode: decoded.record,
     })
 }
 
@@ -966,7 +1114,9 @@ fn pack_strip(
     let mut packed_strip = RgbaImage::new(frame_size, strip_height);
     for (i, frame_img) in frames.iter().enumerate() {
         let y_offset = (i as u32).saturating_mul(frame_size);
-        image::imageops::overlay(&mut packed_strip, frame_img, 0, i64::from(y_offset));
+        // `replace`, not `overlay`: a keyed frame's straight alpha must reach the strip as it
+        // is, not be blended onto the empty canvas.
+        image::imageops::replace(&mut packed_strip, frame_img, 0, i64::from(y_offset));
     }
     Ok(packed_strip)
 }

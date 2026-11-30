@@ -509,7 +509,7 @@ pub fn compose_negative_prompt(global: Option<&str>, kind_terms: Option<&str>) -
 }
 
 /// The house style and prompt rules of `media_style.ron`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MediaStyle {
     /// Sentence that ends every prompt.
@@ -526,6 +526,9 @@ pub struct MediaStyle {
     pub framing: FramingPolicy,
     /// Which states pin their last frame and which get a seam repair in the bake.
     pub loops: LoopPolicy,
+    /// Matte v2: the declared key colour, its tolerances and the per-clip declarations (plan
+    /// `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-2).
+    pub matte: crate::matte::MatteSpec,
     /// The prompt class "effect element": texts for effect texture requests (plan
     /// `2026-11-09-effect-visualization.md` §6), which name a set and an element, not a unit.
     pub effect_element: crate::effects::prompt::EffectElementStyle,
@@ -547,7 +550,8 @@ impl MediaStyle {
     /// override that names no catalog identity; [`BakerError::MissingActionText`] for a
     /// published state without an action text; or [`BakerError::DataFile`] for an out-of-range
     /// feather, an invalid action override (see [`ActionPolicy::check`]) or an invalid loop
-    /// treatment (see [`LoopPolicy::check`]).
+    /// treatment (see [`LoopPolicy::check`]); [`BakerError::Matte`] for an invalid `matte`
+    /// block ([`crate::matte::MatteSpec::validate`]).
     pub fn load_for_catalog(
         assets_root: &Path,
         catalog: &sim_core::UnitCatalog,
@@ -558,6 +562,7 @@ impl MediaStyle {
         style.actions.check(catalog, &path)?;
         style.loops.check(catalog, &path)?;
         style.modes.check(catalog, &path)?;
+        style.matte.validate()?;
         Ok(style)
     }
 

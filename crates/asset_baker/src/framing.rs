@@ -31,8 +31,9 @@
 //! review judges exactly the square that ships.
 //!
 //! # Invariants
-//! - **No transparency.** The client's bubble shader samples only the RGB of a layer, so bars are
-//!   opaque (alpha 255) and must look like the clip's backdrop.
+//! - **Opaque bars for opaque frames.** A clip baked without a matte gets opaque bars (alpha
+//!   255) that look like its backdrop; a keyed clip ([`keyed_to_square`]) gets transparent bars,
+//!   since its backdrop is matted away.
 //! - **Deterministic bytes.** Measuring and composing are integer arithmetic over the decoded
 //!   frames in a fixed order, so the same decoded frames always give the same atlas bytes.
 //! - **One colour per clip.** Every frame of a clip gets the same bar colour, so bars never
@@ -527,6 +528,42 @@ pub fn frame_to_square(
         frames: frames.iter().map(|frame| layout.compose(frame)).collect(),
         bar_rgb: Some(bar_rgb),
     })
+}
+
+/// Completes keyed frames (plan `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`,
+/// D-3) to `frame_size`×`frame_size` squares: each frame is centred as [`frame_to_square`]
+/// centres it, and the bars around it are transparent `(0, 0, 0, 0)`, never keyed and never
+/// feathered. A frame that already fills the square is returned unchanged.
+///
+/// # Errors
+/// [`BakerError::ValidationFailed`] if the frames differ in size or are larger than the square.
+pub fn keyed_to_square(
+    frames: Vec<RgbaImage>,
+    frame_size: u32,
+) -> Result<Vec<RgbaImage>, BakerError> {
+    let Some((width, height)) = frames.first().map(RgbaImage::dimensions) else {
+        return Ok(frames);
+    };
+    require_uniform(&frames, width, height)?;
+    if (width, height) == (frame_size, frame_size) {
+        return Ok(frames);
+    }
+    if width > frame_size || height > frame_size {
+        return Err(BakerError::ValidationFailed {
+            name: "keyed clip".into(),
+            reason: format!("a {width}x{height} frame does not fit a {frame_size} px square"),
+        });
+    }
+    let left = i64::from((frame_size - width) / 2);
+    let top = i64::from((frame_size - height) / 2);
+    Ok(frames
+        .iter()
+        .map(|frame| {
+            let mut square = RgbaImage::new(frame_size, frame_size);
+            image::imageops::replace(&mut square, frame, left, top);
+            square
+        })
+        .collect())
 }
 
 /// Everything needed to compose one content frame onto its square.

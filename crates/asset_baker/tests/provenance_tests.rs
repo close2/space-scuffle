@@ -183,6 +183,7 @@ impl Fixture {
                         bar_rgb: None,
                         seam: None,
                         decode: None,
+                        matte: None,
                     },
                 )
             })
@@ -992,7 +993,9 @@ fn bake_unit_videos_repairs_the_states_the_shipped_loop_policy_names() {
     let idle = common::loop_clip::zoom_clip(&videos, &format!("{slug}_idle.mkv"), 160, &ramp);
     let attack = variant_clip(&videos, &format!("{slug}_attack.mp4"), "negate");
     let textures = root.path().join("textures");
-    let output = baker()
+    // The fixture clips are not shot on the matte key: the bundle declares the unit Opaque.
+    let bundle = common::cli::bundle_with_opaque_clips(&[&slug]);
+    let output = common::cli::baker_with_assets(bundle.path())
         .args(["bake-unit-videos", "--unit", &slug, "--idle"])
         .arg(&idle)
         .arg("--attack")
@@ -1031,11 +1034,16 @@ fn a_record_written_before_seam_repair_existed_still_loads() {
         bar_rgb: None,
         seam: None,
         decode: None,
+        matte: None,
     };
     let text = ron::to_string(&record).unwrap();
     assert!(
         !text.contains("seam"),
         "no seam is written when none was done: {text}"
+    );
+    assert!(
+        !text.contains("matte"),
+        "no matte is written for a bake without one: {text}"
     );
     let loaded: StateProvenance = ron::from_str(&text).unwrap();
     assert_eq!(loaded, record);
@@ -1050,6 +1058,76 @@ fn a_record_written_before_seam_repair_existed_still_loads() {
     };
     let text = ron::to_string(&repaired).unwrap();
     assert_eq!(ron::from_str::<StateProvenance>(&text).unwrap(), repaired);
+}
+
+/// A provenance record of the given format with one Idle state whose extra fields are `extra`.
+fn record_text(format_version: u32, extra: &str) -> String {
+    format!(
+        r#"(
+    format_version: {format_version},
+    name: "fixture",
+    atlas_sha256: "{a}",
+    manifest_sha256: "{b}",
+    bake: (frame_size: 512, fps: 15, max_frames_per_state: 10, ffmpeg_version: "ffmpeg version 7.1.5",
+        framing: Letterbox(feather_permille: 30)),
+    states: {{
+        Idle: (
+            clip: "fixture_idle.mp4",
+            clip_sha256: "{c}",
+            start_frame: 0,
+            frame_count: 10,
+            origin: LegacyVeo(commit: "{LEGACY_COMMIT}"),
+            bar_rgb: None,
+            {extra}
+        ),
+    }},
+)"#,
+        a = "a".repeat(64),
+        b = "b".repeat(64),
+        c = "c".repeat(64),
+    )
+}
+
+/// Plan `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10: format 1 records read with no
+/// matte, the reviewed branch's format 2 records (`6d5a8fca`) read with their own matte, and
+/// format 3 records round-trip `Keyed` and `Opaque`; every one of them passes the identity
+/// check's format range.
+#[test]
+fn provenance_formats_one_two_and_three_all_read() {
+    use asset_baker::matte::{LegacyMatteOutcome, OpaqueReason, StateMatte};
+    let v1: MediaProvenance = ron::from_str(&record_text(1, "")).expect("format 1 reads");
+    assert!(v1.states[&AnimState::Idle].matte.is_none());
+
+    let v2 = record_text(
+        2,
+        r#"matte: Some((params_sha256: "6bf9", outcome: Matted(quality_rms_milli: 12, coverage_permille: 840))),"#,
+    );
+    let v2: MediaProvenance = ron::from_str(&v2).expect("format 2 reads");
+    assert!(matches!(
+        &v2.states[&AnimState::Idle].matte,
+        Some(StateMatte::LegacyV2(legacy)) if legacy.outcome == LegacyMatteOutcome::Matted { quality_rms_milli: 12, coverage_permille: 840 }
+    ));
+
+    let keyed = record_text(
+        3,
+        r#"matte: Some(Keyed(spec_sha256: "s", key_oklab_milli: (660, 271, -49), noise_milli: 9, coverage_permille: 300)),"#,
+    );
+    let keyed: MediaProvenance = ron::from_str(&keyed).expect("format 3 reads");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.provenance.ron");
+    keyed.save(&path).unwrap();
+    assert_eq!(MediaProvenance::load(&path).unwrap(), keyed);
+    assert!(std::fs::read_to_string(&path).unwrap().contains("Keyed("));
+
+    let opaque = record_text(3, "matte: Some(Opaque(reason: PerClipOpaque)),");
+    let opaque: MediaProvenance = ron::from_str(&opaque).expect("format 3 Opaque reads");
+    assert_eq!(
+        opaque.states[&AnimState::Idle].matte,
+        Some(StateMatte::Opaque {
+            reason: OpaqueReason::PerClipOpaque
+        })
+    );
+    assert_eq!(PROVENANCE_FORMAT_VERSION, 3);
 }
 
 // --- The shipped bundle -------------------------------------------------------------------
@@ -1170,9 +1248,10 @@ fn committed_records_without_framing_load_as_centre_crops() {
         }
         assert!(!text.contains("bar_rgb"), "{}", path.display());
         let record = MediaProvenance::load(&path).expect("a version 1 record loads");
-        assert_eq!(record.format_version, PROVENANCE_FORMAT_VERSION);
+        assert_eq!(record.format_version, 1);
         assert_eq!(record.bake.framing, BakeFraming::CenterCrop);
         assert!(record.states.values().all(|state| state.bar_rgb.is_none()));
+        assert!(record.states.values().all(|state| state.matte.is_none()));
         records += 1;
     }
     assert!(records > 0, "the bundle has committed provenance records");
