@@ -2030,3 +2030,66 @@ Ultralisk analogue's splash look) on its golden size: (178, 227) recorded, (238,
   `effect_runtime_tests`, `decal_age_gpu_tests`, `decal_identity_gpu_tests` and `capture_path_gpu_tests`. No other
   golden binds the Ultralisk analogue's zones: `capture_path` takes the first splash subject by name (`acid_burst`),
   and the frame-budget stress reads only line splashes.
+
+### 19.7 The cleave drawn as its arc (B-257 fixed)
+
+Short-note fix (charter §6: a single-cause presentation bug; the decision note is in the commit message).
+
+- **What reaches the presentation.** `apply_splash` already had the attack's direction (`attack_direction`) for
+  `strike_area`; `emit_search_visuals` now takes it with the search points and an arc splash publishes it on its
+  `SplashVisual` as `arc: Some(ArcView { facing_rad, half_angle_rad })` (`splash_arc_view`, `combat_resolution.rs`):
+  the facing from the struck point back towards the attacker, the convention of every impact's `Facing`, and the
+  arc's half-angle. Circles, lines and an arc without a facing (direction zero, which reaches its whole disc) publish
+  `None`, which serializes to nothing, so their records keep their bytes. `CombatEventVisual` is presentation output
+  (`RenderSnapshot::combat_events`), never hashed: no checksum, golden replay or battle outcome moves, and no
+  simulation behaviour changes. `sim_core/tests/splash_arc_tests.rs` A-5 checks the event on the shipped path (facing
+  a half turn for an attacker to the west, half-angle 90° or 45°, `None` for a circle).
+- **How the client draws it.** The event wiring binds `Facing` and a new binding `SplashArc` (half-angle, radians).
+  `client::effects::sector` turns them into the effect's sector: apex at the anchor (the search point), the two
+  boundary rays, and a soft edge of 15 % of the reach (0.3 world units, about 12 px at the default zoom, narrower than
+  the smallest ground unit's radius). Every card, decal and particle card of the effect carries the sector in two new
+  16-byte rows of its instance record; `sector_fade` (`common.wgsl`) fades a fragment by its signed distance outside
+  the nearer boundary ray, taken where the eye's ray through it meets the apex's level, so a lifted camera-facing
+  card (the flash, the dust burst) is cut along the picture of the sector on the ground. Disc and circle placements
+  spread their instances over the opening and particle bursts throw their particles into it, so the dust keeps its
+  density in front instead of being drawn behind and masked. A record without a sector has every sector field zero
+  and the shaders skip the mask; placements and bursts without an arc draw exactly the angles they drew before.
+  No mask cuts a point light, so an arc's light stands ahead of the struck point by the soft edge's width
+  (`Sector::lead`): the first GPU run, with the light on the struck point, lit one pixel 0.37 world units behind it
+  at the impact frame (17–23 levels over the empty ground), which the sector check caught.
+- **Tests.** Units: `sector.rs` (sector and opening from the bindings, the soft mask, a narrow arc, written fields),
+  `placement.rs` (disc and circle within the arc; without one unchanged), `particles.rs` (a burst into an opening),
+  `binding.rs`, `instances.rs` (layouts). Integration: `effect_runtime_tests`
+  `an_arc_splash_draws_within_its_sector_and_a_circle_splash_all_round`, `snapshot_serialization` (the arc round
+  trip, an old splash reads `arc: None`), `splash_arc_tests` A-5. GPU: `effect_slice_gpu_tests` binds the arc for an
+  arc weapon's subject (the lab's attacker to the west) and adds the **sector** check: the footprint is measured on
+  the rays strictly inside the arc, the full-damage coverage on the disc's part inside it, and in the critical stills
+  and all 76 sequence frames no lit pixel's ground point lies farther outside the sector than its soft edge and 2 px.
+- **GPU runs.** `slice_effect_1` (`cleave_impact`) on radv (RX 580, the harness's own lock) and lavapipe:
+  footprint 94 % of the 35 rays strictly inside the arc within ±2 px of the reach (mean −5.98 px radv, −5.97 px
+  lavapipe, inside the declared bite; largest overshoot −0.49 px); sector 111 259 / 111 439 lit px inside it over 77
+  images and none beyond the soft edge (0.30 world units, 11.9 px); coverage 87 % / 86 % of the full-damage half disc
+  at peak; largest pop 1.66 / 1.65 levels; nothing lingering. Every other subject (`effect_slice_gpu_tests`, all 12
+  tests, radv) passes its goldens unchanged.
+- **Goldens re-recorded: `cleave_impact` only**, `crates/client/tests/data/effects/{radv,lavapipe}/cleave_impact_{0,1,2}.png`
+  (same 238 × 302 region; the full-disc stills are kept in `~/scratch/cleave-arc-visual/goldens-old/`). Looked at,
+  old against new, both drivers alike: at 0.08 of the lifetime the old still is one churned disc of radius 2 centred
+  on the struck point with the crack running through it; the new one is its right half only (the side away from the
+  attacker), cut along a soft straight edge through the struck point, the left half bare ground, with the dark clods
+  and the crack's frontal part inside the half disc. At 0.3 the old broad blot becomes a half blot of the same
+  density whose dust and clods all lie ahead. At 0.75 the old faint crack crossing the whole disc is reduced to its
+  short frontal piece.
+- **Other effects' bytes.** Re-recording every subject on both drivers changes no golden of a circle or line subject
+  but the two whose looks carry a `Distortion` layer (`flame_line`, `lance_sweep`): stills 0 and 1 differ from the
+  committed ones by exactly 1 level at 5–26 scattered pixels on lavapipe (radv alike), still 2 not at all; two
+  lavapipe runs of the new tree are byte-identical to each other. The distortion shader reads the same
+  `SpriteInstance` record, whose layout grew by the two sector rows, and samples the scene copy, so the difference is
+  rounding in the recompiled shader, not a change of look; those goldens pass at 100 % within and a mean of 0.000/255
+  and are not re-recorded. Every other golden (sprites, rings, decals, particles) is byte-identical.
+- **Contact sheets** regenerated as WP8c did, with the arc bound: `battle_capture --effect-lab cleave_impact --bind
+  SplashFull=2 --bind SplashMid=2 --bind SplashReach=2 --bind Facing=3.1415927 --bind SplashArc=1.5707964` (plus
+  `--repeat 4x0.6`), lavapipe, debug: `docs/evidence/effects/review/cleave_impact_{contact,sequence,repeat_contact,repeat_sequence}.png`
+  and their legends (which now list `Facing` and `SplashArc` when bound). Every cell shows the half disc opening
+  to the right of the struck point inside the red reference circle, on the bright and dark ground and at both zooms;
+  the flash is a half moon on its right; the four repeated hits pile their dust on the same front half and never
+  behind it.

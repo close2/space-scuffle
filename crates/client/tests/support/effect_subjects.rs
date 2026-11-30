@@ -10,7 +10,8 @@
 //! - [`splash_subjects`]: walks every presentation block of [`lab_units`], finds the weapon
 //!   each `splash` entry names (slot and mode) and returns the effect with the bound values a
 //!   `SplashVisual` of that weapon carries: the zone radii and, for a line, its length and
-//!   spacing as the client's event wiring computes them. No unit or effect is named here.
+//!   spacing, and for a frontal arc its facing and half-angle, as the client's event wiring
+//!   computes them. No unit or effect is named here.
 //!
 //! # Invariants
 //! - Subjects are sorted by effect name and unique per effect (the first unit naming it).
@@ -60,7 +61,8 @@ pub fn weapon<'a>(
 }
 
 /// The values a `SplashVisual` of `splash` binds: zones as `sim_core` publishes them
-/// (innermost, middle, reach), and a line's length from its first point and its spacing.
+/// (innermost, middle, reach), a line's length from its first point and its spacing, and an
+/// arc's facing (the lab's attacker to the west) and half-angle.
 pub fn bindings(splash: &SplashSpec) -> (BoundValues, bool) {
     let radius = |index: usize| {
         splash
@@ -73,6 +75,14 @@ pub fn bindings(splash: &SplashSpec) -> (BoundValues, bool) {
         .with(Binding::SplashFull, radius(0))
         .with(Binding::SplashMid, radius(last / 2))
         .with(Binding::SplashReach, splash.reach().to_f32());
+    if let SplashShape::Arc(arc) = &splash.shape {
+        // A frontal arc binds its facing and half-angle (B-257). The lab's attacker stands
+        // west of the struck point (a facing of a half turn), so the arc opens east, across
+        // the picture.
+        bound.set(Binding::Facing, std::f32::consts::PI);
+        bound.set(Binding::SplashArc, arc.half_angle.to_radians_f32());
+        return (bound, false);
+    }
     let SplashShape::Line(line) = &splash.shape else {
         return (bound, false);
     };

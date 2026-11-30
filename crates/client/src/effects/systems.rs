@@ -243,6 +243,7 @@ pub fn spawn_request_struck(
             center,
             zones,
             line,
+            arc,
             source,
             ..
         } => {
@@ -252,6 +253,12 @@ pub fn spawn_request_struck(
                 .with(Binding::SplashFull, zones[0])
                 .with(Binding::SplashMid, zones[1])
                 .with(Binding::SplashReach, zones[2]);
+            // A frontal arc's splash is drawn within its sector (B-257); every other splash
+            // binds neither value and draws its whole disc.
+            if let Some(arc) = arc {
+                bound.set(Binding::Facing, arc.facing_rad);
+                bound.set(Binding::SplashArc, arc.half_angle_rad);
+            }
             let mut anchor = world(*center);
             let world_line = match (kind, line) {
                 (EventKind::Line, Some(line)) => {

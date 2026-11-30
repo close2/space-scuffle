@@ -70,9 +70,9 @@ pub use player_view::{
     RallyView, RememberedStructureView, SiteRefusal, StructureQueueView, VisibleNodeView,
 };
 pub use presentation::{
-    AbilitySource, AreaView, Concealment, EffectSource, LineView, LinkView, ModeTransitionView,
-    SpellMissileView, StanceView, StatusFlags, StatusKind, StatusView, StrikeEnds, WeaponKey,
-    WeaponSlot,
+    AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,
+    ModeTransitionView, SpellMissileView, StanceView, StatusFlags, StatusKind, StatusView,
+    StrikeEnds, WeaponKey, WeaponSlot,
 };
 pub use rally::{RallyRoute, RallySlotSpec, RallySpec, RallyTarget, RallyUsers};
 pub use resource_kind_set::ResourceKindSet;
