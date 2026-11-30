@@ -160,6 +160,7 @@ fn dummy_weapon_spec(
         magazine_launch: None,
         impact_spawn: None,
         strafe: None,
+        bounce: None,
     }
 }
 
@@ -811,6 +812,7 @@ fn test_friendly_fire_splash_damages_allies_vs_enemy_only_splash() {
         magazine_launch: None,
         impact_spawn: None,
         strafe: None,
+        bounce: None,
     };
 
     // Case B: Weapon with friendly_fire: false
