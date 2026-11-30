@@ -29,3 +29,8 @@ Nothing ships before the fourth review passes, whichever you choose.
 
 ## Answer
 
+Owner, in chat, 2026-11-30: "q0159 yes" — option (a).
+
+## Resolution
+
+When the fixed Horizon (branch `horizon-fix`, plan `2026-11-28-unified-crowd-horizon` Amendment 7) passes its fourth review, it merges as the shipped pipeline and `Solver` stays selectable in the catalog. WP-W2 and WP-W3 on `Solver` pause; their route mechanisms move to Horizon (Amendment 7, WP16). WP-K (B-263) proceeds on `main` because both pipelines use the route check. Q0160 is closed as superseded by this answer.

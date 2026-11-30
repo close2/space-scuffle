@@ -1401,6 +1401,14 @@ unit), T-11 (self-donating hole-edge mixes), U-7 (b) (0.0158 against 0.01, the g
 Default meanwhile: the branch stays unmerged; if WP-M4 is ready first, the fallback of A3.11 lands for it. No
 constant, bound, `r_c` or `n_Y` floor changes (S-10).
 
+## Amendment 5 (orchestrator, 2026-11-30): Q0158 answered (a) — the full refinement is turned on
+
+The owner chose (a). WP-M2b lands as built under Amendment 3. T-7, T-11, U-7 (b) and the failing clauses of U-8 are
+restated as **reported measurements**: each still runs and prints its figure and the bound it was held to, and the
+evidence records the values, but it does not fail the build. Every other test of Amendments 2 and 3 stays asserted.
+S-14 (WP-M4 measures the owner clips' chroma reach first) stands. On the WP-M4 sheet of the real clips the owner judges
+the edges; a defect seen there becomes a bug with the next free number. No constant or bound changes (S-10).
+
 ## As built
 
 ### WP-R (step (a)), branch `matte-wp-r`
