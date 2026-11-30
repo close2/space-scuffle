@@ -9,7 +9,9 @@
 //!   (D-3), with the refusals R-1 (`KeyMismatch`) and R-2 (`BackdropNotUniform`).
 //! - [`alpha`]: each frame's alpha: the linear ramp above the noise floor (D-4, D-5), the
 //!   topology that may only add opacity (D-6), and the refusals R-3 to R-5.
-//! - [`refine`]: unmixing, band-limited despill and edge padding (D-7).
+//! - [`refine`] and [`rim`]: the edge refinement of Amendment 2 (rim pixels fitted as mixes of
+//!   a nearby donor and the key, alpha lowered where the fit is accepted, colour unmixed in
+//!   encoded sRGB values, key-ward chroma limited to the donor's) and the edge padding (D-7).
 //! - [`record`]: [`StateMatte`], what provenance keeps of a state's matte (D-10), and the reader
 //!   of the branch's format-2 records.
 //! - [`key_clip`] runs the whole matte on one clip's kept frames.
@@ -26,8 +28,10 @@
 //! - **Per-clip constants.** The key `K`, the noise `n` and the ramp `t₀`, `t₁` are measured
 //!   once per clip, so a pixel whose colour does not change has the same alpha in every frame
 //!   (D-8); no temporal filter runs.
-//! - **Opacity is never taken away.** A pixel at least `t₁` from the key is opaque, whatever
-//!   its darkness, position or connectivity (D-6; the fix of review finding F-1).
+//! - **Opacity is never taken away by topology.** A pixel at least `t₁` from the key is opaque,
+//!   whatever its darkness, position or connectivity (D-6; the fix of review finding F-1),
+//!   outside the rim; on the rim it is opaque unless an accepted foreground fit shows it is a
+//!   mix with the key (Amendment 2, A2.6).
 //! - **Host-independent.** Only IEEE-exact `f32` operations (`+ − × ÷ sqrt`) in a fixed order,
 //!   integer arithmetic and the checked-in tables of `canonical_decode::colour` run here, so a
 //!   clip gives the same bytes on every host.
@@ -39,18 +43,21 @@ mod grid;
 pub mod measure;
 pub mod record;
 pub mod refine;
+pub mod rim;
 pub mod spec;
 
-pub use measure::KeyMeasurement;
+pub use measure::{KeyInputs, KeyMeasurement};
 pub use record::{LegacyMatteOutcome, LegacyMatteRecord, OpaqueReason, StateMatte};
+pub use rim::{RimCase, RimCounts};
 pub use spec::{ClipMatte, KeySpec, MatteSpec};
 
 use image::RgbaImage;
 
 /// Version of the matte algorithm. It is part of every keyed state's
 /// [`MatteSpec::clip_sha256`], so a change of the algorithm changes the recorded hash and
-/// `rebake --changed-only` re-bakes the atlas (D-10). Version 1 was the branch's matte.
-pub const MATTE_ALGORITHM_VERSION: u32 = 2;
+/// `rebake --changed-only` re-bakes the atlas (D-10). Version 1 was the branch's matte,
+/// version 2 WP-M2's, version 3 adds the edge refinement of Amendment 2 (WP-M2b).
+pub const MATTE_ALGORITHM_VERSION: u32 = 3;
 
 /// Thousandths in a whole: the unit of every `_permille` value.
 pub const PER_MILLE: u32 = 1000;
@@ -232,16 +239,22 @@ pub struct KeyedClip {
     pub frames: Vec<RgbaImage>,
     /// The clip's measured key and noise (D-3).
     pub measurement: KeyMeasurement,
-    /// Opaque pixels (alpha 255) per mille of all pixels of all frames, rounded down.
+    /// Opaque pixels (alpha 255) of the stored frames, after the rim's refinement, per mille
+    /// of all pixels of all frames, rounded down (Amendment 2, A2.5: R-5 judges `α₆`, the record
+    /// counts what the atlas stores).
     pub coverage_permille: u32,
+    /// The rim pixels of all frames by case (Amendment 2, A2.5): diagnostics for the contact
+    /// sheet, not recorded in provenance.
+    pub rim: RimCounts,
 }
 
 /// Keys one clip: measures its key on the border of `frames` (D-3), pulls each frame's alpha
 /// (D-4 to D-6), and unmixes, despills and pads it (D-7).
 ///
-/// `frames` are the clip's own pixels as the canonical decode and the seam repair left them,
-/// before any bar is added. `key` is the declared key of this clip ([`MatteSpec::treatment`]),
-/// `clip` names it in errors.
+/// `frames` are the clip's own pixels as the canonical decode and the scale lock left them,
+/// before the cross-fade (Amendment 3, A3.2) and before any bar is added. `key` is the declared
+/// key of this clip ([`MatteSpec::treatment`]), `inputs` its decode's luma weights and chroma
+/// reach (A3.3), `clip` names it in errors.
 ///
 /// # Errors
 /// [`MatteError::NoFrames`], [`MatteError::FrameSizeMismatch`], and the refusals R-1 to R-5.
@@ -249,24 +262,26 @@ pub fn key_clip(
     frames: &[RgbaImage],
     key: &KeySpec,
     spec: &MatteSpec,
+    inputs: KeyInputs,
     clip: &str,
 ) -> Result<KeyedClip, MatteError> {
-    let measurement = measure::measure_key(frames, key, spec, clip)?;
+    let measurement = measure::measure_key(frames, key, spec, inputs, clip)?;
     let mut scratch = alpha::FrameScratch::default();
     let mut keyed = Vec::with_capacity(frames.len());
     let mut opaque = 0_u64;
     let mut total = 0_u64;
+    let mut rim = RimCounts::default();
     for (index, frame) in frames.iter().enumerate() {
         let matte = alpha::frame_alpha(frame, &measurement, spec, &mut scratch, (clip, index))?;
-        opaque += matte.opaque_px;
+        let (refined, counts) =
+            refine::refine_frame(frame, &matte, &measurement, spec, &mut scratch);
+        opaque += refined
+            .pixels()
+            .map(|p| u64::from(p[3] == u8::MAX))
+            .sum::<u64>();
         total += u64::from(frame.width()) * u64::from(frame.height());
-        keyed.push(refine::refine_frame(
-            frame,
-            &matte,
-            &measurement,
-            spec,
-            &mut scratch,
-        ));
+        rim.merge(counts);
+        keyed.push(refined);
     }
     let coverage_permille =
         u32::try_from(opaque * u64::from(PER_MILLE) / total.max(1)).unwrap_or(u32::MAX);
@@ -274,7 +289,36 @@ pub fn key_clip(
         frames: keyed,
         measurement,
         coverage_permille,
+        rim,
     })
+}
+
+/// One frame keyed with the clip's `measurement`, and the rim case of each of its pixels in
+/// scan order (Amendment 2, A2.5): what [`key_clip`] does to that frame, exposed for the tests
+/// and the contact sheet that locate the cases.
+///
+/// # Errors
+/// The refusals R-3 to R-5 of the frame.
+pub fn key_frame_with_cases(
+    frame: &RgbaImage,
+    measurement: &KeyMeasurement,
+    spec: &MatteSpec,
+    at: (&str, usize),
+) -> Result<(RgbaImage, Vec<RimCase>), MatteError> {
+    let mut scratch = alpha::FrameScratch::default();
+    let matte = alpha::frame_alpha(frame, measurement, spec, &mut scratch, at)?;
+    let (refined, _) = refine::refine_frame(frame, &matte, measurement, spec, &mut scratch);
+    Ok((refined, std::mem::take(&mut scratch.cases)))
+}
+
+/// The decode inputs of the synthetic unit tests: BT.601 weights and the chroma reach of a
+/// 1280×720 letterbox at 512 px (1 pixel, A3.3).
+#[cfg(test)]
+pub(crate) fn test_inputs() -> KeyInputs {
+    KeyInputs {
+        luma_weights: crate::canonical_decode::yuv::YuvMatrix::Bt601.luma_weights(),
+        chroma_reach_px: 1,
+    }
 }
 
 /// A spec with the plan's §3.3 numbers, for the synthetic unit tests (the shipped spec lives
@@ -294,6 +338,8 @@ pub(crate) fn test_spec() -> MatteSpec {
         despill_band_px: 3,
         pad_px: 4,
         hole_min_px: 64,
+        foreground_radius_px: 6,
+        rim_fit_margin: 0.02,
         key_in_unit_clearance_px: 2,
         key_in_unit_max_share: 0.001,
         coverage_min: 0.005,
@@ -359,25 +405,40 @@ mod tests {
     }
 
     fn key_measurement(spec: &MatteSpec) -> KeyMeasurement {
-        KeyMeasurement::new(oklab_from_srgb(spec.key.srgb), 0.0, spec)
+        KeyMeasurement::new(
+            oklab_from_srgb(spec.key.srgb),
+            (0.0, measure::LUMA_NOISE_FLOOR),
+            spec,
+            test_inputs(),
+        )
     }
 
     fn alpha_at(frame: &RgbaImage, x: u32, y: u32) -> u8 {
         frame.get_pixel(x, y)[3]
     }
 
-    /// U-3. Under D-5 the ramp maps distance, not the mix fraction, to alpha, so the true `α`
-    /// and `F` of a straight mix cannot be recovered when `|F − K| > t₁` (As built, WP-M2).
-    /// What unmixing guarantees, and what is checked here, is that the stored pixel composited
-    /// over the key gives the observed colour back within 2/255, that a mix the ramp calls
-    /// backdrop lies within the noise floor, and that an unmixed pure foreground is exact.
-    #[test]
-    fn u3_straight_mixes_unmix_and_composite_back_to_the_observed_colour() {
-        let spec = test_spec();
-        let key = spec.key.srgb;
-        let m = key_measurement(&spec);
-        let near_separation = colour_at(key, [255, 255, 255], spec.separation_min + 0.005);
-        let foregrounds = [
+    /// `α·F + (1 − α)·K` in encoded sRGB values, rounded: the mix the decode's area scaler and
+    /// 4:2:0 chroma make (Amendment 2, A2.1 cause 3).
+    fn mix_encoded(foreground: [u8; 3], key: [u8; 3], alpha: f32) -> [u8; 3] {
+        [0, 1, 2].map(|c| {
+            (alpha * f32::from(foreground[c]) + (1.0 - alpha) * f32::from(key[c])).round() as u8
+        })
+    }
+
+    /// The first encoded mix from `key` toward `toward` whose distance to the key reaches
+    /// `target`.
+    fn encoded_colour_at(key: [u8; 3], toward: [u8; 3], target: f32) -> [u8; 3] {
+        (1..=1000)
+            .map(|step| mix_encoded(toward, key, step as f32 / 1000.0))
+            .find(|colour| distance(*colour, key) >= target)
+            .expect("the mix reaches the target distance")
+    }
+
+    /// U-3's and U-8's seven foregrounds: dark, light, saturated and near separation.
+    fn foregrounds(spec: &MatteSpec) -> [[u8; 3]; 7] {
+        let near_separation =
+            encoded_colour_at(spec.key.srgb, [255, 255, 255], spec.separation_min + 0.005);
+        [
             [16, 16, 16],
             [200, 200, 200],
             [0, 90, 255],
@@ -385,12 +446,28 @@ mod tests {
             [40, 200, 60],
             [130, 20, 200],
             near_separation,
-        ];
-        for foreground in foregrounds {
+        ]
+    }
+
+    /// U-3 (Amendment 1's form, with Amendment 2's encoded mixes and Amendment 3's gamut floor):
+    /// over seven foregrounds and 21 mix fractions, (1) the ramp alpha never falls as the mix
+    /// fraction rises; (2) a mix the ramp calls backdrop lies within the noise floor `t₀`;
+    /// (3) the pure foreground is opaque and exact; (4) the stored pixel, unmixed in encoded
+    /// values at the ramp alpha raised to the gamut floor (A3.5) and mixed back over the
+    /// measured key, returns the observed colour within 2/255 (before despill). Bleed pixels,
+    /// which need a frame, are U-11's.
+    #[test]
+    fn u3_straight_mixes_unmix_and_composite_back_to_the_observed_colour() {
+        let spec = test_spec();
+        let key = spec.key.srgb;
+        let m = key_measurement(&spec);
+        let key8 = m.key_srgb();
+        assert_eq!(key8, key, "the key quantises back to its bytes");
+        for foreground in foregrounds(&spec) {
             let mut previous = 0_u8;
             for step in 0..=20 {
                 let true_alpha = step as f32 / 20.0;
-                let observed = mix(foreground, key, true_alpha);
+                let observed = mix_encoded(foreground, key, true_alpha);
                 let d = distance(observed, key);
                 let alpha = quantise(ramp_alpha(d, &m));
                 assert!(
@@ -402,20 +479,22 @@ mod tests {
                     assert!(d <= m.ramp_start, "{foreground:?} {true_alpha}: {d}");
                     continue;
                 }
+                let floor = u8::try_from(rim::fit::gamut_floor(observed, key8)).expect("a byte");
+                let alpha = if alpha < u8::MAX {
+                    alpha.max(floor)
+                } else {
+                    alpha
+                };
+                let stored = rim::fit::unmix(observed, key8, alpha);
                 if alpha == u8::MAX {
+                    assert_eq!(stored, observed);
                     continue;
                 }
-                let [r, g, b] = observed;
-                let stored = refine::unmix(Rgba([r, g, b, alpha]), m.key_linear);
-                let a = f32::from(alpha) / 255.0;
+                let back = rim::fit::mix(stored, key8, i64::from(alpha));
                 for c in 0..3 {
-                    let back = linear_to_srgb(
-                        a * srgb_to_linear(stored[c]) + (1.0 - a) * m.key_linear[c].clamp(0.0, 1.0),
-                    );
                     assert!(
-                        back.abs_diff(observed[c]) <= 2,
-                        "{foreground:?} at {true_alpha}: {back} vs {}",
-                        observed[c]
+                        back[c].abs_diff(observed[c]) <= 2,
+                        "{foreground:?} at {true_alpha}: {back:?} vs {observed:?}"
                     );
                 }
             }
@@ -425,6 +504,259 @@ mod tests {
                 "{foreground:?}: the pure colour is opaque"
             );
         }
+    }
+
+    /// U-12: the gamut floor `α_g` of A3.5, hand-computed for three colours on `#FF00AA`, and on
+    /// U-3's grid the stored pixel composited over the key (before despill, not rounded) is
+    /// within ½ level of the observed colour.
+    #[test]
+    fn u12_the_gamut_floor_keeps_the_unmix_in_gamut() {
+        let spec = test_spec();
+        let key = spec.key.srgb;
+        // (200, 100, 170): R 55·255/255 = 55, G 100·255/255 = 100, B equal: 100.
+        assert_eq!(rim::fit::gamut_floor([200, 100, 170], key), 100);
+        // (128, 128, 128): R 127, G 128, B ⌈42·255/170⌉ = 63: 128.
+        assert_eq!(rim::fit::gamut_floor([128, 128, 128], key), 128);
+        // (255, 0, 255): B 85·255/85 = 255.
+        assert_eq!(rim::fit::gamut_floor([255, 0, 255], key), 255);
+        assert_eq!(rim::fit::gamut_floor(key, key), 0);
+        let m = key_measurement(&spec);
+        for foreground in foregrounds(&spec) {
+            for step in 1..20 {
+                let observed = mix_encoded(foreground, key, step as f32 / 20.0);
+                let ramp = quantise(ramp_alpha(distance(observed, key), &m));
+                let floor = u8::try_from(rim::fit::gamut_floor(observed, key)).expect("a byte");
+                let alpha = ramp.max(floor);
+                if alpha == 0 || alpha == u8::MAX {
+                    continue;
+                }
+                let stored = rim::fit::unmix(observed, key, alpha);
+                for c in 0..3 {
+                    let back = f64::from(key[c])
+                        + f64::from(alpha) * (f64::from(stored[c]) - f64::from(key[c])) / 255.0;
+                    assert!(
+                        (back - f64::from(observed[c])).abs() <= 0.5,
+                        "{foreground:?} at {step}/20, alpha {alpha}: {back} vs {observed:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// U-11: the chroma-reach rule (A3.3), with the library path's reach of 1 pixel. (a) A grey
+    /// box on the key with a one-pixel band of key-luma pixels carrying 20 % of the key's chroma
+    /// toward grey: the band is `Bleed`, alpha 0. (b) A key-luma unit pixel at depth 1 whose
+    /// colour equals a deeper donor's stays 255. (c) The same band next to an iso-luminant part
+    /// with no luma edge within `r_c` is not `Bleed`. `r_c` for both geometries and `n_Y`'s floor
+    /// are pinned in `measure`'s tests.
+    #[test]
+    fn u11_the_chroma_reach_rule_clears_backdrop_bleed_only() {
+        let mut spec = test_spec();
+        spec.key_in_unit_max_share = 1.0;
+        let key = spec.key.srgb;
+        let inputs = test_inputs();
+        // Y′(K) with chroma scaled by 0.8 about it: Y′ + 0.8·(K − Y′) per channel.
+        let key_luma = f64::from(inputs.luma(key)) / 65_536.0;
+        let band = key.map(|k| (key_luma + 0.8 * (f64::from(k) - key_luma)).round() as u8);
+        assert!(
+            inputs.luma(band).abs_diff(inputs.luma(key)) <= 65_536,
+            "{band:?}"
+        );
+        let grey = [128, 128, 128];
+        let iso = [96, 96, 96];
+        assert!(inputs.luma(iso).abs_diff(inputs.luma(key)) <= 65_536);
+        let mut frame = canvas(96, 64, key);
+        fill(&mut frame, (10, 10), (20, 20), grey);
+        fill(&mut frame, (9, 9), (22, 1), band);
+        fill(&mut frame, (60, 10), (20, 20), iso);
+        fill(&mut frame, (59, 9), (22, 1), band);
+        fill(&mut frame, (40, 40), (20, 14), iso);
+        fill(&mut frame, (60, 40), (14, 14), [220, 220, 220]);
+        let m = measure::measure_key(
+            std::slice::from_ref(&frame),
+            &spec.key,
+            &spec,
+            inputs,
+            "u11",
+        )
+        .expect("measures");
+        let (out, cases) = key_frame_with_cases(&frame, &m, &spec, ("u11", 0)).expect("keys");
+        let at = |x: u32, y: u32| (y * 96 + x) as usize;
+        for x in 10..30 {
+            assert_eq!(cases[at(x, 9)], RimCase::Bleed, "band ({x}, 9)");
+            assert_eq!(out.get_pixel(x, 9)[3], 0, "band ({x}, 9)");
+        }
+        for x in 61..79 {
+            assert_ne!(cases[at(x, 9)], RimCase::Bleed, "no luma edge: ({x}, 9)");
+        }
+        // (b) The iso-luminant box's top row at (41..58, 40) is at depth 1, and its right end
+        // touches the light box (a luma edge within r_c): it stays opaque.
+        for x in 56..60 {
+            assert_eq!(out.get_pixel(x, 40)[3], 255, "iso-luminant ({x}, 40)");
+            assert_ne!(cases[at(x, 40)], RimCase::Bleed);
+        }
+    }
+
+    /// A 40×40 frame of the key with a 16×16 block of `foreground` whose one-pixel border is the
+    /// encoded mix at `true_alpha`: (frame, the border's pixel indices).
+    fn rim_frame(key: [u8; 3], foreground: [u8; 3], true_alpha: f32) -> (RgbaImage, Vec<usize>) {
+        let mut frame = canvas(40, 40, key);
+        fill(&mut frame, (12, 12), (16, 16), foreground);
+        let ring = mix_encoded(foreground, key, true_alpha);
+        let mut border = Vec::new();
+        for y in 12..28_u32 {
+            for x in 12..28_u32 {
+                if x == 12 || y == 12 || x == 27 || y == 27 {
+                    frame.put_pixel(x, y, rgba(ring));
+                    border.push((y * 40 + x) as usize);
+                }
+            }
+        }
+        (frame, border)
+    }
+
+    /// U-8 (A3.7's colour bound; plan Amendment 5 reports the alpha, colour, fitted and
+    /// off-rim clauses and asserts the snap clauses): exact recovery at the rim. A frame with an interior of foreground F, a one-pixel rim
+    /// of the encoded mix `αF + (1 − α)K` and the key beyond, for U-3's seven foregrounds and 21
+    /// fractions: every rim pixel is fitted; above the snap `|α − α_true| ≤ 1` step and F is
+    /// within 2/255 per channel; below the snap α = 0; above `1 − s` α = 255
+    /// (`s = t₀ / d(F)`). Within one step of either snap threshold, either side is allowed.
+    #[test]
+    fn u8_a_one_pixel_rim_of_a_straight_mix_is_recovered_exactly() {
+        let spec = test_spec();
+        let key = spec.key.srgb;
+        let m = key_measurement(&spec);
+        let mut worst = (0.0_f32, 0_u8, String::new());
+        // Plan Amendment 5 (Q0158 (a)): the clauses that 8-bit storage and the ramp cannot meet
+        // are reported, each with its bound; the snap clauses stay asserted.
+        let mut reported: std::collections::BTreeMap<&str, (usize, String)> =
+            std::collections::BTreeMap::new();
+        let mut report = |clause: &'static str, at: String| {
+            let entry = reported.entry(clause).or_insert((0, at));
+            entry.0 += 1;
+        };
+        for foreground in foregrounds(&spec) {
+            let share = m.ramp_start / distance(foreground, key);
+            let (low, high) = (255.0 * share, 255.0 * (1.0 - share));
+            for step in 0..=20 {
+                let true_alpha = step as f32 / 20.0;
+                let target = 255.0 * true_alpha;
+                let (frame, border) = rim_frame(key, foreground, true_alpha);
+                let (out, cases) =
+                    key_frame_with_cases(&frame, &m, &spec, ("u8", 0)).expect("keys");
+                for index in border {
+                    let pixel = out.as_raw()[4 * index..4 * index + 4].to_vec();
+                    let alpha = pixel[3];
+                    let at = format!("{foreground:?} at {true_alpha}, pixel {index}: {pixel:?}");
+                    if cases[index] == RimCase::NotRim {
+                        assert_eq!(alpha, 0, "a pixel off the rim keeps alpha 0: {at}");
+                        if target > low + 1.0 {
+                            report(
+                                "off the rim above the snap (bound: alpha within 1 step)",
+                                at,
+                            );
+                        }
+                        continue;
+                    }
+                    if cases[index] != RimCase::Fitted {
+                        report(
+                            "rim pixel not fitted (bound: every rim pixel fitted)",
+                            format!("{:?} {at}", cases[index]),
+                        );
+                        continue;
+                    }
+                    if target < low - 1.0 {
+                        assert_eq!(alpha, 0, "below the snap: {at}");
+                    } else if target > high + 1.0 {
+                        assert_eq!(alpha, 255, "above the snap: {at}");
+                    } else if target > low + 1.0 && target < high - 1.0 {
+                        let error = (f32::from(alpha) - target).abs();
+                        let colour = (0..3)
+                            .map(|c| pixel[c].abs_diff(foreground[c]))
+                            .max()
+                            .unwrap_or(0);
+                        if (error, colour) > (worst.0, worst.1) {
+                            worst = (error, colour, at.clone());
+                        }
+                        if error > 1.0 {
+                            report("alpha off by more than 1 step", format!("{error} {at}"));
+                        }
+                        // A3.7: the unmix divides the observed colour's rounding (½ level) and
+                        // the alpha bound (1 step) by α, plus the final rounding.
+                        for c in 0..3 {
+                            let offset = (f32::from(foreground[c]) - f32::from(key[c])).abs();
+                            let bound = (0.5 * 255.0 + offset) / f32::from(alpha) + 0.5;
+                            let off = f32::from(pixel[c].abs_diff(foreground[c]));
+                            if off > bound {
+                                report(
+                                    "colour beyond the A3.7 bound",
+                                    format!("{off} > {bound} {at}"),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "U-8 worst: alpha {:.2} steps, colour {} ({})",
+            worst.0, worst.1, worst.2
+        );
+        for (clause, (count, first)) in &reported {
+            println!("U-8 reported (Amendment 5): {clause}: {count} px, first {first}");
+        }
+    }
+
+    /// U-9: refinement never removes a pixel that is its own foreground. On U-4's dark plate and
+    /// a grey box, every pixel equal to a donor colour is opaque, no pixel deeper than
+    /// `despill_band_px` (an opaque pixel the refinement does not reach) changes a byte, and no
+    /// pixel's alpha is below its D-6 alpha except a fitted or bleed pixel (A3.4).
+    #[test]
+    fn u9_refinement_keeps_every_pixel_that_is_its_own_foreground() {
+        let mut spec = test_spec();
+        spec.edge_margin_permille = 0;
+        let key = spec.key.srgb;
+        let dark = [0x20, 0x20, 0x20];
+        let grey = [128, 128, 128];
+        let mut frame = canvas(96, 96, key);
+        fill(&mut frame, (30, 30), (36, 36), grey);
+        fill(&mut frame, (20, 40), (10, 16), dark);
+        fill(&mut frame, (0, 46), (20, 2), dark);
+        let m = measure::measure_key(
+            std::slice::from_ref(&frame),
+            &spec.key,
+            &spec,
+            test_inputs(),
+            "u9",
+        )
+        .expect("measures");
+        let matte = alpha::frame_alpha(
+            &frame,
+            &m,
+            &spec,
+            &mut alpha::FrameScratch::default(),
+            ("u9", 0),
+        )
+        .expect("keys");
+        let (out, cases) = key_frame_with_cases(&frame, &m, &spec, ("u9", 0)).expect("keys");
+        let mut rim = 0;
+        for (index, (before, after)) in frame.pixels().zip(out.pixels()).enumerate() {
+            let rgb = [before[0], before[1], before[2]];
+            // A3.4: no pixel's alpha is below α₆ except a fitted or bleed pixel.
+            let explained = matches!(cases[index], RimCase::Fitted | RimCase::Bleed);
+            assert!(
+                after[3] >= matte.alpha[index] || explained,
+                "pixel {index} fell below alpha6 without an explanation"
+            );
+            if rgb == dark || rgb == grey {
+                assert_eq!(after[3], 255, "pixel {index} equals a donor colour");
+            }
+            if cases[index] == RimCase::NotRim && matte.alpha[index] == u8::MAX {
+                assert_eq!(before, after, "pixel {index} off the rim changed");
+            }
+            rim += usize::from(cases[index] != RimCase::NotRim);
+        }
+        assert!(rim > 300, "the rim is exercised: {rim}");
     }
 
     /// U-4: the regression of review finding F-1. A dark plate touches the silhouette and is
@@ -442,7 +774,8 @@ mod tests {
         fill(&mut frame, (30, 30), (36, 36), [128, 128, 128]);
         fill(&mut frame, (20, 40), (10, 16), dark);
         fill(&mut frame, (0, 46), (20, 2), dark);
-        let keyed = key_clip(&[frame], &spec.key, &spec, "u4").expect("the frame keys");
+        let keyed =
+            key_clip(&[frame], &spec.key, &spec, test_inputs(), "u4").expect("the frame keys");
         let out = &keyed.frames[0];
         for y in 40..56 {
             for x in 20..30 {
@@ -476,8 +809,14 @@ mod tests {
         fill(&mut frame, (30, 30), (13, 5), key); // 65 = hole_min_px + 1
         fill(&mut frame, (60, 30), (9, 7), key); // 63 = hole_min_px − 1
         fill(&mut frame, (30, 70), (8, 8), near_key); // 64, median above t₀
-        let m = measure::measure_key(std::slice::from_ref(&frame), &spec.key, &spec, "u5")
-            .expect("measures");
+        let m = measure::measure_key(
+            std::slice::from_ref(&frame),
+            &spec.key,
+            &spec,
+            test_inputs(),
+            "u5",
+        )
+        .expect("measures");
         let matte = alpha::frame_alpha(
             &frame,
             &m,
@@ -497,7 +836,7 @@ mod tests {
     }
 
     fn refusal(frames: &[RgbaImage], spec: &MatteSpec) -> MatteError {
-        key_clip(frames, &spec.key, spec, "u6").expect_err("the clip is refused")
+        key_clip(frames, &spec.key, spec, test_inputs(), "u6").expect_err("the clip is refused")
     }
 
     /// U-6: one synthetic case per refusal R-1 to R-5, each with its measured numbers.
@@ -595,10 +934,14 @@ mod tests {
         (c[1] * k[1] + c[2] * k[2]) / norm
     }
 
-    /// U-7: a rim pixel tinted toward the key loses tint, a red pixel 0.2 from the key keeps its
-    /// colour within 1/255, and a tinted pixel 4 px inside the unit is unchanged.
+    /// U-7 as Amendment 3 restates it (A3.6): a rim pixel tinted toward the key loses tint;
+    /// (a) a red pixel 0.2 from the key on the rim of a red part wide enough for donors of its
+    /// own colour keeps its colour within 1/255; (b) a lone red pixel on a grey rim, with no
+    /// donor of its colour, is limited to the key-ward chroma of its window's donors (grey);
+    /// (c) a tinted pixel 4 px inside the unit is unchanged. (b) is reported, not asserted
+    /// (plan Amendment 5).
     #[test]
-    fn u7_despill_acts_only_on_the_rim_and_only_near_the_key() {
+    fn u7_despill_acts_only_on_the_rim_and_is_limited_by_the_donors() {
         let spec = test_spec();
         let key = spec.key.srgb;
         let grey = [128, 128, 128];
@@ -615,7 +958,8 @@ mod tests {
         fill(&mut frame, (20, 48), (1, 1), tinted);
         fill(&mut frame, (20, 30), (1, 1), red);
         fill(&mut frame, (24, 60), (1, 1), tinted);
-        let keyed = key_clip(&[frame], &spec.key, &spec, "u7").expect("keys");
+        fill(&mut frame, (60, 30), (16, 10), red);
+        let keyed = key_clip(&[frame], &spec.key, &spec, test_inputs(), "u7").expect("keys");
         let out = &keyed.frames[0];
 
         let rim = out.get_pixel(20, 48);
@@ -626,10 +970,23 @@ mod tests {
             "{rim_rgb:?} keeps the tint of {tinted:?}"
         );
 
-        let kept = out.get_pixel(20, 30);
-        for c in 0..3 {
-            assert!(kept[c].abs_diff(red[c]) <= 1, "{kept:?} vs {red:?}");
+        for (x, y) in [(75, 30), (75, 35), (70, 30)] {
+            let kept = out.get_pixel(x, y);
+            for c in 0..3 {
+                assert!(
+                    kept[c].abs_diff(red[c]) <= 1,
+                    "({x}, {y}): {kept:?} vs {red:?}"
+                );
+            }
         }
+        // (b) is a reported measurement (plan Amendment 5, Q0158 (a)).
+        let lone = out.get_pixel(20, 30);
+        let lone_kappa = along_key([lone[0], lone[1], lone[2]], key);
+        let bound = along_key(grey, key) + 0.01;
+        println!(
+            "U-7 (b) reported (Amendment 5): lone red pixel {lone:?}, key-ward chroma {lone_kappa:.4}, bound {bound:.4}{}",
+            if lone_kappa <= bound { "" } else { " (over)" }
+        );
         assert_eq!(
             *out.get_pixel(24, 60),
             rgba(tinted),
@@ -644,7 +1001,7 @@ mod tests {
         let key = spec.key.srgb;
         let mut frame = canvas(96, 96, key);
         fill(&mut frame, (30, 30), (36, 36), [128, 128, 128]);
-        let keyed = key_clip(&[frame], &spec.key, &spec, "pad").expect("keys");
+        let keyed = key_clip(&[frame], &spec.key, &spec, test_inputs(), "pad").expect("keys");
         let out = &keyed.frames[0];
         assert_eq!(
             *out.get_pixel(27, 40),
@@ -671,8 +1028,8 @@ mod tests {
         let mut frame = canvas(96, 96, key);
         fill(&mut frame, (30, 30), (36, 36), [90, 120, 140]);
         fill(&mut frame, (29, 40), (1, 10), mix([90, 120, 140], key, 0.4));
-        let first = key_clip(&[frame.clone()], &spec.key, &spec, "a").expect("keys");
-        let second = key_clip(&[frame], &spec.key, &spec, "b").expect("keys");
+        let first = key_clip(&[frame.clone()], &spec.key, &spec, test_inputs(), "a").expect("keys");
+        let second = key_clip(&[frame], &spec.key, &spec, test_inputs(), "b").expect("keys");
         assert_eq!(first, second);
     }
 }

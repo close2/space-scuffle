@@ -1,39 +1,38 @@
-//! Unmixing, despill and edge padding of a keyed frame (plan
-//! `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-7).
+//! Refinement of a keyed frame's rim and edge padding (plan
+//! `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-7 as Amendment 2 replaces it
+//! for the edge band).
 //!
 //! # Responsibility
 //! [`refine_frame`] writes the frame's straight-alpha pixels:
-//! - **Unmix** where `0 < α < 1`: `F = clamp((C − (1 − α)·K) / α)` in linear RGB with the
-//!   clip's measured key `K`, which removes the backdrop from edge pixels exactly under the
-//!   compositing model `C = α·F + (1 − α)·K`. The stored `α` is the quantised one, so
-//!   compositing the stored pixel over `K` gives `C` back.
-//! - **Despill** only within `despill_band_px` of a pixel with `α < 1`: the component of the
-//!   pixel's OKLab chroma along the key's chroma direction `û` is removed, at most down to 0,
-//!   scaled by `clamp(1 − d / separation_min, 0, 1)` with `d` the distance of the pixel's
-//!   colour, after unmixing, to the key. A pixel at least `separation_min` from the key keeps
-//!   its colour, and so does an edge pixel whose unmixed colour is a genuine red or violet.
+//! - **The rim** (`α₆ > 0` and within `despill_band_px` of a pixel with `α₆ < 1`, the ramp
+//!   pixels included): `rim` fits each pixel as a mix of a nearby donor and the measured key,
+//!   lowers its alpha where the fit is accepted, unmixes its colour **in encoded sRGB values**
+//!   (the space the decode's area scaler and 4:2:0 chroma mix in, A2.1 cause 3) and limits its
+//!   key-ward chroma to its donor's (A2.5). Every pixel with `0 < α₆ < 1` is on the rim, so this
+//!   is the only unmixing.
 //! - **Padding:** a pixel with `α = 0` within `pad_px` of a visible pixel takes the nearest
 //!   visible pixel's colour (so bilinear sampling does not pull in the key); every other
 //!   `α = 0` pixel is `(0, 0, 0, 0)`.
 //!
 //! # How it fits
-//! `matte::key_clip` calls it after `alpha::frame_alpha` on the same frame.
+//! `matte::key_clip` calls it after `alpha::frame_alpha` on the same frame, with the clip's
+//! constants.
 //!
 //! # Invariants
-//! - A pixel with `α = 1` farther than `despill_band_px` from every pixel with `α < 1` keeps
-//!   its bytes exactly; so does a despill candidate whose scale or key-ward chroma is zero.
-//! - Only exact `f32` operations and the checked-in colour tables run here.
+//! - A visible pixel off the rim keeps its bytes exactly, alpha 255 included; no pixel's alpha
+//!   rises above `α₆`.
+//! - Only integer arithmetic, exact `f32` operations and the checked-in colour tables run here.
 
 use super::alpha::{FrameMatte, FrameScratch};
 use super::grid::{self, UNREACHED};
 use super::measure::KeyMeasurement;
+use super::rim::{self, RimCase, RimConstants, RimCounts, RimFrame};
 use super::spec::MatteSpec;
-use crate::canonical_decode::colour::{
-    linear_to_srgb, oklab_distance, oklab_from_srgb, srgb_from_oklab, srgb_to_linear,
-};
 use image::{Rgba, RgbaImage};
 
-/// The keyed frame: `frame`'s colours with `matte`'s alpha, unmixed, despilled and padded.
+/// The keyed frame: `frame`'s colours with `matte`'s alpha, its rim refined and its transparent
+/// pixels padded, and the count of each rim case. The case of every pixel is left in
+/// `scratch.cases`.
 #[must_use]
 pub fn refine_frame(
     frame: &RgbaImage,
@@ -41,71 +40,71 @@ pub fn refine_frame(
     measurement: &KeyMeasurement,
     spec: &MatteSpec,
     scratch: &mut FrameScratch,
-) -> RgbaImage {
+) -> (RgbaImage, RimCounts) {
     let (width, height) = frame.dimensions();
     let size = (width as usize, height as usize);
-    let mut out = frame.clone();
-    for (pixel, alpha) in out.pixels_mut().zip(&matte.alpha) {
-        pixel[3] = *alpha;
-        if *alpha > 0 && *alpha < u8::MAX {
-            *pixel = unmix(*pixel, measurement.key_linear);
-        }
-    }
-    despill(&mut out, matte, measurement, spec, size, scratch);
-    pad(&mut out, spec.pad_px, size, scratch);
-    out
-}
-
-/// `F = clamp((C − (1 − α)·K) / α)` per linear channel, for the stored alpha `pixel[3]`.
-#[must_use]
-pub fn unmix(pixel: Rgba<u8>, key_linear: [f32; 3]) -> Rgba<u8> {
-    let alpha = f32::from(pixel[3]) / f32::from(u8::MAX);
-    let channel = |c: usize| {
-        let observed = srgb_to_linear(pixel[c]);
-        linear_to_srgb(((observed - (1.0 - alpha) * key_linear[c]) / alpha).clamp(0.0, 1.0))
-    };
-    Rgba([channel(0), channel(1), channel(2), pixel[3]])
-}
-
-/// The despill of D-7 on every visible pixel within `despill_band_px` of a pixel with `α < 1`.
-fn despill(
-    out: &mut RgbaImage,
-    matte: &FrameMatte,
-    measurement: &KeyMeasurement,
-    spec: &MatteSpec,
-    size: (usize, usize),
-    scratch: &mut FrameScratch,
-) {
-    let [_, key_a, key_b] = measurement.key_oklab;
-    let chroma = (key_a * key_a + key_b * key_b).sqrt();
-    if chroma == 0.0 {
-        // A grey key has no chroma direction to remove.
-        return;
-    }
-    let direction = [key_a / chroma, key_b / chroma];
+    let cap = spec.foreground_radius_px + 1;
     grid::reach(
         size,
         |index| matte.alpha[index] < u8::MAX,
-        spec.despill_band_px,
+        spec.foreground_radius_px,
         (&mut scratch.distance, &mut scratch.source),
         &mut scratch.queue,
     );
+    scratch.depth.clear();
+    scratch.depth.extend(
+        scratch
+            .distance
+            .iter()
+            .map(|d| if *d == UNREACHED { cap } else { *d }),
+    );
+    let constants = RimConstants::new(measurement, spec);
+    let raw = frame.as_raw();
+    grid::reach(
+        size,
+        |index| {
+            matte.alpha[index] == u8::MAX
+                && constants.luma_distinct([raw[4 * index], raw[4 * index + 1], raw[4 * index + 2]])
+        },
+        constants.chroma_reach(),
+        (&mut scratch.distance, &mut scratch.source),
+        &mut scratch.queue,
+    );
+    scratch.luma_edge.clear();
+    scratch.luma_edge.extend_from_slice(&scratch.distance);
+    let rim_frame = RimFrame {
+        raw,
+        size,
+        matte,
+        depth: &scratch.depth,
+        luma_edge: &scratch.luma_edge,
+    };
+    let mut out = frame.clone();
+    let mut counts = RimCounts::default();
+    scratch.cases.clear();
     for (index, pixel) in out.pixels_mut().enumerate() {
-        if pixel[3] == 0 || scratch.distance[index] == UNREACHED {
-            continue;
-        }
-        let mut lab = oklab_from_srgb([pixel[0], pixel[1], pixel[2]]);
-        let distance = oklab_distance(lab, measurement.key_oklab);
-        let scale = (1.0 - distance / spec.separation_min).clamp(0.0, 1.0);
-        let along = lab[1] * direction[0] + lab[2] * direction[1];
-        if scale == 0.0 || along <= 0.0 {
-            continue;
-        }
-        lab[1] -= scale * along * direction[0];
-        lab[2] -= scale * along * direction[1];
-        let [r, g, b] = srgb_from_oklab(lab);
-        *pixel = Rgba([r, g, b, pixel[3]]);
+        let alpha = matte.alpha[index];
+        let case = if alpha > 0 && scratch.depth[index] <= spec.despill_band_px {
+            let refined = rim::refine_pixel(&rim_frame, &constants, index);
+            *pixel = Rgba(refined.rgba);
+            refined.case
+        } else {
+            pixel[3] = alpha;
+            RimCase::NotRim
+        };
+        counts.add(case);
+        scratch.cases.push(case);
     }
+    pad(&mut out, spec.pad_px, size, scratch);
+    (out, counts)
+}
+
+/// The padding of D-7 on a frame refined elsewhere (the keyed cross-fade of A3.2 pads each
+/// blended frame again): transparent pixels within `pad_px` of a visible one take the nearest
+/// visible pixel's colour, every other transparent pixel is `(0, 0, 0, 0)`.
+pub fn pad_frame(frame: &mut RgbaImage, pad_px: u32) {
+    let size = (frame.width() as usize, frame.height() as usize);
+    pad(frame, pad_px, size, &mut FrameScratch::default());
 }
 
 /// The padding of D-7: transparent pixels near a visible one take its colour, the rest are

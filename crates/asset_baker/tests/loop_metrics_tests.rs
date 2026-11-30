@@ -16,12 +16,12 @@
 
 mod common;
 
+use asset_baker::canonical_decode::colour::linear_to_srgb;
 use asset_baker::ffmpeg_importer::evenly_spaced_loop_indices;
 use asset_baker::loop_metrics::{
     apply_scale_lock, crossfade_into_first, crossfade_weight, estimate_zoom, fit_line,
     plan_scale_lock, ssim, MAX_CROSSFADE_FRAMES,
 };
-use asset_baker::terrain_texture::linear_to_srgb;
 use asset_baker::BakerError;
 use common::loop_clip::{pattern_frame, steady_ramp};
 use image::{Rgba, RgbaImage};
@@ -204,7 +204,8 @@ fn the_cross_fade_blends_the_last_frames_toward_frame_zero_in_linear_light() {
         frames[1..6].iter().all(|frame| *frame == white),
         "frames before the fade are untouched"
     );
-    let expected = |linear: f32| (linear_to_srgb(linear) * 255.0).round() as u8;
+    // Re-derived from D-1's tables (plan 2026-11-30-unit-matte-v2, Amendment 3, A3.2).
+    let expected = linear_to_srgb;
     assert_eq!(frames[6].get_pixel(3, 3)[0], expected(2.0 / 3.0));
     assert_eq!(frames[7].get_pixel(3, 3)[0], expected(1.0 / 3.0));
     assert_eq!(frames[7].get_pixel(3, 3)[3], 255);
