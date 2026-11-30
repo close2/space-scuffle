@@ -199,8 +199,8 @@ colours (no canonical transparency, written by ImageMagick). Bytes as written by
 | `orbital_relay_dome` | 4,779,691 | 5,010,592 | 4,226,484 | 4,913,446 | 0.818 |
 | **Sum** | **32.60 MB** | **33.36 MB** | **27.07 MB** | **32.40 MB** | |
 
-Re-encoded alike by ImageMagick (`png:compression-level=9`), the ratios hold (keyed 0.78 to 0.92 of opaque, `nc`
-0.96 to 0.97). A keyed atlas is about 0.81 of the same frames opaque and 0.83 of `main`'s; without canonical
+Re-encoded alike by ImageMagick (`png:compression-level=9`), keyed is 0.76 to 0.92 of opaque and `nc` 1.04 to
+1.05 (an alpha channel without canonical colours costs bytes). A keyed atlas is about 0.81 of the same frames opaque and 0.83 of `main`'s; without canonical
 transparency it would be 0.97, so canonical `(0, 0, 0, 0)` is most of the saving. The share of α = 0 pixels (0.78
 to 0.87, bars included) overstates a correct matte's, since these mattes are partly hollow; a correct keyed atlas is
 expected between the two columns. A full re-bake of the 39 atlases at this ratio is about 195 MB, within S-5's
