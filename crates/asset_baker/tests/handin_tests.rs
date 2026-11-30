@@ -149,19 +149,29 @@ impl Bundle {
     }
 }
 
-/// Writes a real H.264 clip of `size` (`WxH`) at 24 fps and 4 s to `path`, with an AAC track
-/// unless `silent`. Its picture is FFmpeg's still `smptehdbars` pattern tinted by `hue` degrees,
+/// Length of every fixture clip, in seconds: the hand-in format's 4 s.
+const CLIP_SECONDS: u32 = 4;
+
+/// Writes a real H.264 clip of `size` (`WxH`) at 24 fps and [`CLIP_SECONDS`] to `path`, with an
+/// AAC track unless `silent`. Its picture is FFmpeg's still `smptehdbars` pattern tinted by `hue` degrees,
 /// so that the bake's seam repair of a looping state measures no zoom.
 fn make_clip(path: &Path, size: &str, hue: u32, silent: bool) {
     make_pattern_clip(
         path,
-        &format!("smptehdbars=s={size}:r=24:d=4,hue=h={hue}"),
+        &format!("smptehdbars=s={size}:r=24:d={CLIP_SECONDS},hue=h={hue}"),
         silent,
     );
 }
 
-/// Writes a real H.264 clip of the FFmpeg source `pattern` to `path`, with an AAC track unless
-/// `silent`.
+/// Writes a real H.264 clip of the FFmpeg source `pattern` (which lasts [`CLIP_SECONDS`]) to
+/// `path`, with an AAC track of silence unless `silent`.
+///
+/// The silence is a source of exactly [`CLIP_SECONDS`] (`anullsrc`'s `d`), so both streams end
+/// by themselves. `-shortest` is not used: FFmpeg cuts the longer stream only within its
+/// `-shortest_buf_duration` buffering, so where the cut falls depends on how far the video
+/// encoder lags the endless audio source, which depends on the load. Under a loaded gate it gave
+/// a 4.48 s fixture, which the hand-in check correctly refused
+/// (`fixture_clips_end_both_streams_at_their_length_under_load`).
 fn make_pattern_clip(path: &Path, pattern: &str, silent: bool) {
     assert!(
         Path::new(FFMPEG).is_file(),
@@ -172,15 +182,9 @@ fn make_pattern_clip(path: &Path, pattern: &str, silent: bool) {
         .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
         .arg(pattern);
     if !silent {
-        command.args([
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=stereo",
-            "-c:a",
-            "aac",
-            "-shortest",
-        ]);
+        command.args(["-f", "lavfi", "-i"]);
+        command.arg(format!("anullsrc=r=48000:cl=stereo:d={CLIP_SECONDS}"));
+        command.args(["-c:a", "aac"]);
     }
     let output = command
         .args([
@@ -199,6 +203,60 @@ fn make_pattern_clip(path: &Path, pattern: &str, silent: bool) {
         "ffmpeg could not make a fixture clip: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// Each stream's duration in seconds, as `ffprobe` reports it, by codec type.
+fn stream_durations(clip: &Path) -> Vec<(String, String)> {
+    let output = Command::new("/usr/bin/ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=codec_type,duration"])
+        .args(["-of", "csv=p=0"])
+        .arg(clip)
+        .output()
+        .expect("run ffprobe");
+    assert!(
+        output.status.success(),
+        "ffprobe failed on {}",
+        clip.display()
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_once(','))
+        .map(|(kind, seconds)| (kind.to_string(), seconds.to_string()))
+        .collect()
+}
+
+#[test]
+fn fixture_clips_end_both_streams_at_their_length_under_load() {
+    // Sixteen fixtures made at once load the machine as a busy gate does; every one must have
+    // a video and an audio stream of exactly CLIP_SECONDS, whatever the encoders' timing.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let clips: Vec<PathBuf> = (0..16)
+        .map(|k| dir.path().join(format!("load{k}.mp4")))
+        .collect();
+    std::thread::scope(|scope| {
+        for (k, clip) in clips.iter().enumerate() {
+            scope.spawn(move || {
+                make_clip(
+                    clip,
+                    "1280x720",
+                    10 * u32::try_from(k).expect("invariant: k is below 16"),
+                    false,
+                );
+            });
+        }
+    });
+    let exact = format!("{CLIP_SECONDS}.000000");
+    for clip in &clips {
+        assert_eq!(
+            stream_durations(clip),
+            vec![
+                ("video".to_string(), exact.clone()),
+                ("audio".to_string(), exact.clone())
+            ],
+            "{}",
+            clip.display()
+        );
+    }
 }
 
 /// Runs FFmpeg with `args` and asserts that it succeeded.
@@ -829,7 +887,11 @@ fn a_veo_seed_pin_is_frame_zero_of_its_clip_with_the_catalogs_idle_prompt() {
     let dir = bundle.folder("pin");
     let seed = dir.join("seed0001.mp4");
     // A moving pattern, so that a later frame differs from frame 0.
-    make_pattern_clip(&seed, "testsrc2=s=1280x720:r=24:d=4", false);
+    make_pattern_clip(
+        &seed,
+        &format!("testsrc2=s=1280x720:r=24:d={CLIP_SECONDS}"),
+        false,
+    );
     let pin = dir.join(format!("{}_idle.png", bundle.slug));
     ffmpeg(&[
         "-i",
