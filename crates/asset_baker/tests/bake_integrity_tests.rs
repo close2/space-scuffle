@@ -645,3 +645,51 @@ fn procedural_output_is_refused_under_an_effects_directory() {
     assert!(!output.status.success());
     assert!(!bundle.join("effects").exists(), "nothing may be written");
 }
+
+/// D-1 and stop rule S-1 (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`, WP-M3): for
+/// every shipped atlas whose record holds a canonical decode, a fresh decode of one of its
+/// clips on this host matches the recorded `decoded_sha256`; a mismatch names both decoders
+/// and is never re-baked over. Records from before the canonical decode (every record on
+/// `main` until WP-M4's re-bake) hold no decode: they are listed, never passed silently.
+#[test]
+fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
+    let textures = shipped_assets().join("textures");
+    let mut records: Vec<std::path::PathBuf> = std::fs::read_dir(&textures)
+        .expect("textures")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.to_string_lossy().ends_with(".provenance.ron"))
+        .collect();
+    records.sort();
+    assert!(
+        !records.is_empty(),
+        "the shipped bundle has provenance records"
+    );
+    let (mut verified, mut listed) = (Vec::new(), Vec::new());
+    for path in &records {
+        let record = asset_baker::provenance::MediaProvenance::load(path).expect("record loads");
+        let decoded = record
+            .states
+            .values()
+            .chain(record.morphs.values())
+            .find_map(|state| state.decode.as_ref().map(|decode| (state, decode)));
+        let Some((state, decode)) = decoded else {
+            listed.push(record.name.clone());
+            continue;
+        };
+        let clip = shipped_assets().join("videos").join(&state.clip);
+        asset_baker::canonical_decode::verify_decoded(
+            Path::new(asset_baker::clip_review::DEFAULT_FFMPEG_PATH),
+            &clip,
+            decode,
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", record.name));
+        verified.push(record.name.clone());
+    }
+    println!(
+        "S-1: {} atlas(es) re-decoded to their recorded hash; {} record(s) hold no canonical decode \
+         (baked before WP-M1), listed: {listed:?}",
+        verified.len(),
+        listed.len()
+    );
+    assert_eq!(verified.len() + listed.len(), records.len());
+}

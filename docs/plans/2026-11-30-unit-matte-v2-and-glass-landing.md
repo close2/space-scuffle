@@ -955,3 +955,87 @@ Built on `matte-wp-m1`. As D-2 to D-10, with these details and deviations:
 - **Bake time (K-7).** A synthetic 1280×720, 4 s clip at 512 px letterbox, 32 kept frames: about 4.8 s keyed
   against 4.2 s opaque (`per_clip: Opaque`), so the matte adds about 0.6 s per clip.
 - No PNG, record, clip or simulation file changed. No bug or question number was taken.
+
+### WP-M3 (reference matte, T-2 to T-8, contact sheet), branch `matte-wp-m3`
+
+Built on `main` at `6bba2d4f`. As D-11, §6 and §8.3, with these details and deviations:
+
+- **Deviation: where the reference lives.** D-11 places it in `tests/common/reference_matte.rs`, but §6's contact
+  sheet, a command of the baker binary, draws the reference-minus-matte difference and prints T-2 and T-5, and a
+  binary cannot use test code. The reference is therefore the library module `asset_baker::matte_reference`,
+  which no bake calls. Its independence is pinned by a unit test that reads its source: it imports nothing of
+  `crate::matte` or `crate::canonical_decode` and names no OKLab; its sRGB decode is its own (`f64`, IEC
+  61966-2-1). `tests/common/reference_matte.rs` was not created.
+- **The reference as built (D-11).** Dominant channels are the key's channels above the midpoint of its largest and
+  smallest sRGB byte: `{R, B}` against `{G}` for `#FF00AA`, which is D-11's `s = min(R, B) − G`, and the classic
+  `G − max(R, B)` for a primary; a grey key and a border whose median score is not positive are refused
+  (`ReferenceError`). `α_ref = clamp(1 − s / s_K, 0, 1)` with `s_K` the median score of the border band
+  (`short_side / BAND_DIVISOR`, as D-3) over every kept frame. Binarised at one half; **outside** is the
+  4-connected flood from the frame border through pixels below one half; every other pixel below one half is a
+  **hole** (enclosed and key-coloured by the reference rule, reference background); every pixel at or above one
+  half is **inside**. **Decision:** "hole-filled" is read as this split: the filled silhouette is inside plus
+  holes, and reference background is outside plus holes. The **interior** is the inside eroded by 2 px
+  (Chebyshev) from every background pixel and from the frame edge. For a neutral foreground mixed over the key,
+  `α_ref` equals the mix fraction (unit test, within 0.01).
+- **The checks (`asset_baker::matte_check`).** A keyed state is decoded again as the bake decoded it (record's
+  size, rate, framing, the frame budget of all its slices, and the seam repair `media_style.ron` gives it, through
+  `rebake::seams_for`, moved from the binary into the library; the record alone cannot tell a scale lock under
+  its threshold). The re-measured key and noise must equal the record's (thousandths) and the frame count the
+  record's, or the check fails (`MeasurementMismatch`, `FrameCount`). Per frame, on the clip's own region (the
+  transparent bars are written by the framing and never keyed, so they are left out): T-2 share of the interior
+  with α ≥ 250 ≥ 99.5 %; T-3 no 4-connected region of α < 128 inside the reference (not background) larger than
+  4 px; T-4 every pixel of the inside within 6 px (Chebyshev) of the outside with `d ≥ t₁` is opaque, and every
+  interior pixel with OKLab L < 0.35 is opaque; T-5 `|mean α − reference coverage| ≤ 0.01` and the least interior
+  α ≥ 250; T-6 reference background farther than 8 px (Chebyshev) from the inside has α = 0. T-7: a pixel whose
+  OKLab colour moves by at most `n` between consecutive frames (inclusive, so a clip with `n = 0` is checked on
+  unchanged colours) moves in α by at most `n / (t₁ − t₀) · 255 + 1` steps. T-4 and T-7 use the production's
+  distance and measured ramp, since they check its invariants (D-6, D-8). The bounds are named constants of
+  `matte_check`, the §6 values.
+- **T-8 and the listing.** `matte_check::survey` lists every state of every atlas (every `.flipbook.ron`, every
+  record): `Keyed` with today's `spec_sha256`, or **not keyed** with its reason (no record; a record from before
+  matte v2; `per_clip: Opaque` recorded and declared; the branch's format 2), or a T-8 problem (stale spec hash,
+  keyed but declared opaque, opaque but keyed now, a format-3 record without a matte). Besides T-8 the check
+  requires the atlas's opaque share to equal the recorded `coverage_permille`.
+- **Skipped by data, never silently.** `t2_to_t8_hold_on_every_keyed_shipped_state_and_every_other_state_is_listed_and_opaque`
+  prints every one of today's 95 states (92 recorded states of 36 records, and the three atlases without a
+  record: `concept_video`, `psi_grey`, `rhino_beetle`) with its reason, and asserts what can be checked: every
+  atlas is surveyed, no record contradicts today's spec, and every state that is not keyed is fully opaque in its
+  atlas (α = 255 everywhere), so nothing transparent hides behind a missing record. It runs T-2 to T-7 on 0 keyed
+  states today. `bake_integrity_tests::one_clip_per_atlas_decodes_to_its_recorded_hash` (WP-M1's deferred
+  per-atlas re-decode, S-1) lists the 36 records that hold no canonical decode and decodes one clip of every record
+  that does.
+- **No owner clip on `#FF00AA` exists yet**: the corner colour of all 102 clips is dark (scanned on `main`), and no
+  remote branch adds a clip. The proof is the synthetic fixture.
+- **Proof on the synthetic fixture.** `t2_to_t8_and_the_contact_sheet_on_a_synthetic_keyed_atlas_and_each_failure_is_caught`:
+  a 1280×720, 16-frame clip on the house key (lossless 4:2:0 H.264) of a shaded grey body with an enclosed hole, a
+  dark plate on its silhouette edge (F-1) and a red part, swaying in a closed loop, is baked by `bake-unit-videos`
+  at 512 px, 15 fps. It passes every bound: T-2 1.0000 on every frame (about 39,400 interior px), T-3 0 px, T-4 0
+  px, T-5 0.0078 worst and least interior α 255, T-6 0 px, T-7 0 of 3,405,602 steady pairs over 1 step, coverage
+  163/163 per mille. Each review failure done to the atlas by hand is caught by its test: a 30×30 hole in the torso
+  (T-2, T-3, T-5 minimum), the dark plate cut away (T-4 both parts), a backdrop patch kept (T-6), one flickering
+  pixel (T-7), an alpha divided by eight (T-5 mean, as `cloak_gunship`'s 0.034, and the recorded coverage).
+  `matte-sheet` writes its page and a passing summary, and refuses an output directory inside the bundle.
+- **The `matte-sheet` command** (`asset_baker::matte_sheet`): per keyed atlas, frames 0 and middle of each state
+  as one row of five tiles: on the ground colour, on black, on a checkerboard, the alpha, and the difference (red
+  where the matte is more transparent than the reference, blue where more opaque); `summary.txt` with each keyed
+  state's numbers and every listed state. **Decision:** no terrain theme is sand; the ground colour is the mean,
+  in linear light, of the first terrain theme's `dirt` albedo (the light regolith units stand on), read from data.
+  It exits non-zero when a state breaks a bound or a record contradicts the spec.
+- **Finding for the orchestrator (Amendment 1's cost, now visible).** The synthetic sheet shows a one-pixel
+  rose-magenta fringe around every edge, on the ground and on black, also around the hole. Edge pixels mixing
+  unit and key whose distance reaches `t₁` are opaque (D-6) and so are not unmixed, and the despill scale
+  `1 − d / separation_min` is 0 for most of them because their distance exceeds `separation_min`; the difference
+  tile shows them blue (more opaque than the reference), and T-5's 0.0078 on this unit is that edge. A real unit
+  with more edge per area could exceed T-5's 0.01 for this reason and not for a hollow. Amendment 1 left the call
+  to the WP-M4 sheet; this sheet already shows it, so the orchestrator may want the §13 refinement (a local
+  foreground estimate) decided before WP-M4. No threshold was changed.
+- **Repository size (§8.3).** No clip of today can be keyed on the house key, so the measurement is a scratch
+  proxy: seven atlases keyed on their own measured dark backdrops in a scratch bundle with R-3 and R-4 relaxed
+  (their mattes are wrong, partly hollow, but their transparent area is the backdrop's; nothing of it is shipped),
+  against an opaque bake of the same frames (`per_clip: Opaque`) and today's committed atlases. Keyed atlases are
+  0.812 of the same frames baked opaque (27.07 MB against 33.36 MB for the seven) and 0.831 of `main`'s; the same
+  alpha over the opaque bake's colours (no canonical transparency) gives 0.971. Canonical transparency is
+  therefore most of the saving. Table in the [evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m3-reference-matte-t-2-to-t-8-contact-sheet-2026-11-30-branch-matte-wp-m3).
+- `suites.ron`: no new target; `matte_v2_tests` stays `Slow` and is selected by the catalog and media rules, which
+  cover `terrain_themes.ron` and the dirt albedo the sheet reads (comment updated). No PNG, record, clip or
+  simulation file changed. No bug or question number was taken.
