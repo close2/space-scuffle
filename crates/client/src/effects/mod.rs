@@ -42,6 +42,7 @@ pub mod placement;
 pub mod pool;
 pub mod render;
 pub mod runtime;
+pub mod sector;
 pub mod stance;
 pub mod struck;
 pub mod systems;

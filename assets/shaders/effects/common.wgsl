@@ -45,6 +45,14 @@ struct SpriteInstance {
     arc: f32,
     // A distortion disc's lens bend towards its rim; a ring's waver of its band.
     warp: f32,
+    // The frontal sector the record is drawn within (B-257, client::effects::sector): its
+    // apex, its soft edge in world units (0: no sector) and its two boundary rays in world xz.
+    sector_apex: vec3<f32>,
+    sector_feather: f32,
+    sector_right_x: f32,
+    sector_right_z: f32,
+    sector_left_x: f32,
+    sector_left_z: f32,
 }
 
 struct DecalInstance {
@@ -80,6 +88,14 @@ struct DecalInstance {
     outline_fill: f32,
     darken: f32,
     outline_soft: f32,
+    // The frontal sector the record is drawn within (B-257, client::effects::sector): its
+    // apex, its soft edge in world units (0: no sector) and its two boundary rays in world xz.
+    sector_apex: vec3<f32>,
+    sector_feather: f32,
+    sector_right_x: f32,
+    sector_right_z: f32,
+    sector_left_x: f32,
+    sector_left_z: f32,
 }
 
 const ORIENT_CAMERA: u32 = 0u;
@@ -152,6 +168,26 @@ fn noise_sample(
 // Fade across a clip window [`low`, `high`] of a coordinate `d`, soft over `edge` world units.
 fn clip_fade(d: f32, low: f32, high: f32, edge: f32) -> f32 {
     return smoothstep(low, low + edge, d) * (1.0 - smoothstep(high - edge, high, d));
+}
+
+// Fade of a fragment at `world` by the frontal sector of apex `apex`, boundary rays `right`
+// and `left` (world xz unit vectors, the sector between them, at most a half turn wide) and
+// soft edge `feather` world units (B-257; client::effects::sector::Sector::fade is the
+// reference). The fragment is taken where the eye's ray through it meets the apex's level,
+// so a standing or camera-facing card is cut along the picture of the sector on the ground.
+// 1 inside the sector, falling smoothly to 0 at `feather` outside its nearer boundary ray.
+fn sector_fade(world: vec3<f32>, eye: vec3<f32>, apex: vec3<f32>, right: vec2<f32>, left: vec2<f32>, feather: f32) -> f32 {
+    let ray = world - eye;
+    var ground = world.xz;
+    if (abs(ray.y) > 1e-4) {
+        let t = (apex.y - eye.y) / ray.y;
+        if (t > 0.0) {
+            ground = eye.xz + ray.xz * t;
+        }
+    }
+    let p = ground - apex.xz;
+    let inside = min(right.x * p.y - right.y * p.x, p.x * left.y - p.y * left.x);
+    return smoothstep(-feather, 0.0, inside);
 }
 
 // Mip level of a texture `cell` texels wide sampled at `uv` whose screen derivatives are `dx`
