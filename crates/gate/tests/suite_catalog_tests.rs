@@ -7,7 +7,8 @@
 //! points into a reverse dependency; the `sim_fixtures` contract is the computed `@callers`, and
 //! the computation equals an independent scan of the targets whose code calls `sim_fixtures::`; every glob matches a tracked file; every tracked path is covered
 //! by some entry; `full` selects every test target `cargo metadata` lists; and the shards of CI's
-//! matrix (`.github/workflows/ci.yml`) together select each of them exactly once.
+//! matrix (`.github/workflows/ci.yml`) together select each of them exactly once, under a
+//! per-target memory limit that leaves the runner room.
 //!
 //! # How it fits
 //! The selection trusts the catalog; this test is why it may. A new GPU test file, a renamed
@@ -434,6 +435,62 @@ fn the_ci_shards_run_every_test_target_exactly_once() -> Result<(), GateError> {
         .collect();
     assert_clean("CI shards", &findings);
     assert_eq!(runs.len(), full.targets.len());
+    Ok(())
+}
+
+/// The memory of CI's runner class in GiB, as GitHub documents it (`ci.yml`, step "Runner memory
+/// and CPUs").
+const CI_RUNNER_GIB: f64 = 16.0;
+
+/// What the per-target limit leaves below [`CI_RUNNER_GIB`], in GiB: the runner's own processes
+/// (about 1.3 GiB in the job logs) and what a tree can add between two of the gate's one-second
+/// scans. The limit counts shared memory, so a lavapipe child's Xvfb images are inside it.
+const CI_LIMIT_HEADROOM_GIB: f64 = 3.0;
+
+/// The value of `name: <value>` in the CI workflow `text`, if a line sets it.
+fn workflow_env(text: &str, name: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))
+        .map(|value| value.trim().trim_matches('"').to_string())
+}
+
+/// A test executable past the runner's memory takes the whole CI job down, its logs with it
+/// (runs 46247520093, 46255211561, 46293107059 and 46296316345: `battle_hud_window_tests`, "The
+/// runner has received a shutdown signal"). The full gate on CI therefore runs with a per-target
+/// limit far enough below the runner that the gate kills the tree and names it first.
+#[test]
+fn ci_runs_the_full_gate_with_a_per_target_memory_limit_below_the_runner() -> Result<(), GateError>
+{
+    let workflow = root().join(".github/workflows/ci.yml");
+    let text = std::fs::read_to_string(&workflow).map_err(|source| GateError::Io {
+        path: workflow.clone(),
+        source,
+    })?;
+    let value = workflow_env(&text, gate::TARGET_MEMORY_VAR).ok_or_else(|| {
+        GateError::Catalog(format!(
+            "ci.yml sets no {} for `cargo gate full`",
+            gate::TARGET_MEMORY_VAR
+        ))
+    })?;
+    let limit: f64 = value.parse().map_err(|_| {
+        GateError::Catalog(format!(
+            "{}: `{value}` is not a number",
+            gate::TARGET_MEMORY_VAR
+        ))
+    })?;
+    assert!(
+        limit > 0.0 && limit <= CI_RUNNER_GIB - CI_LIMIT_HEADROOM_GIB,
+        "the per-target limit {limit} GiB must leave {CI_LIMIT_HEADROOM_GIB} GiB of the \
+         {CI_RUNNER_GIB} GiB runner"
+    );
+    assert_eq!(
+        workflow_env(
+            "        SPACE_SCUFFLE_GATE_TARGET_MEMORY_GIB: \"10\"\n",
+            gate::TARGET_MEMORY_VAR
+        ),
+        Some("10".to_string())
+    );
     Ok(())
 }
 

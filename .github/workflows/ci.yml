@@ -21,8 +21,9 @@ jobs:
   # (`shard: Some(k)`); shard 3 runs every unassigned target, clippy, the doc tests and the golden
   # replays (crates/gate/src/shard.rs). On one 4-CPU runner the suite outgrew the 150-minute limit
   # by 2026-11-27: about 100 min of tests on a typical runner, 1.6 times that on the slower ones
-  # this job is also served, and twice that when a flake repeats the run. Each shard holds about
-  # 35 min of tests on a typical runner.
+  # this job is also served, and twice that when a flake repeats the run. By 2026-11-29 the suite
+  # had grown to about 135 min of tests; each shard holds about 45 min of them on a typical runner
+  # (crates/gate/suites.ron, the comment on `shard`).
   check-and-test:
     name: Format, Clippy & Workspace Tests (Headless + Virtual GPU) (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -30,9 +31,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: ["1/3", "2/3", "3/3"]
-    # A shard's tests take about 35 min on a typical runner and about 55 on the slower class; with
-    # setup and build, and room for the one repeat of a shard red only by a flake, 150 does not
-    # hide a real hang: each GPU run has its own 300 s limit on lavapipe in
+    # A shard's tests take about 45 min on a typical runner; with setup, build and clippy, and room
+    # for the one repeat of a shard red only by a flake, 150 does not hide a real hang: each GPU run has its own 300 s limit on lavapipe in
     # crates/client/tests/support/gpu_run.rs.
     timeout-minutes: 150
 
@@ -167,6 +167,16 @@ jobs:
         env:
           SPACE_SCUFFLE_GATE_JOBS: 1
           SPACE_SCUFFLE_GATE_SHARD: ${{ matrix.shard }}
+          # The gate kills and fails a test executable whose process tree passes 13 GiB of
+          # anonymous plus shared memory (a lavapipe client child under Xvfb holds about 5 GiB of
+          # shared memory besides its anonymous memory). At about 14 GiB the runner itself is lost
+          # with every log ("The runner has received a shutdown signal": battle_hud_window_tests,
+          # two clients at once, in runs 46247520093 to 46296316345); the heaviest single target
+          # measured on four CPUs, editor_app_tests, holds 12.2 GiB. The gate's one-second scans
+          # can miss a fast rise, so the limit names the target when it can, and the thread caps
+          # of crates/gate/suites.ron keep every target below it.
+          # crates/gate/tests/suite_catalog_tests.rs keeps the limit 3 GiB below the runner.
+          SPACE_SCUFFLE_GATE_TARGET_MEMORY_GIB: 13
         run: |
           # The sleep holds no descriptor of the step's output, so killing the sampler at exit
           # leaves nothing that keeps the step's log open.

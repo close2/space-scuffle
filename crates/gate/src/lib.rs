@@ -55,16 +55,17 @@ pub use catalog::{
 pub use catalog_diff::{CatalogDiff, RuleChange};
 pub use changes::{capture, ChangeSpec, Git};
 pub use cli::{
-    parse_args, parse_args_with, with_shard_var, Command, RunOptions, CEILING_MARGIN_MIB,
-    DEFAULT_JOBS, DEFAULT_MEMORY_BUDGET_MIB, JOBS_VAR, SHARD_VAR, USAGE,
+    parse_args, parse_args_with, with_shard_var, with_target_memory_var, Command, RunOptions,
+    CEILING_MARGIN_MIB, DEFAULT_JOBS, DEFAULT_MEMORY_BUDGET_MIB, JOBS_VAR, SHARD_VAR,
+    TARGET_MEMORY_VAR, USAGE,
 };
 pub use crash::{
     compiler_crashed, crash_log, incremental_dirs, run_with_crash_retry, StepRun, COMPILER_PANIC,
 };
 pub use execute::{
-    build_invocations, failed_tests, gib, lanes_tsv, mark_flakes, overlapping, rerun_alone,
-    run_targets, stop_path, stop_request, stop_requested, time_limit, LaneOutcome, LaneRecord,
-    LaneRun, Outcome, TargetResult,
+    build_invocations, failed_tests, gib, lanes_tsv, mark_flakes, over_memory_note, overlapping,
+    rerun_alone, run_targets, stop_path, stop_request, stop_requested, time_limit, LaneOutcome,
+    LaneRecord, LaneRun, Outcome, TargetResult,
 };
 pub use explain::render_selection;
 pub use gate_lock::{

@@ -288,6 +288,7 @@ mod tests {
             frame: sim_types::SimAngle::ZERO,
             heading: sim_types::SimAngle::ZERO,
             throw_draw: None,
+            chain: Vec::new(),
         };
         let spawn = sim_types::ImpactSpawn {
             unit,

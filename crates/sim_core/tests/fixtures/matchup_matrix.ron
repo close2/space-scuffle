@@ -547,9 +547,15 @@
         ),
         expect: (blue: (1, 1), red: (0, 0)),
     ),
+    // Restated for plan 2026-11-05-sc2-deviation-fixes WP8d (B-20) under AGENTS.md section 8: the glaive bounces
+    // (5.0.14 GlaiveWurm: 9 to its target, then 3 to the nearest other enemy within 3, liberty EffectData:2185-2241),
+    // so each glaive also takes 3 from the second marine from tick 4 on. The marines still win on every seed of
+    // record and on 18 of the 20 seeds; on the two closest runs of main (seeds 5 and 8, where a marine was left with
+    // 9 life, one glaive from death) the mutalisk now wins with 0.2 and 6.3 life left. Evidence
+    // 2026-11-05-sc2-deviation-fixes section 20.
     (
         name: "16b_muta_vs_2_marines",
-        claim: "Two marines beat a mutalisk",
+        claim: "Two marines usually beat a mutalisk; on a close run its glaive's bounce to the second marine wins it",
         map_cells: 64,
         ticks: 250,
         blue: (
