@@ -3614,24 +3614,16 @@ mod tests {
         }
     }
 
-    /// Plan `2026-12-03-movement-work-on-solver` WP-K (D-K, B-263), the property: a route the
-    /// search has just returned passes the route check under the same knowledge, so no check
-    /// drops a route the next search would return unchanged. A 48 × 48 map with twelve seeded
-    /// 5.0.14 contour structures, each structure cell known with even odds (the knowledge a
-    /// partly scouted map gives); seeded starts and goals where a centre may stand, radii 0.375
-    /// to 1. Red before D-K, which asked the first leg of the true map: a leg through a structure
-    /// the owner had not seen was refused, searched again and handed back.
-    #[test]
-    fn a_fresh_route_passes_the_route_check_under_its_own_knowledge(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        use super::{known_leg_permits, route_is_usable, MotionPolicy, MovementLayer};
-        use crate::SimWorld;
-        use rand::{Rng, SeedableRng};
-        use sim_map::{CellFlags, PathRequestWithVision, Pathfinder, StructureFootprint};
+    /// A 48 × 48 map with twelve seeded 5.0.14 contour structures, and a knowledge mask that
+    /// knows each structure cell with even odds (WP-K's property).
+    fn partly_known_contours(
+        rng: &mut rand_chacha::ChaCha8Rng,
+    ) -> Result<(sim_map::GameMap, Vec<bool>), Box<dyn std::error::Error>> {
+        use rand::Rng;
+        use sim_map::{CellFlags, StructureFootprint};
         use sim_types::{EntityId, FootprintShape};
         const CONTOURS: [(u8, u16, u16); 5] =
             [(5, 10, 6), (3, 6, 2), (3, 6, 3), (2, 4, 2), (2, 2, 1)];
-        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0B_0263);
         let mut map = sim_map::GameMap::new(
             48,
             48,
@@ -3663,6 +3655,25 @@ mod tests {
             .iter()
             .map(|cell| cell.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE) && rng.gen_bool(0.5))
             .collect();
+        Ok((map, known))
+    }
+
+    /// Plan `2026-12-03-movement-work-on-solver` WP-K (D-K, B-263), the property: a route the
+    /// search has just returned passes the route check under the same knowledge, so no check
+    /// drops a route the next search would return unchanged. A 48 × 48 map with twelve seeded
+    /// 5.0.14 contour structures, each structure cell known with even odds (the knowledge a
+    /// partly scouted map gives); seeded starts and goals where a centre may stand, radii 0.375
+    /// to 1. Red before D-K, which asked the first leg of the true map: a leg through a structure
+    /// the owner had not seen was refused, searched again and handed back.
+    #[test]
+    fn a_fresh_route_passes_the_route_check_under_its_own_knowledge(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use super::{known_leg_permits, route_is_usable, MotionPolicy, MovementLayer};
+        use crate::SimWorld;
+        use rand::{Rng, SeedableRng};
+        use sim_map::{PathRequestWithVision, Pathfinder};
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0B_0263);
+        let (map, known) = partly_known_contours(&mut rng)?;
         let mut pathfinder = Pathfinder::new(&map);
         let (mut routes, mut through_unknown) = (0_u32, 0_u32);
         let (mut first_refused, mut refused) = (Vec::new(), Vec::new());
