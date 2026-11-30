@@ -79,8 +79,8 @@ use missile_flight::{FlightProfile, MoverTick};
 use rand::RngCore;
 use sim_map::{CliffSpan, PlayerVisionMap, SimMap};
 use sim_types::{
-    AbilitySource, AttackVisibility, CombatEventVisual, EffectContext, EffectSource, EffectTarget,
-    EntityId, LineView, MoverType, PerPlayer, PlayerId, PlayerUpgradeState,
+    AbilitySource, ArcView, AttackVisibility, CombatEventVisual, EffectContext, EffectSource,
+    EffectTarget, EntityId, LineView, MoverType, PerPlayer, PlayerId, PlayerUpgradeState,
     ProjectileTargetLossBehavior, SimAngle, SimScalar, SimVec2, SplashCliff, SplashImpact,
     SplashShape, StrikeEnds, Tick, UnitOrder, UnitTypeId, WeaponVisualKind,
 };
@@ -394,6 +394,23 @@ fn splash_zone_radii(splash: &SplashSpec) -> [f32; 3] {
     [radius(0), radius(last / 2), splash.reach().to_f32()]
 }
 
+/// The frontal arc a `SplashVisual` of `splash` publishes for an attack along the unit vector
+/// `direction` (B-257): its facing (from the struck point back towards the attacker) and its
+/// half-angle, in radians. `None` for a circle or a line, and for an arc without a facing
+/// (`direction` zero), which reaches its whole disc ([`SplashSpec::reach_distance`]).
+fn splash_arc_view(splash: &SplashSpec, direction: SimVec2) -> Option<ArcView> {
+    let SplashShape::Arc(arc) = &splash.shape else {
+        return None;
+    };
+    if direction == SimVec2::ZERO {
+        return None;
+    }
+    Some(ArcView {
+        facing_rad: (-direction.y.to_f32()).atan2(-direction.x.to_f32()),
+        half_angle_rad: arc.half_angle.to_radians_f32(),
+    })
+}
+
 /// Lands one strike of `weapon` carrying `raw` damage (before armour) on `target`.
 ///
 /// The target's barrier, if its archetype has one, absorbs first (B-41). What it lets through
@@ -512,7 +529,7 @@ impl SimWorld {
                 splash,
                 pending.plane,
                 view.line,
-                &[point],
+                (&[point], SimVec2::ZERO),
                 (index, view.count),
             );
             // A pending search belongs to a line, whose reach reads no direction.
@@ -1672,7 +1689,14 @@ impl SimWorld {
         match (source.attacker, primary) {
             (Some(attacker), Some(target)) if period > 0 && points.len() > 1 => {
                 let mut struck = Vec::new();
-                self.emit_search_visuals(source, splash, hit.plane, line, &points[..1], (0, count));
+                self.emit_search_visuals(
+                    source,
+                    splash,
+                    hit.plane,
+                    line,
+                    (&points[..1], direction),
+                    (0, count),
+                );
                 self.strike_area(
                     source,
                     splash,
@@ -1697,7 +1721,14 @@ impl SimWorld {
                 }
             }
             _ => {
-                self.emit_search_visuals(source, splash, hit.plane, line, &points, (0, count));
+                self.emit_search_visuals(
+                    source,
+                    splash,
+                    hit.plane,
+                    line,
+                    (&points, direction),
+                    (0, count),
+                );
                 self.strike_area(source, splash, area, (&points, direction), None);
             }
         }
@@ -1914,16 +1945,18 @@ impl SimWorld {
     }
 
     /// Records one renderer event per search of `splash` at `points`, on `plane`, for an attack
-    /// by `source`. `line` is the whole line the searches lie on, if the splash is a line (see
-    /// [`splash_line_view`]); the searches are numbered from `first` of `count`, so a line whose
-    /// searches land on several ticks (B-85) numbers each by its place in the line.
+    /// by `source` along the unit vector `direction` (`points` and `direction` come as one pair,
+    /// as [`Self::strike_area`] takes them). `line` is the whole line the searches lie on, if
+    /// the splash is a line (see [`splash_line_view`]); the searches are numbered from `first`
+    /// of `count`, so a line whose searches land on several ticks (B-85) numbers each by its
+    /// place in the line. An arc splash publishes its arc ([`splash_arc_view`], B-257).
     fn emit_search_visuals(
         &mut self,
         source: HitSource<'_>,
         splash: &SplashSpec,
         plane: MoverType,
         line: Option<(SimVec2, SimVec2, SimScalar)>,
-        points: &[SimVec2],
+        (points, direction): (&[SimVec2], SimVec2),
         (first, count): (u8, u8),
     ) {
         let lift = if plane == MoverType::Air {
@@ -1939,6 +1972,7 @@ impl SimWorld {
             ]
         };
         let zones = splash_zone_radii(splash);
+        let arc = splash_arc_view(splash, direction);
         let line = line.map(|(from, to, spacing)| (at(from), at(to), spacing.to_f32()));
         for (index, &point) in (first..).zip(points) {
             self.pending_events.push(CombatEventVisual::SplashVisual {
@@ -1951,6 +1985,7 @@ impl SimWorld {
                     index,
                     count,
                 }),
+                arc,
                 source: source.effect,
                 owner: source.owner,
             });

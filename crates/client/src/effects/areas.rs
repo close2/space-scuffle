@@ -1148,6 +1148,7 @@ mod tests {
             center: [1.0, 1.0, 0.0],
             zones: [0.5, 0.8, 1.0],
             line: None,
+            arc: None,
             source: sim_types::EffectSource::default(),
             owner: PlayerId(1),
         };
