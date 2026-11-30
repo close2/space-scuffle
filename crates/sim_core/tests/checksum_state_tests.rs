@@ -1653,24 +1653,24 @@ fn a_side_pref_changes_the_world_checksum() {
 }
 
 /// Plan `2026-11-28-unified-crowd-horizon` Amendment 7, `WP14` (`D-H7e`, schema 70): the enemy a
-/// horizon chase spilled from, `MovementMemory::spilled_from`, is hashed in the world checksum,
+/// horizon chase spilled from, `MovementMemory::left_target`, is hashed in the world checksum,
 /// and two different enemies hash differently.
 #[test]
-fn a_spilled_from_changes_the_world_checksum() {
+fn a_left_target_changes_the_world_checksum() {
     let mut world = world();
     let original = world.entities[&EntityId(1)].clone();
     let base = world.compute_checksum();
     let mut first = original.clone();
-    first.movement.spilled_from = Some(EntityId(2));
+    first.movement.left_target = Some(EntityId(2));
     world.entities.insert(EntityId(1), first);
     let first_hash = world.compute_checksum();
-    assert_ne!(base, first_hash, "checksum omitted spilled_from");
+    assert_ne!(base, first_hash, "checksum omitted left_target");
     let mut second = original;
-    second.movement.spilled_from = Some(EntityId(3));
+    second.movement.left_target = Some(EntityId(3));
     world.entities.insert(EntityId(1), second);
     assert_ne!(
         first_hash,
         world.compute_checksum(),
-        "checksum conflated spilled_from ids"
+        "checksum conflated left_target ids"
     );
 }

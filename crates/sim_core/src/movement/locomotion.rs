@@ -1553,9 +1553,9 @@ impl SimWorld {
                 self.pursuit_band(entry, actor, next_target, chosen_target, pursuit.origin)?
             {
                 proposal.switched_target = Some(chosen_target);
-                // `D-H7e`: automatic targeting will not take the unit back to the full ring it
-                // left while that ring is the enemy it would choose.
-                proposal.memory.spilled_from = Some(*target_id);
+                // `D-H7e`: automatic targeting will not take the unit straight back to the full
+                // ring it left, even while that ring is the enemy it would choose.
+                proposal.memory.left_target = Some(*target_id);
                 proposal.drop_route();
                 proposal.memory.progress_best = None;
                 proposal.memory.stalled_ticks = 0;

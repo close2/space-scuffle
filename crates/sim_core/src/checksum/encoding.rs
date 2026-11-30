@@ -303,7 +303,7 @@ fields!(MovementMemory {
     side_partner,
     side_left,
     side_pref,
-    spilled_from,
+    left_target,
     slot,
     last_seen,
     follow_rest,
@@ -1711,7 +1711,7 @@ mod tests {
                 side_partner,
                 side_left,
                 side_pref,
-                spilled_from,
+                left_target,
                 slot,
                 last_seen,
                 follow_rest,
@@ -1739,7 +1739,7 @@ mod tests {
             side_partner.encode(&mut encoder);
             side_left.encode(&mut encoder);
             side_pref.encode(&mut encoder);
-            spilled_from.encode(&mut encoder);
+            left_target.encode(&mut encoder);
             slot.encode(&mut encoder);
             last_seen.encode(&mut encoder);
             follow_rest.encode(&mut encoder);
@@ -1757,7 +1757,7 @@ mod tests {
         };
         assert_ne!(digest(&biased), digest(&MovementMemory::default()));
         let spilled = MovementMemory {
-            spilled_from: Some(sim_types::EntityId(7)),
+            left_target: Some(sim_types::EntityId(7)),
             ..MovementMemory::default()
         };
         assert_ne!(digest(&spilled), digest(&MovementMemory::default()));

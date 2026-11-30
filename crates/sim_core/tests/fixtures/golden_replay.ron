@@ -596,8 +596,8 @@
 // Amendment 6 list (3cc363b0) at every checkpoint, so neither `main`'s funnel changes (B-255, B-259) nor its bounce
 // chains move a body here under `Horizon`. Proved on native debug and release and wasm32-wasip1 release and debug.
 // Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP14 (D-H7a/b target commitment, D-H7e
-// spill-gated deferral of automatic targeting; schema 70 gains `MovementMemory::spilled_from`). Every checkpoint
-// changed through the encoding (an option tag per unit); with `spilled_from` unhashed, checkpoints 1 to 3 (ticks 1 to
+// deferral of automatic targeting to the frontier; schema 70 gains `MovementMemory::left_target`). Every checkpoint
+// changed through the encoding (an option tag per unit); with `left_target` unhashed, checkpoints 1 to 3 (ticks 1 to
 // 150) reproduce the WP13 list and the first behavioural difference is tick 194 (checkpoint 4): entity 18 of
 // `blue_armor`, chasing `red_psi` entity 22 (5.84 away) whose engagement ring is open, keeps it under D-H7a, where the
 // WP13 rule spilled it to entity 23 (6.95 away) by score. Proved on native debug and release and wasm32-wasip1 release
@@ -632,22 +632,22 @@
         0x42db5c84a927d074,
         0x8ca8e6eb8bf35d1e,
         0x86f87b9a205b6b30,
-        0xe950f0c69f5e5672,
-        0x7507d7bdc7abc0aa,
-        0xa434c9f405c13a45,
-        0xcdc31d13ad8ee98b,
-        0xa9bfe86f4a261b56,
-        0xdc34592f64d8a5e4,
-        0x0a49f87ddaa2c124,
-        0x983f1a869fc1d25f,
-        0x887daf8f4e6bcefe,
-        0xbf2dbaac29a5a217,
-        0x6ab27c1d69bad1a8,
-        0xa1be8717a75367c7,
-        0x92e86958717e6859,
-        0x099cc3ddb22c70cc,
-        0x511e7e8f6162e1cf,
-        0xe4a7adc46e04d529,
-        0x1563ddc82d06e504,
+        0x7e929c033d898b2f,
+        0x36ba2196911d3bb7,
+        0x10b36e16069a5262,
+        0xbef32c526899102e,
+        0xe86870cac36e8e02,
+        0xedd885f03cb54b62,
+        0x602b6f96333a5109,
+        0x5e7a088e7f11c499,
+        0x81c4a8bb589aa358,
+        0xc57879bacb7ef25a,
+        0x13625cf164760111,
+        0xa8242c8cb6306cf5,
+        0xbcdbbcc18552e875,
+        0x57d6ed7dd3e1716a,
+        0x74931b765eaa7e0c,
+        0x733150f34d5e8111,
+        0x2a1181696515e72f,
     ],
 )
