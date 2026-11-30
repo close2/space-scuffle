@@ -850,3 +850,16 @@ Deviations, each recorded in its commit and in the evidence file:
 7. **The `main` brink row** is rendered from this plan's WP1 tree (`a786f902`), whose ground diagonals are `main`'s,
    instead of a scratch branch off `main`.
 8. **The module is a submodule** `terrain/mesher/diagonal.rs`, not part of `mesher.rs`, to keep both readable.
+
+## Amendment 2 (2026-11-30, diagonal walkability WP3): T-K's cut cells are bounded; the predicate lives in `sim_map`
+
+Plan [`2026-12-02-diagonal-cliff-walkability`](2026-12-02-diagonal-cliff-walkability.md) (B-251, owner answer
+[Q0139](../questions/closed/0139-diagonal-cliff-overhang.md)) clipped the simulation to the drawn diagonal:
+
+- **D-1's predicate moved, unchanged, to `sim_map::diagonal`** (`DiagonalCut::of_block`, `GameMap::diagonal_cut`;
+  WP1, merged `1c0f922c`). The mesher's `Cut` is built from it; this plan's mesher golden hashes did not move.
+- **T-K is T-K′** (WP2, merged `e20a8b30`): a centre is sampled where the simulation admits a body, and the 0.2 limit
+  now holds in cut cells too. The largest drop in a cut cell is 0.0219 (radius 0.3125), against 3.0 under §5.2's
+  `brink_*` poses; figures in that plan's evidence §11.
+- **The convex half-cut quadrants (Amendment 1, B-250)** are still reported, not limited. That plan's Amendment 3
+  (WP4) bevels them in the simulation; B-250 stays open until its WP4b lands.
