@@ -498,4 +498,16 @@ pub enum BakerError {
         /// Which limit the clip broke.
         reason: String,
     },
+
+    /// The canonical decode refused or failed a clip (plan
+    /// `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-1). Boxed, because its
+    /// drift variant carries two hashes and two decoder versions.
+    #[error(transparent)]
+    Decode(Box<crate::canonical_decode::DecodeError>),
+}
+
+impl From<crate::canonical_decode::DecodeError> for BakerError {
+    fn from(error: crate::canonical_decode::DecodeError) -> Self {
+        Self::Decode(Box::new(error))
+    }
 }

@@ -13,8 +13,11 @@
 //!   catalog is compiled into the baker, so adding a unit needs no rebuild (charter §3.3).
 //! - [`error`]: Strongly-typed error domain via [`BakerError`].
 //! - [`manifest`]: Structural layout and slice metadata via [`FlipbookAtlasMeta`].
-//! - [`ffmpeg_importer`]: Transcoding, framing (centre crop or letterbox), scaling, and strip
-//!   packing via external FFmpeg.
+//! - [`canonical_decode`]: FFmpeg only decodes; YUV→RGB, frame selection, crop and scale are
+//!   integer arithmetic in Rust, bit-identical on every host, and the decode is hashed for
+//!   provenance. It also holds the matte's host-independent colour arithmetic.
+//! - [`ffmpeg_importer`]: Framing (centre crop or letterbox), frame budgets, seam repair and
+//!   strip packing of clips decoded by [`canonical_decode`].
 //! - [`loop_metrics`]: Loop continuity of looping states: SSIM, the camera zoom estimator, the
 //!   line fit, and the seam repair (scale lock and cross-fade) the bake runs on them.
 //! - [`framing`]: The framing policy per render shape (`media_style.ron`), the bar colour
@@ -47,6 +50,7 @@
 
 pub mod assets_root;
 pub mod budget;
+pub mod canonical_decode;
 pub mod clip_review;
 pub mod effects;
 pub mod error;
