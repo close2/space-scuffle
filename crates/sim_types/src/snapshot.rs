@@ -3,8 +3,8 @@
 use crate::enums::{AnimState, ResourceKind, ShapeKind, SilhouetteClass, WeaponVisualKind};
 use crate::ids::{EntityId, PlayerId, ResourceNodeId, Tick, UnitTypeId, MAX_PLAYERS};
 use crate::presentation::{
-    AbilitySource, AreaView, Concealment, EffectSource, LineView, LinkView, SpellMissileView,
-    StanceView, StatusFlags, StatusView, StrikeEnds,
+    AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,
+    SpellMissileView, StanceView, StatusFlags, StatusView, StrikeEnds,
 };
 use serde::{Deserialize, Serialize};
 
@@ -246,6 +246,11 @@ pub enum CombatEventVisual {
         zones: [f32; 3],
         /// The whole line, when the search is one point of a line splash.
         line: Option<LineView>,
+        /// The frontal arc the search reaches, when the splash is an arc with a facing (B-257);
+        /// `None` for a circle, a line, an arc with no facing (it reaches its whole disc) and
+        /// records written before the field existed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arc: Option<ArcView>,
         /// Archetype and weapon that caused the splash.
         source: EffectSource,
         /// Actual attacking owner, retained after its source disappears.
@@ -504,6 +509,7 @@ mod tests {
                 index: 4,
                 count: 9,
             }),
+            arc: None,
             source: SOURCE,
             owner: OWNER,
         };

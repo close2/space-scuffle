@@ -60,6 +60,7 @@ use super::runtime::{
     clip_window, flipbook_frame, layer_ended, layer_size_strength, layer_strength, placed_seed,
     variant_frame, with_fog, CameraView, Surface,
 };
+use super::sector::Sector;
 use bevy::math::Vec3;
 use bytemuck::{Pod, Zeroable};
 
@@ -377,10 +378,10 @@ pub const NO_CURVE: u32 = u32::MAX;
 /// time split by [`split_time`] (D-8), every option a flag.
 // PERFORMANCE RATIONALE:
 // Why: The compute pass reads one record per live decal per frame from a storage buffer.
-// What: A `Pod` record of sixteen 16-byte rows (the decal template, then 28 scalars and three
+// What: A `Pod` record of eighteen 16-byte rows (the decal template, then 28 scalars and three
 // pad words) matching the WGSL struct, so a row is copied as bytes.
 // Trade-off: Options become flags and absent curves a sentinel, and the record is wider than
-// its information (256 bytes) to keep WGSL's 16-byte struct alignment.
+// its information (288 bytes) to keep WGSL's 16-byte struct alignment.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Default, Pod, Zeroable)]
 pub struct GpuDecalRecord {
@@ -996,7 +997,7 @@ fn write_layer_rows(
             };
             let variant = variant_frame(&look.element, seed);
             let (layer_a, layer_b, frame_mix) = variant.unwrap_or((0, 0, 0.0));
-            let template = DecalInstance {
+            let mut template = DecalInstance {
                 center: position.to_array(),
                 yaw,
                 grazing: look.grazing,
@@ -1019,6 +1020,9 @@ fn write_layer_rows(
                 darken: if look.darken { 1.0 } else { 0.0 },
                 ..Surface::of(look.breakup.as_ref(), seed).decal()
             };
+            if let Some(sector) = Sector::of(instance.anchor, bound) {
+                sector.write_decal(&mut template);
+            }
             let record = DecalRecord {
                 template,
                 slot,
