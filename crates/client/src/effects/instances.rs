@@ -61,7 +61,7 @@ pub const NO_NOISE: u32 = u32::MAX;
 // PERFORMANCE RATIONALE:
 // Why: Thousands of cards are written and uploaded every frame; one draw per run of cards
 // needs them in one contiguous GPU array the vertex shader indexes by instance.
-// What: A `Pod` record of ten 16-byte rows matching the WGSL struct, written into a retained
+// What: A `Pod` record of twelve 16-byte rows matching the WGSL struct, written into a retained
 // vector and copied to the storage buffer with one `write_buffer`.
 // Trade-off: Fields are packed for alignment rather than grouped by meaning, and orientation
 // and shape are codes rather than an enum.
@@ -142,12 +142,22 @@ pub struct SpriteInstance {
     /// screen; for a ring, how much its band wavers round the turn (its `waver`); 0 for none
     /// and for every other card.
     pub warp: f32,
+    /// Apex of the frontal sector the card is drawn within, world space ([`super::sector`],
+    /// B-257); zero with no sector.
+    pub sector_apex: [f32; 3],
+    /// World units outside the sector's boundary rays over which the card fades out; 0 for no
+    /// sector, which the shader then skips.
+    pub sector_feather: f32,
+    /// The sector's boundary ray at the smaller angle, a unit vector in world `(x, z)`.
+    pub sector_right: [f32; 2],
+    /// The sector's boundary ray at the larger angle, a unit vector in world `(x, z)`.
+    pub sector_left: [f32; 2],
 }
 
 /// One decal box.
 // PERFORMANCE RATIONALE:
 // Why: As for cards: decals are drawn by one instanced draw from a retained storage buffer.
-// What: A `Pod` record of nine 16-byte rows matching the WGSL struct.
+// What: A `Pod` record of eleven 16-byte rows matching the WGSL struct.
 // Trade-off: Fields are packed for alignment rather than grouped by meaning, and the noise
 // offset is two scalars in WGSL (a `vec2` there would need 8-byte alignment).
 #[repr(C)]
@@ -218,6 +228,16 @@ pub struct DecalInstance {
     /// Share of the half length, inside a disc outline's edge, over which the mark fades out;
     /// 0 for an edge anti-aliased over a pixel.
     pub outline_soft: f32,
+    /// Apex of the frontal sector the mark is drawn within, world space ([`super::sector`],
+    /// B-257); zero with no sector.
+    pub sector_apex: [f32; 3],
+    /// World units outside the sector's boundary rays over which the mark fades out; 0 for no
+    /// sector, which the shader then skips.
+    pub sector_feather: f32,
+    /// The sector's boundary ray at the smaller angle, a unit vector in world `(x, z)`.
+    pub sector_right: [f32; 2],
+    /// The sector's boundary ray at the larger angle, a unit vector in world `(x, z)`.
+    pub sector_left: [f32; 2],
 }
 
 /// A point light requested this frame.
@@ -239,13 +259,19 @@ mod tests {
 
     #[test]
     fn records_are_whole_sixteen_byte_rows() {
-        assert_eq!(size_of::<SpriteInstance>(), 160);
+        assert_eq!(size_of::<SpriteInstance>(), 192);
+        assert_eq!(std::mem::offset_of!(SpriteInstance, sector_apex), 160);
+        assert_eq!(std::mem::offset_of!(SpriteInstance, sector_feather), 172);
+        assert_eq!(std::mem::offset_of!(SpriteInstance, sector_right), 176);
+        assert_eq!(std::mem::offset_of!(SpriteInstance, sector_left), 184);
+        assert_eq!(std::mem::offset_of!(DecalInstance, sector_apex), 144);
+        assert_eq!(std::mem::offset_of!(DecalInstance, sector_left), 168);
         assert_eq!(std::mem::offset_of!(SpriteInstance, front_edge), 144);
         assert_eq!(std::mem::offset_of!(SpriteInstance, front_seed), 148);
         assert_eq!(std::mem::offset_of!(SpriteInstance, arc), 152);
         assert_eq!(std::mem::offset_of!(SpriteInstance, warp), 156);
         assert_eq!(std::mem::offset_of!(SpriteInstance, strip_repeats), 128);
-        assert_eq!(size_of::<DecalInstance>(), 144);
+        assert_eq!(size_of::<DecalInstance>(), 176);
         assert_eq!(std::mem::offset_of!(DecalInstance, outline_noise), 128);
         assert_eq!(std::mem::offset_of!(DecalInstance, clip_feather), 104);
         assert_eq!(std::mem::offset_of!(DecalInstance, dry_below), 124);

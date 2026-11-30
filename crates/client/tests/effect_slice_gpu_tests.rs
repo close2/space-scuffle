@@ -18,8 +18,14 @@
 //!   lies on the reach, within ±2 px on most rays and never more than 2 px beyond it (review
 //!   round 5; round 4 checked only that it stayed inside); a line's marks start and end at
 //!   the line's projected ends within ±2 px;
+//! - **sector** (B-257): an arc splash's footprint is measured on the rays strictly inside its
+//!   frontal sector only, and in the critical stills and every frame of the sequence no pixel
+//!   is lit whose ground point lies farther outside the sector than its soft edge and 2 px,
+//!   while the sector itself is lit; a subject without an arc has no sector and is measured all
+//!   round as before;
 //! - **coverage**: within 80 ms of the event (of each search point, for a line), at least 60 %
-//!   of the projected full-damage disc is changed by the effect;
+//!   of the projected full-damage disc (its part inside the sector, for an arc) is changed by
+//!   the effect;
 //! - **no pop**: at the 40 ms step, the mean luminance of the effect's region changes by at
 //!   most 6/255 between consecutive frames after the impact frame;
 //! - **nothing lingers**: once every non-decal layer has ended only pixels inside the decals'
@@ -70,6 +76,7 @@ use client::effects::lab::{
     lab_app, LabGround, LabProgram, LabShot, LabSubject, LabSurface, LabTake, LabZoom,
     SEQUENCE_STEP,
 };
+use client::effects::sector::Sector;
 use client::ResolvedAssetsRoot;
 use effect_subjects::SplashSubject;
 use image::RgbImage;
@@ -414,13 +421,15 @@ fn luminance(image: &RgbImage, x: u32, y: u32) -> f32 {
     0.2126 * f32::from(pixel[0]) + 0.7152 * f32::from(pixel[1]) + 0.0722 * f32::from(pixel[2])
 }
 
-/// The subject's ground geometry: anchor, line direction and length, zone radii.
+/// The subject's ground geometry: anchor, line direction and length, zone radii, and the
+/// frontal sector an arc splash is drawn within (B-257).
 struct Ground {
     anchor: Vec3,
     direction: Vec3,
     length: f32,
     full: f32,
     reach: f32,
+    sector: Option<Sector>,
 }
 
 impl Ground {
@@ -432,7 +441,30 @@ impl Ground {
             length: subject.anchor.distance(to),
             full: subject.bound.get(Binding::SplashFull),
             reach: subject.bound.get(Binding::SplashReach),
+            sector: Sector::of(subject.anchor, &subject.bound),
         }
+    }
+
+    /// Whether the ray from the anchor at `angle` (radians, Bevy `atan2(z, x)`) lies strictly
+    /// inside the subject's sector; every ray does without one.
+    fn ray_in_sector(&self, angle: f32) -> bool {
+        self.sector.is_none_or(|sector| {
+            let ray = Vec2::new(angle.cos(), angle.sin());
+            sector.right.perp_dot(ray) > 1e-4 && ray.perp_dot(sector.left) > 1e-4
+        })
+    }
+
+    /// How far ground point `point` lies outside the subject's sector, world units (0 inside it
+    /// and without one).
+    fn outside_sector(&self, point: Vec3) -> f32 {
+        self.sector.map_or(0.0, |sector| {
+            let offset = Vec2::new(point.x - sector.apex.x, point.z - sector.apex.z);
+            (-sector
+                .right
+                .perp_dot(offset)
+                .min(offset.perp_dot(sector.left)))
+            .max(0.0)
+        })
     }
 
     /// Distance of ground point `point` from the effect: from the anchor, or from the line.
@@ -447,10 +479,9 @@ impl Ground {
 /// Signed distance, in pixels, of the outermost lit pixel from the projected reach on each of
 /// 72 rays from the anchor (NaN where a ray has no lit pixel).
 fn reach_errors(view: &View, ground: &Ground, critical: &RgbImage, bg: &RgbImage) -> Vec<f32> {
-    let rays = 72;
-    let mut errors = Vec::with_capacity(rays);
-    for ray in 0..rays {
-        let angle = ray as f32 / rays as f32 * std::f32::consts::TAU;
+    let mut errors = Vec::with_capacity(RAYS);
+    for ray in 0..RAYS {
+        let angle = ray as f32 / RAYS as f32 * std::f32::consts::TAU;
         let direction = Vec3::new(angle.cos(), 0.0, angle.sin());
         let edge = view.project(ground.anchor + direction * ground.reach);
         let mut outer = None;
@@ -476,11 +507,36 @@ fn reach_errors(view: &View, ground: &Ground, critical: &RgbImage, bg: &RgbImage
 /// Sectors of the circle in which a torn front's farthest clump must reach the reach.
 const FRONT_SECTORS: usize = 8;
 
+/// The rays of the footprint, evenly round the anchor.
+const RAYS: usize = 72;
+
+/// The indices of the `rays` footprint rays strictly inside the subject's sector, in order
+/// round from its first boundary ray (every ray from ray 0 without a sector).
+fn sector_rays(ground: &Ground, rays: usize) -> Vec<usize> {
+    let inside =
+        |ray: usize| ground.ray_in_sector(ray as f32 / rays as f32 * std::f32::consts::TAU);
+    // Start at the first inside ray that follows an outside one, so the run is contiguous.
+    let start = (0..rays)
+        .find(|&ray| inside(ray) && !inside((ray + rays - 1) % rays))
+        .unwrap_or(0);
+    (0..rays)
+        .map(|step| (start + step) % rays)
+        .filter(|&ray| inside(ray))
+        .collect()
+}
+
+/// The entries of `values` (one per ray) at `rays`, in that order.
+fn in_sector_only(values: &[f32], rays: &[usize]) -> Vec<f32> {
+    rays.iter().map(|&ray| values[ray]).collect()
+}
+
 /// Whether a torn front's rays (`errors`, per ray, pixels; NaN where nothing is lit) show the
 /// reach all the way round: in each of [`FRONT_SECTORS`] equal sectors the farthest ray ends
 /// within [`TOLERANCE_PX`] of it. A front squashed on one side, or missing a quarter, fails.
 fn torn_front_holds(errors: &[f32]) -> Result<(), String> {
-    let per_sector = errors.len().div_ceil(FRONT_SECTORS).max(1);
+    // Each sector spans an eighth of the full circle of rays, so an arc's rays (B-257) are
+    // judged in sectors of the same width.
+    let per_sector = RAYS.div_ceil(FRONT_SECTORS).max(1);
     for (sector, rays) in errors.chunks(per_sector).enumerate() {
         let farthest = rays
             .iter()
@@ -562,11 +618,14 @@ fn check_front(
     (critical, late, bg): (&RgbImage, &RgbImage, &RgbImage),
     bite: f32,
 ) -> String {
-    let errors = reach_errors(view, ground, critical, bg);
+    // An arc's front is drawn only within its sector (B-257): the rays strictly inside it, in
+    // order round from its first boundary ray, are measured; `check_sector` checks the rest.
+    let in_sector = sector_rays(ground, RAYS);
+    let errors = in_sector_only(&reach_errors(view, ground, critical, bg), &in_sector);
     let rays = errors.len();
     // A torn front may end inside the reach by its declared bite (a share of the reach),
     // projected per ray; a round front (bite 0) keeps the plain tolerance.
-    let reach_px = reach_pixels(view, ground, rays);
+    let reach_px = in_sector_only(&reach_pixels(view, ground, RAYS), &in_sector);
     let within = errors
         .iter()
         .zip(&reach_px)
@@ -579,7 +638,7 @@ fn check_front(
         .copied()
         .filter(|error| error.is_finite())
         .fold(f32::MIN, f32::max);
-    let late_errors = reach_errors(view, ground, late, bg);
+    let late_errors = in_sector_only(&reach_errors(view, ground, late, bg), &in_sector);
     let late_beyond = late_errors
         .iter()
         .copied()
@@ -647,6 +706,51 @@ fn check_front(
     )
 }
 
+/// An arc's sector (B-257): in the critical stills and every frame of the sequence, no pixel is
+/// lit whose ground point lies farther outside the sector than its soft edge and the
+/// tolerance, while the sector itself is lit. Nothing for a subject without a sector.
+fn check_sector(view: &View, ground: &Ground, images: &[&RgbImage], bg: &RgbImage) -> String {
+    let Some(sector) = ground.sector else {
+        return "sector: none (the whole disc)".to_owned();
+    };
+    // The tolerance in world units: TOLERANCE_PX at the anchor's projected scale.
+    let centre = view.project(ground.anchor);
+    let px_per_unit = view.project(ground.anchor + Vec3::X).distance(centre);
+    let allowed = sector.feather + TOLERANCE_PX / px_per_unit;
+    let (mut inside, mut behind, mut worst) = (0_u64, 0_u64, 0.0_f32);
+    for image in images {
+        for y in 0..SIZE.y {
+            for x in 0..SIZE.x {
+                if !lit(image, bg, x, y) {
+                    continue;
+                }
+                let Some(point) = view.ground(x, y) else {
+                    continue;
+                };
+                let outside = ground.outside_sector(point);
+                if outside <= 0.0 {
+                    inside += 1;
+                } else if outside > allowed {
+                    behind += 1;
+                    worst = worst.max(outside);
+                }
+            }
+        }
+    }
+    assert!(inside > 0, "nothing lit inside the sector");
+    assert_eq!(
+        behind, 0,
+        "{behind} lit px lie beyond the sector's soft edge ({:.3} world units, {px_per_unit:.1} px each), up to {worst:.3} outside",
+        sector.feather
+    );
+    format!(
+        "sector: {inside} lit px inside over {} images, none beyond the soft edge of {:.2} world units ({:.1} px) outside it",
+        images.len(),
+        sector.feather,
+        sector.feather * px_per_unit
+    )
+}
+
 /// Line footprint: the lit marks' extent along the line against its projected ends.
 fn check_line(view: &View, ground: &Ground, critical: &RgbImage, bg: &RgbImage) -> String {
     let (mut first, mut last) = (f32::MAX, f32::MIN);
@@ -693,7 +797,8 @@ fn coverage_points(ground: &Ground, subject: &LabSubject, travel: f32) -> Vec<(V
         .collect()
 }
 
-/// Coverage of each full-damage disc within 80 ms of its event; returns the mean.
+/// Coverage of each full-damage disc (its part in the sector, for an arc) within 80 ms of its
+/// event; returns the mean.
 fn check_coverage(
     view: &View,
     ground: &Ground,
@@ -712,7 +817,7 @@ fn check_coverage(
                     let Some(point) = view.ground(x, y) else {
                         continue;
                     };
-                    if point.distance(*centre) > ground.full {
+                    if point.distance(*centre) > ground.full || ground.outside_sector(point) > 0.0 {
                         continue;
                     }
                     inside += 1;
@@ -1023,6 +1128,11 @@ fn check_subject(index: usize) -> TestResult {
         &frames,
         &bg,
     );
+    let sector = {
+        let mut images: Vec<&RgbImage> = frames.iter().collect();
+        images.push(&critical);
+        check_sector(&view, &ground, &images, &bg)
+    };
     let margin = ground.reach.max(1.0) * 3.0;
     let effect_region = region(&view, &ground, margin);
     let pop = check_pop(&effect_region, &frames);
@@ -1037,7 +1147,7 @@ fn check_subject(index: usize) -> TestResult {
     let golden_region = region(&view, &ground, ground.reach.max(1.0) * 1.5);
     let goldens = check_goldens(directory.path(), &subject.effect, driver, &golden_region)?;
     eprintln!(
-        "slice effect {} ({}) on {driver}:\n  {footprint}\n  {coverage}\n  {pop}\n  {after}\n  {goldens}",
+        "slice effect {} ({}) on {driver}:\n  {footprint}\n  {sector}\n  {coverage}\n  {pop}\n  {after}\n  {goldens}",
         subject.effect, subject.unit
     );
     Ok(())
