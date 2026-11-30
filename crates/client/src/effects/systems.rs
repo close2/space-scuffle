@@ -243,6 +243,7 @@ pub fn spawn_request_struck(
             center,
             zones,
             line,
+            arc,
             source,
             ..
         } => {
@@ -252,6 +253,12 @@ pub fn spawn_request_struck(
                 .with(Binding::SplashFull, zones[0])
                 .with(Binding::SplashMid, zones[1])
                 .with(Binding::SplashReach, zones[2]);
+            // A frontal arc's splash is drawn within its sector (B-257); every other splash
+            // binds neither value and draws its whole disc.
+            if let Some(arc) = arc {
+                bound.set(Binding::Facing, arc.facing_rad);
+                bound.set(Binding::SplashArc, arc.half_angle_rad);
+            }
             let mut anchor = world(*center);
             let world_line = match (kind, line) {
                 (EventKind::Line, Some(line)) => {
@@ -577,6 +584,81 @@ pub fn replaces_shatter(
     tables.is_some_and(|tables| tables.death(unit_type).is_some())
 }
 
+/// Raised-body and strike-plane resources plus live bubble ripple state read by
+/// [`spawn_effects_from_events`].
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct RaisedStrikeContext<'w, 's> {
+    raised_looks: Option<Res<'w, crate::raised::RaisedLooks>>,
+    strike_planes: Option<Res<'w, crate::raised::StrikePlanes>>,
+    render_entities: Option<Res<'w, crate::render_pool::RenderEntityMap>>,
+    ripples: Query<
+        'w,
+        's,
+        (
+            &'static crate::scene_controller::LiveBattleBubble,
+            Option<&'static crate::bubble_shader::BubbleInstance>,
+            &'static mut crate::raised::FootRippleState,
+        ),
+    >,
+}
+
+/// Records a foot-hit ripple on the live bubble entity struck by `event` when it hits a raised
+/// target in [`StrikePlane::Foot`](crate::raised::StrikePlane::Foot), using `battle_time` on
+/// the presented battle clock.
+fn record_foot_hit(
+    event: &CombatEventVisual,
+    looks: Option<&crate::raised::RaisedLooks>,
+    planes: Option<&crate::raised::StrikePlanes>,
+    battle_time: f32,
+    render_entities: Option<&crate::render_pool::RenderEntityMap>,
+    ripples: &mut Query<
+        '_,
+        '_,
+        (
+            &'static crate::scene_controller::LiveBattleBubble,
+            Option<&'static crate::bubble_shader::BubbleInstance>,
+            &'static mut crate::raised::FootRippleState,
+        ),
+    >,
+    presented: &[sim_types::BubbleRenderInstance],
+) {
+    let (Some(ends), Some(looks), Some(planes)) =
+        (super::struck::strike_ends(event), looks, planes)
+    else {
+        return;
+    };
+    if planes.for_event(event) != crate::raised::StrikePlane::Foot {
+        return;
+    }
+    let unit_type_of = |bubble: Option<&crate::bubble_shader::BubbleInstance>| {
+        bubble.map(|b| b.0.unit_type).or_else(|| {
+            presented
+                .binary_search_by_key(&ends.target, |b| b.entity_id)
+                .ok()
+                .map(|idx| presented[idx].unit_type)
+        })
+    };
+    if let Some(map) = render_entities.filter(|map| !map.is_empty()) {
+        if let Some(entity) = map.get(ends.target) {
+            if let Ok((_, bubble, mut ripple)) = ripples.get_mut(entity) {
+                if unit_type_of(bubble).is_some_and(|unit_type| looks.is_raised(unit_type)) {
+                    ripple.record_hit(battle_time);
+                }
+            }
+        }
+        return;
+    }
+    for (live, bubble, mut ripple) in ripples.iter_mut() {
+        if live.entity_id != ends.target {
+            continue;
+        }
+        if unit_type_of(bubble).is_some_and(|unit_type| looks.is_raised(unit_type)) {
+            ripple.record_hit(battle_time);
+        }
+        break;
+    }
+}
+
 /// What the event wiring reads to put a hit on the struck bubble's glass: the battle (its
 /// presented frame and previous snapshot), the last frame's bubbles, the battle camera (its
 /// view direction), and the held beams a sustained beam's strikes refresh (plan
@@ -588,10 +670,96 @@ type StruckContext<'w, 's> = (
     Option<ResMut<'w, super::beams::HeldBeams>>,
 );
 
+/// Resolves `event` against live bubbles and spawns its travel, impact, beam or spell effects.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "event dispatch reads several immutable tables alongside mutable runtime state"
+)]
+fn dispatch_combat_event(
+    event: &CombatEventVisual,
+    catalog: &EffectCatalog,
+    tables: &UnitEffectTables,
+    runtime: &mut EffectRuntime,
+    fog: Option<&crate::battle_pipeline::fog::BattleFog>,
+    struck: Option<&mut super::struck::StruckBubbles>,
+    mut beams: Option<&mut super::beams::HeldBeams>,
+    lines: &mut LineAssembly,
+    presented: &[sim_types::BubbleRenderInstance],
+    previous: Option<&[sim_types::BubbleRenderInstance]>,
+    looks: Option<&crate::raised::RaisedLooks>,
+    planes: Option<&crate::raised::StrikePlanes>,
+    view: Option<Vec3>,
+    now: f64,
+    delta: f64,
+    battle_now: f64,
+) {
+    let (event, struck_radius) = super::struck::on_bubbles_with_raised(
+        event, struck, presented, previous, looks, planes, view,
+    );
+    let shot = travel_request(&event, tables, catalog);
+    let held = beams.as_deref_mut().is_some_and(|beams| {
+        let mut context = super::beams::BeamContext {
+            catalog,
+            tables,
+            runtime,
+            now,
+            battle_now,
+        };
+        beams.strike(
+            &event,
+            shot.and_then(|shot| shot.line),
+            presented,
+            &mut context,
+        )
+    });
+    if let Some(shot) = shot.filter(|_| !held) {
+        let owner = event.owner();
+        let clip = match fog {
+            Some(fog) if fog.viewer() != Some(owner) => shot_clip(
+                shot.line
+                    .unwrap_or(WorldLine::whole(shot.anchor, shot.anchor)),
+                catalog
+                    .effect(shot.effect)
+                    .map_or(ShotReach::default(), |effect| effect.shot_reach),
+                |x, y| fog.sees(x, y),
+            ),
+            _ => NO_CLIP,
+        };
+        if let Some(handle) = runtime.spawn(catalog, &shot, now) {
+            runtime.set_fog_clip(handle, clip);
+        }
+    }
+    if let Some(ready) = spawn_request_struck(&event, struck_radius, tables, catalog)
+        .and_then(|request| lines.push(request))
+    {
+        let burn = runtime.spawn(catalog, &ready, now);
+        // A held beam's burn follows the beam's end (review round 2, R3-1).
+        if let (true, Some(burn), Some(beams)) = (held, burn, beams) {
+            beams.attach_burn(&event, burn);
+        }
+    }
+    // A spell missile's impact, where and when the simulation ran it (plan
+    // `2026-11-17-effect-snapshot-identity` D-6, B-124), cut by the fog as an area.
+    if matches!(event, CombatEventVisual::SpellImpact { .. }) {
+        let mut keep = super::areas::Keep {
+            catalog,
+            tables,
+            runtime,
+            now,
+            delta,
+        };
+        super::areas::lay_spell_impact(&event, fog, &mut keep);
+    }
+}
+
 /// Spawns the effect of every admitted combat event.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
 )]
 pub fn spawn_effects_from_events(
     mut events: EventReader<'_, '_, CombatVisualEvent>,
@@ -601,6 +769,7 @@ pub fn spawn_effects_from_events(
     fog: Option<Res<'_, crate::battle_pipeline::fog::BattleFog>>,
     time: Res<'_, Time<Virtual>>,
     (session, mut struck, cameras, mut beams): StruckContext<'_, '_>,
+    mut raised: RaisedStrikeContext<'_, '_>,
 ) {
     // The last frame's bubbles name entities of the session they were kept for; a new
     // session's ids restart (plan `2026-11-17-effect-snapshot-identity` Amendment 3).
@@ -625,8 +794,6 @@ pub fn spawn_effects_from_events(
         );
     }
     let mut lines = LineAssembly::default();
-    // The battle camera's view direction: a shot's end and hit are drawn on the struck
-    // bubble's outline as it sees it.
     let view = cameras
         .get_single()
         .ok()
@@ -636,74 +803,53 @@ pub fn spawn_effects_from_events(
     let previous = frames
         .and_then(|frames| frames.previous())
         .map(|snapshot| snapshot.bubbles.as_slice());
+    let looks = session
+        .as_deref()
+        .map(crate::battle_pipeline::session::BattleSession::raised_looks)
+        .filter(|looks| !looks.is_empty())
+        .or(raised.raised_looks.as_deref());
+    let planes = session
+        .as_deref()
+        .map(crate::battle_pipeline::session::BattleSession::strike_planes)
+        .filter(|planes| !planes.is_empty())
+        .or(raised.strike_planes.as_deref());
+    let battle_now = frames.map_or(0.0, |frames| {
+        super::beams::battle_seconds(frames.presented_instant())
+    });
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "presented battle seconds for ripple timing fit f32"
+    )]
+    let battle_now_f32 = battle_now as f32;
+    let delta = time.delta_secs_f64();
     for event in events.read() {
-        // An instant hit, a blow or a projectile shows on the struck bubble's glass, where the
-        // shot's slug ends (reviews 2 and 3, A2-1, A3-1, A3-2), the bubble found by the struck
-        // entity's id (plan `2026-11-17-effect-snapshot-identity` D-3, B-125; Amendment 3,
-        // B-128).
-        // A projectile's flight also starts on its shooter's glass (Amendment 7, B-133).
-        let (event, struck_radius) =
-            super::struck::on_bubbles(&event.0, struck.as_deref_mut(), presented, previous, view);
-        // A shot's travel is its own effect, never merged with another (plan WP11), cut where
-        // the viewer stops seeing it.
-        let shot = travel_request(&event, &tables, &catalog);
-        // A sustained beam's strike refreshes the beam its attacker holds instead of spawning a
-        // shot (D-4, B-126).
-        let held = beams.as_deref_mut().is_some_and(|beams| {
-            let mut context = super::beams::BeamContext {
-                catalog: &catalog,
-                tables: &tables,
-                runtime: &mut runtime,
-                now,
-                battle_now: frames.map_or(0.0, |frames| {
-                    super::beams::battle_seconds(frames.presented_instant())
-                }),
-            };
-            beams.strike(
-                &event,
-                shot.and_then(|shot| shot.line),
-                presented,
-                &mut context,
-            )
-        });
-        if let Some(shot) = shot.filter(|_| !held) {
-            let owner = event.owner();
-            let clip = match fog.as_deref() {
-                Some(fog) if fog.viewer() != Some(owner) => shot_clip(
-                    shot.line
-                        .unwrap_or(WorldLine::whole(shot.anchor, shot.anchor)),
-                    catalog
-                        .effect(shot.effect)
-                        .map_or(ShotReach::default(), |effect| effect.shot_reach),
-                    |x, y| fog.sees(x, y),
-                ),
-                _ => NO_CLIP,
-            };
-            if let Some(handle) = runtime.spawn(&catalog, &shot, now) {
-                runtime.set_fog_clip(handle, clip);
-            }
-        }
-        if let Some(ready) = spawn_request_struck(&event, struck_radius, &tables, &catalog)
-            .and_then(|request| lines.push(request))
-        {
-            let burn = runtime.spawn(&catalog, &ready, now);
-            // A held beam's burn follows the beam's end (review round 2, R3-1).
-            if let (true, Some(burn), Some(beams)) = (held, burn, beams.as_deref_mut()) {
-                beams.attach_burn(&event, burn);
-            }
-        }
-        // A spell missile's impact, where and when the simulation ran it (plan
-        // `2026-11-17-effect-snapshot-identity` D-6, B-124), cut by the fog as an area.
-        if matches!(event, CombatEventVisual::SpellImpact { .. }) {
-            let mut keep = super::areas::Keep {
-                catalog: &catalog,
-                tables: &tables,
-                runtime: &mut runtime,
-                now,
-                delta: time.delta_secs_f64(),
-            };
-            super::areas::lay_spell_impact(&event, fog.as_deref(), &mut keep);
-        }
+        record_foot_hit(
+            &event.0,
+            looks,
+            planes,
+            battle_now_f32,
+            raised.render_entities.as_deref(),
+            &mut raised.ripples,
+            presented,
+        );
+        dispatch_combat_event(
+            &event.0,
+            &catalog,
+            &tables,
+            &mut runtime,
+            fog.as_deref(),
+            struck.as_deref_mut(),
+            beams.as_deref_mut(),
+            &mut lines,
+            presented,
+            previous,
+            looks,
+            planes,
+            view,
+            now,
+            delta,
+            battle_now,
+        );
     }
     if let Some(ready) = lines.finish() {
         runtime.spawn(&catalog, &ready, now);
@@ -1182,5 +1328,168 @@ mod tests {
             landing >= clip[2] && landing <= clip[3],
             "the landing is drawn: {landing} in {clip:?}"
         );
+    }
+
+    fn ripple_test_app() -> (App, Entity, Entity, UnitTypeId, UnitTypeId) {
+        use crate::raised::{
+            FootRippleState, MuzzleLookF32, PillarLookF32, RaisedLook, RaisedLooks, StrikePlane,
+            StrikePlanes,
+        };
+        use crate::scene_controller::LiveBattleBubble;
+        use sim_types::{WeaponKey, WeaponSlot};
+
+        let mut app = spawn_app();
+        let (raised_type, plain_type) = (UnitTypeId(28), UnitTypeId(1));
+        let (ground_attacker, air_attacker) = (UnitTypeId(2), UnitTypeId(3));
+        let look = RaisedLook {
+            hover_height: 3.0,
+            glide_radius: 1.6,
+            drawn_radius: 1.0,
+            sheet_radius: 0.85 * 1.45,
+            column_proxy_radius: 2.1,
+            sheet_proxy_radius: 2.4,
+            pillar: PillarLookF32 {
+                top_radius: 1.0,
+                foot_radius: 0.85,
+                spread: 1.45,
+                flow_speed: 1.8,
+                density: 1.2,
+                noise_scale: 3.7,
+                lean_seconds: 0.35,
+                lean_limit: 0.8,
+                ripple_speed: 7.5,
+            },
+            muzzle: MuzzleLookF32 {
+                drop: 0.8,
+                reach: 0.35,
+            },
+        };
+        app.insert_resource(RaisedLooks::from_entries([(raised_type, look)]));
+        app.insert_resource(StrikePlanes::from_entries([
+            (
+                ground_attacker,
+                vec![(
+                    WeaponKey {
+                        slot: WeaponSlot::Primary,
+                        mode: None,
+                    },
+                    StrikePlane::Foot,
+                )],
+            ),
+            (
+                air_attacker,
+                vec![(
+                    WeaponKey {
+                        slot: WeaponSlot::Air,
+                        mode: None,
+                    },
+                    StrikePlane::Aloft,
+                )],
+            ),
+        ]));
+
+        let mut raised_bubble = bubble(10, [4.0, 4.0], 2.0, 1.0);
+        raised_bubble.unit_type = raised_type;
+        let mut plain_bubble = bubble(11, [6.0, 4.0], 0.0, 0.5);
+        plain_bubble.unit_type = plain_type;
+        let raised_entity = app
+            .world_mut()
+            .spawn((
+                LiveBattleBubble {
+                    entity_id: EntityId(10),
+                },
+                crate::bubble_shader::BubbleInstance(raised_bubble.clone()),
+                FootRippleState::default(),
+            ))
+            .id();
+        let plain_entity = app
+            .world_mut()
+            .spawn((
+                LiveBattleBubble {
+                    entity_id: EntityId(11),
+                },
+                crate::bubble_shader::BubbleInstance(plain_bubble.clone()),
+                FootRippleState::default(),
+            ))
+            .id();
+
+        let mut session = app.world_mut().resource_mut::<BattleSession>();
+        let frames = &mut session.frames;
+        let initial = frames.initialize(SessionGeneration::FIRST).expect("fresh");
+        initial.bubbles = vec![raised_bubble.clone(), plain_bubble.clone()];
+        frames.finish_initialization().expect("initialized");
+        for step in 1..=2_u32 {
+            let tick = frames.begin_tick().expect("ready");
+            tick.tick = Tick(step);
+            tick.bubbles = vec![raised_bubble.clone(), plain_bubble.clone()];
+            frames.finish_tick().expect("published");
+        }
+        // Presented instant is (Tick(1), 0.5) => 1.5 / 25 = 0.06 s.
+        frames.present(0.5).expect("presented");
+
+        (
+            app,
+            raised_entity,
+            plain_entity,
+            ground_attacker,
+            air_attacker,
+        )
+    }
+
+    #[test]
+    fn foot_strike_records_ripple_on_presented_battle_clock() {
+        use crate::raised::FootRippleState;
+        use sim_types::{WeaponKey, WeaponSlot};
+
+        let (mut app, raised_entity, plain_entity, ground_attacker, air_attacker) =
+            ripple_test_app();
+        let tracer_for = |attacker_type, slot, target| {
+            CombatVisualEvent(CombatEventVisual::HitscanTracer {
+                from: [0.0, 4.0, 0.5],
+                to: [4.0, 4.0, 0.5],
+                owner: PlayerId(0),
+                source: EffectSource {
+                    unit_type: attacker_type,
+                    weapon: WeaponKey { slot, mode: None },
+                },
+                ends: Some(StrikeEnds {
+                    attacker: EntityId(1),
+                    target: EntityId(target),
+                }),
+            })
+        };
+
+        // 1. Air strike on raised target and foot strike on plain target do not record a ripple.
+        app.world_mut()
+            .send_event(tracer_for(air_attacker, WeaponSlot::Air, 10));
+        app.world_mut()
+            .send_event(tracer_for(ground_attacker, WeaponSlot::Primary, 11));
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<FootRippleState>(raised_entity)
+                .expect("ripple")
+                .last_foot_hit,
+            None
+        );
+        assert_eq!(
+            app.world()
+                .get::<FootRippleState>(plain_entity)
+                .expect("ripple")
+                .last_foot_hit,
+            None
+        );
+
+        // 2. Foot strike on raised target records presented battle time (1 + 0.5) / 25 = 0.06 s.
+        app.world_mut()
+            .send_event(tracer_for(ground_attacker, WeaponSlot::Primary, 10));
+        app.update();
+        let recorded = app
+            .world()
+            .get::<FootRippleState>(raised_entity)
+            .expect("ripple")
+            .last_foot_hit
+            .expect("foot hit recorded");
+        assert!((recorded - 0.06).abs() < 1e-5, "recorded {recorded}");
     }
 }

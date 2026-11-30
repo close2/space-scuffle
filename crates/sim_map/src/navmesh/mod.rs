@@ -1151,6 +1151,64 @@ impl NavMesh {
         true
     }
 
+    /// Whether the lattice point `p` lies under the arc of obstacle vertex `o` for a request whose
+    /// open triangles are `open` (plan `2026-11-19-partial-knowledge-funnel` Amendment 2, D-3 as
+    /// amended): whether `p - o` makes a strictly obtuse angle with every mesh edge at `o` that
+    /// blocks the request, the map's border included.
+    ///
+    /// Only then is `o` the nearest point of its blocking edges to `p`, so that the boundary of
+    /// `o`'s clearance region towards `p` is the arc of a circle round `o` rather than an edge's
+    /// straight offset line. Such directions exist only at a corner of the blocked region (an open
+    /// sector wider than a half turn): never at a point of a straight wall, a reflex corner, a
+    /// point of the map's border or two blocked cells meeting diagonally. A point exactly on an
+    /// edge's normal through `o` (a zero dot product) is beside that edge, not under the arc.
+    ///
+    /// The test is exact: dot products of lattice vectors in `i64`, with no tolerance. The fan
+    /// round `o` is walked both ways from `vertex_triangle`, as a fan on the map's border is open,
+    /// and every blocking edge's far end is tested. `false` when no edge at `o` blocks (a free
+    /// vertex has no arc); `true`, as before the amendment, only if the mesh is malformed and `o`
+    /// is missing from a triangle of its own fan.
+    pub(crate) fn arc_covers(
+        &self,
+        o: u32,
+        p: LatticePoint,
+        open: impl Fn(u32) -> bool + Copy,
+    ) -> bool {
+        let origin = self.vertex(o);
+        let start = self.vertex_triangle[o as usize];
+        let mut blocking = false;
+        // Forwards across the edge opposite `next(i)`, then, if the fan is open at the border,
+        // backwards across the edge opposite `prev(i)` from the same first triangle.
+        for forwards in [true, false] {
+            let mut t = start;
+            for _ in 0..self.triangles.len() {
+                let tv = self.triangles[t as usize];
+                let Some(i) = tv.iter().position(|&w| w == o) else {
+                    return true;
+                };
+                // The edge opposite `next(i)` joins `o` to `prev(i)`, the one opposite `prev(i)`
+                // joins it to `next(i)`.
+                for (k, far) in [(next(i), tv[prev(i)]), (prev(i), tv[next(i)])] {
+                    if self.edge_blocks(t, k, open) {
+                        if lattice_dot(origin, p, self.vertex(far)) >= 0 {
+                            return false;
+                        }
+                        blocking = true;
+                    }
+                }
+                let n = self.adjacent[t as usize][if forwards { next(i) } else { prev(i) }];
+                if n == NONE {
+                    break;
+                }
+                if n == start {
+                    return blocking;
+                }
+                t = n;
+            }
+        }
+        blocking
+    }
+
     /// Demyen and Buro's width between the two edges at corner `k` of `t` (D-4), in cells
     /// squared, for a request whose open triangles are `open`.
     ///
@@ -1655,5 +1713,267 @@ mod edge_lookup_tests {
         assert!(!edges.contains((i32::MIN, 0), Direction::NorthWest));
         // The outline: four sides of eight quarter steps; the interior: one line each way.
         assert_eq!(assert_lookups_agree(&map), 4 * 8 + 2 * 8);
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    reason = "tests: a fixture that does not build is a failed test"
+)]
+mod arc_tests {
+    //! [`NavMesh::arc_covers`] on hand-built maps (plan `2026-11-19-partial-knowledge-funnel`
+    //! Amendment 2, A2.5 item 3). Each expected answer is derived in A2.2: a point is under an
+    //! obstacle vertex's arc only when it is strictly obtuse to every blocking edge there, which
+    //! happens only beyond a corner of the blocked region.
+
+    use super::*;
+    use crate::grid::{CliffLevel, MapCell};
+    use crate::map_format::MapFile;
+    use crate::StructureFootprint;
+    use sim_types::{EntityId, FootprintShape};
+
+    /// A lattice point in quarter cells.
+    fn at(x: i32, y: i32) -> LatticePoint {
+        LatticePoint::new(x, y)
+    }
+
+    /// A rectangle of cells, `((x0, x1), (y0, y1))`: columns `x0..x1`, rows `y0..y1`.
+    type CellRect = ((u32, u32), (u32, u32));
+
+    /// A flat 16 × 16 map with the cells of each rectangle blocked.
+    fn flat(blocked: &[CellRect]) -> GameMap {
+        let mut map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(1)))
+            .expect("invariant: 16 × 16 is a valid map size");
+        for &((x0, x1), (y0, y1)) in blocked {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    map.cell_mut(x, y)
+                        .expect("invariant: the rectangle lies on the map")
+                        .flags = CellFlags::empty();
+                }
+            }
+        }
+        map
+    }
+
+    /// Places a structure of `size` × `size` cells at `cell`, its contour `shape`.
+    fn place(
+        map: &mut GameMap,
+        id: u32,
+        cell: (u32, u32),
+        size: u8,
+        shape: Option<FootprintShape>,
+    ) {
+        let footprint = match shape {
+            None => StructureFootprint::square(size, size),
+            Some(shape) => StructureFootprint {
+                width: size,
+                height: size,
+                shape,
+            },
+        };
+        map.place_structure(EntityId(id), cell, footprint)
+            .expect("invariant: the structure fits open ground");
+    }
+
+    /// The answer of `arc_covers` for the mesh vertex at `o` and the point `p`, for a request
+    /// knowing the structure cells marked in `known` (`None`: every structure). Fails the test
+    /// when `o` is no mesh vertex, so a fixture's slip shows.
+    fn covers(map: &GameMap, known: Option<&[bool]>, o: LatticePoint, p: LatticePoint) -> bool {
+        let mesh = NavMesh::build(map).expect("invariant: a valid map builds a mesh");
+        let request = PathRequestWithVision {
+            start: p.to_sim(),
+            goal: p.to_sim(),
+            radius: SimScalar::HALF,
+            vision: None,
+            block_unexplored_ramps: false,
+            known_structures: known,
+        };
+        let access = Access::new(&mesh, map, &request);
+        let v = mesh
+            .vertices
+            .iter()
+            .position(|&w| w == o)
+            .and_then(|i| u32::try_from(i).ok())
+            .expect("invariant: every fixture point is a mesh vertex");
+        mesh.arc_covers(v, p, |t| access.open(t))
+    }
+
+    /// A convex corner of a blocked block: under its arc only strictly inside the outward
+    /// wedge; beside either edge, or exactly on an edge's normal through the corner, not.
+    #[test]
+    fn a_convex_corner_covers_only_its_outward_wedge() {
+        let map = flat(&[((4, 8), (4, 8))]);
+        let corner = at(32, 32);
+        assert!(covers(&map, None, corner, at(35, 35)), "diagonally beyond");
+        assert!(covers(&map, None, corner, at(33, 37)), "inside the wedge");
+        assert!(
+            !covers(&map, None, corner, at(35, 30)),
+            "beside the east face"
+        );
+        assert!(
+            !covers(&map, None, corner, at(30, 35)),
+            "beside the north face"
+        );
+        assert!(
+            !covers(&map, None, corner, at(32, 36)),
+            "on the west edge's normal"
+        );
+        assert!(
+            !covers(&map, None, corner, at(36, 32)),
+            "on the south edge's normal"
+        );
+    }
+
+    /// A reflex corner of an L-shaped block and two blocked cells meeting diagonally have no
+    /// direction strictly obtuse to all their blocking edges.
+    #[test]
+    fn reflex_and_diagonal_contacts_cover_nothing() {
+        let l_shape = flat(&[((4, 8), (4, 6)), ((4, 6), (6, 8))]);
+        assert!(
+            !covers(&l_shape, None, at(24, 24), at(27, 27)),
+            "reflex corner"
+        );
+        assert!(
+            !covers(&l_shape, None, at(24, 24), at(26, 25)),
+            "reflex corner"
+        );
+        let touching = flat(&[((4, 5), (4, 5)), ((5, 6), (5, 6))]);
+        for p in [at(22, 18), at(18, 22), at(23, 23), at(17, 17)] {
+            assert!(
+                !covers(&touching, None, at(20, 20), p),
+                "diagonal contact, {p:?}"
+            );
+        }
+    }
+
+    /// An unknown structure flush against a straight wall and against the map's west border
+    /// (the shape of B-255): the points where its outline and interior cell lines meet the wall
+    /// or the border are straight wall points, covering nothing on their normal or beyond; the
+    /// map's corner covers nothing either. The structure's interior vertex, free for the
+    /// request, has no blocking edge.
+    #[test]
+    fn straight_walls_and_the_border_cover_nothing() {
+        let mut map = flat(&[((10, 16), (0, 16))]);
+        place(&mut map, 1, (7, 5), 3, None);
+        place(&mut map, 2, (0, 10), 3, None);
+        let unknown = vec![false; 16 * 16];
+        let known = Some(unknown.as_slice());
+        assert!(
+            !covers(&map, known, at(40, 24), at(36, 24)),
+            "interior line on the wall"
+        );
+        assert!(
+            !covers(&map, known, at(40, 24), at(37, 26)),
+            "beside the wall"
+        );
+        assert!(
+            !covers(&map, known, at(40, 20), at(36, 16)),
+            "outline corner on the wall"
+        );
+        assert!(
+            !covers(&map, known, at(0, 44), at(4, 44)),
+            "interior line on the border"
+        );
+        assert!(!covers(&map, known, at(0, 0), at(2, 2)), "the map's corner");
+        assert!(
+            !covers(&map, known, at(32, 24), at(30, 26)),
+            "a free vertex"
+        );
+        // Known, the same structure's corner off the wall is a real convex corner.
+        assert!(
+            covers(&map, None, at(28, 32), at(26, 34)),
+            "known structure's corner"
+        );
+    }
+
+    /// One structure known on its west column only: the line between its known and unknown
+    /// cells is a straight wall for the request.
+    #[test]
+    fn the_line_between_known_and_unknown_cells_covers_nothing() {
+        let mut map = flat(&[]);
+        place(&mut map, 1, (3, 3), 3, None);
+        let mut known = vec![false; 16 * 16];
+        for y in 3..6 {
+            known[y * 16 + 3] = true;
+        }
+        let known = Some(known.as_slice());
+        assert!(
+            !covers(&map, known, at(16, 16), at(20, 16)),
+            "on the line's normal"
+        );
+        assert!(
+            !covers(&map, known, at(16, 16), at(19, 17)),
+            "beside the line"
+        );
+        assert!(
+            !covers(&map, known, at(20, 16), at(22, 18)),
+            "a free interior vertex"
+        );
+        assert!(
+            covers(&map, known, at(16, 24), at(18, 26)),
+            "the known part's outer corner"
+        );
+    }
+
+    /// A known 5 × 5 contour with a chamfer of 1.5 cells: its chamfer corner covers its outward
+    /// wedge, not the side of either edge or the chamfer's normal; a point of the straight
+    /// diagonal chamfer, where a cell line meets it, covers nothing on its normal.
+    #[test]
+    fn a_chamfer_corner_covers_its_wedge_and_the_chamfer_nothing() {
+        let mut map = flat(&[]);
+        let shape = FootprintShape::Box {
+            half_width_q: 10,
+            half_height_q: 10,
+            chamfer_q: 6,
+        };
+        place(&mut map, 1, (4, 4), 5, Some(shape));
+        let corner = at(22, 16);
+        assert!(
+            covers(&map, None, corner, at(21, 14)),
+            "inside the outward wedge"
+        );
+        assert!(
+            !covers(&map, None, corner, at(24, 14)),
+            "beside the bottom face"
+        );
+        assert!(
+            !covers(&map, None, corner, at(21, 15)),
+            "on the chamfer's normal"
+        );
+        assert!(
+            !covers(&map, None, corner, at(22, 13)),
+            "on the bottom face's normal"
+        );
+        assert!(
+            !covers(&map, None, at(20, 18), at(19, 17)),
+            "a chamfer point's normal"
+        );
+        assert!(
+            !covers(&map, None, at(20, 18), at(18, 18)),
+            "beside the chamfer"
+        );
+    }
+
+    /// Ramp E's side wall on the showcase canyon is a thin wall: its west end (35, 52) covers
+    /// the points beyond it, a point in its middle covers nothing.
+    #[test]
+    fn a_thin_wall_s_end_covers_what_lies_beyond_it() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/maps/showcase_canyon.scmap.ron");
+        let map = MapFile::load(&path)
+            .expect("invariant: the shipped map loads")
+            .decode()
+            .expect("invariant: the shipped map decodes")
+            .to_game_map()
+            .expect("invariant: the shipped map converts");
+        let end = LatticePoint::cell_corner(35, 52);
+        assert!(covers(&map, None, end, at(138, 208)), "beyond the end");
+        assert!(
+            covers(&map, None, end, at(137, 209)),
+            "beyond the end, off the line"
+        );
+        assert!(!covers(&map, None, end, at(140, 210)), "beside the wall");
     }
 }

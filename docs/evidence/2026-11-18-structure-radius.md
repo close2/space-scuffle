@@ -351,11 +351,67 @@ median of three repeats; the host was shared:
 Within noise (WP0's round 2 and WP4's round 1 casters row are host dips; each tree's best rounds match); every
 scenario far above 25 ticks per second. `DESIGN.md` §5 is unchanged.
 
+### 5.1 Picture check and storyboard render on radv (2026-11-30, `main` `5ef53764`)
+
+Both renders pending above were made on the RX 580 (`RADV POLARIS10`, Mesa 25.0.7) on branch `closing-wp`. Output
+under `~/scratch/closing-wp/structure-wp5/` and `~/scratch/closing-wp/showcase-render/`.
+
+**Picture check.** The showcase holds no 3×3 dome and no armed 2×2, so the check was staged in the shipped battle by
+an offscreen GPU review child written for it and not committed (`~/scratch/closing-wp/tools/`, the pattern of
+`diagonal_cliff_review_gpu_tests.rs`; one child, one `with-gpu-lock` hold through `gpu_run.rs`). It kills the mobile
+units, places an enemy 3×3 dome and an armed 2×2 dome beside it, and orders two ranged units and one melee unit of
+the viewer onto the 3×3 dome. Every identity is chosen by property and media, never by slug:
+
+| Role | Chosen | Radii |
+|---|---|---|
+| 3×3 unarmed dome, engine radius 1.8125, with media | `assembly_bay_dome` | `E` 1.8125, drawn 1.5 |
+| armed 2×2 dome with a projectile weapon and media | `flak_array_dome` (Missile Turret analogue, air weapon only) | `E` 1.125, drawn 1.0 |
+| air target for it | `vector_interceptor` | 0.75 |
+| ground unit with a projectile weapon | `rhino_beetle` (×2) | 0.5 |
+| melee ground unit (not a worker) | `psi_grey` (range 0.1) | 0.5 |
+
+The Photon Cannon analogue (`tesla_sentinel_dome`) has no media (`textures/tesla_sentinel_dome.flipbook.ron` is
+absent), so the client refuses to present it; the shipped armed 2×2 dome that has media stands in for the
+"cannon-analogue shot". Nothing was drawn in its place (charter §1.2).
+
+Observations (14 frames at 3-tick steps from tick 16, `strike_sheet.png`, and close-ups `projectile_zoom.png`,
+`melee_slash_zoom.png`, `fresh/radv/melee_face.png`; figures in `fresh/radv/figures.txt`):
+
+- **The domes look unchanged:** each is drawn at its footprint (3×3 at 1.5, 2×2 at 1.0), not at `E`.
+- **The armed 2×2 dome's shots leave its own glass** and fly to the air unit (whose life falls from 123 to 63).
+- **The ranged units' projectiles land on the 3×3 dome's glass:** the green impact sits on the bubble's rim at the
+  face facing them (D-6); the dome's life falls from 963 to 919. The rhino beetles fire from 5.93 and 6.20 from its
+  centre.
+- **The melee unit attacks from the face's middle at 2.366 from the centre**, within `E + r + range` = 2.4125, so its
+  body stands 0.366 off the drawn glass (`E − h` = 0.3125 plus part of its 0.1 range). Its slash arc spans the gap and
+  meets the glass. This is the gap R-7 and D-6 expect at a face middle; it does not read as a fault, so no bug number
+  is registered.
+
+**Storyboard.** The default-seed timeline has moved since WP4 (2,191) through later packages, each of which
+re-checked the storyboard; the last record (contact solver WP6, 2,505) is also stale: `route_trace` on `5ef53764` gives the
+viewer's last unit dead at tick 670, its workers at 1,052 and 1,083, and the hall at 2,228 (player 1 wins), as the
+wall-clearance evidence records. `showcase render --driver radv` (one `with-gpu-lock` per take): `battle` 1,244 frames
+in 169.2 s, `effects` 591 frames in 73.4 s, both manifests `complete: true` with every scene's listed effects spawned.
+
+| Take | Scene | Start tick | Frames |
+|---|---|---:|---:|
+| `battle` | `clash` | 300 | 400 (to tick 703, past the last death at 670) |
+| `battle` | `march` | 703 | 70 (ends on combat at the viewer's base, tick 981) |
+| `battle` | `assault` | 981 | 200 at 2x (to about tick 1,381; covers both worker deaths) |
+| `effects` | `siege` | 305 | 240 (§7's divergence at tick 319 lies inside it; its effects spawned) |
+| `effects` | `closing` | 544 | 200 |
+
+No scene length changed; the storyboard header gains a re-check paragraph with these ticks.
+`client_diagnostics/showcase_storyboard_tests` (7) and `showcase_tests` (2) pass on the edited storyboard.
+
+**Throughput.** Measured and recorded above in WP5 (within noise); the plan requires no further measurement and none
+was repeated.
+
 ## 6. WP6: bookkeeping
 
 B-135 removed from the register as fixed; B-138 stays open (with B-134). The Combat row says ranges to and from a
 structure measure to its engine radius while its dome is drawn at its footprint, and lists
-`structure_radius_tests.rs`. Structure-contact Amendment 2 corrects its §2.2 bullet. This plan's row is `Partly done` until the WP5 renders are made.
+`structure_radius_tests.rs`. Structure-contact Amendment 2 corrects its §2.2 bullet. This plan's row was `Partly done` until the WP5 renders were made (§5.1); it is now `Done`.
 
 ## 7. Merge of main `477c740e`
 

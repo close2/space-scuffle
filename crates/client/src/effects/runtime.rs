@@ -61,6 +61,7 @@ use super::ledger::{mark_fade, BudgetLedger, MARK_RETIRE_SECS};
 use super::particles::{Burst, LineClip, ParticlePool};
 use super::placement::{hash3, instance_count, place, placed_seen, unit_float, WorldLine};
 use super::pool::{EffectHandle, EffectInstance, EffectInstancePool, LineFrame, MarksCache};
+use super::sector::{Opening, Sector};
 use bevy::math::{Vec2, Vec3};
 use bevy::prelude::Resource;
 
@@ -1121,6 +1122,8 @@ fn burst(
                 count,
                 seed,
                 clip,
+                opening: Opening::of(&instance.bound),
+                sector: Sector::of(instance.anchor, &instance.bound),
             };
             particles.spawn(&burst, emitter);
         }
@@ -1395,8 +1398,12 @@ impl Writer<'_> {
                 if self.frame.lights.len() == self.frame.lights.capacity() {
                     return Written::Full;
                 }
+                // No mask cuts a light: an arc's light stands ahead of the struck point, so its
+                // glow ends behind it where its cards' soft edge does (B-257).
+                let lead = Sector::of(context.instance.anchor, &context.instance.bound)
+                    .map_or(Vec3::ZERO, |sector| sector.lead());
                 self.frame.lights.push(LightInstance {
-                    position: (position + Vec3::Y * *height).to_array(),
+                    position: (position + lead + Vec3::Y * *height).to_array(),
                     color: color.to_array(),
                     intensity: peak * intensity,
                     range: extent,
@@ -1526,7 +1533,7 @@ impl Writer<'_> {
                 0.0
             },
             front_seed: seed,
-            ..surface.card()
+            ..in_sector(surface.card(), context.instance)
         };
         self.push_sorted_card(card, context.camera, look.sort_bias);
         self.frame.card_count += 1;
@@ -1705,7 +1712,7 @@ impl EffectRuntime {
             let (layer_a, layer_b, frame_mix) = variant_frame(&emitter.element, particle.seed)
                 .unwrap_or_else(|| flipbook_frame(&emitter.element, None, 0.0, life, true));
             let (roll, flags) = roll_and_mirror(emitter.rotation, particle.seed);
-            let card = SpriteInstance {
+            let mut card = SpriteInstance {
                 center: particle.position.to_array(),
                 half_size: particle.size * catalog.sample(emitter.size_curve, life, 1.0),
                 axis: axis.to_array(),
@@ -1727,6 +1734,9 @@ impl EffectRuntime {
                 clip_max: particle.clip[3],
                 ..Surface::NONE.card()
             };
+            if let Some(sector) = particle.sector {
+                sector.write_card(&mut card);
+            }
             let depth = sort_depth(camera.map_or(0.0, |camera| camera.depth(particle.position)));
             frame.cards.push(card);
             frame.depth.push(depth);
@@ -2557,6 +2567,14 @@ fn spread_offset(spread: f32, from_anchor: Vec3, life: f32, seed: u32) -> Vec3 {
     });
     let eased = 1.0 - (1.0 - life.clamp(0.0, 1.0)).powi(2);
     direction * spread * eased
+}
+
+/// `card` with the sector fields of `instance`'s frontal sector, if it has one (B-257).
+fn in_sector(mut card: SpriteInstance, instance: &EffectInstance) -> SpriteInstance {
+    if let Some(sector) = Sector::of(instance.anchor, &instance.bound) {
+        sector.write_card(&mut card);
+    }
+    card
 }
 
 /// The breakup fields of one card or decal: its noise layer and parameters and its own noise

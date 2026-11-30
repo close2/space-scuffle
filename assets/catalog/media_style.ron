@@ -15,8 +15,12 @@
     // Ends every prompt. It describes the look in plain words and names no game, studio, show
     // or franchise (see `deny_list`). It avoids "cinematic", "hero framing" and "portrait",
     // which invited camera moves, and asks for a plain backdrop: "radial studio backdrop" gave
-    // radiating stripes, which the owner rejected (2026-11-04).
-    style: "Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, plain flat uniform dark slate-indigo studio backdrop (#0B101B) with no pattern, no rays, no stripes and no gradient, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+    // radiating stripes, which the owner rejected (2026-11-04). Since 2026-11-30 the backdrop is
+    // one flat rose-magenta key colour, #FF00AA, which the baker removes (plan
+    // docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md, §3.3 and §12); it replaced the
+    // dark slate-indigo backdrop (#0B101B), which no generator rendered as asked. Action texts
+    // and authored prompts therefore say "plain backdrop", never "dark backdrop".
+    style: "Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, on a solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, with no floor, no shadow, no gradient, no vignette and no reflections; the subject lit by neutral white light from the front, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
 
     // Action text per drawing kind, placed between the identity's prompt and the style
     // (docs/plans/2026-11-04-veo-structure-action-text.md, D-1 and D-2). It mirrors `framing`:
@@ -146,13 +150,13 @@
         overrides: {
             "spore_matriarch": {
                 Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps the same size and place in frame. It holds still, wings spread: it never turns, tilts or bobs; only its amber spore pods pulse softly. Seamless loop: the last frame matches the first.",
-                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the beast glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its broad wings ripple in slow even waves from the first frame to the last. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first.",
-                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps its place in frame. It flings two small wriggling pale larvae from under its belly straight toward the lower right and out of the frame, then holds still in its starting pose. The plain dark backdrop stays unchanged throughout.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the beast glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its broad wings ripple in slow even waves from the first frame to the last. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps its place in frame. It flings two small wriggling pale larvae from under its belly straight toward the lower right and out of the frame, then holds still in its starting pose. The plain backdrop stays unchanged throughout.",
             },
             "brood_mite": {
-                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the larva keeps the same size, pose and place in frame. It crouches as still as a statue: its body, head, legs and claws never move, turn or nod; its colours and light never change. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first.",
-                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The larva scuttles on a treadmill that holds it in place: its short hooked legs clearly lift and step in quick turns at an even pace from the first frame to the last, while its body and claws stay at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain dark backdrop stays unchanged. Seamless loop: the last frame matches the first.",
-                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the larva keeps its place in frame. It rears and stabs forward twice with its two curved needle claws toward the lower right, then settles smoothly back to its starting pose. The plain dark backdrop stays unchanged throughout.",
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the larva keeps the same size, pose and place in frame. It crouches as still as a statue: its body, head, legs and claws never move, turn or nod; its colours and light never change. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The larva scuttles on a treadmill that holds it in place: its short hooked legs clearly lift and step in quick turns at an even pace from the first frame to the last, while its body and claws stay at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the larva keeps its place in frame. It rears and stabs forward twice with its two curved needle claws toward the lower right, then settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
             },
             "mothership_carrier": {
                 Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the carrier keeps the same size and place in frame. The carrier hangs still in the air: it never turns, tilts or bobs, and only its rim bays and central core glow and blink softly. Seamless loop: the last frame matches the first.",
@@ -247,7 +251,10 @@
 
     // Longest composed prompt accepted, in characters. The model's own limit is not published
     // for veo-3.1-*-001 (docs/evidence/veo/2026-11-04-api-notes.md); this keeps prompts short.
-    max_prompt_chars: 1024,
+    // Raised from 1024 on 2026-11-30: the rose-magenta backdrop sentence of `style` (plan
+    // 2026-11-30-unit-matte-v2-and-glass-landing, §12) is 101 characters longer than the dark
+    // one it replaced, and the longest composed prompt became 1125 characters.
+    max_prompt_chars: 1200,
 
     // Names of real games, studios, shows and franchises a prompt must not contain. Matched as
     // whole words or phrases, ignoring case.
@@ -496,6 +503,35 @@
                 Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 0))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
+        },
+    ),
+
+    // Matte v2 (docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md, D-2 and D-9). The
+    // baker keys every unit clip on this backdrop colour: it measures the clip's border (the
+    // measured key, never the declared one), refuses a clip that breaks a rule R-1 to R-5 and
+    // tells the owner to re-create it. Distances are OKLab Euclidean distances; pixel sizes are
+    // pixels of the keyed frame. Thresholds change only by an amendment that cites a physical
+    // measurement (stop rule S-3).
+    matte: (
+        key: (srgb: (255, 0, 170), declared_tolerance: 0.08),
+        uniformity_p99: 0.035,      // border-band noise limit (D-4, R-2)
+        separation_min: 0.09,       // nearest unit colour to the measured key (R-4)
+        soft_width: 0.05,           // width of the alpha ramp above the noise floor (D-5)
+        noise_floor_min: 0.01,      // the ramp never starts below this
+        edge_margin_permille: 50,   // required free border, per mille of frame height (R-3)
+        despill_band_px: 3,         // despill acts only this close to alpha < 1 (D-7)
+        pad_px: 4,                  // edge-colour padding into alpha = 0 (D-7)
+        hole_min_px: 64,            // an enclosed key region smaller than this stays opaque (D-6)
+        // The fixed limits of D-9, part of the rules' definitions:
+        key_in_unit_clearance_px: 2, // near-key pixels this close to the background are edge (R-4)
+        key_in_unit_max_share: 0.001, // share of the silhouette near-key pixels may hold (R-4)
+        coverage_min: 0.005,        // smallest opaque share of a frame (R-5)
+        coverage_max: 0.80,         // largest opaque share of a frame (R-5)
+        // Atlas or clip stem -> a declared key of its own, or Opaque for media that is not a
+        // studio clip (the burrowed dirt clips). Every entry is listed in provenance. A new
+        // entry needs the owner's word, recorded in the plan (stop rule S-2).
+        per_clip: {
+            "burrow_scorpion-burrowed": Opaque,
         },
     ),
 

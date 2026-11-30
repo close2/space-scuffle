@@ -6,7 +6,9 @@
 //! process group, state, `RssAnon`), the descendants of a process whatever their process group,
 //! the gate's cgroup limit (walking up to the first ancestor with a numeric `memory.high` or
 //! `memory.max`, else `MemTotal`), and that cgroup's live `anon`. A [`Sampler`] thread scans once
-//! a second and keeps each running target's peak and the slice's peak.
+//! a second and keeps each running target's peak and the slice's peak; next to the anonymous
+//! peak it keeps the tree's resident peak (anonymous plus shared memory), the figure the
+//! per-target memory limit reads.
 //!
 //! # How it fits
 //! `execute.rs` registers each executable's pid with the sampler, reads its peak when it ends,
@@ -17,7 +19,10 @@
 //! # Invariants
 //! - A target's peak is the largest sum of `RssAnon` over its process and every descendant seen
 //!   in one scan; descendants are found through parent pids, so children that start their own
-//!   process group (`xvfb-run`, GNU `timeout`) still count.
+//!   process group (`xvfb-run`, GNU `timeout`) still count. Its resident peak adds `RssShmem`:
+//!   a `lavapipe` child under Xvfb holds about as much shared memory as anonymous memory, which
+//!   the runner must hold too. A segment two members of the tree map counts twice, so the
+//!   resident peak errs high, the safe side for a limit.
 //! - Every figure is in MiB; a missing reading is `None`, never zero.
 //! - Signals go through `kill(1)`: the workspace forbids `unsafe`.
 
@@ -40,6 +45,9 @@ pub struct ProcessInfo {
     pub state: char,
     /// Its anonymous resident memory in KiB, if readable.
     pub rss_anon_kib: Option<u64>,
+    /// Its resident shared memory (`RssShmem`: shmem, tmpfs and shared anonymous mappings) in
+    /// KiB, if readable.
+    pub rss_shmem_kib: Option<u64>,
 }
 
 /// Every process of the host, by pid.
@@ -57,17 +65,29 @@ pub fn parse_stat(stat: &str) -> Option<(u32, u32, char)> {
     Some((ppid, pgid, state))
 }
 
-/// The `RssAnon` line of `/proc/<pid>/status` text, in KiB.
-#[must_use]
-pub fn parse_rss_anon_kib(status: &str) -> Option<u64> {
+/// The `<key>:` line of `/proc/<pid>/status` text, in KiB.
+fn status_kib(status: &str, key: &str) -> Option<u64> {
     status.lines().find_map(|line| {
-        line.strip_prefix("RssAnon:")?
+        line.strip_prefix(key)?
+            .strip_prefix(':')?
             .trim()
             .strip_suffix("kB")?
             .trim()
             .parse()
             .ok()
     })
+}
+
+/// The `RssAnon` line of `/proc/<pid>/status` text, in KiB.
+#[must_use]
+pub fn parse_rss_anon_kib(status: &str) -> Option<u64> {
+    status_kib(status, "RssAnon")
+}
+
+/// The `RssShmem` line of `/proc/<pid>/status` text, in KiB.
+#[must_use]
+pub fn parse_rss_shmem_kib(status: &str) -> Option<u64> {
+    status_kib(status, "RssShmem")
 }
 
 /// The `anon` figure of a cgroup's `memory.stat` text, in bytes.
@@ -140,6 +160,16 @@ pub fn tree_rss_anon_kib(table: &ProcessTable, root: u32) -> u64 {
         .sum()
 }
 
+/// The anonymous and shared resident memory of `root` and its descendants in `table`, in KiB.
+#[must_use]
+pub fn tree_resident_kib(table: &ProcessTable, root: u32) -> u64 {
+    std::iter::once(root)
+        .chain(descendants(table, root))
+        .filter_map(|pid| table.get(&pid))
+        .map(|info| info.rss_anon_kib.unwrap_or(0) + info.rss_shmem_kib.unwrap_or(0))
+        .sum()
+}
+
 /// Reads the process table from `/proc`; empty where `/proc` is missing.
 #[must_use]
 pub fn read_process_table() -> ProcessTable {
@@ -161,16 +191,16 @@ pub fn read_process_table() -> ProcessTable {
         let Some((ppid, pgid, state)) = parse_stat(&stat) else {
             continue;
         };
-        let rss_anon_kib = std::fs::read_to_string(entry.path().join("status"))
-            .ok()
-            .and_then(|status| parse_rss_anon_kib(&status));
+        let status = std::fs::read_to_string(entry.path().join("status")).ok();
+        let status = status.as_deref();
         table.insert(
             pid,
             ProcessInfo {
                 ppid,
                 pgid,
                 state,
-                rss_anon_kib,
+                rss_anon_kib: status.and_then(parse_rss_anon_kib),
+                rss_shmem_kib: status.and_then(parse_rss_shmem_kib),
             },
         );
     }
@@ -270,8 +300,10 @@ impl MemorySource {
 struct Samples {
     /// Running targets and their root pid.
     running: BTreeMap<TargetId, u32>,
-    /// The peak of each target's tree, in KiB.
+    /// The anonymous peak of each target's tree, in KiB.
     peaks_kib: BTreeMap<TargetId, u64>,
+    /// The resident (anonymous plus shared) peak of each target's tree, in KiB.
+    resident_peaks_kib: BTreeMap<TargetId, u64>,
     /// The latest live reading, in MiB.
     live_mib: Option<u64>,
     /// The largest live reading, in MiB.
@@ -321,12 +353,30 @@ impl Sampler {
         self.lock().running.insert(target.clone(), pid);
     }
 
-    /// Stops watching `target` and returns its peak in MiB, if any scan saw it.
+    /// Stops watching `target` and returns its anonymous and resident peaks in MiB, each `None`
+    /// if no scan saw it.
     #[must_use]
-    pub fn unwatch(&self, target: &TargetId) -> Option<u64> {
+    pub fn unwatch(&self, target: &TargetId) -> (Option<u64>, Option<u64>) {
         let mut samples = self.lock();
         samples.running.remove(target);
-        samples.peaks_kib.remove(target).map(|kib| kib / 1024)
+        let resident = samples
+            .resident_peaks_kib
+            .remove(target)
+            .map(|kib| kib / 1024);
+        (
+            samples.peaks_kib.remove(target).map(|kib| kib / 1024),
+            resident,
+        )
+    }
+
+    /// `target`'s resident peak so far (anonymous plus shared memory) in MiB, if any scan saw
+    /// it; it keeps watching the target.
+    #[must_use]
+    pub fn resident_peak_mib(&self, target: &TargetId) -> Option<u64> {
+        self.lock()
+            .resident_peaks_kib
+            .get(target)
+            .map(|kib| kib / 1024)
     }
 
     /// The latest live reading of the slice, in MiB.
@@ -367,8 +417,11 @@ fn sample_into(samples: &mut Samples, table: ProcessTable, live_mib: Option<u64>
         .collect();
     for (target, pid) in running {
         let kib = tree_rss_anon_kib(&table, pid);
-        let peak = samples.peaks_kib.entry(target).or_default();
+        let peak = samples.peaks_kib.entry(target.clone()).or_default();
         *peak = (*peak).max(kib);
+        let resident = tree_resident_kib(&table, pid);
+        let peak = samples.resident_peaks_kib.entry(target).or_default();
+        *peak = (*peak).max(resident);
     }
     samples.live_mib = live_mib;
     samples.slice_peak_mib = match (samples.slice_peak_mib, live_mib) {
@@ -436,6 +489,7 @@ mod tests {
             pgid,
             state: 'S',
             rss_anon_kib: Some(kib),
+            rss_shmem_kib: Some(kib / 2),
         }
     }
 
@@ -444,6 +498,9 @@ mod tests {
         let status = "Name:\tx\nVmRSS:\t  9000 kB\nRssAnon:\t    4096 kB\nRssFile:\t 10 kB\n";
         assert_eq!(parse_rss_anon_kib(status), Some(4096));
         assert_eq!(parse_rss_anon_kib("Name:\tkthreadd\n"), None);
+        let status = "RssAnon:\t 4096 kB\nRssFile:\t 10 kB\nRssShmem:\t 2048 kB\n";
+        assert_eq!(parse_rss_shmem_kib(status), Some(2048));
+        assert_eq!(parse_rss_shmem_kib("RssShmemX:\t 1 kB\n"), None);
         let stat = "anon 26843545600\nfile 1048576\nkernel 0\n";
         assert_eq!(parse_memory_stat_anon(stat), Some(26_843_545_600));
         assert_eq!(parse_memory_stat_anon(stat).map(mib), Some(25_600));
@@ -529,6 +586,11 @@ mod tests {
         sample_into(&mut samples, big, Some(30_000));
         sample_into(&mut samples, small, Some(20_000));
         assert_eq!(samples.peaks_kib.get(&target), Some(&5120));
+        assert_eq!(
+            samples.resident_peaks_kib.get(&target),
+            Some(&(5120 + 512 + 2048)),
+            "the resident peak adds each member's shared memory"
+        );
         assert_eq!(samples.live_mib, Some(20_000));
         assert_eq!(samples.slice_peak_mib, Some(30_000));
     }

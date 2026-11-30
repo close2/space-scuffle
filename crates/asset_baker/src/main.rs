@@ -51,6 +51,7 @@ use asset_baker::clip_review::{self, DEFAULT_FFMPEG_PATH};
 use asset_baker::ffmpeg_importer::{frames_per_state, FrameSpec, DEFAULT_FFPROBE_PATH};
 use asset_baker::framing::{BakeFraming, DEFAULT_UNIT_FPS, DEFAULT_UNIT_FRAME_SIZE};
 use asset_baker::ledger::{self, Ledger, LedgerHistory};
+use asset_baker::matte_sheet;
 use asset_baker::media_audit::MediaAuditStatus;
 use asset_baker::prompts::{atlas_loops, check_pin, SeamRepair};
 use asset_baker::provenance;
@@ -69,6 +70,7 @@ use std::process::ExitCode;
 mod effect_cli;
 mod handin_cli;
 mod mode_cli;
+mod rebake_cli;
 
 #[derive(Parser, Debug)]
 #[command(name = "asset_baker")]
@@ -427,6 +429,36 @@ enum Commands {
     /// their import into the ledger and the installation of pins.
     #[command(flatten)]
     Handins(handin_cli::HandinCommand),
+
+    /// Re-bakes atlases from their provenance records with the `media_style.ron` matte (plan
+    /// `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10); `--changed-only` skips atlases
+    /// whose inputs are unchanged.
+    Rebake(rebake_cli::RebakeArgs),
+
+    /// Writes the matte v2 contact sheet of every keyed atlas state to a directory outside the
+    /// bundle, with the numbers of tests T-2 to T-7 and the list of states that are not keyed
+    /// (plan `2026-11-30-unit-matte-v2-and-glass-landing.md` §6, stop rule S-4).
+    MatteSheet(MatteSheetArgs),
+}
+
+/// Arguments of `matte-sheet`.
+#[derive(Args, Debug)]
+struct MatteSheetArgs {
+    /// Directory the sheet is written to; must lie outside the asset bundle.
+    #[arg(long)]
+    out: PathBuf,
+
+    /// Directory of the atlases and their provenance records (default: `<assets>/textures`).
+    #[arg(long)]
+    textures_dir: Option<PathBuf>,
+
+    /// Directory of the source clips (default: `<assets>/videos`).
+    #[arg(long)]
+    videos_dir: Option<PathBuf>,
+
+    /// Only these exact atlas names (repeatable); default: every atlas.
+    #[arg(long = "atlas")]
+    atlases: Vec<String>,
 }
 
 /// Result of a subcommand; any error ends the process with a nonzero status.
@@ -556,6 +588,8 @@ fn run(cli: Cli) -> RunResult {
         Commands::Effects(command) => effect_cli::run(assets, command),
         Commands::Modes(command) => mode_cli::run(assets, command),
         Commands::Handins(command) => handin_cli::run(assets, command),
+        Commands::Rebake(args) => rebake_cli::run(assets, &args),
+        Commands::MatteSheet(args) => run_matte_sheet(assets, &args),
     }
 }
 
@@ -1418,13 +1452,14 @@ fn run_bake_unit_videos(
         fps: target.fps,
         framing,
     };
-    let record = provenance::bake_with_provenance_and_seams(
+    let record = provenance::bake_with_provenance_with_matte(
         unit,
         &clips,
         &target.videos_dir,
         &target.output_dir,
         spec,
         &seams,
+        Some(&style.matte),
     )?;
     println!(
         "    Successfully generated multi-action atlas '{}' ({} states at {}x{} @ {} fps) with its provenance record.",
@@ -1447,6 +1482,72 @@ fn run_bake_unit_videos(
             let [r, g, b] = bar;
             println!("    {}: bars #{r:02x}{g:02x}{b:02x}", state_slug(*state));
         }
+        print_matte(state_slug(*state), entry.matte.as_ref());
+    }
+    Ok(())
+}
+
+/// Prints what matte v2 did to one slice (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`
+/// D-10): the measured key, noise and coverage of a keyed clip, or that a `per_clip` entry
+/// baked it opaque. Prints nothing for a slice baked without a matte spec.
+fn print_matte(label: &str, matte: Option<&provenance::StateMatte>) {
+    match matte {
+        Some(provenance::StateMatte::Keyed {
+            key_oklab_milli,
+            noise_milli,
+            coverage_permille,
+            ..
+        }) => println!(
+            "    {label}: keyed, measured key OKLab {key_oklab_milli:?} milli, noise {noise_milli} milli, opaque {coverage_permille} per mille"
+        ),
+        Some(provenance::StateMatte::Opaque { reason }) => {
+            println!("    {label}: opaque by media_style.ron per_clip ({reason:?})");
+        }
+        Some(provenance::StateMatte::LegacyV2(_)) => {
+            println!("    {label}: the reviewed branch's format 2 matte");
+        }
+        None => {}
+    }
+}
+
+/// `matte-sheet`: writes the contact sheet and prints its summary.
+fn run_matte_sheet(assets: Option<&Path>, args: &MatteSheetArgs) -> RunResult {
+    let root = asset_baker::resolve_assets_root(assets)?;
+    let catalog = asset_baker::load_catalogs(&root)?.units;
+    let style = MediaStyle::load_for_catalog(&root, &catalog)?;
+    let or_default =
+        |given: &Option<PathBuf>, sub: &str| given.clone().unwrap_or_else(|| root.join(sub));
+    let textures_dir = or_default(&args.textures_dir, "textures");
+    let videos_dir = or_default(&args.videos_dir, "videos");
+    let summary = matte_sheet::write_contact_sheet(matte_sheet::SheetRequest {
+        assets_root: &root,
+        textures_dir: &textures_dir,
+        videos_dir: &videos_dir,
+        out_dir: &args.out,
+        atlases: &args.atlases,
+        style: &style,
+        ground_rgb: matte_sheet::ground_colour(&root)?,
+    })?;
+    print!(
+        "{}",
+        matte_sheet::summary_text(&summary.survey, &summary.checks)
+    );
+    println!(
+        "==> Wrote {} page(s) and '{}'.",
+        summary.pages.len(),
+        summary.summary.display()
+    );
+    let failing = summary
+        .checks
+        .iter()
+        .filter(|check| !check.findings().is_empty())
+        .count();
+    let problems = summary.survey.problems().count();
+    if failing > 0 || problems > 0 {
+        return Err(format!(
+            "{failing} keyed state(s) break a bound of T-2 to T-7 and {problems} record(s) contradict media_style.ron (T-8); see the summary"
+        )
+        .into());
     }
     Ok(())
 }

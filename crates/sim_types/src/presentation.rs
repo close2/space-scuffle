@@ -237,7 +237,8 @@ pub struct AbilitySource {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StrikeEnds {
-    /// The entity whose weapon struck.
+    /// The entity whose weapon struck; for a missile of a bounce chain, the unit it bounces
+    /// from, where its flight starts (plan `2026-11-05-sc2-deviation-fixes` `WP8d`).
     pub attacker: EntityId,
     /// The entity the strike hit.
     pub target: EntityId,
@@ -280,6 +281,22 @@ pub struct LineView {
     pub index: u8,
     /// How many search points the line has.
     pub count: u8,
+}
+
+/// The frontal arc of an arc splash search ([`crate::SplashShape::Arc`]), for its look (B-257):
+/// the search reaches only the sector of half-angle `half_angle_rad` either side of the attack's
+/// direction, with its apex at the search point.
+///
+/// Angles are radians in the ground plane, measured as the map's `atan2(y, x)` (Bevy's
+/// `atan2(z, x)`).
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArcView {
+    /// The direction from the struck point towards the attacker: the attack's direction turned
+    /// by a half turn, the convention of every impact's facing. The arc opens the other way.
+    pub facing_rad: f32,
+    /// Half the arc's width either side of the attack's direction, in `(0, π/2]`.
+    pub half_angle_rad: f32,
 }
 
 /// A persistent area on the ground (a point-anchored effect persistent that searches, such as a

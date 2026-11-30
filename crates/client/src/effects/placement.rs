@@ -16,6 +16,7 @@
 
 use super::binding::{resolve_value, BoundValues};
 use super::catalog::schema::{Binding, PlacementDef};
+use super::sector::Opening;
 use bevy::math::Vec3;
 
 /// D-12: the most instances one placement replicates.
@@ -249,6 +250,12 @@ fn place_across(
     }
 }
 
+/// The angle a draw `u` in `[0, 1)` of a disc or circle placement stands for under `bound`:
+/// spread over a bound frontal arc's opening (`super::sector`, B-257), or over the whole turn.
+fn spread(bound: &BoundValues, u: f32) -> f32 {
+    Opening::of(bound).map_or(std::f32::consts::TAU * u, |opening| opening.angle(u))
+}
+
 /// How many instances `placement` makes for an effect bound to `bound` on `line`.
 #[must_use]
 pub fn instance_count(
@@ -326,7 +333,7 @@ pub fn place(
         PlacementDef::Disc { radius, .. } => {
             let radius = resolve_value(radius, bound);
             let distance = radius * unit_float(hash3(seed, index, 0x0D15_C001)).sqrt();
-            let angle = std::f32::consts::TAU * unit_float(hash3(seed, index, 0x0A16_1E00));
+            let angle = spread(bound, unit_float(hash3(seed, index, 0x0A16_1E00)));
             Placed {
                 offset: Vec3::new(angle.cos() * distance, 0.0, angle.sin() * distance),
                 delay: 0.0,
@@ -353,7 +360,11 @@ pub fn place(
             let turn = start + (slot + jitter) * step;
             let distance =
                 radius * (1.0 + spread * (2.0 * unit_float(hash3(seed, index, 0x0C12_C1E2)) - 1.0));
-            let angle = std::f32::consts::TAU * turn;
+            // Over an arc's opening the turn wraps into it first; over the whole turn it is used
+            // as drawn, so a circle without an arc keeps its angles bit for bit.
+            let angle = Opening::of(bound).map_or(std::f32::consts::TAU * turn, |opening| {
+                opening.angle(turn.rem_euclid(1.0))
+            });
             Placed {
                 offset: Vec3::new(angle.cos() * distance, 0.0, angle.sin() * distance),
                 delay: 0.0,
@@ -443,6 +454,44 @@ mod tests {
             instance_count(&many, &bound, None),
             MAX_INSTANCES_PER_PLACEMENT
         );
+    }
+
+    #[test]
+    fn a_disc_and_a_circle_bound_to_a_frontal_arc_place_within_it_and_without_one_as_before() {
+        // The attacker lies along +x: the half disc opens along -x (B-257).
+        let arc = BoundValues::default()
+            .with(Binding::Facing, 0.0)
+            .with(Binding::SplashArc, std::f32::consts::FRAC_PI_2);
+        let facing_only = BoundValues::default().with(Binding::Facing, 0.0);
+        let disc = PlacementDef::Disc {
+            count: 32,
+            radius: constant(2.0),
+        };
+        let circle = PlacementDef::Circle {
+            count: 12,
+            radius: constant(2.0),
+            spread: 0.1,
+        };
+        for placement in [&disc, &circle] {
+            let mut behind = 0;
+            for index in 0..instance_count(placement, &arc, None) {
+                let placed = place(placement, index, 42, &arc, None);
+                assert!(
+                    placed.offset.x <= 1e-5,
+                    "{placement:?} {index} ahead of the arc: {:?}",
+                    placed.offset
+                );
+                assert!(placed.offset.length() <= 2.2 + 1e-5);
+                // Without an arc, a bound facing alone changes nothing, and the same instance
+                // falls on either side of the struck point.
+                let plain = place(placement, index, 42, &BoundValues::default(), None);
+                assert_eq!(plain, place(placement, index, 42, &facing_only, None));
+                if plain.offset.x > 0.0 {
+                    behind += 1;
+                }
+            }
+            assert!(behind > 0, "{placement:?}: the whole disc reaches behind");
+        }
     }
 
     #[test]

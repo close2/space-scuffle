@@ -2030,3 +2030,181 @@ Ultralisk analogue's splash look) on its golden size: (178, 227) recorded, (238,
   `effect_runtime_tests`, `decal_age_gpu_tests`, `decal_identity_gpu_tests` and `capture_path_gpu_tests`. No other
   golden binds the Ultralisk analogue's zones: `capture_path` takes the first splash subject by name (`acid_burst`),
   and the frame-budget stress reads only line splashes.
+
+### 19.7 The cleave drawn as its arc (B-257 fixed)
+
+Short-note fix (charter §6: a single-cause presentation bug; the decision note is in the commit message).
+
+- **What reaches the presentation.** `apply_splash` already had the attack's direction (`attack_direction`) for
+  `strike_area`; `emit_search_visuals` now takes it with the search points and an arc splash publishes it on its
+  `SplashVisual` as `arc: Some(ArcView { facing_rad, half_angle_rad })` (`splash_arc_view`, `combat_resolution.rs`):
+  the facing from the struck point back towards the attacker, the convention of every impact's `Facing`, and the
+  arc's half-angle. Circles, lines and an arc without a facing (direction zero, which reaches its whole disc) publish
+  `None`, which serializes to nothing, so their records keep their bytes. `CombatEventVisual` is presentation output
+  (`RenderSnapshot::combat_events`), never hashed: no checksum, golden replay or battle outcome moves, and no
+  simulation behaviour changes. `sim_core/tests/splash_arc_tests.rs` A-5 checks the event on the shipped path (facing
+  a half turn for an attacker to the west, half-angle 90° or 45°, `None` for a circle).
+- **How the client draws it.** The event wiring binds `Facing` and a new binding `SplashArc` (half-angle, radians).
+  `client::effects::sector` turns them into the effect's sector: apex at the anchor (the search point), the two
+  boundary rays, and a soft edge of 15 % of the reach (0.3 world units, about 12 px at the default zoom, narrower than
+  the smallest ground unit's radius). Every card, decal and particle card of the effect carries the sector in two new
+  16-byte rows of its instance record; `sector_fade` (`common.wgsl`) fades a fragment by its signed distance outside
+  the nearer boundary ray, taken where the eye's ray through it meets the apex's level, so a lifted camera-facing
+  card (the flash, the dust burst) is cut along the picture of the sector on the ground. Disc and circle placements
+  spread their instances over the opening and particle bursts throw their particles into it, so the dust keeps its
+  density in front instead of being drawn behind and masked. A record without a sector has every sector field zero
+  and the shaders skip the mask; placements and bursts without an arc draw exactly the angles they drew before.
+  No mask cuts a point light, so an arc's light stands ahead of the struck point by the soft edge's width
+  (`Sector::lead`): the first GPU run, with the light on the struck point, lit one pixel 0.37 world units behind it
+  at the impact frame (17–23 levels over the empty ground), which the sector check caught.
+- **Tests.** Units: `sector.rs` (sector and opening from the bindings, the soft mask, a narrow arc, written fields),
+  `placement.rs` (disc and circle within the arc; without one unchanged), `particles.rs` (a burst into an opening),
+  `binding.rs`, `instances.rs` (layouts). Integration: `effect_runtime_tests`
+  `an_arc_splash_draws_within_its_sector_and_a_circle_splash_all_round`, `snapshot_serialization` (the arc round
+  trip, an old splash reads `arc: None`), `splash_arc_tests` A-5. GPU: `effect_slice_gpu_tests` binds the arc for an
+  arc weapon's subject (the lab's attacker to the west) and adds the **sector** check: the footprint is measured on
+  the rays strictly inside the arc, the full-damage coverage on the disc's part inside it, and in the critical stills
+  and all 76 sequence frames no lit pixel's ground point lies farther outside the sector than its soft edge and 2 px.
+- **GPU runs.** `slice_effect_1` (`cleave_impact`) on radv (RX 580, the harness's own lock) and lavapipe:
+  footprint 94 % of the 35 rays strictly inside the arc within ±2 px of the reach (mean −5.98 px radv, −5.97 px
+  lavapipe, inside the declared bite; largest overshoot −0.49 px); sector 111 259 / 111 439 lit px inside it over 77
+  images and none beyond the soft edge (0.30 world units, 11.9 px); coverage 87 % / 86 % of the full-damage half disc
+  at peak; largest pop 1.66 / 1.65 levels; nothing lingering. Every other subject (`effect_slice_gpu_tests`, all 12
+  tests, radv) passes its goldens unchanged.
+- **Goldens re-recorded: `cleave_impact` only**, `crates/client/tests/data/effects/{radv,lavapipe}/cleave_impact_{0,1,2}.png`
+  (same 238 × 302 region; the full-disc stills are kept in `~/scratch/cleave-arc-visual/goldens-old/`). Looked at,
+  old against new, both drivers alike: at 0.08 of the lifetime the old still is one churned disc of radius 2 centred
+  on the struck point with the crack running through it; the new one is its right half only (the side away from the
+  attacker), cut along a soft straight edge through the struck point, the left half bare ground, with the dark clods
+  and the crack's frontal part inside the half disc. At 0.3 the old broad blot becomes a half blot of the same
+  density whose dust and clods all lie ahead. At 0.75 the old faint crack crossing the whole disc is reduced to its
+  short frontal piece.
+- **Other effects' bytes.** Re-recording every subject on both drivers changes no golden of a circle or line subject
+  but the two whose looks carry a `Distortion` layer (`flame_line`, `lance_sweep`): stills 0 and 1 differ from the
+  committed ones by exactly 1 level at 5–26 scattered pixels on lavapipe (radv alike), still 2 not at all; two
+  lavapipe runs of the new tree are byte-identical to each other. The distortion shader reads the same
+  `SpriteInstance` record, whose layout grew by the two sector rows, and samples the scene copy, so the difference is
+  rounding in the recompiled shader, not a change of look; those goldens pass at 100 % within and a mean of 0.000/255
+  and are not re-recorded. Every other golden (sprites, rings, decals, particles) is byte-identical.
+- **Contact sheets** regenerated as WP8c did, with the arc bound: `battle_capture --effect-lab cleave_impact --bind
+  SplashFull=2 --bind SplashMid=2 --bind SplashReach=2 --bind Facing=3.1415927 --bind SplashArc=1.5707964` (plus
+  `--repeat 4x0.6`), lavapipe, debug: `docs/evidence/effects/review/cleave_impact_{contact,sequence,repeat_contact,repeat_sequence}.png`
+  and their legends (which now list `Facing` and `SplashArc` when bound). Every cell shows the half disc opening
+  to the right of the struck point inside the red reference circle, on the bright and dark ground and at both zooms;
+  the flash is a half moon on its right; the four repeated hits pile their dust on the same front half and never
+  behind it.
+
+## 20. WP8d: the Mutalisk's glaive bounces (B-20)
+
+Branch `mutalisk-glaive`, on `main` at `d828222e` (checksum schema 68). Logs and scripts: `~/scratch/mutalisk-glaive/`.
+
+### 20.1 Research (SC2GameData `5444e12f13`, chain `core → liberty → swarm → void → voidmulti`)
+
+| Element | Value | Source |
+|---|---|---|
+| Weapon | `GlaiveWurm`: `TargetFilters Visible;Missile,Stasis,Dead,Hidden,Invulnerable`, `Range 3`, `Period 1.5246`, `DisplayEffect GlaiveWurmU1`; its effect is the weapon's id (`Effect ##id##`) | `liberty` WeaponData:395–410; `core` WeaponData:37 |
+| Launch | `CEffectLaunchMissile GlaiveWurm`, `ImpactEffect GlaiveWurmS1` | `liberty` EffectData:2185–2188 |
+| First impact | `CEffectSet GlaiveWurmS1`: `GlaiveWurmU1` (damage), then `GlaiveWurmE1` (search) | :2189–2193 |
+| Bounce search | `CEffectEnumArea GlaiveWurmE1` and `E2`: `SearchFilters Visible;Player,Ally,Neutral,Missile,Stasis,Dead,Hidden,Invulnerable`, `MaxCount 1`, `ExcludeArray Outer` and `Target`, `AreaArray Radius 3` launching `GlaiveWurmM2` (`M3`); no `TargetSorts`, no `SearchFlags` beyond the default `OffsetAreaByAngle`, so no `SameCliff` and no plane filter | :2194–2201, :2213–2220; `core` EffectData:71–76 |
+| Bounce launches | `GlaiveWurmM2` and `M3`: `ImpactEffect GlaiveWurmS2` and `GlaiveWurmU3`; validators `noMarkers` (`CValidatorUnitCompareMarkerCount`, failing as `AlreadyTargeted`) and `TargetNotChangeling` | :2202–2207, :2221–2226; `liberty` ValidatorData:1251–1253 |
+| Second impact | `CEffectSet GlaiveWurmS2`: `GlaiveWurmU2`, then `GlaiveWurmE2` | :2208–2212 |
+| Damage | `GlaiveWurmU1` 9, `U2` 3, `U3` 1, each a `DU_WEAP_MISSILE` (`ArmorReduction 1`, `Kind Ranged`), `Visibility Visible`; `swarm` sets only `Death Disintegrate` | `liberty` EffectData:2227–2241; `core` EffectData:121–133; `swarm` EffectData:207–215 |
+| Upgrades | per Flyer Attacks level: `GlaiveWurmU1` +1, `U2` +0.333, `U3` +0.111 | `liberty` UpgradeData:669–672 |
+| Bounce flight | `GlaiveWurmBounceMissile` (the `M2`/`M3` weapons' mover) inherits `GlaiveWurmMissile`: `MaxSpeed 18.75`, `Acceleration 3200` | `liberty` MoverData:126–148, UnitData:9271–9280 |
+| Later layers | no `GlaiveWurm` entry in `void`, `voidmulti` or `balancemulti` | grep of the five layers |
+
+**Reading.** The glaive is a chain of three missiles. Where the first lands it deals 9 to its target and searches a
+radius of 3 around the landing for one enemy (the `Player,Ally,Neutral` exclusions) that is seen, damageable and not
+the unit just struck (`Target`) nor the unit before it (`Outer`); the `noMarkers` validator on each bounce launch
+forbids a unit already marked by the glaive. A second missile flies there at the same 18.75 and deals 3, and its
+landing does the same once more for 1. The search has no cliff or plane filter, so a bounce reaches air and ground
+units on any level. There is no delay besides the flight: each launch runs in the impact's own effect tree. The
+plan's **verify** on the damages, the count, the radius, the filters and the delay is resolved.
+
+**Not sourced, decided.** (D-8d-1) The data leave the order of an unsorted `MaxCount 1` search unstated (no
+`TargetSorts`); the chain takes the nearest unit by edge distance, ties to the lowest id, as the effect engine's
+searches take the nearest (`SearchDef::max_count`). (D-8d-2) A unit is reached when its edge lies within the radius,
+the owner's rule for area searches (Q0063). (D-8d-3) The marker's reach beyond one chain (whether one Mutalisk's
+glaive skips a unit another's marked) is not modelled: a chain excludes the units it was aimed at, which the
+`ExcludeArray` entries alone give for a chain of three. Each is a minor detail under charter §8; an editor
+measurement could settle the first two. Liquipedia (the secondary source) answered 429 (rate limited) on
+2026-11-29 again, so there is no cross-check; the data stand alone, as the plan's method allows.
+
+### 20.2 The rule, latent (`e92c32d4`)
+
+- `WeaponSpec::bounce` (`BounceSpec`: search radius, 1 to `MAX_BOUNCE_STEPS` = 8 steps of damage and upgrade per
+  level), authored as `bounce: Some((search_radius, steps: [(damage, upgrade_per_level), …]))` and validated in
+  `catalog/bounce_validation.rs`: radius in (0, 16], steps nonnegative, and only on a missile weapon with a constant
+  speed and no area, impact spawn or launch channel.
+- `combat_resolution/bounce.rs`: where a chain missile lands (on its target's centre, or on the point it flew to
+  after losing its target), the next missile is launched at once from there, at the weapon's speed, aimed at the
+  nearest admitted enemy within the radius (edge distance; ties to the lowest id), never at a unit in the missile's
+  `ActiveProjectile::chain` nor at the attacker. Its strike is an ordinary weapon strike of a copy of the weapon whose
+  damage and upgrade are the step's, with no attribute bonus, structure strike, unit stat bonus (no source slug) or
+  weapon-hit effect: armour, shields, the attack reveal and the struck unit's retaliation against the Mutalisk apply
+  as to any strike.
+- **Presentation.** The bounce publishes an ordinary `ProjectileVisual` with the weapon's source, so the client draws
+  it with the weapon's own travel and impact looks (`spore_bolt`, `acid_hit`); its `StrikeEnds.attacker` is the unit
+  it bounces from, so `launch_from_shooter` starts it on that unit's bubble (a bounce from a bare point publishes no
+  ends and keeps its published start). No look is missing, so no bug row is opened.
+- **Tests.** `bounce_chain_tests.rs` G-1 (three units struck nearest first, 10 / 4 / 2, the farthest spared), G-2 (no
+  return to a struck unit), G-3 (the edge boundary at ±2⁻¹⁶), G-4 (allies and units outside the target flags
+  skipped), G-5 (armour applies), G-6 (a target dead in flight: the missile lands on its point and bounces from
+  there); `bounce_validation` unit tests (every rule refused at its field, a mode's weapon included); checksum
+  mutations of the weapon's chain and the missile's chain; the encoding test `a_bounce_chain_encodes_its_tag_radius_and_steps`.
+- **Red run** (the launch disabled): G-1 to G-6 failed; `~/scratch/mutalisk-glaive/red-rule.log`.
+- **Checksum schema 68 → 69** (provisional, the next free at merge): `WeaponSpec::bounce` after `strafe` and
+  `ActiveProjectile::chain` after `throw_draw`. C7's ratchet for `catalog.rs` 97 → 100.
+- **Latent proof** (`scripts/goldens2.sh` with `latent68.py`: a `git archive` copy of `e92c32d4`, schema 68, both
+  fields moved to `unhashed`, `main`'s fixtures and sandbox constant): both golden replays and the sandbox
+  (`7_512_840_770_502_345_976`) reproduce on native debug and release and `wasm32-wasip1` release and debug, **8 of
+  8**. The matrix of the latent tree (1,220 runs) is bit-identical to `main`'s.
+- **Re-record** at 69: both fixtures (every checkpoint, the encoding only) and the sandbox constant
+  `13_069_620_688_733_648_469`, 8 of 8 on the same four builds.
+
+### 20.3 The data (`ae2d99c0`) and the worlds it moves
+
+`sonic_bat`, both weapon blocks: `bounce: Some((search_radius: 3.0, steps: [(damage: 3.0, upgrade_per_level:
+0.333), (damage: 1.0, upgrade_per_level: 0.111)]))`. Matrix against `main` `d828222e` (`scripts/measure.sh`, one
+hold of the gate lock): **only battles 16b and 34 moved**. 16a (one marine) and 17 (one Void Ray) spawn no second
+enemy, so no glaive bounces; the plan's inventory listed them by unit. Expectation failures: 2 on the seeds of record
+(those of `main`), 27 over all seeds (25 on `main`; the two new ones are 16b's seeds 5 and 8). Battle 33 on 68 seeds is
+identical (67 / 1 / 0). Goldens and sandbox unchanged (no Mutalisk analogue in them).
+
+| Battle | Survivors blue – red (mean) | Seeds won blue / red | First difference (seed 1) |
+|---|---|---|---|
+| 16b `muta_vs_2_marines` | 0.00 – 1.00 → 0.10 – 0.90 | 0 / 20 → 2 / 18 | tick 4, the first bounce: the second marine takes 3 one tick after the first takes 9 |
+| 34 `20_hydras_vs_12_mutas` | 19.15 – 0 → 18.75 – 0 | 20 / 0 → 20 / 0 | tick 65 to 68 (by seed), the first bounces onto a second hydra |
+
+**16b, restated (AGENTS.md §8, stop rule D-4).** On `main` the marines won all 20 seeds, but seeds 5 and 8 were its
+two closest runs: the battle lasted 235 and 245 ticks and the last marine was left with 9 life, one glaive from death
+(every other seed ended by tick 215 with a marine at 18 or 27 after the Mutalisk's seventh or eighth glaive). With the
+bounce, each glaive also takes 3 from the second marine: on seeds 5 and 8 the Mutalisk kills both with its ninth glaive
+and survives with 0.2 and 6.3 life (end ticks 220 and 221); on every other seed the battle ends on the same tick as on
+`main` with the last marine at 3 or 12 life, 15 less. The first difference on every seed is the first bounce itself,
+the commit's one cause; the Mutalisk's movement and targeting are unchanged (the same number of glaives per seed on
+both trees). The winner over the battle's seeds does not change (the seeds of
+record and 18 of 20 keep the marines' win), so D-4's stop does not apply; the two single-seed flips are listed here and
+the claim is restated to "Two marines usually beat a mutalisk; on a close run its glaive's bounce to the second marine
+wins it". The expectation (`red (1, 999)`) holds on the seeds of record and is unchanged.
+
+**34** holds on every seed: 18 to 20 hydras survive (`blue (5, 999)`); the bounces cost the hydras up to two more
+units on some seeds and the battle ends within ±8 ticks of `main`'s.
+
+### 20.4 Throughput
+
+`scripts/cg.sh`: release bench binaries of `main` `d828222e` and `ae2d99c0`, the 64x64 400-unit row and the canyon
+row alone, `valgrind --tool=callgrind` instructions at 300 measured ticks less those at 0, over 300, in one hold of the
+gate lock.
+
+| Row | `main` (M instr/tick) | branch | Change |
+|---|---:|---:|---:|
+| 64x64, 400 | 54.683 | 54.577 | −0.19 % |
+| showcase_canyon 64x64, 400 | 80.646 | 80.560 | −0.11 % |
+
+The benchmark's armies fire no chain, so only the landing's `bounce.is_some()` test and the launch's chain check are
+new on their path; both changes are within code-layout noise.
+
+### 20.5 What WP8d leaves open
+
+- D-8d-1 to D-8d-3 (the search order, the edge reach, the marker across chains) are decisions, not sources.

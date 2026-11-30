@@ -185,11 +185,16 @@ use std::collections::BTreeMap;
 /// `2026-12-03-movement-work-on-solver` WP-I1, D-S1, D-S2, B-229). The number is provisional,
 /// the next free at merge (66 is diagonal walkability WP2's, on `main`).
 /// Schema 68 adds the splash shape's tag 2, `SplashShape::Arc`, and its half angle (plan
-/// `2026-11-05-sc2-deviation-fixes` `WP8c`, B-19), wherever a weapon's splash is hashed.
-/// Schema 69 adds each unit's polar-horizon lateral turn preference, `MovementMemory::side_pref`
+/// `2026-11-05-sc2-deviation-fixes` `WP8c`, B-19), wherever a weapon's splash is hashed. The number
+/// is provisional, the next free at merge.
+/// Schema 69 adds each weapon's bounce chain, `WeaponSpec::bounce` (an option tag, then its search
+/// radius and its steps), after `strafe`, and each missile's chain, `ActiveProjectile::chain` (a
+/// length prefix, then the ids), after `throw_draw` (plan `2026-11-05-sc2-deviation-fixes` `WP8d`,
+/// B-20). The number is provisional, the next free at merge.
+/// Schema 70 adds each unit's polar-horizon lateral turn preference, `MovementMemory::side_pref`
 /// (an `i16`), immediately after `side_left` (plan `2026-11-28-unified-crowd-horizon` §3,
-/// Amendment 6). The number is the next free at merge after `main`'s schema 68.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 69;
+/// Amendment 6, numbered 70 by Amendment 7 `WP13` on merging `main`'s schema 69).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 70;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

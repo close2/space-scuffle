@@ -160,7 +160,13 @@ pub enum Binding {
     FlightTime,
     /// The direction a hit came from, in radians in the ground plane (Bevy `atan2(z, x)`, the
     /// map's `atan2(y, x)`): from the struck point towards the attacker (WP11 round 3, A2-2).
+    /// A splash binds it only with a frontal arc ([`Binding::SplashArc`]).
     Facing,
+    /// Half the width of a splash's frontal arc, in radians either side of the direction
+    /// opposite [`Binding::Facing`] (away from the attacker); 0 for a splash that reaches its
+    /// whole disc. An effect bound to an arc is drawn only within that sector, its placements
+    /// spread over it and its particle bursts thrown into it (`effects::sector`, B-257).
+    SplashArc,
 }
 
 /// A size, radius or spacing: a binding times a scale.

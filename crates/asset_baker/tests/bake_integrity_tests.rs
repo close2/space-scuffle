@@ -382,29 +382,27 @@ fn b8_a_directory_merely_named_assets_is_allowed() {
 
 // --- Seam repair leaves other states alone (plan `2026-11-04-veo-seamless-loops.md`, WP2) ----
 
-/// The frames the bake kept for a 256 px centre crop before seam repair existed, rebuilt here
-/// from `FFmpeg`'s output with the filter and sampling of that bake: the literal crop filter, and
-/// `budget` frames spread from the first to the last.
-fn frames_as_baked_before_seam_repair(clip: &Path, budget: usize) -> Vec<image::RgbaImage> {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let status = Command::new("/usr/bin/ffmpeg")
-        .args(["-v", "error", "-y", "-i"])
-        .arg(clip)
-        .args(["-vf", "crop=min(iw\\,ih):min(iw\\,ih),scale=256:256,fps=15"])
-        .arg(dir.path().join("frame_%05d.png"))
-        .status()
-        .expect("ffmpeg runs");
-    assert!(status.success());
-    let mut paths: Vec<_> = std::fs::read_dir(dir.path())
-        .expect("frames")
-        .map(|entry| entry.expect("entry").path())
-        .collect();
-    paths.sort();
-    assert!(paths.len() > budget, "the fixture must be sampled");
-    (0..budget)
-        .map(|i| i * (paths.len() - 1) / (budget - 1))
-        .map(|index| image::open(&paths[index]).expect("frame").to_rgba8())
-        .collect()
+/// The frames a 256 px centre crop keeps without a seam repair: the bake's own decode
+/// ([`decode_framed_clip`](asset_baker::ffmpeg_importer::decode_framed_clip)), `budget` frames
+/// spread from the first to the last. Before the canonical decode (plan
+/// `2026-11-30-unit-matte-v2-and-glass-landing`, D-1) this was `FFmpeg`'s literal crop filter; the
+/// property tested is the same: a seam on one state leaves the others as an unrepaired bake.
+fn frames_as_baked_without_a_seam(clip: &Path, budget: usize) -> Vec<image::RgbaImage> {
+    let spec = asset_baker::FrameSpec {
+        size: 256,
+        fps: 15,
+        framing: asset_baker::BakeFraming::CenterCrop,
+    };
+    let framed = asset_baker::ffmpeg_importer::decode_framed_clip(
+        Path::new("/usr/bin/ffmpeg"),
+        clip,
+        spec,
+        budget,
+        "without a seam",
+    )
+    .expect("decode");
+    assert_eq!(framed.frames.len(), budget, "the fixture must be sampled");
+    framed.frames
 }
 
 fn strip_frames(strip: &image::RgbaImage, slice: &ActionSlice) -> Vec<image::RgbaImage> {
@@ -433,7 +431,7 @@ fn states_without_a_seam_bake_byte_for_byte_as_before() {
         framing: BakeFraming::CenterCrop,
     };
     // 16384 px / 256 px / 4 states: 16 frames each, sampled from the fixture's 60.
-    let before = frames_as_baked_before_seam_repair(&clip, 16);
+    let before = frames_as_baked_without_a_seam(&clip, 16);
     let seams = std::collections::BTreeMap::from([(
         AnimState::Idle,
         SeamRepair {
@@ -646,4 +644,52 @@ fn procedural_output_is_refused_under_an_effects_directory() {
         .expect("run baker");
     assert!(!output.status.success());
     assert!(!bundle.join("effects").exists(), "nothing may be written");
+}
+
+/// D-1 and stop rule S-1 (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`, WP-M3): for
+/// every shipped atlas whose record holds a canonical decode, a fresh decode of one of its
+/// clips on this host matches the recorded `decoded_sha256`; a mismatch names both decoders
+/// and is never re-baked over. Records from before the canonical decode (every record on
+/// `main` until WP-M4's re-bake) hold no decode: they are listed, never passed silently.
+#[test]
+fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
+    let textures = shipped_assets().join("textures");
+    let mut records: Vec<std::path::PathBuf> = std::fs::read_dir(&textures)
+        .expect("textures")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.to_string_lossy().ends_with(".provenance.ron"))
+        .collect();
+    records.sort();
+    assert!(
+        !records.is_empty(),
+        "the shipped bundle has provenance records"
+    );
+    let (mut verified, mut listed) = (Vec::new(), Vec::new());
+    for path in &records {
+        let record = asset_baker::provenance::MediaProvenance::load(path).expect("record loads");
+        let decoded = record
+            .states
+            .values()
+            .chain(record.morphs.values())
+            .find_map(|state| state.decode.as_ref().map(|decode| (state, decode)));
+        let Some((state, decode)) = decoded else {
+            listed.push(record.name.clone());
+            continue;
+        };
+        let clip = shipped_assets().join("videos").join(&state.clip);
+        asset_baker::canonical_decode::verify_decoded(
+            Path::new(asset_baker::clip_review::DEFAULT_FFMPEG_PATH),
+            &clip,
+            decode,
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", record.name));
+        verified.push(record.name.clone());
+    }
+    println!(
+        "S-1: {} atlas(es) re-decoded to their recorded hash; {} record(s) hold no canonical decode \
+         (baked before WP-M1), listed: {listed:?}",
+        verified.len(),
+        listed.len()
+    );
+    assert_eq!(verified.len() + listed.len(), records.len());
 }

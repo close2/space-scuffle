@@ -415,7 +415,7 @@ fn test_action_prompts_conformity() {
     let pulse_bot_idle = pulse_bot_idle.text;
     assert!(pulse_bot_idle.contains("Pulse Bot"));
     assert!(pulse_bot_idle.contains("Idle animation"));
-    assert!(pulse_bot_idle.contains("#0B101B"));
+    assert!(pulse_bot_idle.contains("#FF00AA"));
 
     let psi_grey_attack = build_action_prompt(&catalog(), &style(), "psi_grey", AnimState::Attack)
         .expect("catalog slug")
