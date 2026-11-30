@@ -35,10 +35,11 @@ use crate::flipbook_clock::{
     battle_uniform, displayed_action, elapsed_clock, scene_lanes, shown_stance, FlipbookPhase,
 };
 use crate::indicators::{
-    attach_bubble_indicators, IndicatorAssets, IndicatorPose, IndicatorWriter,
+    attach_bubble_indicators_with_looks, IndicatorAssets, IndicatorPose, IndicatorWriter,
     SelectionRingMaterial,
 };
 use crate::lab_ui::{LabState, LabTab};
+use crate::raised::RaisedLooks;
 use crate::selection::{HeroLineupIndex, SelectionState};
 use crate::CatalogResource;
 use bevy::app::AppExit;
@@ -719,6 +720,7 @@ type BattleBubbleData = (
     &'static mut Mesh3d,
     &'static MeshMaterial3d<BubbleDomeMaterial>,
     &'static mut FlipbookPhase,
+    &'static mut crate::raised::FootRippleState,
 );
 
 type LiveBattleQuery<'w, 's> = Query<'w, 's, BattleBubbleData, With<LiveBattleBubble>>;
@@ -751,6 +753,7 @@ type LiveBattleItem<'a> = (
     Mut<'a, Mesh3d>,
     &'a MeshMaterial3d<BubbleDomeMaterial>,
     Mut<'a, FlipbookPhase>,
+    Mut<'a, crate::raised::FootRippleState>,
 );
 
 /// Shared meshes and material stores a synchronizer needs to spawn or restyle a bubble.
@@ -761,6 +764,7 @@ type LiveBattleItem<'a> = (
 pub struct BubbleSceneAssets<'w> {
     shared_meshes: Res<'w, BubbleSharedMeshes>,
     indicator_assets: Res<'w, IndicatorAssets>,
+    raised_looks: Option<Res<'w, RaisedLooks>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
     bubble_materials: ResMut<'w, Assets<BubbleDomeMaterial>>,
     ring_materials: ResMut<'w, Assets<SelectionRingMaterial>>,
@@ -801,7 +805,7 @@ impl BubbleSceneAssets<'_> {
                 components,
             ))
             .id();
-        attach_bubble_indicators(
+        attach_bubble_indicators_with_looks(
             commands,
             entity,
             instance,
@@ -809,6 +813,7 @@ impl BubbleSceneAssets<'_> {
             &mut self.materials,
             &mut self.ring_materials,
             style,
+            self.raised_looks.as_deref(),
         );
         entity
     }
@@ -904,7 +909,7 @@ fn update_live_instance(
     frame: LiveBubbleFrame<'_>,
     assets: &mut BubbleSceneAssets<'_>,
 ) {
-    let (_, mut transform, mut bubble, mut mesh, material, mut phase) = item;
+    let (_, mut transform, mut bubble, mut mesh, material, mut phase, _) = item;
     phase.set_if_neq(frame.phase);
     sync_bubble_material(
         &mut assets.bubble_materials,
@@ -947,7 +952,11 @@ fn spawn_live_instance(
         &instance,
         material,
         frame.translation,
-        (marker, frame.phase),
+        (
+            marker,
+            frame.phase,
+            crate::raised::FootRippleState::default(),
+        ),
         style,
     )
 }
@@ -969,11 +978,12 @@ fn reuse_live_instance(
     frame: &LiveBubbleFrame<'_>,
     style: crate::player_presentation::PlayerStyle,
 ) {
-    let (entity, mut transform, mut bubble, mut mesh, material, mut phase) = item;
+    let (entity, mut transform, mut bubble, mut mesh, material, mut phase, mut ripple) = item;
     let instance = BubbleRenderInstance {
         selected: frame.selected,
         ..frame.instance.clone()
     };
+    ripple.reset();
     phase.set_if_neq(frame.phase);
     transform.set_if_neq(
         Transform::from_translation(frame.translation).with_scale(Vec3::splat(instance.radius)),
@@ -986,7 +996,7 @@ fn reuse_live_instance(
     if let Ok(children) = children.get(entity) {
         indicators.restyle(
             children,
-            &IndicatorPose::of(&instance, style),
+            &IndicatorPose::of(&instance, style, assets.raised_looks.as_deref()),
             &mut assets.materials,
             &mut assets.ring_materials,
         );
