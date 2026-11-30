@@ -598,7 +598,8 @@ Sizes are production lines plus test lines, estimated.
 | **WP-M1** | Canonical decode (D-1), tables and cube root, provenance `decoded_sha256`; matte not yet on | M (about 900 + 500 test lines) | `crates/asset_baker/src/{canonical_decode.rs (new), ffmpeg_importer.rs, framing.rs, provenance.rs, error.rs, lib.rs}`, `tests/{ffmpeg_tests.rs, framing_tests.rs, provenance_tests.rs}`, `crates/gate/suites.ron` | — | U-1, U-2, T-9 green. A scratch re-bake of three atlases is byte-identical across two runs. Its RGB differs from `main`'s atlases by a mean absolute error that is recorded, not asserted. Bake time is recorded. No PNG committed |
 | **WP-M2** | Matte v2 (D-2 to D-10), `MatteSpec`, refusals, provenance v3; branch plumbing from `6d5a8fca` and `8cec6eca` taken as §7 says | L (about 1,400 + 900 test lines) | `crates/asset_baker/src/{matte.rs (new, rewritten), ffmpeg_importer.rs, provenance.rs, main.rs, mode_cli.rs, error.rs}`, `assets/catalog/media_style.ron`, `tests/{matte_v2_tests.rs (new), provenance_tests.rs}` | WP-M1 | U-3 to U-7 and T-1 green. T-1 shows every review hard unit refused on today's clips. No PNG committed |
 | **WP-M3** | Reference matte (D-11), T-2 to T-8, `matte-sheet` CLI, size measurement (§8.3) | M (about 400 + 700 test lines) | `crates/asset_baker/src/{main.rs, matte_sheet.rs (new)}`, `tests/common/reference_matte.rs (new)`, `tests/{bake_integrity_tests.rs, matte_v2_tests.rs}`, `crates/gate/suites.ron` | WP-M2 | Tests compile and run. On today's atlases (all opaque, `per_clip` unchanged) they are skipped by data: a state that is not `Keyed` is listed, never silently passed. Proven on any owner-regenerated clip already available, or on the synthetic fixture. Sheet written to scratch |
-| **WP-M4** | The re-bake: the owner's new clips installed by the hand-in process, `rebake` of every changed atlas, contact sheet, owner approval, one PNG commit; `pulse_bot`'s `duration_ms` change (F-14) recorded | data (about 200 MB of PNG, measured before commit) | `assets/videos/*`, `assets/textures/*.{png,flipbook.ron,provenance.ron}`, `docs/evidence/2026-11-30-unit-matte-v2.md` (new) | WP-M3, the owner's videos | Every unit atlas `Keyed` or listed `Opaque`; T-1 to T-10 green; owner approved the sheet; S-5 respected |
+| **WP-M2b** | Edge refinement (Amendment 2): rim foreground fit, alpha from the fit, donor-limited despill, unmixing in encoded sRGB; `MATTE_ALGORITHM_VERSION` 3 | M (about 450 + 650 test lines) | `crates/asset_baker/src/matte/{rim.rs (new), refine.rs, spec.rs}`, `matte.rs`, `matte_check.rs`, `matte_sheet.rs`, `assets/catalog/media_style.ron`, `tests/matte_v2_tests.rs`, `docs/evidence/2026-11-30-unit-matte-v2.md` | WP-M3 | Amendment 2's U-3 (encoded mixes), U-8 to U-10, E-1 to E-4 and T-11 green, red first against version 2; T-2 to T-8 green on WP-M3's fixture with T-5 below 0.0078; no PNG committed |
+| **WP-M4** | The re-bake: the owner's new clips installed by the hand-in process, `rebake` of every changed atlas, contact sheet, owner approval, one PNG commit; `pulse_bot`'s `duration_ms` change (F-14) recorded | data (about 200 MB of PNG, measured before commit) | `assets/videos/*`, `assets/textures/*.{png,flipbook.ron,provenance.ron}`, `docs/evidence/2026-11-30-unit-matte-v2.md` (new) | WP-M2b, the owner's videos | Every unit atlas `Keyed` or listed `Opaque`; T-1 to T-10 green; owner approved the sheet; S-5 respected |
 | **WP-G1** | Step (c): `4041b2e8` (fixed), `e0beb95f`, G-6, T-10; the plan file `2026-11-28-natural-soap-film-glass.md` landed with its README row | M (about 3,300 lines carried; 400 new) | `assets/shaders/bubble_dome.wgsl`, `crates/client/src/bubble_shader.rs`, `assets/catalog/bubble_optics.ron`, `crates/client/tests/{soap_film_gpu_tests.rs, …}`, smog goldens (re-recorded once, offsets pinned, as the branch's D-9), `docs/evidence/…` | WP-M4 | `cargo gate package` green; radv captures of scenario 200 at distances 22 and 9 show opaque units in clear glass, judged by the owner; frame time p50 within +0.5 ms of `main` under the gate lock |
 | **WP-G2** | Shadow per the owner's answer (§11) | S (0 to 950 lines) | `crates/client/src/{bubble_shader.rs, scene_controller.rs}`, decal shader | WP-G1, answer | Per the answer; with the default, no change |
 | **WP-P** | Step (d): pillar rendering rewritten (F-6) | M to L | `crates/client/src/raised/pillar.rs`, `scene_controller.rs`, `assets/shaders/mist_pillar.wgsl`, tests | WP-R, WP-G1, a raised unit with media | Children exist only for raised archetypes (an entity-count test over a 400-unit battle); pillar visible at battle zoom (owner capture); 12-raised-unit budget ≤ 1.5 ms measured |
@@ -778,6 +779,286 @@ that. Neither `α` nor `F` is recoverable for any colour R-4 admits, so U-3 as w
   shows magenta fringes the owner rejects, that refinement becomes a work package before WP-M4 commits atlases.
 - WP-M2's other recorded decisions (measurement at the bake's scale, despill scale after unmixing, R-4 counting
   forced-opaque key pixels, the spec hash excluding `per_clip`) are accepted as built.
+
+## Amendment 2 (orchestrator, 2026-11-30): edge refinement before the re-bake (WP-M2b)
+
+**Decision.** Amendment 1 left the edge to the owner's WP-M4 sheet. WP-M3's synthetic sheet
+(`~/scratch/matte-wp-m3/synthetic/sheet/pulse_bot.png`) already shows the cost: a one-pixel rose-magenta rim around
+every silhouette and hole, over the ground, over black and over the checkerboard. The orchestrator does not send a
+sheet with a visible defect to the owner. A new package, **WP-M2b**, comes after WP-M3 and before WP-M4. It replaces
+D-7's handling of the edge band and turns §13's "closed-form or Bayesian refinement" into the simpler method below.
+The method is a single-pass estimate, not the deferred solver. §13's solver stays deferred for what this method
+cannot reach (A2.6).
+
+### A2.1 Why the rim is magenta (three causes, measured or derived)
+
+1. **Opaque mixed pixels are never unmixed.** The ramp maps distance to alpha (D-5), and D-6 makes every pixel at
+   `d ≥ t₁` opaque. A grey edge pixel (`|F − K|` ≈ 0.35) that is only 20 % unit already lies past `t₁` ≈ 0.06. So
+   the one-pixel transition layer, which the 2.5× area downscale and 4:2:0 chroma create, is stored as an opaque
+   mix of unit and key.
+2. **The despill skips these pixels.** The scale `clamp(1 − d / separation_min, 0, 1)` is 0 for every pixel at
+   least 0.09 from the key, which includes these mixes. The scale protects genuine red parts by distance alone, and
+   distance cannot tell a red part from a grey part tinted by the key.
+3. **The unmixing space does not match the mixing space.** The canonical decode's area scaler (D-1) averages
+   **encoded** sRGB bytes, and 4:2:0 chroma is averaged in encoded Y′CbCr, a linear transform of encoded R′G′B′. So
+   every mix the bake itself creates is linear in encoded values. D-7 unmixes in linear light. Worked example: grey
+   `#808080` at α = 0.5 over `#FF00AA`, mixed in encoded values, then unmixed in linear RGB with the **true** α,
+   returns `(62, 90, 123)`, a violet-blue and not grey. Ramp pixels that are unmixed still carry a key-ward error.
+
+The visible fringe is cause 1 with cause 2. Cause 3 adds a tint to the ramp pixels. A local foreground estimate
+fixes 1 and 2, and changing the unmixing space fixes 3.
+
+### A2.2 Survey: edge colour in production keyers
+
+| Approach | How it treats the edge | Fit here |
+|---|---|---|
+| **Known-backdrop compositing equation** (Smith and Blinn 1996, "Blue Screen Matting", SIGGRAPH) | `C = αF + (1 − α)B` gives 3 equations in 4 unknowns per pixel, even with `B` known, so a prior on `F` is needed | This is the model. Our `B = K` is measured per clip (D-3), so only a prior on `F` is missing |
+| **Bayesian matting** (Chuang, Curless, Salesin and Szeliski 2001, CVPR) | Local Gaussian colour clusters for F and B, solved iteratively per pixel | Iterative in floats, with clusters from a summation order: rejected for D-1 and D-10 |
+| **Closed-form matting and its foreground reconstruction** (Levin, Lischinski and Weiss 2008, IEEE PAMI) | α from a sparse matting Laplacian; F and B then from a smoothness-regularised least-squares solve | A large sparse float solve per frame whose result depends on the solver's order: stays deferred (§13) |
+| **Fast multi-level foreground estimation** (Germer, Uelwer, Conrad and Harmeling 2020, ICPR; `pymatting`) | Given α, F is found by a coarse-to-fine iterative smoothing solve | Needs α given, and ours is the biased ramp. Iterative in floats. Rejected |
+| **Sample selection from known regions** (Wang and Cohen 2007, "Optimized Color Sampling for Robust Matting", CVPR; Gastal and Oliveira 2010, "Shared Sampling for Real-Time Alpha Matting", Eurographics) | For candidate F (and B) samples from nearby known regions: `α = (C − B)·(F − B) / ‖F − B‖²`. Keep the sample with the smallest chromatic distortion `‖C − (αF + (1 − α)B)‖` | **Adopted, simplified.** Our B is known exactly, so only F is sampled. One projection per candidate, in integers, with no iteration |
+| **"Nearest opaque interior colour"** (edge extension: Nuke's IBK stack `IBKColour` and `EdgeExtend`, Photoshop's *Decontaminate Colors*) | Pushes interior colours outward over the edge and uses them as the edge's F | The zero-order form of the above. It is wrong across colour boundaries, so the best-fit selection replaces "nearest" |
+| **Classic despill limiters** (Vlahos colour-difference patents, e.g. US 4,344,085, 1982; Brinkmann, *The Art and Science of Digital Compositing*, 2nd ed., 2008, spill suppression) | Clamp the key channel by the others: `G′ = min(G, max(R, B))` or `min(G, (R + B)/2)` for green, `B′ = min(B, G)` for blue. For a red-blue key like ours the analogue limits `min(R, B)` by G | Global: it would also clamp a genuine red or violet part (D-7). **Adopted in local form:** the key-ward chroma of an edge pixel is clamped to that of its **own sampled foreground** (Keylight's "screen replace" idea), so a red part is limited by red |
+
+**Choice.** Sample selection with a known backdrop. Candidates are nearby opaque interior pixels, "donors". Alpha is
+the exact integer projection onto the donor-key line, and the fit is accepted when it explains the observed colour
+within the clip's noise plus one JND. After that, F is unmixed in encoded values, and the despill clamps the
+key-ward chroma to the donor's. Everything is integer arithmetic, or the exact `f32` operations and tables of D-1.
+Nothing iterates, so the result is bit-identical on every host. The cost is about 169 candidates per rim pixel at
+bake time only.
+
+### A2.3 Definitions (per frame, after D-6)
+
+D-4 to D-6 run unchanged and give the **D-6 alpha** `α₆` and the classes. Distances are Chebyshev (8-connected), as
+`grid::reach` measures them.
+
+- **Edge set** `E = {p : α₆(p) < 255}`: the ramp pixels of the background and the holes, transparent or not.
+  Unit and forced-opaque pixels have `α₆ = 255` and are never in `E`.
+- **Depth** `δ(p)`: the Chebyshev distance from `p` to `E`, capped at `foreground_radius_px + 1`. Pixels of `E`
+  have depth 0.
+- **Rim** `R = {p : α₆(p) > 0 and δ(p) ≤ despill_band_px}`. This is exactly D-7's despill band, plus the ramp
+  pixels themselves. It contains every pixel with `0 < α₆ < 255` and the opaque pixels up to `despill_band_px`
+  deep. Nothing outside `R` changes: pixels deeper than `despill_band_px` keep their bytes exactly, as today.
+- **Donors** `D = {q : class Unit, δ(q) ≥ 2, d(q) ≥ separation_min}`. These are opaque unit pixels that do not
+  touch `E` (the layer at depth 1 is the mixed fringe WP-M3 saw) and that are clearly separated from the key (R-4's
+  premise). Donors are read from the **observed** frame, before any change.
+- **Candidates of** `p`: the donors inside the `(2·foreground_radius_px + 1)²` window centred on `p`.
+
+### A2.4 The fit (integer, per rim pixel)
+
+The pixel's observed encoded colour is `C`, a donor's is `Q`, and the clip's measured key in encoded bytes is
+`K₈ = srgb_from_oklab(K)`, quantised once per clip. With integer vectors `w = C − K₈` and `v = Q − K₈` (each
+component in −255 to 255):
+
+- `vv = v·v`, `wv = w·v` and `ww = w·w` in `i64`. `vv > 0` always, since `d(Q) ≥ separation_min`.
+- **Alpha:** `a = clamp(wv, 0, vv)` and `α_fit = ⌊(510·a + vv) / (2·vv)⌋`, which is `round(255·a/vv)` in exact
+  integers.
+- **Distortion:** the residual `‖w − (a/vv)·v‖²` times `vv`, that is `ww·vv − a·(2·wv − a)`. It is exact in `i64`,
+  and all values stay below 2⁴¹. Candidates are compared by this distortion divided by `vv`, cross-multiplied in
+  `i128`, so the comparison is exact.
+- **Acceptance:** the fitted mix `M = K₈ + round(α_fit·v/255)`, per channel in integers, is converted to OKLab with
+  the D-1 tables. The candidate is **acceptable** when `|OKLab(C) − OKLab(M)| ≤ t₀ + rim_fit_margin`, that is,
+  when the two-colour model explains the observed pixel within the clip's own noise floor plus one JND.
+- **Selection:** among acceptable candidates, take the one with the **largest depth** (purest), then the smallest
+  distortion, then the smallest Chebyshev distance to `p`, then the lowest scan index. Each key is an integer or an
+  exact rational, so the order is total and host-independent. Preferring depth means a soft clip's tinted pixels at
+  depth 2 explain themselves only when no deeper donor explains them better.
+- **Snap to the noise floor:** with `s = t₀ / d(Q)`, an exact `f32` division, `α_fit ≥ 255·(1 − s)` becomes 255
+  and `α_fit ≤ 255·s` becomes 0. A mix fraction whose displacement along the donor-key line is within the clip's
+  noise cannot be told from a pure pixel. So a rim pixel whose colour equals its donor's is always 255, which is the
+  F-1 guarantee at the rim (U-9). The snap uses only the measured `t₀` and adds no constant.
+
+### A2.5 Alpha, colour and despill of a rim pixel
+
+Each rim pixel falls into exactly one of three cases. Each case is counted per frame, and the counts go to the
+contact-sheet summary and `matte_check`'s output.
+
+| Case | Alpha stored | Colour F stored (encoded, then despilled) |
+|---|---|---|
+| **Fitted:** an acceptable candidate exists | `α = min(α₆, α_fit)` | `F = clamp(K₈ + round((C − K₈)·255/α))` per channel; `F = C` at `α = 255`; nothing at `α = 0` (padding writes it) |
+| **Unfitted:** candidates exist, none acceptable (three-colour junctions, 4:2:0 chroma at a colour boundary) | `α₆`, unchanged | the same encoded unmix with `α₆` |
+| **No donor:** no candidate in the window (parts thinner than about 3 px at bake scale, wide translucent smoke or glow) | `α₆`, unchanged | the same encoded unmix with `α₆` |
+
+**Despill (replaces D-7's distance scale in the rim).** With `û` the key's OKLab chroma direction (D-7) and
+`κ(X) = (a_X, b_X)·û` the **key-ward chroma** of a colour:
+
+- **Fitted and unfitted pixels:** the limit is `λ = max(0, κ(Q*))`. For a fitted pixel `Q*` is its selected
+  donor. For an unfitted one it is the candidate with the smallest distortion, chosen by the same order without
+  acceptance. When `κ(F) > λ`, the excess `(κ(F) − λ)·û` is subtracted from F's chroma in OKLab, and the result is
+  converted back with `srgb_from_oklab`. There is **no distance scale**: a rim pixel is never more key-ward than
+  the foreground it was sampled from, however far it lies from the key. A red part's rim is limited by red, so it
+  keeps its red (D-7). A grey part's rim is limited by grey, so the magenta goes.
+- **No-donor pixels:** D-7 as built in WP-M2, with the scale `clamp(1 − d(F) / separation_min, 0, 1)` on the
+  unmixed colour. Without a foreground sample, nothing can tell spill from a red thin part, so the WP-M2 behaviour,
+  which does not grey, stays. These pixels are counted, and §13 keeps the solver for them.
+- Pixels outside `R` are never despilled. Donors deeper than the band keep their bytes, including any magenta
+  light reflection on them (K-2 stays a prompt rule).
+
+**Unmixing moves to encoded values everywhere.** The only unmixing left is the encoded one in the table above, since
+every pixel with `0 < α₆ < 255` lies in `R`. `refine::unmix`'s linear form is removed. The game still composites the
+stored straight `(α, F)` in linear light. That is correct, because `α` is coverage and `F` a colour, whatever space
+the clip mixed them in. Only the **inverse** model has to match how `C` was formed (cause 3).
+
+**Coverage.** R-5 still judges `α₆`, the rule's definition. The recorded `coverage_permille` counts the **stored**
+opaque pixels after refinement, so WP-M3's check, that the atlas's opaque share equals the record, stays true.
+
+### A2.6 D-6, T-2 to T-8 and U-3: what still holds
+
+**D-6 is kept, and its scope is stated.** D-6 forbids *topology* (connectivity, darkness, position) from removing
+opacity. That rule fixed F-1, where background was carried deep into the unit. Refinement adds no topology rule. It
+may **lower** α only:
+
+- on rim pixels, at most `despill_band_px` deep;
+- where a donor of at least depth 2 is nearby;
+- where the two-colour model with that donor explains the observed colour within `t₀ + rim_fit_margin`.
+
+It never raises α (`min(α₆, α_fit)`), and it never touches a pixel deeper than `despill_band_px`. A pixel whose
+colour equals its donor's snaps to 255 (A2.4), so a dark plate touching the edge keeps every pixel (U-9). D-6's
+bullet "a pixel with `d ≥ t₁` is opaque, always" therefore now reads: "... opaque, always, **outside the rim**; on
+the rim it is opaque unless an accepted foreground fit (Amendment 2) shows it is a mix with the key".
+
+**Tests restated, not loosened.** Each change below follows from the definition above, not from a test result.
+
+- **T-4, first part, now reads:** every pixel with `d ≥ t₁` farther than `despill_band_px` from every pixel with
+  `d < t₁` is opaque. This is sound: `α₆ < 255` implies `d < t₁`, so such a pixel is outside `R`. The second part
+  (every reference-interior pixel with L < 0.35 is opaque) is unchanged, so the F-1 guard on real data stays.
+- **T-3 now reads:** the same check inside the reference silhouette **eroded by 1 px**. A pixel about half covered
+  lies on both sides of 128 between two correct mattes. A refined straight edge whose coverage is near one half
+  would otherwise be a long 4-connected run of "holes". The `shock_golem` torso hole (30 × 30 in WP-M3's tamper test)
+  is still caught.
+- **T-2, T-5 (minimum), T-6 and T-8:** unchanged. The reference interior is eroded by 2 px and lies deeper than the
+  rim's lowered pixels whenever the matte's α = 0 boundary lies outside the reference's half-alpha boundary, which
+  holds because `t₀` is far below a half mix. Stop rule S-11 covers the other case.
+- **T-5 (mean):** unchanged bound. Refined edges are close to true coverage, which is what the binarised reference
+  approximates, so the margin should grow. WP-M2b asserts strictly below WP-M3's 0.0078 on WP-M3's fixture and
+  records the value.
+- **T-7:** unchanged. A fitted alpha moves by `n / d(Q) ≤ n / separation_min` per noise step of colour, which is
+  less than the ramp's `n / (t₁ − t₀)`, since `separation_min` (0.09) > `soft_width` (0.05). Donor changes from a
+  moving edge come with colour changes of the pixel itself, which T-7 excludes. If T-7 fails anyway, S-11 applies.
+- **U-3 (Amendment 1's form):** clauses (1) to (3) are unchanged. In clause (4) and in the construction of the
+  straight mixes, the mix and the composite are taken **in encoded sRGB values**, the space the decode mixes in
+  (A2.1, cause 3). Clause (4) holds before the despill, and for a straight two-colour mix the despill removes
+  nothing, because F equals the donor colour and has no excess over it.
+
+**What Amendment 1's "exact recovery stays deferred" now means.** Exact recovery, within quantisation, is delivered
+by WP-M2b for every **fitted** rim pixel (U-8). It stays deferred, as §13's closed-form or Bayesian refinement, for:
+
+- **no-donor** pixels: thin parts and wide translucent effects;
+- **unfitted** pixels: three-colour junctions. These keep `α₆` with the donor-limited despill, so their colour is
+  clean, but their alpha keeps up to one ramp width of excess.
+
+§13's bullet stands for those cases, and its trigger is now the counts of A2.5 on the WP-M4 sheet.
+
+### A2.7 Data, hash and provenance
+
+Two fields join D-2's `matte` block. Both are global, validated and hashed; neither is fitted to a clip.
+
+```ron
+    foreground_radius_px: 6,   // donor search window radius around a rim pixel (Amendment 2)
+    rim_fit_margin: 0.02,      // OKLab: a fit is accepted within t₀ plus this (one JND)
+```
+
+- **`foreground_radius_px: 6`.** A donor lies at depth 2 or more, and the rim reaches depth `despill_band_px` (3).
+  Twice the band lets every rim pixel on a straight or convex edge, including a ramp pixel at depth 0, see at
+  least five rows of donors (depths 2 to 6) on its own side. It is a geometric consequence of the band width, chosen
+  before any measurement. `validate` refuses `foreground_radius_px ≤ despill_band_px` or above 16
+  (`MatteError::SpecOutOfRange`; a new variant only if the ordering needs its own message, as
+  `SpecCoverageOrder` does).
+- **`rim_fit_margin: 0.02`.** One JND in OKLab (§3.1). The fit's residual is the colour the model fails to explain.
+  Above the clip's own noise `t₀`, a residual below one JND cannot be seen. `validate` requires `0 < rim_fit_margin
+  < separation_min`.
+- **`MATTE_ALGORITHM_VERSION` 2 → 3**, and `HashedSpec` gains both fields. Every keyed `spec_sha256` changes. No
+  committed record is keyed (WP-M3's survey: 0 keyed states), so no file in the repository changes. A scratch atlas
+  baked by version 2 is re-baked by `rebake --changed-only` (D-10).
+- **Provenance:** format 3 unchanged, with no new field. The A2.5 counts are diagnostics in the contact sheet and
+  `matte_check`, not records.
+- S-3 extends to both new fields. They change only by amendment, citing a physical measurement.
+
+### A2.8 Tests (red first)
+
+The tests are written first and run against algorithm version 2, and their failing values are recorded in the
+evidence before the implementation starts. The commit that lands carries tests and implementation together.
+
+**The edge fixture (new, synthetic, never under `assets/`).** It is a static 1280×720 frame on the house key, read
+from the shipped style as WP-M3 reads it, with hard (binary) edges. It holds:
+
+- the shaded grey body with a hole;
+- the dark plate on the silhouette edge (F-1);
+- a red part `(200, 40, 30)` and a violet part `(143, 0, 255)` that both **cross** the silhouette edge (WP-M3's red
+  disc is interior);
+- a 5-source-pixel (2 px at bake scale) grey antenna, the no-donor case.
+
+Its **ground truth at bake scale** is known exactly. The coverage mask (255 unit, 0 key) and the premultiplied
+encoded colour are run through `canonical_decode::area_scale::AreaScaler` with the bake's decode geometry (1280×720 to
+512×288). That gives `α_t` and `F_t = scaled(mask·colour) / α_t`. It is built through two paths:
+
+- **library:** `AreaScaler` output fed to `matte::key_clip` directly, with no codec, so every edge is an exact
+  encoded-space two-colour mix;
+- **bake:** the frame repeated as a lossless 4:2:0 H.264 clip (WP-M3's `encode_clip`) through `bake-unit-videos` at
+  512 px, carrying real 4:2:0 chroma. A static clip makes the seam repair the identity (**verify**: blending
+  identical frames returns them byte for byte; if not, the truth is taken from frame 0 and the test reads frame 0).
+
+**Unit tests (`matte/rim.rs`, `matte.rs`):**
+
+- **U-3:** Amendment 1's form with encoded mixes (A2.6).
+- **U-8 exact recovery at the rim:** a frame with an interior of foreground F, a one-pixel rim of the encoded mix
+  `αF + (1 − α)K` and the key beyond. It uses U-3's seven foregrounds and 21 fractions. Every rim pixel is fitted.
+  Above the snap, `|α − α_true| ≤ 1` step and F is within 2/255 per channel. Below the snap, α = 0. Above `1 − s`,
+  α = 255.
+- **U-9 refinement never removes a pixel that is its own foreground:** U-4's dark plate and a grey box. Every pixel
+  equal to a donor colour is 255. No pixel deeper than `despill_band_px` changes a byte. No pixel's α exceeds `α₆`.
+- **U-10 integer fit and order:** hand-computed `α_fit` and distortion for three triples. A tie broken by depth, then
+  distortion, then distance, then scan index. The alpha, distortion and order keys use no float (only the acceptance and the snap
+  do, with D-1's exact operations), pinned by a grep test in the style of U-2.
+- **Spec:** both fields validated (each refusal), `HashedSpec` changes with each field and with the version.
+
+**Integration tests (`matte_v2_tests.rs`, `Slow`, selected as today):**
+
+- **E-1 rim chroma bound (library and bake paths).** For every visible rim pixel with `α_t > 0`:
+  `κ(F_stored) ≤ κ(F_t) + 0.01` (half a JND, which also covers one 8-bit quantisation step of the despilled
+  colour). Version 2 fails this on the fringe. The largest excess is recorded.
+- **E-2 composite against the ground truth.** Composite the stored `(α, F)` and the truth `(α_t, F_t)` in linear
+  light, as the game does, over the sheet's ground colour and over black. The per-pixel OKLab difference over the
+  rim band of the truth (pixels within `despill_band_px + 1` of a truth pixel with `α_t < 255`) has mean ≤ 0.01 and 99th percentile ≤ 0.04 (two JND). The ten worst pixels are printed. On the library
+  path the 99th percentile must also be ≤ `t₀ + rim_fit_margin`, since every edge there is an exact two-colour mix.
+  Version 2's value is recorded first and expected far above both bounds (the fringe).
+- **E-3 genuine red and violet are not greyed (D-7).** For rim pixels of the red and violet parts with
+  `α_t ≥ 0.5`: `κ(F_stored) ≥ κ(F_t) − 0.02`, and the OKLab chroma magnitude is at least 0.9 of the truth's.
+- **E-4 the cases are counted and the no-donor case is confined.** On the bake path, no-donor pixels lie only within
+  `foreground_radius_px` of the antenna, and fitted pixels are at least 90 % of the rim pixels away from the antenna
+  and the plate junction. All three counts are printed and recorded in the evidence.
+- **T-2 to T-8 (WP-M3's fixture and tamper cases):** green with T-3 and T-4 as restated (A2.6). T-5's worst mean
+  error is strictly below 0.0078, and the value is recorded. Every tamper case is still caught.
+- **T-11 rim chroma on every keyed atlas (`matte_check`, new, runs wherever T-2 runs).** Every visible pixel within
+  `despill_band_px` of a stored α = 0 pixel has `κ ≤ λ_ref + 0.01`. `λ_ref` is the largest `κ` among the stored
+  colours of reference-interior pixels within `foreground_radius_px`. A pixel with no reference-interior pixel in
+  that window is not bounded by T-11. It is E-4's no-donor case, and it is counted and printed. This is the reference-side witness of E-1 for real clips, where no truth exists. With today's 0 keyed
+  states it runs on the synthetic fixtures only, and on the owner's clips in WP-M4.
+- **The contact sheet:** the summary adds per keyed state the counts fitted, unfitted and no-donor, and the T-11
+  worst excess. The WP-M2b evidence carries before and after sheets of both fixtures, tile for tile.
+
+### A2.9 Work package, order and stop rules
+
+- **Order:** WP-M1 → WP-M2 → WP-M3 → **WP-M2b** → WP-M4. WP-M2b starts from `main` after WP-M3 merges, in worktree
+  `matte-wp-m2b` with `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/matte-wp-m2b`. Fixture bakes and sheets go
+  to `~/scratch/matte-wp-m2b/`.
+- **Files and size:** §9's row. Expect about 450 production lines and 650 test lines. `matte/rim.rs` holds A2.3 and
+  A2.4, and `refine.rs` keeps padding and calls the rim. Every function stays within 100 lines, and the window
+  search carries a `PERFORMANCE RATIONALE` only if it departs from the plain loop over candidates.
+- **Hand-back:** `cargo gate quick` plus `matte_v2_tests` and the `asset_baker` unit tests. The verifier runs
+  `cargo gate package`. No PNG, record, clip or simulation file changes.
+- **S-9 Red first.** If E-1 or E-2 does not fail on version 2, the fixture does not show the fringe: stop and report.
+  A test that cannot go red proves nothing.
+- **S-10 No tuning.** If E-1 to E-4 or T-2 to T-8 fail with the method as specified, report the numbers and the
+  sheet. Do not change `foreground_radius_px`, `rim_fit_margin`, the donor depth 2, the snap or a test bound to make
+  it pass. The orchestrator decides by amendment.
+- **S-11 D-6 at the rim.** If T-2, T-4 (second part), T-5 (minimum) or T-7 fails on either fixture because a rim
+  pixel was lowered, stop. That is the F-1 risk, which this amendment argues cannot occur.
+- **S-12 (WP-M4).** If more than 5 % of an owner clip's rim pixels are no-donor or unfitted, the matte does not
+  refuse (D-9's rules are unchanged). The orchestrator takes those sheet rows to the owner together with §13's
+  deferred solver as the remedy.
+- No bug number (no keyed atlas exists on `main`, so nothing shipped is wrong) and no owner question is needed: the
+  method changes no owner decision, and the WP-M4 sheet is still the owner's review.
 
 ## As built
 
