@@ -483,9 +483,10 @@
 // Amendment 6 list (3cc363b0) at every checkpoint, so neither `main`'s funnel changes (B-255, B-259) nor its bounce
 // chains move a body here under `Horizon`. Proved on native debug and release and wasm32-wasip1 release and debug.
 // Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP14 (schema 70 gains
-// `MovementMemory::spilled_from`). Every checkpoint changed through the encoding only: with `spilled_from` unhashed
-// this fixture reproduces the WP13 list at every checkpoint (no unit of this script spills or is re-targeted by
-// D-H7a, D-H7b or D-H7e). Proved on native debug and release and wasm32-wasip1 release and debug.
+// `MovementMemory::left_target`, an option tag per unit, set from checkpoint 14 by a re-pick it remembers). Every
+// checkpoint changed through the encoding only: with `left_target` unhashed this fixture reproduces the WP13 list at
+// every checkpoint, so D-H7a, D-H7b and D-H7e move no body of this script. Proved on native debug and release and
+// wasm32-wasip1 release and debug.
 (
     checksum_schema: 70,
     seed: 0x0DE5_0F_0D3125,
@@ -523,29 +524,29 @@
         0x282493a2c0abf1d2,
         0x0919e56c878295e8,
         0x5fbe55bed7e34c87,
-        0x1ff7223e6d0e0506,
-        0x3ac7bba471c490b6,
-        0x91d423acd111dd27,
-        0x260d82ee634ef779,
-        0xc023cb7b39dabe25,
-        0x0c92a3e2ea62e1ad,
-        0x349bd18094e01d6e,
-        0x17dbe7d64ace5c6e,
-        0x69570b57de3866e7,
-        0xa79c90807c76b43d,
-        0xad82cdd1a8b3fded,
-        0x7d6715f126fdd99a,
-        0x0f665bf72fa8f389,
-        0x2ea05355274965ba,
-        0x47b2d9cc32bd955d,
-        0xcfc0d437c76f3290,
-        0xc8accc32acb5a4dc,
-        0x1f480e1fef5627c4,
-        0x215e222db4ca497b,
-        0x541bed61297e5b82,
-        0xdf18d762737eced6,
-        0xa64248206eba9030,
-        0x0d6878e7821c9a74,
+        0xeea4906fa3de54a6,
+        0x629489afe5dbc23b,
+        0x5072e67e9272d257,
+        0xc509c2c86e7a030a,
+        0xc79857bc46b78254,
+        0x1fa73303ccfd31d1,
+        0x71ef0e8fc9f72c17,
+        0xb98809d816045295,
+        0xf79a4a20253671e9,
+        0x165816d7945e940d,
+        0xbd2297d3bc53accc,
+        0x50f735e62b5aad79,
+        0xb39e4d7a5d5cf5ee,
+        0x89112c10d823f01c,
+        0xfbd6127d1b2c328c,
+        0xbf3fdaf0b30d215a,
+        0x4bae09980e7c86e5,
+        0xa4f0382fb437af76,
+        0xeafe27a0ddd2304c,
+        0xb35d61974240d617,
+        0xde81a143f1506ca3,
+        0xcd6a7229c55499f3,
+        0x800721e4187eb5d9,
         0x8892e0d836843a26,
         0xb709296fc9d03aeb,
         0x7712f3ee9dbcafc2,

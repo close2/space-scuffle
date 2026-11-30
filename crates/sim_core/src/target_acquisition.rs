@@ -653,10 +653,16 @@ impl SimWorld {
         self.scratch_neighbors = neighbors;
         self.scratch_targets = candidates;
 
+        let horizon = self
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_horizon();
         for &(unit_id, decision) in &acquisitions {
             if let Some(unit) = self.entities.get_mut(&unit_id) {
                 match decision {
-                    Acquisition::Engage(target) => Self::engage(unit, target),
+                    Acquisition::Engage(target) => Self::engage_remembering(unit, target, horizon),
                     Acquisition::ReleaseHoldTarget => unit.current_target = None,
                     Acquisition::AbandonAttack => {
                         unit.order_queue.pop_front();
@@ -929,12 +935,10 @@ impl SimWorld {
         if reachable_current.is_some() && !outranked {
             return None;
         }
-        // Under `MovementPipeline::Horizon`, an out-of-range automatic chase that the frontier
-        // spilled from a full ring (`MovementMemory::spilled_from`, B-192) keeps its valid
-        // equal-rank target while `best` is the enemy it spilled from and is not inside weapon
-        // reach, so Phase 4 does not take it back to that full ring every tick (and reset its
-        // `MovementMemory`). Any other out-of-reach chase re-picks `best` as above, as `StarCraft`
-        // II does (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`).
+        // Under `MovementPipeline::Horizon`, an out-of-range automatic chase whose frontier slot
+        // is on its valid equal-rank target keeps it while `best`, not inside weapon reach, is
+        // the enemy the chase last left (`MovementMemory::left_target`); any other `best`
+        // replaces it as above (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`).
         if self
             .catalog
             .movement_rules()
@@ -944,7 +948,7 @@ impl SimWorld {
             && matches!(engagement, Engagement::Acquired(_))
             && !outranked
             && current.is_some_and(|cur| entity.movement.slot.is_some_and(|s| s.target == cur))
-            && entity.movement.spilled_from == Some(best.entity_id)
+            && entity.movement.left_target == Some(best.entity_id)
             && self
                 .entities
                 .get(&best.entity_id)
@@ -1268,6 +1272,23 @@ impl SimWorld {
     }
 
     /// Commits an acquired target to `unit` according to its front order.
+    /// [`Self::engage`], and under the horizon pipeline (`horizon`) the automatic target the unit
+    /// leaves is remembered as `MovementMemory::left_target`, which acquisition will not swap
+    /// straight back to (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`).
+    fn engage_remembering(unit: &mut Entity, target: EntityId, horizon: bool) {
+        let left = match unit.order_queue.front() {
+            Some(UnitOrder::AttackTarget {
+                target: held,
+                origin: AttackOrigin::Acquired,
+            }) if *held != target => Some(*held),
+            _ => None,
+        };
+        Self::engage(unit, target);
+        if horizon {
+            unit.movement.left_target = left;
+        }
+    }
+
     fn engage(unit: &mut Entity, target: EntityId) {
         unit.current_target = Some(target);
         unit.weapon_target = None;

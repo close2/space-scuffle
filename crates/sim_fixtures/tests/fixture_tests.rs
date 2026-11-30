@@ -206,7 +206,7 @@ use std::path::PathBuf;
 /// schema left at 69 and `main`'s bounce chains unhashed, the merged tree reproduces
 /// `14_080_881_444_822_235_362` (native debug). Behaviour: none.
 /// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 `WP14` (schema 70 gains
-/// `MovementMemory::spilled_from`, an option tag per unit): with it unhashed the tree reproduces
+/// `MovementMemory::left_target`, an option tag per unit): with it unhashed the tree reproduces
 /// `3_473_756_760_037_533_059`. Behaviour: none at tick 0.
 const DEFAULT_SANDBOX_CHECKSUM: u64 = 1_467_594_746_845_474_088;
 

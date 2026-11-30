@@ -194,7 +194,7 @@ use std::collections::BTreeMap;
 /// Schema 70 adds each unit's polar-horizon lateral turn preference, `MovementMemory::side_pref`
 /// (an `i16`), immediately after `side_left` (plan `2026-11-28-unified-crowd-horizon` §3,
 /// Amendment 6, numbered 70 by Amendment 7 `WP13` on merging `main`'s schema 69), and after it
-/// the enemy a horizon chase spilled from, `MovementMemory::spilled_from` (an option tag, then
+/// the enemy a horizon chase last left, `MovementMemory::left_target` (an option tag, then
 /// the id; Amendment 7 `WP14`, `D-H7e`). Both are new on this branch, so they share the number.
 pub const CHECKSUM_SCHEMA_VERSION: u32 = 70;
 

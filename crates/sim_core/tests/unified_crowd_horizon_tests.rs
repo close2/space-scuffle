@@ -296,8 +296,9 @@ fn acquired_target(world: &SimWorld, id: EntityId) -> Option<EntityId> {
 /// Plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`: an automatic chase the frontier
 /// did not spill follows `StarCraft` II's rule for a target out of reach (the B-9 rule of
 /// `target_acquisition.rs`): when another enemy of the same rank comes closer, still out of reach,
-/// the chaser takes it. Before `D-H7e` the horizon pipeline kept the first target for as long as
-/// the chaser held a frontier slot on it.
+/// the chaser takes it, and remembers the target it left (`MovementMemory::left_target`). Before
+/// `D-H7e` the horizon pipeline kept the first target for as long as the chaser held a frontier
+/// slot on it.
 #[test]
 fn an_unspilled_out_of_reach_chase_takes_the_enemy_that_comes_closer() -> TestResult {
     let mut world = flat_world(48, 0xD7E_2026)?;
@@ -328,7 +329,11 @@ fn an_unspilled_out_of_reach_chase_takes_the_enemy_that_comes_closer() -> TestRe
         Some(second),
         "the closer enemy, out of reach, replaces the first target"
     );
-    assert_eq!(world.entities[&chaser].movement.spilled_from, None);
+    assert_eq!(
+        world.entities[&chaser].movement.left_target,
+        Some(first),
+        "the re-pick remembers the target it left, which it may not swap straight back to"
+    );
     Ok(())
 }
 
