@@ -907,7 +907,10 @@ impl MeshSearch {
                 break;
             }
             let node = self.nodes[id as usize];
-            if node.triangle == query.goal_triangle && node.parent != NONE {
+            // The root is a goal node too when start and goal share a triangle (B-259): its
+            // channel has no portal, and the pull rounds the triangle's own vertices. It is still
+            // expanded below, so channels that leave the triangle and come back compete with it.
+            if node.triangle == query.goal_triangle {
                 // D-5: a restricted search accepts a channel only when its word is the target.
                 if let Some(lane) = query.lane {
                     let from = self.node_point(query, id);
@@ -934,13 +937,13 @@ impl MeshSearch {
                 );
                 // D-3: a legal-only search takes no channel whose pull is illegal, so such a
                 // channel neither becomes the incumbent nor ends the search.
-                if query.legal_only && !self.is_legal(query, &route) {
-                    continue;
-                }
-                if best.as_ref().is_none_or(|(b, _)| route.length < b.length) {
+                let admitted = !query.legal_only || self.is_legal(query, &route);
+                if admitted && best.as_ref().is_none_or(|(b, _)| route.length < b.length) {
                     best = Some((route, self.portals.clone()));
                 }
-                continue;
+                if node.parent != NONE {
+                    continue;
+                }
             }
             // Counted per (triangle, entry edge) state: the first arrival in a state is always
             // expanded, so the search is complete; later arrivals explore other channels.
@@ -1076,16 +1079,18 @@ fn route(
         bound: r.bound,
     });
     let straight_in_lane = restriction.is_none_or(|r| r.cuts.word(&[start, goal]) == *r.word);
+    // The straight leg is taken only when it passes the segment predicate, even inside one
+    // triangle: a triangle's interior can lie within the disc's radius of an obstacle on its edge
+    // or corner (B-259). Otherwise TA* searches, one-triangle requests included.
     if straight_in_lane
-        && (start_triangle == goal_triangle
-            || segment_clear(
-                mesh,
-                &access,
-                &mut search.segment,
-                start,
-                goal,
-                request.radius,
-            ))
+        && segment_clear(
+            mesh,
+            &access,
+            &mut search.segment,
+            start,
+            goal,
+            request.radius,
+        )
     {
         search.portals.clear();
         return Ok(straight(0));
@@ -1682,7 +1687,7 @@ mod tests {
 
     /// Runs TA*'s first pass for `request` as `route` sets it up, then `then` with the search, the
     /// query and the pass's route. Nothing runs for a request `route` answers without a search
-    /// (an invalid endpoint, one triangle, or a straight segment).
+    /// (an invalid endpoint, or a straight segment that passes the segment predicate).
     fn first_pass(
         mesh: &NavMesh,
         search: &mut MeshSearch,
@@ -1697,9 +1702,7 @@ mod tests {
             return;
         };
         let (start, goal, radius) = (request.start, request.goal, request.radius);
-        if start_triangle == goal_triangle
-            || segment_clear(mesh, &access, &mut search.segment, start, goal, radius)
-        {
+        if segment_clear(mesh, &access, &mut search.segment, start, goal, radius) {
             return;
         }
         let query = Query {
