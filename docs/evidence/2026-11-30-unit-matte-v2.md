@@ -351,3 +351,36 @@ the donor clamp removes the excess in OKLab, and `srgb_from_oklab`'s gamut clamp
 Before Amendment 3 (Amendment 2 as built): `~/scratch/matte-wp-m2b/after/{synthetic,edge}/sheet/`. After
 Amendment 3: `~/scratch/matte-wp-m2b/after-a3/{synthetic,edge}/sheet/`, with `Bleed` pixels orange on the alpha tile.
 Over ground, black and the checkerboard the edge fixture shows no magenta and no halo.
+
+## WP-M2b final: full refinement on, four tests reported (Q0158 (a), Amendment 5)
+
+The owner answered Q0158 with (a): turn the full refinement on. Plan Amendment 5 restates T-7, T-11, U-7 (b) and
+the failing clauses of U-8 as **reported measurements**. Each still runs and prints its figure and its bound, but
+none fails the build. Every other test of Amendments 2 and 3 stays asserted, and no constant or bound changed.
+
+**Final reported figures** (the algorithm is unchanged since `ac518b9e`; log `~/scratch/matte-wp-m2b/after_a5.log`):
+
+| Test | Bound held to | WP-M3 fixture | Edge fixture |
+|---|---|---|---|
+| T-7 | `n/(t₁ − t₀)·255 + 1` = 1.00 step | 45 of 3,427,714 steady px over | 0 of 884,736 |
+| T-11 | `κ ≤ λ_ref + 0.01` | 7,248 px over, worst 0.1750, 0 unbounded | 350 px over, worst 0.0520, 602 unbounded |
+
+| Unit test | Bound | Figure |
+|---|---|---|
+| U-7 (b) | `κ ≤ κ(grey) + 0.01` = 0.0100 | 0.0158, lone pixel stored `(198, 131, 0)` |
+| U-8 alpha | ≤ 1 step | 540 px over, worst 1.5 steps (gamut floor) |
+| U-8 colour | `(½·255 + |F − K|)/α + ½` | 60 px over (violet at 0.5: 2 > 1.66 levels) |
+| U-8 fitted | every rim pixel fitted | 120 px `Bleed` (blue and violet at 0.05) |
+| U-8 off rim | α within 1 step above the snap | 120 px with `α₆ = 0` above the snap (grey at 0.05, near-separation at 0.15) |
+
+**Every asserted test passes:**
+- the edge fixture's E-1 to E-5, with the figures of the Amendment 3 section above;
+- T-2 to T-6, T-8 and T-12 on both fixtures;
+- U-3, U-7 (a) and (c), U-8's snap clauses, U-9 to U-12;
+- all other `asset_baker` targets.
+
+Contact sheets (scratch, not committed):
+- After: `~/scratch/matte-wp-m2b/after-a5/sheet/` (WP-M3's fixture) and `~/scratch/matte-wp-m2b/after-a5/edge/sheet/`.
+- Before: `~/scratch/matte-wp-m2b/before/` (version 2) and `~/scratch/matte-wp-m2b/after/` (Amendment 2 as built).
+
+The summaries mark the reported findings as "pass; reported (Amendment 5)".

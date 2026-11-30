@@ -31,8 +31,8 @@
 use crate::canonical_decode::colour::{linear_to_srgb, srgb_to_linear};
 use crate::manifest::SliceKey;
 use crate::matte_check::{
-    check_state, load_atlas, load_keyed_state, reference_key, survey, CheckError, FrameCheck,
-    KeyedState, StateCheck, StateSource, Survey, T11_KEYWARD_TOLERANCE,
+    check_state, load_atlas, load_keyed_state, reference_key, survey, CheckError, Finding,
+    FrameCheck, KeyedState, StateCheck, StateSource, Survey, T11_KEYWARD_TOLERANCE,
     T2_MIN_INTERIOR_OPAQUE_SHARE,
 };
 use crate::matte_reference::ReferenceFrame;
@@ -427,11 +427,16 @@ fn state_line(check: &StateCheck) -> String {
             Some(worst.map_or(e, |w| w.max(e)))
         });
     let rim_worst = rim_worst.map_or_else(|| "-".to_string(), |w| format!("{w:.4}"));
-    let findings = check.findings();
-    let verdict = if findings.is_empty() {
-        "pass".to_string()
-    } else {
-        format!("FAIL {findings:?}")
+    let failures = check.failures();
+    let reported: Vec<Finding> = check
+        .findings()
+        .into_iter()
+        .filter(Finding::is_reported)
+        .collect();
+    let verdict = match (failures.is_empty(), reported.is_empty()) {
+        (true, true) => "pass".to_string(),
+        (true, false) => format!("pass; reported (Amendment 5) {reported:?}"),
+        (false, _) => format!("FAIL {failures:?}; reported {reported:?}"),
     };
     format!(
         "{} {}: T-2 {least_share:.4} (bound {T2_MIN_INTERIOR_OPAQUE_SHARE}), T-5 {worst_mean:.4} / \
