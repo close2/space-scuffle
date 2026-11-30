@@ -761,6 +761,24 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
 
 ---
 
+## Amendment 1 (orchestrator, 2026-11-30): U-3 is replaced by what unmixing guarantees
+
+WP-M2 showed U-3 (§6) contradicts D-5 and D-6: the ramp maps OKLab distance to alpha, and D-6 never lowers it, so a
+straight mix `α·F + (1 − α)·K` with `|F − K| > t₁` is opaque once its distance reaches `t₁` and over-opaque below
+that. Neither `α` nor `F` is recoverable for any colour R-4 admits, so U-3 as worded cannot pass for a correct matte.
+
+- **U-3 now reads:** on a grid of at least seven foregrounds (dark, light, saturated, near separation) and at least
+  21 mix fractions, (1) ramp alpha never falls as the mix fraction rises; (2) a mix the ramp calls backdrop lies
+  within the noise floor `t₀`; (3) the pure foreground is opaque and exact; (4) the stored pixel composited over the
+  measured key returns the observed colour within 2/255.
+- **Why this is enough for now:** (4) means no edge pixel invents colour; the cost is an edge up to one ramp width
+  more opaque than the true mix, carrying some key-ward tint that the D-7 despill band limits. WP-M4's contact sheet,
+  over the game's own ground and the glass, is where the owner judges it.
+- **Exact recovery** needs a local foreground estimate, which stays §13's deferred refinement. If the WP-M4 sheet
+  shows magenta fringes the owner rejects, that refinement becomes a work package before WP-M4 commits atlases.
+- WP-M2's other recorded decisions (measurement at the bake's scale, despill scale after unmixing, R-4 counting
+  forced-opaque key pixels, the spec hash excluding `per_clip`) are accepted as built.
+
 ## As built
 
 ### WP-R (step (a)), branch `matte-wp-r`
