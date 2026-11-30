@@ -1,14 +1,18 @@
-//! Video frame extraction via external FFmpeg invocation and vertical strip assembly.
+//! Clip frames to square frame sequences, frame budgets, seam repair and vertical strip
+//! assembly.
 //!
-//! This module automates the execution of `/usr/bin/ffmpeg` to transcode arbitrary
-//! video inputs (`.mp4`, `.webm`, etc.) into standardized square frame sequences,
-//! which are then composited into single vertical strip PNGs accompanied by `.flipbook.ron`
-//! manifests.
+//! This module turns H.264 clips into standardized square frame sequences, which are then
+//! composited into single vertical strip PNGs accompanied by `.flipbook.ron` manifests. Every
+//! clip goes through [`crate::canonical_decode`] (plan
+//! `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-1): FFmpeg only decodes, and the
+//! frame selection for the target rate, the colour conversion, the crop and the scale run in
+//! integer Rust, so the same clip gives the same atlas bytes on every host.
 //!
 //! # Framing
 //! A clip frame becomes a square in one of two ways ([`crate::framing::BakeFraming`]): a
-//! centre crop, done by FFmpeg alone, or a letterbox, where FFmpeg scales the whole frame to fit
-//! and [`crate::framing::frame_to_square`] adds bars of the clip's measured border colour.
+//! centre crop, cropped and scaled by the decode, or a letterbox, where the decode scales the
+//! whole frame to fit and [`crate::framing::frame_to_square`] adds bars of the clip's measured
+//! border colour.
 //! Identity bakes ([`bake_framed_action_videos`]) take the framing chosen from
 //! `media_style.ron`; the single-clip bakes and [`bake_multi_action_videos_with_states`] keep
 //! the centre crop.
@@ -30,9 +34,12 @@
 //!   clip at the speed it was filmed at, not at `frame_count / fps`. A still image records none.
 //! - **No invented actions:** a manifest lists only actions that a source clip was supplied
 //!   for, so [`crate::media::require_action`] can report the rest as missing.
+//! - **Only kept frames are converted:** the budget picks frame indices before the decode, so
+//!   a frame the atlas does not keep is hashed but never converted or scaled.
 
 #![allow(clippy::cast_possible_truncation, clippy::doc_markdown)]
 
+use crate::canonical_decode::{decode_clip, DecodeRecord, DecodeRequest};
 use crate::error::BakerError;
 use crate::framing::{frame_to_square, BakeFraming, FramedFrames};
 use crate::loop_metrics::{
@@ -216,83 +223,18 @@ pub fn evenly_spaced_loop_indices(available: usize, wanted: usize) -> Vec<usize>
     (0..wanted).map(|step| step * period / wanted).collect()
 }
 
-/// Reduces a clip's frames to `budget`, keeping its whole duration. See the module docs.
-fn fit_clip_to_budget(frames: Vec<PathBuf>, budget: usize, label: &str, fps: u32) -> Vec<PathBuf> {
-    if frames.len() <= budget {
-        return frames;
+/// The indices of the frames a clip of `available` output frames keeps within `budget`,
+/// spread over its whole duration ([`evenly_spaced_indices`]). See the module docs.
+fn span_indices(available: usize, budget: usize, label: &str, fps: u32) -> Vec<usize> {
+    if available > budget {
+        eprintln!(
+            "    Note: '{label}' has {available} frames at {fps} fps but the texture budget allows {budget}. \
+             Sampling evenly across the whole clip, about 1 frame in {}; the manifest keeps its real \
+             duration. Use a smaller frame size to keep more frames.",
+            available.div_ceil(budget.max(1))
+        );
     }
-    eprintln!(
-        "    Note: '{label}' has {} frames at {fps} fps but the texture budget allows {budget}. \
-         Sampling evenly across the whole clip, about 1 frame in {}; the manifest keeps its real \
-         duration. Use a smaller frame size to keep more frames.",
-        frames.len(),
-        frames.len().div_ceil(budget.max(1))
-    );
-    evenly_spaced_indices(frames.len(), budget)
-        .into_iter()
-        .filter_map(|index| frames.get(index).cloned())
-        .collect()
-}
-
-/// Decodes a whole clip into PNG frames in `frames_dir` through `filter` (one of
-/// [`BakeFraming::ffmpeg_filter`]), sorted in temporal order.
-fn extract_clip_frames(
-    ffmpeg_path: &Path,
-    video_path: &Path,
-    filter: &str,
-    frames_dir: &Path,
-) -> Result<Vec<PathBuf>, BakerError> {
-    let frame_pattern = frames_dir.join("frame_%05d.png");
-
-    // PERFORMANCE RATIONALE:
-    // Why: Runtime software or hardware decoding of 50+ concurrent MP4 video streams inside 3D unit
-    // bubbles saturates GPU video decoders and causes massive framerate stuttering.
-    // What: We pre-decode video offline using FFmpeg's SIMD decoders, applying the framing's filter:
-    // either `crop=min(iw\,ih):min(iw\,ih)` to centre-crop arbitrary aspect ratios to a 1:1 square,
-    // or `force_original_aspect_ratio=decrease` to fit the whole frame inside the square for a
-    // letterbox; then scaling to the frame size (e.g., 512x512 or 512x288) and clean temporal
-    // downsampling (e.g., 24 -> 15 FPS). The letterbox square is completed in Rust afterwards.
-    // Trade-off: Higher disk storage footprint (~20-50MB per baked strip) in exchange for O(1) texture
-    // array slice sampling with zero runtime decoding overhead.
-    let output = Command::new(ffmpeg_path)
-        .arg("-y")
-        .arg("-i")
-        .arg(video_path)
-        .arg("-vf")
-        .arg(filter)
-        .arg(&frame_pattern)
-        .output()
-        .map_err(|source| BakerError::Io {
-            path: ffmpeg_path.to_path_buf(),
-            source,
-        })?;
-
-    if !output.status.success() {
-        return Err(BakerError::FfmpegExecutionFailed {
-            code: output.status.code(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-        });
-    }
-
-    // Collect all generated PNG frame paths sorted in ascending numerical order
-    let mut frame_paths: Vec<PathBuf> = std::fs::read_dir(frames_dir)
-        .map_err(|source| BakerError::Io {
-            path: frames_dir.to_path_buf(),
-            source,
-        })?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "png"))
-        .collect();
-    frame_paths.sort();
-
-    if frame_paths.is_empty() {
-        return Err(BakerError::ValidationFailed {
-            name: video_path.display().to_string(),
-            reason: "FFmpeg execution succeeded but produced 0 output frame files".into(),
-        });
-    }
-    Ok(frame_paths)
+    evenly_spaced_indices(available, budget)
 }
 
 /// Returns the PNG and manifest paths for an atlas, refusing a name that is not one safe file
@@ -355,18 +297,6 @@ pub fn extract_and_pack_video(
         });
     }
 
-    let temp_dir = tempfile::tempdir().map_err(|source| BakerError::Io {
-        path: PathBuf::from("tempdir"),
-        source,
-    })?;
-
-    let frame_paths = extract_clip_frames(
-        &config.ffmpeg_path,
-        video_path,
-        &BakeFraming::CenterCrop.ffmpeg_filter(config.target_size, config.target_fps),
-        temp_dir.path(),
-    )?;
-
     // PERFORMANCE RATIONALE:
     // Why: WebGPU and standard desktop GPU drivers enforce `max_texture_dimension_2d <= 16384` pixels.
     // What: We keep at most `16384 / config.target_size` vertically stacked frames, sampled across
@@ -374,24 +304,18 @@ pub fn extract_and_pack_video(
     // Trade-off: Bounds temporal resolution to the hardware texture limit while guaranteeing zero
     // GPU texture allocation panics across Vulkan, Metal, DX12, and WebGPU.
     let max_frames = (MAX_STRIP_HEIGHT / config.target_size.max(1)) as usize;
-    let decoded_frames = frame_paths.len();
-    let frame_paths = fit_clip_to_budget(frame_paths, max_frames, atlas_name, config.target_fps);
-
-    let total_frames = frame_paths.len() as u32;
-    let strip_height = config.target_size.saturating_mul(total_frames);
-    let mut packed_strip = RgbaImage::new(config.target_size, strip_height);
-
-    for (i, path) in frame_paths.iter().enumerate() {
-        let frame_img = image::open(path)
-            .map_err(|source| BakerError::ImageProcessing {
-                path: path.clone(),
-                source,
-            })?
-            .to_rgba8();
-
-        let y_offset = (i as u32).saturating_mul(config.target_size);
-        image::imageops::overlay(&mut packed_strip, &frame_img, 0, i64::from(y_offset));
-    }
+    let request = DecodeRequest {
+        framing: BakeFraming::CenterCrop,
+        frame_size: config.target_size,
+        fps: config.target_fps,
+        supersampled: false,
+    };
+    let decoded = decode_clip(&config.ffmpeg_path, video_path, request, |available| {
+        span_indices(available, max_frames, atlas_name, config.target_fps)
+    })?;
+    let decoded_frames = decoded.output_frames;
+    let total_frames = decoded.frames.len() as u32;
+    let packed_strip = pack_strip(atlas_name, &decoded.frames, config.target_size)?;
 
     // Ensure output parent directory exists
     if let Some(parent) = output_png_path.parent() {
@@ -567,6 +491,8 @@ pub struct FramedBake {
     pub bar_rgb: BTreeMap<AnimState, Option<[u8; 3]>>,
     /// What the seam repair did to each state's frames, `None` for a state baked without one.
     pub seam: BTreeMap<AnimState, Option<SeamRecord>>,
+    /// The canonical decode of each state's clip.
+    pub decode: BTreeMap<AnimState, DecodeRecord>,
 }
 
 /// Bakes the clips of explicit animation states into one vertical strip PNG and
@@ -618,6 +544,7 @@ pub fn bake_repaired_action_videos<P: AsRef<Path>>(
         meta: baked.meta,
         bar_rgb: by_state(baked.bar_rgb),
         seam: by_state(baked.seam),
+        decode: by_state(baked.decode),
     })
 }
 
@@ -641,6 +568,8 @@ pub struct SliceBake {
     pub bar_rgb: BTreeMap<SliceKey, Option<[u8; 3]>>,
     /// What the seam repair did to each slice's frames, as in [`FramedBake::seam`].
     pub seam: BTreeMap<SliceKey, Option<SeamRecord>>,
+    /// The canonical decode of each slice's clip.
+    pub decode: BTreeMap<SliceKey, DecodeRecord>,
 }
 
 /// Bakes one clip per slice into one vertical strip PNG and `.flipbook.ron` manifest: the
@@ -685,6 +614,7 @@ pub fn bake_slices(
     let mut morphs = BTreeMap::new();
     let mut bar_rgb = BTreeMap::new();
     let mut seam = BTreeMap::new();
+    let mut decode = BTreeMap::new();
     let mut all_frames: Vec<RgbaImage> = Vec::new();
     for (slot, video_path) in clips {
         if bar_rgb.contains_key(slot) {
@@ -712,6 +642,7 @@ pub fn bake_slices(
         )?;
         bar_rgb.insert(*slot, repaired.framed.bar_rgb);
         seam.insert(*slot, repaired.seam);
+        decode.insert(*slot, repaired.decode);
         let start = all_frames.len() as u32;
         let frames = repaired.framed.frames;
         let count = frames.len() as u32;
@@ -750,6 +681,7 @@ pub fn bake_slices(
         meta,
         bar_rgb,
         seam,
+        decode,
     })
 }
 
@@ -812,6 +744,9 @@ pub struct RepairedClip {
     /// Real play time of the kept frames in milliseconds ([`clip_duration_ms`]), `None` for a
     /// clip that decodes to a single frame, such as a still image.
     pub duration_ms: Option<u32>,
+    /// The record of the canonical decode: the raw stream's hash, the decoder and the colour
+    /// conversion ([`crate::canonical_decode::DecodeRecord`]).
+    pub decode: DecodeRecord,
 }
 
 /// The real play time, in milliseconds, of a slice sampled from a clip that decodes to
@@ -867,7 +802,7 @@ pub fn clip_duration_ms(
 /// before they are completed to squares:
 /// 1. **Loop sampling:** the frames are chosen by [`evenly_spaced_loop_indices`].
 /// 2. **Scale lock** (if `seam.scale_lock`): the clip is decoded at twice the size
-///    ([`BakeFraming::ffmpeg_filter_supersampled`]), [`plan_scale_lock`] fits the camera zoom,
+///    ([`BakeFraming::decode_geometry_supersampled`]), [`plan_scale_lock`] fits the camera zoom,
 ///    [`apply_scale_lock`] enlarges every frame to the most zoomed-in framing, and
 ///    [`downsample_half`] brings the frames to the frame size.
 /// 3. **Cross-fade:** the last `seam.crossfade_frames` frames are blended toward frame 0
@@ -887,30 +822,33 @@ pub fn decode_repaired_clip(
     label: &str,
     seam: Option<SeamRepair>,
 ) -> Result<RepairedClip, BakerError> {
+    let request = DecodeRequest {
+        framing: spec.framing,
+        frame_size: spec.size,
+        fps: spec.fps,
+        supersampled: seam.is_some_and(|seam| seam.scale_lock),
+    };
     let Some(seam) = seam else {
-        let filter = spec.framing.ffmpeg_filter(spec.size, spec.fps);
-        let (temp_dir, frame_paths) = probe_clip(ffmpeg_path, video_path, &filter)?;
+        let decoded = decode_clip(ffmpeg_path, video_path, request, |available| {
+            span_indices(available, budget, label, spec.fps)
+        })?;
         let duration_ms =
-            clip_duration_ms(frame_paths.len(), spec.fps, FrameSampling::Span, label)?;
-        let frames = load_frames(&fit_clip_to_budget(frame_paths, budget, label, spec.fps))?;
-        drop(temp_dir);
-        let content_size = content_size_of(&frames, spec.size);
+            clip_duration_ms(decoded.output_frames, spec.fps, FrameSampling::Span, label)?;
+        let content_size = content_size_of(&decoded.frames, spec.size);
         return Ok(RepairedClip {
-            framed: frame_to_square(frames, spec.size, spec.framing)?,
+            framed: frame_to_square(decoded.frames, spec.size, spec.framing)?,
             seam: None,
             content_size,
             duration_ms,
+            decode: decoded.record,
         });
     };
-    let filter = if seam.scale_lock {
-        spec.framing.ffmpeg_filter_supersampled(spec.size, spec.fps)
-    } else {
-        spec.framing.ffmpeg_filter(spec.size, spec.fps)
-    };
-    let (temp_dir, frame_paths) = probe_clip(ffmpeg_path, video_path, &filter)?;
-    let duration_ms = clip_duration_ms(frame_paths.len(), spec.fps, FrameSampling::Loop, label)?;
-    let kept = load_frames(&fit_loop_to_budget(&frame_paths, budget, label, spec.fps))?;
-    drop(temp_dir);
+    let decoded = decode_clip(ffmpeg_path, video_path, request, |available| {
+        loop_indices(available, budget, label, spec.fps)
+    })?;
+    let duration_ms =
+        clip_duration_ms(decoded.output_frames, spec.fps, FrameSampling::Loop, label)?;
+    let kept = decoded.frames;
     let (mut frames, scale_permille) = if seam.scale_lock {
         let plan = plan_scale_lock(&kept, label)?;
         let locked = apply_scale_lock(&kept, &plan);
@@ -932,6 +870,7 @@ pub fn decode_repaired_clip(
     Ok(RepairedClip {
         content_size,
         duration_ms,
+        decode: decoded.record,
         framed: frame_to_square(frames, spec.size, spec.framing)?,
         seam: Some(SeamRecord {
             sampling: FrameSampling::Loop,
@@ -948,10 +887,11 @@ fn content_size_of(frames: &[RgbaImage], frame_size: u32) -> (u32, u32) {
         .map_or((frame_size, frame_size), RgbaImage::dimensions)
 }
 
-/// Reduces a looping clip's frames to at most `budget` with [`evenly_spaced_loop_indices`],
-/// noting on stderr when frames are dropped beyond the final one.
-fn fit_loop_to_budget(frames: &[PathBuf], budget: usize, label: &str, fps: u32) -> Vec<PathBuf> {
-    let period = frames.len().saturating_sub(1);
+/// The indices of the frames a looping clip of `available` output frames keeps within
+/// `budget` ([`evenly_spaced_loop_indices`]), noting on stderr when frames are dropped beyond
+/// the final one.
+fn loop_indices(available: usize, budget: usize, label: &str, fps: u32) -> Vec<usize> {
+    let period = available.saturating_sub(1);
     if period > budget {
         eprintln!(
             "    Note: '{label}' loops over {period} frames at {fps} fps but the texture budget allows {budget}. \
@@ -960,63 +900,7 @@ fn fit_loop_to_budget(frames: &[PathBuf], budget: usize, label: &str, fps: u32) 
             period.div_ceil(budget.max(1))
         );
     }
-    evenly_spaced_loop_indices(frames.len(), budget)
-        .into_iter()
-        .filter_map(|index| frames.get(index).cloned())
-        .collect()
-}
-
-/// Checks that one action clip exists and decodes it into PNG frames through `filter`.
-///
-/// Returns the temporary directory that owns the decoded frames together with their paths in
-/// temporal order; the frames are deleted when the directory is dropped.
-///
-/// # Errors
-/// Returns [`BakerError::Io`] for a missing clip or temporary directory, and any error of
-/// `extract_clip_frames`.
-fn probe_clip(
-    ffmpeg_path: &Path,
-    video_path: &Path,
-    filter: &str,
-) -> Result<(tempfile::TempDir, Vec<PathBuf>), BakerError> {
-    if !video_path.exists() {
-        return Err(BakerError::Io {
-            path: video_path.to_path_buf(),
-            source: std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!(
-                    "Source video clip does not exist at {}",
-                    video_path.display()
-                ),
-            ),
-        });
-    }
-
-    let temp_dir = tempfile::tempdir().map_err(|source| BakerError::Io {
-        path: PathBuf::from("tempdir"),
-        source,
-    })?;
-
-    let frame_paths = extract_clip_frames(ffmpeg_path, video_path, filter, temp_dir.path())?;
-    Ok((temp_dir, frame_paths))
-}
-
-/// Loads the decoded frames at `paths` as RGBA, in order.
-///
-/// # Errors
-/// Returns [`BakerError::ImageProcessing`] if a decoded frame cannot be read.
-fn load_frames(paths: &[PathBuf]) -> Result<Vec<RgbaImage>, BakerError> {
-    paths
-        .iter()
-        .map(|path| {
-            image::open(path)
-                .map(|frame| frame.to_rgba8())
-                .map_err(|source| BakerError::ImageProcessing {
-                    path: path.clone(),
-                    source,
-                })
-        })
-        .collect()
+    evenly_spaced_loop_indices(available, budget)
 }
 
 /// Describes where one action's frames sit in the strip and how they play back.

@@ -33,10 +33,14 @@
 //!   frame (`last_frame_sha256`, plan `2026-11-04-veo-seamless-loops.md` D-4) must equal the
 //!   one the request's `request_started` line recorded.
 //! - Written files end every line in `\n` on every host.
-//! - Fields added after format version 1 (`framing`, `bar_rgb`, `seam`) are defaulted, so
-//!   every version 1 file still loads and says truthfully what it was: a centre crop without
-//!   bars or seam repair. `seam` is written only when a repair was done.
+//! - Fields added after format version 1 (`framing`, `bar_rgb`, `seam`, `decode`) are
+//!   defaulted, so every version 1 file still loads and says truthfully what it was: a centre
+//!   crop without bars or seam repair, scaled by FFmpeg. `seam` is written only when a repair
+//!   was done, and `decode` only by a canonical decode (D-10 of plan
+//!   `2026-11-30-unit-matte-v2-and-glass-landing`); [`crate::canonical_decode::verify_decoded`]
+//!   re-decodes a clip against it.
 
+use crate::canonical_decode::DecodeRecord;
 use crate::error::BakerError;
 use crate::ffmpeg_importer::{bake_slices, FrameSpec};
 use crate::framing::BakeFraming;
@@ -232,6 +236,13 @@ pub struct StateProvenance {
     /// `None`, so such records keep their exact text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seam: Option<SeamRecord>,
+    /// The canonical decode of this clip (plan
+    /// `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-1 and D-10): the SHA-256
+    /// of the raw YUV stream, the decoder and the colour conversion. Absent in records written
+    /// before the canonical decode existed (their atlases were scaled by FFmpeg), and then not
+    /// written, so such records keep their exact text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decode: Option<DecodeRecord>,
 }
 
 /// How a state's kept frames were chosen from its decoded clip.
@@ -498,6 +509,7 @@ fn bake_named_slices(
         meta,
         bar_rgb,
         seam,
+        decode,
     } = bake_slices(name, &pairs, output_dir, spec, seams)?;
     let frame_size = spec.size;
     let (png, manifest) =
@@ -523,6 +535,7 @@ fn bake_named_slices(
             origin: clip.origin.clone(),
             bar_rgb: bar_rgb.get(&clip.slot).copied().flatten(),
             seam: seam.get(&clip.slot).copied().flatten(),
+            decode: decode.get(&clip.slot).cloned(),
         };
         match clip.slot {
             SliceKey::Action(state) => states.insert(state, record),
@@ -1737,6 +1750,7 @@ mod tests {
                         scale_permille: 61,
                         crossfade_frames: 2,
                     }),
+                    decode: None,
                 },
             )]),
         };
@@ -1759,6 +1773,7 @@ mod tests {
             },
             bar_rgb: None,
             seam: None,
+            decode: None,
         };
         let mut reasons = Vec::new();
         check_clip(AnimState::Idle, &record, Path::new("."), &mut reasons);

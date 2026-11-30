@@ -366,6 +366,10 @@ SuiteCatalog(
                 "asset_baker/media_tests",
                 "asset_baker/provenance_tests",
                 "asset_baker/prompt_tests",
+                // `media_style.ron`'s house style and prompt limit (plan
+                // 2026-11-30-unit-matte-v2-and-glass-landing WP-M0): both read the shipped style.
+                "asset_baker/veo_tests",
+                "asset_baker/veo_cli_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/effect_veo_tests",
                 "asset_baker/mode_media_tests",

@@ -14,16 +14,19 @@
 //! - [`FramingPolicy`] is the `framing` section of `assets/catalog/media_style.ron`: the
 //!   treatment per render shape (`UnitSphere`, `BuildingDome`) and per-identity overrides. It is
 //!   data, so which identities are letterboxed needs no code change (charter §3.3).
-//! - [`BakeFraming::ffmpeg_filter_supersampled`] decodes a looping state at twice the size for
-//!   the seam repair's scale lock (plan `docs/plans/2026-11-04-veo-seamless-loops.md`, D-5).
+//! - [`BakeFraming::decode_geometry`] says which region of a clip frame a framing keeps and the
+//!   size it is scaled to; [`BakeFraming::decode_geometry_supersampled`] decodes a looping state
+//!   at twice the size for the seam repair's scale lock (plan
+//!   `docs/plans/2026-11-04-veo-seamless-loops.md`, D-5).
 //! - [`measure_bar_rgb`] picks one bar colour per clip from the clip's own border, and
 //!   [`frame_to_square`] composes every kept frame onto the square canvas with that colour and a
 //!   linear feather.
 //!
 //! # How it fits
-//! `ffmpeg_importer` asks FFmpeg for frames with [`BakeFraming::ffmpeg_filter`]: either already
-//! square (crop) or scaled to fit (letterbox). After the frame budget has chosen the frames to
-//! keep, it calls [`frame_to_square`]. `provenance` records the framing and the bar colour, and
+//! `ffmpeg_importer` decodes a clip through `canonical_decode` with [`BakeFraming::decode_geometry`]:
+//! FFmpeg only decodes, and Rust crops and scales each frame, either already square (crop) or
+//! scaled to fit (letterbox) (plan `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`,
+//! D-1). After the frame budget has chosen the frames to keep, it calls [`frame_to_square`]. `provenance` records the framing and the bar colour, and
 //! `clip_review` builds the reviewer's "framed" contact sheet with the same functions, so the
 //! review judges exactly the square that ships.
 //!
@@ -61,7 +64,7 @@ pub const MAX_FEATHER_PERMILLE: u32 = 500;
 pub const BAND_DIVISOR: u32 = 64;
 
 /// Factor by which a state with a scale lock is decoded larger than its frame size, so the
-/// lock's sub-pixel enlargement keeps detail ([`BakeFraming::ffmpeg_filter_supersampled`]).
+/// lock's sub-pixel enlargement keeps detail ([`BakeFraming::decode_geometry_supersampled`]).
 pub const SUPERSAMPLE: u32 = 2;
 
 /// How a clip frame is fitted into the square game frame.
@@ -94,6 +97,31 @@ pub enum BakeFraming {
     },
 }
 
+/// A rectangle of a decoded clip frame, in source pixels from its top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CropRect {
+    /// Left edge, in pixels.
+    pub x: u32,
+    /// Top edge, in pixels.
+    pub y: u32,
+    /// Width, in pixels.
+    pub width: u32,
+    /// Height, in pixels.
+    pub height: u32,
+}
+
+/// How the canonical decode turns one clip frame into the frame [`frame_to_square`] completes:
+/// the region kept and the size it is scaled to ([`BakeFraming::decode_geometry`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeGeometry {
+    /// The region of the clip frame kept, in source pixels.
+    pub crop: CropRect,
+    /// Width of the scaled frame, in pixels.
+    pub width: u32,
+    /// Height of the scaled frame, in pixels.
+    pub height: u32,
+}
+
 /// Smallest accepted reframe scale, in thousandths: below half size the clip spends most of its
 /// pixels on margin.
 pub const MIN_REFRAME_PERMILLE: u32 = 500;
@@ -103,7 +131,7 @@ pub const MAX_REFRAME_PERMILLE: u32 = 999;
 
 /// The side, in pixels, that a reframe at `scale_permille` keeps of a side of `side` pixels:
 /// `side · scale_permille / 1000`, rounded down to an even number, so a centred crop has whole
-/// pixels on both sides. [`reframe_picture`] and [`BakeFraming::ffmpeg_filter`] both use it.
+/// pixels on both sides. [`reframe_picture`] and [`BakeFraming::crop_rect`] both use it.
 #[must_use]
 pub fn reframed_side(side: u32, scale_permille: u32) -> u32 {
     let scaled = u64::from(side) * u64::from(scale_permille) / 2000 * 2;
@@ -125,56 +153,92 @@ impl BakeFraming {
         }
     }
 
-    /// The FFmpeg crop that undoes a reframe, followed by a comma, or an empty string.
-    fn reframe_crop(self) -> String {
-        match self {
-            Self::ReframedLetterbox { scale_permille, .. } => {
-                format!("crop=trunc(iw*{scale_permille}/2000)*2:ih,")
+    /// The region of a `width`×`height` clip frame this framing keeps, before scaling: the
+    /// centred square of side `min(width, height)` for `CenterCrop`, the whole frame for
+    /// `Letterbox`, and the centred [`reframed_side`] of the width over the whole height for
+    /// `ReframedLetterbox`. A centred crop starts at `(width - crop) / 2`, rounded down, as
+    /// FFmpeg's `crop` filter placed it.
+    #[must_use]
+    pub fn crop_rect(self, width: u32, height: u32) -> CropRect {
+        let (crop_width, crop_height) = match self {
+            Self::CenterCrop => {
+                let side = width.min(height);
+                (side, side)
             }
-            Self::CenterCrop | Self::Letterbox { .. } => String::new(),
+            Self::Letterbox { .. } => (width, height),
+            Self::ReframedLetterbox { scale_permille, .. } => (
+                reframed_side(width, scale_permille).clamp(1, width.max(1)),
+                height,
+            ),
+        };
+        CropRect {
+            x: width.saturating_sub(crop_width) / 2,
+            y: height.saturating_sub(crop_height) / 2,
+            width: crop_width,
+            height: crop_height,
         }
     }
 
-    /// The FFmpeg filter that decodes a clip into frames for this framing at `frame_size`
-    /// pixels and `fps` frames per second.
+    /// What the canonical decode (`canonical_decode`, plan
+    /// `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md` D-1) makes of a
+    /// `width`×`height` clip frame for this framing at `frame_size` pixels: the region it keeps
+    /// ([`Self::crop_rect`]) and the size it scales that region to.
     ///
-    /// `CenterCrop` returns square frames. `Letterbox` returns frames that fit inside the square
-    /// with the clip's aspect ratio (a 1280×720 clip at 512 becomes 512×288); the square is
-    /// completed by [`frame_to_square`]. `ReframedLetterbox` crops the clip's centre
-    /// ([`reframed_side`] of its width, all of its height) before it scales like `Letterbox`
-    /// (a 1280×720 clip at 700 per mille is cropped to 896×720 and becomes 512×411).
+    /// `CenterCrop` gives a `frame_size` square. `Letterbox` and `ReframedLetterbox` fit the
+    /// region inside the square with its aspect ratio (a 1280×720 clip at 512 becomes 512×288;
+    /// at 700 per mille it is cropped to 896×720 and becomes 512×411); the square is completed
+    /// by [`frame_to_square`]. The sizes are the ones FFmpeg's
+    /// `scale=…:force_original_aspect_ratio=decrease` computed before the decode moved to Rust:
+    /// each side is the smaller of `frame_size` and the other side rescaled, rounded to the
+    /// nearest pixel.
     #[must_use]
-    pub fn ffmpeg_filter(self, frame_size: u32, fps: u32) -> String {
-        match self {
-            Self::CenterCrop => {
-                format!("crop=min(iw\\,ih):min(iw\\,ih),scale={frame_size}:{frame_size},fps={fps}")
-            }
-            Self::Letterbox { .. } | Self::ReframedLetterbox { .. } => format!(
-                "{}scale={frame_size}:{frame_size}:force_original_aspect_ratio=decrease,fps={fps}",
-                self.reframe_crop()
-            ),
-        }
+    pub fn decode_geometry(self, width: u32, height: u32, frame_size: u32) -> DecodeGeometry {
+        self.geometry(width, height, frame_size, 1)
     }
 
-    /// The FFmpeg filter that decodes a clip at [`SUPERSAMPLE`] times `frame_size` for the seam
-    /// repair's scale lock (plan `docs/plans/2026-11-04-veo-seamless-loops.md`, D-5), at `fps`
-    /// frames per second.
-    ///
-    /// The frames have the shape [`BakeFraming::ffmpeg_filter`] gives, at twice the size: a
-    /// `2·frame_size` square for `CenterCrop`, or for `Letterbox` the whole frame fitted inside
-    /// it with both sides even, so a 2:1 box filter (`loop_metrics::downsample_half`) brings
-    /// them to the frame size exactly.
+    /// [`Self::decode_geometry`] at [`SUPERSAMPLE`] times `frame_size`, for the seam repair's
+    /// scale lock (plan `docs/plans/2026-11-04-veo-seamless-loops.md`, D-5): a
+    /// `2·frame_size` square for `CenterCrop`, or for the letterboxes the region fitted inside it
+    /// with both sides rounded down to even, so a 2:1 box filter (`loop_metrics::downsample_half`)
+    /// brings the frames to the frame size exactly.
     #[must_use]
-    pub fn ffmpeg_filter_supersampled(self, frame_size: u32, fps: u32) -> String {
-        let side = frame_size.saturating_mul(SUPERSAMPLE);
-        match self {
-            Self::CenterCrop => {
-                format!("crop=min(iw\\,ih):min(iw\\,ih),scale={side}:{side},fps={fps}")
+    pub fn decode_geometry_supersampled(
+        self,
+        width: u32,
+        height: u32,
+        frame_size: u32,
+    ) -> DecodeGeometry {
+        self.geometry(
+            width,
+            height,
+            frame_size.saturating_mul(SUPERSAMPLE),
+            SUPERSAMPLE,
+        )
+    }
+
+    /// The decode geometry at a square of `side` pixels, each fitted side a multiple of
+    /// `divisor` (rounded down, at least `divisor`).
+    fn geometry(self, width: u32, height: u32, side: u32, divisor: u32) -> DecodeGeometry {
+        let crop = self.crop_rect(width, height);
+        let (out_width, out_height) = match self {
+            Self::CenterCrop => (side, side),
+            Self::Letterbox { .. } | Self::ReframedLetterbox { .. } => {
+                let rescale = |value: u32, numerator: u32, denominator: u32| -> u32 {
+                    let denominator = u64::from(denominator.max(1));
+                    let scaled =
+                        (u64::from(value) * u64::from(numerator) + denominator / 2) / denominator;
+                    u32::try_from(scaled).unwrap_or(u32::MAX)
+                };
+                let fitted_width = side.min(rescale(side, crop.width, crop.height));
+                let fitted_height = side.min(rescale(side, crop.height, crop.width));
+                let even = |value: u32| (value / divisor * divisor).max(divisor);
+                (even(fitted_width), even(fitted_height))
             }
-            Self::Letterbox { .. } | Self::ReframedLetterbox { .. } => format!(
-                "{}scale={side}:{side}:force_original_aspect_ratio=decrease:force_divisible_by={SUPERSAMPLE},fps={fps}",
-                self.reframe_crop()
-            ),
+        };
+        DecodeGeometry {
+            crop,
+            width: out_width,
+            height: out_height,
         }
     }
 
@@ -703,34 +767,60 @@ mod tests {
         RgbaImage::from_pixel(width, height, Rgba(BACKDROP))
     }
 
-    #[test]
-    fn the_crop_filter_is_byte_for_byte_the_old_literal() {
-        assert_eq!(
-            BakeFraming::CenterCrop.ffmpeg_filter(512, 15),
-            "crop=min(iw\\,ih):min(iw\\,ih),scale=512:512,fps=15"
-        );
-        assert_eq!(
-            BakeFraming::Letterbox {
-                feather_permille: 30
-            }
-            .ffmpeg_filter(512, 15),
-            "scale=512:512:force_original_aspect_ratio=decrease,fps=15"
-        );
+    const LETTERBOX: BakeFraming = BakeFraming::Letterbox {
+        feather_permille: 30,
+    };
+
+    fn rect(x: u32, y: u32, width: u32, height: u32) -> CropRect {
+        CropRect {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     #[test]
-    fn the_supersampled_filter_decodes_at_twice_the_size() {
+    fn the_decode_geometry_keeps_the_old_filters_crop_and_size() {
+        // Was `crop=min(iw\,ih):min(iw\,ih),scale=512:512`.
         assert_eq!(
-            BakeFraming::CenterCrop.ffmpeg_filter_supersampled(512, 15),
-            "crop=min(iw\\,ih):min(iw\\,ih),scale=1024:1024,fps=15"
-        );
-        assert_eq!(
-            BakeFraming::Letterbox {
-                feather_permille: 30
+            BakeFraming::CenterCrop.decode_geometry(1280, 720, 512),
+            DecodeGeometry {
+                crop: rect(280, 0, 720, 720),
+                width: 512,
+                height: 512
             }
-            .ffmpeg_filter_supersampled(512, 15),
-            "scale=1024:1024:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=15"
         );
+        // Was `scale=512:512:force_original_aspect_ratio=decrease`.
+        assert_eq!(
+            LETTERBOX.decode_geometry(1280, 720, 512),
+            DecodeGeometry {
+                crop: rect(0, 0, 1280, 720),
+                width: 512,
+                height: 288
+            }
+        );
+        // A portrait clip is pillarboxed; 720·512/1280 = 288.
+        assert_eq!(LETTERBOX.decode_geometry(720, 1280, 512).width, 288);
+        // Rounded to the nearest pixel: 1000·512/1920 = 266.67.
+        assert_eq!(LETTERBOX.decode_geometry(1920, 1000, 512).height, 267);
+    }
+
+    #[test]
+    fn the_supersampled_geometry_decodes_at_twice_the_size_with_even_sides() {
+        assert_eq!(
+            BakeFraming::CenterCrop.decode_geometry_supersampled(1280, 720, 512),
+            DecodeGeometry {
+                crop: rect(280, 0, 720, 720),
+                width: 1024,
+                height: 1024
+            }
+        );
+        let wide = LETTERBOX.decode_geometry_supersampled(1280, 720, 512);
+        assert_eq!((wide.width, wide.height), (1024, 576));
+        // 1000·1024/1920 = 533.3 rounds to 533, then down to even: 532.
+        let odd = LETTERBOX.decode_geometry_supersampled(1920, 1000, 512);
+        assert_eq!((odd.width, odd.height), (1024, 532));
     }
 
     #[test]
@@ -799,14 +889,17 @@ mod tests {
 
     #[test]
     fn a_reframed_letterbox_crops_the_centre_width_before_it_scales() {
+        // Was `crop=trunc(iw*700/2000)*2:ih,scale=512:512:force_original_aspect_ratio=decrease`.
         assert_eq!(
-            REFRAMED.ffmpeg_filter(512, 15),
-            "crop=trunc(iw*700/2000)*2:ih,scale=512:512:force_original_aspect_ratio=decrease,fps=15"
+            REFRAMED.decode_geometry(1280, 720, 512),
+            DecodeGeometry {
+                crop: rect(192, 0, 896, 720),
+                width: 512,
+                height: 411
+            }
         );
-        assert_eq!(
-            REFRAMED.ffmpeg_filter_supersampled(512, 15),
-            "crop=trunc(iw*700/2000)*2:ih,scale=1024:1024:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=15"
-        );
+        let supersampled = REFRAMED.decode_geometry_supersampled(1280, 720, 512);
+        assert_eq!((supersampled.width, supersampled.height), (1024, 822));
         assert_eq!(REFRAMED.feather_pixels(512), 15);
         assert_eq!(
             REFRAMED.to_string(),

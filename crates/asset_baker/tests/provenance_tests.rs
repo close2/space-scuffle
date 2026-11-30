@@ -182,6 +182,7 @@ impl Fixture {
                         origin: self.origins[state].clone(),
                         bar_rgb: None,
                         seam: None,
+                        decode: None,
                     },
                 )
             })
@@ -777,6 +778,8 @@ fn variant_clip(dir: &Path, name: &str, filter: &str) -> PathBuf {
         .args(["-v", "error", "-y", "-i"])
         .arg(common::fixture_clip())
         .args(["-vf", filter])
+        // 8-bit 4:2:0, the only format the canonical decode reads; `lutrgb` would give 4:4:4.
+        .args(["-pix_fmt", "yuv420p"])
         .arg(&output)
         .status()
         .expect("ffmpeg runs");
@@ -814,6 +817,18 @@ fn a_bake_writes_provenance_that_the_audit_verifies() {
         .values()
         .all(|state| state.bar_rgb.is_none()));
     assert!(provenance_path(&textures, &slug).unwrap().is_file());
+    // Every clip records its canonical decode (plan 2026-11-30-unit-matte-v2, D-10), and the
+    // written record reads back with it.
+    for (state, record) in &provenance.states {
+        let decode = record
+            .decode
+            .as_ref()
+            .expect("a canonical decode is recorded");
+        assert_eq!(decode.decoded_sha256.len(), 64, "{state:?}");
+        assert!(decode.decoder.starts_with("ffmpeg version"), "{decode:?}");
+    }
+    let reloaded = MediaProvenance::load(&provenance_path(&textures, &slug).unwrap()).unwrap();
+    assert_eq!(reloaded, provenance);
 
     let required = RequiredSet::new(vec![RequiredIdentity {
         slug: slug.clone(),
@@ -1015,6 +1030,7 @@ fn a_record_written_before_seam_repair_existed_still_loads() {
         },
         bar_rgb: None,
         seam: None,
+        decode: None,
     };
     let text = ron::to_string(&record).unwrap();
     assert!(
@@ -1194,5 +1210,89 @@ fn strict_cli_audit_fails_naming_the_unverified_required_identities() {
             "{}: {status}\n{stderr}",
             identity.slug
         );
+    }
+}
+
+// --- T-9: byte identity of the canonical decode (plan 2026-11-30-unit-matte-v2, D-1, D-10) ---
+
+mod t9 {
+    use super::*;
+    use asset_baker::canonical_decode::{verify_decoded, DecodeError, DecodedSource};
+    use asset_baker::ffmpeg_importer::bake_repaired_action_videos;
+
+    const FFMPEG: &str = "/usr/bin/ffmpeg";
+
+    /// A review hard unit's real clip (`shock_golem` Idle, its torso hollowed on the bubble
+    /// branch), whose scale lock finds no zoom to remove.
+    fn hard_unit_clip() -> PathBuf {
+        shipped_assets().join("videos/shock_golem_idle.mp4")
+    }
+
+    /// Bakes the clip as Idle with a scale-locked seam repair (the supersampled decode) and as
+    /// Attack without one, letterboxed at 256 px, and returns the atlas bytes and the bake.
+    fn bake(dir: &Path) -> (Vec<u8>, asset_baker::FramedBake) {
+        let clip = hard_unit_clip();
+        let spec = FrameSpec {
+            size: 256,
+            fps: 15,
+            framing: BakeFraming::Letterbox {
+                feather_permille: 30,
+            },
+        };
+        let clips = [
+            (AnimState::Idle, clip.as_path()),
+            (AnimState::Attack, clip.as_path()),
+        ];
+        let seams = BTreeMap::from([(AnimState::Idle, REPAIR)]);
+        let bake =
+            bake_repaired_action_videos("t9", &clips, dir, spec, &seams).expect("bake succeeds");
+        (std::fs::read(dir.join("t9.png")).expect("atlas"), bake)
+    }
+
+    #[test]
+    fn t9_two_bakes_are_identical_and_a_fresh_decode_matches_the_record() {
+        let (first_dir, second_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (first, first_bake) = bake(first_dir.path());
+        let (second, second_bake) = bake(second_dir.path());
+        assert!(first == second, "two bakes of one clip differ");
+        assert_eq!(first_bake.decode, second_bake.decode);
+        let record = &first_bake.decode[&AnimState::Idle];
+        // Both states decode the same clip; the record does not depend on the geometry.
+        assert_eq!(record, &first_bake.decode[&AnimState::Attack]);
+        assert_eq!(
+            record.source,
+            DecodedSource::Yuv {
+                matrix: asset_baker::canonical_decode::yuv::YuvMatrix::Bt601,
+                range: asset_baker::canonical_decode::yuv::YuvRange::Limited,
+                matrix_tagged: true,
+            }
+        );
+        verify_decoded(Path::new(FFMPEG), &hard_unit_clip(), record).expect("no decode drift");
+    }
+
+    #[test]
+    fn t9_a_decode_that_does_not_match_its_record_names_both_decoders() {
+        let (_, bake) = bake(tempfile::tempdir().unwrap().path());
+        let mut record = bake.decode[&AnimState::Attack].clone();
+        record.decoded_sha256 = "0".repeat(64);
+        record.decoder = "ffmpeg version n0.0-recorded".into();
+        match verify_decoded(Path::new(FFMPEG), &hard_unit_clip(), &record) {
+            Err(BakerError::Decode(error)) => match *error {
+                DecodeError::DecodedHashMismatch {
+                    recorded,
+                    actual,
+                    recorded_decoder,
+                    current_decoder,
+                    ..
+                } => {
+                    assert_eq!(recorded, "0".repeat(64));
+                    assert_eq!(actual, bake.decode[&AnimState::Attack].decoded_sha256);
+                    assert_eq!(recorded_decoder, "ffmpeg version n0.0-recorded");
+                    assert!(current_decoder.starts_with("ffmpeg version"));
+                }
+                other => panic!("expected a hash mismatch, got {other}"),
+            },
+            other => panic!("expected a hash mismatch, got {other:?}"),
+        }
     }
 }
