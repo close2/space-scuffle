@@ -960,7 +960,8 @@
     (
         name: "28_100_lings_vs_10_immortals",
         claim: "Without splash, immortals are overrun",
-        // B-192 and B-193 fixed by plan 2026-11-28-unified-crowd-horizon (`MovementPipeline::Horizon`):
+        // B-192 fixed by plan 2026-11-28-unified-crowd-horizon (`MovementPipeline::Horizon`; B-193,
+        // enemy pushes, is reduced, not fixed, and stays open under Q0155 (a)):
         // zerglings whose automatically acquired immortal is saturated spill over onto open-arc
         // immortals in the rear column, winning 24 of 24 development seeds (36 to 43 survivors) and
         // 24 of 24 held-out seeds (37 to 42 survivors) with 0 out-of-band cancelled swings.
@@ -1035,6 +1036,11 @@
             ],
             order: AttackMove(20, 48),
         ),
+        // Restated for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP19 (AGENTS.md section 8, owner rule
+        // 2026-11-24): on the 24 development seeds the marauders win 16 and the stalkers 8 under Horizon (Solver
+        // 20 / 4), every run decisive. A close battle whose winner shifts with movement (Horizon's firing-line
+        // walk and the engaged-ally assist, a recorded deviation that allows more); the claim, that equal supply
+        // is close and formation swings it, holds.
         expect: (blue: (0, 15), red: (0, 15)),
     ),
     (
@@ -1126,6 +1132,10 @@
         // restoring the claim's narrow two-way trade across 28 seeds (marines win 4 with 4 to 9
         // left; zealots win 22 with 1 to 6 left, seeds 3203386110: 0-6, 11: 0-5, 22: 0-3, 33: 0-3;
         // 2 stand within 1 to 2 at tick 500).
+        // Restated for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP19 (AGENTS.md section 8): under Horizon
+        // the 24 development seeds give 15 marine wins, 8 zealot wins and 1 time-out (seed 1; Solver 24 / 0 / 0),
+        // inside the range; the fight is close again, as the claim's history says, and how many zealots reach the
+        // marines at once still decides it.
         expect: (blue: (0, 16), red: (0, 6)),
     ),
     (
@@ -1229,7 +1239,11 @@
         // Restated for plan 2026-11-28-unified-crowd-horizon WP5 (AGENTS.md §8; evidence
         // 2026-11-28-unified-crowd-horizon): zealots still win all 28 seeds (3 on 2 seeds, 4 on 16
         // seeds, 5 on 10 seeds; seeds of record: 5, 4, 3, 5) while 36b control stays a marine win.
-        expect: (blue: (3, 5), red: (0, 0)),
+        // Restated from the claim for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP19 (AGENTS.md section 8;
+        // the owner's rule of 2026-11-20, no bound fitted to a measured range): the claim is a zealot win, so blue
+        // keeps 1 to 7 of its 7 (the templar and six zealots) and red 0. The earlier 3 to 5 was the measured
+        // spread; under Horizon seed 21 (not of record) is a zealot win with 2 left.
+        expect: (blue: (1, 7), red: (0, 0)),
     ),
     // Control of 36a (plan 2026-11-10-spellcaster-mechanics §10.2): no cast. The marines win on all
     // 20 matrix seeds with 9 to 11 left (1, 8 and 11 seeds), ending on ticks 345 to 368.
@@ -1348,7 +1362,10 @@
         // fungaled marine clump instead of queueing behind front-row attackers; zerglings win all
         // 28 seeds with 8 to 12 blue survivors (seeds of record: 9, 10, 9, 8) in 183 to 209 ticks
         // while 38b control stays a marine win.
-        expect: (blue: (7, 12), red: (0, 0)),
+        // Restated from the claim for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP19 (the owner's rule of
+        // 2026-11-20): the claim is a zergling win, so blue keeps 1 to 17 of its 17 (sixteen zerglings and the
+        // caster) and red 0. The earlier 7 to 12 was WP9's measured range.
+        expect: (blue: (1, 17), red: (0, 0)),
     ),
     // Control of 38a: no cast. The marines win all 20 seeds with 6 to 8 left (5 once in 52
     // seeds); every zergling dies and the idle caster outlives the 400-tick limit.
@@ -1378,7 +1395,11 @@
             ],
             order: HoldPosition,
         ),
-        expect: (blue: (0, 1), red: (2, 8)),
+        // Restated from the claim for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP19 (the owner's rule of
+        // 2026-11-20): the claim is a marine win over the zerglings, so every zergling dies (blue keeps at most
+        // the idle caster, 0 to 1) and red keeps 1 to 10 of its 10 marines. The earlier 2 to 8 was WP9's measured
+        // range.
+        expect: (blue: (0, 1), red: (1, 10)),
     ),
     // Battles 39a/39b (plan 2026-11-10-spellcaster-mechanics §10.2): Blinding Cloud flips a fight.
     // Three sieged tanks hold in a column 1.8 apart, every one within 2 of their centroid; eight
@@ -1464,6 +1485,10 @@
             ],
             mode: Some("siege_mode"),
         ),
+        // Recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP19 (AGENTS.md section 8): under Horizon
+        // the roaches win 2 of the 24 development seeds (7 and 13, not of record, 2 roaches left each; Solver 0 of
+        // 24, H13 1 of 24), a close result of how the roaches crest the ramp under Horizon's movement; every seed
+        // of record holds, and the range is kept.
         expect: (blue: (0, 0), red: (2, 3)),
     ),
     // Battle 41 (plan 2026-11-23-vision-and-detection §7.4): battle 40's plateau without its ramp

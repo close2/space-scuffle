@@ -115,6 +115,7 @@ SuiteCatalog(
         "client/air_indicator_tests": (class: Slow, test_threads: Some(2)),
         "sim_core/sc2_who_wins_matchup_matrix_tests": (class: Slow),
         "sim_core/horizon_battle_checks_tests": (class: Slow),
+        "sim_core/horizon_guard_tests": (class: Slow),
         "asset_baker/procedural_tests": (class: Slow),
         "asset_baker/loop_check_tests": (class: Slow),
         "asset_baker/veo_cli_tests": (class: Slow),
