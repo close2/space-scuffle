@@ -377,7 +377,7 @@ deviation and the re-picks that follow it; `Solver` has no spill-over.
   512 (H13 496, S 125), hard failures 336 (335; S 345), completions 259 (229; S 282), deadlocked unit-ticks 32,713
   (32,551; S 24,553), H-S3 0.0214 per scene (S 14.65). `deep-queue` answers 501 and completion 3,290 of 3,809 and
   `corridor` 1,366 of 1,803 are unchanged (WP15's subject).
-- **Matrix.** 0 misses of record, 5 over all seeds (16b seeds 5 and 8 as `main` restated, 36a seed 21 with 2 marines
+- **Matrix.** 0 misses of record, 5 over all seeds (16b seeds 5 and 8 as `main` restated, 36a seed 21 a zealot win with 2 of blue's units
   left against 3–5, 40 seeds 7 and 13). H-S1 432 (equal to S and H13), H-S2 0, H-S3 62.30 world units in 133 runs
   (H13 55.21 in 124; S 454.04 in 164). Winner splits differing from S: 21 (time-outs, as H13), 28 (24/0/0, B-192),
   31 (16/8/0; S 20/4/0, H13 15/9/0), 32 (19/1/4; S 17/2/5), 33 (15/8/1; S 24/0/0, H13 10/13/1), 38b (0/0/24, as
@@ -402,3 +402,15 @@ deviation and the re-picks that follow it; `Solver` has no spill-over.
 Harness seeds 1–1,000. `corridor`: attackers in their slot S 1,636, WP14 1,366, D-H7c 1,437 of 1,803; stuck-with-room
 unit-ticks 2,502 / 921,696 / 505,593; T1 under D-H7c fails on 2 reversals (S's upper bound 0.00). `deep-queue`:
 3,525 / 3,290 / 3,291 of 3,809; stuck-with-room 21,968 / 1,373,316 / 1,360,360. S-H4: reverted, B-266 filed.
+
+### 10.7 `WP16` step 1 (D-A3) and `WP18`'s guards
+
+- **D-A3 on Horizon (H16, `f5cc04fd`) against `WP14` (H14e).** The matrix (1,464 runs) and both clashes are
+  byte-identical. Harness: `gap` 14,441 → 14,437 attackers in their slot (give-ups 3 → 7, M1 2,141 → 2,166 reversal
+  events); `corner` 15,216 unchanged (M1 947 → 965); `lanes` 29,465 (answers 997, give-ups 4); every other family is
+  byte-identical. T1 holds everywhere.
+- **Guards (`horizon_guard_tests.rs`).** All four pass on `1614b05d`'s tree plus the guard file.
+  - Battle 26: Horizon's engaged share and strikes clear `Solver`'s lower bounds.
+  - Battle 27: 0.176811 / 17.6285 / 190.5 switches per run against 0.1768 / 17.62 / 190.5.
+  - Battles 26, 28 and 29 stay within their switch caps.
+  - The time-out guard finds no run outside its list of 18.

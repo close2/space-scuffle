@@ -1206,7 +1206,7 @@ files none.
   chasing `red_psi` 22 (5.84 away, ring open), keeps it under D-H7a where `WP13` spilled it to 23 (6.95 away) by
   score. Proved on the four builds.
 - **Item 3.** Battle 26 seed 16 now wins (and seed 8, which D-H7a alone lost, too): 24 of 24. Battle 36a seed 21
-  resolves, the marines winning with 2 left against the bound's 3 to 5 (`Solver`: 4). That is a close-battle result
+  resolves as a zealot win with 2 of blue's units left against the bound's 3 to 5 (`Solver`: 4). That is a close-battle result
   for WP19's records (charter §8), not a broken behaviour.
 - **Acceptance (24 development seeds; evidence §10.3).**
 
@@ -1302,3 +1302,71 @@ details below them are the implementation agent's.
   > - Background: `corridor` 1,366 / `Solver` 1,636 of 1,803; `deep-queue` 3,290 / 3,525 of 3,809 (seeds 1–1,000);
   >   charter §8 counts units stalling instead of engaging reachable targets as a bug, so it is not a deviation
   >   without the owner.
+
+#### `WP16` step 1 — D-A3 on Horizon (`f5cc04fd`)
+
+- **Port.** D-A3 is re-applied from `wall-clearance-w2`, not cherry-picked: `e9b35ad1`'s `depart_from_inside` in
+  `funnel.rs`, and the `sim_map` part of `25b3f1cc`, the derived and unhashed `departed` flag on
+  `FunnelRoute`/`MeshRoute`/`PathResult`. WP-W2's `sim_core` route events, used only by its held-leg guards, are left
+  out.
+- **Tests (A3.5).** The tests are W2's final ones (`9cb69271`). Two of the three funnel tests failed on the merged
+  funnel without the rule; the movement test passes either way, as on W2. `contour_route_checksum` re-pinned to
+  W2's value: the same six of 803 routes move.
+- **Goldens.** `golden_replay` first differs at tick 175 (`red_psi` 21–25) and the orders fixture at tick 331
+  (units 9–13 under their `Move`), each a departure D-A3 changed. Four builds green.
+- **A3.6 rows read under Horizon (development seeds).**
+  - Matrix (1,464 runs) and both clashes byte-identical to `WP14`.
+  - Harness: `gap` completions 14,441 → 14,437 (give-ups 3 → 7), `corner` unchanged in completion, `lanes`
+    29,463 → 29,465 (answers 995 → 997); every other family byte-identical.
+  - T1 holds everywhere.
+  - `MeshSearch` fallback counters were not instrumented here (reported, not measured).
+- **Step 2 (the held-leg rule) is not built**, per the orchestrator: its diagnosis is plan
+  `2026-12-03-movement-work-on-solver` Amendment 9 (B-263 being fixed as WP-K on `main`, B-264, Q0160). B-241 stays
+  open under Horizon (`DESIGN.md` §4 records §11.3.2's figures).
+
+#### `WP17` — charter remnants (`1614b05d`)
+
+Items 1–4, 6 and 7 are as specified, with worlds byte-identical (goldens unchanged).
+- **Item 1.** One unit test per reachable error site. The comparison site's error cannot occur once the first site
+  passed, and it is reported the same way.
+- **Item 2.** `spillover_dist_cap` was already deleted in `WP14`; the frontier's `+ 4` scan margin and `+ 3` leash
+  slack became `FRONTIER_SPILL_SCAN_MARGIN` and `FRONTIER_SPILL_LEASH_SLACK`.
+- **Item 3.** The built values are adopted and the 1/1 ratio is deleted.
+- **Item 5 (assist): kept, as a recorded deviation that allows more** (`DESIGN.md` §4 note). Measured with a
+  scratch switch: without the assist, `ranged_army_blooms_into_concave_without_shoving_front_firing_rank` (S03) and
+  `mixed_melee_behind_ranged_wraps_into_engagement` (S09) fail, and battle 31 becomes 18/6 with a mean end at tick
+  681 (568 and 16/8 with it).
+- **Item 7.** The documented `< 0.25` bound does not hold (0.2557 at tick 5), so the doc states the asserted
+  `r_melee` and why.
+
+#### `WP18` — guards
+
+New `crates/sim_core/tests/horizon_guard_tests.rs` (catalogue class `Slow`: run by `package` and `full`, not by
+`quick`):
+- **Battle 26.** Engaged share and strikes not below `Solver`'s per-seed mean less its bootstrap half-width, computed
+  in the test from both pipelines' runs.
+- **Battle 27.** The restated floors (0.1768 / 17.62; H14e's exact figures 0.176811 / 17.6285, so the note's rounded
+  0.177 would have failed H14e itself) and the switch cap 190.5.
+- **Battles 26, 28 and 29.** Switch caps 126.71 / 1,012.55 / 1,220.25; 28 and 29 must not time out.
+- **The switch classifier.** Every switch of a zergling to a non-nearest enemy must leave `left_target` set and
+  naming another enemy. A Phase 4 re-pick and a frontier spill can both act on one tick, writing the field twice, so
+  the guard cannot require it to name the target seen before the tick. It catches a third mechanism only on units
+  that have not spilled or been re-picked yet. Seen while building it: battle 27 seed of record tick 113, where a B-9
+  re-pick to an ultralisk Phase 4 judged in reach was spilled by the frontier, which judged it out of band.
+- **The time-out guard** over the whole matrix: `Solver` is played only where `Horizon` times out. It fails on any
+  run outside an explicit list of 18 runs that `Horizon` leaves unresolved where `Solver` resolves: battle 21 on 10
+  seeds, battle 38b on 7, battle 33 seed 1. Battles 21 and 38b are fights `Solver` itself leaves unresolved on 13
+  and 17 of 24 seeds. The list is reported to the orchestrator, not accepted by the implementer.
+
+#### `WP19` — records
+
+- `matchup_matrix.ron`:
+  - 28's comment says B-192 fixed and B-193 open.
+  - 31 (16/8/0, `Solver` 20/4/0) and 33 (15/8/1) are restated as close battles moved by movement.
+  - 36a, 38a and 38b are restated from their claims, never from a measured range: 36a blue 1–7 (a zealot win), 38a
+    blue 1–17 (a zergling win), 38b red 1–10 (a marine win).
+  - 40's seeds 7 and 13 are recorded.
+- `DESIGN.md` §4: B-241 (§11.3.2's figures and `WP16`), B-265, B-266, and the note on Horizon's recorded deviations
+  (the assist, spill-over with D-H7e).
+- Q0153's resolution gains its line; `docs/plans/README.md` names Amendment 7.
+- Evidence §10.5–§10.7.
