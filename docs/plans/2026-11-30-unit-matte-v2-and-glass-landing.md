@@ -598,7 +598,7 @@ Sizes are production lines plus test lines, estimated.
 | **WP-M1** | Canonical decode (D-1), tables and cube root, provenance `decoded_sha256`; matte not yet on | M (about 900 + 500 test lines) | `crates/asset_baker/src/{canonical_decode.rs (new), ffmpeg_importer.rs, framing.rs, provenance.rs, error.rs, lib.rs}`, `tests/{ffmpeg_tests.rs, framing_tests.rs, provenance_tests.rs}`, `crates/gate/suites.ron` | — | U-1, U-2, T-9 green. A scratch re-bake of three atlases is byte-identical across two runs. Its RGB differs from `main`'s atlases by a mean absolute error that is recorded, not asserted. Bake time is recorded. No PNG committed |
 | **WP-M2** | Matte v2 (D-2 to D-10), `MatteSpec`, refusals, provenance v3; branch plumbing from `6d5a8fca` and `8cec6eca` taken as §7 says | L (about 1,400 + 900 test lines) | `crates/asset_baker/src/{matte.rs (new, rewritten), ffmpeg_importer.rs, provenance.rs, main.rs, mode_cli.rs, error.rs}`, `assets/catalog/media_style.ron`, `tests/{matte_v2_tests.rs (new), provenance_tests.rs}` | WP-M1 | U-3 to U-7 and T-1 green. T-1 shows every review hard unit refused on today's clips. No PNG committed |
 | **WP-M3** | Reference matte (D-11), T-2 to T-8, `matte-sheet` CLI, size measurement (§8.3) | M (about 400 + 700 test lines) | `crates/asset_baker/src/{main.rs, matte_sheet.rs (new)}`, `tests/common/reference_matte.rs (new)`, `tests/{bake_integrity_tests.rs, matte_v2_tests.rs}`, `crates/gate/suites.ron` | WP-M2 | Tests compile and run. On today's atlases (all opaque, `per_clip` unchanged) they are skipped by data: a state that is not `Keyed` is listed, never silently passed. Proven on any owner-regenerated clip already available, or on the synthetic fixture. Sheet written to scratch |
-| **WP-M2b** | Edge refinement (Amendment 2): rim foreground fit, alpha from the fit, donor-limited despill, unmixing in encoded sRGB; `MATTE_ALGORITHM_VERSION` 3 | M (about 450 + 650 test lines) | `crates/asset_baker/src/matte/{rim.rs (new), refine.rs, spec.rs}`, `matte.rs`, `matte_check.rs`, `matte_sheet.rs`, `assets/catalog/media_style.ron`, `tests/matte_v2_tests.rs`, `docs/evidence/2026-11-30-unit-matte-v2.md` | WP-M3 | Amendment 2's U-3 (encoded mixes), U-8 to U-10, E-1 to E-4 and T-11 green, red first against version 2; T-2 to T-8 green on WP-M3's fixture with T-5 below 0.0078; no PNG committed |
+| **WP-M2b** | Edge refinement (Amendment 2): rim foreground fit, alpha from the fit, donor-limited despill, unmixing in encoded sRGB; `MATTE_ALGORITHM_VERSION` 3 | M (about 450 + 650 test lines) | `crates/asset_baker/src/matte/{rim.rs (new), refine.rs, spec.rs}`, `matte.rs`, `matte_check.rs`, `matte_sheet.rs`, `assets/catalog/media_style.ron`, `tests/matte_v2_tests.rs`, `docs/evidence/2026-11-30-unit-matte-v2.md` | WP-M3 | Amendment 2's tests as Amendment 3 (A3.7) restates them, with U-11, U-12, E-5 and T-12, green; red first against version 2, and Amendment 3's new tests red against `815d2ffb`; T-2 to T-8 and T-11 green on WP-M3's fixture and the edge fixture, on source frames, with T-5 below 0.0078; no PNG committed |
 | **WP-M4** | The re-bake: the owner's new clips installed by the hand-in process, `rebake` of every changed atlas, contact sheet, owner approval, one PNG commit; `pulse_bot`'s `duration_ms` change (F-14) recorded | data (about 200 MB of PNG, measured before commit) | `assets/videos/*`, `assets/textures/*.{png,flipbook.ron,provenance.ron}`, `docs/evidence/2026-11-30-unit-matte-v2.md` (new) | WP-M2b, the owner's videos | Every unit atlas `Keyed` or listed `Opaque`; T-1 to T-10 green; owner approved the sheet; S-5 respected |
 | **WP-G1** | Step (c): `4041b2e8` (fixed), `e0beb95f`, G-6, T-10; the plan file `2026-11-28-natural-soap-film-glass.md` landed with its README row | M (about 3,300 lines carried; 400 new) | `assets/shaders/bubble_dome.wgsl`, `crates/client/src/bubble_shader.rs`, `assets/catalog/bubble_optics.ron`, `crates/client/tests/{soap_film_gpu_tests.rs, …}`, smog goldens (re-recorded once, offsets pinned, as the branch's D-9), `docs/evidence/…` | WP-M4 | `cargo gate package` green; radv captures of scenario 200 at distances 22 and 9 show opaque units in clear glass, judged by the owner; frame time p50 within +0.5 ms of `main` under the gate lock |
 | **WP-G2** | Shadow per the owner's answer (§11) | S (0 to 950 lines) | `crates/client/src/{bubble_shader.rs, scene_controller.rs}`, decal shader | WP-G1, answer | Per the answer; with the default, no change |
@@ -742,6 +742,10 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
   clip: T-1 proves it would be refused.
 - **The bug register:** WP-R records B-261 (reserved by the orchestrator; B-258 and B-259 went to the funnel plan, B-260 to WP-W2): "baked matte hollows dark unit parts (branch
   only, never on `main`)", closed by WP-M4. This follows the review's note on charter §8.
+- **Residual 4:2:0 edge errors (Amendment 3, A3.8):** unit-side chroma bleed and three-colour junctions are reported
+  and held to no regression against matte version 2, not bounded at two JND on the bake path; lone key-ward pixels
+  on the rim are limited to their window's key-ward chroma (A3.6); faint coverage of colours iso-luminant with the
+  key is lost within the chroma reach of a luma edge (A3.3). The trigger for more is the WP-M4 sheet (S-12, S-14).
 - **`pulse_bot` `duration_ms`** (F-14): the re-bake records each clip's real length. WP-M4's evidence lists every
   playback period that changes.
 
@@ -1059,6 +1063,333 @@ encoded colour are run through `canonical_decode::area_scale::AreaScaler` with t
   deferred solver as the remedy.
 - No bug number (no keyed atlas exists on `main`, so nothing shipped is wrong) and no owner question is needed: the
   method changes no owner decision, and the WP-M4 sheet is still the owner's review.
+
+## Amendment 3 (orchestrator, 2026-11-30): WP-M2b continued — key before the cross-fade, 4:2:0 chroma reach
+
+**Decision.** WP-M2b (branch `matte-wp-m2b`, head `815d2ffb`) built Amendment 2 exactly and stopped on S-10 and S-11
+(its As built and evidence hold the numbers). The rim is gone over the ground, so the method is kept. Each failure
+class is diagnosed below. Four of them have an algorithmic fix, and the tests that asked for more than 8-bit
+storage or 4:2:0 input can give are restated with derived bounds. Two residuals on 4:2:0 input are cut from WP-M2b
+and recorded in §13. The builder continues on the existing branch `matte-wp-m2b` (A3.10).
+
+The honest summary: **a per-pixel two-colour refinement cannot separate 4:2:0 chroma bleed from colour mixing in
+every case.** Luma is the only full-resolution channel, and near the key's own luma it carries no coverage. A3.3
+removes the part of the bleed that luma can prove, the halo on the backdrop side. It does not reach the unit-side
+bleed or three-colour junctions. §13's closed-form solver would not fix those either, since the information is
+missing from the input and no solver can recover it. The cut is therefore stated as a property of 4:2:0 input. It
+is not a step towards the solver.
+
+### A3.1 Failure classes, causes and decisions
+
+| Class (WP-M2b evidence) | Cause | Decision |
+|---|---|---|
+| **S-11:** T-3, T-4 (2nd part), T-5 min α 135, T-7, only in frames 13–14 of WP-M3's fixture | The seam cross-fade (`loop_metrics::crossfade_into_first`) blends the moved unit over frame 0 in **linear light** **before** the matte runs. A ghost edge is a real partial coverage of the blended frame, mixed in a space the encoded fit does not model. A2.6's argument holds for a single exposure only | **Algorithm:** key the source frames, then cross-fade the keyed RGBA (A3.2) |
+| **S-10, bake path (4:2:0):** halo over black (E-2 bake p99 0.60), T-11 failures, E-1 bake | On the backdrop side, chroma bleed leaves pixels with the key's luma and part of the unit's chroma. Their distance exceeds `t₁`, so D-6 makes them opaque unit pixels. The fit cannot explain them, so they stay opaque and the despill turns them grey (A3.9: `(223, 20, 153)` stored as `(127, 129, 132, 255)` along the antenna) | **Algorithm:** the chroma-reach rule (A3.3) |
+| Same, the residual: unit-side chroma bleed (opaque unit pixels whose chroma is pulled key-ward) and three-colour junctions | The per-pixel model has one colour line, and 4:2:0 gives chroma half the resolution of luma | **Scope cut** (A3.8, §13). The bake path's p99 bounds are reported and checked against version 2, not asserted at 0.04 |
+| **Library path:** E-2 over black p99 0.0358 > 0.030 | `min(α₆, α_fit)` keeps the ramp where the ramp lies **below** the true fraction. Near the key, the ramp starts at `t₀`. A2 forbade raising alpha, although D-6 always allows adding opacity | **Algorithm:** the fitted alpha replaces `α₆` (A3.4) |
+| **U-3 clause (4):** three mixes near the key (ramp α 3, 4, 15) | Same cause. The encoded unmix with too small an alpha leaves the gamut and clamps | **Algorithm:** the gamut floor (A3.5); the clause then holds by construction |
+| **U-8:** colour 3–6 levels off for `#101010` at fractions 0.05–0.25 | Unmixing divides the observed colour's 8-bit rounding by α. The "2/255" bound ignored this | **Restated** with the derived bound of A3.7 |
+| **E-1 library:** 2 px, worst 0.081 | Both pixels lie in windows that hold the grey body and the violet part as well as the key, a three-colour neighbourhood | **Restated** (A3.7): strict where the window holds one unit part, and A2.5's own guarantee elsewhere |
+| **E-3 violet, bake:** 4/283 lose κ 0.0219 | The decode's chroma bleed from the grey body, not the despill | **Restated** (A3.7): the despill must not grey below the decoded colour |
+| **U-7:** a lone `#FF4500` pixel on a grey rim is greyed to `(198, 131, 0)` | It has no donor of its own colour. The unfitted clamp limits it to grey's κ | **Restated** (A3.6). The prototype showed the alternative (D-7 scale for unfitted pixels) worsens E-1, 17 → 72 px on the bake path |
+| **Reference:** violet `(143, 0, 255)` reads as backdrop (α_ref 0.16) | A colour-difference key cannot tell hue within the key's channel family (the classic purple-on-bluescreen weakness) | **Fixed** (A3.6b), because it matters: T-6 false-fails (365 px per frame), T-2/T-5 are blind on violet, T-11's `λ_ref` lacks violet, and the Enclave is violet |
+
+### A3.2 Key before the cross-fade
+
+- In `decode_repaired_content`, the matte (`key_clip`) runs on the kept frames **after the scale lock and before
+  `crossfade_into_first`**.
+  - D-3's measurement (key, noise, A3.3's luma noise) and R-1 to R-5 are taken on those source frames.
+  - The `n` last frames are then cross-faded **as keyed straight RGBA**. With `w = crossfade_weight(j, n)`, the
+    blended alpha is `α = (1 − w)·α_own + w·α_0`. The blended colour is the premultiplied **linear-light** blend divided
+    by `α`: linear from D-1's `canonical_decode::colour` table, back through its 4096-step table, and every byte
+    rounded once.
+  - `α = 0` pixels are written canonically. Then `refine::pad` runs again on each blended frame.
+- This is exactly the cross-fade of the two composited pictures over any ground. With `G` the ground,
+  `(1 − w)(α_a F_a + (1 − α_a) G) + w(α_b F_b + (1 − α_b) G)` has premultiplied colour
+  `(1 − w) α_a F_a + w α_b F_b` and alpha `(1 − w) α_a + w α_b`. So the ghost is semi-transparent, as the seam
+  repair intends, and no keyed pixel is a linear-light mix the encoded fit has to explain.
+- **D-1 gap closed.** `crossfade_into_first` builds its table from `terrain_texture::srgb_to_linear`, which calls
+  `powf`, and that breaks D-1 ("no `powf` … at bake time"). WP-M1 missed it. WP-M2b switches the opaque path to D-1's
+  tables too.
+  - Opaque cross-faded bytes change by at most one level. No committed record holds a canonical decode, and T-9
+    compares two bakes on one host.
+  - `loop_metrics_tests`' cross-fade expectations are re-derived from the tables (**verify** that none pins
+    `powf` values). No bug number is taken, because the fix lands with the package before any keyed atlas exists.
+- **Coverage.** R-5 judges the source frames' `α₆`. The recorded `coverage_permille` counts the stored frames
+  (A2.5), so WP-M3's record check stays true.
+- **`matte_check`.**
+  - It re-keys the source frames as the bake did and runs T-2 to T-7 and T-11 on them. For the unblended frames these
+    are the atlas frames, and the check also asserts byte equality with the atlas.
+  - **T-12 (new):** the `n` blended atlas frames equal, byte for byte, the cross-fade of the re-keyed source frames.
+  - T-7 compares consecutive source frames. A cross-fade changes alpha by design and is the seam repair's
+    responsibility (loop plan D-5), not the matte's.
+
+### A3.3 The chroma-reach rule (4:2:0 bleed on the backdrop side)
+
+**Geometry (measured on a lossless re-encode of the edge fixture, A3.9).** Across the 5 px antenna, luma steps
+sharply (98 → 152 → 98). Chroma samples 350–351 carry the antenna, and 352 is half (its 2×2 block straddles the
+edge). After the decode's bilinear upsampling (a luma column `2k + 1` averages samples `k` and `k + 1`; a row takes
+¼ of the next sample), unit chroma reaches **2 source pixels** beyond the luma edge: 1 from the encoder's 2×2 block
+and 1 from the decoder's interpolation. Luma is full resolution and is mixed only by the area scaler, linearly.
+
+**Definitions (per clip, per frame).**
+
+- `Y′(c)`: the luma of encoded bytes with the **clip's own matrix**. These are D-1's integer BT.601 or BT.709
+  weights, the decode's `Kr` and `Kb`. `key_clip` takes them as an argument, and the library-path tests pass BT.601.
+- **Luma noise** `n_Y = max(1, p99 of |Y′(p) − Y′(K₈)| over the border band)`, measured in D-3 with the key, in
+  whole levels rounded up.
+  - The floor of 1 is derived. A pure key pixel's luma, recomputed from bytes each rounded by ½, is off by at most ½
+    (the weights sum to 1), and the area scaler's rounding adds ½.
+  - It is not recorded; `matte_check` re-measures it from the same frames.
+- **Luma-distinct:** `|Y′(q) − Y′(K₈)| > 2·n_Y`. At this contrast, a luma fraction's two noise bands `[0, s]` and
+  `[1 − s, 1]`, with `s = n_Y / |ΔY′|`, stop meeting (`s < ½`). Below it, luma cannot tell a mix from either pure
+  colour.
+- **Chroma reach** `r_c = ⌈2 · W_out · (1000 + m) / (1000 · W_crop)⌉` bake pixels. Here `W_crop / W_out` is the decode
+  geometry's source pixels per bake pixel (both axes are equal for letterbox and crop), and `m` is the seam's
+  recorded scale-lock enlargement in per mille. It is 1 for the 1280×720 → 512×288 letterbox and 2 for the 720 →
+  512 centre crop. The value is computed in integers from the geometry, with no new data field.
+- **Bleed candidates** `B₀`: rim pixels with depth `≤ r_c`, with `|Y′(p) − Y′(K₈)| ≤ n_Y`, and with a luma-distinct
+  pixel of `α₆ = 255` within Chebyshev distance `r_c`. That pixel is the luma edge the chroma could have come from.
+- **Donors** (A2.3) additionally exclude `B₀`.
+
+**Rule.** A pixel of `B₀` that no donor explains as opaque, meaning no accepted fit snaps to 255, is **backdrop**:
+`α = 0`, case `Bleed`. Its luma says no coverage that luma can see, and within `r_c` of a luma edge its chroma is
+known to be unreliable. The rule takes precedence over an accepted fit that is not opaque, which is how the
+self-explaining bleed pixels of WP-M2b's finding 1 are cleared. It never touches a pixel deeper than `r_c`, and so
+never a pixel outside the rim. It never touches a pixel whose own colour a donor matches, which is D-6's spirit:
+when any explanation keeps a pixel, keep it. D-6's rim sentence (A2.6) now ends "... unless an accepted
+foreground fit (Amendment 2) or the chroma-reach rule (Amendment 3) shows it is a mix with, or bleed of, the key".
+
+**Cost, stated.** An edge pixel whose true mix has the key's luma by coincidence, within `n_Y` of `Y′(K₈)`, loses
+its faint coverage. A colour nearly iso-luminant with the key (`Y′` ≈ 96 for `#FF00AA`) mixed in a small fraction is
+one example. 4:2:0 cannot resolve iso-luminant coverage near a luma edge finer than its chroma, so this is the input's
+limit and not a choice. In the prototype it hit 15 library-path pixels, all with true coverage ≤ 61/255.
+
+**Encoders with wider chroma filters.** The 2-source-pixel reach is derived for 2×2 point or box subsampling, which
+is what libx264 receives from swscale and what H.264's siting assumes. An encoder that low-passes chroma wider
+leaves bleed pixels beyond `r_c` opaque and despilled, which shows as a faint outline. T-11, the `Bleed` count and
+S-14 catch this on the owner's clips.
+
+### A3.4 Fitted alpha replaces the ramp
+
+For a **fitted** rim pixel the stored alpha is the snapped `α_fit` itself, no longer `min(α₆, α_fit)`.
+
+- Lowering is unchanged from A2.6: on the rim only, with an accepted donor fit.
+- Raising is new. It adds opacity where the ramp lies below the true fraction near the key, and D-6 always allows
+  that.
+- U-9's clause "no pixel's α exceeds `α₆`" is replaced by: "no pixel's α is below `α₆` except a fitted or `Bleed`
+  pixel".
+
+### A3.5 The gamut floor
+
+Every stored alpha with `0 < α < 255` is raised, if needed, to
+
+`α_g(C) = ⌈255 · max_c (C_c − K₈,c) / (B_c − K₈,c)⌉`, with `B_c = 255` where `C_c > K₈,c`, `0` where `C_c < K₈,c`, and
+the channel skipped where they are equal,
+
+in exact integers. This is a **necessary condition** of the compositing model: `C = αF + (1 − α)K` with `F` in gamut
+forces `α ≥ α_g`, so no correct matte lies below it, and raising only adds opacity.
+
+With it, the encoded unmix never clamps. The stored pixel composited over `K₈` then returns `C` within the unmix's
+own rounding, `½·α/255 ≤ ½` level. U-3's clause (4) (2/255) therefore holds by construction, before the despill.
+
+### A3.6 Unfitted pixels, U-7, and the reference's violet
+
+**Unfitted pixels keep A2.5's donor clamp.** In the prototype, D-7's distance scale instead lets the opaque key
+mixes that the two-colour model misses through, and E-1 worsens. U-7's red clause is **restated**:
+
+- (a) A red pixel 0.2 from the key that has a donor of its own colour within `foreground_radius_px` keeps its colour
+  within 1/255. A part at least 5 bake pixels wide, since donor depth 2 needs a 5 × 5 core.
+- (b) A lone key-ward pixel on the rim with no such donor is limited to the window's donors' κ. This is a recorded
+  limit (§13). At bake scale one pixel is 2.5 source pixels, so these are sparks or LEDs on the silhouette.
+- (c) A pixel 4 px inside the unit is unchanged.
+
+**A3.6b The reference (D-11, S-7).** `matte_reference` computes, in its own linear light and from its own decode,
+the same necessary condition `α_g` against its own border key, and uses `α_ref = max(α_cd, α_g)`.
+
+- For any true mix, `α_g ≤ α`, so the term can only correct the colour-difference score where that score cannot see
+  hue, and never beyond the truth. Violet `(143, 0, 255)` cannot be a key mix below fraction 1 (its B exceeds the
+  key's B at R < 255), so `α_ref = 1`.
+- For a neutral mixed over the key, every channel's ratio is at most the fraction, so WP-M3's unit test
+  (`α_ref` = fraction within 0.01) still holds.
+- Sharing a law of the compositing model does not make the reference depend on production: it imports nothing
+  of `crate::matte`, as its source test pins.
+- With the fix, T-2 to T-8 are also asserted on the edge fixture, not only on WP-M3's.
+
+### A3.7 Tests restated (each bound derived)
+
+- **U-3:**
+  - Clause (4) holds by A3.5 with 2/255, the derivation giving ½ level.
+  - It excludes `Bleed` pixels. For those, clause (2)'s form is asserted instead: their observed luma lies within
+    `n_Y` of the key's.
+- **U-8:**
+  - α within 1 step, as before.
+  - The colour bound per channel is
+    `|F_c − F_true,c| ≤ (½·255 + |F_true,c − K₈,c|·1)/α + ½` levels, with `α` in steps (1 to 255). This is the
+    unmix `K + (C − K)·255/α` under the observed colour's rounding (½ level) and U-8's own alpha bound (1 step),
+    plus the final rounding. For `#101010` it gives 28.7 levels at fraction 0.05 and 6.2 at 0.25. At `α = 255` it
+    is 1.9 levels, the old 2/255.
+  - The visible effect is bounded by clause (4) instead.
+- **U-9:** as A3.4.
+- **U-10:** unchanged.
+- **U-11 (new, the chroma-reach rule):**
+  - A grey box (`Y′` far from the key's) on the key with a one-pixel band of key-luma pixels carrying 20 % of its
+    chroma: the band is `Bleed`, α 0.
+  - A key-luma unit pixel at depth 1 whose colour equals a deeper donor's stays 255.
+  - A band next to an iso-luminant part with no luma edge within `r_c` is not `Bleed`.
+  - `r_c` is 1 for 1280 → 512 and 2 for 720 → 512.
+  - `n_Y`'s floor.
+- **U-12 (new):** `α_g` hand-computed for three colours. On U-3's grid, the composite over the key is within ½ level
+  before the despill.
+- **E-1:**
+  - Library path: strict `κ(F) ≤ κ(F_t) + 0.01` for rim pixels whose `foreground_radius_px` window holds at most one
+    non-key part of the truth.
+  - Elsewhere on both paths: A2.5's guarantee, `κ(F) ≤ max` κ of the window's donors `+ 0.01`.
+  - Counts and the worst excess are printed and recorded.
+  - Bake path, strict form: reported (scope cut, A3.8).
+- **E-2:**
+  - Compared against the **information-limited truth** `α′`. Truth pixels with `α_t ≤ s` become 0 and those with
+    `α_t ≥ 1 − s` become 1, with `s = t₀ / d(F_t)`: the noise floor of D-4 and A2.4 that no matte can beat. A
+    truth mix that A3.3 classifies, evaluated on the truth, becomes 0.
+  - The error is taken in excess of a per-pixel quantisation tolerance `q(p)`: the largest OKLab change of the truth
+    composite under ±1 alpha step or ±1 colour level, which is the 8-bit storage quantum. Without it, one alpha step
+    on a light pixel over black is already 0.157 OKLab, because the cube root is steep near 0.
+  - Asserted: mean ≤ 0.01 and p99 ≤ 0.04 over the ground on both paths. Over ground and black, the library path's
+    p99 ≤ `t₀ + rim_fit_margin`, and the bake path's mean over black ≤ 0.01.
+  - Reported: the bake path's p99s, held to **no regression against version 2** on the same fixture (WP-M2b's
+    red-first values: 0.2141 over the ground, 0.6267 over black). A refinement worse than none is a defect. That
+    bound is derived and not fitted.
+- **E-3:** `κ(F_stored) ≥ min(κ(F_t), κ(F_u)) − 0.02` and chroma ≥ 0.9 · the smaller of the two, with `F_u` the
+  encoded unmix of the observed colour at the stored alpha. The despill may not grey below what the decode
+  delivered. Chroma the decode itself lost is the input's, not the matte's.
+- **E-4:** unchanged. `Bleed` is a fourth count, left out of the fitted share. That the antenna still has donors
+  on the bake path is correct: its central pixels are genuine antenna colour at depth 2, and its bleed neighbours
+  are in `B₀`, never donors.
+- **E-5 (new) no halo:** on both paths, every pixel whose truth area holds only key (`α_t = 0`) is stored with
+  `α = 0`. This is derived because such a pixel's luma is the key's and the fixture's encoder bleeds within `r_c`.
+- **T-2 to T-8, T-11:** unchanged bounds, on source frames (A3.2), on both fixtures (A3.6b). T-3 and T-4 as A2.6.
+- **T-12 (new):** as A3.2.
+- **The contact sheet:** the summary adds the `Bleed` count. The alpha tile marks `Bleed` pixels in their own colour,
+  so the owner sees where the rule acted.
+
+### A3.8 Scope cut: residual 4:2:0 errors (§13)
+
+On 4:2:0 input, WP-M2b does not bound two residuals.
+
+- **Unit-side chroma bleed.** Opaque unit pixels within the chroma reach have their chroma pulled toward the key
+  while their luma is the unit's. The fit lowers them partly (the prototype's E-1 bake pixels at `(327, 139–143)`,
+  stored α 218–222 where the truth is 255).
+- **Three-colour junctions.**
+
+Both are reported (E-1 strict counts, E-2 p99 on the bake path, the sheet) and held to no regression against
+version 2. A luma-led model that would address them was prototyped and **rejected** (A3.9). It lowers fully
+covered unit pixels whose mixed colour has the key's luma by coincidence. That is an F-1-type failure, and no
+derived bound separates the two cases. §13's trigger becomes the S-12 counts plus the `Bleed` count and these p99s
+on the WP-M4 sheet.
+
+### A3.9 Feasibility evidence (prototype, not tuned)
+
+- **What the prototype is.** `~/scratch/matte-m2b-a3/{gen.py, proto.py, matte.py, chroma_direct.py, dbg.py}`, with
+  output in `results.log`. It is Python with `f64` arithmetic and runs on one static frame of the edge fixture as
+  `edge_part` defines it.
+  - Library path: the source area-scaled to 512×288.
+  - Bake path: the same frame encoded by `ffmpeg -c:v libx264 -qp 0 -pix_fmt yuv420p` (as `loop_clip`), decoded to
+    raw YUV, then BT.601 limited with left-sited bilinear chroma and the area scale.
+  - It uses the ramp, depth and rim of A2.3 without hole or forced-opaque classes, and a ground of `(140, 120, 100)`
+    instead of the dirt albedo.
+- **Fidelity.** It reproduces WP-M2b's version-3 numbers: library E-1 2 px, worst 0.0809 (identical); E-2 over black
+  p99 0.0361 (Rust 0.0358); bake E-1 worst 0.0692 (identical), 17 px against Rust's 20.
+- **No tuning.** Every constant is Amendment 2's or derived above. No variant was adjusted to a result. The
+  variants below are the design alternatives considered, and each is reported with its outcome.
+
+| Variant | Path | E-1 over | E-2 ground mean / p99 | E-2 black mean / p99 | Backdrop pixels kept (`α_t = 0`, stored α > 0) |
+|---|---|---|---|---|---|
+| Amendment 2 as built | library | 2 (0.081) | 0.0005 / 0.0106 | 0.0025 / 0.0361 | 0 |
+| | bake | 17 (0.069) | 0.0071 / 0.0522 | 0.0213 / 0.2935 | **180** |
+| **Amendment 3** (A3.3 to A3.5, unfitted donor clamp) | library | 2 (0.081), both in grey/violet junction windows | 0.0005 / 0.0098; restated 0.0003 / 0.0059 | 0.0033 / 0.197; restated 0.0021 / 0.0102 | 0 |
+| | bake | 17 (0.069) | 0.0066 / 0.0496; restated 0.0037 / 0.0479 | 0.0095 / 0.138; restated 0.0059 / 0.0933 | **0** |
+| Despill only, no alpha change (the fallback, A3.11) | library | 3 (0.105) | 0.0058 / 0.0725 | 0.0164 / 0.305 | 0 |
+| | bake | 18 (0.070) | 0.0118 / 0.0879 | 0.0434 / 0.563 | 188 |
+
+"Restated" is A3.7's E-2 against the information-limited truth, in excess of `q(p)`. Against A3.7's bounds,
+Amendment 3 passes every asserted one on the prototype:
+
+- library: p99 0.0059 and 0.0102, both ≤ `t₀ + rim_fit_margin` = 0.030;
+- bake: means 0.0037 and 0.0059, both ≤ 0.01; E-5 0 on both paths;
+- bake p99s 0.048 and 0.093, under version 2's 0.214 and 0.627.
+
+It does **not** reach 0.04 for the bake path's p99 over the ground, which is why that bound is cut (A3.8).
+
+**Rejected, with evidence.**
+
+- **A luma-led fit** (alpha from the luma fraction, chroma free on the donor-key segment) set library pixels with
+  true α 255 to 0 (`(316, 173)`, a red and grey mix with `Y′` 95.4 against the key's 95.6) and to 45 (`(189, 158)`,
+  plate and body). That is F-1 at the rim.
+- **A luma veto on the fit** made 300 bake pixels exceed E-1, because unit-side bleed breaks the luma agreement of
+  correct fits.
+- **A luma override of accepted fits** raised the library path's over-black p99 to 0.197.
+- **Area-scaling the 640×360 chroma planes directly** to 512×288 instead of upsampling first did not help (E-2 black
+  p99 0.37), because the encoder's block, not the decoder, dominates.
+- **D-7's distance scale for unfitted pixels** raised the bake path's E-1 failures from 17 to 72.
+
+The Rust build, WP-M3's moving fixture and T-11 were not run here. S-13 covers them.
+
+### A3.10 What the builder changes on `matte-wp-m2b`
+
+Continue on the branch (no new branch). Keep `MATTE_ALGORITHM_VERSION` 3: no record was ever written by the stopped
+variant. Keep `foreground_radius_px` and `rim_fit_margin`. No new data field.
+
+1. **`ffmpeg_importer` (`decode_repaired_content`, `prepare_slice`):**
+   - Key before the cross-fade, then the keyed cross-fade (A3.2).
+   - `loop_metrics::crossfade_into_first` and the new keyed blend use D-1's tables.
+2. **`matte/measure.rs`:** `n_Y` and the clip's luma weights. `key_clip` takes the weights, from the decode's matrix.
+3. **`matte/rim.rs` (and `fit.rs` for the integer parts):**
+   - `r_c`, `B₀`, the donor exclusion, the `Bleed` case and count (A3.3).
+   - Fitted α replaces `α₆` (A3.4).
+   - The gamut floor for every stored `0 < α < 255` (A3.5).
+   - The unfitted donor clamp is kept.
+   - `RimCounts.bleed`, through `KeyedClip`, `StateCheck` and the sheet summary.
+4. **`matte_reference.rs`:** `α_ref = max(α_cd, α_g)` (A3.6b), with a violet unit test.
+5. **`matte_check.rs`:** checks on re-keyed source frames, T-12, and `Bleed` in the counts.
+6. **`matte_sheet.rs`:** the `Bleed` marking.
+7. **Tests:** U-3, U-7, U-8, U-9 restated; U-11 and U-12 new; E-1 to E-3 restated; E-5 and T-12 new; T-2 to T-8 on
+   both fixtures. These are written red first against the branch head `815d2ffb`: E-5 bake and T-12 must fail
+   there.
+8. **Evidence and As built:**
+   - The WP-M2b section with the after numbers of every E and T test on both fixtures, and the sheets.
+   - The A3.9 prototype numbers quoted as "predicted", next to the Rust results.
+
+Hand-back and the verifier are as in A2.9. No PNG, record, clip or simulation file changes.
+
+### A3.11 Stop rules
+
+- **S-13 Amendment 3 still fails.** If any asserted test of A3.7 fails in Rust, stop and report. This covers U-3,
+  U-7 to U-12, E-1 to E-5 as restated, T-2 to T-8, T-11, T-12 on either fixture, and a bake p99 above version 2's.
+  The orchestrator then chooses between two remedies:
+  - the **fallback**: alpha refinement off (α = `α₆` with the gamut floor), keeping the encoded unmix, the donor
+    clamp, the chroma-reach rule and the keyed cross-fade. It is expected, from A3.9's despill-only row, to remove
+    the magenta and leave a one-pixel luminance outline at the key's lightness (bake p99 over the ground about 0.09).
+    The owner judges it on the WP-M4 sheet, with §13's solver as the remedy.
+  - an owner question.
+
+  S-10's rule against tuning stands: no constant, bound, `r_c` or `n_Y` floor is changed to pass.
+- **S-14 (WP-M4) chroma reach of the owner's clips.** Before the re-bake, WP-M4 measures one clip per batch the way
+  A3.3 measured the fixture (a chroma row across a sharp luma edge) and records it. If unit chroma reaches more than
+  2 source pixels beyond the luma edge, `r_c` is re-derived by amendment from that measurement before any atlas is
+  committed.
+- S-11 and S-12 stand. S-12's counts include `Bleed`.
+
+### A3.12 §13 and numbering
+
+§13 gains three entries:
+
+- **Residual 4:2:0 errors:** unit-side chroma bleed and three-colour junctions (A3.8).
+- **Lone key-ward rim pixels** greyed to their window's κ (A3.6).
+- **Iso-luminant faint coverage** lost within `r_c` of a luma edge (A3.3).
+
+Each one's trigger is the WP-M4 sheet. No bug number: no shipped atlas is keyed, and the `powf` cross-fade is fixed
+in the package. No owner question: the method changes no owner decision, the scope cut is recorded here (charter §8),
+and the WP-M4 sheet remains the owner's review.
 
 ## As built
 
