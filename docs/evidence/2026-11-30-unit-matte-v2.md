@@ -134,3 +134,74 @@ A synthetic clip (`color=0xFF00AA`, 1280×720, 24 fps, 4 s, a 300×320 grey box,
 three runs each while other builds ran: keyed 5.37, 4.78 s (one outlier of 22.9 s under load), opaque through a
 `per_clip: Opaque` bundle 4.40, 4.04, 4.31 s. The matte adds about 0.6 s per clip at bake time; nothing at run time.
 The keyed record: measured key OKLab (0.660, 0.271, −0.049), noise 0, 105 per mille opaque.
+
+## WP-M3: reference matte, T-2 to T-8, contact sheet (2026-11-30, branch `matte-wp-m3`)
+
+Measured on this server (ffmpeg `7.1.5-0+deb13u1`), debug profile (asset_baker at opt-level 2). Scratch output is in
+`~/scratch/matte-wp-m3/` (not committed; no PNG is committed by WP-M3).
+
+### Owner clips on the key
+
+None yet: the mean corner colour (8×8 at (4, 4), frame 0) of all 102 clips in `assets/videos/` is dark, from
+`(29, 34, 44)` to `(61, 67, 90)`; no clip is near `#FF00AA`, and no remote branch adds a clip.
+
+### Today's atlases: skipped by data, listed
+
+`cargo test -p asset_baker --test matte_v2_tests t2_to_t8_hold -- --nocapture` lists 95 of 95 states as not keyed:
+92 states of 36 records "format 1 record from before matte v2 (opaque)" (`burrow_scorpion-burrowed`'s four
+included: its record predates the `per_clip: Opaque` entry) and three atlases with no record (`concept_video`,
+`psi_grey`, `rhino_beetle`). Each listed atlas is fully opaque; no record contradicts today's spec; 0 keyed states.
+`matte-sheet` on the shipped bundle writes the same list to `~/scratch/matte-wp-m3/sheet-shipped/summary.txt`.
+
+### Synthetic keyed atlas
+
+`MATTE_V2_KEEP_DIR=~/scratch/matte-wp-m3/synthetic cargo test -p asset_baker --test matte_v2_tests synthetic -- --nocapture`
+(clip, atlas, record and sheet kept in that directory; `sheet/pulse_bot.png`, `sheet/summary.txt`). The test borrows
+the first combat unit's name for a synthetic clip; the unit's framing is a centre crop.
+
+| Test | Bound | Measured (15 kept frames) |
+|---|---|---|
+| T-2 interior opaque share | ≥ 0.995 | 1.0000 every frame (39,398 to 39,586 interior px) |
+| T-3 largest transparent region inside | ≤ 4 px | 0 |
+| T-4 unit colour in the 6 px band / dark interior not opaque | 0 | 0 / 0 |
+| T-5 \|mean α − reference coverage\| / least interior α | ≤ 0.01 / ≥ 250 | 0.0078 / 255 |
+| T-6 far backdrop kept | 0 | 0 |
+| T-7 steady pairs over the bound (1.00 step, `n` = 0) | 0 | 0 of 3,405,602 |
+| Coverage recorded / in the atlas | equal | 163 / 163 per mille |
+
+Each failure done to the atlas by hand is caught: a 30×30 transparent square in the torso (T-2, T-3, T-5
+minimum), the dark plate made transparent (T-4 band and dark parts), a 10×10 opaque patch of backdrop (T-6), one
+pixel's alpha changed between frames 0 and 1 (T-7), frame 2's alpha divided by eight (T-5 mean, coverage).
+
+**The fringe.** The sheet shows a one-pixel rose-magenta rim around the body, the plate and the hole, on the ground
+colour and on black. Its pixels are blue in the difference tile (the matte is more opaque than the reference): mixes
+of unit and key at least `t₁` from the key are opaque and not unmixed, and the despill does not reach them (their
+distance exceeds `separation_min`). T-5's 0.0078 is this edge. See the plan's WP-M3 As built.
+
+### Repository size (§8.3), a scratch proxy
+
+No clip of today keys on the house key, so seven atlases were keyed on their own measured dark backdrops in a
+scratch bundle with R-3 (`edge_margin_permille: 0`) and R-4 (`key_in_unit_max_share: 1.0`, `hole_min_px:
+1000000`) relaxed, `rebake` from their records; the 36 atlases were tried and these seven keyed in every state
+(`~/scratch/matte-wp-m3/size/probe.log`). Their mattes are wrong (dark parts near the dark key), but their
+transparent area is the backdrop and bars, as on a keyed clip. Compared with the same frames baked opaque
+(`per_clip: Opaque`, same binary), with `main`'s committed atlas, and with the keyed alpha over the opaque bake's
+colours (no canonical transparency, written by ImageMagick). Bytes as written by the baker (`nc`: ImageMagick).
+
+| Atlas | `main` | Opaque, new decode | Keyed | Keyed alpha, opaque colours (`nc`) | α = 0 share |
+|---|---:|---:|---:|---:|---:|
+| `brood_mite` | 4,348,275 | 4,617,845 | 3,386,118 | 4,471,695 | 0.827 |
+| `repair_shuttle` | 4,777,328 | 4,858,974 | 3,829,599 | 4,590,557 | 0.862 |
+| `capacitor_dome` | 5,275,437 | 5,233,478 | 4,392,781 | 5,219,277 | 0.817 |
+| `covert_ops_nexus_dome` | 4,350,295 | 4,435,540 | 4,014,141 | 4,291,152 | 0.782 |
+| `flak_array_dome` | 4,594,946 | 4,672,179 | 3,427,676 | 4,434,382 | 0.842 |
+| `jet_jumper` | 4,470,571 | 4,532,113 | 3,796,907 | 4,480,284 | 0.871 |
+| `orbital_relay_dome` | 4,779,691 | 5,010,592 | 4,226,484 | 4,913,446 | 0.818 |
+| **Sum** | **32.60 MB** | **33.36 MB** | **27.07 MB** | **32.40 MB** | |
+
+Re-encoded alike by ImageMagick (`png:compression-level=9`), the ratios hold (keyed 0.78 to 0.92 of opaque, `nc`
+0.96 to 0.97). A keyed atlas is about 0.81 of the same frames opaque and 0.83 of `main`'s; without canonical
+transparency it would be 0.97, so canonical `(0, 0, 0, 0)` is most of the saving. The share of α = 0 pixels (0.78
+to 0.87, bars included) overstates a correct matte's, since these mattes are partly hollow; a correct keyed atlas is
+expected between the two columns. A full re-bake of the 39 atlases at this ratio is about 195 MB, within S-5's
+300 MB.
