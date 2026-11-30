@@ -64,9 +64,9 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_types/src/presentation.rs",
-        count: 6,
-        reason: "presentation: line-splash, area and spell-missile geometry carried by \
-                 `RenderSnapshot` for the effect system",
+        count: 8,
+        reason: "presentation: line-splash, splash-arc, area and spell-missile geometry \
+                 carried by `RenderSnapshot` for the effect system",
     },
     FloatAllowance {
         path: "crates/sim_map/src/grid.rs",
@@ -75,7 +75,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 97,
+        count: 100,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
@@ -87,7 +87,9 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  vector, bands, gravity and turn rate, `ThrowDef`, `AngleBandDef`: plan \
                  `2026-11-27-missile-throws-and-escorts` D-1; a strafe's loiter radii, \
                  `StrafeDef`: plan `2026-12-03-movement-work-on-solver` D-S1; a splash arc's \
-                 width, `SplashShapeDef::Arc`: plan `2026-11-05-sc2-deviation-fixes` WP8c)",
+                 width, `SplashShapeDef::Arc`: plan `2026-11-05-sc2-deviation-fixes` WP8c; a \
+                 bounce chain's radius and damages, `BounceDef`, `BounceStepDef`: the same \
+                 plan's WP8d)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/strike_validation.rs",

@@ -96,6 +96,7 @@ fn projectile() -> ActiveProjectile {
         frame: SimAngle::ZERO,
         heading: SimAngle::ZERO,
         throw_draw: None,
+        chain: Vec::new(),
     }
 }
 
@@ -527,6 +528,10 @@ fn every_projectile_field_and_live_effect_state_changes_the_world_checksum() {
             throw_draw => Some(sim_core::ThrowDraw { yaw: SimAngle::ZERO, horizontal: SimScalar::ONE }),
             throw_draw => Some(sim_core::ThrowDraw { yaw: SimAngle::from_raw(1), horizontal: SimScalar::ONE }),
             throw_draw => Some(sim_core::ThrowDraw { yaw: SimAngle::ZERO, horizontal: SimScalar::HALF }),
+            // Plan `2026-11-05-sc2-deviation-fixes` WP8d: the bounce chain's units, its length
+            // and an id alone.
+            chain => vec![EntityId(2)],
+            chain => vec![EntityId(2), EntityId(3)],
         },
         |projectile| {
             world.projectiles = vec![projectile.clone()];
@@ -746,6 +751,13 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
         loiter_radius: SimScalar::from_i32(3),
         loiter_inner_radius: SimScalar::from_i32(2),
     });
+    original.bounce = Some(sim_types::BounceSpec {
+        search_radius: SimScalar::from_i32(3),
+        steps: vec![sim_types::BounceStep {
+            damage: SimScalar::from_i32(3),
+            upgrade_per_level: SimScalar::ONE,
+        }],
+    });
     let splash = SplashSpec {
         zones: vec![
             sim_types::SplashZone {
@@ -835,6 +847,13 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
                 strafe => None,
                 strafe => Some(sim_types::StrafeSpec { loiter_radius: SimScalar::from_i32(4), loiter_inner_radius: SimScalar::from_i32(2) }),
                 strafe => Some(sim_types::StrafeSpec { loiter_radius: SimScalar::from_i32(3), loiter_inner_radius: SimScalar::ONE }),
+                // Plan `2026-11-05-sc2-deviation-fixes` WP8d: the bounce chain, its radius, a step
+                // more, and each value of a step alone.
+                bounce => None,
+                bounce => Some(sim_types::BounceSpec { search_radius: SimScalar::from_i32(4), steps: vec![sim_types::BounceStep { damage: SimScalar::from_i32(3), upgrade_per_level: SimScalar::ONE }] }),
+                bounce => Some(sim_types::BounceSpec { search_radius: SimScalar::from_i32(3), steps: vec![sim_types::BounceStep { damage: SimScalar::from_i32(3), upgrade_per_level: SimScalar::ONE }; 2] }),
+                bounce => Some(sim_types::BounceSpec { search_radius: SimScalar::from_i32(3), steps: vec![sim_types::BounceStep { damage: SimScalar::from_i32(2), upgrade_per_level: SimScalar::ONE }] }),
+                bounce => Some(sim_types::BounceSpec { search_radius: SimScalar::from_i32(3), steps: vec![sim_types::BounceStep { damage: SimScalar::from_i32(3), upgrade_per_level: SimScalar::HALF }] }),
             },
         |weapon| {
             world
@@ -1608,7 +1627,7 @@ fn a_follow_and_its_rest_change_the_world_checksum() {
     }
 }
 
-/// Plan `2026-11-28-unified-crowd-horizon` §3, WP9 (schema 69): a unit's polar-horizon lateral
+/// Plan `2026-11-28-unified-crowd-horizon` §3, WP9 (schema 70, numbered by Amendment 7 `WP13`): a unit's polar-horizon lateral
 /// preference `side_pref` is hashed in the world checksum; positive and negative, each alone.
 #[test]
 fn a_side_pref_changes_the_world_checksum() {

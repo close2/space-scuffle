@@ -291,3 +291,101 @@ funnel-fallbacks Amendment 1 settled for this host).
 built from this branch is bit-identical to one built from `fd750285` (matrix, battles 33 and 31, the showcase on nine
 seeds), and `validation_golden_tests` passes with both path pins in native debug and release and `wasm32-wasip1`
 release and debug.
+
+## WP6 (Amendments 2 and 3, B-255)
+
+**Change.**
+- Amendment 2 (`acf848ad`): `NavMesh::arc_covers` and the arc rule in `keep_clearance_corners`.
+- Amendment 3: `Anchor::Pass(SimVec2, Side)` and `implied_pass` at the start of each round of `refine`.
+- The branch was measured as merged with `main` `e6757e5e`; `main` `d828222e` (merged afterwards) changes no file of
+  `sim_map`.
+
+**Method.**
+- The base is `main`'s code (`b623c653`, reproduced by the measurement tree with the arc test off, `B255_OFF`).
+- The measurement tree is the WP tree with the scratch probes `PKF_PROBE` and `PKF_LOG` and the scratch corpora
+  (`zz_pkf_corpus.rs`, `zz_pkf_probe.rs`, `zz_b141_probe.rs`) and the sweep `zz_b255_sweep.rs`: 100,000 cases of
+  `funnel_paths_are_legal_and_no_shorter_than_a_straight_line`'s distribution drawn by a ChaCha8 of seed `0xb255`.
+- Scripts and outputs: `~/scratch/funnel-wp6/` (`scripts/variant.sh`, `v-base/`, `v-new/` for Amendment 2 alone,
+  `v-a3/` for both, `pins/`, `perf/`, `world-*`). All runs are release builds under `flock -o ~/scratch/gate.lock`.
+
+**Amendment 2 alone stopped** (first hand-back). It reproduced the planning scratch request for request, but the
+constructed property failed 25 of 504 cases (10 new against `main`'s 58) and the sweep's fitting-start fallbacks rose
+from 2 to 3 (case 11816). Amendment 3 traced both to a clamped point on the circle of a vertex the route rounds on the
+same side (its kind A) and to the clamp's far exit (kind B, B-258).
+
+**Results with both amendments** (A3.5):
+
+| Check | Base | WP6 | |
+|---|---|---|---|
+| Constructed property, failing cases of 504 | 58 | 3, exactly `B258_CASES`, each failing on the base | met |
+| B-255 regression test, CI seed, sweep case 11816 as a fixed map | red | green | met |
+| `PATH_GOLDEN` fallbacks (fitting / wedged) | 0 / 2 | 0 / 2, same requests; 6 of 174 changed, 1 longer (+0.20 %) | met |
+| `CONTOUR_PATH_GOLDEN` fallbacks | 0 / 6 | 0 / 6, same requests; 11 of 257 changed, 1 longer (+0.01 %) | met |
+| Layouts, fitting-start fallbacks (squares, contours, per-cell squares, per-cell contours) | 0, 1, 1, 2 | 0, 1, 1, 1 (59 q 9 green); all fallbacks 0, 1, 2, 2 | met |
+| Layouts, changed routes longer than base by more than 0.5 % | — | per-cell contours 71 q 4 (+7.12 %), 79 q 11 (+1.32 %), both accepted by name in A2.6 | met |
+| Oracle (§4.4) | 1,815 of 1,820 within 1.01, worst 1.0193 | the same; none shorter | met |
+| Stress search fallbacks | 0 | 0 | met |
+| All-known corpora (150, 1,000, 2,000 flush) | 0 | 0 | met |
+| Sweep, fitting / wedged | 2 / 303 (44934, 71129) | 3 / 293: 44934, 71129 and 83392 (B-258, accepted by name) | met |
+| `sim_core`: `golden_replay_tests`, `fog_of_war_pathfinding_tests`, `wall_contact_tests`, `route_following_tests` | pass | pass unchanged | met |
+
+**Changed layout routes** against the base: whole squares 2 (none longer), whole contours 4 (1 longer, within 0.5 %),
+per-cell squares 23 (none longer, least 0.922), per-cell contours 114 (8 longer, two by more than 0.5 %, least 0.840).
+The two accepted routes keep the channel change traced under Amendment 2: 71 q 4 (r 1.0) leaves its turns at (30, 44),
+(30, 45), (29.5, 46) for the channel west of the structure, turns (25, 43.5), (25, 45.5), as TA* expands 576 → 1,184
+states; 79 q 11 (r 1.0) gains a turn at (26, 38) beside its start. Per-cell contours 142 q 0 and the contour golden route
+(23.25, 34.5) → (49.75, 49.5), longer under Amendment 2 alone (+0.76 %, +1.09 %), are no longer longer.
+
+**Difference from the planning scratch, traced.** Every corpus is byte-identical to `~/scratch/d2-plan/v-drops/`
+except three requests, all still shorter than on the base:
+- per-cell contours 58 q 13: 48.591 (scratch 48.196);
+- `CONTOUR_PATH_GOLDEN` r 1.0, (1.75, 6.5) → (44.25, 61.5): 73.611 (scratch 72.921; base 74.159);
+- `CONTOUR_PATH_GOLDEN` r 1.0, (8.5, 9.5) → (42.75, 55.5): 59.048 (scratch 59.045; base 59.120).
+
+The scratch rule looked a clamped point's side up by its position among all of the pull's clamps. In 58 q 13 the left
+end (35.1484, 36.5) of one portal and the right end of another clamp to the same point, so the scratch dropped that
+left-side point next to `R(36.5, 37)`. A3.2's rule, built here, keeps each clamped point's own side, and that point
+stays. `CONTOUR_PATH_GOLDEN` is therefore `0x13d0_1f0d_8f7b_4b44`, not the scratch `0x70bd_9293_11ca_cce5`.
+`PATH_GOLDEN` is the scratch value, `0x8fcd_24a1_44de_9cee`.
+
+**Tests restated** (each in its own commit, before the change):
+- N4: 15.510 → 15.361; the route turns at the known chamfer corners (13, 10.5) and (13, 12.5) itself.
+- T3: 19.876 → 19.463 (zero-room).
+- `a_legal_channel_is_sought_before_the_midpoints`: 50.403 → 48.591.
+
+**Pins.** Both pins are re-recorded with proof headers. Each value is the same in native debug and release and in
+`wasm32-wasip1` release and debug (`wasmtime --dir=<worktree>`).
+
+**Battles.** `main` `d828222e` was measured against the branch merged with it (`3fcc8831`), with follow-order's
+`measure.sh`: the matrix on 16 seeds, battle 31 on 100, battle 33 on 64, and the showcase and showcase effects
+scenarios to tick 6,000 on the default seed and seeds 1 to 8. All 555 files are byte-identical. Amendment 2 alone was
+bit-identical against `b623c653` too.
+
+**Throughput.** Instructions retired over the whole bench (`perf stat -e instructions:u`, two alternated rounds):
+`main` 462.352 G both rounds, WP6 462.352 G both rounds (difference below 10⁻⁶).
+- Wall-clock: every scenario is at least 78 ticks/s on WP6 (the showcase), within the run-to-run spread of `main`.
+- The battle scenarios have no structures, so their pulls never clamp.
+
+**Records.**
+- B-255 is fixed.
+- B-146's row notes both amendments.
+- B-258 (the clamp's far exit) stays open.
+
+**B-259, fixed on this branch by short note.** The package gate on `2d3d8bee` failed
+`mesh_routes_agree_with_the_exact_oracle` on a random case:
+- seed `cc b496c5b0…`, r 0.6, (9.5, 1.5) → (7.5, 1.5);
+- a straight leg 0.5 below the blocked cell (8, 2).
+
+It replays red on `main` `d828222e` too. It is B-259, the one-triangle shortcut, like sweep case 74749.
+
+The fix:
+- `route` takes the straight leg only when the segment predicate passes.
+- TA* accepts its root as a goal node when start and goal share a triangle, and still expands it.
+  - The predicate alone left the gate's case with no route, against the oracle's 2.052.
+
+Results:
+- Both regression tests pass, and so does the seed.
+- The `sim_map` pins and every `sim_map` test are unchanged.
+- The battle set (main `faf10121` against the branch merged with it) is byte-identical (555 files).
+- `golden_replay` changes from checkpoint 6. It has one refused one-triangle request: tick 263, entity 29. It is
+  re-recorded with its proof header, the old checksums reproduced with the shortcut restored, on four builds.

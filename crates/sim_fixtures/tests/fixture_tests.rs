@@ -194,10 +194,18 @@ use std::path::PathBuf;
 /// shape gains the arc's tag; with the schema left at 67 a copy of the `WP8c` tree reproduces
 /// `17_655_688_719_100_597_720` on all four builds. Behaviour: none (no arc is authored yet). (68 is
 /// provisional, the next free at merge.)
+/// Re-recorded for plan 2026-11-05-sc2-deviation-fixes `WP8d` (checksum schema 68 -> 69): each
+/// weapon's bounce chain and each missile's chain are encoded; with both left out at schema 68 a
+/// copy of the `WP8d` tree reproduces `7_512_840_770_502_345_976` on all four builds. Behaviour: none
+/// (no chain is authored yet). (69 is provisional, the next free at merge.)
 /// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP9 / Amendment 6 (checksum schema
 /// 68 -> 69, on merging `main`'s 68): each unit encodes `MovementMemory::side_pref` (`i16`,
 /// initially `0` at tick 0) after `side_left`; tick-0 spawn placement is unchanged.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 14_080_881_444_822_235_362;
+/// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 `WP13` (merge of `main`
+/// `f7394bb2`; checksum schema 69 -> 70, `side_pref` numbered 70 after `main`'s `WP8d` 69): with the
+/// schema left at 69 and `main`'s bounce chains unhashed, the merged tree reproduces
+/// `14_080_881_444_822_235_362` (native debug). Behaviour: none.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 3_473_756_760_037_533_059;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

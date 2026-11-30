@@ -100,6 +100,7 @@ fn dummy_target_archetype(
         armor_class: None,
         modes: Vec::new(),
         effects: sim_core::catalog::ArchetypeEffects::default(),
+        raised_body: None,
         placement_excludes: sim_types::PlacementFlags::empty(),
         default_stance_orders: None,
         collision_class: None,
@@ -160,6 +161,7 @@ fn dummy_weapon_spec(
         magazine_launch: None,
         impact_spawn: None,
         strafe: None,
+        bounce: None,
     }
 }
 
@@ -811,6 +813,7 @@ fn test_friendly_fire_splash_damages_allies_vs_enemy_only_splash() {
         magazine_launch: None,
         impact_spawn: None,
         strafe: None,
+        bounce: None,
     };
 
     // Case B: Weapon with friendly_fire: false

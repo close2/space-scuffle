@@ -44,7 +44,7 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
 | [Q0154](../questions/open/0154-corner-fix-and-an-uninvolved-dodge.md): may an own-step dodge of a unit neither WP-W2 rule touched be judged over the 1,000 scenes? | **Filed in Amendment 3**; default (b) | WP-W2 |
-| [Q0155](../questions/open/0155-enemies-push-under-solver.md): enemies push under `Solver` (B-193); keep working at "not worse" or plan a solver fix? | **Filed in Amendment 5**; default (a) | §4.2, H-S3 |
+| [Q0155](../questions/closed/0155-enemies-push-under-solver.md): enemies push under `Solver` (B-193); keep working at "not worse" or plan a solver fix? | **Filed in Amendment 5**; default (a) | §4.2, H-S3 |
 
 ---
 
@@ -1196,6 +1196,24 @@ it is answered:
 - Evidence `2026-11-25-collision-classes` §6, and Q0149 and Q0152: correction notes.
 - Q0155 is filed in `docs/questions/open/`.
 - WP-H3 is added to the build order as an XS package that may run at any time.
+
+## Amendment 6 (orchestrator, 2026-11-30): HB's matrix seeds were played elsewhere; WP-W3 gets HE
+
+The third review of `unified-crowd-horizon` (`docs/reviews/2026-11-30-unified-crowd-horizon-third-review.md`) found
+that the Horizon branch ran its Stage B matrix on `--seed 96..119`, which is HB's matrix column (the tool's 93rd to
+116th non-record seeds), under both `Solver` and Horizon. Its Stage C ran `--seed 120..143`, which is HC's matrix column
+(117th to 140th).
+
+- **HB's matrix column is withdrawn.** WP-W3 has not started and has never seen it, but its results now sit in another
+  branch's evidence that any agent may read. WP-W3 uses a new set **HE** for its matrix: the tool's **165th to 188th**
+  non-record seeds, every battle (after HD; no plan or branch on record uses them, checked with `git grep` over
+  `docs/` on `main` and on `origin/unified-crowd-horizon`). HB's showcase, harness and crowd-scene columns are
+  untouched and stay WP-W3's.
+- **HC stays WP-W2's.** WP-W2 registered it before Horizon ran it and is using it now; its agent has not read the
+  Horizon evidence. WP-W2's evidence states that, and no agent working on `Solver` reads the Horizon branch's Stage C
+  tables before WP-W2 merges.
+- **Rule from here:** a plan that registers a held-out set also checks the open branches named in
+  `docs/reviews/`, not only `main`, and a review that finds a branch using a registered set says so (as this one did).
 
 ## As built
 

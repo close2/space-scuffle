@@ -12,6 +12,8 @@
 //!   strikes.
 //! - A-3: an arc with `offset_by_unit_radius` is searched from the target's edge facing the
 //!   attacker, so a unit beside that edge is struck.
+//! - A-5 (B-257): the search's `SplashVisual` carries the arc's facing and half-angle for its
+//!   look; a circle's carries none.
 //! - A-4: the shipped catalog's arc rows carry the 5.0.14 Ultralisk cleave's values: one zone of
 //!   radius 2 at fraction 0.33 in an arc of 180°, centred on the target's near edge, on a melee
 //!   weapon (found by property, not by name).
@@ -27,14 +29,14 @@
 //! - Every tick played raises no simulation diagnostic.
 //! - Boundaries are set 2⁻¹⁶ world units either side of an exact fixed-point reach.
 
-#![allow(clippy::expect_used, clippy::too_many_lines)]
+#![allow(clippy::expect_used, clippy::panic, clippy::too_many_lines)]
 
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AttributeBonuses, AttributeFlags, EntityId, MoverType, PlayerCommand, PlayerId, ShapeKind,
-    SimAngle, SimScalar, SimVec2, SplashArc, SplashImpact, SplashShape, SplashZone, Tick,
-    TickBundle, UnitOrder, UnitTypeId, WeaponSpec, WeaponVisualKind,
+    ArcView, AttributeBonuses, AttributeFlags, CombatEventVisual, EntityId, MoverType,
+    PlayerCommand, PlayerId, ShapeKind, SimAngle, SimScalar, SimVec2, SplashArc, SplashImpact,
+    SplashShape, SplashZone, Tick, TickBundle, UnitOrder, UnitTypeId, WeaponSpec, WeaponVisualKind,
 };
 
 const BLUE: PlayerId = PlayerId(0);
@@ -178,16 +180,25 @@ fn vitals(world: &SimWorld, id: EntityId) -> SimScalar {
         .map_or(SimScalar::ZERO, |entity| entity.hp + entity.shields)
 }
 
-/// Plays one tick with `commands` and asserts it raised no diagnostic.
-fn step_with(world: &mut SimWorld, commands: Vec<PlayerCommand>) {
+/// Plays one tick with `commands`, asserts it raised no diagnostic and returns the arcs of the
+/// tick's `SplashVisual` events, one entry per event.
+fn step_with(world: &mut SimWorld, commands: Vec<PlayerCommand>) -> Vec<Option<ArcView>> {
     let tick = Tick(world.current_tick);
-    world.step(&TickBundle {
+    let snapshot = world.step(&TickBundle {
         tick,
         commands,
         state_checksum: None,
     });
     let diagnostics: Vec<_> = world.drain_diagnostics().collect();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    snapshot
+        .combat_events
+        .iter()
+        .filter_map(|event| match event {
+            CombatEventVisual::SplashVisual { arc, .. } => Some(*arc),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A scene: blue's attacker at the centre armed with `shape`'s scratch weapon (offset by the
@@ -195,6 +206,15 @@ fn step_with(world: &mut SimWorld, commands: Vec<PlayerCommand>) {
 /// red bystander at each of `others`, given relative to the target's centre. Orders the attack,
 /// plays until the target is struck (at most 80 ticks), and returns the life each bystander lost.
 fn strike(shape: SplashShape, offset: bool, others: &[SimVec2]) -> Vec<SimScalar> {
+    strike_with_events(shape, offset, others).0
+}
+
+/// [`strike`], with the arcs of the `SplashVisual` events of the tick the target was struck on.
+fn strike_with_events(
+    shape: SplashShape,
+    offset: bool,
+    others: &[SimVec2],
+) -> (Vec<SimScalar>, Vec<Option<ArcView>>) {
     let mut world = world();
     let mut weapon = scratch_weapon(&world, shape);
     weapon
@@ -223,22 +243,23 @@ fn strike(shape: SplashShape, offset: bool, others: &[SimVec2]) -> Vec<SimScalar
         order: UnitOrder::attack(target),
         queue: false,
     };
-    step_with(&mut world, vec![order]);
+    let mut splashes = step_with(&mut world, vec![order]);
     for _ in 0..80 {
         if vitals(&world, target) < full {
             break;
         }
-        step_with(&mut world, Vec::new());
+        splashes = step_with(&mut world, Vec::new());
     }
     assert_eq!(
         full - vitals(&world, target),
         SimScalar::from_i32(DAMAGE),
         "the target takes the direct strike once"
     );
-    bystanders
+    let losses = bystanders
         .iter()
         .map(|&id| full - vitals(&world, id))
-        .collect()
+        .collect();
+    (losses, splashes)
 }
 
 /// A-1: the half disc strikes ahead and beside, and spares the unit behind the target that a
@@ -303,6 +324,32 @@ fn b19_an_offset_arc_is_searched_from_the_targets_near_edge() {
         strike(arc(180), false, &[beside_edge]),
         vec![SimScalar::ZERO]
     );
+}
+
+/// A-5 (B-257): the search's `SplashVisual` carries the arc for its look: facing from the
+/// struck point back towards the attacker (west, a half turn) and the arc's half-angle, offset
+/// or not; a circle's carries none.
+#[test]
+fn b257_an_arcs_splash_event_carries_its_facing_and_half_angle() {
+    for offset in [false, true] {
+        let (_, splashes) = strike_with_events(arc(180), offset, &[]);
+        let [Some(arc)] = splashes.as_slice() else {
+            panic!("one splash event with an arc, offset {offset}: {splashes:?}");
+        };
+        let facing = arc.facing_rad.rem_euclid(std::f32::consts::TAU);
+        assert!(
+            (facing - std::f32::consts::PI).abs() < 1e-4,
+            "towards the attacker: {facing}"
+        );
+        assert!((arc.half_angle_rad - std::f32::consts::FRAC_PI_2).abs() < 1e-4);
+    }
+    let (_, narrow) = strike_with_events(arc(90), false, &[]);
+    let [Some(narrow)] = narrow.as_slice() else {
+        panic!("one splash event with an arc: {narrow:?}");
+    };
+    assert!((narrow.half_angle_rad - std::f32::consts::FRAC_PI_4).abs() < 1e-4);
+    let (_, circle) = strike_with_events(SplashShape::Circle, false, &[]);
+    assert_eq!(circle, vec![None], "a circle publishes no arc");
 }
 
 /// A-4: every shipped arc carries the 5.0.14 Ultralisk cleave's `KaiserBladesDamage` area: one

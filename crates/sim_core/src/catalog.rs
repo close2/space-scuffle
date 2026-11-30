@@ -26,22 +26,25 @@ use sim_map::MAX_SIGHT_RADIUS_CELLS;
 use sim_types::{
     default_projectile_lifetime_ticks, AbilitySpec, AllowedMovement, AngleBand, AnimState,
     ArchetypeCapabilities, ArmorClassId, AttackCommand, AttackDashSpec, AttackVisibility,
-    Attribute, AttributeBonuses, AttributeFlags, AutoRallySpec, BarrierSpec, CollisionClass,
-    DeathSpawnSpec, FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn,
-    MagazineLaunch, MissileMover, MissilePhase, MissileValidation, MoverType, OverclockSpec,
-    PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior, ResourceKind,
-    ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder,
-    SplashArc, SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin,
-    SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, ThrowSpec,
-    TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    Attribute, AttributeBonuses, AttributeFlags, AutoRallySpec, BarrierSpec, BounceSpec,
+    BounceStep, CollisionClass, DeathSpawnSpec, FactionId, FootprintShape, HangarDeath, HangarSpec,
+    HarvesterSpec, ImpactSpawn, MagazineLaunch, MissileMover, MissilePhase, MissileValidation,
+    MoverType, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
+    ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
+    SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
+    SplashLineAxis, SplashLineOrigin, SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec,
+    StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
+    WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
+mod bounce_validation;
 mod collision_classes;
 mod effects;
 mod factions;
 mod hangar_validation;
 mod movement_rules;
 mod placement_rules;
+mod raised_body;
 mod runtime;
 mod spells;
 mod strike_validation;
@@ -55,6 +58,7 @@ pub use movement_rules::{
     MAX_LANE_TOLERANCE_PERMILLE, REFERENCE_CROWD_DEPTH,
 };
 pub use placement_rules::{PlacementRules, ResourceHarvest, ResourceReach, MAX_REACH_SIDE};
+pub use raised_body::{MuzzleLook, PillarLook, RaisedBody};
 pub use runtime::{CatalogLoadError, RuntimeCatalogs};
 pub use spells::{
     min_missile_speed, CatalogError, EffectFacts, EffectNode, FlatNode, ResolvedFilter,
@@ -298,6 +302,12 @@ pub struct UnitArchetype {
     /// simulation never reads it and no entity copies it, so it is not hashed.
     #[serde(default)]
     pub effects: ArchetypeEffects,
+    /// Presentation (plan `2026-11-28-raised-bubble-mist-pillar` D-1): drawn raised above the
+    /// ground on a mist pillar; `None` for normal archetypes. Opaque presentation data for the
+    /// client: never copied onto an `Entity`, never read by any simulation system, and never
+    /// hashed.
+    #[serde(default)]
+    pub raised_body: Option<RaisedBody>,
     /// The placement flags this structure's site refuses beyond the rules every structure shares
     /// (5.0.14's placement footprint `Check` layer, plan `2026-11-19-footprint-flags` D-2). Empty
     /// for a mobile unit and for most structures.
@@ -632,7 +642,9 @@ impl UnitCatalog {
         };
         catalog.register_authored_batch(catalog_file.units.into_iter().map(|def| {
             def.validate()?;
-            def.into_archetype(factions, &classes, &unit_ids)
+            let archetype = def.into_archetype(factions, &classes, &unit_ids)?;
+            archetype.validate_raised_body()?;
+            Ok(archetype)
         }))?;
         catalog.collision_classes = classes.into_names();
         catalog.slug_index();
@@ -985,6 +997,7 @@ impl UnitCatalog {
         self.validate_hangar_members()?;
         self.validate_impact_spawns()?;
         self.validate_strafes()?;
+        self.validate_bounces()?;
         self.validate_death_spawns()
     }
 
@@ -1804,6 +1817,51 @@ struct WeaponSpecDef {
     /// `2026-12-03-movement-work-on-solver` D-S1); omitted, none: the unit stands in range.
     #[serde(default)]
     pub(crate) strafe: Option<StrafeDef>,
+    /// The bounce chain the weapon's missile starts where it lands (plan
+    /// `2026-11-05-sc2-deviation-fixes` `WP8d`, B-20); omitted, none: the missile ends where it
+    /// lands.
+    #[serde(default)]
+    pub(crate) bounce: Option<BounceDef>,
+}
+
+/// An authored bounce chain (plan `2026-11-05-sc2-deviation-fixes` `WP8d`): the search radius in
+/// world units and each bounce's damage, converted to [`BounceSpec`] in fixed point
+/// (`SimScalar::from_f32_lossy`, as every authored value). Unknown fields are refused; the
+/// values and the weapon they sit on are validated on the loaded catalog.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BounceDef {
+    /// Radius of each bounce's search around the landing point (`AreaArray Radius`).
+    pub(crate) search_radius: f32,
+    /// The bounces in order.
+    pub(crate) steps: Vec<BounceStepDef>,
+}
+
+/// An authored bounce: its damage and its damage per upgrade level.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BounceStepDef {
+    /// Damage of the bounce's strike (`Amount`).
+    pub(crate) damage: f32,
+    /// Damage gained per level of the weapon's class.
+    pub(crate) upgrade_per_level: f32,
+}
+
+impl BounceDef {
+    /// The chain in fixed point.
+    fn to_spec(&self) -> BounceSpec {
+        BounceSpec {
+            search_radius: SimScalar::from_f32_lossy(self.search_radius),
+            steps: self
+                .steps
+                .iter()
+                .map(|step| BounceStep {
+                    damage: SimScalar::from_f32_lossy(step.damage),
+                    upgrade_per_level: SimScalar::from_f32_lossy(step.upgrade_per_level),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// An authored strafe (plan `2026-12-03-movement-work-on-solver` D-S1): `StarCraft` II's
@@ -2203,6 +2261,10 @@ struct UnitArchetypeDef {
     modes: Vec<UnitModeSpecDef>,
     #[serde(default)]
     effects: ArchetypeEffects,
+    /// Presentation (plan `2026-11-28-raised-bubble-mist-pillar` D-1): raised bubble and mist
+    /// pillar look; `None` when omitted.
+    #[serde(default)]
+    raised_body: Option<RaisedBody>,
     /// The default stance's orders, authored only where the 5.0.14 unit type breaks the derived
     /// rule (plan `2026-11-24-attack-orders` D-1); omitted derives them.
     #[serde(default)]
@@ -2348,6 +2410,7 @@ impl UnitArchetypeDef {
             magazine_launch: w.magazine_launch,
             impact_spawn,
             strafe: w.strafe.map(StrafeDef::to_spec),
+            bounce: w.bounce.as_ref().map(BounceDef::to_spec),
         })
     }
 
@@ -2542,6 +2605,7 @@ impl UnitArchetypeDef {
             armor_class,
             modes,
             effects: self.effects,
+            raised_body: self.raised_body,
             placement_excludes: PlacementFlags::empty(),
             default_stance_orders: self.default_stance_orders,
             collision_class,
@@ -2576,6 +2640,28 @@ impl FootprintShapeDef {
             chamfer_q: quarters(self.chamfer),
         }
     }
+}
+
+/// Tracks whether an authored structure illegally includes a `raised_body` key (`Some` or `None`).
+#[derive(Debug, Default)]
+pub(crate) enum RefusedRaisedBody {
+    #[default]
+    Absent,
+    Present,
+}
+
+impl RefusedRaisedBody {
+    fn is_present(&self) -> bool {
+        matches!(self, Self::Present)
+    }
+}
+
+fn deserialize_present_raised_body<'de, D>(deserializer: D) -> Result<RefusedRaisedBody, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<RaisedBody>::deserialize(deserializer)?;
+    Ok(RefusedRaisedBody::Present)
 }
 
 #[derive(Debug, Deserialize)]
@@ -2737,6 +2823,12 @@ struct StructureArchetypeDef {
     /// data, empty when omitted.
     #[serde(default)]
     pub effects: ArchetypeEffects,
+    /// Refused: structures cannot carry `raised_body` (plan
+    /// `2026-11-28-raised-bubble-mist-pillar` D-1). Any authored key (`Some` or `None`) becomes
+    /// [`RefusedRaisedBody::Present`] here so `validate()` refuses it with [`CatalogError`];
+    /// omitting the key yields [`RefusedRaisedBody::Absent`].
+    #[serde(default, deserialize_with = "deserialize_present_raised_body")]
+    pub(crate) raised_body: RefusedRaisedBody,
 }
 
 impl StructureArchetypeDef {
@@ -2886,6 +2978,7 @@ impl StructureArchetypeDef {
             armor_class: None,
             modes: Vec::new(),
             effects: self.effects,
+            raised_body: None,
             placement_excludes: PlacementFlags::of(&self.placement_excludes),
             // Structures always derive their default stance (plan `2026-11-24-attack-orders`
             // D-1): every shipped one follows the rule.

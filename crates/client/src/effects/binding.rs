@@ -17,7 +17,7 @@
 use super::catalog::schema::{Binding, EventKind, ValueDef};
 
 /// Number of [`Binding`] variants.
-pub const BINDING_COUNT: usize = 16;
+pub const BINDING_COUNT: usize = 17;
 
 /// Dense index of a binding.
 #[must_use]
@@ -39,6 +39,7 @@ pub const fn binding_index(binding: Binding) -> usize {
         Binding::BarrierRatio => 13,
         Binding::FlightTime => 14,
         Binding::Facing => 15,
+        Binding::SplashArc => 16,
     }
 }
 
@@ -62,7 +63,8 @@ pub const fn provides(event: EventKind, binding: Binding) -> bool {
         B::ChannelProgress => matches!(event, EventKind::Mode),
         B::BarrierRatio => matches!(event, EventKind::Status),
         B::FlightTime => matches!(event, EventKind::Point | EventKind::Shot),
-        B::Facing => matches!(event, EventKind::Point),
+        B::Facing => matches!(event, EventKind::Point | EventKind::Splash),
+        B::SplashArc => matches!(event, EventKind::Splash),
     }
 }
 
@@ -130,6 +132,7 @@ mod tests {
         Binding::BarrierRatio,
         Binding::FlightTime,
         Binding::Facing,
+        Binding::SplashArc,
     ];
 
     #[test]
@@ -148,6 +151,11 @@ mod tests {
         assert!(provides(EventKind::Line, Binding::LineSpacing));
         assert!(provides(EventKind::Line, Binding::SplashFull));
         assert!(provides(EventKind::Death, Binding::UnitRadius));
+        // A splash's frontal arc and its facing (B-257); a line has no arc.
+        assert!(provides(EventKind::Splash, Binding::SplashArc));
+        assert!(provides(EventKind::Splash, Binding::Facing));
+        assert!(!provides(EventKind::Line, Binding::SplashArc));
+        assert!(!provides(EventKind::Point, Binding::SplashArc));
         // A shot (plan WP11) has a line and a flight, but no search spacing or zones.
         assert!(provides(EventKind::Shot, Binding::LineLength));
         assert!(provides(EventKind::Shot, Binding::FlightTime));

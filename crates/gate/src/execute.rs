@@ -106,6 +106,9 @@ pub struct LaneRecord {
     pub start: Duration,
     /// The peak anonymous memory of its process tree in MiB, if a scan saw it.
     pub peak_anon_mib: Option<u64>,
+    /// The peak anonymous plus shared resident memory of its process tree in MiB, the figure
+    /// the per-target memory limit reads, if a scan saw it.
+    pub peak_resident_mib: Option<u64>,
     /// Its estimate when it was scheduled, in MiB.
     pub estimate_mib: Option<u64>,
 }
@@ -430,6 +433,11 @@ pub struct LaneRun<'a> {
     /// Called with each result as its target finishes, before the run ends, so the runner can
     /// record it at once (`--resume`, plan 2026-11-11-faster-gates Amendment 1); `None` for none.
     pub on_finish: Option<&'a (dyn Fn(&TargetResult) + Sync)>,
+    /// The most one target's process tree may hold, in MiB of anonymous plus shared resident
+    /// memory, or `None` for no limit. A target whose sampled resident peak passes it has its tree killed and fails with
+    /// [`over_memory_note`]: on a CI runner, a test executable past the runner's memory takes the
+    /// whole job down with its logs, so the gate stops it first and names it.
+    pub target_memory_limit_mib: Option<u64>,
     /// The GPU run ledger every executable receives as `SPACE_SCUFFLE_GPU_RUN_LEDGER`
     /// ([`crate::GpuLedger`], plan 2026-11-17-gpu-test-readback WP4); `None` passes the gate's
     /// own environment on unchanged.
@@ -481,9 +489,22 @@ impl Running<'_> {
                 (Outcome::Failed { tests }, cpu)
             }
             Ok((Ended::TimedOut, cpu)) => (Outcome::TimedOut, cpu),
+            Ok((
+                Ended::OverMemory {
+                    peak_mib,
+                    limit_mib,
+                },
+                cpu,
+            )) => (
+                Outcome::Failed {
+                    tests: vec![over_memory_note(peak_mib, limit_mib)],
+                },
+                cpu,
+            ),
             Ok((Ended::Stopped, cpu)) => (Outcome::Skipped, cpu),
             Err(error) => (Outcome::Error(error.to_string()), None),
         };
+        let (peak_anon_mib, peak_resident_mib) = self.sampler.unwatch(&job.target);
         TargetResult {
             target: job.target.clone(),
             class: job.class,
@@ -494,7 +515,8 @@ impl Running<'_> {
             lane: Some(LaneRecord {
                 lane,
                 start: start.saturating_duration_since(self.origin),
-                peak_anon_mib: self.sampler.unwatch(&job.target),
+                peak_anon_mib,
+                peak_resident_mib,
                 estimate_mib: job.estimate_mib,
             }),
         }
@@ -570,18 +592,34 @@ impl Running<'_> {
                 }
             }
             if ended.is_none() {
-                let over = job.timeout.is_some_and(|limit| started.elapsed() > limit);
-                if over || self.stop.load(Ordering::SeqCst) {
-                    ended = Some(if over {
-                        Ended::TimedOut
-                    } else {
-                        Ended::Stopped
-                    });
+                ended = self.limit_passed(job, started);
+                if ended.is_some() {
                     kill_tree(child.id(), KILL_GRACE);
                 }
             }
             std::thread::sleep(Duration::from_millis(25));
         }
+    }
+
+    /// Whether `job`, started at `started`, must be stopped now: past its time limit, past the
+    /// per-target memory limit, or asked to stop.
+    fn limit_passed(&self, job: &Job, started: Instant) -> Option<Ended> {
+        if job.timeout.is_some_and(|limit| started.elapsed() > limit) {
+            return Some(Ended::TimedOut);
+        }
+        if let Some(limit_mib) = self.run.target_memory_limit_mib {
+            if let Some(peak_mib) = self
+                .sampler
+                .resident_peak_mib(&job.target)
+                .filter(|peak| *peak > limit_mib)
+            {
+                return Some(Ended::OverMemory {
+                    peak_mib,
+                    limit_mib,
+                });
+            }
+        }
+        self.stop.load(Ordering::SeqCst).then_some(Ended::Stopped)
     }
 }
 
@@ -592,8 +630,27 @@ enum Ended {
     Exited(bool),
     /// Its time limit passed and its tree was killed.
     TimedOut,
+    /// Its process tree passed the per-target memory limit and was killed.
+    OverMemory {
+        /// The peak the sampler saw, in MiB.
+        peak_mib: u64,
+        /// The limit, in MiB.
+        limit_mib: u64,
+    },
     /// A stop request killed its tree.
     Stopped,
+}
+
+/// The failure line of a target killed at the per-target memory limit: what it held, the limit,
+/// and the remedy the suite catalog offers.
+#[must_use]
+pub fn over_memory_note(peak_mib: u64, limit_mib: u64) -> String {
+    format!(
+        "its process tree held {} of anonymous and shared memory, past the per-target limit of \
+         {}, and was killed; lower its `test_threads` in crates/gate/suites.ron",
+        gib(peak_mib),
+        gib(limit_mib)
+    )
 }
 
 /// MiB as GiB with one decimal (rounded down), for progress lines and reports.
@@ -614,15 +671,16 @@ fn start_line(job: &Job, lane: Lane) -> String {
     )
 }
 
-/// The line printed when a target finishes: `[n/total] PASS  12.3 s  5.1 GiB  L2 crate/target`.
+/// The line printed when a target finishes, with its tree's anonymous and resident (anonymous
+/// plus shared) peaks: `[n/total] PASS  12.3 s  5.1 GiB  7.8 GiB res  L2 crate/target`.
 fn finish_line(result: &TargetResult, done: usize, total: usize) -> String {
     let record = result.lane.as_ref();
-    let peak = record
-        .and_then(|r| r.peak_anon_mib)
-        .map_or_else(|| "-".to_string(), gib);
+    let figure = |mib: Option<u64>| mib.map_or_else(|| "-".to_string(), gib);
+    let peak = figure(record.and_then(|r| r.peak_anon_mib));
+    let resident = figure(record.and_then(|r| r.peak_resident_mib));
     let lane = record.map_or_else(|| "-".to_string(), |r| r.lane.to_string());
     format!(
-        "[{done}/{total}] {:<7} {:>7.1} s  {peak:>8}  {lane} {}",
+        "[{done}/{total}] {:<7} {:>7.1} s  {peak:>8}  {resident:>8} res  {lane} {}",
         result.outcome.verdict(),
         result.wall.as_secs_f64(),
         result.target
@@ -889,6 +947,26 @@ mod tests {
             log: PathBuf::from(format!("{target}.log")),
             lane: None,
         }
+    }
+
+    #[test]
+    fn a_finish_line_shows_the_anonymous_and_the_resident_peak() {
+        let mut measured = result("heavy", Outcome::Passed);
+        measured.lane = Some(LaneRecord {
+            lane: Lane::General(1),
+            start: Duration::ZERO,
+            peak_anon_mib: Some(5_222),
+            peak_resident_mib: Some(7_987),
+            estimate_mib: None,
+        });
+        assert_eq!(
+            finish_line(&measured, 3, 9),
+            "[3/9] PASS        1.0 s   5.0 GiB   7.7 GiB res  L1 core/heavy"
+        );
+        assert_eq!(
+            finish_line(&result("unstarted", Outcome::Skipped), 4, 9),
+            "[4/9] SKIP        1.0 s         -         - res  - core/unstarted"
+        );
     }
 
     #[test]

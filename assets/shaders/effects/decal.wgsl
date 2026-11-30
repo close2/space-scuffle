@@ -11,7 +11,7 @@
 #import bevy_render::view::View
 #import "shaders/effects/common.wgsl"::{
     DecalInstance, ramp_lookup, erosion_step, breakup_order, self_shade, noise_sample, clip_fade,
-    derivative_mip_level, flipbook_sample, premultiply, darkening_factor, NOWHERE,
+    derivative_mip_level, flipbook_sample, premultiply, darkening_factor, NOWHERE, sector_fade,
 }
 
 // Liquid material (DecalInstance::relief > 0): the element's shading is the liquid's
@@ -176,6 +176,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             decal.clip_min - outside,
             decal.clip_max + outside,
             decal.clip_feather,
+        );
+    }
+    if (decal.sector_feather > 0.0) {
+        // A frontal arc's splash marks only its sector, softly (B-257).
+        clip = clip * sector_fade(
+            world,
+            view.world_position,
+            decal.sector_apex,
+            vec2<f32>(decal.sector_right_x, decal.sector_right_z),
+            vec2<f32>(decal.sector_left_x, decal.sector_left_z),
+            decal.sector_feather,
         );
     }
     let inside = all(abs(local) <= vec3<f32>(1.0)) && depth > 0.0;

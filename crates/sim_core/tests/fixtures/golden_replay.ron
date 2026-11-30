@@ -575,11 +575,28 @@
 // merge): the splash shape gains tag 2, `SplashShape::Arc`, and its half angle, so every checkpoint changed. No
 // behaviour did: with the schema left at 67 both fixtures reproduce as recorded for plan
 // 2026-12-03-movement-work-on-solver WP-I1. Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-05-sc2-deviation-fixes WP8d (checksum schema 68 -> 69, provisional, the next free at
+// merge): each weapon's bounce chain (`WeaponSpec::bounce`) and each missile's chain (`ActiveProjectile::chain`) are
+// encoded, so every checkpoint changed. No behaviour did: with the schema left at 68 and both fields unhashed both
+// fixtures reproduce as recorded for WP8c. Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for B-259 (plan 2026-11-19-partial-knowledge-funnel A3.6, fixed on branch funnel-wp6): the straight leg
+// of a request whose start and goal share a mesh triangle is held to the segment predicate, and TA* routes it when the
+// leg fails. Checkpoints 1 to 5 (ticks 1 to 250) are unchanged; from checkpoint 6 (ticks 251 to 300) every checkpoint
+// changed. The first divergence is tick 263: entity 29 (r 0.375) asks (30.375, 29.994) -> (29.764, 29.572), the only
+// one-triangle request of this replay whose straight leg fails the predicate; before the fix it walked that leg. With
+// the old shortcut restored (scratch flag `B259_OFF`) both fixtures reproduce as recorded for WP8d. Proved on native
+// debug and release and wasm32-wasip1 release and debug.
 // Re-recorded for plan 2026-11-28-unified-crowd-horizon (WP1-WP12 & Amendment 6, checksum schema 68 -> 69):
 // `MovementMemory` encodes `side_pref: i16` after `side_left`, and `assets/catalog/movement_rules.ron`
 // selects `contact.pipeline: Horizon`. Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP13 (merge of `main` f7394bb2; checksum schema
+// 69 -> 70: `main`'s WP8d took 69 for the bounce chains, Horizon's `MovementMemory::side_pref` is numbered 70). Every
+// checkpoint changed, from checkpoint 1, and only through the encoding: with the schema left at 69 and `main`'s two
+// new fields (`WeaponSpec::bounce`, `ActiveProjectile::chain`) unhashed, the merged tree reproduces this fixture's
+// Amendment 6 list (3cc363b0) at every checkpoint, so neither `main`'s funnel changes (B-255, B-259) nor its bounce
+// chains move a body here under `Horizon`. Proved on native debug and release and wasm32-wasip1 release and debug.
 (
-    checksum_schema: 69,
+    checksum_schema: 70,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -605,25 +622,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x874e81c5b390cb13,
-        0xbbb8b75edd2a85ab,
-        0x284f507ff49d2dfa,
-        0x74a6d4dc9b55959b,
-        0x312da0737f9f893f,
-        0x778dfe6d4be758f8,
-        0x91f3cfaf6c62eab8,
-        0xeba3a8f2c08ee88c,
-        0x922e00f4549b63fc,
-        0x3e096cfd143e5091,
-        0x7441b0f23917d314,
-        0x3f1f2de23a5ade69,
-        0xe3e02bb59a591836,
-        0x830402b3c43f0544,
-        0xbbed82f7daba1542,
-        0x8127baf7f8e55b5f,
-        0x7237d54bfe2ce3d4,
-        0x5d6ae98cbc21d7a8,
-        0xa82a811a41ce66da,
-        0x3dd94f747ffeaf5a,
+        0x2770b82872d01dbe,
+        0x655eb468efebfa78,
+        0x73ccd781c63994d0,
+        0x709ea6a11fee98ce,
+        0x23bbdef729cdc724,
+        0x9bfeed64e6b278f9,
+        0xf03c86b6763910a3,
+        0x4cbab31a8e1ee9a1,
+        0x049fe5c6f3f88ab7,
+        0x9bc5ebddf356cef3,
+        0xec9ab203799f4eae,
+        0x21a2e0c4533de143,
+        0x7a39cf69de3e6967,
+        0xe8701d909a592bfb,
+        0xb51c60eee67cd0f6,
+        0x52ed52132d82623f,
+        0x93a677e6eb7265ee,
+        0x3ca3ac3405dd3c0f,
+        0x1dd46134e565e7bf,
+        0x65a9f56362ba1fd1,
     ],
 )

@@ -15,6 +15,8 @@
 //!   flicker (plan Amendment 7).
 //! - Every size follows its binding; a line effect spawns once per line.
 //! - Two runtimes fed the same stream build identical frames.
+//! - An arc splash's cards and decals carry its frontal sector, and its placements and
+//!   particles stay inside it; a splash without an arc carries none (B-257).
 
 #![allow(clippy::expect_used, clippy::panic, clippy::float_cmp)]
 
@@ -35,8 +37,8 @@ use effect_fixtures::{vocabulary, write_fixture_set};
 use sim_core::catalog::{ArchetypeEffects, ModeEffects, WeaponEffects};
 use sim_types::snapshot::CombatEventVisual;
 use sim_types::{
-    BubbleRenderInstance, Concealment, EffectSource, LineView, PlayerId, PlayerView, UnitTypeId,
-    WeaponKey, WeaponSlot,
+    ArcView, BubbleRenderInstance, Concealment, EffectSource, LineView, PlayerId, PlayerView,
+    UnitTypeId, WeaponKey, WeaponSlot,
 };
 
 /// The effects of the test vocabulary.
@@ -141,6 +143,7 @@ fn splash(
         center: [x, y, 0.0],
         zones,
         line,
+        arc: None,
         source: EffectSource {
             unit_type: unit,
             weapon: WeaponKey::default(),
@@ -244,6 +247,89 @@ fn a_splash_draws_every_block_sized_by_its_zones() {
     assert!(runtime.current_decals(&catalog).is_empty() && runtime.frame.sorted.is_empty());
     assert_eq!(runtime.decal_table().live(), 0, "its rows are freed");
     assert_eq!(runtime.pool().live_total(), 0, "the effect ended");
+}
+
+/// B-257: an arc splash (a frontal half disc whose attacker stands west of the struck point)
+/// draws its sprite, ring and decal within its sector, places its disc instances in it and
+/// throws its particles into it; the same splash without an arc carries no sector.
+#[test]
+fn an_arc_splash_draws_within_its_sector_and_a_circle_splash_all_round() {
+    let (_dir, catalog) = catalog_with(|text| text);
+    let apex = [3.0, 0.0, 4.0];
+    let with_arc = |event: CombatEventVisual| match event {
+        CombatEventVisual::SplashVisual {
+            center,
+            zones,
+            line,
+            source,
+            owner,
+            ..
+        } => CombatEventVisual::SplashVisual {
+            center,
+            zones,
+            line,
+            arc: Some(ArcView {
+                facing_rad: std::f32::consts::PI,
+                half_angle_rad: std::f32::consts::FRAC_PI_2,
+            }),
+            source,
+            owner,
+        },
+        other => other,
+    };
+    for effect in ["blast", "mark"] {
+        let (tables, unit) = tables_for(&catalog, effect);
+        let mut runtime = EffectRuntime::new(&catalog);
+        let event = with_arc(splash(unit, 3.0, 4.0, [2.0; 3], None));
+        assert!(spawn(&mut runtime, &catalog, &tables, &event, 0.0));
+        runtime.build_frame(&catalog, 0.25, Some(&camera()));
+        let decals = runtime.current_decals(&catalog);
+        assert!(!decals.is_empty(), "{effect}: its decals draw");
+        for decal in &decals {
+            assert_eq!(decal.sector_apex, apex, "{effect}");
+            assert!(
+                (decal.sector_feather - 0.3).abs() < 1e-6,
+                "15 % of the reach"
+            );
+            assert!(decal.sector_right[0].abs() < 1e-6 && decal.sector_right[1] < -0.999);
+            assert!(decal.sector_left[0].abs() < 1e-6 && decal.sector_left[1] > 0.999);
+            assert!(
+                decal.center[0] >= apex[0] - 1e-5,
+                "{effect}: a placed decal lies in the half disc: {:?}",
+                decal.center
+            );
+        }
+        let cards: Vec<_> = runtime
+            .frame
+            .sorted
+            .iter()
+            .filter(|card| card.sector_feather > 0.0)
+            .collect();
+        assert!(!cards.is_empty(), "{effect}: its cards carry the sector");
+        assert!(cards.iter().all(|card| card.sector_apex == apex));
+        let particles: Vec<_> = runtime.particles.iter().collect();
+        assert_eq!(particles.is_empty(), effect != "blast");
+        for particle in particles {
+            assert!(
+                particle.position.x >= apex[0] - 1e-4 && particle.velocity.x >= -1e-4,
+                "a particle thrown behind the struck point: {particle:?}"
+            );
+        }
+
+        let mut plain = EffectRuntime::new(&catalog);
+        let event = splash(unit, 3.0, 4.0, [2.0; 3], None);
+        assert!(spawn(&mut plain, &catalog, &tables, &event, 0.0));
+        plain.build_frame(&catalog, 0.25, Some(&camera()));
+        assert!(plain
+            .current_decals(&catalog)
+            .iter()
+            .all(|decal| decal.sector_feather == 0.0 && decal.sector_apex == [0.0; 3]));
+        assert!(plain
+            .frame
+            .sorted
+            .iter()
+            .all(|card| card.sector_feather == 0.0));
+    }
 }
 
 #[test]
@@ -1107,6 +1193,7 @@ fn the_fog_admits_a_line_point_by_point() {
                 index,
                 count: 4,
             }),
+            arc: None,
             source: EffectSource {
                 unit_type: unit,
                 weapon: WeaponKey::default(),

@@ -6,7 +6,10 @@
 //! frame centre and shifted by a known amount. The scene is computed analytically for every
 //! pixel, so a frame at magnification 1.06 is the exact picture a camera 6 % closer would see:
 //! no resampling error is baked into the fixture. [`encode_clip`] writes such frames to a
-//! lossless FFV1 clip with the real FFmpeg, so the bake decodes it through its normal path.
+//! lossless H.264 clip (`-qp 0`, 4:2:0) with the real FFmpeg, so the bake decodes it through
+//! its normal path: the canonical decode accepts only 8-bit 4:2:0 H.264 (plan
+//! `2026-11-30-unit-matte-v2-and-glass-landing`, D-1). The 4:2:0 chroma halves the colour
+//! resolution, which the scene's smooth colours survive.
 //!
 //! # Coordinates
 //! A frame pixel `p` shows the scene point `(p - c - offset) / magnification`, where `c` is the
@@ -73,7 +76,8 @@ pub fn steady_ramp(frames: usize, total_growth: f64) -> Vec<f64> {
         .collect()
 }
 
-/// Writes `frames` as a lossless FFV1 clip `dir/name` at [`CLIP_FPS`] and returns its path.
+/// Writes `frames` as a lossless 4:2:0 H.264 clip `dir/name` at [`CLIP_FPS`] and returns its
+/// path.
 ///
 /// # Panics
 /// Panics if a frame cannot be written or FFmpeg fails.
@@ -96,7 +100,16 @@ pub fn encode_clip(dir: &Path, name: &str, frames: &[RgbaImage]) -> PathBuf {
         .arg(CLIP_FPS.to_string())
         .arg("-i")
         .arg(frames_dir.join("f_%04d.png"))
-        .args(["-c:v", "ffv1", "-pix_fmt", "bgr0"])
+        .args([
+            "-c:v",
+            "libx264",
+            "-qp",
+            "0",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+        ])
         .arg(&output)
         .status()
         .expect("ffmpeg runs");

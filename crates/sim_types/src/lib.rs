@@ -70,9 +70,9 @@ pub use player_view::{
     RallyView, RememberedStructureView, SiteRefusal, StructureQueueView, VisibleNodeView,
 };
 pub use presentation::{
-    AbilitySource, AreaView, Concealment, EffectSource, LineView, LinkView, ModeTransitionView,
-    SpellMissileView, StanceView, StatusFlags, StatusKind, StatusView, StrikeEnds, WeaponKey,
-    WeaponSlot,
+    AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,
+    ModeTransitionView, SpellMissileView, StanceView, StatusFlags, StatusKind, StatusView,
+    StrikeEnds, WeaponKey, WeaponSlot,
 };
 pub use rally::{RallyRoute, RallySlotSpec, RallySpec, RallyTarget, RallyUsers};
 pub use resource_kind_set::ResourceKindSet;
@@ -85,11 +85,11 @@ pub use upgrades::{
 };
 pub use weapon::{
     default_projectile_lifetime_ticks, AllowedMovement, AngleBand, AttackVisibility, Attribute,
-    AttributeBonuses, ImpactSpawn, MagazineLaunch, MissileMover, MissilePhase, MissileValidation,
-    PhaseEnd, ProjectileTargetLossBehavior, SpawnOrder, SplashArc, SplashCliff, SplashImpact,
-    SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, SplashSpec, SplashZone, StrafeSpec,
-    StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle, WeaponSpec,
-    DEFAULT_PROJECTILE_LIFETIME_TICKS,
+    AttributeBonuses, BounceSpec, BounceStep, ImpactSpawn, MagazineLaunch, MissileMover,
+    MissilePhase, MissileValidation, PhaseEnd, ProjectileTargetLossBehavior, SpawnOrder, SplashArc,
+    SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape,
+    SplashSpec, SplashZone, StrafeSpec, StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle,
+    WeaponSpec, DEFAULT_PROJECTILE_LIFETIME_TICKS, MAX_BOUNCE_STEPS,
 };
 
 /// Simulation ticks per second of game time: the one fixed tick rate of every match (25 Hz,

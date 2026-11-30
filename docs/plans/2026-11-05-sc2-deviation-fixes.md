@@ -1419,3 +1419,34 @@ Evidence: [`2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-devia
 - **New, found: B-257** (presentation): the `SplashVisual` event carries no arc, so `cleave_impact` draws the cleave
   as a full disc of radius 2.
 - **Not done here:** WP8d (the Mutalisk's glaive, B-20).
+
+## Amendment 29 (WP8d, 2026-11-29): the Mutalisk's glaive bounces, as built
+
+Evidence: [`2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-deviation-fixes.md) §20.
+
+- **Sourced (§20.1):** the glaive is a chain of three missiles (`liberty` EffectData:2185–2241): 9 to the target,
+  then a search of radius 3 around the landing for one enemy that is seen, damageable and neither the unit just struck
+  nor the one before it (`MaxCount 1`, `ExcludeArray Target` and `Outer`, `noMarkers`), struck by a second missile for
+  3, and once more for 1; +1, +0.333 and +0.111 per Flyer Attacks level (`liberty` UpgradeData:669–672); the bounce
+  missile flies the glaive's 18.75 (MoverData:126–148); no cliff or plane filter, no delay besides the flight. The
+  plan's **verify** on the damages, count, radius, filters and delay is resolved.
+- **Rule, latent** (`e92c32d4`): `WeaponSpec::bounce` (`BounceSpec`, validated in `catalog/bounce_validation.rs`) and
+  `combat_resolution/bounce.rs`; each missile carries the units its chain was aimed at (`ActiveProjectile::chain`).
+  A bounce is an ordinary weapon strike with its step's damage, launched where the missile lands, and is drawn as an
+  ordinary projectile from the struck unit's bubble with the weapon's own looks. Checksum schema 68 → 69
+  (provisional, the next free at merge). With the schema at 68 and both fields unhashed both golden replays and the
+  sandbox reproduce `main` on native debug and release and `wasm32-wasip1` release and debug (8 of 8), and the matrix
+  is bit-identical; re-recorded at 69 and proved on the same four builds.
+- **Data** (`ae2d99c0`): `sonic_bat`'s two weapon blocks carry the chain. Only matrix battles 16b and 34 move (16a and
+  17 have no second enemy). 34 keeps its claim on every seed. 16b keeps the marines' win on the seeds of record and on
+  18 of 20 seeds; on `main`'s two closest runs (seeds 5 and 8) the Mutalisk now wins. Its winner over the seeds does
+  not change, so stop rule D-4 does not apply; the flips are listed and the claim is restated under charter §8
+  ("Two marines usually beat a mutalisk; on a close run its glaive's bounce to the second marine wins it"), the
+  expectation unchanged. Goldens, sandbox and battle 33 unchanged by the data.
+- **Decisions.** (D-8d-1) The order of the unsorted one-unit search is not sourced: the nearest by edge distance, ties
+  to the lowest id. (D-8d-2) The search reaches a unit's edge (Q0063). (D-8d-3) A chain excludes the units it was aimed
+  at; whether one glaive's marker also turns away another Mutalisk's bounce is not modelled. Each a minor detail
+  under charter §8.
+- **Bounds.** A chain makes at most 8 bounces (`MAX_BOUNCE_STEPS`), and a bouncing weapon has no area, impact spawn,
+  launch channel or movers (validation), since no 5.0.14 weapon this catalog models combines them.
+- **WP8** is complete apart from WP8e's record (B-21, fixed by its own plan).

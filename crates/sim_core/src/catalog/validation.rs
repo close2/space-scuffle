@@ -1780,6 +1780,12 @@ impl StructureArchetypeDef {
 
     pub(super) fn validate(&self) -> SimResult<()> {
         validate_slug(&self.slug)?;
+        if self.raised_body.is_present() {
+            return Err(CatalogError::RaisedBodyRequiresUnitSphere {
+                definition: self.slug.clone(),
+            }
+            .into());
+        }
         structure_attributes(&self.slug, &self.attributes)?;
         self.validate_auto_rally()?;
         self.validate_rally()?;

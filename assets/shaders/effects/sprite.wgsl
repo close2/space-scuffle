@@ -9,6 +9,7 @@
     ORIENT_RIBBON_GROUND, FLAG_MIRROR, FLAG_POLAR, FLAG_ARC, FLAG_DARKEN, FLAG_CRESCENT, SHAPE_RADIAL, SHAPE_FRONT, SHAPE_MEMBRANE, ramp_lookup,
     erosion_step, breakup_order, self_shade, noise_sample, clip_fade, soft_depth_fade,
     flipbook_sample, premultiply, card_mip_level, derivative_mip_level, darkening_factor, NOWHERE,
+    sector_fade,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -69,6 +70,7 @@ struct VertexOutput {
     @location(2) mip: f32,
     @location(3) world_xz: vec2<f32>,
     @location(4) @interpolate(flat) instance: u32,
+    @location(5) world_y: f32,
 }
 
 // Corner `index` (0..6) of a two-triangle quad in -1..1.
@@ -140,6 +142,7 @@ fn vertex(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) ins
     let pixels = card.half_size * view.viewport.w * view.clip_from_view[1][1] / max(out.position.w, 1e-3);
     out.mip = card_mip_level(f32(textureDimensions(atlas).x), pixels);
     out.world_xz = world.xz;
+    out.world_y = world.y;
     out.instance = instance_index;
     let darkening = (card.flags & FLAG_DARKEN) != 0u;
 #ifdef DARKEN_PASS
@@ -414,6 +417,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let clip_axis = vec2<f32>(card.clip_axis_x, card.clip_axis_z);
     if (dot(clip_axis, clip_axis) > 0.0) {
         clip = clip_fade(dot(in.world_xz, clip_axis), card.clip_min, card.clip_max, CLIP_EDGE);
+    }
+    if (card.sector_feather > 0.0) {
+        // A frontal arc's splash is drawn only within its sector, softly (B-257).
+        clip = clip * sector_fade(
+            vec3<f32>(in.world_xz.x, in.world_y, in.world_xz.y),
+            view.world_position,
+            card.sector_apex,
+            vec2<f32>(card.sector_right_x, card.sector_right_z),
+            vec2<f32>(card.sector_left_x, card.sector_left_z),
+            card.sector_feather,
+        );
     }
     let scene = textureLoad(depth_prepass, vec2<i32>(floor(in.position.xy)), 0);
     let soft = soft_depth_fade(scene, in.view_z, card.soft_depth, view.clip_from_view);

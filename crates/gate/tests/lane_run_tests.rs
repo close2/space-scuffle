@@ -5,9 +5,9 @@
 //! Proves at the process level what `src/execute.rs`, `src/memory.rs` and `src/schedule.rs`
 //! promise for test lanes (plan `docs/plans/2026-11-11-faster-gates.md` §3, §6.4): lanes run
 //! executables at once, each writing only its own log; a target's peak counts a grandchild in
-//! another process group; a target past its limit is killed with its whole tree; a stop request
-//! kills what runs and skips the rest; a failed target is rerun alone after the lanes; progress
-//! lines are whole lines and `lanes.tsv` lists every target.
+//! another process group; a target past its time or memory limit is killed with its whole tree;
+//! a stop request kills what runs and skips the rest; a failed target is rerun alone after the
+//! lanes; progress lines are whole lines and `lanes.tsv` lists every target.
 //!
 //! # How it fits
 //! The test executables are this test binary itself: each "target" is a small shell script that
@@ -242,6 +242,7 @@ impl Sandbox {
                 limit_bytes: None,
             },
             stop_file,
+            target_memory_limit_mib: None,
             gpu_ledger: None,
             on_finish: None,
         }
@@ -452,6 +453,81 @@ fn a_target_past_its_timeout_is_killed_with_its_whole_tree_and_reported_timed_ou
             "process {pid} of the killed tree is still alive"
         );
     }
+}
+
+/// A tree past the per-target memory limit is killed and fails with a line naming its peak and
+/// the remedy; a tree below it passes. The memory sits in a grandchild of another process group,
+/// as a GPU child's does under `xvfb-run`.
+#[test]
+fn a_target_past_the_memory_limit_is_killed_with_its_whole_tree_and_fails() {
+    let sandbox = Sandbox::with(|root| {
+        vec![
+            Fake {
+                grandchild_mib: 400,
+                marker: Some(root.join("pids")),
+                ..fake("hog", 50_000)
+            },
+            Fake {
+                alloc_mib: 20,
+                ..fake("lean", 2_500)
+            },
+        ]
+    });
+    let marker = sandbox.path("pids");
+    let run = LaneRun {
+        target_memory_limit_mib: Some(200),
+        ..sandbox.lane_run(None)
+    };
+    let started = Instant::now();
+    let outcome = run_targets(
+        &run,
+        Scheduler::new(
+            1,
+            vec![job("hog", 1, Some(10)), job("lean", 1, Some(10))],
+            MemoryLimits::UNLIMITED,
+        ),
+    );
+    assert_eq!(result_of(&outcome, "lean").outcome, Outcome::Passed);
+    let hog = result_of(&outcome, "hog");
+    let Outcome::Failed { tests } = &hog.outcome else {
+        panic!("the hog must fail, not {:?}", hog.outcome);
+    };
+    assert_eq!(tests.len(), 1, "{tests:?}");
+    assert!(
+        tests[0].contains("past the per-target limit of 0.1 GiB")
+            && tests[0].contains("test_threads"),
+        "{tests:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+    let pids = marker_pids(&marker);
+    assert_eq!(
+        pids.len(),
+        2,
+        "the fake and its grandchild wrote their pids"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pids.iter().any(|pid| alive(*pid)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for pid in pids {
+        assert!(
+            !alive(pid),
+            "process {pid} of the killed tree is still alive"
+        );
+    }
+}
+
+#[test]
+fn over_memory_note_names_the_peak_the_limit_and_the_remedy() {
+    assert_eq!(
+        gate::over_memory_note(10_854, 10_240),
+        "its process tree held 10.5 GiB of anonymous and shared memory, past the per-target \
+         limit of 10.0 GiB, and was killed; lower its `test_threads` in crates/gate/suites.ron"
+    );
 }
 
 #[test]

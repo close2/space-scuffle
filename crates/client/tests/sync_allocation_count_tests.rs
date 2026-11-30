@@ -1287,6 +1287,7 @@ fn send_splash(
             center: [x, y, 0.0],
             zones: [0.4, 0.7, 1.0],
             line: None,
+            arc: None,
             source: sim_types::EffectSource::default(),
             owner: sim_types::PlayerId(0),
         },
