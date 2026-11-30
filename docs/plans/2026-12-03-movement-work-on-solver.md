@@ -45,6 +45,7 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
 | [Q0154](../questions/open/0154-corner-fix-and-an-uninvolved-dodge.md): may an own-step dodge of a unit neither WP-W2 rule touched be judged over the 1,000 scenes? | **Filed in Amendment 3**; default (b) | WP-W2 |
 | [Q0155](../questions/closed/0155-enemies-push-under-solver.md): enemies push under `Solver` (B-193); keep working at "not worse" or plan a solver fix? | **Filed in Amendment 5**; default (a) | §4.2, H-S3 |
+| [Q0160](../questions/open/0160-held-leg-rule-after-its-second-stop.md): may the held-leg work continue past G-4 as WP-W2b, with re-routed units' zig-zags judged by their term? | **Filed in Amendment 9**; default (b) | WP-W2, WP-W2b |
 
 ---
 
@@ -1214,6 +1215,305 @@ that the Horizon branch ran its Stage B matrix on `--seed 96..119`, which is HB'
   tables before WP-W2 merges.
 - **Rule from here:** a plan that registers a held-out set also checks the open branches named in
   `docs/reviews/`, not only `main`, and a review that finds a branch using a registered set says so (as this one did).
+
+## Amendment 9 (orchestrator, 2026-11-30): WP-W2's G-5 stop diagnosed; the route check asks what the search knows
+
+**Numbering.** Branch `wall-clearance-w2` carries WP-W2's Amendments 6 (the acted-on set and the L24 check under
+Q0154 (a)) and 7 (L24 gets its own regression test), and renumbers the amendment above, headed "Amendment 6" on
+`main`, to **Amendment 8** (`85f816fd`). This amendment is written on `main` and numbered after them. When the branch's
+records land, the order is 6, 7, 8 (HB/HE), 9.
+
+**Status.** Binding on everything that follows from WP-W2. Diagnosis and prototypes ran in a scratch copy of
+`wall-clearance-w2` at `8e4a6e5e` with env-gated tracing and switches (never committed): worktree
+`.claude/worktrees/w2-diag`, material `~/scratch/wall-clearance-w2/a9/`. Every figure below is a report, not a
+decision. Each switch was checked first: with the rule switched off the build reproduces arm A3's harness rows and
+with it on the candidate's, 1,000 of 1,000 seeds in both families (gap and corner).
+
+### A9.1 The stop
+
+WP-W2 (branch `wall-clearance-w2`, head `8e4a6e5e`, base `main` `5ef53764`) passed every development check and stopped
+on **G-5**: on the held-out set HC the harness figure `rev_amp_hi` (achieved-step reversals beyond half the step) rose
+above `main`'s 95 % interval in two families.
+
+| Family | Seeds | `main` | Arm A3 | Candidate | Candidate − `main`, paired (95 %) |
+|---|---|---|---|---|---|
+| corner | development 1–1,000 | 0.369 [0.313, 0.426] | 0.366 | 0.370 | +0.001 [−0.069, +0.070] |
+| corner | HC 9,202,001–9,203,000 | 0.312 [0.265, 0.361] | 0.352 | 0.405 | +0.093 [+0.030, +0.158] |
+| gap | development | 1.093 [0.978, 1.213] | 1.113 | 1.152 | +0.059 [−0.056, +0.177] |
+| gap | HC | 0.922 [0.827, 1.026] | 0.924 | 1.045 | +0.123 [+0.028, +0.223] |
+
+On the development seeds the rule moves 29 % (corner) and 42 % (gap) of the scenes. In gap both sets point the same
+way. HC is now spent for WP-W2: its two traced scenes below are development material from here on, and no other HC
+scene is read again.
+
+### A9.2 The two traced scenes
+
+**Corner, seed 9,202,842, unit 8** (`a9/corner-u8.log`, `a9/raw-corner-v0.txt`).
+
+| Ticks | What happened | Term |
+|---|---|---|
+| 128 | Route check: the held leg from (21.11, 27.45) to the arc point (23.5157, 25.4851) cuts the corner at the terrain radius. The re-search rounds it from a tangent entry (23.2315, 25.6408). The rule works as designed | WP-W2 rule |
+| 138–143 | The side rule commits to unit 1 and bends the step 3° to 8° off the leg | side rule |
+| 144 | From (22.30, 27.12) the held leg cuts a nearer vertex. The re-search rounds that vertex as well: the first leg turns from −55.5° to −72.6°, across the lane where units 2, 3 and 7 walk east | WP-W2 rule (correct refusal) |
+| 144–163 | The side rule's partner is unit 2, 3 or 7 over ticks 144–153, then unit 3 (side right) from tick 154. Unit 3 lies almost dead ahead (offset −82° to −121°), crosses at 0.1 a tick, reach 1.55. From tick 154, `sin α = reach/|p|` alternates between 0.974–0.9998, with the step at 144° to 170° (backward), and 0.935–0.962, with the step at −115° to −140°. The route aim stays at −80° to −92° on (22.4867, 26.5106) throughout, and no parked-corner aim is set | **side rule** (`intent.rs` `tangent_heading`) |
+
+The zig-zag is a two-tick limit cycle of the side rule's tangent heading near contact. As `|p| → reach⁺` the tangent
+turns perpendicular to the offset, and `dα/d|p|` diverges. A step away from the partner lowers `sin α`, and the next
+step heads back. The held-leg rule re-routed the unit correctly and put it in front of a crossing partner.
+**B-264** is filed for the cycle (A9.8). `intent.rs` is closed by §4.1.
+
+**Gap, seed 9,202,504, unit 10** (`a9/gap-u10.log`).
+- Tick 14: the straight leg to the goal grazes the corner at (25.20, 21.03) at the terrain radius. The re-search
+  rounds it correctly. That is unit 10's only WP-W2 event.
+- From tick 189 it stands in the queue before the gap at (19.45, 24.62). Its route is replaced by stall repaths
+  (`STALL_REPATH_TICKS`) at ticks 189, 239, 264, 289, 314 and 339, never by the rule.
+- From tick 205 the side rule's earliest threat changes almost every tick among units 8, 9, 12, 13, 14 and 15, and
+  the committed side changes with it: 8 → 14 → 8 → 13 → 14 → 14 → 9 → 13 → 14 → 8 → 14 → 14 over ticks 205–216.
+  The proposal swings between −118° and +61° while the aim stays at −31° to −33°.
+- Term: the side rule's threat selection in a jam, B-260's class.
+- Amendment 6 labels unit 10 "acted on" from tick 14, 200 ticks before the swing. The label is stale.
+
+**Gap, units 12 and 13** (`a9/gap-u1213.log`). They sit at the gap's two jaws, at (23.12, 20.47) and
+(23.14, 22.48), from about tick 160 to the end, inside their corners' rounding circles.
+- Their held legs are refused every 16 to 25 ticks (unit 13: ticks 163, 179, 203, 227 and 307), because contact
+  moves each body back by 0.06 to 0.1 between refusals, and the stored leg to the departure point then dips below
+  its new clearance.
+- Every re-search returns the same corner sequence with a new D-A3 departure that differs in the second or third
+  decimal. The own step changes by at most 6°.
+- This is the "drop → re-search → same corners → drop" cycle. Its period is two route-check periods: the cooldown is
+  12 and the next check falls at 16. It is harmless to the unit's own step and costs one search per cycle.
+- The scene has 53 refusals, 37 of them on units with a non-zero stall count, and 35 returned the same corners.
+
+**What else was ruled out.**
+- **The parked-corner aim (L24) plays no part.** `aim_past_parked_body` returns only an aim that `probe_permits`
+  accepts, so `propose_step`'s drop cannot fire on it, and the route check reads the route's first point, never the
+  aim. No traced unit had a parked aim.
+- **Not every own-step zig-zag of an acted-on unit is the side rule.** In the corner scene, 8 of the 30 own-step
+  zig-zags inside an act's window (from the act's re-search to the unit's next search) have no side-rule bend on any
+  of their three ticks. Unit 11 (ticks 126–143) is the example. Its aim at successive points of the freshly searched
+  arc swings as it closes on each point (−59.4° → −68.3°), then jumps when the point is handed off (−42.9°), and
+  again later (−22.3° → −33.1° → −0.5°). That is **B-242**'s point-by-point hand-off on an arc, which WP-W3 replaces.
+  Re-searching mid-arc multiplies these hand-offs.
+
+**Development census** (1,000 scenes per family; `a9/dev/`):
+
+| | gap: A3 → candidate | corner: A3 → candidate |
+|---|---|---|
+| Held-leg refusals (route check; `propose_step`) | 0 → 9,626 (448) | 0 → 9,434 (977) |
+| Re-searches that kept the same corner sequence (all but at most three leading points shared) | 5,065 | 6,402 |
+| A unit refused again on the same route | 4,115 | 3,925 |
+| Route searches | 20,691 → 29,479 (+42.5 %) | 17,466 → 26,871 (+53.8 %) |
+| Own-step zig-zags, all units (the guards' 8° rule) | 57,660 → 63,368 (+9.9 %) | 39,102 → 43,533 (+11.3 %) |
+| of which with no side-rule bend on their three ticks (route and aim) | 5,693 → 6,617 (+16.2 %) | 7,884 → 10,294 (+30.6 %) |
+| of which with a side-rule bend | 51,967 → 56,751 (+9.2 %) | 31,218 → 33,239 (+6.5 %) |
+| Inside an act's window: route and aim / side rule | 317 / 882 → 4,887 / 18,888 | 362 / 1,906 → 8,181 / 12,779 |
+
+The route-and-aim term rises most, by 16 % in gap and 31 % in corner. Its traced cases are B-242's hand-offs on
+re-searched arcs (unit 11). The side-rule term rises less and belongs to B-260 and B-264. Arm A3's window counts come
+from D-A3's departures, which are acts too.
+
+**Variants surveyed on the development seeds and rejected** (each derived from a mechanism above, and none adopted):
+
+| Variant | Gap `rev_amp_hi` (paired vs `main`) | Corner | Why rejected |
+|---|---|---|---|
+| V1: no route check while the stall count is non-zero | 1.232 (+0.139, beyond noise) | 0.388 | Worse. A stalled body keeps a cutting leg, and the slide's reversal is B-241 itself. It also drops correct refusals: unit 8's stall count was 1 at ticks 128 and 144 |
+| V8: none once the stall rule's repath period is reached (`STALL_REPATH_TICKS`) | 1.185 (+0.092) | 0.366 | Gap worse; refusals −4 % only |
+| V2: no re-drop after a same-corner re-search until a waypoint is passed | 1.097 (+0.004) | 0.388 (+0.019) | Mixed; own-step zig-zags −1 % to −2 % only |
+
+### A9.3 Razed: +31 % attributed
+
+Callgrind, razed row (64 × 64, 100 units, 12 structures), whole run, arm A3 (`bench9-pa`) against the candidate
+(`bench9-pc`), under the gate lock (`a9/cg/`):
+
+| Function (inclusive) | Arm A3 | Candidate | Δ |
+|---|---|---|---|
+| Program | 37.01 G | 48.50 G | **+11.49 G (+31.0 %)** |
+| `MeshSearch::ta_star` (route search with the funnel) | 28.10 G | 39.63 G | +11.53 G |
+| of which `radius_funnel` | 11.27 G | 17.22 G | +5.95 G |
+| `probe_permits` | 0.29 G | 0.38 G | +0.09 G |
+
+Arm A3 equals `main` (36.99 G), so D-A3 costs nothing here, and the rule's re-searches are the whole cost. Over the run
+the candidate searches **1,287** times against A3's **1,027** (+260; about 27 to 31 M instructions a search on this
+map), and 855 searches follow a held-leg refusal. The scratch counters classify those 855 refusals:
+- 617 also fail `main`'s own centre rule, which drops the same legs as `Unusable`;
+- **124 are refused only by the disc sweep, and the search's own knowledge passes them**, which is the new case;
+- 114 are cuts that the knowledge sees, which is the rule's real work;
+- 708 of the 855 fall on map-news ticks, which bypass the cooldown, and 353 come one tick after the unit's previous
+  refusal.
+
+**Mechanism.**
+- `route_is_usable` asks about the first leg against the true terrain: `MotionPolicy::permits_segment` on `main`, and
+  WP-W2's `probe_permits` through `contact_request`, "true terrain and every structure, no vision". The search asks
+  the owner's knowledge (`route_request`: vision and known structures).
+- A first leg through, or grazing, a structure the owner has not seen is therefore refused. The re-search returns
+  the same leg, and the next check refuses it again: every tick while `recheck_routes` (map news) is set.
+- **`main` has the same loop for the centre line.** Arm A3 drops 650 routes on this row. 538 of them are legs the
+  centre rule refuses and the knowledge passes, and 251 of those are dropped again one tick later. WP-W2's sweep
+  widens the loop from the centre line to the disc. **B-263** is filed (A9.8).
+- The battle moves too. The candidate's structures do not fall within the measured window: 0.0 spawned units alive
+  per tick, against 0.9 on `main`.
+
+**Prototypes** (`a9/perf-*.txt`, `perf stat` instructions on the diagnostic build, which reproduces A3 at 37.02 G and
+the candidate at 48.51 G):
+
+| Build | First leg asked | Razed | vs `main` |
+|---|---|---|---|
+| V3 | sweep under the knowledge, centre rule as `main` | 41.73 G | +12.7 % |
+| **K** (rule off) | centre line under the knowledge | **28.96 G** | **−21.8 %** (searches 1,027 → 459) |
+| **K + rule** | centre line and sweep under the knowledge | **34.76 G** | **−6.1 %** (+20.0 % over K; 149 refusals, median depth 0.026, searches 459 → 608) |
+
+On the harness, K is identical to A3 in every column of 2,000 scenes (gap and corner). K + rule matches the candidate
+in every harness figure; four gap scenes record one refusal fewer. Nearly every refusal there is a cut that the
+knowledge sees too (`a9/raw-*.txt`, `a9/dev/`).
+
+### A9.4 What the plan's rules say now
+
+- **G-4 ends WP-W2.** Amendment 3 was its one amendment, and this G-5 stop is its second failure. B-241 stays open
+  with the figures. The branch `wall-clearance-w2` is kept as the record: its D-A3, the guards' split, the L24 test
+  and the evidence.
+- **Under Q0154 (a), read literally, no held-leg rule can pass on `Solver`.** The rule acts on 5,600 units in each
+  1,000-scene family. Every re-route of a unit in a crowd hands it to the side rule, whose two defects, the jam
+  switching (B-260) and the near-contact cycle (B-264), produce own-step zig-zags on acted-on units, and the side
+  rule is closed (§4.1, Q0147).
+- Re-opening the work past G-4, and how acted-on units' zig-zags are judged by term, belong to the owner: **Q0160**
+  (A9.8).
+- **Not the owner's: B-263's fix.** It is a single-cause defect of `main` with an obvious test, so it becomes
+  package WP-K now (A9.5), independent of Q0160.
+
+### A9.5 WP-K: the route check asks what the search knows (XS to S; B-263; can start now)
+
+**D-K.** `route_is_usable`'s first-leg test reads the route request's knowledge, as its later-leg test already does:
+- the centre line is asked with `segment_is_passable` under `self.request` at radius zero, after
+  `MotionPolicy::contains(end)`;
+- `propose_step`'s refused-step drop asks the leg the same way.
+
+**Verify** first that, with complete knowledge, this centre-line test gives the same verdict as `permits_segment` on
+every leg of the routing corpora, as a property test. The prototype was identical on 2,000 harness scenes. If it is not
+the same, D-K keeps `permits_segment` and reads the cells of structures the owner has not seen as open.
+
+The step itself stays physical (true terrain, `probe_permits`), so an unseen structure still stops the body. Seeing it
+makes the vision change, the route check then refuses the leg under the new knowledge, and the re-search routes round
+it.
+
+- **Sources.** Recast/Detour validates a path corridor with the query filter it was planned with
+  (`dtPathCorridor::isValid`, `movePosition` and `optimizePathVisibility` take the planner's `dtQueryFilter`;
+  **verify** the signatures). The rule: **a corridor is re-checked only against what its planner could have
+  avoided.** The project's own `route_is_usable` already asks the later legs with the request. D-K makes the first
+  leg agree.
+- **Property** (a test). A route the search has just returned passes the check under the same knowledge, so no check
+  drops a route the next search would return unchanged.
+- **Red first** (`route_following_tests.rs`, constructed). A unit whose straight leg runs through a structure its
+  owner has not seen keeps its route over 8 ticks with map news. It is red on `main` (dropped and re-searched every
+  tick) and green with D-K. A second test checks that once the structure is seen, the route is refused and re-planned
+  round it.
+- **Acceptance.**
+  - Every world without a knowledge mismatch is byte-identical: harness families, crowd scenes, and the matrix and
+    showcases unless a moved world is traced to this case.
+  - A moved world gets a first-difference trace naming the unseen structure.
+  - Throughput is not worse on any row. Razed is predicted at about −22 % (prototype 28.96 G).
+  - H-S1 to H-S3 and the battle rules of §4.8 apply.
+  - Goldens are re-recorded only if they move.
+- **Files.** `locomotion.rs` (`route_is_usable` and `propose_step`'s drop condition, with their docs),
+  `route_following_tests.rs`, goldens if moved, and `DESIGN.md` §4 (B-263).
+- **Order.** Merge one at a time with WP-W3, which edits other functions of the same file. §4.1's files are not
+  touched.
+
+### A9.6 WP-W2b: the held leg, rebuilt on WP-K and WP-W3 (only under Q0160 (a))
+
+**Order.** After WP-K and WP-W3 have merged. A9.2 shows the re-searched arcs feed B-242's hand-off sawtooth, so the
+held-leg rule is judged on the route following that WP-W3 builds, not on today's. Its base is `main` with both
+merged.
+
+**Code.** WP-W2's two predicate swaps and D-A3, unchanged (branch `wall-clearance-w2`), read through D-K: the sweep is
+asked under the request's knowledge as well. **No constant, cooldown, hysteresis or stall gate is added.** V1, V2 and
+V8 were measured and rejected (A9.2).
+
+**Arms.** `main` (base, with WP-K and WP-W3); A3 (base plus D-A3); candidate. H-W4 as Amendment 3 split it.
+
+**Guards** (new, red-first where stated):
+- **W9-1, knowledge agreement.** WP-K's two tests, extended to the disc sweep: a leg that grazes an unseen structure is
+  kept. It is red on `wall-clearance-w2`.
+- **W9-2, the two traced scenes** (`sim_fixtures` tests on harness scenes corner 9,202,842 and gap 9,202,504, under
+  `Solver`):
+  - **Acted-on set:** Amendment 6's events.
+  - **Window:** an act's window runs from the act's re-search to that unit's next search of any cause. This replaces
+    Amendment 6's "from the order on", which counts a 200-tick-old act (A9.2, unit 10).
+  - **The proposal's term** is read from a new unhashed diagnostic: whether the side rule bent the unit's proposal
+    this tick (`Intent::threat`), exposed beside the route outcomes. It reads the side rule and does not change it.
+  - **Zero tolerance (Q0154 (a))** for own-step zig-zags (the guards' 8° rule) inside a window whose three ticks carry
+    no side-rule bend: the route and aim term. On the candidate this is red: 8 such zig-zags in corner (unit 11's are
+    B-242's sawtooth) and 14 in gap, against 22 and 176 with a side-rule bend.
+  - Zig-zags with a side-rule bend are printed with their bug row, B-260 or B-264. Under Q0160 (a) they are judged as
+    uninvolved dodges are (the next bullet). Without Q0160 (a) they are asserted zero too, and WP-W2b is not built.
+- **W9-3, the 1,000-scene figures**, development and HF, per family, every known-answer family:
+  - `rev_amp` and `rev_amp_hi` are not above `main`'s 95 % interval (the pre-registered unpaired rule, unchanged). The
+    paired interval is reported beside them.
+  - New, from W9-2's diagnostic: own-step zig-zags of all units, split by term. The route-and-aim term must not be
+    above `main`'s interval. The side-rule term is reported with B-260 and B-264.
+- **W9-4, re-search economy.** In every family, searches per scene are reported against `main` and arm A3, with the
+  re-searches that kept the same corner sequence and the repeat refusals. No bound: a refusal is the rule's work. A
+  scratch counter checks every refusal: it records whether the refused leg passes the search's own predicate under
+  the same knowledge. Such a leg would be re-planned into itself, which D-K forbids, so one occurrence is a stop
+  (W2b-3).
+- Everything else of WP-W2's acceptance and Amendments 3, 6 and 7 stands: the targets, H-W1 to H-W6, H-S1 to H-S3,
+  the canyon and bubble guards with their acted-on split, the L24 test, the A3.6 counters, not worse, and the battles.
+
+**Cost bound** (§4.7; instructions, three runs, under the gate lock):
+- **razed:** not above base, which already includes WP-K. The rule's increment over the base is reported with its
+  refusal count and the row's mean search cost (prototype +20.0 % over K: 149 refusals at about 30 M a search).
+- **canyon:** +2.7 % ±1 pp, as WP-W2 predicted.
+- **flat rows:** below +0.5 %.
+- **every row:** 50 ticks/s or more (G-3).
+
+### A9.7 Held-out set HF (registered now; WP-W2b only, run once after every development verdict is written)
+
+| Set | Showcases (both scenarios) | Harness | Matrix (the tool's non-record seeds) | Crowd scenes |
+|---|---|---|---|---|
+| **HF** | 2,001–2,024 | 9,203,001–9,204,000 | 237th–260th (`--seed 240..263`), every battle | 2,025–2,032 |
+
+- **Unused.** Checked with `git grep` over `docs/` (and the harness and test sources) on `main`, on
+  `origin/unified-crowd-horizon` (the open movement branch that `docs/reviews/` names) and on `wall-clearance-w2`. The
+  Horizon branch's sets are `--seed 96..143` and `9,300,001..=9,301,000`. HF's crowd seeds share no number with any
+  other set. (Orchestrator, at filing: HF was first drafted on showcases 1,073–1,096, matrix 189th–212th and crowd
+  1,097–1,104, which the Horizon fix plan (`horizon-fix`, Amendment 7 §11.7, HZ-A and HZ-H) had registered the same
+  day; HF moved to the ranges above, unused on `main` and on `horizon-fix`.)
+- **WP-K needs no held-out set.** Its acceptance is identity outside the traced case.
+- **HC is closed for every package.** Its two traced scenes are W9-2's development scenes.
+
+### A9.8 Stop rules (WP-K and WP-W2b) and records
+
+**Stop rules.**
+- **K-1.** A moved world whose first difference is not a leg the knowledge passes and the truth refuses: stop.
+- **K-2.** A throughput row above `main` by more than the flat-row line (+0.5 % instructions), or below the floor:
+  stop and attribute.
+- **W2b-1.** Q0160 is not answered (a): WP-W2b is not built.
+- **W2b-2.** A W9 guard red, or any guard of A9.6 red: stop. Nothing is tuned.
+- **W2b-3.** A refused leg that the search's own predicate passes under the same knowledge (W9-4's counter): a
+  wiring defect of D-K, found and fixed as G-2 says for H-W4. It does not count as an amendment.
+- **W2b-4.** HF contradicts a development direction (G-5): stop.
+- **W2b-5.** The razed bound or the floor fails: stop and attribute.
+- **W2b-6.** A failure whose cause lies in a §4.1 file: a bug row and a stop (G-1).
+- **W2b-7.** WP-W2b has no amendment of its own: its first failure ends it, B-241 stays open, and the owner hears it
+  through Q0160's addendum.
+- G-1 to G-7 apply to both packages.
+
+**Records** (this commit):
+- **B-263** (new, open): the route check refuses on facts the search cannot see (A9.3). It is fixed by WP-K.
+- **B-264** (new, open): the side rule's near-contact two-tick cycle (A9.2). It is under the side rule, which §4.1
+  closes.
+- **Q0160** (new, open): may the held-leg work continue past G-4 as WP-W2b, and how are acted-on units' zig-zags
+  judged by term? Default (b): WP-W2 ends; WP-K and WP-W3 go on; WP-W2b is not built.
+- `DESIGN.md` §4 gains B-263 and B-264. This commit does not touch B-241's or B-260's rows. The records step that
+  lands the branch's records adds WP-W2's second stop, this amendment and Q0160 to B-241, and gap unit 10's trace to
+  B-260.
+
+**Build order** (§8 gains):
+
+| Step | Package | Starts when |
+|---|---|---|
+| — | WP-K | now (XS to S; one building agent) |
+| 5 | WP-W3 | unchanged; WP-K and WP-W3 merge one at a time |
+| 5b | WP-W2b | after WP-K and WP-W3 merge, and only under Q0160 (a) |
 
 ## As built
 
