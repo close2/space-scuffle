@@ -1001,38 +1001,208 @@ fn keyward(rgb: [u8; 3], key_oklab: [f32; 3]) -> f32 {
     asset_baker::matte_check::keyward_chroma(rgb, direction)
 }
 
-/// One measured path of the edge fixture: the stored frame and its truth.
+/// One measured path of the edge fixture: the observed (decoded) frame, the stored frame, its
+/// truth, and the clip constants of Amendment 3 (A3.3).
 struct EdgeCase<'a> {
     name: &'a str,
+    observed: &'a image::RgbaImage,
     stored: &'a image::RgbaImage,
     truth: &'a EdgeTruth,
     measurement: &'a asset_baker::matte::KeyMeasurement,
     spec: &'a MatteSpec,
+    /// The luma noise `n_Y` in whole levels (A3.3).
+    luma_noise: i64,
+    /// The chroma reach `r_c` in bake pixels (A3.3).
+    chroma_reach: u32,
 }
 
-/// E-1's measure: the visible rim pixels with `α_t > 0` whose key-ward chroma exceeds the
-/// truth's by more than 0.01, and the largest excess with its pixel.
-fn e1_rim_chroma(case: &EdgeCase<'_>) -> (usize, usize, f32, (u32, u32)) {
+/// BT.601's luma weights in units of 2⁻¹⁶ (`Kr` 0.299, `Kg` 0.587, `Kb` 0.114): the matrix
+/// FFmpeg encodes the fixture's RGB frames with and the decode assumes for an untagged clip.
+const LUMA_601: [i64; 3] = [19_595, 38_470, 7_471];
+
+/// One luma level in the units of [`luma`].
+const LUMA_LEVEL: i64 = 1 << 16;
+
+/// `Y′` of encoded bytes in units of 2⁻¹⁶ levels.
+fn luma(rgb: [u8; 3]) -> i64 {
+    (0..3).map(|c| LUMA_601[c] * i64::from(rgb[c])).sum()
+}
+
+/// A3.3's luma noise of `frames` against the key bytes `key`: the 99th percentile of
+/// `|Y′(p) − Y′(K₈)|` over the border band, in whole levels rounded up, at least 1.
+fn luma_noise(frames: &[image::RgbaImage], key: [u8; 3]) -> i64 {
+    let mut values = Vec::new();
+    for frame in frames {
+        let size = frame.dimensions();
+        let band = asset_baker::matte::measure::band_px(size.0, size.1);
+        for (x, y, pixel) in frame.enumerate_pixels() {
+            if asset_baker::matte::measure::in_band(x, y, size, band) {
+                values.push((luma([pixel[0], pixel[1], pixel[2]]) - luma(key)).abs());
+            }
+        }
+    }
+    values.sort_unstable();
+    let p99 = values[(values.len() - 1) * 99 / 100];
+    ((p99 + LUMA_LEVEL - 1) / LUMA_LEVEL).max(1)
+}
+
+/// A3.3's chroma reach `⌈2·W_out·(1000 + m) / (1000·W_crop)⌉` for a decode geometry and a
+/// scale-lock enlargement of `scale_permille`.
+fn chroma_reach(geometry: asset_baker::framing::DecodeGeometry, scale_permille: u32) -> u32 {
+    let numerator = 2 * u64::from(geometry.width) * (1000 + u64::from(scale_permille));
+    let denominator = 1000 * u64::from(geometry.crop.width);
+    numerator.div_ceil(denominator) as u32
+}
+
+/// Whether some pixel within Chebyshev distance `reach` of `index` satisfies `test`.
+fn within(size: (usize, usize), index: usize, reach: u32, test: impl Fn(usize) -> bool) -> bool {
+    let (x, y) = (index % size.0, index / size.0);
+    let r = reach as usize;
+    (y.saturating_sub(r)..=(y + r).min(size.1 - 1))
+        .any(|wy| (x.saturating_sub(r)..=(x + r).min(size.0 - 1)).any(|wx| test(wy * size.0 + wx)))
+}
+
+/// A3.7's information-limited truth `α′`: 0 where `α_t ≤ s`, 1 where `α_t ≥ 1 − s`
+/// (`s = t₀ / d(F_t)`), and 0 for a truth mix A3.3 classifies as bleed, evaluated on the truth
+/// (its encoded mix over the key has the key's luma within `n_Y`, and a fully covered,
+/// luma-distinct truth pixel lies within `r_c`).
+fn information_limited_alpha(case: &EdgeCase<'_>) -> Vec<f64> {
+    use asset_baker::canonical_decode::colour::{oklab_distance, oklab_from_srgb};
+    let truth = case.truth;
+    let key = case.measurement.key_srgb();
+    let key_luma = luma(key);
+    let size = (truth.width as usize, truth.height as usize);
+    let noise = case.luma_noise * LUMA_LEVEL;
+    let distinct =
+        |i: usize| truth.alpha[i] >= 1.0 && (luma(truth.colour[i]) - key_luma).abs() > 2 * noise;
+    (0..truth.alpha.len())
+        .map(|index| {
+            let alpha = truth.alpha[index];
+            if alpha <= 0.0 || alpha >= 1.0 {
+                return alpha;
+            }
+            let mixed: f64 = (0..3)
+                .map(|c| {
+                    let value = alpha * f64::from(truth.colour[index][c])
+                        + (1.0 - alpha) * f64::from(key[c]);
+                    LUMA_601[c] as f64 * value
+                })
+                .sum();
+            let bleed = (mixed - key_luma as f64).abs() <= noise as f64
+                && within(size, index, case.chroma_reach, distinct);
+            let d = oklab_distance(
+                oklab_from_srgb(truth.colour[index]),
+                case.measurement.key_oklab,
+            );
+            let share = f64::from(case.measurement.ramp_start / d);
+            if bleed || alpha <= share {
+                0.0
+            } else if alpha >= 1.0 - share {
+                1.0
+            } else {
+                alpha
+            }
+        })
+        .collect()
+}
+
+/// The donors of A2.3 as Amendment 3 restricts them, computed by the test from the production's
+/// D-6 alpha: unit pixels at depth 2 or more from `α₆ < 255`, at least `separation_min` from
+/// the key, and not bleed candidates (A3.3).
+fn donors(case: &EdgeCase<'_>) -> Vec<bool> {
+    use asset_baker::matte::alpha::{frame_alpha, FrameScratch, PixelClass};
+    let matte = frame_alpha(
+        case.observed,
+        case.measurement,
+        case.spec,
+        &mut FrameScratch::default(),
+        ("donors", 0),
+    )
+    .expect("the observed frame keys");
+    let size = (
+        case.observed.width() as usize,
+        case.observed.height() as usize,
+    );
+    let depth =
+        asset_baker::matte_reference::chebyshev_distance(size, |i| matte.alpha[i] < u8::MAX);
+    let raw = case.observed.as_raw();
+    let rgb = |i: usize| [raw[4 * i], raw[4 * i + 1], raw[4 * i + 2]];
+    let key_luma = luma(case.measurement.key_srgb());
+    let noise = case.luma_noise * LUMA_LEVEL;
+    let distinct =
+        |i: usize| matte.alpha[i] == u8::MAX && (luma(rgb(i)) - key_luma).abs() > 2 * noise;
+    (0..matte.alpha.len())
+        .map(|i| {
+            let rim = matte.alpha[i] > 0 && depth[i] <= case.spec.despill_band_px;
+            let bleed = rim
+                && depth[i] <= case.chroma_reach
+                && (luma(rgb(i)) - key_luma).abs() <= noise
+                && within(size, i, case.chroma_reach, distinct);
+            matte.class[i] == PixelClass::Unit
+                && depth[i] >= 2
+                && matte.distance[i] >= case.spec.separation_min
+                && !bleed
+        })
+        .collect()
+}
+
+/// E-1 as Amendment 3 restates it (A3.7): for visible rim pixels with `α_t > 0`, (strict) where
+/// the `foreground_radius_px` window holds at most one non-key part of the truth,
+/// `κ(F) ≤ κ(F_t) + 0.01`; (donor) elsewhere, `κ(F) ≤ max κ of the window's donors + 0.01`.
+/// Returns (strict checked, strict over, strict worst, donor checked, donor over, donor worst,
+/// pixels with no donor in their window).
+fn e1_rim_chroma(case: &EdgeCase<'_>) -> [f64; 7] {
     let band = case.truth.rim_band(case.spec.despill_band_px + 1);
-    let (mut checked, mut over, mut worst, mut at) = (0, 0, f32::NEG_INFINITY, (0, 0));
+    let donor = donors(case);
+    let size = (case.truth.width as usize, case.truth.height as usize);
+    let key = case.measurement.key_oklab;
+    let raw = case.observed.as_raw();
+    let observed = |i: usize| [raw[4 * i], raw[4 * i + 1], raw[4 * i + 2]];
+    let radius = case.spec.foreground_radius_px;
+    let non_key = !EdgePart::Key.bit();
+    let mut out = [
+        0.0,
+        0.0,
+        f64::NEG_INFINITY,
+        0.0,
+        0.0,
+        f64::NEG_INFINITY,
+        0.0,
+    ];
     for (index, pixel) in case.stored.pixels().enumerate() {
         if !band[index] || case.truth.alpha[index] <= 0.0 || pixel[3] == 0 {
             continue;
         }
-        checked += 1;
-        let key = case.measurement.key_oklab;
-        let excess =
-            keyward([pixel[0], pixel[1], pixel[2]], key) - keyward(case.truth.colour[index], key);
-        if excess > worst {
-            worst = excess;
-            at = (
-                index as u32 % case.truth.width,
-                index as u32 / case.truth.width,
-            );
+        let stored = keyward([pixel[0], pixel[1], pixel[2]], key);
+        let mut parts = 0_u8;
+        let mut bound: Option<f32> = None;
+        let (x, y) = (index % size.0, index / size.0);
+        let r = radius as usize;
+        for wy in y.saturating_sub(r)..=(y + r).min(size.1 - 1) {
+            for wx in x.saturating_sub(r)..=(x + r).min(size.0 - 1) {
+                let j = wy * size.0 + wx;
+                parts |= case.truth.parts[j] & non_key;
+                if donor[j] {
+                    let k = keyward(observed(j), key);
+                    bound = Some(bound.map_or(k, |b: f32| b.max(k)));
+                }
+            }
         }
-        over += usize::from(excess > 0.01);
+        if parts.count_ones() <= 1 {
+            let excess = f64::from(stored - keyward(case.truth.colour[index], key));
+            out[0] += 1.0;
+            out[1] += f64::from(u8::from(excess > 0.01));
+            out[2] = out[2].max(excess);
+        } else if let Some(bound) = bound {
+            let excess = f64::from(stored - bound);
+            out[3] += 1.0;
+            out[4] += f64::from(u8::from(excess > 0.01));
+            out[5] = out[5].max(excess);
+        } else {
+            out[6] += 1.0;
+        }
     }
-    (checked, over, worst, at)
+    out
 }
 
 /// Linear light of `a·F + (1 − a)·G`.
@@ -1044,41 +1214,79 @@ fn composite(alpha: f64, colour: [u8; 3], ground: [u8; 3]) -> [f32; 3] {
     })
 }
 
-/// E-2's measure over one ground: the mean and 99th percentile OKLab difference between the
-/// stored and the true composite over the truth's rim band, and the ten worst pixels. The band's
-/// pure backdrop, transparent in both the truth and the matte, is left out: it holds no edge,
-/// and the frame's backdrop would otherwise dilute the mean and the percentile.
-fn e2_composite(case: &EdgeCase<'_>, ground: [u8; 3]) -> (f64, f32, Vec<(f32, u32, u32)>) {
+/// E-2 over one ground. Returns, over the truth's rim band (less the pure backdrop transparent
+/// in both): (raw mean, raw p99) against `α_t` as Amendment 2 measured it, (restated mean,
+/// restated p99) against the information-limited truth in excess of the quantisation tolerance
+/// `q(p)` (A3.7), and the ten worst restated pixels.
+fn e2_composite(case: &EdgeCase<'_>, ground: [u8; 3]) -> ([f64; 4], Vec<(f32, u32, u32)>) {
     use asset_baker::canonical_decode::colour::{oklab_distance, oklab_from_linear};
     let band = case.truth.rim_band(case.spec.despill_band_px + 1);
-    let mut errors: Vec<(f32, u32, u32)> = Vec::new();
+    let limited = information_limited_alpha(case);
+    let lab = |alpha: f64, colour: [u8; 3]| oklab_from_linear(composite(alpha, colour, ground));
+    let (mut raw, mut restated): (Vec<f32>, Vec<(f32, u32, u32)>) = (Vec::new(), Vec::new());
     for (index, pixel) in case.stored.pixels().enumerate() {
         if !band[index] || (case.truth.alpha[index] <= 0.0 && pixel[3] == 0) {
             continue;
         }
-        let stored = composite(
-            f64::from(pixel[3]) / 255.0,
-            [pixel[0], pixel[1], pixel[2]],
-            ground,
-        );
-        let truth = composite(case.truth.alpha[index], case.truth.colour[index], ground);
-        let error = oklab_distance(oklab_from_linear(stored), oklab_from_linear(truth));
+        let stored = lab(f64::from(pixel[3]) / 255.0, [pixel[0], pixel[1], pixel[2]]);
+        let colour = case.truth.colour[index];
+        raw.push(oklab_distance(stored, lab(case.truth.alpha[index], colour)));
+        let alpha = limited[index];
+        let truth = lab(alpha, colour);
+        let mut tolerance = 0.0_f32;
+        for step in [-1.0, 1.0] {
+            let varied = (alpha + step / 255.0).clamp(0.0, 1.0);
+            tolerance = tolerance.max(oklab_distance(lab(varied, colour), truth));
+            for c in 0..3 {
+                let mut shifted = colour;
+                shifted[c] = (i16::from(colour[c]) + step as i16).clamp(0, 255) as u8;
+                tolerance = tolerance.max(oklab_distance(lab(alpha, shifted), truth));
+            }
+        }
+        let excess = (oklab_distance(stored, truth) - tolerance).max(0.0);
         let width = case.truth.width;
-        errors.push((error, index as u32 % width, index as u32 / width));
+        restated.push((excess, index as u32 % width, index as u32 / width));
     }
-    errors.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mean = errors.iter().map(|e| f64::from(e.0)).sum::<f64>() / errors.len().max(1) as f64;
-    let p99 = errors[errors.len() / 100].0;
-    (mean, p99, errors.into_iter().take(10).collect())
+    raw.sort_by(|a, b| b.total_cmp(a));
+    restated.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mean = |values: &mut dyn Iterator<Item = f32>, n: usize| {
+        values.map(f64::from).sum::<f64>() / n.max(1) as f64
+    };
+    let stats = [
+        mean(&mut raw.iter().copied(), raw.len()),
+        f64::from(raw[raw.len() / 100]),
+        mean(&mut restated.iter().map(|e| e.0), restated.len()),
+        f64::from(restated[restated.len() / 100].0),
+    ];
+    (stats, restated.into_iter().take(10).collect())
 }
 
-/// E-3's measure for `part`: rim pixels whose covered area is only `part`, with `α_t ≥ 0.5`
-/// and visible: how many, how many lose more than 0.02 of key-ward chroma or keep less than
-/// 0.9 of the truth's chroma, and the worst key-ward loss and chroma ratio.
+/// The encoded unmix `K₈ + round((C − K₈)·255/α)` of the observed colour at the stored alpha.
+fn encoded_unmix(observed: [u8; 3], key: [u8; 3], alpha: u8) -> [u8; 3] {
+    if alpha == 0 || alpha == 255 {
+        return observed;
+    }
+    [0, 1, 2].map(|c| {
+        let w = (i64::from(observed[c]) - i64::from(key[c])) * 255;
+        let a = i64::from(alpha);
+        (i64::from(key[c]) + (2 * w + a).div_euclid(2 * a)).clamp(0, 255) as u8
+    })
+}
+
+/// E-3 as Amendment 3 restates it, for `part`: rim pixels whose covered area is only `part`,
+/// with `α_t ≥ 0.5` and visible, must keep `κ ≥ min(κ(F_t), κ(F_u)) − 0.02` and chroma at least
+/// 0.9 of the smaller of the two, with `F_u` the encoded unmix of the observed colour at the
+/// stored alpha. Returns (checked, failing, worst κ loss, least chroma ratio).
 fn e3_genuine_colour(case: &EdgeCase<'_>, part: EdgePart) -> (usize, usize, f32, f32) {
     use asset_baker::canonical_decode::colour::oklab_from_srgb;
     let band = case.truth.rim_band(case.spec.despill_band_px + 1);
     let only = part.bit() | EdgePart::Key.bit();
+    let key = case.measurement.key_oklab;
+    let key8 = case.measurement.key_srgb();
+    let chroma = |rgb| {
+        let lab = oklab_from_srgb(rgb);
+        (lab[1] * lab[1] + lab[2] * lab[2]).sqrt()
+    };
     let (mut checked, mut failing, mut worst_loss, mut worst_ratio) = (0, 0, 0.0_f32, f32::MAX);
     for (index, pixel) in case.stored.pixels().enumerate() {
         let parts = case.truth.parts[index];
@@ -1088,13 +1296,14 @@ fn e3_genuine_colour(case: &EdgeCase<'_>, part: EdgePart) -> (usize, usize, f32,
         }
         checked += 1;
         let stored = [pixel[0], pixel[1], pixel[2]];
-        let key = case.measurement.key_oklab;
-        let loss = keyward(case.truth.colour[index], key) - keyward(stored, key);
-        let chroma = |rgb| {
-            let lab = oklab_from_srgb(rgb);
-            (lab[1] * lab[1] + lab[2] * lab[2]).sqrt()
-        };
-        let ratio = chroma(stored) / chroma(case.truth.colour[index]);
+        let seen = case.observed.get_pixel(
+            index as u32 % case.truth.width,
+            index as u32 / case.truth.width,
+        );
+        let unmixed = encoded_unmix([seen[0], seen[1], seen[2]], key8, pixel[3]);
+        let truth = case.truth.colour[index];
+        let loss = keyward(truth, key).min(keyward(unmixed, key)) - keyward(stored, key);
+        let ratio = chroma(stored) / chroma(truth).min(chroma(unmixed));
         worst_loss = worst_loss.max(loss);
         worst_ratio = worst_ratio.min(ratio);
         failing += usize::from(loss > 0.02 || ratio < 0.9);
@@ -1102,36 +1311,69 @@ fn e3_genuine_colour(case: &EdgeCase<'_>, part: EdgePart) -> (usize, usize, f32,
     (checked, failing, worst_loss, worst_ratio)
 }
 
-/// E-1 to E-3 on one path: prints every measure, then asserts the bounds of Amendment 2.
-/// `exact_mix` adds E-2's library-path bound `p99 ≤ t₀ + rim_fit_margin`.
-fn assert_edge_bounds(case: &EdgeCase<'_>, ground: [u8; 3], exact_mix: bool) {
-    let (checked, over, worst, at) = e1_rim_chroma(case);
-    println!(
-        "E-1 {}: {over} of {checked} visible rim px over kappa_t + 0.01; largest excess {worst:.4} at {at:?}",
-        case.name
-    );
-    let mut failures = Vec::new();
-    if over > 0 {
-        failures.push(format!(
-            "E-1: {over} px, largest excess {worst:.4} at {at:?}"
-        ));
+/// E-5 (A3.7): pixels whose truth area holds only key and that are stored visible, with the
+/// first few.
+fn e5_halo(case: &EdgeCase<'_>) -> (usize, Vec<(u32, u32, [u8; 4])>) {
+    let mut kept = Vec::new();
+    for (index, pixel) in case.stored.pixels().enumerate() {
+        if case.truth.parts[index] == EdgePart::Key.bit() && pixel[3] != 0 {
+            let width = case.truth.width;
+            kept.push((index as u32 % width, index as u32 / width, pixel.0));
+        }
     }
-    let fit_bound = case.measurement.ramp_start + case.spec.rim_fit_margin;
+    let count = kept.len();
+    kept.truncate(10);
+    (count, kept)
+}
+
+/// Version 2's E-2 99th percentiles on the bake path (WP-M2b red first, Amendment 2's measure):
+/// a refinement may not be worse than none (A3.7).
+const V2_BAKE_P99: [(&str, f64); 2] = [("ground", 0.2141), ("black", 0.6267)];
+
+/// E-1 to E-3 and E-5 on one path as Amendment 3 restates them: prints every measure, then
+/// asserts. `library` selects the library path's bounds.
+fn assert_edge_bounds(case: &EdgeCase<'_>, ground: [u8; 3], library: bool) {
+    let mut failures = Vec::new();
+    let e1 = e1_rim_chroma(case);
+    println!(
+        "E-1 {}: strict {} of {} over (worst {:.4}); donor bound {} of {} over (worst {:.4}); {} without a donor in the window",
+        case.name, e1[1], e1[0], e1[2], e1[4], e1[3], e1[5], e1[6]
+    );
+    if library && e1[1] > 0.0 {
+        failures.push(format!("E-1 strict: {} px, worst {:.4}", e1[1], e1[2]));
+    }
+    if e1[4] > 0.0 {
+        failures.push(format!("E-1 donor bound: {} px, worst {:.4}", e1[4], e1[5]));
+    }
+    let fit_bound = f64::from(case.measurement.ramp_start + case.spec.rim_fit_margin);
     for (label, background) in [("ground", ground), ("black", [0, 0, 0])] {
-        let (mean, p99, worst) = e2_composite(case, background);
+        let ([raw_mean, raw_p99, mean, p99], worst) = e2_composite(case, background);
         println!(
-            "E-2 {} over {label}: mean {mean:.4}, p99 {p99:.4}; ten worst {worst:?}",
+            "E-2 {} over {label}: restated mean {mean:.4}, p99 {p99:.4}; raw (A2) mean {raw_mean:.4}, p99 {raw_p99:.4}; ten worst restated {worst:?}",
             case.name
         );
-        if mean > 0.01 || p99 > 0.04 || (exact_mix && p99 > fit_bound) {
-            failures.push(format!(
-                "E-2 over {label}: mean {mean:.4} (bound 0.01), p99 {p99:.4} (bound 0.04{})",
-                if exact_mix {
-                    format!(", and {fit_bound:.4}")
-                } else {
-                    String::new()
-                }
-            ));
+        let ground_side = label == "ground";
+        let mut broken = Vec::new();
+        if (ground_side || !library) && mean > 0.01 {
+            broken.push(format!("mean {mean:.4} > 0.01"));
+        }
+        if library && ground_side && p99 > 0.04 {
+            broken.push(format!("p99 {p99:.4} > 0.04"));
+        }
+        if library && p99 > fit_bound {
+            broken.push(format!("p99 {p99:.4} > t0 + rim_fit_margin {fit_bound:.4}"));
+        }
+        if !library {
+            let v2 = V2_BAKE_P99
+                .iter()
+                .find(|(name, _)| *name == label)
+                .map_or(0.0, |(_, value)| *value);
+            if raw_p99 > v2 {
+                broken.push(format!("raw p99 {raw_p99:.4} above version 2's {v2}"));
+            }
+        }
+        if !broken.is_empty() {
+            failures.push(format!("E-2 over {label}: {broken:?}"));
         }
     }
     for part in [EdgePart::Red, EdgePart::Violet] {
@@ -1146,6 +1388,14 @@ fn assert_edge_bounds(case: &EdgeCase<'_>, ground: [u8; 3], exact_mix: bool) {
                 "E-3 {part:?}: {failing} px, kappa loss {loss:.4}, chroma ratio {ratio:.3}"
             ));
         }
+    }
+    let (halo, first) = e5_halo(case);
+    println!(
+        "E-5 {}: {halo} backdrop px kept; first {first:?}",
+        case.name
+    );
+    if halo > 0 {
+        failures.push(format!("E-5: {halo} backdrop px kept"));
     }
     assert!(failures.is_empty(), "{}: {failures:#?}", case.name);
 }
@@ -1177,7 +1427,8 @@ fn edge_library_path(style: &MediaStyle) -> (image::RgbaImage, asset_baker::matt
     (observed, keyed)
 }
 
-/// E-1 to E-3 on the library path (Amendment 2, A2.8).
+/// E-1 to E-3 and E-5 on the library path (Amendment 2, A2.8, as Amendment 3, A3.7,
+/// restates them).
 #[test]
 fn e1_to_e3_hold_on_the_edge_fixture_through_the_library() {
     let style = shipped_style();
@@ -1193,13 +1444,17 @@ fn e1_to_e3_hold_on_the_edge_fixture_through_the_library() {
         "the truth has the bake's geometry"
     );
     let ground = asset_baker::matte_sheet::ground_colour(&shipped_assets()).expect("ground");
+    let key8 = keyed.measurement.key_srgb();
     assert_edge_bounds(
         &EdgeCase {
             name: "library",
+            observed: &observed,
             stored: &keyed.frames[0],
             truth: &truth,
             measurement: &keyed.measurement,
             spec: &style.matte,
+            luma_noise: luma_noise(std::slice::from_ref(&observed), key8),
+            chroma_reach: chroma_reach(geometry, 0),
         },
         ground,
         true,
@@ -1290,13 +1545,22 @@ fn e1_to_e3_hold_on_the_edge_fixture_through_the_bake() {
     let truth = EdgeTruth::of(geometry, style.matte.key.srgb);
     assert_eq!((truth.width, truth.height), state.matted[0].dimensions());
     let ground = asset_baker::matte_sheet::ground_colour(&shipped_assets()).expect("ground");
+    let key8 = state.measurement.key_srgb();
+    let reach = chroma_reach(geometry, idle.seam.map_or(0, |seam| seam.scale_permille));
+    println!(
+        "bake path: chroma reach {reach} px, luma noise {} levels",
+        luma_noise(&state.observed, key8)
+    );
     assert_edge_bounds(
         &EdgeCase {
             name: "bake",
+            observed: &state.observed[0],
             stored: &state.matted[0],
             truth: &truth,
             measurement: &state.measurement,
             spec: &style.matte,
+            luma_noise: luma_noise(&state.observed, key8),
+            chroma_reach: reach,
         },
         ground,
         false,
@@ -1384,4 +1648,111 @@ fn e4_rim_cases_are_counted_and_no_donor_pixels_stay_at_the_antenna() {
         "no-donor pixels away from the antenna: {stray_no_donor:?}"
     );
     assert!(share >= 0.9, "fitted share {share:.4} of {away:?}");
+}
+
+/// T-2 to T-8 and T-11 on the edge fixture's bake (Amendment 3, A3.6b: with the reference's
+/// gamut term, violet is unit, so the fixture's checks hold like WP-M3's).
+#[test]
+fn t2_to_t8_hold_on_the_edge_fixture() {
+    let style = shipped_style();
+    let slug = letterboxed_identity(&style);
+    let root = work_root();
+    bake_edge_clip(root.path(), &slug, &style);
+    let textures = root.path().join("textures");
+    let survey = survey(&textures, &style.matte).expect("survey");
+    let failing = check_every_keyed_state(&survey, &textures, &root.path().join("videos"), &style);
+    assert!(failing.is_empty(), "{failing:#?}");
+}
+
+/// The keyed cross-fade of A3.2, written here independently of the production: the last `n`
+/// keyed frames are blended toward frame 0 as straight RGBA, alpha
+/// `(1 − w)·α_own + w·α_0` and colour the premultiplied linear-light blend over that alpha,
+/// through D-1's tables, each byte rounded once; a pixel whose alpha rounds to 0 is
+/// `(0, 0, 0, 0)` (before padding).
+fn keyed_crossfade(frames: &mut [image::RgbaImage], n: usize) {
+    use asset_baker::canonical_decode::colour::{linear_to_srgb, srgb_to_linear};
+    let first = frames[0].clone();
+    let count = frames.len();
+    for j in 0..n {
+        let weight = asset_baker::loop_metrics::crossfade_weight(j, n);
+        let frame = &mut frames[count - n + j];
+        for (pixel, zero) in frame.pixels_mut().zip(first.pixels()) {
+            let own = f64::from(pixel[3]) / 255.0;
+            let other = f64::from(zero[3]) / 255.0;
+            let alpha = (1.0 - weight) * own + weight * other;
+            let byte = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+            if byte == 0 {
+                *pixel = image::Rgba([0, 0, 0, 0]);
+                continue;
+            }
+            let channel = |c: usize| {
+                let premultiplied = (1.0 - weight) * own * f64::from(srgb_to_linear(pixel[c]))
+                    + weight * other * f64::from(srgb_to_linear(zero[c]));
+                linear_to_srgb((premultiplied / alpha) as f32)
+            };
+            *pixel = image::Rgba([channel(0), channel(1), channel(2), byte]);
+        }
+    }
+}
+
+/// T-12 (Amendment 3, A3.2), witnessed independently of `matte_check`: on WP-M3's moving
+/// fixture, whose Idle cross-fades two frames, the atlas's frames equal the keyed source frames
+/// (decoded with the same scale lock and no cross-fade), and its cross-faded frames equal the
+/// keyed cross-fade of them; visible pixels byte for byte, transparent ones in alpha (their
+/// padded colour is `matte_check`'s T-12).
+#[test]
+fn t12_the_cross_faded_frames_are_the_keyed_source_frames_blended() {
+    let style = shipped_style();
+    let slug = common::cli::combat_unit(&common::cli::shipped_catalog());
+    let root = work_root();
+    bake_synthetic_unit(root.path(), &slug);
+    let record = record(root.path(), &slug);
+    let idle = &record.states[&AnimState::Idle];
+    let seam = idle.seam.expect("the Idle has a seam repair");
+    let n = usize::from(seam.crossfade_frames);
+    assert!(n > 0, "the fixture's Idle cross-fades");
+    let png = load_atlas(&root.path().join("textures"), &slug).expect("atlas");
+    let state = load_keyed_state(StateSource {
+        record: &record,
+        slot: SliceKey::Action(AnimState::Idle),
+        atlas: &png,
+        videos_dir: &root.path().join("videos"),
+        style: &style,
+    })
+    .expect("keyed");
+    let spec = FrameSpec {
+        size: record.bake.frame_size,
+        fps: record.bake.fps,
+        framing: record.bake.framing,
+    };
+    let source = asset_baker::ffmpeg_importer::decode_repaired_content(
+        Path::new("/usr/bin/ffmpeg"),
+        &root.path().join("videos").join(&idle.clip),
+        spec,
+        asset_baker::ffmpeg_importer::frames_per_state(spec.size, record.states.len()),
+        "t12",
+        Some(SeamRepair {
+            crossfade_frames: 0,
+            ..asset_baker::rebake::seams_for(&style, &record)[&AnimState::Idle]
+        }),
+    )
+    .expect("decodes");
+    let keyed = asset_baker::matte::key_clip(&source.frames, &style.matte.key, &style.matte, "t12")
+        .expect("the source frames key")
+        .frames;
+    let mut expected = keyed;
+    keyed_crossfade(&mut expected, n);
+    let mut mismatched = Vec::new();
+    for (index, (atlas, want)) in state.matted.iter().zip(&expected).enumerate() {
+        let differing = atlas
+            .pixels()
+            .zip(want.pixels())
+            .filter(|(a, w)| if w[3] == 0 { a[3] != 0 } else { a != w })
+            .count();
+        if differing > 0 {
+            mismatched.push((index, differing));
+        }
+    }
+    println!("T-12: frames that differ from the keyed source (index, px): {mismatched:?}");
+    assert!(mismatched.is_empty(), "T-12: {mismatched:?}");
 }
