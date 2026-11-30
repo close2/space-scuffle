@@ -303,6 +303,7 @@ fields!(MovementMemory {
     side_partner,
     side_left,
     side_pref,
+    spilled_from,
     slot,
     last_seen,
     follow_rest,
@@ -1710,6 +1711,7 @@ mod tests {
                 side_partner,
                 side_left,
                 side_pref,
+                spilled_from,
                 slot,
                 last_seen,
                 follow_rest,
@@ -1737,6 +1739,7 @@ mod tests {
             side_partner.encode(&mut encoder);
             side_left.encode(&mut encoder);
             side_pref.encode(&mut encoder);
+            spilled_from.encode(&mut encoder);
             slot.encode(&mut encoder);
             last_seen.encode(&mut encoder);
             follow_rest.encode(&mut encoder);
@@ -1753,6 +1756,11 @@ mod tests {
             ..MovementMemory::default()
         };
         assert_ne!(digest(&biased), digest(&MovementMemory::default()));
+        let spilled = MovementMemory {
+            spilled_from: Some(sim_types::EntityId(7)),
+            ..MovementMemory::default()
+        };
+        assert_ne!(digest(&spilled), digest(&MovementMemory::default()));
     }
 
     /// Plan `2026-12-03-movement-work-on-solver` D-S2, I-A6: a unit's strafe exit is hashed

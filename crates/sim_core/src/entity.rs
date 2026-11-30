@@ -413,6 +413,13 @@ pub struct MovementMemory {
     /// ticks instead of oscillating. Decayed toward `0` when unobstructed and cleared on
     /// [`Self::restart`].
     pub side_pref: i16,
+    /// The enemy whose full engagement ring the frontier spilled this unit's automatic chase
+    /// from, onto its present target (plan `2026-11-28-unified-crowd-horizon` Amendment 7,
+    /// `D-H7e`; B-192's spill-over). Automatic targeting defers to the frontier only while its
+    /// own choice for an out-of-reach chase is this enemy; for any other choice it re-picks as
+    /// `StarCraft` II does. Written only by the horizon pipeline; `None` when the target came
+    /// from automatic targeting, and cleared with the order on [`Self::restart`].
+    pub spilled_from: Option<EntityId>,
     /// The gap this attacker walked to last tick: the free point of the ring round its target
     /// (its weapon band's outer edge) nearest its bearing, kept while it stays free (plan
     /// `2026-11-20-contact-solver` Amendment 7, item 2). One remembered point, not a claim:
