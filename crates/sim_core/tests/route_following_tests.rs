@@ -997,12 +997,14 @@ fn scratch_structure(world: &mut SimWorld, cells: u8) -> Result<UnitTypeId, Box<
     Ok(free)
 }
 
+/// What [`unseen_structure_scene`] returns.
+type UnseenScene = (SimWorld, EntityId, UnitTypeId, Vec<SimVec2>);
+
 /// A flat 64 × 24 map with a 4 × 4 structure of [`RED`] at cells x 20–23, y 10–13, and a blue
 /// walker at (4, 12) ordered to (40, 12): the straight leg runs through the structure, which lies
 /// 16 world units ahead, twice the walker's sight. Returns the world after the order's tick, the
 /// walker, the scratch 2 × 2 structure that a scene places for map news, and the walker's route.
-fn unseen_structure_scene() -> Result<(SimWorld, EntityId, UnitTypeId, Vec<SimVec2>), Box<dyn Error>>
-{
+fn unseen_structure_scene() -> Result<UnseenScene, Box<dyn Error>> {
     let map = GameMap::new(64, 24, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = world_on(map)?;
     let wall = scratch_structure(&mut world, 4)?;
