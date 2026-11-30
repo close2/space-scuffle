@@ -549,3 +549,74 @@ enemy overlap 0 %, H-5 0, H-7 lag 1; attackers moved 2,253,979 (enemy-press), 5,
 **Result (Amendment 2, item 3).** The harness step rule holds under S, R and L, `Gated`'s hard checks hold under G,
 and HA confirms the development directions. `Gated`'s re-base is recorded in
 `docs/evidence/2026-11-27-gated-movement.md` §12.
+## WP-K (B-263): the route check asks what the search knows
+
+Plan `2026-12-03-movement-work-on-solver` Amendment 9 A9.5 (D-K). Branch `wp-k`, base `main` `b4301ddf`; code
+`1781cbe6`, tests within clippy's limits `45be3a05`. Material: `~/scratch/wp-k/` (scripts `scripts/build.sh`,
+`scripts/measure.sh`; worlds `worlds/{base,cand}/`; traces `diag*.err`).
+
+**Code.** `known_leg_permits` (`movement/locomotion.rs`): the leg's end inside the terrain-radius domain
+(`MotionPolicy::contains`) and `segment_is_passable` at radius zero under the route request's knowledge.
+`route_is_usable`'s first leg and `propose_step`'s refused-step drop ask it; the later legs and the step (true terrain,
+`probe_permits`) are unchanged. Source verified: Recast/Detour `DetourPathCorridor.h` declares
+`isValid(const int maxLookAhead, dtNavMeshQuery* navquery, const dtQueryFilter* filter)`,
+`movePosition(const float* npos, dtNavMeshQuery* navquery, const dtQueryFilter* filter)` and
+`optimizePathVisibility(const float* next, const float pathOptimizationRange, dtNavMeshQuery* navquery,
+const dtQueryFilter* filter)`: a corridor is re-checked with the filter it was planned with.
+
+**Verification first (A9.5).** `route_following_tests::the_centre_line_under_complete_knowledge_is_the_terrain_rule`:
+both shipped maps with twelve seeded 5.0.14 contours each, 400 seeded routes per map, radii 0.375 to 1; the first leg,
+a first leg from a point beside the start, and every later leg. The mesh's centre line and
+`SimWorld::is_position_pathable` agree on every leg, on `main` and on the branch, so D-K keeps the mesh form and the
+fallback (the terrain rule with unseen structure cells read as open) is not needed.
+
+**Red first** (`~/scratch/wp-k/red-base.log`, on `main` with the tests only):
+- `a_route_through_an_unseen_structure_is_kept_under_map_news`: red, 9 searches where 1 is expected (the walker's
+  straight leg through an unseen 4 × 4 structure is dropped and searched again on each of eight map-news ticks); green
+  with D-K.
+- `locomotion::tests::a_fresh_route_passes_the_route_check_under_its_own_knowledge` (the A9.5 property; a 48 × 48 map,
+  twelve contours, each structure cell known with even odds): red, 25 of 540 fresh routes refused; with D-K no first leg
+  is refused. One route is still refused by its **later** leg, which D-K does not touch: a wedged start (34.9140,
+  37.5057) to (5.2583, 13.1084), radius 0.4757, whose leg (14.75, 20.25) → (14.25, 20.5) at a partly known 3 × 3 contour
+  the disc predicate refuses under every knowledge. Filed as **B-265** and pinned in the test by its exact start and goal.
+- `a_seen_structure_refuses_the_leg_and_the_route_goes_round_it`: green on both (the guard of D-K's other side: once
+  the whole structure is known the route goes round it and the centre never enters its shape).
+- W9-1 (the disc sweep) belongs to WP-W2b: `main` has no sweep in the route check, so there is nothing to extend here.
+
+**Worlds** (release builds of both trees, development seeds; byte comparison of every output file):
+
+| Instrument | Result |
+|---|---|
+| Harness, 14 families × seeds 1–1,000, `Solver` | 14 of 14 CSVs identical |
+| Crowd scenes 1–8, S and L | identical (only the "wrote <path>" line differs) |
+| Matrix, `--all-battles --seeds 20`, S and L (`pipeline: Legacy` catalog copy) | `matrix.csv` identical in both |
+| Showcases, both scenarios, default and seeds 1–8, 3,000 ticks (`route_trace`) | every output file identical |
+| `golden_replay`, `golden_replay_orders` (debug, release), `DEFAULT_SANDBOX_CHECKSUM` | unchanged; no re-record |
+| Throughput rows (scratch build that logs every leg where D-K's verdict differs from the terrain rule) | 0 differences on every row but `razed` |
+
+**The moved world (K-1).** Only the `razed` row moves. Its first difference is tick 13, unit 19: the leg (12.0174,
+6.1152) → (56, 56) crosses 19 cells of structures player 0 has not seen; the knowledge passes it and the truth refuses
+it. Over the run 756 verdicts differ, all route checks, every one a leg that the knowledge passes and the truth refuses
+and that crosses unseen structure cells (11 to 21; 211 of them also cross one known structure cell, where the known shape leaves the centre line open);
+none goes the other way. 1.0 created units are alive per measured tick (`main` 0.9).
+
+**Throughput (K-2).** `perf stat -e instructions:u`, three runs per row and tree under the gate lock, identical within
+each tree (load 22 to 71, so wall clock is not of record):
+
+| Row | `main` | WP-K | Δ |
+|---|---|---|---|
+| 64x64, 0 units | 0.685 G | 0.685 G | 0.000 % |
+| 64x64, 100 | 2.454 G | 2.417 G | −1.51 % |
+| 64x64, 400 | 16.486 G | 16.357 G | −0.79 % |
+| 128x128, 400 | 11.019 G | 10.460 G | −5.07 % |
+| 256x256, 0 | 10.366 G | 10.366 G | 0.000 % |
+| showcase_canyon, 400 | 27.241 G | 27.291 G | +0.18 % |
+| 64x64, 67 casters | 22.015 G | 21.888 G | −0.58 % |
+| 64x64, 12 hangar units | 9.229 G | 9.147 G | −0.89 % |
+| 64x64, 12 spawner units | 9.132 G | 9.050 G | −0.90 % |
+| **64x64, 12 razed structures** | **36.993 G** | **29.521 G** | **−20.20 %** (A9.3 predicted −21.8 % on WP-W2's tree) |
+| 64x64, 160 squad units | 8.740 G | 8.712 G | −0.33 % |
+
+Outside `razed` the worlds are identical, so these are the cost of the centre-line query against the grid walk it
+replaced: cheaper on flat ground, +0.18 % on the canyon (below the +0.5 % line). The canyon, the tightest row, projects
+to 80 / 1.0018 ≈ 79.9 ticks/s against its figure of record, above the 50 ticks/s floor.
