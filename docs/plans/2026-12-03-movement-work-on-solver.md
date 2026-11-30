@@ -45,7 +45,7 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
 | [Q0154](../questions/open/0154-corner-fix-and-an-uninvolved-dodge.md): may an own-step dodge of a unit neither WP-W2 rule touched be judged over the 1,000 scenes? | **Filed in Amendment 3**; default (b) | WP-W2 |
 | [Q0155](../questions/closed/0155-enemies-push-under-solver.md): enemies push under `Solver` (B-193); keep working at "not worse" or plan a solver fix? | **Filed in Amendment 5**; default (a) | §4.2, H-S3 |
-| [Q0159](../questions/open/0159-held-leg-rule-after-its-second-stop.md): may the held-leg work continue past G-4 as WP-W2b, with re-routed units' zig-zags judged by their term? | **Filed in Amendment 9**; default (b) | WP-W2, WP-W2b |
+| [Q0160](../questions/open/0160-held-leg-rule-after-its-second-stop.md): may the held-leg work continue past G-4 as WP-W2b, with re-routed units' zig-zags judged by their term? | **Filed in Amendment 9**; default (b) | WP-W2, WP-W2b |
 
 ---
 
@@ -1375,10 +1375,10 @@ knowledge sees too (`a9/raw-*.txt`, `a9/dev/`).
   1,000-scene family. Every re-route of a unit in a crowd hands it to the side rule, whose two defects, the jam
   switching (B-260) and the near-contact cycle (B-264), produce own-step zig-zags on acted-on units, and the side
   rule is closed (§4.1, Q0147).
-- Re-opening the work past G-4, and how acted-on units' zig-zags are judged by term, belong to the owner: **Q0159**
+- Re-opening the work past G-4, and how acted-on units' zig-zags are judged by term, belong to the owner: **Q0160**
   (A9.8).
 - **Not the owner's: B-263's fix.** It is a single-cause defect of `main` with an obvious test, so it becomes
-  package WP-K now (A9.5), independent of Q0159.
+  package WP-K now (A9.5), independent of Q0160.
 
 ### A9.5 WP-K: the route check asks what the search knows (XS to S; B-263; can start now)
 
@@ -1418,7 +1418,7 @@ it.
 - **Order.** Merge one at a time with WP-W3, which edits other functions of the same file. §4.1's files are not
   touched.
 
-### A9.6 WP-W2b: the held leg, rebuilt on WP-K and WP-W3 (only under Q0159 (a))
+### A9.6 WP-W2b: the held leg, rebuilt on WP-K and WP-W3 (only under Q0160 (a))
 
 **Order.** After WP-K and WP-W3 have merged. A9.2 shows the re-searched arcs feed B-242's hand-off sawtooth, so the
 held-leg rule is judged on the route following that WP-W3 builds, not on today's. Its base is `main` with both
@@ -1443,8 +1443,8 @@ V8 were measured and rejected (A9.2).
   - **Zero tolerance (Q0154 (a))** for own-step zig-zags (the guards' 8° rule) inside a window whose three ticks carry
     no side-rule bend: the route and aim term. On the candidate this is red: 8 such zig-zags in corner (unit 11's are
     B-242's sawtooth) and 14 in gap, against 22 and 176 with a side-rule bend.
-  - Zig-zags with a side-rule bend are printed with their bug row, B-260 or B-264. Under Q0159 (a) they are judged as
-    uninvolved dodges are (the next bullet). Without Q0159 (a) they are asserted zero too, and WP-W2b is not built.
+  - Zig-zags with a side-rule bend are printed with their bug row, B-260 or B-264. Under Q0160 (a) they are judged as
+    uninvolved dodges are (the next bullet). Without Q0160 (a) they are asserted zero too, and WP-W2b is not built.
 - **W9-3, the 1,000-scene figures**, development and HF, per family, every known-answer family:
   - `rev_amp` and `rev_amp_hi` are not above `main`'s 95 % interval (the pre-registered unpaired rule, unchanged). The
     paired interval is reported beside them.
@@ -1469,12 +1469,14 @@ V8 were measured and rejected (A9.2).
 
 | Set | Showcases (both scenarios) | Harness | Matrix (the tool's non-record seeds) | Crowd scenes |
 |---|---|---|---|---|
-| **HF** | 1,073–1,096 | 9,203,001–9,204,000 | 189th–212th (`--seed 192..215`), every battle | 1,097–1,104 |
+| **HF** | 2,001–2,024 | 9,203,001–9,204,000 | 237th–260th (`--seed 240..263`), every battle | 2,025–2,032 |
 
 - **Unused.** Checked with `git grep` over `docs/` (and the harness and test sources) on `main`, on
   `origin/unified-crowd-horizon` (the open movement branch that `docs/reviews/` names) and on `wall-clearance-w2`. The
   Horizon branch's sets are `--seed 96..143` and `9,300,001..=9,301,000`. HF's crowd seeds share no number with any
-  other set.
+  other set. (Orchestrator, at filing: HF was first drafted on showcases 1,073–1,096, matrix 189th–212th and crowd
+  1,097–1,104, which the Horizon fix plan (`horizon-fix`, Amendment 7 §11.7, HZ-A and HZ-H) had registered the same
+  day; HF moved to the ranges above, unused on `main` and on `horizon-fix`.)
 - **WP-K needs no held-out set.** Its acceptance is identity outside the traced case.
 - **HC is closed for every package.** Its two traced scenes are W9-2's development scenes.
 
@@ -1484,7 +1486,7 @@ V8 were measured and rejected (A9.2).
 - **K-1.** A moved world whose first difference is not a leg the knowledge passes and the truth refuses: stop.
 - **K-2.** A throughput row above `main` by more than the flat-row line (+0.5 % instructions), or below the floor:
   stop and attribute.
-- **W2b-1.** Q0159 is not answered (a): WP-W2b is not built.
+- **W2b-1.** Q0160 is not answered (a): WP-W2b is not built.
 - **W2b-2.** A W9 guard red, or any guard of A9.6 red: stop. Nothing is tuned.
 - **W2b-3.** A refused leg that the search's own predicate passes under the same knowledge (W9-4's counter): a
   wiring defect of D-K, found and fixed as G-2 says for H-W4. It does not count as an amendment.
@@ -1492,17 +1494,17 @@ V8 were measured and rejected (A9.2).
 - **W2b-5.** The razed bound or the floor fails: stop and attribute.
 - **W2b-6.** A failure whose cause lies in a §4.1 file: a bug row and a stop (G-1).
 - **W2b-7.** WP-W2b has no amendment of its own: its first failure ends it, B-241 stays open, and the owner hears it
-  through Q0159's addendum.
+  through Q0160's addendum.
 - G-1 to G-7 apply to both packages.
 
 **Records** (this commit):
 - **B-263** (new, open): the route check refuses on facts the search cannot see (A9.3). It is fixed by WP-K.
 - **B-264** (new, open): the side rule's near-contact two-tick cycle (A9.2). It is under the side rule, which §4.1
   closes.
-- **Q0159** (new, open): may the held-leg work continue past G-4 as WP-W2b, and how are acted-on units' zig-zags
+- **Q0160** (new, open): may the held-leg work continue past G-4 as WP-W2b, and how are acted-on units' zig-zags
   judged by term? Default (b): WP-W2 ends; WP-K and WP-W3 go on; WP-W2b is not built.
 - `DESIGN.md` §4 gains B-263 and B-264. This commit does not touch B-241's or B-260's rows. The records step that
-  lands the branch's records adds WP-W2's second stop, this amendment and Q0159 to B-241, and gap unit 10's trace to
+  lands the branch's records adds WP-W2's second stop, this amendment and Q0160 to B-241, and gap unit 10's trace to
   B-260.
 
 **Build order** (§8 gains):
@@ -1511,7 +1513,7 @@ V8 were measured and rejected (A9.2).
 |---|---|---|
 | — | WP-K | now (XS to S; one building agent) |
 | 5 | WP-W3 | unchanged; WP-K and WP-W3 merge one at a time |
-| 5b | WP-W2b | after WP-K and WP-W3 merge, and only under Q0159 (a) |
+| 5b | WP-W2b | after WP-K and WP-W3 merge, and only under Q0160 (a) |
 
 ## As built
 
