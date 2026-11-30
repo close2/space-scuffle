@@ -376,6 +376,8 @@ fn a_good_handin_imports_installs_bakes_and_audits_verified() {
     }
     let videos = bundle.root().join("videos");
     let clip = |stem: &str| videos.join(format!("{slug}_{stem}.mp4"));
+    // The hand-in fixtures are not shot on the matte key: the bundle declares the unit Opaque.
+    common::cli::declare_opaque(bundle.root(), &[&slug]);
     let baked = bundle
         .baker()
         .args(["bake-unit-videos", "--unit", &slug, "--idle"])

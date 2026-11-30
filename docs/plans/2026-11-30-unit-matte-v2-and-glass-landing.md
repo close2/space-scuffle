@@ -855,3 +855,85 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
   1.83 and 1.73 levels (FFmpeg's default conversion is itself about 1.1 levels off an exact one); bake time 17.6 s
   against 11.6 s for the three (about 1.5×); K-5: BT.601 is closer than BT.709 on both untagged clips measured, so
   untagged stays BT.601 limited and is recorded as assumed. No PNG committed.
+
+### WP-M2 (matte v2), branch `matte-wp-m2`
+
+Built on `matte-wp-m1`. As D-2 to D-10, with these details and deviations:
+
+- **Modules.** `asset_baker::matte` (`spec`, `measure`, `alpha`, `refine`, `record`, and a private `grid` of
+  breadth-first searches) and `asset_baker::rebake`; `canonical_decode::colour` gained the inverse OKLab
+  (`linear_from_oklab`, `srgb_from_oklab`, exact operations only) for the despill and the measured key's linear RGB.
+- **Where the matte runs.** On the clip's own pixels at the decode geometry (512×288 for a letterbox, 512×512 for a
+  centre crop), after the seam repair and before the square is completed (`ffmpeg_importer::prepare_slice`).
+  **Decision:** "the native frame" of D-3 is read as the clip's kept region at the bake's scale, not the 1280×720
+  source: the matte keys the frames the atlas keeps, and a second full-resolution conversion would be needed for the
+  border alone. The border band, R-3's margin and every pixel size are pixels of that frame. The key is measured
+  over the frames the atlas keeps, not every decoded frame. Keyed frames go on a transparent square
+  (`framing::keyed_to_square`: bars `(0, 0, 0, 0)`, no feather, `bar_rgb: None`); the strip is packed with
+  `imageops::replace` instead of `overlay` (from `8cec6eca`), so straight alpha reaches the PNG unblended.
+- **`MatteSpec` (D-2, D-9).** The block of D-2 plus the four fixed limits of D-9 as data fields:
+  `key_in_unit_clearance_px: 2`, `key_in_unit_max_share: 0.001`, `coverage_min: 0.005`, `coverage_max: 0.80`.
+  `per_clip` keys are a clip stem (wins) or an atlas name. `validate` has one `MatteError` variant per rule, and also
+  refuses a spec whose highest reachable ramp end `max(uniformity_p99, noise_floor_min) + soft_width` is not below
+  `separation_min` (D-4's premise; 0.085 < 0.09 today). `spec_sha256` hashes the matte algorithm version
+  (`MATTE_ALGORITHM_VERSION = 2`), the clip's effective key and every global parameter, but not `per_clip`, so a
+  declaration for one clip does not change another's hash; the algorithm version folded in is D-10's "baker matte
+  version".
+- **D-6 and R-4.** Classes: unit (`d ≥ t₁`, opaque always), background, hole, forced opaque. **Decision:** R-4's
+  ambiguous pixels are the silhouette's unit pixels with `t₀ < d < separation_min` **and** the forced-opaque
+  pixels (D-6: "if such opaque-forced pixels exceed R-4's limits, the clip is refused"), in both cases only farther
+  than `key_in_unit_clearance_px` (Chebyshev) from every background or hole pixel. The blob limit is `hole_min_px`
+  (8-connected), the share limit is against the hole-filled silhouette.
+- **D-7 despill. Decision:** the scale `clamp(1 − d / separation_min, 0, 1)` uses the distance of the pixel's colour
+  **after unmixing** to the key. With the observed colour's distance, every unmixed edge pixel (observed near the
+  key) would lose the key-ward chroma of its recovered colour, so the rim of a genuinely red or violet unit would be
+  greyed, against D-7's "genuine red and violet parts are untouched". For an opaque pixel both readings agree.
+- **Deviation, U-3 (the plan is inconsistent here; amendment needed).** U-3 asks the matte to recover a straight
+  mix's `α` and `F` within 2/255. Under D-5 the ramp maps OKLab *distance* to alpha, so a mix of a colour farther
+  than `t₁` from the key is opaque as soon as its distance reaches `t₁` (D-6 forbids lowering it), and below that its
+  ramp alpha exceeds the mix fraction; neither `α` nor `F` can be recovered for `|F − K| > t₁`, which is every unit
+  colour R-4 admits. U-3 as built checks what unmixing does guarantee: ramp alpha never falls as the mix fraction
+  rises, a mix the ramp calls backdrop lies within the noise floor `t₀`, the pure colour is opaque and exact, and the
+  stored pixel composited over the measured key returns the observed colour within 2/255 on a grid of seven
+  foregrounds (dark, light, saturated, near separation) and 21 fractions. Exact recovery needs a local foreground
+  estimate (§13's deferred refinement); the orchestrator decides by amendment.
+- **D-9.** Every refusal names the clip and file, the frame where it applies, the rule and the measured numbers, and
+  ends "re-create this video on the declared backdrop"; `BakerError::Matte` carries it, and the CLI exits non-zero
+  with nothing written.
+- **Provenance format 3 (D-10).** `StateProvenance.matte: Option<StateMatte>`: `Keyed { spec_sha256,
+  key_oklab_milli, noise_milli, coverage_permille }` or `Opaque { reason: PerClipOpaque }`; `None` (not written)
+  for a bake without a spec and for format 1 records. The branch's format 2 shape (`(params_sha256, outcome:
+  Matted(…) | Skipped(…))`) reads as `StateMatte::LegacyV2` and writes back in its own shape; RON's self-describing
+  reader drops struct-variant names, so the shapes are told apart by field names. The identity check accepts
+  formats 1 to 3. The committed records stay format 1 (no PNG or record changed).
+- **What was taken from the branch (§7).** From `6d5a8fca`: the bake plumbing (`*_with_matte` entry points of
+  `ffmpeg_importer` and `provenance`, the `prepare_slice` split, `BakerError::Matte`, `MediaStyle.matte` validated in
+  `load_for_catalog`, the CLI's per-state print), rewritten for `MatteSpec`; its `matte.rs`, `MatteParams` and its
+  media-style block were not taken. From `8cec6eca`: `pack_strip`'s `replace`, the `rebake-provenance` CLI, renamed
+  `rebake` and extended with `--changed-only` (clip bytes, matte treatment and spec hash, frame budget, seam
+  repairs; `asset_baker::rebake::rebake_reasons`), seams derived from `media_style.ron` as the bakes derive them;
+  and `runtime_media_tests`' C-4 (atlas format and alpha bytes on the GPU image), without its count of matted
+  atlases, which waits for WP-M4. Not taken: the 36 PNGs and records, B-9, B-10 and the quality gate, the branch's
+  framing-test and `bake_integrity_tests` additions.
+- **The entry points without `_with_matte`** (`bake_slices`, `bake_repaired_action_videos`, `bake_with_provenance*`,
+  `bake_mode_with_provenance`, the single-clip and fixture bakes) key nothing and record no matte, as before. The
+  production commands (`bake-unit-videos`, the mode bake, `rebake`) always key with the shipped spec. **Consequence
+  until WP-M4:** a re-bake of any of today's dark-backdrop clips through them is refused by R-1, as intended; the
+  shipped atlases are untouched. Tests that bake fixture clips through the commands for framing, seams or hand-ins
+  declare their unit `Opaque` in a bundle copy (`common::style_text::with_opaque_clips`).
+- **Tests.** U-3 (as above) to U-7 and the spec, record and grid tests in the modules; `matte_v2_tests.rs`: T-1,
+  a keyed bake through `bake-unit-videos` (canonical transparency, format 3 `Keyed` with the shipped spec hash),
+  refusal and `per_clip: Opaque` through the command, transparent letterbox bars, and `rebake --changed-only`
+  (unchanged inputs skipped, a full re-bake byte-identical, a parameter change re-baked with the new hash);
+  `provenance_tests` reads formats 1, 2 and 3. `matte_v2_tests` is `Slow` in `suites.ron` and selected by the
+  catalog and media rules.
+- **T-1** ([evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m2-matte-v2-2026-11-30-branch-matte-wp-m2)): all
+  23 clips of the eight review hard units are refused by R-1 under the house key (backdrops 0.395 to 0.611 from
+  `#FF00AA`). With each clip's own measured dark key declared: R-2 for every clip of `cloak_gunship`,
+  `shock_golem`, `pulse_bot`, `napalm_wheeler`, `sky_bastion` and `fusion_reactor_dome` (border p99 0.071 to
+  0.697); R-4 for all three `brood_mite` clips (the plan's **verify** confirmed: 6,202 to 7,652 near-key pixels in a
+  silhouette of about 38,000); R-3 for all three `jet_jumper` clips (a backdrop gradient at the top edge). No clip of
+  these units yields an atlas.
+- **Bake time (K-7).** A synthetic 1280×720, 4 s clip at 512 px letterbox, 32 kept frames: about 4.8 s keyed
+  against 4.2 s opaque (`per_clip: Opaque`), so the matte adds about 0.6 s per clip.
+- No PNG, record, clip or simulation file changed. No bug or question number was taken.

@@ -7,7 +7,8 @@
 //!   math libraries (review finding F-13).
 //! - [`cbrt`] is a fixed three-step Newton iteration from a fixed bit-trick seed.
 //! - [`oklab_from_linear`] and [`oklab_from_srgb`] convert to OKLab (Ottosson 2020), the space
-//!   in which the matte measures distances to the key colour (D-3 to D-5).
+//!   in which the matte measures distances to the key colour (D-3 to D-5);
+//!   [`linear_from_oklab`] and [`srgb_from_oklab`] convert back, for the despill (D-7).
 //!
 //! # How it fits
 //! The canonical decode yields sRGB bytes; matte v2 (WP-M2) converts them with this module.
@@ -113,6 +114,36 @@ pub fn oklab_from_linear(rgb: [f32; 3]) -> [f32; 3] {
 #[must_use]
 pub fn oklab_from_srgb(rgb: [u8; 3]) -> [f32; 3] {
     oklab_from_linear(rgb.map(srgb_to_linear))
+}
+
+/// OKLab to cube-rooted LMS (the inverse of Ottosson's `M2`), each entry the nearest `f32`.
+const OKLAB_TO_LMS: [[f32; 3]; 3] = [
+    [1.0, 0.396_337_78, 0.215_803_76],
+    [1.0, -0.105_561_346, -0.063_854_17],
+    [1.0, -0.089_484_18, -1.291_485_5],
+];
+
+/// LMS to linear sRGB (the inverse of Ottosson's `M1`), each entry the nearest `f32`.
+const LMS_TO_LINEAR: [[f32; 3]; 3] = [
+    [4.076_741_7, -3.307_711_6, 0.230_969_94],
+    [-1.268_438, 2.609_757_4, -0.341_319_4],
+    [-0.004_196_086_3, -0.703_418_6, 1.707_614_7],
+];
+
+/// Linear sRGB of an OKLab colour `[L, a, b]`: the inverse of [`oklab_from_linear`], by two
+/// matrix products and a cube (exact operations only). The result is not clamped; a colour
+/// outside the sRGB gamut gives components below 0 or above 1.
+#[must_use]
+pub fn linear_from_oklab(lab: [f32; 3]) -> [f32; 3] {
+    let lms = multiply(&OKLAB_TO_LMS, lab).map(|v| v * v * v);
+    multiply(&LMS_TO_LINEAR, lms)
+}
+
+/// The sRGB bytes nearest to an OKLab colour ([`linear_from_oklab`], then
+/// [`linear_to_srgb`], which clamps to the gamut).
+#[must_use]
+pub fn srgb_from_oklab(lab: [f32; 3]) -> [u8; 3] {
+    linear_from_oklab(lab).map(linear_to_srgb)
 }
 
 /// Euclidean distance between two OKLab colours (`sqrt` is IEEE-exact).
@@ -268,6 +299,20 @@ mod tests {
         // ... and 0.104 from plasma_siphon_dome's nearest colour (§3.3 table, 5-bit bins).
         let d = oklab_distance(key, oklab_from_srgb([0xCE, 0x4E, 0xAA]));
         assert!((d - 0.100).abs() < 0.005, "{d}");
+    }
+
+    #[test]
+    fn the_inverse_oklab_returns_every_byte_of_a_colour_grid() {
+        for r in (0..=255_u8).step_by(15) {
+            for g in (0..=255_u8).step_by(17) {
+                for b in (0..=255_u8).step_by(51) {
+                    let back = srgb_from_oklab(oklab_from_srgb([r, g, b]));
+                    for (got, want) in back.iter().zip([r, g, b]) {
+                        assert!(got.abs_diff(want) <= 1, "{:?} -> {back:?}", [r, g, b]);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
