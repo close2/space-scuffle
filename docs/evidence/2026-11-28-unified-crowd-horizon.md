@@ -289,3 +289,100 @@ Clean, bit-identical best-practice algorithmic fixes (`propose_step` short-circu
 - **Four-Build Deterministic Goldens (`CHECKSUM_SCHEMA_VERSION = 69`):** `golden_replay_tests` (`4/4` tests) verified bit-identical across native `debug`, native `release`, `wasm32-wasip1` `debug`, and `wasm32-wasip1` `release`, plus `wasm32-unknown-unknown` check.
 
 
+
+## 10. Amendment 7 (`WP13`, `WP14`): merge of `main` `f7394bb2` (schema 70) and target commitment
+
+Development seeds only: the matrix's 24 (4 of record and the tool's first 20 others), harness 1–1,000 (13 families
+and `mirror`), clashes 1–4. Arms: **S** = `main` `f7394bb2` with `main`'s catalog (`Solver`); **H13** = the merge
+`4fd2af25`; **H14a** = D-H7a/b alone; **H14e** = the final `WP14` tree `d4ad0a14`; **CS** = a branch binary with its
+catalog switched to `pipeline: Solver`. Scratch: `~/scratch/horizon-fix/wp13m/` (binaries, per-arm assets,
+`measure.sh`, `battles.sh`, `acc14.py`, `mcmp.py`, `out/`), `~/scratch/horizon-fix/wp14/` (traces and scripts).
+Battle figures below are from battle-mode traces (`acc14.py`: engaged share = engaged unit-ticks over live unit-ticks,
+strikes per 1,000 live unit-ticks, switches from the trace's per-seed count; 95 % intervals by 10,000 per-seed
+resamples). They reproduce the matrix meter's `Solver` figures of the third review (27: 0.223 / 20.8 against
+0.222 / 20.4; 26: 0.310 / 26.3 against 0.310 / 26.2).
+
+### 10.1 `WP13`: what the merge moved
+
+- **Goldens.** With schema 69 and `main`'s bounce-chain fields unhashed, the merged tree reproduces both fixtures and
+  the sandbox checksum of `3cc363b0` exactly; the re-recording is encoding only. Four builds green.
+- **Matrix (H13 against the third review's H, `3cc363b0`).** Only two battles move. **16b**: seeds 5 and 8 (not of
+  record) now go to the mutalisk, exactly as `main` restated the battle under `Solver` (the glaive's bounce; S and
+  H13 are byte-identical on this all-air battle, so the restatement covers Horizon unchanged). **34**: 15 seeds move,
+  and the hydralisks still win 24 of 24 (S 24 of 24). Misses over all seeds: 6, none of record (16b ×2, 26 seed 16,
+  36a seed 21, 40 seeds 7 and 13, all known before the merge).
+- **Harness and clashes.** Byte-identical to `3cc363b0` except 5 `gap` scenes (82, 110, 149, 226, 890), which are
+  route changes of `main`'s funnel. T1 holds in every family, battles 26–29 and both clashes.
+- **CS = S (S-H7).** CS13 equals S on all 1,464 matrix runs (every column except the fixture's expectation) and both
+  clashes, byte for byte.
+
+### 10.2 `WP14` item 2: the trace (battle 27 seed 1, under D-H7a)
+
+| Frontier decisions of zerglings (8,252) | Share |
+|---|---:|
+| Aim within 20° of the bearing | 48.1 % |
+| Far arc, the bearing shadowed and no nearer angle open | 36.2 % |
+| Far arc, a nearer angle lost on chord occlusion by bodies on the ring (h1) | ≤ 6.8 % |
+| Far arc, a nearer angle lost on the kept-slot bonus (h3) | ≤ 10.4 % (mostly together with occlusion) |
+| Far arc, a nearer angle lost on the arc term (h2) | 0.1 % |
+
+| Shadow on the bearing | Share of decisions | Current target is the nearest enemy |
+|---|---:|---:|
+| Open | 37.4 % | 43 % |
+| Another ultralisk | 18.8 % (+1.8 % with others) | **0 %** |
+| An engaged zergling | 20.4 % | 62 % |
+| A zergling arriving ahead | 13.2 % | 68 % |
+
+The rings were open but not reached: at tick 140 ultralisk 105 had 22 chasers, none engaged, while they saw 187–218° of
+its ring free. It was itself an automatic chaser, following zergling 33 from 5–6 units away. Over ticks 100–200 the
+eight ultralisks travel 45.2 world units (S 26.2). Cause: Amendment 1's cooperation kept every out-of-reach
+automatic chase with a frontier slot on its target, against the B-9 rule's re-pick. Prototypes on seeds 1, 8 and 16:
+without the cooperation battle 27's strikes rise from 167–216 to 344–375 per run (S seed 1: 452), but switches
+explode (28: ~2,200 per run). With a spill-only cooperation, strikes are 264–406, and battle 26 seeds 8 and 16 win
+(seed 16 with S's 31 left). Re-picking the nearest open ring inside the frontier is worse (101).
+
+### 10.3 `WP14` acceptance figures (24 development seeds, zerglings)
+
+| Battle | Arm | Switches / run [95 %] | Engaged [95 %] | Strikes / 1,000 [95 %] | Wins b/r/− |
+|---|---|---|---|---|---|
+| 26 | S | 80.7 [75.0–86.5] | 0.310 [0.306–0.316] | 26.3 [25.8–26.7] | 24/0/0 |
+| 26 | H13 | 764.9 | 0.323 | 27.3 | 23/1/0 (seed 16) |
+| 26 | H14a | 43.6 | 0.316 | 26.5 | 23/1/0 (seed 8) |
+| 26 | **H14e** | 126.7 [119.7–134.3] | **0.332** | **28.1** | **24/0/0** |
+| 27 | S | 101.2 [91.8–110.8] | 0.223 [0.215–0.231] | 20.8 [20.1–21.6] | 0/24/0 |
+| 27 | H13 | 872.0 | 0.073 | 7.6 | 0/24/0 |
+| 27 | H14a | 61.3 [51.8–71.9] | 0.108 | 11.1 | 0/24/0 |
+| 27 | **H14e** | 190.5 [175.8–205.4] | 0.177 [0.168–0.185] | 17.6 [16.9–18.3] | 0/24/0 |
+| 28 | S | 59.8 [52.4–68.8] | 0.206 | 17.7 | 6/18/0 (B-192) |
+| 28 | H13 | 2,343.8 | 0.280 | 23.4 | 24/0/0 |
+| 28 | **H14e** | 1,012.5 | 0.279 | 23.3 | **24/0/0** |
+| 29 | S | 84.5 | 0.125 | 10.8 | 24/0/0 |
+| 29 | H13 | 2,355.7 | 0.174 | 14.7 | 24/0/0 |
+| 29 | **H14e** | 1,220.2 | 0.171 | 14.4 | 24/0/0 |
+
+Other battles with zerglings or zealots (switches per run, blue / red; S | H13 | H14e): 33 zealots 2.4 | 48.2 | 39.7;
+36a 3.2 | 19.2 | 11.2; 36b 3.4 | 18.5 | 11.0; 38a 2.8 | 63.8 | 37.2; 38b 2.9 | 56.1 | 32.1; 32 banelings 1.2 |
+19.3 | 5.8; every other battle with zerglings or zealots stays within twice S. Attribution of the observed
+switches on one seed under `f4aad770` (the spill-only first build; frontier spill events and Phase 4 re-picks logged): battle 28 seed 2, 1,084 switches = 562
+spills, 430 Phase 4 re-picks after a spill, 91 plain re-picks; battle 29 seed 2, 1,175 = 555 spills, 451 after a
+spill, 117 plain re-picks; battle 33 seed 2 (zealots), 74 = 24 spills, 17 after a spill, 33 plain re-picks; 38a
+seed 2, 68 = 26 spills, 20 after a spill, 22 plain re-picks. The excess over `Solver` is the spill-over of B-192's
+deviation and the re-picks that follow it; `Solver` has no spill-over.
+
+### 10.4 `WP14` Stage A checks on the final tree (H14e, `d4ad0a14`)
+
+- **T1** holds in every harness family, battles 26–29 and both clashes (`enemy-press` M1 / M1-hi 0.26 / 0.07, as H13,
+  against S's upper bounds 11.54 / 1.69; `corridor` 0.00 / 0.00; `deep-queue` 0.02 / 0.00).
+- **Harness.** Every family except `enemy-press` and `mirror` is byte-identical to H13. `enemy-press`: known answer
+  512 (H13 496, S 125), hard failures 336 (335; S 345), completions 259 (229; S 282), deadlocked unit-ticks 32,713
+  (32,551; S 24,553), H-S3 0.0214 per scene (S 14.65). `deep-queue` answers 501 and completion 3,290 of 3,809 and
+  `corridor` 1,366 of 1,803 are unchanged (WP15's subject).
+- **Matrix.** 0 misses of record, 5 over all seeds (16b seeds 5 and 8 as `main` restated, 36a seed 21 with 2 marines
+  left against 3–5, 40 seeds 7 and 13). H-S1 432 (equal to S and H13), H-S2 0, H-S3 62.30 world units in 133 runs
+  (H13 55.21 in 124; S 454.04 in 164). Winner splits differing from S: 21 (time-outs, as H13), 28 (24/0/0, B-192),
+  31 (16/8/0; S 20/4/0, H13 15/9/0), 32 (19/1/4; S 17/2/5), 33 (15/8/1; S 24/0/0, H13 10/13/1), 38b (0/0/24, as
+  H13), 40 (2/22/0; S 0/24/0, H13 1/23/0). Battle 15 seed 15, which timed out on the spill-only first build
+  (`f4aad770`), resolves (0 time-outs of 24).
+- **Clashes.** H-S2 0 in both; H-S3 `razor_mantis` 2.45 per run (H13 2.40, S 12.15), `pulse_bot` 0.
+- **CS = S (S-H7).** CS14e equals S on all 1,464 matrix runs and both clashes, byte for byte; battle traces of 26–29,
+  33 and 38a under CS equal S's per tick.

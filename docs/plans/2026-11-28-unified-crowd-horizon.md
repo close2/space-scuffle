@@ -1138,3 +1138,105 @@ too). Matrix seeds are the tool's non-record seeds by ordinal; `--seed n` plays 
 - B-193 (enemy pushes) beyond Amendment 6's reduction; it stays open.
 - `Solver` itself (S-H7).
 - The showcase battle's winner flip under Horizon is reported in WP20, not fixed, unless a claim on it exists.
+
+### 11.12 As built: `WP13` and `WP14` (2026-11-30, implementation agent)
+
+Branch `horizon-fix`. Development seeds only (the matrix's 24, harness 1–1,000, clashes 1–4); HZ-A and HZ-H not
+touched. Scratch: `~/scratch/horizon-fix/wp13m/` (binaries, assets per arm, `measure.sh`, `battles.sh`,
+`acc14.py`), `~/scratch/horizon-fix/wp14/` (traces, `scripts/why.py`, `shadow.py`, `nearest.py`, `capacity.py`,
+`causes.py`, and the scratch instrumentation and prototypes as one diff, `trace-instrumentation-and-protos.diff`).
+Numbers: B-263, B-264, Q0159 and Q0160 were taken by other work meanwhile (next free B-265, Q0161); this package
+files none.
+
+#### `WP13` — merge of `main` `f7394bb2`, schema 70 (`4fd2af25`)
+
+- **Conflicts (seven files, as the trial merge said).** `checksum.rs`/`encoding.rs`: `main`'s `WP8d` keeps 69 (bounce
+  chains), `side_pref` is 70; `the_schema_is_70` replaces both `the_schema_is_69`; `main`'s bounce-chain test kept;
+  every test header byte 69 → 70. Goldens and `fixture_tests.rs`: both sides' records kept, the branch's orders script
+  kept, lists re-recorded once. `DESIGN.md`: B-192 takes the branch's row (`main`'s was unchanged since the merge
+  base), B-193 the branch's row with `main`'s move of Q0155 to `closed/`. `docs/plans/README.md`: both new rows. This
+  plan's links to Q0149, Q0155, Q0156 point at `closed/`.
+- **Item 3 (semantic check).** `main`'s B-255/B-259 diff to `navmesh/search.rs` touches TA*'s goal acceptance and
+  `route`'s one-triangle shortcut only; `segment_is_passable`, `segment_clear` and `contact_free_box` are untouched,
+  so on every path `MAX_BOX_PRECHECK_SPAN` only skips the `contact_free_box` early `true` and `segment_clear` runs
+  whenever the pre-check is skipped or fails.
+- **Item 4 (goldens).** With the schema left at 69 and `main`'s two new fields unhashed, the merged tree reproduces
+  both fixtures' Amendment 6 lists and the sandbox checksum exactly: the first difference of each golden is
+  checkpoint 1, by the encoding alone, and neither `main`'s funnel changes nor its bounce chains move a body under
+  Horizon (S-H1 not hit). New lists proved on the four builds; `wasm32-unknown-unknown` check green.
+
+#### `WP14` — target commitment and the large-target approach (`f4aad770`)
+
+- **D-H7a, D-H7b** as specified (`commits_to_current_target`, `spill_candidate_replaces` in `frontier.rs`); no
+  constant added; `spillover_dist_cap` deleted, since it bounded candidates only for an open current target, which
+  now always commits (WP17 item 2's derivation of it is moot). Red-first test (i) is red under `3cc363b0`'s rule
+  (verified); (ii) is the existing four-enemy spill-over test; (iii) is a unit test of D-H7b. Test (iii) could not be
+  red on `3cc363b0`: `finish_frontier_aim` already returned the current target for any `Standby` winner.
+- **Item 2: the located mechanism is not h1–h3.** Traced per zergling on battle 27 seed 1 under D-H7a (frontier
+  decision, every candidate's score terms, the bearing's shadow sources). Of 8,252 decisions, 48 % aim within 20° of
+  the bearing; 36 % take a far arc because the bearing itself is shadowed and no nearer angle is open; h1 (chord
+  occlusion by bodies on the ring), h2 and h3 (kept slot) together decide under 16 %. The shadow is another
+  ultralisk in 19–25 % of decisions, and then the chaser's target is never the nearest enemy (100 %). The cause is
+  Amendment 1's cooperation in `target_acquisition.rs`: any out-of-reach automatic chase holding a frontier slot kept
+  its target, which suppressed the B-9 rule's re-pick for a target out of reach. Ultralisks therefore kept chasing far
+  zerglings (ultralisk travel over ticks 100–200: 45.2 world units against `Solver`'s 26.2), so the zerglings chasing
+  them could not close, while chasers committed to rear ultralisks walked round the clump. Ultralisk 105, for
+  example, had 20–32 chasers and none engaged, with 187–272° of its ring open, while it walked after zergling 33,
+  5–6 units away. Prototypes (scratch): removing the cooperation raises battle 27's strikes from 216 to 344–375 on
+  seeds 1, 8 and 16 but multiplies switches (28: about 2,200). Re-picking the nearest open ring inside the frontier
+  instead is worse (101 strikes).
+- **D-H7e (built, `f4aad770` then `d4ad0a14`): Phase 4 never swaps an out-of-reach Horizon chase straight back to
+  the target it left, and otherwise re-picks by the B-9 key.** `MovementMemory::left_target` (hashed; schema 70 beside
+  `side_pref`, both new on this branch) is the enemy the chase last left for its present target. The frontier writes
+  it on a spill, and Phase 4 on a re-pick under the horizon pipeline only (`engage_remembering`). Amendment 1's
+  cooperation shrinks to that one case. It is what stops the frontier and Phase 4 undoing each other on a spill
+  (B-192), and it adds no constant. Every other out-of-reach automatic chase re-picks as the B-9 rule says.
+  - The first build (`f4aad770`) remembered spills only (`spilled_from`). The development matrix then showed a new
+    time-out: battle 15 seed 15, the plated ultralisk against eight marines, killed nothing in 300 ticks. Its
+    out-of-reach re-pick swapped 8 → 9 → 8 every tick. The frontier aims at ring points off the bearing, so the hull
+    faces the aim point and `LeastTurning` flips; every re-pick restarts the chase, and the turn-before-move hull
+    never sets off. `left_target` closes it (battle 15: 0 time-outs of 24, as under `Solver`).
+  - Variants measured and not carried (development seeds, battle traces): deferring for any spilled chase (`E2`) cut
+    switches in 28/29 by a quarter or more but lowered battle 27's engaged share to 0.144; re-picking only for a
+    strictly closer enemy fixed battle 15 but kept only 0.121 of battle 27's engaged share.
+  - Test: `an_unspilled_out_of_reach_chase_takes_the_enemy_that_comes_closer` (red without the rule, verified; it
+    also asserts the re-pick remembers the target it left).
+- **Goldens.** With `left_target` unhashed, `golden_replay_orders` reproduces `WP13`'s list at every checkpoint, and
+  `golden_replay` reproduces checkpoints 1–3. The first behavioural difference is tick 194: entity 18 (`blue_armor`),
+  chasing `red_psi` 22 (5.84 away, ring open), keeps it under D-H7a where `WP13` spilled it to 23 (6.95 away) by
+  score. Proved on the four builds.
+- **Item 3.** Battle 26 seed 16 now wins (and seed 8, which D-H7a alone lost, too): 24 of 24. Battle 36a seed 21
+  resolves, the marines winning with 2 left against the bound's 3 to 5 (`Solver`: 4). That is a close-battle result
+  for WP19's records (charter §8), not a broken behaviour.
+- **Acceptance (24 development seeds; evidence §10.3).**
+
+  | Row | Bar | `WP14` (H14e) | Verdict |
+  |---|---|---|---|
+  | 27 switches per run | ≤ S upper 110.8 | 190.5 [175.8–205.4] (H13 872.0; D-H7a alone 61.3) | **not met** |
+  | 27 engaged / strikes | ≥ S lower 0.215 / 20.1 | 0.177 / 17.6 (H13 0.073 / 7.6; D-H7a alone 0.108 / 11.1) | **not met**; 61 % of D-H7a's gap closed |
+  | 26 engaged / strikes, wins | ≥ 0.306 / 25.8; 24 of 24 | 0.332 / 28.1; 24 of 24 | met |
+  | 28 wins (B-192) | 24 of 24 | 24 of 24 | met (S-H2 not hit) |
+  | 29 winner | unchanged | 24 of 24 | met |
+  | Other battles' zergling/zealot switches | ≤ 2× S or traced | 28, 29, 33, 36a/b, 38a/b, 32 above; all traced (spill-over and the re-picks after it; evidence §10.3), every one lower than H13 | traced |
+  | Stage A: T1 | S's 95 % upper bound | holds in every family, 26–29 and both clashes (`enemy-press` 0.26 / 0.07, as H13) | met |
+  | Stage A: H-S1 / H-S2 / H-S3 (matrix) | 0 / 0 / not above S | 432 (= S and H13) / 0 / 62.30 in 133 runs (H13 55.21; S 454.04) | met |
+  | Matrix misses | — | 0 of record; 5 over all seeds (16b ×2 as `main` restated, 36a seed 21, 40 seeds 7 and 13) | — |
+
+- **Stage A, rest (evidence §10.4).** Harness byte-identical to H13 except `enemy-press` (answers 496 → 512,
+  completions 229 → 259) and `mirror`; `deep-queue` answers (501) and `corridor` completion unchanged; clashes
+  H-S2 0, H-S3 `razor_mantis` 2.45 per run (H13 2.40). Battles 31 (16/8/0) and 38a/38b hold as before; 33 is 15/8/1
+  (H13 10/13/1).
+- **Stop rules.** S-H1 not hit (goldens' first differences are the encoding and D-H7a). S-H2 not hit (B-192 holds;
+  T1 holds). S-H3 not hit: the located mechanism explains 61 % of the engaged-share gap that remained after D-H7a
+  (0.108 → 0.177 of S's 0.223). S-H7 not hit (CS = S on all 1,464 runs and both clashes after `WP13` and after `WP14`).
+- **For the orchestrator.**
+  - Battle 27's residual (0.177 against 0.215) is not located. The ultralisks still travel 46.5 world units over
+    ticks 100–200 (S 26.2). Moving ultralisks chase targets 2.5–6 units away while a zergling stands 1.4–1.5 from
+    their centre. They do so without any Horizon deferral (7 ultralisk spills after tick 100): Phase 4's own key
+    (`LeastTurning`) chooses those targets. `Solver`'s zerglings also press "blocked" against the front (19 % of
+    zergling ticks against 2 %), which the owner's contact rules forbid; part of the gap may be that consequence
+    (item 2's contact-rule clause). The bar is the orchestrator's to restate.
+  - Battle 27's switches (190.5) exceed the bar because of the spill-over (B-192) and the B-9 re-picks that follow
+    it. `Solver` spills nothing. The switch structure is otherwise like `Solver`'s (seed 1 under the spill-only prototype: A→B→A 35 against 38; median gap between a unit's switches 74 ticks against 87).
+  - Time-outs where `Solver` resolves (WP18's guard): the same 18 runs as before `WP14` (21 ×10, 38b ×7, 33 seed 1
+    instead of seed 18).
