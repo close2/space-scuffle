@@ -426,7 +426,8 @@ SuiteCatalog(
             targets: [
                 "asset_baker/media_tests",
                 "asset_baker/bake_integrity_tests",
-                // T-1 reads today's clips of the review's hard units and their records.
+                // T-1 reads today's clips of the review's hard units and their records; T-2 to
+                // T-8 read every atlas and record, and the contact sheet the dirt albedo.
                 "asset_baker/matte_v2_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/image_client_tests",

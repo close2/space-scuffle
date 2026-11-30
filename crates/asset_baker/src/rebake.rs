@@ -6,6 +6,8 @@
 //!   frame size, rate, framing and reframe record its record names, with the seam repairs and
 //!   the matte spec given now, and writes a new record (taken from the reviewed branch's
 //!   `rebake-provenance`, `8cec6eca`, and extended).
+//! - [`seams_for`] derives an atlas's seam repairs from `media_style.ron` as the bakes do, and
+//!   [`slices`] lists its slices in atlas order; `matte_check` decodes keyed states with both.
 //! - [`rebake_reasons`] lists why an atlas must be re-baked: a clip's bytes, its matte (the
 //!   spec hash, which includes the matte algorithm's version), the frame budget, or a seam
 //!   repair changed. An empty list means the same inputs, so `rebake --changed-only` leaves the
@@ -23,6 +25,8 @@ use crate::ffmpeg_importer::{frames_per_state, FrameSpec};
 use crate::loop_metrics::SeamRepair;
 use crate::manifest::SliceKey;
 use crate::matte::{ClipMatte, MatteSpec, StateMatte};
+use crate::mode_media::{ModeAtlasId, MODE_ATLAS_SEPARATOR};
+use crate::prompts::MediaStyle;
 use crate::provenance::{
     bake_named_slices, canonical, file_name_inside, file_sha256, MediaProvenance, ProvenanceError,
     SliceClip, StateProvenance,
@@ -74,8 +78,35 @@ impl std::fmt::Display for RebakeReason {
     }
 }
 
+/// The seam repairs `media_style.ron` asks for each state of `prior`, as the bakes derive them:
+/// the mode's `loops` for a mode atlas (`<slug>-<mode>`), the identity's `loops` otherwise. The
+/// record alone cannot tell them (a scale lock under its threshold records 0 per mille).
+#[must_use]
+pub fn seams_for(style: &MediaStyle, prior: &MediaProvenance) -> BTreeMap<AnimState, SeamRepair> {
+    let mode = prior
+        .name
+        .split_once(MODE_ATLAS_SEPARATOR)
+        .and_then(|(slug, stance)| style.modes.spec(ModeAtlasId { slug, stance }));
+    match mode {
+        Some(spec) => spec
+            .loops
+            .iter()
+            .filter_map(|(state, loop_spec)| Some((*state, loop_spec.seam?)))
+            .collect(),
+        None => prior
+            .states
+            .keys()
+            .filter_map(|state| {
+                let seam = style.loops.spec_for(&prior.name, *state)?.seam?;
+                Some((*state, seam))
+            })
+            .collect(),
+    }
+}
+
 /// Every slice of `prior` with its record, in atlas order (by first frame).
-fn slices(prior: &MediaProvenance) -> Vec<(SliceKey, &StateProvenance)> {
+#[must_use]
+pub fn slices(prior: &MediaProvenance) -> Vec<(SliceKey, &StateProvenance)> {
     let mut ordered: Vec<(SliceKey, &StateProvenance)> = prior
         .states
         .iter()
