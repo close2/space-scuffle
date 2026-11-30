@@ -232,6 +232,10 @@ pub struct MeshRoute {
     pub zero_room: bool,
     /// Search nodes expanded.
     pub expansions: u32,
+    /// Whether the route's first leg is a departure from inside the rounding circle of the first
+    /// corner it rounds (plan `2026-12-03-movement-work-on-solver` Amendment 3, D-A3). A
+    /// diagnostic for the movement's route events; it never changes the waypoints.
+    pub departed: bool,
 }
 
 /// Reusable buffers of the mesh queries.
@@ -1075,6 +1079,7 @@ fn route(
         fallback: false,
         zero_room: false,
         expansions,
+        departed: false,
     };
     let lane = restriction.map(|r| LaneQuery {
         cuts: r.cuts,
@@ -1148,16 +1153,14 @@ fn route(
             Anchor::Point(_) | Anchor::Pass(..) => None,
         })
         .collect();
+    let departed = legal && route.departed;
     let (waypoints, fallback) = if legal {
         (route.waypoints, false)
     } else {
         search.fallbacks += 1;
         (portal_midpoints(mesh, start, goal, &search.portals), true)
     };
-    let mut total_length = SimScalar::ZERO;
-    for pair in waypoints.windows(2) {
-        total_length += pair[0].distance(pair[1]);
-    }
+    let total_length = polyline_length(&waypoints);
     Ok(MeshRoute {
         waypoints,
         total_length,
@@ -1165,7 +1168,17 @@ fn route(
         fallback,
         zero_room,
         expansions,
+        departed,
     })
+}
+
+/// The length of the polyline `points`: the sum of its legs, world units.
+fn polyline_length(points: &[SimVec2]) -> SimScalar {
+    let mut length = SimScalar::ZERO;
+    for pair in points.windows(2) {
+        length += pair[0].distance(pair[1]);
+    }
+    length
 }
 
 /// The narrowest width of the channel `portals`, in cells squared: the least distance between
