@@ -792,3 +792,66 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
 - **Records:** the raised plan from the branch with Q0157, the rebased and landed hashes (F-11) and Amendment 1;
   its README row (`Partly done`); [`docs/evidence/2026-11-28-raised-bubble-mist-pillar.md`](../evidence/2026-11-28-raised-bubble-mist-pillar.md)
   rewritten for what landed; `DESIGN.md`'s bubble row.
+
+### WP-M0 and WP-M1, branch `matte-wp-m1` (and `matte-wp-m0-veo-docs` for the request documents)
+
+**WP-M0 (data and documents; short note, commit `61d1419f` on `matte-wp-m1`).**
+
+- `media_style.ron` `style:` carries the §12 wording ("on a solid flat rose-magenta chroma-key background
+  (#FF00AA), evenly lit from edge to edge, …; the subject lit by neutral white light from the front").
+- **Decision (scope widened, recorded here):** five action texts and four authored Idle prompts (`units.ron`) said
+  "The plain dark backdrop stays unchanged" or "plain dark backdrop", which would contradict the key colour inside
+  the same prompt; they now say "plain backdrop".
+- **Decision:** `max_prompt_chars` 1024 → 1200. The new sentence is 101 characters longer, and 1024 was a project
+  choice (the model's own limit is unpublished); the longest composed prompt is now 1125 characters.
+- **D-2 verified:** `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl` prints the same report before
+  and after the change (34 of 34 verified). Provenance and the audit read a clip's `prompt_sha256` from its ledger
+  line, never from the live style; `import-handin` compares a hand-in with the catalog prompt at import, so future
+  hand-ins must send the new text. No recorded hash had to change on `main`. `unit_prompts_golden.txt` (the
+  prompt-hash guard of `prompt_tests`) was re-taken from `build_action_prompt`.
+- **The request documents do not exist on `main`.** `docs/media/veo-video-requests.md`, `…-batch-2.md` and its
+  JSON twin live only on `veo-media-requests` (`f14edc0a`), whose catalog also carries the batch-2 prompts the
+  documents quote. The addendum was therefore applied on a new local branch `matte-wp-m0-veo-docs` from
+  `origin/veo-media-requests` (commit `fe58874c`, not pushed): the §12 section at the top of both §2s, batch 1's
+  background row and criterion 5, batch 2's §4.3 backdrop rule, the same catalog edit as above, and every prompt
+  and image prompt with its `prompt_sha256` and character count recomputed. All 144 clip prompts of the JSON twin
+  and batch 1's `colossus_mech` Walk equal what `generate-veo --dry-run` prints on the edited catalog (the polish
+  pass planned against an empty ledger and install folder, as its §8 did); the 59 image prompts and the escort
+  prompt, which no code composes, got the same two substitutions. The orchestrator decides how that branch reaches
+  `veo-media-requests`; when both reach `main`, `unit_prompts_golden.txt` is re-taken once more.
+- Q0156 was already filed and answered; nothing was filed.
+
+**WP-M1 (canonical decode; commit `71f55f5c`).** As D-1 and D-10, with these details:
+
+- `canonical_decode` (`yuv`, `area_scale`, `colour`, `colour_tables`): `ffprobe` refuses anything but 8-bit 4:2:0
+  H.264 (`yuv420p`, or `yuvj420p` as full range) and a stream whose packet timestamps leave the rate grid by more
+  than half a tick of the time base (a Matroska millisecond clock rounds 1/15 s; that is not a variable rate).
+  **Deviation:** the timestamps are the packets' (`-show_entries packet=pts`, sorted), not `-show_frames`, which
+  would decode every clip twice (0.9 s per clip); the decode then checks that FFmpeg wrote exactly one frame per
+  packet. Chroma is upsampled by a bilinear filter in quarters that honours `chroma_location` (all six sitings;
+  unspecified = H.264's `left`).
+- **Stills.** Review's framed sheet and `loop-check` frame the start picture (PNG or JPEG) through the bake's path,
+  so a still is read by the `image` crate and cropped and scaled by the same Rust code (`DecodedSource::Still`).
+  FFmpeg never touches it; no shipped atlas is baked from a still.
+- The scaler's second pass accumulates in `u64` (the first in `u32`, as D-1's rationale says); the plan's
+  `PERFORMANCE RATIONALE` block is in `AreaScaler::new`.
+- The OKLab matrices and the tables are `f32` constants; the Newton cube root is within one ulp of the correctly
+  rounded root on 1.3 million inputs (U-2), and scales subnormal and very large inputs by exact powers of two.
+- Provenance keeps `format_version` 1: `StateProvenance.decode` (`decoded_sha256`, `decoder`, `source`) is
+  defaulted and written only when present, like `seam`, so every committed record keeps its bytes. WP-M2 moves
+  to v3 as D-10 says. `verify_decoded` is the S-1 check (`DecodeError::DecodedHashMismatch` names both decoders);
+  `bake_integrity_tests`' per-atlas re-decode waits for WP-M3, since no committed record has a decode yet.
+- `BakeFraming::ffmpeg_filter{,_supersampled}` became `crop_rect` and `decode_geometry{,_supersampled}`, with the
+  filters' geometry kept and pinned by unit tests.
+- Tests: U-1 and U-2 (unit tests in the modules), T-9 (`provenance_tests::t9`, `shock_golem_idle`: two bakes
+  byte-identical, a fresh decode matches, a tampered record names both decoders), probe refusals and the rate
+  grid, the real-clip geometry (`ffmpeg_tests::canonical`). The synthetic loop clips are now lossless 4:2:0 H.264
+  instead of FFV1, and `states_without_a_seam_bake_byte_for_byte_as_before` compares against the canonical decode
+  instead of FFmpeg's crop filter. `suites.ron`'s catalog rule now selects `veo_tests` and `veo_cli_tests`, which
+  read `media_style.ron` and broke on WP-M0 without being selected.
+- **Measurements** ([evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m1-canonical-decode-2026-11-30-branch-matte-wp-m1)):
+  a scratch re-bake of `shock_golem`, `brood_mite` and `foundry_core_dome` is byte-identical across two runs, and
+  `main`'s binary reproduces the committed atlases exactly; RGB mean absolute error against `main`'s atlases 1.93,
+  1.83 and 1.73 levels (FFmpeg's default conversion is itself about 1.1 levels off an exact one); bake time 17.6 s
+  against 11.6 s for the three (about 1.5×); K-5: BT.601 is closer than BT.709 on both untagged clips measured, so
+  untagged stays BT.601 limited and is recorded as assumed. No PNG committed.
