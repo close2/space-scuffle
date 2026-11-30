@@ -1240,3 +1240,31 @@ files none.
     it. `Solver` spills nothing. The switch structure is otherwise like `Solver`'s (seed 1 under the spill-only prototype: A→B→A 35 against 38; median gap between a unit's switches 74 ticks against 87).
   - Time-outs where `Solver` resolves (WP18's guard): the same 18 runs as before `WP14` (21 ×10, 38b ×7, 33 seed 1
     instead of seed 18).
+
+### 11.13 Amendment 7 — orchestrator note on WP14 (2026-11-30)
+
+Recorded by the implementation agent from the orchestrator's decision. The decisions are quoted verbatim; the
+details below them are the implementation agent's.
+
+> Orchestrator decision on WP14 (Q0159 was answered (a) by the owner: the fixed Horizon will ship, Solver stays
+> selectable). D-H7e is accepted as built (mechanism, traced, fixes the battle 15 time-out) — record it as a
+> deviation from D-H7a's "cooperation unchanged" text. Battle 27's two unmet rows are restated per S-H3 / item 2,
+> not tuned:
+> (1) Engaged share / strikes: Solver's bound is not a valid bar where Solver reaches it partly by zerglings pressing
+> "blocked" into the front rank (19 % of zergling ticks vs Horizon 2 %), which the owner's contact rules forbid. New
+> bar: Horizon battle 27 zergling engaged share and strikes per 1,000 unit-ticks must not fall below H14e's
+> development figures (0.177 / 17.6) in any later package — a no-regression guard — and the residual is recorded in
+> the evidence as "located in part (owner contact rules), rest unlocated" with B-265 filed open for the unlocated
+> part (ultralisks' LeastTurning far-target picks).
+> (2) Switches: the remaining excess over Solver is traced to B-192's full-ring spill-over (Solver has none). New
+> bar: per-battle zergling switches must not exceed H14e's figures (battle 27: 190.5 per run) in later packages,
+> and every switch to a non-nearest enemy must be a full-ring spill or a B-9 re-pick (a WP18 guard that classifies
+> switches). Record as a sanctioned consequence of B-192's deviation in the evidence.
+
+- **D-H7e is a deviation from D-H7a's text.** D-H7a said "Phase 4's B-9 rule and Amendment 1's cooperation are
+  unchanged". As built, the cooperation is narrowed to one case (§11.12): Phase 4 never swaps an out-of-reach
+  Horizon chase straight back to `MovementMemory::left_target`.
+- **The restated bars** are WP18's guards. Battle 27's engaged share and strikes are floored at 0.177 and 17.6.
+  Zergling switches per run are capped at H14e's figures (26: 126.7; 27: 190.5; 28: 1,012.5; 29: 1,220.2). A
+  classifier checks that every switch to a non-nearest enemy is a full-ring spill or a B-9 re-pick.
+- **B-265** (`DESIGN.md` §4) is the unlocated part of battle 27's residual.

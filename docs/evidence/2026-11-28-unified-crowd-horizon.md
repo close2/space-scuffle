@@ -386,3 +386,13 @@ deviation and the re-picks that follow it; `Solver` has no spill-over.
 - **Clashes.** H-S2 0 in both; H-S3 `razor_mantis` 2.45 per run (H13 2.40, S 12.15), `pulse_bot` 0.
 - **CS = S (S-H7).** CS14e equals S on all 1,464 matrix runs and both clashes, byte for byte; battle traces of 26–29,
   33 and 38a under CS equal S's per tick.
+
+### 10.5 Battle 27's residual and the switch excess, as restated (orchestrator note on WP14)
+
+- **Engaged share and strikes: located in part (owner contact rules), rest unlocated.** `Solver` reaches 0.223 / 20.8
+  partly by zerglings pressing "blocked" into the front rank (19 % of zergling ticks against `Horizon`'s 2 %), which
+  the owner's contact rules forbid. The unlocated rest is B-265 (the ultralisks' `LeastTurning` far-target picks are
+  the candidate). The bar is now a no-regression floor at H14e's 0.177 / 17.6.
+- **Switches: a sanctioned consequence of B-192's deviation.** The excess over `Solver` is the full-ring spill-over
+  and the B-9 re-picks after it; `Solver` has no spill-over. The bar is now H14e's per-battle figures (battle 27:
+  190.5 per run). A WP18 guard classifies every switch to a non-nearest enemy as a spill or a B-9 re-pick.
