@@ -56,3 +56,8 @@ removes the part of the zig-zag the route following causes.
 
 ## Answer
 
+Not answered; superseded by Q0159 (a) (2026-11-30).
+
+## Resolution
+
+Q0159 (a) moves the shipped movement to Horizon, so WP-W2b on `Solver` is not built (movement plan Amendment 9, W2b-1). The held-leg rule is reconsidered on Horizon in its plan's WP16, after WP-K, with Amendment 9's diagnosis (B-263, B-264, the route-and-aim term) as input. Closed 2026-11-30 by the orchestrator.
