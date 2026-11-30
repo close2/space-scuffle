@@ -1727,3 +1727,18 @@ Merged `main` at `dcb6beca`, then A3.10 was built. Numbers are in the
   - Every E test, E-4, E-5 and T-12 pass, and T-2..T-6 pass on both fixtures.
   - The orchestrator chooses between A3.11's fallback and an owner question.
 - No PNG, record, clip or simulation file changed. No bug or question number was taken.
+
+### WP-M2b final (Q0158 (a), Amendment 5), branch `matte-wp-m2b`
+
+The owner answered Q0158 with (a): the full refinement is on. As Amendment 5 decides, T-7, T-11, U-7 (b) and
+U-8's failing clauses are reported measurements, and nothing else changed:
+- `matte_check::Finding::is_reported` (T-7 `Flicker`, T-11 `RimKeyward`) and `StateCheck::failures`. The tests, the
+  `matte-sheet` exit status and the summary verdict use `failures()`. `findings()` still lists everything, so the
+  tamper test still catches the flicker.
+- U-7 (b) prints its κ against its bound.
+- U-8 prints a count, the bound and the first pixel for each reported clause. Its snap clauses stay asserted, and a
+  pixel off the rim must still keep alpha 0.
+
+Final figures are in the
+[evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m2b-final-full-refinement-on-four-tests-reported-q0158-a-amendment-5).
+No constant, bound, PNG, record or clip changed.

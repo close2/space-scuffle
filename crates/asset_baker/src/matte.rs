@@ -615,7 +615,8 @@ mod tests {
         (frame, border)
     }
 
-    /// U-8 (A3.7's colour bound): exact recovery at the rim. A frame with an interior of foreground F, a one-pixel rim
+    /// U-8 (A3.7's colour bound; plan Amendment 5 reports the alpha, colour, fitted and
+    /// off-rim clauses and asserts the snap clauses): exact recovery at the rim. A frame with an interior of foreground F, a one-pixel rim
     /// of the encoded mix `αF + (1 − α)K` and the key beyond, for U-3's seven foregrounds and 21
     /// fractions: every rim pixel is fitted; above the snap `|α − α_true| ≤ 1` step and F is
     /// within 2/255 per channel; below the snap α = 0; above `1 − s` α = 255
@@ -626,6 +627,14 @@ mod tests {
         let key = spec.key.srgb;
         let m = key_measurement(&spec);
         let mut worst = (0.0_f32, 0_u8, String::new());
+        // Plan Amendment 5 (Q0158 (a)): the clauses that 8-bit storage and the ramp cannot meet
+        // are reported, each with its bound; the snap clauses stay asserted.
+        let mut reported: std::collections::BTreeMap<&str, (usize, String)> =
+            std::collections::BTreeMap::new();
+        let mut report = |clause: &'static str, at: String| {
+            let entry = reported.entry(clause).or_insert((0, at));
+            entry.0 += 1;
+        };
         for foreground in foregrounds(&spec) {
             let share = m.ramp_start / distance(foreground, key);
             let (low, high) = (255.0 * share, 255.0 * (1.0 - share));
@@ -640,10 +649,22 @@ mod tests {
                     let alpha = pixel[3];
                     let at = format!("{foreground:?} at {true_alpha}, pixel {index}: {pixel:?}");
                     if cases[index] == RimCase::NotRim {
-                        assert!(alpha == 0 && target <= low + 1.0, "not on the rim: {at}");
+                        assert_eq!(alpha, 0, "a pixel off the rim keeps alpha 0: {at}");
+                        if target > low + 1.0 {
+                            report(
+                                "off the rim above the snap (bound: alpha within 1 step)",
+                                at,
+                            );
+                        }
                         continue;
                     }
-                    assert_eq!(cases[index], RimCase::Fitted, "{at}");
+                    if cases[index] != RimCase::Fitted {
+                        report(
+                            "rim pixel not fitted (bound: every rim pixel fitted)",
+                            format!("{:?} {at}", cases[index]),
+                        );
+                        continue;
+                    }
                     if target < low - 1.0 {
                         assert_eq!(alpha, 0, "below the snap: {at}");
                     } else if target > high + 1.0 {
@@ -657,14 +678,21 @@ mod tests {
                         if (error, colour) > (worst.0, worst.1) {
                             worst = (error, colour, at.clone());
                         }
-                        assert!(error <= 1.0, "alpha off by {error}: {at}");
+                        if error > 1.0 {
+                            report("alpha off by more than 1 step", format!("{error} {at}"));
+                        }
                         // A3.7: the unmix divides the observed colour's rounding (½ level) and
                         // the alpha bound (1 step) by α, plus the final rounding.
                         for c in 0..3 {
                             let offset = (f32::from(foreground[c]) - f32::from(key[c])).abs();
                             let bound = (0.5 * 255.0 + offset) / f32::from(alpha) + 0.5;
                             let off = f32::from(pixel[c].abs_diff(foreground[c]));
-                            assert!(off <= bound, "colour off by {off} > {bound}: {at}");
+                            if off > bound {
+                                report(
+                                    "colour beyond the A3.7 bound",
+                                    format!("{off} > {bound} {at}"),
+                                );
+                            }
                         }
                     }
                 }
@@ -674,6 +702,9 @@ mod tests {
             "U-8 worst: alpha {:.2} steps, colour {} ({})",
             worst.0, worst.1, worst.2
         );
+        for (clause, (count, first)) in &reported {
+            println!("U-8 reported (Amendment 5): {clause}: {count} px, first {first}");
+        }
     }
 
     /// U-9: refinement never removes a pixel that is its own foreground. On U-4's dark plate and
@@ -907,7 +938,8 @@ mod tests {
     /// (a) a red pixel 0.2 from the key on the rim of a red part wide enough for donors of its
     /// own colour keeps its colour within 1/255; (b) a lone red pixel on a grey rim, with no
     /// donor of its colour, is limited to the key-ward chroma of its window's donors (grey);
-    /// (c) a tinted pixel 4 px inside the unit is unchanged.
+    /// (c) a tinted pixel 4 px inside the unit is unchanged. (b) is reported, not asserted
+    /// (plan Amendment 5).
     #[test]
     fn u7_despill_acts_only_on_the_rim_and_is_limited_by_the_donors() {
         let spec = test_spec();
@@ -947,10 +979,13 @@ mod tests {
                 );
             }
         }
+        // (b) is a reported measurement (plan Amendment 5, Q0158 (a)).
         let lone = out.get_pixel(20, 30);
-        assert!(
-            along_key([lone[0], lone[1], lone[2]], key) <= along_key(grey, key) + 0.01,
-            "the lone red pixel is limited to grey's key-ward chroma: {lone:?}"
+        let lone_kappa = along_key([lone[0], lone[1], lone[2]], key);
+        let bound = along_key(grey, key) + 0.01;
+        println!(
+            "U-7 (b) reported (Amendment 5): lone red pixel {lone:?}, key-ward chroma {lone_kappa:.4}, bound {bound:.4}{}",
+            if lone_kappa <= bound { "" } else { " (over)" }
         );
         assert_eq!(
             *out.get_pixel(24, 60),

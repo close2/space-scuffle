@@ -766,9 +766,30 @@ pub enum Finding {
     },
 }
 
+impl Finding {
+    /// Whether the finding is a **reported measurement** rather than a failure (plan
+    /// Amendment 5, after the owner's answer (a) to Q0158): T-7's flicker and T-11's key-ward
+    /// rim chroma are printed with the bound they were held to and recorded in the evidence,
+    /// but they do not fail a check. Every other finding fails.
+    #[must_use]
+    pub fn is_reported(&self) -> bool {
+        matches!(self, Self::Flicker { .. } | Self::RimKeyward { .. })
+    }
+}
+
 impl StateCheck {
-    /// Every bound this state breaks; empty when it passes T-2 to T-7 and its coverage matches
-    /// the record.
+    /// The findings that fail the state: [`Self::findings`] less the reported measurements
+    /// ([`Finding::is_reported`]).
+    #[must_use]
+    pub fn failures(&self) -> Vec<Finding> {
+        self.findings()
+            .into_iter()
+            .filter(|finding| !finding.is_reported())
+            .collect()
+    }
+
+    /// Every bound this state breaks, reported measurements included; empty when it passes T-2
+    /// to T-7 and T-11 and its coverage matches the record.
     #[must_use]
     pub fn findings(&self) -> Vec<Finding> {
         let mut findings = Vec::new();

@@ -494,7 +494,20 @@ fn check_every_keyed_state(
                     );
                 }
             }
-            let findings = check.findings();
+            // Plan Amendment 5 (Q0158 (a)): T-7 and T-11 are reported, not asserted.
+            let reported: Vec<Finding> = check
+                .findings()
+                .into_iter()
+                .filter(Finding::is_reported)
+                .collect();
+            if !reported.is_empty() {
+                println!(
+                    "    reported (T-7 bound {:.2} steps, T-11 bound {}): {reported:?}",
+                    check.temporal.bound_steps,
+                    asset_baker::matte_check::T11_KEYWARD_TOLERANCE
+                );
+            }
+            let findings = check.failures();
             if !findings.is_empty() {
                 failing.push((format!("{atlas} {slot}"), findings));
             }
