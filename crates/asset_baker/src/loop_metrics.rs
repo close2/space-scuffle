@@ -43,9 +43,9 @@
 //! - **Deterministic.** Every loop runs in a fixed order over plain `f64` arithmetic, so the same
 //!   frames give the same bytes on the same platform.
 
+use crate::canonical_decode::colour::{linear_to_srgb, srgb_to_linear};
 use crate::error::BakerError;
 pub use crate::prompts::{SeamRepair, MAX_CROSSFADE_FRAMES};
-use crate::terrain_texture::{linear_to_srgb, srgb_to_linear};
 use image::RgbaImage;
 
 /// A fitted zoom smaller than this over the kept frames (0.5 %) is left alone.
@@ -988,7 +988,9 @@ pub fn crossfade_weight(j: usize, n: usize) -> f64 {
 
 /// Blends the last `n` frames toward frame 0 in linear light: the `j`-th of them becomes
 /// `(1 - w) · itself + w · frame 0` with `w` = [`crossfade_weight`]`(j, n)`, per colour channel,
-/// converted from and back to sRGB bytes. Frame 0, the other frames and alpha are unchanged.
+/// converted from and back to sRGB bytes through the canonical decode's checked-in tables
+/// (`canonical_decode::colour`, plan 2026-11-30-unit-matte-v2 D-1: no `powf` at bake time).
+/// Frame 0, the other frames and alpha are unchanged.
 ///
 /// The share of the state's frame budget a cross-fade may take (a quarter) is a rule of the
 /// data, checked when `media_style.ron` loads (`prompts::LoopPolicy::check`); a clip shorter
@@ -998,8 +1000,69 @@ pub fn crossfade_weight(j: usize, n: usize) -> f64 {
 /// [`BakerError::ValidationFailed`] if `n` exceeds [`MAX_CROSSFADE_FRAMES`], if it would reach
 /// frame 0 (`n` at least the number of frames), or if the frames differ in size.
 pub fn crossfade_into_first(frames: &mut [RgbaImage], n: usize) -> Result<(), BakerError> {
-    if n == 0 {
+    let Some((first, rest)) = crossfade_split(frames, n)? else {
         return Ok(());
+    };
+    let start = rest.len() - n;
+    for (j, frame) in rest[start..].iter_mut().enumerate() {
+        require_same_size(first, frame, "cross-fade")?;
+        let weight = crossfade_weight(j, n);
+        for (pixel, zero) in frame.pixels_mut().zip(first.pixels()) {
+            for c in 0..3 {
+                let own = f64::from(srgb_to_linear(pixel[c]));
+                let target = f64::from(srgb_to_linear(zero[c]));
+                pixel[c] = linear_to_srgb(narrow((1.0 - weight) * own + weight * target));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The keyed cross-fade of plan 2026-11-30-unit-matte-v2, Amendment 3 (A3.2): the last `n`
+/// keyed frames, straight RGBA, are blended toward frame 0 as composited pictures. With
+/// `w` = [`crossfade_weight`]`(j, n)`, the alpha is `(1 − w)·α_own + w·α_0` and the colour the
+/// premultiplied linear-light blend divided by that alpha, through D-1's tables, every byte
+/// rounded once. A pixel whose alpha rounds to 0 is written `(0, 0, 0, 0)`; the caller pads the
+/// blended frames again. This is the cross-fade of the two pictures composited over any ground.
+///
+/// # Errors
+/// As [`crossfade_into_first`].
+pub fn crossfade_keyed_into_first(frames: &mut [RgbaImage], n: usize) -> Result<(), BakerError> {
+    let Some((first, rest)) = crossfade_split(frames, n)? else {
+        return Ok(());
+    };
+    let start = rest.len() - n;
+    let full = f64::from(u8::MAX);
+    for (j, frame) in rest[start..].iter_mut().enumerate() {
+        require_same_size(first, frame, "cross-fade")?;
+        let weight = crossfade_weight(j, n);
+        for (pixel, zero) in frame.pixels_mut().zip(first.pixels()) {
+            let own = f64::from(pixel[3]) / full;
+            let other = f64::from(zero[3]) / full;
+            let alpha = (1.0 - weight) * own + weight * other;
+            let byte = to_byte(alpha * full);
+            if byte == 0 {
+                *pixel = image::Rgba([0, 0, 0, 0]);
+                continue;
+            }
+            let channel = |c: usize| {
+                let premultiplied = (1.0 - weight) * own * f64::from(srgb_to_linear(pixel[c]))
+                    + weight * other * f64::from(srgb_to_linear(zero[c]));
+                linear_to_srgb(narrow(premultiplied / alpha))
+            };
+            *pixel = image::Rgba([channel(0), channel(1), channel(2), byte]);
+        }
+    }
+    Ok(())
+}
+
+/// Checks a cross-fade of `n` frames and splits off frame 0; `None` when `n` is 0.
+fn crossfade_split(
+    frames: &mut [RgbaImage],
+    n: usize,
+) -> Result<Option<(&RgbaImage, &mut [RgbaImage])>, BakerError> {
+    if n == 0 {
+        return Ok(None);
     }
     if n > usize::from(MAX_CROSSFADE_FRAMES) || n >= frames.len() {
         return Err(BakerError::ValidationFailed {
@@ -1010,31 +1073,9 @@ pub fn crossfade_into_first(frames: &mut [RgbaImage], n: usize) -> Result<(), Ba
             ),
         });
     }
-    let Some((first, rest)) = frames.split_first_mut() else {
-        return Ok(());
-    };
-    // PERFORMANCE RATIONALE:
-    // Why: The sRGB decoding curve takes a power function per channel and pixel.
-    // What: A 256-entry table holds the linear value of every sRGB byte.
-    // Trade-off: 1 KiB of table per call; the values are those `srgb_to_linear` returns.
-    let mut linear = [0.0_f32; 256];
-    for (byte, value) in (0_u8..=255).zip(linear.iter_mut()) {
-        *value = srgb_to_linear(f32::from(byte) / 255.0);
-    }
-    let start = rest.len() - n;
-    for (j, frame) in rest[start..].iter_mut().enumerate() {
-        require_same_size(first, frame, "cross-fade")?;
-        let weight = crossfade_weight(j, n);
-        for (pixel, zero) in frame.pixels_mut().zip(first.pixels()) {
-            for c in 0..3 {
-                let own = f64::from(linear[usize::from(pixel[c])]);
-                let target = f64::from(linear[usize::from(zero[c])]);
-                let mixed = (1.0 - weight) * own + weight * target;
-                pixel[c] = to_byte(f64::from(linear_to_srgb(narrow(mixed))) * 255.0);
-            }
-        }
-    }
-    Ok(())
+    Ok(frames
+        .split_first_mut()
+        .map(|(first, rest)| (&*first, rest)))
 }
 
 /// A linear-light value in 0 to 1 as `f32`, the precision of the sRGB curve functions.

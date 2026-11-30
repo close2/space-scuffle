@@ -10,14 +10,20 @@
 //! observed colour `C` as a two-colour mix with the measured key `K₈` in encoded sRGB bytes
 //! (`fit`); a fit is **acceptable** when the mix it predicts lies within `t₀ + rim_fit_margin`
 //! of `C` in OKLab. Then:
+//! - **Bleed** (Amendment 3, A3.3): a bleed candidate — depth at most the chroma reach `r_c`,
+//!   luma within `n_Y` of the key's, and a luma-distinct opaque pixel within `r_c` — that no
+//!   accepted fit explains as opaque is backdrop: alpha 0. Bleed candidates are never donors.
 //! - **Fitted** (an acceptable donor exists; the deepest, best-fitting, nearest, first in scan
-//!   order wins): alpha `min(α₆, α_fit)` with `α_fit` snapped to 0 or 255 within the clip's
-//!   noise along the donor-key line; colour unmixed in encoded values; key-ward chroma clamped
-//!   to the donor's.
+//!   order wins): alpha `α_fit` snapped to 0 or 255 within the clip's noise along the
+//!   donor-key line, replacing `α₆` (A3.4); colour unmixed in encoded values; key-ward chroma
+//!   clamped to the donor's.
 //! - **Unfitted** (donors exist, none acceptable): alpha `α₆`; colour unmixed in encoded values;
 //!   key-ward chroma clamped to that of the donor with the smallest residual.
 //! - **No donor**: alpha `α₆`; colour unmixed in encoded values; D-7's distance-scaled despill
 //!   as WP-M2 built it.
+//!
+//! Every stored alpha strictly between 0 and 255 is then raised, if needed, to the gamut floor
+//! `α_g` (A3.5), so the encoded unmix never leaves the gamut.
 //!
 //! # How it fits
 //! `refine::refine_frame` computes the depth of every pixel and calls [`refine_pixel`] for each
@@ -25,19 +31,22 @@
 //! and `matte_check` through `matte::KeyedClip`.
 //!
 //! # Invariants
-//! - **Opacity only falls, and only on the rim:** a fitted alpha is `min(α₆, α_fit)`, every
-//!   other rim pixel keeps `α₆`, and nothing outside the rim is read for change (A2.6).
+//! - **Opacity falls only on the rim and only by an explanation:** an accepted fit (fitted) or
+//!   the chroma-reach rule (bleed); every other rim pixel keeps `α₆` or rises to the gamut
+//!   floor, and nothing outside the rim changes (A2.6, A3.3 to A3.5).
 //! - **A pixel equal to its donor stays opaque:** its fit is `α_fit = 255` (U-9, the F-1 guard
-//!   at the rim).
+//!   at the rim), and the chroma-reach rule never clears a pixel an accepted fit explains as
+//!   opaque.
 //! - **Host-independent:** alpha, residual and selection are integer arithmetic (`fit`); the
 //!   acceptance, the snap and the despill use only D-1's exact `f32` operations and tables.
 
 pub(super) mod fit;
 
 use super::alpha::{FrameMatte, PixelClass};
-use super::measure::KeyMeasurement;
+use super::measure::{KeyInputs, KeyMeasurement};
 use super::spec::MatteSpec;
 use crate::canonical_decode::colour::{oklab_distance, oklab_from_srgb, srgb_from_oklab};
+use crate::canonical_decode::yuv::LUMA_WEIGHT_ONE;
 use fit::Candidate;
 
 /// The least depth of a donor: the layer at depth 1 touches the edge set and carries the mixed
@@ -57,6 +66,9 @@ pub enum RimCase {
     Unfitted,
     /// No donor in the window (thin parts, wide translucent effects); alpha stays `α₆`.
     NoDonor,
+    /// A bleed candidate no donor explains as opaque: 4:2:0 chroma on the backdrop; alpha 0
+    /// (A3.3).
+    Bleed,
 }
 
 /// How many rim pixels fell in each case of A2.5.
@@ -68,6 +80,8 @@ pub struct RimCounts {
     pub unfitted: u64,
     /// Rim pixels without a donor.
     pub no_donor: u64,
+    /// Rim pixels cleared by the chroma-reach rule.
+    pub bleed: u64,
 }
 
 impl RimCounts {
@@ -78,6 +92,7 @@ impl RimCounts {
             RimCase::Fitted => self.fitted += 1,
             RimCase::Unfitted => self.unfitted += 1,
             RimCase::NoDonor => self.no_donor += 1,
+            RimCase::Bleed => self.bleed += 1,
         }
     }
 
@@ -86,12 +101,13 @@ impl RimCounts {
         self.fitted += other.fitted;
         self.unfitted += other.unfitted;
         self.no_donor += other.no_donor;
+        self.bleed += other.bleed;
     }
 
     /// All rim pixels counted.
     #[must_use]
     pub fn total(&self) -> u64 {
-        self.fitted + self.unfitted + self.no_donor
+        self.fitted + self.unfitted + self.no_donor + self.bleed
     }
 }
 
@@ -105,6 +121,9 @@ pub(super) struct RimFrame<'a> {
     pub matte: &'a FrameMatte,
     /// Each pixel's depth, capped at `foreground_radius_px + 1`.
     pub depth: &'a [u32],
+    /// Each pixel's Chebyshev distance to the nearest luma-distinct pixel of `α₆ = 255`, up to
+    /// the chroma reach; `grid::UNREACHED` beyond (A3.3).
+    pub luma_edge: &'a [u32],
 }
 
 /// The clip constants of the refinement.
@@ -123,6 +142,14 @@ pub(super) struct RimConstants {
     separation_min: f32,
     /// `foreground_radius_px`.
     radius: usize,
+    /// `despill_band_px`.
+    band: u32,
+    /// The decode's luma weights and chroma reach.
+    inputs: KeyInputs,
+    /// `Y′(K₈)`, in units of 2⁻¹⁶ levels.
+    key_luma: u32,
+    /// `n_Y` in units of 2⁻¹⁶ levels.
+    luma_noise: u32,
 }
 
 impl RimConstants {
@@ -138,7 +165,21 @@ impl RimConstants {
             accept: measurement.ramp_start + spec.rim_fit_margin,
             separation_min: spec.separation_min,
             radius: spec.foreground_radius_px as usize,
+            band: spec.despill_band_px,
+            inputs: measurement.inputs,
+            key_luma: measurement.inputs.luma(measurement.key_srgb()),
+            luma_noise: measurement.luma_noise.saturating_mul(LUMA_WEIGHT_ONE),
         }
+    }
+
+    /// Whether the colour `rgb` is luma-distinct from the key: `|Y′ − Y′(K₈)| > 2·n_Y` (A3.3).
+    pub(super) fn luma_distinct(&self, rgb: [u8; 3]) -> bool {
+        self.inputs.luma(rgb).abs_diff(self.key_luma) > self.luma_noise.saturating_mul(2)
+    }
+
+    /// The chroma reach `r_c`.
+    pub(super) fn chroma_reach(&self) -> u32 {
+        self.inputs.chroma_reach_px
     }
 }
 
@@ -160,25 +201,53 @@ impl RimFrame<'_> {
         ]
     }
 
+    /// Whether pixel `index` is a bleed candidate of `B₀` (A3.3): a rim pixel at depth at most
+    /// `r_c` whose luma is within `n_Y` of the key's, with a luma-distinct opaque pixel within
+    /// `r_c`.
+    fn is_bleed(&self, index: usize, constants: &RimConstants) -> bool {
+        let reach = constants.chroma_reach();
+        self.matte.alpha[index] > 0
+            && self.depth[index] <= reach.min(constants.band)
+            && self.luma_edge[index] <= reach
+            && constants
+                .inputs
+                .luma(self.rgb(index))
+                .abs_diff(constants.key_luma)
+                <= constants.luma_noise
+    }
+
     fn is_donor(&self, index: usize, constants: &RimConstants) -> bool {
         self.matte.class[index] == PixelClass::Unit
             && self.depth[index] >= DONOR_MIN_DEPTH
             && self.matte.distance[index] >= constants.separation_min
+            && !self.is_bleed(index, constants)
     }
 }
 
-/// The best acceptable donor and the best donor by residual of the rim pixel `index`.
-fn select(
-    frame: &RimFrame<'_>,
-    constants: &RimConstants,
-    index: usize,
-) -> (Option<Candidate>, Option<Candidate>) {
+/// What [`select`] found among a rim pixel's donors.
+#[derive(Default)]
+struct Selection {
+    /// The first acceptable donor in A2.4's order.
+    best: Option<Candidate>,
+    /// The donor with the smallest residual, acceptable or not (A2.5).
+    nearest: Option<Candidate>,
+    /// Whether some acceptable donor's fit snaps to 255 (looked for only on bleed candidates).
+    explains_opaque: bool,
+}
+
+/// The donors of the rim pixel `index` (see [`Selection`]). `bleed` asks whether some
+/// acceptable donor explains the pixel as opaque.
+fn select(frame: &RimFrame<'_>, constants: &RimConstants, index: usize, bleed: bool) -> Selection {
     let (width, height) = frame.size;
     let (x, y) = (index % width, index / width);
     let observed = frame.rgb(index);
     let observed_lab = oklab_from_srgb(observed);
+    let accepts = |donor: usize, alpha: i64| {
+        let predicted = fit::mix(frame.rgb(donor), constants.key, alpha);
+        oklab_distance(observed_lab, oklab_from_srgb(predicted)) <= constants.accept
+    };
     let radius = constants.radius;
-    let (mut best, mut nearest): (Option<Candidate>, Option<Candidate>) = (None, None);
+    let mut found = Selection::default();
     for wy in y.saturating_sub(radius)..=(y + radius).min(height - 1) {
         for wx in x.saturating_sub(radius)..=(x + radius).min(width - 1) {
             let donor = wy * width + wx;
@@ -195,19 +264,22 @@ fn select(
                 reach,
                 fit,
             };
-            if nearest.is_none_or(|n| candidate.better_unfitted(&n)) {
-                nearest = Some(candidate);
+            if found.nearest.is_none_or(|n| candidate.better_unfitted(&n)) {
+                found.nearest = Some(candidate);
             }
-            if best.is_none_or(|b| candidate.better_fit(&b)) {
-                let predicted = fit::mix(frame.rgb(donor), constants.key, fit.alpha);
-                let residual = oklab_distance(observed_lab, oklab_from_srgb(predicted));
-                if residual <= constants.accept {
-                    best = Some(candidate);
+            let better = found.best.is_none_or(|b| candidate.better_fit(&b));
+            let opaque = bleed
+                && !found.explains_opaque
+                && snap(fit.alpha, frame.matte.distance[donor], constants.ramp_start) == u8::MAX;
+            if (better || opaque) && accepts(donor, fit.alpha) {
+                found.explains_opaque |= opaque;
+                if better {
+                    found.best = Some(candidate);
                 }
             }
         }
     }
-    (best, nearest)
+    found
 }
 
 /// `α_fit` snapped to the noise floor (A2.4): with `s = t₀ / d(Q)`, at least `255·(1 − s)`
@@ -225,7 +297,7 @@ fn snap(alpha_fit: i64, donor_distance: f32, ramp_start: f32) -> u8 {
     }
 }
 
-/// The refinement of the rim pixel `index` (see the module docs). `alpha6` is its D-6 alpha.
+/// The refinement of the rim pixel `index` (see the module docs).
 pub(super) fn refine_pixel(
     frame: &RimFrame<'_>,
     constants: &RimConstants,
@@ -233,18 +305,31 @@ pub(super) fn refine_pixel(
 ) -> RimPixel {
     let alpha6 = frame.matte.alpha[index];
     let observed = frame.rgb(index);
-    let (best, nearest) = select(frame, constants, index);
-    let (case, alpha, limit) = match (best, nearest) {
+    let bleed = frame.is_bleed(index, constants);
+    let found = select(frame, constants, index, bleed);
+    if bleed && !found.explains_opaque {
+        return RimPixel {
+            case: RimCase::Bleed,
+            rgba: [0, 0, 0, 0],
+        };
+    }
+    let (case, alpha, limit) = match (found.best, found.nearest) {
         (Some(best), _) => {
             let fitted = snap(
                 best.fit.alpha,
                 frame.matte.distance[best.index],
                 constants.ramp_start,
             );
-            (RimCase::Fitted, alpha6.min(fitted), Some(best.index))
+            (RimCase::Fitted, fitted, Some(best.index))
         }
         (None, Some(nearest)) => (RimCase::Unfitted, alpha6, Some(nearest.index)),
         (None, None) => (RimCase::NoDonor, alpha6, None),
+    };
+    let alpha = if alpha > 0 && alpha < u8::MAX {
+        let floor = fit::gamut_floor(observed, constants.key);
+        alpha.max(u8::try_from(floor).unwrap_or(u8::MAX))
+    } else {
+        alpha
     };
     let unmixed = fit::unmix(observed, constants.key, alpha);
     let colour = if alpha == 0 {

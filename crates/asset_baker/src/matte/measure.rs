@@ -10,6 +10,11 @@
 //! median more than `n` from `K` (R-2). [`KeyMeasurement`] holds `K` and `n` and derives the
 //! ramp `t₀`, `t₁` (D-4).
 //!
+//!
+//! It also measures the clip's **luma noise** `n_Y` (Amendment 3, A3.3): the 99th percentile
+//! of `|Y′(p) − Y′(K₈)|` over the same border, in whole levels rounded up, at least
+//! [`LUMA_NOISE_FLOOR`], with the luma weights of the clip's own matrix ([`KeyInputs`]).
+//!
 //! # How it fits
 //! `matte::key_clip` measures once per clip, then keys every frame with the same constants, so
 //! frames cannot disagree (D-8).
@@ -24,7 +29,8 @@ use super::MatteError;
 use crate::canonical_decode::colour::{
     linear_from_oklab, oklab_distance, oklab_from_srgb, srgb_from_oklab,
 };
-use crate::framing::BAND_DIVISOR;
+use crate::canonical_decode::yuv::{YuvMatrix, LUMA_WEIGHT_ONE};
+use crate::framing::{DecodeGeometry, BAND_DIVISOR};
 use image::RgbaImage;
 
 /// The percentile of the border distances that defines a clip's noise `n` (D-3): the 99th.
@@ -32,6 +38,59 @@ pub const NOISE_PERCENTILE: usize = 99;
 
 /// The whole of a percentile scale.
 const PERCENT: usize = 100;
+
+/// The least luma noise, in levels (A3.3): a pure key pixel's luma recomputed from bytes each
+/// rounded by ½ is off by at most ½ (the weights sum to 1), and the area scaler's rounding adds
+/// ½.
+pub const LUMA_NOISE_FLOOR: u32 = 1;
+
+/// Per mille in a whole, for the scale-lock enlargement of [`KeyInputs::chroma_reach`].
+const PERMILLE: u64 = 1000;
+
+/// The source pixels 4:2:0 chroma reaches beyond a luma edge (A3.3): one from the encoder's 2×2
+/// block and one from the decoder's interpolation.
+const CHROMA_REACH_SOURCE_PX: u64 = 2;
+
+/// What the decode tells the matte about a clip (Amendment 3, A3.3): the luma weights of its
+/// matrix and how far, in pixels of the keyed frame, its 4:2:0 chroma reaches past a luma edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyInputs {
+    /// `(Kr, Kg, Kb)` in units of 2⁻¹⁶ ([`YuvMatrix::luma_weights`]).
+    pub luma_weights: [u32; 3],
+    /// The chroma reach `r_c`, in pixels of the keyed frame.
+    pub chroma_reach_px: u32,
+}
+
+impl KeyInputs {
+    /// The inputs of a clip decoded with `matrix` at `geometry`, whose scale lock enlarged it by
+    /// `scale_permille` (0 without one).
+    #[must_use]
+    pub fn new(matrix: YuvMatrix, geometry: DecodeGeometry, scale_permille: u32) -> Self {
+        Self {
+            luma_weights: matrix.luma_weights(),
+            chroma_reach_px: Self::chroma_reach(geometry, scale_permille),
+        }
+    }
+
+    /// `r_c = ⌈2 · W_out · (1000 + m) / (1000 · W_crop)⌉` bake pixels, in integers: 1 for a
+    /// 1280×720 letterbox at 512 px, 2 for a 720-pixel centre crop at 512 px (A3.3).
+    #[must_use]
+    pub fn chroma_reach(geometry: DecodeGeometry, scale_permille: u32) -> u32 {
+        let numerator = CHROMA_REACH_SOURCE_PX
+            * u64::from(geometry.width)
+            * (PERMILLE + u64::from(scale_permille));
+        let denominator = PERMILLE * u64::from(geometry.crop.width.max(1));
+        u32::try_from(numerator.div_ceil(denominator)).unwrap_or(u32::MAX)
+    }
+
+    /// `Y′` of encoded bytes under these weights, in units of 2⁻¹⁶ levels.
+    #[must_use]
+    pub fn luma(&self, rgb: [u8; 3]) -> u32 {
+        (0..3)
+            .map(|c| self.luma_weights[c] * u32::from(rgb[c]))
+            .sum()
+    }
+}
 
 /// What a clip's border measured (D-3), with the ramp it implies (D-4).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,12 +107,22 @@ pub struct KeyMeasurement {
     pub ramp_start: f32,
     /// The ramp end `t₁ = t₀ + soft_width`.
     pub ramp_end: f32,
+    /// The decode's luma weights and chroma reach (A3.3).
+    pub inputs: KeyInputs,
+    /// The luma noise `n_Y`, in whole levels, at least [`LUMA_NOISE_FLOOR`] (A3.3).
+    pub luma_noise: u32,
 }
 
 impl KeyMeasurement {
-    /// The measurement of a key `key_oklab` with noise `noise` under `spec`'s ramp (D-4).
+    /// The measurement of a key `key_oklab` with noise `noise` under `spec`'s ramp (D-4), for
+    /// a clip with the decode `inputs` and the luma noise `luma_noise` (levels).
     #[must_use]
-    pub fn new(key_oklab: [f32; 3], noise: f32, spec: &MatteSpec) -> Self {
+    pub fn new(
+        key_oklab: [f32; 3],
+        (noise, luma_noise): (f32, u32),
+        spec: &MatteSpec,
+        inputs: KeyInputs,
+    ) -> Self {
         let ramp_start = noise.max(spec.noise_floor_min);
         Self {
             key_oklab,
@@ -61,7 +130,20 @@ impl KeyMeasurement {
             noise,
             ramp_start,
             ramp_end: ramp_start + spec.soft_width,
+            inputs,
+            luma_noise: luma_noise.max(LUMA_NOISE_FLOOR),
         }
+    }
+
+    /// The measurement of a flat, noise-free key with BT.601 weights and no chroma reach, for
+    /// synthetic frames that never passed a codec.
+    #[must_use]
+    pub fn flat(key_oklab: [f32; 3], spec: &MatteSpec) -> Self {
+        let inputs = KeyInputs {
+            luma_weights: YuvMatrix::Bt601.luma_weights(),
+            chroma_reach_px: 0,
+        };
+        Self::new(key_oklab, (0.0, LUMA_NOISE_FLOOR), spec, inputs)
     }
 
     /// The measured key as the nearest sRGB bytes.
@@ -164,6 +246,7 @@ pub fn measure_key(
     frames: &[RgbaImage],
     key: &KeySpec,
     spec: &MatteSpec,
+    inputs: KeyInputs,
     clip: &str,
 ) -> Result<KeyMeasurement, MatteError> {
     require_uniform(frames, clip)?;
@@ -208,15 +291,84 @@ pub fn measure_key(
             });
         }
     }
-    Ok(KeyMeasurement::new(measured, noise, spec))
+    let luma_noise = luma_noise(frames, srgb_from_oklab(measured), inputs);
+    Ok(KeyMeasurement::new(
+        measured,
+        (noise, luma_noise),
+        spec,
+        inputs,
+    ))
+}
+
+/// A3.3's luma noise: the 99th percentile of `|Y′(p) − Y′(K₈)|` over the border band of every
+/// frame, in whole levels rounded up, at least [`LUMA_NOISE_FLOOR`].
+fn luma_noise(frames: &[RgbaImage], key: [u8; 3], inputs: KeyInputs) -> u32 {
+    let key_luma = inputs.luma(key);
+    let mut values: Vec<u32> = Vec::new();
+    for frame in frames {
+        let size = frame.dimensions();
+        let band = band_px(size.0, size.1);
+        values.extend(
+            frame
+                .enumerate_pixels()
+                .filter(|(x, y, _)| in_band(*x, *y, size, band))
+                .map(|(_, _, p)| inputs.luma([p[0], p[1], p[2]]).abs_diff(key_luma)),
+        );
+    }
+    let rank = (NOISE_PERCENTILE * values.len())
+        .div_ceil(PERCENT)
+        .saturating_sub(1);
+    let p99 = if values.is_empty() {
+        0
+    } else {
+        {
+            let last = values.len() - 1;
+            *values.select_nth_unstable(rank.min(last)).1
+        }
+    };
+    p99.div_ceil(LUMA_WEIGHT_ONE).max(LUMA_NOISE_FLOOR)
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::matte::test_spec;
+    use crate::matte::{test_inputs, test_spec};
     use image::Rgba;
+
+    #[test]
+    fn the_chroma_reach_is_one_for_a_letterbox_and_two_for_a_centre_crop() {
+        use crate::framing::BakeFraming;
+        let letterbox = BakeFraming::Letterbox {
+            feather_permille: 0,
+        }
+        .decode_geometry(1280, 720, 512);
+        assert_eq!(KeyInputs::chroma_reach(letterbox, 0), 1);
+        let crop = BakeFraming::CenterCrop.decode_geometry(1280, 720, 512);
+        assert_eq!(KeyInputs::chroma_reach(crop, 0), 2);
+        assert_eq!(KeyInputs::chroma_reach(crop, 500), 3, "a 1.5x enlargement");
+    }
+
+    #[test]
+    fn the_luma_noise_is_the_border_p99_in_whole_levels_with_a_floor_of_one() {
+        let spec = test_spec();
+        let key = spec.key.srgb;
+        let flat_frames = vec![flat(key, (64, 64))];
+        let m = measure_key(&flat_frames, &spec.key, &spec, test_inputs(), "flat").expect("ok");
+        assert_eq!(m.luma_noise, LUMA_NOISE_FLOOR);
+        // Every border pixel 3 levels of green brighter: Y′ rises by 3·Kg, about 1.76 levels.
+        let mut noisy = flat([key[0], key[1] + 3, key[2]], (64, 64));
+        for y in 8..56 {
+            for x in 8..56 {
+                noisy.put_pixel(x, y, Rgba([key[0], key[1], key[2], 255]));
+            }
+        }
+        let inputs = test_inputs();
+        let rise = inputs.luma([key[0], key[1] + 3, key[2]]) - inputs.luma(key);
+        let measured = luma_noise(&[noisy], key, inputs);
+        assert_eq!(measured, rise.div_ceil(LUMA_WEIGHT_ONE));
+        assert_eq!(measured, 2);
+    }
 
     fn flat(rgb: [u8; 3], size: (u32, u32)) -> RgbaImage {
         RgbaImage::from_pixel(size.0, size.1, Rgba([rgb[0], rgb[1], rgb[2], 255]))
@@ -226,7 +378,8 @@ mod tests {
     fn a_flat_key_measures_itself_with_no_noise() {
         let spec = test_spec();
         let frames = vec![flat(spec.key.srgb, (64, 36)); 3];
-        let m = measure_key(&frames, &spec.key, &spec, "flat").expect("a flat key passes");
+        let m = measure_key(&frames, &spec.key, &spec, test_inputs(), "flat")
+            .expect("a flat key passes");
         assert_eq!(m.key_srgb(), spec.key.srgb);
         assert_eq!(m.noise, 0.0_f32.max(m.noise));
         assert!(m.noise < 1e-6);
@@ -243,7 +396,7 @@ mod tests {
         for x in 0..2 {
             frame.put_pixel(x + 30, 0, Rgba([10, 10, 10, 255]));
         }
-        let m = measure_key(&[frame], &spec.key, &spec, "touch").expect("measures");
+        let m = measure_key(&[frame], &spec.key, &spec, test_inputs(), "touch").expect("measures");
         assert_eq!(m.key_srgb(), spec.key.srgb);
         assert!(m.noise < 1e-6);
     }

@@ -20,7 +20,8 @@
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss,
-    clippy::doc_markdown
+    clippy::doc_markdown,
+    clippy::many_single_char_names
 )]
 
 use asset_baker::ffmpeg_importer::{bake_slices_with_matte, FrameSpec};
@@ -1042,7 +1043,7 @@ fn luma_noise(frames: &[image::RgbaImage], key: [u8; 3]) -> i64 {
         }
     }
     values.sort_unstable();
-    let p99 = values[(values.len() - 1) * 99 / 100];
+    let p99 = values[(99 * values.len()).div_ceil(100) - 1];
     ((p99 + LUMA_LEVEL - 1) / LUMA_LEVEL).max(1)
 }
 
@@ -1417,10 +1418,16 @@ fn edge_library_path(style: &MediaStyle) -> (image::RgbaImage, asset_baker::matt
     .expect("scaler")
     .scale(&rgb)
     .expect("scales");
+    let inputs = asset_baker::matte::KeyInputs::new(
+        asset_baker::canonical_decode::yuv::YuvMatrix::Bt601,
+        geometry,
+        0,
+    );
     let keyed = asset_baker::matte::key_clip(
         std::slice::from_ref(&observed),
         &style.matte.key,
         &style.matte,
+        inputs,
         "edge fixture",
     )
     .expect("the edge fixture keys");
@@ -1551,6 +1558,11 @@ fn e1_to_e3_hold_on_the_edge_fixture_through_the_bake() {
         "bake path: chroma reach {reach} px, luma noise {} levels",
         luma_noise(&state.observed, key8)
     );
+    assert_eq!(reach, state.measurement.inputs.chroma_reach_px);
+    assert_eq!(
+        luma_noise(&state.observed, key8),
+        i64::from(state.measurement.luma_noise)
+    );
     assert_edge_bounds(
         &EdgeCase {
             name: "bake",
@@ -1638,7 +1650,8 @@ fn e4_rim_cases_are_counted_and_no_donor_pixels_stay_at_the_antenna() {
             away.add(*case);
         }
     }
-    let share = away.fitted as f64 / away.total().max(1) as f64;
+    // A3.7: Bleed is a fourth count, left out of the fitted share.
+    let share = away.fitted as f64 / (away.total() - away.bleed).max(1) as f64;
     println!(
         "E-4 bake: rim {counts:?}; away from the antenna and the plate junction {away:?}, fitted share {share:.4}; no-donor pixels away from the antenna {}",
         stray_no_donor.len()
@@ -1725,21 +1738,26 @@ fn t12_the_cross_faded_frames_are_the_keyed_source_frames_blended() {
         fps: record.bake.fps,
         framing: record.bake.framing,
     };
-    let source = asset_baker::ffmpeg_importer::decode_repaired_content(
+    let source = asset_baker::ffmpeg_importer::decode_repaired_source(
         Path::new("/usr/bin/ffmpeg"),
         &root.path().join("videos").join(&idle.clip),
         spec,
         asset_baker::ffmpeg_importer::frames_per_state(spec.size, record.states.len()),
         "t12",
-        Some(SeamRepair {
-            crossfade_frames: 0,
-            ..asset_baker::rebake::seams_for(&style, &record)[&AnimState::Idle]
-        }),
+        asset_baker::rebake::seams_for(&style, &record)
+            .get(&AnimState::Idle)
+            .copied(),
     )
     .expect("decodes");
-    let keyed = asset_baker::matte::key_clip(&source.frames, &style.matte.key, &style.matte, "t12")
-        .expect("the source frames key")
-        .frames;
+    let keyed = asset_baker::matte::key_clip(
+        &source.frames,
+        &style.matte.key,
+        &style.matte,
+        source.inputs,
+        "t12",
+    )
+    .expect("the source frames key")
+    .frames;
     let mut expected = keyed;
     keyed_crossfade(&mut expected, n);
     let mut mismatched = Vec::new();

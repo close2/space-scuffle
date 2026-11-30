@@ -48,14 +48,19 @@
 
 #![allow(clippy::cast_possible_truncation, clippy::doc_markdown)]
 
-use crate::canonical_decode::{decode_clip, DecodeRecord, DecodeRequest};
+use crate::canonical_decode::yuv::YuvMatrix;
+use crate::canonical_decode::{decode_clip, DecodeRecord, DecodeRequest, DecodedSource};
 use crate::error::BakerError;
-use crate::framing::{frame_to_square, keyed_to_square, BakeFraming, FramedFrames};
+use crate::framing::{frame_to_square, keyed_to_square, BakeFraming, DecodeGeometry, FramedFrames};
 use crate::loop_metrics::{
-    apply_scale_lock, crossfade_into_first, downsample_half, plan_scale_lock, SeamRepair,
+    apply_scale_lock, crossfade_into_first, crossfade_keyed_into_first, downsample_half,
+    plan_scale_lock, SeamRepair,
 };
 use crate::manifest::{ActionSlice, FlipbookAtlasMeta, FlipbookLayout, SliceKey};
-use crate::matte::{key_clip, ClipMatte, MatteSpec, OpaqueReason, StateMatte};
+use crate::matte::refine::pad_frame;
+use crate::matte::{
+    key_clip, ClipMatte, KeyInputs, MatteSpec, OpaqueReason, StateMatte, PER_MILLE,
+};
 use crate::prompts::{atlas_loops, MAX_ATLAS_STRIP_HEIGHT};
 use crate::provenance::{FrameSampling, SeamRecord};
 use image::RgbaImage;
@@ -758,7 +763,11 @@ fn prepare_slice(
     matte_spec: Option<&MatteSpec>,
 ) -> Result<PreparedSlice, BakerError> {
     let label = format!("{atlas} {slot}");
-    let content = decode_repaired_content(ffmpeg_path, video_path, spec, budget, &label, repair)?;
+    let mut content =
+        decode_repaired_source(ffmpeg_path, video_path, spec, budget, &label, repair)?;
+    let crossfade = content
+        .seam
+        .map_or(0, |seam| usize::from(seam.crossfade_frames));
     let stem = video_path
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -768,17 +777,21 @@ fn prepare_slice(
         Some((matte_spec, ClipMatte::Key(key))) => {
             let file = video_path.file_name().unwrap_or_default().to_string_lossy();
             let clip = format!("{label} ({file})");
-            let keyed = key_clip(&content.frames, &key, matte_spec, &clip)?;
+            let keyed = key_clip(&content.frames, &key, matte_spec, content.inputs, &clip)?;
+            let frames = keyed_crossfade(keyed.frames, crossfade, matte_spec.pad_px)
+                .map_err(|error| relabel(error, &label))?;
             let record = StateMatte::Keyed {
                 spec_sha256: matte_spec.clip_sha256(&key),
                 key_oklab_milli: keyed.measurement.key_oklab_milli(),
                 noise_milli: keyed.measurement.noise_milli(),
-                coverage_permille: keyed.coverage_permille,
+                coverage_permille: coverage_permille(&frames),
             };
-            let frames = keyed_to_square(keyed.frames, spec.size)?;
+            let frames = keyed_to_square(frames, spec.size)?;
             (frames, None, Some(record))
         }
         Some((_, ClipMatte::Opaque)) => {
+            crossfade_into_first(&mut content.frames, crossfade)
+                .map_err(|error| relabel(error, &label))?;
             let framed = frame_to_square(content.frames, spec.size, spec.framing)?;
             let record = StateMatte::Opaque {
                 reason: OpaqueReason::PerClipOpaque,
@@ -786,6 +799,8 @@ fn prepare_slice(
             (framed.frames, framed.bar_rgb, Some(record))
         }
         None => {
+            crossfade_into_first(&mut content.frames, crossfade)
+                .map_err(|error| relabel(error, &label))?;
             let framed = frame_to_square(content.frames, spec.size, spec.framing)?;
             (framed.frames, framed.bar_rgb, None)
         }
@@ -798,6 +813,39 @@ fn prepare_slice(
         matte,
         duration_ms: content.duration_ms,
     })
+}
+
+/// The keyed cross-fade of A3.2 on a keyed clip's frames: the last `crossfade` frames blended
+/// toward frame 0 as straight RGBA, then padded again (D-7).
+///
+/// # Errors
+/// As [`crossfade_keyed_into_first`].
+pub fn keyed_crossfade(
+    mut frames: Vec<RgbaImage>,
+    crossfade: usize,
+    pad_px: u32,
+) -> Result<Vec<RgbaImage>, BakerError> {
+    crossfade_keyed_into_first(&mut frames, crossfade)?;
+    let count = frames.len();
+    for frame in &mut frames[count - crossfade.min(count)..] {
+        pad_frame(frame, pad_px);
+    }
+    Ok(frames)
+}
+
+/// Opaque pixels of `frames` per mille of all their pixels, rounded down: the coverage a keyed
+/// state's record holds (counted on the stored frames, A2.5).
+fn coverage_permille(frames: &[RgbaImage]) -> u32 {
+    let opaque: u64 = frames
+        .iter()
+        .flat_map(|frame| frame.pixels())
+        .map(|pixel| u64::from(pixel[3] == u8::MAX))
+        .sum();
+    let total: u64 = frames
+        .iter()
+        .map(|frame| u64::from(frame.width()) * u64::from(frame.height()))
+        .sum();
+    u32::try_from(opaque * u64::from(PER_MILLE) / total.max(1)).unwrap_or(u32::MAX)
 }
 
 /// Packs `frames` into the strip PNG and writes it and `meta` to their paths in `output_dir`.
@@ -960,6 +1008,9 @@ pub struct RepairedContent {
     pub duration_ms: Option<u32>,
     /// As [`RepairedClip::decode`].
     pub decode: DecodeRecord,
+    /// What the matte needs of the decode: its matrix's luma weights and its 4:2:0 chroma reach
+    /// at the kept frames' scale (plan 2026-11-30-unit-matte-v2, Amendment 3, A3.3).
+    pub inputs: KeyInputs,
 }
 
 /// [`decode_repaired_clip`] without the last step: the frames are not completed to squares.
@@ -967,6 +1018,40 @@ pub struct RepairedContent {
 /// # Errors
 /// As [`decode_repaired_clip`].
 pub fn decode_repaired_content(
+    ffmpeg_path: &Path,
+    video_path: &Path,
+    spec: FrameSpec,
+    budget: usize,
+    label: &str,
+    seam: Option<SeamRepair>,
+) -> Result<RepairedContent, BakerError> {
+    let mut content = decode_repaired_source(ffmpeg_path, video_path, spec, budget, label, seam)?;
+    let crossfade = content
+        .seam
+        .map_or(0, |seam| usize::from(seam.crossfade_frames));
+    crossfade_into_first(&mut content.frames, crossfade).map_err(|error| relabel(error, label))?;
+    Ok(content)
+}
+
+/// [`BakerError::ValidationFailed`] of a cross-fade, named after the clip.
+fn relabel(error: BakerError, label: &str) -> BakerError {
+    match error {
+        BakerError::ValidationFailed { reason, .. } => BakerError::ValidationFailed {
+            name: label.to_string(),
+            reason,
+        },
+        other => other,
+    }
+}
+
+/// [`decode_repaired_content`] before the cross-fade: the kept frames after loop sampling and
+/// the scale lock, which matte v2 keys (A3.2). The seam record still names the cross-fade the caller applies: on opaque
+/// frames ([`crossfade_into_first`]), or on keyed ones after the matte
+/// ([`crossfade_keyed_into_first`], plan 2026-11-30-unit-matte-v2, Amendment 3, A3.2).
+///
+/// # Errors
+/// As [`decode_repaired_content`], except the cross-fade's.
+pub fn decode_repaired_source(
     ffmpeg_path: &Path,
     video_path: &Path,
     spec: FrameSpec,
@@ -986,11 +1071,17 @@ pub fn decode_repaired_content(
         })?;
         let duration_ms =
             clip_duration_ms(decoded.output_frames, spec.fps, FrameSampling::Span, label)?;
+        let inputs = key_inputs(
+            (decoded.record.source, decoded.geometry),
+            &decoded.frames,
+            0,
+        );
         return Ok(RepairedContent {
             frames: decoded.frames,
             seam: None,
             duration_ms,
             decode: decoded.record,
+            inputs,
         });
     };
     let decoded = decode_clip(ffmpeg_path, video_path, request, |available| {
@@ -998,24 +1089,16 @@ pub fn decode_repaired_content(
     })?;
     let duration_ms =
         clip_duration_ms(decoded.output_frames, spec.fps, FrameSampling::Loop, label)?;
-    let kept = decoded.frames;
-    let (mut frames, scale_permille) = if seam.scale_lock {
-        let plan = plan_scale_lock(&kept, label)?;
-        let locked = apply_scale_lock(&kept, &plan);
-        let frames = locked.iter().map(downsample_half).collect();
+    let decode = (decoded.record.source, decoded.geometry);
+    let (frames, scale_permille) = if seam.scale_lock {
+        let plan = plan_scale_lock(&decoded.frames, label)?;
+        let locked = apply_scale_lock(&decoded.frames, &plan);
+        let frames: Vec<RgbaImage> = locked.iter().map(downsample_half).collect();
         (frames, plan.enlargement_permille())
     } else {
-        (kept, 0)
+        (decoded.frames, 0)
     };
-    crossfade_into_first(&mut frames, usize::from(seam.crossfade_frames)).map_err(|error| {
-        match error {
-            BakerError::ValidationFailed { reason, .. } => BakerError::ValidationFailed {
-                name: label.to_string(),
-                reason,
-            },
-            other => other,
-        }
-    })?;
+    let inputs = key_inputs(decode, &frames, scale_permille);
     Ok(RepairedContent {
         frames,
         seam: Some(SeamRecord {
@@ -1025,7 +1108,30 @@ pub fn decode_repaired_content(
         }),
         duration_ms,
         decode: decoded.record,
+        inputs,
     })
+}
+
+/// The matte's inputs of a decode whose kept frames are `frames` (after any downsampling),
+/// enlarged by `scale_permille` (A3.3). A still is read as RGB and gets BT.601's weights.
+fn key_inputs(
+    (source, decoded): (DecodedSource, DecodeGeometry),
+    frames: &[RgbaImage],
+    scale_permille: u32,
+) -> KeyInputs {
+    let matrix = match source {
+        DecodedSource::Yuv { matrix, .. } => matrix,
+        DecodedSource::Still => YuvMatrix::Bt601,
+    };
+    let (width, height) = frames
+        .first()
+        .map_or((decoded.width, decoded.height), RgbaImage::dimensions);
+    let geometry = DecodeGeometry {
+        width,
+        height,
+        ..decoded
+    };
+    KeyInputs::new(matrix, geometry, scale_permille)
 }
 
 /// The size of the decoded frames, or the square when there are none.
