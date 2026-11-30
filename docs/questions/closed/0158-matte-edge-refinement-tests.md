@@ -43,3 +43,8 @@ Recommendation: (a). The failures are edge cases of synthetic test images, and y
 
 ## Answer
 
+Owner, in chat, 2026-11-30: "q0158 turn on" — option (a).
+
+## Resolution
+
+The full edge refinement (WP-M2b under Amendments 2 and 3, branch `matte-wp-m2b`) is turned on. T-7, T-11, U-7 (b) and U-8's failing clauses become reported measurements (printed with their values), not hard checks, until the owner's `#FF00AA` videos exist; on the WP-M4 sheet of the real clips the owner judges the edges, and any real defect becomes a bug. Recorded as matte plan Amendment 5. The merge commit of `matte-wp-m2b` is listed in the plan's As built.
