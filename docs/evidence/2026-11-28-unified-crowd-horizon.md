@@ -597,3 +597,147 @@ at the pocket at tick 28), (3) `a_pocket_reachable_past_its_body_is_offered`, (4
 (5) `a_pocket_open_from_outside_is_offered` (its premises: clauses 1 and 3 fail, 2 holds), (7)
 `the_pocket_verdict_is_bit_identical_cached_and_uncached`, (8) `solver_is_unaffected_by_the_pocket_rule` (checksum
 pinned on `863cfd02`). Logs: `~/scratch/horizon-fix/wp15c/logs/red-*.log`.
+
+### 10.11 `WP20` items 1–3: Stage A, Stage B (HZ-A), Stage C (HZ-H), goldens (tree `a10ba577`)
+
+Verification agent; no code changed. `origin/main` was still `70a669e9` (merged in `204a1b63`), so no merge and no
+schema bump. Arms: **S** = `main` `70a669e9` built from source with `main`'s catalog (`Solver`); **H** = this tree
+(`Horizon`); **CS** = the H binary with its catalog set to `pipeline: Solver`. Scratch: `~/scratch/horizon-fix/wp20/`
+(`measure.sh`, `stageA.sh`, `stageBC.sh`, `b241.sh`, `directions.py`, `csS.py`, `out/{A,B,C}/`, `logs/`, `c0/`).
+The H binaries are byte-identical to `WP15c`'s measured build (`wp15c/bin/matchup_trace-C2`).
+
+**Stage A (development seeds: harness 1–1,000 with `--permute 7`, matrix 24 seeds, clashes 7 and 1–4).**
+
+| Item | Bar | Result | Verdict |
+|---|---|---|---|
+| CS = S (S-H7) | matrix and clashes byte-identical but for expectation flags | 1,464 rows: 0 differences outside `expectation_met` (which differs only in `36a`, the branch's restated expectation); both clashes byte-identical. Harness: CS = S in 11 families; `gap`, `corner` and `lanes` differ, as recorded since `WP16` (§10.7–§10.8: D-A3 is a `sim_map` route rule both pipelines read) | pass |
+| H harness, matrix, clashes | — | byte-identical to `WP15c`'s C2 in all 14 harness files, the 1,464 matrix rows and both clashes, so every `WP15c` row of §10.10 stands as measured there | — |
+| T1 | S's 95 % upper bound | holds in every family (`corridor` 0.00 / 0.00, `deep-queue` 0.00 / 0.00, `enemy-press` 0.25 / 0.07); `stutter` reads "fails" on both arms' own figures (49.77 / 49.51 against S 50.07 / 49.52), as in every earlier stage | pass |
+| Harness verdicts (`--aggregate`) | no T/K verdict from holds to fails | identical verdict set to `WP15c` | pass |
+| H-S1 / H-S2 / H-S3 | 0 / 0 / not above S | harness 0 / 0; matrix H-S1 432 (= S, battle 37a), H-S2 0 (S 4,257), H-S3 74.54 in 138 runs with the clashes (S 514.78 in 169); `enemy-press` 0.0185 per scene (S 14.65) | pass |
+| H-3 (`--permute 7`) | 0 | 0 non-identical scenes of 14,000 (13 families and the mirror) | pass |
+| H-7 (`stutter`) | 1,000 / 1,000 | 1,000 / 1,000 (lag ≤ 1, short 0, late 0) | pass |
+| T9 mirror | 0.5 in the interval | 30 / 37 / 933, 0.448 [0.335, 0.566] | pass |
+| F-1′ / F-2′ | below S | 26–29 and both clashes: F-2′ 4.1–6.6 % (S 13.3–46.7 %), F-1′ ratio ≤ 0.021 | pass |
+| Battles 31, 38a/38b | 0 time-outs; disjoint | 31: 16/8/0, 0 time-outs; 38a 24/24 zergling wins (7–10 left); 38b marines hold 4–8 with no zergling left on 24/24 | pass |
+| WP14 rows | restated bars | matrix byte-identical to H14e's on 26–29 (§10.3): 27 switches 190.5, engaged 0.177, strikes 17.6; 26 24/24; 28 24/24 (B-192) | pass |
+| WP15b / WP15c rows | §12.4, §13.8 | harness byte-identical to C2: `deep-queue` `fo_move_max` 0.145, in slot 3,658, give-ups 0; `corridor` 1,597; none completes nobody | pass |
+| WP16 (A3.6 rows) | byte-identical or traced | as above | pass |
+| WP18 guards | `horizon_guard_tests.rs` green | 4 / 4 pass (release, 652.7 s) | pass |
+| Misses | 0 of record | 0 of record, 4 over all seeds (16b ×2 as `main` restated, 40 seeds 7 and 13) | pass |
+| C-0 | ≥ 55 projected on all 11 rows | lowest 67.7 (`showcase_canyon`), table below | pass |
+
+**C-0, callgrind** (`Ir` of `ticks = 300` minus `ticks = 0` per row, one callgrind run each, S and H in one session;
+projected as P = Q(row) / I with §9.1's calibrated Q). This is the direct projection of §9.1; §10.9–§10.10 chained a
+`perf stat` ratio onto §9.1's P(H), which is why their figures are lower (for example 59.0 against 96.0 on the casters
+row).
+
+| Row | I(S) M/tick | I(H) M/tick | H/S | Q (G/s) | P(S) | P(H) |
+|---|---:|---:|---:|---:|---:|---:|
+| `64x64, 0` | 2.112 | 2.100 | 0.994 | 5.657 | 2678.1 | **2693.5** |
+| `64x64, 100` | 7.823 | 9.047 | 1.156 | 5.657 | 723.1 | **625.3** |
+| `64x64, 400` | 54.126 | 84.015 | 1.552 | 5.839 | 107.9 | **69.5** |
+| `128x128, 400` | 34.299 | 38.259 | 1.115 | 6.438 | 187.7 | **168.3** |
+| `256x256, 0` | 33.554 | 33.360 | 0.994 | 5.657 | 168.6 | **169.6** |
+| `showcase_canyon, 400` | 80.715 | 97.568 | 1.209 | 6.606 | 81.8 | **67.7** |
+| `67 casters, 400` | 28.238 | 58.945 | 2.087 | 5.657 | 200.3 | **96.0** |
+| `hangar, 200` | 14.870 | 16.822 | 1.131 | 5.792 | 389.5 | **344.3** |
+| `spawner, 200` | 14.521 | 17.964 | 1.237 | 5.657 | 389.6 | **314.9** |
+| `razed, 100` | 44.754 | 16.043 | 0.358 | 5.657 | 126.4 | **352.6** |
+| `salvo, 80+160` | 13.846 | 19.868 | 1.435 | 5.657 | 408.6 | **284.7** |
+
+**B-241 meters, development** (showcase and `showcase_effects`, seeds `default` and 1–8, 3,000 ticks; crowd scenes
+1–8; CS → H): longest held cutting walk leg 122 → 151 on the showcases (legs over 19 ticks 27 → 27), 114 → 89 in the
+crowd scenes (legs over 19: 370 → 457); `showcase` nine-seed whole map M-1 / M-2 / M-3 / M-4 3,844 / 10,535 / 259 /
+3,307.5 → 783 / 4,091 / 9 / 414.0; ramp W channel 333 → 504 / 1,282 → 1,008 / 9 → 9 / 234.4 → 279.0; H-W1 deepest
+2.1 × 10⁻⁶ → 9.4 × 10⁻¹⁰. The showcase battle: CS player 1 wins 6, 3 in progress; H player 0 wins 5, 4 in progress
+(the flip §11.3.2 recorded). These are the development directions for the B-241 rows below.
+
+**Goldens.** `golden_replay_tests` (4 tests) green unchanged on native debug and release and `wasm32-wasip1` debug
+and release (`wasmtime` runner); `cargo check -p sim_types -p sim_map -p sim_core --target wasm32-unknown-unknown`
+green. Not re-recorded.
+
+**B-269 traced (development seed `enemy-press` 311; scratch tracer `wp20/b269_trace.rs`, instrumentation diff
+`wp20/b269-instrumentation.diff`, never committed).** Scene `stance=idle; e=7; R=0.5; k=35; r=0.625; range=0.75;
+v=0.1`. The pair is two live defenders, 3 and 6. The defenders are unarmed and idle. Each hit gives one a flee `Move`
+5 units away from its attacker (`flee_from_attacker`). Between ticks 150 and 400 the advancing column herds all seven
+from x = 30 to the map's east edge, x = 47.5 (48 − R).
+
+From tick 823, defender 3 flees north along that edge (target (47.5, 30.78)). Defender 6 stands idle on the same
+column at (47.5, 28.175). It is boxed in by the edge to the east, defender 5 to the west (already overlapping 0.16)
+and attacker 37 to the north-west (1.136 apart against 1.125).
+
+Each tick has two steps:
+1. Phase 5's committed walk (`place_committed`, bounded only against enemies) carries 3 its full step of about 0.15
+   into 6.
+2. The relaxation gives idle 6 98 % of the separation (`SOLVER_IDLE_YIELDER_SHARE`). 6's planned step, about
+   (0.12, 0.08), points mostly into the edge. The terrain probe slides it along the edge, so it is not "refused",
+   but 6 ends every iteration at its start position. 6 is never flagged held: terrain, enemy and pin are all false.
+   So A-2's share transfer never hands the separation back to 3. On the iterations where 3's own small lateral step
+   is refused by the edge, 3 is the one flagged held, and the pair goes 0/100, giving everything to 6 again.
+
+The relaxation therefore recovers about 0.02–0.04 of each 0.15 step. The overlap grows 0.21 → 0.35 → 0.50 → 0.65 →
+0.73 → 0.80 → 0.94 between ticks 823 and 832, when 3 stalls 0.06 from 6's centre. At tick 837 6 is hit and flees.
+As a moving pair, the overlap is resolved in one tick, and 3 is thrown back 0.952.
+
+The next-worst `enemy-press` scenes (632, 929, 372; 0.47–0.50) are the same picture: fleeing defenders on the
+x = 47.5 edge column, one walking along it into, or head-on against, a friend that cannot leave the column. `Solver`
+reaches 0.999 the same way at the map corner (47.5, 47.5). Under H, 13 scenes exceed 0.3, against S's 276.
+
+`WP15b` did not create the mechanism: it changed which attackers hit which defenders in this chaotic scene, and so the
+flee paths. The attackers' convergence (§13.2.3) matters only through that.
+
+A fix would be one of two rules, both left to a plan:
+- bound the committed walk against an idle friend that cannot yield;
+- judge "held" on a yielder's applied displacement, not on whether terrain refused its attempt.
+
+B-269 stays open.
+
+**Stage B (HZ-A) and Stage C (HZ-H), each played once, arms S and H; no code or tuning between or after.** Harness
+600,001–601,000 / 9,400,001–9,401,000 (13 families and the mirror); matrix `--seed 192..215` / `--seed 216..239`
+(1,464 runs each); clashes 301–305 / 401–405; showcases 1,073–1,096 / 1,097–1,120; crowd 1,121–1,128 / 1,129–1,136.
+None of Amendment 6's Stage B/C sets, HA–HF, HC or 500,001–500,016 was played.
+
+| Row (development direction) | A: S / H | B: S / H | C: S / H | Agrees? |
+|---|---|---|---|---|
+| H-S1 / H-S2 / H-S3 harness | 0 / 0 / H ≪ S | 0 / 0; `enemy-press` 14.23 / 0.0225 | 0 / 0; 12.87 / 0.0263 | yes |
+| Matrix H-S1 / H-S2 / H-S3 | 432 / 432; 4,257 / 0; 514.8 / 74.5 | 432 / 432; 4,318 / 0; 476.2 / 74.8 | 432 / 432; 4,131 / 0; 374.2 / 60.2 | yes |
+| F-2′ 26–29, clashes | H 4–7 % ≪ S 13–47 % | H 4.2–6.8 % (max 10.6 %), S 12.9–45.9 % | H 4.2–7.4 % (max 12.7 %), S 13.4–48.6 % | yes |
+| T1 every family | holds | holds (`corridor`, `deep-queue` 0.00 / 0.00) | holds | yes |
+| Harness verdict set | as `WP15c` | **`deep-queue` T7 holds → fails** | **`corner` T4 holds → fails**; `hold-line` T7 fails → holds | **no** |
+| `deep-queue` `fo_move_max` ≤ S's, ≤ 0.190 | 0.190 / 0.145 | **0.190 / 0.194** (seed 600,126, `w=6; ranks=12; files=6; R=0.25; r=0.375`) | 0.190 / 0.146 | **no in B** |
+| H-7 `stutter` | 1,000 / 1,000 | 1,000 / **999** (600,852) | 1,000 / **998** (9,400,415; 9,400,513); all three `a=6; r=0.375; R=4; v=0.1875; m=8`, lag 3, short 1 | **no** |
+| `corner` give-ups | 0 / 0 | 3 / 0 | 12 / **2** (9,400,517, `w=3; r=1; n=14`; 2 deadlocks) | **no in C** |
+| `corridor` in slot ≥ S's lower bound | 1,636 / 1,597 (≥ 1,572) | 1,684 / 1,639 (≥ 1,614) | 1,717 / 1,661 | yes |
+| `deep-queue` in slot above S | 3,525 / 3,658 | 3,439 / 3,578 | 3,552 / 3,646 | yes |
+| `deep-queue` / `corridor` give-ups, none-complete | H 0 / 4, 0 | H 0 / 2, 0 | H 0 / 2, 0 | yes |
+| Known answers H ≥ S (`hold-line`, `enemy-press`, `deep-queue`, `wedge`, `lanes`, `surround-moving`) | yes | yes | yes | yes |
+| `enemy-press` completions (no bar; H within S's 95 % interval) | 282 [179–398] / 257 | 282 [172–410] / 301 | 292 [171–424] / **156** | **no in C** |
+| H-S2 battles 26–29 0, B-192 (28 24/24), 26 24/24, 27 red, 29 blue, 36a, 38a | as stated | identical | identical | yes |
+| Misses (H) | 4 | 5 (16b ×2, 39b, 40 ×2) | 5 (16b ×3, 40 ×2) | yes |
+| Battle 31 winner (blue majority, fewer than S) | 20/4/0 / 16/8/0 | 18/6/0 / **11/13/0** | 15/9/0 / **12/12/0** | majority crosses |
+| Battle 33 winner (blue majority, fewer than S) | 24/0/0 / 15/8/1 | 24/0/0 / **5/16/3** | 24/0/0 / **10/11/3** | majority crosses |
+| H unresolved where S resolves | 21 (21 ×10, 38b ×7, 32 ×3, 33 ×1) | 22 (38b ×10, 21 ×7, 33 ×3, 32 ×2) | 19 (21 ×9, 38b ×4, 33 ×3, 32 ×2, 35 ×1) | same battles |
+| B-241 showcase longest held leg / legs > 19 | CS 122 / 27 → H 151 / 27 | 122 / 72 → 151 / 72 (48 runs) | 122 / 72 → 151 / 72 | yes |
+| B-241 crowd longest / legs > 19 | 114 / 370 → 89 / 457 | 128 / 393 → 84 / 448 | 110 / 383 → 93 / 491 | yes |
+| `showcase` nine-seed whole map M-1 / M-3 / M-4 | 3,844 / 259 / 3,307 → 783 / 9 / 414 | 4,050 / 227 / 3,119 → 785 / 9 / 422 | 3,725 / 261 / 2,993 → 783 / 9 / 418 | yes |
+| Beyond-noise "worse" regions (24 seeds) | ramp W (both), `showcase_effects` ramp E, central, whole-map M-1 | identical set | identical set | yes |
+| H-W1 deepest | 2.1 × 10⁻⁶ → 9.4 × 10⁻¹⁰ | identical | identical | yes |
+| Showcase battle | CS player 1 wins 6/9 → H player 0 wins 5/9 | CS p1 15, p0 4 → H p0 14, 10 in progress | CS p1 12, p0 7 → H p0 15, 9 in progress | yes (the recorded flip) |
+
+**Behaviour checks of the winner flips (battles 31 and 33, per-seed means, S → H).** Battle 33, Stage B: zealots'
+engaged unit-ticks 741 → 1,300, marines' 5,206 → 4,785, marine shots 351 → 320, stall give-ups 0 → 0, blue
+reversals 6.6 → 0, standing-able ticks 0 → 0; Stage C the same (742 → 1,269; 332 shots; 3 time-outs). The zealots reach
+the marines more often under `Horizon`; no unit stalls or turns back. Battle 31, Stage B: marauders' engaged
+unit-ticks 3,429 → 2,999, stalkers' 3,135 → 3,354, give-ups 0.6 → 0.2, reversals 11 → 0, 0 time-outs; Stage C 3,348 →
+2,937, 0 time-outs. The shift has the development direction's sign in both battles and crosses the majority on the
+held-out seeds; no broken behaviour is seen in these figures. Amendment 6 recorded 31 at 11/13 on its own Stage C.
+
+**S-H6.** Stage B and Stage C contradict development directions on three harness rows:
+- `stutter` H-7: 999 and 998 of 1,000, one parameter set;
+- `deep-queue` `fo_move_max` in Stage B: 0.194, above `Solver`'s 0.190, so T7 fails;
+- `corner` give-ups in Stage C: 2, so T4 fails.
+
+On the battles, 31 and 33 cross the majority in the development direction. `enemy-press` completions fall below S's
+interval in Stage C. The stop applies: no merge before the orchestrator decides. Under the plan, held-out seeds are not
+traced.
