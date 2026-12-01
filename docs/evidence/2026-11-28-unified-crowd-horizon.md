@@ -798,3 +798,54 @@ to it unchanged.
   four-rule prototype's canyon row was 121.888 and 119.083 with the speed-up (2.8 M a tick saved): over 300 ticks
   the line-level callgrind (`prof/ann.txt`) charged 856 M instructions to the `SolverBody` copies and 561 M to the
   dead-band divisions of uncached pairs, two thirds of them pairs then rejected.
+
+### 10.13 Stage A′ (tree `87469784`; plan §14.13 step 2, §14.18)
+
+Verification agent; no code changed. `origin/main` is still `196c5efa` (merged in `bd532878`). Development seeds
+and XD only. None of HZ-B2, HZ-C2, HZ-A, HZ-H, HA–HF, Amendment 6's sets or 500,001–500,016 was played.
+
+- **Arms.**
+  - **H** is this tree's binaries, rebuilt from `87469784`, with its catalog.
+  - **CS** is the same binaries with `pipeline: Solver`.
+  - **S** is `WP20`'s outputs from the `main` `70a669e9` binaries; `main`'s crates are unchanged since.
+- **No figure of `WP21` is reused.** The rebuilt tools' `.text` equals `WP21`'s F build. The files still differ in
+  194 bytes (build id, and panic line numbers after the comment reflow of `87469784`), so they are not
+  byte-identical, and every row below was re-run.
+- **Scratch:** `~/scratch/horizon-fix/stageA2/` (`measure.sh`, `b241.sh`, `c0/run.sh`, `rows.py`, `cmpall.sh`,
+  `logs/`, `out/{H,CS}/`).
+
+| Row (plan §14.11, `WP20` Stage A) | Bar | Result | Verdict |
+|---|---|---|---|
+| Identity with `WP21`'s F | — | every H output byte-identical to F: 14 harness, 14 permutation, matrix (1,464), both clashes, XD ×4, XD `corner` `w=3; r=1`, B-241 meters (181 data files), `--aggregate` report | — |
+| CS = S (S-H7) | byte-identical but for expectation flags | matrix 0 differences outside `expectation_met` (only `36a`); both clashes identical; harness 11 families identical, `gap` / `corner` / `lanes` differ as recorded since `WP16` (D-A3); every CS file equals `WP20`'s CS | pass |
+| `stutter` H-7 | 1,000; XD 10,000 | 1,000 / 1,000; 10,000 / 10,000 | pass |
+| `deep-queue` `fo_move_max` | ≤ 0.19038; XD > 0.145 ≤ 9 | development worst 0.135 (seed 412); XD worst 0.14687 (7,004,056), above 0.145: 1, above 0.19038: 0 | pass |
+| `corner` give-ups / deadlocks | 0 / 0 (XD `w=3; r=1` ruled H ≤ S) | development 0 / 0; XD 0 / 0; XD `w=3; r=1` 2 in 2 scenes (7,010,061; 7,013,232), 2 deadlocked units; S 264 in 112; H 2 in the same 2 scenes | pass under the ruling (B-272 open) |
+| B-269 | 4 scenes (ruling); 311 / 632 / 929 / 372 ≤ 0.3 | 4 scenes (59, 146, 472, 874; worst 0.529; H 13); 0.251 / 0.040 / 0.189 / 0.049 | pass under the ruling |
+| Harness verdicts (`--aggregate`, S / H / tree) | no verdict from holds to fails | 81 of 81 verdicts identical to H; `hold-line` T7 "fails" as under H; T1 holds in every family (`stutter` "fails" on both arms, as always) | pass |
+| `enemy-press` development | inside H's 95 % interval | completions 252 [166, 364], give-ups 3,186, answers 513 = | pass |
+| `enemy-press` XD | completions against H's 2,352 [2,051, 2,691] | 2,347; give-ups 29,274; answers 5,257; worst 0.598; scenes above 0.3: 47 (H 152) | pass |
+| H-3 (`--permute 7`) | 0 | 0 non-identical scenes of 14,000 | pass |
+| H-S1 / H-S2 | harness 0 / 0; matrix S's | harness 0 / 0; matrix H-S1 432 (= S, `37a`), H-S2 0 | pass |
+| `WP15b` / `WP15c` | §12.4, §13.8 | `deep-queue` in slot 3,658, give-ups 0, none-complete 0; `corridor` in slot 1,597, give-ups 4, `rev_amp` 0, none-complete 0 | pass |
+| `WP14`, battles | restated bars | matrix byte-identical to `WP20`'s H (§10.11): 26 24/0/0, 27 0/24/0, 28 24/0/0 (B-192), 29 24/0/0, 31 16/8/0 (0 time-outs), 33 15/8/1, 38a 24/0/0, 38b 0/0/24; misses of record 0 (4 over all seeds) | pass |
+| `WP18` guards (incl. battle-27 floors and switch caps) | 4 / 4 | 4 / 4 pass (release, 472.5 s) | pass |
+| B-241 meters (development) | not worse than `WP20` | byte-identical to `WP20`'s H in every data file (only the `wrote <path>` line of `stdout.txt` differs) | pass |
+| C-0 (callgrind) | ≥ 55 on all 11 rows | table below; lowest 55.7 (`showcase_canyon`) | pass |
+| Goldens | green on four builds | `golden_replay_tests` 4 / 4 on native debug and release and `wasm32-wasip1` debug and release (`wasmtime`); `wasm32-unknown-unknown` check green; not re-recorded | pass |
+| Release bench (charter §3.1) | ≥ 25 ticks/s per row | table below; lowest 53 (`showcase_canyon`) | pass |
+
+**C-0** (`Ir(300) − Ir(0)`, M per tick, `WP21`'s F → this tree; P = Q / I with §10.11's Q): `64x64, 0` 2.100 → 2.100
+(2,693.5); `64x64, 100` 9.007 → 9.008 (628.0); `64x64, 400` 82.697 → 82.698 (70.6); `128x128, 400` 38.187 → 38.190
+(168.6); `256x256, 0` 33.360 → 33.360 (169.6); `showcase_canyon, 400` 118.538 → 118.540 (**55.7**); `67 casters, 400`
+58.209 → 58.211 (97.2); `hangar, 200` 16.632 (348.3); `spawner, 200` 17.759 (318.5); `razed, 100` 15.939 (354.9);
+`salvo, 80+160` 19.714 (287.0).
+
+**Release throughput, native** (`cargo bench -p sim_core --bench throughput`, median of 3; another user's builds kept
+the 1-min load at 9.2–10.4 on 16 cores): `64x64, 0` 3,092; `64x64, 100` 701; `64x64, 400` 71; `128x128, 400` 162;
+`256x256, 0` 189; `showcase_canyon, 400` 53; `67 casters, 400` 92; `hangar, 200` 331; `spawner, 200` 313;
+`razed, 100` 363; `salvo, 80+160` 281. Every row ≥ 25.
+
+**B-272's development rate, for the final check (orchestrator ruling, plan §14.17):** 2 give-up scenes of 3,358
+XD `corner` `w=3; r=1` scenes. That is 0.596 per 1,000, 95 % Clopper–Pearson [0.072, 2.150]. In HZ-B2 and HZ-C2 the
+`corner` give-ups row is judged as H ≤ S, with H's rate not above 2.150 per 1,000 scenes.
