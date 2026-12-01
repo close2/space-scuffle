@@ -1983,3 +1983,40 @@ A rule by mechanism exists and its prototype meets every row on development seed
   hold.
 - **Records.** `DESIGN.md` §4: B-268 fixed; B-266 fixed (its last row, `deep-queue` `fo_move_max`, is met); B-269
   stays open for `WP20`; the M3/M3b deviation restated with `WP15c`'s figures.
+
+### 13.13 As built: `WP20` items 1–3 (2026-12-01, verification agent)
+
+- **Tree.** `a10ba577` (code identical to `WP15c` `ab64f8c2`); `origin/main` still `70a669e9`, so no merge and no
+  schema bump. No code changed. Figures: evidence §10.11; scratch `~/scratch/horizon-fix/wp20/`.
+- **Orchestrator decisions, recorded.**
+  1. §13.12 decision 2 is accepted: only a settled friend's own disc shadow seals a pocket; melee packing chords do not.
+  2. §11.6 `WP17` item 5 (`engaged_ally_assist_goal`) is kept as a recorded deviation that allows more, as `WP17`
+     recorded (`DESIGN.md` §4).
+- **Stage A: every item passes.**
+  - CS = S on the 1,464 matrix rows (expectation flags aside) and both clashes.
+  - The H build is byte-identical to `WP15c`'s on the harness, the matrix and the clashes.
+  - T1 holds in every family; the harness verdicts are unchanged.
+  - H-S1 / H-S2 / H-S3, H-3 (0 of 14,000), H-7 (1,000 / 1,000), T9, F-1′/F-2′, battles 31 and 38a/38b: all pass.
+  - The `WP14`, `WP15b`, `WP15c` and `WP16` rows hold, and `WP18`'s four guards pass.
+  - Misses of record: 0.
+  - C-0 by direct callgrind projection: lowest 67.7 ticks/s, on `showcase_canyon`.
+- **B-269 traced** (evidence §10.11). Fleeing unarmed defenders are herded onto the map edge. A defender walking along
+  the edge column is carried by Phase 5's committed walk into an idle friend that the edge, a friend and an enemy box
+  in. The relaxation gives that friend 98–100 % of the separation, and the friend cannot move. It is never flagged
+  held, so A-2 never returns the share to the walker. The overlap reaches 0.94 and is released in one 0.95 jump when
+  the friend flees.
+  - Fix direction, for a plan: bound the committed walk against an idle friend that cannot yield, or judge "held" on
+    the yielder's applied displacement.
+  - B-269 stays open; no code changed.
+- **Stage B and Stage C, played once each: S-H6 fires.** Three harness rows contradict a development direction:
+  - `stutter` H-7: 999 and 998 of 1,000, all at `a=6; r=0.375; R=4; v=0.1875; m=8`, lag 3, short 1; `Solver` 1,000
+    in both;
+  - `deep-queue` `fo_move_max` in Stage B: 0.194 against `Solver`'s 0.190 and §13.8's bar, so T7 fails;
+  - `corner` in Stage C: 2 give-ups and 2 deadlocks in one scene, so T4 fails.
+
+  Battles 31 (B 11/13, C 12/12) and 33 (B 5/16/3, C 10/11/3) cross the majority in the development direction. The
+  behaviour checks show no stall or turn-back; the zealots, and the stalkers, engage more. `enemy-press` completions
+  in Stage C (156) fall below `Solver`'s 95 % interval [171, 424]; the family has no bar. Every other row agrees with
+  development, including all B-241 meters and the showcase flip. Per S-H6 the branch does not merge until the
+  orchestrator decides. Under §11.7, the held-out scenes are not traced.
+- **Goldens:** unchanged on the four builds; `wasm32-unknown-unknown` check green.
