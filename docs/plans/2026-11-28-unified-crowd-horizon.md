@@ -1617,3 +1617,40 @@ recorded as the minor deviation above). WP20's Stage A then re-measures every fa
 **Not filed.** The cause of B-266 is located (M1), a fix by mechanism exists and reaches both completion bars on
 development seeds, so the owner question drafted in §11.14 is moot. If `WP15b` stops under S-H8, the orchestrator files
 Q0161 as drafted, default (a) (ship with B-266 open), with this section's figures as background.
+
+### 12.8 As built: `WP15b` (2026-12-01, implementation agent)
+
+- **Step 0, merge (`204a1b63`).** `main` `70a669e9` (WP-K) merged; one code conflict in `propose_step`, resolved so
+  that `Solver` reads exactly `main`'s rule (`known_leg_permits`) and `Horizon` keeps its one-leg `probe_permits`
+  disjunct. `Solver` matrix and clashes equal `main`'s (CS = S, outcome columns), the branch's `Solver` harness and
+  everything under `Horizon` are byte-identical to before the merge, goldens unchanged (evidence §10.8).
+- **Built (`29f37265`).** `movement/frontier/terrain.rs` holds `D-H7f`: rule 1 (`RingTerrain::append_blocked_arcs`,
+  bisection to one binary unit between the 24 samples; `FRONTIER_TERRAIN_SAMPLE_HALF` deleted), rule 2
+  (`locate_bearing_arc` and `carve_free_arc`; carved arcs cached per ring-cache slot and tick in
+  `frontier_ring_carves`), rule 3 (`terrain_alone_closes`, applied by `chase_when_terrain_closes`: a stand whose ring the
+  terrain intervals alone close becomes a straight chase, kept as a non-open standby so spill-over still applies). Rule
+  3 is read as "terrain alone closes the ring", which covers both cases of §12.2's parenthesis; a stand on a ring that
+  terrain leaves open stays a stand. `D-H7g` is `friend_unyielding_ahead` in the pursuit stall check, under `Horizon`
+  only. No constant added or retuned.
+- **Decision recorded.** Rule 2 brackets each side by stepping one pitch (2,730 units) at a time from the bearing, as
+  §12.2 says; a reused cached arc equals the one a pursuer would locate whenever the predicate changes once between its
+  bearing and each end (bisection's own precondition), and the bit-identity test checks it on a carving column.
+- **Acceptance (§12.4), development seeds only** (table in evidence §10.9). Met: both completion bars, give-ups, T1
+  with 0 reversals, no scene completing nobody, known answers, stuck-with-room once M3/M3b are excluded (every scene
+  listed and classed: `corridor` 8 M3 and 7 M3b scenes, `deep-queue` 19 M3b scenes, none of a new class), every other
+  family's T verdicts (only `arc` T4 moves, from fails to holds), WP14's guards, B-192, CS = S, misses of record 0,
+  C-0 (lowest 58.9 ticks/s, the casters row), goldens on four builds. W is byte-identical to the prototype P3 in all 13
+  families and to H on the matrix and the clashes, so S-H10 has nothing to trace.
+- **Not met: `deep-queue` `fo_move_max`** 0.244 against `Solver`'s 0.190, in seed 655 alone. Traced (evidence §10.9):
+  every queued pursuer is given the same one-body corner pocket, which a settled in-band unit seals, and the column
+  compresses against the wall. That is a new mechanism (slot reachability or capacity), filed as **B-268**, not fixed
+  here: no rule of §12.2 addresses it and a fix needs its own plan. B-266 therefore stays open on this one row
+  (`DESIGN.md` §4).
+- **Two strict readings for the orchestrator.** (1) `deep-queue`'s raw stuck-with-room figure, 30,407, is 18 above
+  `Solver`'s upper bound, and `D-H7g` raised it from P1's 25,384; S-H9 read on the raw figure would revert `D-H7g`
+  (and put `deep-queue` give-ups at 191 > 187 and `corridor`'s at 209 > 29), read like §12.4's row (M3/M3b excluded) it
+  does not fire. This build applies §12.4's reading. (2) `enemy-press` completes 257 attackers against H's 259 (470
+  scenes move, give-ups 3,500 → 3,141, answers and T1 unchanged); the family has no completion bar.
+- **Stop rules.** S-H8 not fired (both completion bars met, `corridor` 0 reversals), so Q0161 stays unfiled; S-H9 as
+  above; S-H10 nothing moved; S-H2 and S-H7 hold.
+- **Records.** `DESIGN.md` §4: B-266 updated, B-268 added, M3 recorded as a minor deviation of `Horizon` with M3b.
