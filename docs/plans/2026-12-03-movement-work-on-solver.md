@@ -40,10 +40,10 @@ waited for the `Gated` file freeze. B-247 turns out to need no movement file at 
 | [Q0124](../questions/closed/0124-new-movement-cost-budget.md) (a): at least 50 ticks/s on every benchmark | Standing | §4.7 |
 | Owner, 2026-11-20: no fitting to the test set; simpler deviations allowed; survey first | Standing | §3, §4.1 |
 | Owner, 2026-11-29: allies nudge attackers only within their band; Hold Position never moves; enemies never push | Standing; `Solver` breaks the first and third today (B-225, B-193) | §4.2 |
-| [Q0148](../questions/open/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the zig-zag guards split? | **Filed here**; default (b) | WP-W2, WP-W3 |
+| [Q0148](../questions/closed/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the zig-zag guards split? | **Filed here**; default (b) | WP-W2, WP-W3 |
 | [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix | **Filed here**; default (b) | WP-C1 |
 | [Q0150](../questions/open/0150-remove-latent-gated-pipeline.md): delete the latent `Gated` pipeline? | **Filed here**; default (b) | §4.3 |
-| [Q0154](../questions/open/0154-corner-fix-and-an-uninvolved-dodge.md): may an own-step dodge of a unit neither WP-W2 rule touched be judged over the 1,000 scenes? | **Filed in Amendment 3**; default (b) | WP-W2 |
+| [Q0154](../questions/closed/0154-corner-fix-and-an-uninvolved-dodge.md): may an own-step dodge of a unit neither WP-W2 rule touched be judged over the 1,000 scenes? | **Filed in Amendment 3**; default (b) | WP-W2 |
 | [Q0155](../questions/closed/0155-enemies-push-under-solver.md): enemies push under `Solver` (B-193); keep working at "not worse" or plan a solver fix? | **Filed in Amendment 5**; default (a) | §4.2, H-S3 |
 | [Q0160](../questions/closed/0160-held-leg-rule-after-its-second-stop.md): may the held-leg work continue past G-4 as WP-W2b, with re-routed units' zig-zags judged by their term? | **Filed in Amendment 9**; default (b) | WP-W2, WP-W2b |
 
@@ -745,7 +745,7 @@ branch is B-252.
 
 ### 10.2 Questions filed
 
-- [Q0148](../questions/open/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the
+- [Q0148](../questions/closed/0148-wall-clearance-wp2-on-solver.md): may WP-W2 merge with mixed figures and the
   zig-zag guards split by cause? Default (b): the original rules.
 - [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md): B-209 without the crowd fix. Default (b):
   re-measure, merge only if clean.
