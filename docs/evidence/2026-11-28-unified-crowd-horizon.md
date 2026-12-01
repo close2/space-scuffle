@@ -741,3 +741,31 @@ held-out seeds; no broken behaviour is seen in these figures. Amendment 6 record
 On the battles, 31 and 33 cross the majority in the development direction. `enemy-press` completions fall below S's
 interval in Stage C. The stop applies: no merge before the orchestrator decides. Under the plan, held-out seeds are not
 traced.
+
+### 10.12 Amendment 10 planning: `WP20`'s held-out rows reproduced on development seeds (tree `7037d534`)
+
+Planning agent; no code committed. Plan §14 holds the mechanisms, rules and acceptance; this section records where
+the figures come from. Scratch: `~/scratch/horizon-fix/wp21/` (`proto.diff` with every switch and tracer,
+`proto-clean.diff`, `out/dev/<arm>/`, `out/XD/<arm>/`, `out/XDc/`, `c0/`, `agg-P4.txt`). Held-out scenes (HZ-A, HZ-H)
+were not traced or replayed.
+
+**Extended development set XD** (harness 7,000,001–7,100,000; plan §14.2), arms S (`main` `70a669e9`, `Solver`) and H
+(`WP15c`):
+
+| Family (10,000 scenes, 7,000,001–7,010,000) | S | H |
+|---|---|---|
+| `stutter` H-7 failures | 0 | 2 (7,003,623; 7,007,149; `a=6; r=0.375; R=4; v=0.1875; m=8`) |
+| `deep-queue` `fo_move_max` max; scenes > 0.190; > 0.145 | 0.19038; 2; 31 | 0.19420; 2 (7,002,909; 7,003,257); 9 |
+| `corner` give-ups (scenes) | 30 (13) | 0 |
+| `corner` `w=3; r=1` scenes of 7,010,001–7,100,000 (3,358): give-ups (scenes) | 264 (112) | 2 (7,010,061; 7,013,232) |
+| `enemy-press` completions; per-1,000 blocks | 3,421; 267–430 | 2,352; 174–295 |
+
+**Prototypes** (development 1–1,000, all families and the mirror; per-switch matrices and clashes; plan §14.9):
+
+- P4 (`D-H7i` + `D-H7j` + `D-H7k` + `D-H7l`): the harness verdicts change only in `hold-line` T7, which goes from
+  fails to holds.
+- The matrix moves in 86 runs, all from `D-H7k`. Misses of record stay 0.
+- XD `stutter` under P4: 0 of 10,000 fail.
+
+**Cost** (callgrind, clean build `proto-clean.diff`): every row ≥ 55 projected except `showcase_canyon`, at 54.2
+(H 67.7). The whole rise is `D-H7j`; with it off the row reads 67.8.
