@@ -969,6 +969,39 @@ impl SimWorld {
         (radial != SimVec2::ZERO).then_some(radial)
     }
 
+    /// Rule `D-H7i` (plan `2026-11-28-unified-crowd-horizon` §14.3, B-270, mechanism M5): under
+    /// `MovementPipeline::Horizon`, whether `actor` received a fresh non-attack order this tick
+    /// (its non-queued order was replaced by a player command, so it is in
+    /// `fresh_command_ids`, and its front order is neither `AttackTarget` nor `AttackMove`), so
+    /// the tick-start steering snapshot does not anchor it through [`Self::engaged`].
+    ///
+    /// Why it is right in general: in `StarCraft` II a move order interrupts the attack at
+    /// once (stutter-stepping exists because a moving order cancels the backswing and the unit
+    /// walks on the next game tick), so a unit given one is walking away, not a fighter holding
+    /// ground. Read as anchored, it is a wall to every friend beside it on the first tick of any
+    /// group order given mid-fight (a stutter-step, a retreat, the move-back of a firing line),
+    /// and two such walls can close every bearing a walker has. The snapshot describes the
+    /// order in force this tick, as `cast_moving_ally_shadow` already does for the same friend's
+    /// velocity. Hold Position, immobile and unpushable units still anchor through
+    /// `cannot_be_pushed`, and an attack order keeps the anchor, so allies still nudge an
+    /// attacking unit only within its band. `Solver` is unchanged (S-H7).
+    fn walks_off_this_tick(&self, actor: &Entity) -> bool {
+        self.catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_horizon()
+            && !matches!(
+                actor.order_queue.front(),
+                Some(UnitOrder::AttackTarget { .. } | UnitOrder::AttackMove { .. })
+            )
+            && self
+                .movement
+                .fresh_command_ids
+                .binary_search(&actor.id)
+                .is_ok()
+    }
+
     fn obstacle_of(&self, entry: MotionEntry, actor: &Entity) -> SteeringObstacle {
         let idle = matches!(actor.order_queue.front(), None | Some(UnitOrder::Idle));
         SteeringObstacle {
@@ -978,7 +1011,8 @@ impl SimWorld {
             velocity: actor.velocity,
             owner: actor.owner,
             push_priority: entry.push_priority,
-            anchored: actor.cannot_be_pushed() || self.engaged(entry, actor),
+            anchored: actor.cannot_be_pushed()
+                || (self.engaged(entry, actor) && !self.walks_off_this_tick(actor)),
             idle: actor.stands_idle(),
             settled_on: actor.movement.arrived_at.filter(|_| idle),
             resting_on: self.resting_on(actor),
@@ -4447,6 +4481,101 @@ mod tests {
             found, b265,
             "fresh routes refused by the route check other than B-267's: {refused:?}"
         );
+        Ok(())
+    }
+
+    /// A flat 32 × 32 world with an armed ground attacker of player 0 touching a player 1 unit
+    /// it is swinging at (its current target, in its backswing, so in band of a live target:
+    /// `engaged`), its order replaced this tick by `order` (`fresh_command_ids` holds it);
+    /// returns whether the tick's steering snapshot marks the attacker `anchored`. Plan
+    /// `2026-11-28-unified-crowd-horizon` §14.3, `D-H7i`.
+    fn anchored_after_a_fresh(
+        order: impl FnOnce(sim_types::EntityId) -> sim_types::UnitOrder,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        use crate::entity::WeaponPhase;
+        use sim_types::{MoverType, PlayerId};
+        let map = sim_map::GameMap::new(
+            32,
+            32,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
+        )?;
+        let mut world = crate::test_support::world(map, 0x0D71);
+        assert!(world
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_horizon());
+        let kind = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.mover_type == MoverType::Ground
+                    && a.max_speed > SimScalar::ZERO
+                    && a.weapon_against(MoverType::Ground, None).is_some()
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("an armed ground archetype")?;
+        let radius = world.catalog.get(kind)?.collision_radius;
+        let at = |x: SimScalar| SimVec2::new(x, SimScalar::from_num(16.0));
+        let west = SimScalar::from_num(15.0);
+        let attacker = world.spawn_unit(kind, PlayerId(0), at(west))?;
+        let target = world.spawn_unit(kind, PlayerId(1), at(west + radius + radius))?;
+        let order = order(target);
+        let actor = world
+            .entities
+            .get_mut(&attacker)
+            .ok_or("the attacker lives")?;
+        actor.current_target = Some(target);
+        actor.weapon_phase = WeaponPhase::Backswing {
+            target_id: target,
+            remaining_ticks: 4,
+        };
+        actor.order_queue.clear();
+        actor.order_queue.push_back(order);
+        world.movement.fresh_command_ids = vec![attacker];
+        world.prepare_movement_snapshot_for_tests();
+        let class = world.motion_entry(attacker)?.policy.class.index();
+        let obstacle = world.movement.obstacles[class]
+            .iter()
+            .find(|o| o.id == attacker)
+            .ok_or("the attacker is an obstacle")?;
+        Ok(obstacle.anchored)
+    }
+
+    /// `D-H7i` (§14.10 test 5.1, the snapshot's half): a friend in its backswing that is given a
+    /// `Move` this tick walks this tick, as a move order cancels the backswing in `StarCraft`
+    /// II, so the snapshot no longer reads it as a fighter holding ground. Before `D-H7i` it
+    /// stayed anchored through the weapon phase, and walkers beside it met it as a wall.
+    #[test]
+    fn a_fresh_move_order_releases_the_anchor_of_a_firing_friend(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let anchored = anchored_after_a_fresh(|_| sim_types::UnitOrder::Move {
+            target: SimVec2::new(SimScalar::from_num(4.0), SimScalar::from_num(16.0)),
+        })?;
+        assert!(!anchored);
+        Ok(())
+    }
+
+    /// `D-H7i` (§14.10 test 5.2): a fresh attack order keeps the anchor, so allies still nudge
+    /// an attacking unit only within its band.
+    #[test]
+    fn a_fresh_attack_order_keeps_the_anchor() -> Result<(), Box<dyn std::error::Error>> {
+        let anchored = anchored_after_a_fresh(|target| sim_types::UnitOrder::AttackTarget {
+            target,
+            origin: sim_types::AttackOrigin::Explicit,
+        })?;
+        assert!(anchored);
+        Ok(())
+    }
+
+    /// `D-H7i` (§14.10 test 5.3): a fresh Hold Position anchors through `cannot_be_pushed`;
+    /// Hold Position never moves.
+    #[test]
+    fn hold_position_anchors_through_a_fresh_command() -> Result<(), Box<dyn std::error::Error>> {
+        let anchored = anchored_after_a_fresh(|_| sim_types::UnitOrder::HoldPosition)?;
+        assert!(anchored);
         Ok(())
     }
 }
