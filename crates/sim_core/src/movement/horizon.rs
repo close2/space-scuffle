@@ -701,7 +701,36 @@ fn cast_moving_ally_shadow(
     Ok(())
 }
 
-/// Emits a soft ring-wrapping shadow around slow pursuing peers.
+/// Rule `D-H7k` (plan `2026-11-28-unified-crowd-horizon` §14.5, B-272, mechanism M7): whether a
+/// non-pursuit walker that is itself blocked touches the slow friend `other`, so it gets the
+/// slow-peer shadow pursuers already cast ([`emit_slow_pursuit_shadow`]'s geometry and
+/// constants). Blocked means its order is continuing and it achieved no more than
+/// [`HORIZON_MOVING_PEER_SPEED_FRAC`] of its top speed last tick, the horizon's own "actively
+/// moving" threshold, which also made `other` slow; touching means within the padded radius sum
+/// `comb_r`.
+///
+/// Why it is right in general: in `StarCraft` II a unit that cannot advance paths round a
+/// stationary friend; it pushes only idle friends, and a friend that is itself blocked is not
+/// idle. Without the shadow, two blocked walkers facing each other (in a doorway, a choke or a
+/// crossing flow) each steer straight into the other for ever, and only a give-up from behind
+/// releases them; a turn along the friend's tangent can make progress where pressing cannot. The
+/// walker must be blocked itself, so free-flowing walkers keep passing through moving friends
+/// (D-β): the rejected prototype that cast the shadow for every walker deflected them.
+fn blocked_walker_touches(
+    input: &HorizonInput<'_>,
+    other: &SteeringObstacle,
+    comb_r: SimScalar,
+) -> bool {
+    let crawl = input.top_speed * HORIZON_MOVING_PEER_SPEED_FRAC;
+    input.ignored.is_none()
+        && input.order_continuing
+        && other.owner == input.body.owner
+        && within_distance(input.prev_velocity, SimVec2::ZERO, i128::from(crawl.raw()))
+        && within_distance(other.pos, input.body.pos, i128::from(comb_r.raw()) + 1)
+}
+
+/// Emits a soft ring-wrapping shadow around slow pursuing peers, and (`D-H7k`) around a slow
+/// friend that a blocked non-pursuit walker touches.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal helper sharing precomputed geometry from cast_moving_ally_shadow"
@@ -717,8 +746,8 @@ fn emit_slow_pursuit_shadow(
     intervals: &mut Vec<ArcInterval>,
 ) -> Result<(), MovementMathError> {
     let origin = input.body.pos;
-    if input.ignored.is_some()
-        && !input.ignore_far
+    let pursuit = input.ignored.is_some() && !input.ignore_far;
+    if (pursuit || blocked_walker_touches(input, other, comb_r))
         && within_distance(other.pos, origin, i128::from(slow_lim.raw()) + 1)
         && admits(other)
     {
@@ -1360,6 +1389,92 @@ mod tests {
             &mut bumper_ivs,
         )?;
         assert_eq!(bumper_ivs.len(), 1);
+        Ok(())
+    }
+
+    /// One step of a walker of radius 1/2 at (10, 12) bound east for (16, 12) on a continuing
+    /// non-pursuit order, with achieved velocity `prev_velocity` last tick, touching a friend of
+    /// the same radius and priority at (11, 12) that creeps toward it at 1/64 a tick: slower
+    /// than [`HORIZON_MOVING_PEER_SPEED_FRAC`] of the walker's top speed 1/8, not idle and not
+    /// anchored (the `corner` doorway lock of plan `2026-11-28-unified-crowd-horizon` §14.5).
+    fn step_against_a_blocked_friend(prev_velocity: SimVec2) -> Result<SimVec2, MovementMathError> {
+        let map = sim_map::GameMap::new(
+            24,
+            24,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )
+        .map_err(|_| MovementMathError::Unrepresentable)?;
+        let mut pathfinder = Pathfinder::new(&map);
+        let mut scratch = HorizonScratch::default();
+        let r = s(1, 2);
+        let spd = s(1, 8);
+        let friend = SteeringObstacle {
+            id: EntityId(2),
+            pos: pt(11, 1, 12, 1),
+            radius: r,
+            velocity: pt(-1, 64, 0, 1),
+            owner: PlayerId(0),
+            push_priority: 10,
+            anchored: false,
+            idle: false,
+            settled_on: None,
+            resting_on: None,
+        };
+        let (velocity, _) = horizon_step(
+            &HorizonInput {
+                map: &map,
+                policy: test_policy(r),
+                body: ContactBody {
+                    id: EntityId(1),
+                    owner: PlayerId(0),
+                    push_priority: 10,
+                    pos: pt(10, 1, 12, 1),
+                    radius: r,
+                },
+                top_speed: spd,
+                step_budget: spd,
+                goal: pt(16, 1, 12, 1),
+                gap: s(6, 1),
+                ignored: None,
+                ignore_far: false,
+                melee_nudge: false,
+                attack_walk: AttackWalkMode::None,
+                neighbours: &[friend],
+                attacking_at_start: &[],
+                fresh_command_ids: &[],
+                prev_velocity,
+                order_continuing: true,
+                side_pref: 0,
+            },
+            &mut pathfinder,
+            &mut scratch,
+            |_| true,
+        )?;
+        Ok(velocity)
+    }
+
+    /// `D-H7k` (B-272, §14.5): a walker that achieved nothing last tick and touches a stopped
+    /// friend pressing back into it steers round that friend instead of into it. Before `D-H7k`
+    /// a non-pursuit walker cast no shadow for a slow friend, so two blocked walkers each walked
+    /// straight into the other: the head-on doorway lock of `corner` XD 7,013,232.
+    #[test]
+    fn a_blocked_walker_steers_round_a_stopped_friend_it_touches() -> Result<(), MovementMathError>
+    {
+        let velocity = step_against_a_blocked_friend(SimVec2::ZERO)?;
+        assert_ne!(velocity.y, SimScalar::ZERO, "deflected: {velocity:?}");
+        Ok(())
+    }
+
+    /// `D-H7k` (§14.10 test 5.5): a walker that flowed at full speed last tick still passes
+    /// through the same slow friend on its line (moving friends push each other, D-β); the
+    /// shadow is only for a walker that is itself blocked. The rejected prototype `dj`, which
+    /// cast it for every walker, deflected free-flowing walkers (`cross` give-ups 22 → 29).
+    #[test]
+    fn a_free_flowing_walker_still_passes_through_a_moving_friend() -> Result<(), MovementMathError>
+    {
+        let velocity = step_against_a_blocked_friend(pt(1, 8, 0, 1))?;
+        assert_eq!(velocity.y, SimScalar::ZERO, "on its line: {velocity:?}");
+        assert!(velocity.x > SimScalar::ZERO, "walks on: {velocity:?}");
         Ok(())
     }
 }
