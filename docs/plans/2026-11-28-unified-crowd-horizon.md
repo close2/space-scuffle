@@ -1934,3 +1934,52 @@ A rule by mechanism exists and its prototype meets every row on development seed
 >   19 % for `Solver`'s worst scene. Every other measured row of the fix (`WP15b`) is met.
 > - (a) Ship `Horizon` as the default with B-268 open and `Solver` selectable in `movement_rules.ron`
 >   (recommended); (b) keep `Solver` the default until B-268 is fixed.
+
+### 13.12 As built: `WP15c` (2026-12-01, implementation agent)
+
+- **Step 0.** `origin/main` is still `70a669e9` (merged in `204a1b63`), so no merge was needed and CS = S stands as
+  recorded in evidence §10.8.
+- **Built (`ab64f8c2`).** `movement/frontier/pocket.rs` holds `D-H7h` as §13.5 states it:
+  `SimWorld::close_unreachable_pockets` runs on every ring the frontier builds (`offered_engagement_arcs`, cached or
+  not), after `D-H7f`; clauses 1 (`walks_straight_in`), 2 (`opens_from_outside`) and 3 (`opens_past_body`), with
+  `ρ = r_sum − friend_moving_bound(r_sum)`, the horizon pass's own bound, now one shared function. Clauses 2 and 3 are
+  cached per ring-cache slot, arc and body for the tick (`frontier_pocket_verdicts`, `PERFORMANCE RATIONALE`). Every
+  body interval carries its tag in both ring paths (`CachedRingBody::Ally::seal`, `push_body_ring_shadow`). No
+  constant added or retuned; `Solver` unchanged.
+- **Decisions recorded.**
+  1. *Which interval bounds an arc end* is read by exact end matching after `FreeArcList::subtract_intervals` (an
+     interval whose last blocked angle is the arc's start − 1, or whose first is its end), not recorded inside the
+     subtraction: it is the same interval, the subtraction stays shared with the horizon steering unchanged, and the
+     scan runs only on rings with terrain intervals and a free arc short of the whole ring.
+  2. *Only a settled friend's disc shadow seals.* A friend on a small melee ring (`packs_melee_chord`: melee, no inner
+     ring, `r_eng < 2·r_sum`) shadows the ring with the packing chord, which already lets pursuers stand closer to it
+     than its disc allows, so the passing distance `ρ` is not that ring's rule. P11 found `B` by its disc-shadow
+     distance (`r_B + r + 0.02` within 1/64) and so never sealed a packed chord; the first build, tagging every settled
+     shadow, did, and was measured on development seeds before this choice (evidence §10.10): `corridor` moved in 58
+     scenes (all `R ≤ 0.5`), 19 fewer in slot (1,578, still ≥ 1,571; `Solver` holds the same 1 in each), and
+     `enemy-press` completions fell from 257 to 249 (all eight in `range=0.5` scenes), failing §13.8's row. The build
+     keeps P11's measured scope; whether melee packing rings should seal too is left to the orchestrator.
+  3. The rule also runs on the inner ring of a melee pursuer under a target of another collision class; no development
+     scene has such a pocket.
+  4. Test 7 is the cache proof of `D-H7h`'s verdicts on the seed-655 front with a 12-pursuer queue (checksums equal
+     with the ring cache on and off; the cached run records the sealed verdict). Test 8 pins `Solver`'s checksum of
+     test 2's hand-built scene, recorded on `863cfd02` before the rule existed.
+- **Orchestrator ruling (2026-12-01), recorded.** `enemy-press`'s T1 row is judged against `WP15b`'s 95 % interval
+  [0.19, 0.33], as §13.8 reads it, not against W's single figure.
+- **Acceptance (§13.8), development seeds only** (table in evidence §10.10). Met: `deep-queue` `fo_move_max` 0.145
+  (849; seed 655: 0.063), in slot 3,658, give-ups 0, T1 0.00 / 0.00 (reversals 2 → 0), known answers 72.4 %,
+  stuck-with-room 121,597 raw in 37 scenes, all M3 (4,390) or M3b (117,207), none of another class; `corridor`
+  byte-identical to `WP15b`; no scene completes nobody; 11 other families and the mirror byte-identical to `WP15b`
+  (`surround-moving` included); `enemy-press` completions 257, answers 51.3 %, give-ups 3,150 (≤ H's 3,500), T1 0.25
+  inside [0.19, 0.33] and holding, `fo_move_max` 0.940 (= W); the only harness verdict that changes is `deep-queue`
+  T7, from fails to holds. Matrix (1,464 runs) and both clashes byte-identical to `WP15b`, misses of record 0;
+  `Solver` byte-identical (CS). C-0 lowest 59.0 ticks/s (the casters row). Goldens unchanged on the four builds.
+- **Below W's in slot (`deep-queue`).** 23 scenes lose an attacker (532 and 929 two), two gain one (399, 719): net
+  −23. In 22 of the 23, W held more than the scene's known answer, the extra one being the corner slot W's pursuers
+  reached by pressing a settled attacker aside; 515, 532 and 929 now hold fewer than their answer where `Solver` holds
+  more. Each is listed with its class in evidence §10.10.
+- **Stop rules.** S-H11 not fired (every `deep-queue` scene ≤ 0.190, in slot 3,658 ≥ 3,424, `corridor` 1,597 ≥
+  1,571), so Q0161 stays unfiled; S-H12 nothing moved; S-H13 not fired (no stuck scene outside M3/M3b); S-H2 and S-H7
+  hold.
+- **Records.** `DESIGN.md` §4: B-268 fixed; B-266 fixed (its last row, `deep-queue` `fo_move_max`, is met); B-269
+  stays open for `WP20`; the M3/M3b deviation restated with `WP15c`'s figures.
