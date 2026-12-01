@@ -2601,3 +2601,9 @@ identical to `7037d534`). Scratch: `~/scratch/horizon-fix/wp21b/`. Evidence §10
 - **Release throughput** (`cargo bench -p sim_core --bench throughput`, native, 1-min load 9.2–10.4 from another
   user): every row ≥ 25 ticks/s; the lowest is `showcase_canyon` at 53.
 - **Next:** the fourth review (§11.6 `WP20` item 4) on this tree, then the final check (§14.13 step 3).
+
+**Orchestrator ruling on B-272's final-check bar (2026-12-01, written before HZ-B2/HZ-C2 are played).** The verification agent's reading is amended, because a final-check set's `corner` row is 1,000 scenes over every parameter set. The rate from the `w=3; r=1` subset alone would overstate the expected count.
+- **Development rate:** Horizon gave up in 2 `corner` scenes out of 14,358 on development seeds: 1,000 development scenes, 10,000 XD scenes and the 3,358 XD `w=3; r=1` scenes. Both are in the `w=3; r=1` subset. Taken over every parameter set, the rate is 0.139 per 1,000 scenes, with an exact 95 % upper bound of 0.503.
+- **The bar for HZ-B2 and HZ-C2:** in each set, Horizon's `corner` give-ups are counted in scenes, not units. The row holds if Horizon has at most **2** give-up scenes **and** no more give-up units than Solver in the same set.
+- **Why 2:** at the upper-bound rate of 0.503 per 1,000, a Poisson count over 1,000 scenes reaches 3 or more with probability 1.4 %. Stage C's single scene with two units is thus within the bar. A third scene, or more give-ups than Solver, contradicts development under S-H17.
+- **Fixed in advance:** this bar is set before either set is played, and nothing in it depends on them.
