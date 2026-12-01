@@ -2563,3 +2563,41 @@ identical to `7037d534`). Scratch: `~/scratch/horizon-fix/wp21b/`. Evidence §10
 - **H-3 permutation (`--permute 7`):** 0 non-identical scenes of 14,000. `WP18`'s four guards
   (`horizon_guard_tests`, release): 4 / 4 pass (447.5 s). **Left to Stage A′ (§14.13 step 2):** `WP14`'s battle-27
   floors (the matrix is byte-identical to H, so they stand as measured) and the fourth review.
+- **Orchestrator rulings (2026-12-01, after `WP21`, before Stage A′):**
+  1. **`D-H7l` is kept.** Its §14.11 A row (≤ 3 development `enemy-press` scenes above 0.3) was the four-rule
+     prototype's figure, which counted `D-H7k`. With `D-H7k` reverted, the count is 4, against H's 13. The miss
+     comes from the other rule's revert, not from `D-H7l`.
+  2. **B-272 stays open.** Its known rate on development is 2 give-ups in XD's 3,358 `w=3; r=1` `corner` scenes,
+     against `Solver`'s 264. Registered now, before the final check: in HZ-B2 and HZ-C2 the `corner` give-ups row is
+     judged as H ≤ S and H's rate no worse than the XD rate's 95 % interval (2 of 3,358 scenes, Clopper–Pearson
+     [0.072, 2.150] per 1,000 scenes; "no worse" means H's point rate is not above 2.150 per 1,000). It is not
+     judged as 0, because development no longer shows 0.
+  3. **`hold-line` T7 stays "fails"**, as under H. It held only with `D-H7k`.
+  4. **The owner's 54 ticks/s ruling is recorded.** C-0's lowest row is 55.7, so the ruling was not needed.
+
+### 14.18 As built: Stage A′ (2026-12-01, verification agent)
+
+- **Tree.** `horizon-fix` `87469784`. `origin/main` is still `196c5efa`, already merged (`bd532878`), so there is no
+  merge. No code changed. Scratch: `~/scratch/horizon-fix/stageA2/` (`measure.sh`, `c0/`, `b241.sh`, `rows.py`,
+  `cmpall.sh`, `logs/`, `out/{H,CS}/`). Evidence §10.13.
+- **Every Stage A′ row passes; every row was re-run on this tree.** The binaries are not byte-identical to `WP21`'s
+  (the `.text` of the tools is identical; 194 bytes of build id and panic line numbers differ after the comment
+  reflow of `87469784`). So no figure of `WP21` is reused. Arm S is `WP20`'s outputs from the unchanged `main`
+  `70a669e9` binaries; `main`'s crates have not changed since.
+- **Outputs.** Every H output file is byte-identical to `WP21`'s F:
+  - the 14 development harness files and the 14 permutation files;
+  - the 1,464 matrix rows and both clashes;
+  - the four XD families and the 3,358 XD `corner` `w=3; r=1` scenes;
+  - the B-241 meters;
+  - the `--aggregate` report.
+
+  The matrix, the clashes and the B-241 meters are also byte-identical to `WP20`'s H, so the `WP14` rows stand as
+  measured there.
+- **Rows that do not pass as registered:**
+  - `D-H7l`'s 3-scene bar (4 scenes);
+  - `corner` 0 on XD `w=3; r=1` (2 give-ups, B-272).
+
+  Both are settled by the rulings above and are not failures of Stage A′.
+- **Release throughput** (`cargo bench -p sim_core --bench throughput`, native, 1-min load 9.2–10.4 from another
+  user): every row ≥ 25 ticks/s; the lowest is `showcase_canyon` at 53.
+- **Next:** the fourth review (§11.6 `WP20` item 4) on this tree, then the final check (§14.13 step 3).
