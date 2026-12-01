@@ -50,3 +50,8 @@ The behaviour check finds nothing broken: no stalls, no reversals, and units eng
 
 ## Answer
 
+- **Option (a): fix first.** "please be careful not to over fit the test set, but genuinely improve the algorithm" (owner, 2026-12-01, in chat).
+
+## Resolution
+
+Carried out as plan `2026-11-28-unified-crowd-horizon` Amendment 10 (WP21). Each fix rule must follow from its traced mechanism and from general geometry or StarCraft II behaviour, never from the failing scenes. No constant is chosen to pass a figure. Acceptance checks broad development scenes, not only the reproduced cases. Horizon then gets one final check on two fresh, unused seed sets. Closed 2026-12-01 by the orchestrator.
