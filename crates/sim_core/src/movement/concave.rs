@@ -291,6 +291,20 @@ impl FreeArcList {
         self.as_slice().iter().any(|arc| arc.contains(angle))
     }
 
+    /// These free arcs less those whose index `i` has bit `i` of `dropped` set (an arc of the
+    /// list is removed whole; the others keep their order).
+    #[must_use]
+    pub(crate) fn without(&self, dropped: u64) -> Self {
+        let mut kept = Self::empty();
+        for (index, &arc) in self.as_slice().iter().enumerate() {
+            if dropped & (1_u64 << index) == 0 {
+                kept.arcs[kept.len] = arc;
+                kept.len += 1;
+            }
+        }
+        kept
+    }
+
     /// Computes the exact complement of `blocked` on `S^1`.
     pub(crate) fn subtract_intervals(
         blocked: &[ArcInterval],
@@ -559,6 +573,37 @@ mod tests {
             half: HALF_TURN,
         };
         assert_eq!(choose_slot(degrees(10), &[all], |_| true), None);
+    }
+
+    /// `without` removes exactly the arcs whose bits are set and keeps the others in order,
+    /// including the arc that wraps across zero; no bit set keeps the list as it is.
+    #[test]
+    fn without_drops_exactly_the_marked_arcs() {
+        let blocked = [
+            ArcInterval {
+                centre: SimAngle::from_raw(1_000),
+                half: 100,
+            },
+            ArcInterval {
+                centre: SimAngle::from_raw(20_000),
+                half: 100,
+            },
+            ArcInterval {
+                centre: SimAngle::from_raw(40_000),
+                half: 100,
+            },
+        ];
+        let list = FreeArcList::subtract_intervals(&blocked, &mut Vec::new());
+        assert_eq!(list.as_slice().len(), 3);
+        assert_eq!(list.without(0).as_slice(), list.as_slice());
+        let kept = list.without(0b010);
+        assert_eq!(kept.as_slice(), [list.as_slice()[0], list.as_slice()[2]]);
+        assert!(list.without(0b111).is_empty());
+        assert!(
+            list.as_slice()[2].end > FULL_TURN,
+            "premise: the last arc wraps"
+        );
+        assert_eq!(list.without(0b011).as_slice(), [list.as_slice()[2]]);
     }
 
     #[test]

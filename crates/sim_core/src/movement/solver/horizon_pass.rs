@@ -371,6 +371,17 @@ const fn res_is_active(c: CachedHorizonPair) -> bool {
     c.flags & FLAG_ACTIVE != 0
 }
 
+/// The overlap the horizon pass lets two moving friends keep, world units: the share
+/// `SOLVER_MOVING_EXCESS_SHARE_NUM / SOLVER_MOVING_EXCESS_SHARE_DEN` (4/5) of the catalog's
+/// `moving_overlap_permille` of their radius sum `min_d`. Overlap beyond it is pair excess the
+/// pass works off; the engagement frontier's pocket rule (`D-H7h`) reads `min_d` less this bound
+/// as the closest a walker passes a settled friend.
+pub(crate) fn friend_moving_bound(min_d: SimScalar, moving_overlap_permille: u16) -> SimScalar {
+    let target_permille = i32::from(moving_overlap_permille) * SOLVER_MOVING_EXCESS_SHARE_NUM
+        / SOLVER_MOVING_EXCESS_SHARE_DEN;
+    min_d * SimScalar::from_i32(target_permille) / SimScalar::from_i32(1_000)
+}
+
 fn div_100_fast(val: i128) -> i128 {
     if let Ok(v64) = i64::try_from(val) {
         i128::from(v64 / 100)
@@ -898,11 +909,7 @@ impl ContactSolver {
             settings.moving_friends_push,
         )?;
         let pair_excess = if friends && !(a.party.holding && b.party.holding) {
-            let target_permille = i32::from(settings.moving_overlap_permille)
-                * SOLVER_MOVING_EXCESS_SHARE_NUM
-                / SOLVER_MOVING_EXCESS_SHARE_DEN;
-            let mov_bound =
-                min_d * SimScalar::from_i32(target_permille) / SimScalar::from_i32(1_000);
+            let mov_bound = friend_moving_bound(min_d, settings.moving_overlap_permille);
             i128::from((overlap - mov_bound).max(SimScalar::ZERO).raw())
         } else {
             0

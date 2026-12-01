@@ -1,0 +1,200 @@
+//! # Integration Test: A Queue Is Not Sent at a Pocket It Cannot Enter (B-268)
+//!
+//! Plan `docs/plans/2026-11-28-unified-crowd-horizon.md` Amendment 9 (§13), rule `D-H7h`: under
+//! `Horizon`, a free arc of a target's engagement ring that lies between terrain and the shadow
+//! of a settled friend, and that no walker can enter under the contact rules while that friend
+//! holds, is not offered to the pursuers. §13.7 tests 2 and 8 live here, because they play a
+//! whole scene through the harness's scene player and meter; tests 1 and 3 to 7 are the unit
+//! tests of `movement/frontier/pocket.rs`.
+//!
+//! The scene is the geometry of harness `deep-queue` development seed 655 (§13.2.2), written out
+//! by hand rather than generated: a corridor six cells wide along a 64 × 16 map, an immobile
+//! enemy pillar of radius 3 at (50, 8) that plugs it, and 66 ranged attackers of radius 0.375
+//! (weapon range 0.75, speed 0.1875) in 11 ranks of 6 files, told to attack it. The pillar's
+//! engagement ring (radius 4.105) leaves a corner pocket at about (46.84, 10.60), between the
+//! north wall and the attacker that settles at about (46.39, 9.95) on its own bearing point; a
+//! walker must pass that attacker 0.07 nearer the wall than it leaves.
+//!
+//! # Invariants
+//! - The scratch archetypes are written here (C5); no shipped archetype is named.
+//! - Positions are converted to `f64` for measurement only.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::cast_precision_loss)]
+
+use sim_core::catalog::MovementPipeline;
+use sim_fixtures::harness::corpus::{
+    Answer, MapSpec, Role, Scenario, ScratchArchetype, Spawn, LATTICE,
+};
+use sim_fixtures::harness::metrics::ScenarioMeter;
+use sim_fixtures::harness::{Family, RunOptions, ScenePlay};
+use sim_types::{EntityId, SimVec2};
+
+/// Ticks each scene is played: the column converges on the pocket from tick 28 and, before
+/// `D-H7h`, its worst overlap came at tick 46 and the pocket was entered at tick 80.
+const SCENE_TICKS: u32 = 160;
+
+/// The largest moving friend overlap share any `deep-queue` scene shows under `Solver` on the
+/// development seeds (§12.4's bar for `fo_move_max`).
+const SOLVER_WORST_MOVING_OVERLAP: f64 = 0.190;
+
+/// The pocket's point: where the ring of radius 4.105 round (50, 8) meets the line y = 10.625
+/// that a centre of radius 0.375 may not cross, world units.
+const POCKET: (f64, f64) = (46.84, 10.60);
+
+/// A slot point this close to [`POCKET`] is the pocket's, world units.
+const POCKET_TOLERANCE: f64 = 0.1;
+
+/// The world checksum of the scene played [`SCENE_TICKS`] ticks under `Solver`, recorded on
+/// `horizon-fix` `863cfd02`, before `D-H7h` was built. `D-H7h` is a `Horizon` rule, so `Solver`
+/// plays this scene bit for bit as before (S-H7).
+const SOLVER_CHECKSUM: u64 = 3_525_707_930_563_717_811;
+
+/// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
+const ATTACKER: ScratchArchetype = ScratchArchetype {
+    radius: 24,
+    speed: "0.1875",
+    range: Some("0.75"),
+    priority: 10,
+};
+
+/// The immobile pillar: radius 3, unarmed.
+const PILLAR: ScratchArchetype = ScratchArchetype {
+    radius: 192,
+    speed: "0.0",
+    range: None,
+    priority: 10,
+};
+
+/// The seed-655 geometry of `deep-queue`, built by hand (see the module documentation).
+fn sealed_corner_scene() -> Scenario {
+    let (low, rows) = (5_u32, 6_u32);
+    let blocked = (0..16_u32)
+        .filter(|y| !(low..low + rows).contains(y))
+        .flat_map(|y| (0..64_u32).map(move |x| (x, y)))
+        .collect();
+    let middle = i64::from(low) * LATTICE + 6 * 32;
+    let pillar_at = (50 * LATTICE, middle);
+    let pitch = 2 * ATTACKER.radius + 16;
+    let front = pillar_at.0 - PILLAR.radius - ATTACKER.radius - 3 * LATTICE;
+    let mut spawns = vec![Spawn {
+        archetype: 1,
+        owner: 1,
+        at: pillar_at,
+        role: Role::Pillar,
+    }];
+    let files = 6_i64;
+    for rank in 0..11_i64 {
+        for file in 0..files {
+            spawns.push(Spawn {
+                archetype: 0,
+                owner: 0,
+                at: (
+                    front - rank * pitch,
+                    middle + pitch * (2 * file - (files - 1)) / 2,
+                ),
+                role: Role::Attack,
+            });
+        }
+    }
+    Scenario {
+        family: Family::DeepQueue,
+        seed: 0,
+        relabel: false,
+        params: "hand-built: deep-queue seed 655's geometry".to_owned(),
+        map: MapSpec {
+            size: (64, 16),
+            blocked,
+            geysers: Vec::new(),
+        },
+        archetypes: vec![ATTACKER, PILLAR],
+        spawns,
+        ticks: SCENE_TICKS,
+        expected: 7,
+        answer: Answer::Ring,
+        script: Vec::new(),
+        known: None,
+    }
+}
+
+fn xy(v: SimVec2) -> (f64, f64) {
+    (f64::from(v.x.to_f32()), f64::from(v.y.to_f32()))
+}
+
+fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// §13.7 test 2: in the seed-655 geometry no pursuer is aimed at the corner pocket while the
+/// attacker that seals it holds its place, and the largest moving friend overlap stays at or
+/// below `Solver`'s worst. Before `D-H7h` all 59 queued pursuers were aimed at the pocket from
+/// tick 28 and two walking friends overlapped by 0.244 of their radii at tick 46.
+#[test]
+fn a_queue_does_not_converge_on_a_sealed_pocket() {
+    let scenario = sealed_corner_scene();
+    let options = RunOptions::with_pipeline(MovementPipeline::Horizon).expect("invariant: rules");
+    let mut play = ScenePlay::new(&scenario, &options).expect("invariant: the scene builds");
+    let mut meter = ScenarioMeter::new(&play.world, &scenario, &play.ids);
+    // The north file's front-rank attacker (spawn 6: the pillar, then rank 0's six files) is the
+    // one that settles on the ring by the north wall and seals the pocket.
+    let sealer: EntityId = play.ids[6];
+    let mut held_at: Option<(f64, f64)> = None;
+    let mut worst_aimed = (0_usize, 0_u32);
+    for _ in 0..scenario.ticks {
+        play.step();
+        meter.observe(&play.world);
+        let world = &play.world;
+        assert_eq!(world.diagnostics(), [], "tick {}", world.current_tick);
+        let sealer_at = xy(world.entities[&sealer].position);
+        let settled = world.entities[&sealer].velocity == SimVec2::ZERO;
+        match held_at {
+            None if settled && sealer_at.1 > 9.5 => held_at = Some(sealer_at),
+            Some(at) if dist(at, sealer_at) > 1e-3 => break,
+            _ => {}
+        }
+        if held_at.is_none() {
+            continue;
+        }
+        let aimed = world
+            .entities
+            .values()
+            .filter(|e| e.owner.0 == 0 && e.id != sealer)
+            .filter(|e| {
+                e.movement.slot.is_some_and(|slot| {
+                    dist(xy(slot.point), POCKET) <= POCKET_TOLERANCE
+                        && dist(xy(e.position), POCKET) > POCKET_TOLERANCE
+                })
+            })
+            .count();
+        if aimed > worst_aimed.0 {
+            worst_aimed = (aimed, world.current_tick);
+        }
+    }
+    assert!(
+        held_at.is_some(),
+        "premise: the north front attacker settles by the wall"
+    );
+    assert_eq!(
+        worst_aimed.0, 0,
+        "{} pursuers aimed at the sealed pocket at tick {}",
+        worst_aimed.0, worst_aimed.1
+    );
+    let row = meter.finish();
+    assert!(
+        row.fo_move_max <= SOLVER_WORST_MOVING_OVERLAP,
+        "moving friend overlap {:.4} above Solver's worst {SOLVER_WORST_MOVING_OVERLAP}",
+        row.fo_move_max
+    );
+}
+
+/// §13.7 test 8: `Solver` plays the sealed-pocket scene bit for bit as it did before `D-H7h`
+/// (S-H7): its checksum after [`SCENE_TICKS`] ticks is the one recorded before the rule existed.
+#[test]
+fn solver_is_unaffected_by_the_pocket_rule() {
+    let scenario = sealed_corner_scene();
+    let options = RunOptions::with_pipeline(MovementPipeline::Solver).expect("invariant: rules");
+    let mut play = ScenePlay::new(&scenario, &options).expect("invariant: the scene builds");
+    for _ in 0..scenario.ticks {
+        play.step();
+    }
+    assert_eq!(play.world.compute_checksum(), SOLVER_CHECKSUM);
+}

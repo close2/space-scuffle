@@ -1023,6 +1023,7 @@ impl SimWorld {
         self.movement.frontier_ring_bodies.clear();
         self.movement.frontier_ring_terrain.clear();
         self.movement.frontier_ring_carves.clear();
+        self.movement.frontier_pocket_verdicts.clear();
         self.movement.fresh_command_ids.sort_unstable();
         self.movement.fresh_command_ids.dedup();
         for &id in &ids {
