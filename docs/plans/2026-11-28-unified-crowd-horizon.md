@@ -1,6 +1,6 @@
 # Unified SC2 Horizon Crowd, Combat & Push-Priority Movement (`UnifiedSC2Horizon`)
 
-**Status:** Active (Amendment 7 `WP13`–`WP20` active on branch `horizon-fix` at the owner's request of 2026-11-30; WP1–WP8 & Amendment 5 reviewed on `469b4443`; Amendment 6 `WP9`–`WP12` done on `3cc363b0`, third review NOT READY; earlier: for `origin/main` `d828222e` merge, second-review remediation, and fresh 3-stage acceptance)
+**Status:** Active (Amendment 7 `WP13`–`WP20` active on branch `horizon-fix` at the owner's request of 2026-11-30; Amendment 8 `WP15b` built, Amendment 9 `WP15c` (B-268) planned before `WP20`; WP1–WP8 & Amendment 5 reviewed on `469b4443`; Amendment 6 `WP9`–`WP12` done on `3cc363b0`, third review NOT READY; earlier: for `origin/main` `d828222e` merge, second-review remediation, and fresh 3-stage acceptance)
 **Companion Evidence & Reference Study:** [docs/evidence/2026-11-28-unified-crowd-horizon.md](../evidence/2026-11-28-unified-crowd-horizon.md) and [docs/evidence/unified-crowd-horizon/](../evidence/unified-crowd-horizon/)
 
 ---
@@ -1654,3 +1654,283 @@ Q0161 as drafted, default (a) (ship with B-266 open), with this section's figure
 - **Stop rules.** S-H8 not fired (both completion bars met, `corridor` 0 reversals), so Q0161 stays unfiled; S-H9 as
   above; S-H10 nothing moved; S-H2 and S-H7 hold.
 - **Records.** `DESIGN.md` §4: B-266 updated, B-268 added, M3 recorded as a minor deviation of `Horizon` with M3b.
+
+## 13. Amendment 9 (orchestrator, 2026-12-01) — B-268 Located: the Whole Queue Is Sent at a Corner Pocket a Settled Friend Holds Shut; the Fix by Mechanism (`WP15c`)
+
+- **Date:** 2026-12-01. **Author:** a planning agent for the orchestrator (charter §6, full plan level: the change
+  moves harness scenes and may move goldens). **Branch:** `horizon-fix` `e1fa3093`.
+- **Scratch (never committed):** detached worktree `.claude/worktrees/horizon-b268` (removed after this amendment);
+  everything else under `~/scratch/horizon-fix/b268/`: `proto.diff` (instrumentation and every prototype as one diff,
+  each behind the switch `HZ_CAP`), `b268_trace.rs` (the tracer: per-tick frontier decisions, groups of pursuers
+  sharing one `Gap` point, largest moving friend overlap), `tr*.txt` (traces), `census/` (the shared-slot census),
+  `out/<arm>/` (harness CSVs, matrix, clashes), `cmp.py`, `class-p10-dq-serial.txt` (the WP15b classifier on the
+  chosen prototype). **Development seeds only:** harness 1–1,000, the matrix's 24, clashes 1–4 and 7. HZ-A, HZ-H, HF,
+  HE and HC not touched.
+- **Arms.** S = `main`'s `Solver` (`wp13m/out/S`); W = `WP15b` (`wp13m/out/HW1`; the scratch build with every switch
+  off, B0, is byte-identical to it on `deep-queue`); prototypes P1–P11 below, each W plus one switch.
+
+### 13.1 Orchestrator rulings on `WP15b` (recorded here)
+
+1. **S-H9.** §12.4's reading applies: stuck-with-room is counted with the M3 and M3b classes excluded, so S-H9 did
+   not fire and `D-H7g` stands. The raw `deep-queue` figure, 30,407 unit-ticks against `Solver`'s upper bound
+   30,389, is recorded as such (evidence §10.9).
+2. **M3b.** The 13 `deep-queue` scenes in which a settled in-band attacker seals the corner by 0.1 stay classed M3b.
+   A unit waiting behind a slot held by a settled attacker of its own band is natural queueing, not a stall: the owner's
+   rule (2026-11-29) lets allies nudge an attacker only within its band, so the sealing unit legitimately holds. This
+   is part of `Horizon`'s recorded minor deviation M3/M3b (`DESIGN.md` §4).
+
+### 13.2 Diagnosis
+
+#### 13.2.1 What every queued pursuer is told (the shared slot)
+
+The frontier (`evaluate_target_frontier`) offers a pursuer the free arcs of its target's engagement ring. Bodies cast
+shadows on the ring only when they stand within its radial band (`compute_ally_ring_interval` returns nothing for a
+friend more than `r_sum + FRONTIER_RANGED_OUTER_MARGIN` off the ring), and the candidate points of a free arc are fixed
+by the arc alone (`build_candidate_angles`: its two endpoints less `FRONTIER_ARC_ENDPOINT_MARGIN`). So every queued
+pursuer of a ring whose own bearing point is shadowed is offered the same few points, and, distance dominating the
+score, all of them choose the same one. `Solver`'s ring rule does the same by design ("There are no claims and no
+contention", `ring.rs`), and so does StarCraft II's steering as far as it is documented (each unit aims at "the gap
+closest to the centre of its path", movement survey SC-2).
+
+This is ordinary, not a fault by itself. A census of the development seeds 1–100 under W (the tracer groups this
+tick's `Gap` decisions by target and point) finds groups of three or more pursuers sharing one point in five families,
+exactly the five `WP15b` moved: `deep-queue` 93 scenes (largest group 47), `corridor` 58 (10), `arc` 89 (18),
+`enemy-press` 100 (42), `surround-moving` 100 (23); none in the other eight. In every scene but one the convergence
+overlaps no pair beyond `Solver`'s worst (harness `fo_move_max`); the exception is seed 655.
+
+#### 13.2.2 Seed 655: the shared slot is a pocket no pursuer can enter
+
+`deep-queue` seed 655 (`w=6; ranks=11; files=6; R=0.75; r=0.375; v=0.1875`), pillar (50, 8), ring radius 4.105,
+corridor `5 ≤ y ≤ 11`, so a centre must keep `y ≤ 10.625`.
+
+- **Ticks 12–27.** Both corner pockets of the ring are open; the six files split, about 30 pursuers aimed `Gap` at
+  each corner point (`tr655.txt`: groups of 28–31 at (46.78, 5.45) and (46.83, 10.60)).
+- **Tick 28.** The south pocket closes. From then on **all 59 queued pursuers** are aimed at one point,
+  (46.825, 10.602): a 0.64° free arc between the located north-wall edge and the shadow of unit 7, which settled in
+  band at (46.387, 9.949) on its own bearing point (`Straight`).
+- **The pocket is closed while unit 7 holds.** To reach the point from the queue a disc must pass between unit 7 and
+  the wall: unit 7's centre is 0.676 below the line `y = 10.625`, while a walker of radius 0.375 passes a friend of
+  radius 0.375 no closer than 0.720 (the radius sum less the horizon pass's moving bound, 4/5 of
+  `moving_overlap_permille` = 4 %). The radial way in from outside the ring runs into the wall. The pocket opens only
+  when unit 7 gives way: unit 13, the nearest pursuer, slides along the wall from tick 46, presses unit 7 down the ring
+  by 0.07 (9.949 → 9.879, with unit 6 giving 0.013) by tick 76, an owner-legal nudge within its band, and enters at
+  tick 80. The column converged on the point from tick 28; the overlap peaked at tick 46.
+- **The column compresses.** All six files steer north-east at the one point; the south files press the north files
+  against the wall; walkers 42 and 48, side by side between units 41/47/53 to the south and 49/55 on the wall, close
+  from 0.651 to 0.567 between ticks 40 and 46 (`fo_move` 0.244 at tick 46).
+- **Why H stood and `Solver` stands.** Before `WP15b` the ±10.4° blot of the 142.5° terrain sample hid the pocket:
+  the ring read full and the queue stood (`fo_move` 0.101). Under `Solver` unit 7 settles in the corner itself, at
+  (46.470, 10.134), packing at exact contact (M3); the ring has no free angle and the whole queue stands from tick 20
+  (`fo_move` 0.010).
+
+**Mechanism (M4).** The frontier offers a pocket of the ring that lies between terrain and a settled body although no
+pursuer can walk into it under the contact rules until that body is pressed aside; because a free arc's points are
+shared, the whole queue is sent at it, and the queue's lateral convergence on one point against a wall is what
+overlaps two walkers. Remove the pocket while the body holds and the ring reads full, as it does under H and
+`Solver`, and the queue stands: the M3b queueing of ruling 2.
+
+#### 13.2.3 The other families
+
+- **Moving friend overlap above `Solver`.** Against S's per-family maximum, W is above only in `deep-queue` (655) and,
+  by hundredths, in `corridor` (0.029 against 0.010; H 0.021) and `hallway` (0.026 against 0.010; unchanged by
+  `WP15b`); both of the latter are the contact layer's tolerated overlap, not a squeeze.
+- **`enemy-press`.** The pattern is present (shared points in every scene, groups to 42) and `WP15b` raised the
+  family's moving overlap: 32 scenes rise by more than 0.05 over H, the worst seed 311 from 0.084 to 0.940 (S 0.999;
+  the pair is two defenders of player 1). It stays below `Solver`'s 1.000, so no bar fails, and the reservation
+  prototypes below remove it (P1: 0.012 in 311), so the attackers' convergence is implicated; it is not a corner
+  pocket, so M4's rule leaves it (P11: 0.940). Registered as **B-269** (trace in `WP20`).
+- **`arc`, `corridor`, `surround-moving`** show the pattern with no overlap or stall above S.
+
+### 13.3 Survey: how crowds avoid sending many units at one slot
+
+| # | Source | What it does | Bearing on M4 |
+|---|---|---|---|
+| R-1 | StarCraft II, GDC 2011 (Anhalt), notes as cited in the movement survey (SC-2, SC-4) | One A* per agent; local steering aims each unit at "the gap closest to the centre of its path"; no slot claims are described | Same shared-gap behaviour as `Solver` and `Horizon`; no reservation to copy |
+| R-2 | Blizzard, *Game Guide: Unit Positioning* (SC-10) | Units outside the concave stand; the player moves them | A rear unit with no reachable place stands; it is not sent at an unreachable one |
+| R-3 | Units holding, attacking or patrolling block; idle ones are pushed (SC-8; owner rule 2026-11-29: allies nudge attackers only within their band) | A fighting unit is a hard obstacle for its allies | A pocket behind a settled attacker is reachable only through the gap it leaves |
+| R-4 | Pentheny, *Advanced Techniques for Robust, Efficient Crowds*, Game AI Pro 2 ch. 17 (FF-7) | Agents "pile up at popular, shared path waypoints"; congestion cost on a grid, with hysteresis | Names the failure; congestion costs are a tuned field, not adopted |
+| R-5 | Action-game attack slots and tokens: *Battle Circle AI* (Tuts+, <https://code.tutsplus.com/battle-circle-ai-let-your-player-feel-like-theyre-fighting-lots-of-enemies--gamedev-13535t>); attack-token systems (<https://www.strayspark.studio/blog/attack-token-system-ue5-group-combat-that-feels-fair>) | A target owns a few positional slots; an agent claims one before approaching and releases it after | Slot reservation; prototyped below as P1–P4 |
+| R-6 | Supreme Commander 1 and 2 (Emerson, Game AI Pro ch. 23; FF-1) | Colliding units "stopped and waited for the conflict to resolve" (SupCom 1); physics pushing (SupCom 2) | Waiting is the established answer when a place is not reachable |
+
+The simplest sound rule is R-2 read with R-3: **offer a place only if the walker can get there under the contact
+rules it walks by**. Reservation (R-5) solves a different problem (who of several reaching pursuers goes first) and,
+as measured below, changes who reaches which slot in every family that queues.
+
+### 13.4 Prototypes (development seeds; scratch only, not tuned to)
+
+Each arm is W plus one rule; figures over harness seeds 1–1,000 (`deep-queue` unless named).
+
+| Arm | Rule | in slot (W 3,681; bar ≥ 3,424) | give-ups (≤ 187) | stuck-with-room raw | `fo_move_max` (≤ 0.190) | other families |
+|---|---|---:|---:|---:|---:|---|
+| P1 | Reservation: a free arc holds ⌊chord / 2r⌋ + 1 pursuers; friends whose tick-start claim lies in it and who are nearer their claim than the actor take it | 3,498 | 144 | 778,834 | 0.066 | `corridor` 1,573 in slot, stuck 88,756; `surround-moving` answers 167 → 17; `enemy-press` 0.940 → 0.528 |
+| P3 | P1 with capacity from the ring's own shadow width | (spot seeds as P1; run stopped) | | | | |
+| P4 | Reservation in queue order: standing friends of the target count too, all ranked by distance to the arc's midpoint | 3,493 | 101 | 1,550,399 | 0.046 | `corridor` 1,573, stuck 87,011 |
+| P8 | **Sealed pocket** (rule D-H7h below without its direct-reach clause) | 3,649 | 0 | 127,386 | 0.145 | eight `w=4, r=0.875` scenes lose their second slot (2 → 1) |
+| P9 | P8, but a sealing attacker is first moved along the ring by the slack its far neighbour leaves (0.063 for unit 7) | = W on seeds 401–460 | | | 0.244 (655 offered again) | rejected: offering a pocket that opens by a press re-creates the convergence |
+| P10 | P8 plus the direct-reach clause, enemies still settled bodies | 3,657 | 0 | 121,742 | 0.145 (849; 655: 0.063) | `enemy-press` 203 scenes move, completions 257 → 235 (seed 963: 12 → 0) |
+| **P11** | **D-H7h as specified: P10 with settled friends only** | **3,657** | **0** | **121,742** (M3 4,390, M3b 117,352, other 0) | **0.145** (849; 655: 0.063) | `enemy-press` 139 scenes move, completions 257 (= W); 11 other families byte-identical; see 13.6 |
+
+- **Why reservation fails here.** Under W the fill of a corner is a race the nearest few win while the rest press
+  behind them; with reservation one pursuer goes and the others stand while the meter sees room, and when that one is
+  blocked the slot is never filled (P1 seed 412: unit 8 never reaches the corner W's unit 8 took by tick 100). It also
+  flickers: a claim exists only after a tick spent walking, so a newly opened arc sends everyone for one tick (P1)
+  unless standing friends count (P4), and a moving target's claims go stale (`surround-moving`'s answers). Two
+  formulations, both measured, miss the stuck-with-room row by a factor of 25 to 50 (all of it units standing while
+  their slot's one claimant fails to arrive, which is not M3 or M3b) and give up 183 to 188 of W's attackers in slot;
+  P1 also drops `surround-moving`'s known answers from 167 to 17. No reservation rule is proposed.
+- **Why P8 needed the direct-reach clause.** In the `w=4, r=0.875` scenes (seed 11: unit 3 stands at (48.490, 8.987),
+  0.05 from its slot) the pursuer already stands in the pocket's mouth; the clause offers the arc whenever the
+  pursuer's own straight walk reaches it.
+
+### 13.5 The rule (`WP15c`)
+
+No constant is added or retuned; the rule reads the contact layer's catalog tolerance and the frontier's existing
+geometry.
+
+#### `D-H7h` — a ring pocket the walker cannot enter is not offered
+
+For a ground pursuer, after `D-H7f` has built its target ring's free arcs, a free arc `A` that is not the whole ring is
+a **pocket** when one end abuts terrain (a located terrain interval) and the other abuts the shadow of a **settled
+friend** `B`: a body of the pursuer's owner anchored at tick start (`SteeringObstacle::anchored`: attacking in band,
+holding position, immobile). Enemies are not settled bodies here: they move and fight on their own, and a pocket
+beside one is not a queue behind an ally (P10, which counted them, moved 203 `enemy-press` scenes and cost 22
+completions there, seed 963 alone 12 → 0). Let `M` be the ring point at `A`'s middle angle and `ρ` the closest a
+walker may pass `B` under the contact rules: `r_B + r_actor` less `SOLVER_MOVING_EXCESS_SHARE_NUM /
+SOLVER_MOVING_EXCESS_SHARE_DEN` of `moving_overlap_permille` of it (the horizon pass's own moving bound between
+friends). The pocket is **reachable** when any of these holds:
+
+1. **Direct:** the pursuer's straight walk to `M` keeps its centre at least `ρ` from `B` and `disc_sweeps` it (the
+   pursuer is already in the pocket's mouth);
+2. **From outside:** `disc_sweeps` from `M` out along its bearing to the standby radius
+   (`r_eng + 2·r_actor + FRONTIER_STANDBY_OFFSET`, where queued units stand);
+3. **Past `B`:** a `RingWalk` round `B` at radius `ρ`, from `M`'s bearing seen from `B` to `B`'s back (the bearing of
+   `B` from the target), stays on terrain.
+
+An unreachable pocket is removed from the pursuer's free arcs. If no arc remains, the existing rules apply unchanged:
+the pursuer stands (`standby_target_eval`), keeps its order, accrues no stall, and spills over if `Acquired`. `B`'s
+possible nudge is deliberately not counted: an attacker yields only within its band and only when pressed (owner,
+2026-11-29), so a pocket that opens only by pressing `B` is a slot held by a settled attacker, and waiting behind it is
+the M3b queueing of §13.1, ruling 2. Counting the nudge (P9) offers seed 655's pocket again, and with it the
+convergence. **Cost, recorded:** the corner slots W reached by pressing a settled attacker aside are left empty
+(13.6), as `Solver` leaves them; this extends the M3/M3b minor deviation.
+
+- **Reads:** the tick-start snapshot only (`obstacles`, `attacking_at_start`, `grids`), the static map and the catalog
+  contact rules; ties between candidate bodies broken by id. Permutation invariance (`PermDiff == 0`) holds.
+- **Finding `B`.** The build tags each body interval with its body in both the cached and uncached ring paths
+  (`CachedRingBody` already carries the id), and records which interval bounds each end of a free arc when
+  `FreeArcList::subtract_intervals` builds it, rather than searching the grid as the prototype does.
+- **Performance.** Clauses 2 and 3 depend only on the ring and the arc, not on the pursuer: the build caches the
+  verdict per ring-cache slot and arc with the ring cache (cleared each tick), with a `// PERFORMANCE RATIONALE:` block
+  and an extension of the cache's bit-identity test; clause 1 is one segment test per pursuer and pocket. Pockets exist
+  only on rings that meet terrain.
+- **`Solver`** is unchanged (S-H7).
+
+### 13.6 Prototype P10 against the `WP15b` acceptance (development seeds)
+
+Arms as in 13.4; S's 95 % bootstrap intervals as §12.4. P11's `deep-queue` is byte-identical to P10's.
+
+| Row (§12.4) | Bar | S | W | **P11** | Verdict |
+|---|---|---:|---:|---:|---|
+| `deep-queue` `fo_move_max` | ≤ 0.190 | 0.190 | 0.244 (655) | **0.145** (849; 655: 0.063) | **pass** (T7 fails → holds) |
+| `deep-queue` in slot (of 3,809) | ≥ 3,424 | 3,525 | 3,681 | 3,657 | pass |
+| `deep-queue` give-ups | ≤ 187 | 142 | 0 | 0 | pass |
+| `deep-queue` T1 M1 / M1-hi | ≤ 119.97 / 2.74 | 68.83 / 1.66 | 0.00 / 0.00 | 0.00 / 0.00 (reversals 2 → 0) | pass |
+| `deep-queue` stuck-with-room, M3/M3b excluded | ≤ 30,389 | 21,968 | 30,407 raw; 0 other | 121,742 raw (37 scenes: M3 4,390, M3b 117,352); **0 other** | pass |
+| `deep-queue` known answers | ≥ W | 49.0 % | 71.7 % | 72.4 % | pass |
+| `corridor` (all rows) | §12.4 | — | — | byte-identical to W | pass |
+| scenes completing nobody | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | pass |
+| other families' harness verdicts | none from holds to fails | — | — | none; 10 families and the mirror byte-identical to W | pass |
+| `enemy-press` | T1, give-ups, completion, answers not worse | — | 0.26 / 0.07; 3,141; 257; 51.3 % | 0.27 / 0.08 (M1 under an order 0.16 = W; the rise is idle defenders, inside W's 95 % interval [0.19, 0.33]); 3,145; 257; 51.3 % | see note |
+| `surround-moving` | as above | — | — | 2 scenes move; totals equal W | pass |
+| matrix (1,464 runs), clashes | byte-identical or traced | — | — | byte-identical to W; misses of record 0 | pass |
+
+- **What moves in `deep-queue`.** 34 scenes. 23 lose attackers in slot (532 and 929 two each, the others one) and one gains (719, 4 → 5): net
+  −24. In 22 of the 23 W
+  had more attackers in slot than the scene's known answer (W 8 against 7, or 6 against 5), each the corner slot W's
+  pursuers reached by pressing a settled attacker aside. Three scenes now hold fewer than their known answer where
+  `Solver` holds more (515, 532, 929: P11 6, answer 7, S 8). The stuck-with-room rise is the queue now waiting
+  behind those corners: every one of the 37 scenes was re-run with the `WP15b` classifier (`class-p10-dq-serial.txt`):
+  M3 at the ring's slack (172, 747 and parts of 309, 429, 719), otherwise M3b, the room opening only when a settled
+  in-band friend yields 0.01–0.1 (0.2 in 429) — ruling 2's natural queueing. No other class.
+- **`enemy-press` note.** The family is chaotic (`WP15b` moved 470 of its scenes); P11 closes a pocket in 139 scenes on
+  a handful of ticks each (seed 601: 13 decisions), and the outcomes diverge. Completions and answers are unchanged,
+  give-ups +4 (W 3,141, H 3,500), the T1 point estimate +0.01 in idle defenders' reversals only. Read strictly
+  against W's point figure the T1 row moves by 0.01; read against W's interval it holds. The acceptance below takes
+  the interval for this family and says so.
+- **Cost.** Not measured on the prototype (it searches the grid and allocates; the build caches, 13.5). Registered in
+  13.8.
+
+### 13.7 Tests (red first on `e1fa3093`)
+
+1. `a_corner_pocket_sealed_by_a_settled_attacker_is_not_offered` — a corridor ring whose only free arc lies between
+   the wall and an in-band attacker standing nearer the wall than a walker's passing distance: the queued pursuer gets
+   `Stand` (red: `Gap` at the pocket).
+2. `a_queue_does_not_converge_on_a_sealed_pocket` — the seed-655 geometry built directly (pillar, wall, seven
+   in-band attackers, a 6-file queue): no pursuer is aimed at the pocket point while unit 7 holds, and the largest
+   moving friend overlap stays at or below 0.190 (red: 59 pursuers aimed at it, overlap 0.244).
+3. `a_pocket_reachable_past_its_body_is_offered` — the same with the attacker one passing distance plus 0.01 from the
+   wall: `Gap` at the pocket (guards against over-closing; green before and after).
+4. `a_pursuer_in_the_pockets_mouth_is_offered_it` — the `w=4, r=0.875` geometry of seed 11 (P8's failure): `Gap`
+   (green before; red under P8, which is why clause 1 exists).
+5. `a_pocket_open_from_outside_is_offered` — a pocket against a lone rock in open ground whose radial way in is clear:
+   offered (clause 2).
+6. `a_pocket_beside_an_enemy_is_offered` — the same geometry as test 1 with the in-band body an enemy: offered (P10's
+   failure, green before and after).
+7. `the_pocket_verdict_is_bit_identical_cached_and_uncached` — the cache proof.
+8. `solver_is_unaffected_by_the_pocket_rule` — `Solver` byte-identical on a sealed-pocket scene.
+
+### 13.8 Acceptance (registered now, before the build; development seeds only)
+
+Every row of §12.4 that `WP15b` passes must still pass, and the failing one must pass:
+
+- **`deep-queue`** (seeds 1–1,000): in slot ≥ 3,424 (`Solver`'s 95 % lower bound); give-ups ≤ 187; T1 M1 ≤ 119.97 and
+  M1-hi ≤ 2.74; known answers not worse than W (71.7 %); every scene whose attackers in slot fall below W's is listed with its
+  pocket; **`fo_move_max` ≤ 0.190** in every scene, seed 655 included;
+  stuck-with-room ≤ 30,389 once M3 and M3b are excluded, every scene above zero listed and classed by the `WP15b`
+  classifier (M3: no room at the ring's slack; M3b: the room is a pocket behind a settled in-band body, at any yield
+  that body would need), and any scene of another class fails the row.
+- **`corridor`**: in slot ≥ 1,571; T1 0.00 / 0.00 with 0 reversals; give-ups ≤ 29; stuck-with-room ≤ 4,951 with M3/M3b
+  excluded, classed as above.
+- **No scene of either family completes nobody.**
+- **Every other harness family** (`enemy-press` as below) not worse than W on T1, give-ups, completion and known answers (the harness's
+  `--aggregate` verdicts: no T or K verdict from holds to fails); scenes that move are listed by family.
+- **`enemy-press`** (no completion bar, as in §10.9): completions and known answers not below W (257, 51.3 %)
+  and give-ups not above H (3,500), the references `WP15b` passed on; T1 M1 inside W's 95 % interval [0.19, 0.33] with its verdict holding (the family is chaotic:
+  a pocket closed on a few ticks diverges a scene); `fo_move_max` not above W's 0.940 (B-269 is traced in `WP20`,
+  not fixed here).
+- **WP14's guards** (`horizon_guard_tests.rs`), B-192 (battle 28 24/24), S-H7 (CS = S) and the matrix's misses of
+  record 0 hold; a matrix battle or clash that moves is traced to a ring pocket (S-H12).
+- **Cost:** C-0 callgrind on all 11 rows ≥ 55 TPS projected.
+- **Goldens:** re-recorded once if they move, proved on the four builds, the first differing checkpoint traced to a
+  ring that meets terrain.
+
+### 13.9 Stop rules
+
+- **S-H11.** If D-H7h leaves any `deep-queue` scene above 0.190, or lowers `deep-queue` in slot below 3,424 or
+  `corridor` below 1,571, the package stops and reports the traces; no constant is tuned and no reservation rule is
+  substituted (P1–P4 measured). One orchestrator amendment is allowed; after it, the orchestrator files Q0161 (13.11).
+- **S-H12.** If a matrix battle or clash moves and its first difference lies in a scene with no ring pocket, the
+  package stops.
+- **S-H13.** If any stuck-with-room scene of `deep-queue` or `corridor` is of neither class M3 nor M3b, the package
+  stops and reports it.
+- S-H2 (B-192) and S-H7 (`Solver` byte-identical) apply unchanged.
+
+### 13.10 Place in the work-package order
+
+`WP15c` comes **after `WP15b` and before `WP20`** (one building agent at a time on `horizon-fix`). B-268 is closed by it
+if 13.8 holds; then B-266 is closed too (its last row was this one). `WP20`'s Stage A re-measures every family on the
+`WP15c` tree and traces B-269.
+
+### 13.11 Q0161 (reserved, not filed)
+
+A rule by mechanism exists and its prototype meets every row on development seeds, so Q0161 is **not filed**. If
+`WP15c` stops under S-H11 after its one amendment, the orchestrator files it on `main` as drafted:
+
+> **Q0161: Ship `Horizon` with B-268 open?**
+> - **Blocking:** no. **Default until answered:** (a).
+> - Under `Horizon`, a queue of pursuers whose target's engagement ring has one corner pocket left — between a wall and
+>   an attacker already firing — is sent at that pocket, though no pursuer can walk into it; in one development scene
+>   of 1,000 (`deep-queue` seed 655) the converging column overlaps two walking friends by 24 % of their radii, against
+>   19 % for `Solver`'s worst scene. Every other measured row of the fix (`WP15b`) is met.
+> - (a) Ship `Horizon` as the default with B-268 open and `Solver` selectable in `movement_rules.ron`
+>   (recommended); (b) keep `Solver` the default until B-268 is fixed.
