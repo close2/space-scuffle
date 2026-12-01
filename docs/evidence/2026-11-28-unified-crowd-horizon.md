@@ -518,3 +518,82 @@ H and W), projected from §9.1's `P(H)` by `P(W) = P(H) · I(H) / I(W)`:
 the cached run carves is checked), (v) `a_chaser_behind_a_walking_friend_is_queued_under_horizon_only` (Horizon's most
 stalled 140 before, 0 after; Solver 218), (vi) `a_ring_closed_by_terrain_alone_is_chased_not_stood_at` (Stand before).
 Logs: `~/scratch/horizon-fix/wp15b/logs/red-*.log`.
+
+### 10.10 `WP15c` (D-H7h; `ab64f8c2`)
+
+Arms: S = `main`'s `Solver`; W = `WP15b` (`863cfd02`, the measured `HW1`); P11 = the diagnosis prototype (§13.4);
+C = `WP15c`. Harness seeds 1–1,000, the matrix's 24 development seeds, clashes 1–4 and 7. S's 95 % bootstrap
+intervals as §12.4. Scratch: `~/scratch/horizon-fix/wp15c/` (`out/C2` is the build, `out/C1-all-shadows` the first
+build that let every settled shadow seal).
+
+**Byte identity.** C is byte-identical to W in 11 harness families, the mirror, `corridor` and `surround-moving`; its
+matrix (1,464 runs) and both clashes are byte-identical to W's. Against P11, `deep-queue` differs in one scene (399:
+C 7 in slot, P11 6), `enemy-press` in 35 and `surround-moving` in 2 (P11 moved 2 of W's, C none). `Solver` (CS: the
+matrix, both clashes, and `deep-queue`, `corridor`, `gap`, `arc`, `enemy-press`, `surround-moving`) is byte-identical
+to `WP15b`'s CS.
+
+| Row (§13.8) | Bar | S | W | **C** | Verdict |
+|---|---|---:|---:|---:|---|
+| `deep-queue` `fo_move_max` | ≤ 0.190 | 0.190 | 0.244 (655) | **0.145** (849; 655: 0.063) | pass |
+| `deep-queue` in slot (of 3,809) | ≥ 3,424 | 3,525 | 3,681 | 3,658 | pass |
+| `deep-queue` give-ups | ≤ 187 | 142 | 0 | 0 | pass |
+| `deep-queue` T1 M1 / M1-hi | ≤ 119.97 / 2.74 | 68.83 / 1.66 | 0.00 / 0.00 | 0.00 / 0.00 (reversals 2 → 0) | pass |
+| `deep-queue` stuck-with-room, M3/M3b excluded | ≤ 30,389 | 21,968 | 30,407 raw | 121,597 raw (37 scenes: M3 4,390, M3b 117,207); **0 other** | pass |
+| `deep-queue` known answers | ≥ W | 49.0 % | 71.7 % | 72.4 % | pass |
+| `corridor` (all rows) | §13.8 | — | — | byte-identical to W (1,597; give-ups 4; T1 0 / 0, 0 reversals; stuck 14,034 = M3 9,623 + M3b 4,411) | pass |
+| scenes completing nobody | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | pass |
+| other families' verdicts (`--aggregate`) | none holds → fails | — | — | the only change: `deep-queue` T7 fails → holds | pass |
+| `enemy-press` | completions, answers ≥ W; give-ups ≤ H 3,500; T1 in [0.19, 0.33]; `fo_move_max` ≤ 0.940 | — | 257; 51.3 %; 3,141; 0.26 / 0.07; 0.940 | 257; 51.3 %; 3,150; 0.25 / 0.07 (holds); 0.940 | pass |
+| matrix, clashes | byte-identical or traced | — | — | byte-identical; misses of record 0 | pass |
+| WP14 guards, B-192, S-H7 | hold | — | — | see below | pass |
+| C-0 projected, 11 rows | ≥ 55 | — | — | lowest 59.0 | pass |
+| goldens | four builds | — | — | unchanged (native and wasm32-wasip1, debug and release) | pass |
+
+**`deep-queue` scenes that move** (34; S / W / C attackers in slot, known answer, stuck-with-room class of C):
+23 lose — 172 (6/6/5, ans 5, M3), 176 (6/8/7, 7, M3b), 282 (6/6/5, 5, M3b), 309 (6/6/5, 5, M3 + M3b), 322 (6/6/5,
+5, M3b), 326 (6/8/7, 7, M3b), 332 (6/6/5, 5, M3b), 429 (6/6/5, 5, M3 + M3b), 437 (6/8/7, 7, M3b), 491 (6/6/5, 5, M3b),
+515 (8/7/6, 7, none), 532 (8/8/6, 7, M3b), 539 (6/8/7, 7, M3b), 544 (4/6/5, 5, M3b), 629 (4/6/5, 5, M3b), 655 (6/8/7,
+7, M3b), 675 (6/6/5, 5, M3b), 729 (6/6/5, 5, M3b), 747 (6/6/5, 5, M3), 758 (6/6/5, 5, none), 860 (6/8/7, 7, M3b), 920
+(6/6/5, 5, M3b), 929 (8/8/6, 7, M3b); two gain — 399 (8/6/7, 7, M3b) and 719 (6/4/5, 5, M3 + M3b); nine keep their
+count. In each losing scene the slot left empty is the wall-corner pocket beside a settled in-band attacker, which W's
+pursuers reached by pressing that attacker aside; in 22 of the 23 W held more than the known answer. 515, 532 and 929
+now hold fewer than their answer where `Solver` holds more.
+
+**Stuck-with-room, classed** (the `WP15b` classifier, a scratch build on C): all 37 `deep-queue` scenes are M3 (172,
+747; parts of 309, 429, 719) or M3b — the room is a corner closed even at zero clearance until a settled in-band unit
+yields 0.01 (2 scenes' samples), 0.02 (2), 0.03 (1), 0.05 (4), 0.1 (25) or 0.2 (1, seed 429). `corridor`'s 15 scenes
+are W's own (8 M3, 7 M3b). No scene of another class (S-H13 not fired).
+
+**The first build, every settled shadow sealing (`C1-all-shadows`).** Tagging each settled friend's interval as `B`
+also sealed melee packing chords, which P11's distance match never found: `deep-queue` as C, but `corridor` moved in
+58 scenes (all `R ≤ 0.5`), 1,597 → 1,578 in slot (19 scenes 2 → 1, `Solver` 1 in each), give-ups 4 → 2;
+`enemy-press` moved in 212, completions 257 → 249 (all eight in `range=0.5` scenes), failing §13.8's row;
+`surround-moving` moved in 13. Not kept (plan §13.12, decision 2).
+
+**Seed 655.** In test 2's hand-built copy of the scene the 59 pursuers that W aimed at the pocket from tick 28 are told
+to stand while unit 7 holds; harness `fo_move_max` 0.063 (W 0.244).
+
+**Cost.** User-space instructions (`perf stat`, `ticks = 300` minus `ticks = 0` per row, scratch builds of W and C
+whose bench reads its table from `TPUT_TABLE`), projected from §10.9's `P(W)` by `P(C) = P(W) · I(W) / I(C)`:
+
+| Row | I(W) M/tick | I(C) M/tick | C/W | P(W) §10.9 | P(C) projected (≥ 55) |
+|---|---:|---:|---:|---:|---:|
+| `64x64, 0` | 2.077 | 2.077 | 1.0000 | 2693.3 | **2693.3** |
+| `64x64, 100` | 8.997 | 8.994 | 0.9997 | 585.2 | **585.4** |
+| `64x64, 400` | 83.256 | 83.007 | 0.9970 | 62.4 | **62.6** |
+| `128x128, 400` | 38.111 | 38.121 | 1.0003 | 160.0 | **160.0** |
+| `256x256, 0` | 33.046 | 33.046 | 1.0000 | 169.6 | **169.6** |
+| `showcase_canyon, 400` | 97.160 | 97.018 | 0.9985 | 66.1 | **66.2** |
+| `67 casters, 400` | 58.321 | 58.245 | 0.9987 | 58.9 | **59.0** |
+| `hangar, 200` | 16.653 | 16.631 | 0.9987 | 250.3 | **250.6** |
+| `spawner, 200` | 17.786 | 17.760 | 0.9985 | 253.5 | **253.9** |
+| `razed, 100` | 15.968 | 15.958 | 0.9994 | 321.9 | **322.1** |
+| `salvo, 80+160` | 19.486 | 19.447 | 0.9980 | 239.9 | **240.4** |
+
+**Unit tests (red first on `863cfd02`).** §13.7 (1) `a_corner_pocket_sealed_by_a_settled_attacker_is_not_offered`
+(before: `Gap` at (46.8248, 10.6017)), (2) `a_queue_does_not_converge_on_a_sealed_pocket` (before: 59 pursuers aimed
+at the pocket at tick 28), (3) `a_pocket_reachable_past_its_body_is_offered`, (4)
+`a_pursuer_in_the_pockets_mouth_is_offered_it` and (6) `a_pocket_beside_an_enemy_is_offered` green before and after,
+(5) `a_pocket_open_from_outside_is_offered` (its premises: clauses 1 and 3 fail, 2 holds), (7)
+`the_pocket_verdict_is_bit_identical_cached_and_uncached`, (8) `solver_is_unaffected_by_the_pocket_rule` (checksum
+pinned on `863cfd02`). Logs: `~/scratch/horizon-fix/wp15c/logs/red-*.log`.
