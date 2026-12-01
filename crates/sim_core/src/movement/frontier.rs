@@ -17,6 +17,10 @@
 //!   by bisection between the 24 lattice samples, with the pursuer's own bearing arc carved out
 //!   when a free arc narrower than the sample pitch holds it, and a ring that terrain alone closes
 //!   chased straight in rather than stood at (`D-H7f` rules 1–3, Amendment 8, B-266).
+//! - A free arc of the ring that lies between terrain and a settled friend's shadow, and that the
+//!   pursuer cannot walk into while that friend holds, is taken from the arcs offered: the
+//!   `pocket` submodule (`D-H7h`, Amendment 9, B-268). Each body interval the ring builds is
+//!   tagged with the settled friend that cast it, so the pocket's body is read, not searched.
 //!
 //! # How it fits
 //! [`SimWorld::prepare_pursuit`] invokes [`SimWorld::frontier_aim`] once per out-of-range chase
@@ -32,8 +36,10 @@
 //!   `(threat, attack_target_priority, primary)` rank within `AcquireLeashRadius`, only while its
 //!   current target's ring has no admissible open angle, and only to an enemy whose ring has one.
 
+mod pocket;
 mod terrain;
 
+pub(crate) use pocket::PocketVerdict;
 pub(crate) use terrain::CarvedArc;
 use terrain::RingTerrain;
 
@@ -125,9 +131,56 @@ pub(crate) enum CachedRingBody {
         d_ek: SimScalar,
         /// Blocked angular interval on `S^1`.
         interval: ArcInterval,
+        /// The blocker's `D-H7h` tag ([`seal_tag`]): its index in this tick's steering list of
+        /// its collision class when it can seal a ring pocket.
+        seal: Option<usize>,
     },
     /// Arithmetic fault recorded in deterministic grid order.
     Fault(MovementMathError),
+}
+
+impl CachedRingBody {
+    /// The shadow this cached body casts for `query`'s pursuer, standing `actor_dist` from the
+    /// ring's centre, with its `D-H7h` tag ([`seal_tag`]), or
+    /// `None` when the pursuer sees through it: itself, a lower-priority friend that yields, or a
+    /// friend neither fixed nor ahead of it (the per-chaser filter of `push_body_ring_shadow`).
+    ///
+    /// # Errors
+    /// The arithmetic fault recorded when the ring was cached.
+    fn shadow_for(
+        &self,
+        query: &FrontierQuery,
+        actor_dist: SimScalar,
+    ) -> Result<Option<(ArcInterval, Option<usize>)>, MovementMathError> {
+        match *self {
+            Self::Fault(err) => Err(err),
+            Self::Enemy { id, interval } => Ok((id != query.entry.id).then_some((interval, None))),
+            Self::Ally {
+                id,
+                prio,
+                anchored,
+                holds_ground,
+                d_ek,
+                interval,
+                seal,
+            } => {
+                let actor_prio = query.entry.push_priority;
+                if id == query.entry.id || (actor_prio > prio && !holds_ground) {
+                    return Ok(None);
+                }
+                let fixed = if !anchored {
+                    prio > actor_prio
+                } else if holds_ground {
+                    true
+                } else {
+                    prio >= actor_prio
+                };
+                let ahead = d_ek.saturating_add(FRONTIER_AHEAD_SLACK) < actor_dist
+                    || ((d_ek - actor_dist).abs() <= FRONTIER_AHEAD_SLACK && id < query.entry.id);
+                Ok((fixed || ahead).then_some((interval, seal)))
+            }
+        }
+    }
 }
 
 /// Whether `other` holds its ground unconditionally (`HoldPosition`, immobile, or `unpushable`),
@@ -379,6 +432,27 @@ fn predicted_target_center(
     Ok(pred)
 }
 
+/// Whether a friend whose radius sum with the pursuer is `r_sum` shadows `spec`'s ring with the
+/// melee packing chord (a small melee ring with no inner ring: friends pack along it closer than
+/// their discs allow) rather than with its disc's exact shadow ([`blocking_interval`]).
+fn packs_melee_chord(spec: &TargetSpec, r_sum: SimScalar) -> bool {
+    spec.is_melee && spec.inner_ring.is_none() && spec.r_eng < r_sum * SimScalar::from_i32(2)
+}
+
+/// The `D-H7h` tag of a friend's ring shadow: the friend's steering-list `index` when it can
+/// seal a pocket, a settled friend ([`SteeringObstacle::anchored`]) casting its disc's shadow;
+/// `None` for a friend that walks or yields, and for a melee packing chord, which already
+/// presumes pursuers press in beside the friend (`pocket` module).
+fn seal_tag(
+    spec: &TargetSpec,
+    actor_r: SimScalar,
+    body: &SteeringObstacle,
+    index: usize,
+) -> Option<usize> {
+    (body.anchored && !packs_melee_chord(spec, actor_r.saturating_add(body.radius)))
+        .then_some(index)
+}
+
 /// Computes the ring shadow interval of a friendly `body` on `spec.r_eng`, if within radial band.
 fn compute_ally_ring_interval(
     spec: &TargetSpec,
@@ -401,7 +475,7 @@ fn compute_ally_ring_interval(
     if radial_off < -inner_lim || radial_off > outer_lim {
         return Ok(None);
     }
-    if spec.is_melee && spec.inner_ring.is_none() && spec.r_eng < r_sum * SimScalar::from_i32(2) {
+    if packs_melee_chord(spec, r_sum) {
         let centre = angle_from(spec.pred, body.pos);
         let eff_chord = if spec.r_eng >= r_sum * FRONTIER_MELEE_SLIDE_RING_RATIO {
             r_sum * FRONTIER_MELEE_PACK_FACTOR
@@ -423,15 +497,21 @@ fn compute_ally_ring_interval(
     }
 }
 
-/// Appends the ring shadow cast by `body` onto `spec.r_eng` around `spec.pred`, if any.
+/// Appends the ring shadow cast by `body` (index `index` of this tick's steering list) onto
+/// `spec.r_eng` around `spec.pred`, if any, and its `D-H7h` tag ([`seal_tag`]) to `tags`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "borrows the disjoint snapshot tables and the two parallel output buffers"
+)]
 fn push_body_ring_shadow(
     map: &SimMap,
     attacking_at_start: &[(EntityId, AttackBand)],
     query: &FrontierQuery,
     spec: &TargetSpec,
     actor_dist: SimScalar,
-    body: &SteeringObstacle,
+    (index, body): (usize, &SteeringObstacle),
     intervals: &mut Vec<ArcInterval>,
+    tags: &mut Vec<Option<usize>>,
 ) -> Result<(), MovementMathError> {
     let policy = query.entry.policy;
     let actor_r = policy.radius;
@@ -453,6 +533,7 @@ fn push_body_ring_shadow(
         )? {
             if policy.layer != MovementLayer::Ground || on_connected_ground(map, ref_pt, body.pos) {
                 intervals.push(iv);
+                tags.push(None);
             }
         }
         return Ok(());
@@ -477,6 +558,7 @@ fn push_body_ring_shadow(
     if let Some(iv) = compute_ally_ring_interval(spec, actor_r, body, d_ek)? {
         if policy.layer != MovementLayer::Ground || on_connected_ground(map, ref_pt, body.pos) {
             intervals.push(iv);
+            tags.push(seal_tag(spec, actor_r, body, index));
         }
     }
     Ok(())
@@ -484,10 +566,12 @@ fn push_body_ring_shadow(
 
 /// A ring's free arcs and where its terrain intervals begin in the interval buffer they were
 /// computed from (the bodies' intervals come first), so `D-H7f` rule 3 can ask whether the
-/// terrain alone closes the ring ([`terrain::terrain_alone_closes`]).
+/// terrain alone closes the ring ([`terrain::terrain_alone_closes`]); and the ring's slot in
+/// this tick's ring cache, `None` when it was computed without the cache.
 struct RingArcs {
     free: FreeArcList,
     terrain_from: usize,
+    slot: Option<usize>,
 }
 
 /// Computes open engagement-ring arcs around `spec.pred` directly without consulting the cache.
@@ -505,9 +589,11 @@ fn compute_open_engagement_arcs(
     query: &FrontierQuery,
     spec: &TargetSpec,
     intervals: &mut Vec<ArcInterval>,
+    tags: &mut Vec<Option<usize>>,
     arc_scratch: &mut Vec<(u32, u32)>,
 ) -> Result<RingArcs, MovementMathError> {
     intervals.clear();
+    tags.clear();
     let policy = query.entry.policy;
     let actor_dist = distance(query.position, spec.pred)?;
     let reach = spec
@@ -525,8 +611,9 @@ fn compute_open_engagement_arcs(
                 query,
                 spec,
                 actor_dist,
-                &obstacles[idx],
+                (idx, &obstacles[idx]),
                 intervals,
+                tags,
             ) {
                 fault = Some(err);
             }
@@ -557,6 +644,7 @@ fn compute_open_engagement_arcs(
     Ok(RingArcs {
         free: FreeArcList::subtract_intervals(intervals, arc_scratch),
         terrain_from,
+        slot: None,
     })
 }
 
@@ -1100,7 +1188,33 @@ fn spill_candidate_replaces(best: EvaluatedTarget, cand: EvaluatedTarget) -> boo
     cand.is_open() && (!best.is_open() || (cand.score_raw, cand.id) < (best.score_raw, best.id))
 }
 
+/// The frontier's retained buffers, taken from `MovementWorkspace` for one
+/// [`SimWorld::frontier_aim`] and given back when it returns: the ring's blocked intervals (the
+/// bodies' first, then the terrain's), the `D-H7h` tag of each body interval, and the overflow
+/// segment buffer of [`FreeArcList::subtract_intervals`].
+struct RingScratch {
+    intervals: Vec<ArcInterval>,
+    tags: Vec<Option<usize>>,
+    arcs: Vec<(u32, u32)>,
+}
+
 impl SimWorld {
+    /// Takes the frontier's retained buffers out of the workspace (no allocation).
+    fn take_ring_scratch(&mut self) -> RingScratch {
+        RingScratch {
+            intervals: std::mem::take(&mut self.movement.ring_intervals),
+            tags: std::mem::take(&mut self.movement.ring_body_tags),
+            arcs: std::mem::take(&mut self.movement.arc_scratch),
+        }
+    }
+
+    /// Gives the frontier's buffers back to the workspace, keeping their capacity.
+    fn restore_ring_scratch(&mut self, scratch: RingScratch) {
+        self.movement.ring_intervals = scratch.intervals;
+        self.movement.ring_body_tags = scratch.tags;
+        self.movement.arc_scratch = scratch.arcs;
+    }
+
     /// Converts a winning [`EvaluatedTarget`] into the public [`FrontierAim`] decision.
     fn finish_frontier_aim(current_target: EntityId, chosen: EvaluatedTarget) -> FrontierAim {
         match chosen.kind {
@@ -1158,6 +1272,7 @@ impl SimWorld {
         query: &FrontierQuery,
         spec: &TargetSpec,
         intervals: &mut Vec<ArcInterval>,
+        tags: &mut Vec<Option<usize>>,
         arc_scratch: &mut Vec<(u32, u32)>,
     ) -> Result<RingArcs, MovementMathError> {
         let policy = query.entry.policy;
@@ -1173,6 +1288,7 @@ impl SimWorld {
                 query,
                 spec,
                 intervals,
+                tags,
                 arc_scratch,
             );
         }
@@ -1202,40 +1318,12 @@ impl SimWorld {
             )
         };
         intervals.clear();
+        tags.clear();
         let actor_dist = distance(query.position, spec.pred)?;
         for item in &self.movement.frontier_ring_bodies[entry.body_span.0..entry.body_span.1] {
-            match *item {
-                CachedRingBody::Fault(err) => return Err(err),
-                CachedRingBody::Enemy { id, interval } => {
-                    if id != query.entry.id {
-                        intervals.push(interval);
-                    }
-                }
-                CachedRingBody::Ally {
-                    id,
-                    prio,
-                    anchored,
-                    holds_ground,
-                    d_ek,
-                    interval,
-                } => {
-                    if id == query.entry.id || (query.entry.push_priority > prio && !holds_ground) {
-                        continue;
-                    }
-                    let fixed = if !anchored {
-                        prio > query.entry.push_priority
-                    } else if holds_ground {
-                        true
-                    } else {
-                        prio >= query.entry.push_priority
-                    };
-                    let ahead = d_ek.saturating_add(FRONTIER_AHEAD_SLACK) < actor_dist
-                        || ((d_ek - actor_dist).abs() <= FRONTIER_AHEAD_SLACK
-                            && id < query.entry.id);
-                    if fixed || ahead {
-                        intervals.push(interval);
-                    }
-                }
+            if let Some((interval, tag)) = item.shadow_for(query, actor_dist)? {
+                intervals.push(interval);
+                tags.push(tag);
             }
         }
         if let Some(err) = entry.terrain_fault {
@@ -1254,6 +1342,7 @@ impl SimWorld {
         Ok(RingArcs {
             free: FreeArcList::subtract_intervals(intervals, arc_scratch),
             terrain_from,
+            slot: Some(slot),
         })
     }
 
@@ -1312,7 +1401,7 @@ impl SimWorld {
         attacking: &[(EntityId, AttackBand)],
         key: FrontierRingKey,
         spec: &TargetSpec,
-        body: &SteeringObstacle,
+        (index, body): (usize, &SteeringObstacle),
         bodies_out: &mut Vec<CachedRingBody>,
     ) -> bool {
         if body.id == spec.id {
@@ -1362,6 +1451,7 @@ impl SimWorld {
                         holds_ground: obstacle_holds_ground(body, attacking),
                         d_ek,
                         interval,
+                        seal: seal_tag(spec, key.actor_r, body, index),
                     });
                 }
             }
@@ -1400,7 +1490,7 @@ impl SimWorld {
                     attacking,
                     key,
                     spec,
-                    &obstacles[idx],
+                    (idx, &obstacles[idx]),
                     bodies_out,
                 );
             }
@@ -1445,15 +1535,34 @@ impl SimWorld {
         entry
     }
 
+    /// The free arcs of `spec`'s ring offered to `query`'s pursuer: the ring's free arcs
+    /// ([`Self::cached_open_engagement_arcs`]) less the pockets it cannot enter (`D-H7h`,
+    /// [`Self::close_unreachable_pockets`]).
+    fn offered_engagement_arcs(
+        &mut self,
+        query: &FrontierQuery,
+        spec: &TargetSpec,
+        scratch: &mut RingScratch,
+    ) -> Result<RingArcs, MovementMathError> {
+        let mut arcs = self.cached_open_engagement_arcs(
+            query,
+            spec,
+            &mut scratch.intervals,
+            &mut scratch.tags,
+            &mut scratch.arcs,
+        )?;
+        self.close_unreachable_pockets(query, spec, &mut arcs, &scratch.intervals, &scratch.tags)?;
+        Ok(arcs)
+    }
+
     /// Evaluates one [`TargetSpec`] through the per-tick ring cache and candidate scorer.
     fn eval_single_frontier_target(
         &mut self,
         query: &FrontierQuery,
         spec: &TargetSpec,
-        intervals: &mut Vec<ArcInterval>,
-        arc_scratch: &mut Vec<(u32, u32)>,
+        scratch: &mut RingScratch,
     ) -> Result<EvaluatedTarget, MovementMathError> {
-        let arcs = self.cached_open_engagement_arcs(query, spec, intervals, arc_scratch)?;
+        let arcs = self.offered_engagement_arcs(query, spec, scratch)?;
         let class = query.entry.policy.class.index();
         let tables = FrontierTables {
             map: &self.map,
@@ -1468,8 +1577,8 @@ impl SimWorld {
             outer,
             query,
             spec,
-            &intervals[arcs.terrain_from..],
-            arc_scratch,
+            &scratch.intervals[arcs.terrain_from..],
+            &mut scratch.arcs,
         )?;
         if let Some(inner_r) = spec
             .inner_ring
@@ -1480,8 +1589,7 @@ impl SimWorld {
                 inner_ring: None,
                 ..*spec
             };
-            let inner_arcs =
-                self.cached_open_engagement_arcs(query, &inner_spec, intervals, arc_scratch)?;
+            let inner_arcs = self.offered_engagement_arcs(query, &inner_spec, scratch)?;
             let inner_tables = FrontierTables {
                 map: &self.map,
                 grid: &self.movement.grids[class],
@@ -1500,8 +1608,8 @@ impl SimWorld {
                 inner,
                 query,
                 &inner_spec,
-                &intervals[inner_arcs.terrain_from..],
-                arc_scratch,
+                &scratch.intervals[inner_arcs.terrain_from..],
+                &mut scratch.arcs,
             )?;
             if (inner.is_open() && !outer.is_open())
                 || (inner.is_open() == outer.is_open() && inner.score_raw < outer.score_raw)
@@ -1539,21 +1647,17 @@ impl SimWorld {
                 ring_point: pos,
             });
         };
-        let mut intervals = std::mem::take(&mut self.movement.ring_intervals);
-        let mut arc_scratch = std::mem::take(&mut self.movement.arc_scratch);
-        let first_res =
-            self.eval_single_frontier_target(&query, &cur_spec, &mut intervals, &mut arc_scratch);
+        let mut scratch = self.take_ring_scratch();
+        let first_res = self.eval_single_frontier_target(&query, &cur_spec, &mut scratch);
         let mut best = match first_res {
             Ok(ev) => ev,
             Err(err) => {
-                self.movement.ring_intervals = intervals;
-                self.movement.arc_scratch = arc_scratch;
+                self.restore_ring_scratch(scratch);
                 return Err(fault(err));
             }
         };
         if commits_to_current_target(query.origin, best) {
-            self.movement.ring_intervals = intervals;
-            self.movement.arc_scratch = arc_scratch;
+            self.restore_ring_scratch(scratch);
             return Ok(Self::finish_frontier_aim(query.current_target, best));
         }
 
@@ -1561,8 +1665,7 @@ impl SimWorld {
         let (spill_specs, spill_len) = match spill_res {
             Ok(pair) => pair,
             Err(inv) => {
-                self.movement.ring_intervals = intervals;
-                self.movement.arc_scratch = arc_scratch;
+                self.restore_ring_scratch(scratch);
                 return Err(inv);
             }
         };
@@ -1582,7 +1685,7 @@ impl SimWorld {
                     continue;
                 }
             }
-            match self.eval_single_frontier_target(&query, spec, &mut intervals, &mut arc_scratch) {
+            match self.eval_single_frontier_target(&query, spec, &mut scratch) {
                 Ok(cand) => {
                     if spill_candidate_replaces(best, cand) {
                         best = cand;
@@ -1594,8 +1697,7 @@ impl SimWorld {
                 }
             }
         }
-        self.movement.ring_intervals = intervals;
-        self.movement.arc_scratch = arc_scratch;
+        self.restore_ring_scratch(scratch);
         if let Some(err) = eval_err {
             return Err(fault(err));
         }
@@ -1948,6 +2050,7 @@ mod tests {
             &query,
             &spec,
             &mut intervals,
+            &mut Vec::new(),
             &mut scratch,
         )?
         .free;
@@ -1971,6 +2074,7 @@ mod tests {
             &heavy_query,
             &spec,
             &mut intervals,
+            &mut Vec::new(),
             &mut scratch,
         )?
         .free;

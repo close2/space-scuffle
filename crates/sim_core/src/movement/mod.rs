@@ -303,6 +303,12 @@ pub(crate) struct MovementWorkspace {
     frontier_ring_terrain: Vec<concave::ArcInterval>,
     /// This tick's carved bearing arcs (`D-H7f` rule 2), each with its `frontier_ring_cache` slot.
     frontier_ring_carves: Vec<(usize, frontier::CarvedArc)>,
+    /// This tick's pocket verdicts (`D-H7h` clauses 2 and 3), each keyed by its
+    /// `frontier_ring_cache` slot, free arc and sealing body.
+    frontier_pocket_verdicts: Vec<frontier::PocketVerdict>,
+    /// Per body interval of `ring_intervals` built by the frontier: the index in this tick's
+    /// steering list of the settled friend that cast it, or `None` (`D-H7h`).
+    ring_body_tags: Vec<Option<usize>>,
     /// Retained scratch buffers for `horizon.rs` polar-horizon steering.
     horizon_scratch: horizon::HorizonScratch,
     /// Entities whose non-queued orders were freshly replaced by player commands this tick.
