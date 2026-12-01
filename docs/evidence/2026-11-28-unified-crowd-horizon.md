@@ -414,3 +414,107 @@ unit-ticks 2,502 / 921,696 / 505,593; T1 under D-H7c fails on 2 reversals (S's u
   - Battle 27: 0.176811 / 17.6285 / 190.5 switches per run against 0.1768 / 17.62 / 190.5.
   - Battles 26, 28 and 29 stay within their switch caps.
   - The time-out guard finds no run outside its list of 18.
+
+### 10.8 Amendment 8 step 0: merge of `main` `70a669e9` (WP-K) into `horizon-fix` (`204a1b63`)
+
+`main` brought WP-K (`known_leg_permits`, B-263 fixed, B-267 registered). One code conflict: `propose_step`'s
+refused-step drop now asks `known_leg_permits` (main) or, under Horizon with one leg left, `probe_permits` (branch).
+Schema stays 70. Development seeds; every figure compared byte for byte:
+
+- **`Solver` (CS).** Matrix (24 seeds, 1,464 runs) against `main`'s `Solver` (S): every outcome column identical in
+  every run; the only differing rows are expectation flags of `36a_storm_turns_marines` (S misses seeds 4, 12, 14 by
+  `main`'s expectation, the branch's expectation passes them), as after `WP13` and `WP14`. Both clashes (seeds 1–4 and
+  7) byte-identical. Harness (13 families and mirror, seeds 1–1,000): byte-identical to the pre-merge branch's `Solver`
+  in all 14; against `main`'s, `gap`, `corner` and `lanes` differ, as they already did before the merge (`WP13`'s CS
+  run differs there too; the CS = S check of record is the matrix and the clashes).
+- **`Horizon`.** Matrix, both clashes and all 13 harness families byte-identical to `c94561b2`.
+- **Goldens.** Both fixtures reproduce unchanged on the merge commit.
+
+### 10.9 `WP15b` (D-H7f, D-H7g; `29f37265`)
+
+Arms: S = `main`'s `Solver`; H = `Horizon` on the merge commit (byte-identical to `c94561b2`); W = `WP15b`. Harness
+seeds 1–1,000, the matrix's 24 development seeds, clashes 1–4 and 7. S's 95 % bootstrap intervals in brackets.
+
+**Byte identity.** W is byte-identical to the diagnosis prototype P3 (§12.3) in all 13 harness families: the
+production build reproduces the prototype exactly (rule 3, not prototyped, never fires in the harness). W's matrix
+(1,464 runs) and both clashes are byte-identical to H. W's `Solver` (matrix, clashes, the five families W moves under
+`Horizon`, and `gap`) is byte-identical to the merge's `Solver`.
+
+| Row (12.4) | Bar | S | H | W | Verdict |
+|---|---|---:|---:|---:|---|
+| `corridor` in slot (of 1,803) | ≥ 1,571 | 1,636 | 1,366 | 1,597 | pass |
+| `corridor` T1 M1 / M1-hi, reversals | 0.00 / 0.00, 0 | 0.00 / 0.00, 0 | 0.00 / 0.00, 0 | 0.00 / 0.00, 0 | pass |
+| `corridor` give-ups | ≤ 29 | 20 | 90 | 4 | pass |
+| `corridor` stuck-with-room, M3 excluded | ≤ 4,951 | 2,502 | 921,696 | 14,034 (M3 9,623, M3b 4,411, other 0) | pass |
+| `deep-queue` in slot (of 3,809) | ≥ 3,424 | 3,525 | 3,290 | 3,681 | pass |
+| `deep-queue` give-ups | ≤ 187 | 142 | 167 | 0 | pass |
+| `deep-queue` T1 M1 / M1-hi | ≤ 119.97 / 2.74 | 68.83 / 1.66 | 0.02 / 0.00 | 0.00 / 0.00 | pass |
+| `deep-queue` stuck-with-room, M3/M3b excluded | ≤ 30,389 | 21,968 | 1,373,316 | 30,407 (M3b 30,321, M3 86, other 0) | pass (raw figure 18 above) |
+| `deep-queue` known answers hold | ≥ H | 49.0 % | 50.1 % | 71.7 % | pass |
+| `deep-queue` `fo_move_max` | ≤ 0.190 | 0.190 | 0.161 | 0.244 (seed 655; all others ≤ 0.145) | **fail** (B-268) |
+| scenes completing nobody (`corridor` / `deep-queue`) | 0 / 0 | 0 / 0 | 134 / 27 | 0 / 0 | pass |
+| other families: T1, give-ups, completion, answers | not worse than H | — | — | see below | pass but `enemy-press` completions −2 |
+| WP14 guards, B-192, S-H7, misses of record | hold | — | — | all hold | pass |
+| C-0 projected, all 11 rows | ≥ 55 | — | — | lowest 58.9 | pass |
+
+**Other families.** W moves only `arc`, `corridor`, `deep-queue`, `enemy-press` and `surround-moving`; the other
+eight and the mirror are byte-identical to H. The harness's own verdicts (`--aggregate`, S/H/W): no T or K verdict
+changes from holds to fails; `arc` T4 changes from fails to holds (give-ups 170 → 0; stuck-with-room 8,602 → 10,114,
+S 104,464). `enemy-press`: give-ups 3,500 → 3,141, T1 0.26 / 0.07 unchanged, answers 51.2 % → 51.3 %, attackers done
+259 → 257 over 470 moved scenes (14 up or down; the family registers no completion bar). `surround-moving`: give-ups
+1,470 → 1,177, reversals 9 → 0, answers 16.7 % unchanged.
+
+**The stuck-with-room scenes, classed.** A scratch classifier (never committed) re-runs each scene and, on every tick
+the meter counts, asks whether the ring point it found admits the unit on Horizon's ring (band − 0.02) with every body
+0.02 clear; when it does, a breadth-first search on a 0.01 grid asks whether the unit's centre can reach that point
+past the settled in-band bodies and terrain, at zero clearance, with 0.02 slack, and with what overlap allowance.
+- `corridor` 165, 198, 273, 292, 360, 414, 692, 859 (`w=3, r=0.5`; 9,623 unit-ticks): no room with the slack on any
+  counted tick: **M3**.
+- `corridor` 96, 314, 508, 673, 788, 839, 883 (`w=4, r=0.375`; 4,411): the corner slot is reachable past the in-band
+  units with 0.02 slack but not with 0.1 (314: not with 0.02), i.e. the way in clears the unit by 0.02–0.05: **M3b**
+  (as traced in §12.1.4 for seed 96).
+- `deep-queue` 51, 53, 147, 152, 328, 399, 442, 491, 585, 601, 612, 719, 721, 729, 847, 898, 915, 920, 949 (all
+  `w = 6`; 30,407): the room is a wall corner behind settled in-band units, closed even at zero clearance until one of
+  them yields 0.01 (152, 721), 0.02 (442, 601), 0.03 (585), 0.05 (719) or 0.1 (the other thirteen); 847, 898 and 920
+  also hold 86 M3 ticks. **M3b** (seed 721 is §12.1.4's trace); `Solver` fills these by pressing at contact.
+
+**Seed 655 (`fo_move_max` 0.244; S 0.010, H 0.101, P1 0.244).** `deep-queue`, `w=6; ranks=11; files=6; R=0.75;
+r=0.375`, pillar (50, 8), ring radius 4.105. From tick 30 the ring's free arcs are a 0.64° sliver [140.25°, 140.89°)
+between the located north-wall edge and the shadow of unit 7, standing in band at (46.39, 9.95), and the far side
+behind the pillar. Every queued pursuer is aimed `Gap` at the sliver's point (46.82, 10.60): about 30 units in the
+column share that one slot, because allies off the ring cast no shadow on it. The pocket is sealed: a disc must pass
+0.07 nearer the wall than unit 7 leaves. The column compresses against the north wall, and walkers 42 and 48 close
+from 0.651 to 0.567 between ticks 40 and 46 (overlap share 0.244). Before `WP15b` the sample at 142.5° blotted the
+pocket out and the queue stood (0.101). Registered as **B-268**; not fixed in `WP15b` (it needs a slot-reachability
+or slot-capacity rule, a new mechanism).
+
+**Golden replay.** `golden_replay` first differs at checkpoint 3: tick 148, entity 35 (`red_siege`) chasing entity 15
+on a ring of radius 8.23 that meets terrain; its failing samples 7.5°–37.5° used to block to 47.9°, the located edge
+is 40.1°, so its open arc and aim moved (positions from tick 156, with entity 16 aiming at 242.6°, which the blot from
+the 232.5° sample hid). `golden_replay_orders` unchanged. Proved on native debug and release and wasm32-wasip1 debug and
+release.
+
+**Cost.** User-space instructions (`perf stat`, one run of `ticks = 300` minus `ticks = 0` per row, scratch builds of
+H and W), projected from §9.1's `P(H)` by `P(W) = P(H) · I(H) / I(W)`:
+
+| Row | I(H) M/tick | I(W) M/tick | W/H | P(H) §9.1 | P(W) projected (>= 55) |
+|---|---:|---:|---:|---:|---:|
+| `64x64, 0` | 2.077 | 2.077 | 1.0000 | 2693.3 | **2693.3** |
+| `64x64, 100` | 8.992 | 8.997 | 1.0006 | 585.6 | **585.2** |
+| `64x64, 400` | 83.220 | 83.256 | 1.0004 | 62.4 | **62.4** |
+| `128x128, 400` | 38.121 | 38.111 | 0.9997 | 160.0 | **160.0** |
+| `256x256, 0` | 33.046 | 33.046 | 1.0000 | 169.6 | **169.6** |
+| `showcase_canyon, 400` | 97.105 | 97.158 | 1.0005 | 66.1 | **66.1** |
+| `67 casters, 400` | 57.953 | 58.318 | 1.0063 | 59.3 | **58.9** |
+| `hangar, 200` | 16.621 | 16.654 | 1.0020 | 250.8 | **250.3** |
+| `spawner, 200` | 17.753 | 17.786 | 1.0019 | 254.0 | **253.5** |
+| `razed, 100` | 16.479 | 15.968 | 0.9690 | 311.9 | **321.9** |
+| `salvo, 80+160` | 19.460 | 19.488 | 1.0014 | 240.2 | **239.9** |
+
+**Unit tests (red first on `204a1b63`).** (i) `a_pursuer_in_a_corridor_narrower_than_its_ring_is_aimed_straight`
+(Stand before), (ii) `a_ring_slot_44_degrees_off_a_walled_axis_is_offered`, (iii)
+`located_terrain_boundaries_agree_with_the_fit_predicate_to_one_unit`, (iv)
+`a_carved_bearing_arc_is_bit_identical_cached_and_uncached` (passes either way, as a cache proof does; its premise that
+the cached run carves is checked), (v) `a_chaser_behind_a_walking_friend_is_queued_under_horizon_only` (Horizon's most
+stalled 140 before, 0 after; Solver 218), (vi) `a_ring_closed_by_terrain_alone_is_chased_not_stood_at` (Stand before).
+Logs: `~/scratch/horizon-fix/wp15b/logs/red-*.log`.
