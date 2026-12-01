@@ -607,6 +607,13 @@
 // rounds leaves along its own tangent). Checkpoints 1 to 3 are unchanged; the first difference is tick 175, where the
 // five `red_psi` units 21 to 25 take a departure that D-A3 changed (sim_map's only behaviour change). Proved on native
 // debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 8 WP15b (D-H7f: the engagement ring's terrain arcs
+// are located by bisection instead of sampled with a fixed ±10.4° blot; D-H7g). Checkpoints 1 and 2 are unchanged; the
+// first difference is tick 148 (checkpoint 3): entity 35 of `red_siege`, chasing entity 15 on a ring (radius 8.23)
+// that meets terrain, whose failing samples 7.5° to 37.5° used to block it to 47.9° and now block it to the located
+// edge at 40.1°, so its open arc and its aim moved (its slot memory first, its walk from tick 156, with entity 16 of
+// `blue_infantry`, whose aim at 242.6° the old blot from the sample at 232.5° hid). A ring that meets terrain, as the
+// amendment expects. Proved on native debug and release and wasm32-wasip1 release and debug.
 (
     checksum_schema: 70,
     seed: 0x5EED_0F_5CAFF1E,
@@ -633,26 +640,26 @@
         (tick: 640, squads: ["red_psi"], order: HoldPosition),
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
-    checksums: [
+checksums: [
         0x42db5c84a927d074,
         0x8ca8e6eb8bf35d1e,
-        0x86f87b9a205b6b30,
-        0x45ed93933807443e,
-        0x462bc75b6609631f,
-        0x2a1b743fb4e6c244,
-        0xbc38553fbddd81c8,
-        0x7f3cb342b50bb7f5,
-        0x51b5c2928c06edd2,
-        0xb13f6691520e71c4,
-        0x362f0231f149e3f1,
-        0x30c0fdb2758abe5b,
-        0x86737f21c4186f23,
-        0xb731ec984542fa42,
-        0xe9bcf51dec730ff8,
-        0x08326821dc50788d,
-        0xb13864a4b259e9c0,
-        0x351596174f20dcb8,
-        0x6f131c31d049b185,
-        0xc914650c072a243e,
+        0x53ab354d591f24b7,
+        0xc00c36daeeeec32e,
+        0x6126eee1beadd21c,
+        0xf85fde3a2b448b53,
+        0x85520713b2484b54,
+        0x6b89bd61df59387a,
+        0x60e9ad2b8c13721a,
+        0xb1307eed3a9778ce,
+        0x7443725c9eaf5c4e,
+        0x26d781c718ad967f,
+        0xd223d58366cd485c,
+        0x9336fc7f7b1540b9,
+        0x3bec6d9d2c9ea171,
+        0xc6d444fc6bfacd74,
+        0x81802cf71284a2a0,
+        0xf185b25d433d5592,
+        0xa934f98ba242ee66,
+        0x8fba4ee8dbeaf8b7,
     ],
 )

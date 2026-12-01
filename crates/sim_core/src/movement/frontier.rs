@@ -13,6 +13,10 @@
 //!   within scan and leash range (`S02`, `S09`, `S20`, `B-192`), under the commitment rule of
 //!   Amendment 7 (`D-H7a`, `D-H7b`; see `commits_to_current_target` and
 //!   `spill_candidate_replaces`).
+//! - The ring's terrain arcs come from the `terrain` submodule: located to one binary angle unit
+//!   by bisection between the 24 lattice samples, with the pursuer's own bearing arc carved out
+//!   when a free arc narrower than the sample pitch holds it, and a ring that terrain alone closes
+//!   chased straight in rather than stood at (`D-H7f` rules 1–3, Amendment 8, B-266).
 //!
 //! # How it fits
 //! [`SimWorld::prepare_pursuit`] invokes [`SimWorld::frontier_aim`] once per out-of-range chase
@@ -27,6 +31,11 @@
 //! - `AttackOrigin::Acquired` only switches to visible, weapon-valid enemies of at least equal
 //!   `(threat, attack_target_priority, primary)` rank within `AcquireLeashRadius`, only while its
 //!   current target's ring has no admissible open angle, and only to an enemy whose ring has one.
+
+mod terrain;
+
+pub(crate) use terrain::CarvedArc;
+use terrain::RingTerrain;
 
 use super::concave::{
     blocking_interval, slot_point, wrap_binary_angle, ArcInterval, FreeArcList, FULL_TURN,
@@ -55,8 +64,7 @@ use super::tuning::{
     FRONTIER_SKIRT_MIN_OFFSET, FRONTIER_SKIRT_MIN_TURN, FRONTIER_SKIRT_RADIUS_FACTOR,
     FRONTIER_SPILL_LEASH_SLACK, FRONTIER_SPILL_SCAN_MARGIN, FRONTIER_STANDBY_OFFSET,
     FRONTIER_STANDBY_PENALTY, FRONTIER_STICKINESS_BONUS, FRONTIER_TERRAIN_CHORD_PENALTY,
-    FRONTIER_TERRAIN_SAMPLES, FRONTIER_TERRAIN_SAMPLE_HALF, FRONTIER_UNLEASHED_STANDBY_PENALTY,
-    HORIZON_ARC_MARGIN_DEN, HORIZON_ARC_MARGIN_NUM,
+    FRONTIER_UNLEASHED_STANDBY_PENALTY, HORIZON_ARC_MARGIN_DEN, HORIZON_ARC_MARGIN_NUM,
 };
 use super::{AttackBand, MotionPolicy, MovementInvariant, MovementLayer, MovementMathError};
 use crate::combat::is_threat_to;
@@ -474,31 +482,12 @@ fn push_body_ring_shadow(
     Ok(())
 }
 
-/// Appends blocked terrain sample intervals round `spec.pred` for ground pursuers.
-fn append_terrain_ring_samples(
-    map: &SimMap,
-    pathfinder: &mut Pathfinder,
-    policy: MotionPolicy,
-    spec: &TargetSpec,
-    ref_pt: SimVec2,
-    intervals: &mut Vec<ArcInterval>,
-) -> Result<(), MovementMathError> {
-    if policy.layer != MovementLayer::Ground {
-        return Ok(());
-    }
-    for s in 0..FRONTIER_TERRAIN_SAMPLES {
-        let raw = (s * FULL_TURN + FULL_TURN / 2) / FRONTIER_TERRAIN_SAMPLES;
-        let ang = wrap_binary_angle(raw);
-        let pt = slot_point(spec.pred, spec.r_eng, ang)?;
-        let disconnected = spec.is_melee && spec.ground && !on_connected_ground(map, ref_pt, pt);
-        if disconnected || !disc_fits_at(map, pathfinder, policy, pt) {
-            intervals.push(ArcInterval {
-                centre: ang,
-                half: FRONTIER_TERRAIN_SAMPLE_HALF,
-            });
-        }
-    }
-    Ok(())
+/// A ring's free arcs and where its terrain intervals begin in the interval buffer they were
+/// computed from (the bodies' intervals come first), so `D-H7f` rule 3 can ask whether the
+/// terrain alone closes the ring ([`terrain::terrain_alone_closes`]).
+struct RingArcs {
+    free: FreeArcList,
+    terrain_from: usize,
 }
 
 /// Computes open engagement-ring arcs around `spec.pred` directly without consulting the cache.
@@ -517,7 +506,7 @@ fn compute_open_engagement_arcs(
     spec: &TargetSpec,
     intervals: &mut Vec<ArcInterval>,
     arc_scratch: &mut Vec<(u32, u32)>,
-) -> Result<FreeArcList, MovementMathError> {
+) -> Result<RingArcs, MovementMathError> {
     intervals.clear();
     let policy = query.entry.policy;
     let actor_dist = distance(query.position, spec.pred)?;
@@ -551,8 +540,24 @@ fn compute_open_engagement_arcs(
     } else {
         spec.pred
     };
-    append_terrain_ring_samples(map, pathfinder, policy, spec, ref_pt, intervals)?;
-    Ok(FreeArcList::subtract_intervals(intervals, arc_scratch))
+    let ring = RingTerrain {
+        map,
+        policy,
+        spec,
+        ref_pt,
+    };
+    let terrain_from = intervals.len();
+    ring.append_blocked_arcs(pathfinder, intervals)?;
+    let bearing = angle_from(spec.pred, query.position);
+    if terrain::covers(&intervals[terrain_from..], bearing) {
+        if let Some(arc) = ring.locate_bearing_arc(pathfinder, bearing)? {
+            terrain::carve_free_arc(intervals, terrain_from, arc);
+        }
+    }
+    Ok(RingArcs {
+        free: FreeArcList::subtract_intervals(intervals, arc_scratch),
+        terrain_from,
+    })
 }
 
 /// Occlusion cost in world units of unpushable bodies along the straight chord `[actor_pos, ring_pt]`.
@@ -1032,6 +1037,43 @@ fn evaluate_target_frontier(
     standby_target_eval(query, spec, bearing, hyst)
 }
 
+/// `D-H7f` rule 3 (plan `2026-11-28-unified-crowd-horizon` Amendment 8): terrain alone never
+/// makes a stand. When `eval` tells the pursuer to stand ([`standby_target_eval`]) and the ring's
+/// terrain intervals `terrain` alone leave it no free angle (a corridor narrower than the ring
+/// whose bearing point lies in the wall, so rule 2 could not carve its arc), the pursuer chases
+/// straight in at its target, as `Solver`'s ring rule does when its bearing point is not
+/// admissible. A stand is kept for a ring that bodies fill. The chase stays a standby evaluation
+/// (not open), so an `Acquired` pursuer may still spill to an open ring and the score is kept.
+fn chase_when_terrain_closes(
+    eval: EvaluatedTarget,
+    query: &FrontierQuery,
+    spec: &TargetSpec,
+    terrain: &[ArcInterval],
+    arc_scratch: &mut Vec<(u32, u32)>,
+) -> Result<EvaluatedTarget, MovementMathError> {
+    let stands = matches!(
+        eval.kind,
+        EvalKind::Standby {
+            stand_now: true,
+            ..
+        }
+    );
+    if !stands || !terrain::terrain_alone_closes(terrain, arc_scratch) {
+        return Ok(eval);
+    }
+    let bearing = angle_from(spec.pred, query.position);
+    Ok(EvaluatedTarget {
+        id: spec.id,
+        aim_point: spec.pos,
+        ring_point: slot_point(spec.pred, spec.r_eng, bearing)?,
+        kind: EvalKind::Standby {
+            straight: true,
+            stand_now: false,
+        },
+        score_raw: eval.score_raw,
+    })
+}
+
 /// Whether a pursuer keeps its current target without evaluating any spill-over candidate
 /// (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7a`).
 ///
@@ -1117,7 +1159,7 @@ impl SimWorld {
         spec: &TargetSpec,
         intervals: &mut Vec<ArcInterval>,
         arc_scratch: &mut Vec<(u32, u32)>,
-    ) -> Result<FreeArcList, MovementMathError> {
+    ) -> Result<RingArcs, MovementMathError> {
         let policy = query.entry.policy;
         let class = policy.class.index();
         if spec.foundation || self.movement.ring_cache_disabled {
@@ -1147,15 +1189,17 @@ impl SimWorld {
             has_inner_ring: spec.inner_ring.is_some(),
             ground: spec.ground,
         };
-        let entry = if let Some(found) = self.movement.frontier_ring_cache
+        let (slot, entry) = if let Some(found) = self.movement.frontier_ring_cache
             [..self.movement.frontier_ring_used]
             .iter()
-            .copied()
-            .find(|e| e.key == key)
+            .position(|e| e.key == key)
         {
-            found
+            (found, self.movement.frontier_ring_cache[found])
         } else {
-            self.populate_frontier_ring_cache(key, spec)
+            (
+                self.movement.frontier_ring_used,
+                self.populate_frontier_ring_cache(key, spec),
+            )
         };
         intervals.clear();
         let actor_dist = distance(query.position, spec.pred)?;
@@ -1197,10 +1241,62 @@ impl SimWorld {
         if let Some(err) = entry.terrain_fault {
             return Err(err);
         }
+        let terrain_from = intervals.len();
         intervals.extend_from_slice(
             &self.movement.frontier_ring_terrain[entry.terrain_span.0..entry.terrain_span.1],
         );
-        Ok(FreeArcList::subtract_intervals(intervals, arc_scratch))
+        let bearing = angle_from(spec.pred, query.position);
+        if terrain::covers(&intervals[terrain_from..], bearing) {
+            if let Some(arc) = self.cached_bearing_arc(slot, policy, spec, bearing)? {
+                terrain::carve_free_arc(intervals, terrain_from, arc);
+            }
+        }
+        Ok(RingArcs {
+            free: FreeArcList::subtract_intervals(intervals, arc_scratch),
+            terrain_from,
+        })
+    }
+
+    /// The terrain-free arc round `bearing` on the ring of cache slot `slot` (`D-H7f` rule 2),
+    /// taken from this tick's carved arcs of that ring when one holds the bearing, else located
+    /// and recorded.
+    // PERFORMANCE RATIONALE:
+    // Why: In a queue every pursuer's bearing lies in the same narrow free arc of the leader's
+    //      ring (`corridor`, `deep-queue`), and locating it costs two pitch walks and two
+    //      bisections of about 12 `disc_fits_at` probes each, per pursuer and tick.
+    // What: Record each located arc with its ring's cache slot in
+    //      `MovementWorkspace::frontier_ring_carves`, cleared with the ring cache each tick, and
+    //      reuse it for any later pursuer of the ring whose bearing it holds, without probing.
+    // Trade-off: A retained `Vec` and a linear scan of this tick's carves of one ring (rarely more
+    //      than one). A reused arc equals the one the pursuer would locate itself whenever the fit
+    //      predicate changes once between its bearing and each located end, the precondition of
+    //      bisection; `a_carved_bearing_arc_is_bit_identical_cached_and_uncached` checks it.
+    fn cached_bearing_arc(
+        &mut self,
+        slot: usize,
+        policy: MotionPolicy,
+        spec: &TargetSpec,
+        bearing: SimAngle,
+    ) -> Result<Option<CarvedArc>, MovementMathError> {
+        if let Some(&(_, arc)) = self
+            .movement
+            .frontier_ring_carves
+            .iter()
+            .find(|&&(s, arc)| s == slot && arc.contains(bearing))
+        {
+            return Ok(Some(arc));
+        }
+        let ring = RingTerrain {
+            map: &self.map,
+            policy,
+            spec,
+            ref_pt: spec.pred,
+        };
+        let arc = ring.locate_bearing_arc(&mut self.pathfinder, bearing)?;
+        if let Some(arc) = arc {
+            self.movement.frontier_ring_carves.push((slot, arc));
+        }
+        Ok(arc)
     }
 
     /// Appends one nearby obstacle's ring shadow into `bodies_out`, returning `true` on math fault.
@@ -1320,12 +1416,14 @@ impl SimWorld {
         let terrain_fault = if faulted {
             None
         } else {
-            append_terrain_ring_samples(
-                &self.map,
-                &mut self.pathfinder,
+            RingTerrain {
+                map: &self.map,
                 policy,
                 spec,
-                spec.pred,
+                ref_pt: spec.pred,
+            }
+            .append_blocked_arcs(
+                &mut self.pathfinder,
                 &mut self.movement.frontier_ring_terrain,
             )
             .err()
@@ -1355,7 +1453,7 @@ impl SimWorld {
         intervals: &mut Vec<ArcInterval>,
         arc_scratch: &mut Vec<(u32, u32)>,
     ) -> Result<EvaluatedTarget, MovementMathError> {
-        let free = self.cached_open_engagement_arcs(query, spec, intervals, arc_scratch)?;
+        let arcs = self.cached_open_engagement_arcs(query, spec, intervals, arc_scratch)?;
         let class = query.entry.policy.class.index();
         let tables = FrontierTables {
             map: &self.map,
@@ -1364,7 +1462,15 @@ impl SimWorld {
             largest_radius: self.movement.largest_radius[class],
             attacking_at_start: &self.movement.attacking_at_start,
         };
-        let outer = evaluate_target_frontier(tables, &mut self.pathfinder, query, spec, &free)?;
+        let outer =
+            evaluate_target_frontier(tables, &mut self.pathfinder, query, spec, &arcs.free)?;
+        let outer = chase_when_terrain_closes(
+            outer,
+            query,
+            spec,
+            &intervals[arcs.terrain_from..],
+            arc_scratch,
+        )?;
         if let Some(inner_r) = spec
             .inner_ring
             .filter(|&r| r < spec.r_eng && !outer.is_unoccluded_direct())
@@ -1374,7 +1480,7 @@ impl SimWorld {
                 inner_ring: None,
                 ..*spec
             };
-            let inner_free =
+            let inner_arcs =
                 self.cached_open_engagement_arcs(query, &inner_spec, intervals, arc_scratch)?;
             let inner_tables = FrontierTables {
                 map: &self.map,
@@ -1388,7 +1494,14 @@ impl SimWorld {
                 &mut self.pathfinder,
                 query,
                 &inner_spec,
-                &inner_free,
+                &inner_arcs.free,
+            )?;
+            let inner = chase_when_terrain_closes(
+                inner,
+                query,
+                &inner_spec,
+                &intervals[inner_arcs.terrain_from..],
+                arc_scratch,
             )?;
             if (inner.is_open() && !outer.is_open())
                 || (inner.is_open() == outer.is_open() && inner.score_raw < outer.score_raw)
@@ -1836,7 +1949,8 @@ mod tests {
             &spec,
             &mut intervals,
             &mut scratch,
-        )?;
+        )?
+        .free;
         assert!(free.contains_angle(SimAngle::ZERO));
         assert!(!free.contains_angle(SimAngle::DEG_90));
 
@@ -1858,7 +1972,8 @@ mod tests {
             &spec,
             &mut intervals,
             &mut scratch,
-        )?;
+        )?
+        .free;
         assert!(free_heavy.contains_angle(SimAngle::DEG_90));
         assert_eq!(free_heavy.total_free_units(), FULL_TURN);
         Ok(())

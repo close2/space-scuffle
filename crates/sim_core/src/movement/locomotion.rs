@@ -1022,6 +1022,7 @@ impl SimWorld {
         self.movement.frontier_ring_used = 0;
         self.movement.frontier_ring_bodies.clear();
         self.movement.frontier_ring_terrain.clear();
+        self.movement.frontier_ring_carves.clear();
         self.movement.fresh_command_ids.sort_unstable();
         self.movement.fresh_command_ids.dedup();
         for &id in &ids {
@@ -2720,12 +2721,23 @@ impl MotionDraft<'_> {
         let (next, gap) = self.next_waypoint(&context, scene.pathfinder)?;
         // A chase queued behind a friend that holds its ground is not stalled (D-4). Under the
         // solver the stall rule reads no class of another body (plan Amendment 7, item 1).
-        let queued = context.intent.is_none()
-            && friend_holds_ahead(
+        // Under Horizon the owner's contact rules forbid pressing through any friend that does
+        // not yield, so a chase stopped by one is queued too (`D-H7g`, plan
+        // `2026-11-28-unified-crowd-horizon` Amendment 8).
+        let queued = if scene.contact.pipeline.runs_horizon() {
+            friend_unyielding_ahead(
                 &context,
                 direction(next, self.actor.position).map_err(self.fault())?,
             )
-            .map_err(self.fault())?;
+            .map_err(self.fault())?
+        } else {
+            context.intent.is_none()
+                && friend_holds_ahead(
+                    &context,
+                    direction(next, self.actor.position).map_err(self.fault())?,
+                )
+                .map_err(self.fault())?
+        };
         let routes = &mut scene.movement.route_outcomes;
         if self.beyond_leash(pursuit) {
             self.abandon_pursuit(routes, pursuit.target);
@@ -3641,6 +3653,19 @@ fn friend_holds_ahead(
     ahead: SimVec2,
 ) -> Result<bool, MovementMathError> {
     friend_ahead(context, ahead, |obstacle| obstacle.anchored)
+}
+
+/// Whether a friend that will not step aside for the unit ([`SteeringObstacle::yields_to`]
+/// false), anchored, walking or attacking, lies within one step of its edge, on the side toward
+/// `ahead` (a unit vector). Under `MovementPipeline::Horizon` allies are not pushed (an attacker
+/// is nudged only within its own weapon band), so a tick a chase spends behind such a friend is
+/// queued, not stalled (`D-H7g`, plan `2026-11-28-unified-crowd-horizon` Amendment 8, which
+/// extends D-4's anchored friends by the owner's contact rules).
+fn friend_unyielding_ahead(
+    context: &StepContext<'_>,
+    ahead: SimVec2,
+) -> Result<bool, MovementMathError> {
+    friend_ahead(context, ahead, |_| true)
 }
 
 /// Whether a friend of the unit for which `holds` is true, and that will not step aside, lies
