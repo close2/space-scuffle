@@ -912,18 +912,13 @@ impl ContactSolver {
     // Trade-off: One `CachedHorizonPair` record per Verlet pair for zero redundant `isqrt` and
     //      128-bit normalizations, bit-identical to recomputing.
     // PERFORMANCE RATIONALE:
-    // Why: `D-H7j` (`WP21`, plan `2026-11-28-unified-crowd-horizon` §14.4) lets terrain-pinched
-    //      crowds iterate until they stop converging; on the 400-unit `showcase_canyon` march
-    //      that is about 28 more iterations a tick, and most
-    //      uncached pairs there are Verlet neighbours that do not touch. Each such pair paid for
-    //      two whole `SolverBody` copies and a fixed-point division (the dead band) before being
-    //      rejected: about 155 instructions of 9.2 M visits in 300 ticks, 2/3 of them rejected.
-    // What: Reject a pair whose centres are farther apart than its radius sum `min_d` from the
-    //      two positions and radii alone, before the copies and the dead band. The dead band is
-    //      never negative, so `active_thresh <= min_d` and every pair rejected here is rejected by
-    //      the full test too, with the same cache record written (`reject_horizon_pair`).
-    // Trade-off: One extra `within_distance` for the few pairs inside `min_d + 1`; results are
-    //      bit-identical (`the_early_pair_rejection_agrees_with_the_dead_band_test`,
+    // Why: `D-H7j` (`WP21`, plan §14.4) adds about 28 iterations a tick on `showcase_canyon`, and
+    //      most uncached pairs there do not touch, yet paid two `SolverBody` copies and a division.
+    // What: Reject a pair farther apart than its radius sum `min_d` from positions and radii
+    //      alone; the dead band is never negative, so the full test rejects it too, with the
+    //      same cache record (`reject_horizon_pair`).
+    // Trade-off: One extra `within_distance` for the few pairs inside `min_d + 1`; bit-identical
+    //      (`the_early_pair_rejection_agrees_with_the_dead_band_test`,
     //      `the_extension_speed_up_is_bit_identical`).
     fn accumulate_horizon_pair(
         &mut self,
