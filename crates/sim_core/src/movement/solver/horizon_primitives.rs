@@ -425,7 +425,8 @@ impl ContactSolver {
         moved
     }
 
-    /// Applies one body's planned step through `terrain`, updating `held_by_terrain` and `pinned`.
+    /// Applies one body's planned step through `terrain`, updating `held_by_terrain` (set when
+    /// the body ended up short of more than half its step, `D-H7l`) and `pinned`.
     fn move_body(
         &mut self,
         slot: usize,
@@ -454,12 +455,6 @@ impl ContactSolver {
             }
         };
         let mut moved = false;
-        let refused = refused_by_terrain(from, attempted, next);
-        if refused != self.held_by_terrain[slot] {
-            self.held_by_terrain[slot] = refused;
-            last.moves = last.moves.wrapping_add(1);
-            moved = true;
-        }
         let ring = self.rings.get(slot).copied().flatten();
         let centres = ring.map(|ring| {
             let walk = self.walks.get(ring.target as usize).copied();
@@ -496,6 +491,20 @@ impl ContactSolver {
                 moved = true;
             }
             _ => last.held = attempted,
+        }
+        // Rule `D-H7l` (plan `2026-11-28-unified-crowd-horizon` §14.7, B-269, mechanism M8): the
+        // body is held when it ended up short of more than half its attempted step, whatever
+        // refused it: terrain, `E-2`'s enemy limit (`closes_too_far`) or its weapon band
+        // (`band_admits`). The half-step test is the terrain probe's own, applied to the position
+        // actually taken rather than to the probe's answer. A-2 exists so that a body that
+        // cannot move does not take the separation; judged on the probe alone, a step the probe
+        // slid but an enemy limit or a band then refused left the body where it was and
+        // unflagged, and its partner kept pushing into it every iteration.
+        let refused = refused_by_terrain(from, attempted, Some(body.position));
+        if refused != self.held_by_terrain[slot] {
+            self.held_by_terrain[slot] = refused;
+            last.moves = last.moves.wrapping_add(1);
+            moved = true;
         }
         let wanted = self.wanted.get(slot).copied().unwrap_or_default();
         if ring.is_some() && wanted != SimVec2::ZERO {

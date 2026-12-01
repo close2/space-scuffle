@@ -374,7 +374,8 @@ pub(crate) struct ContactSolver {
     pub walks: Vec<Walk>,
     /// `Horizon` only: enemy pairs of the current list with `E-2`'s frozen gap shares.
     enemy_pairs: Vec<horizon_primitives::EnemyPair>,
-    /// `Horizon` only: whether terrain refused each body's latest correction.
+    /// `Horizon` only: whether each body ended up short of more than half its latest correction
+    /// (refused by terrain, an enemy limit or its band: `D-H7l`), so `A-2` hands its share over.
     held_by_terrain: Vec<bool>,
     /// `Horizon` only: enemy-pair contribution to each body's current application step.
     enemy_sums: Vec<SimVec2>,
