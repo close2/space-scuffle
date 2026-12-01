@@ -1,17 +1,17 @@
-//! # Integration Test: `WP21`'s Four Rules on the Scenes That Exposed Them
+//! # Integration Test: `WP21`'s Rules on the Scenes That Exposed Them
 //!
 //! Plan `docs/plans/2026-11-28-unified-crowd-horizon.md` Amendment 10 (§14) traced four defect
 //! classes of `MovementPipeline::Horizon` on development and extended development (XD) harness
-//! seeds, and `WP21` builds one general rule for each:
+//! seeds, and `WP21` built one general rule for each:
 //! - **`D-H7i` (B-270, M5):** a friend given a fresh non-attack order this tick no longer anchors
 //!   the snapshot as a fighter holding ground, so walkers do not treat friends that walk away
 //!   with them as walls (`stutter` XD 7,003,623 and 7,007,149).
 //! - **`D-H7j` (B-271, M6):** a terrain-pinched crowd keeps relaxing past the pinch cap while it
 //!   still converges and a friend pair with a moving body overlaps beyond the catalog's moving
 //!   tolerance (`deep-queue` XD 7,002,909).
-//! - **`D-H7k` (B-272, M7):** a blocked non-pursuit walker steers round a stopped friend it
-//!   touches, so two blocked walkers no longer lock head-on in a doorway (`corner` XD 7,013,232
-//!   and 7,010,061).
+//! - **`D-H7k` (B-272, M7):** built, then reverted under stop rule S-H14: it fixed the two traced
+//!   `corner` doorway scenes but gave up in two other `w=3; r=1` XD scenes (7,052,186 and
+//!   7,095,064), so its acceptance row failed and B-272 stays open. No test of it remains.
 //! - **`D-H7l` (B-269, M8):** "held" is judged by where a body ended up, so a step refused by an
 //!   enemy limit or a weapon band hands the separation back to the partner (`enemy-press`
 //!   development seeds 311, 632, 929 and 372).
@@ -24,8 +24,8 @@
 //! `Horizon` rule.
 //!
 //! The unit tests of the rules' own predicates live beside them: `movement/locomotion.rs`
-//! (`D-H7i`'s anchor), `movement/horizon.rs` (`D-H7k`'s shadow gate) and
-//! `movement/solver/horizon_pass.rs` (`D-H7j`'s continuation test and its exact speed-up).
+//! (`D-H7i`'s anchor) and `movement/solver/horizon_pass.rs` (`D-H7j`'s continuation test and its
+//! exact speed-up).
 //!
 //! # Invariants
 //! - No shipped archetype is named (C5): the harness writes its own scratch archetypes.
@@ -121,23 +121,6 @@ fn a_fresh_move_order_releases_the_anchor_of_a_firing_friend() {
     }
 }
 
-/// §14.10 test 5.4 (`D-H7k`, B-272): in the `corner` layout `w=3; r=1`, whose opening of 2.5
-/// between geyser lobes admits one radius-1 walker at a time, every walker passes without a
-/// give-up or a deadlock. Before `D-H7k` two blocked walkers steered into each other at the
-/// mouth of XD 7,013,232 until a third gave up at tick 463, and XD 7,010,061 gave up once.
-#[test]
-fn a_doorway_lock_of_two_blocked_walkers_resolves() {
-    for seed in [7_013_232, 7_010_061] {
-        let scenario = scene(Family::Corner, seed, "w=3;r=1;");
-        let row = run_scenario(&scenario, &horizon()).expect("invariant: the scene plays");
-        assert_eq!(
-            (row.giveups, row.deadlocked, row.done),
-            (0, 0, row.expected),
-            "seed {seed}: give-ups, deadlocks and completions"
-        );
-    }
-}
-
 /// §14.10 test 5.6 (`D-H7l`, B-269): a fleeing defender walks into an idle friend boxed by the
 /// map edge, a second friend and an enemy; the friend's step is refused by the enemy limit, so
 /// it is held, and the walker takes the separation back. Before `D-H7l` the refused step left
@@ -213,9 +196,9 @@ const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 1_532_680_234_649_778_990;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
-/// is played under `Horizon` with all four `WP21` rules and its world checksum compared with the
-/// one recorded on the same rules before the speed-up (the prototype's `proto-clean.diff` on
-/// `horizon-fix` `bd532878`). The `deep-queue` scene is a terrain-pinched crowd of 73 bodies that
+/// is played under `Horizon` with the three kept `WP21` rules (`D-H7i`, `D-H7j`, `D-H7l`) and its
+/// world checksum compared with the one recorded on the same rules before the speed-up (the
+/// prototype's `proto-clean.diff` on `horizon-fix` `bd532878`, `D-H7k` switched off). The `deep-queue` scene is a terrain-pinched crowd of 73 bodies that
 /// runs the extension `D-H7j` lets continue; the others cover a firing line, a doorway and an
 /// enemy press.
 #[test]
@@ -241,12 +224,12 @@ fn the_extension_speed_up_is_bit_identical() {
     assert_eq!(played, scenes.to_vec(), "under Horizon");
 }
 
-/// `Horizon`'s world checksum after `deep-queue` XD 7,002,909 with the four rules, before the
-/// speed-up.
+/// `Horizon`'s world checksum after `deep-queue` XD 7,002,909 with the three kept rules, before
+/// the speed-up.
 const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 1_426_169_647_264_811_567;
 /// The same after `stutter` XD 7,003,623.
 const HORIZON_STUTTER_CHECKSUM: u64 = 11_358_241_925_534_865_831;
 /// The same after `corner` XD 7,013,232.
-const HORIZON_CORNER_CHECKSUM: u64 = 2_633_604_341_591_509_849;
+const HORIZON_CORNER_CHECKSUM: u64 = 2_203_509_545_459_641_684;
 /// The same after `enemy-press` development seed 311.
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 11_864_904_496_225_759_458;
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 15_592_694_255_701_425_409;
