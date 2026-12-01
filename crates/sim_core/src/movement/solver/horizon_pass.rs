@@ -60,6 +60,69 @@ const FLAG_ACTIVE: u8 = 1 << 0;
 const FLAG_HAS_A: u8 = 1 << 1;
 const FLAG_HAS_B: u8 = 1 << 2;
 const FLAG_ENEMY: u8 = 1 << 3;
+/// The pair is two friends, not both holding, at least one moving, overlapping by more than the
+/// catalog's `moving_overlap_permille` of their radius sum: the crowd contract's tolerance
+/// (`D-H7j`).
+const FLAG_UNTOLERATED: u8 = 1 << 4;
+
+/// What the C-3' crowd extension knows of the crowd after an accumulation, beyond its summed
+/// excess.
+#[derive(Debug, Clone, Copy)]
+struct CrowdPass {
+    /// The crowd has at least 64 bodies and at least four held by walls.
+    terrain_pinched: bool,
+    /// Some friend pair with a moving body overlaps by more than the catalog's
+    /// `moving_overlap_permille` of its radius sum ([`FLAG_UNTOLERATED`]).
+    untolerated: bool,
+}
+
+/// Whether the C-3' crowd extension runs another iteration past the catalog's fixed `iterations`
+/// (`iteration` counts from 1), given the friends' summed excess `excess` of this accumulation,
+/// the best excess so far and the iterations since it last fell, both updated here.
+///
+/// The catalog states the contract (`movement_rules.ron`, `crowd_iterations`): the pass keeps
+/// iterating while a friend pair overlaps by more than `moving_overlap_permille` and the summed
+/// excess still falls, up to [`SOLVER_HORIZON_CROWD_ITERATIONS`]. A terrain-pinched crowd must
+/// fall by [`SOLVER_PINCHED_EXCESS_DROP_DIV`]'s 1/64 of its best excess an iteration, or it
+/// stops after one flat iteration: slower progress is a pinch the terrain holds.
+///
+/// Rule `D-H7j` (plan `2026-11-28-unified-crowd-horizon` §14.4, B-271, mechanism M6): past
+/// [`SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS`] a pinched crowd stops at once (the cost cap of
+/// Amendment 6) unless some pair is still beyond the contract's tolerance; then the plateau test
+/// alone decides. Why it is right in general: a hard cap at a fixed count stops a crowd that is
+/// still converging, so the pressure of a column of walkers carries into the next tick and
+/// accumulates tick after tick instead of being relaxed. The pass's own convergence, under the
+/// catalog's stated tolerance, decides when to stop; the plateau test still stops the pinches
+/// the terrain genuinely holds. No constant is added: the cap stays as the point after which the
+/// pass must justify continuing.
+fn crowd_extension_continues(
+    pass: CrowdPass,
+    iteration: u16,
+    excess: i128,
+    best_excess: &mut Option<i128>,
+    flat_iters: &mut u8,
+) -> bool {
+    let capped = pass.terrain_pinched
+        && !pass.untolerated
+        && iteration > SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS;
+    if excess <= 0 || capped {
+        return false;
+    }
+    let min_drop = if pass.terrain_pinched {
+        best_excess.map_or(1, |b| (b / SOLVER_PINCHED_EXCESS_DROP_DIV).max(1))
+    } else {
+        1
+    };
+    if best_excess.is_none_or(|best| excess + min_drop <= best) {
+        *best_excess = Some(excess);
+        *flat_iters = 0;
+        true
+    } else {
+        *flat_iters += 1;
+        let flat_cap = if pass.terrain_pinched { 1 } else { 4 };
+        *flat_iters <= flat_cap
+    }
+}
 
 /// Canonical pair of body indices where `bodies[a].id < bodies[b].id`.
 #[derive(Debug, Clone, Copy)]
@@ -100,6 +163,8 @@ pub(crate) struct HorizonSolverScratch {
     pub prev_velocities: Vec<SimVec2>,
     /// Whether each body's order continued from last tick without a fresh player command.
     pub order_continuing: Vec<bool>,
+    /// Whether the latest accumulation met a pair flagged [`FLAG_UNTOLERATED`] (`D-H7j`).
+    pub(super) untolerated: bool,
     /// Committed Phase 5 step `committed - from` per body slot.
     pub(super) committed_steps: Vec<SimVec2>,
     /// Per body: whether `E-2` blocked its previous step at contact with an enemy (`A-2`).
@@ -367,6 +432,13 @@ pub(super) fn clamped_body_step_and_enemy(
     Ok((capped, capped_enemy))
 }
 
+/// Whether two bodies at `a` and `b` stand farther apart than their radius sum `min_d` (world
+/// units) by more than one raw unit, so neither the dead band (never negative) nor any other
+/// rule makes them an active contact pair.
+fn beyond_radius_sum(a: SimVec2, b: SimVec2, min_d: SimScalar) -> bool {
+    !within_distance(a, b, i128::from(min_d.raw()) + 1)
+}
+
 const fn res_is_active(c: CachedHorizonPair) -> bool {
     c.flags & FLAG_ACTIVE != 0
 }
@@ -541,24 +613,11 @@ impl ContactSolver {
             return true;
         }
         let held_walls = self.held_by_terrain.iter().filter(|&&h| h).count();
-        let terrain_pinched = self.bodies.len() >= 64 && held_walls >= 4;
-        if excess <= 0 || (terrain_pinched && iteration > SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS) {
-            return false;
-        }
-        let min_drop = if terrain_pinched {
-            best_excess.map_or(1, |b| (b / SOLVER_PINCHED_EXCESS_DROP_DIV).max(1))
-        } else {
-            1
+        let pass = CrowdPass {
+            terrain_pinched: self.bodies.len() >= 64 && held_walls >= 4,
+            untolerated: self.horizon.untolerated,
         };
-        if best_excess.is_none_or(|best| excess + min_drop <= best) {
-            *best_excess = Some(excess);
-            *flat_iters = 0;
-            true
-        } else {
-            *flat_iters += 1;
-            let flat_cap = if terrain_pinched { 1 } else { 4 };
-            *flat_iters <= flat_cap
-        }
+        crowd_extension_continues(pass, iteration, excess, best_excess, flat_iters)
     }
 
     fn prepare_horizon_state(&mut self, n: usize, report: &mut impl FnMut(MovementInvariant)) {
@@ -793,6 +852,7 @@ impl ContactSolver {
 
         let mut any_active = false;
         let mut excess = 0_i128;
+        self.horizon.untolerated = false;
         for p_idx in 0..self.horizon.pairs.len() {
             match self.accumulate_horizon_pair(p_idx, settings, allow_lateral) {
                 Ok((pair_active, pair_excess)) => {
@@ -815,6 +875,9 @@ impl ContactSolver {
         ib: usize,
         c: CachedHorizonPair,
     ) -> (bool, i128) {
+        if c.flags & FLAG_UNTOLERATED != 0 {
+            self.horizon.untolerated = true;
+        }
         if c.flags & FLAG_ACTIVE == 0 {
             return (false, c.pair_excess);
         }
@@ -848,6 +911,19 @@ impl ContactSolver {
     //      once `allow_lateral` ends.
     // Trade-off: One `CachedHorizonPair` record per Verlet pair for zero redundant `isqrt` and
     //      128-bit normalizations, bit-identical to recomputing.
+    // PERFORMANCE RATIONALE (`WP21`, plan `2026-11-28-unified-crowd-horizon` §14.4):
+    // Why: `D-H7j` lets terrain-pinched crowds iterate until they stop converging; on the
+    //      400-unit `showcase_canyon` march that is about 28 more iterations a tick, and most
+    //      uncached pairs there are Verlet neighbours that do not touch. Each such pair paid for
+    //      two whole `SolverBody` copies and a fixed-point division (the dead band) before being
+    //      rejected: about 155 instructions of 9.2 M visits in 300 ticks, 2/3 of them rejected.
+    // What: Reject a pair whose centres are farther apart than its radius sum `min_d` from the
+    //      two positions and radii alone, before the copies and the dead band. The dead band is
+    //      never negative, so `active_thresh <= min_d` and every pair rejected here is rejected by
+    //      the full test too, with the same cache record written (`reject_horizon_pair`).
+    // Trade-off: One extra `within_distance` for the few pairs inside `min_d + 1`; results are
+    //      bit-identical (`the_early_pair_rejection_agrees_with_the_dead_band_test`,
+    //      `the_extension_speed_up_is_bit_identical`).
     fn accumulate_horizon_pair(
         &mut self,
         p_idx: usize,
@@ -866,8 +942,12 @@ impl ContactSolver {
                 return Ok(self.apply_cached_horizon_pair(ia, ib, cached));
             }
         }
-        let (a, b) = (self.bodies[ia], self.bodies[ib]);
-        let min_d = a.policy.radius.saturating_add(b.policy.radius);
+        let (body_a, body_b) = (&self.bodies[ia], &self.bodies[ib]);
+        let min_d = body_a.policy.radius.saturating_add(body_b.policy.radius);
+        if beyond_radius_sum(body_a.position, body_b.position, min_d) {
+            return Ok(self.reject_horizon_pair(p_idx, allow_lateral, moves, held));
+        }
+        let (a, b) = (*body_a, *body_b);
         let friends = a.party.owner == b.party.owner;
         let hard_pair =
             !friends || a.party.holding || b.party.holding || a.party.fixed || b.party.fixed;
@@ -879,21 +959,11 @@ impl ContactSolver {
         };
         let active_thresh = min_d.saturating_sub(dead_band);
         if !within_distance(a.position, b.position, i128::from(active_thresh.raw()) + 1) {
-            if !allow_lateral {
-                self.horizon.pairs[p_idx].cached_at = moves;
-                self.horizon.pairs[p_idx].cached_held = held;
-                self.horizon.pairs[p_idx].cached = Some(CachedHorizonPair::default());
-            }
-            return Ok((false, 0));
+            return Ok(self.reject_horizon_pair(p_idx, allow_lateral, moves, held));
         }
         let dist = distance(a.position, b.position)?;
         if dist >= active_thresh {
-            if !allow_lateral {
-                self.horizon.pairs[p_idx].cached_at = moves;
-                self.horizon.pairs[p_idx].cached_held = held;
-                self.horizon.pairs[p_idx].cached = Some(CachedHorizonPair::default());
-            }
-            return Ok((false, 0));
+            return Ok(self.reject_horizon_pair(p_idx, allow_lateral, moves, held));
         }
         let overlap = min_d - dist;
         let n = self.pair_separation_normal((ia, &a), (ib, &b), (min_d, dist))?;
@@ -914,7 +984,15 @@ impl ContactSolver {
         } else {
             0
         };
-        let contrib = build_cached_pair_contrib(n, overlap, friends, pair_excess, action);
+        let mut contrib = build_cached_pair_contrib(n, overlap, friends, pair_excess, action);
+        if friends
+            && !(a.party.holding && b.party.holding)
+            && (a.party.moving || b.party.moving)
+            && overlap * SimScalar::from_i32(1_000)
+                > min_d * SimScalar::from_i32(i32::from(settings.moving_overlap_permille))
+        {
+            contrib.flags |= FLAG_UNTOLERATED;
+        }
         if !allow_lateral {
             self.horizon.pairs[p_idx].cached_at = moves;
             self.horizon.pairs[p_idx].cached_held = held;
@@ -946,6 +1024,25 @@ impl ContactSolver {
             self.horizon.accum[ia].dy += i128::from(lat.y.raw());
         }
         Ok(res)
+    }
+
+    /// Records a pair that does not touch beyond its dead band as contributing nothing, keyed
+    /// like every cached pair (`K-1`) once lateral parting ends; returns the pair's
+    /// `(active, excess)`, which is `(false, 0)`.
+    fn reject_horizon_pair(
+        &mut self,
+        p_idx: usize,
+        allow_lateral: bool,
+        moves: (u32, u32),
+        held: (bool, bool),
+    ) -> (bool, i128) {
+        if !allow_lateral {
+            let pair = &mut self.horizon.pairs[p_idx];
+            pair.cached_at = moves;
+            pair.cached_held = held;
+            pair.cached = Some(CachedHorizonPair::default());
+        }
+        (false, 0)
     }
 
     /// Computes the unit separation normal from `a` toward `b`, peeling deeply stacked engaged
@@ -1346,5 +1443,87 @@ mod tests {
             lateral_parting_impulse(&mover_north, &yielder_odd, step, s(2, 10), s(1, 5))?;
         assert!(imp_s_odd.y < SimScalar::ZERO && imp_n_odd.y < SimScalar::ZERO);
         Ok(())
+    }
+    /// Plays the extension's decisions for a crowd whose summed excess runs through `excesses`
+    /// from iteration 22 on, after a best excess of `start` at the fixed iterations; returns the
+    /// iterations it continues.
+    fn continued(pass: CrowdPass, start: i128, excesses: &[i128]) -> Vec<u16> {
+        let (mut best, mut flat) = (Some(start), 0_u8);
+        let mut out = Vec::new();
+        for (iteration, &excess) in (SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS..).zip(excesses) {
+            if !crowd_extension_continues(pass, iteration, excess, &mut best, &mut flat) {
+                break;
+            }
+            out.push(iteration);
+        }
+        out
+    }
+
+    /// `D-H7j` (§14.10 test 5.7, the plateau half): a terrain-pinched crowd with a pair beyond
+    /// the catalog's tolerance continues past the pinch cap of 22 iterations while its summed
+    /// excess falls by the pinch test's 1/64 an iteration; without such a pair it stops at the
+    /// cap as before.
+    #[test]
+    fn a_pinched_crowd_continues_past_the_cap_only_while_it_converges_beyond_tolerance() {
+        let falling: Vec<i128> = (0..10).map(|k| 6_400 - 200 * k).collect();
+        let beyond = CrowdPass {
+            terrain_pinched: true,
+            untolerated: true,
+        };
+        let within = CrowdPass {
+            untolerated: false,
+            ..beyond
+        };
+        assert_eq!(
+            continued(beyond, 6_500, &falling),
+            (22..32).collect::<Vec<u16>>()
+        );
+        assert_eq!(continued(within, 6_500, &falling), vec![22]);
+    }
+
+    /// `D-H7j` (§14.10 test 5.7, green before and after): a pinch the terrain holds still stops
+    /// at the plateau. An excess not below the best by 1/64 of it is flat, and the pinched
+    /// crowd stops after one flat iteration, beyond tolerance or not; an excess of zero stops at
+    /// once.
+    #[test]
+    fn a_pinch_the_terrain_holds_stops_at_the_plateau() {
+        let pass = CrowdPass {
+            terrain_pinched: true,
+            untolerated: true,
+        };
+        // 6,400 / 64 = 100: an excess within 100 of the best is flat.
+        let plateau: Vec<i128> = (1..10).map(|k| 6_400 - 5 * k).collect();
+        assert_eq!(continued(pass, 6_400, &plateau), vec![22]);
+        assert_eq!(continued(pass, 6_400, &[0, 0]), Vec::<u16>::new());
+    }
+    /// `WP21`'s exact speed-up (§14.10 test 5.8, the predicate's half): a pair rejected early
+    /// because its centres stand beyond the radius sum is rejected by the full dead-band test
+    /// too, for every dead band the catalog may set (validated `0 < dead_band_permille < 1000`),
+    /// over a sweep of radius sums and offsets that straddle the boundary by single raw units.
+    #[test]
+    fn the_early_pair_rejection_agrees_with_the_dead_band_test() {
+        let origin = SimVec2::ZERO;
+        for min_d in [s(3, 4), s(1, 1), s(5, 4), s(2, 1), s(15, 4)] {
+            for permille in [1_i32, 10, 50, 500, 999] {
+                let dead_band = min_d * SimScalar::from_i32(permille) / SimScalar::from_i32(1_000);
+                let active_thresh = min_d.saturating_sub(dead_band);
+                for extra in [-3_i64, -1, 0, 1, 2, 3, 1 << 20, 1 << 32] {
+                    for (dx, dy, hypot) in [(1, 0, 1), (0, 1, 1), (3, 4, 5), (5, 12, 13)] {
+                        let r = SimScalar::from_raw(min_d.raw().saturating_add(extra));
+                        let k = SimScalar::ONE / SimScalar::from_i32(hypot);
+                        let at = SimVec2::new(
+                            r * k * SimScalar::from_i32(dx),
+                            r * k * SimScalar::from_i32(dy),
+                        );
+                        if beyond_radius_sum(origin, at, min_d) {
+                            assert!(
+                                !within_distance(origin, at, i128::from(active_thresh.raw()) + 1),
+                                "min_d {min_d:?} permille {permille} at {at:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
