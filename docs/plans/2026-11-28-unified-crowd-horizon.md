@@ -2498,3 +2498,68 @@ Matrix seeds are the tool's non-record seeds by ordinal; `--seed n` plays the (n
 - **B-272** — M7, head-on doorway lock of blocked walkers (§14.5); fixed by `D-H7k` in `WP21`.
 - **B-273** — `enemy-press` completions about 31 % below `Solver` on XD, idle stance (§14.6); open, to trace.
 - **B-269** — now located as M8 (§14.7); fixed by `D-H7l` in `WP21`.
+
+### 14.17 As built: `WP21` (2026-12-01, implementation agent)
+
+`origin/main` `196c5efa` (docs only) merged first (`bd532878`; `DESIGN.md` B-241 kept the branch's row with the Q0148
+and Q0154 links moved to `closed/`). Rules built in the order of §14.13, each test red first on `bd532878` (code
+identical to `7037d534`). Scratch: `~/scratch/horizon-fix/wp21b/`. Evidence §10.12 ("`WP21` as built").
+
+| Rule | Commit | Verdict | Row (§14.11 A) |
+|---|---|---|---|
+| `D-H7i` (B-270) | `3ca4fbf1` | kept | `stutter` H-7: development 1,000 / 1,000; XD 10,000 / 10,000 (H 9,998) |
+| `D-H7l` (B-269) | `b69a0236` | kept (see below) | seeds 311 / 632 / 929 / 372: 0.251 / 0.040 / 0.189 / 0.049; development scenes above 0.3: 4 (H 13; P4's bar 3) |
+| `D-H7k` (B-272) | `79c91ea0` | **reverted** `8011ce64` (S-H14) | `corner` `w=3; r=1` XD: 3 give-ups in 2 scenes (7,052,186; 7,095,064) against H's 2 in 2 and the bar 0 |
+| `D-H7j` (B-271) | `267d1f76` | kept | `deep-queue` `fo_move_max` worst: development 0.135 (H 0.145), XD 0.14687 (H 0.19420; bar 0.19038); XD scenes above 0.145: 1 (H 9) |
+
+- **`D-H7i` as built.** `SimWorld::walks_off_this_tick` (`movement/locomotion.rs`), `Horizon` only. Correction to §14.3's
+  trace: under both solver pipelines `engaged` is "in band of a live target" (its current target), not
+  `is_anchored_in_combat`; the anchor came through the current target that a fresh `Move` does not yet clear. The rule
+  and its reason are unchanged.
+- **`D-H7l` as built.** `move_body` (`movement/solver/horizon_primitives.rs`) judges held after admission. Its §14.11 A
+  row was registered against the four-rule prototype's 3 scenes above 0.3, a figure that counted `D-H7k`'s effect
+  (P4: 146, 408, 874). With `D-H7k` reverted the built tree has 4 (59, 146, 472, 874; worst 0.529, H 0.940 in 13
+  scenes), and the four traced seeds each meet the bar. The rule is kept because the miss comes from the revert of
+  another rule, not from `D-H7l`; this is a judgement left to the orchestrator (reverting `b69a0236` restores H's 13).
+- **`D-H7k` reverted (S-H14).** It completed both traced doorway scenes and moved the matrix exactly as §14.9 recorded
+  (86 runs, ten battles, all its own), but the extended row failed: two other `w=3; r=1` scenes now give up. It also
+  alone lengthened the development crowd scenes' longest held cutting walk leg (B-241 meter, 89 → 123; legs over 19
+  457 → 438). No variant was fitted; B-272 stays open, and a variant needs a new traced mechanism (one amendment).
+  With it reverted, the matrix (1,464 runs) and both clashes are byte-identical to H, so §14.8's two minor deviations
+  stand as recorded and battle 33 stays 15/8/1.
+- **`D-H7j` as built, with an exact speed-up.** `crowd_extension_continues` and `FLAG_UNTOLERATED`
+  (`movement/solver/horizon_pass.rs`), as prototyped. The line-level callgrind of the prototype on `showcase_canyon`
+  showed the added extension iterations spent most of their cost on uncached Verlet pairs that do not touch: each
+  copied both `SolverBody`s and divided for the dead band before being rejected (9.2 M visits in 300 ticks, two thirds
+  rejected). The speed-up rejects a pair beyond its radius sum from the positions and radii alone first; the dead band
+  is never negative, so this rejects only pairs the full test rejects, with the same cache record. Proved by
+  `the_early_pair_rejection_agrees_with_the_dead_band_test` (predicate) and `the_extension_speed_up_is_bit_identical`
+  (four scenes' checksums recorded on the prototype before the speed-up); the canyon binary's world is unchanged by
+  construction. It helps every row (it is not specific to `D-H7j`).
+- **C-0 (callgrind, `Ir(300) − Ir(0)`, §10.11's Q), built tree:** `64x64, 0` 2,693.5; `64x64, 100` 628.0; `64x64, 400`
+  70.6; `128x128, 400` 168.6; `256x256, 0` 169.6; `showcase_canyon, 400` **55.7** (118.538 M/tick; H 67.7, the
+  prototype without the speed-up 54.2); `67 casters, 400` 97.2; `hangar, 200` 348.3; `spawner, 200` 318.5;
+  `razed, 100` 354.9; `salvo, 80+160` 287.0. Every row ≥ 55.
+- **Owner's ruling on S-H15 (2026-12-01, in chat), superseding it:** "is 55 ticks an arbitrary limit? if yes and we
+  can't get there for the fix, 54 sounds acceptable." The 55 bar is this plan's headroom (charter §3.1 asks ≥ 25).
+  `D-H7j` ships if every C-0 row stays ≥ 54 projected and the release bench ≥ 25 ticks/s. The built tree meets 55
+  anyway, so the ruling was not needed; Q0163 is not filed.
+- **What moved (development, harness 1–1,000):** only `stutter` (920 scenes, `D-H7i`), `enemy-press` (180,
+  `D-H7l`, with `D-H7i`/`D-H7j` not moving it alone per §14.9) and `deep-queue` (4, `D-H7j`); every other family and
+  the mirror byte-identical to H. Verdicts (`--aggregate`): identical to H's in every family (`hold-line` T7 stays "fails" as under H; it held only with `D-H7k`). Matrix, clashes, B-241 meters (showcases and crowd
+  scenes) and goldens (four builds) byte-identical to H; goldens not re-recorded.
+- **§14.11 B, development:** every family's give-ups, deadlocks, completions, answers, in slot and `fo_move_max` not
+  worse than H or inside H's 95 % interval: `enemy-press` completions 257 → 252 [166, 364], give-ups 3,150 → 3,186
+  [2,770, 3,516], deadlocks 32,728 → 32,792 [31,899, 33,602], reversals 3,702 → 3,748 [2,738, 4,868], answers 513 =;
+  `stutter` in band 3,436 → 3,451, reversals 11,702 → 11,730 [11,283, 12,108], `fo_move_max` 0.035 → 0.037;
+  `deep-queue` stuck-with-room 121,597 → 122,077 [78,304, 172,062], `fo_move_max` 0.145 → 0.135.
+- **§14.11 B, XD 7,000,001–7,010,000 (against H's XD run, 95 % bootstrap of H):** `stutter` 9,279 scenes move, H-7
+  10,000 / 10,000, in band 34,273 → 34,252 [33,937, 34,600], reversals 117,286 → 117,913 [115,941, 118,556],
+  stuck-with-room 8,714 → 9,182 [8,120, 9,376]; `deep-queue` 52 move, completions =, worst 0.19420 → 0.14687,
+  stuck-with-room 2,020,302 → 2,007,659; `corner` byte-identical to H (0 give-ups; every move had been `D-H7k`'s);
+  `enemy-press` 1,662 move, completions 2,352 → 2,347 [2,051, 2,691] (judged against H, B-273), give-ups 29,162 →
+  29,274 [28,061, 30,350], deadlocks 324,620 → 324,598, reversals 40,771 → 33,703, worst overlap 0.99957 → 0.59824,
+  scenes above 0.3 152 → 47, answers 5,257 =. Every row better or inside H's interval.
+- **H-3 permutation (`--permute 7`):** 0 non-identical scenes of 14,000. `WP18`'s four guards
+  (`horizon_guard_tests`, release): 4 / 4 pass (447.5 s). **Left to Stage A′ (§14.13 step 2):** `WP14`'s battle-27
+  floors (the matrix is byte-identical to H, so they stand as measured) and the fourth review.
