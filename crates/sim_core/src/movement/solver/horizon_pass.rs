@@ -911,9 +911,10 @@ impl ContactSolver {
     //      once `allow_lateral` ends.
     // Trade-off: One `CachedHorizonPair` record per Verlet pair for zero redundant `isqrt` and
     //      128-bit normalizations, bit-identical to recomputing.
-    // PERFORMANCE RATIONALE (`WP21`, plan `2026-11-28-unified-crowd-horizon` §14.4):
-    // Why: `D-H7j` lets terrain-pinched crowds iterate until they stop converging; on the
-    //      400-unit `showcase_canyon` march that is about 28 more iterations a tick, and most
+    // PERFORMANCE RATIONALE:
+    // Why: `D-H7j` (`WP21`, plan `2026-11-28-unified-crowd-horizon` §14.4) lets terrain-pinched
+    //      crowds iterate until they stop converging; on the 400-unit `showcase_canyon` march
+    //      that is about 28 more iterations a tick, and most
     //      uncached pairs there are Verlet neighbours that do not touch. Each such pair paid for
     //      two whole `SolverBody` copies and a fixed-point division (the dead band) before being
     //      rejected: about 155 instructions of 9.2 M visits in 300 ticks, 2/3 of them rejected.

@@ -198,9 +198,9 @@ const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 1_532_680_234_649_778_990;
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
 /// is played under `Horizon` with the three kept `WP21` rules (`D-H7i`, `D-H7j`, `D-H7l`) and its
 /// world checksum compared with the one recorded on the same rules before the speed-up (the
-/// prototype's `proto-clean.diff` on `horizon-fix` `bd532878`, `D-H7k` switched off). The `deep-queue` scene is a terrain-pinched crowd of 73 bodies that
-/// runs the extension `D-H7j` lets continue; the others cover a firing line, a doorway and an
-/// enemy press.
+/// prototype's `proto-clean.diff` on `horizon-fix` `bd532878`, `D-H7k` switched off). The
+/// `deep-queue` scene is a terrain-pinched crowd of 73 bodies that runs the extension `D-H7j`
+/// lets continue; the others cover a firing line, a doorway and an enemy press.
 #[test]
 fn the_extension_speed_up_is_bit_identical() {
     let scenes = [
