@@ -769,3 +769,32 @@ were not traced or replayed.
 
 **Cost** (callgrind, clean build `proto-clean.diff`): every row ≥ 55 projected except `showcase_canyon`, at 54.2
 (H 67.7). The whole rise is `D-H7j`; with it off the row reads 67.8.
+
+**`WP21` as built (tree `8011ce64`; plan §14.17).** Implementation agent. Arms: S and H as above; **F** = the built tree
+(`D-H7i`, `D-H7j` with its exact speed-up, `D-H7l`; `D-H7k` reverted). Scratch `~/scratch/horizon-fix/wp21b/`
+(`dev.sh`, `q2.sh`, `out/F/`, `agg-F.txt`, `c0/f.raw`, `out/b241/F/`, `prof/` with the line-level callgrind of the
+prototype). The four-rule build (`267d1f76`, arm W) was byte-identical to the planner's P4 on all 14 development
+harness files, the 1,464 matrix runs, both clashes and the XD `stutter` run, so §14.9's per-switch attributions apply
+to it unchanged.
+
+| Row (§14.11) | S | H | F |
+|---|---|---|---|
+| `stutter` H-7, development / XD | 1,000 / 10,000 | 1,000 / 9,998 | 1,000 / 10,000 |
+| `deep-queue` `fo_move_max` worst, development / XD | 0.190 / 0.19038 | 0.145 / 0.19420 | 0.135 / 0.14687 |
+| `deep-queue` XD scenes > 0.145 / > 0.19038 | 31 / 0 | 9 / 2 | 1 / 0 |
+| `corner` give-ups, development / XD / XD `w=3; r=1` (3,358) | — / 30 / 264 | 0 / 0 / 2 | 0 / 0 / 2 (byte-identical to H; B-272 open) |
+| `enemy-press` development scenes > 0.3; seeds 311 / 632 / 929 / 372 | — | 13; 0.940 / 0.502 / 0.497 / 0.476 | 4; 0.251 / 0.040 / 0.189 / 0.049 |
+| `enemy-press` XD completions (H's 95 % [2,051, 2,691]); scenes > 0.3 | 3,421; 2,675 | 2,352; 152 | 2,347; 47 |
+| C-0 lowest row (`showcase_canyon`) | 81.8 | 67.7 | 55.7 (all 11 rows ≥ 55) |
+
+- **Development harness (1–1,000):** moved only `stutter` (920 scenes), `enemy-press` (180) and `deep-queue` (4);
+  verdicts identical to H's. Matrix, clashes, the B-241 meters (showcase and `showcase_effects`, seeds default and
+  1–8; crowd scenes 1–8) and the four golden builds are byte-identical to H.
+- **`D-H7k` (four-rule build W, before its revert):** XD `corner` `w=3; r=1` gave up 3 times in 7,052,186 (2) and
+  7,095,064 (1) while completing 7,013,232 and 7,010,061; the crowd scenes' longest held cutting walk leg rose 89 → 123
+  (choke2 48 seed 4; legs over 19 457 → 438), and a per-switch run (`HZ_OFF`) showed every crowd move was its own.
+- **C-0 detail (M Ir/tick, H → F):** 2.100 → 2.100; 9.047 → 9.007; 84.015 → 82.697; 38.259 → 38.187; 33.360 → 33.360;
+  97.568 → 118.538; 58.945 → 58.209; 16.822 → 16.632; 17.964 → 17.759; 16.043 → 15.939; 19.868 → 19.714. The
+  four-rule prototype's canyon row was 121.888 and 119.083 with the speed-up (2.8 M a tick saved): over 300 ticks
+  the line-level callgrind (`prof/ann.txt`) charged 856 M instructions to the `SolverBody` copies and 561 M to the
+  dead-band divisions of uncached pairs, two thirds of them pairs then rejected.
