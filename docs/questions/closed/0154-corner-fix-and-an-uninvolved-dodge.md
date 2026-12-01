@@ -59,3 +59,7 @@ causes.
 ## Answer
 
 - **Option (a): Ship WP-W2 with Amendment 3, and judge steering dodges on uninvolved units across the 1,000-scene suite.** Require zero own-step zig-zags for every unit acted on by either fix (re-plan or new route), log unit 7's uninvolved steering dodge as a bug row, and judge uninvolved steering dodges by the 1,000-scene zig-zag suite (not worse than base). All other checks (depth limit, Hold Position, nudge/enemy-push bounds, battles, held-out seeds) remain binding.
+
+## Resolution
+
+Applied: WP-W2 was rebuilt and measured under this answer (movement plan `2026-12-03-movement-work-on-solver`, Amendments 3 and 9). It stopped on G-5 for other causes (B-263, B-264, the route-and-aim term), and Q0159 (a) then paused WP-W2 on `Solver` and moved its mechanisms to Horizon (plan `2026-11-28-unified-crowd-horizon` WP16). The same reading applies there if Horizon's held-leg rule meets the two marching-column tests. Closed 2026-12-01 by the orchestrator.
