@@ -266,10 +266,10 @@ pub(crate) const HORIZON_MELEE_NUDGE_MAX_SLACK: SimScalar = SimScalar::from_raw(
 pub(crate) const FRONTIER_MAX_CANDIDATES: usize = 8;
 /// Open-ring binary units below which pocket-occlusion penalty ramps up (`~22%` of `65_536`).
 pub(crate) const FRONTIER_POCKET_OPEN_UNITS: u32 = 14_418;
-/// Evenly spaced terrain samples round a ground engagement ring.
+/// Evenly spaced lattice samples (`(s + ½) · 15°`) that classify a ground engagement ring's
+/// terrain as fitting or failing; the boundaries between them are located to one binary angle
+/// unit (`frontier/terrain.rs`, plan `2026-11-28-unified-crowd-horizon` Amendment 8, `D-H7f`).
 pub(crate) const FRONTIER_TERRAIN_SAMPLES: u32 = 24;
-/// Half-width in binary units of one blocked terrain ring sample (`> 65_536 / 48`).
-pub(crate) const FRONTIER_TERRAIN_SAMPLE_HALF: u16 = 1_900;
 /// Engagement-band threshold (`5 / 4 = 1.25`) separating tight melee margin from ranged margin.
 pub(crate) const FRONTIER_RANGED_BAND_CUTOFF: SimScalar = ratio(5, 4);
 /// Ranged engagement-ring safety margin inside `band.max` (`1 / 50 = 0.02`).

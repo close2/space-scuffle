@@ -299,8 +299,10 @@ pub(crate) struct MovementWorkspace {
     frontier_ring_used: usize,
     /// Retained tagged body intervals for `frontier_ring_cache`.
     frontier_ring_bodies: Vec<frontier::CachedRingBody>,
-    /// Retained blocked terrain sample intervals for `frontier_ring_cache`.
+    /// Retained located terrain intervals for `frontier_ring_cache` (`D-H7f` rule 1).
     frontier_ring_terrain: Vec<concave::ArcInterval>,
+    /// This tick's carved bearing arcs (`D-H7f` rule 2), each with its `frontier_ring_cache` slot.
+    frontier_ring_carves: Vec<(usize, frontier::CarvedArc)>,
     /// Retained scratch buffers for `horizon.rs` polar-horizon steering.
     horizon_scratch: horizon::HorizonScratch,
     /// Entities whose non-queued orders were freshly replaced by player commands this tick.
