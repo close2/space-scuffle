@@ -50,3 +50,7 @@ neighbour, the kind of contact `Solver` makes everywhere today. The same answer 
 ## Answer
 
 - **Option (a): Judge the fix by its purpose.** Keep the two marching-column tests judging each unit's own steering turns (confirming the test-only change still catches the original canyon steering defect), and judge neighbour contact bumps through the 1,000-scene zig-zag suite instead. Apply the same principle to route-line following (`WP3`, `B-242`) if it meets those same two tests.
+
+## Resolution
+
+Applied: WP-W2 was rebuilt and measured under this answer (movement plan `2026-12-03-movement-work-on-solver`, Amendments 3 and 9). It stopped on G-5 for other causes (B-263, B-264, the route-and-aim term), and Q0159 (a) then paused WP-W2 on `Solver` and moved its mechanisms to Horizon (plan `2026-11-28-unified-crowd-horizon` WP16). The same reading applies there if Horizon's held-leg rule meets the two marching-column tests. Closed 2026-12-01 by the orchestrator.
