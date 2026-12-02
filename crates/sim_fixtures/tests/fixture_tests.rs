@@ -198,7 +198,11 @@ use std::path::PathBuf;
 /// weapon's bounce chain and each missile's chain are encoded; with both left out at schema 68 a
 /// copy of the `WP8d` tree reproduces `7_512_840_770_502_345_976` on all four builds. Behaviour: none
 /// (no chain is authored yet). (69 is provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 13_069_620_688_733_648_469;
+/// Re-recorded for plan 2026-12-02-creep WP2 (checksum schema 69 -> 70): the world's creep section
+/// is encoded; with it left out at schema 69 the WP2 tree reproduces `13_069_620_688_733_648_469`
+/// (Linux debug). Behaviour: none (no shipped row names a creep source). (70 is provisional, the
+/// next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 6_537_204_441_672_549_776;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

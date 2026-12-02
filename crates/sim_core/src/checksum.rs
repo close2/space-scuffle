@@ -191,7 +191,14 @@ use std::collections::BTreeMap;
 /// radius and its steps), after `strafe`, and each missile's chain, `ActiveProjectile::chain` (a
 /// length prefix, then the ids), after `throw_draw` (plan `2026-11-05-sc2-deviation-fixes` `WP8d`,
 /// B-20). The number is provisional, the next free at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 69;
+/// Schema 70 adds the world's creep, a section `creep` after `death-spawns`: the field's width
+/// and height, its cell words (a length, then each `u64`, bit `i % 64` of word `i / 64` for
+/// row-major cell `i`), the live sources sorted by entity (a length, then each source's entity,
+/// rule index, anchor cell, phase tag (0 build, 1 growing, 2 grown), period accumulator and
+/// cursor) and the receding patches in creation order (a length, then each patch's cells, cursor
+/// and accumulator) (plan `2026-12-02-creep` §3.2, WP2). Support counts and growth orders are
+/// derived and not hashed. The number is provisional, the next free at merge.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 70;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
@@ -279,6 +286,8 @@ pub fn compute_simulation_checksum(world: &SimWorld) -> u64 {
     }
     "death-spawns".encode(&mut encoder);
     world.pending_death_spawns.encode(&mut encoder);
+    "creep".encode(&mut encoder);
+    world.creep.encode(&mut encoder);
 
     "map".encode(&mut encoder);
     world.map.width().encode(&mut encoder);
