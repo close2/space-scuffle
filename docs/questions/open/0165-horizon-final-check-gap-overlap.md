@@ -57,4 +57,6 @@ We reproduced the miss on development seeds of the same layout (plan §15.5). No
 
 ## Answer
 
+(b) Fix once more — agreed. The diagnosis isolated clean, general physics mechanisms (propagating immobility through units backed up against immovable blockers, stopping on bumping an already-arrived squadmate, and clamping the wall-corner slide). Implement the general fix on development seeds, re-check all development rows, and run the unspent fresh seed set HZ-C2 once as the final check before merging.
+
 ## Resolution

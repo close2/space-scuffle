@@ -24,4 +24,6 @@ In the harness scene `deep-queue`, a deep column of ranged attackers queues behi
 
 ## Answer
 
+(a) Keep it — agreed. The 2026-11-29 rule is a permission, not a requirement to shove settled firing allies; waiting in queue avoids oscillation and overlap regressions in dense ranged columns. Record as a minor deviation and revisit only if it is noticeable in real play.
+
 ## Resolution
