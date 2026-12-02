@@ -23,9 +23,10 @@ use sim_core::scenario::{build_world_with_catalogs, ScenarioManifest, StartLoado
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell, MapFile, PlacementFailureReason, ResourceNode};
 use sim_types::{
-    AbilityLockView, CommandOptionView, CommandSubject, EntityId, OptionLock, PlayerCommand,
-    PlayerId, PlayerSlot, PlayerView, QueuedItem, ResourceKind, ResourceNodeId, ShapeKind,
-    SimScalar, SimVec2, SiteRefusal, Tick, TickBundle, UnitOrder, UnitTypeId, VisibilityState,
+    AbilityLockView, CommandOptionView, CommandSubject, EntityId, OptionLock, OrderPathKind,
+    PlayerCommand, PlayerId, PlayerSlot, PlayerView, QueuedItem, ResourceKind, ResourceNodeId,
+    ShapeKind, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle, UnitOrder, UnitTypeId,
+    VisibilityState,
 };
 use std::error::Error;
 
@@ -1884,6 +1885,106 @@ fn an_unseen_enemy_waypoint_is_not_published() -> TestResult {
     assert_eq!(
         published,
         [(0, world.entities[&seen].position.to_f32_array())]
+    );
+    Ok(())
+}
+
+// --- B-249: order paths (plan `2026-12-02-small-fixes-round` N-4) -------------------------------
+
+/// A 64 × 64 flat world on the shipped catalogs, with `slug` units: a home unit at (10, 10)
+/// holding nothing, an away unit beside it at (14, 10) holding position, and an away unit far
+/// off at (55, 55), in the home player's fog. Steps one tick, so both players' vision is up.
+fn order_bench(slug: &str) -> Result<(SimWorld, [EntityId; 3]), Box<dyn Error>> {
+    let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = sim_fixtures::world(map, 0x0249);
+    let kind = type_of(&world, slug)?;
+    let at = |x: i32, y: i32| SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(y));
+    let home = world.spawn_unit(kind, HOME, at(10, 10))?;
+    let near = world.spawn_unit(kind, AWAY, at(14, 10))?;
+    let far = world.spawn_unit(kind, AWAY, at(55, 55))?;
+    for id in [near, far] {
+        world
+            .entities
+            .get_mut(&id)
+            .ok_or("spawned")?
+            .issue_order(UnitOrder::HoldPosition, false)?;
+    }
+    idle(&mut world, 1);
+    Ok((world, [home, near, far]))
+}
+
+#[test]
+fn the_viewers_queued_orders_are_published_and_a_fogged_target_is_not() -> TestResult {
+    let (mut world, [home, near, far]) = order_bench("pulse_bot")?;
+    let (cx, cy) = world.map.world_to_cell(world.entities[&far].position)?;
+    assert_ne!(
+        view_of(&world, HOME).visibility[(cy * 64 + cx) as usize],
+        VisibilityState::Visible,
+        "the far unit is in the home player's fog"
+    );
+    let point = |x: i32, y: i32| SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(y));
+    let queued = |order| PlayerCommand {
+        queue: true,
+        ..command(HOME, vec![home], order)
+    };
+    step(
+        &mut world,
+        vec![
+            command(
+                HOME,
+                vec![home],
+                UnitOrder::Move {
+                    target: point(6, 20),
+                },
+            ),
+            queued(UnitOrder::AttackMove {
+                target: point(20, 20),
+            }),
+            queued(UnitOrder::attack(near)),
+        ],
+    );
+    // A queued attack on a unit the player no longer sees: placed as setup, as if the target had
+    // walked into the fog after the order.
+    world
+        .entities
+        .get_mut(&home)
+        .ok_or("home unit")?
+        .issue_order(UnitOrder::attack(far), true)?;
+    // The other player's unit has an order of its own.
+    world
+        .entities
+        .get_mut(&near)
+        .ok_or("near unit")?
+        .issue_order(
+            UnitOrder::Move {
+                target: point(30, 10),
+            },
+            true,
+        )?;
+    let view = view_of(&world, HOME);
+    let near_at = world.entities[&near].position.to_f32_array();
+    let listed: Vec<_> = view
+        .order_paths
+        .iter()
+        .map(|path| (path.entity, path.index, path.kind, path.point))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (home, 0, OrderPathKind::Move, [6.0, 20.0]),
+            (home, 1, OrderPathKind::Attack, [20.0, 20.0]),
+            (home, 2, OrderPathKind::Attack, near_at),
+        ],
+        "the move, the attack-move and the attack on a seen enemy; the fogged one is left out"
+    );
+    let theirs = view_of(&world, AWAY);
+    assert!(
+        theirs.order_paths.iter().all(|path| path.entity != home),
+        "another player's units are never listed"
+    );
+    assert!(
+        view.order_paths.iter().all(|path| path.entity == home),
+        "only the viewer's own"
     );
     Ok(())
 }

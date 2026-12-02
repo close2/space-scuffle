@@ -58,9 +58,10 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_types/src/player_view.rs",
-        count: 1,
-        reason: "presentation: a rally's point in `PlayerView`, the viewer's record for the HUD \
-                 (plan `2026-11-23-production-queue` D-10)",
+        count: 2,
+        reason: "presentation: a rally's point and an order path's point in `PlayerView`, the \
+                 viewer's record for the HUD (plans `2026-11-23-production-queue` D-10 and \
+                 `2026-12-02-small-fixes-round` N-4)",
     },
     FloatAllowance {
         path: "crates/sim_types/src/presentation.rs",
