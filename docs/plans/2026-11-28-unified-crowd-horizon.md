@@ -3128,3 +3128,181 @@ figure §16.10 asks to record for the kept tree (0.216); HZ-C2 is not played (be
 (19 > 5), so under **S-H19 HZ-C2 is not played**; the figures go to the owner and Q0165 returns to (a) or (c). No bar
 moved. Informative, not acceptance: OM's development harness, matrix and clashes are in evidence §10.16 so the
 orchestrator can see what `D-H7m` does elsewhere.
+
+## 17. Amendment 13 (orchestrator, 2026-12-02) — `D-H7m`'s Second Form: a Backed Judgement That Cannot Flip Within a Tick (`WP24`)
+
+- **Author:** a planning agent for the orchestrator (charter §6, full plan: the change moves harness scenes,
+  possibly matrix battles and goldens). **Branch:** `horizon-fix` after `ebb50cda` (kept tree: `40669c20`'s crates,
+  rule `D-H7o` only).
+- **When it applies.** Under Q0168's default ((b), one more round), `WP24` is built and measured on `horizon-fix`
+  on development and XD seeds only. Nothing merges and no held-out set is played until the owner answers Q0168
+  (§17.8). Under (a), §17.9.
+- **Rests on** §16.3 (the first form, `D-H7m`), §16.13 (why it was reverted) and the `WP23` trace
+  `~/scratch/horizon-fix/wp23/tr/t228.{out,err}` (development `gap` seed 228, ticks 55–63, units 8 and 13).
+- **Not reopened.** §16.1's binding constraints, §16.8's bars and the forbidden sets stand unchanged. HZ-B2 stays
+  spent. No prototype of the rule below was run before this amendment was written: the bars are fixed before any
+  figure of it exists.
+
+### 17.1 The traced mechanism: the first form negates its own evidence
+
+In §16.3 a body *y* is backed for iteration *k* when, in iteration *k*−1, it was **cancelled** (net displacement
+short of half its largest single-pair ask after Jacobi scaling) and **grounded**. `A-2` then gives *y* a 0 share in
+every pair where it is the refused side. The trace of seed 228 (idle units 8 and 13 inside the arrived crowd, ticks
+61–63) shows the consequence in every backed episode, not in one:
+
+| Iteration | U13 (tick 63, as traced) | Effect |
+|---|---|---|
+| *k*−1 | ask 0.130, displacement (−0.006, +0.001): cancelled; grounded | judged backed for *k* |
+| *k* | backed; **ask 0.000, count 0**; grounded false | `A-2` hands every share to the partners |
+| *k*+1 | not backed (`fell_short_of_half_its_ask` returns false for ask 0); ask 0.132, moves +0.052 | released; yields again into the crowd |
+| *k*+2 … | cancelled and grounded again | backed again three to seven iterations later |
+
+The judgement's two inputs are measured on the share *y* is asked to take, and the judgement itself sets that share
+to zero, so the evidence vanishes the iteration after it is acted on: a self-negating switch, which in a Jacobi
+iteration produces a limit cycle instead of a fixed point. In tick 63 U13 is backed in 5 of its 25 judged
+iterations and released in the iteration after each; the body yields in the iterations between, so the pair 8–13 settles nearer the
+walker–idle regime than either regime's fixed point (seed 228's worst 0.069 under H, 0.108 under OM). Grounding
+flips with it (U13 "grounded false" in iteration *k*), so no rule that re-judges either input each iteration is
+free of the cycle. The defect is in the rule's form, not in seed 228's layout.
+
+### 17.2 Survey of forms that cannot flip
+
+1. **Latch for the rest of the solve (monotone active set).** Once backed in a solve, a body stays backed until the
+   solve ends; a new body is admitted by §16.3's test from the previous iteration's buffers. This is the structure
+   of *shock propagation* (Guendelman, Bridson and Fedkiw, "Nonconvex rigid bodies with stacking", SIGGRAPH 2003;
+   Erleben, PhD thesis, 2005, ch. 6): bodies resting on the immovable ground are treated as immovable layer by layer
+   for the rest of the step, so a stack's lower layers never take the push back. The set only grows, so the
+   judgement terminates (at most *n* changes per solve) and cannot cycle. Propagation stays one body per iteration.
+   Constants: none.
+2. **Judge once, at a fixed iteration (e.g. the first).** No cycle, but no chain either: backing reaches one body
+   per iteration and in the trace U13 is first judged backed at iteration 10 (tick 61), 7 (tick 62) and 6 (tick 63),
+   so any judging iteration is a tuned constant, and iteration 1 sees nothing. Rejected.
+3. **Release by the body's own test (active-set release on its own multiplier).** Keep re-judging, but measure
+   "cancelled" on the share *y* would take without the backed transfer, so the transfer cannot erase it. It needs
+   every pair's action computed twice (with and without `backed`) in the hot loop (C-0 risk), and it still releases
+   through grounding, which the trace shows vanishing in the same iteration. Either it flips through grounding or,
+   with grounding latched too, it is form 1 at twice the cost. Rejected.
+
+(Carrying backed across ticks would be world state, checksummed and schema-bumped, and §16.3 excluded it; not
+considered.)
+
+**Chosen: form 1.** It removes exactly the traced feedback, adds no constant, buffer or pass, and keeps every
+§16.3 property (judged from *k*−1's double buffers, order-independent, not carried across ticks, read only by
+`A-2`). Its known cost is a bounded one: a body whose ground stops being held later in the same solve stays backed
+until the tick ends (one tick of error), and is judged afresh next tick. §17.4's guards and §16.8's B rows decide
+whether that cost is acceptable; it is not tuned.
+
+### 17.3 Rule `D-H7m′`: a backed body is held for `A-2` until the solve ends
+
+In Sub-Pass A, from iteration 2 of each solve, body *y* is backed in iteration *k* when it was backed in *k*−1, or
+when both of §16.3's conditions held in *k*−1 (cancelled: `refused_by_terrain`'s half-step test on lengths;
+grounded: an active contact with a body that is `fixed`, `holding`, `held`, `held_by_enemy`, `pinned` or backed).
+`backed` is cleared at the start of each solve and is never released within it. `A-2`'s tuple is
+`held || held_by_enemy || pinned || backed`; nothing else reads `backed`.
+
+- **Why.** As §16.3: a body whose yield is undone by a body that cannot move cannot move either. Judging whether it
+  can by the share it was last given turns that fact into an oscillation; within one tick the crowd's ground does
+  not change in kind, so the judgement is made once per body per tick, as shock propagation does per step.
+- **Owner rules (2026-11-29).** Unchanged from §16.3: holding and fixed bodies match before `A-2`; enemy pairs never
+  reach it; a receiving attacker stays bounded by band admission and `restore_bands`.
+- **StarCraft II basis.** As §16.3 (crowds pushed into a dead end stop compressing at the wall; observed, not
+  sourced from 5.0.14 data).
+- **Determinism and cost.** Integer only; an OR on `bool` buffers. The K-1 cache key changes at most once per body
+  per solve (fewer recomputations than the first form). **Constants:** none.
+
+### 17.4 Where in code
+
+Start from `git revert ae645ce2` (restores `63c65494`'s first form and its tests exactly), then one change:
+
+- `crates/sim_core/src/movement/solver/horizon_pass.rs`
+  - `ContactSolver::judge_backed`: `backed[slot] = backed[slot] || (grounded[slot] && fell_short_of_half_its_ask(…))`;
+    a backed body skips the test. Its rustdoc states the latch, the §17.1 mechanism and shock propagation.
+  - `prepare_horizon_state`: `backed` cleared per solve (already in `63c65494`; asserted by a test below).
+  - Module `//!`: "`backed` is `D-H7m′`'s, latched for the rest of the solve".
+  - `CachedHorizonPair` (`ask_a`, `ask_b`), `apply_cached_horizon_pair` (grounding, largest ask), `jacobi_scale`,
+    `fell_short_of_half_its_ask`, `A-2`'s `refused` tuple: as in `63c65494`, unchanged.
+- `crates/sim_core/src/movement/solver/horizon_primitives.rs`: as in `63c65494` (`flag_readers`' fifth case).
+- `crates/sim_core/tests/horizon_wp23_tests.rs`: `an_impassable_one_wide_gap_crowd_stays_within_t7` regains XD
+  7,071,755 (`mixed=0`, mechanism A); `solver_is_unaffected_by_wp23` unchanged.
+
+### 17.5 Tests
+
+Red on the kept tree (`ebb50cda`) unless marked. "Red on `63c65494`" proves the test sees the §17.1 mechanism.
+
+1. `a_backed_body_stays_backed_for_the_rest_of_the_solve` (**red** on the kept tree **and** on `63c65494`): a
+   wall-held front, two touching idle friends behind it, walkers pressing in (the roles of tick 63, built directly,
+   not loaded from seed 228); solves capped at `crowd_iterations` = 2, 3, … , 24 read `horizon.backed`; once a body
+   is backed at cap *k* it is backed at every larger cap. If no directly built scene flips on `63c65494`, the
+   implementer stops and reports (the mechanism would be misread), and does not adjust the scene to fit.
+2. `a_backed_body_with_no_ask_left_is_not_released` (**red** on both): `judge_backed` with `backed` set, ask 0 and
+   grounded false keeps it backed.
+3. `backed_is_cleared_at_the_start_of_each_solve` (**red** on the kept tree): a second solve with the walkers removed
+   starts and ends with no body backed.
+4. `63c65494`'s tests, restored: `a_body_backed_by_a_wall_held_chain_hands_the_push_to_its_partner` and
+   `backed_reaches_one_more_body_each_iteration_from_the_previous_iteration` (**red**), `a2_share_transfer_reads_backed`
+   (**red**), the chain scene in `solve_horizon_is_bit_identical_across_body_permutations`, and the guards
+   `a_sandwiched_idle_friend_is_still_parted`, `a_grounded_body_that_can_slide_still_yields`,
+   `a_hold_position_friend_grounds_a_chain_and_never_moves`,
+   `an_attacker_at_its_band_edge_grounds_a_chain_and_moves_only_in_band`,
+   `an_enemy_limited_body_grounds_a_chain_and_no_enemy_moves` (green before and after). A guard that turns red under
+   the latch is a stop under S-H22, not a test to edit.
+5. Integration: `an_impassable_one_wide_gap_crowd_stays_within_t7` with 7,071,755 (**red**: 0.168 on the kept
+   tree), `solver_is_unaffected_by_wp23`, `WP18`'s four guards, `horizon_battle_checks_tests`, and `D-H7o`'s tests.
+
+No test asserts a figure of development seed 228: that scene is read only through §16.8 A's development `gap` row.
+
+### 17.6 Arms and acceptance (registered now, before any build; development and XD only)
+
+- **Arms.** **O**: the kept tree (`40669c20`'s crates; outputs `wp23/out/O`, already measured). **O+M2**: `WP24`'s
+  tree. Every scene, battle or clash that moves from O to O+M2 is listed by family and assigned to `D-H7m′`
+  (S-H16). H (`ac64b01c`) stays the reference of every "not worse" bar, as registered in §16.8. OM (`63c65494`,
+  first form) is shown beside for information only.
+- **Bars: §16.8 A and B, unchanged in every row and figure.** In particular:
+  - XD `w=1` subset (9,860 scenes): scenes with T7 > 0.15 **≤ 5**; T7 > 0.10 ≤ 146; give-ups and completions not
+    worse.
+  - The rule alone on its subset: O+M2's `mixed=0` count strictly below 13 (H's and O's).
+  - Development `gap` 1–1,000: T7 holds, worst **≤ 0.107**, give-ups ≤ 7.
+  - Every §16.8 B row: harness development (13 families and the mirror, `--permute 7`, H-3 0 of 14,000), harness XD
+    7,000,001–7,010,000, the `cross`/B-220 guard with a grounded-body trace for every moved `cross` scene, every §14
+    row, matrix (1,464 runs) and development clashes with every moved battle traced, C-0 ≥ 55 projected (54–55
+    recorded), release bench ≥ 25 ticks/s, goldens re-recorded once if moved, on the four builds, each first
+    differing checkpoint traced to `D-H7m′`.
+- The arrival guard of §16.8 B does not apply (`D-H7n` is not built, §17.7).
+
+### 17.7 `D-H7n` is not re-enabled in `WP24`
+
+`D-H7n` stays unbuilt. Reasons: it is optional (§16.4); it adds world state, a checksum schema change and moved
+goldens; and a second rule on the same bars in the same round is the fitting risk the owner named (Q0168 (b)). Its
+registered arm (O+M+N) would also measure two rules at once. If `D-H7m′` is kept, `D-H7n` may return only in a later
+package of its own, planned by an orchestrator amendment after Q0168 is answered, with arm O+M2+N attributed against
+O+M2 and a check not yet spent.
+
+### 17.8 Stop rules (fixed in advance)
+
+- **S-H22.** If O+M2 misses any §16.8 A row, worsens any §16.8 B family, turns a §17.5 guard red, or S-H20 withholds
+  it, `D-H7m′` is reverted and B-275 stays open. **Nothing further is tried without the owner:** no third form, no
+  constant, no variant; the figures go into Q0168.
+- **S-H23.** HZ-C2 is played **only after the owner answers Q0168**, and then only as that answer allows:
+  - (b): if `D-H7m′` is kept and §16.10's preconditions hold (built, §16.8 met, a verifier's package gate green, no
+    code change afterwards), HZ-C2 is played once on the O+M2 tree with §16.10's bars. The `gap` count bar's worst
+    is O+M2's XD `w=1` worst, recorded in evidence before HZ-C2. S-H17's consequence is unchanged.
+  - (b) with S-H22 fired: HZ-C2 is not played; S-H19 stands.
+  - (a) or (c): §17.9 or the owner's instruction.
+- S-H2, S-H7 (as amended), S-H16, S-H17, S-H19 and S-H20 apply unchanged.
+
+### 17.9 Under Q0168 (a)
+
+Horizon merges with `D-H7o` (O). `WP24` then runs as a post-merge package on `main` as §16.11 describes: arm O is
+`main`'s shipped Horizon, the bars and stop rules above apply, and HZ-C2 is the package's own check, played once
+after the package meets §16.8. A miss keeps the package out of `main` and does not unship Horizon.
+
+### 17.10 Work package and records
+
+| WP | Scope | Branch | Size | Depends on | Done when |
+|---|---|---|---|---|---|
+| `WP24` | `D-H7m′` (§17.3–§17.5): revert `ae645ce2`, latch `backed` per solve, tests red first; measure O+M2 against §17.6; keep or revert under S-H22; `DESIGN.md` B-275 (fixed, or open with the figures); evidence §10.17 | `horizon-fix` (under Q0168 (a): a branch from `main`) | S | the running package gate on `ebb50cda`; Q0168's default (b) | §17.6 verdict tables recorded, the commit kept or reverted, a verifier's package gate green; HZ-C2 not played (S-H23) |
+
+Evidence §10.17 records: trees and commits; that no held-out set was played, traced, replayed or read; the XD `w=1`
+tail histograms for O, O+M2 and OM split by `mixed` and passability; seed 228's per-iteration `backed` trace on
+O+M2 (one tick, showing no release); every moved scene, battle and clash with its rule; §17.6's verdict tables;
+the C-0 table, the bench and the goldens' first differing checkpoints.
