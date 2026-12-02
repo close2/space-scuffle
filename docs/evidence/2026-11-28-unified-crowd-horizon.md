@@ -757,7 +757,7 @@ were not traced or replayed.
 | `stutter` H-7 failures | 0 | 2 (7,003,623; 7,007,149; `a=6; r=0.375; R=4; v=0.1875; m=8`) |
 | `deep-queue` `fo_move_max` max; scenes > 0.190; > 0.145 | 0.19038; 2; 31 | 0.19420; 2 (7,002,909; 7,003,257); 9 |
 | `corner` give-ups (scenes) | 30 (13) | 0 |
-| `corner` `w=3; r=1` scenes of 7,010,001–7,100,000 (3,358): give-ups (scenes) | 264 (112) | 2 (7,010,061; 7,013,232) |
+| `corner` `w=3; r=1` scenes of 7,010,001–7,100,000 (3,358): give-ups (scenes) | CS 264 (112); `main`'s `Solver` 312 (124) | 2 (7,010,061; 7,013,232) |
 | `enemy-press` completions; per-1,000 blocks | 3,421; 267–430 | 2,352; 174–295 |
 
 **Prototypes** (development 1–1,000, all families and the mirror; per-switch matrices and clashes; plan §14.9):
@@ -782,7 +782,7 @@ to it unchanged.
 | `stutter` H-7, development / XD | 1,000 / 10,000 | 1,000 / 9,998 | 1,000 / 10,000 |
 | `deep-queue` `fo_move_max` worst, development / XD | 0.190 / 0.19038 | 0.145 / 0.19420 | 0.135 / 0.14687 |
 | `deep-queue` XD scenes > 0.145 / > 0.19038 | 31 / 0 | 9 / 2 | 1 / 0 |
-| `corner` give-ups, development / XD / XD `w=3; r=1` (3,358) | — / 30 / 264 | 0 / 0 / 2 | 0 / 0 / 2 (byte-identical to H; B-272 open) |
+| `corner` give-ups, development / XD / XD `w=3; r=1` (3,358) | — / 30 / CS 264 (`main`'s `Solver` 312 in 124) | 0 / 0 / 2 | 0 / 0 / 2 (byte-identical to H; B-272 open) |
 | `enemy-press` development scenes > 0.3; seeds 311 / 632 / 929 / 372 | — | 13; 0.940 / 0.502 / 0.497 / 0.476 | 4; 0.251 / 0.040 / 0.189 / 0.049 |
 | `enemy-press` XD completions (H's 95 % [2,051, 2,691]); scenes > 0.3 | 3,421; 2,675 | 2,352; 152 | 2,347; 47 |
 | C-0 lowest row (`showcase_canyon`) | 81.8 | 67.7 | 55.7 (all 11 rows ≥ 55) |
@@ -820,7 +820,7 @@ and XD only. None of HZ-B2, HZ-C2, HZ-A, HZ-H, HA–HF, Amendment 6's sets or 50
 | CS = S (S-H7) | byte-identical but for expectation flags | matrix 0 differences outside `expectation_met` (only `36a`); both clashes identical; harness 11 families identical, `gap` / `corner` / `lanes` differ as recorded since `WP16` (D-A3); every CS file equals `WP20`'s CS | pass |
 | `stutter` H-7 | 1,000; XD 10,000 | 1,000 / 1,000; 10,000 / 10,000 | pass |
 | `deep-queue` `fo_move_max` | ≤ 0.19038; XD > 0.145 ≤ 9 | development worst 0.135 (seed 412); XD worst 0.14687 (7,004,056), above 0.145: 1, above 0.19038: 0 | pass |
-| `corner` give-ups / deadlocks | 0 / 0 (XD `w=3; r=1` ruled H ≤ S) | development 0 / 0; XD 0 / 0; XD `w=3; r=1` 2 in 2 scenes (7,010,061; 7,013,232), 2 deadlocked units; S 264 in 112; H 2 in the same 2 scenes | pass under the ruling (B-272 open) |
+| `corner` give-ups / deadlocks | 0 / 0 (XD `w=3; r=1` ruled H ≤ S) | development 0 / 0; XD 0 / 0; XD `w=3; r=1` 2 in 2 scenes (7,010,061; 7,013,232), 2 deadlocked units; CS 264 in 112 (`main`'s `Solver` 312 in 124); H 2 in the same 2 scenes | pass under the ruling (B-272 open) |
 | B-269 | 4 scenes (ruling); 311 / 632 / 929 / 372 ≤ 0.3 | 4 scenes (59, 146, 472, 874; worst 0.529; H 13); 0.251 / 0.040 / 0.189 / 0.049 | pass under the ruling |
 | Harness verdicts (`--aggregate`, S / H / tree) | no verdict from holds to fails | 81 of 81 verdicts identical to H; `hold-line` T7 "fails" as under H; T1 holds in every family (`stutter` "fails" on both arms, as always) | pass |
 | `enemy-press` development | inside H's 95 % interval | completions 252 [166, 364], give-ups 3,186, answers 513 = | pass |
