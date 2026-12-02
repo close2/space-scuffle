@@ -60,3 +60,5 @@ We reproduced the miss on development seeds of the same layout (plan §15.5). No
 (b) Fix once more — agreed. The diagnosis isolated clean, general physics mechanisms (propagating immobility through units backed up against immovable blockers, stopping on bumping an already-arrived squadmate, and clamping the wall-corner slide). Implement the general fix on development seeds, re-check all development rows, and run the unspent fresh seed set HZ-C2 once as the final check before merging.
 
 ## Resolution
+
+Carried out as option (b) under plan `2026-11-28-unified-crowd-horizon` Amendment 12 (§16, `WP23`): rules `D-H7m` (a backed body is held for A-2), `D-H7o` (the S13 corner slide bounded and re-checked) and the optional `D-H7n` (arrival on a backed squadmate), built and accepted on development and extended-development seeds only, with bars fixed before the build; then HZ-C2 is played once as the final check under S-H17. Closed 2026-12-02 by the orchestrator.

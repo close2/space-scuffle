@@ -27,3 +27,5 @@ In the harness scene `deep-queue`, a deep column of ranged attackers queues behi
 (a) Keep it — agreed. The 2026-11-29 rule is a permission, not a requirement to shove settled firing allies; waiting in queue avoids oscillation and overlap regressions in dense ranged columns. Record as a minor deviation and revisit only if it is noticeable in real play.
 
 ## Resolution
+
+Applied as option (a): Horizon's queued ranged units keep waiting behind a settled, in-band friend; recorded as a minor deviation (M3/M3b, plan `2026-11-28-unified-crowd-horizon` §15.1 item 9), to revisit only if noticeable in real play. Closed 2026-12-02 by the orchestrator.
