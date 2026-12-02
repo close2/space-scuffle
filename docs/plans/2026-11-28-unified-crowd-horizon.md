@@ -1120,7 +1120,7 @@ too). Matrix seeds are the tool's non-record seeds by ordinal; `--seed n` plays 
 - **S-H4.** WP15's fallback, above.
 - **S-H5.** WP16 step 2 fails a hard check: revert step 2 only.
 - **S-H6.** Stage B or C contradicts a development direction: stop before merging; report.
-- **S-H7.** Any change to `Solver`'s behaviour (CS ≠ S): stop; Horizon work must leave `Solver` byte-identical.
+- **S-H7.** Any change to `Solver`'s behaviour (CS ≠ S): stop; Horizon work must leave `Solver` byte-identical. (amended by §15.1 item 3: D-A3 excepted in the harness)
 
 ### 11.10 Risks
 
