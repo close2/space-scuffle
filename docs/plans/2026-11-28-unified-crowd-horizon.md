@@ -2780,3 +2780,44 @@ Tree `horizon-fix` `80e87ce2` (code and tests) on `ebcf6645`. Scratch: `~/scratc
    spill-over target holding the unit's kept slot is a performance bound, not a behaviour change, and is left for
    a later package.
 4. **Next:** records (S2, S3, S4 as B-274, N7), merge of `main` `59a858c1` (docs only), package gate, final check.
+
+### 15.4 As built: final check (HZ-B2, HZ-C2) (2026-12-02, verification agent)
+
+- **Trees.** Arm H: `horizon-fix` `ac64b01c` (tree `5472c6dc`, package gate green), built in a scratch detached
+  worktree. Arm S: `origin/main` `59a858c1`, `Solver` with `main`'s catalog. `main`'s crates are unchanged since
+  `70a669e9`. Both builds reproduce development byte for byte: `gap` and `enemy-press` 1–1,000 equal `WP22`'s H
+  and `WP20`'s S. No code or constant changed. Scratch: `~/scratch/horizon-fix/final/`. Evidence §10.15.
+- **HZ-B2 was played once, arms S and H:**
+  - harness 700,001–701,000 (13 families and the mirror);
+  - matrix `--seed 264..287` (1,464 runs per arm);
+  - clashes 501–505;
+  - showcases 3,001–3,024 (both scenarios) and crowd scenes 3,049–3,056.
+
+  The B-241 meters were also read on CS, `WP20`'s registered base. Development directions come from Stage A′
+  and `WP22` (§14.18, §15.3), with the bars of §14, §14.6, §14.17 and the B-272 ruling.
+- **HZ-B2 contradicts development on one row (S-H17).** In `gap`, the harness verdict T7 goes from holds
+  (development: friend overlap max 0.107) to **fails**: the max is 0.174, against T7's bar of 0.15. Two scenes
+  exceed the bar, 700,458 (0.174) and 700,583 (0.158). Both have the parameter set `w=1; r=0.625; n=23;
+  v=0.1875; mixed=0`. `Solver` reads 0.834 in the same set, with 243 scenes above 0.15. The other 81 of 82
+  verdicts equal development's.
+
+  This is the same kind of row as `WP20`'s `deep-queue` T7 crossing (§13.13). Per S-H17 it is reported as a
+  contradiction and not reinterpreted. The scenes were not traced or replayed.
+- **Every other HZ-B2 row agrees with development or meets its bar:**
+  - `stutter` H-7: 1,000 / 1,000.
+  - `deep-queue` `fo_move_max`: worst 0.128, against the bar of 0.19038 and S's 0.168.
+  - `corner`, under the B-272 ruling: H 0 give-ups in 0 scenes, S 7 in 3.
+  - H-S1 / H-S2 / H-S3 in the harness and the matrix.
+  - F-2′: H 4.1–6.9 %, S 14.5–47.4 %.
+  - in slot: `corridor` 1,568, above S's lower bound of 1,560; `deep-queue` 3,613, above S's 3,502.
+  - Known answers: H ≥ S.
+  - `enemy-press` completions: 168, inside H's XD 95 % interval [145, 344] and in the H < S direction (§14.6).
+  - B-192 and battles 26–29, 36a, 38a and 38b.
+  - Battles 31 and 33 cross the majority in the direction recorded as minor deviations (§14.8).
+  - Every B-241 meter.
+- **HZ-C2 was not played.** The plan gives no instruction to play HZ-C2 after HZ-B2 has contradicted development.
+  The brief for this check said to stop in that case, so HZ-C2 (harness 9,500,001–9,501,000, matrix
+  `--seed 288..311`, clashes 601–605, showcases 3,025–3,048, crowd 3,057–3,064) is still unplayed and unspent.
+  Whether to play it is the orchestrator's decision.
+- **Verdict: contradicts development under S-H17** (HZ-B2 `gap` T7). Horizon does not merge. The orchestrator
+  files the question to the owner with these figures. No third fix round without the owner's answer.
