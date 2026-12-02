@@ -3,11 +3,17 @@
 //! A replacement scene is prepared before changing the active simulation. Terrain
 //! and authored object images share the loaded map's coordinates; per-frame updates
 //! mutate reusable snapshot records and billboards without rebuilding scene assets.
+//!
+//! Under the fog of war ([`FogField`], plan `2026-12-02-fog-of-war-presentation` D-4) each
+//! billboard's colour is its tint multiplied by the fog level of its cell, so a node in fogged or
+//! unexplored ground is darkened with the ground. Every billboard owns one material, created at
+//! spawn, and its colour is written only when the tint or the level changed.
 
 use crate::lab_stage::LabStageMarker;
 
 use super::BattleDefinition;
 use crate::battle_pipeline::fog::BattleFog;
+use crate::battle_pipeline::fog_field::FogField;
 use crate::camera::RtsCamera;
 use crate::fog_of_war::look::FogOfWarLook;
 use crate::scene_controller::RenderEntityMap;
@@ -176,9 +182,15 @@ fn spawn_map_objects(
         ..default()
     };
     for node in map.resources() {
-        let visual = match node.kind {
+        let shared = match node.kind {
             ResourceKind::Mineral => &mineral,
             ResourceKind::Gas => &gas,
+        };
+        // Each node's colour follows its own cell's fog level (D-4): its own material, while
+        // geometry and texture stay shared.
+        let visual = &MapSpriteAssets {
+            material: materials.add(shared.base_material.clone()),
+            ..shared.clone()
         };
         let ground = map.terrain_altitude_scalar(node.pos).to_f32();
         let position = Vec3::new(
@@ -455,7 +467,9 @@ fn spawn_map_object(
 ///
 /// Under `fog`, nodes show what the viewer last saw instead of the truth, so a node mined out of
 /// sight stays on screen, and stays pickable, until someone goes and looks. Watchtowers need no
-/// such memory, because nothing changes their owner during a battle.
+/// such memory, because nothing changes their owner during a battle. Under a fog `field`, each
+/// billboard's colour is its tint times the fog level of its cell (plan
+/// `2026-12-02-fog-of-war-presentation` D-4); without one (sandbox, editor) it is the tint.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -468,6 +482,7 @@ pub fn update_map_presentation(
     mut presentation: Option<ResMut<'_, MapPresentation>>,
     session: Res<'_, crate::battle_pipeline::session::BattleSession>,
     fog: Option<Res<'_, BattleFog>>,
+    field: Option<Res<'_, FogField>>,
     mut owners: crate::player_presentation::PresentationContext<'_>,
     mut exit: EventWriter<'_, AppExit>,
     mut materials: ResMut<'_, Assets<StandardMaterial>>,
@@ -524,6 +539,12 @@ pub fn update_map_presentation(
         } else {
             Color::WHITE
         };
+        let tint = fogged_tint(
+            tint,
+            field
+                .as_deref()
+                .and_then(|field| field.level_at(Vec2::new(record.position.x, record.position.z))),
+        );
         // `get_mut` flags the asset modified, so an unchanged tint must stay on `get`.
         let tint_changed = materials
             .get(&material_handle.0)
@@ -539,5 +560,45 @@ pub fn update_map_presentation(
             rotation: Quat::from_rotation_y(facing.x.atan2(facing.z)),
             ..*transform
         });
+    }
+}
+
+/// `tint` darkened by the fog level `level` of the billboard's cell, a byte with 255 for a cell
+/// in sight (the field's unsigned-normalized level), applied to the linear colour, so the
+/// additive billboard adds that share of its light. No level (no field, off the map) and full
+/// sight leave the tint as it is.
+fn fogged_tint(tint: Color, level: Option<u8>) -> Color {
+    match level {
+        Some(level) if level < u8::MAX => {
+            let share = f32::from(level) / f32::from(u8::MAX);
+            let linear = tint.to_linear();
+            Color::linear_rgba(
+                linear.red * share,
+                linear.green * share,
+                linear.blue * share,
+                linear.alpha,
+            )
+        }
+        _ => tint,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D-4: a billboard's colour is its tint times its cell's level in linear light; full sight
+    /// and no level leave the tint itself.
+    #[test]
+    fn a_billboard_tint_is_darkened_by_its_cells_level() {
+        let tint = Color::linear_rgba(0.8, 0.4, 0.2, 1.0);
+        assert_eq!(fogged_tint(tint, None), tint);
+        assert_eq!(fogged_tint(tint, Some(u8::MAX)), tint);
+        let dimmed = fogged_tint(tint, Some(51)).to_linear();
+        for (channel, full) in [(dimmed.red, 0.8), (dimmed.green, 0.4), (dimmed.blue, 0.2)] {
+            assert!((channel - full * 0.2).abs() < 1e-6, "{dimmed:?}");
+        }
+        assert!((dimmed.alpha - 1.0).abs() < f32::EPSILON, "alpha kept");
+        assert_eq!(fogged_tint(tint, Some(0)).to_linear().red, 0.0);
     }
 }

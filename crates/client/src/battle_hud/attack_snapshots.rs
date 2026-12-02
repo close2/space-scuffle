@@ -8,14 +8,25 @@
 //! II's damage `Visibility Snapshot` in the fog (plan `2026-11-24-attacker-snapshot` D-5); the
 //! minimap draws the same list as squares (B-204, plan `2026-12-01-minimap` D-6).
 //!
+//! Every image is opaque, as a live bubble is, and dimmed as the fog dims the ground under it:
+//! its shell carries the fog darkening of its cell (`1 - level`, from [`FogField`]), and
+//! `bubble_dome.wgsl` shades it with the ground's own fog term (plan
+//! `2026-12-02-fog-of-war-presentation` D-5, B-278). No bar is drawn: `StarCraft` II publishes no
+//! health for a snapshot.
+//!
 //! The pool shows a second list the same way: [`BattleFog::remembered_structures`], the
 //! structures of other players the viewer was shown and does not see now, each as it last saw it
 //! (`FogVisibility Snapshot`; plan `2026-12-01-minimap` Amendment 1, D-17). Entries `0..a` are the
-//! attack snapshots and `a..a + r` the remembered structures; both take the one snapshot look.
+//! attack snapshots and `a..a + r` the remembered structures; both take the one snapshot look. A
+//! structure remembered as a foundation is held on the Constructing layer of the progress it was
+//! seen at, with the dome's build fill of that progress, as the live structure showed it then
+//! (plan `2026-12-02-fog-of-war-presentation` D-5, B-277): a foundation seen as a foundation
+//! stays a foundation, however far it builds since.
 //!
 //! # How it fits
-//! Runs in `PreparePresentation` after [`refresh_battle_fog`](super::fog::refresh_battle_fog),
-//! under `BattleProfile::Player` only: the sandbox, the editor and the headless check have no
+//! Runs in `PreparePresentation` after [`refresh_battle_fog`](super::fog::refresh_battle_fog) and
+//! [`refresh_fog_field`](crate::fog_of_war::refresh_fog_field), under `BattleProfile::Player`
+//! only: the sandbox, the editor and the headless check have no
 //! fog, so no pool and nothing changes for them. A pooled entity carries [`AttackSnapshotBubble`]
 //! and never `LiveBattleBubble`, so picking, box selection, inspection, the selection panel, the
 //! health bars, the stance and effect systems and the command path, which all query
@@ -26,9 +37,9 @@
 //! # Invariants
 //! - Entry `i` of the two lists, attack snapshots first, is shown on pooled entity `i`; every
 //!   entity past their end is hidden on the same frame.
-//! - An entity is restyled only when the `(session, image kind, entity, tick)` it shows changes,
-//!   where the tick is the strike's or the last sight's, so a held image modifies no material and
-//!   no component.
+//! - An entity is restyled only when the `(session, image kind, entity, tick, fog level)` it
+//!   shows changes, where the tick is the strike's or the last sight's and the level its cell's,
+//!   so a held image modifies no material and no component.
 //! - The pool grows by spawning only when a list is longer than every list before it; in steady
 //!   state it spawns nothing and allocates nothing.
 //! - No colour or number of the look is written here: the look is data (`effects.ron`).
@@ -40,6 +51,7 @@ use sim_types::{AnimState, BubbleRenderInstance, EntityId, ShapeKind, Tick};
 
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::fog::BattleFog;
+use crate::battle_pipeline::fog_field::FogField;
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_shader::{
     sync_bubble_material, sync_bubble_shell, BubbleDomeMaterial, BubbleInstance,
@@ -47,7 +59,9 @@ use crate::bubble_shader::{
 };
 use crate::effects::catalog::{EffectCatalog, ShellLook};
 use crate::effects::stance::{casts_own_shadow, ShellSum};
-use crate::flipbook_clock::{shown_stance, FlipbookLanes, FlipbookLanesError, FlipbookSpan};
+use crate::flipbook_clock::{
+    scene_lanes, shown_stance, FlipbookLanes, FlipbookLanesError, FlipbookSpan,
+};
 use crate::player_presentation::{PlayerStyle, PresentationContext, PresentationError};
 
 /// Marker of a pooled attack-snapshot bubble: drawn, never a unit. Nothing that picks, selects
@@ -64,9 +78,13 @@ enum ImageKind {
     Remembered,
 }
 
-/// What a pooled entity shows: the session, the image's list, its entity and its tick. A new
-/// session restarts entity IDs, so the session is part of the identity.
-type Shown = (Option<SessionGeneration>, ImageKind, EntityId, Tick);
+/// What a pooled entity shows: the session, the image's list, its entity, its tick and the fog
+/// level of its cell. A new session restarts entity IDs, so the session is part of the identity.
+type Shown = (Option<SessionGeneration>, ImageKind, EntityId, Tick, u8);
+
+/// The fog level a cell is drawn at in full sight: the field's bytes are unsigned-normalized, so
+/// this byte is a level of 1, which darkens nothing.
+const CLEAR_LEVEL: u8 = u8::MAX;
 
 /// One pooled entity and the image it was last styled for.
 #[derive(Debug, Clone, Copy)]
@@ -110,24 +128,48 @@ impl AttackSnapshotPool {
         ))
     }
 
-    /// The shell the look gives a bubble of `radius` whose ground lies at height `ground`.
-    fn shell(&self, radius: f32, ground: f32) -> ShellUniformGpu {
+    /// The shell the look gives a bubble of `radius` whose ground lies at height `ground`, in a
+    /// cell of fog level `level` (a byte, [`CLEAR_LEVEL`] in sight): the look's lanes, and the
+    /// fog darkening `1 - level / 255` that `bubble_dome.wgsl` shades the image with.
+    fn shell(&self, radius: f32, ground: f32, level: u8) -> ShellUniformGpu {
         let mut sum = ShellSum::default();
         if let Some(look) = &self.look {
             sum.add_look(look, 1.0);
         }
-        sum.uniform(radius, ground)
+        let mut shell = sum.uniform(radius, ground);
+        shell.driven.w = 1.0 - f32::from(level) / f32::from(CLEAR_LEVEL);
+        shell
     }
 }
 
-/// The lanes of a still image: the first layer of the idle clip of `meta`, held for good (layer
-/// 0 without an atlas or an idle slice, as a live bubble without one shows).
+/// The action a still image of `bubble` is held on: Constructing for a foundation, else Idle.
+fn held_action(bubble: &BubbleRenderInstance) -> AnimState {
+    if bubble.anim_state == AnimState::Constructing {
+        AnimState::Constructing
+    } else {
+        AnimState::Idle
+    }
+}
+
+/// The lanes of a still image of `bubble` in the atlas `meta`, held for good: a foundation's
+/// Constructing layer of the progress it was seen at, as the live structure showed it
+/// (`flipbook_clock`'s construction lanes, B-277), and otherwise the first layer of the idle
+/// clip. Layer 0 without an atlas or the slice, as a live bubble without one shows.
 ///
 /// # Errors
 /// As [`FlipbookSpan::new`].
 fn still_lanes(
     meta: Option<&asset_baker::manifest::FlipbookAtlasMeta>,
+    bubble: &BubbleRenderInstance,
 ) -> Result<FlipbookLanes, FlipbookLanesError> {
+    if held_action(bubble) == AnimState::Constructing {
+        return scene_lanes(
+            meta,
+            AnimState::Constructing,
+            bubble.build_or_queue_progress,
+            0,
+        );
+    }
     let Some(slice) = meta.and_then(|meta| meta.actions.get(&AnimState::Idle)) else {
         return Ok(FlipbookLanes::fixed(0));
     };
@@ -150,16 +192,17 @@ struct SnapshotFrame {
 }
 
 impl SnapshotFrame {
-    /// Resolves the atlas, uniform, shell and pose of the image `bubble`. Pure: touches no ECS
-    /// state.
+    /// Resolves the atlas, uniform, shell and pose of the image `bubble`, standing in a cell of
+    /// fog level `level`. Pure: touches no ECS state.
     ///
     /// # Errors
-    /// [`PresentationError::Flipbook`] when the idle slice cannot be held by the flipbook clock.
+    /// [`PresentationError::Flipbook`] when the held slice cannot be held by the flipbook clock.
     fn new(
         bubble: &BubbleRenderInstance,
         registry: &FlipbookRegistry,
         style: PlayerStyle,
         pool: &AttackSnapshotPool,
+        level: u8,
     ) -> Result<Self, PresentationError> {
         let stance = shown_stance(bubble, |mode| {
             registry.get_mode(bubble.unit_type, mode).is_some()
@@ -174,9 +217,9 @@ impl SnapshotFrame {
                 registry.get_texture(bubble.unit_type),
             ),
         };
-        let lanes = still_lanes(meta).map_err(|source| PresentationError::Flipbook {
+        let lanes = still_lanes(meta, bubble).map_err(|source| PresentationError::Flipbook {
             unit_type: bubble.unit_type,
-            action: AnimState::Idle,
+            action: held_action(bubble),
             source,
         })?;
         let is_dome = matches!(bubble.shape, ShapeKind::BuildingDome { .. });
@@ -184,7 +227,7 @@ impl SnapshotFrame {
         Ok(Self {
             uniform: BubbleUniformGpu::from_instance(bubble, style, lanes),
             texture,
-            shell: pool.shell(bubble.radius, bubble.ground_z),
+            shell: pool.shell(bubble.radius, bubble.ground_z, level),
             translation: Vec3::new(
                 bubble.world_pos[0],
                 bubble.world_pos[2] + lift,
@@ -230,13 +273,16 @@ impl SnapshotAssets<'_> {
 }
 
 /// Shows the fog's attack snapshots, then its remembered structures, on the pool, on every frame
-/// on which the fog was rewritten or the effect catalog changed (plan
+/// on which the fog or its field was rewritten or the effect catalog changed (plan
 /// `2026-11-24-attacker-snapshot` D-5, plan `2026-12-01-minimap` D-17).
 ///
 /// Entry `i` is shown on pooled entity `i`, restyled only when its `(session, kind, entity,
-/// tick)` differs from what the entity shows; a list longer than the pool spawns the missing
-/// entities; every entity past the list's end is hidden. A player style or flipbook failure is
-/// reported as the live sync reports it, and nothing is substituted (charter §1.2).
+/// tick, level)` differs from what the entity shows; a list longer than the pool spawns the
+/// missing entities; every entity past the list's end is hidden. The level is the
+/// [`FogField`]'s at the image's centre (plan `2026-12-02-fog-of-war-presentation` D-5); with no
+/// level there (no field, or none built yet) the image is drawn without fog, as every cell of a
+/// battle without a field is. A player style or flipbook failure is reported as the live sync
+/// reports it, and nothing is substituted (charter §1.2).
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -250,6 +296,7 @@ pub fn sync_attack_snapshots(
     mut exit_events: EventWriter<'_, AppExit>,
     mut commands: Commands<'_, '_>,
     fog: Res<'_, BattleFog>,
+    field: Option<Res<'_, FogField>>,
     session: Res<'_, BattleSession>,
     catalog: Option<Res<'_, EffectCatalog>>,
     mut pool: ResMut<'_, AttackSnapshotPool>,
@@ -263,7 +310,8 @@ pub fn sync_attack_snapshots(
             slot.shown = None;
         }
     }
-    if !fog.is_changed() && !catalog_changed {
+    let field_changed = field.as_ref().is_some_and(DetectChanges::is_changed);
+    if !fog.is_changed() && !field_changed && !catalog_changed {
         return;
     }
     let generation = session.commands.generation();
@@ -281,7 +329,11 @@ pub fn sync_attack_snapshots(
     });
     let count = fog.attack_snapshots().len() + fog.remembered_structures().len();
     for (index, (kind, id, tick, bubble)) in attacks.chain(remembered).enumerate() {
-        let wanted = (generation, kind, id, tick);
+        let level = field
+            .as_deref()
+            .and_then(|field| field.level_at(Vec2::new(bubble.world_pos[0], bubble.world_pos[1])))
+            .unwrap_or(CLEAR_LEVEL);
+        let wanted = (generation, kind, id, tick, level);
         let slot = pool.slots.get(index).copied();
         if let Some(slot) = slot.filter(|slot| slot.shown == Some(wanted)) {
             if let Ok((.., mut visibility, _)) = query.get_mut(slot.entity) {
@@ -296,7 +348,7 @@ pub fn sync_attack_snapshots(
                 return;
             }
         };
-        let frame = match SnapshotFrame::new(bubble, &assets.registry, style, &pool) {
+        let frame = match SnapshotFrame::new(bubble, &assets.registry, style, &pool, level) {
             Ok(frame) => frame,
             Err(error) => {
                 owners.reject(error, &mut exit_events);
@@ -395,5 +447,178 @@ fn restyle(
             commands.entity(entity).remove::<NoAutomaticBatching>();
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    reason = "a failed test is a panic; each message states the invariant it relies on"
+)]
+mod tests {
+    use super::*;
+    use asset_baker::manifest::{ActionSlice, FlipbookAtlasMeta, FlipbookLayout};
+    use sim_types::{PlayerId, UnitTypeId};
+    use std::collections::BTreeMap;
+
+    /// The structure type of the fixtures.
+    const STRUCTURE: UnitTypeId = UnitTypeId(3);
+    /// First layer of the fixture atlas's Idle slice.
+    const IDLE_START: u32 = 0;
+    /// First layer of the fixture atlas's Constructing slice.
+    const CONSTRUCTING_START: u32 = 30;
+    /// Layers in each slice of the fixture atlas.
+    const SLICE_FRAMES: u32 = 10;
+
+    /// An atlas laid out as the shipped structure manifests: Idle 0..10 looping, Constructing
+    /// 30..40 held.
+    fn atlas() -> FlipbookAtlasMeta {
+        let slice = |start_frame, looping, hold_last_frame| ActionSlice {
+            start_frame,
+            frame_count: SLICE_FRAMES,
+            looping,
+            hold_last_frame,
+            duration_ms: None,
+        };
+        FlipbookAtlasMeta {
+            name: "fixture-structure".to_owned(),
+            frame_width: 8,
+            frame_height: 8,
+            fps: 15,
+            total_frames: 40,
+            layout: FlipbookLayout::VerticalStrip,
+            actions: BTreeMap::from([
+                (AnimState::Idle, slice(IDLE_START, true, false)),
+                (
+                    AnimState::Constructing,
+                    slice(CONSTRUCTING_START, false, true),
+                ),
+            ]),
+            morphs: BTreeMap::new(),
+        }
+    }
+
+    fn registry() -> FlipbookRegistry {
+        let mut registry = FlipbookRegistry::default();
+        registry.manifests_by_id.insert(STRUCTURE, atlas());
+        registry
+    }
+
+    fn style() -> PlayerStyle {
+        PlayerStyle {
+            srgb: [1.0, 0.0, 0.0],
+            linear: Vec4::new(1.0, 0.0, 0.0, 1.0),
+            ui: bevy_egui::egui::Color32::RED,
+        }
+    }
+
+    /// A remembered structure's image in `anim_state` with the seen `progress`.
+    fn structure(anim_state: AnimState, progress: Option<f32>) -> BubbleRenderInstance {
+        BubbleRenderInstance {
+            entity_id: EntityId(11),
+            shape: ShapeKind::BuildingDome {
+                footprint_w: 5,
+                footprint_h: 5,
+                shape: sim_types::FootprintShape::Box {
+                    half_width_q: 10,
+                    half_height_q: 10,
+                    chamfer_q: 0,
+                },
+            },
+            silhouette: sim_types::SilhouetteClass::LightProngs,
+            unit_type: STRUCTURE,
+            owner: PlayerId(1),
+            world_pos: [10.5, 12.5, 0.0],
+            ground_z: 0.0,
+            radius: 2.5,
+            velocity: [0.0; 2],
+            heading_angle_rad: 0.0,
+            aim_angle_rad: 0.0,
+            is_attacking: false,
+            weapon_visual: sim_types::WeaponVisualKind::Hitscan,
+            attack_target_pos: None,
+            anim_state,
+            attack_swing: None,
+            hp_ratio: 0.3,
+            shield_ratio: 0.0,
+            shield_hit_flash: 0.0,
+            hull_hit_angle_rad: 0.0,
+            hull_hit_flash: 0.0,
+            build_or_queue_progress: progress,
+            selected: false,
+            concealment: sim_types::Concealment::None,
+            speed_boosted: false,
+            stance: sim_types::StanceView::default(),
+            status: sim_types::StatusFlags::default(),
+            construction_hp_ratio: None,
+            barrier_ratio: 0.0,
+            housed: false,
+        }
+    }
+
+    fn frame_of(bubble: &BubbleRenderInstance, level: u8) -> SnapshotFrame {
+        SnapshotFrame::new(
+            bubble,
+            &registry(),
+            style(),
+            &AttackSnapshotPool::default(),
+            level,
+        )
+        .expect("invariant: the fixture's slices are playable")
+    }
+
+    /// F-5 (plan `2026-12-02-fog-of-war-presentation` WP2, B-277): a foundation seen at 30 %
+    /// is held on the Constructing layer of 30 %, as the live structure showed it; a finished
+    /// structure is held on the first layer of its Idle clip.
+    #[test]
+    fn a_remembered_foundation_holds_the_constructing_layer_of_its_seen_progress() {
+        let foundation = frame_of(&structure(AnimState::Constructing, Some(0.3)), CLEAR_LEVEL);
+        assert_eq!(
+            foundation.uniform.flipbook_lanes(),
+            FlipbookLanes::fixed(CONSTRUCTING_START + 3),
+            "the Constructing layer of 0.3"
+        );
+        assert_eq!(
+            foundation.uniform.anim_state,
+            AnimState::Constructing as u32
+        );
+        assert!((foundation.uniform.build_progress - 0.3).abs() < 1e-6);
+        let finished = frame_of(&structure(AnimState::Idle, None), CLEAR_LEVEL);
+        let lanes = finished.uniform.flipbook_lanes();
+        assert_eq!(lanes.base, IDLE_START, "Idle layer 0");
+        assert_eq!(lanes.count, 1, "held on one layer");
+        assert!((finished.uniform.build_progress - 1.0).abs() < 1e-6);
+    }
+
+    /// D-5 (B-278): the shell carries the fog darkening of the image's cell, `1 - level`, and
+    /// none in sight.
+    #[test]
+    fn the_shell_carries_the_fog_darkening_of_the_images_cell() {
+        let image = structure(AnimState::Idle, None);
+        let fogged = frame_of(&image, 77);
+        assert!((fogged.shell.driven.w - (1.0 - 77.0 / 255.0)).abs() < 1e-6);
+        let black = frame_of(&image, 0);
+        assert!((black.shell.driven.w - 1.0).abs() < 1e-6);
+        let clear = frame_of(&image, CLEAR_LEVEL);
+        assert!(clear.shell.driven.w.abs() < 1e-6, "in sight: no darkening");
+    }
+
+    /// A foundation's atlas without a Constructing slice holds layer 0, as the live structure
+    /// shows it.
+    #[test]
+    fn a_foundation_without_a_constructing_slice_holds_layer_zero() {
+        let mut registry = FlipbookRegistry::default();
+        let mut meta = atlas();
+        meta.actions.remove(&AnimState::Constructing);
+        registry.manifests_by_id.insert(STRUCTURE, meta);
+        let frame = SnapshotFrame::new(
+            &structure(AnimState::Constructing, Some(0.6)),
+            &registry,
+            style(),
+            &AttackSnapshotPool::default(),
+            CLEAR_LEVEL,
+        )
+        .expect("invariant: the fixture's slices are playable");
+        assert_eq!(frame.uniform.flipbook_lanes(), FlipbookLanes::fixed(0));
     }
 }
