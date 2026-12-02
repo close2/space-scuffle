@@ -953,3 +953,81 @@ in which the walker had a free path 1 world unit closer.
 | 35 | 474 | 29 | 9 | 4 | 215 | 137479 | 250 | 250 | 22.1 | 3.49→4.17 | ii-whole |
 | 35 | 725 | 29 | 9 | 3 | 223 | 122913 | 236 | 236 | 21.3 | 2.26→7.43 | ii-part |
 | 37 | 362 | 27 | 7 | 6 | 96 | 33 | 0 | 0 | 2.5 | 2.74→3.74 | i |
+
+### 10.15 Final check: HZ-B2 (played), HZ-C2 (not played) (plan §14.13 step 3, §15.4)
+
+This was run by the verification agent. No code or constant changed, and no held-out scene was traced or replayed.
+Only HZ-B2 was played. HZ-C2, HZ-A, HZ-H, HC, HE, HF and every other reserved set were not touched.
+
+- **Arms.**
+  - **H:** `horizon-fix` `ac64b01c` (tree `5472c6dc`) release binaries with the branch catalog (`Horizon`).
+  - **S:** `origin/main` `59a858c1` release binaries with `main`'s catalog (`Solver`). `main`'s crates are
+    unchanged since `70a669e9`.
+  - **CS:** the H binaries with `pipeline: Solver`. It is used only as the B-241 meters' registered base (§10.11).
+- **Sanity, on development seeds only:** `gap` and `enemy-press` 1–1,000 are byte-identical to `WP22`'s H (§10.14)
+  and to `WP20`'s S.
+- **Scratch:** `~/scratch/horizon-fix/final/`:
+  - `scripts/`: `build.sh`, `measure.sh`, `play.sh`, `b241.sh`, `judge.py`, `verdicts.py`, `b241sum.py`;
+  - `out/B2/{S,H}/`;
+  - `out/B2/b241/{S,CS,H}/`;
+  - `logs/judge-B2.txt`, `logs/B2-aggregate.txt`, `logs/b241-B2-cmp-{CS,S}.txt`.
+
+**HZ-B2.** The set played was:
+- harness 700,001–701,000 (13 families and the mirror);
+- matrix `--seed 264..287` (1,464 runs per arm);
+- clashes 501–505 (`pulse_bot`, `razor_mantis`);
+- showcases 3,001–3,024 (`showcase`, `showcase_effects`, 3,000 ticks);
+- crowd scenes 3,049–3,056.
+
+The table's "Development" column gives S / H on development: Stage A′ and `WP22` (§10.13, §10.14), with S from
+`WP20` (§10.11).
+
+| Row | Bar / development direction | Development S / H | HZ-B2 S / H | Verdict |
+|---|---|---|---|---|
+| Harness verdict set (`--aggregate`, H against S) | no verdict from holds to fails | 82 verdicts (`WP22`) | 81 of 82 identical; **`gap` T7 holds → fails**: max 0.174 > 0.15 (700,458 0.174; 700,583 0.158; both `w=1; r=0.625; n=23; v=0.1875; mixed=0`); S 0.834, 243 scenes > 0.15 | **contradicts** |
+| T1, every family | holds | holds (`stutter` fails on both arms, as always) | holds (`stutter` "fails", 49.05 / 48.85) | agrees |
+| T9 mirror | 0.5 in the interval | 0.448 [0.335, 0.566] | 0.489 [0.353, 0.628], draws 953 | agrees |
+| H-S1 / H-S2, harness | H 0 / 0 | 0 / 17,620 → 0 / 0 | S 0 / 16,860; H 0 / 0 | agrees |
+| H-S3, `enemy-press` per scene | H ≪ S | 14.65 / 0.024 | 13.49 / 0.018 | agrees |
+| Matrix H-S1 / H-S2 / H-S3 | H-S1 = S; H-S2 0; H-S3 below S | 432 / 432; 4,257 / 0; 514.8 / 74.5 | 432 / 432; 4,255 / 0; 478.8 / 75.4 | agrees |
+| F-2′ (26–29, clashes) | H ≪ S | S 13–47 %, H 4–7 % | S 14.5–47.4 %, H 4.1–6.9 % | agrees |
+| `stutter` H-7 | 1,000 / 1,000 | 1,000 / 1,000 | 1,000 / 1,000 | pass |
+| `deep-queue` `fo_move_max` | ≤ 0.19038 and ≤ S's | 0.190 / 0.135 | 0.168 / 0.128 (700,730); H > 0.145: 0 | pass |
+| `corner` give-ups (B-272 ruling) | H ≤ 2 give-up scenes and H units ≤ S's | 0 / 0 | S 7 units in 3 scenes (700,018; 700,028; 700,562; all `w=3; r=1`), 7 deadlocked; H 0 in 0, 0 deadlocked | pass |
+| `corridor` in slot | ≥ S's 95 % lower bound | 1,636 / 1,597 | 1,629 [1,560, 1,699] / 1,568 | pass |
+| `deep-queue` in slot | above S | 3,525 / 3,658 | 3,502 / 3,613 | pass |
+| `deep-queue` / `corridor` give-ups; none-complete | H 0 / few; 0 | H 0 / 4; 0 | S 126 / 26; H 0 / 2; 0 | agrees |
+| Known answers H ≥ S (`hold-line`, `enemy-press`, `deep-queue`, `wedge`, `lanes`, `surround-moving`) | H ≥ S | 952/45, 513/125, 724/490, 1,000/0, 997/944, 167/0 | H/S 951/47, 522/138, 719/507, 1,000/0, 997/926, 166/0 | agrees |
+| `enemy-press` completions (§14.6: H's XD 95 % [145, 344]; H < S) | inside; H below S | 282 / 252 | 321 [208, 456] / 168 | agrees (inside H's interval; below S's, as §14.6 expects) |
+| `enemy-press` scenes > 0.3 (B-269; the 4-scene bar is a development bar) | H ≪ S | 276 / 4 (worst 0.529) | 270 / 7 (worst 0.731, 700,675) | agrees in direction |
+| `surround-moving` give-ups (B-274, a recorded deviation) | as recorded | 0 / 1,177 in 828 | 0 / 1,215 in 835 | agrees |
+| `cross` give-ups (T4 fails on development) | as development | 2 / 22 | 2 / 42 | as development (T4 fails on both) |
+| B-192 and battles 26–29 | 26 24/24; 27 red; 28 24/24; 29 blue; H-S2 0 | as stated | 26 24/0/0; 27 0/24/0; 28 24/0/0 (S 8/15/1); 29 24/0/0; H-S2 0 | agrees |
+| 36a, 38a, 38b | identical | 24/0/0; 24/0/0; 0/0/24 | 36a 24/0/0; 38a 24/0/0; 38b 0/0/24 (S 0/5/19) | agrees |
+| Misses (expectation failures) | of record 0; H below S | 0 of record; 4 over all (S 33) | 0 of record; H 13 over all (16b ×5, 39a ×3, 40 ×2, 32, 36b, 39b ×1); S 29 | agrees (H < S; more than development's 4) |
+| Battle 31 (minor deviation, §14.8) | blue majority falls; crossed on held-out before | 20/4/0 / 16/8/0 | 19/5/0 / 11/13/0 | as recorded (majority crosses) |
+| Battle 33 (minor deviation, §14.8) | zealots win some | 24/0/0 / 15/8/1 | 24/0/0 / 9/12/3 | as recorded (majority crosses) |
+| H unresolved where S resolves | same battles | 21 (21, 38b, 32, 33) | 20 (21 ×9, 38b ×5, 33 ×3, 32 ×2, 39a ×1) | agrees (39a ×1 new) |
+| B-241 showcases: longest held leg / legs > 19 (48 runs) | CS → H 122 / 27 → 151 / 27 (`WP20` B: 122 / 72 → 151 / 72) | — | CS 122 / 72 → H 151 / 72 (S = CS) | agrees |
+| B-241 crowd: longest / legs > 19 | 114 / 370 → 89 / 457 | — | CS 125 / 384 → H 79 / 462 (S 116 / 387) | agrees |
+| `showcase` nine-seed whole map M-1 / M-2 / M-3 / M-4 | 3,844 / 10,535 / 259 / 3,307 → 783 / 4,091 / 9 / 414 | — | 3,603 / 9,585 / 224 / 2,681 → 790 / 4,164 / 9 / 430 | agrees |
+| Beyond-noise "worse" regions (24 seeds) | ramp W (both), `showcase_effects` ramp E, central, whole-map M-1 | — | `showcase` ramp W (M-1, M-4, longest); `showcase_effects` ramp W M-1, ramp E M-1 / M-2, central M-1, whole-map M-1: the same set as `WP20` B | agrees |
+| H-W1 deepest | 2.1 × 10⁻⁶ → 9.4 × 10⁻¹⁰ | — | 2.1 × 10⁻⁶ → 9.4 × 10⁻¹⁰ | agrees |
+| Showcase battle | CS player 1 majority → H player 0 majority | — | CS (= S) p1 11, p0 6, 7 in progress → H p0 20, 4 in progress | agrees (the recorded flip) |
+
+- **Battles 31 and 33.** These are behaviour figures (S → H, per seed), not traces, and show no stall or turn-back.
+  - Battle 31: stall give-ups 0.92 → 0.42; reversals 574 → 20; stalkers' engaged unit-ticks 3,231 → 3,407;
+    0 time-outs.
+  - Battle 33: zealots' engaged unit-ticks 738 → 1,246; reversals 13.1 → 0.8; stall give-ups 0 → 0; 3 time-outs.
+- **Clash `razor_mantis`** moves from 2/2/1 on development to S 1/3/1 and H 2/3/0. Red leads under both arms, so
+  this is not a direction of H against S.
+- **The contradiction, recorded only.** In HZ-B2's `gap`, two scenes of one parameter set exceed T7's bar for
+  friend overlap of 0.15. Development's worst `gap` scene is 0.107, with T7 holding. `Solver` crosses the bar in
+  243 scenes of the same set. Under S-H17 this is a contradiction of a development verdict. It is not traced.
+
+**HZ-C2: not played.** The plan gives no instruction to play HZ-C2 after HZ-B2 has contradicted development. The
+brief for this check said to stop in that case. HZ-C2 is unplayed and unspent: harness 9,500,001–9,501,000; matrix
+`--seed 288..311`; clashes 601–605; showcases 3,025–3,048; crowd 3,057–3,064.
+
+**Overall: contradicts development under S-H17**, on HZ-B2's `gap` T7 alone. Every other registered row of HZ-B2
+agrees with development or meets its bar.
