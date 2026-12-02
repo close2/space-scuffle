@@ -1,0 +1,259 @@
+# Plan: Fog of war presentation (three visibility states in the world, frozen remembered structures)
+
+- **Date:** 2026-12-02
+- **Owner's request (2026-12-02):** "actual fog of war (visualization, currently we just don't see them; also
+  already discovered buildings need to stay 'visible' but locked to the state where it really was seen)".
+- **Kind:** full plan (charter §6): a new presentation subsystem across several packages.
+- **Simulation, checksum, schema, goldens, battle matrix:** unchanged. No file under `crates/sim_*`. Every fact the
+  presentation needs is already published per viewer in `PlayerView` (`visibility`, `remembered_structures`,
+  `attack_snapshots`, `revealed`, `attack_revealed`).
+- **Bug numbers (next free at merge; B-265–B-276 are taken on `horizon-fix`):** B-277 remembered foundation drawn finished (F6), B-278 snapshot reads as a see-through ghost (F5), B-279 the world view shows no fog (F1). **Question:** Q0167 (filed).
+
+---
+
+## 1. What happens today (measured 2026-12-02 on `main` `96b3f031`, radv)
+
+Evidence is in `~/scratch/fog-plan/`. It was rendered by the production client in Skirmish (the `Player` profile)
+through the repo's own GPU tests with their keep variables: `attack_snapshot_gpu_tests` (G-8, P-17) and
+`minimap_gpu_tests` (G-6). Both passed. G-8 reported a footprint of 12,100 px, 11,797 changed, and mean chroma
+5.60 remembered against 29.81 live. `remembered_structure_tests` passed 7 of 7.
+
+| # | Question | Finding | Evidence |
+|---|---|---|---|
+| F1 | (a) Is unexplored ground different from fogged ground and from visible ground in the world view? | **No. All three are drawn identically.** The enemy's start base was scouted, then fogged (the scout dead): a 400×120 px ground patch has mean grey 191.509 there, and 191.509 again when the base is visible, with 0 pixels differing. At tick 0 the unexplored map beyond the start base is drawn at full brightness. Only enemy units vanish. | `01_enemy_base_fogged_remembered.png`, `02_enemy_base_visible_live.png`, `06_fogged_vs_visible_side_by_side.png`, `04_skirmish_start_world_and_minimap.png` |
+| F2 | Minimap | **The minimap does darken.** Visible is shown clear, fogged at 0.45 and unexplored at 0.85 toward black (`assets/catalog/minimap.ron` `fog_darkening`, plan `2026-12-01-minimap` D-4). The two views of the same moment disagree. | `05_minimap_fog_zoom.png` (same frame as 04) |
+| F3 | (b) Are remembered enemy structures drawn at their last-seen state, frozen until seen again? | **Mostly yes.** `PlayerView::remembered_structures` (B-252) keeps type, owner, position, facing, stance, health and shield shares, and a foundation's progress as seen. A record is refreshed only from the viewer's own sight and dropped only when the viewer sees the spot or sees the structure itself (R-1 to R-5, R-9, R-10 green). The pool draws the image in the world and the minimap draws it as a square. | `01_…png` (the dome image at the base), `remembered_sim_tests.log` |
+| F4 | Does a structure destroyed while unseen persist until the spot is re-scouted? | **Yes**, in the simulation and the view (R-3: damage and death in the fog change nothing, and seeing the spot drops the image on that tick). | `remembered_structure_tests.rs` R-3 |
+| F5 | Is the look of the remembered image right? | **It reads as a ghost, not as a remembered building.** It is a translucent cool-grey bubble (`effects.ron` `attack_snapshot`: tint α 0.68, veil 0.4, matte 0.85, no shadow) standing on full-bright ground. In SC2 a snapshot is the "dimmed version of the unit left behind" (s2client-proto `DisplayType Snapshot`), an opaque model darkened like the fog around it. Without fogged ground the image is the only fog cue in the world. | `01_…png` |
+| F6 | Is a remembered foundation drawn at its seen progress? | **Not fully (code reading; WP2 confirms it with a red test).** The view publishes `Constructing` and the seen progress (R-4). The pool's `still_lanes` (`battle_hud/attack_snapshots.rs`) always holds the first layer of the Idle clip, so the picture is the finished building's. The live path picks the Constructing layer of the progress (`flipbook_clock.rs` `construction_lanes`). Only the dome shell's build fill, which reads `anim_state`, keeps the progress. | code |
+| F7 | Selection and targeting of a snapshot | Never picked, inspected, given bars or targeted. A right click on it is a ground order (`AttackSnapshotBubble` without `LiveBattleBubble`). This matches A1.2's verify-defaults; SC2 is not yet sourced (§2, Q0167). | `battle_hud/attack_snapshots.rs` doc, `battle_fog_tests.rs` |
+
+**Mismatches between the docs and reality**
+
+1. `DESIGN.md` §3, "Smog fog presentation: Working … Smog field driven by the player's vision". The smog is a
+   unit-sourced fluid in a 28×22-unit window round the camera (`smog/mod.rs`). Vision affects it only in that hidden
+   enemy bubbles inject no smog. There is no fog-of-war field, and the terrain is not shaded. The showcase row ("the
+   battle shows fog only by hiding enemies, it does not shade terrain") is the accurate one.
+2. The effect lab's fog take (`effects/lab/scene.rs` `FOG_VEIL_OPACITY`, `--fog-seen-from` help in
+   `client_diagnostics`) says it darkens fogged ground to a quarter "as the battle terrain draws it
+   (`terrain.wgsl`, `mix(0.25, 1.0, visible)`)". That branch runs only under `OVERLAY_FLAG_LOS`, which only the
+   editor's LOS preview sets (`editor/los_preview.rs`). The battle never sets it.
+3. `battle_hud/fog.rs` module doc: "an enemy structure disappears with sight (decision D-10)". This has been stale
+   since B-252 (WP6).
+4. The world and the minimap disagree on fog (F1 against F2).
+
+## 2. What StarCraft II does (sources)
+
+| ID | Source | What it gives |
+|---|---|---|
+| S1 | Blizzard, *Game Guide: Map Elements*, "Fog of War" (news.blizzard.com/en-us/article/4546768) [EXT] | "Dark areas have not yet been explored"; "the grayed-out areas … simply are not within sight range"; "terrain and structures can be seen through grayed-out areas"; "enemy troop movements and newly built structures remain concealed". **This gives three states: black, grey and clear**, and structures stay seen in grey. |
+| S2 | s2client-proto `raw.proto` `DisplayType` [EXT, Blizzard] | `Snapshot = 2; // Dimmed version of unit left behind after entering fog of war`. For snapshots, health, shield and energy are "Not populated", so **no health is shown on a snapshot**. |
+| S3 | 5.0.14 data, `liberty UnitData` (112 structures), `swarm` (58), `void` (14): `FogVisibility Snapshot`; `core UnitData:88` (destructibles) [DATA] | Every structure is remembered. Other units default to hidden. `Dimmed` (live but dimmed in fog) is used only for map zones (`InhibitorZoneBase` and others). |
+| S4 | `core Shaders/MinimapTerrain.fx:83–89` (`~/scratch/minimap/plan/sc2data/`) [DATA] | Fog is a filtered texture and the colour is lerped toward black by `dot(fow, p_vFOWLevels)`. The levels are engine uniforms, not data. The world is assumed to use the same per-cell lerp [INF]. |
+| S5 | Plan `2026-12-01-minimap` A1.2 S13 to S15; plan `2026-11-24-attacker-snapshot` S5, S7 [EXT, informal] | A snapshot "persists until the unit is revealed in sight again, or is discovered to be dead"; "they only appear in fog and on minimap". |
+| S6 | Liquipedia *Fog of War* (search abstract only; the page returned HTTP 429) [EXT, **verify**] | "The player is unable to select such buildings while they remain under the Fog of War." |
+
+## 3. Decisions
+
+**D-1. One fog level per cell, from the view only.** A new client resource, `FogField`
+(`crates/client/src/battle_pipeline/fog_field.rs`), holds one byte per map cell: the cell's target level from
+`BattleFog::cell_states()`. It is rebuilt into a retained `Vec<u8>` only when `BattleFog`'s refill count moves.
+`BattleFog` stays the single reader of `PlayerView` (its invariant: nothing beyond the view). The minimap's fog bytes
+come from the same field (WP3), so the two views cannot disagree. Sandbox, editor and headless check have no
+`BattleFog`, so no field exists and the shading is off (the truth is shown, as today).
+
+**D-2. Three states, mapped onto the smog identity.** The fog is drawn as **smog lying on the land**, not as plain
+black paint, so the art direction holds:
+- **Visible:** clear. Nothing is added; the unit-driven fluid smog is unchanged.
+- **Fogged (explored):** the ground is darkened and desaturated toward the smog's colour, with a thin, slowly
+  drifting smog haze. Defaults: brightness 0.45, saturation 0.35, haze amplitude 0.06.
+- **Unexplored:** dense smog, near black (S1 "dark areas"). Default: brightness ≤ 0.08, with a faint smog-tinted
+  drift so it does not read as a hole in the world.
+
+The haze is a time-animated, low-frequency 2D noise in the shader. It is presentation only, has no CPU cost, and
+sits on no golden path. All numbers live in a new data file, `assets/catalog/fog_of_war.ron` (levels, tint,
+saturation, haze amplitude, scale and speed, edge width, fade time). It is validated at load into a typed
+`thiserror` error and read at run time (charter §3.3, C6). The values are an art choice (Q0020), reviewed in WP4.
+Ordering is a hard rule checked by the loader: unexplored < fogged < visible in brightness.
+
+**D-3. Soft edges.** The field is an `R8Unorm` texture sampled bilinearly with a `smoothstep` over `edge_width`
+(default 0.75 cell), as S4's filtered texture. The fog reads as fog, not as the cell grid B-132 complains of.
+The rule "nothing unseen is drawn" is not loosened. Enemy units, events and decals keep their per-cell `Visible`
+test (`BattleFog::sees`). Only the ground's darkness is soft.
+
+**D-4. Where the fog is applied.**
+- The battle terrain: `terrain.wgsl` gains a `fog_of_war` term after lighting, imported from a new
+  `shaders/fog_of_war.wgsl`. It sits behind a new flag, `OVERLAY_FLAG_FOG_OF_WAR`, kept apart from the editor's
+  `OVERLAY_FLAG_LOS` and its hard-edged overlay channel, which stay for the LOS preview.
+- Map billboards (resource nodes, watchtowers, `runtime_battle/scene.rs`): each billboard's material colour is
+  multiplied by its cell's level. The material is written once per fog refill and only when the level changed. Each
+  billboard owns one material, created at spawn.
+- Snapshot images, attack and remembered (D-5).
+- Units need nothing: another player's unit is drawn only in `Visible` cells, and one's own units carry their sight.
+- Lasting effect decals in cells that later fog are out of scope (§7).
+
+**D-5. A remembered structure is an opaque dimmed image, frozen.** This follows S2 ("dimmed version") and S1
+("structures can be seen through grayed-out areas"):
+- **Frozen (as last seen):** type and model, owner colour, position, facing, stance or mode (the atlas of its mode),
+  and for a foundation the **Constructing layer of the seen progress** plus the dome's build fill (fixes F6, B-277).
+  Health and shield shares stay in the record but **no bar is drawn** (S2: not populated for snapshots). There are
+  no add-ons in the simulation (hook: when they come, the record's pose carries them).
+- **Updates:** nothing while unseen. It is removed when its spot is seen (destroyed, cancelled, lifted, concealed) or
+  when the structure is seen elsewhere; it is refreshed when seen again. All of this is the simulation's existing rule
+  (Amendment 1 A1.4), unchanged.
+- **Look:** the catalog's `defaults.snapshot` look is retuned. It becomes opaque (veil 0), keeps its matte, casts no
+  shadow, and is darkened by the **fog level of its cell** through the same `fog_of_war` term, so the image sits
+  in the fog at the fog's brightness. A light cool tint marks it as memory. One look serves attack and remembered
+  images (S2 makes them the same thing). The look is data (`effects.ron`), and G-8 and P-17's bound "chroma ≤ share
+  of live" still holds. B-278 records F5.
+
+**D-6. A snapshot is not selected and not targeted (default, Q0167).** Today's behaviour is kept: it is never
+picked, inspected or ordered at, and a right click is a ground order (S6, S2 [verify]). If the owner answers that
+5.0.14 selects a snapshot (read-only card, last-seen state, no bars) or accepts an attack order on it, that becomes
+its own package. It needs a picking path for `AttackSnapshotBubble` that never yields an `EntityId` to the command
+path, and for orders a simulation rule.
+
+**D-7. Fade.** A cell changing state eases to its new level over `fade_seconds` (default 0.25 s, an art choice;
+SC2's visual fade is not in the data [**verify**]). The easing runs on the CPU over the retained bytes, only while
+any cell is in transition. Each step is a pure function of (target, shown, dt), so with the battle paused the
+picture is still. A revealing edge never shows more than the view: units are gated by `sees`, not by the eased
+level.
+
+**D-8. Upload without allocation.** The field's image asset is created once per session (`RENDER_WORLD` usage) and
+never modified in the main world. A render-world system writes the extracted bytes (`clone_from` into a retained
+buffer, as `minimap/render.rs` extracts its fog) into that `GpuImage`'s texture with `queue.write_texture`, only when
+the field's generation moved. It carries a `// PERFORMANCE RATIONALE:` block (Why: the texture changes up to 25 times
+a second, and re-adding an `Image` clones it; What: in-place texture writes from retained bytes; Trade-off: a
+render-world system tied to the `GpuImage` layout).
+
+**D-9. Creep hook.** The creep package (being planned) gets a documented seam. `fog_of_war.wgsl` is applied after
+any ground layer, so fogged creep is darkened like ground. The creep a viewer sees in fogged cells must be the creep
+it last saw, published per viewer in `PlayerView`, never the truth (the same rule as D-1; SC2's creep in fog is not
+sourced here). `FogField` exposes the level per cell for a creep texture to be masked by. No creep code is written
+here.
+
+**D-10. Determinism boundary.** All knowledge is the simulation's (`PlayerView`). The client only maps states to
+pixels, so no float flows back and no checksum moves. The fog field, fade and haze are client state, reset on a
+session-generation change with `BattleFog`.
+
+## 4. Work packages
+
+Each package is red first: its new tests fail on its base for the stated reason, with logs under
+`~/scratch/fog-of-war/<wp>/red/`. Each runs `cargo gate quick` plus its tests, then the verifier's `package` gate.
+
+### WP1: Fog field and terrain shading (D-1 to D-3, D-8; B-279 provisional, "the world view shows no fog")
+- New `battle_pipeline/fog_field.rs` (`FogField`, level per state from data, `retained_buffers`).
+- New `assets/catalog/fog_of_war.ron` with its loader and `FogLookError`.
+- New `shaders/fog_of_war.wgsl`; `terrain.wgsl` imports it.
+- `terrain/material.rs` gains a binding for the field texture and `OVERLAY_FLAG_FOG_OF_WAR`, set only under
+  `BattleProfile::Player`.
+- Render-world upload (D-8).
+- Tests:
+  - **F-1** (GPU, new `crates/client/tests/fog_of_war_gpu_tests.rs`, real `terrain.wgsl` on the shipped skirmish):
+    three ground patches of the same terrain kind and cliff level, one per state. Visible luminance is at least
+    1.8× fogged, fogged is at least 3× unexplored, and unexplored is at most 0.10 of the visible patch's linear
+    luminance. Under the sandbox, the same patch's pixels are within 1/255 of the Visible patch's.
+  - **F-2** (GPU): along a line across a visible to fogged border, luminance rises over at least half a cell (no
+    single-pixel step).
+  - **F-3** (unit, `fog_field.rs`): the bytes equal the data's level per state; they are rebuilt only when the
+    refill count moved; a cell's byte is the Visible level only where the view says `Visible`.
+  - **F-4** (`sync_steady_state_tests.rs`, and `sync_allocation_count_tests.rs` under valgrind): the field's buffers
+    are retained, the live child's running window equals its baseline, and the renderer creates no texture after the
+    first upload (counter, as minimap M-S3).
+  - Loader tests for every error variant of `fog_of_war.ron`.
+
+### WP2: Map objects and frozen snapshots in the fog (D-4, D-5; B-277, B-278)
+- Billboard levels.
+- Snapshot pool: a foundation image holds `construction_lanes` at the seen progress; the look is retuned and its
+  shell takes the cell's fog level.
+- Tests:
+  - **F-5** (unit, `attack_snapshots.rs`): `SnapshotFrame` for a remembered foundation at progress 0.3 holds the
+    Constructing layer of 0.3; a finished one holds Idle layer 0. Red today.
+  - **F-6** (GPU, extends `attack_snapshot_gpu_tests.rs` G-8): the remembered image's mean luminance is within
+    ±25 % of the fogged ground's own darkening ratio applied to the live structure. It is opaque: the `without` and
+    `remembered` frames differ in at least 95 % of the footprint, as G-8 today. A second staged foundation, seen at
+    30 %, differs from the finished image in its footprint.
+  - **F-7** (GPU): a resource node in an unexplored cell is darker than the same node in a visible cell by the
+    unexplored level ±0.05.
+  - The existing G-8, P-17 and `battle_fog_tests.rs` "never picked" claims stay green.
+
+### WP3: One fog for both views, and the fade (D-1, D-7)
+- The minimap's fog bytes are built from `FogField`'s shown levels through `minimap.ron` `fog_darkening`, instead
+  of its own pass over `cell_states`.
+- Fade easing.
+- Tests:
+  - **F-8** (CPU, `minimap_tests.rs`): for every cell of a staged view, the minimap's fog byte and the world field's
+    byte are the same function of the same state.
+  - **F-9** (unit): a cell turning `Visible` reaches its level within `fade_seconds` + one frame, monotonically; with
+    the clock paused, the bytes do not change; a fade allocates nothing (F-4 window held during a fade).
+  - The minimap G-3 stays green.
+
+### WP4: Review, docs and evidence
+- An independent visual review on radv captures of three states, edges, a remembered base and the foundation case
+  (Q0020 art values may move here, data only).
+- `frame_budget` with fog on and off on the 400-unit skirmish: the added GPU time is at most 0.3 ms per frame on the
+  RX 580, recorded in `DESIGN.md` §5.
+- Fix the four stale docs of §1. `DESIGN.md` rows "Smog fog presentation", "Showcase video" (the battle now shades
+  fog) and `PlayerView`, plus the bug register (B-277, B-278, B-279 fixed).
+- Showcase: the `battle` take shows fog; check its storyboard tests.
+- Evidence file `docs/evidence/2026-12-xx-fog-of-war.md`.
+
+Order: WP1, then WP2 and WP3 (independent of each other, both on WP1), then WP4. At most two building agents at a
+time.
+
+## 5. Acceptance (plan done)
+- In a Skirmish frame, unexplored, fogged and visible ground differ as F-1 bounds, with soft borders. The minimap
+  agrees cell by cell (F-8).
+- A scouted enemy base stays drawn in the fog as an opaque, dimmed, frozen image. A foundation shows its seen stage,
+  and nothing changes until the spot is seen again; then the image is removed or refreshed. A base destroyed in the
+  fog stays until re-scouted (R-3, unchanged).
+- No allocation in steady state (F-4), the budget holds (WP4), and no checksum, golden or matrix battle moves (the
+  gate's determinism jobs are unchanged).
+- All new GPU tests run on the real shaders and the shipped assets through `support/gpu_run.rs`, on radv locally
+  and on lavapipe in CI. No test skips or fakes media (charter §1.2). New targets are added to
+  `crates/gate/suites.ron` with triggers on `crates/client/assets/shaders/**`, `assets/catalog/fog_of_war.ron` and
+  the fog modules.
+
+## 6. Files
+
+| File | WP |
+|---|---|
+| `crates/client/src/battle_pipeline/fog_field.rs` (new), `battle_pipeline/mod.rs`, `battle_hud/fog.rs` | 1, 3 |
+| `crates/client/assets/shaders/fog_of_war.wgsl` (new), `terrain.wgsl`, `bubble_dome.wgsl` (snapshot shell fog term) | 1, 2 |
+| `crates/client/src/terrain/material.rs`, `terrain/mod.rs`, a render-world upload module | 1 |
+| `assets/catalog/fog_of_war.ron` (new) and its loader; `assets/catalog/effects.ron` `attack_snapshot` | 1, 2 |
+| `crates/client/src/battle_hud/attack_snapshots.rs`, `runtime_battle/scene.rs` | 2 |
+| `crates/client/src/minimap/*` | 3 |
+| `crates/client/tests/fog_of_war_gpu_tests.rs` (new), `attack_snapshot_gpu_tests.rs`, `minimap_tests.rs`, `sync_*_tests.rs`, `crates/gate/suites.ron` | 1 to 3 |
+| `DESIGN.md`, `effects/lab/scene.rs` and `client_diagnostics` help text (doc fixes), `docs/evidence/` | 4 |
+
+## 7. Out of scope (recorded so it can be brought back)
+- **Creep** in fog (D-9 seam only; its own package).
+- Selecting or ordering at a snapshot (D-6, Q0167).
+- Death reveal (`core UnitData:26–29`: `DeathRevealRadius 2`, `DeathRevealDuration 4`, `Snapshot`). This is a
+  simulation vision mechanic. Whether it is modelled is unverified here, so the orchestrator checks it and registers
+  it if missing.
+- Sounds in fog (`core GameUIData:11–14` `FogFadeIn`/`FogFadeOut` 250 ms, −96 dB).
+- `FogVisibility Dimmed` map zones (none in the catalog). Sensor-tower blips (S1). A mineral field's remembered
+  amount stage.
+- Lasting effect decals laid while visible that later sit in fog (they keep their look; follow-up with B-132).
+- Observer, replay and "reveal map" views (none exist).
+
+## 8. Open question (file as Q0167, `Blocking: no`)
+
+**Q0167: may a remembered structure (or an attack snapshot) be selected or ordered at?**
+- (a) **Default:** neither. It is an image; a click passes to the ground (today's behaviour; S6 and S2 suggest it,
+  **verify**).
+- (b) Selectable, read-only: card and portrait of its last-seen state, no bars, no orders.
+- (c) Selectable and a valid target for attack and right-click: units walk to it and attack what is there. This
+  needs a simulation order rule and its own plan.
+
+The look values of D-2 and D-5 are not a question (Q0020 lets the agent choose visuals); WP4's review settles them.
+
+## 9. Risks
+- **The smog haze's cost on lavapipe CI renders** (showcase about 35 min). The haze is a few ALU per fragment; WP4
+  measures it. The fallback is `haze_amplitude: 0` (data).
+- **Bevy 0.15 `GpuImage` write path** (D-8). If extraction re-uploads the image anyway, WP1 uses the minimap's
+  pattern instead: its own render-world texture, bound through a custom bind group extension of the terrain
+  material. Either way the F-4 counters decide.
+- **G-8's chroma bound with the new look.** It still holds: darker and less saturated than live.
