@@ -2856,3 +2856,202 @@ Diagnosis only; no fix is built until the owner answers Q0165. Built `7ed7020b`;
   3. Not the ceiling alone (the balance point shows iterations cannot fix it).
   4. Bound S13's slide by the body's top speed or the clearance needed, and reject a slide that creates a deeper
      overlap than it removes.
+
+## 16. Amendment 12 (orchestrator, 2026-12-02) — Q0165: the Backed Chain and the Corner Slide (`WP23`), and the Final Check on HZ-C2
+
+- **Author:** a planning agent for the orchestrator (charter §6, full plan: the change moves harness scenes,
+  possibly matrix battles, and goldens). **Branch:** `horizon-fix` `415b6cc3` (code identical to `ac64b01c`).
+- **When it applies.** If the owner answers Q0165 **(b)**, `WP23` runs on `horizon-fix` before the merge. Under
+  **(a)** the same rules run as a post-merge package on `main` (§16.11). **Nothing here is built until the owner
+  answers.**
+- **Rests on** §15.5 (scratch `~/scratch/horizon-fix/gapT7/`).
+- **Arms.** H: `ac64b01c`'s Horizon. S: `main`'s `Solver`. CS: `Solver` on this branch (S-H7 as amended by §15.1
+  item 3). Prototype and attribution arms: H plus named scratch switches, never committed.
+
+### 16.1 Binding constraints
+
+1. **The owner's rule (§14.1) applies in full.** Each rule comes from a traced mechanism and is justified by
+   general geometry or StarCraft II behaviour. No constant is added or retuned; each threshold reuses an existing
+   one whose meaning fits, named in the rule. No rule mentions `w`, `r`, `n`, `v`, `mixed` or a seed. The XD
+   scenes of §15.5 may be traced as evidence of a mechanism, not as targets.
+2. **The owner's movement rules (2026-11-29).** Allies nudge an attacker only within its weapon band (H-1b,
+   `band_admits`, `restore_bands`); Hold Position never moves (`holding`/`fixed` take a 0 share before any rule
+   here is read); enemies never push (`enemy_pair_action` and E-2 run before, and apart from, every rule here).
+3. **Charter §8.** Where a rule's StarCraft II basis cannot be verified from a primary source, the rule says so.
+4. **Forbidden during development:** playing, tracing, replaying or reading the parameters of any held-out set
+   (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016). HZ-B2 is **spent**; its scenes
+   700,458 and 700,583 are never replayed. Development is harness 1–1,000, the 24-seed matrix, clashes 1–4 and 7,
+   and XD 7,000,001–7,100,000 (§14.2).
+
+### 16.2 Mechanisms and bugs registered (`DESIGN.md` §4)
+
+- **M9 / B-275 (mechanism A): the backed idle chain.** At a goal no unit can reach, the front goes idle and its
+  first layer is wall-held. A-2 hands the push back only from a body itself refused (`held`, `held_by_enemy`,
+  `pinned`); an idle body pressed into a wall-held body is not refused, its step is cancelled by its other
+  contacts. Walkers keep 2/98 against it; the averaged Jacobi runs out of iterations or settles at a balance point
+  (0.98 · 0.131 ≈ 0.50 · 0.262); the residue builds up behind the front over ticks. The class is any idle chain
+  grounded on a wall, an enemy limit, a band or a Hold Position unit.
+- **M10 / B-276 (mechanism B): the unbounded S13 slide.** `resolve_wall_body_pinch` slides a body along a wall
+  tangent by whatever one unilateral neighbour needs (up to 0.46 in a tick), bounded by no speed and re-checked
+  against no other neighbour.
+
+### 16.3 Rule `D-H7m`: a backed body is held for A-2 (required; mechanism A)
+
+In Sub-Pass A, from iteration 2 of each solve, body *y* is **backed** when both held in iteration *k*−1 (judged
+from *k*−1's double-buffered state, so visiting order does not matter):
+1. **Cancelled:** *y*'s net displacement in *k*−1 fell short of half of the largest single-pair ask on *y* in
+   *k*−1 (that pair's contribution after *y*'s Jacobi scaling) — `refused_by_terrain`'s half-step comparison.
+2. **Grounded:** in *k*−1, *y* was in an active contact (`FLAG_ACTIVE`) with a body *g* that is `fixed` or
+   `holding`, or was `held`, `held_by_enemy`, `pinned` or backed.
+
+A-2's tuple (`horizon_pass.rs:949–951`) becomes `held || held_by_enemy || pinned || backed`. Nothing else reads
+`backed` (§15.1's split stands). Backed is not carried across ticks; it reaches one more body per iteration.
+- **Why.** A-2 exists so that a body that cannot move does not take the separation (§14.7); a body whose every
+  yield is undone by a body that cannot move cannot move either. Both conditions are needed: in `cross`'s sandwich
+  (B-220 idle parting) the idle friend is cancelled but not grounded, so its 98/2 parting is unchanged; a grounded
+  body that can slide sideways is not cancelled and still yields. StarCraft II crowds pushed into a dead end stop
+  compressing at the wall (observed behaviour, not sourced from 5.0.14 data).
+- **Owner rules.** It only moves a share from a backed yielder to its partner; holding and fixed bodies match
+  before; enemy pairs never reach it; a receiving attacker stays bounded by band admission and `restore_bands`.
+- **Determinism and cost.** Integer only; per body an iteration-start position, the largest ask (`i128`) and two
+  `bool` buffers, resized in `prepare_horizon_state` (no steady-state allocation). "Grounded" is ORed during the
+  existing pair accumulation. The K-1 cache key takes `backed` as it takes `held`. **Constants:** none.
+
+### 16.4 Rule `D-H7n`: arrival on a squadmate that cannot give way (optional; mechanism A)
+
+Plan `2026-11-20-contact-solver` §3.10 A-2(b) lets a unit on its last leg arrive at an arrived friend wherever it
+stands if it cannot push that friend by priority. `D-H7n` adds a second reason: the witness ended the previous
+tick's solve backed or `held`. The witness must still be the same owner, settled on the same goal (`settled_on`),
+touching within `ARRIVAL_TOUCH_MARGIN`, on connected ground. The end-of-solve bit is carried in the obstacle
+snapshot (`SteeringObstacle`), so it is world state and checksummed (schema bump if serialized).
+- **Why.** Pressing into a group that cannot give way gains nothing (B-158's reason). The unbounded arrival chain
+  rejected in the contact-solver plan §5.3 (a clump's tail reaching back through a *passable* gap) is excluded by
+  construction: that tail is not backed, because it gives way into the gap.
+- **StarCraft II basis — unverified.** StarCraft II group moves are commonly described as units stopping on
+  bumping an arrived member; this comes from secondary sources, not 5.0.14 data. `D-H7n` is stricter than that
+  description. Recorded as "unverified" in `DESIGN.md` if kept.
+- **Optional:** built third, kept only on its own attribution (S-H18). **Constants:** none.
+
+### 16.5 Rule `D-H7o`: the S13 slide is bounded and re-checked (required; mechanism B)
+
+In `resolve_wall_body_pinch` (`horizon_band.rs`):
+1. **Bounded:** the total slide from `settled` is at most the body's top speed for the tick (`top_speeds[slot]`).
+2. **Re-checked:** the slid position is kept only if the body's deepest overlap with any CSR neighbour (at
+   `pre_pos`, any owner or priority) is strictly smaller there than at `settled`; otherwise `settled` stands.
+- **Why.** S13 corrects the body's own walk along a wall; a correction longer than a tick's walk is a teleport, and
+  one that deepens another overlap defeats its purpose. StarCraft II units slide along walls at their own speed.
+- It only shortens or withholds a slide. **Constants:** none. `Solver` is untouched (S13 is Horizon-only).
+
+### 16.6 `WP23`: build order and attribution
+
+One implementation agent on `horizon-fix`, after merging `origin/main` if it has moved. Each rule is its own commit,
+its tests red first on `415b6cc3`: **`D-H7o`** first, **`D-H7m`** second, **`D-H7n`** third. Every acceptance run is
+made on the per-switch arms O, M, O+M and O+M+N; every scene, battle or clash that moves is listed by family and
+assigned to its rule (S-H16).
+
+### 16.7 Tests (red first where marked)
+
+1. `a_body_backed_by_a_wall_held_chain_hands_the_push_to_its_partner` (**red**).
+2. `a_sandwiched_idle_friend_is_still_parted` (the `cross`/B-220 guard; green before and after).
+3. `a_grounded_body_that_can_slide_still_yields` (green before and after).
+4. `backed_reaches_one_more_body_each_iteration_from_the_previous_iteration`; a chain scene added to
+   `solve_horizon_is_bit_identical_across_body_permutations`.
+5. One per owner rule: `a_hold_position_friend_grounds_a_chain_and_never_moves`,
+   `an_attacker_at_its_band_edge_grounds_a_chain_and_moves_only_in_band`,
+   `an_enemy_limited_body_grounds_a_chain_and_no_enemy_moves`.
+6. `a2_share_transfer_reads_backed` (extends `flag_readers`; fails if a wall reader reads `backed`).
+7. `the_wall_corner_slide_is_bounded_by_top_speed`, `a_slide_that_deepens_another_overlap_is_withheld` (**red**, on
+   7,065,557's geometry built directly); the existing `…resolve_wall_body_pinch_slide_along_wall` stays green.
+8. (`D-H7n`) `a_unit_touching_a_backed_squadmate_settled_on_its_goal_arrives` (**red**), plus
+   `a_column_behind_a_passable_gap_does_not_end_its_orders`, `a_stranger_or_a_friend_on_another_goal_is_never_a_witness`,
+   `a_witness_across_disconnected_ground_is_refused`.
+9. Integration: `an_impassable_one_wide_gap_crowd_stays_within_t7` (an XD-traced geometry built directly; **red**),
+   `solver_is_unaffected_by_wp23`; `WP18`'s four guards and `horizon_battle_checks_tests` pass.
+
+### 16.8 Acceptance (registered now, before any build; development and XD only)
+
+"Not worse" = no harness verdict from holds to fails, and the point figure no worse than H or inside H's 95 %
+bootstrap interval (§14.11). T7's figure is `max(fo_move_max, fo_rest_max)`.
+
+**A. The reproduced rows (necessary, not sufficient).**
+
+| Row | H (built) | Bar |
+|---|---:|---|
+| XD `w=1` subset of 7,000,001–7,100,000 (9,860 scenes): scenes with T7 > 0.15 | 29 (`mixed=0` 13, `mixed=1` 16), worst 0.436 | **≤ 5** |
+| Same subset: scenes with T7 > 0.10 | 146 | ≤ 146 |
+| Same subset: give-ups / completions | 362 / 60,451 | not worse |
+| Each rule alone: `D-H7o` on `mixed=1`, `D-H7m` on `mixed=0` | 16 / 13 | strictly fewer on its own subset |
+| Development `gap` (1–1,000) | T7 holds, worst 0.107, give-ups 7 | T7 holds, worst ≤ 0.107, give-ups ≤ 7 |
+
+*Why ≤ 5:* H's tail is 29 / 9,860 = 2.94 per 1,000 `w=1` scenes (exact Poisson 95 % [1.97, 4.22]); ≤ 5 against 29 on
+equal exposure is a real improvement (conditional test *p* ≈ 2 × 10⁻⁵). A 1,000-scene set holds about 100 `w=1`
+scenes; at the bar's exact 95 % upper bound (1.07 per 1,000) P(≥ 2 scenes above 0.15) = 0.5 %.
+
+**B. Broad improvement (the owner's condition).**
+- Harness development 1–1,000, all 13 families and the mirror, `--permute 7`: give-ups, deadlocks, completions,
+  known answers, in slot and `fo_move_max` not worse; T1 M1/M1-hi inside H's interval; H-3 0 of 14,000; every moved
+  scene listed with its rule.
+- Harness XD 7,000,001–7,010,000, all 13 families (H run first on `ac64b01c`): the same rows; `enemy-press`
+  completions against H's XD figure (B-273); the 3,358 XD `corner w=3; r=1` scenes under the B-272 ruling's rate.
+- `cross`/B-220 guard (development and XD): give-ups ≤ 22, `fo_move_max` ≤ 0.057, T1 inside H's interval; for each
+  `cross` scene `D-H7m` moves, the trace names the grounded body (none named = defect, S-H18).
+- Arrival guard (`D-H7n` only): completions in passable-gap scenes (`gap` `r < 0.5625` or `w ≥ 2`), `corridor`,
+  `lanes`, `deep-queue` not below H's interval; orders ended by `D-H7n` beyond the old reach counted by family.
+- Every §14 row as on development: §14.11 A as built (§14.17, §15.3); CS = S as amended; H-S1/H-S2/H-S3; T9;
+  F-1′/F-2′; B-192 and battle 26 24/24; misses of record 0; `WP14`'s battle-27 floors; battles 31, 33, 38a/38b;
+  battles missing their expected outcome ≤ 4; battle 33's time-outs and 39a's unresolved runs not above H; `WP18`'s
+  guards; the B-241 meters.
+- Matrix (1,464 runs) and development clashes: every moved battle traced to a `WP23` rule by the per-switch runs.
+- C-0 callgrind, 11 rows: ≥ 55 projected; 54–55 accepted under the owner's ruling and recorded. Release bench
+  ≥ 25 ticks/s.
+- Goldens re-recorded **once**, after the last kept rule, proved on the four builds; each first differing
+  checkpoint traced to a `WP23` rule.
+
+### 16.9 Stop rules (fixed in advance)
+
+- **S-H18.** A rule that misses its §16.8 A row or worsens a §16.8 B family is reverted and its bug stays open. No
+  constant is tuned, no variant fitted to a scene; a variant needs a new traced mechanism in an orchestrator
+  amendment.
+- **S-H19.** If the kept rules miss the XD `w=1` bar (≤ 5), HZ-C2 is **not played**; the figures go to the owner
+  and Q0165 returns to (a) or (c). No bar moves.
+- **S-H20.** A rule taking a C-0 row below 54 with no bit-identical speed-up restoring it is withheld.
+- **S-H21.** If the orchestrator does not accept `D-H7n`'s flagged basis, `D-H7n` is not built; `WP23` goes on.
+- S-H2, S-H7 (as amended), S-H16 and S-H17 apply unchanged.
+
+### 16.10 The final check: HZ-C2, played once
+
+**Preconditions:** `WP23` built; §16.8 met on the built tree; a verifier's package gate green; no code change
+afterwards. **Played once**, arms S (`main`'s `Solver`) and H (the `WP23` tree): harness 9,500,001–9,501,000,
+matrix `--seed 288..311`, clashes 601–605, showcases 3,025–3,048, crowd scenes 3,057–3,064.
+
+**Bars:** every bar applied at HZ-B2 (§15.4), unchanged, with one registered exception: **`gap` T7 is read by
+count**, as the B-272 ruling did for `corner`. It holds if H has at most **1** `gap` scene above 0.15, not above S's
+count, and that scene's figure is not above the `WP23` tree's XD `w=1` worst (recorded in evidence before HZ-C2).
+T7 in every other family stays max-based.
+
+*Honest limit:* with about 100 `w=1` scenes, HZ-C2 checks that development is not contradicted; it cannot prove the
+fix by itself (H as it stands would meet ≤ 1 with probability 0.97). The fix is proved on XD's 9,860 scenes.
+
+**Consequence (S-H17).** If HZ-C2 agrees, Horizon merges (Q0159 (a), Q0162 (a), Q0165 (b)). If it contradicts,
+Horizon does not merge; the figures go to the owner untraced; no registered fresh set remains, and any further check
+needs new sets registered only after the owner's answer.
+
+### 16.11 Under Q0165 (a): a post-merge package on `main`
+
+The same rules, tests, acceptance, stop rules and attribution on a branch from `main` after the merge; arm H is
+`main`'s shipped Horizon; B-275 and B-276 open on `main` from the merge. HZ-C2 is played once as the **package's**
+check before it merges, with §16.10's bars; a contradiction keeps the package out of `main` but does not unship
+Horizon. Goldens re-recorded in the package under `main`'s rule. `D-H7n` may wait for an StarCraft II verification.
+`Solver` stays selectable and byte-identical (S-H7 as amended); the forbidden sets stay forbidden.
+
+### 16.12 What the evidence records (§10.16)
+
+Trees and commits per rule; that no held-out set was played, traced or read; the XD `w=1` tail histograms (§15.5's
+bins) per arm (H, O, M, O+M, O+M+N, S) split by `mixed` and passability, the scenes above 0.15 and 0.10 by seed,
+give-ups and completions; every moved scene, battle and clash with its rule; the `cross` grounded-body traces;
+`D-H7n`'s ended orders; one trace per mechanism on the built tree (e.g. 7,071,755 and 7,065,557); the C-0 table,
+the release bench, the goldens' first differing checkpoints; §16.8's verdict tables; HZ-C2's rows against §16.10.
+
+**Orchestrator decisions on Amendment 12 (2026-12-02).** S-H21: `D-H7n`'s flagged basis is accepted as a minor,
+recorded "unverified" basis, because the rule is stricter than the described StarCraft II behaviour and is built
+only third and kept only on its own attribution. B-275/B-276 and M9/M10 are checked as next free at commit time.
