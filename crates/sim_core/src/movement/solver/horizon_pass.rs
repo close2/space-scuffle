@@ -11,8 +11,9 @@
 //!   relaxation in wide `i128` accumulators implementing the SC1 + SC2 push-priority matrix
 //!   (`D-4`), engaged `(50, 50)` separation (`F-1'`/`F-2'`), perpendicular lateral lane-parting
 //!   (`yielder.id` parity), held/enemy/pin/backed `0 / 100` share transfer (`B-220`, `A-2`;
-//!   `held` is `D-H7l`'s judgement, `backed` is `D-H7m`'s, judged each iteration from the
-//!   previous one), and two-stage weapon-band-preserving step application (`H-1b`).
+//!   `held` is `D-H7l`'s judgement; `backed` is `D-H7m′`'s, judged from the previous iteration
+//!   and latched for the rest of the solve), and two-stage weapon-band-preserving step
+//!   application (`H-1b`).
 //! - **Sub-Pass B + `restore_bands`:** single end-of-solve CSR unilateral anti-tunneling clamp
 //!   (`S07`, `S13`) followed by `restore_bands` against end-of-tick target positions (`H-1b == 0`).
 //!
@@ -183,7 +184,8 @@ pub(crate) struct HorizonSolverScratch {
     pub(super) held_by_enemy: Vec<bool>,
     /// Planned steps snapshot prior to `bound_enemy_steps` for computing `held_by_enemy`.
     pub(super) pre_e2: Vec<SimVec2>,
-    /// Per body: whether it is backed this iteration (`D-H7m`, read by `A-2` with `held`).
+    /// Per body: whether it is backed (`D-H7m′`, read by `A-2` with `held`); latched for the rest
+    /// of the solve once set, cleared at the start of each solve.
     pub(super) backed: Vec<bool>,
     /// Per body: whether the latest accumulation met it in an active contact with a body that is
     /// fixed, holding, or held, held by an enemy, pinned or backed (`D-H7m`'s grounding).
@@ -915,9 +917,10 @@ impl ContactSolver {
         }
     }
 
-    /// Rule `D-H7m` (plan `2026-11-28-unified-crowd-horizon` §16.3, B-275, mechanism M9): judges
-    /// each body *backed* for the coming iteration from the previous iteration's buffers alone, so
-    /// visiting order does not matter. A body is backed when both held in that iteration:
+    /// Rule `D-H7m′` (plan `2026-11-28-unified-crowd-horizon` §16.3 and §17.3, B-275, mechanism
+    /// M9): judges each body *backed* for the coming iteration from the previous iteration's
+    /// buffers alone, so visiting order does not matter. A body is backed when it was backed in
+    /// that iteration, or when both held in it:
     /// - **cancelled:** its net displacement fell short of half of the longest single-pair ask on
     ///   it, after its Jacobi scaling (`refused_by_terrain`'s half-step test);
     /// - **grounded:** it was in an active contact with a body that is fixed or holding, or was
@@ -927,10 +930,24 @@ impl ContactSolver {
     /// whose every yield is undone by a body that cannot move cannot move either, so "refused by
     /// a wall" passes through a chain of friends, one body per iteration. Both conditions are
     /// needed: a sandwiched idle friend (`cross`, B-220) is cancelled but not grounded, and a
-    /// grounded body that can slide sideways is not cancelled. Only `A-2` reads `backed`; it is
-    /// not carried across ticks. No constant is added.
+    /// grounded body that can slide sideways is not cancelled.
+    ///
+    /// **The latch (§17.1, §17.2).** Once backed, a body stays backed until the solve ends and is
+    /// never re-judged within it. Both inputs are measured on the share the body is asked to
+    /// take, and `A-2` sets that share to zero once the body is backed, so a judgement made
+    /// afresh each iteration negates its own evidence the iteration after it acts: the first form
+    /// of the rule released the body, which yielded again and was backed again a few iterations
+    /// later, a limit cycle of the Jacobi iteration rather than a fixed point. The backed set
+    /// only grows, as in shock propagation (Guendelman, Bridson and Fedkiw, SIGGRAPH 2003):
+    /// bodies resting on what cannot move are treated as immovable for the rest of the step, so
+    /// the judgement changes at most once per body per solve and cannot cycle. `backed` is
+    /// cleared in `prepare_horizon_state`, so it is not carried across ticks. Only `A-2` reads
+    /// `backed`. No constant is added.
     fn judge_backed(&mut self) {
         for slot in 0..self.bodies.len() {
+            if self.horizon.backed[slot] {
+                continue;
+            }
             let body = &self.bodies[slot];
             self.horizon.backed[slot] = self.horizon.grounded[slot]
                 && fell_short_of_half_its_ask(
@@ -1761,6 +1778,16 @@ mod tests {
         rings: Vec<Option<Ring>>,
         terrain: TestTerrain,
     ) -> ContactSolver {
+        solve_scene_with(bodies, rings, terrain, test_settings())
+    }
+
+    /// [`solve_scene`] under `settings` instead of [`test_settings`].
+    fn solve_scene_with(
+        bodies: Vec<SolverBody>,
+        rings: Vec<Option<Ring>>,
+        terrain: TestTerrain,
+        settings: SolverSettings,
+    ) -> ContactSolver {
         let n = bodies.len();
         let mut solver = ContactSolver {
             walks: bodies
@@ -1776,12 +1803,9 @@ mod tests {
         };
         solver.horizon.top_speeds = vec![s(1, 8); n];
         let mut faults = Vec::new();
-        solver.solve_horizon(
-            (test_settings(), (32, 32)),
-            |_, _| true,
-            terrain,
-            &mut |f| faults.push(f),
-        );
+        solver.solve_horizon((settings, (32, 32)), |_, _| true, terrain, &mut |f| {
+            faults.push(f);
+        });
         assert!(faults.is_empty(), "unexpected faults: {faults:?}");
         solver
     }
@@ -2104,6 +2128,141 @@ mod tests {
             );
         }
         assert!(faults.is_empty(), "unexpected faults: {faults:?}");
+    }
+
+    /// The roles of the traced tick (plan §17.1, built directly): an idle front body the wall at
+    /// `x = 2` holds, two touching idle friends behind it, and two walkers pressing in along
+    /// `-x`, the nearer one overlapping the second idle friend by `0.3`; radii `1/2`.
+    fn wall_held_chain_with_walkers() -> Vec<SolverBody> {
+        let idle = |id: u32, x: i32| {
+            let at = pt(x, 10, 5, 1);
+            make_body((id, 0, 10), (false, false, true), (at, at), s(1, 2))
+        };
+        let walker = |id: u32, from: i32, to: i32, y: i32| {
+            make_body(
+                (id, 0, 10),
+                (false, false, false),
+                (pt(from, 10, y, 10), pt(to, 10, y, 10)),
+                s(1, 2),
+            )
+        };
+        vec![
+            idle(1, 20),
+            idle(2, 30),
+            idle(3, 40),
+            walker(4, 51, 47, 52),
+            walker(5, 59, 55, 47),
+        ]
+    }
+
+    /// Settings whose Sub-Pass A runs its two fixed iterations and then at most `cap` in all.
+    fn capped_settings(cap: u16) -> SolverSettings {
+        SolverSettings {
+            iterations: 2,
+            crowd_iterations: cap,
+            ..test_settings()
+        }
+    }
+
+    /// Plan §17.5 item 1 (`D-H7m′`, §17.1): a backed body stays backed for the rest of the solve.
+    /// Every capped solve shares the iterations of a shorter one, so a body backed when the solve
+    /// ends at cap *k* is backed when it ends at any larger cap; the first form released a backed
+    /// body the iteration after `A-2` took its share, since its ask was then zero.
+    #[test]
+    fn a_backed_body_stays_backed_for_the_rest_of_the_solve() {
+        let backed_at: Vec<Vec<bool>> = (2..=24)
+            .map(|cap| {
+                let solver = solve_scene_with(
+                    wall_held_chain_with_walkers(),
+                    vec![None; 5],
+                    WALL_AT_TWO,
+                    capped_settings(cap),
+                );
+                solver.horizon.backed
+            })
+            .collect();
+        assert!(
+            backed_at.iter().any(|b| b.contains(&true)),
+            "the scene backs a body at some cap"
+        );
+        for (k, earlier) in backed_at.iter().enumerate() {
+            for (later_k, later) in backed_at.iter().enumerate().skip(k + 1) {
+                for slot in 0..earlier.len() {
+                    assert!(
+                        !earlier[slot] || later[slot],
+                        "body {slot} backed at cap {} is released at cap {}",
+                        k + 2,
+                        later_k + 2
+                    );
+                }
+            }
+        }
+    }
+
+    /// Plan §17.5 item 2 (`D-H7m′`): a backed body whose ask `A-2` has emptied, and which is no
+    /// longer grounded, is not released by `judge_backed`.
+    #[test]
+    fn a_backed_body_with_no_ask_left_is_not_released() {
+        let at = pt(3, 1, 5, 1);
+        let mut solver = ContactSolver {
+            bodies: vec![make_body(
+                (1, 0, 10),
+                (false, false, true),
+                (at, at),
+                s(1, 2),
+            )],
+            ..ContactSolver::default()
+        };
+        solver.horizon.backed = vec![true];
+        solver.horizon.grounded = vec![false];
+        solver.horizon.largest_ask = vec![0];
+        solver.horizon.iteration_start = vec![at];
+        solver.horizon.accum = vec![WideAccum::default()];
+        solver.judge_backed();
+        assert_eq!(
+            solver.horizon.backed,
+            [true],
+            "the backed body stays backed"
+        );
+    }
+
+    /// Plan §17.5 item 3 (`D-H7m′`): `backed` is cleared at the start of each solve. A solve with
+    /// walkers backs part of the chain; the next solve of the same solver, with the walkers
+    /// removed, starts and ends with no body backed.
+    #[test]
+    fn backed_is_cleared_at_the_start_of_each_solve() {
+        let mut solver = solve_against_wall(wall_held_chain_with_walkers());
+        assert!(
+            solver.horizon.backed.contains(&true),
+            "the first solve backs a body"
+        );
+        solver.bodies.truncate(3);
+        for body in &mut solver.bodies {
+            body.start = body.position;
+        }
+        solver.walks = solver
+            .bodies
+            .iter()
+            .map(|b| Walk {
+                committed: b.position,
+                from: b.start,
+            })
+            .collect();
+        solver.rings = vec![None; 3];
+        let mut faults = Vec::new();
+        solver.prepare_horizon_state(3, &mut |f| faults.push(f));
+        assert_eq!(
+            solver.horizon.backed, [false; 3],
+            "the solve starts unbacked"
+        );
+        solver.solve_horizon(
+            (test_settings(), (32, 32)),
+            |_, _| true,
+            WALL_AT_TWO,
+            &mut |f| faults.push(f),
+        );
+        assert!(faults.is_empty(), "unexpected faults: {faults:?}");
+        assert_eq!(solver.horizon.backed, [false; 3], "the solve ends unbacked");
     }
 
     /// Plan §15.1 item 1: the C-3' crowd extension's pinch test counts bodies held by walls
