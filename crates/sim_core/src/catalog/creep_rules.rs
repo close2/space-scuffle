@@ -409,7 +409,7 @@ mod tests {
             "the decay is loaded"
         );
         assert_eq!(CreepRules::NONE.decay(), None);
-        assert!(CreepRules::NONE.sources().is_empty());
+        assert_eq!(CreepRules::NONE.sources().len(), 0);
         Ok(())
     }
 
