@@ -88,6 +88,31 @@ impl FogField {
         &self.levels
     }
 
+    /// The level of the cell under the map point `point` (world units, the map plane's x and
+    /// y), or `None` off the map or before the first rebuild.
+    ///
+    /// The snapshot pool reads it to shade an image by its cell's fog (plan
+    /// `2026-12-02-fog-of-war-presentation` D-5), and the map billboards to dim themselves
+    /// (D-4).
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a point on the map floors to a cell index far below u32::MAX; others are refused first"
+    )]
+    pub fn level_at(&self, point: Vec2) -> Option<u8> {
+        if !(point.x >= 0.0 && point.y >= 0.0) {
+            return None;
+        }
+        let (x, y) = (point.x.floor() as u32, point.y.floor() as u32);
+        if x >= self.size.x || y >= self.size.y {
+            return None;
+        }
+        self.levels
+            .get(y as usize * self.size.x as usize + x as usize)
+            .copied()
+    }
+
     /// How many times the bytes were rebuilt; the render world uploads when it moves.
     #[must_use]
     pub const fn generation(&self) -> u64 {
@@ -172,6 +197,34 @@ mod tests {
     }
 
     const SIZE: Option<UVec2> = Some(UVec2::new(3, 2));
+
+    /// A point reads the level of the cell it lies in; a point off the map, or any point
+    /// before the first rebuild, reads none (plan `2026-12-02-fog-of-war-presentation` WP2).
+    #[test]
+    fn a_point_reads_the_level_of_its_cell() {
+        let mut field = FogField::default();
+        assert_eq!(
+            field.level_at(Vec2::new(0.5, 0.5)),
+            None,
+            "nothing built yet"
+        );
+        let mut fog = BattleFog::default();
+        refill(&mut fog, &view(1));
+        field.refresh(&fog, SIZE, LEVELS);
+        assert_eq!(field.level_at(Vec2::new(0.0, 0.0)), Some(115));
+        assert_eq!(field.level_at(Vec2::new(1.99, 0.5)), Some(255));
+        assert_eq!(field.level_at(Vec2::new(2.0, 0.999)), Some(13));
+        assert_eq!(field.level_at(Vec2::new(2.5, 1.5)), Some(255));
+        for off in [
+            Vec2::new(-0.01, 0.5),
+            Vec2::new(0.5, -0.01),
+            Vec2::new(3.0, 0.5),
+            Vec2::new(0.5, 2.0),
+            Vec2::new(f32::NAN, 0.5),
+        ] {
+            assert_eq!(field.level_at(off), None, "{off}");
+        }
+    }
 
     /// F-3: the bytes are the data's level of each cell's state.
     #[test]

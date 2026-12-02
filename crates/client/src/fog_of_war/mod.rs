@@ -9,7 +9,8 @@
 //!
 //! # How it fits
 //! ```text
-//! Startup              load_fog_of_war_look: the look, or the app ends with the error
+//! Startup              load_fog_of_war_look: the look (also into the bubbles' look buffer),
+//!                      or the app ends with the error
 //! PreparePresentation  refresh_fog_field, after refresh_battle_fog: the field's bytes
 //! ExtractSchedule      upload::extract_fog_field: the bytes, when their generation moved
 //! Render               upload::upload_fog_field (PrepareResources): written in place
@@ -33,12 +34,14 @@ pub mod look;
 pub mod upload;
 
 use bevy::prelude::*;
+use bevy::render::storage::ShaderStorageBuffer;
 
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::FogField;
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
+use crate::bubble_shader::FOG_OF_WAR_LOOK_BUFFER;
 use crate::ResolvedAssetsRoot;
 use look::FogOfWarLook;
 
@@ -66,16 +69,29 @@ impl Plugin for FogOfWarPlugin {
 
 /// Loads the look from the runtime assets root, or logs why it failed and ends the app with an
 /// error: the fog is never drawn from substitute values.
+///
+/// The loaded look is also written into the bubbles' shared look buffer
+/// ([`FOG_OF_WAR_LOOK_BUFFER`]), which shades snapshot images in the fog (plan
+/// `2026-12-02-fog-of-war-presentation` D-5). This runs at `Startup`, before any battle bubble
+/// material is prepared, so every material binds the buffer with the look in it.
 pub fn load_fog_of_war_look(
     mut commands: Commands<'_, '_>,
     root: Option<Res<'_, ResolvedAssetsRoot>>,
+    buffers: Option<ResMut<'_, Assets<ShaderStorageBuffer>>>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
     let Some(root) = root else {
         return;
     };
     match FogOfWarLook::load(root.as_path()) {
-        Ok(look) => commands.insert_resource(look),
+        Ok(look) => {
+            if let Some(buffer) = buffers
+                .and_then(|buffers| buffers.into_inner().get_mut(FOG_OF_WAR_LOOK_BUFFER.id()))
+            {
+                buffer.set_data(look.params());
+            }
+            commands.insert_resource(look);
+        }
         Err(error) => {
             error!("Fog of war presentation failed: {error}");
             exit.send(AppExit::error());
