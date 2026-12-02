@@ -433,3 +433,37 @@ fn struck_entities_wait_for_their_tick_and_a_reaped_one_keeps_its_last_bubble() 
     assert_eq!(second.structure, reaped.shape.footprint().is_some());
     Ok(())
 }
+
+/// B-248: with no reader (the sandbox has no minimap), the struck queue keeps only the ticks not
+/// yet presented, so it never grows.
+#[test]
+fn an_unread_struck_queue_keeps_only_unpresented_ticks() -> TestResult {
+    let (mut state, mut world) = fixture()?;
+    let id = state
+        .current()
+        .bubbles
+        .first()
+        .ok_or("fixture absent")?
+        .entity_id;
+    for tick in 1..=50 {
+        world
+            .entities
+            .get_mut(&id)
+            .ok_or("actor absent")?
+            .apply_damage(SimScalar::ZERO, SimScalar::ZERO, sim_types::SimAngle::ZERO);
+        world.current_tick = tick;
+        world.write_render_snapshot(state.begin_tick()?);
+        state.finish_tick()?;
+        state.present(1.0)?;
+        assert_eq!(state.current().struck, [id]);
+    }
+    let mut left = 0;
+    while state.pop_presented_struck().is_some() {
+        left += 1;
+    }
+    assert_eq!(
+        left, 1,
+        "only the last presented tick's strike is still queued"
+    );
+    Ok(())
+}

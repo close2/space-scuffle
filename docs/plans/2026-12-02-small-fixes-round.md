@@ -73,6 +73,12 @@ citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<laye
     the timeline unit test `struck_entities_wait_for_their_tick_and_a_reaped_one_keeps_its_last_bubble`, four
     `snapshot_output_tests` and the struck case in `snapshot_serialization`. M-S1's strike is real damage too and
     asserts `frames.pending_struck` is listed.
+  - Package-gate follow-up: with no reader (the sandbox profile has no minimap) the struck queue grew without
+    bound (`broodlings_cycling…`, `hangar_members_cycling…` saw `frames.pending_struck` grow), so staging now drops
+    the entries of ticks already presented. And a ping's ring starts on the presented tick that first shows it
+    (`record_strike` takes `(damage tick, shown tick)`): a frame presenting a tick past the damage's drew the ring
+    one tick into its fade, which G-5's first-frame colour check missed (a real race, not a flake). The alert and
+    the flash keep the damage tick.
 
 ## N-4. B-249: selected units' queued order paths not drawn (plan `2026-12-01-minimap`, D-12)
 

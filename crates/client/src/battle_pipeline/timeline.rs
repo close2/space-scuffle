@@ -112,7 +112,9 @@ pub struct BattleFrameState {
     presented_fraction: f32,
     hold_current: bool,
     pending_events: VecDeque<PresentedCombatEvent>,
-    /// Struck entities awaiting their displayed tick, in tick and entity order.
+    /// Struck entities awaiting their displayed tick, in tick and entity order. Bounded: staging
+    /// drops the entries of ticks already presented, so with no reader it holds only the ticks
+    /// not yet presented.
     pending_struck: VecDeque<PresentedStrike>,
 }
 
@@ -245,6 +247,19 @@ impl BattleFrameState {
     // Trade-off: O(S log N) per tick for S struck entities, instead of a merge walk that would
     // need a second cursor through the previous frame.
     fn stage_struck(&mut self, generation: SessionGeneration) {
+        // Entries whose tick was already presented were offered on that frame; a profile without
+        // a reader (the sandbox has no minimap) or a frame that skipped presentation leaves them,
+        // so they are dropped here and the queue holds only ticks not yet presented.
+        if self.presented_valid {
+            let shown = self.presented.tick;
+            while self
+                .pending_struck
+                .front()
+                .is_some_and(|strike| strike.tick <= shown)
+            {
+                self.pending_struck.pop_front();
+            }
+        }
         let tick = self.current.tick;
         let previous = self.previous_valid.then_some(&self.previous.bubbles);
         for &entity in &self.current.struck {

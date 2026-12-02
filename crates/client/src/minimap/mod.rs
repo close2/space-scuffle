@@ -754,7 +754,13 @@ pub fn collect_alerts(
             (alerts::AlertKind::Unit, &style.alerts.text_unit)
         };
         let at = Vec2::from(strike.at);
-        if log.record_strike(&style.alerts, strike.entity, kind, at, strike.tick.0) {
+        if log.record_strike(
+            &style.alerts,
+            strike.entity,
+            kind,
+            at,
+            (strike.tick.0, tick),
+        ) {
             if let Some(feed) = inputs.feed.as_deref_mut() {
                 feed.begin_line(crate::battle_hud::feed::FeedTone::Notice, now)
                     .push_str(text);
