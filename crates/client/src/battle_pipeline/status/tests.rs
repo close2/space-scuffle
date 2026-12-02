@@ -289,6 +289,10 @@ fn every_build_rejection_has_a_presentable_message() {
             flag: PlacementFlag::Fogged,
             cell: (60_000, 1),
         },
+        BuildRejection::FlaggedSite {
+            flag: PlacementFlag::Creep,
+            cell: (60_000, 1),
+        },
         BuildRejection::Invariant(INVARIANT),
     ] {
         let mut text = String::new();
@@ -486,6 +490,13 @@ fn a_refused_site_reads_like_the_same_rejection_on_arrival() {
             },
         ),
         (
+            SiteRefusal::OnCreep,
+            BuildRejection::FlaggedSite {
+                flag: PlacementFlag::Creep,
+                cell: (3, 4),
+            },
+        ),
+        (
             SiteRefusal::InvalidRequest,
             BuildRejection::UnknownStructure(UnitTypeId(1)),
         ),
@@ -511,6 +522,7 @@ fn a_flagged_site_says_which_rule_refused_it() {
         site_reason(SiteRefusal::NotVisible),
         "the site must be in sight"
     );
+    assert_eq!(site_reason(SiteRefusal::OnCreep), "can't build on creep");
     let mut text = String::new();
     write_build_rejection(
         &mut text,

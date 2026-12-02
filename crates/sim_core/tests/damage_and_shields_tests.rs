@@ -102,6 +102,8 @@ fn dummy_target_archetype(
         effects: sim_core::catalog::ArchetypeEffects::default(),
         raised_body: None,
         placement_excludes: sim_types::PlacementFlags::empty(),
+        placement_requires: sim_types::PlacementFlags::empty(),
+        creep_speed_multiplier: SimScalar::ONE,
         default_stance_orders: None,
         collision_class: None,
         selectable: true,
