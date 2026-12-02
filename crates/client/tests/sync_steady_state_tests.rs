@@ -69,6 +69,7 @@ use client::battle_hud::model::HudModel;
 use client::battle_hud::queue::QueuePanel;
 use client::battle_hud::result::ResultScreen;
 use client::battle_pipeline::fog::BattleFog;
+use client::battle_pipeline::fog_field::FogField;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_presentation::BattlePresentation;
 use client::battle_selection::BattleSelection;
@@ -374,6 +375,9 @@ fn retained_buffers(world: &World) -> Vec<Buffer> {
     }
     if let Some(fog) = world.get_resource::<BattleFog>() {
         found.extend(fog.retained_buffers());
+    }
+    if let Some(field) = world.get_resource::<FogField>() {
+        found.extend(field.retained_buffers());
     }
     if let Some(pool) = world.get_resource::<AttackSnapshotPool>() {
         found.extend(pool.retained_buffers());
@@ -1576,6 +1580,45 @@ fn a_held_attack_snapshot_changes_nothing_on_running_frames() {
     reset(&mut harness);
     run_ticks(&mut harness, MOVING_TICKS);
     assert_eq!(snapshots_listed(&harness), held, "the list is unchanged");
+    assert_eq!(tallies(&harness).others(&[]), Vec::new(), "asset events");
+    assert_eq!(census(&harness), entities, "entities spawned or despawned");
+    assert_eq!(
+        moved(&buffers, &retained_buffers(harness.app.world())),
+        Vec::new(),
+        "retained buffers that moved or grew"
+    );
+}
+
+/// F-4 (plan `2026-12-02-fog-of-war-presentation`): running frames rebuild the fog-of-war field
+/// on every new view, in place, and create, modify and remove no asset (its image lives in the
+/// render world and is written there) and spawn nothing.
+#[test]
+fn running_frames_rebuild_the_fog_field_in_place() {
+    let mut harness = skirmish();
+    settle(&mut harness, true);
+    harness.resume();
+    run_ticks(&mut harness, WARM_TICKS);
+    let field = |harness: &Harness| {
+        let field = harness.app.world().resource::<FogField>();
+        (field.generation(), field.levels().len(), field.size())
+    };
+    let (generation, cells, size) = field(&harness);
+    assert_eq!(
+        cells,
+        size.x as usize * size.y as usize,
+        "premise: the field covers the map"
+    );
+    assert!(cells > 0, "premise: a field was built");
+    let entities = census(&harness);
+    let buffers = retained_buffers(harness.app.world());
+    reset(&mut harness);
+    run_ticks(&mut harness, MOVING_TICKS);
+    let (after, ..) = field(&harness);
+    assert!(
+        after >= generation + u64::from(MOVING_TICKS) / 2,
+        "the field was rebuilt {} times in {MOVING_TICKS} ticks",
+        after - generation
+    );
     assert_eq!(tallies(&harness).others(&[]), Vec::new(), "asset events");
     assert_eq!(census(&harness), entities, "entities spawned or despawned");
     assert_eq!(

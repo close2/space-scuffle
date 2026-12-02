@@ -257,3 +257,80 @@ The look values of D-2 and D-5 are not a question (Q0020 lets the agent choose v
   pattern instead: its own render-world texture, bound through a custom bind group extension of the terrain
   material. Either way the F-4 counters decide.
 - **G-8's chroma bound with the new look.** It still holds: darker and less saturated than live.
+
+## As built: WP1 (2026-12-02, branch `fog-wp1`)
+
+**What landed.** `battle_pipeline/fog_field.rs` (`FogField`, `FogLevels`), `fog_of_war/` (`FogOfWarPlugin`,
+`look.rs` with `FogOfWarLook` and `FogLookError`, `upload.rs` with the render-world upload and
+`FogUploadEvidence`), `assets/catalog/fog_of_war.ron`, `shaders/fog_of_war.wgsl` imported by `terrain.wgsl` by
+asset path, `OVERLAY_FLAG_FOG_OF_WAR` (bit 6) with bindings 110 (look), 111/112 (field) on `TerrainExtension`,
+and `spawn_terrain_owned`'s new `fog_of_war` argument, given by `manage_battle_scene` only when the look is
+loaded (the `Player` profile). B-279 is fixed in `DESIGN.md` §4.
+
+**Decisions taken while building (recorded so they can be brought back).**
+1. **No cell of the shipped skirmish is ever unexplored.** `SimWorld::new` starts every cell `Fogged`
+   (`set_all_fogged`, "competitive SC2 melee map terrain knowledge"), so §1 F1's "unexplored map beyond the start
+   base" at tick 0 is in fact fogged ground, and the whole map outside sight is drawn fogged from the first tick.
+   The presentation still draws `Unexplored` (D-2); F-1 stages it by marking the patch unexplored in the view the
+   HUD holds, before the fog copies it, and never touches the simulation.
+2. **The fog is applied after tone mapping.** The camera is not HDR, so Bevy tone-maps inside
+   `main_pass_post_lighting_processing`; applied before it, a level of 0.45 left bright ground (the stone plates of
+   the start bases) at 0.72 of its sRGB level and fogged ground hard to tell from visible ground. Applied after it,
+   the level is the brightness on screen whatever the exposure (F-2's fogged plateau measures 0.301 for a level of
+   0.30). The look was retuned to match (Q0020, art): fogged brightness 0.30 (D-2 said 0.45), unexplored 0.02
+   (D-2: ≤ 0.08), haze 0.06 and 0.04, and `edge_width` 1.0 (D-3 said 0.75; 1.0 is the softest a one-texel
+   bilinear blend allows, and the stair of the sight raster reads less).
+3. **Visible ground is not authored.** D-2 says it is drawn as it is, so the file holds only `fogged` and
+   `unexplored`; the visible level is 255 and the shader returns the colour unchanged at it. The loader enforces
+   `unexplored < fogged < 255` on the rounded bytes (`FogLookError::Ordering`). `fade_seconds` (D-7) is WP3's and
+   is not in the file yet.
+4. **F-1's sandbox claim is proved in two halves.** A sandbox child has another HUD and so another viewport, so
+   its pixels cannot be compared with the player's. The GPU child instead shoots the visible frame again with the
+   flag cleared (`nofog`, how the sandbox draws every cell): the largest channel difference over the patch is 0
+   levels on radv. `battle_fog_tests.rs` `only_the_player_profile_shades_the_fog_of_war` proves the sandbox has no
+   look, no field and no flag, and the player's material holds the shipped look.
+5. **F-2 is measured on the ratio of `visible` to `nofog`** along the patch's row across the border the scout's
+   sight draws, which cancels the ground's texture: the ratio climbs from 5 % to 95 % of the way from the fogged
+   plateau to the visible one over at least 0.5 cell (measured 0.75 cell).
+6. **D-8 needed no fallback.** The field's image is created with `RenderAssetUsages::RENDER_WORLD`: Bevy uploads it
+   once and moves it out of the main world, so it never re-uploads it; `upload_fog_field` writes the bytes in place
+   (`RenderSet::PrepareResources`). F-4's render half is in the GPU child: over 25 running ticks the field was
+   written 20 times into the one texture Bevy created (`FogUploadEvidence::textures() == 1`).
+7. **The field's change key** is the fog's refill count, its number of states (closing the fog empties them
+   without a refill), the map's size and the levels.
+8. **Not touched:** `battle_hud/fog.rs` (its stale D-10 sentence stays for WP4), the effect lab's fog text, the
+   minimap (WP3), billboards and snapshots (WP2). The showcase's `battle` take is a `Player` battle and now shades
+   the fog; it is not re-reviewed (WP4). `frame_budget` runs only the sandbox (`ClientMode::LiveBattle`), so it
+   cannot measure the fog's GPU cost yet; WP4 needs a `Player` run or a flag toggle for its 0.3 ms bound.
+
+**Tests.** `fog_of_war_gpu_tests` (F-1, F-2, F-4 render half; radv: visible/fogged 3.31, fogged/unexplored 13.4,
+unexplored 0.023 of visible, border 0.75 cell, 0 levels from the `nofog` frame), `fog_field` unit tests (F-3),
+`fog_of_war::look` loader tests (every `FogLookError` variant and the shipped file),
+`sync_steady_state_tests` `running_frames_rebuild_the_fog_field_in_place` and the field in every retained-buffer
+window (F-4), the valgrind running live child rebuilding the field (F-4), and the `battle_fog_tests` profile test.
+Red on the base `b63bfdb0`: `~/scratch/fog-of-war/wp1/red/` (the GPU test measured 0.3968 for all three states;
+the CPU tests do not compile without the new types). Evidence shots: `~/scratch/fog-of-war/wp1/`.
+
+## Amendment 1 (orchestrator, 2026-12-02) — the effect fog cut is judged on the ground behind the fragment
+
+WP1's darker fogged ground exposed a pre-existing leak: a camera-facing effect card (sprite, ribbon, particle) cut at the viewer's sight is judged at the card fragment's own world position (`sprite.wgsl` `clip_fade(dot(in.world_xz, clip_axis), …)`), but the card stands above the ground, so its picture can cover a few pixels of an unseen cell beside it (`area_link_gpu_tests` `fungal_growth_flies_lands_and_afflicts`: 1 of 357 unseen samples changes by 9 levels during the impact flash). The sector cut already projects onto the ground (B-257); the fog cut does not. Change: a new instance flag `FLAG_FOG_CLIP` (`instances.rs`, `common.wgsl`), set only where `with_fog` selects the fog cut (the card, ribbon and particle sites in `effects/runtime.rs` and particles); under it the shader also evaluates the cut at the scene point behind the fragment, rebuilt from the depth prepass `sprite.wgsl` already reads, and keeps the smaller fade of the two. Line-clip windows without the flag (beams cut to their ends) are unchanged. Why: the fail-closed fog rule is about what appears over unseen ground on screen, not where a card's quad sits. Test: the existing `area_link_gpu_tests` claim (no unseen ground sample changes) is the red-first test; plus one unit or GPU check that a line-clip beam window without the flag renders as before. All effect GPU tests and the showcase must stay green.
+
+### As built: Amendment 1 (2026-12-02, branch `fog-wp1`)
+
+- **Cause, as measured.** `area_link_gpu_tests` `fungal_growth_flies_lands_and_afflicts` failed on WP1's tree
+  (1 of 357 unseen samples changed). It is not the fog: with the haze held still (`haze_speed: 0`) and with hard
+  borders (`edge_width: 0.01`) it failed the same way, and the sample's pixel is constant (86, 89, 90) on every
+  frame but 8 to 11, the impact, when it reaches (90, 98, 89). The `fungal_impact` flash card (camera-facing,
+  lift 0.15, 0.18 s) is cut at its fragment's own position; its picture falls a few pixels into the unseen
+  cell, and the same alpha-blended glow changes the darker fogged ground by more levels than the brighter
+  ground before WP1 (about 4 to 5 then, 9 now).
+- **Change.** `FLAG_FOG_CLIP` (32, `effects/instances.rs`, `effects/common.wgsl`) is set by
+  `effects::runtime::fog_clip_flag`, the same choice `with_fog` makes (no own window and a fog cut that cuts),
+  at the card site, at the ribbon site (when the ribbon takes the instance's fog cut) and on particles (a
+  `fog_clip` bit carried by `Burst` and the particle pool). `with_fog` and `areas.rs`'s window math are
+  unchanged. Under the flag `sprite.wgsl` rebuilds the scene point behind the pixel from the depth prepass
+  (`scene_point`, through `view.world_from_clip`) and keeps the smaller of the two `clip_fade`s; with nothing
+  behind the pixel (depth 0) the card's own cut stands. Decals lie on the ground already and are unchanged.
+- **Tests.** The `area_link_gpu_tests` claim is the red-first test (red on `e7a72537`, green after); the unit
+  test `only_a_selected_fog_cut_is_flagged_to_be_judged_on_the_ground` proves a line window (a beam cut to its
+  ends) carries no flag, with or without a fog cut, so it renders as before.
