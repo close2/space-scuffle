@@ -2680,3 +2680,84 @@ GPU-lock waits; the `--resume` rerun is green (stamp `734f3bc5`).
 3. The final check (§14.13 step 3): HZ-B2, then HZ-C2, each played once, arms S and H, under §14's bars, the
    B-272 ruling and S-H17.
 4. Merge to `main` if both sets agree with development.
+
+### 15.3 As built: `WP22` (2026-12-02, implementation agent)
+
+Tree `horizon-fix` `80e87ce2` (code and tests) on `ebcf6645`. Scratch: `~/scratch/horizon-fix/wp22/` (`scripts/`,
+`out/H/`, `c0/`, `logs/`). Evidence §10.14.
+
+- **Item 1, the split.** `ContactSolver` has two vectors, both set in `move_body`:
+  - `held`: `D-H7l`'s judgement (the body ended short of half its step, whatever refused it). Read only by `A-2`'s
+    share transfer (`accumulate_horizon_pair`, the `held` pair of the `K-1` cache key).
+  - `held_by_terrain`: the terrain probe's own answer, before the enemy limit and the band, as before `D-H7l`. Read by
+    `terrain_pinched` (now a method, `D-H7j`'s extension), the near-wall reversal bound in `plan_horizon_steps`,
+    `keep_horizon_rings` and Sub-Pass B (`compute_body_hard_clamp`), and the skip in `clamp_wall_clipped_reversals`.
+  - **One correction to §15.1 item 1's list:** it names `horizon_pass.rs:932–933` among the readers to restore. Those
+    lines *are* `A-2`'s share transfer: they build the `held` pair that `horizon_pair_action` turns into the
+    `0 / 100` shares. Restoring them would have left `held` with no reader and reverted `D-H7l`. They stay on `held`,
+    as item 1's first bullet requires. No reader was kept on `held` for any other reason; `terrain_pinched`'s doc
+    states why it counts walls (`D-H7j`'s plateau argument concerns pressure the terrain holds).
+  - Either flag changing counts as one move of the body (`BodyStep::moves`), as each did before.
+  - **Tests.** `flag_readers` (test support in `horizon_primitives.rs`) runs a reader on the four combinations of the
+    two flags. Six reader tests: five assert that only `held_by_terrain` changes the outcome, the `A-2` test that only
+    `held` does. Each was checked red by pointing its reader at the other vector (six mutations, each failed exactly
+    one test). `move_body_judges_held_by_the_position_taken_and_terrain_by_the_probe` covers the judgement: a wall
+    sets both flags; an enemy limit or a band sets `held` only; exactly half the step, three fifths or the whole step
+    sets neither; 0.24 of a 0.5 step sets both.
+  - Docs: `solver.rs`'s field docs, `CrowdPass::terrain_pinched` (was `horizon_pass.rs:72`) and the module doc of
+    `horizon_pass.rs`.
+- **Item 7, hygiene (behaviour-identical by construction; same values).** In `tuning.rs`:
+  - `SOLVER_PINCH_MIN_BODIES` (64) and `SOLVER_PINCH_MIN_WALL_HELD` (4);
+  - `SOLVER_PINCHED_FLAT_ITERATIONS` (1) and `SOLVER_CROWD_FLAT_ITERATIONS` (4);
+  - `FRONTIER_SPILL_SIDE_BONUS_MAX` (`1 / 8` = `HORIZON_SIDE_MAX / 8_192`, the largest side-preference bonus).
+
+  Each doc states its mechanism. One observation, recorded and not changed: the spillover lower bound does not
+  subtract `FRONTIER_KEPT_SLOT_BONUS`, which a spillover target holding the unit's kept slot could also earn, so that
+  prune may not be exact for such a target. `engage_remembering` and `engage` (`target_acquisition.rs`) have whole
+  docs again.
+- **Item 2, outputs.** The split changes outputs, only in `enemy-press`: 3 development scenes (179, 220, 252) and 17
+  XD scenes. Every other file is byte-identical to Stage A′'s H: 13 other harness families and the mirror; the 14
+  permutation files (0 non-identical scenes of 14,000); the matrix (1,464 runs); both clashes; XD `stutter`,
+  `deep-queue` and `corner`; the 3,358 XD `corner` `w=3; r=1` scenes. Goldens pass unchanged on all four builds.
+  Every §14 row passes as before; none newly fails:
+
+  | Row | Bar | Stage A′ | `WP22` |
+  |---|---|---|---|
+  | `stutter` H-7 | 1,000; XD 10,000 | 1,000; 10,000 | = |
+  | `deep-queue` `fo_move_max` | ≤ 0.19038; XD > 0.145 ≤ 9 | 0.135; 0.14687, 1 | = |
+  | `corner` give-ups | 0 / 0; XD `w=3; r=1` under the B-272 ruling | 0 / 0; 2 in 2 scenes | = |
+  | B-269 (`D-H7l`) | 4 scenes (ruling); 311 / 632 / 929 / 372 ≤ 0.3 | 4 (59, 146, 472, 874), worst 0.529; 0.251 / 0.040 / 0.189 / 0.049 | = |
+  | `enemy-press` development | inside H's 95 % interval | completions 252, give-ups 3,186, deadlocks 32,792, reversals 3,748, answers 513 | 252, 3,186, 32,800 [31,899, 33,602], 3,729 [2,738, 4,868], 513 |
+  | `enemy-press` XD | completions in [2,051, 2,691] | 2,347; give-ups 29,274; worst 0.598; > 0.3: 47; answers 5,257 | 2,346; 29,300 [28,061, 30,350]; 0.598; 47; 5,257 |
+  | Harness verdicts (`--aggregate`) | none from holds to fails | — | 83 of 83 verdicts identical to H (one value text: `enemy-press` M3 2.379 → 2.378) |
+  | H-3 (`--permute 7`) | 0 | 0 | 0 |
+  | Matrix, clashes, `WP14` battles | byte-identical to H | = | = |
+  | C-0 (callgrind) | ≥ 55 (owner: 54 acceptable) | lowest 55.7 (`showcase_canyon`) | lowest **55.5** (`showcase_canyon`, 118.867 M/tick, +0.28 %) |
+  | Release bench | ≥ 25 ticks/s | lowest 53 | lowest 53 (`showcase_canyon`) |
+
+  The C-0 cost is consistent with the narrower pinch test: fewer crowds count as pinched, so a few more run the
+  extension past the cap (not profiled). It is inside the 55 headroom. `WP18`'s four guards pass (446.2 s) and so does
+  `horizon_battle_checks_tests`.
+- **Item 5, B-274.** Every one of Horizon's 1,177 `surround-moving` give-ups (828 scenes) is the walking target's,
+  not an attacker's. Spawn 0 walks its queued `Move` corners, and each give-up is `NoProgress` after 250 ticks without
+  progress. No attacker gives up, so the item is read for the walker. Its two classes are:
+  - (i) no free path toward the goal of the leg it gave up; under the owner's rule it may not push the enemies round
+    it;
+  - (ii) a free path exists and the walker does not take it.
+
+  The scratch classifier (`scripts/b274.rs`, not committed) tested every give-up at every tick of its 250-tick
+  window. Its question: can the walker's body reach a point 1 world unit closer to its goal without overlapping an
+  attacker?
+  - (i) for **1,010** give-ups in 718 scenes. There was never such a path, or it never stayed open for one second. In
+    760 of them it was never open; typically the walker stands caged by `cap` attackers (e.g. seed 2: six attackers at
+    2.00–2.22 round a walker whose bodies need 2.00).
+  - (ii) for **167** give-ups in 163 scenes. A static path stayed open for more than a second: 137 for part of the
+    window and 30 (29 scenes) for the whole of it.
+
+  The traced whole-window case (seed 25, tick 394) is not a unit that stands still. It walks about 16 world units in
+  the window, circling its goal at 3–5 units. The attacker nearest it always sits on its goal side, within the
+  attackers' band, as the attackers re-engage. Its step toward the goal closes on that enemy and is refused (`E-2`;
+  enemies never push), so it slides round. A static free path therefore exists at every tick while the moving
+  attackers keep closing it. **Verdict: (ii) is found**, in 167 of 1,177 (14 %) by the static test and in 30 of them
+  for the whole window. By §15.1 item 5 the orchestrator decides whether it blocks the final check. The sample table
+  (every give-up of the first 30 scenes with one: 41 units) is in evidence §10.14.
