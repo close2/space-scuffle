@@ -22,7 +22,7 @@ use sim_core::catalog::{RuntimeCatalogs, UnitArchetype};
 use sim_core::economy::{GameCommandError, GameCommandReceipt, TaskEventKind};
 use sim_core::production::construction::BuildRejection;
 use sim_core::SimWorld;
-use sim_map::{CliffLevel, GameMap, MapCell, ResourceNode};
+use sim_map::{CliffLevel, GameMap, MapCell, PlayerVisionMap, ResourceNode};
 use sim_types::{
     EntityId, PlacementFlag, PlacementFlags, PlayerCommand, PlayerId, PlayerSlot, ResourceKind,
     ShapeKind, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle, UnitOrder, UnitTypeId,
@@ -654,6 +654,65 @@ fn a_crawler_needs_sight() -> TestResult {
             admit(&mut fresh, worker, crawler, inside)?,
             flagged(PlacementFlag::Fogged, inside)
         );
+    }
+    Ok(())
+}
+
+/// A fresh world whose player `ME` has explored no cell: its vision map replaced by a new
+/// `PlayerVisionMap`, every cell `Unexplored`, before tick 0 runs.
+fn unexplored_world() -> Result<SimWorld, Box<dyn Error>> {
+    let mut world = world()?;
+    *world.vision_maps.get_mut(ME).ok_or("no vision map")? = PlayerVisionMap::new(SIDE, SIDE);
+    Ok(world)
+}
+
+/// N-1 of `2026-12-02-small-fixes-round` (B-148): 5.0.14's `Masked`, an unexplored cell, is no
+/// flag of its own here. Melee maps reveal all their terrain at the start, and so does the
+/// simulation: `SimWorld` starts every cell of every player `Fogged`, and vision never returns a
+/// cell to `Unexplored`, so no shipped match holds an unexplored cell. The state is built by
+/// hand through the public vision map instead. On it, at tick 0, a 3×3 structure that does not
+/// refuse `Fogged` is admitted on unexplored cells, and each crawler analogue (the rows that
+/// refuse `Fogged`) is refused there with `FlaggedSite { flag: Fogged, .. }`: an unexplored cell
+/// counts as not seen, and nothing else.
+#[test]
+fn an_unexplored_site_is_refused_only_by_fogged() -> TestResult {
+    let builder_at = (8, 8);
+    // Far from the builder's sight and from both nodes' rings.
+    let site = (30, 52);
+    let probe = world()?;
+    assert_eq!(
+        seen(&probe, site)?,
+        VisibilityState::Fogged,
+        "a match starts fogged"
+    );
+    let three = probe
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            footprint(arch) == (3, 3)
+                && !arch.placement_excludes.has(PlacementFlag::Fogged)
+                && probe.catalog.archetypes().any(|b| b.can_raise(arch))
+        })
+        .ok_or("a 3×3 row that does not refuse Fogged")?
+        .unit_type_id;
+    let mut world = unexplored_world()?;
+    let builder = builder_for(&mut world, three, builder_at)?;
+    assert_eq!(world.current_tick, 0);
+    assert!(
+        admit(&mut world, builder, three, site)?.is_ok(),
+        "the 3×3 structure"
+    );
+    assert_eq!(seen(&world, site)?, VisibilityState::Unexplored);
+    let crawlers = checking(&probe, PlacementFlag::Fogged);
+    assert!(!crawlers.is_empty(), "rows refuse Fogged");
+    for crawler in crawlers {
+        let mut world = unexplored_world()?;
+        let builder = builder_for(&mut world, crawler, builder_at)?;
+        assert_eq!(
+            admit(&mut world, builder, crawler, site)?,
+            flagged(PlacementFlag::Fogged, site)
+        );
+        assert_eq!(seen(&world, site)?, VisibilityState::Unexplored);
     }
     Ok(())
 }
