@@ -2761,3 +2761,22 @@ Tree `horizon-fix` `80e87ce2` (code and tests) on `ebcf6645`. Scratch: `~/scratc
   attackers keep closing it. **Verdict: (ii) is found**, in 167 of 1,177 (14 %) by the static test and in 30 of them
   for the whole window. By §15.1 item 5 the orchestrator decides whether it blocks the final check. The sample table
   (every give-up of the first 30 scenes with one: 41 units) is in evidence §10.14.
+
+**Orchestrator rulings on `WP22` (2026-12-02, before HZ-B2/HZ-C2 are played).**
+1. **`horizon_pass.rs:932–933` stays on `held`.** Those lines build A-2's share-transfer pair itself; §15.1 item 1
+   listed them among the wall readers by mistake. The item's first bullet (A-2 reads `held`) governs. Agreed as built.
+2. **B-274 does not block the final check; it is registered as a minor deviation.** Every `surround-moving`
+   give-up is the *walking target* giving up its own move after 250 ticks without progress (`NoProgress`); no
+   attacker gives up. In 1,010 of 1,177 the walker is caged by the full ring of attackers for the whole window
+   (class (i), correct). In the 167 class (ii) give-ups the walker is not stalled: in the 30 traced whole-window
+   cases it walks 4–23 units (median 14.6) while the pursuing attackers re-engage on the side it moves to and
+   close each gap; its step through the gap is refused only because it would close on an enemy. That is the
+   owner's rule of 2026-11-29 (enemies never push) acting on a surround that works, not a unit stalling with a
+   reachable goal it ignores. `Solver`'s 0 comes from walkers shoving their way out of the ring, which that rule
+   forbids. Charter §8: behaviour not broken, so a minor deviation, with the figures and the trace recorded. A
+   later package may still let a caged walker path round the ring's open side rather than straight at its goal;
+   that is an improvement to consider after the merge, not a correction.
+3. **`FRONTIER_KEPT_SLOT_BONUS` and the spill-over prune** (§15.3): recorded; exactness of the prune for a
+   spill-over target holding the unit's kept slot is a performance bound, not a behaviour change, and is left for
+   a later package.
+4. **Next:** records (S2, S3, S4 as B-274, N7), merge of `main` `59a858c1` (docs only), package gate, final check.
