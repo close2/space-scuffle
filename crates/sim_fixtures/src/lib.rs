@@ -34,7 +34,7 @@ pub mod trace;
 pub use sandbox::{default_battle_sandbox, default_battle_sandbox_on, SandboxError};
 
 use sim_core::catalog::{
-    FactionCatalog, MovementRules, PlacementRules, RuntimeCatalogs, SpellCatalog,
+    CreepRules, FactionCatalog, MovementRules, PlacementRules, RuntimeCatalogs, SpellCatalog,
 };
 use sim_core::scenario::{
     build_world_with_catalogs, PlayerSetup, ScenarioError, StartLoadoutCatalog,
@@ -54,6 +54,8 @@ pub const UPGRADES_RON: &str = include_str!("../../../assets/catalog/upgrades.ro
 pub const MOVEMENT_RULES_RON: &str = include_str!("../../../assets/catalog/movement_rules.ron");
 /// The shipped `assets/catalog/placement_rules.ron`.
 pub const PLACEMENT_RULES_RON: &str = include_str!("../../../assets/catalog/placement_rules.ron");
+/// The shipped `assets/catalog/creep_rules.ron`.
+pub const CREEP_RULES_RON: &str = include_str!("../../../assets/catalog/creep_rules.ron");
 /// The shipped `assets/catalog/statuses.ron`.
 pub const STATUSES_RON: &str = include_str!("../../../assets/catalog/statuses.ron");
 /// The shipped `assets/catalog/ability_effects.ron`.
@@ -94,6 +96,12 @@ pub fn shipped_catalogs() -> RuntimeCatalogs {
         PlacementRules::from_ron_str(PLACEMENT_RULES_RON)
             .expect("invariant: the shipped placement_rules.ron is valid"),
     );
+    units
+        .set_creep_rules(
+            CreepRules::from_ron_str(CREEP_RULES_RON)
+                .expect("invariant: the shipped creep_rules.ron is valid"),
+        )
+        .expect("invariant: the shipped archetypes name only shipped creep sources");
     units
         .set_spell_catalog(
             SpellCatalog::from_ron_strs(STATUSES_RON, ABILITY_EFFECTS_RON)

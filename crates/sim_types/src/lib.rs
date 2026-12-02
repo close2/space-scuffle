@@ -20,6 +20,7 @@
 #![deny(clippy::unreachable)]
 
 pub mod commands;
+pub mod creep;
 pub mod effects;
 pub mod enums;
 pub mod errors;
@@ -43,6 +44,7 @@ pub use commands::{
     HangarDeath, HangarSpec, HarvesterSpec, OverclockSpec, PlayerCommand, StanceOrders,
     StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
 };
+pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
     CancelOrdersDef, DamageDef, DamageResponses, DisplaceDef, DisplaceDestination, EffectAnchor,
     EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, FilterAlliance,

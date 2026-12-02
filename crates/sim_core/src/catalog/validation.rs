@@ -877,6 +877,13 @@ impl UnitArchetypeDef {
         if let Some(spawn) = &self.capabilities.death_spawn {
             spawn.validate(&self.slug)?;
         }
+        if self.creep_speed_multiplier < SimScalar::ONE {
+            return Err(invalid(
+                &self.slug,
+                "creep_speed_multiplier",
+                "must be at least 1",
+            ));
+        }
         ability_rates(&self.slug, "abilities", &self.abilities)?;
         ability_rates(
             &self.slug,
@@ -1872,6 +1879,43 @@ impl StructureArchetypeDef {
             }
         }
         distinct_flags(&self.slug, "placement_excludes", &self.placement_excludes)?;
+        self.validate_creep()
+    }
+
+    /// The creep fields (plan `2026-12-02-creep` D-2, D-6, D-9): required flags distinct, none
+    /// also excluded and never `Fogged` (a site cannot require that its builder not see it), and
+    /// an off-creep damage of a positive amount every tick or slower. Source names are checked
+    /// against `creep_rules.ron` once it is loaded (`UnitCatalog::set_creep_rules`).
+    fn validate_creep(&self) -> SimResult<()> {
+        distinct_flags(&self.slug, "placement_requires", &self.placement_requires)?;
+        if self
+            .placement_requires
+            .iter()
+            .any(|flag| self.placement_excludes.contains(flag))
+        {
+            return Err(invalid(
+                &self.slug,
+                "placement_requires",
+                "must not name a flag placement_excludes names",
+            ));
+        }
+        if self.placement_requires.contains(&PlacementFlag::Fogged) {
+            return Err(invalid(
+                &self.slug,
+                "placement_requires",
+                "must not require Fogged, a state of the placing player's vision",
+            ));
+        }
+        if self
+            .off_creep_damage
+            .is_some_and(|damage| !damage.is_valid())
+        {
+            return Err(invalid(
+                &self.slug,
+                "off_creep_damage",
+                "must deal a positive amount every 1 tick or slower",
+            ));
+        }
         Ok(())
     }
 }
@@ -1894,7 +1938,8 @@ impl PlacementRulesFile {
     /// `x` and `o` at most [`MAX_REACH_SIDE`] cells a side whose `x` cells form one rectangle of at
     /// most [`MAX_RESOURCE_SIDE`] cells a side holding the anchor, a shape that lies in those cells
     /// (an outline simple, 3 to 16 vertices on the quarter lattice, edges along axes and
-    /// diagonals), a non-empty list of distinct applied flags without the engine's `Fogged`, and
+    /// diagonals), a non-empty list of distinct applied flags without the engine's `Fogged` or
+    /// the creep sources' `Creep`, and
     /// a harvest of at least one tick and one unit (plan `2026-11-22-harvest-timing` D-2).
     pub(super) fn validate(&self) -> SimResult<()> {
         for (index, ring) in self.resource_footprints.iter().enumerate() {
@@ -1936,6 +1981,13 @@ impl ResourceFootprintDef {
                 definition,
                 "applies",
                 "must not apply Fogged, a state of the placing player's vision",
+            ));
+        }
+        if self.applies.contains(&PlacementFlag::Creep) {
+            return Err(invalid(
+                definition,
+                "applies",
+                "must not apply Creep, which creep sources apply (creep_rules.ron)",
             ));
         }
         self.validate_rows(definition)?;
@@ -3725,7 +3777,7 @@ mod structure_radius_tests {
 mod placement_flag_tests {
     use crate::catalog::PlacementRules;
     use crate::error::SimCoreError;
-    use sim_types::{PlacementFlag, PlacementFlags, ResourceKind};
+    use sim_types::{PlacementFlag, PlacementFlags, ResourceKind, SimScalar};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -3743,6 +3795,15 @@ mod placement_flag_tests {
     /// The shipped structures with the first row's `placement_excludes` line replaced by
     /// `line` (or removed), and that row's slug.
     fn first_row_with(line: Option<&str>) -> Result<(String, String), Box<dyn std::error::Error>> {
+        first_row_field("placement_excludes:", line)
+    }
+
+    /// The shipped structures with the first row's line starting with `field` replaced by
+    /// `line` (or removed), and that row's slug.
+    fn first_row_field(
+        field: &str,
+        line: Option<&str>,
+    ) -> Result<(String, String), Box<dyn std::error::Error>> {
         let mut out = Vec::new();
         let mut slug = None;
         let mut edited = false;
@@ -3753,7 +3814,7 @@ mod placement_flag_tests {
                     .strip_prefix("slug: ")
                     .map(|rest| rest.trim_end_matches(',').trim_matches('"').to_owned());
             }
-            if !edited && trimmed.starts_with("placement_excludes:") {
+            if !edited && trimmed.starts_with(field) {
                 edited = true;
                 if let Some(line) = line {
                     let indent = &text[..text.len() - trimmed.len()];
@@ -3829,7 +3890,7 @@ mod placement_flag_tests {
 
     #[test]
     fn an_unknown_flag_is_refused() -> TestResult {
-        for name in ["Creep", "DropOff", "Masked", "NoBuild"] {
+        for name in ["DropOff", "Masked", "NoBuild", "NoCreep"] {
             let (text, _) = first_row_with(Some(&format!("placement_excludes: [{name}],")))?;
             let result = load(&text);
             assert!(
@@ -3867,9 +3928,8 @@ mod placement_flag_tests {
         );
         let (text, _) = first_row_with(Some("placement_excludes: [Fogged, NearResources],"))?;
         let catalog = load(&text)?;
-        assert!(catalog
-            .archetypes()
-            .any(|arch| arch.placement_excludes == PlacementFlags::all()));
+        assert!(catalog.archetypes().any(|arch| arch.placement_excludes
+            == PlacementFlags::NEAR_RESOURCES | PlacementFlags::FOGGED));
         let rules = rules_with(
             "Gas",
             r#"applies: [NearResources, NearResources], anchor: (0, 0), rows: ["x"]"#,
@@ -3882,8 +3942,13 @@ mod placement_flag_tests {
     }
 
     #[test]
-    fn fogged_is_never_applied() -> TestResult {
-        for applies in ["[Fogged]", "[NearResources, Fogged]"] {
+    fn fogged_and_creep_are_never_applied() -> TestResult {
+        for applies in [
+            "[Fogged]",
+            "[NearResources, Fogged]",
+            "[Creep]",
+            "[NearResources, Creep]",
+        ] {
             let rules = rules_with(
                 "Mineral",
                 &format!(r#"applies: {applies}, anchor: (0, 0), rows: ["x"]"#),
@@ -3894,6 +3959,93 @@ mod placement_flag_tests {
                 "{applies}"
             );
         }
+        Ok(())
+    }
+
+    /// Plan `2026-12-02-creep` D-6: `placement_requires` is required on every structure row,
+    /// names a flag once, never one the row excludes and never `Fogged`; `[Creep]` loads.
+    #[test]
+    fn placement_requires_is_required_and_checked() -> TestResult {
+        let (text, slug) = first_row_field("placement_requires:", None)?;
+        assert!(
+            matches!(
+                &load(&text),
+                Err(SimCoreError::RonDeserializationError(message))
+                    if message.contains("placement_requires")
+            ),
+            "{slug} without `placement_requires` must fail to parse"
+        );
+        for line in [
+            "placement_requires: [Creep, Creep],",
+            "placement_requires: [Fogged],",
+        ] {
+            let (text, slug) = first_row_field("placement_requires:", Some(line))?;
+            assert!(
+                matches!(
+                    load(&text),
+                    Err(SimCoreError::CatalogInvalidValue { definition, field, .. })
+                        if definition == slug && field == "placement_requires"
+                ),
+                "{line}"
+            );
+        }
+        let (text, slug) =
+            first_row_field("placement_requires:", Some("placement_requires: [Creep],"))?;
+        let catalog = load(&text)?;
+        let arch = catalog.get_by_slug(&slug).ok_or("the edited row")?;
+        assert_eq!(arch.placement_requires, PlacementFlags::CREEP);
+        // The first row excludes `NearResources`: requiring it too is refused.
+        let both = text.replacen(
+            "placement_requires: [Creep],",
+            "placement_requires: [NearResources],",
+            1,
+        );
+        assert!(
+            arch.placement_excludes.has(PlacementFlag::NearResources),
+            "the first row excludes NearResources"
+        );
+        assert!(matches!(
+            load(&both),
+            Err(SimCoreError::CatalogInvalidValue { field, .. }) if field == "placement_requires"
+        ));
+        Ok(())
+    }
+
+    /// Plan `2026-12-02-creep` D-9: an off-creep damage must hit for a positive amount at most
+    /// once a tick; a valid one loads onto the archetype's capabilities.
+    #[test]
+    fn off_creep_damage_is_checked() -> TestResult {
+        let with = |damage: &str| {
+            first_row_field(
+                "placement_requires:",
+                Some(&format!(
+                    "placement_requires: [], off_creep_damage: Some({damage}),"
+                )),
+            )
+        };
+        for damage in [
+            "(amount: 0.0, period_ticks: 5.95)",
+            "(amount: 1.0, period_ticks: 0.5)",
+        ] {
+            let (text, slug) = with(damage)?;
+            assert!(
+                matches!(
+                    load(&text),
+                    Err(SimCoreError::CatalogInvalidValue { definition, field, .. })
+                        if definition == slug && field == "off_creep_damage"
+                ),
+                "{damage}"
+            );
+        }
+        let (text, slug) = with("(amount: 1.0, period_ticks: 5.95)")?;
+        let catalog = load(&text)?;
+        let damage = catalog
+            .get_by_slug(&slug)
+            .and_then(|arch| arch.capabilities.off_creep_damage)
+            .ok_or("the loaded damage")?;
+        assert_eq!(damage.amount, SimScalar::ONE);
+        assert!(damage.period_ticks > SimScalar::from_i32(5));
+        assert!(damage.period_ticks < SimScalar::from_i32(6));
         Ok(())
     }
 

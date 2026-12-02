@@ -27,18 +27,19 @@ use sim_types::{
     default_projectile_lifetime_ticks, AbilitySpec, AllowedMovement, AngleBand, AnimState,
     ArchetypeCapabilities, ArmorClassId, AttackCommand, AttackDashSpec, AttackVisibility,
     Attribute, AttributeBonuses, AttributeFlags, AutoRallySpec, BarrierSpec, BounceSpec,
-    BounceStep, CollisionClass, DeathSpawnSpec, FactionId, FootprintShape, HangarDeath, HangarSpec,
-    HarvesterSpec, ImpactSpawn, MagazineLaunch, MissileMover, MissilePhase, MissileValidation,
-    MoverType, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
-    ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
-    SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
-    SplashLineAxis, SplashLineOrigin, SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec,
-    StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
-    WeaponVisualKind,
+    BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec, FactionId, FootprintShape,
+    HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, MagazineLaunch, MissileMover,
+    MissilePhase, MissileValidation, MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd,
+    PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet,
+    ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff,
+    SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, StanceOrders,
+    StrafeSpec, StrikeMagazineSpec, StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle,
+    UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod bounce_validation;
 mod collision_classes;
+mod creep_rules;
 mod effects;
 mod factions;
 mod hangar_validation;
@@ -51,6 +52,7 @@ mod strike_validation;
 mod targeting;
 mod validation;
 
+pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CREEP_MASK_SIDE};
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
 pub use factions::{ArmorClassDef, FactionCatalog, FactionDef, WeaponClassDef};
 pub use movement_rules::{
@@ -83,6 +85,12 @@ const fn surround_walk_default() -> bool {
 /// otherwise (`StarCraft` II's `Unselectable` and `Untargetable` flags are off by default).
 const fn player_facing_default() -> bool {
     true
+}
+
+/// The default of `creep_speed_multiplier` (plan `2026-12-02-creep` D-7): creep changes nothing
+/// for a unit whose 5.0.14 unit type sets no `SpeedMultiplierCreep`.
+const fn creep_speed_default() -> SimScalar {
+    SimScalar::ONE
 }
 
 /// Static archetype specification defining baseline vitals, movement, capabilities, and abilities.
@@ -313,6 +321,18 @@ pub struct UnitArchetype {
     /// for a mobile unit and for most structures.
     #[serde(default)]
     pub placement_excludes: PlacementFlags,
+    /// The placement flags every cell of this structure's site must carry (5.0.14's placement
+    /// footprint `Check` layer with a positive requirement: the Zerg `3x3Creep`, `2x2Creep` and
+    /// `2x2Creep2` footprints require `Creep`; plan `2026-12-02-creep` D-6). Empty for a mobile
+    /// unit and for every structure that requires nothing; never meets
+    /// [`Self::placement_excludes`] and never holds `Fogged`.
+    #[serde(default)]
+    pub placement_requires: PlacementFlags,
+    /// Factor on this unit's speed while it walks on creep (5.0.14 `SpeedMultiplierCreep`; plan
+    /// `2026-12-02-creep` D-7): 1 (no change) unless authored, never below 1. Read for ground
+    /// bodies only; a structure has 1.
+    #[serde(default = "creep_speed_default")]
+    pub creep_speed_multiplier: SimScalar,
     /// The default stance's orders when authored (plan `2026-11-24-attack-orders` D-1): the
     /// archetype's `default_stance_orders` in `units.ron`, for a unit whose 5.0.14 unit type
     /// breaks the derived rule of [`Self::stance_orders`] (the unburrowed Lurker carries
@@ -600,6 +620,7 @@ pub struct UnitCatalog {
     factions: FactionCatalog,
     movement_rules: MovementRules,
     placement_rules: PlacementRules,
+    creep_rules: CreepRules,
     spells: Arc<SpellCatalog>,
     /// `units.ron`'s `attack_snapshot_cap_ticks`; see [`Self::attack_snapshot_cap`].
     attack_snapshot_cap: Option<NonZeroU32>,
@@ -636,6 +657,7 @@ impl UnitCatalog {
             factions: factions.clone(),
             movement_rules: MovementRules::PER_UNIT,
             placement_rules: PlacementRules::NONE,
+            creep_rules: CreepRules::NONE,
             spells: Arc::new(SpellCatalog::default()),
             attack_snapshot_cap,
             collision_classes: Vec::new(),
@@ -732,6 +754,80 @@ impl UnitCatalog {
     /// Replaces the placement rules this catalog carries into the world.
     pub fn set_placement_rules(&mut self, rules: PlacementRules) {
         self.placement_rules = rules;
+    }
+
+    /// The creep rules of `creep_rules.ron`: every creep source's masks and timing and the
+    /// decay rule (plan `2026-12-02-creep` D-2). [`CreepRules::NONE`] until
+    /// [`Self::set_creep_rules`] replaces them; [`RuntimeCatalogs::load_from_directory`] always
+    /// loads them from the file.
+    #[must_use]
+    pub const fn creep_rules(&self) -> &CreepRules {
+        &self.creep_rules
+    }
+
+    /// Replaces the creep rules after checking every archetype that names them: each
+    /// `creep_source` and each `creep_generation` source must name a rule of `rules`, and each
+    /// structure a generation switch requires must be a structure of this catalog.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] naming the first archetype and field at fault, in
+    /// archetype order; the catalog is unchanged.
+    pub fn set_creep_rules(&mut self, rules: CreepRules) -> SimResult<()> {
+        for archetype in self.archetypes() {
+            let capabilities = &archetype.capabilities;
+            if let Some(name) = &capabilities.creep_source {
+                if rules.source_id(name).is_none() {
+                    return Err(SimCoreError::CatalogInvalidValue {
+                        definition: archetype.slug.clone(),
+                        field: "creep_source".to_owned(),
+                        reason: "must name a source of creep_rules.ron",
+                    });
+                }
+            }
+            if let Some(generation) = &capabilities.creep_generation {
+                self.check_creep_generation(&archetype.slug, generation, &rules)?;
+            }
+        }
+        self.creep_rules = rules;
+        Ok(())
+    }
+
+    /// Checks one unit's generation switch against `rules` and this catalog's structures.
+    fn check_creep_generation(
+        &self,
+        slug: &str,
+        generation: &CreepGenerationSpec,
+        rules: &CreepRules,
+    ) -> SimResult<()> {
+        let invalid = |field: &str, reason| SimCoreError::CatalogInvalidValue {
+            definition: slug.to_owned(),
+            field: field.to_owned(),
+            reason,
+        };
+        if rules.source_id(&generation.source).is_none() {
+            return Err(invalid(
+                "capabilities.creep_generation.source",
+                "must name a source of creep_rules.ron",
+            ));
+        }
+        for (index, required) in generation.requires_any_structure.iter().enumerate() {
+            let structure = self
+                .get_by_slug(required)
+                .filter(|arch| matches!(arch.shape, ShapeKind::BuildingDome { .. }));
+            if structure.is_none() {
+                return Err(invalid(
+                    "capabilities.creep_generation.requires_any_structure",
+                    "must name structures of structures.ron",
+                ));
+            }
+            if generation.requires_any_structure[..index].contains(required) {
+                return Err(invalid(
+                    "capabilities.creep_generation.requires_any_structure",
+                    "must not name a structure twice",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The statuses and effect trees of `statuses.ron` and `ability_effects.ron` (plan
@@ -1390,6 +1486,8 @@ struct CapabilitiesDef {
     strike_magazine: Option<StrikeMagazineSpec>,
     #[serde(default)]
     death_spawn: Option<DeathSpawnSpecDef>,
+    #[serde(default)]
+    creep_generation: Option<CreepGenerationSpec>,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -2280,6 +2378,10 @@ struct UnitArchetypeDef {
     /// Whether the unit can be the target of a player's order (D-8); omitted, `true`.
     #[serde(default = "player_facing_default")]
     order_targetable: bool,
+    /// Factor on speed on creep (5.0.14 `SpeedMultiplierCreep`, plan `2026-12-02-creep` D-7);
+    /// omitted, 1. Validation requires at least 1.
+    #[serde(default = "creep_speed_default")]
+    creep_speed_multiplier: SimScalar,
 }
 
 /// Converts authored degrees in `0..=180` to binary angle units (65 536 per turn).
@@ -2498,8 +2600,29 @@ impl UnitArchetypeDef {
             hangar,
             strike_magazine: authored.strike_magazine,
             death_spawn,
+            creep_source: None,
+            creep_generation: authored.creep_generation,
+            off_creep_damage: None,
         };
         Ok((capabilities, abilities, modes))
+    }
+
+    /// Takes and converts the authored weapon, ground weapon and air weapon, in that order; the
+    /// ground weapon falls back to the weapon.
+    fn take_weapons(
+        &mut self,
+        factions: &FactionCatalog,
+        unit_ids: &BTreeMap<String, UnitTypeId>,
+    ) -> SimResult<(Option<WeaponSpec>, Option<WeaponSpec>, Option<WeaponSpec>)> {
+        let convert = |weapon: Option<WeaponSpecDef>| {
+            weapon
+                .map(|w| Self::convert_weapon(w, factions, &self.slug, unit_ids))
+                .transpose()
+        };
+        let weapon = convert(self.weapon.take())?;
+        let ground_weapon = convert(self.ground_weapon.take())?.or_else(|| weapon.clone());
+        let air_weapon = convert(self.air_weapon.take())?;
+        Ok((weapon, ground_weapon, air_weapon))
     }
 
     /// Converts this definition, resolving its faction, armor class and weapon classes against
@@ -2522,14 +2645,7 @@ impl UnitArchetypeDef {
             "collision_class",
             self.collision_class.as_deref(),
         )?;
-        let convert = |weapon: Option<WeaponSpecDef>| {
-            weapon
-                .map(|w| Self::convert_weapon(w, factions, &self.slug, unit_ids))
-                .transpose()
-        };
-        let weapon = convert(self.weapon.take())?;
-        let ground_weapon = convert(self.ground_weapon.take())?.or_else(|| weapon.clone());
-        let air_weapon = convert(self.air_weapon.take())?;
+        let (weapon, ground_weapon, air_weapon) = self.take_weapons(factions, unit_ids)?;
         let veo_prompts = std::mem::take(&mut self.veo_prompts)
             .into_iter()
             .map(|(state, prompt)| (format!("{state:?}"), prompt))
@@ -2607,6 +2723,8 @@ impl UnitArchetypeDef {
             effects: self.effects,
             raised_body: self.raised_body,
             placement_excludes: PlacementFlags::empty(),
+            placement_requires: PlacementFlags::empty(),
+            creep_speed_multiplier: self.creep_speed_multiplier,
             default_stance_orders: self.default_stance_orders,
             collision_class,
             selectable: self.selectable,
@@ -2713,6 +2831,11 @@ struct StructureArchetypeDef {
     /// hall refuses `NearResources`, the Spine and Spore Crawlers refuse `Fogged`. Required, so a
     /// catalog written before the field fails to load; no flag twice.
     pub placement_excludes: Vec<PlacementFlag>,
+    /// The placement flags every cell of the structure's site must carry (plan
+    /// `2026-12-02-creep` D-6): `[Creep]` for the Zerg structures whose 5.0.14 footprint is
+    /// `3x3Creep`, `2x2Creep` or `2x2Creep2`. Required, so a catalog written before the field
+    /// fails to load; no flag twice, none also excluded, never `Fogged`.
+    pub placement_requires: Vec<PlacementFlag>,
     /// Mineral resource cost.
     pub mineral_cost: u32,
     /// Vespene gas resource cost.
@@ -2810,6 +2933,14 @@ struct StructureArchetypeDef {
     /// `2026-12-01-death-spawns-and-hangar-commands` D-1); `None` when omitted.
     #[serde(default)]
     pub(crate) death_spawn: Option<DeathSpawnSpecDef>,
+    /// The name of the creep source rule in `creep_rules.ron` the structure spreads creep by
+    /// (plan `2026-12-02-creep` D-2); `None` when omitted.
+    #[serde(default)]
+    pub creep_source: Option<String>,
+    /// Damage the structure takes while its cell has no creep (plan `2026-12-02-creep` D-9);
+    /// `None` when omitted.
+    #[serde(default)]
+    pub off_creep_damage: Option<OffCreepDamageSpec>,
     /// Whether this structure is featured in the Visual Lab hero showcase.
     #[serde(default)]
     pub showcase_hero: bool,
@@ -2869,6 +3000,9 @@ impl StructureArchetypeDef {
             hangar: None,
             strike_magazine: None,
             death_spawn,
+            creep_source: self.creep_source.clone(),
+            creep_generation: None,
+            off_creep_damage: self.off_creep_damage,
         })
     }
 
@@ -2980,6 +3114,8 @@ impl StructureArchetypeDef {
             effects: self.effects,
             raised_body: None,
             placement_excludes: PlacementFlags::of(&self.placement_excludes),
+            placement_requires: PlacementFlags::of(&self.placement_requires),
+            creep_speed_multiplier: SimScalar::ONE,
             // Structures always derive their default stance (plan `2026-11-24-attack-orders`
             // D-1): every shipped one follows the rule.
             default_stance_orders: None,
