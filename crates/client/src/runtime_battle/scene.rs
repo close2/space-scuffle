@@ -9,6 +9,7 @@ use crate::lab_stage::LabStageMarker;
 use super::BattleDefinition;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::camera::RtsCamera;
+use crate::fog_of_war::look::FogOfWarLook;
 use crate::scene_controller::RenderEntityMap;
 use crate::terrain::{spawn_terrain_owned, TerrainMaterial};
 use crate::{LabState, LabTab, ResolvedAssetsRoot, SelectionState};
@@ -289,6 +290,10 @@ fn commit_battle(
 /// objects spawned ([`spawn_map_objects`]), the old scene retired ([`retire_previous_battle`]),
 /// the cameras focused ([`focus_battle_cameras`]) and the new session installed
 /// ([`commit_battle`]).
+///
+/// The terrain shades the fog of war when the fog's look is loaded, which
+/// [`FogOfWarPlugin`](crate::fog_of_war::FogOfWarPlugin) does only for a battle presented to a
+/// player; the sandbox's terrain is drawn as it is.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -313,6 +318,7 @@ pub fn manage_battle_scene(
     mut cameras: Query<'_, '_, &mut RtsCamera>,
     effects: Query<'_, '_, Entity, BattleEffectFilter>,
     mut session: ResMut<'_, crate::battle_pipeline::session::BattleSession>,
+    fog_look: Option<Res<'_, FogOfWarLook>>,
 ) {
     if lab.current_tab != LabTab::LiveBattle
         || ((session.world().is_some() || lab.battle_failure.is_some())
@@ -359,6 +365,7 @@ pub fn manage_battle_scene(
         assets_root.as_path(),
         Some(new_root),
         Some(0),
+        fog_look.as_deref().map(FogOfWarLook::params),
     ) {
         commands.entity(new_root).despawn_recursive();
         record_battle_failure(&mut lab, "Battle terrain initialization", &error);

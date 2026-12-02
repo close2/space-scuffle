@@ -4,6 +4,9 @@
 //! - Binds terrain uniform properties ([`TerrainParams`]) into `@group(2) @binding(100)`.
 //! - Binds 4-layer 2D texture arrays for albedo (101/102), normal (103/104), and ORM (105/106).
 //! - Binds bilinear splat texture (107/108) and unfilterable overlay texture (109).
+//! - Binds the fog of war's look ([`FogOfWarParams`], 110) and its per-cell field, a filtered
+//!   `R8Unorm` texture (111/112), applied after lighting under [`OVERLAY_FLAG_FOG_OF_WAR`] (plan
+//!   `2026-12-02-fog-of-war-presentation` D-4).
 //! - Declares the fragment shader extension pointing to `shaders/terrain.wgsl`.
 use asset_baker::TerrainTheme;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -25,6 +28,12 @@ pub const OVERLAY_FLAG_LOS: u32 = 1 << 3;
 pub const OVERLAY_FLAG_BRUSH: u32 = 1 << 4;
 /// Overlay bitflag: Map validation error location pulsing red fill.
 pub const OVERLAY_FLAG_VALIDATION: u32 = 1 << 5;
+/// Overlay bitflag: the battle's fog of war, the viewer's three visibility states shaded on the
+/// ground from the fog field (binding 111) with the look of binding 110.
+///
+/// Set only for a battle presented to a player (`BattleProfile::Player`); kept apart from the
+/// editor's hard-edged [`OVERLAY_FLAG_LOS`] preview, which reads the overlay texture.
+pub const OVERLAY_FLAG_FOG_OF_WAR: u32 = 1 << 6;
 
 mod gpu_layout {
     //! Holds one `ShaderType` struct, so the lint expectation below covers nothing else.
@@ -64,8 +73,24 @@ mod gpu_layout {
         /// Linear emissive color multiplied by intensity for ramp guard rails.
         pub guardrail_emissive: Vec4,
     }
+
+    /// Uniform buffer struct bound at `@group(2) @binding(110)`: the fog of war's look,
+    /// `fog_of_war.wgsl`'s `FogOfWarLook` (64 bytes, std140).
+    #[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
+    pub struct FogOfWarParams {
+        /// Fogged ground: brightness level in `[0, 1]` (the field's byte over 255), saturation
+        /// and haze mix factors; `w` unused.
+        pub fogged: Vec4,
+        /// Unexplored ground, laid out as `fogged`.
+        pub unexplored: Vec4,
+        /// The haze's linear RGB colour; `w` unused.
+        pub haze_color: Vec4,
+        /// The haze's noise period (world units), its drift (world units per second) and the
+        /// border width (cells); `w` unused.
+        pub shape: Vec4,
+    }
 }
-pub use gpu_layout::TerrainParams;
+pub use gpu_layout::{FogOfWarParams, TerrainParams};
 
 impl TerrainParams {
     /// Constructs [`TerrainParams`] directly from the declarative [`TerrainTheme`] and map grid dimensions.
@@ -132,6 +157,26 @@ pub struct TerrainExtension {
     /// Discrete 2D tactical overlay texture read via `textureLoad`.
     #[texture(109, sample_type = "float", filterable = false)]
     pub overlay: Handle<Image>,
+    /// The fog of war's look, read only under [`OVERLAY_FLAG_FOG_OF_WAR`].
+    #[uniform(110)]
+    pub fog_of_war: FogOfWarParams,
+    /// The fog field: one `R8Unorm` level per map cell, sampled bilinearly, read only under
+    /// [`OVERLAY_FLAG_FOG_OF_WAR`].
+    #[texture(111)]
+    #[sampler(112)]
+    pub fog_field: Handle<Image>,
+}
+
+impl FogOfWarParams {
+    /// The look of a terrain no fog is applied to (the editor, the sandbox, the headless check):
+    /// every state drawn as visible ground. The shader reads it only under
+    /// [`OVERLAY_FLAG_FOG_OF_WAR`], which such a terrain never sets.
+    pub const CLEAR: Self = Self {
+        fogged: Vec4::new(1.0, 1.0, 0.0, 0.0),
+        unexplored: Vec4::new(1.0, 1.0, 0.0, 0.0),
+        haze_color: Vec4::ZERO,
+        shape: Vec4::new(1.0, 0.0, 1.0, 0.0),
+    };
 }
 
 impl MaterialExtension for TerrainExtension {

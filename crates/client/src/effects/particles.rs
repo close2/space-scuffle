@@ -73,6 +73,9 @@ pub struct ParticlePool {
     ground: Vec<f32>,
     /// Clip window of each particle.
     clip: Vec<LineClip>,
+    /// Whether each particle's clip window is its effect's cut at the viewer's sight (fog plan
+    /// Amendment 1): its card is then also cut where its picture falls on the ground.
+    fog_clip: Vec<bool>,
     /// Frontal sector each particle is drawn within, if its effect has one (B-257).
     sector: Vec<Option<Sector>>,
     /// Landings of the last step, for the runtime to spawn.
@@ -98,6 +101,8 @@ pub struct ParticleView {
     pub seed: u32,
     /// Clip window along the event line.
     pub clip: LineClip,
+    /// Whether [`Self::clip`] is the effect's cut at the viewer's sight (fog plan Amendment 1).
+    pub fog_clip: bool,
     /// Frontal sector it is drawn within, if its effect has one (B-257).
     pub sector: Option<Sector>,
 }
@@ -117,6 +122,8 @@ pub struct Burst {
     pub seed: u32,
     /// Clip window of its particles.
     pub clip: LineClip,
+    /// Whether [`Self::clip`] is the effect's cut at the viewer's sight (fog plan Amendment 1).
+    pub fog_clip: bool,
     /// The frontal sector's opening its particles are thrown into (B-257): their places on a
     /// disc or ring shape and the azimuths of their directions are spread over it; `None`
     /// spreads both over the whole turn.
@@ -148,6 +155,7 @@ impl ParticlePool {
             seed: Vec::with_capacity(capacity),
             ground: Vec::with_capacity(capacity),
             clip: Vec::with_capacity(capacity),
+            fog_clip: Vec::with_capacity(capacity),
             sector: Vec::with_capacity(capacity),
             landings: Vec::with_capacity(LANDING_CAPACITY),
             capacity,
@@ -208,6 +216,7 @@ impl ParticlePool {
             self.seed.push(hash3(burst.seed, index, 8));
             self.ground.push(burst.origin.y + offset.y);
             self.clip.push(burst.clip);
+            self.fog_clip.push(burst.fog_clip);
             self.sector.push(burst.sector);
         }
         u32::try_from(count).unwrap_or(u32::MAX)
@@ -269,6 +278,7 @@ impl ParticlePool {
         self.seed.clear();
         self.ground.clear();
         self.clip.clear();
+        self.fog_clip.clear();
         self.sector.clear();
         self.landings.clear();
     }
@@ -284,6 +294,7 @@ impl ParticlePool {
         self.seed.swap_remove(index);
         self.ground.swap_remove(index);
         self.clip.swap_remove(index);
+        self.fog_clip.swap_remove(index);
         self.sector.swap_remove(index);
     }
 
@@ -297,6 +308,7 @@ impl ParticlePool {
             emitter: self.emitter[index],
             seed: self.seed[index],
             clip: self.clip[index],
+            fog_clip: self.fog_clip[index],
             sector: self.sector[index],
         })
     }
@@ -346,6 +358,7 @@ mod tests {
             count,
             seed: 7,
             clip: [0.0; 4],
+            fog_clip: false,
             opening: None,
             sector: None,
         }
