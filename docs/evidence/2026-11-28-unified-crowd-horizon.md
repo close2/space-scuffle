@@ -849,3 +849,107 @@ the 1-min load at 9.2–10.4 on 16 cores): `64x64, 0` 3,092; `64x64, 100` 701; `
 **B-272's development rate, for the final check (orchestrator ruling, plan §14.17):** 2 give-up scenes of 3,358
 XD `corner` `w=3; r=1` scenes. That is 0.596 per 1,000, 95 % Clopper–Pearson [0.072, 2.150]. In HZ-B2 and HZ-C2 the
 `corner` give-ups row is judged as H ≤ S, with H's rate not above 2.150 per 1,000 scenes.
+
+### 10.14 `WP22` (tree `80e87ce2`; plan §15.1 items 1, 2, 5, 7; §15.3)
+
+Scratch: `~/scratch/horizon-fix/wp22/`. Binaries built from `80e87ce2` (`scripts/build.sh`; the scratch scene filter
+`wf` and classifier `b274` were copied into `crates/sim_core/examples/` only for the build). Assets: Stage A′'s H set
+(the catalog is unchanged). Only development and XD seeds were played; none of HZ-B2, HZ-C2, HZ-A, HZ-H, HC, HF or HE.
+
+**Identity with Stage A′'s H (`scripts/cmp.sh`).**
+- Differ, all in `enemy-press`: development 3 scenes (179, 220, 252); XD 7,000,001–7,010,000: 17 scenes.
+- Byte-identical: the other 13 harness families and the mirror; the 14 `--permute 7` files (0 non-identical of 14,000);
+  the matrix (1,464 runs; 0 expectation failures on the seeds of record, 4 over all seeds, as before); both clashes;
+  XD `stutter`, `deep-queue`, `corner`; the 3,358 XD `corner` `w=3; r=1` scenes.
+- `--aggregate` (S = `WP20`'s S, H = Stage A′, `WP22`): 83 of 83 verdicts identical to H; the H and `WP22` columns
+  differ only in `enemy-press` M1's interval ([0.1884, 0.3376] → [0.1881, 0.3356]), M1 idle (24.87 → 24.90) and M3
+  (2.379 → 2.378).
+
+**Rows.** As plan §15.3's table: every §14 row passes as registered or under its ruling, none newly fails.
+`enemy-press` development: completions 252, give-ups 3,186, deadlocks 32,792 → 32,800, reversals 3,748 → 3,729,
+answers 513, scenes above 0.3: 4 (59, 146, 472, 874), worst 0.529; seeds 311 / 632 / 929 / 372: 0.251 / 0.040 / 0.189
+/ 0.049. XD: completions 2,347 → 2,346, give-ups 29,274 → 29,300, deadlocks 324,598 → 324,633, reversals 33,703 →
+33,685, answers 5,257, worst 0.59824, above 0.3: 47.
+
+**Tests.** Unit tests of the split (seven, `sim_core` lib, 507 pass); goldens 4 / 4 on native debug and release and
+`wasm32-wasip1` debug and release (`wasmtime`); `wasm32-unknown-unknown` check green; release: `horizon_wp21_tests`,
+`unified_crowd_horizon_tests`, `contact_solver_tests`, `horizon_pocket_tests`, `push_priority_tests`,
+`solver_pipeline_tests`, `stutter_step_tests`, `crowd_edge_tests`, `movement_contact_tests`,
+`horizon_battle_checks_tests` green; `WP18`'s guards 4 / 4 (446.2 s); `cargo gate quick` green.
+
+**C-0** (`Ir(300) − Ir(0)`, M per tick, Stage A′ → `WP22`; P with §10.11's Q): `64x64, 0` 2.100 → 2.100 (2,693.4);
+`64x64, 100` 9.008 → 9.012 (627.7); `64x64, 400` 82.698 → 82.977 (70.4); `128x128, 400` 38.190 → 38.190 (168.6);
+`256x256, 0` 33.360 → 33.360 (169.6); `showcase_canyon, 400` 118.540 → 118.867 (**55.5**); `67 casters, 400` 58.211 →
+58.307 (97.0); `hangar, 200` 16.632 → 16.655 (347.8); `spawner, 200` 17.759 → 17.787 (318.0); `razed, 100` 15.939 →
+15.951 (354.7); `salvo, 80+160` 19.714 → 19.753 (286.4). Every row ≥ 55.
+
+**Release throughput, native** (median of 3; 1-min load 28 → 10 from another user): `64x64, 0` 3,062; `64x64, 100`
+687; `64x64, 400` 71; `128x128, 400` 168; `256x256, 0` 185; `showcase_canyon, 400` 53; `67 casters, 400` 95;
+`hangar, 200` 345; `spawner, 200` 324; `razed, 100` 373; `salvo, 80+160` 288. Every row ≥ 25.
+
+**B-274 (`surround-moving` give-ups, development 1–1,000, Horizon).**
+- Who gives up: all 1,177 give-ups (828 scenes) are `NoProgress` of the walking target (spawn 0, its queued `Move`
+  corners round the circle), none an attacker's. A second give-up in a scene typically follows the first by 251 ticks:
+  the next leg stalls in the same cage.
+- Test (`scripts/b274.rs`, scratch): at every tick of the 250-tick window before a give-up, can the walker's body
+  (radius P) reach, without overlapping an attacker (radius r), a point 1 world unit closer to the goal of the leg it
+  gave up? (Grid BFS, h = min(P, r) / 4, in an 8 × 8 box; the attackers held fixed at that tick, since enemies never
+  push.)
+- Longest run of ticks with such a path: 0 in 760; 1–25 in 250; 26–125 in 99; 126–249 in 38; the whole 250 in 30.
+- Classes: (i) never, or never for a second: 1,010 give-ups in 718 scenes. (ii) open for more than a second: 167 in
+  163 scenes (137 partly, 30 in 29 scenes throughout).
+- The whole-window cases walk 4–23 world units in the window (median 14.6). The walker ends between 0.1 units nearer and 9.9
+  units farther from its goal. Seed 25 (`k=11; cap=10; P=0.75; r=0.375; R=0.125`; walker 0.078 wu/tick, attackers 0.125) circles its goal
+  (24, 32) at 3–5 units from tick 145 to 394. At every sample the attacker nearest it stands at 1.13–1.16 (its band
+  is 1.25) on the goal side. Its step toward the goal closes on that enemy and is refused, so it slides round; the
+  attackers re-engage on the side it walks to. The static path exists at every tick, but the moving attackers keep
+  closing it.
+- **Verdict: (ii) is found.** It is the orchestrator's decision under §15.1 item 5.
+
+Sample: every give-up of the first 30 scenes with one (41 units, seeds 1–37). "In band": other attackers within
+P + r + R. "Free region": cells the walker can reach at the give-up tick. "Path toward goal open": ticks of the 250
+in which the walker had a free path 1 world unit closer.
+
+| seed | tick | k | cap | in band | widest gap ° | free region at give-up (cells) | path toward goal open (ticks of 250) | longest open run | walked (wu) | goal dist start→end | class |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| 1 | 367 | 27 | 6 | 5 | 95 | 1 | 5 | 3 | 1.2 | 3.08→3.17 | i |
+| 1 | 618 | 27 | 6 | 5 | 95 | 1 | 0 | 0 | 0.0 | 6.95→6.95 | i |
+| 2 | 364 | 16 | 6 | 6 | 77 | 4 | 0 | 0 | 6.1 | 2.78→5.66 | i |
+| 2 | 615 | 16 | 6 | 6 | 77 | 4 | 0 | 0 | 0.0 | 7.86→7.86 | i |
+| 3 | 403 | 11 | 5 | 4 | 120 | 13 | 34 | 12 | 6.0 | 3.16→5.71 | i |
+| 5 | 418 | 10 | 5 | 5 | 77 | 4 | 6 | 4 | 1.7 | 3.89→4.00 | i |
+| 6 | 329 | 14 | 6 | 5 | 95 | 3 | 11 | 6 | 2.2 | 4.73→6.44 | i |
+| 6 | 580 | 14 | 6 | 5 | 95 | 3 | 0 | 0 | 0.0 | 9.49→9.49 | i |
+| 7 | 444 | 15 | 8 | 6 | 86 | 7 | 0 | 0 | 0.1 | 3.93→3.88 | i |
+| 8 | 490 | 18 | 6 | 5 | 98 | 19 | 0 | 0 | 0.0 | 6.79→6.79 | i |
+| 10 | 527 | 21 | 4 | 3 | 151 | 6 | 0 | 0 | 0.2 | 4.40→4.33 | i |
+| 10 | 778 | 21 | 4 | 4 | 115 | 2 | 0 | 0 | 0.2 | 9.02→8.98 | i |
+| 11 | 372 | 15 | 5 | 4 | 128 | 1 | 0 | 0 | 5.8 | 1.83→6.29 | i |
+| 12 | 474 | 25 | 5 | 4 | 116 | 8 | 0 | 0 | 0.0 | 3.43→3.41 | i |
+| 12 | 725 | 25 | 5 | 4 | 116 | 8 | 0 | 0 | 0.0 | 6.95→6.95 | i |
+| 13 | 360 | 27 | 7 | 5 | 109 | 1 | 0 | 0 | 0.0 | 5.41→5.41 | i |
+| 14 | 312 | 20 | 5 | 5 | 79 | 4 | 0 | 0 | 1.9 | 3.07→3.73 | i |
+| 14 | 563 | 20 | 5 | 5 | 79 | 4 | 0 | 0 | 0.0 | 7.19→7.19 | i |
+| 16 | 317 | 27 | 5 | 4 | 118 | 1 | 0 | 0 | 6.6 | 2.82→8.08 | i |
+| 16 | 568 | 27 | 5 | 4 | 118 | 1 | 0 | 0 | 0.0 | 10.19→10.19 | i |
+| 17 | 471 | 29 | 9 | 8 | 76 | 8 | 5 | 5 | 1.5 | 4.95→5.24 | i |
+| 18 | 453 | 27 | 10 | 8 | 61 | 40 | 0 | 0 | 0.0 | 4.80→4.80 | i |
+| 19 | 397 | 23 | 4 | 4 | 115 | 1 | 0 | 0 | 0.2 | 5.16→5.07 | i |
+| 20 | 422 | 25 | 5 | 4 | 112 | 8 | 0 | 0 | 0.2 | 4.44→4.42 | i |
+| 21 | 379 | 30 | 8 | 6 | 78 | 2 | 1 | 1 | 3.3 | 3.01→4.46 | i |
+| 21 | 630 | 30 | 8 | 6 | 78 | 2 | 0 | 0 | 0.0 | 7.50→7.50 | i |
+| 22 | 349 | 20 | 4 | 4 | 121 | 5 | 0 | 0 | 0.0 | 4.00→3.99 | i |
+| 24 | 505 | 24 | 7 | 5 | 100 | 2 | 0 | 0 | 0.1 | 3.77→3.75 | i |
+| 25 | 394 | 11 | 10 | 3 | 236 | 255566 | 250 | 250 | 15.8 | 3.23→3.78 | ii-whole |
+| 28 | 403 | 30 | 8 | 6 | 86 | 23 | 0 | 0 | 3.6 | 4.22→6.00 | i |
+| 28 | 654 | 30 | 8 | 6 | 86 | 23 | 0 | 0 | 0.0 | 8.30→8.30 | i |
+| 29 | 342 | 25 | 5 | 5 | 83 | 1 | 14 | 14 | 4.3 | 3.67→6.13 | i |
+| 29 | 593 | 25 | 5 | 5 | 83 | 1 | 0 | 0 | 0.0 | 9.59→9.59 | i |
+| 30 | 321 | 27 | 9 | 8 | 71 | 9 | 0 | 0 | 0.1 | 3.16→3.13 | i |
+| 31 | 365 | 30 | 8 | 6 | 84 | 25 | 0 | 0 | 2.4 | 4.19→4.95 | i |
+| 32 | 454 | 17 | 9 | 7 | 73 | 28 | 82 | 82 | 5.5 | 5.75→7.45 | ii-part |
+| 33 | 382 | 20 | 7 | 6 | 80 | 16 | 1 | 1 | 5.3 | 2.92→5.39 | i |
+| 34 | 402 | 17 | 4 | 3 | 143 | 5 | 0 | 0 | 0.1 | 5.70→5.68 | i |
+| 35 | 474 | 29 | 9 | 4 | 215 | 137479 | 250 | 250 | 22.1 | 3.49→4.17 | ii-whole |
+| 35 | 725 | 29 | 9 | 3 | 223 | 122913 | 236 | 236 | 21.3 | 2.26→7.43 | ii-part |
+| 37 | 362 | 27 | 7 | 6 | 96 | 33 | 0 | 0 | 2.5 | 2.74→3.74 | i |
