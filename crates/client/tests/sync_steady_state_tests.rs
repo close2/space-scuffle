@@ -994,6 +994,77 @@ fn selected_structure_keeps_card_queue_and_feed_buffers_on_every_tick() {
     assert_eq!(shown, 6, "the base's three rally reticles and three lines");
 }
 
+/// B-249 (plan `2026-12-02-small-fixes-round` N-4): a selected worker walking two queued moves
+/// draws its order path from the pool, which was filled before the window, and neither the pool,
+/// the view's list nor any other retained buffer grows or moves while the worker walks it.
+#[test]
+fn a_selected_units_order_path_keeps_its_pool_and_list() {
+    let mut harness = skirmish();
+    settle(&mut harness, true);
+    let worker = local_workers(&harness)[0];
+    let home = harness.simulated_position(worker);
+    let first = harness.open_ground(home, 14.0);
+    let second = harness.open_ground(first, 14.0);
+    let unit = harness
+        .world_mut()
+        .entities
+        .get_mut(&worker)
+        .expect("the worker lives");
+    unit.issue_order(
+        sim_types::UnitOrder::Move {
+            target: battle_harness::sim_position(first),
+        },
+        false,
+    )
+    .expect("a move is admitted");
+    unit.issue_order(
+        sim_types::UnitOrder::Move {
+            target: battle_harness::sim_position(second),
+        },
+        true,
+    )
+    .expect("a queued move is admitted");
+    harness.select(worker);
+    harness.resume();
+    run_ticks(&mut harness, 4);
+    let shown = |harness: &mut Harness| {
+        let world = harness.app.world_mut();
+        world
+            .query::<(
+                &client::battle_input::order_path_marker::OrderPathMarker,
+                &Visibility,
+            )>()
+            .iter(world)
+            .filter(|(_, visibility)| **visibility != Visibility::Hidden)
+            .count()
+    };
+    assert_eq!(shown(&mut harness), 4, "two reticles and two lines");
+    let entities = census(&harness);
+    let buffers = retained_buffers(harness.app.world());
+    assert!(
+        buffers
+            .iter()
+            .any(|(name, _, capacity)| *name == "hud.view.order_paths" && *capacity >= 2),
+        "the view's list is listed"
+    );
+    let goal = harness.world().current_tick + WARM_TICKS;
+    while harness.world().current_tick < goal {
+        harness.step(1);
+        assert_eq!(
+            harness.world().entities[&worker].order_queue.len(),
+            2,
+            "the worker is still on its first leg"
+        );
+    }
+    assert_eq!(shown(&mut harness), 4, "still drawn");
+    assert_eq!(census(&harness), entities, "entities spawned or despawned");
+    assert_eq!(
+        moved(&buffers, &retained_buffers(harness.app.world())),
+        Vec::new(),
+        "retained buffers that moved or grew"
+    );
+}
+
 /// Places a completed extractor that hides its harvesters, of the local player, over the gas
 /// node nearest the first worker, and orders that worker to gather from it through the battle's
 /// command queue; returns the worker.

@@ -655,6 +655,10 @@ pub fn build_minimap_marks(mut frame: ResMut<'_, MinimapFrame>, inputs: MarkInpu
             .model
             .as_deref()
             .map_or(&[], |model| model.view.rallies.as_slice()),
+        order_paths: inputs
+            .model
+            .as_deref()
+            .map_or(&[], |model| model.view.order_paths.as_slice()),
         alerts: inputs.alerts.as_deref(),
         tick: key.tick,
     };
