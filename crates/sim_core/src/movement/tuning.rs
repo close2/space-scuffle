@@ -357,11 +357,37 @@ pub(crate) const FRONTIER_POCKET_DEFICIT_DEN: i32 = 2;
 pub(crate) const FRONTIER_REVERSE_VEL_DIV: SimScalar = SimScalar::from_raw(4 << 32);
 /// Divisor (`8_192`) converting Q10 `side_pref * signum(turn)` into `±0.125` world-unit score bias.
 pub(crate) const FRONTIER_SIDE_PREF_DIV: SimScalar = SimScalar::from_raw(8_192 << 32);
+/// Largest score bonus (`1 / 8` world units) the lateral side preference can give a frontier
+/// candidate: [`HORIZON_SIDE_MAX`] (`1_024`) over [`FRONTIER_SIDE_PREF_DIV`] (`8_192`). The
+/// spillover search subtracts it from a spillover target's distance term to bound the target's
+/// best score from below before evaluating its ring. The arc, pocket, terrain and reversal terms
+/// are never negative, and a spillover target is never the current target, so it earns no
+/// [`FRONTIER_STICKINESS_BONUS`]. The bound does not subtract [`FRONTIER_KEPT_SLOT_BONUS`], which
+/// a spillover target holding the unit's kept slot could also earn (plan
+/// `2026-11-28-unified-crowd-horizon` §15.3 records this; the value is unchanged).
+pub(crate) const FRONTIER_SPILL_SIDE_BONUS_MAX: SimScalar = ratio(HORIZON_SIDE_MAX as i64, 8_192);
 
 /// Default C-3' adaptive crowd iteration ceiling under `Horizon` when `crowd_iterations == iterations`.
 pub(crate) const SOLVER_HORIZON_CROWD_ITERATIONS: u16 = 96;
 /// C-3' crowd iteration ceiling when a large (`>= 64`) crowd is already pinched against walls.
 pub(crate) const SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS: u16 = 22;
+/// Fewest bodies (`64`) in a solve for the C-3' crowd extension to treat it as possibly
+/// terrain-pinched. The pinch cap and its stricter plateau test exist for cost (Amendment 6): each
+/// extension iteration is a pass over every pair of the crowd, so only a large crowd makes the
+/// extension's iterations expensive; a smaller crowd runs to its own convergence.
+pub(crate) const SOLVER_PINCH_MIN_BODIES: usize = 64;
+/// Fewest bodies (`4`) a wall or structure must hold (`held_by_terrain`) for a large crowd to
+/// count as pinched: one or two bodies brushing a wall do not stop a crowd's pressure, while a
+/// crowd that bears on terrain at several contacts can only press them harder, not relax.
+pub(crate) const SOLVER_PINCH_MIN_WALL_HELD: usize = 4;
+/// Iterations (`1`) a terrain-pinched crowd may run without dropping its summed excess by
+/// [`SOLVER_PINCHED_EXCESS_DROP_DIV`]'s share before the extension stops: a crowd the terrain
+/// holds does not resume converging, and each further iteration costs a pass over the crowd.
+pub(crate) const SOLVER_PINCHED_FLAT_ITERATIONS: u8 = 1;
+/// Iterations (`4`) an unpinched crowd may run without a new lowest summed excess before the
+/// extension stops: in the averaged Jacobi pass a push takes several iterations to travel
+/// through a crowd several bodies deep, so the excess can stall briefly before it falls again.
+pub(crate) const SOLVER_CROWD_FLAT_ITERATIONS: u8 = 4;
 /// Initial Jacobi iterations applying perpendicular lateral lane-parting impulses.
 pub(crate) const SOLVER_LATERAL_PARTING_ITERATIONS: u16 = 6;
 /// Heavy-vs-light friendly push shares (`8` vs `92` parts of `100`).

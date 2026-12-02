@@ -374,8 +374,14 @@ pub(crate) struct ContactSolver {
     pub walks: Vec<Walk>,
     /// `Horizon` only: enemy pairs of the current list with `E-2`'s frozen gap shares.
     enemy_pairs: Vec<horizon_primitives::EnemyPair>,
-    /// `Horizon` only: whether each body ended up short of more than half its latest correction
-    /// (refused by terrain, an enemy limit or its band: `D-H7l`), so `A-2` hands its share over.
+    /// `Horizon` only: whether each body ended up short of more than half its latest correction,
+    /// whatever refused it (terrain, an enemy limit or its band: `D-H7l`). Read only by `A-2`'s
+    /// share transfer, which asks whether a yielder actually yielded.
+    held: Vec<bool>,
+    /// `Horizon` only: whether a wall or structure refused each body's latest correction (the
+    /// terrain probe's own answer, before the enemy limit and the band are applied). Read by the
+    /// rules about geometry a body cannot leave: the crowd pinch test, the near-wall reversal
+    /// bound and the wall-clipped reversal skip (plan `2026-11-28-unified-crowd-horizon` §15.1).
     held_by_terrain: Vec<bool>,
     /// `Horizon` only: enemy-pair contribution to each body's current application step.
     enemy_sums: Vec<SimVec2>,

@@ -109,9 +109,11 @@ fn clamped_extra_reach(longest: i128) -> SimScalar {
 }
 
 impl ContactSolver {
-    /// Resets per-solve `Horizon` terrain-hold, pin, and extra-reach buffers.
+    /// Resets per-solve `Horizon` hold, terrain-hold, pin, and extra-reach buffers.
     pub(super) fn start_horizon(&mut self) {
         self.list_extra = SimScalar::ZERO;
+        self.held.clear();
+        self.held.resize(self.bodies.len(), false);
         self.held_by_terrain.clear();
         self.held_by_terrain.resize(self.bodies.len(), false);
         self.pinned.clear();
@@ -426,7 +428,9 @@ impl ContactSolver {
     }
 
     /// Applies one body's planned step through `terrain`, updating `held_by_terrain` (set when
-    /// the body ended up short of more than half its step, `D-H7l`) and `pinned`.
+    /// the terrain probe refused more than half the step), `held` (set when the body ended up
+    /// short of more than half its step, whatever refused it: `D-H7l`) and `pinned`. Returns
+    /// whether the body moved or any of its flags changed.
     fn move_body(
         &mut self,
         slot: usize,
@@ -455,6 +459,7 @@ impl ContactSolver {
             }
         };
         let mut moved = false;
+        let by_terrain = refused_by_terrain(from, attempted, next);
         let ring = self.rings.get(slot).copied().flatten();
         let centres = ring.map(|ring| {
             let walk = self.walks.get(ring.target as usize).copied();
@@ -499,10 +504,12 @@ impl ContactSolver {
         // actually taken rather than to the probe's answer. A-2 exists so that a body that
         // cannot move does not take the separation; judged on the probe alone, a step the probe
         // slid but an enemy limit or a band then refused left the body where it was and
-        // unflagged, and its partner kept pushing into it every iteration.
-        let refused = refused_by_terrain(from, attempted, Some(body.position));
-        if refused != self.held_by_terrain[slot] {
-            self.held_by_terrain[slot] = refused;
+        // unflagged, and its partner kept pushing into it every iteration. Only A-2 reads
+        // `held`; the wall rules read `held_by_terrain`, the probe's answer (§15.1).
+        let held = refused_by_terrain(from, attempted, Some(body.position));
+        if held != self.held[slot] || by_terrain != self.held_by_terrain[slot] {
+            self.held[slot] = held;
+            self.held_by_terrain[slot] = by_terrain;
             last.moves = last.moves.wrapping_add(1);
             moved = true;
         }
@@ -941,6 +948,56 @@ pub(super) fn enemy_weights(
     Ok((weight_a, one.saturating_sub(weight_a)))
 }
 
+/// Test support for plan `2026-11-28-unified-crowd-horizon` §15.1 item 1: each reader of
+/// `held` or `held_by_terrain` is run on the four combinations of the two flags, so a test fails
+/// if the reader reads the other vector.
+#[cfg(test)]
+pub(super) mod flag_readers {
+    use super::ContactSolver;
+    use std::fmt::Debug;
+
+    /// Runs `reader` on four solvers built by `setup` whose bodies `slots` carry, in order:
+    /// neither flag, `held` only, `held_by_terrain` only, and both. Every other body carries
+    /// neither.
+    pub(in crate::movement::solver) fn outcomes<T>(
+        slots: &[usize],
+        setup: impl Fn() -> ContactSolver,
+        mut reader: impl FnMut(&mut ContactSolver) -> T,
+    ) -> [T; 4] {
+        [(false, false), (true, false), (false, true), (true, true)].map(|(held, terrain)| {
+            let mut solver = setup();
+            let n = solver.bodies.len();
+            solver.held = vec![false; n];
+            solver.held_by_terrain = vec![false; n];
+            for &slot in slots {
+                solver.held[slot] = held;
+                solver.held_by_terrain[slot] = terrain;
+            }
+            reader(&mut solver)
+        })
+    }
+
+    /// Asserts that the outcomes of [`outcomes`] depend on `held_by_terrain` and not on `held`.
+    pub(in crate::movement::solver) fn assert_reads_terrain<T: PartialEq + Debug>(o: &[T; 4]) {
+        assert_eq!(o[1], o[0], "`held` alone must not change the outcome");
+        assert_eq!(o[3], o[2], "`held` must not change a terrain-held outcome");
+        assert_ne!(o[2], o[0], "`held_by_terrain` must change the outcome");
+    }
+
+    /// Asserts that the outcomes of [`outcomes`] depend on `held` and not on `held_by_terrain`.
+    pub(in crate::movement::solver) fn assert_reads_held<T: PartialEq + Debug>(o: &[T; 4]) {
+        assert_eq!(
+            o[2], o[0],
+            "`held_by_terrain` alone must not change the outcome"
+        );
+        assert_eq!(
+            o[3], o[1],
+            "`held_by_terrain` must not change a held outcome"
+        );
+        assert_ne!(o[1], o[0], "`held` must change the outcome");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1247,6 +1304,102 @@ mod tests {
             in_band(solver.bodies[1].position, centre, ring),
             "restored inside weapon band: {:?}",
             solver.bodies[1].position
+        );
+    }
+
+    /// Runs `move_body` on a mover at `(10, 10)` beside a holding enemy at `(14, 10)` and returns
+    /// `(held, held_by_terrain, position)` after one planned `step` through `terrain`, with an
+    /// optional weapon band round the enemy and `E-2` limits.
+    fn judge_held(
+        step: SimVec2,
+        mut terrain: impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+        ring: Option<Ring>,
+        limits: Vec<Limit>,
+    ) -> (bool, bool, SimVec2) {
+        let (from, enemy) = (pt(10, 1, 10, 1), pt(14, 1, 10, 1));
+        let mut solver = ContactSolver {
+            bodies: vec![
+                make_body((1, 0), (false, true), (from, from), s(1, 2)),
+                make_body((2, 1), (true, false), (enemy, enemy), s(1, 2)),
+            ],
+            steps: vec![BodyStep::default(); 2],
+            planned: vec![Some(Ok(step)), None],
+            rings: vec![ring, None],
+            centres: vec![enemy, enemy],
+            limits,
+            held: vec![false; 2],
+            held_by_terrain: vec![false; 2],
+            pinned: vec![false; 2],
+            wanted: vec![SimVec2::ZERO; 2],
+            ..ContactSolver::default()
+        };
+        let mut faults = Vec::new();
+        solver.move_body(0, &mut terrain, &mut |f| faults.push(f));
+        assert!(faults.is_empty(), "{faults:?}");
+        (
+            solver.held[0],
+            solver.held_by_terrain[0],
+            solver.bodies[0].position,
+        )
+    }
+
+    /// Plan §15.1 items 1 and 7 (N6): `move_body` sets `held` (`D-H7l`) whenever the body ends
+    /// short of half its step, whatever refused it, and `held_by_terrain` only when the terrain
+    /// probe itself refused more than half of it.
+    #[test]
+    fn move_body_judges_held_by_the_position_taken_and_terrain_by_the_probe() {
+        let from = pt(10, 1, 10, 1);
+        let east = pt(1, 2, 0, 1);
+        let open = |_: &SolverBody, to: SimVec2| Ok(Some(to));
+
+        // A wall: the probe leaves the body where it is.
+        let wall = judge_held(east, |_, _| Ok(Some(from)), None, Vec::new());
+        assert_eq!(wall, (true, true, from), "refused by a wall");
+
+        // `E-2`'s enemy limit: the probe slides the step (more than half of it survives) toward
+        // the enemy, the limit allows no closing, so the body stays where it was.
+        let limit = Limit {
+            a: 0,
+            b: 1,
+            toward_b: SimVec2::X_AXIS,
+            allow_a: SimScalar::ZERO,
+            allow_b: SimScalar::ZERO,
+        };
+        let slide = |_: &SolverBody, _: SimVec2| Ok(Some(pt(104, 10, 101, 10)));
+        let limited = judge_held(east, slide, None, vec![limit]);
+        assert_eq!(limited, (true, false, from), "refused by an enemy limit");
+
+        // The weapon band: the body is at its band's outer edge and the step would leave it.
+        let ring = Ring {
+            target: 1,
+            min: SimScalar::ZERO,
+            max: s(4, 1),
+        };
+        let banded = judge_held(-east, open, Some(ring), Vec::new());
+        assert_eq!(banded, (true, false, from), "refused by its band");
+
+        // Exactly half the step taken is not held, and neither is any longer share.
+        let half = |_: &SolverBody, _: SimVec2| Ok(Some(pt(41, 4, 10, 1)));
+        assert_eq!(
+            judge_held(east, half, None, Vec::new()),
+            (false, false, pt(41, 4, 10, 1)),
+            "half the step taken"
+        );
+        let most = |_: &SolverBody, _: SimVec2| Ok(Some(pt(103, 10, 10, 1)));
+        assert_eq!(
+            judge_held(east, most, None, Vec::new()),
+            (false, false, pt(103, 10, 10, 1)),
+            "three fifths of the step taken"
+        );
+        let whole = judge_held(east, open, None, Vec::new());
+        assert_eq!(whole, (false, false, pt(21, 2, 10, 1)), "the whole step");
+
+        // Just short of half the step is held, by the probe and so by the position taken.
+        let short = |_: &SolverBody, _: SimVec2| Ok(Some(pt(1_024, 100, 10, 1)));
+        assert_eq!(
+            judge_held(east, short, None, Vec::new()),
+            (true, true, pt(1_024, 100, 10, 1)),
+            "a quarter of a world unit less 0.01 is short of half"
         );
     }
 }
