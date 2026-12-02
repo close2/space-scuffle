@@ -1,0 +1,844 @@
+//! Fog of war in the world view on a real GPU: three ground states and soft borders (plan
+//! `2026-12-02-fog-of-war-presentation` WP1, F-1, F-2 and the render half of F-4; B-279).
+//!
+//! # Responsibility
+//! Proves the terrain's fog-of-war shading all the way to pixels, on the real `terrain.wgsl` and
+//! `fog_of_war.wgsl`, the shipped skirmish and its shipped textures. The production client plays
+//! the skirmish in a real window. Its child picks a patch of flat open ground near the middle of
+//! the map, frames it with the clock stopped, and shoots the same view as the patch passes
+//! through the viewer's three states:
+//! - `fogged`: as the battle starts. The simulation starts every cell of a melee map fogged
+//!   (`SimWorld::new` calls `set_all_fogged`: a melee player knows the terrain), and nothing of
+//!   the player's sees the middle of the map.
+//! - `unexplored`: the same ground marked never seen in the view the HUD holds, before the fog
+//!   copies it. No cell of the shipped skirmish is ever unexplored, so this stages the state the
+//!   presentation must still draw; the simulation is not touched.
+//! - `visible`: a local scout three cells beside the patch sees it. Its sight ends a few cells to
+//!   the other side, so a visible-to-fogged border crosses the patch's row in the same frame.
+//! - `nofog`: the same frame with `OVERLAY_FLAG_FOG_OF_WAR` cleared, which is how the sandbox,
+//!   the editor and the headless check draw every cell (none of them sets the flag; that half of
+//!   the claim is `battle_fog_tests.rs`'s `only_the_player_profile_shades_the_fog_of_war`).
+//!
+//! The parent measures the mean linear luminance of the patch's window pixels in each shot and
+//! asserts F-1: visible is at least [`VISIBLE_OVER_FOGGED`] times fogged, fogged at least
+//! [`FOGGED_OVER_UNEXPLORED`] times unexplored, and unexplored at most [`UNEXPLORED_SHARE`] of
+//! visible; and every pixel of the visible patch is within one level of 255 of the `nofog`
+//! patch. For F-2 it divides each pixel along the border's row in `visible` by the same pixel of
+//! `nofog`, which cancels the ground's texture, and asserts that the ratio climbs from the
+//! fogged plateau to the visible one over at least [`MIN_EDGE_CELLS`] of a cell. The child
+//! projects each sample of the row from a world point, so distances are in cells.
+//!
+//! Then the clock runs [`STEADY_TICKS`] ticks and the child reads the upload's evidence (F-4,
+//! render half): the field was written in place on new views, into the one texture Bevy created
+//! for it.
+//!
+//! # How it fits
+//! The child re-executes this test binary through `support/gpu_run.rs` (charter §7), as
+//! `attack_snapshot_gpu_tests.rs` does: radv locally under the GPU lock, lavapipe on CI.
+//!
+//! # Invariants verified
+//! - Every shot is taken with the clock stopped, after the camera's look height held still, and
+//!   after the fog copied a view written after the staging, in which every cell of the patch
+//!   holds the shot's state.
+//! - Setting `SPACE_SCUFFLE_FOG_OF_WAR_KEEP` to a directory makes the parent copy the shots there,
+//!   for review; it changes nothing the test asserts.
+
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/gpu_run.rs"]
+mod gpu_run;
+
+use std::path::{Path, PathBuf};
+
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use client::battle_hud::model::HudModel;
+use client::battle_pipeline::session::BattleSession;
+use client::battle_pipeline::BattleSet;
+use client::fog_of_war::upload::FogUploadEvidence;
+use client::runtime_battle::SKIRMISH_SCENARIO;
+use client::terrain::{TerrainParamsState, OVERLAY_FLAG_FOG_OF_WAR};
+use client::{ClientMode, LabState, RtsCamera};
+use serde::{Deserialize, Serialize};
+use sim_map::CellFlags;
+use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, VisibilityState};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Environment variable naming the directory the child writes to.
+const CHILD_OUT_VAR: &str = "SPACE_SCUFFLE_FOG_OF_WAR_CHILD_OUT";
+/// Environment variable naming a directory the parent copies the shots to, for review.
+const KEEP_VAR: &str = "SPACE_SCUFFLE_FOG_OF_WAR_KEEP";
+/// Name of the libtest entry the parent launches.
+const CHILD_TEST: &str = "fog_of_war_child";
+/// Frame cap that makes the media policy strict. The GPU run's own deadline ends a stuck child.
+const CHILD_FRAME_LIMIT: u64 = 100_000;
+/// File the child writes its [`FogReport`] to.
+const REPORT_FILE: &str = "fog_of_war.ron";
+/// The viewer: the scenario's first participant.
+const LOCAL_PLAYER: PlayerId = PlayerId(0);
+
+/// Camera distance, in world units, that frames the patch and its border from close by.
+const CAMERA_DISTANCE: f32 = 16.0;
+/// Rendered frames between a change and its capture.
+const SETTLE_FRAMES: u32 = 4;
+/// Frames the camera's look height must hold still before a shot.
+const STILL_CAMERA_FRAMES: u32 = 3;
+/// Half the side of the measured patch round the chosen cell's centre, world units.
+const PATCH_HALF: f32 = 0.45;
+/// Cells each way from the chosen cell that must share its state, kind and level.
+const PATCH_REACH: i32 = 2;
+/// The first scout stands this many cells along +x of the chosen cell.
+const SCOUT_OFFSET: i32 = 3;
+/// Cells along −x of the chosen cell that must be open ground of its kind and level, so that
+/// the scout's sight edge on that side lies on flat, open ground.
+const ROW_REACH: i32 = 9;
+/// Ticks the clock runs after the shots, to watch the upload in steady state.
+const STEADY_TICKS: u32 = 25;
+/// Points sampled per cell along the border row.
+const BORDER_SAMPLES_PER_CELL: u32 = 40;
+/// Cells either side of the border the row samples.
+const BORDER_REACH_CELLS: f32 = 1.5;
+
+/// F-1: smallest ratio of visible to fogged mean linear luminance.
+const VISIBLE_OVER_FOGGED: f64 = 1.8;
+/// F-1: smallest ratio of fogged to unexplored mean linear luminance.
+const FOGGED_OVER_UNEXPLORED: f64 = 3.0;
+/// F-1: largest share of the visible patch's mean linear luminance unexplored ground keeps.
+const UNEXPLORED_SHARE: f64 = 0.10;
+/// F-2: the shortest distance, in cells, over which the border's ratio climbs from 5 % to 95 %
+/// of the way between the fogged and the visible plateaus.
+const MIN_EDGE_CELLS: f64 = 0.5;
+
+/// The shots, in order.
+const SHOTS: [&str; 4] = ["fogged", "unexplored", "visible", "nofog"];
+
+/// What the child saw.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct FogReport {
+    /// The measured patch in physical window pixels: `[left, top, right, bottom]`, right and
+    /// bottom exclusive.
+    patch: [u32; 4],
+    /// The chosen cell.
+    cell: [u32; 2],
+    /// For each shot of [`SHOTS`], whether every cell of the patch held the shot's state.
+    states_held: Vec<bool>,
+    /// The first fogged cell of the patch's row beyond the scout's sight, toward −x, and whether
+    /// the two cells on each side of the border hold one state.
+    border_cell: [u32; 2],
+    /// Whether the two cells each side of the border held fogged and visible.
+    border_held: bool,
+    /// The border's row, sampled toward +x: `(cells from the border, window x, window y)`.
+    border: Vec<(f32, u32, u32)>,
+    /// The field's uploads before and after the running ticks.
+    uploads: (u64, u64),
+    /// Field textures written in the whole run.
+    textures: u64,
+    /// Ticks published during the running window.
+    ticked: u32,
+}
+
+/// Runs the child on the virtual GPU and returns its report and directory.
+fn run_child(what: &str) -> TestResult<(FogReport, tempfile::TempDir)> {
+    let directory = tempfile::tempdir()?;
+    let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
+    command.args(["--ignored", "--exact", "--nocapture", CHILD_TEST]);
+    command.env(CHILD_OUT_VAR, directory.path());
+    command.allow_for_hex_tiling_driver_defect();
+    command.assert_passes_validation(what);
+    let report = ron::from_str(&std::fs::read_to_string(
+        directory.path().join(REPORT_FILE),
+    )?)?;
+    if let Some(keep) = std::env::var_os(KEEP_VAR) {
+        std::fs::create_dir_all(&keep)?;
+        for entry in std::fs::read_dir(directory.path())? {
+            let entry = entry?;
+            std::fs::copy(entry.path(), Path::new(&keep).join(entry.file_name()))?;
+        }
+    }
+    Ok((report, directory))
+}
+
+/// F-1, F-2 and F-4's render half: unexplored, fogged and visible ground differ in the world view
+/// by the fog's levels, visible ground is drawn as without fog, a border is soft, and the field is
+/// written in place.
+#[test]
+fn fog_of_war_shades_the_world_view_on_the_real_shader() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let (report, directory) = run_child("fog of war")?;
+    assert_eq!(report.states_held, vec![true; SHOTS.len()], "{report:?}");
+    let shot = |name: &str| -> TestResult<image::RgbImage> {
+        Ok(image::open(directory.path().join(format!("{name}.png")))?.to_rgb8())
+    };
+    let [fogged, unexplored, visible, nofog] = [
+        shot(SHOTS[0])?,
+        shot(SHOTS[1])?,
+        shot(SHOTS[2])?,
+        shot(SHOTS[3])?,
+    ];
+    let driver = gpu_run::selected_driver().driver.name();
+    assert_three_states(&report, [&fogged, &unexplored, &visible], driver);
+    let largest = largest_difference(&visible, &nofog, report.patch);
+    eprintln!("visible against no fog: largest channel difference {largest} levels");
+    assert!(
+        largest <= 1,
+        "visible ground differs from ground without fog by {largest} levels"
+    );
+    assert_soft_border(&report, &visible, &nofog);
+    eprintln!(
+        "uploads {:?} over {} ticks, {} field texture(s)",
+        report.uploads, report.ticked, report.textures
+    );
+    assert!(report.ticked > 0, "premise: the clock ran: {report:?}");
+    assert!(
+        report.uploads.1 > report.uploads.0,
+        "the field was not written while the clock ran: {report:?}"
+    );
+    assert_eq!(
+        report.textures, 1,
+        "the field was written into more than the one texture Bevy created"
+    );
+    Ok(())
+}
+
+/// F-1: the three states' mean linear luminance over the patch.
+fn assert_three_states(
+    report: &FogReport,
+    [fogged, unexplored, visible]: [&image::RgbImage; 3],
+    driver: &str,
+) {
+    let pixels = patch_pixels(report.patch, visible);
+    assert!(pixels > 100, "the patch is on screen: {report:?}");
+    let [lum_fogged, lum_unexplored, lum_visible] = [
+        mean_luminance(fogged, report.patch),
+        mean_luminance(unexplored, report.patch),
+        mean_luminance(visible, report.patch),
+    ];
+    eprintln!(
+        "driver {driver}: patch {:?} of {pixels} pixels round cell {:?}; mean linear luminance \
+         unexplored {lum_unexplored:.4}, fogged {lum_fogged:.4}, visible {lum_visible:.4}; \
+         visible/fogged {:.2}, fogged/unexplored {:.2}, unexplored/visible {:.3}",
+        report.patch,
+        report.cell,
+        lum_visible / lum_fogged,
+        lum_fogged / lum_unexplored,
+        lum_unexplored / lum_visible,
+    );
+    assert!(
+        lum_visible >= VISIBLE_OVER_FOGGED * lum_fogged,
+        "visible {lum_visible:.4} is not at least {VISIBLE_OVER_FOGGED} x fogged {lum_fogged:.4}"
+    );
+    assert!(
+        lum_fogged >= FOGGED_OVER_UNEXPLORED * lum_unexplored,
+        "fogged {lum_fogged:.4} is not at least {FOGGED_OVER_UNEXPLORED} x unexplored \
+         {lum_unexplored:.4}"
+    );
+    assert!(
+        lum_unexplored <= UNEXPLORED_SHARE * lum_visible,
+        "unexplored {lum_unexplored:.4} is more than {UNEXPLORED_SHARE} of visible \
+         {lum_visible:.4}"
+    );
+}
+
+/// F-2: along the border's row, the ratio of `visible` to `nofog` climbs from the fogged plateau
+/// to the visible one over at least [`MIN_EDGE_CELLS`].
+fn assert_soft_border(report: &FogReport, visible: &image::RgbImage, nofog: &image::RgbImage) {
+    assert!(
+        report.border_held,
+        "premise: a fogged-to-visible border: {report:?}"
+    );
+    assert!(
+        report.border.len() > 20,
+        "premise: the row is sampled: {report:?}"
+    );
+    let ratios: Vec<(f64, f64)> = report
+        .border
+        .iter()
+        .map(|&(along, x, y)| {
+            let lit = luminance(nofog.get_pixel(x, y).0).max(1e-4);
+            (f64::from(along), luminance(visible.get_pixel(x, y).0) / lit)
+        })
+        .collect();
+    let plateau = |range: std::ops::RangeInclusive<f64>| {
+        let mut values: Vec<f64> = ratios
+            .iter()
+            .filter(|(along, _)| range.contains(along))
+            .map(|(_, ratio)| *ratio)
+            .collect();
+        values.sort_by(f64::total_cmp);
+        values[values.len() / 2]
+    };
+    let low = plateau(-f64::from(BORDER_REACH_CELLS)..=-1.0);
+    let high = plateau(1.0..=f64::from(BORDER_REACH_CELLS));
+    assert!(
+        high >= VISIBLE_OVER_FOGGED * low,
+        "premise: the row crosses from fogged ({low:.3}) to visible ({high:.3})"
+    );
+    let normalised = |ratio: f64| (ratio - low) / (high - low);
+    let starts = ratios
+        .iter()
+        .find(|(_, ratio)| normalised(*ratio) > 0.05)
+        .map(|(along, _)| *along)
+        .expect("the ratio leaves the fogged plateau");
+    let ends = ratios
+        .iter()
+        .find(|(_, ratio)| normalised(*ratio) >= 0.95)
+        .map(|(along, _)| *along)
+        .expect("the ratio reaches the visible plateau");
+    let width = ends - starts;
+    eprintln!(
+        "border: fogged plateau {low:.3}, visible plateau {high:.3}; the ratio climbs from 5 % \
+         at {starts:+.3} to 95 % at {ends:+.3} cells, over {width:.3} cells"
+    );
+    assert!(
+        width >= MIN_EDGE_CELLS,
+        "the border climbs over {width:.3} cells, less than {MIN_EDGE_CELLS}"
+    );
+}
+
+/// The largest difference of one channel between `a` and `b` over `patch`, in levels.
+fn largest_difference(a: &image::RgbImage, b: &image::RgbImage, patch: [u32; 4]) -> u8 {
+    let [left, top, right, bottom] = clamp_patch(patch, a);
+    let mut largest = 0;
+    for y in top..bottom {
+        for x in left..right {
+            let (p, q) = (a.get_pixel(x, y).0, b.get_pixel(x, y).0);
+            for channel in 0..3 {
+                largest = largest.max(p[channel].abs_diff(q[channel]));
+            }
+        }
+    }
+    largest
+}
+
+/// `patch` cut to the image's bounds.
+fn clamp_patch(patch: [u32; 4], image: &image::RgbImage) -> [u32; 4] {
+    let [left, top, right, bottom] = patch;
+    [
+        left.min(image.width()),
+        top.min(image.height()),
+        right.min(image.width()),
+        bottom.min(image.height()),
+    ]
+}
+
+/// Pixels of `patch` inside `image`.
+fn patch_pixels(patch: [u32; 4], image: &image::RgbImage) -> usize {
+    let [left, top, right, bottom] = clamp_patch(patch, image);
+    ((right - left) * (bottom - top)) as usize
+}
+
+/// One sRGB level in `[0, 255]` as linear light in `[0, 1]`.
+fn linear(level: u8) -> f64 {
+    let c = f64::from(level) / 255.0;
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Linear luminance (Rec. 709) of one sRGB pixel.
+fn luminance(pixel: [u8; 3]) -> f64 {
+    0.2126 * linear(pixel[0]) + 0.7152 * linear(pixel[1]) + 0.0722 * linear(pixel[2])
+}
+
+/// Mean linear luminance over `patch`.
+fn mean_luminance(image: &image::RgbImage, patch: [u32; 4]) -> f64 {
+    let [left, top, right, bottom] = clamp_patch(patch, image);
+    let mut sum = 0.0;
+    for y in top..bottom {
+        for x in left..right {
+            sum += luminance(image.get_pixel(x, y).0);
+        }
+    }
+    sum / patch_pixels(patch, image).max(1) as f64
+}
+
+// ---------------------------------------------------------------------------------------------
+// The child
+// ---------------------------------------------------------------------------------------------
+
+/// What the child is waiting for.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Phase {
+    /// The battle has not committed or published its second tick.
+    #[default]
+    Boot,
+    /// The clock runs until a tick after `since` is published and every cell of the patch holds
+    /// the state of shot `shot`, so the fog has copied a view written after the staging.
+    Waiting { shot: usize, since: u32 },
+    /// The clock is stopped; the camera's look height has held for `still` frames.
+    Framing {
+        shot: usize,
+        still: u32,
+        height: f32,
+    },
+    /// Shot `shot` is staged; `frames` rendered since.
+    Settling { shot: usize, frames: u32 },
+    /// Shot `shot` was requested and is being written.
+    Capturing { shot: usize },
+    /// The clock runs from tick `since` until tick `until`, to watch the upload.
+    Running { since: u32, until: u32 },
+    /// Everything is written.
+    Done,
+}
+
+/// The state every cell of the patch holds in shot `shot`.
+const fn shot_state(shot: usize) -> VisibilityState {
+    match shot {
+        0 => VisibilityState::Fogged,
+        1 => VisibilityState::Unexplored,
+        _ => VisibilityState::Visible,
+    }
+}
+
+/// Finds the border the scout's sight draws on the patch's row toward −x, and samples the row
+/// across it into `report`: the first cell that is not visible must be fogged, and the two
+/// cells on each side of the border must hold one state.
+fn record_border(
+    report: &mut FogReport,
+    model: &HudModel,
+    world: &sim_core::SimWorld,
+    camera: (&Camera, &GlobalTransform),
+    (cx, cy): (u32, u32),
+) {
+    let row = i64::from(cy);
+    let state = |x: i64| state_of(model, x, row);
+    let Some(first) = (0..=i64::from(cx))
+        .rev()
+        .find(|x| state(*x) != Some(VisibilityState::Visible))
+    else {
+        return;
+    };
+    report.border_cell = [first as u32, cy];
+    report.border_held = [first, first - 1]
+        .into_iter()
+        .all(|x| state(x) == Some(VisibilityState::Fogged))
+        && [first + 1, first + 2]
+            .into_iter()
+            .all(|x| state(x) == Some(VisibilityState::Visible));
+    let boundary = first as f32 + 1.0;
+    let samples = (2.0 * BORDER_REACH_CELLS * BORDER_SAMPLES_PER_CELL as f32) as u32;
+    report.border = (0..=samples)
+        .map(|step| {
+            let along = -BORDER_REACH_CELLS + step as f32 / BORDER_SAMPLES_PER_CELL as f32;
+            let at = Vec2::new(boundary + along, cy as f32 + 0.5);
+            let pixel = to_window(camera, Vec3::new(at.x, ground_at(world, at), at.y));
+            (along, pixel.x as u32, pixel.y as u32)
+        })
+        .collect();
+}
+
+/// The child's staging.
+#[derive(Resource, Default)]
+struct Staging {
+    directory: PathBuf,
+    phase: Phase,
+    /// The chosen cell.
+    cell: Option<(u32, u32)>,
+    /// Whether the view the HUD holds marks the patch unexplored (see [`stage_unexplored`]).
+    unexplored: bool,
+    report: FogReport,
+}
+
+/// The latest tick the session published, or 0 before the first.
+fn published_tick(session: &BattleSession) -> u32 {
+    session.published().map_or(0, |published| published.tick)
+}
+
+/// A map position as the simulation's fixed point.
+fn sim_at(point: Vec2) -> SimVec2 {
+    SimVec2::new(SimScalar::from_num(point.x), SimScalar::from_num(point.y))
+}
+
+/// The centre of cell `(x, y)` on the map plane.
+fn centre(cell: (u32, u32)) -> Vec2 {
+    Vec2::new(cell.0 as f32 + 0.5, cell.1 as f32 + 0.5)
+}
+
+/// The viewer's state of cell `(x, y)` in `model`'s view, `None` off the map.
+fn state_of(model: &HudModel, x: i64, y: i64) -> Option<VisibilityState> {
+    let width = i64::from(model.view.map_width);
+    let height = i64::from(model.view.map_height);
+    if x < 0 || y < 0 || x >= width || y >= height {
+        return None;
+    }
+    model
+        .view
+        .visibility
+        .get(usize::try_from(y * width + x).ok()?)
+        .copied()
+}
+
+/// Whether every cell within [`PATCH_REACH`] of `cell` holds `state`.
+fn patch_holds(model: &HudModel, cell: (u32, u32), state: VisibilityState) -> bool {
+    (-PATCH_REACH..=PATCH_REACH).all(|dy| {
+        (-PATCH_REACH..=PATCH_REACH).all(|dx| {
+            state_of(
+                model,
+                i64::from(cell.0) + i64::from(dx),
+                i64::from(cell.1) + i64::from(dy),
+            ) == Some(state)
+        })
+    })
+}
+
+/// Whether cell `(x, y)` is open ground with nothing on it, of `like`'s level and kind if given.
+fn open_cell(
+    map: &sim_map::GameMap,
+    x: i64,
+    y: i64,
+    like: Option<&sim_map::grid::MapCell>,
+) -> bool {
+    let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
+        return false;
+    };
+    map.cell(x, y).is_ok_and(|cell| {
+        cell.flags.contains(CellFlags::GROUND_PATHABLE)
+            && !cell
+                .flags
+                .intersects(CellFlags::OCCUPIED_BY_STRUCTURE | CellFlags::UNPASSABLE_CLIFF)
+            && cell.ramp.is_none()
+            && cell.occupying_resource.is_none()
+            && like.is_none_or(|like| {
+                cell.cliff_level == like.cliff_level && cell.terrain_kind == like.terrain_kind
+            })
+    })
+}
+
+/// The cell nearest the middle of the two start positions whose surroundings are open, flat
+/// ground of one kind that the viewer remembers and does not see, with room on its row for the
+/// scout and for the border its sight draws.
+fn choose_cell(world: &sim_core::SimWorld, model: &HudModel, lab: &LabState) -> (u32, u32) {
+    let mut starts = lab.battle_start_positions.values();
+    let (a, b) = (
+        starts.next().expect("the skirmish has a start position"),
+        starts.next().expect("the skirmish has two start positions"),
+    );
+    let middle = Vec2::new(
+        f32::midpoint(a.x.to_f32(), b.x.to_f32()),
+        f32::midpoint(a.y.to_f32(), b.y.to_f32()),
+    );
+    let map = &world.map;
+    let reach = i64::from(PATCH_REACH);
+    let fits = |cx: i64, cy: i64| {
+        let (Ok(x), Ok(y)) = (u32::try_from(cx), u32::try_from(cy)) else {
+            return false;
+        };
+        let Ok(like) = map.cell(x, y) else {
+            return false;
+        };
+        let row = (-i64::from(ROW_REACH)..=i64::from(SCOUT_OFFSET) + reach)
+            .all(|dx| open_cell(map, cx + dx, cy, Some(like)));
+        let square = (-reach..=reach).all(|dy| {
+            (-reach..=reach).all(|dx| {
+                open_cell(map, cx + dx, cy + dy, Some(like))
+                    && state_of(model, cx + dx, cy + dy) == Some(VisibilityState::Fogged)
+            })
+        });
+        row && square
+    };
+    let (mx, my) = (i64::from(middle.x as i32), i64::from(middle.y as i32));
+    let limit = i64::from(map.width().max(map.height()));
+    for radius in 0..limit {
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx.abs().max(dy.abs()) == radius && fits(mx + dx, my + dy) {
+                    return ((mx + dx) as u32, (my + dy) as u32);
+                }
+            }
+        }
+    }
+    panic!("no open, fogged ground on the skirmish map");
+}
+
+/// The window pixel of world point `point`.
+fn to_window(camera: (&Camera, &GlobalTransform), point: Vec3) -> Vec2 {
+    let (camera, transform) = camera;
+    let rectangle = camera
+        .physical_viewport_rect()
+        .expect("the camera renders through a viewport");
+    let size = rectangle.size().as_vec2();
+    let clip_from_world = camera.clip_from_view() * transform.compute_matrix().inverse();
+    let ndc = clip_from_world.project_point3(point);
+    rectangle.min.as_vec2() + Vec2::new(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * size
+}
+
+/// The window rectangle inscribed in the projected ground square of half side `half` round
+/// `at`: every pixel in it shows the square.
+fn patch(camera: (&Camera, &GlobalTransform), at: Vec3, half: f32) -> [u32; 4] {
+    let corners = [(-half, -half), (half, -half), (-half, half), (half, half)]
+        .map(|(dx, dz)| to_window(camera, at + Vec3::new(dx, 0.0, dz)));
+    let mut xs = corners.map(|corner| corner.x);
+    xs.sort_by(f32::total_cmp);
+    let mut ys = corners.map(|corner| corner.y);
+    ys.sort_by(f32::total_cmp);
+    [
+        xs[1].ceil() as u32,
+        ys[1].ceil() as u32,
+        xs[2].floor() as u32,
+        ys[2].floor() as u32,
+    ]
+}
+
+/// The ground height at `at`, world units.
+fn ground_at(world: &sim_core::SimWorld, at: Vec2) -> f32 {
+    world.map.terrain_altitude_scalar(sim_at(at)).to_f32()
+}
+
+/// While staged, marks every cell within [`PATCH_REACH`] + 1 of the chosen cell unexplored in
+/// the view the HUD holds, before the fog copies it.
+///
+/// The simulation starts every cell of a melee map fogged (`SimWorld::new` calls
+/// `set_all_fogged`: a melee player knows the terrain), so no cell of the shipped skirmish is
+/// ever unexplored; this stages the state the presentation must still draw. It writes only the
+/// HUD's copy of the view, never the simulation.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a Bevy system with one declared parameter per dependency"
+)]
+fn stage_unexplored(staging: Res<'_, Staging>, mut model: ResMut<'_, HudModel>) {
+    let (true, Some((cx, cy))) = (staging.unexplored, staging.cell) else {
+        return;
+    };
+    let width = i64::from(model.view.map_width);
+    let reach = i64::from(PATCH_REACH) + 1;
+    for dy in -reach..=reach {
+        for dx in -reach..=reach {
+            let (x, y) = (i64::from(cx) + dx, i64::from(cy) + dy);
+            let index = usize::try_from(y * width + x).expect("the patch is on the map");
+            if model.view.visibility[index] != VisibilityState::Unexplored {
+                model.view.visibility[index] = VisibilityState::Unexplored;
+            }
+        }
+    }
+}
+
+/// Advances the child by one frame.
+#[allow(
+    clippy::needless_pass_by_value,
+    clippy::too_many_arguments,
+    reason = "a Bevy system with one declared parameter per dependency"
+)]
+fn stage_shots(
+    mut commands: Commands<'_, '_>,
+    mut staging: ResMut<'_, Staging>,
+    session: Res<'_, BattleSession>,
+    mut lab: ResMut<'_, LabState>,
+    model: Res<'_, HudModel>,
+    evidence: Res<'_, FogUploadEvidence>,
+    mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
+    mut exit: EventWriter<'_, AppExit>,
+) {
+    if !session.is_ready() {
+        return;
+    }
+    let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
+        return;
+    };
+    let tick = published_tick(&session);
+    staging.phase = match staging.phase {
+        Phase::Boot if tick < 2 => Phase::Boot,
+        Phase::Boot => {
+            let world = session.world().expect("a ready session has a world");
+            let cell = choose_cell(world, &model, &lab);
+            staging.cell = Some(cell);
+            staging.report.cell = [cell.0, cell.1];
+            rts.target = centre(cell);
+            rts.distance = CAMERA_DISTANCE;
+            lab.battle_paused = true;
+            Phase::Waiting {
+                shot: 0,
+                since: tick,
+            }
+        }
+        Phase::Waiting { shot, since } => {
+            let cell = staging.cell.expect("staged");
+            if (shot == 0 || tick > since + 1) && patch_holds(&model, cell, shot_state(shot)) {
+                lab.battle_paused = true;
+                Phase::Framing {
+                    shot,
+                    still: 0,
+                    height: rts.look_at_y,
+                }
+            } else {
+                Phase::Waiting { shot, since }
+            }
+        }
+        Phase::Framing {
+            shot,
+            still,
+            height,
+        } if still < STILL_CAMERA_FRAMES => Phase::Framing {
+            shot,
+            still: if (rts.look_at_y - height).abs() < 1e-4 {
+                still + 1
+            } else {
+                0
+            },
+            height: rts.look_at_y,
+        },
+        Phase::Framing { shot, .. } => {
+            let cell = staging.cell.expect("staged");
+            let held = patch_holds(&model, cell, shot_state(shot));
+            staging.report.states_held.push(held);
+            let world = session.world().expect("a ready session has a world");
+            if shot == 0 {
+                let at = centre(cell);
+                let point = Vec3::new(at.x, ground_at(world, at), at.y);
+                staging.report.patch = patch((camera, camera_transform), point, PATCH_HALF);
+            }
+            if shot == 2 {
+                record_border(
+                    &mut staging.report,
+                    &model,
+                    world,
+                    (camera, camera_transform),
+                    cell,
+                );
+            }
+            Phase::Settling { shot, frames: 0 }
+        }
+        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES => Phase::Settling {
+            shot,
+            frames: frames + 1,
+        },
+        Phase::Settling { shot, .. } => {
+            capture(&mut commands, &staging.directory, shot);
+            Phase::Capturing { shot }
+        }
+        Phase::Capturing { shot } => Phase::Capturing { shot },
+        Phase::Running { since, until } if tick < until => Phase::Running { since, until },
+        Phase::Running { since, .. } => {
+            lab.battle_paused = true;
+            staging.report.uploads.1 = evidence.uploads();
+            staging.report.textures = evidence.textures();
+            staging.report.ticked = tick - since;
+            let text = ron::to_string(&staging.report).expect("plain data");
+            std::fs::write(staging.directory.join(REPORT_FILE), text)
+                .expect("the parent's directory is writable");
+            exit.send(AppExit::Success);
+            Phase::Done
+        }
+        Phase::Done => Phase::Done,
+    };
+}
+
+/// Spawns a local scout of the local workers' type at the centre of cell `(x, y)`.
+fn spawn_scout(world: &mut sim_core::SimWorld, x: u32, y: u32) -> EntityId {
+    let kind = world
+        .entities
+        .values()
+        .find(|unit| unit.owner == LOCAL_PLAYER && !unit.is_immobile)
+        .expect("a local unit")
+        .unit_type_id;
+    world
+        .spawn_unit(kind, LOCAL_PLAYER, sim_at(centre((x, y))))
+        .expect("open ground")
+}
+
+/// Requests shot `shot`; the observer writes it and stages the next.
+fn capture(commands: &mut Commands<'_, '_>, directory: &Path, shot: usize) {
+    let path = directory.join(format!("{}.png", SHOTS[shot]));
+    commands.spawn(Screenshot::primary_window()).observe(
+        move |trigger: Trigger<'_, ScreenshotCaptured>,
+              mut staging: ResMut<'_, Staging>,
+              mut session: ResMut<'_, BattleSession>,
+              mut lab: ResMut<'_, LabState>,
+              mut terrain: ResMut<'_, TerrainParamsState>,
+              evidence: Res<'_, FogUploadEvidence>| {
+            trigger
+                .event()
+                .0
+                .clone()
+                .try_into_dynamic()
+                .expect("a screenshot converts to an image")
+                .to_rgb8()
+                .save(&path)
+                .expect("a screenshot must be written");
+            let (x, y) = staging.cell.expect("staged");
+            let since = published_tick(&session);
+            staging.phase = match shot {
+                0 => {
+                    // The same ground, never explored: staged on the view the HUD holds. The
+                    // clock runs one tick so the fog copies a fresh view.
+                    staging.unexplored = true;
+                    lab.battle_paused = false;
+                    Phase::Waiting { shot: 1, since }
+                }
+                1 => {
+                    staging.unexplored = false;
+                    let world = session.world_mut().expect("a ready session has a world");
+                    spawn_scout(world, x + SCOUT_OFFSET as u32, y);
+                    lab.battle_paused = false;
+                    Phase::Waiting { shot: 2, since }
+                }
+                2 => {
+                    // The same frame as the sandbox draws it: no fog-of-war flag.
+                    assert_ne!(
+                        terrain.overlay_flags & OVERLAY_FLAG_FOG_OF_WAR,
+                        0,
+                        "premise"
+                    );
+                    terrain.overlay_flags &= !OVERLAY_FLAG_FOG_OF_WAR;
+                    // The same frame, clock stopped: the patch holds what it held for `visible`.
+                    let held = staging.report.states_held.last().copied().unwrap_or(false);
+                    staging.report.states_held.push(held);
+                    Phase::Settling { shot: 3, frames: 0 }
+                }
+                _ => {
+                    terrain.overlay_flags |= OVERLAY_FLAG_FOG_OF_WAR;
+                    staging.report.uploads.0 = evidence.uploads();
+                    lab.battle_paused = false;
+                    Phase::Running {
+                        since,
+                        until: since + STEADY_TICKS,
+                    }
+                }
+            };
+        },
+    );
+}
+
+/// The child of [`fog_of_war_shades_the_world_view_on_the_real_shader`].
+#[test]
+#[ignore = "launched by the test above on a virtual display"]
+fn fog_of_war_child() {
+    let directory = std::env::var_os(CHILD_OUT_VAR).expect("the parent names a directory");
+    let mut app = client::build_graphical_app_off_main_thread(
+        ClientMode::Skirmish,
+        Some(CHILD_FRAME_LIMIT),
+        SKIRMISH_SCENARIO.as_ref(),
+    )
+    .expect("the shipped assets must start the client");
+    app.insert_resource(Staging {
+        directory: Path::new(&directory).to_path_buf(),
+        ..Staging::default()
+    })
+    .add_systems(
+        Update,
+        (
+            stage_unexplored
+                .after(client::battle_hud::model::refresh_hud_model)
+                .before(client::battle_hud::fog::refresh_battle_fog)
+                .in_set(BattleSet::PreparePresentation),
+            stage_shots.in_set(BattleSet::Present),
+        ),
+    );
+    assert!(client::render_compatibility::run_render_app(&mut app).is_success());
+}
