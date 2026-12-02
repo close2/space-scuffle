@@ -310,3 +310,27 @@ unexplored 0.023 of visible, border 0.75 cell, 0 levels from the `nofog` frame),
 window (F-4), the valgrind running live child rebuilding the field (F-4), and the `battle_fog_tests` profile test.
 Red on the base `b63bfdb0`: `~/scratch/fog-of-war/wp1/red/` (the GPU test measured 0.3968 for all three states;
 the CPU tests do not compile without the new types). Evidence shots: `~/scratch/fog-of-war/wp1/`.
+
+## Amendment 1 (orchestrator, 2026-12-02) — the effect fog cut is judged on the ground behind the fragment
+
+WP1's darker fogged ground exposed a pre-existing leak: a camera-facing effect card (sprite, ribbon, particle) cut at the viewer's sight is judged at the card fragment's own world position (`sprite.wgsl` `clip_fade(dot(in.world_xz, clip_axis), …)`), but the card stands above the ground, so its picture can cover a few pixels of an unseen cell beside it (`area_link_gpu_tests` `fungal_growth_flies_lands_and_afflicts`: 1 of 357 unseen samples changes by 9 levels during the impact flash). The sector cut already projects onto the ground (B-257); the fog cut does not. Change: a new instance flag `FLAG_FOG_CLIP` (`instances.rs`, `common.wgsl`), set only where `with_fog` selects the fog cut (the card, ribbon and particle sites in `effects/runtime.rs` and particles); under it the shader also evaluates the cut at the scene point behind the fragment, rebuilt from the depth prepass `sprite.wgsl` already reads, and keeps the smaller fade of the two. Line-clip windows without the flag (beams cut to their ends) are unchanged. Why: the fail-closed fog rule is about what appears over unseen ground on screen, not where a card's quad sits. Test: the existing `area_link_gpu_tests` claim (no unseen ground sample changes) is the red-first test; plus one unit or GPU check that a line-clip beam window without the flag renders as before. All effect GPU tests and the showcase must stay green.
+
+### As built: Amendment 1 (2026-12-02, branch `fog-wp1`)
+
+- **Cause, as measured.** `area_link_gpu_tests` `fungal_growth_flies_lands_and_afflicts` failed on WP1's tree
+  (1 of 357 unseen samples changed). It is not the fog: with the haze held still (`haze_speed: 0`) and with hard
+  borders (`edge_width: 0.01`) it failed the same way, and the sample's pixel is constant (86, 89, 90) on every
+  frame but 8 to 11, the impact, when it reaches (90, 98, 89). The `fungal_impact` flash card (camera-facing,
+  lift 0.15, 0.18 s) is cut at its fragment's own position; its picture falls a few pixels into the unseen
+  cell, and the same alpha-blended glow changes the darker fogged ground by more levels than the brighter
+  ground before WP1 (about 4 to 5 then, 9 now).
+- **Change.** `FLAG_FOG_CLIP` (32, `effects/instances.rs`, `effects/common.wgsl`) is set by
+  `effects::runtime::fog_clip_flag`, the same choice `with_fog` makes (no own window and a fog cut that cuts),
+  at the card site, at the ribbon site (when the ribbon takes the instance's fog cut) and on particles (a
+  `fog_clip` bit carried by `Burst` and the particle pool). `with_fog` and `areas.rs`'s window math are
+  unchanged. Under the flag `sprite.wgsl` rebuilds the scene point behind the pixel from the depth prepass
+  (`scene_point`, through `view.world_from_clip`) and keeps the smaller of the two `clip_fade`s; with nothing
+  behind the pixel (depth 0) the card's own cut stands. Decals lie on the ground already and are unchanged.
+- **Tests.** The `area_link_gpu_tests` claim is the red-first test (red on `e7a72537`, green after); the unit
+  test `only_a_selected_fog_cut_is_flagged_to_be_judged_on_the_ground` proves a line window (a beam cut to its
+  ends) carries no flag, with or without a fog cut, so it renders as before.
