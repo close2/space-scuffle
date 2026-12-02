@@ -17,6 +17,8 @@
 //! - [`compose_and_validate`] always runs a separate strict [`Validator`] pass, even though the
 //!   composer validates as well, so the [`ModuleInfo`] handed back is proof of that pass.
 //! - Probes inspect IR only. They never search source text, so comments cannot satisfy them.
+//! - A shipped module a shader imports by asset path (`#import "shaders/fog_of_war.wgsl"::...`)
+//!   is resolved from the shipped files, as the game's asset server loads it; it is never stubbed.
 
 #![allow(clippy::expect_used, clippy::panic)]
 
@@ -206,6 +208,40 @@ fn bevy_shader_library() -> &'static [Shader] {
     })
 }
 
+/// Every shipped shader, discovered once per process (see [`shipped_shaders`]).
+fn shipped_library() -> &'static [Shader] {
+    static SHIPPED: OnceLock<Vec<Shader>> = OnceLock::new();
+    SHIPPED.get_or_init(shipped_shaders)
+}
+
+/// What an import may name: Bevy's modules by their `#define_import_path`, and shipped modules
+/// by the asset path the game loads them by.
+fn import_library() -> HashMap<&'static ShaderImport, &'static Shader> {
+    bevy_shader_library()
+        .iter()
+        .filter(|shader| matches!(shader.import_path(), ShaderImport::Custom(_)))
+        .chain(
+            shipped_library()
+                .iter()
+                .filter(|shader| matches!(shader.import_path(), ShaderImport::AssetPath(_))),
+        )
+        .map(|shader| (shader.import_path(), shader))
+        .collect()
+}
+
+/// The asset paths of the shipped shaders some shipped shader imports: modules, validated as part
+/// of their importers, with no entry point of their own.
+pub fn shipped_module_paths() -> BTreeSet<String> {
+    shipped_library()
+        .iter()
+        .flat_map(Shader::imports)
+        .filter_map(|import| match import {
+            ShaderImport::AssetPath(path) => Some(path.clone()),
+            ShaderImport::Custom(_) => None,
+        })
+        .collect()
+}
+
 /// Registers `import` and everything it imports, in dependency order.
 ///
 /// Mirrors `ShaderCache::add_import_to_composer`. An import with no library entry is left for the
@@ -248,11 +284,7 @@ pub fn compose_and_validate(
     source: &str,
     variant: ShaderVariant,
 ) -> Result<ValidatedShader, String> {
-    let library: HashMap<&ShaderImport, &Shader> = bevy_shader_library()
-        .iter()
-        .filter(|shader| matches!(shader.import_path(), ShaderImport::Custom(_)))
-        .map(|shader| (shader.import_path(), shader))
-        .collect();
+    let library = import_library();
     let shader = Shader::from_wgsl(source.to_owned(), path.to_owned());
     let mut composer = Composer::default().with_capabilities(baseline_capabilities());
     for import in shader.imports() {
