@@ -956,57 +956,36 @@ pub(super) mod flag_readers {
     use super::ContactSolver;
     use std::fmt::Debug;
 
-    /// Runs `reader` on five solvers built by `setup` whose bodies `slots` carry, in order:
-    /// no flag, `held` only, `held_by_terrain` only, both, and `D-H7m`'s `backed` only. Every
-    /// other body carries none.
+    /// Runs `reader` on four solvers built by `setup` whose bodies `slots` carry, in order:
+    /// neither flag, `held` only, `held_by_terrain` only, and both. Every other body carries
+    /// neither.
     pub(in crate::movement::solver) fn outcomes<T>(
         slots: &[usize],
         setup: impl Fn() -> ContactSolver,
         mut reader: impl FnMut(&mut ContactSolver) -> T,
-    ) -> [T; 5] {
-        [
-            (false, false, false),
-            (true, false, false),
-            (false, true, false),
-            (true, true, false),
-            (false, false, true),
-        ]
-        .map(|(held, terrain, backed)| {
+    ) -> [T; 4] {
+        [(false, false), (true, false), (false, true), (true, true)].map(|(held, terrain)| {
             let mut solver = setup();
             let n = solver.bodies.len();
             solver.held = vec![false; n];
             solver.held_by_terrain = vec![false; n];
-            solver.horizon.backed = vec![false; n];
             for &slot in slots {
                 solver.held[slot] = held;
                 solver.held_by_terrain[slot] = terrain;
-                solver.horizon.backed[slot] = backed;
             }
             reader(&mut solver)
         })
     }
 
-    /// Asserts that the outcomes of [`outcomes`] depend on `held_by_terrain` and on neither
-    /// `held` nor `backed`.
-    pub(in crate::movement::solver) fn assert_reads_terrain<T: PartialEq + Debug>(o: &[T; 5]) {
+    /// Asserts that the outcomes of [`outcomes`] depend on `held_by_terrain` and not on `held`.
+    pub(in crate::movement::solver) fn assert_reads_terrain<T: PartialEq + Debug>(o: &[T; 4]) {
         assert_eq!(o[1], o[0], "`held` alone must not change the outcome");
         assert_eq!(o[3], o[2], "`held` must not change a terrain-held outcome");
         assert_ne!(o[2], o[0], "`held_by_terrain` must change the outcome");
-        assert_eq!(
-            o[4], o[0],
-            "`backed` must not change a wall reader's outcome"
-        );
-    }
-
-    /// Asserts that `D-H7m`'s `backed` changes the outcomes of [`outcomes`] exactly as `held`
-    /// does (`A-2` reads both).
-    pub(in crate::movement::solver) fn assert_reads_backed<T: PartialEq + Debug>(o: &[T; 5]) {
-        assert_ne!(o[4], o[0], "`backed` must change the outcome");
-        assert_eq!(o[4], o[1], "`backed` must act as `held` does");
     }
 
     /// Asserts that the outcomes of [`outcomes`] depend on `held` and not on `held_by_terrain`.
-    pub(in crate::movement::solver) fn assert_reads_held<T: PartialEq + Debug>(o: &[T; 5]) {
+    pub(in crate::movement::solver) fn assert_reads_held<T: PartialEq + Debug>(o: &[T; 4]) {
         assert_eq!(
             o[2], o[0],
             "`held_by_terrain` alone must not change the outcome"
