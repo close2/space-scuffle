@@ -1,0 +1,219 @@
+// assets/catalog/creep_rules.ron
+// Creep sources and decay (StarCraft II Patch 5.0.14, SC2GameData 5444e12f13; plan
+// docs/plans/2026-12-02-creep.md D-2, D-4, D-5; evidence docs/evidence/2026-12-02-creep.md).
+//
+// Each source is one CBehaviorCreepSource. Its masks are the `Place` layers of the footprints the
+// behaviour names, copied row for row: `area` is the layer's `Area` (x0, y0, x1, y1) in grid cells
+// from the source's anchor cell, x1 and y1 exclusive (a layer without `Area` has the CFootprint
+// default -1,-1,1,1, core Footprint:5-15); `o` is a creep cell and `.` none (the game's set
+// character, `o` or `c`, is written `o`); `rows[0]` is the row of lowest y, as placement_rules.ron
+// reads the game's rows (every mask here is symmetric top to bottom, so the reading changes
+// nothing). `build_mask` is the behaviour's `Build` (while the structure is being built),
+// `birth_mask` its `Birth` (when the source becomes active), `grown_mask` its `Grown` (the most
+// growth fills) and `start_mask` its `Start` (a source present when the match starts).
+//
+// Times are exact ticks at 25 per Faster second: t Normal seconds is t / 1.4 * 25, kept
+// fractional (6 decimals) and accumulated exactly. `period_ticks` is the behaviour's `Period`,
+// `delay_ticks` its `Delay`.
+//
+// Not in the game data (plan section 2.3, owner question Q0166, default (a)): how many cells a
+// source claims per period (`cells_per_period`) and how many a patch left without a source loses
+// per decay step (`cells_per_step`). Both are this project's defaults, one cell each; changing
+// them is a data change.
+(
+    sources: [
+        // makeCreep8x6: the Hatchery, Lair and Hive (liberty UnitData:8249, 8331, 8410;
+        // liberty BehaviorData:1061-1069, Period overridden by voidmulti BehaviorData:576).
+        (
+            name: "make_creep_8x6",
+            // Build: Footprint8x6CreepSourceBuild, liberty Footprint:1577-1594 (Place :1586-1593),
+            // 9 cells.
+            build_mask: Some((area: (-1, -1, 2, 2), rows: [
+                "ooo",
+                "ooo",
+                "ooo",
+            ])),
+            // Birth: Footprint8x6CreepSourceStart, liberty Footprint:1595-1640 (Place :1610-1623),
+            // 69 cells.
+            birth_mask: (area: (-4, -4, 5, 5), rows: [
+                "..ooooo..",
+                ".ooooooo.",
+                "ooooooooo",
+                "ooooooooo",
+                "ooooooooo",
+                "ooooooooo",
+                "ooooooooo",
+                ".ooooooo.",
+                "..ooooo..",
+            ]),
+            // Grown: Footprint8x6CreepSourceGrown, voidmulti Footprint:30-93 (Place :60-88; rows
+            // 0-24 replace liberty's, the two rows without index append), 525 cells.
+            grown_mask: (area: (-13, -13, 14, 14), rows: [
+                "...........ooooo...........",
+                ".........ooooooooo.........",
+                ".......ooooooooooooo.......",
+                "......ooooooooooooooo......",
+                ".....ooooooooooooooooo.....",
+                "....ooooooooooooooooooo....",
+                "...ooooooooooooooooooooo...",
+                "..ooooooooooooooooooooooo..",
+                "..ooooooooooooooooooooooo..",
+                ".ooooooooooooooooooooooooo.",
+                ".ooooooooooooooooooooooooo.",
+                "ooooooooooooooooooooooooooo",
+                "ooooooooooooooooooooooooooo",
+                "ooooooooooooooooooooooooooo",
+                "ooooooooooooooooooooooooooo",
+                "ooooooooooooooooooooooooooo",
+                ".ooooooooooooooooooooooooo.",
+                ".ooooooooooooooooooooooooo.",
+                "..ooooooooooooooooooooooo..",
+                "..ooooooooooooooooooooooo..",
+                "...ooooooooooooooooooooo...",
+                "....ooooooooooooooooooo....",
+                ".....ooooooooooooooooo.....",
+                "......ooooooooooooooo......",
+                ".......ooooooooooooo.......",
+                ".........ooooooooo.........",
+                "...........ooooo...........",
+            ]),
+            // Start: Footprint8x6CreepSourceGrown, the grown mask.
+            start_mask: (area: (-13, -13, 14, 14), rows: [
+                "...........ooooo...........",
+                ".........ooooooooo.........",
+                ".......ooooooooooooo.......",
+                "......ooooooooooooooo......",
+                ".....ooooooooooooooooo.....",
+                "....ooooooooooooooooooo....",
+                "...ooooooooooooooooooooo...",
+                "..ooooooooooooooooooooooo..",
+                "..ooooooooooooooooooooooo..",
+                ".ooooooooooooooooooooooooo.",
+                ".ooooooooooooooooooooooooo.",
+                "ooooooooooooooooooooooooooo",
+                "ooooooooooooooooooooooooooo",
+                "ooooooooooooooooooooooooooo",
+                "ooooooooooooooooooooooooooo",
+                "ooooooooooooooooooooooooooo",
+                ".ooooooooooooooooooooooooo.",
+                ".ooooooooooooooooooooooooo.",
+                "..ooooooooooooooooooooooo..",
+                "..ooooooooooooooooooooooo..",
+                "...ooooooooooooooooooooo...",
+                "....ooooooooooooooooooo....",
+                ".....ooooooooooooooooo.....",
+                "......ooooooooooooooo......",
+                ".......ooooooooooooo.......",
+                ".........ooooooooo.........",
+                "...........ooooo...........",
+            ]),
+            // Period 0.352 Normal s (voidmulti BehaviorData:576; liberty's 0.8332 is replaced); no
+            // Delay.
+            period_ticks: 6.285714, delay_ticks: 0.0, cells_per_period: 1),
+        // makeCreep4x4: the Creep Tumor, burrowed tumor and Queen's tumor (liberty UnitData:8538,
+        // 8592, 549; liberty BehaviorData:1053-1060, Period overridden by voidmulti
+        // BehaviorData:573).
+        // No shipped archetype names it until the Creep Tumor package (plan D-10).
+        (
+            name: "make_creep_4x4",
+            build_mask: None,
+            // Birth: Footprint4x4CreepSourceStart, liberty Footprint:1346-1373 (Place :1355-1362),
+            // 9 cells.
+            birth_mask: (area: (-1, -1, 2, 2), rows: [
+                "ooo",
+                "ooo",
+                "ooo",
+            ]),
+            // Grown: Footprint4x4CreepSourceGrown, liberty Footprint:1374-1455 (Place :1401-1426),
+            // 333 cells.
+            grown_mask: (area: (-10, -10, 11, 11), rows: [
+                "........ooooo........",
+                "......ooooooooo......",
+                "....ooooooooooooo....",
+                "...ooooooooooooooo...",
+                "..ooooooooooooooooo..",
+                "..ooooooooooooooooo..",
+                ".ooooooooooooooooooo.",
+                ".ooooooooooooooooooo.",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                ".ooooooooooooooooooo.",
+                ".ooooooooooooooooooo.",
+                "..ooooooooooooooooo..",
+                "..ooooooooooooooooo..",
+                "...ooooooooooooooo...",
+                "....ooooooooooooo....",
+                "......ooooooooo......",
+                "........ooooo........",
+            ]),
+            // Start: Footprint4x4CreepSourceGrown, the grown mask.
+            start_mask: (area: (-10, -10, 11, 11), rows: [
+                "........ooooo........",
+                "......ooooooooo......",
+                "....ooooooooooooo....",
+                "...ooooooooooooooo...",
+                "..ooooooooooooooooo..",
+                "..ooooooooooooooooo..",
+                ".ooooooooooooooooooo.",
+                ".ooooooooooooooooooo.",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                ".ooooooooooooooooooo.",
+                ".ooooooooooooooooooo.",
+                "..ooooooooooooooooo..",
+                "..ooooooooooooooooo..",
+                "...ooooooooooooooo...",
+                "....ooooooooooooo....",
+                "......ooooooooo......",
+                "........ooooo........",
+            ]),
+            // Period 0.63 Normal s (voidmulti BehaviorData:573); no Delay.
+            period_ticks: 11.25, delay_ticks: 0.0, cells_per_period: 1),
+        // makeCreep2x2Overlord: the Overlord's Generate Creep (liberty AbilData:3639-3645;
+        // liberty BehaviorData:1070-1080, Period and Delay overridden by voidmulti BehaviorData:
+        // 567-570). Its Start is the 2x2 start footprint, not the grown one.
+        (
+            name: "make_creep_2x2_overlord",
+            build_mask: None,
+            // Birth: Footprint2x2OverlordCreepSourceStart, liberty Footprint:1456-1476 (Place
+            // :1464-1470, no Area: the default -1,-1,1,1), 4 cells.
+            birth_mask: (area: (-1, -1, 1, 1), rows: [
+                "oo",
+                "oo",
+            ]),
+            // Grown: Footprint2x2OverlordCreepSourceGrown, liberty Footprint:1477-1514 (Place
+            // :1496-1513; the Check layer's rows differ and are not read), 69 cells.
+            grown_mask: (area: (-6, -6, 7, 7), rows: [
+                ".............",
+                ".............",
+                "....ooooo....",
+                "...ooooooo...",
+                "..ooooooooo..",
+                "..ooooooooo..",
+                "..ooooooooo..",
+                "..ooooooooo..",
+                "..ooooooooo..",
+                "...ooooooo...",
+                "....ooooo....",
+                ".............",
+                ".............",
+            ]),
+            // Start: Footprint2x2OverlordCreepSourceStart, the same 2x2 as Birth (liberty
+            // BehaviorData:1077).
+            start_mask: (area: (-1, -1, 1, 1), rows: [
+                "oo",
+                "oo",
+            ]),
+            // Period 0.63 Normal s and Delay 1.5 Normal s (voidmulti BehaviorData:568-569).
+            period_ticks: 11.25, delay_ticks: 26.785714, cells_per_period: 1),
+    ],
+    // CreepDecayTime 1.05 Normal s (core GameData.xml CGame default, plan S10, verify): one step
+    // every 18.75 ticks; one cell per step is the default of Q0166 (a).
+    decay: (step_ticks: 18.75, cells_per_step: 1),
+)

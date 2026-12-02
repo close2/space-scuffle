@@ -114,6 +114,14 @@ pub(crate) mod test_support {
             .expect("invariant: the shipped placement_rules.ron is valid"),
         );
         units
+            .set_creep_rules(
+                crate::catalog::CreepRules::from_ron_str(include_str!(
+                    "../../../assets/catalog/creep_rules.ron"
+                ))
+                .expect("invariant: the shipped creep_rules.ron is valid"),
+            )
+            .expect("invariant: the shipped archetypes name only shipped creep sources");
+        units
             .set_spell_catalog(
                 crate::catalog::SpellCatalog::from_ron_strs(
                     include_str!("../../../assets/catalog/statuses.ron"),
