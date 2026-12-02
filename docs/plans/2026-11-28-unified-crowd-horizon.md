@@ -3306,3 +3306,48 @@ Evidence §10.17 records: trees and commits; that no held-out set was played, tr
 tail histograms for O, O+M2 and OM split by `mixed` and passability; seed 228's per-iteration `backed` trace on
 O+M2 (one tick, showing no release); every moved scene, battle and clash with its rule; §17.6's verdict tables;
 the C-0 table, the bench and the goldens' first differing checkpoints.
+
+### 17.11 As built: `WP24` (2026-12-02, implementation agent)
+
+Branch `horizon-wp24` from `horizon-fix` `f7a22ad4` (worktree `~/scratch/horizon-wp24-wt`). Scratch:
+`~/scratch/horizon-fix/wp24/` (`scripts/` copied from `wp23/scripts/`, `out/M2/`, `logs/`, `tr/`; `out/O` and
+`out/OMd` link to `WP23`'s outputs; `tree-T` was the never-committed trace build, removed). Evidence §10.17. No
+held-out set was played, traced, replayed or read: development `gap` 1–1,000 and XD 7,000,001–7,100,000 only. HZ-C2
+was not played.
+
+- **Commits.** `1fd256e3` reverts `ae645ce2` (crates identical to `63c65494`; the integration test regains XD
+  7,071,755); `7123f8b4` `D-H7m′`: `ContactSolver::judge_backed` skips a body already backed, so `backed` only grows
+  within a solve (rustdoc states the latch, §17.1's mechanism and shock propagation; module `//!` and the field doc
+  updated); `5678e4a8` reverts both under **S-H22**: the crates are the kept tree's again (`40669c20`, `D-H7o` only;
+  `git diff f7a22ad4 5678e4a8 -- crates` is empty).
+- **Tests (§17.5), written before the latch.** `a_backed_body_stays_backed_for_the_rest_of_the_solve` (an idle front
+  at the wall `x = 2`, two touching idle friends, two walkers pressing in; `iterations` 2, `crowd_iterations`
+  2 … 24) was **red on `63c65494`**: body 1 (the friend touching the front) backed at cap 5 and released at cap 6, the
+  first directly built scene tried, not adjusted. `a_backed_body_with_no_ask_left_is_not_released` was red on
+  `63c65494`; `backed_is_cleared_at_the_start_of_each_solve` passed on `63c65494` (red on the kept tree, which has no
+  `backed`). Under the latch all three, `63c65494`'s tests and its five guards passed unchanged, as did
+  `horizon_wp23_tests` with 7,071,755. The tests left with the rule in `5678e4a8`.
+- **Trace (seed 228, tick 63, O+M2).** U13 is first backed at iteration 7 and stays backed through iteration 24
+  while its ask and count keep changing (ask 0.098 → 0.013); no release. Seed 228's T7 is 0.038 (H 0.069, OM 0.108).
+
+**§17.6 / §16.8 A (reproduced rows).**
+
+| Row | H | Bar | O (kept) | O+M2 (`D-H7m′`) | OM (info) | Verdict for O+M2 |
+|---|---:|---|---:|---:|---:|---|
+| XD `w=1` subset (9,860): scenes T7 > 0.15 | 29 (13 / 16) | ≤ 5 | 19 (13 / 6) | **0** (0 / 0) | 1 (1 / 0) | pass |
+| Same: T7 > 0.10 | 146 | ≤ 146 | 129 | **5** | 6 | pass |
+| Same: give-ups / completions | 362 / 60,451 (95 % [280, 446] / [59,021, 61,947]) | not worse | 378 / 60,440 | 381 / 60,435 (inside) | 344 / 60,475 | pass |
+| The rule alone on its subset (`mixed=0` > 0.15) | 13 | strictly below 13 | 13 | **0** | 1 | pass |
+| Development `gap` 1–1,000: T7 holds, worst, give-ups | holds, 0.107, 7 | holds, ≤ 0.107, **≤ 7** | holds, 0.107, 6 | holds, 0.082, **10** | holds, 0.108, 7 | **misses (give-ups)** |
+
+XD `w=1` worst: H 0.436, O 0.216, **O+M2 0.126** (7,072,618, `w=1; r=0.5625; n=23; v=0.125; mixed=0`), OM 0.152.
+
+The miss: development `gap` give-ups 10 against the registered ≤ 7 (deadlocked 6 → 10, completions 14,438 →
+14,434; 819 of 1,000 scenes move from O). Scenes that gain give-ups against O: 175, 181, 344, 361, 481 (×3), 740,
+782 (×2), all two- or three-wide passable gaps (`w=2; r ≥ 0.75` or `w=3; r=1`); scenes that lose them: 165, 237,
+325, 568, 738. The first form had the same direction on 361 and 782 (OM 7 in all).
+
+**Verdict.** `D-H7m′` misses a §16.8 A row, so under **S-H22** it is reverted (`5678e4a8`) and **B-275 stays open**.
+§16.8 B was not measured on O+M2: S-H22 fires on an A row alone, and a reverted rule moves no B family. No constant
+was tuned, no third form or variant tried; the figures go to the owner in Q0168. `D-H7n` stays unbuilt (§17.7).
+**HZ-C2 is not played** (S-H23: S-H22 fired; S-H19 stands). Goldens are untouched (the kept tree's code).

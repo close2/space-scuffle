@@ -1143,3 +1143,51 @@ inside H's 95 % intervals in every family; `fo_move_max` falls in `corner` (0.10
 0.085), and rises in `gap` (0.1071 → 0.1084, the miss) and `surround-moving` (0.056 → 0.061). Matrix: 193 of 1,464
 runs move in 13 battles; 2 outcomes change (battle 33 ×1, battle 40 ×1); expectations met 1,460 on both. Both clashes
 move. `logs/rowsB-OM.txt`, `out/OMd/`.
+
+### 10.17 `WP24` (`D-H7m′`, reverted; plan §17, §17.11)
+
+Implementation agent, 2026-12-02. Development seeds only: development `gap` 1–1,000 and XD 7,000,001–7,100,000.
+**No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016). HZ-C2 was not played (S-H23).
+
+- **Trees and commits.** Branch `horizon-wp24` from `horizon-fix` `f7a22ad4`. `1fd256e3` restores `D-H7m`'s first
+  form (revert of `ae645ce2`; crates = `63c65494`); `7123f8b4` `D-H7m′` (the latch, with §17.5's tests); `5678e4a8`
+  reverts both under S-H22 (crates = the kept tree `40669c20`).
+- **Arms.** H = `ac64b01c` (`gapT7/out/H`); O = the kept tree (`wp23/out/O`); O+M2 = `7123f8b4`
+  (`wp24/bin/*-M2`, `wp24/out/M2`); OM = `63c65494` (`wp23/out/OMd`), information only.
+- **Scratch:** `~/scratch/horizon-fix/wp24/`: `scripts/` (`WP23`'s, paths moved to `wp24`; `room()` waits on the
+  cgroup's `anon` line), `out/M2/{xd-w1.csv,dev-gap.csv}`, `logs/{rowsA.txt,hist-M2.txt}`, `tr/t228.{out,err}`.
+
+**XD `gap` `w=1` subset (9,860 scenes), T7 = max(`fo_move_max`, `fo_rest_max`), §15.5's bins.** H, O and OM as in
+§10.16.
+
+| arm | subset | n | [0,0.05) | [0.05,0.08) | [0.08,0.1) | [0.1,0.12) | [0.12,0.15) | [0.15,0.2) | [0.2,0.3) | [0.3,1) | [1,9) | >0.15 | >0.10 | worst | give-ups | completions |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| O+M2 | all | 9860 | 9686 | 158 | 11 | 3 | 2 | 0 | 0 | 0 | 0 | 0 | 5 | 0.126 | 381 | 60435 |
+| O+M2 | mixed=0 impassable | 4946 | 4875 | 59 | 8 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 4 | 0.126 | 0 | 0 |
+| O+M2 | mixed=0 passable | 2470 | 2460 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.070 | 0 | 36862 |
+| O+M2 | mixed=1 impassable | 1651 | 1609 | 38 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0.105 | 381 | 11493 |
+| O+M2 | mixed=1 passable | 793 | 742 | 51 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.079 | 0 | 12080 |
+
+Scenes above 0.10 under O+M2 (5): 7,001,439 0.105; 7,003,396 0.107; 7,021,295 0.125; 7,033,687 0.107; 7,072,618
+0.126. None above 0.15. 7,166 of the subset's scenes move from O (5,695 `mixed=0`, 1,471 `mixed=1`), all
+`D-H7m′` (the only change between the arms); 86 rise by more than 0.02.
+
+**Development `gap` 1–1,000.** O+M2: T7 holds, worst 0.082 (seed 442), done 14,434 (O 14,438), deadlocked 10 (O 6),
+**give-ups 10** (O 6, H 7; bar ≤ 7). 819 scenes move from O, all `D-H7m′`. Give-ups by seed (H / O / OM / O+M2):
+149 1/0/0/0; 165 1/1/0/0; 175 0/0/0/1; 181 0/0/0/1; 237 1/1/0/0; 325 1/1/0/0; 344 0/0/0/1; 361 0/0/1/1;
+481 1/1/0/3; 568 1/1/0/0; 617 0/0/1/0; 738 1/1/2/0; 740 0/0/0/1; 782 0/0/2/2; 842 0/0/1/0. Every scene that gains
+a give-up under O+M2 is a passable two- or three-wide gap (`w=2; r ≥ 0.75` or `w=3; r=1`).
+
+**Trace: seed 228 under O+M2** (`tr/t228.*`, a scratch build of `7123f8b4` printing `judge_backed`'s result per
+iteration for units 8 and 13, ticks 55–63). Tick 63: U8 is backed from iteration 8 and U13 from iteration 7, both
+through iteration 24, with no release, while U13's ask falls from 0.098 to 0.013 and its count varies 1–4 (the
+first form released it the iteration after each backing, §17.1). The pair's distance at tick 63 is 1.2395 (radius
+sum 1.25); seed 228's T7 0.038 (H 0.069, OM 0.108).
+
+**§17.6 verdict.** The XD rows pass by a wide margin (> 0.15: 29 H / 19 O → 0; > 0.10: 146 → 5; worst 0.436 →
+0.126; the rule's `mixed=0` subset 13 → 0), and the development worst passes (0.082 ≤ 0.107), but the development
+`gap` give-ups (10 > 7) miss a §16.8 A row: **S-H22 fires**, `D-H7m′` is reverted (`5678e4a8`) and B-275 stays open.
+§16.8 B, C-0, the bench and the goldens were not measured on O+M2 (S-H22 fires on the A row; the reverted tree's code
+is the kept tree's, measured in §10.16). The XD `w=1` worst recorded for a kept tree stays O's 0.216. HZ-C2 not
+played.
