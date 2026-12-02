@@ -407,6 +407,20 @@ pub struct MovementMemory {
     /// The committed side of the side rule: the unit passes [`Self::side_partner`] on its left
     /// when true (I-3). Written only by the solver pipeline.
     pub side_left: bool,
+    /// Signed Q10 lateral turn preference in `[-1024, 1024]` (`+` counter-clockwise / left,
+    /// `-` clockwise / right) used by the polar-horizon pipeline (`MovementPipeline::Horizon`,
+    /// plan `2026-11-28-unified-crowd-horizon` §3) to keep a chosen flank across consecutive
+    /// ticks instead of oscillating. Decayed toward `0` when unobstructed and cleared on
+    /// [`Self::restart`].
+    pub side_pref: i16,
+    /// The enemy this unit's automatic chase last left for its present target: the full ring
+    /// the frontier spilled it from (B-192's spill-over), or the target automatic targeting
+    /// replaced (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`). Automatic
+    /// targeting never takes an out-of-reach chase straight back to this enemy, so the frontier
+    /// and it do not undo each other, and a facing-based tie-break does not swap two targets
+    /// every tick. Written only by the horizon pipeline; `None` on a chase that left nothing,
+    /// and cleared with the order on [`Self::restart`].
+    pub left_target: Option<EntityId>,
     /// The gap this attacker walked to last tick: the free point of the ring round its target
     /// (its weapon band's outer edge) nearest its bearing, kept while it stays free (plan
     /// `2026-11-20-contact-solver` Amendment 7, item 2). One remembered point, not a claim:
@@ -474,6 +488,7 @@ impl MovementMemory {
             abandoned_target: self.abandoned_target,
             abandoned_ticks: self.abandoned_ticks,
             flank_left: self.flank_left,
+            side_pref: self.side_pref,
             ..Self::default()
         };
     }
@@ -1156,6 +1171,7 @@ impl Entity {
     /// has already cleared velocity and funnel waypoints when the cast committed.
     pub(crate) fn replace_orders_after_mode_switch(&mut self) {
         self.movement.restart();
+        self.movement.side_pref = 0;
         self.abandon_task_leg();
         self.order_queue.clear();
         self.is_holding_position = false;
@@ -1289,6 +1305,7 @@ impl Entity {
         // `2026-11-24-fire-rules` D-1); acquisition chooses anew under the new order.
         self.weapon_target = None;
         self.movement.restart();
+        self.movement.side_pref = 0;
         self.abandon_task_leg();
         self.end_channeled_burst_for(&order);
         // An explicit non-attack order cancels the attack, and with it a running dash; an
@@ -1769,6 +1786,7 @@ impl Entity {
         self.current_target = None;
         self.velocity = SimVec2::ZERO;
         self.movement.restart();
+        self.movement.side_pref = 0;
     }
 
     /// Whether this entity is alive (`hp > 0`).
