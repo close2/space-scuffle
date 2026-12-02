@@ -680,7 +680,11 @@ fn an_unexplored_site_is_refused_only_by_fogged() -> TestResult {
     // Far from the builder's sight and from both nodes' rings.
     let site = (30, 52);
     let probe = world()?;
-    assert_eq!(seen(&probe, site)?, VisibilityState::Fogged, "a match starts fogged");
+    assert_eq!(
+        seen(&probe, site)?,
+        VisibilityState::Fogged,
+        "a match starts fogged"
+    );
     let three = probe
         .catalog
         .archetypes()
@@ -694,7 +698,10 @@ fn an_unexplored_site_is_refused_only_by_fogged() -> TestResult {
     let mut world = unexplored_world()?;
     let builder = builder_for(&mut world, three, builder_at)?;
     assert_eq!(world.current_tick, 0);
-    assert!(admit(&mut world, builder, three, site)?.is_ok(), "the 3×3 structure");
+    assert!(
+        admit(&mut world, builder, three, site)?.is_ok(),
+        "the 3×3 structure"
+    );
     assert_eq!(seen(&world, site)?, VisibilityState::Unexplored);
     let crawlers = checking(&probe, PlacementFlag::Fogged);
     assert!(!crawlers.is_empty(), "rows refuse Fogged");

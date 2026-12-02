@@ -461,6 +461,7 @@ impl EffectRuntime {
             held_exit: 0.0,
             oneshot_end: birth,
             fog_clip: NO_CLIP,
+            fog_feather: 0.0,
             line_frame: LineFrame::of(request.line),
             marks: MarksCache::UNSET,
         };
@@ -555,6 +556,7 @@ impl EffectRuntime {
             held_exit: effect.held_exit,
             oneshot_end: birth + f64::from(effect.lifetime),
             fog_clip: NO_CLIP,
+            fog_feather: 0.0,
             line_frame: LineFrame::of(request.line),
             marks: MarksCache::UNSET,
         };
@@ -633,9 +635,20 @@ impl EffectRuntime {
     /// area the viewer sees in part, WP10); [`NO_CLIP`] draws it whole. A stale handle does
     /// nothing.
     pub fn set_fog_clip(&mut self, handle: EffectHandle, clip: LineClip) {
+        self.set_fog_cut(handle, clip, 0.0);
+    }
+
+    /// As [`Self::set_fog_clip`], with the cut's ends faded over `feather` world units wholly
+    /// inside `clip` ([`with_fog`]): an area the viewer sees in part, so its cut along the fog's
+    /// cells reads as fog, not a ruled line (note N-2 of plan `2026-12-02-small-fixes-round`,
+    /// B-132). A stale handle does nothing.
+    pub fn set_fog_cut(&mut self, handle: EffectHandle, clip: LineClip, feather: f32) {
         if let Some(instance) = self.pool.get_mut(handle) {
-            if instance.fog_clip.map(f32::to_bits) != clip.map(f32::to_bits) {
+            if instance.fog_clip.map(f32::to_bits) != clip.map(f32::to_bits)
+                || instance.fog_feather.to_bits() != feather.to_bits()
+            {
                 instance.fog_clip = clip;
+                instance.fog_feather = feather;
                 self.table.mark(handle.index);
             }
         }
@@ -1114,6 +1127,7 @@ fn burst(
                     instance.anchor + placed.offset,
                 ),
                 instance.fog_clip,
+                instance.fog_feather,
             );
             let burst = Burst {
                 emitter: emitter_id,
@@ -1492,6 +1506,7 @@ impl Writer<'_> {
                 _ => clip_window(context.instance, look.clip_to_line, position),
             },
             context.instance.fog_clip,
+            context.instance.fog_feather,
         );
         let surface = Surface::of(look.breakup.as_ref(), seed);
         let card = SpriteInstance {
@@ -1612,7 +1627,7 @@ impl Writer<'_> {
         // The strip itself ends at the line's ends (its tapers round them); only a line the
         // viewer sees in part is cut, where the fog begins.
         let clip = if line.seen == u64::MAX {
-            context.instance.fog_clip
+            fog_window(context.instance.fog_clip, context.instance.fog_feather)
         } else {
             seen_clip_window_in(
                 context.instance.line_frame.window,
@@ -2217,14 +2232,55 @@ pub fn max_line_delay(layers: &[Layer], line: Option<WorldLine>) -> f32 {
 /// No clip window.
 pub const NO_CLIP: LineClip = [0.0; 4];
 
+/// Share of a clipped decal's end feather that lies beyond the clip's end: `decal.wgsl`'s
+/// `CLIP_FEATHER_OUTSIDE`, which this mirrors (a unit test reads the shader).
+pub const CLIP_FEATHER_OUTSIDE: f32 = 0.6;
+
 /// `clip`, or the effect's fog clip when the layer has none of its own: a line's own clip
 /// already ends where the fog begins (WP10: an area seen in part is cut where the fog begins).
-pub(super) const fn with_fog(clip: LineClip, fog: LineClip) -> LineClip {
+///
+/// A fog clip with a `fog_feather` (world units) above 0 is drawn as [`fog_window`]: its ends
+/// moved inward by [`CLIP_FEATHER_OUTSIDE`] × `fog_feather`, so a decal fading over
+/// `fog_feather` across them fades wholly inside the window the fog allows, and the sprites
+/// and particles, whose fade lies inside their window, end within it too (note N-2 of plan
+/// `2026-12-02-small-fixes-round`, B-132; fail-closed E1-3 holds).
+#[must_use]
+pub(super) fn with_fog(clip: LineClip, fog: LineClip, fog_feather: f32) -> LineClip {
     if clip[0] == 0.0 && clip[1] == 0.0 {
-        fog
+        fog_window(fog, fog_feather)
     } else {
         clip
     }
+}
+
+/// [`with_fog`] for a decal whose own end feather is `own_feather` (world units): the window,
+/// and the feather its ends are drawn with, `fog_feather` where the fog's window applies and is
+/// feathered, `own_feather` otherwise.
+#[must_use]
+pub(super) fn decal_window(
+    clip: LineClip,
+    fog: LineClip,
+    fog_feather: f32,
+    own_feather: f32,
+) -> (LineClip, f32) {
+    let feathered = clip[0] == 0.0 && clip[1] == 0.0 && (fog[0] != 0.0 || fog[1] != 0.0);
+    let feather = if feathered && fog_feather > 0.0 {
+        fog_feather
+    } else {
+        own_feather
+    };
+    (with_fog(clip, fog, fog_feather), feather)
+}
+
+/// The fog window `fog` with both ends moved inward by [`CLIP_FEATHER_OUTSIDE`] × `feather`
+/// world units; no clip, or no feather, is returned as it is.
+#[must_use]
+pub(super) fn fog_window(fog: LineClip, feather: f32) -> LineClip {
+    if (fog[0] == 0.0 && fog[1] == 0.0) || feather <= 0.0 {
+        return fog;
+    }
+    let inward = CLIP_FEATHER_OUTSIDE * feather;
+    [fog[0], fog[1], fog[2] + inward, fog[3] - inward]
 }
 
 /// How far, in world units, the far ends of two requests for one line may lie apart: every
@@ -3461,5 +3517,63 @@ mod tests {
             mirrored > 16 && mirrored < 48,
             "about half are mirrored: {mirrored}"
         );
+    }
+
+    /// Note N-2 of plan `2026-12-02-small-fixes-round` (B-132): a fog window drawn with a
+    /// feather is moved inward so the decal's fade, `CLIP_FEATHER_OUTSIDE` of which lies beyond
+    /// the drawn end, never passes the window the fog allows (the cut's threshold), at either
+    /// end, for any axis, threshold and feather; and the sprites' fade, inside the drawn window,
+    /// stays inside it too. A layer's own clip, no fog and an unfeathered fog (a shot's) keep
+    /// their window and the layer's own feather.
+    #[test]
+    fn the_moved_fog_window_never_passes_the_threshold() {
+        let mut state = 0x0B13_2F06;
+        for _ in 0..4096 {
+            let turn = uniform(&mut state, 0.0, std::f32::consts::TAU);
+            let threshold = uniform(&mut state, -300.0, 300.0);
+            let far = threshold + uniform(&mut state, 2.0, 60.0);
+            let feather = uniform(&mut state, 0.005, 2.0);
+            let own = uniform(&mut state, 0.005, 0.5);
+            let fog = [turn.cos(), turn.sin(), threshold, far];
+            let (drawn, used) = decal_window(NO_CLIP, fog, feather, own);
+            assert_eq!(used.to_bits(), feather.to_bits());
+            assert_eq!(drawn, with_fog(NO_CLIP, fog, feather));
+            assert_eq!(drawn[..2], fog[..2], "the axis is kept");
+            let slack = 1e-4 * threshold.abs().max(far.abs()).max(1.0);
+            let outside = CLIP_FEATHER_OUTSIDE * used;
+            assert!(
+                drawn[2] - outside >= threshold - slack,
+                "the near fade starts at or past the threshold: {drawn:?} {used}"
+            );
+            assert!(
+                drawn[3] + outside <= far + slack,
+                "the far fade ends within the window: {drawn:?} {used}"
+            );
+            assert!(drawn[2] > threshold && drawn[3] < far, "{drawn:?}");
+        }
+        let fog = [1.0, 0.0, 3.0, 9.0];
+        let own_clip = [0.0, 1.0, -2.0, 2.0];
+        assert_eq!(decal_window(own_clip, fog, 0.6, 0.02), (own_clip, 0.02));
+        assert_eq!(decal_window(NO_CLIP, NO_CLIP, 0.6, 0.02), (NO_CLIP, 0.02));
+        assert_eq!(decal_window(NO_CLIP, fog, 0.0, 0.02), (fog, 0.02));
+        assert_eq!(fog_window(NO_CLIP, 0.6), NO_CLIP);
+    }
+
+    /// [`CLIP_FEATHER_OUTSIDE`] is the share `decal.wgsl` draws beyond a clip's end.
+    #[test]
+    fn clip_feather_outside_mirrors_the_decal_shader() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/shaders/effects/decal.wgsl");
+        let shader = std::fs::read_to_string(&path).expect("the decal shader is readable");
+        let line = shader
+            .lines()
+            .find(|line| line.starts_with("const CLIP_FEATHER_OUTSIDE: f32 = "))
+            .expect("decal.wgsl declares CLIP_FEATHER_OUTSIDE");
+        let value: f32 = line
+            .trim_start_matches("const CLIP_FEATHER_OUTSIDE: f32 = ")
+            .trim_end_matches(';')
+            .parse()
+            .expect("a float literal");
+        assert_eq!(value.to_bits(), CLIP_FEATHER_OUTSIDE.to_bits());
     }
 }

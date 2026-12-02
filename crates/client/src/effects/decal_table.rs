@@ -57,8 +57,8 @@ use super::ledger::{mark_fade, MARK_RETIRE_SECS};
 use super::placement::{hash3, instance_count, place, placed_seen, unit_float};
 use super::pool::{EffectInstance, EffectInstancePool};
 use super::runtime::{
-    clip_window, flipbook_frame, layer_ended, layer_size_strength, layer_strength, placed_seed,
-    variant_frame, with_fog, CameraView, Surface,
+    clip_window, decal_window, flipbook_frame, layer_ended, layer_size_strength, layer_strength,
+    placed_seed, variant_frame, CameraView, Surface,
 };
 use super::sector::Sector;
 use bevy::math::Vec3;
@@ -987,9 +987,11 @@ fn write_layer_rows(
             let position = instance.anchor + placed.offset;
             let jitter = 1.0 + layer.size_jitter * (2.0 * unit_float(hash3(seed, 0x51CE, 0)) - 1.0);
             let random_yaw = std::f32::consts::TAU * unit_float(hash3(seed, 0x0DEC, 0));
-            let clip = with_fog(
+            let (clip, clip_feather) = decal_window(
                 clip_window(instance, look.clip_to_line, position),
                 instance.fog_clip,
+                instance.fog_feather,
+                look.clip_feather,
             );
             let yaw = match (look.yaw, instance.line_frame.yaw) {
                 (DecalYaw::AlongLine, Some(along)) => along,
@@ -1008,7 +1010,7 @@ fn write_layer_rows(
                 clip_min: clip[2],
                 clip_max: clip[3],
                 clip_axis: [clip[0], clip[1]],
-                clip_feather: look.clip_feather,
+                clip_feather,
                 relief: look.liquid.map_or(0.0, |liquid| liquid.relief),
                 sheen: look.liquid.map_or(0.0, |liquid| liquid.sheen),
                 gloss: look.liquid.map_or(1.0, |liquid| liquid.gloss),
