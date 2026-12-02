@@ -42,7 +42,7 @@ use crate::movement::math::{
 use crate::movement::tuning::{
     SOLVER_ANTITUNNEL_RATIO, SOLVER_HELD_BY_ENEMY_MAX_L1, SOLVER_M1_MIN_SPEED_DIV,
     SOLVER_REVERSE_CONE_SLOPE, SOLVER_REVERSE_SPEED_CAP, SOLVER_RING_PIN_RATIO,
-    SOLVER_SETTLED_STEP_MIN_L1, SOLVER_WALL_PINCH_SLACK,
+    SOLVER_SETTLED_STEP_MIN_L1, SOLVER_UNRECORDED_TOP_SPEED, SOLVER_WALL_PINCH_SLACK,
 };
 use sim_types::{EntityId, SimScalar, SimVec2};
 
@@ -630,9 +630,86 @@ impl ContactSolver {
         }
     }
 
-    /// Slides `settled` along the wall tangent when a wall-clamp cancelled the inward component of
-    /// an unpushable body's hard clamp (`S13` plug-plus-wall pinch).
+    /// Resolves an `S13` plug-plus-wall pinch: when a wall clamp cancelled the inward component of
+    /// an unpushable body's hard clamp, slides the wall-settled position `settled` along the wall
+    /// tangent clear of the hard neighbour, then keeps the slide only within rule `D-H7o`'s bounds.
+    ///
+    /// Rule `D-H7o` (plan `2026-11-28-unified-crowd-horizon` §16.5, B-276, mechanism M10): S13
+    /// corrects the body's own walk along a wall, so the slide from `settled` is at most the
+    /// body's top speed for the tick (`top_speeds`, world units per tick), and it is kept only if
+    /// the body's deepest overlap with any Sub-Pass B neighbour (at `pre_pos`, any owner or
+    /// priority) is strictly smaller at the slid position than at `settled`. A longer slide is a
+    /// teleport, and one that deepens another overlap defeats its purpose; `StarCraft` II units
+    /// slide along walls at their own speed. The rule only shortens or withholds a slide.
     fn resolve_wall_body_pinch(
+        &self,
+        slot_i: usize,
+        clamped: SimVec2,
+        settled: SimVec2,
+        terrain: &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+    ) -> Result<SimVec2, MovementMathError> {
+        let slid = self.slide_along_wall(slot_i, clamped, settled, terrain)?;
+        self.bound_wall_slide(slot_i, settled, slid, terrain)
+    }
+
+    /// Rule `D-H7o` on a slide from `settled` to `slid`: shortens it to the body's top speed
+    /// (re-settled through `terrain`) and withholds it unless it leaves the body's deepest
+    /// neighbour overlap strictly shallower than at `settled`. Returns the position kept.
+    fn bound_wall_slide(
+        &self,
+        slot_i: usize,
+        settled: SimVec2,
+        slid: SimVec2,
+        terrain: &mut impl FnMut(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>,
+    ) -> Result<SimVec2, MovementMathError> {
+        if slid == settled {
+            return Ok(settled);
+        }
+        let top = self
+            .horizon
+            .top_speeds
+            .get(slot_i)
+            .copied()
+            .unwrap_or(SOLVER_UNRECORDED_TOP_SPEED);
+        let top_raw = i128::from(top.raw());
+        let mut kept = slid;
+        if !within_distance(slid, settled, top_raw) {
+            let shortened =
+                checked_vec_add(settled, checked_vec_scale(direction(slid, settled)?, top)?)?;
+            match terrain(&self.bodies[slot_i], shortened)? {
+                Some(admitted) if within_distance(admitted, settled, top_raw) => kept = admitted,
+                _ => return Ok(settled),
+            }
+        }
+        if self.deepest_overlap(slot_i, kept)? < self.deepest_overlap(slot_i, settled)? {
+            Ok(kept)
+        } else {
+            Ok(settled)
+        }
+    }
+
+    /// The deepest overlap (world units, at least zero) of body `slot_i` standing at `at` with
+    /// any of its Sub-Pass B CSR neighbours at their frozen `pre_pos`.
+    fn deepest_overlap(&self, slot_i: usize, at: SimVec2) -> Result<SimScalar, MovementMathError> {
+        let radius_i = self.bodies[slot_i].policy.radius;
+        let start = self.horizon.csr_offsets[slot_i] as usize;
+        let end = self.horizon.csr_offsets[slot_i + 1] as usize;
+        let mut deepest = SimScalar::ZERO;
+        for &nbr_u32 in &self.horizon.csr_nbrs[start..end] {
+            let slot_j = nbr_u32 as usize;
+            let min_d = radius_i.saturating_add(self.bodies[slot_j].policy.radius);
+            let pos_j = self.horizon.pre_pos[slot_j];
+            if !within_distance(at, pos_j, i128::from(min_d.raw())) {
+                continue;
+            }
+            deepest = deepest.max(min_d - distance(at, pos_j)?);
+        }
+        Ok(deepest)
+    }
+
+    /// Slides `settled` along the wall tangent clear of each unilaterally hard CSR neighbour it
+    /// overlaps (`S13`), each slide re-settled through `terrain`; returns the slid position.
+    fn slide_along_wall(
         &self,
         slot_i: usize,
         clamped: SimVec2,
@@ -1032,6 +1109,8 @@ mod tests {
             ..ContactSolver::default()
         };
         solver.horizon.follows = vec![None; 2];
+        // A top speed of one world unit a tick lets the whole `0.8` slide through `D-H7o`'s bound.
+        solver.horizon.top_speeds = vec![SimScalar::ONE; 2];
         solver.horizon.pre_pos = vec![holder_pos, mover_cur];
         solver.horizon.csr_offsets = vec![0, 1, 2];
         solver.horizon.csr_nbrs = vec![1, 0];
@@ -1193,5 +1272,136 @@ mod tests {
             },
         );
         flag_readers::assert_reads_terrain(&outcomes);
+    }
+
+    /// A point of the traced geometry of development scene `gap` 7,065,557 (XD, tick 340), in
+    /// hundred-thousandths of a world unit.
+    fn at(x: i32, y: i32) -> SimVec2 {
+        pt(x, 100_000, y, 100_000)
+    }
+
+    /// The terrain of 7,065,557's one-wide gap as a body of radius `5/8` meets it: the wall is the
+    /// column of cells at `24 <= x < 25` save the gap cell `25 <= y < 26`, so a centre keeps
+    /// `x <= 24 - 5/8` beside the wall and keeps `5/8` from the gap's two corners.
+    fn gap_terrain(_: &SolverBody, c: SimVec2) -> Result<Option<SimVec2>, MovementMathError> {
+        let r = s(5, 8);
+        let mut p = c;
+        if p.y <= s(25, 1) || p.y >= s(26, 1) {
+            p.x = p.x.min(s(24, 1) - r);
+        }
+        for corner in [pt(24, 1, 25, 1), pt(24, 1, 26, 1)] {
+            if p.x < corner.x && distance(p, corner)? < r {
+                p = checked_vec_add(corner, checked_vec_scale(direction(p, corner)?, r)?)?;
+            }
+        }
+        Ok(Some(p))
+    }
+
+    /// The traced S13 pinch of XD `gap` 7,065,557, tick 340 (plan §15.5 mechanism B, B-276),
+    /// built directly: an idle light body (`U17`, radius `0.625`, top speed `0.1875` per tick)
+    /// wall-settled at a one-wide gap's corner among eight heavier friends at their `pre_pos`.
+    /// Returns the solver (body `U17` in slot 0), `clamped` and the wall-settled position. With
+    /// `walkers`, the three walking friends (`U4`, `U10`, `U14`) stand round it as traced.
+    fn corner_pinch_7065557(walkers: bool) -> (ContactSolver, SimVec2, SimVec2) {
+        // (id, push priority, [tick start x, y, `pre_pos` x, y], moving), as traced; the light
+        // bodies (priority 10) have radius `5/8`, the heavy ones (20) `15/32`.
+        let mut traced = vec![
+            (17, 10, [2_352_558, 2_545_029, 2_341_389, 2_523_299], false),
+            (2, 20, [2_262_592, 2_454_014, 2_259_723, 2_451_015], false),
+            (6, 20, [2_249_185, 2_580_763, 2_256_425, 2_590_130], false),
+            (8, 20, [2_170_800, 2_467_336, 2_166_211, 2_452_176], false),
+            (13, 10, [2_205_899, 2_681_208, 2_203_996, 2_685_873], false),
+            (16, 20, [2_353_125, 2_418_490, 2_353_125, 2_414_557], false),
+        ];
+        if walkers {
+            traced.extend([
+                (4, 20, [2_158_386, 2_559_790, 2_169_843, 2_547_422], true),
+                (10, 20, [2_353_125, 2_634_665, 2_353_125, 2_630_743], true),
+                (14, 20, [2_309_183, 2_716_523, 2_309_314, 2_712_757], true),
+            ]);
+        }
+        traced[1..].sort_by_key(|t| t.0);
+        let bodies: Vec<SolverBody> = traced
+            .iter()
+            .map(|&(id, prio, [sx, sy, px, py], moving)| {
+                let radius = if prio == 10 { s(5, 8) } else { s(15, 32) };
+                let ends = (at(sx, sy), at(px, py));
+                let mut body = make_body((id, 0, prio), (false, false), ends, radius);
+                body.party.moving = moving;
+                body
+            })
+            .collect();
+        let others: u32 = if walkers { 8 } else { 5 };
+        let n = bodies.len();
+        let mut solver = ContactSolver {
+            steps: vec![BodyStep::default(); n],
+            ..ContactSolver::default()
+        };
+        solver.horizon.pre_pos = bodies.iter().map(|b| b.position).collect();
+        solver.bodies = bodies;
+        solver.horizon.follows = vec![None; n];
+        solver.horizon.top_speeds = vec![s(3, 16); n];
+        solver.horizon.csr_offsets = vec![0, others];
+        solver.horizon.csr_nbrs = (1..=others).collect();
+        (solver, at(2_342_521, 2_523_417), at(2_342_119, 2_523_581))
+    }
+
+    /// Rule `D-H7o` (plan §16.5, B-276): the S13 corner slide moves a body no farther from its
+    /// wall-settled position than its top speed for the tick.
+    #[test]
+    fn the_wall_corner_slide_is_bounded_by_top_speed() -> Result<(), MovementMathError> {
+        for walkers in [false, true] {
+            let (solver, clamped, settled) = corner_pinch_7065557(walkers);
+            let kept = solver.resolve_wall_body_pinch(0, clamped, settled, &mut gap_terrain)?;
+            assert!(
+                distance(kept, settled)? <= s(3, 16),
+                "walkers {walkers}: slid {:?} from {settled:?} to {kept:?}",
+                distance(kept, settled)?
+            );
+        }
+        // A slide that only clears its pinch is shortened, not withheld: a mover pinched between
+        // a Hold Position friend and a wall at `x >= 9.6` needs `0.8` and walks `1/4` of it.
+        let holder_pos = pt(10, 1, 10, 1);
+        let mover_cur = pt(96, 10, 101, 10);
+        let mut solver = ContactSolver {
+            bodies: vec![
+                make_body((1, 0, 10), (true, false), (holder_pos, holder_pos), s(1, 2)),
+                make_body(
+                    (2, 0, 10),
+                    (false, false),
+                    (pt(92, 10, 102, 10), mover_cur),
+                    s(1, 2),
+                ),
+            ],
+            steps: vec![BodyStep::default(); 2],
+            ..ContactSolver::default()
+        };
+        solver.horizon.follows = vec![None; 2];
+        solver.horizon.top_speeds = vec![s(1, 4); 2];
+        solver.horizon.pre_pos = vec![holder_pos, mover_cur];
+        solver.horizon.csr_offsets = vec![0, 1, 2];
+        solver.horizon.csr_nbrs = vec![1, 0];
+        let settled = pt(96, 10, 101, 10);
+        let kept =
+            solver.resolve_wall_body_pinch(1, pt(94, 10, 101, 10), settled, &mut |_, c| {
+                Ok(Some(SimVec2::new(c.x.max(s(96, 10)), c.y)))
+            })?;
+        let slid = distance(kept, settled)?;
+        assert!(slid > SimScalar::ZERO && slid <= s(1, 4), "slid {slid:?}");
+        Ok(())
+    }
+
+    /// Rule `D-H7o` (plan §16.5, B-276): a slide that leaves the body overlapping some neighbour
+    /// more deeply than at its wall-settled position is withheld; traced, `U17` slid `0.46` onto
+    /// the walker `U10` (overlap `0.436` of the radius sum).
+    #[test]
+    fn a_slide_that_deepens_another_overlap_is_withheld() -> Result<(), MovementMathError> {
+        let (solver, clamped, settled) = corner_pinch_7065557(true);
+        let kept = solver.resolve_wall_body_pinch(0, clamped, settled, &mut gap_terrain)?;
+        assert_eq!(
+            kept, settled,
+            "the slide deepened an overlap and must be withheld"
+        );
+        Ok(())
     }
 }
