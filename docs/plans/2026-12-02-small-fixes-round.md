@@ -1,0 +1,104 @@
+# Notes: Small Fixes Round (B-148, B-132, B-248, B-249) and Triage of Other Open Rows
+
+**Status:** short notes under charter §6 (single-cause fixes with obvious tests), written 2026-12-02 by a planning
+agent and committed by the orchestrator against `main` `d99ebdcf`. Each note is the amendment its owning plan
+receives; the implementing agent appends a one-line pointer to this file in that plan. None touches a file
+`horizon-fix` changes (`git diff --name-only main...horizon-fix`: `target_acquisition.rs`, `movement_rules.ron`,
+`entity.rs`, `world/commands.rs`, the checksum code, goldens, `movement/**`, `sim_map/navmesh`). Every 5.0.14
+citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<layer>/` and
+`~/scratch/minimap/plan/sc2data/`.
+
+## N-1. B-148: `Masked` not checked when placing (plan `2026-11-19-footprint-flags`, D-6) — close, not a difference
+
+- 5.0.14 refuses `Masked` in every footprint Check (core Footprint:3–17); SC2Mapster *Data/Footprints* defines
+  `Masked` as "is the terrain explored or not". But melee maps have no black mask: all terrain is revealed at game
+  start (Liquipedia *Fog of War*; the black mask is a custom-map option, SC2Mapster *Map Properties*). So `Masked` is
+  never set in a match, and our `check_flags` already treats Unexplored as not visible for `Fogged`.
+- **Change:** no rule. One sentence in `check_flags`'s doc saying this. `DESIGN.md` B-148 → closed, not a
+  difference, with the sources.
+- **Test** (`crates/sim_core/tests/footprint_flag_tests.rs`): `an_unexplored_site_is_refused_only_by_fogged` — at
+  tick 0 a 3×3 structure on an `Unexplored` cell is admitted; a crawler on the same kind of cell is refused with
+  `FlaggedSite { flag: Fogged, .. }`.
+- Goldens: none. Size XS.
+
+## N-2. B-132: an area seen in part is cut along whole fog cells (plans `2026-11-09-effect-visualization` WP10, `2026-11-17-effect-snapshot-identity` WP6)
+
+- **Cause.** `effects/areas.rs` `area_sight` cuts the area with one half-plane past the farthest corner of any unseen
+  cell (correct, fail-closed), so along an axis-aligned fog edge the cut is axis-aligned; it is drawn with the look's
+  own `clip_feather` (`decal_table.rs` `with_fog`), a hard ruled line.
+- **Change:** a presentation value `fog_cut_feather` (world units, `assets/catalog/effects.ron` global section,
+  start about 0.6, set in the look review). When a fog window applies, `with_fog` and the decal path use it for that
+  end and move the drawn end inward by `CLIP_FEATHER_OUTSIDE × fog_cut_feather`, so the whole fade lies on the seen
+  side and fail-closed E1-3 still holds. Same for the sprites and particles the area lays (the `LineClip` users in
+  `areas.rs`). Fix `CUT_MARGIN`'s doc.
+- **Tests:** a unit test that the moved window never passes the threshold; `area_link_gpu_tests.rs` partly-seen
+  subject: no lit pixel in an unseen cell (existing), and no step above 24/255 between neighbouring pixels across the
+  cut. A radv capture for the look review.
+- Goldens: none. Size S. If the fog-of-war presentation plan's soft fog edge lands first, match its edge width.
+
+## N-3. B-248: attack alert raised by the visual event, not by damage (plan `2026-12-01-minimap`, D-11/D-13)
+
+- `PlayerView` is the wrong carrier (written once per frame at the world's current tick, ahead of the presented
+  tick); the per-tick snapshot queue is right.
+- **Change:**
+  - `sim_types/src/snapshot.rs`: `RenderSnapshot::struck: Vec<EntityId>` (`#[serde(default,
+    skip_serializing_if = "Vec::is_empty")]`): entities whose shields or life took damage this tick, sorted, any owner;
+    frames without damage keep their bytes.
+  - `sim_core/src/world/snapshot.rs`: push ids with `ticks_since_last_damage == 0`. `world.rs`
+    `reap_dead_and_emit_shatter`: entities reaped on their damage tick go into a retained per-tick buffer and are
+    merged, so a one-hit kill still alerts.
+  - `client/src/battle_pipeline/timeline.rs`: `stage_events` also queues `(generation, tick, id)` into a retained
+    `pending_struck`; `pop_presented_struck()`; listed in `retained_buffers`.
+  - `client/src/minimap/mod.rs` `collect_alerts`: alerts and the struck flash driven from `pop_presented_struck`
+    (own bubbles only); drop the `strike_ends` path; update `alerts.rs`'s "Time" paragraph.
+- **5.0.14:** core AlertData:22–35, :93–115; core GameUIData:654–656 (`UnitDamageFlashDuration`,
+  `UnitDamageNotificationCooldown`, `UnitDamageNotificationDelay`).
+- **Tests:** `snapshot_output_tests.rs` (projectile target listed on arrival, not launch; DoT target on each damaging
+  tick; first-hit kill listed on its death tick; undamaged frame byte-identical); `minimap_tests.rs` (alert on the
+  presented arrival tick; DoT alerts); `sync_steady_state_tests` M-S1 sees the new deque.
+- Goldens: none (`struck` unhashed, derived); prove with `snapshot_serialization`'s recorded frames. Size S–M.
+
+## N-4. B-249: selected units' queued order paths not drawn (plan `2026-12-01-minimap`, D-12)
+
+- **Change** (two commits):
+  1. `sim_types/src/player_view.rs`: `OrderPathView { entity, index: u8, kind: OrderPathKind, point: [f32; 2] }`,
+     `OrderPathKind = Move | Attack | Other`; `PlayerView::order_paths` sorted by `(entity, index)`.
+     `sim_core/src/player_view.rs`, viewer's own entities, each queued order with a place, front first: `Move` /
+     `AttackMove` → its point; `AttackTarget` / `Follow` / `LoadUnit` → the unit's position only if a generalised
+     `waypoint_shown_to` passes (no enemy in fog leaks); `Harvest` → the node; `Build` → the site.
+  2. Client: `battle_input/order_path_marker.rs` (pooled line and reticle, after `rally_marker.rs`; first segment
+     from the presented bubble position; selected own units only); `minimap/marks.rs` `push_order_paths` after
+     `push_rallies`; `order_path_px` and colours in `minimap.ron`.
+- **5.0.14:** core AbilData `CAbilMove` OrderArray 0 green (:534–539); `CAbilAttack` red (:121–126); `CAbil` default
+  green (:25–30); core GameUIData:533–544 `DefaultPath*` (world width 0.15, minimap 6 px). The multi-unit fade
+  (`WayPointMultiUnitFadePoint`, `…FadeAlpha`) is recorded as a detail difference. Shown always while selected
+  (**verify** against Shift-only).
+- **Tests:** player-view test (queued Move, AttackMove, AttackTarget on a visible enemy published; a fogged enemy
+  target omitted; other players' units never listed); `minimap_tests` (two queued moves → two segments; unselected →
+  none); `sync_steady_state_tests` (pool and list); a `rally_gpu_tests`-style child shows green pixels along a path.
+- Goldens: none (`PlayerView` unhashed); `world_api_surface_tests` field list may grow. Size M.
+
+## N-5. CI-1: the disk-budget step fails on a cold cache
+
+`.github/workflows/ci.yml`'s "Disk budget before the test build" runs a bare `du -sh target` under `bash -e`; on a
+cache miss it exits 1 (run 46834855101, `96b3f031`, shards 1 and 2). Guarded like the disk report step. Recorded
+in B-262's row. Built at once (CI red on `main`).
+
+## Triage of the other rows checked
+
+| Row | Verdict |
+|---|---|
+| B-221 (follow → attack within `FollowAcquireRange` 6) | Small, but waits for Horizon's merge (`target_acquisition.rs`, `movement_rules.ron`) |
+| B-178, B-181 (`Slowing`, `NoDeceleration`) | Move fights and goldens and live in `movement/locomotion*`: a full plan after Horizon |
+| B-196 (worker sent to an extractor under construction) | Several mechanics incl. `SuppressCollision` (contact solver): a plan after Horizon |
+| B-177 (Lurker spine search `CliffLevelGE1`) | Blocked on which of our positions is level 0; owner question filed when scheduled, default "not over abyss" |
+| B-223 (Battlecruiser move flag) | No Battlecruiser analogue in the catalog; dormant |
+| B-133 | Already fixed on `main` (`d5449de9`, `739ca6ea`) |
+| B-262 | No new flake captured; on the next "red only by flaky target" run, download its `gate-logs-shard-N` artifact and read the failing child |
+
+## Rounds (at most two building agents; none touches Horizon's files)
+
+1. N-5 at once; N-1 with N-2 (records and test; client effects only).
+2. N-3 alone (shares `minimap/mod.rs` with N-4).
+3. N-4.
+Every round edits `DESIGN.md` §4: rebase onto the newest `main` before each merge.

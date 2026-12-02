@@ -1,0 +1,291 @@
+# Blueprint: Morphs, Larva, Warp-In and Power (B-86, B-63 without creep)
+
+**Status:** stage 1 blueprint under charter §6, written 2026-12-02 by a planning agent against `main` `d99ebdcf`,
+committed by the orchestrator. Schema 69 on `main`. Every bug and question number is provisional, next free at merge
+(B-265–B-276 are taken on `horizon-fix`; B-277–B-279 by the fog plan; Q0166 and Q0167 are filed). Claims not settled
+while planning are marked **verify**; WP0 settles them. Game data read from `~/scratch/combat_wp3_data/`
+(`5444e12f13`), layered core → liberty → libertymulti → swarm → swarmmulti → void → voidmulti → balancemulti. Times
+convert as Normal s × 25 / 1.4; stored times round half up to whole ticks (Q0052 S-5) except where noted.
+
+Closes the open part of **B-86** (structure morphs and the Zergling pair; the trained-whole totals of the Brood Lord,
+Ravager, Lurker and Baneling, B-239, Q0135 (a), become morph increments) and **B-63** larva, warp-in and power.
+**Creep** is plan [`2026-12-02-creep`](2026-12-02-creep.md); hooks in §11. Also fixes the Warp Gate Technology part
+of B-68 and a new data bug N-1 (§3).
+
+---
+
+## 1. Summary
+
+| | Today (`d99ebdcf`) | After this plan |
+|---|---|---|
+| Structure morphs | Orbital Command, Planetary Fortress, Lair, Hive and Greater Spire analogues are placed fresh by a worker at the increment cost | A queue job on the source structure: pays the increment, runs the morph time, keeps the same `EntityId`, cancel refunds 75 %; the target is reachable only by morph |
+| Unit morphs | Ravager: no structure trains it. Lurker, Brood Lord, Baneling trained whole at tech structures | `UnitOrder::Morph` on the source unit: cocoon archetype, increment cost and supply, morph time, heal on finish, cancel back to the source |
+| Larva | None; Zerg units train from tech-structure queues | The Hatchery family spawns larva (cap 3, one per 268 ticks, at most 19); larva become eggs, eggs hatch; a Queen inject adds 3 larva after 714 ticks |
+| Power | None | Pylon fields (6.5, same or lower level); unpowered Protoss structures pause production and research and lose detection and attack; placement needs power |
+| Warp-in | None; `warp_gate_tech` has no effect (B-68) | Research turns Gateways into Warp Gates (179-tick morph); a Warp Gate warps units into a power field in 286 ticks (slow) or 89 (fast); the warping unit dies if its field is lost |
+
+---
+
+## 2. What StarCraft II 5.0.14 does
+
+| # | Fact | Source |
+|---|---|---|
+| S1 | Morph defaults: `RefundFraction` −0.75 (75 % refund, same as `CONSTRUCTION_CANCEL_REFUND_PERCENT`), rally kept, queue disabled | `core` AbilData:505–527; :89–101, :166–181 |
+| S2 | Unit morphs carry `SuppressMovement`, `DisableAbils`, `Interruptible`, `Produce`; Brood Lord also enables move/stop; `PostMorphHeal` fills life and shields at finish | `MorphToBaneling` voidmulti AbilData:1695–1722 (20 s); `MorphToRavager` void :216–240, voidmulti :732–746 (17); `MorphToLurker` void :245–269, voidmulti :712–726 (25.25); `MorphToBroodLord` liberty :2524–2550 (33.8332); `PostMorphHeal` liberty EffectData:2311–2319 |
+| S3 | Cocoons are unit types with priority 10: `BanelingCocoon` 50 life, armour 2; `RavagerCocoon` 100, armour 5, radius 0.75; `LurkerMPEgg` 100, armour 1; `BroodLordCocoon` 200, armour 2, flying, speed 1.4062 | liberty UnitData:7313, :1086, :7958; void UnitData:778 |
+| S4 | `UpgradeToOrbital` 35 s (`HaveBarracks`, `HasNoCargo`); `UpgradeToPlanetaryFortress` 50 (`HaveEngineeringBay`); `UpgradeToLair` 80 (`HaveSpawningPool`); `UpgradeToHive` 100 (`HaveInfestationPit`); `UpgradeToGreaterSpire` 100 (`HaveHive`); none heals | liberty AbilData:3230–3249, :3143–3162, :2293–2316, :2319–2342, :2345–2370 |
+| S5 | Totals: CC 400 → OC 550, PF 550/150; Hatchery 325 → Lair 475/100 → Hive 675/250 (incl. the Drone's 50); Spire 250/200 → Greater Spire 350/350; Roach 75/25 → Ravager 100/100; Hydralisk 100/50 → Lurker 150/150; Corruptor 150/100 → Brood Lord 300/250; Zergling 25, `Food` −0.5 → Baneling 50/25 | liberty UnitData:10374, :10520, :10657–8; voidmulti :650, :936, :697; liberty :9062–3, :9131–2, :7231–2, :1002–3, :7719–20, :721–2, :11266–7, :11155–6, :7600, :7558, :9365–6 |
+| S6 | `SpawnLarva`: natural spawn to `MaxCount 3` every 15 s; inject entries to 19, one per 0.25 s via `LarvaRelease`; offsets on a ring (−3,−3)…(3,3) around `Center 0,-3`. `LarvaWander`: leash 1, range 0.6, delay 2 | liberty BehaviorData:996–1036, :990–995 |
+| S7 | Larva 25 life, armour 10, speed 0.5625, `Mover Creep`, radius 0.125, collides with larva only, `DeathOffCreep`. Egg 200 life, armour 10, `Rally`. `LarvaTrain`: `MorphUnit Egg`, `KillOnCancel`, `KillOnFinish`, `WaitForFood 0`; Train2 makes two Zerglings | liberty UnitData:6931–6973, :6994–7019; voidmulti :525–529; liberty AbilData:2472–2489 |
+| S8 | Inject: 25 energy, range 0.1, timer 40 s, 3 larva, queued injects stack | liberty AbilData:964–976; voidmulti :922–924; liberty BehaviorData:590–599; voidmulti EffectData:866–868, :1400–1427; BehaviorData:610–615 |
+| S9 | Pylon `PowerSource` radius 6.5 (libertymulti), not higher ground (swarm). `PowerUserQueue`: placement needs level 1; unpowered: `DisableAbils` (attack and queue), `SuppressDetection`, `SuppressThreat`, construction and rally kept. Users: Gateway, Warp Gate, Forge, Twilight Council, Templar Archives, Dark Shrine, Robotics Facility, Stargate, Fleet Beacon, Robotics Bay, Cybernetics Core, Shield Battery, Photon Cannon | liberty BehaviorData:890–966; libertymulti :18–20; swarm :740–743; liberty UnitData:1606, 4364, 4427, 4501, 4567, 4635, 4698, 9539, 9599, 9672, 9739, 9868, 10848, 11086 |
+| S10 | Fast power: a Pylon's `PowerSourceFast` (6.5, level 2) turns on inside a `FastEnabler` field: Nexus 7 (also under construction), Warp Gate 6.5, a morphing Gateway 6.5; an enabler does not reach lower ground | void BehaviorData:1116–1176; balancemulti :199–201, :559–568; voidmulti UnitData:387, 1081, 1295–6, 2038 |
+| S11 | Warp-in `Time 16`; ×3.2 at level 2; `KillIfUnpowered`; not cancelable; life and shields start at 0.1 (**verify**); gate charges (Normal s) Zealot 28, Stalker 32, High Templar 45, Dark Templar 45, Sentry 32, Adept 28; `TimeStart 30` on Train1 (**verify**); ramps allowed | voidmulti AbilData:1157–1164; balancemulti BehaviorData:282–288; liberty :915–924; core AbilData:1213–1230; void AbilData:917ff |
+| S12 | `UpgradeToWarpGate` 10 s (`UseWarpGate`), autocast on; `MorphBackToGateway` 10, turns autocast off | liberty AbilData:3255–3296; voidmulti :1133–1139, :700–705 |
+
+**Ticks:** Baneling 357; Ravager 304; Lurker 451; Brood Lord 604; Orbital 625; Planetary Fortress 893; Lair 1429;
+Hive 1786; Greater Spire 1786; Warp Gate and back 179 each; larva spawn 267.857; inject 714; larva release 4.464;
+wander delay 35.7; warp-in slow 285.714, fast 89.286; gate charges 500 / 571 / 804. Speeds: larva 0.0315 per tick,
+Brood Lord cocoon 0.0787. Mixed-rate counters keep exact `SimScalar` progress, as the statuses do.
+
+**Verify in WP0** (one written finding each; default used otherwise): (V1) vitals carry across a morph as a fraction
+of maximum; (V2) cancelling an egg returns the larva and refunds 100 %; (V3) the supply increment (target − source)
+is charged at the start; (V4) a unit morph ordered to a selection morphs every selected source, a structure morph one
+producer; (V5) warp-in vitals per S11; (V6) a structure keeps giving supply and taking drop-off while it morphs.
+
+---
+
+## 3. Diagnosis
+
+- **Catalog.** Morph targets are separate rows placed by builders at the increment price (`orbital_relay_dome`
+  150/0/625). `mortar_stag` (Ravager) is in no `trains_units`. `burrow_spire_dome` trains `burrow_scorpion`,
+  `apex_spire_dome` trains `spore_matriarch`, `caustic_nursery_dome` trains `volatile_tick`. Zerg combat units train
+  from tech structures; the Hatchery family trains `nectar_worker`, `hive_matron`, `amber_pollen_dome`. No larva,
+  egg or cocoon rows. `warp_gate_dome` is the **Gateway** analogue; no Warp Gate row. `warp_gate_tech` (upgrade 42)
+  has `effects: []`.
+- **Code.** `production/mod.rs` has `ProductionItem::{Unit, Research}`, admission via `select_producer` /
+  `charge_job` / `commit_job`, supply only on the running job; `construction.rs` refunds 75 %;
+  `Entity::unit_type_id` never changes after spawn; modes change stance, not archetype.
+- **N-1 (new bug):** `planetary_bulwark_dome` requires `weapons_arsenal_dome` (Armory); 5.0.14 requires the
+  Engineering Bay, `mechanics_lab_dome` (S4). Fixed in WP2.
+- **Measured worlds.** Goldens hold no `Produce`, `Build` or `Research`; no fixture, scenario or loadout names a
+  morph target, Pylon or Gateway except `weapon_catalog_rules_tests.rs` and `client/tests/data/flipbook_coverage.ron`;
+  every loadout is Directorate; no Swarm or Enclave structure is in `assets/media/required_set.ron`.
+
+---
+
+## 4. Design decisions
+
+- **D-1 Morph is a capability on the source.** `ArchetypeCapabilities::morphs: Vec<MorphSpec>` with `into`, `via:
+  Option<slug>` (cocoon or egg), `ticks` (exact `SimScalar`), `refund_percent` (75), `requires_structures`,
+  `mobile_while_morphing`, `heal_on_finish`, `queue: bool` (structures: a production-queue job), `autocast:
+  Option<AutoMorphSpec>` (D-11). No code names a unit (C5).
+- **D-2 Rows carry totals; increments are derived** at load (target − source, validated ≥ 0; supply likewise).
+  Re-authored totals: `orbital_relay_dome` 550; `planetary_bulwark_dome` 550/150; `canopy_grove_dome` (Lair)
+  425/100; `primal_world_tree_dome` (Hive) 625/250; `apex_spire_dome` 300/350 (our Hatchery is 275 = 325 − the
+  Drone's 50, so increments match S5).
+- **D-3 Morph-only targets.** Row field `morph_only: bool`, validated against some `MorphSpec`. Never in
+  `trains_units`, never raised by a builder (`BuildRejection::MorphOnly`; the client's `build_entries` skips it).
+  Not derived from "is a morph target" (the Gateway is `MorphBackToGateway`'s target and stays buildable). Scenarios
+  may pre-place these rows.
+- **D-4 Identity continuity.** A morph keeps `EntityId`, owner, position, heading, rally, statuses, upgrades and
+  kill credit; orders are cleared at start (`DisableAbils`). Selection is keyed by `EntityId`, so it survives.
+  Larva → egg is a morph (same id); the egg hatching is a spawn (new ids; the egg removed without a death event).
+- **D-5 Unit morph state machine.** `UnitOrder::Morph { into }`, each selected source in `EntityId` order as its own
+  transaction (V4). Admission checks before any write (completed, not carried, not morphing, requirements, cost,
+  supply increment), then: pay; take supply; set `unit_type_id = via` (vitals by fraction); clear orders and weapon
+  state; set `Entity::morph = Some(MorphProgress { source, target, remaining, total, paid_minerals, paid_gas,
+  supply_delta })`. Each production tick counts down; at 0 the archetype becomes `target`, vitals by fraction, heal
+  if `heal_on_finish`, start energy if the source had none; the new unit takes the source's rally order.
+  `UnitOrder::CancelMorph` reverts to `source`, refunds `refund_percent`, returns supply. Death loses everything. A
+  cocoon cannot attack, cast or load; it moves only if `mobile_while_morphing`.
+- **D-6 Structure morph is a queue job.** `ProductionItem::Morph(UnitTypeId)`: admitted like a train job, only at the
+  back of a queue, nothing admitted behind it; at the front it starts and records the refund base. While it runs
+  the structure trains and researches nothing, but keeps rally, supply provided, drop-off and larva spawning (V6).
+  Cancelling a running morph refunds 75 %. Stats switch at finish (life by fraction, no heal), `start_energy` applies
+  (the Orbital's 50). Refused while the structure carries passengers (`HasNoCargo`).
+- **D-7 Supply ledger.** `captured_supply_used` moves by the delta at morph start and back on cancel;
+  `validate_supply_ledger` gains the morph term.
+- **D-8 Larva are a producer capability.** `ArchetypeCapabilities::larva: Option<LarvaSpec>` (Hatchery family):
+  `larva_unit`, `egg_unit`, `natural_cap: 3`, `period_ticks: 267.857`, `limit: 19`, `release_ticks: 4.464`,
+  `spawn_offsets` (S6 ring), `trains: Vec<LarvaProduct { unit, count, ticks }>` (Drone, Overlord, Zergling per
+  Q-A, Roach, Hydralisk, Mutalisk, Corruptor, Infestor, Ultralisk, Viper at their `LarvaTrain` times). These leave the
+  tech structures' `trains_units`, and the tech structure moves into the unit's `requires_structures`. The Queen stays
+  a Hatchery queue job. Hashed per hatchery `LarvaState { spawn_progress, inject_queue: u8, inject_progress,
+  pending_release: u8, larva: Vec<EntityId> }`; each larva records `larva_of`. A natural spawn counts only below 3.
+  If the hatchery dies its larva stay and wander leashed (**verify**).
+- **D-9 Eggs.** `UnitOrder::Produce { product }` on a hatchery consumes its lowest-id idle larva (a larva may also be
+  commanded directly). Cost and supply charged at once (`WaitForFood 0`: refused, never waiting). The larva morphs
+  into the egg (D-5 machinery, immobile) for the product's time; at finish `count` products spawn through
+  `prepare_spawn` and the exit search, take the hatchery's rally, and the egg is removed. Egg cancel per V2.
+- **D-10 Inject.** An `AbilitySpec` on `hive_matron` with a new effect node `QueueLarvaInject { count: 3,
+  delay_ticks: 714.286 }` on a completed own target with `larva` (validated by capability); 25 energy, range 0.1;
+  stacking increments `inject_queue`; at expiry 3 larva enter `pending_release`, one per 4.464 ticks up to `limit`.
+- **D-11 Warp Gate.** New row `phase_gate_dome` (`morph_only`, `power_user`, `warp_train`). `warp_gate_dome` gains a
+  `MorphSpec` into it (179 ticks, requires the upgrade) with `autocast: Some(AutoMorphSpec { requires_upgrade:
+  "warp_gate_tech" })`: each tick a completed idle Gateway with an empty queue whose owner has the upgrade morphs for
+  free. The morph back (179) sets a hashed `auto_morph_disabled`. Autocast reads the researched set, which gives
+  `warp_gate_tech` its effect (B-68 part). `Produce` on a Warp Gate is refused (no queue).
+- **D-12 Power is derived, not stored.** `power_sources: Vec<PowerSourceSpec { network, radius, level, reach:
+  CliffReach, while_under_construction, requires: Option<(network, level)>, only_while_morphing }>` on Pylon, Nexus,
+  Warp Gate and Gateway rows; `power_user: Option<PowerUserSpec { network, place_level, unpowered }>` on the 13 S9
+  rows; `network` an authored string resolved at load. A point's level is the highest level of any own completed (or
+  flagged) source covering it under its cliff reach, `requires` evaluated in a second pass. The power phase builds
+  this once per tick before production into a reused scratch (per player, bucketed on `SpatialHashGrid` cells),
+  excluded from the checksum. An unpowered user does not count down its front job, refuses admission
+  (`ProductionAdmissionError::Unpowered`), does not detect, threaten or attack, keeps construction and rally.
+  `check_build` refuses a site whose centre lacks `place_level` (`BuildRejection::Unpowered`) at admission (from the
+  player's knowledge) and on arrival.
+- **D-13 Warp-in.** `UnitOrder::WarpIn { product, point }` on Warp Gates picks the lowest-id gate with a charge.
+  Admission requires a charge, requirements, cost and supply (no waiting), level ≥ 1 at the point on the gate's
+  network, the point visible, a free disc there (collision-class aware), ramps allowed. It pays, spends the charge
+  (hashed `WarpCharge { remaining }`, recharge per product), spawns the unit at once with `is_completed: false` and
+  `Entity::warp: Some(WarpProgress { progress, total: 285.714 })`, vitals from 10 % rising with progress (V5).
+  Targetable and damageable, cannot act or be ordered. Gains 1 per tick, 3.2 at level 2; dies at level 0; no cancel.
+- **D-14 Larva movement.** A new collision class `larva` (touches only `larva`), authored as `tall_walker` is. Wander:
+  every 35.7 ticks draw a point within 0.6 of the current spot and within leash 1 of the spawn point from the world's
+  `ChaCha8Rng`, only for larva. `Mover Creep` and `DeathOffCreep` wait for creep (§11).
+- **D-15 Deviations recorded in WP0:** the hatchery command stands in for larva's conjoined selection; larva walk
+  plain ground until creep exists.
+
+---
+
+## 5. Determinism, checksum, goldens
+
+| WP | New hashed state | Schema |
+|---|---|---|
+| WP1 | `Entity::morph`, `ProductionItem::Morph` tag | +1 |
+| WP5 | none (power derived per tick; scratch unhashed) | none |
+| WP6 | `Entity::warp`, `WarpCharge`, `auto_morph_disabled` | +1 |
+| WP7 | `LarvaState`, `larva_of` | +1 |
+
+No golden produces, builds or owns a Swarm or Enclave structure. Each schema step re-records both goldens once with
+the repo's proof (the new fields excluded reproduce the old checksums at every checkpoint, four targets, debug and
+release). The matrix (61 × 24), battles 31 and 33 and the showcase on nine seeds stay byte-identical in every
+package. Only the larva wander draws randomness, only where larva exist. The power phase runs before production;
+morph and warp counters inside production in `EntityId` order; larva spawn and release after production, before
+movement.
+
+---
+
+## 6. Work packages (one building round each)
+
+- **WP0 Records, verification, census** (XS): settle V1–V6 and S11's `TimeStart` (Liquipedia, Blizzard guides; saved
+  under `~/scratch/morphs-plan/`), register N-1 and D-15, census on the then-current `main`; findings appended as
+  Amendment 1; a flipped default becomes an amendment before WP1.
+- **WP1 Morph model, latent** (M): `MorphSpec`, `MorphProgress`, `ProductionItem::Morph`, `UnitOrder::{Morph,
+  CancelMorph}`, `MorphAdmissionError`; load validation (increment ≥ 0, `via`/`into` exist, `morph_only`
+  consistent, no cycles except declared back-morphs); ledger term; schema +1; no shipped row authors a morph. Tests
+  `morph_tests.rs` on a test catalog: refusals leave state byte-equal; pay, supply, countdown, archetype switch with
+  `EntityId` kept; vitals by fraction, heal; cancel 75 % and revert; death refunds nothing; structure job last-only,
+  blocks the queue, keeps supply provided; cocoon cannot attack; mobile cocoon moves. Unit tests for derivation and
+  validation; `runtime_catalog_tests.rs` (a morph in a copied catalog, no rebuild); `crates/gate/suites.ron` entry.
+- **WP2 Directorate structure morphs** (S): `foundry_core_dome` gains morphs to `orbital_relay_dome` (625, requires
+  `assembly_bay_dome`) and `planetary_bulwark_dome` (893, requires `mechanics_lab_dome`: N-1 fixed); targets
+  `morph_only` at 550 and 550/150. Tests: reference values (S4, S5); the Orbital starts with 50 energy; the
+  Planetary Fortress gains its weapon at finish; a builder can no longer raise either.
+- **WP3 Client for morphs** (M): card entries per `MorphSpec` (positional keys, Q0115); progress in the queue panel
+  and card; cancel; the render entity re-binds its media when `unit_type_id` changes on a live `EntityId` (R-3);
+  look per Q-B. Tests: card, HUD, a pool re-bind unit test; steady-state allocation unchanged. No new media.
+- **WP4 Swarm morphs** (S): Lair from `ancient_tree_dome` (1429), Hive from Lair (1786), Greater Spire from
+  `chitin_spire_dome` (1786); Ravager from `rhino_beetle` (304), Lurker from `thorn_viper` (451), Brood Lord from
+  `sky_leviathan` (604, mobile); cocoon rows from S3 (non-showcase); Lurker and Brood Lord leave `trains_units`;
+  Baneling waits for Q-A. Tests: reference values; per-row morph tests; a Lurker morph refused without its den.
+- **WP5 Power** (M): `power_sources`, `power_user`, network index, power phase, gating per D-12; data on Pylon, Nexus
+  and the 13 users. Tests `power_tests.rs`: radius 6.5 boundary both ways; higher ground unpowered; unpowered
+  countdown stands and resumes (production and research); an unpowered cannon neither fires nor detects;
+  construction continues; placement refused unpowered (admission and arrival); Nexus, Pylon and Assimilator need no
+  power; a Pylon dying mid-job pauses at once; fast-level fields (Nexus 7; a lower-level enabler ignored).
+- **WP6 Warp Gate and warp-in** (M): `phase_gate_dome`, `warp_train` (285.714, ×3.2, S11 charges), auto-morph and
+  back, `UnitOrder::WarpIn`, schema +1. Tests `warp_in_tests.rs`: research makes idle gates morph (busy ones after
+  their queue); morph back disables autocast; slow 286 / fast 89, a mid-warp level change changes the rate; losing
+  power kills; damage during warp; vitals rise; charges recharge per product; refusals (no power, no vision,
+  occupied, no charge, supply) leave state byte-equal; ramps accepted.
+- **WP7 Larva, eggs, inject, Zergling pair** (L): larva and egg rows, `LarvaSpec` on three rows, products moved,
+  `larva_of`, wander, release, inject ability and effect node, schema +1. Tests `larva_tests.rs`: cap 3 at 268-tick
+  spacing, timer standing when full; limit 19 with inject; inject +3 after 714; stacked injects back to back; an egg
+  consumes the lowest-id larva, charges at once, refuses without supply; hatches at its time on the rally; egg cancel
+  per V2; wander within leash 1 and lockstep-identical; a larva touches no other unit; a Lair keeps spawning while it
+  morphs. `determinism_lockstep_tests.rs`: a larva world under two command orders. Zergling pair and Baneling per
+  Q-A.
+- **WP8 Client for power, warp-in and larva** (M): power-field ring while placing a power user or warping in (a UI
+  decal); warp-in targeting; larva count and inject timer on the hatchery card; egg and cocoon cards. Headless tests
+  only (Q-C).
+- **WP9 Records** (XS): `DESIGN.md` B-86 and B-63 (except creep) closed, B-68's Warp Gate part, N-1, Production row,
+  §5 throughput; evidence; As built.
+
+**Common acceptance:** `cargo gate quick` and the WP's tests, then the verifier's `package`; C5 and C6; measured
+worlds byte-identical (§5); throughput (§8).
+
+**Scheduling.** WP1, WP2 and WP5 touch `production/` and `construction.rs`; the creep plan's WP3 touches
+`construction.rs` too, so they are not built at the same time. WP7's larva movement waits for Horizon's merge
+(movement files) and for creep's `has_creep_near` (§11).
+
+---
+
+## 7. Presentation and media (no requests)
+
+| Item | Media needed? | Default |
+|---|---|---|
+| Orbital and Planetary Fortress morphs | No: both targets have Idle and Constructing clips | Source Idle clip plus progress; target clips at finish (Q-B) |
+| Lair, Hive, Greater Spire, cocoons, larva, egg | Yes if shown (about 9 identities plus all Swarm units) | Not shown: no client match fields Swarm (Q-C); sim and headless card only |
+| Warp Gate, Pylon, Gateway | Yes if shown | Not shown (Q-C) |
+| Warp-in shimmer | A shader effect in `effects.ron` (real rendering) | With WP8 only if Q-C makes Enclave playable |
+| Power-field ring | UI overlay | WP8 |
+
+---
+
+## 8. Throughput
+
+New per-tick work is O(morphing) counters, an O(sources + users) power phase per player owning any (grid-bucketed,
+retained buffers), and O(hatcheries + larva) larva with one draw per larva per 35.7 ticks. Shipped benchmark
+scenarios contain none, so no §5 figure may move beyond noise. WP7 adds a `swarm_macro` scenario (4 hatcheries × 19
+larva, 4 Queens injecting, 30 eggs); WP5 an `enclave_grid` scenario (20 Pylons, 30 users, Pylons dying). Both run at
+least in real time; more than 5 % over their own baseline stops and amends.
+
+---
+
+## 9. Risks and stop rules
+
+- **R-1** Changing `unit_type_id` breaks archetype-keyed caches (weapon state, `siege_weapon`, `active_mode`, hangar,
+  strike magazine): a morph start resets every archetype-derived field through one function,
+  `Entity::rebind_archetype`, unit-tested field by field. Stop if a field cannot be classified.
+- **R-2** The supply ledger: `validate_supply_ledger` runs in every morph test.
+- **R-3** The client's render-entity pool assumes a fixed archetype per id: WP3 re-binds, with a pool test.
+- **R-4** Creep lands first and changes `Mover`: WP7 rebases and uses its query.
+- **R-5** A measured world moves: stop, find the cause, amend before merging.
+- **R-6** A V finding contradicts a default: amendment, no silent choice.
+
+---
+
+## 10. Out of scope (Q0002)
+
+Overlord → Overseer and the transport Overlord; Archon merge; Hellion/Hellbat; Warp Prism phasing power; Nexus
+Recall, Chrono Boost, overcharges; Orbital abilities (B-69); lift-off; per-faction construction (B-62); Queen creep
+tumor and Transfuse; larva's conjoined selection; the queue limit of five (B-58); spawn-larva AI.
+
+---
+
+## 11. Creep hooks (plan `2026-12-02-creep`)
+
+Larva `Mover Creep` and `DeathOffCreep`: WP7 leaves `LarvaSpec::requires_creep: bool` (false until creep); the creep
+plan turns it on via `CreepField::has_creep_near` and confines the wander. The Hatchery family's creep source is the
+creep plan's. Cocoon and egg rows carry no creep rule.
+
+---
+
+## 12. Owner questions (filed when the WP that needs them is scheduled; defaults meanwhile)
+
+- **Q-A Zergling pair and half supply.** (a, default) one Zergling per egg at 50/1, the Baneling trained whole at its
+  nest (Q0135), the pair part of B-86 open; (b) half-unit supply across the ledger (two Zerglings at 25/0.5, Baneling
+  a 25/25 morph; schema change); (c) two Zerglings at 1 supply each for 50.
+- **Q-B Structure-morph look.** (a, default) the source's Idle clip plus progress; (b) the target's Constructing clip.
+- **Q-C Should a Swarm or Enclave start be playable in the client?** Default no (sim and headless card only); yes
+  needs about 30 Swarm and 25 Enclave identities' media — flagged as a need, not a request.
+- **Q-D Unit morph on a multi-selection.** Default every selected source morphs (V4); the agent's call unless the
+  owner wants one per press.
+
+## 13. Records
+
+`DESIGN.md`: B-63 (split, creep pointing to its plan), B-86, B-68 (Warp Gate Technology), B-239 (cross-reference),
+N-1, the Production row, §5 for the two new benchmark scenarios.
