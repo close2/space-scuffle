@@ -10,7 +10,7 @@
 //! [`MinimapIntent`]. The intent moves the camera ([`apply_minimap_intent`]) or, through the
 //! battle input's one order path, issues orders at an aim picked on the minimap ([`pick`],
 //! [`crate::battle_input::minimap_orders`]). The camera's view is drawn as its ground trapezoid
-//! ([`frustum`]). Strikes on the viewer's units raise "under attack" alerts with red pings, the
+//! ([`frustum`]). Damage to the viewer's units raises "under attack" alerts with red pings, the
 //! player pings with Alt + left click, and Space jumps to the latest alert ([`alerts`]). The look
 //! is data, `assets/catalog/minimap.ron` ([`style`]).
 //!
@@ -21,7 +21,8 @@
 //!                     and writes MinimapIntent); apply_minimap_intent, then the battle input's
 //!                     collect_minimap_orders, after it and before the world's pointer system;
 //!                     collect_minimap_keys (Alt+T terrain, Alt+F colours, Alt+G ping, Space)
-//! Present             collect_alerts, after publish_combat_events; prepare_minimap_frame,
+//! Present             collect_alerts (the timeline's struck queue), after
+//!                     publish_combat_events; prepare_minimap_frame,
 //!                     build_minimap_marks, refresh_minimap_fog, update_minimap_frustum, after
 //!                     camera_control_system
 //! ExtractSchedule     render::extract_minimap (clone_from into retained vectors)
@@ -706,20 +707,24 @@ pub fn refresh_minimap_fog(
 
 /// What [`collect_alerts`] reads besides the log.
 #[derive(bevy::ecs::system::SystemParam)]
-pub struct AlertInputs<'w, 's> {
-    events: EventReader<'w, 's, crate::CombatVisualEvent>,
-    session: Res<'w, BattleSession>,
+pub struct AlertInputs<'w> {
+    session: ResMut<'w, BattleSession>,
     fog: Option<Res<'w, BattleFog>>,
     style: Option<Res<'w, MinimapStyle>>,
     feed: Option<ResMut<'w, crate::battle_hud::feed::BattleFeed>>,
     time: Res<'w, Time>,
 }
 
-/// Raises "under attack" alerts from this frame's strikes on the viewer's units, records the
-/// struck units for their flash, and prunes what ended (plan `2026-12-01-minimap` D-13). A new
-/// session starts an empty log.
+/// Raises "under attack" alerts from the damage the presented ticks dealt to the viewer's units,
+/// records the struck units for their flash, and prunes what ended (plan `2026-12-01-minimap`
+/// D-13; plan `2026-12-02-small-fixes-round` N-3, B-248). The struck entities come from the
+/// timeline's queue ([`crate::battle_pipeline::timeline::BattleFrameState::pop_presented_struck`]),
+/// each on the tick its damage landed, as 5.0.14 alerts on damage (`core` AlertData:22–35): a
+/// projectile's alert comes on arrival, damage over time alerts on each damaging tick, and a unit
+/// killed by its first hit still alerts. The queue is drained on every frame, so it never grows
+/// while no viewer or style is present. A new session starts an empty log.
 pub fn collect_alerts(
-    mut inputs: AlertInputs<'_, '_>,
+    mut inputs: AlertInputs<'_>,
     mut log: ResMut<'_, alerts::AlertLog>,
     mut session_seen: Local<'_, Option<SessionGeneration>>,
 ) {
@@ -728,43 +733,33 @@ pub fn collect_alerts(
         *session_seen = generation;
         log.clear();
     }
-    let (Some(style), Some(viewer)) = (
-        inputs.style.as_deref(),
-        inputs.fog.as_deref().and_then(BattleFog::viewer),
-    ) else {
-        inputs.events.clear();
-        return;
-    };
-    let presented = inputs.session.frames.presented();
-    let tick = presented.tick.0;
+    let viewer = inputs.fog.as_deref().and_then(BattleFog::viewer);
+    let style = inputs.style.as_deref();
     let now = inputs.time.elapsed_secs();
-    for event in inputs.events.read() {
-        let Some(ends) = crate::effects::struck::strike_ends(&event.0) else {
+    let tick = inputs.session.frames.presented().tick.0;
+    while let Some(strike) = inputs.session.frames.pop_presented_struck() {
+        let (Some(style), Some(viewer)) = (style, viewer) else {
             continue;
         };
-        let Some(struck) = presented
-            .bubbles
-            .binary_search_by_key(&ends.target, |bubble| bubble.entity_id)
-            .ok()
-            .and_then(|index| presented.bubbles.get(index))
-            .filter(|bubble| bubble.owner == viewer)
-        else {
+        if strike.owner != viewer {
             continue;
-        };
-        let (kind, text) = if struck.shape.footprint().is_some() {
+        }
+        let (kind, text) = if strike.structure {
             (alerts::AlertKind::Town, &style.alerts.text_town)
         } else {
             (alerts::AlertKind::Unit, &style.alerts.text_unit)
         };
-        let at = Vec2::new(struck.world_pos[0], struck.world_pos[1]);
-        if log.record_strike(&style.alerts, struck.entity_id, kind, at, tick) {
+        let at = Vec2::from(strike.at);
+        if log.record_strike(&style.alerts, strike.entity, kind, at, strike.tick.0) {
             if let Some(feed) = inputs.feed.as_deref_mut() {
                 feed.begin_line(crate::battle_hud::feed::FeedTone::Notice, now)
                     .push_str(text);
             }
         }
     }
-    log.prune(style, tick);
+    if let Some(style) = style {
+        log.prune(style, tick);
+    }
 }
 
 /// Centres the camera where the minimap's left button points (plan `2026-12-01-minimap` D-7).

@@ -1379,24 +1379,10 @@ fn m7_a_structure_rallies_and_nothing_orders_without_a_selection_or_a_match() {
 
 // --- M-8: alerts, pings and the struck flash -----------------------------------------------------
 
-/// Sends a strike on `target` by `attacker`, as the pipeline publishes one, and runs a frame.
-fn strike(harness: &mut Harness, attacker: EntityId, target: EntityId) {
-    let to = presented(harness, target)
-        .expect("the target is presented")
-        .world_pos;
-    harness
-        .app
-        .world_mut()
-        .send_event(client::CombatVisualEvent(
-            sim_types::CombatEventVisual::HitscanTracer {
-                from: to,
-                to,
-                owner: ENEMY,
-                source: sim_types::EffectSource::default(),
-                ends: Some(sim_types::StrikeEnds { attacker, target }),
-            },
-        ));
-    harness.step(1);
+/// Makes `target` take real damage from a soldier of its opponent and presents the damage tick
+/// (B-248: alerts come from the damage, not from a strike's visual event). Returns that tick.
+fn strike(harness: &mut Harness, target: EntityId) -> u32 {
+    harness.damage(target, attack_snapshot_stage::SOLDIER)
 }
 
 fn alert_log(harness: &Harness) -> &client::minimap::alerts::AlertLog {
@@ -1452,10 +1438,15 @@ fn m8_strikes_raise_alerts_by_5014s_overlap_rule() {
     run_ticks(&mut harness, 2);
     let lines = feed_lines(&harness).len();
     // 1. A strike on a unit: one Unit alert, one ping, one feed line.
-    strike(&mut harness, enemy_unit, worker);
+    let struck_on = strike(&mut harness, worker);
     let start = tick_now(&harness);
     assert_eq!(alert_log(&harness).alerts().len(), 1);
     assert_eq!(alert_log(&harness).alerts()[0].kind, AlertKind::Unit);
+    assert_eq!(
+        alert_log(&harness).alerts()[0].tick,
+        struck_on,
+        "raised on the damage tick"
+    );
     assert_eq!(alert_log(&harness).pings().len(), 1);
     assert_eq!(feed_lines(&harness).len(), lines + 1);
     assert_eq!(feed_lines(&harness).last(), Some(&style.alerts.text_unit));
@@ -1465,16 +1456,16 @@ fn m8_strikes_raise_alerts_by_5014s_overlap_rule() {
         "the dot flashes"
     );
     // 2. Near the first, within the window: nothing.
-    strike(&mut harness, enemy_unit, structure);
+    strike(&mut harness, structure);
     assert_eq!(alert_log(&harness).alerts().len(), 1, "local overlap");
     // 3. Far away within the window: a second alert.
-    strike(&mut harness, enemy_unit, far);
+    strike(&mut harness, far);
     assert_eq!(alert_log(&harness).alerts().len(), 2, "far away");
     // 4. Anywhere else within the window: nothing (overlap_global).
-    strike(&mut harness, enemy_unit, away);
+    strike(&mut harness, away);
     assert_eq!(alert_log(&harness).alerts().len(), 2, "global overlap");
     // 5. Another player's unit struck: nothing.
-    strike(&mut harness, worker, enemy_unit);
+    strike(&mut harness, enemy_unit);
     assert_eq!(alert_log(&harness).alerts().len(), 2, "not the viewer's");
     assert_eq!(feed_lines(&harness).len(), lines + 2, "one line per alert");
     // Space: newest, then older, then wraps.
@@ -1482,7 +1473,8 @@ fn m8_strikes_raise_alerts_by_5014s_overlap_rule() {
     harness.tap_key(KeyCode::Space);
     assert!(camera_at(&mut harness).distance(far_at) < 1.0);
     harness.tap_key(KeyCode::Space);
-    assert!(camera_at(&mut harness).distance(harness.simulated_position(worker)) < 1.0);
+    let first_at = alert_log(&harness).alerts()[0].at;
+    assert!(camera_at(&mut harness).distance(first_at) < 1.0);
     harness.tap_key(KeyCode::Space);
     assert!(camera_at(&mut harness).distance(far_at) < 1.0, "wraps");
     // Pings end after ping_ticks, the flash after flash_ticks.
@@ -1495,16 +1487,22 @@ fn m8_strikes_raise_alerts_by_5014s_overlap_rule() {
         mark_of(&harness, worker, style.attacked.linear).is_none(),
         "the flash ended"
     );
+    // The strikes take ticks of real combat, so the later timers run from the newest alert.
+    let newest = alert_log(&harness)
+        .alerts()
+        .last()
+        .expect("two alerts")
+        .tick;
     run_until(&mut harness, "the pings end", |h| {
-        until(h, attack.ping_ticks + 2)
+        tick_now(h) >= newest + attack.ping_ticks + 2
     });
     harness.step(1);
     assert_eq!(alert_log(&harness).pings().len(), 0, "pings ended");
     // After the window, a new strike anywhere raises one again.
     run_until(&mut harness, "the window ends", |h| {
-        until(h, attack.overlap_ticks + 2)
+        tick_now(h) >= newest + attack.overlap_ticks + 2
     });
-    strike(&mut harness, enemy_unit, away);
+    strike(&mut harness, away);
     assert_eq!(
         alert_log(&harness).alerts().last().map(|a| a.kind),
         Some(AlertKind::Unit)
@@ -1518,8 +1516,7 @@ fn m8_alt_click_pings_and_the_town_alert_is_its_own_kind() {
     let mut harness = skirmish();
     let style = harness.app.world().resource::<MinimapStyle>().clone();
     let structure = harness.local_structure();
-    let enemy_unit = mobile(&harness, ENEMY)[0];
-    strike(&mut harness, enemy_unit, structure);
+    strike(&mut harness, structure);
     assert_eq!(alert_log(&harness).alerts()[0].kind, AlertKind::Town);
     assert_eq!(feed_lines(&harness).last(), Some(&style.alerts.text_town));
     // Alt + left click on the minimap pings and moves no camera.
@@ -1555,6 +1552,100 @@ fn m8_alt_click_pings_and_the_town_alert_is_its_own_kind() {
         .filter(|mark| mark.kind == client::minimap::marks::MARK_RING)
         .count();
     assert_eq!(rings, alert_log(&harness).pings().len());
+}
+
+/// B-248 (plan `2026-12-02-small-fixes-round` N-3): a missile soldier's alert comes on the tick
+/// its missile lands and damages, not at launch.
+#[test]
+fn m8_a_projectile_alerts_on_its_arrival_tick() {
+    let mut harness = skirmish();
+    let staged = attack_snapshot_stage::stage_missile(harness.world_mut());
+    let full = {
+        let victim = &harness.world().entities[&staged.victim];
+        victim.hp + victim.shields
+    };
+    harness.resume();
+    let mut launched = None;
+    let mut damaged = None;
+    for _ in 0..4_000 {
+        harness.step(1);
+        let world = harness.world();
+        if launched.is_none()
+            && world
+                .projectiles
+                .iter()
+                .any(|projectile| projectile.attacker_id == Some(staged.attacker))
+        {
+            launched = Some(world.current_tick);
+        }
+        let victim = &world.entities[&staged.victim];
+        if damaged.is_none() && victim.hp + victim.shields < full {
+            damaged = Some(world.current_tick - u32::from(victim.ticks_since_last_damage));
+        }
+        if !alert_log(&harness).alerts().is_empty() {
+            break;
+        }
+    }
+    harness.pause();
+    let launched = launched.expect("the missile soldier launched");
+    let damaged = damaged.expect("the missile landed");
+    assert!(
+        launched < damaged,
+        "the missile flew: {launched} then {damaged}"
+    );
+    let alert = alert_log(&harness).alerts()[0];
+    assert_eq!(
+        alert.tick, damaged,
+        "raised on the arrival tick, not at launch"
+    );
+    assert!(alert.at.distance(staged.low) < 1.0, "at the victim");
+}
+
+/// B-248: damage over time (a storm, which has no strike event) raises an alert, and every
+/// damaging tick refreshes the victim's struck flash.
+#[test]
+fn m8_damage_over_time_alerts_and_refreshes_the_flash_on_each_damaging_tick() {
+    let mut harness = skirmish();
+    let staged = attack_snapshot_stage::stage_caster(harness.world_mut());
+    run_ticks(&mut harness, 2);
+    assert!(
+        alert_log(&harness).alerts().is_empty(),
+        "nothing struck yet"
+    );
+    attack_snapshot_stage::cast_storm(harness.world_mut(), &staged);
+    let vitals = |harness: &Harness| {
+        let victim = &harness.world().entities[&staged.victim];
+        victim.hp + victim.shields
+    };
+    harness.resume();
+    let mut last = vitals(&harness);
+    let mut damaging = Vec::new();
+    for _ in 0..80 {
+        harness.step(1);
+        let now = vitals(&harness);
+        if now < last {
+            let victim = &harness.world().entities[&staged.victim];
+            damaging.push(harness.world().current_tick - u32::from(victim.ticks_since_last_damage));
+        }
+        last = now;
+    }
+    harness.pause();
+    assert!(damaging.len() >= 3, "the storm damaged on {damaging:?}");
+    let alerts = alert_log(&harness).alerts();
+    assert_eq!(
+        alerts.len(),
+        1,
+        "one alert; the overlap rule holds the rest"
+    );
+    assert_eq!(
+        alerts[0].tick, damaging[0],
+        "raised on the first damaging tick"
+    );
+    let last_damage = *damaging.last().expect("damaged");
+    assert!(
+        alert_log(&harness).flashes(staged.victim, last_damage, 1),
+        "the flash was refreshed on the last damaging tick {last_damage}"
+    );
 }
 
 // --- M-9: B-183's attacker snapshot on the minimap (B-204) ---------------------------------------
