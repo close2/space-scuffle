@@ -2521,22 +2521,11 @@ fn minimap_window(harness: &mut Harness) {
     harness.pause();
 }
 
-/// Sends a strike on `worker`, as the pipeline publishes one.
+/// Makes `worker` take real damage from an enemy soldier (B-248: alerts come from the damage),
+/// then lets the battle run on.
 fn strike_worker(harness: &mut Harness, worker: EntityId) {
-    let position = harness.simulated_position(worker);
-    let at = [position.x, position.y, 0.5];
-    harness.app.world_mut().send_event(CombatVisualEvent(
-        sim_types::CombatEventVisual::HitscanTracer {
-            from: at,
-            to: at,
-            owner: sim_types::PlayerId(1),
-            source: sim_types::EffectSource::default(),
-            ends: Some(sim_types::StrikeEnds {
-                attacker: worker,
-                target: worker,
-            }),
-        },
-    ));
+    harness.damage(worker, attack_snapshot_stage::SOLDIER);
+    harness.resume();
 }
 
 /// Running frames of [`minimap_window`].
@@ -2567,6 +2556,12 @@ fn the_minimap_keeps_its_buffers_through_ticks_selection_and_a_pan() {
     };
     let alerts_before = alerts(&harness);
     let buffers = retained_buffers(harness.app.world());
+    assert!(
+        buffers
+            .iter()
+            .any(|(name, _, capacity)| *name == "frames.pending_struck" && *capacity > 0),
+        "the struck queue (B-248) is listed and was used"
+    );
     minimap_window(&mut harness);
     assert!(
         alerts(&harness) > alerts_before,

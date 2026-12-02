@@ -57,6 +57,22 @@ citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<laye
   tick; first-hit kill listed on its death tick; undamaged frame byte-identical); `minimap_tests.rs` (alert on the
   presented arrival tick; DoT alerts); `sync_steady_state_tests` M-S1 sees the new deque.
 - Goldens: none (`struck` unhashed, derived); prove with `snapshot_serialization`'s recorded frames. Size S–M.
+- **As built** (branch `small-fixes-2`): as written, with these details.
+  - The reaped buffer is `PresentationWorkspace::struck_reaped`, filled in `reap_transport_groups` (the one place a
+    dead entity leaves the map; `reap_dead_and_emit_shatter` calls it) and merged, sorted and deduplicated, by the
+    snapshot writer.
+  - The timeline queues a `PresentedStrike { generation, tick, entity, owner, at, structure }`, not a bare
+    `(generation, tick, id)`: the owner, position and footprint flag are read when the tick is staged, from that
+    tick's bubbles or, for an entity reaped on its damage tick, from the previous tick's. At presentation time the
+    reaped entity is in no presented bubble, so a lookup then could not place a one-hit kill.
+  - An alert and the flash take the strike's own damage tick (equal to the presented tick at normal speed; at high
+    speed each tick keeps its own). `collect_alerts` drains the queue on every frame, also with no viewer or style.
+  - `minimap_tests` M-8 strikes are now real damage (`Harness::damage`: a fresh opposing soldier attacks the target
+    and is killed after its first hit), and its ping and window timers run from the newest alert. New:
+    `m8_a_projectile_alerts_on_its_arrival_tick`, `m8_damage_over_time_alerts_and_refreshes_the_flash_on_each_damaging_tick`,
+    the timeline unit test `struck_entities_wait_for_their_tick_and_a_reaped_one_keeps_its_last_bubble`, four
+    `snapshot_output_tests` and the struck case in `snapshot_serialization`. M-S1's strike is real damage too and
+    asserts `frames.pending_struck` is listed.
 
 ## N-4. B-249: selected units' queued order paths not drawn (plan `2026-12-01-minimap`, D-12)
 

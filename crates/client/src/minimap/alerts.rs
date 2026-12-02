@@ -19,9 +19,12 @@
 //!
 //! # Time
 //! Everything runs on the **presented simulation tick**, not on wall time: a paused game holds its
-//! pings, the speed controls scale them, and tests are deterministic. A strike is judged on the
-//! tick of the frame that presents its visual event (the event carries no tick of its own), so at
-//! a high game speed several ticks' strikes share the frame's tick.
+//! pings, the speed controls scale them, and tests are deterministic. A strike is the damage
+//! itself, not its visual event (plan `2026-12-02-small-fixes-round` N-3, B-248): the snapshot's
+//! struck list names each entity damaged on a tick, the timeline queues it with that tick, and it
+//! is judged on that tick once the presentation reaches it. So a projectile alerts on arrival,
+//! not at launch, damage over time alerts on each damaging tick, and at a high game speed the
+//! ticks a frame presents keep their own ticks.
 //!
 //! # Invariants
 //! - Every list keeps its capacity: a steady state allocates nothing.
@@ -135,7 +138,7 @@ impl AlertLog {
         self.generation += 1;
     }
 
-    /// Records a strike on the viewer's unit `id` at `at` on presented tick `tick`, and raises
+    /// Records a strike on the viewer's unit `id` at `at` on simulation tick `tick` (the tick the damage landed), and raises
     /// an alert of `kind` with its ping unless the overlap rule holds it back. Returns whether an
     /// alert was raised.
     pub fn record_strike(
