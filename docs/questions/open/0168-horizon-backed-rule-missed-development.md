@@ -51,3 +51,9 @@ For scale, on the same kind of scenes the shipped movement (`Solver`) had 243 of
   pushes, and far less overlap in big battles.
 - The B-275 fix can follow on `main` with HZ-C2 still unspent to confirm it honestly.
 - (b) is also sound if you want the registered bar met before Horizon ships.
+
+## Answer
+
+(a) Ship now — agreed. Merge Horizon with the corner-slide fix (`D-H7o`) as the shipped movement (keeping `Solver` selectable), keep B-275 registered as an open bug to fix on `main` via Amendment 13, and keep `HZ-C2` unspent to validate that follow-up cleanly.
+
+## Resolution

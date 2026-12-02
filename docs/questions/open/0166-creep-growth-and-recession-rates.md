@@ -23,4 +23,6 @@ Forum measurements say a source adds "a fixed number of tiles per second", that 
 
 ## Answer
 
+(a) Our default — agreed. Use 1 cell per SC2 growth period nearest-first and 1 cell per 1.05 s farthest-first for decay, keeping every rate data-driven in `assets/catalog/creep_rules.ron` so it can be tuned later without code changes.
+
 ## Resolution

@@ -49,7 +49,7 @@ const X_BODY: &str = "collision_class_test_x";
 const Y_BODY: &str = "collision_class_test_y";
 
 /// The catalog files [`RuntimeCatalogs::load_from_directory`] reads.
-const FILES: [&str; 8] = [
+const FILES: [&str; 9] = [
     "units.ron",
     "structures.ron",
     "upgrades.ron",
@@ -57,6 +57,7 @@ const FILES: [&str; 8] = [
     "statuses.ron",
     "ability_effects.ron",
     "placement_rules.ron",
+    "creep_rules.ron",
     "factions.ron",
 ];
 

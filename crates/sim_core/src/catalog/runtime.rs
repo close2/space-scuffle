@@ -1,12 +1,13 @@
 //! Filesystem boundary for complete external simulation rule bundles.
 //!
-//! Loads the eight selected files in fixed order (`factions.ron` first, because the others name
-//! its factions and classes; `movement_rules.ron` and `placement_rules.ron`, then the spell tables `statuses.ron` and
+//! Loads the nine selected files in fixed order (`factions.ron` first, because the others name
+//! its factions and classes; `movement_rules.ron`, `placement_rules.ron` and `creep_rules.ron`,
+//! checked against the archetypes that name its sources, then the spell tables `statuses.ron` and
 //! `ability_effects.ron` last, checked against the abilities that name them) and returns a bundle only after all parse and authored-data checks
 //! succeed. Errors preserve the failing file path; no embedded definitions or alternate
 //! directories replace missing inputs.
 
-use super::{FactionCatalog, MovementRules, PlacementRules, SpellCatalog, UnitCatalog};
+use super::{CreepRules, FactionCatalog, MovementRules, PlacementRules, SpellCatalog, UnitCatalog};
 use crate::error::SimCoreError;
 use crate::upgrades::UpgradeCatalog;
 use std::path::{Path, PathBuf};
@@ -46,17 +47,18 @@ pub enum CatalogLoadError {
 
 impl RuntimeCatalogs {
     /// Loads `factions.ron`, `units.ron`, `structures.ron`, `upgrades.ron`,
-    /// `movement_rules.ron`, `placement_rules.ron`, `statuses.ron` and `ability_effects.ron` from
-    /// `directory`; the movement rules, the placement rules and the spell catalog travel in the
-    /// unit catalog ([`UnitCatalog::movement_rules`], [`UnitCatalog::placement_rules`],
-    /// [`UnitCatalog::spells`]).
+    /// `movement_rules.ron`, `placement_rules.ron`, `creep_rules.ron`, `statuses.ron` and
+    /// `ability_effects.ron` from `directory`; the movement, placement and creep rules and the
+    /// spell catalog travel in the unit catalog ([`UnitCatalog::movement_rules`],
+    /// [`UnitCatalog::placement_rules`], [`UnitCatalog::creep_rules`], [`UnitCatalog::spells`]).
     ///
     /// The directory is the catalog directory itself, typically `asset_root/catalog`.
     /// Definitions are read at call time, so restarting the same binary observes edits.
     ///
     /// # Errors
     /// Returns [`CatalogLoadError`] naming the first unreadable or invalid file. A unit,
-    /// structure or upgrade naming an unknown faction or class is invalid in its own file.
+    /// structure or upgrade naming an unknown faction or class is invalid in its own file, and so
+    /// is a unit or structure naming an unknown creep source.
     pub fn load_from_directory(directory: impl AsRef<Path>) -> Result<Self, CatalogLoadError> {
         let directory = directory.as_ref();
         let factions_path = directory.join("factions.ron");
@@ -120,6 +122,7 @@ impl RuntimeCatalogs {
                 }
             })?;
         units.set_placement_rules(placement);
+        load_creep_rules(directory, &mut units, &unit_slugs)?;
         load_spells(directory, &mut units)?;
         units
             .validate_weapon_hit_effects(&upgrades)
@@ -129,6 +132,35 @@ impl RuntimeCatalogs {
             })?;
         Ok(Self { units, upgrades })
     }
+}
+
+/// Loads `creep_rules.ron` and checks the archetypes naming its sources. A failure names
+/// `creep_rules.ron` when the file itself is at fault, and otherwise `units.ron` or
+/// `structures.ron`, whichever holds the archetype (`unit_slugs` are the slugs of `units.ron`).
+fn load_creep_rules(
+    directory: &Path,
+    units: &mut UnitCatalog,
+    unit_slugs: &std::collections::BTreeSet<String>,
+) -> Result<(), CatalogLoadError> {
+    let creep_path = directory.join("creep_rules.ron");
+    let creep = CreepRules::from_ron_str(&read(&creep_path)?).map_err(|source| {
+        CatalogLoadError::Invalid {
+            path: creep_path,
+            source,
+        }
+    })?;
+    units.set_creep_rules(creep).map_err(|source| {
+        let in_unit_file = matches!(&source, SimCoreError::CatalogInvalidValue { definition, .. } if unit_slugs.contains(definition));
+        let file = if in_unit_file {
+            "units.ron"
+        } else {
+            "structures.ron"
+        };
+        CatalogLoadError::Invalid {
+            path: directory.join(file),
+            source,
+        }
+    })
 }
 
 /// Loads the spell tables and checks the abilities naming them. A failure names

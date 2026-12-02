@@ -29,13 +29,14 @@ use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const FILES: [&str; 8] = [
+const FILES: [&str; 9] = [
     "factions.ron",
     "units.ron",
     "structures.ron",
     "upgrades.ron",
     "movement_rules.ron",
     "placement_rules.ron",
+    "creep_rules.ron",
     "statuses.ron",
     "ability_effects.ron",
 ];
