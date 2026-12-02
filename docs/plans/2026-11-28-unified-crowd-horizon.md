@@ -2821,3 +2821,38 @@ Tree `horizon-fix` `80e87ce2` (code and tests) on `ebcf6645`. Scratch: `~/scratc
   Whether to play it is the orchestrator's decision.
 - **Verdict: contradicts development under S-H17** (HZ-B2 `gap` T7). Horizon does not merge. The orchestrator
   files the question to the owner with these figures. No third fix round without the owner's answer.
+
+### 15.5 Diagnosis of the HZ-B2 `gap` T7 miss on development seeds (2026-12-02, under Q0165's default)
+
+Diagnosis only; no fix is built until the owner answers Q0165. Built `7ed7020b`; seeds 1–1,000 and XD
+7,000,001–7,100,000 only; no held-out scene replayed. Scratch: `~/scratch/horizon-fix/gapT7/` (`instr.diff`, `out/`).
+
+- **Reproduced.** Development 1–1,000: worst 0.107, none above 0.15. XD 7,000,001–7,010,000 (whole family): 5 of
+  10,000 above 0.15, worst 0.321. Every `w=1` scene of XD's 100,000 (9,860): 29 above 0.15, worst 0.436. The
+  HZ-B2 layout `w=1; r=0.625; n=23; v=0.1875; mixed=0` in XD: 3 of 28. About 0.3 scenes per 1,000 `gap` scenes,
+  all `w=1` with an impassable gap (r ≥ 0.5625), n ≥ ~20, faster walkers worse. Development's 0 and HZ-B2's 2 are
+  draws from one rare tail. Byte-identical on `8bcefaa6` and `7037d534`: the defect predates `WP21` and `WP22`.
+  `Solver`: development 231 scenes above 0.15 (worst 0.958).
+- **Mechanism A (`mixed=0`, HZ-B2's layout).** At an impassable goal the crowd arrives a layer per tick; the front
+  goes idle and the units at the wall are wall-held. Rear walkers keep walking at full speed into the idle crowd,
+  because settled squadmates stand beyond `ARRIVAL_WITNESS_REACH`. Shares are walker–idle 2/98, idle–idle 50/50,
+  wall-held 0/100 (A-2), so a chain of idle bodies is asked to yield into bodies that cannot. The averaged Jacobi
+  either hits the 96-iteration crowd ceiling while still converging, or settles at a balance point
+  (0.98 · 0.131 ≈ 0.50 · 0.262) that no iteration count removes. The residue accumulates across ticks just behind
+  the wall-held front (0.168), then releases in one tick when the walkers arrive (jumps of 0.5–0.59). 23-body
+  crowds: the pinch cap and `D-H7j` play no part. Attribution arms (632 scenes `w=1; r=0.625; n=20..24;
+  mixed=0`): as built 11 above 0.15; ceiling 2,000 → 1; A-2 off → 4; witness reach lifted → 1; walker–idle
+  50/50 → 0 (attribution only, not candidate fixes).
+- **Mechanism B (`mixed=1`, the family's worst scenes).** `resolve_wall_body_pinch` (S13) slides a body up to
+  0.46 in one tick along a corner tangent onto a higher-priority walker, with no speed bound and no re-check
+  against its other neighbours. Skipping it: the `mixed=1` tail 16 → 6 scenes above 0.15 (worst 0.436 → 0.179).
+- **Fix directions, from the mechanisms (for a `WP23` plan if Q0165 is answered (b)):**
+  1. Generalise A-2 from "refused by terrain, an enemy or a band" to "backed": a yielder whose correction the
+     solve cancelled through its other contacts (A-2's own half-step test, judged in the pass) counts as held for
+     that pair, so "backed by a wall" passes through a chain of friends. Plain "idle" is wrong (it would break
+     idle parting, `cross`, B-220).
+  2. Arrival: a squadmate settled on the same goal is a witness wherever it stands (transitive cluster arrival,
+     as StarCraft II groups stop on bumping arrived members). Complements 1; moves many families.
+  3. Not the ceiling alone (the balance point shows iterations cannot fix it).
+  4. Bound S13's slide by the body's top speed or the clearance needed, and reject a slide that creates a deeper
+     overlap than it removes.
