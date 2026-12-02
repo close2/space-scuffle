@@ -44,6 +44,7 @@ pub mod camera_drag;
 pub mod editor;
 pub mod effects;
 pub mod flipbook_clock;
+pub mod fog_of_war;
 pub mod indicators;
 pub mod input_bindings;
 pub mod input_policy;
@@ -499,6 +500,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(SmogPlugin)
         .add_plugins(battle_input::BattleInputPlugin)
         .add_plugins(battle_hud::BattleHudPlugin)
+        .add_plugins(fog_of_war::FogOfWarPlugin)
         .add_plugins(minimap::MinimapPlugin);
 }
 

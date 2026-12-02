@@ -143,7 +143,7 @@ jobs:
       - name: Disk budget before the test build
         run: |
           df -h "$GITHUB_WORKSPACE"
-          du -sh target
+          du -sh target 2>/dev/null || echo "target/ not restored"
           need_gib=12
           avail_gib=$(( $(df --output=avail -k "$GITHUB_WORKSPACE" | tail -1) / 1024 / 1024 ))
           if [ "$avail_gib" -lt "$need_gib" ]; then

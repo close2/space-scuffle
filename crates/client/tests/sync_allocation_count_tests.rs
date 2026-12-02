@@ -46,7 +46,8 @@
 //!   images, one of each cause (plan `2026-11-27-launch-and-spell-visibility` V-25). The
 //!   running live child also runs the minimap's frame systems (the alert log, layout, marks
 //!   rebuilt on every tick with the held snapshot's square, fog bytes on every refill; plan
-//!   `2026-12-01-minimap` M-S2).
+//!   `2026-12-01-minimap` M-S2), and the fog-of-war field rebuilt from the fog on every refill
+//!   (plan `2026-12-02-fog-of-war-presentation` F-4).
 //! - `brood_cycle_live_frames` and `brood_cycle_baseline_frames` are the same pair on the default
 //!   battle with every mobile unit killed and a Brood Lord analogue attacking a durable unarmed
 //!   target, so Broodlings arrive and expire on their own clocks; one 40 ms tick a frame, a
@@ -556,20 +557,55 @@ fn refresh_snapshot_fog(
     );
 }
 
-/// Adds the view writer, the fog refill and the attack-snapshot pool after the live sync.
-fn add_snapshot_presentation(app: &mut App) {
+/// Adds the view writer, the fog refill, the fog-of-war field and the attack-snapshot pool after
+/// the live sync. The field is rebuilt from the fog on every refill with the shipped look (plan
+/// `2026-12-02-fog-of-war-presentation` F-4).
+fn add_snapshot_presentation(app: &mut App) -> TestResult {
+    let root = app.world().resource::<client::ResolvedAssetsRoot>().clone();
+    let look = client::fog_of_war::look::FogOfWarLook::load(root.as_path())?;
     app.init_resource::<HeldView>()
         .init_resource::<client::battle_pipeline::fog::BattleFog>()
+        .init_resource::<client::battle_pipeline::fog_field::FogField>()
+        .insert_resource(look)
         .init_resource::<client::battle_hud::attack_snapshots::AttackSnapshotPool>()
         .add_systems(
             Update,
             (
                 refresh_snapshot_fog,
+                client::fog_of_war::refresh_fog_field,
                 client::battle_hud::attack_snapshots::sync_attack_snapshots,
             )
                 .chain()
                 .after(client::sync_live_battle_system),
         );
+    Ok(())
+}
+
+/// How many times the fog-of-war field was rebuilt, 0 in a child without it.
+fn fog_field_generation(app: &App) -> u64 {
+    app.world()
+        .get_resource::<client::battle_pipeline::fog_field::FogField>()
+        .map_or(0, client::battle_pipeline::fog_field::FogField::generation)
+}
+
+/// The running live child's check of the fog-of-war field after its window: it covers the map
+/// and was rebuilt during the window, so the counted frames include rebuilds.
+fn check_fog_field(app: &App, generation_before: u64) -> TestResult {
+    let field = app
+        .world()
+        .resource::<client::battle_pipeline::fog_field::FogField>();
+    let size = field.size();
+    if field.levels().len() != size.x as usize * size.y as usize || field.levels().is_empty() {
+        return Err(format!("the fog field does not cover the map: {size}").into());
+    }
+    if field.generation() <= generation_before + 2 {
+        return Err(format!(
+            "the fog field was not rebuilt in the window: {generation_before} then {}",
+            field.generation()
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Side of the minimap image the running live child stands in for egui, in pixels and points.
@@ -1173,7 +1209,7 @@ fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>>
         );
     }
     if variant == Variant::RunningLive {
-        add_snapshot_presentation(&mut app);
+        add_snapshot_presentation(&mut app)?;
         add_minimap(&mut app)?;
     }
     if variant == Variant::Planted {
@@ -1777,6 +1813,7 @@ fn run_child(variant: Variant) -> TestResult {
     let brood_before = app.world().get_resource::<BroodWatch>().copied();
     let pool_before = app.world().resource::<client::RenderEntityMap>().stats();
     let marks_before = marks_generation(&app);
+    let fog_field_before = fog_field_generation(&app);
     measured_steady_frames(&mut app, frames);
     if matches!(
         variant,
@@ -1814,6 +1851,7 @@ fn run_child(variant: Variant) -> TestResult {
     if variant == Variant::RunningLive {
         check_held_snapshot(&mut app)?;
         check_minimap(&app, marks_before)?;
+        check_fog_field(&app, fog_field_before)?;
     }
     let crew = app
         .world()

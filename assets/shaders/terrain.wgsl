@@ -2,11 +2,12 @@
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
-    mesh_view_bindings::view,
+    mesh_view_bindings::{view, globals},
 }
+#import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_field_uv, fog_of_war_shade}
 
 // -----------------------------------------------------------------------------
-// Bindings @group(2) @binding(100..109) exactly matching TerrainExtension
+// Bindings @group(2) @binding(100..112) exactly matching TerrainExtension
 // -----------------------------------------------------------------------------
 
 struct TerrainParams {
@@ -33,6 +34,9 @@ struct TerrainParams {
 @group(2) @binding(107) var splat_texture: texture_2d<f32>;
 @group(2) @binding(108) var splat_sampler: sampler;
 @group(2) @binding(109) var overlay_texture: texture_2d<f32>;
+@group(2) @binding(110) var<uniform> fog_look: FogOfWarLook;
+@group(2) @binding(111) var fog_field: texture_2d<f32>;
+@group(2) @binding(112) var fog_field_sampler: sampler;
 
 // -----------------------------------------------------------------------------
 // Noise & Pseudo-Random Utilities (Jarzynski & Olano 2020)
@@ -366,5 +370,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     out.color = main_pass_post_lighting_processing(pbr, out.color);
+
+    // Fog of war (bit 6): the viewer's visibility state of the ground, after lighting, every
+    // overlay and the tone mapping that the post-lighting step applies in this shader, so the
+    // look's levels are the brightness the screen shows whatever the scene's exposure, and
+    // whatever lies on the ground is fogged with it (plan 2026-12-02-fog-of-war-presentation
+    // D-2, D-4, D-9).
+    if ((params.overlay_flags & 64u) != 0u) {
+        let fog_uv = fog_field_uv(wp.xz, params.map_size, fog_look.shape.z);
+        let fog_level = textureSampleLevel(fog_field, fog_field_sampler, fog_uv, 0.0).r;
+        out.color = vec4<f32>(
+            fog_of_war_shade(out.color.rgb, fog_level, wp.xz, globals.time, fog_look),
+            out.color.a,
+        );
+    }
     return out;
 }
