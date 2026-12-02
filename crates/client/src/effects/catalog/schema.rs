@@ -44,6 +44,9 @@ pub struct EffectsFile {
     /// Effects used where a unit's presentation block names none.
     #[serde(default)]
     pub defaults: DefaultsDef,
+    /// World units over which a look cut by the viewer's fog fades out at the cut (note N-2 of
+    /// plan `2026-12-02-small-fixes-round`, B-132): the decal feather of an area seen in part.
+    pub fog_cut_feather: f32,
 }
 
 /// One ramp key: position 0..1 and `(r, g, b, opacity)`.

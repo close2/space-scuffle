@@ -3451,4 +3451,8 @@
         // 2026-11-24-attacker-snapshot D-5): exactly one held Shell layer.
         snapshot: "attack_snapshot",
     ),
+    // World units over which a look cut by the viewer's fog (an enemy area seen in part) fades
+    // out at the cut, the fade wholly on the seen side: the cut's drawn end is moved inward so
+    // no unseen ground is drawn (note N-2 of docs/plans/2026-12-02-small-fixes-round.md, B-132).
+    fog_cut_feather: 0.6,
 )
