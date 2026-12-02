@@ -108,6 +108,7 @@ impl EditorTerrainSpawner<'_, '_> {
             self.assets_root.as_path(),
             Some(root),
             overlay_flags,
+            None,
         ) {
             self.commands.entity(root).despawn_recursive();
             return Err(error.into());

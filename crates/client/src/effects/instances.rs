@@ -38,6 +38,12 @@ pub const FLAG_DARKEN: u32 = 8;
 /// With [`FLAG_ARC`], the arc's band swells from nothing at both its ends to its full thickness
 /// in its middle: a crescent (WP11 review 1, A1-7).
 pub const FLAG_CRESCENT: u32 = 16;
+/// [`SpriteInstance::flags`] bit: the clip window is the effect's cut at the viewer's sight, not
+/// a window along its event line. The card is then cut both where its fragment lies and where
+/// its picture falls on the ground behind it (the scene point the depth prepass holds), keeping
+/// the smaller fade, so nothing of it is drawn over an unseen cell (fog plan
+/// `2026-12-02-fog-of-war-presentation` Amendment 1).
+pub const FLAG_FOG_CLIP: u32 = 32;
 /// The card stands upright and turns about world up to face the camera.
 pub const ORIENT_UPRIGHT: u32 = 4;
 /// A ribbon: the card faces the camera about its length along `axis` (as

@@ -54,7 +54,7 @@ use naga::ShaderStage;
 use serde::Deserialize;
 use shader_ir::{
     compose_and_validate, discards, discards_when_below, has_named_let, production_module,
-    shipped_source, SHADER_VARIANTS,
+    shipped_module_paths, shipped_source, SHADER_VARIANTS,
 };
 use sim_types::enums::{ShapeKind, SilhouetteClass, WeaponVisualKind};
 use sim_types::ids::{EntityId, PlayerId, UnitTypeId};
@@ -112,13 +112,17 @@ fn test_every_shipped_shader_composes_and_validates_in_every_variant() {
             "{required} was not discovered in assets/shaders"
         );
     }
+    // A module another shipped shader imports by asset path has no entry point of its own; it is
+    // composed and validated inside each importer, in every variant.
+    let modules = shipped_module_paths();
     let mut failures = Vec::new();
     for file in &files {
         let source = shipped_source(file);
+        let is_module = modules.contains(&format!("shaders/{file}"));
         for variant in SHADER_VARIANTS {
             match compose_and_validate(file, &source, variant) {
                 Ok(shader) => assert!(
-                    !shader.module.entry_points.is_empty(),
+                    is_module || !shader.module.entry_points.is_empty(),
                     "{file} [{}] has no entry points",
                     variant.name
                 ),

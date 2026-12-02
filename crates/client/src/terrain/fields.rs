@@ -7,6 +7,9 @@
 //! - **Overlay Texture:** Encodes tactical cell flags (ground pathability, buildability),
 //!   dynamic Line-of-Sight visibility states, and live map validation defect highlights
 //!   into an unfilterable texture read via `textureLoad` after lighting.
+//! - **Fog Field Texture:** A filtered `R8Unorm` texture, one fog level per cell, that lives in
+//!   the render world only and is written in place there (`fog_of_war::upload`, plan
+//!   `2026-12-02-fog-of-war-presentation` D-8).
 //! - **Zero Per-Frame Heap Allocations:** Updates write directly into the pre-allocated
 //!   raw byte buffers of Bevy [`Image`] assets.
 
@@ -44,6 +47,37 @@ pub fn create_splat_image(map: &GameMap) -> Image {
         mag_filter: bevy::image::ImageFilterMode::Linear,
         min_filter: bevy::image::ImageFilterMode::Linear,
         mipmap_filter: bevy::image::ImageFilterMode::Linear,
+        ..default()
+    });
+    image
+}
+
+/// Creates the `WxH` fog field [`Image`]: one `R8Unorm` level per cell, every cell `0` (black),
+/// sampled bilinearly with its edges clamped.
+///
+/// It is a render-world asset ([`RenderAssetUsages::RENDER_WORLD`]): Bevy moves it out of the
+/// main world when it uploads it, so nothing in the main world ever modifies it and Bevy never
+/// uploads it again. Its texels are written in place in the render world from the
+/// [`FogField`](crate::battle_pipeline::fog_field::FogField). Until the first write every cell is
+/// black, so a terrain that shades the fog shows nothing before the viewer's first view.
+#[must_use]
+pub fn create_fog_field_image(width: u32, height: u32) -> Image {
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0],
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+        address_mode_u: bevy::image::ImageAddressMode::ClampToEdge,
+        address_mode_v: bevy::image::ImageAddressMode::ClampToEdge,
+        mag_filter: bevy::image::ImageFilterMode::Linear,
+        min_filter: bevy::image::ImageFilterMode::Linear,
         ..default()
     });
     image
