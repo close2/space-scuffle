@@ -53,7 +53,7 @@ use super::decal_table::DecalTable;
 use super::indices::{OldestHeap, RecentLines};
 use super::instances::{
     DecalInstance, LightInstance, SpriteInstance, FLAG_ARC, FLAG_CRESCENT, FLAG_DARKEN,
-    FLAG_MIRROR, FLAG_POLAR, NO_NOISE, ORIENT_CAMERA, ORIENT_GROUND, ORIENT_RIBBON,
+    FLAG_FOG_CLIP, FLAG_MIRROR, FLAG_POLAR, NO_NOISE, ORIENT_CAMERA, ORIENT_GROUND, ORIENT_RIBBON,
     ORIENT_RIBBON_GROUND, ORIENT_STRETCHED, ORIENT_UPRIGHT, ORIENT_VERTICAL, SHAPE_FRONT,
     SHAPE_MEMBRANE, SHAPE_RADIAL, SHAPE_TEXTURE,
 };
@@ -1120,15 +1120,12 @@ fn burst(
             if due <= window.0 || due > window.1 {
                 continue;
             }
-            let clip = with_fog(
-                clip_window(
-                    instance,
-                    layer.clip_to_line,
-                    instance.anchor + placed.offset,
-                ),
-                instance.fog_clip,
-                instance.fog_feather,
+            let own = clip_window(
+                instance,
+                layer.clip_to_line,
+                instance.anchor + placed.offset,
             );
+            let clip = with_fog(own, instance.fog_clip, instance.fog_feather);
             let burst = Burst {
                 emitter: emitter_id,
                 origin: instance.anchor + placed.offset,
@@ -1136,6 +1133,7 @@ fn burst(
                 count,
                 seed,
                 clip,
+                fog_clip: fog_clip_flag(own, instance.fog_clip) != 0,
                 opening: Opening::of(&instance.bound),
                 sector: Sector::of(instance.anchor, &instance.bound),
             };
@@ -1500,14 +1498,12 @@ impl Writer<'_> {
         // A standing card (a clump of spikes) is drawn only at a seen point and kept whole: cut
         // at the fog's edge it would read as half a clump (review round 4, fog capture). Only
         // the line's own ends cut it; ground-hugging cards end where the fog begins.
-        let clip = with_fog(
-            match line {
-                Some(_) if standing && look.clip_to_line => context.instance.line_frame.window,
-                _ => clip_window(context.instance, look.clip_to_line, position),
-            },
-            context.instance.fog_clip,
-            context.instance.fog_feather,
-        );
+        let own = match line {
+            Some(_) if standing && look.clip_to_line => context.instance.line_frame.window,
+            _ => clip_window(context.instance, look.clip_to_line, position),
+        };
+        let clip = with_fog(own, context.instance.fog_clip, context.instance.fog_feather);
+        let flags = flags | fog_clip_flag(own, context.instance.fog_clip);
         let surface = Surface::of(look.breakup.as_ref(), seed);
         let card = SpriteInstance {
             center: center.to_array(),
@@ -1626,6 +1622,11 @@ impl Writer<'_> {
         let seen_at = line.from + direction * spacing * first_seen as f32;
         // The strip itself ends at the line's ends (its tapers round them); only a line the
         // viewer sees in part is cut, where the fog begins.
+        let fog_flag = if line.seen == u64::MAX {
+            fog_clip_flag(NO_CLIP, context.instance.fog_clip)
+        } else {
+            0
+        };
         let clip = if line.seen == u64::MAX {
             fog_window(context.instance.fog_clip, context.instance.fog_feather)
         } else {
@@ -1672,6 +1673,7 @@ impl Writer<'_> {
             strip_offset: tail / look.repeat - look.scroll * age,
             taper_tail: look.taper.0,
             taper_head: look.taper.1,
+            flags: fog_flag,
             ..Surface::of(look.breakup.as_ref(), context.instance.seed).card()
         };
         self.push_sorted_card(card, context.camera, look.sort_bias);
@@ -1743,7 +1745,11 @@ impl EffectRuntime {
                 rotation: emitter.roll + roll,
                 orient,
                 ramp_scale: 1.0 - life,
-                flags,
+                flags: if particle.fog_clip {
+                    flags | FLAG_FOG_CLIP
+                } else {
+                    flags
+                },
                 clip_axis: [particle.clip[0], particle.clip[1]],
                 clip_min: particle.clip[2],
                 clip_max: particle.clip[3],
@@ -2281,6 +2287,20 @@ pub(super) fn fog_window(fog: LineClip, feather: f32) -> LineClip {
     }
     let inward = CLIP_FEATHER_OUTSIDE * feather;
     [fog[0], fog[1], fog[2] + inward, fog[3] - inward]
+}
+
+/// [`FLAG_FOG_CLIP`] when [`with_fog`] picks the fog cut `fog` over the card's own window
+/// `own` and `fog` cuts something, else `0` (fog plan `2026-12-02-fog-of-war-presentation`
+/// Amendment 1): only the cut at the viewer's sight is also judged where the card's picture
+/// falls on the ground; a window along an event line (a beam cut to its ends) is not.
+pub(super) fn fog_clip_flag(own: LineClip, fog: LineClip) -> u32 {
+    let own_absent = own[0] == 0.0 && own[1] == 0.0;
+    let fog_cuts = fog[0] != 0.0 || fog[1] != 0.0;
+    if own_absent && fog_cuts {
+        FLAG_FOG_CLIP
+    } else {
+        0
+    }
 }
 
 /// How far, in world units, the far ends of two requests for one line may lie apart: every
@@ -3343,6 +3363,39 @@ mod tests {
         );
         let (tail, head) = ribbon_span(&ribbon(10.0, None), 6.0, 5.0, 0.0);
         assert!(tail.abs() < 1e-6 && (head - 6.0).abs() < 1e-5, "held whole");
+    }
+
+    /// Fog plan Amendment 1: only the cut at the viewer's sight is flagged to be judged on the
+    /// ground behind a card. A card's own window along its event line (a beam cut to its ends)
+    /// keeps no flag, so it renders as before, whether or not a fog cut is also set; no cut at
+    /// all keeps none either.
+    #[test]
+    fn only_a_selected_fog_cut_is_flagged_to_be_judged_on_the_ground() {
+        let line_window: LineClip = [1.0, 0.0, 2.0, 9.0];
+        let fog: LineClip = [0.0, 1.0, -3.0, 4.0];
+        assert_eq!(
+            with_fog(NO_CLIP, fog, 0.0),
+            fog,
+            "premise: the fog cut is selected"
+        );
+        assert_eq!(fog_clip_flag(NO_CLIP, fog), FLAG_FOG_CLIP);
+        assert_ne!(
+            with_fog(NO_CLIP, fog, 0.6),
+            NO_CLIP,
+            "premise: a feathered fog cut is selected and still cuts (note N-2)"
+        );
+        assert_eq!(
+            with_fog(line_window, fog, 0.6),
+            line_window,
+            "premise: the line window wins"
+        );
+        assert_eq!(
+            fog_clip_flag(line_window, fog),
+            0,
+            "a line window is not flagged"
+        );
+        assert_eq!(fog_clip_flag(line_window, NO_CLIP), 0);
+        assert_eq!(fog_clip_flag(NO_CLIP, NO_CLIP), 0, "no cut, no flag");
     }
 
     #[test]

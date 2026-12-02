@@ -153,6 +153,13 @@ SuiteCatalog(
             "crates/client/src/{minimap/**,battle_hud/**,battle_pipeline/fog.rs}",
             "assets/{shaders/minimap.wgsl,catalog/minimap.ron}",
         ]),
+        // Fog of war on the ground (plan 2026-12-02-fog-of-war-presentation WP1, F-1, F-2, F-4):
+        // one parent, a whole skirmish client in its window child, four shots and a running
+        // window. One thread, as for the minimap.
+        "client/fog_of_war_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{fog_of_war/**,battle_pipeline/fog.rs,battle_pipeline/fog_field.rs,battle_hud/fog.rs,terrain/**,runtime_battle/scene.rs}",
+            "assets/{shaders/fog_of_war.wgsl,shaders/terrain.wgsl,catalog/fog_of_war.ron}",
+        ]),
         // A selected structure's rally (plan 2026-11-23-production-queue WP5): one child, three
         // shots.
         "client/rally_gpu_tests": (class: Gpu),
@@ -266,7 +273,7 @@ SuiteCatalog(
         // Evidence: ~/scratch/logs/gate/e98eddc8eb7e3146b797d25045433d754cd18e74/package/lanes.tsv
         // and client__sync_allocation_count_tests.log there (estimate_mib 58293, the hang's row).
         "client/sync_allocation_count_tests": (class: Valgrind, exclusive: true, test_threads: Some(1), shard: Some(2), triggers: [
-            "crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,effects/**,battle_hud/attack_snapshots.rs,minimap/**}",
+            "crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,effects/**,battle_hud/attack_snapshots.rs,minimap/**,fog_of_war/**}",
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
         ]),
         // Valgrind: counts the effect engine's steady-state allocations (plan
@@ -292,8 +299,21 @@ SuiteCatalog(
             // 2026-11-17-gpu-test-readback D-1). No `client_diagnostics` GPU target uses it: its
             // one user there, `effect_lab`, is a review tool with no GPU test of its own.
             name: "GPU renderer",
-            paths: ["crates/client/src/{bubble_shader.rs,bubble_optics.rs,render_compatibility.rs,flipbook_clock.rs,vfx.rs,vfx/**,effects/**,terrain/**,smog/**,camera.rs,lab_stage.rs,scene_controller.rs,editor/**,offscreen.rs}"],
+            paths: ["crates/client/src/{bubble_shader.rs,bubble_optics.rs,render_compatibility.rs,flipbook_clock.rs,vfx.rs,vfx/**,effects/**,terrain/**,smog/**,camera.rs,lab_stage.rs,scene_controller.rs,editor/**,offscreen.rs,fog_of_war/**}"],
             targets: ["client/@gpu"],
+        ),
+        (
+            // The fog of war's look (plan 2026-12-02-fog-of-war-presentation WP1): the loader's
+            // unit tests read the shipped file, the player's client loads it at startup, and the
+            // GPU test draws it (its trigger).
+            name: "fog of war look",
+            paths: ["assets/catalog/fog_of_war.ron"],
+            targets: [
+                "client/lib",
+                "client/battle_fog_tests",
+                "client/sync_steady_state_tests",
+                "client/fog_of_war_gpu_tests",
+            ],
         ),
         (
             // The terrain mesher draws diagonal cliffs from `sim_map`'s cut rule (plan

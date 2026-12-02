@@ -1,0 +1,18 @@
+// Fog of war in the world view (plan docs/plans/2026-12-02-fog-of-war-presentation.md D-2, D-3).
+// Read at run time by the client under the Player profile; changing it needs no rebuild.
+// Visible ground is drawn as it is: nothing is added, so it has no entry here.
+// `brightness` multiplies the ground's linear colour as the screen shows it (lit and tone-mapped)
+// and is stored as a byte per cell (0..=255), so the loader requires unexplored < fogged < visible
+// (255) after that rounding; 0.30 shows fogged ground at about 58 % of its sRGB level. `saturation`
+// mixes from grey (0) to the ground's own colour (1). `haze` is how far, at most, a slowly drifting
+// smog haze mixes the ground toward `haze_color` (sRGB in [0, 1]). The values are art (Q0020),
+// reviewed in WP4; D-2's starting value 0.45 left fogged ground too close to visible ground.
+(
+    format_version: 1,
+    fogged: (brightness: 0.30, saturation: 0.35, haze: 0.06),
+    unexplored: (brightness: 0.02, saturation: 0.25, haze: 0.04),
+    haze_color: (0.30, 0.38, 0.48),   // a dim cool smog, from the smog volume's base tint (0.28, 0.46, 0.68)
+    haze_scale: 7.0,                  // world units (cells) per period of the haze's noise
+    haze_speed: 0.12,                 // world units per second the haze drifts
+    edge_width: 1.0,                  // cells over which a state's border blends (D-3), in (0, 1]
+)

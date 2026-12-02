@@ -2260,3 +2260,72 @@ fn an_attack_snapshot_and_a_remembered_structure_share_the_pool() {
     harness.step(3);
     assert_eq!(shown(&mut harness), before, "a held frame changes nothing");
 }
+
+// --- Fog of war on the ground (plan 2026-12-02-fog-of-war-presentation WP1, F-1's sandbox half) ---
+
+/// What the battle's terrain is drawn with: its overlay flags as the material holds them, and the
+/// fog's look in the material.
+fn terrain_fog(harness: &Harness) -> (u32, client::terrain::FogOfWarParams) {
+    let world = harness.app.world();
+    let state = world
+        .resource::<client::terrain::TerrainParamsState>()
+        .overlay_flags;
+    let handle = world.resource::<client::terrain::TerrainMaterialHandle>();
+    let material = world
+        .resource::<Assets<client::terrain::TerrainMaterial>>()
+        .get(&handle.0)
+        .expect("the battle's terrain material exists");
+    assert_eq!(
+        material.extension.params.overlay_flags, state,
+        "the material holds the flags the terrain state says"
+    );
+    (state, material.extension.fog_of_war)
+}
+
+/// Only a battle presented to a player shades the fog of war on the ground: the skirmish has the
+/// look, the field and the flag, with the look's values in the material; the sandbox has none of
+/// them and draws every cell as it is (its terrain shader never reads the field). The GPU test
+/// `fog_of_war_gpu_tests.rs` shows that a frame without the flag is the visible frame.
+#[test]
+fn only_the_player_profile_shades_the_fog_of_war() {
+    use client::battle_pipeline::fog_field::FogField;
+    use client::fog_of_war::look::FogOfWarLook;
+    use client::terrain::{FogOfWarParams, OVERLAY_FLAG_FOG_OF_WAR};
+
+    let mut player = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    player.resume();
+    player.step(6);
+    let look = player
+        .app
+        .world()
+        .get_resource::<FogOfWarLook>()
+        .expect("the player's client loads the look")
+        .params();
+    let (flags, params) = terrain_fog(&player);
+    assert_ne!(
+        flags & OVERLAY_FLAG_FOG_OF_WAR,
+        0,
+        "the player's terrain shades the fog"
+    );
+    assert_eq!(params, look, "the material holds the shipped look");
+    let field = player
+        .app
+        .world()
+        .get_resource::<FogField>()
+        .expect("the player's client keeps a fog field");
+    let map = player.world().map.width() as usize * player.world().map.height() as usize;
+    assert_eq!(field.levels().len(), map, "the field covers the map");
+    assert!(field.generation() > 0, "the field was built from the view");
+
+    let sandbox = Harness::boot_scenario(ClientMode::LiveBattle, SKIRMISH_SCENARIO);
+    let world = sandbox.app.world();
+    assert!(world.get_resource::<FogOfWarLook>().is_none(), "no look");
+    assert!(world.get_resource::<FogField>().is_none(), "no field");
+    let (flags, params) = terrain_fog(&sandbox);
+    assert_eq!(
+        flags & OVERLAY_FLAG_FOG_OF_WAR,
+        0,
+        "the sandbox's terrain is drawn as it is"
+    );
+    assert_eq!(params, FogOfWarParams::CLEAR);
+}
