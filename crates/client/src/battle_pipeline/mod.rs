@@ -5,6 +5,7 @@
 pub mod clock;
 pub mod driver;
 pub mod fog;
+pub mod fog_field;
 pub mod session;
 pub mod status;
 
