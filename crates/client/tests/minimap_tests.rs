@@ -409,6 +409,8 @@ fn m3_each_bad_value_names_the_file_and_the_field() {
             "remembered_alpha",
         ),
         ("flash_ticks: 75", "flash_ticks: 0", "flash_ticks"),
+        // B-249: an order path's width is positive.
+        ("order_path_px: 1.0", "order_path_px: 0.0", "order_path_px"),
         (
             "ring_radius_px: (4.0, 14.0)",
             "ring_radius_px: (14.0, 4.0)",
@@ -664,6 +666,10 @@ fn build_twice(
             .resource::<client::battle_hud::model::HudModel>()
             .view
             .rallies,
+        order_paths: &world
+            .resource::<client::battle_hud::model::HudModel>()
+            .view
+            .order_paths,
         alerts: world.get_resource::<client::minimap::alerts::AlertLog>(),
         tick: harness
             .app
@@ -1809,10 +1815,14 @@ fn m10_the_selected_structures_rallies_are_lines_from_the_structure() {
     let mut harness = skirmish();
     let structure = harness.local_structure();
     harness.look_at_unit(structure);
-    // A worker has no rally: no line.
+    // A worker has no rally: its only lines are its order path (B-249).
     let worker = mobile(&harness, LOCAL_PLAYER)[0];
     harness.select(worker);
-    assert_eq!(segments(&harness), [], "a unit draws no rally line");
+    assert_eq!(
+        segments(&harness),
+        expected_order_lines(&harness, worker),
+        "a unit draws no rally line"
+    );
     harness.select(structure);
     assert_eq!(
         segments(&harness),
@@ -1843,6 +1853,110 @@ fn m10_the_selected_structures_rallies_are_lines_from_the_structure() {
         .clear();
     harness.step(1);
     assert_eq!(segments(&harness), [], "deselected, no line");
+}
+
+// --- M-15: order paths of selected units (B-249) ------------------------------------------------
+
+/// The lines M-15 expects for the unit `id`: from its presented centre through the place of each
+/// queued order the view lists, in index order, each in its kind's colour; written again here so
+/// that the test does not read the code it checks.
+fn expected_order_paths(harness: &Harness, id: EntityId) -> Vec<([f32; 2], [f32; 2], [f32; 4])> {
+    let layout = frame(harness).layout().expect("a layout");
+    let style = harness.app.world().resource::<MinimapStyle>();
+    let pixel = |world: [f32; 2]| layout.to_minimap(Vec2::from_array(world)).to_array();
+    let origin = presented(harness, id).expect("the unit is presented");
+    let mut from = [origin.world_pos[0], origin.world_pos[1]];
+    let mut paths: Vec<_> = view(harness)
+        .order_paths
+        .iter()
+        .filter(|path| path.entity == id)
+        .collect();
+    paths.sort_by_key(|path| path.index);
+    let mut lines = Vec::new();
+    for path in paths {
+        let color = match path.kind {
+            sim_types::OrderPathKind::Move => style.order_paths.move_,
+            sim_types::OrderPathKind::Attack => style.order_paths.attack,
+            sim_types::OrderPathKind::Other => style.order_paths.other,
+        };
+        lines.push((pixel(from), pixel(path.point), color.linear));
+        from = path.point;
+    }
+    lines
+}
+
+/// [`expected_order_paths`] without colours.
+fn expected_order_lines(harness: &Harness, id: EntityId) -> Vec<([f32; 2], [f32; 2])> {
+    expected_order_paths(harness, id)
+        .into_iter()
+        .map(|(a, b, _)| (a, b))
+        .collect()
+}
+
+/// The segment marks of the frame with their colours.
+fn coloured_segments(harness: &Harness) -> Vec<([f32; 2], [f32; 2], [f32; 4])> {
+    frame(harness)
+        .marks()
+        .iter()
+        .filter(|mark| mark.kind == client::minimap::marks::MARK_SEGMENT)
+        .map(|mark| (mark.a, mark.b, mark.color))
+        .collect()
+}
+
+#[test]
+fn m15_a_selected_units_queued_moves_are_lines_from_the_unit() {
+    let mut harness = skirmish();
+    let worker = mobile(&harness, LOCAL_PLAYER)[0];
+    harness.look_at_unit(worker);
+    harness.select(worker);
+    let home = harness.simulated_position(worker);
+    let first = harness.open_ground(home, 6.0);
+    let second = harness.open_ground(first, 6.0);
+    // Two moves, the second queued, as setup: the orders' input is proved by the battle input
+    // tests; this test is about what is drawn.
+    let unit = harness
+        .world_mut()
+        .entities
+        .get_mut(&worker)
+        .expect("the worker lives");
+    for (point, queue) in [(first, false), (second, true)] {
+        unit.issue_order(
+            UnitOrder::Move {
+                target: battle_harness::sim_position(point),
+            },
+            queue,
+        )
+        .expect("a move is admitted");
+    }
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    let paths = view(&harness)
+        .order_paths
+        .iter()
+        .filter(|path| path.entity == worker)
+        .map(|path| (path.kind, path.point))
+        .collect::<Vec<_>>();
+    assert_eq!(paths.len(), 2, "two queued moves: {paths:?}");
+    assert!(paths
+        .iter()
+        .all(|(kind, _)| *kind == sim_types::OrderPathKind::Move));
+    let lines = coloured_segments(&harness);
+    assert_eq!(lines.len(), 2, "two segments: {lines:?}");
+    assert_eq!(lines, expected_order_paths(&harness, worker));
+    let green = harness
+        .app
+        .world()
+        .resource::<MinimapStyle>()
+        .order_paths
+        .move_;
+    assert!(lines.iter().all(|(_, _, color)| *color == green.linear));
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<BattleSelection>()
+        .clear();
+    harness.step(1);
+    assert_eq!(segments(&harness), [], "unselected, no line");
 }
 
 // --- M-14: remembered structures (Amendment 1, B-252) -------------------------------------------

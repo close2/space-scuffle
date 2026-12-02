@@ -93,6 +93,27 @@ citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<laye
   target omitted; other players' units never listed); `minimap_tests` (two queued moves → two segments; unselected →
   none); `sync_steady_state_tests` (pool and list); a `rally_gpu_tests`-style child shows green pixels along a path.
 - Goldens: none (`PlayerView` unhashed); `world_api_surface_tests` field list may grow. Size M.
+- **As built** (branch `small-fixes-2`, two commits): as written, with these details.
+  - `OrderPathView::index` is the order's position in the unit's queue (0 the order being carried out); orders
+    without a place, or on a unit the viewer is not shown, are skipped, so indices may skip, as rally indices do.
+    `waypoint_shown_to` now delegates to `unit_shown_to(viewer, unit)`, which the order paths use. A unit-aimed
+    order's point is the unit's position (`waypoint_point`); a build's is its site's centre (`site_of`). Orders the
+    note does not name (`Construct`, `Load`, `CastAbility`, …) are not listed. `order_paths` is skipped from the
+    RON when empty.
+  - World marker: `battle_input/order_path_marker.rs`, a pool like the rally marker's; green (`CAbilMove`, `CAbil`
+    default) and red (`CAbilAttack`) are constants there with their sources, the line 0.15 wide
+    (`DefaultPathLineWidth World`), the reticle 1.6 as the rally's. `rally_marker::ground_line` takes the width.
+  - Minimap: `order_path_colors: (move, attack, other)` and `order_path_px: 1.0` in `minimap.ron` (5.0.14's minimap
+    width 6 is for a tiled texture; drawn 1 px as the rally lines). `hud.view.order_paths` is listed in the HUD
+    model's retained buffers.
+  - **Verify** (Shift-only): not verified, no source at hand; paths are shown whenever the unit is selected, recorded
+    in B-249's row with the fade and texture differences.
+  - Tests: `player_view_tests::the_viewers_queued_orders_are_published_and_a_fogged_target_is_not`, the
+    `order_paths` RON test in `sim_types`, `minimap_tests` M-15 (two queued moves → two green segments; unselected →
+    none) and M-10's worker case (its only lines are its order path) and M-3's bad `order_path_px`,
+    `sync_steady_state_tests::a_selected_units_order_path_keeps_its_pool_and_list`, and the new
+    `order_path_gpu_tests` (radv 2026-12-02: reticle 131 of 900 pixels changed, 130 green; chain 88 changed, all
+    green; deselected 0 and 0), catalogued in `crates/gate/suites.ron` with an "order path display" rule.
 
 ## N-5. CI-1: the disk-budget step fails on a cold cache
 
