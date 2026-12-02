@@ -6,7 +6,7 @@
 #import bevy_render::view::View
 #import "shaders/effects/common.wgsl"::{
     SpriteInstance, ORIENT_GROUND, ORIENT_VERTICAL, ORIENT_STRETCHED, ORIENT_UPRIGHT, ORIENT_RIBBON,
-    ORIENT_RIBBON_GROUND, FLAG_MIRROR, FLAG_POLAR, FLAG_ARC, FLAG_DARKEN, FLAG_CRESCENT, SHAPE_RADIAL, SHAPE_FRONT, SHAPE_MEMBRANE, ramp_lookup,
+    ORIENT_RIBBON_GROUND, FLAG_MIRROR, FLAG_POLAR, FLAG_ARC, FLAG_DARKEN, FLAG_CRESCENT, FLAG_FOG_CLIP, SHAPE_RADIAL, SHAPE_FRONT, SHAPE_MEMBRANE, ramp_lookup,
     erosion_step, breakup_order, self_shade, noise_sample, clip_fade, soft_depth_fade,
     flipbook_sample, premultiply, card_mip_level, derivative_mip_level, darkening_factor, NOWHERE,
     sector_fade,
@@ -71,6 +71,15 @@ struct VertexOutput {
     @location(3) world_xz: vec2<f32>,
     @location(4) @interpolate(flat) instance: u32,
     @location(5) world_y: f32,
+}
+
+// World position of the scene surface at framebuffer position `frag_xy` (pixels) whose depth
+// prepass holds normalized device depth `ndc_depth` (reversed z, 0 the far plane).
+fn scene_point(frag_xy: vec2<f32>, ndc_depth: f32) -> vec3<f32> {
+    let uv = (frag_xy - view.viewport.xy) / view.viewport.zw;
+    let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, ndc_depth, 1.0);
+    let world = view.world_from_clip * ndc;
+    return world.xyz / world.w;
 }
 
 // Corner `index` (0..6) of a two-triangle quad in -1..1.
@@ -430,6 +439,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         );
     }
     let scene = textureLoad(depth_prepass, vec2<i32>(floor(in.position.xy)), 0);
+    if ((card.flags & FLAG_FOG_CLIP) != 0u && dot(clip_axis, clip_axis) > 0.0 && scene > 0.0) {
+        // The cut at the viewer's sight is also judged where this pixel's picture falls: the
+        // scene point behind it. A card standing above the ground would otherwise cover a few
+        // pixels of an unseen cell beside it (fog plan 2026-12-02-fog-of-war-presentation
+        // Amendment 1). With nothing behind the pixel (depth 0, the far plane) there is no
+        // ground to cover and the card's own cut stands.
+        let behind = scene_point(in.position.xy, scene);
+        clip = min(clip, clip_fade(dot(behind.xz, clip_axis), card.clip_min, card.clip_max, CLIP_EDGE));
+    }
     let soft = soft_depth_fade(scene, in.view_z, card.soft_depth, view.clip_from_view);
     let survive = erosion_step(order, card.erosion, card.softness, noisy);
     // An intensity above 1 thickens thin parts; the coverage itself never exceeds 1. A wavering
