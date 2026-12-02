@@ -13,6 +13,8 @@
 //   bubble into the ground (the terrain's depth hides what is below it); the fragment stage stains
 //   it with soil near the ground, tints it, lights its outline and veils its media. All zero is
 //   the bubble as it was.
+// - Fog of war (plan 2026-12-02-fog-of-war-presentation D-5, binding 5 and the shell's fog
+//   darkening): a snapshot image in the fog is shaded by its cell's fog level, as the ground is.
 
 #import bevy_pbr::mesh_view_bindings::{view, globals}
 #import bevy_pbr::forward_io::{Vertex, VertexOutput}
@@ -21,6 +23,7 @@
 #ifdef TONEMAP_IN_SHADER
 #import bevy_core_pipeline::tonemapping::tone_mapping
 #endif
+#import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_of_war_shade}
 
 struct BubbleUniform {
     team_color: vec4<f32>,
@@ -74,10 +77,16 @@ struct ShellUniform {
     tint: vec4<f32>,             // linear RGB, share of the media replaced
     rim: vec4<f32>,              // linear RGB of the outline light, strength
     shape: vec4<f32>,            // sink (world units), veil (0..1), soil height (world units), ground y
-    driven: vec4<f32>,           // x = 1 when effects drive the concealment look; y = matte; z = shadow taken away (bubble_shadow.wgsl)
+    driven: vec4<f32>,           // x = 1 when effects drive the concealment look; y = matte; z = shadow taken away (bubble_shadow.wgsl); w = fog darkening (1 - the fog level of a snapshot's cell)
 };
 
 @group(2) @binding(4) var<uniform> shell: ShellUniform;
+
+// The fog of war's look (client::terrain::FogOfWarParams, the terrain's binding 110), shared by
+// every bubble material (client::bubble_shader::FOG_OF_WAR_LOOK_BUFFER). Read only where the
+// shell's fog darkening is above zero: a snapshot image in the fog (plan
+// 2026-12-02-fog-of-war-presentation D-5).
+@group(2) @binding(5) var<storage, read> fog_look: FogOfWarLook;
 
 // The mesh vertex of bevy_pbr (mesh.wgsl) without skinning or morph targets, which bubbles never
 // have, moved down by the shell's sink. With no sink it computes exactly what Bevy's does.
@@ -541,5 +550,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // HDR cameras tone-map later. The sRGB target performs the output encoding.
     output = tone_mapping(output, view.color_grading);
 #endif
+    // 11. Fog of war (plan 2026-12-02-fog-of-war-presentation D-5, B-278): a snapshot image
+    // (an attack snapshot or a remembered structure) is shaded by the fog level of its cell with
+    // the ground's own term, after the tone mapping as the terrain applies it, so the image sits
+    // in the fog at the fog's brightness. A live bubble's darkening is 0 and skips this.
+    let fog_darkening = clamp(shell.driven.w, 0.0, 1.0);
+    if (fog_darkening > 0.0) {
+        let look = fog_look;
+        output = vec4<f32>(
+            fog_of_war_shade(output.rgb, 1.0 - fog_darkening, in.world_position.xz, globals.time, look),
+            output.a,
+        );
+    }
     return output;
 }
