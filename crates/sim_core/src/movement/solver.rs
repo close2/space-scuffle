@@ -34,6 +34,11 @@
 //! - Checked arithmetic: a pair whose correction cannot be represented is reported as a typed
 //!   [`MovementInvariant`] and contributes nothing.
 
+mod horizon_band;
+pub(crate) mod horizon_pass;
+pub(crate) mod horizon_primitives;
+pub(crate) use horizon_primitives::{Ring, Walk};
+
 use super::contact::{settle_on_terrain, slide_along_wall};
 use super::grid::BodyGrid;
 use super::locomotion::slide_target;
@@ -365,10 +370,45 @@ pub(crate) struct ContactSolver {
     scales: Vec<SimScalar>,
     /// Per body: the state of its last terrain step, for the active set.
     steps: Vec<BodyStep>,
+    /// `Horizon` only: each body's committed walk, parallel to [`Self::bodies`].
+    pub walks: Vec<Walk>,
+    /// `Horizon` only: enemy pairs of the current list with `E-2`'s frozen gap shares.
+    enemy_pairs: Vec<horizon_primitives::EnemyPair>,
+    /// `Horizon` only: whether each body ended up short of more than half its latest correction,
+    /// whatever refused it (terrain, an enemy limit or its band: `D-H7l`). Read only by `A-2`'s
+    /// share transfer, which asks whether a yielder actually yielded.
+    held: Vec<bool>,
+    /// `Horizon` only: whether a wall or structure refused each body's latest correction (the
+    /// terrain probe's own answer, before the enemy limit and the band are applied). Read by the
+    /// rules about geometry a body cannot leave: the crowd pinch test, the near-wall reversal
+    /// bound and the wall-clipped reversal skip (plan `2026-11-28-unified-crowd-horizon` §15.1).
+    held_by_terrain: Vec<bool>,
+    /// `Horizon` only: enemy-pair contribution to each body's current application step.
+    enemy_sums: Vec<SimVec2>,
+    /// `Horizon` only: per-body weapon-band ring (`WP6`), parallel to [`Self::bodies`].
+    pub rings: Vec<Option<Ring>>,
+    /// `Horizon` only: caller scratch mapping `EntityId -> slot`.
+    pub slots: Vec<(EntityId, u32)>,
+    /// `Horizon` only: whether a ringed attacker's friendly step was pinned by band/`E-2`/terrain.
+    pinned: Vec<bool>,
+    /// `Horizon` only: friendly part of each ringed attacker's step before band/`E-2`.
+    wanted: Vec<SimVec2>,
+    /// `Horizon` only: snapshotted target centres after non-ringed bodies move (`move_planned`).
+    centres: Vec<SimVec2>,
+    /// `Horizon` only: extra Verlet reach beyond [`PAIR_SLACK`] of the current pair list.
+    list_extra: SimScalar,
+    /// `Horizon` only: planned step per body in the current application.
+    planned: Vec<horizon_primitives::Planned>,
+    /// `Horizon` only: accumulated `E-2` projections in the current application.
+    adjust: Vec<SimVec2>,
+    /// `Horizon` only: active `E-2` enemy limits in the current application.
+    limits: Vec<horizon_primitives::Limit>,
     grid: BodyGrid,
     near: Vec<usize>,
     /// The largest radius per collision class of this rebuild ([`super::largest_by_class`]).
     largest: Vec<SimScalar>,
+    /// Retained buffers for `MovementPipeline::Horizon` (`horizon_pass.rs`).
+    pub(crate) horizon: horizon_pass::HorizonSolverScratch,
 }
 
 /// One body's last terrain step within a solve (the active set of [`ContactSolver`]).

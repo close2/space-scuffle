@@ -128,7 +128,17 @@ const PATH_SEED: u64 = 0x0009_2a7e_45ee_d500;
 /// gets longer, (47.25, 13.5) -> (36, 50.5), r 1.0, fitting, 38.716 -> 38.721 (+0.01 %). No request
 /// changes its fallback status (6, all wedged starts). The new value is the same in native debug
 /// and release and in `wasm32-wasip1` release and debug.
-const CONTOUR_PATH_GOLDEN: u64 = 0x13d0_1f0d_8f7b_4b44;
+///
+/// Re-recorded for plan `2026-12-03-movement-work-on-solver` Amendment 3 (D-A3: a start inside the
+/// rounding circle of the first corner it rounds leaves along its own tangent; Amendments 6 and 7
+/// set the re-record's condition; before, `0x13d0_1f0d_8f7b_4b44`, which `main` reproduces). Two
+/// requests change, (8.25, 56.5) -> (59.25, 2.5) and (49.75, 22.5) -> (11.5, 31.5), both r 1.0 and
+/// starting 0.559 from their first turn's vertex, inside its circle (`rho` 1.05); no other request
+/// moves, and the cornered paths (255) and failures (142) are unchanged. The new value is the same
+/// in native debug and release and in `wasm32-wasip1` release and debug.
+/// Ported to `horizon-fix` by plan `2026-11-28-unified-crowd-horizon` Amendment 7 `WP16` step 1:
+/// the same value on this tree.
+const CONTOUR_PATH_GOLDEN: u64 = 0xf2b9_70aa_3b0a_5ed7;
 /// Documents at the head of the validation corpus: both shipped maps, the short grid and the
 /// walled arena.
 const FIXED_DOCUMENTS: usize = 4;
@@ -233,7 +243,16 @@ const DECODE_GOLDEN: u64 = 0x8aa3_3f5e_c0af_266e;
 /// fitting, 58.611 -> 58.729 (+0.20 %). No request changes its fallback status (2, both wedged
 /// starts). The new value is the same in native debug and release and in `wasm32-wasip1` release
 /// and debug.
-const PATH_GOLDEN: u64 = 0x8fcd_24a1_44de_9cee;
+///
+/// Re-recorded for plan `2026-12-03-movement-work-on-solver` Amendment 3 (D-A3, as for
+/// `CONTOUR_PATH_GOLDEN`; before, `0x8fcd_24a1_44de_9cee`, which `main` reproduces). Two requests
+/// change, (27, 26.5) -> (57, 35.5), r 0.625, 0.500 from its first turn's vertex (`rho` 0.675), and
+/// (12.75, 51.5) -> (10, 27.5), r 1.0, 0.901 from it (`rho` 1.05), both starting inside the circle;
+/// no other request moves, and the cornered paths (166) and failures (200) are unchanged. The new
+/// value is the same in native debug and release and in `wasm32-wasip1` release and debug.
+/// Ported to `horizon-fix` by plan `2026-11-28-unified-crowd-horizon` Amendment 7 `WP16` step 1:
+/// the same value on this tree.
+const PATH_GOLDEN: u64 = 0x5bfc_6643_c551_9c1c;
 
 /// Builds the validation corpus: both shipped maps, then the seeded mutations.
 fn document_corpus() -> Vec<MapDocument> {
