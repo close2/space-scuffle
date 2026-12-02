@@ -2607,3 +2607,76 @@ identical to `7037d534`). Scratch: `~/scratch/horizon-fix/wp21b/`. Evidence §10
 - **The bar for HZ-B2 and HZ-C2:** in each set, Horizon's `corner` give-ups are counted in scenes, not units. The row holds if Horizon has at most **2** give-up scenes **and** no more give-up units than Solver in the same set.
 - **Why 2:** at the upper-bound rate of 0.503 per 1,000, a Poisson count over 1,000 scenes reaches 3 or more with probability 1.4 %. Stage C's single scene with two units is thus within the bar. A third scene, or more give-ups than Solver, contradicts development under S-H17.
 - **Fixed in advance:** this bar is set before either set is played, and nothing in it depends on them.
+
+## 15. Amendment 11 (orchestrator, 2026-12-02) — The Fourth Review: One Flag Split, the Records Put Right, and `WP22` Before the Final Check
+
+The fourth independent review ([`independent_review_horizon_4.md`](../evidence/independent_review_horizon_4.md),
+tree `8bcefaa6`) found **no blocker** and reads READY WITH NOTES. It rebuilt every arm and reproduced every Stage A′
+row. Its four should-fix items and its notes are dealt with here, **before** HZ-B2 and HZ-C2 are played, because
+any code change after the final check would spend the fresh sets. `8bcefaa6`'s package gate was red only from
+GPU-lock waits; the `--resume` rerun is green (stamp `734f3bc5`).
+
+### 15.1 Decisions
+
+1. **S1 — split the flag, by each reader's purpose, not by results.** `D-H7l` made `held_by_terrain` mean "the
+   body ended short of half its step, whatever refused it". Plan §14.7 scoped that meaning to A-2's share
+   transfer only. `WP22` gives the solver two vectors:
+   - `held` — the body ended short of half its step (`D-H7l`'s judgement on actual displacement). Read by A-2's
+     share transfer, the only reader §14.7 names.
+   - `held_by_terrain` — the body was refused by a wall or structure, the meaning before `D-H7l`. Read by every
+     reader whose doc or record says "held by walls": `terrain_pinched` and `D-H7j`'s extension
+     (`horizon_pass.rs:615–617`, doc `:72`, B-271's record), `bound_friendly_horizon_step`'s `near_wall`
+     (`horizon_band.rs:141`, `:200`, `:528`), the restore-pass skip (`horizon_band.rs:306`) and
+     `horizon_pass.rs:932–933`.
+
+   The assignment follows what each rule is *for*: the pinch cap, the near-wall reversal bound and the restore
+   skip reason about geometry a body cannot leave; A-2 reasons about whether a yielder actually yielded. If the
+   implementer finds that a reader's mechanism genuinely concerns "held by anything" (e.g. `D-H7j`'s plateau
+   argument does not depend on walls), it may keep that reader on `held`, but only with the mechanism written in
+   its doc, never because a row reads better. Each reader gets one test that fails if it reads the other vector.
+2. **Re-measure before the final check.** If the split changes any output, the development and XD rows of §14 are
+   re-measured on the built tree (harness 1–1,000 with `--permute 7`, the 24-seed matrix, the dev clashes, XD
+   7,000,001–7,010,000 for `deep-queue`, `enemy-press`, `corner`, `stutter`, and the 3,358 XD `corner w=3; r=1`
+   scenes), plus C-0 callgrind and the native bench. The registered bars and rulings of §14.17 and the B-272
+   ruling stand unchanged. A row that newly fails is reported to the orchestrator, not tuned.
+3. **S2 — S-H7 is amended, not worked around.** The D-A3 route rule (`WP16` step 1) lives in `sim_map` and is
+   shared by both pipelines, so `pipeline: Solver` on `horizon-fix` differs from `main` in harness `gap` (233
+   scenes), `corner` (366) and `lanes` (295); the matrix and the clashes are byte-identical. That is D-A3's
+   intended effect on every pipeline, not a Horizon change leaking into `Solver`. **S-H7 now reads:** CS = S on
+   the matrix and the clashes; in the harness, CS may differ from S only in scenes whose first route leg starts
+   inside its first corner's circle (D-A3), and the final check's arm S remains `main`'s `Solver`. The merge
+   records D-A3's effect on `Solver` in `DESIGN.md`.
+4. **S3 — `DESIGN.md` §5's Horizon cost table** takes the built tree's C-0 figures (the review's §2 row 1, or
+   `WP22`'s re-measure if the split changes them).
+5. **S4 — `surround-moving` give-ups become B-274.** Horizon gives up 1,177 units in 828 of 1,000 development
+   scenes; `Solver` gives up none, and knows the answer in none (Horizon 167). `WP22` classifies a sample of at
+   least 30 give-up units over at least 20 scenes into: (i) no free reachable slot round the target remains (the
+   ring is full — a correct give-up), (ii) a free slot is reachable and the unit stops (a bug). If (ii) is found
+   at all, the orchestrator decides before the final check whether it blocks; if every sample is (i), B-274 is
+   registered as the minor deviation it is (Horizon stops where `Solver` jostles forever) with the figures.
+6. **N7 — the evidence's XD `corner` "Solver 264 in 112" is CS.** Relabel it; `main`'s `Solver` reads 312 in 124.
+   The B-272 bar's "no more give-up units than Solver" is judged against the final check's arm S as played
+   (`main`'s `Solver` on the same set), which the ruling already implies. Not a change of bar.
+7. **N3, N6, N10 — code hygiene with no behaviour change.** Name the inline literals at `horizon_pass.rs:617`
+   (64 bodies, 4 held), `horizon_pass.rs:122` (caps 1 and 4) and `frontier.rs:1683` (`ONE / 8`) as documented
+   constants in `tuning.rs` with their reasons; add a unit test of `move_body`'s held judgement (refused by an
+   enemy limit, by a band, by a wall; and not held when it takes at least half its step); repair the docs of
+   `engage_remembering` and `engage` (`target_acquisition.rs:1274–1292`).
+8. **Recorded, not changed:** N2 (older constants documented by the battle that motivated them — kept, since each
+   now also states a mechanism; any new constant must not), N5 (the two bars moved after results, each with its
+   reason, both before the fresh sets), N8 (battle 27's floor depends on the metric; the guard's own trace metric
+   is the registered one), N9 (six `too_many_arguments` expectations: allowed by the charter, which forbids only
+   `too_many_lines` suppressions), N11 (enemies never push: open as B-193 and B-273, as recorded).
+9. **N4 — the owner is asked.** `deep-queue` stuck-with-room is 5.6× `Solver`'s, ruled natural queueing (M3/M3b);
+   `D-H7h` does not use the in-band nudge the owner's rule of 2026-11-29 allows. That allows less, not more, so
+   it is filed as Q0164 with the default: keep it as a recorded minor deviation and proceed to the final check.
+   Q0163 stays unused (its number appears in B-271 as "not filed").
+
+### 15.2 `WP22` and what follows
+
+1. `WP22` (implementation agent): items 1, 2, 5 and 7; then `cargo gate quick` and the tests its change needs.
+   The orchestrator does items 3, 4, 6, 8 and 9 in the records.
+2. Package gate on the final tree (verifier).
+3. The final check (§14.13 step 3): HZ-B2, then HZ-C2, each played once, arms S and H, under §14's bars, the
+   B-272 ruling and S-H17.
+4. Merge to `main` if both sets agree with development.
