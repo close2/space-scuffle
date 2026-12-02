@@ -82,7 +82,7 @@ mod tests {
         assert_eq!(generation.source, "s");
         assert_eq!(generation.requires_any_structure, ["a", "b"]);
         let bare: CreepGenerationSpec = ron::from_str(r#"(source: "s")"#)?;
-        assert!(bare.requires_any_structure.is_empty());
+        assert_eq!(bare.requires_any_structure, Vec::<String>::new());
         assert!(ron::from_str::<CreepGenerationSpec>(r#"(source: "s", extra: 1)"#).is_err());
         Ok(())
     }

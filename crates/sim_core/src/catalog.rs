@@ -2607,6 +2607,24 @@ impl UnitArchetypeDef {
         Ok((capabilities, abilities, modes))
     }
 
+    /// Takes and converts the authored weapon, ground weapon and air weapon, in that order; the
+    /// ground weapon falls back to the weapon.
+    fn take_weapons(
+        &mut self,
+        factions: &FactionCatalog,
+        unit_ids: &BTreeMap<String, UnitTypeId>,
+    ) -> SimResult<(Option<WeaponSpec>, Option<WeaponSpec>, Option<WeaponSpec>)> {
+        let convert = |weapon: Option<WeaponSpecDef>| {
+            weapon
+                .map(|w| Self::convert_weapon(w, factions, &self.slug, unit_ids))
+                .transpose()
+        };
+        let weapon = convert(self.weapon.take())?;
+        let ground_weapon = convert(self.ground_weapon.take())?.or_else(|| weapon.clone());
+        let air_weapon = convert(self.air_weapon.take())?;
+        Ok((weapon, ground_weapon, air_weapon))
+    }
+
     /// Converts this definition, resolving its faction, armor class and weapon classes against
     /// `factions`.
     fn into_archetype(
@@ -2627,14 +2645,7 @@ impl UnitArchetypeDef {
             "collision_class",
             self.collision_class.as_deref(),
         )?;
-        let convert = |weapon: Option<WeaponSpecDef>| {
-            weapon
-                .map(|w| Self::convert_weapon(w, factions, &self.slug, unit_ids))
-                .transpose()
-        };
-        let weapon = convert(self.weapon.take())?;
-        let ground_weapon = convert(self.ground_weapon.take())?.or_else(|| weapon.clone());
-        let air_weapon = convert(self.air_weapon.take())?;
+        let (weapon, ground_weapon, air_weapon) = self.take_weapons(factions, unit_ids)?;
         let veo_prompts = std::mem::take(&mut self.veo_prompts)
             .into_iter()
             .map(|(state, prompt)| (format!("{state:?}"), prompt))
