@@ -82,6 +82,12 @@ pub(super) fn resolve(
     }
     let budget = resolver.budget(file, &effects)?;
     let defaults = resolver.defaults(file)?;
+    resolver.at_least(
+        &site("fog_cut_feather", None),
+        "fog_cut_feather",
+        file.fog_cut_feather,
+        MIN_FOG_CUT_FEATHER,
+    )?;
     check_snapshot_look(path, &effects, defaults.snapshot)?;
     let effect_names = resolver
         .effect_ids
@@ -98,6 +104,7 @@ pub(super) fn resolve(
         effect_names,
         budget,
         defaults,
+        fog_cut_feather: file.fog_cut_feather,
     })
 }
 
@@ -263,6 +270,10 @@ fn layer_reach(layer: &Layer, curves: &[Curve], emitters: &[Emitter]) -> f32 {
 /// `thickness`): the footprint test lets its rays end inside the reach by this much, so a
 /// front must not buy a large tolerance with a large declaration (Amendment 7).
 pub const MAX_FRONT_BITE: f32 = 0.2;
+
+/// The least `fog_cut_feather`, world units: the least decal `clip_feather` the vocabulary
+/// accepts, so the fade at a fog cut is never narrower than a look's own clip.
+pub const MIN_FOG_CUT_FEATHER: f32 = 0.005;
 
 /// Names in map order mapped to dense ids.
 fn dense_ids<'a>(names: impl Iterator<Item = &'a String>) -> BTreeMap<String, u16> {

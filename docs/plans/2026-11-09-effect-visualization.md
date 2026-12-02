@@ -3167,3 +3167,8 @@ The owner answered Q0090 with option (d), combined with option (a)'s quiet-machi
   visual budget cut follow from it.
 - **Follow-up.** A confirmation series on a quiet host is taken when the host is idle. It is a confirmation item,
   not a blocker.
+
+## Amendment (pointer, 2026-12-02)
+
+Amendment: note N-2 of [`2026-12-02-small-fixes-round`](2026-12-02-small-fixes-round.md) softens the fog cut of an area
+seen in part (B-132): `fog_cut_feather` in `effects.ron`, the drawn end moved inward so the fade lies on the seen side.

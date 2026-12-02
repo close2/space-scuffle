@@ -631,6 +631,10 @@ pub struct EffectCatalog {
     pub budget: Budget,
     /// Defaults.
     pub defaults: Defaults,
+    /// World units over which a look cut by the viewer's fog fades out at the cut, wholly on
+    /// the seen side (note N-2 of plan `2026-12-02-small-fixes-round`, B-132;
+    /// [`crate::effects::runtime::with_fog`]).
+    pub fog_cut_feather: f32,
 }
 
 impl EffectCatalog {
