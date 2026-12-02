@@ -10,10 +10,8 @@
 //! - **Sub-Pass A (Averaged Jacobi + C-3' Crowd Extension):** canonical `(low_id, high_id)`
 //!   relaxation in wide `i128` accumulators implementing the SC1 + SC2 push-priority matrix
 //!   (`D-4`), engaged `(50, 50)` separation (`F-1'`/`F-2'`), perpendicular lateral lane-parting
-//!   (`yielder.id` parity), held/enemy/pin/backed `0 / 100` share transfer (`B-220`, `A-2`;
-//!   `held` is `D-H7l`'s judgement; `backed` is `D-H7m′`'s, judged from the previous iteration
-//!   and latched for the rest of the solve), and two-stage weapon-band-preserving step
-//!   application (`H-1b`).
+//!   (`yielder.id` parity), held/enemy/pin `0 / 100` share transfer (`B-220`, `A-2`; `held` is
+//!   `D-H7l`'s judgement), and two-stage weapon-band-preserving step application (`H-1b`).
 //! - **Sub-Pass B + `restore_bands`:** single end-of-solve CSR unilateral anti-tunneling clamp
 //!   (`S07`, `S13`) followed by `restore_bands` against end-of-tick target positions (`H-1b == 0`).
 //!
@@ -55,10 +53,6 @@ pub(super) struct CachedHorizonPair {
     dy_a: i128,
     dx_b: i128,
     dy_b: i128,
-    /// Length (raw units) of `a`'s share of the correction, before Jacobi scaling (`D-H7m`).
-    ask_a: i128,
-    /// Length (raw units) of `b`'s share of the correction, before Jacobi scaling (`D-H7m`).
-    ask_b: i128,
     pair_excess: i128,
     flags: u8,
 }
@@ -184,17 +178,6 @@ pub(crate) struct HorizonSolverScratch {
     pub(super) held_by_enemy: Vec<bool>,
     /// Planned steps snapshot prior to `bound_enemy_steps` for computing `held_by_enemy`.
     pub(super) pre_e2: Vec<SimVec2>,
-    /// Per body: whether it is backed (`D-H7m′`, read by `A-2` with `held`); latched for the rest
-    /// of the solve once set, cleared at the start of each solve.
-    pub(super) backed: Vec<bool>,
-    /// Per body: whether the latest accumulation met it in an active contact with a body that is
-    /// fixed, holding, or held, held by an enemy, pinned or backed (`D-H7m`'s grounding).
-    pub(super) grounded: Vec<bool>,
-    /// Per body: the longest single-pair share of a correction (raw units, before Jacobi scaling)
-    /// the latest accumulation asked of it (`D-H7m`).
-    pub(super) largest_ask: Vec<i128>,
-    /// Per body: its position when the latest accumulation began (`D-H7m`).
-    pub(super) iteration_start: Vec<SimVec2>,
     /// Canonical pairs within `r_a + r_b + PAIR_SLACK + extra`, sorted by `(id_a, id_b)`.
     pub(super) pairs: Vec<HorizonPair>,
     /// Wide `i128` total correction accumulators per body slot.
@@ -409,46 +392,19 @@ fn lateral_parting_impulse(
 /// Converts wide `(acc, enemy_acc)` sums into a strictly convergent damped Jacobi
 /// (`SOLVER_JACOBI_NUM / max(SOLVER_JACOBI_PER_CONTACT * count, SOLVER_JACOBI_FLOOR)`, that is
 /// `125 / max(95 * count, 100)`) `(step, enemy_step)` pair capped at `SOLVER_STEP_RADIUS_CAP * radius`.
-/// The Jacobi damping `(numer, denom)` that scales a body's summed correction into its step, for
-/// a body in `count` active contacts (an air body, `air`, takes the plain average halved).
-fn jacobi_scale(count: u32, air: bool) -> (i128, i128) {
-    let c = i128::from(count.max(1));
-    if air {
-        (1_i128, 2 * c)
-    } else {
-        let d = (SOLVER_JACOBI_PER_CONTACT * c).max(SOLVER_JACOBI_FLOOR);
-        (SOLVER_JACOBI_NUM.min(d), d)
-    }
-}
-
-/// Whether a body that moved from `from` to `to` in one iteration fell short of half of the
-/// longest single-pair ask `ask` (raw units, before scaling) once scaled by its Jacobi damping
-/// for `count` contacts: `refused_by_terrain`'s half-step test on lengths (`D-H7m`'s
-/// "cancelled").
-fn fell_short_of_half_its_ask(
-    (from, to): (SimVec2, SimVec2),
-    ask: i128,
-    count: u32,
-    air: bool,
-) -> bool {
-    if ask <= 0 {
-        return false;
-    }
-    let (numer, denom) = jacobi_scale(count, air);
-    let scaled = ask.saturating_mul(numer) / denom;
-    let x = i128::from(to.x.raw()) - i128::from(from.x.raw());
-    let y = i128::from(to.y.raw()) - i128::from(from.y.raw());
-    let moved = x.saturating_mul(x).saturating_add(y.saturating_mul(y));
-    moved.saturating_mul(4) < scaled.saturating_mul(scaled)
-}
-
 pub(super) fn clamped_body_step_and_enemy(
     acc: WideAccum,
     enemy_acc: (i128, i128),
     radius: SimScalar,
     air: bool,
 ) -> Result<(SimVec2, SimVec2), MovementMathError> {
-    let (numer, denom) = jacobi_scale(acc.count, air);
+    let c = i128::from(acc.count.max(1));
+    let (numer, denom) = if air {
+        (1_i128, 2 * c)
+    } else {
+        let d = (SOLVER_JACOBI_PER_CONTACT * c).max(SOLVER_JACOBI_FLOOR);
+        (SOLVER_JACOBI_NUM.min(d), d)
+    };
     let to_i64 = |val: i128| -> Result<i64, MovementMathError> {
         let scaled = val * numer;
         if let (Ok(s64), Ok(d64)) = (i64::try_from(scaled), i64::try_from(denom)) {
@@ -528,10 +484,6 @@ fn build_cached_pair_contrib(
         div_100_fast(-ny * action.w_a),
     );
     let (dx_b, dy_b) = (div_100_fast(nx * action.w_b), div_100_fast(ny * action.w_b));
-    let (ask_a, ask_b) = (
-        div_100_fast(ov_raw * action.w_a),
-        div_100_fast(ov_raw * action.w_b),
-    );
     let mut flags = 0_u8;
     if action.w_a > 0 || action.w_b > 0 {
         flags |= FLAG_ACTIVE;
@@ -550,8 +502,6 @@ fn build_cached_pair_contrib(
         dy_a,
         dx_b,
         dy_b,
-        ask_a,
-        ask_b,
         pair_excess,
         flags,
     }
@@ -598,9 +548,6 @@ impl ContactSolver {
 
         for iteration in 1..=max_iters {
             let allow_lateral = iteration <= SOLVER_LATERAL_PARTING_ITERATIONS;
-            if iteration > 1 {
-                self.judge_backed();
-            }
             let (any_active, excess) = self.accumulate_horizon(settings, allow_lateral, report);
             if !any_active {
                 break;
@@ -704,16 +651,6 @@ impl ContactSolver {
         self.enemy_sums.resize(n, SimVec2::ZERO);
         self.horizon.held_by_enemy.clear();
         self.horizon.held_by_enemy.resize(n, false);
-        self.horizon.backed.clear();
-        self.horizon.backed.resize(n, false);
-        self.horizon.grounded.clear();
-        self.horizon.grounded.resize(n, false);
-        self.horizon.largest_ask.clear();
-        self.horizon.largest_ask.resize(n, 0);
-        self.horizon.iteration_start.clear();
-        self.horizon
-            .iteration_start
-            .extend(self.bodies.iter().map(|b| b.position));
         self.horizon
             .top_speeds
             .resize(n, SOLVER_UNRECORDED_TOP_SPEED);
@@ -917,48 +854,6 @@ impl ContactSolver {
         }
     }
 
-    /// Rule `D-H7m′` (plan `2026-11-28-unified-crowd-horizon` §16.3 and §17.3, B-275, mechanism
-    /// M9): judges each body *backed* for the coming iteration from the previous iteration's
-    /// buffers alone, so visiting order does not matter. A body is backed when it was backed in
-    /// that iteration, or when both held in it:
-    /// - **cancelled:** its net displacement fell short of half of the longest single-pair ask on
-    ///   it, after its Jacobi scaling (`refused_by_terrain`'s half-step test);
-    /// - **grounded:** it was in an active contact with a body that is fixed or holding, or was
-    ///   held, held by an enemy, pinned or backed.
-    ///
-    /// Why: `A-2` exists so that a body that cannot move does not take the separation; a body
-    /// whose every yield is undone by a body that cannot move cannot move either, so "refused by
-    /// a wall" passes through a chain of friends, one body per iteration. Both conditions are
-    /// needed: a sandwiched idle friend (`cross`, B-220) is cancelled but not grounded, and a
-    /// grounded body that can slide sideways is not cancelled.
-    ///
-    /// **The latch (§17.1, §17.2).** Once backed, a body stays backed until the solve ends and is
-    /// never re-judged within it. Both inputs are measured on the share the body is asked to
-    /// take, and `A-2` sets that share to zero once the body is backed, so a judgement made
-    /// afresh each iteration negates its own evidence the iteration after it acts: the first form
-    /// of the rule released the body, which yielded again and was backed again a few iterations
-    /// later, a limit cycle of the Jacobi iteration rather than a fixed point. The backed set
-    /// only grows, as in shock propagation (Guendelman, Bridson and Fedkiw, SIGGRAPH 2003):
-    /// bodies resting on what cannot move are treated as immovable for the rest of the step, so
-    /// the judgement changes at most once per body per solve and cannot cycle. `backed` is
-    /// cleared in `prepare_horizon_state`, so it is not carried across ticks. Only `A-2` reads
-    /// `backed`. No constant is added.
-    fn judge_backed(&mut self) {
-        for slot in 0..self.bodies.len() {
-            if self.horizon.backed[slot] {
-                continue;
-            }
-            let body = &self.bodies[slot];
-            self.horizon.backed[slot] = self.horizon.grounded[slot]
-                && fell_short_of_half_its_ask(
-                    (self.horizon.iteration_start[slot], body.position),
-                    self.horizon.largest_ask[slot],
-                    self.horizon.accum[slot].count,
-                    body.policy.layer != crate::movement::MovementLayer::Ground,
-                );
-        }
-    }
-
     fn accumulate_horizon(
         &mut self,
         settings: SolverSettings,
@@ -970,14 +865,6 @@ impl ContactSolver {
         self.horizon.accum.resize(n, WideAccum::default());
         self.horizon.enemy_accum.clear();
         self.horizon.enemy_accum.resize(n, (0, 0));
-        self.horizon.grounded.clear();
-        self.horizon.grounded.resize(n, false);
-        self.horizon.largest_ask.clear();
-        self.horizon.largest_ask.resize(n, 0);
-        self.horizon.iteration_start.clear();
-        self.horizon
-            .iteration_start
-            .extend(self.bodies.iter().map(|b| b.position));
 
         let mut any_active = false;
         let mut excess = 0_i128;
@@ -998,14 +885,11 @@ impl ContactSolver {
         (any_active, excess)
     }
 
-    /// Adds a pair's cached contribution `c` to both bodies' accumulators and records `D-H7m`'s
-    /// inputs: each body's longest ask, and its grounding by a partner that is immovable or
-    /// whose `A-2` flag in `held` (held, held by an enemy, pinned or backed) is set.
     fn apply_cached_horizon_pair(
         &mut self,
-        (ia, ib): (usize, usize),
+        ia: usize,
+        ib: usize,
         c: CachedHorizonPair,
-        held: (bool, bool),
     ) -> (bool, i128) {
         if c.flags & FLAG_UNTOLERATED != 0 {
             self.horizon.untolerated = true;
@@ -1013,12 +897,8 @@ impl ContactSolver {
         if c.flags & FLAG_ACTIVE == 0 {
             return (false, c.pair_excess);
         }
-        let immovable = |b: &SolverBody| b.party.fixed || b.party.holding;
-        self.horizon.grounded[ia] |= held.1 || immovable(&self.bodies[ib]);
-        self.horizon.grounded[ib] |= held.0 || immovable(&self.bodies[ia]);
         let enemy = c.flags & FLAG_ENEMY != 0;
         if c.flags & FLAG_HAS_A != 0 {
-            self.horizon.largest_ask[ia] = self.horizon.largest_ask[ia].max(c.ask_a);
             self.horizon.accum[ia].dx += c.dx_a;
             self.horizon.accum[ia].dy += c.dy_a;
             self.horizon.accum[ia].count += 1;
@@ -1028,7 +908,6 @@ impl ContactSolver {
             }
         }
         if c.flags & FLAG_HAS_B != 0 {
-            self.horizon.largest_ask[ib] = self.horizon.largest_ask[ib].max(c.ask_b);
             self.horizon.accum[ib].dx += c.dx_b;
             self.horizon.accum[ib].dy += c.dy_b;
             self.horizon.accum[ib].count += 1;
@@ -1066,19 +945,15 @@ impl ContactSolver {
         let pair = self.horizon.pairs[p_idx];
         let (ia, ib) = (pair.a as usize, pair.b as usize);
         // `A-2`'s share transfer reads `held` (`D-H7l`): whether the body ended short of half its
-        // step whatever refused it, since the question is whether a yielder actually yielded;
-        // and `backed` (`D-H7m`): whether its yield was cancelled by a body that cannot move.
-        let refused = |slot: usize| {
-            self.held[slot]
-                || self.horizon.held_by_enemy[slot]
-                || self.pinned[slot]
-                || self.horizon.backed[slot]
-        };
-        let held = (refused(ia), refused(ib));
+        // step whatever refused it, since the question is whether a yielder actually yielded.
+        let held = (
+            self.held[ia] || self.horizon.held_by_enemy[ia] || self.pinned[ia],
+            self.held[ib] || self.horizon.held_by_enemy[ib] || self.pinned[ib],
+        );
         let moves = (self.steps[ia].moves, self.steps[ib].moves);
         if !allow_lateral && pair.cached_at == moves && pair.cached_held == held {
             if let Some(cached) = pair.cached {
-                return Ok(self.apply_cached_horizon_pair((ia, ib), cached, held));
+                return Ok(self.apply_cached_horizon_pair(ia, ib, cached));
             }
         }
         let (body_a, body_b) = (&self.bodies[ia], &self.bodies[ib]);
@@ -1138,9 +1013,9 @@ impl ContactSolver {
             self.horizon.pairs[p_idx].cached = Some(contrib);
         }
         if !res_is_active(contrib) {
-            return Ok(self.apply_cached_horizon_pair((ia, ib), contrib, held));
+            return Ok(self.apply_cached_horizon_pair(ia, ib, contrib));
         }
-        let res = self.apply_cached_horizon_pair((ia, ib), contrib, held);
+        let res = self.apply_cached_horizon_pair(ia, ib, contrib);
         if allow_lateral && action.a_parts_b && !action.b_parts_a {
             let lat = lateral_parting_impulse(
                 &a,
@@ -1378,40 +1253,6 @@ mod tests {
         assert_eq!(canonical, solve_order(&[3, 0, 5, 1, 4, 2]));
         assert_eq!(canonical, solve_order(&[2, 5, 0, 4, 3, 1]));
         assert_eq!(canonical[2].1, pt(10, 1, 11, 1));
-
-        // A backed chain (`D-H7m`): idle friends grounded by a wall-held front, two walkers
-        // pressing in, in a corridor; `backed` is judged from the previous iteration's buffers.
-        let chain: Vec<SolverBody> = (0..4_i32)
-            .map(|i| {
-                let at = SimVec2::new(s(20 + 9 * i, 10), s(5, 1));
-                let id = u32::try_from(i + 1).unwrap_or(0);
-                make_body((id, 0, 10), (false, false, true), (at, at), s(1, 2))
-            })
-            .chain([
-                make_body(
-                    (5, 0, 10),
-                    (false, false, false),
-                    (pt(54, 10, 5, 1), pt(50, 10, 5, 1)),
-                    s(1, 2),
-                ),
-                make_body(
-                    (6, 0, 10),
-                    (false, false, false),
-                    (pt(63, 10, 5, 1), pt(59, 10, 5, 1)),
-                    s(1, 2),
-                ),
-            ])
-            .collect();
-        let chain_order = |order: &[usize]| -> Vec<(EntityId, SimVec2)> {
-            let solver = solve_in_corridor(order.iter().map(|&idx| chain[idx]).collect());
-            let mut out: Vec<_> = solver.bodies.iter().map(|b| (b.id, b.position)).collect();
-            out.sort_by_key(|&(id, _)| id);
-            out
-        };
-        let canonical = chain_order(&[0, 1, 2, 3, 4, 5]);
-        assert_eq!(canonical, chain_order(&[5, 4, 3, 2, 1, 0]));
-        assert_eq!(canonical, chain_order(&[3, 0, 5, 1, 4, 2]));
-        assert_eq!(canonical, chain_order(&[2, 5, 0, 4, 3, 1]));
     }
 
     #[test]
@@ -1701,568 +1542,48 @@ mod tests {
         }
     }
 
-    /// Two idle friends overlapping at `(2, 5)` and `(2.8, 5)`, ready for one direct call of
-    /// `accumulate_horizon_pair`.
-    fn a2_pair() -> ContactSolver {
-        let (pa, pb) = (pt(2, 1, 5, 1), pt(28, 10, 5, 1));
-        let mut solver = ContactSolver {
-            bodies: vec![
-                make_body((1, 0, 10), (false, false, false), (pa, pa), s(1, 2)),
-                make_body((2, 0, 10), (false, false, false), (pb, pb), s(1, 2)),
-            ],
-            steps: vec![BodyStep::default(); 2],
-            pinned: vec![false; 2],
-            ..ContactSolver::default()
-        };
-        solver.horizon.held_by_enemy = vec![false; 2];
-        solver.horizon.backed = vec![false; 2];
-        solver.horizon.grounded = vec![false; 2];
-        solver.horizon.largest_ask = vec![0; 2];
-        solver.horizon.committed_steps = vec![SimVec2::ZERO; 2];
-        solver.horizon.follows = vec![None; 2];
-        solver.horizon.top_speeds = vec![s(1, 8); 2];
-        solver.horizon.accum = vec![WideAccum::default(); 2];
-        solver.horizon.enemy_accum = vec![(0, 0); 2];
-        solver.horizon.pairs = vec![HorizonPair {
-            a: 0,
-            b: 1,
-            id_key: (EntityId(1), EntityId(2)),
-            cached_at: (0, 0),
-            cached_held: (false, false),
-            cached: None,
-        }];
-        solver
-    }
-
-    /// The accumulators after one direct `accumulate_horizon_pair` on `solver`'s only pair.
-    fn a2_accum(solver: &mut ContactSolver) -> (i128, i128, i128, i128) {
-        let res = solver.accumulate_horizon_pair(0, test_settings(), false);
-        assert!(matches!(res, Ok((true, _))), "{res:?}");
-        let acc = &solver.horizon.accum;
-        (acc[0].dx, acc[0].dy, acc[1].dx, acc[1].dy)
-    }
-
     /// Plan §15.1 item 1: `A-2`'s share transfer (`accumulate_horizon_pair`) reads `held`
     /// (`D-H7l`: the body ended short of half its step, whatever refused it), not
     /// `held_by_terrain`.
     #[test]
     fn a2_share_transfer_reads_held_not_terrain() {
-        let outcomes = flag_readers::outcomes(&[0], a2_pair, a2_accum);
+        let (pa, pb) = (pt(2, 1, 5, 1), pt(28, 10, 5, 1));
+        let outcomes = flag_readers::outcomes(
+            &[0],
+            || {
+                let mut solver = ContactSolver {
+                    bodies: vec![
+                        make_body((1, 0, 10), (false, false, false), (pa, pa), s(1, 2)),
+                        make_body((2, 0, 10), (false, false, false), (pb, pb), s(1, 2)),
+                    ],
+                    steps: vec![BodyStep::default(); 2],
+                    pinned: vec![false; 2],
+                    ..ContactSolver::default()
+                };
+                solver.horizon.held_by_enemy = vec![false; 2];
+                solver.horizon.committed_steps = vec![SimVec2::ZERO; 2];
+                solver.horizon.follows = vec![None; 2];
+                solver.horizon.top_speeds = vec![s(1, 8); 2];
+                solver.horizon.accum = vec![WideAccum::default(); 2];
+                solver.horizon.enemy_accum = vec![(0, 0); 2];
+                solver.horizon.pairs = vec![HorizonPair {
+                    a: 0,
+                    b: 1,
+                    id_key: (EntityId(1), EntityId(2)),
+                    cached_at: (0, 0),
+                    cached_held: (false, false),
+                    cached: None,
+                }];
+                solver
+            },
+            |solver| {
+                let res = solver.accumulate_horizon_pair(0, test_settings(), false);
+                assert!(matches!(res, Ok((true, _))), "{res:?}");
+                let acc = &solver.horizon.accum;
+                (acc[0].dx, acc[0].dy, acc[1].dx, acc[1].dy)
+            },
+        );
         flag_readers::assert_reads_held(&outcomes);
-    }
-
-    /// Plan §16.7 item 6 (`D-H7m`): `A-2`'s share transfer also reads `backed`, exactly as it
-    /// reads `held`; the wall readers' tests assert through `flag_readers` that they do not.
-    #[test]
-    fn a2_share_transfer_reads_backed() {
-        let outcomes = flag_readers::outcomes(&[0], a2_pair, a2_accum);
-        flag_readers::assert_reads_backed(&outcomes);
-    }
-
-    /// The terrain probe of a test scene.
-    type TestTerrain = fn(&SolverBody, SimVec2) -> Result<Option<SimVec2>, MovementMathError>;
-
-    /// A wall at `x = 2` (centres keep `x >= 2`), as the terrain probe answers.
-    const WALL_AT_TWO: TestTerrain =
-        |_, target| Ok(Some(SimVec2::new(target.x.max(s(2, 1)), target.y)));
-
-    /// A one-wide corridor along `y = 5` closed by a wall at `x = 2`: centres of radius-`1/2`
-    /// bodies keep `y = 5` and `x >= 2`, so a chain cannot step aside.
-    const CORRIDOR_AT_FIVE: TestTerrain =
-        |_, target| Ok(Some(SimVec2::new(target.x.max(s(2, 1)), s(5, 1))));
-
-    /// One `solve_horizon` of `bodies` with weapon `rings` against `terrain`, each body's walk
-    /// running from its `start` to its `position`; returns the solver.
-    fn solve_scene(
-        bodies: Vec<SolverBody>,
-        rings: Vec<Option<Ring>>,
-        terrain: TestTerrain,
-    ) -> ContactSolver {
-        solve_scene_with(bodies, rings, terrain, test_settings())
-    }
-
-    /// [`solve_scene`] under `settings` instead of [`test_settings`].
-    fn solve_scene_with(
-        bodies: Vec<SolverBody>,
-        rings: Vec<Option<Ring>>,
-        terrain: TestTerrain,
-        settings: SolverSettings,
-    ) -> ContactSolver {
-        let n = bodies.len();
-        let mut solver = ContactSolver {
-            walks: bodies
-                .iter()
-                .map(|b| Walk {
-                    committed: b.position,
-                    from: b.start,
-                })
-                .collect(),
-            bodies,
-            rings,
-            ..ContactSolver::default()
-        };
-        solver.horizon.top_speeds = vec![s(1, 8); n];
-        let mut faults = Vec::new();
-        solver.solve_horizon((settings, (32, 32)), |_, _| true, terrain, &mut |f| {
-            faults.push(f);
-        });
-        assert!(faults.is_empty(), "unexpected faults: {faults:?}");
-        solver
-    }
-
-    /// [`solve_scene`] against [`WALL_AT_TWO`], without weapon rings.
-    fn solve_against_wall(bodies: Vec<SolverBody>) -> ContactSolver {
-        let n = bodies.len();
-        solve_scene(bodies, vec![None; n], WALL_AT_TWO)
-    }
-
-    /// [`solve_scene`] in [`CORRIDOR_AT_FIVE`], without weapon rings.
-    fn solve_in_corridor(bodies: Vec<SolverBody>) -> ContactSolver {
-        let n = bodies.len();
-        solve_scene(bodies, vec![None; n], CORRIDOR_AT_FIVE)
-    }
-
-    /// Overlap of bodies `i` and `j` of `solver` (world units, at least zero).
-    fn overlap(solver: &ContactSolver, i: usize, j: usize) -> Result<SimScalar, MovementMathError> {
-        let (a, b) = (&solver.bodies[i], &solver.bodies[j]);
-        let min_d = a.policy.radius.saturating_add(b.policy.radius);
-        Ok((min_d - distance(a.position, b.position)?).max(SimScalar::ZERO))
-    }
-
-    /// Runs the first `iterations` of Sub-Pass A of `solve_horizon` on `bodies` with weapon `rings`
-    /// in [`CORRIDOR_AT_FIVE`] (the solve's own steps, in its order), and returns which bodies
-    /// were judged backed in any of them.
-    fn ever_backed(
-        bodies: Vec<SolverBody>,
-        rings: Vec<Option<Ring>>,
-        iterations: u16,
-    ) -> Vec<bool> {
-        let n = bodies.len();
-        let mut solver = ContactSolver {
-            walks: bodies
-                .iter()
-                .map(|b| Walk {
-                    committed: b.position,
-                    from: b.start,
-                })
-                .collect(),
-            bodies,
-            rings,
-            ..ContactSolver::default()
-        };
-        solver.horizon.top_speeds = vec![s(1, 8); n];
-        let (map, settings) = ((32, 32), test_settings());
-        let (mut connected, mut terrain) =
-            (|_: &SolverBody, _: &SolverBody| true, CORRIDOR_AT_FIVE);
-        let mut faults = Vec::new();
-        let mut report = |f| faults.push(f);
-        let mut done = SolveReport::default();
-        solver.start_horizon();
-        solver.prepare_horizon_state(n, &mut report);
-        solver.place_committed((map, settings), &mut connected, &mut terrain, &mut report);
-        solver.record_initial_enemy_holds(&mut report);
-        solver.rebuild_horizon_pairs(
-            (map, settings),
-            SimScalar::ZERO,
-            false,
-            &mut connected,
-            &mut report,
-        );
-        let mut seen = vec![false; n];
-        for iteration in 1..=iterations {
-            if iteration > 1 {
-                solver.judge_backed();
-                for (seen, &backed) in seen.iter_mut().zip(&solver.horizon.backed) {
-                    *seen |= backed;
-                }
-            }
-            solver.accumulate_horizon(
-                settings,
-                iteration <= SOLVER_LATERAL_PARTING_ITERATIONS,
-                &mut report,
-            );
-            solver.apply_horizon_iteration(
-                (map, settings, &mut done),
-                (&mut connected, &mut terrain),
-                &mut report,
-            );
-        }
-        assert!(faults.is_empty(), "unexpected faults: {faults:?}");
-        seen
-    }
-
-    /// An idle friend (id 2) at `(x, 5)` and a walker (id 3) that walked `0.4` along `-x` to
-    /// `(x + 0.7, 5)`, overlapping it by `0.3`; radii `1/2`.
-    fn idle_and_walker(x: SimScalar) -> [SolverBody; 2] {
-        let at = SimVec2::new(x, s(5, 1));
-        let walked = SimVec2::new(x + s(7, 10), s(5, 1));
-        let from = SimVec2::new(x + s(11, 10), s(5, 1));
-        [
-            make_body((2, 0, 10), (false, false, true), (at, at), s(1, 2)),
-            make_body((3, 0, 10), (false, false, false), (from, walked), s(1, 2)),
-        ]
-    }
-
-    /// Plan §16.7 item 1 (`D-H7m`, B-275): an idle friend pressed between a walker and an idle
-    /// friend the wall holds cannot yield, so the walker takes the separation (`A-2`) instead of
-    /// the 2/98 an idle yielder gives a mover.
-    #[test]
-    fn a_body_backed_by_a_wall_held_chain_hands_the_push_to_its_partner(
-    ) -> Result<(), MovementMathError> {
-        let front = pt(2, 1, 5, 1);
-        let [backed, walker] = idle_and_walker(s(29, 10));
-        let solver = solve_against_wall(vec![
-            make_body((1, 0, 10), (false, false, true), (front, front), s(1, 2)),
-            backed,
-            walker,
-        ]);
-        let (backed_x, walker_x) = (solver.bodies[1].position.x, solver.bodies[2].position.x);
-        assert!(
-            backed_x >= s(289, 100),
-            "the backed friend is not pressed toward the wall: x = {backed_x:?}"
-        );
-        assert!(
-            walker_x >= s(375, 100),
-            "the walker takes the separation: x = {walker_x:?}"
-        );
-        assert!(overlap(&solver, 1, 2)? <= s(2, 100));
-        Ok(())
-    }
-
-    /// Plan §16.7 item 2 (`cross`, B-220 guard): an idle friend sandwiched between two walkers is
-    /// cancelled but grounded by nothing that cannot move, so it is never backed and is still
-    /// parted (2/98 from each walker).
-    #[test]
-    fn a_sandwiched_idle_friend_is_still_parted() -> Result<(), MovementMathError> {
-        let idle = pt(5, 1, 5, 1);
-        let solver = solve_against_wall(vec![
-            make_body(
-                (1, 0, 10),
-                (false, false, false),
-                (pt(36, 10, 5, 1), pt(42, 10, 5, 1)),
-                s(1, 2),
-            ),
-            make_body((2, 0, 10), (false, false, true), (idle, idle), s(1, 2)),
-            make_body(
-                (3, 0, 10),
-                (false, false, false),
-                (pt(64, 10, 51, 10), pt(58, 10, 51, 10)),
-                s(1, 2),
-            ),
-        ]);
-        assert!(!solver.horizon.backed.contains(&true), "no body is backed");
-        let parted = distance(solver.bodies[1].position, idle)?;
-        assert!(parted >= s(1, 10), "the idle friend is parted: {parted:?}");
-        Ok(())
-    }
-
-    /// Plan §16.7 item 3: an idle friend touching a Hold Position friend is grounded, but a walker
-    /// pressing it obliquely lets it slide sideways, so it is not cancelled and still yields.
-    #[test]
-    fn a_grounded_body_that_can_slide_still_yields() -> Result<(), MovementMathError> {
-        let hold = pt(5, 1, 5, 1);
-        let idle = pt(595, 100, 5, 1);
-        let solver = solve_against_wall(vec![
-            make_body((1, 0, 10), (true, false, false), (hold, hold), s(1, 2)),
-            make_body((2, 0, 10), (false, false, true), (idle, idle), s(1, 2)),
-            make_body(
-                (3, 0, 10),
-                (false, false, false),
-                (pt(66, 10, 58, 10), pt(62, 10, 54, 10)),
-                s(1, 2),
-            ),
-        ]);
-        assert!(
-            !solver.horizon.backed[1],
-            "the sliding friend is not backed"
-        );
-        let yielded = distance(solver.bodies[1].position, idle)?;
-        assert!(yielded >= s(1, 10), "the friend slid aside: {yielded:?}");
-        assert_eq!(solver.bodies[0].position, hold, "Hold Position never moves");
-        Ok(())
-    }
-
-    /// The walker–chain overlap left after the solve must not exceed the `0.3` it walked in with.
-    fn walker_not_crushed(
-        solver: &ContactSolver,
-        chain: usize,
-        walker: usize,
-    ) -> Result<(), MovementMathError> {
-        let left = overlap(solver, chain, walker)?;
-        assert!(left < s(3, 10), "the walker eased off the chain: {left:?}");
-        Ok(())
-    }
-
-    /// Plan §16.7 item 5 (owner rule: Hold Position never moves): a Hold Position friend grounds
-    /// the idle friend a walker presses into it, and the holder does not move.
-    #[test]
-    fn a_hold_position_friend_grounds_a_chain_and_never_moves() -> Result<(), MovementMathError> {
-        let hold = pt(25, 10, 5, 1);
-        let [idle, walker] = idle_and_walker(s(34, 10));
-        let chain = vec![
-            make_body((1, 0, 10), (true, false, false), (hold, hold), s(1, 2)),
-            idle,
-            walker,
-        ];
-        let backed = ever_backed(chain.clone(), vec![None; 3], 12);
-        assert_eq!(
-            backed,
-            [false, true, false],
-            "the holder grounds the idle friend"
-        );
-        let solver = solve_in_corridor(chain);
-        assert_eq!(solver.bodies[0].position, hold, "Hold Position never moves");
-        walker_not_crushed(&solver, 1, 2)
-    }
-
-    /// Plan §16.7 item 5 (owner rule: allies nudge an attacker only within its weapon band): an
-    /// attacker at the edge of its band, refused by the band, grounds the idle friend a walker
-    /// presses into it, and it moves only inside its band; its enemy target does not move.
-    #[test]
-    fn an_attacker_at_its_band_edge_grounds_a_chain_and_moves_only_in_band(
-    ) -> Result<(), MovementMathError> {
-        // The target stands off the corridor ahead of the attacker, so the chain's push along
-        // `-x` would carry the attacker out of its band.
-        let target = pt(45, 10, 7, 1);
-        let attacker_at = pt(25, 10, 5, 1);
-        let ring = Ring {
-            target: 0,
-            min: SimScalar::ZERO,
-            max: distance(attacker_at, target)?,
-        };
-        let mut attacker = make_body(
-            (4, 0, 10),
-            (false, true, false),
-            (attacker_at, attacker_at),
-            s(1, 2),
-        );
-        attacker.party.nudge = Some(-SimVec2::X_AXIS);
-        let [idle, walker] = idle_and_walker(s(34, 10));
-        let chain = vec![
-            make_body((1, 1, 10), (true, false, false), (target, target), s(1, 2)),
-            attacker,
-            idle,
-            walker,
-        ];
-        let rings = vec![None, Some(ring), None, None];
-        let backed = ever_backed(chain.clone(), rings.clone(), 12);
-        assert!(
-            backed[2],
-            "the attacker at its band edge grounds the idle friend"
-        );
-        let solver = solve_scene(chain, rings, CORRIDOR_AT_FIVE);
-        assert_eq!(solver.bodies[0].position, target, "the enemy does not move");
-        let reach = distance(solver.bodies[1].position, target)?;
-        assert!(
-            reach <= ring.max,
-            "the attacker stays in its band: {reach:?}"
-        );
-        walker_not_crushed(&solver, 2, 3)
-    }
-
-    /// Plan §16.7 item 5 (owner rule: enemies never push): a friend whose walk into an idle enemy
-    /// `E-2` limits grounds the idle friend a walker presses into it, and the enemy does not move.
-    #[test]
-    fn an_enemy_limited_body_grounds_a_chain_and_no_enemy_moves() -> Result<(), MovementMathError> {
-        let enemy = pt(25, 10, 5, 1);
-        let [idle, walker] = idle_and_walker(s(43, 10));
-        let chain = vec![
-            make_body((1, 1, 10), (false, false, true), (enemy, enemy), s(1, 2)),
-            make_body(
-                (4, 0, 10),
-                (false, false, false),
-                (pt(36, 10, 5, 1), pt(34, 10, 5, 1)),
-                s(1, 2),
-            ),
-            idle,
-            walker,
-        ];
-        let backed = ever_backed(chain.clone(), vec![None; 4], 12);
-        assert!(
-            backed[2],
-            "the enemy-limited friend grounds the idle friend"
-        );
-        let solver = solve_in_corridor(chain);
-        assert_eq!(solver.bodies[0].position, enemy, "the enemy does not move");
-        walker_not_crushed(&solver, 2, 3)
-    }
-
-    /// Plan §16.7 item 4 (`D-H7m`): `backed` is judged from the previous iteration's buffers and
-    /// reaches one more body of a chain each iteration, outward from a held body.
-    #[test]
-    fn backed_reaches_one_more_body_each_iteration_from_the_previous_iteration() {
-        let bodies: Vec<SolverBody> = (0..5_i32)
-            .map(|i| {
-                let at = SimVec2::new(s(20 + 9 * i, 10), s(5, 1));
-                let id = u32::try_from(i + 1).unwrap_or(0);
-                make_body((id, 0, 10), (false, false, true), (at, at), s(1, 2))
-            })
-            .collect();
-        let n = bodies.len();
-        let mut solver = ContactSolver {
-            bodies,
-            ..ContactSolver::default()
-        };
-        let mut faults = Vec::new();
-        let mut report = |f| faults.push(f);
-        solver.start_horizon();
-        solver.prepare_horizon_state(n, &mut report);
-        solver.rebuild_horizon_pairs(
-            ((32, 32), test_settings()),
-            SimScalar::ZERO,
-            false,
-            &mut |_, _| true,
-            &mut report,
-        );
-        solver.held[0] = true;
-        for reach in 1..n {
-            solver.accumulate_horizon(test_settings(), false, &mut report);
-            solver.judge_backed();
-            // The held front body is itself backed once its partner is: refused anyway.
-            let expected: Vec<bool> = (0..n)
-                .map(|slot| (1..=reach).contains(&slot) || (slot == 0 && reach >= 2))
-                .collect();
-            assert_eq!(
-                solver.horizon.backed, expected,
-                "after {reach} judgement(s)"
-            );
-        }
-        assert!(faults.is_empty(), "unexpected faults: {faults:?}");
-    }
-
-    /// The roles of the traced tick (plan §17.1, built directly): an idle front body the wall at
-    /// `x = 2` holds, two touching idle friends behind it, and two walkers pressing in along
-    /// `-x`, the nearer one overlapping the second idle friend by `0.3`; radii `1/2`.
-    fn wall_held_chain_with_walkers() -> Vec<SolverBody> {
-        let idle = |id: u32, x: i32| {
-            let at = pt(x, 10, 5, 1);
-            make_body((id, 0, 10), (false, false, true), (at, at), s(1, 2))
-        };
-        let walker = |id: u32, from: i32, to: i32, y: i32| {
-            make_body(
-                (id, 0, 10),
-                (false, false, false),
-                (pt(from, 10, y, 10), pt(to, 10, y, 10)),
-                s(1, 2),
-            )
-        };
-        vec![
-            idle(1, 20),
-            idle(2, 30),
-            idle(3, 40),
-            walker(4, 51, 47, 52),
-            walker(5, 59, 55, 47),
-        ]
-    }
-
-    /// Settings whose Sub-Pass A runs its two fixed iterations and then at most `cap` in all.
-    fn capped_settings(cap: u16) -> SolverSettings {
-        SolverSettings {
-            iterations: 2,
-            crowd_iterations: cap,
-            ..test_settings()
-        }
-    }
-
-    /// Plan §17.5 item 1 (`D-H7m′`, §17.1): a backed body stays backed for the rest of the solve.
-    /// Every capped solve shares the iterations of a shorter one, so a body backed when the solve
-    /// ends at cap *k* is backed when it ends at any larger cap; the first form released a backed
-    /// body the iteration after `A-2` took its share, since its ask was then zero.
-    #[test]
-    fn a_backed_body_stays_backed_for_the_rest_of_the_solve() {
-        let backed_at: Vec<Vec<bool>> = (2..=24)
-            .map(|cap| {
-                let solver = solve_scene_with(
-                    wall_held_chain_with_walkers(),
-                    vec![None; 5],
-                    WALL_AT_TWO,
-                    capped_settings(cap),
-                );
-                solver.horizon.backed
-            })
-            .collect();
-        assert!(
-            backed_at.iter().any(|b| b.contains(&true)),
-            "the scene backs a body at some cap"
-        );
-        for (k, earlier) in backed_at.iter().enumerate() {
-            for (later_k, later) in backed_at.iter().enumerate().skip(k + 1) {
-                for slot in 0..earlier.len() {
-                    assert!(
-                        !earlier[slot] || later[slot],
-                        "body {slot} backed at cap {} is released at cap {}",
-                        k + 2,
-                        later_k + 2
-                    );
-                }
-            }
-        }
-    }
-
-    /// Plan §17.5 item 2 (`D-H7m′`): a backed body whose ask `A-2` has emptied, and which is no
-    /// longer grounded, is not released by `judge_backed`.
-    #[test]
-    fn a_backed_body_with_no_ask_left_is_not_released() {
-        let at = pt(3, 1, 5, 1);
-        let mut solver = ContactSolver {
-            bodies: vec![make_body(
-                (1, 0, 10),
-                (false, false, true),
-                (at, at),
-                s(1, 2),
-            )],
-            ..ContactSolver::default()
-        };
-        solver.horizon.backed = vec![true];
-        solver.horizon.grounded = vec![false];
-        solver.horizon.largest_ask = vec![0];
-        solver.horizon.iteration_start = vec![at];
-        solver.horizon.accum = vec![WideAccum::default()];
-        solver.judge_backed();
-        assert_eq!(
-            solver.horizon.backed,
-            [true],
-            "the backed body stays backed"
-        );
-    }
-
-    /// Plan §17.5 item 3 (`D-H7m′`): `backed` is cleared at the start of each solve. A solve with
-    /// walkers backs part of the chain; the next solve of the same solver, with the walkers
-    /// removed, starts and ends with no body backed.
-    #[test]
-    fn backed_is_cleared_at_the_start_of_each_solve() {
-        let mut solver = solve_against_wall(wall_held_chain_with_walkers());
-        assert!(
-            solver.horizon.backed.contains(&true),
-            "the first solve backs a body"
-        );
-        solver.bodies.truncate(3);
-        for body in &mut solver.bodies {
-            body.start = body.position;
-        }
-        solver.walks = solver
-            .bodies
-            .iter()
-            .map(|b| Walk {
-                committed: b.position,
-                from: b.start,
-            })
-            .collect();
-        solver.rings = vec![None; 3];
-        let mut faults = Vec::new();
-        solver.prepare_horizon_state(3, &mut |f| faults.push(f));
-        assert_eq!(
-            solver.horizon.backed, [false; 3],
-            "the solve starts unbacked"
-        );
-        solver.solve_horizon(
-            (test_settings(), (32, 32)),
-            |_, _| true,
-            WALL_AT_TWO,
-            &mut |f| faults.push(f),
-        );
-        assert!(faults.is_empty(), "unexpected faults: {faults:?}");
-        assert_eq!(solver.horizon.backed, [false; 3], "the solve ends unbacked");
     }
 
     /// Plan §15.1 item 1: the C-3' crowd extension's pinch test counts bodies held by walls
@@ -2289,13 +1610,13 @@ mod tests {
         flag_readers::assert_reads_terrain(&outcomes);
         assert!(outcomes[2], "four bodies held by walls pinch a crowd of 64");
         let fewer = flag_readers::outcomes(&walls[1..], crowd, |solver| solver.terrain_pinched());
-        assert_eq!(fewer, [false; 5], "three bodies held by walls do not");
+        assert_eq!(fewer, [false; 4], "three bodies held by walls do not");
         let small = || {
             let mut solver = crowd();
             solver.bodies.pop();
             solver
         };
         let smaller = flag_readers::outcomes(&walls, small, |solver| solver.terrain_pinched());
-        assert_eq!(smaller, [false; 5], "a crowd of 63 is never pinched");
+        assert_eq!(smaller, [false; 4], "a crowd of 63 is never pinched");
     }
 }

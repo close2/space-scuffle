@@ -4,12 +4,15 @@
 //! mechanisms behind the rare `gap` T7 tail of `MovementPipeline::Horizon` (friend overlap above
 //! 0.15 of the radius sum, about 3 in 1,000 one-wide `gap` scenes, §15.5), and `WP23` built one
 //! general rule for each:
-//! - **`D-H7m` (B-275, M9):** a body whose yield the solve cancelled through a contact with a body
-//!   that cannot move is *backed*, and `A-2` hands its share to its partner, so a crowd walking
-//!   into an idle chain held by a wall stops compressing it (XD 7,071,755, `mixed=0`).
 //! - **`D-H7o` (B-276, M10):** the S13 wall-corner slide is bounded by the body's top speed and
 //!   kept only if it lessens the body's deepest overlap (XD 7,065,557, `mixed=1`, where a light
-//!   body slid 0.46 in one tick onto a walker).
+//!   body slid 0.46 in one tick onto a walker). Kept.
+//! - **`D-H7m` (B-275, M9):** built, then reverted under stop rule S-H18: a body whose yield the
+//!   solve cancelled through a contact with a body that cannot move was *backed*, and `A-2`
+//!   handed its share to its partner. It took the XD tail from 29 scenes to 1 but moved the
+//!   development `gap` seed 228 from 0.069 to 0.108, above the registered worst of 0.107, so
+//!   B-275 stays open. No test of it remains; its traced scene (XD 7,071,755, `mixed=0`, 0.168)
+//!   is not asserted here.
 //!
 //! Each scene is the harness's own generated scene of the named seed, played through the
 //! harness's scene player and meter exactly as the harness plays it. XD seeds (harness
@@ -17,8 +20,7 @@
 //! same scenes under `Solver` and checks their world checksums against those recorded before
 //! `WP23`, since both rules are `Horizon` rules.
 //!
-//! The unit tests of the rules live beside them: `movement/solver/horizon_pass.rs` (`D-H7m`) and
-//! `movement/solver/horizon_band.rs` (`D-H7o`).
+//! The unit tests of the kept rule live beside it in `movement/solver/horizon_band.rs`.
 //!
 //! # Invariants
 //! - No shipped archetype is named (C5): the harness writes its own scratch archetypes.
@@ -47,16 +49,12 @@ fn options(pipeline: MovementPipeline) -> RunOptions {
     RunOptions::with_pipeline(pipeline).expect("invariant: shipped rules load")
 }
 
-/// §16.7 item 9 (`D-H7m`, `D-H7o`): the two traced one-wide impassable `gap` crowds keep every
-/// friend pair within T7. Before `WP23` the `mixed=0` crowd of 23 (7,071,755) built a 0.168
-/// overlap behind its wall-held front over several ticks, and the `mixed=1` crowd (7,065,557)
-/// reached 0.436 when a light body slid 0.46 along the gap's corner onto a walker.
+/// §16.7 item 9 (`D-H7o`): the traced one-wide impassable `gap` crowd of mechanism B keeps every
+/// friend pair within T7. Before `WP23` the `mixed=1` crowd (7,065,557) reached 0.436 when a
+/// light body slid 0.46 along the gap's corner onto a walker.
 #[test]
 fn an_impassable_one_wide_gap_crowd_stays_within_t7() {
-    let traced = [
-        (7_071_755, "w=1;r=0.625;n=23;v=0.1875;mixed=0"),
-        (7_065_557, "w=1;r=0.625;n=17;v=0.1875;mixed=1"),
-    ];
+    let traced = [(7_065_557, "w=1;r=0.625;n=17;v=0.1875;mixed=1")];
     for (seed, params) in traced {
         let scenario = scene(Family::Gap, seed, params);
         let row = run_scenario(&scenario, &options(MovementPipeline::Horizon))
@@ -66,7 +64,7 @@ fn an_impassable_one_wide_gap_crowd_stays_within_t7() {
     }
 }
 
-/// §16.7 item 9 (S-H7): both `WP23` rules are `Horizon` rules, so `Solver` plays a scene of each
+/// §16.7 item 9 (S-H7): `WP23`'s rules are `Horizon` rules, so `Solver` plays a scene of each
 /// traced mechanism, the worst development `gap` scene, a `cross` scene and an `enemy-press`
 /// scene bit for bit as before. The checksums were recorded on `horizon-fix` `b45f1f49`, before
 /// any `WP23` rule was built.
