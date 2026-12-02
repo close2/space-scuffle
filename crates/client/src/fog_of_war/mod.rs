@@ -1,0 +1,111 @@
+//! The fog of war in the world view of a person playing one side (plan
+//! `2026-12-02-fog-of-war-presentation` WP1, D-1 to D-3 and D-8; B-279).
+//!
+//! # Responsibility
+//! Shades the ground by what the viewer knows of each cell: visible ground as it is, ground the
+//! viewer saw and does not see now darkened, desaturated and veiled by a faint drifting smog
+//! haze, and ground the viewer never saw near black (D-2). The look is data,
+//! `assets/catalog/fog_of_war.ron` ([`look`]).
+//!
+//! # How it fits
+//! ```text
+//! Startup              load_fog_of_war_look: the look, or the app ends with the error
+//! PreparePresentation  refresh_fog_field, after refresh_battle_fog: the field's bytes
+//! ExtractSchedule      upload::extract_fog_field: the bytes, when their generation moved
+//! Render               upload::upload_fog_field (PrepareResources): written in place
+//! ```
+//! [`BattleFog`] is the one reader of the viewer's `PlayerView`; the
+//! [`FogField`] turns its cell states into one level per cell; the terrain samples the field
+//! under [`OVERLAY_FLAG_FOG_OF_WAR`](crate::terrain::OVERLAY_FLAG_FOG_OF_WAR), which the battle's
+//! terrain sets when the look is loaded (`runtime_battle::manage_battle_scene`).
+//!
+//! # Invariants
+//! - Everything here exists only under
+//!   [`BattleProfile::Player`](crate::battle_presentation::BattleProfile::Player): the sandbox, the
+//!   editor and the headless check have no look, no field and no flag, and draw the ground as it
+//!   is.
+//! - Only the ground's darkness is soft (D-3): enemy units, events and decals keep the per-cell
+//!   `Visible` test of [`BattleFog::sees`].
+//! - A look that fails to load is never replaced by defaults: the app ends with the error
+//!   (charter §1.2).
+
+pub mod look;
+pub mod upload;
+
+use bevy::prelude::*;
+
+use crate::battle_pipeline::fog::BattleFog;
+use crate::battle_pipeline::fog_field::FogField;
+use crate::battle_pipeline::session::BattleSession;
+use crate::battle_pipeline::BattleSet;
+use crate::battle_presentation::BattleProfile;
+use crate::ResolvedAssetsRoot;
+use look::FogOfWarLook;
+
+/// Registers the fog of war's look, field and upload. Added by
+/// [`ClientAppPlugin`](crate::ClientAppPlugin) after the HUD; adds nothing at all unless the
+/// battle is presented to a player.
+pub struct FogOfWarPlugin;
+
+impl Plugin for FogOfWarPlugin {
+    fn build(&self, app: &mut App) {
+        if app.world().get_resource::<BattleProfile>() != Some(&BattleProfile::Player) {
+            return;
+        }
+        app.init_resource::<FogField>()
+            .add_systems(Startup, load_fog_of_war_look)
+            .add_systems(
+                Update,
+                refresh_fog_field
+                    .after(crate::battle_hud::fog::refresh_battle_fog)
+                    .in_set(BattleSet::PreparePresentation),
+            );
+        upload::build_upload(app);
+    }
+}
+
+/// Loads the look from the runtime assets root, or logs why it failed and ends the app with an
+/// error: the fog is never drawn from substitute values.
+pub fn load_fog_of_war_look(
+    mut commands: Commands<'_, '_>,
+    root: Option<Res<'_, ResolvedAssetsRoot>>,
+    mut exit: EventWriter<'_, AppExit>,
+) {
+    let Some(root) = root else {
+        return;
+    };
+    match FogOfWarLook::load(root.as_path()) {
+        Ok(look) => commands.insert_resource(look),
+        Err(error) => {
+            error!("Fog of war presentation failed: {error}");
+            exit.send(AppExit::error());
+        }
+    }
+}
+
+/// Rebuilds the [`FogField`] from the [`BattleFog`] when the fog was refilled or closed, the
+/// committed map changed size or the look changed. One comparison on any other frame.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn refresh_fog_field(
+    session: Res<'_, BattleSession>,
+    fog: Res<'_, BattleFog>,
+    look: Option<Res<'_, FogOfWarLook>>,
+    mut field: ResMut<'_, FogField>,
+) {
+    let Some(look) = look else {
+        return;
+    };
+    let size = session
+        .world()
+        .map(|world| UVec2::new(world.map.width(), world.map.height()));
+    // Marked changed only when the bytes change.
+    if field
+        .bypass_change_detection()
+        .refresh(&fog, size, look.levels())
+    {
+        field.set_changed();
+    }
+}

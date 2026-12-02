@@ -29,7 +29,8 @@
 //! # Invariants
 //! - Each resource kind has exactly one row in a loaded file, holding its node's own cells as one
 //!   rectangle of at most 4 × 4 cells with the anchor among them.
-//! - A reach applies at least one flag and never [`PlacementFlag::Fogged`], an engine state flag.
+//! - A reach applies at least one flag and never [`PlacementFlag::Fogged`], an engine state flag,
+//!   or [`PlacementFlag::Creep`], which creep sources apply.
 //! - Offsets are `(dx, dy)` in grid cells from the anchor cell, `dy` growing with world `y`,
 //!   sorted by `dy` then `dx`, without repeats.
 //! - A shape lies in the own cells, every value is a multiple of 1/4 world unit (exact in quarter
