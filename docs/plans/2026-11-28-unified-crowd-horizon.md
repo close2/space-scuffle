@@ -3055,3 +3055,76 @@ the release bench, the goldens' first differing checkpoints; §16.8's verdict ta
 **Orchestrator decisions on Amendment 12 (2026-12-02).** S-H21: `D-H7n`'s flagged basis is accepted as a minor,
 recorded "unverified" basis, because the rule is stricter than the described StarCraft II behaviour and is built
 only third and kept only on its own attribution. B-275/B-276 and M9/M10 are checked as next free at commit time.
+
+### 16.13 As built: `WP23` (2026-12-02, implementation agent)
+
+Branch `horizon-fix`, after merging `origin/main` (docs only; `b45f1f49`). Scratch: `~/scratch/horizon-fix/wp23/`
+(`scripts/`, `out/{O,Ms,OMd,H}/`, `c0/`, `logs/`, `tr/`; `tree-J` holds the never-committed per-switch and trace
+build). Evidence §10.16. No held-out set was played, traced, replayed or read: development only (harness 1–1,000,
+the 24-seed matrix, clashes 1–4 and 7, XD 7,000,001–7,100,000).
+
+- **Commits.** `0f8358ad` `D-H7o` (code and its tests); `63c65494` `D-H7m` (code and its tests); `ae645ce2` reverts
+  `D-H7m` under S-H18; `40669c20` the integration tests of the kept rule. `D-H7n` was not built.
+- **Arms.** H: `ac64b01c`'s crates (`final/bin/*-H`; development outputs `wp22/out/H`). O: `0f8358ad` (= the kept
+  tree `40669c20`'s crates). OM: `63c65494`. M alone (Ms): `63c65494` with a scratch switch that skips `D-H7o`
+  (`tree-J`, never committed). S: `main`'s `Solver` (`gapT7/out/S`).
+- **`D-H7o` (kept; B-276 fixed).** As §16.5: `resolve_wall_body_pinch` now slides (`slide_along_wall`, the old body),
+  then `bound_wall_slide` shortens a slide longer than `top_speeds[slot]` to that length along its direction,
+  re-settled through the terrain probe (withheld if the probe moves it beyond the bound), and keeps the result only if
+  `deepest_overlap` (the largest `min_d − d` over the body's CSR neighbours at `pre_pos`, any owner) is strictly
+  smaller there than at the wall-settled position. Tests red on `b45f1f49`: `the_wall_corner_slide_is_bounded_by_top_speed`
+  and `a_slide_that_deepens_another_overlap_is_withheld`, built from 7,065,557's traced tick 340 (`U17` and eight
+  friends, the gap's corner terrain modelled directly); the old code slides 0.4600 to (23.4547, 25.6946), as traced.
+  The existing slide test now gives its bodies a top speed of 1 (the bound would otherwise shorten its 0.8 slide).
+- **`D-H7m` (built, reverted under S-H18; B-275 open).** Built as §16.3: buffers `backed`, `grounded`, `largest_ask`
+  (`i128`) and `iteration_start` in `HorizonSolverScratch`; each cached pair carries its two asks (`overlap · w / 100`);
+  `apply_cached_horizon_pair` ORs grounding and keeps the largest ask; `judge_backed` runs before every accumulation
+  from iteration 2 (`fell_short_of_half_its_ask`, the half-step test on lengths after `jacobi_scale`); `A-2`'s tuple
+  reads `backed`; `flag_readers` gained a fifth case so every wall reader's test also asserts it ignores `backed`.
+  All §16.7 tests were written and were red where marked. It met every reproduced XD row by a wide margin but
+  **missed the development `gap` row**: worst 0.10844 (seed 228, `w=1; r=0.625; n=21; v=0.1875; mixed=0`, tick 63,
+  units 8–13; H 0.06899) against the registered `≤ 0.107` (H 0.10706, seed 759). Traced (`tr/t228.*`): both units are
+  idle in the arrived crowd, and their `backed` judgement alternates between iterations: in the iteration after a
+  body is backed its partners take its shares, so it has no ask, is not cancelled and is released; it is backed
+  again one or two iterations later. The pair's overlap settles higher than under H. The alternation follows from
+  the rule as specified (cancelled is judged afresh each iteration from that iteration's asks); a rule that kept a
+  backed body backed would be a variant. Per S-H18 the rule is reverted, no constant tuned and no variant fitted.
+- **`D-H7n` not built.** Its registered arm is O+M+N and its witness reads `backed`, `D-H7m`'s judgement; with
+  `D-H7m` reverted an O+N arm (witness `held` only) would be a variant the amendment did not register. It also needs
+  world state (`SteeringObstacle`) and a checksum/schema change. Left for an orchestrator decision.
+
+**§16.8 A (reproduced rows).**
+
+| Row | H | Bar | O (kept) | Ms (M alone) | OM | Verdict for the kept tree |
+|---|---:|---|---:|---:|---:|---|
+| XD `w=1` subset (9,860): scenes T7 > 0.15 | 29 (13 / 16) | ≤ 5 | **19** (13 / 6) | 9 (1 / 8) | 1 (1 / 0) | **misses** (S-H19) |
+| Same: T7 > 0.10 | 146 | ≤ 146 | 129 | 28 | 6 | pass |
+| Same: give-ups / completions | 362 / 60,451 (95 % [280, 446] / [59,021, 61,947]) | not worse | 378 / 60,440 (inside) | 353 / 60,465 | 344 / 60,475 | pass |
+| Each rule alone on its subset | `mixed=1` 16; `mixed=0` 13 | strictly fewer | `D-H7o`: 6 | `D-H7m`: 1 | — | pass (both) |
+| Development `gap` 1–1,000 | T7 holds, 0.107, 7 | holds, ≤ 0.107, ≤ 7 | holds, 0.107, 6 | holds, **0.108**, 7 | holds, **0.108**, 7 | O pass; M **misses** |
+
+XD `w=1` worst: H 0.436, O **0.216** (7,070,239, `mixed=0`, a B-275 scene), Ms 0.282, OM 0.152. This is the
+figure §16.10 asks to record for the kept tree (0.216); HZ-C2 is not played (below).
+
+**§16.8 B (broad improvement), kept tree O against H.**
+| Row | Bar | H | O | Verdict |
+|---|---|---|---|---|
+| Harness development 1–1,000, 13 families and the mirror | not worse; every moved scene listed | — | only `gap` moves (20 scenes, all `D-H7o`); 13 other files byte-identical; `gap` done 14,437 → 14,438, give-ups 7 → 6, deadlocks 6 → 6, `fo_move_max` 0.1071 → 0.1071 | pass |
+| Harness verdicts (`--aggregate`, against `WP20`'s S) | none from holds to fails | 82 | 82 of 82 identical (`gap` T1 M1 0.55 → 0.54, inside H's [0.496, 0.600]) | pass |
+| H-3 (`--permute 7`) | 0 of 14,000 | 0 | 0 | pass |
+| Harness XD 7,000,001–7,010,000, 13 families | not worse; moved scenes listed | H run on `ac64b01c` (9 families new in `wp23/out/H/xd`, 4 from `WP22`) | only `gap` moves (95 scenes, all `D-H7o`); 12 families byte-identical to H; `gap` done 141,631 → 141,628 [140,411, 142,863], give-ups 126 → 131 [83, 175], deadlocks 54 → 55 [39, 70], worst T7 0.321 → 0.211 | pass |
+| XD `enemy-press` completions (B-273) | against H's XD figure | 2,346 | byte-identical (2,346) | pass |
+| XD `corner` `w=3; r=1` (3,358 scenes, B-272 ruling) | rate | 2 give-ups in 2 scenes | byte-identical (2 in 2) | pass |
+| `cross`/B-220 guard | give-ups ≤ 22, `fo_move_max` ≤ 0.057 | 22, 0.057 | byte-identical | pass (`D-H7m`'s grounded-body traces moot: reverted) |
+| Arrival guard (`D-H7n`) | — | — | not built | n/a |
+| §14 rows: §14.11 A, H-S1/H-S2/H-S3, T9, F-1′/F-2′, B-192, battles 26–40, misses, `WP14` floors | as on development | — | matrix (1,464 runs) and both clashes byte-identical to H; harness files of every §14 row byte-identical save `gap` | pass |
+| `WP18`'s four guards, `horizon_battle_checks_tests` | pass | — | pass (guards 1,156 s) | pass |
+| B-241 meters (showcases default, 1–8; crowd 1–8) | not worse | Stage A′ H | byte-identical outputs | pass |
+| C-0 callgrind, 11 rows | ≥ 55 projected | lowest 55.6 | lowest **55.8** (`showcase_canyon`, −0.42 % `Ir`) | pass |
+| Release bench | ≥ 25 ticks/s | 53 | 30 (`showcase_canyon`, at load 25–38) | pass |
+| Goldens | re-recorded once if moved; four builds | — | unchanged by `D-H7o`, pass on native debug/release and `wasm32-wasip1` debug/release; nothing re-recorded | pass |
+
+**Verdict.** `D-H7o` is kept (B-276 fixed). `D-H7m` is reverted (B-275 open). The kept rules miss the XD `w=1` bar
+(19 > 5), so under **S-H19 HZ-C2 is not played**; the figures go to the owner and Q0165 returns to (a) or (c). No bar
+moved. Informative, not acceptance: OM's development harness, matrix and clashes are in evidence §10.16 so the
+orchestrator can see what `D-H7m` does elsewhere.

@@ -1031,3 +1031,115 @@ brief for this check said to stop in that case. HZ-C2 is unplayed and unspent: h
 
 **Overall: contradicts development under S-H17**, on HZ-B2's `gap` T7 alone. Every other registered row of HZ-B2
 agrees with development or meets its bar.
+
+### 10.16 `WP23` (kept tree `40669c20`; plan §16, §16.13)
+
+Implementation agent, 2026-12-02. Development seeds only: harness 1–1,000, the 24-seed matrix, clashes 1–4 and 7, XD
+7,000,001–7,100,000. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2 — 700,458 and
+700,583 were not replayed — HZ-C2, HC, HF, HE, 500,001–500,016).
+
+- **Trees and commits.** `b45f1f49` (base: `horizon-fix` `8efc1ad3` with `origin/main` merged, docs only; code
+  identical to `ac64b01c`); `0f8358ad` `D-H7o`; `63c65494` `D-H7m`; `ae645ce2` revert of `D-H7m` (S-H18);
+  `40669c20` integration tests of the kept rule. `D-H7n` not built.
+- **Arms.** H = `final/bin/*-H` (`ac64b01c`) and `wp22/out/H` for development; O = `0f8358ad`; OM = `63c65494`
+  (built from the working tree before the tests were finished, code identical to the commit); Ms = `63c65494` with a
+  scratch switch skipping `D-H7o` (`tree-J`, never committed); S = `main`'s `Solver` (`gapT7/out/S`).
+- **Scratch:** `~/scratch/horizon-fix/wp23/`: `scripts/` (`build.sh`, `measure.sh`, `w1.sh`, `rowsA.py`, `rowsB.py`,
+  `hist.py`, `cmp.sh`, `b241.sh`, `tests.sh`, `tests2.sh`), `out/{O,Ms,OMd,H}/`, `c0/`, `logs/`, `tr/`.
+
+**XD `gap` `w=1` subset (9,860 scenes), T7 = max(`fo_move_max`, `fo_rest_max`), §15.5's bins.**
+
+| arm | subset | n | [0,0.05) | [0.05,0.08) | [0.08,0.1) | [0.1,0.12) | [0.12,0.15) | [0.15,0.2) | [0.2,0.3) | [0.3,1) | [1,9) | >0.15 | >0.10 | worst | give-ups | completions |
+| g:H | all | 9860 | 8761 | 794 | 159 | 74 | 43 | 22 | 5 | 2 | 0 | 29 | 146 | 0.436 | 362 | 60451 |
+| g:H | mixed=0 impassable | 4946 | 4085 | 618 | 134 | 66 | 30 | 11 | 2 | 0 | 0 | 13 | 109 | 0.216 | 0 | 0 |
+| g:H | mixed=0 passable | 2470 | 2441 | 25 | 3 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0.142 | 0 | 36862 |
+| g:H | mixed=1 impassable | 1651 | 1503 | 90 | 22 | 8 | 12 | 11 | 3 | 2 | 0 | 16 | 36 | 0.436 | 362 | 11509 |
+| g:H | mixed=1 passable | 793 | 732 | 61 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.075 | 0 | 12080 |
+| O | all | 9860 | 8786 | 788 | 157 | 70 | 40 | 17 | 2 | 0 | 0 | 19 | 129 | 0.216 | 378 | 60440 |
+| O | mixed=0 impassable | 4946 | 4085 | 618 | 134 | 66 | 30 | 11 | 2 | 0 | 0 | 13 | 109 | 0.216 | 0 | 0 |
+| O | mixed=0 passable | 2470 | 2441 | 25 | 3 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0.142 | 0 | 36862 |
+| O | mixed=1 impassable | 1651 | 1529 | 83 | 20 | 4 | 9 | 6 | 0 | 0 | 0 | 6 | 19 | 0.180 | 378 | 11498 |
+| O | mixed=1 passable | 793 | 731 | 62 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.075 | 0 | 12080 |
+| Ms | all | 9860 | 9281 | 492 | 59 | 14 | 5 | 7 | 2 | 0 | 0 | 9 | 28 | 0.282 | 353 | 60465 |
+| Ms | mixed=0 impassable | 4946 | 4531 | 371 | 39 | 4 | 0 | 1 | 0 | 0 | 0 | 1 | 5 | 0.152 | 0 | 0 |
+| Ms | mixed=0 passable | 2470 | 2466 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.092 | 0 | 36862 |
+| Ms | mixed=1 impassable | 1651 | 1547 | 62 | 19 | 10 | 5 | 6 | 2 | 0 | 0 | 8 | 23 | 0.282 | 353 | 11523 |
+| Ms | mixed=1 passable | 793 | 737 | 56 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.074 | 0 | 12080 |
+| OMd | all | 9860 | 9335 | 473 | 46 | 5 | 0 | 1 | 0 | 0 | 0 | 1 | 6 | 0.152 | 344 | 60475 |
+| OMd | mixed=0 impassable | 4946 | 4531 | 371 | 39 | 4 | 0 | 1 | 0 | 0 | 0 | 1 | 5 | 0.152 | 0 | 0 |
+| OMd | mixed=0 passable | 2470 | 2466 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.092 | 0 | 36862 |
+| OMd | mixed=1 impassable | 1651 | 1600 | 44 | 6 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0.110 | 344 | 11533 |
+| OMd | mixed=1 passable | 793 | 738 | 55 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.074 | 0 | 12080 |
+| g:S | all | 9860 | 2955 | 1643 | 818 | 758 | 788 | 676 | 477 | 1745 | 0 | 2898 | 4444 | 0.987 | 105 | 60708 |
+| g:S | mixed=0 impassable | 4946 | 1735 | 722 | 555 | 550 | 623 | 564 | 174 | 23 | 0 | 761 | 1934 | 0.462 | 0 | 0 |
+| g:S | mixed=0 passable | 2470 | 1073 | 838 | 227 | 179 | 116 | 37 | 0 | 0 | 0 | 37 | 332 | 0.187 | 7 | 36855 |
+| g:S | mixed=1 impassable | 1651 | 63 | 53 | 28 | 20 | 35 | 52 | 63 | 1337 | 0 | 1452 | 1507 | 0.987 | 98 | 11773 |
+| g:S | mixed=1 passable | 793 | 84 | 30 | 8 | 9 | 14 | 23 | 240 | 385 | 0 | 648 | 671 | 0.658 | 0 | 12080 |
+
+Scenes above 0.15 by seed:
+- H (29): 7,000,508 0.211; 7,000,688 0.178; 7,005,883 0.162; 7,007,954 0.321; 7,008,964 0.156; 7,010,847 0.220;
+  7,011,983 0.175; 7,014,305 0.174; 7,033,998 0.206; 7,034,722 0.174; 7,035,168 0.158; 7,042,773 0.169;
+  7,046,095 0.181; 7,051,851 0.226; 7,055,308 0.162; 7,056,491 0.186; 7,060,223 0.160; 7,062,470 0.154;
+  7,065,557 0.436; 7,069,080 0.151; 7,070,185 0.151; 7,070,239 0.216; 7,071,755 0.168; 7,071,934 0.164;
+  7,075,777 0.156; 7,079,234 0.156; 7,082,052 0.158; 7,087,695 0.158; 7,097,004 0.181.
+- O (19): 7,000,508 0.211; 7,000,688 0.178; 7,001,114 0.173; 7,005,883 0.162; 7,006,868 0.179; 7,008,964 0.156;
+  7,035,168 0.158; 7,042,773 0.169; 7,055,308 0.162; 7,056,491 0.186; 7,069,080 0.151; 7,070,185 0.151;
+  7,070,239 0.216; 7,071,755 0.168; 7,071,934 0.164; 7,079,234 0.174; 7,082,052 0.158; 7,087,695 0.158;
+  7,092,231 0.180. `D-H7o` moves 217 scenes of the subset, all `mixed=1` (0 of 7,416 `mixed=0` scenes moves). Of H's
+  16 `mixed=1` scenes above 0.15, 13 fall below it and 3 stay (7,000,688 0.178; 7,042,773 0.169; 7,079,234
+  0.156 → 0.174); 3 rise above it (7,001,114 0.137 → 0.173; 7,006,868 0.133 → 0.179; 7,092,231 0.050 → 0.180).
+- Ms (9): 7,010,847 0.220; 7,013,493 0.191; 7,013,709 0.159; 7,027,788 0.167; 7,034,644 0.282; 7,034,722 0.162;
+  7,049,753 0.174; 7,060,223 0.163; 7,065,612 0.152.
+- OM (1): 7,065,612 0.152.
+
+**Traces (development and XD only).**
+- *Mechanism B, 7,065,557 (O's rule):* tick 340, `U17` (radius 0.625, priority 10, idle, top speed 0.1875) is
+  wall-settled at (23.42119, 25.23581) beside the one-wide gap's corner; S13 slides it 0.4611 to (23.45408, 25.69570)
+  (tick 339: 0.1929), 0.617 from the walker `U10`. Under O the slide is shortened to 0.1875 and then withheld: the
+  shortened position overlaps `U6` by 0.10 against 0.009 at the wall-settled position. `tr/s7065557.*`.
+- *A scene `D-H7o` worsens, 7,092,231:* from tick 342 the body `U19` at the gap's mouth is pinched and S13 asks
+  small slides (0.012–0.026, under its top speed 0.156); each would deepen its overlap with another neighbour
+  (0.0085 → 0.0288 at tick 342), so each is withheld, and its friend `U6` creeps into it by about 0.02 a tick, the
+  pair's overlap rising from 0.123 (tick 355) to 0.180. Under H the slides were taken and the pair stayed below 0.12.
+  `tr/s7092231.*`.
+- *Mechanism A under `D-H7m`, development 228:* tick 63, units 8 and 13 (both idle, arrived) reach 0.1084; their
+  `backed` judgement alternates between iterations (`tr/t228.*`). H 0.069.
+
+**Development harness, matrix, clashes, B-241 (kept tree O against H).**
+The rows and their verdicts are plan §16.13's §16.8 B table. Files: `out/O/{harness,permute,xd,xdc,matrix,clash}`, `logs/agg-O.txt` (aggregate S / H / O), `scripts/cmp.sh` output, `out/b241/O`. Moved development `gap` scenes (20): 54, 135, 149, 219, 226, 247, 310, 359, 369, 384, 505, 506, 530, 603, 665, 692, 716, 783, 866, 893.
+
+**C-0 (callgrind `Ir`, `ticks = 300` minus `ticks = 0`, `P = Q / I`), O against `WP22`'s H.**
+
+| Row | I(H) M/tick | I(O) M/tick | O/H | P(H) | P(O) |
+|---|---:|---:|---:|---:|---:|
+| 64x64, 0 | 2.100 | 2.101 | +0.03 % | 2,693.4 | 2,692.8 |
+| 64x64, 100 | 9.012 | 9.024 | +0.13 % | 627.7 | 626.9 |
+| 64x64, 400 | 82.977 | 82.586 | −0.47 % | 70.4 | 70.7 |
+| 128x128, 400 | 38.190 | 38.249 | +0.15 % | 168.6 | 168.3 |
+| 256x256, 0 | 33.360 | 33.360 | +0.00 % | 169.6 | 169.6 |
+| `showcase_canyon`, 400 | 118.867 | 118.370 | −0.42 % | 55.6 | **55.8** |
+| 67 casters, 400 | 58.307 | 58.062 | −0.42 % | 97.0 | 97.4 |
+| hangar, 200 | 16.655 | 16.615 | −0.24 % | 347.8 | 348.6 |
+| spawner, 200 | 17.787 | 17.750 | −0.21 % | 318.0 | 318.7 |
+| razed, 100 | 15.951 | 15.958 | +0.05 % | 354.7 | 354.5 |
+| salvo, 80 + 160 | 19.753 | 19.685 | −0.34 % | 286.4 | 287.4 |
+
+Release bench (native, `throughput --bench`, at a 1-minute load of about 25–38 from this agent's runs and another
+user's builds): lowest `showcase_canyon` 30 ticks/s, every row ≥ 25. `logs/bench.log`.
+
+**Goldens.** Unchanged by `D-H7o`: `golden_replay_tests` pass unmodified on native debug and release and on
+`wasm32-wasip1` debug and release (wasmtime); nothing re-recorded. `wasm32-unknown-unknown` check passes.
+`horizon_wp21_tests` (including the recorded `Horizon` checksums of `the_extension_speed_up_is_bit_identical`),
+`horizon_wp23_tests`, `unified_crowd_horizon_tests`, `contact_solver_tests`, `horizon_pocket_tests`,
+`push_priority_tests`, `solver_pipeline_tests`, `stutter_step_tests`, `crowd_edge_tests`, `movement_contact_tests`,
+`horizon_battle_checks_tests` and `WP18`'s four guards (`horizon_guard_tests`, 1,156 s) pass.
+
+**HZ-C2: not played** (S-H19: the kept rules miss the XD `w=1` bar, 19 > 5).
+
+**Informative only (not acceptance): OM (`D-H7o` + `D-H7m`, `63c65494`) on development, against H.** Harness: 12 of 14
+files move (`cross`, `stutter`, `wedge` byte-identical); done, give-ups, deadlocks, in slot and stuck-with-room are
+inside H's 95 % intervals in every family; `fo_move_max` falls in `corner` (0.102 → 0.060), `deep-queue` (0.135 →
+0.095), `enemy-press` (0.529 → 0.254), `hallway` (0.026 → 0.018), `hold-line` (0.185 → 0.101) and `lanes` (0.093 →
+0.085), and rises in `gap` (0.1071 → 0.1084, the miss) and `surround-moving` (0.056 → 0.061). Matrix: 193 of 1,464
+runs move in 13 battles; 2 outcomes change (battle 33 ×1, battle 40 ×1); expectations met 1,460 on both. Both clashes
+move. `logs/rowsB-OM.txt`, `out/OMd/`.
