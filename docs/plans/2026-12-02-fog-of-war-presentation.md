@@ -370,8 +370,11 @@ WP1's darker fogged ground exposed a pre-existing leak: a camera-facing effect c
 2. **The tint was lowered to α 0.10** (D-5 says "light"; Q0020 art). The bubble's tint formula brightens a dark
    structure's media, so α 0.30 put the image 31 % above F-6's prediction and α 0.15 23.5 %. Without any tint the
    image is 15.6 % above it (the held Idle layer, the haze over a darker picture and the 6 % of ground behind
-   the glass); α 0.10 measures +20.9 % on radv, inside the ±25 % bound with little margin, to be watched on
-   lavapipe.
+   the glass); α 0.10 measures +20.9 % on radv and +21.7 % on lavapipe (the CI driver), inside the ±25 % bound.
+   The image is darker than the fogged ground round it because the structure's art is: live, the dome's
+   footprint keeps 0.31 of the luminance of the same ground drawn visible (0.1317 against 0.4234); remembered,
+   it keeps 0.38 of the fogged ground under it (0.0479 against 0.1275). The old translucent look let the
+   ground through and was not dimmed, which made the dome read lighter.
 3. **The foundation stays frozen while the truth changes.** F-6 also stages the start structure as a foundation
    at 30 % (as `remembered_structure_tests` R-4 does), lets a scout see it and die, shoots it, then writes the
    structure finished (the simulation advances a foundation only while a builder works it) and shoots again
@@ -379,7 +382,7 @@ WP1's darker fogged ground exposed a pre-existing leak: a camera-facing effect c
    (bound: a quarter).
 4. **F-7 uses the node farthest from both start positions**, staged unexplored on the HUD's view like F-1, and seen
    by a scout three units away. radv: unexplored keeps 0.027 of the visible node's luminance (level 0.020), fogged
-   0.331 (level 0.302). The billboard is multiplied before Bevy's tone mapping (a `StandardMaterial`), the ground
+   0.331 (level 0.302); lavapipe 0.027 and 0.333. The billboard is multiplied before Bevy's tone mapping (a `StandardMaterial`), the ground
    after it; the measured shares agree within 0.03, so no custom billboard shader was written.
 5. **An image with no level** (no field, or none built yet, or off the map) is drawn without fog, as every cell
    of a battle without a field is; under the `Player` profile the field is built on the frame before the pool
