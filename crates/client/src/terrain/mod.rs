@@ -20,12 +20,14 @@ pub mod picking;
 pub mod theme_gpu;
 
 pub use fields::{
-    create_overlay_image, create_splat_image, update_overlay_image, update_splat_image,
+    create_fog_field_image, create_overlay_image, create_splat_image, update_overlay_image,
+    update_splat_image,
 };
 pub use material::{
-    create_default_terrain_base_material, TerrainExtension, TerrainMaterial, TerrainParams,
-    HEX_CONTRAST, OVERLAY_FLAG_BRUSH, OVERLAY_FLAG_BUILDABILITY, OVERLAY_FLAG_GRID,
-    OVERLAY_FLAG_LOS, OVERLAY_FLAG_PATHABILITY, OVERLAY_FLAG_VALIDATION,
+    create_default_terrain_base_material, FogOfWarParams, TerrainExtension, TerrainMaterial,
+    TerrainParams, HEX_CONTRAST, OVERLAY_FLAG_BRUSH, OVERLAY_FLAG_BUILDABILITY,
+    OVERLAY_FLAG_FOG_OF_WAR, OVERLAY_FLAG_GRID, OVERLAY_FLAG_LOS, OVERLAY_FLAG_PATHABILITY,
+    OVERLAY_FLAG_VALIDATION,
 };
 pub use mesher::{
     apply_scratch_to_mesh, build_chunk_mesh, cliff_level_height, compute_floor_ao,
@@ -146,6 +148,9 @@ pub struct TerrainFieldImages {
     pub splat: Handle<Image>,
     /// Handle to the unfilterable RGBA8 tactical overlay texture.
     pub overlay: Handle<Image>,
+    /// Handle to the `R8Unorm` fog field, a render-world asset written in place there
+    /// ([`create_fog_field_image`]).
+    pub fog_field: Handle<Image>,
 }
 
 /// ECS Resource storing the CPU copy of terrain shader parameters.
@@ -304,13 +309,17 @@ pub fn spawn_terrain(
         assets_dir,
         None,
         None,
+        None,
     )
 }
 
 /// Spawns terrain with optional explicit ownership for runtime reset and tab visibility.
 ///
 /// All chunks, the directional light and the backdrop become children of `owner`.
-/// Existing editor callers use [`spawn_terrain`] without a runtime owner.
+/// Existing editor callers use [`spawn_terrain`] without a runtime owner. `overlay_flags`
+/// replaces the theme's default flags. `fog_of_war` is the fog's look for a battle presented to
+/// a player: when given, [`OVERLAY_FLAG_FOG_OF_WAR`] is set and the ground is shaded from the
+/// fog field; when `None` (the editor, the sandbox) the field is never read.
 ///
 /// # Errors
 /// Returns [`TerrainThemeError`] if a required real texture cannot be loaded.
@@ -333,6 +342,7 @@ pub fn spawn_terrain_owned(
     assets_dir: &Path,
     owner: Option<Entity>,
     overlay_flags: Option<u32>,
+    fog_of_war: Option<FogOfWarParams>,
 ) -> Result<(), TerrainThemeError> {
     let width = map.width();
     let height = map.height();
@@ -348,11 +358,15 @@ pub fn spawn_terrain_owned(
     let overlay_image = create_overlay_image(&map);
     let splat_handle = images.add(splat_image);
     let overlay_handle = images.add(overlay_image);
+    let fog_field_handle = images.add(create_fog_field_image(width, height));
 
     // 3. Construct TerrainParams uniform
     let mut params = TerrainParams::from_theme(theme, width, height);
     if let Some(flags) = overlay_flags {
         params.overlay_flags = flags;
+    }
+    if fog_of_war.is_some() {
+        params.overlay_flags |= OVERLAY_FLAG_FOG_OF_WAR;
     }
 
     // 4. Construct extended material
@@ -364,6 +378,8 @@ pub fn spawn_terrain_owned(
         orm: orm_handle,
         splat: splat_handle.clone(),
         overlay: overlay_handle.clone(),
+        fog_of_war: fog_of_war.unwrap_or(FogOfWarParams::CLEAR),
+        fog_field: fog_field_handle.clone(),
     };
     let mat_handle = materials.add(ExtendedMaterial {
         base: base_material,
@@ -443,6 +459,7 @@ pub fn spawn_terrain_owned(
     commands.insert_resource(TerrainFieldImages {
         splat: splat_handle,
         overlay: overlay_handle,
+        fog_field: fog_field_handle,
     });
     commands.insert_resource(TerrainParamsState(params));
 
