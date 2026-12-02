@@ -20,6 +20,9 @@ citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<laye
   tick 0 a 3×3 structure on an `Unexplored` cell is admitted; a crawler on the same kind of cell is refused with
   `FlaggedSite { flag: Fogged, .. }`.
 - Goldens: none. Size XS.
+- **Built** (branch `small-fixes-1`): the doc sentence, the test and the closed B-148 row. The simulation starts
+  every cell `Fogged` and never returns one to `Unexplored`, so no match holds an unexplored cell; the test builds that
+  state by hand through the public vision map, and the B-148 record says so.
 
 ## N-2. B-132: an area seen in part is cut along whole fog cells (plans `2026-11-09-effect-visualization` WP10, `2026-11-17-effect-snapshot-identity` WP6)
 

@@ -664,3 +664,8 @@ Branch `footprint-flags-plan` (the plan named `footprint-flags`), on `main` `bf4
 D-3's recorded minor difference (the mineral `NearResources` reach anchored on our one-cell node) is removed by plan
 [`2026-11-20-resource-footprints`](2026-11-20-resource-footprints.md) WP2: the mineral row is the game's 8 × 7 on the
 2×1 field.
+
+## Amendment (pointer, 2026-12-02)
+
+Amendment: note N-1 of [`2026-12-02-small-fixes-round`](2026-12-02-small-fixes-round.md) closes D-6 / B-148 as not a
+difference: melee maps reveal all terrain at the start, so `Masked` is never set; no rule change.
