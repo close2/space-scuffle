@@ -467,6 +467,9 @@ pub enum SiteRefusal {
     /// A cell of the footprint is not in the viewer's sight now, which the structure refuses
     /// (5.0.14 `Fogged`).
     NotVisible,
+    /// A cell of the footprint has creep, which the structure refuses (5.0.14 `Creep` in the
+    /// default footprint's `Check` layer; plan `2026-12-02-creep` D-6).
+    OnCreep,
 }
 
 #[cfg(test)]
