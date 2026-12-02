@@ -20,4 +20,6 @@ StarCraft II shows such a building as a "dimmed version of the unit left behind"
 
 ## Answer
 
+(a) Neither selectable nor targetable — agreed. This matches StarCraft II: a remembered enemy building in the fog is a dimmed visual snapshot only, not clickable/selectable or target-lockable (clicking or attack-moving targets the ground underneath).
+
 ## Resolution

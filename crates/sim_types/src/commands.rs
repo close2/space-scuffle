@@ -570,6 +570,20 @@ pub struct ArchetypeCapabilities {
     /// nothing.
     #[serde(default)]
     pub death_spawn: Option<DeathSpawnSpec>,
+    /// The name of the creep source rule (`assets/catalog/creep_rules.ron`) this structure
+    /// spreads creep by (5.0.14 `CBehaviorCreepSource` on the unit, e.g. `makeCreep8x6`; plan
+    /// `2026-12-02-creep` D-2). `None` for every archetype that spreads no creep.
+    #[serde(default)]
+    pub creep_source: Option<String>,
+    /// A creep source this unit switches on and off itself (5.0.14 `GenerateCreep`; plan
+    /// `2026-12-02-creep` D-3). `None` for every unit without the switch.
+    #[serde(default)]
+    pub creep_generation: Option<crate::creep::CreepGenerationSpec>,
+    /// Damage this structure takes while its cell has no creep (5.0.14
+    /// `ZergBuildingNotOnCreep`; plan `2026-12-02-creep` D-9). `None` for every archetype
+    /// creep does not concern.
+    #[serde(default)]
+    pub off_creep_damage: Option<crate::creep::OffCreepDamageSpec>,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):
