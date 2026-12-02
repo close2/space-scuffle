@@ -10,8 +10,8 @@
 //! - **Sub-Pass A (Averaged Jacobi + C-3' Crowd Extension):** canonical `(low_id, high_id)`
 //!   relaxation in wide `i128` accumulators implementing the SC1 + SC2 push-priority matrix
 //!   (`D-4`), engaged `(50, 50)` separation (`F-1'`/`F-2'`), perpendicular lateral lane-parting
-//!   (`yielder.id` parity), terrain/enemy/pin `0 / 100` share transfer (`B-220`, `A-2`), and
-//!   two-stage weapon-band-preserving step application (`H-1b`).
+//!   (`yielder.id` parity), held/enemy/pin `0 / 100` share transfer (`B-220`, `A-2`; `held` is
+//!   `D-H7l`'s judgement), and two-stage weapon-band-preserving step application (`H-1b`).
 //! - **Sub-Pass B + `restore_bands`:** single end-of-solve CSR unilateral anti-tunneling clamp
 //!   (`S07`, `S13`) followed by `restore_bands` against end-of-tick target positions (`H-1b == 0`).
 //!
@@ -34,14 +34,15 @@ use crate::movement::math::{
     checked_dot, checked_vec_scale, checked_vec_sub, direction, distance, within_distance,
 };
 use crate::movement::tuning::{
-    SOLVER_HEAVY_PUSHER_SHARE, SOLVER_HELD_BY_ENEMY_MAX_L1, SOLVER_HORIZON_CROWD_ITERATIONS,
-    SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS, SOLVER_IDLE_YIELDER_SHARE, SOLVER_JACOBI_FLOOR,
-    SOLVER_JACOBI_NUM, SOLVER_JACOBI_PER_CONTACT, SOLVER_LATERAL_IMPULSE_CAP,
-    SOLVER_LATERAL_MIN_SPEED_DIV, SOLVER_LATERAL_MIN_SPEED_FLOOR, SOLVER_LATERAL_OVERLAP_GAIN,
-    SOLVER_LATERAL_PARTING_ITERATIONS, SOLVER_LATERAL_PINCH_CONE, SOLVER_LATERAL_TIE_EPS,
-    SOLVER_LIGHT_YIELDER_SHARE, SOLVER_MOVER_IDLE_SHARE, SOLVER_MOVING_EXCESS_SHARE_DEN,
-    SOLVER_MOVING_EXCESS_SHARE_NUM, SOLVER_PINCHED_EXCESS_DROP_DIV, SOLVER_STEP_RADIUS_CAP,
-    SOLVER_UNRECORDED_TOP_SPEED,
+    SOLVER_CROWD_FLAT_ITERATIONS, SOLVER_HEAVY_PUSHER_SHARE, SOLVER_HELD_BY_ENEMY_MAX_L1,
+    SOLVER_HORIZON_CROWD_ITERATIONS, SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS,
+    SOLVER_IDLE_YIELDER_SHARE, SOLVER_JACOBI_FLOOR, SOLVER_JACOBI_NUM, SOLVER_JACOBI_PER_CONTACT,
+    SOLVER_LATERAL_IMPULSE_CAP, SOLVER_LATERAL_MIN_SPEED_DIV, SOLVER_LATERAL_MIN_SPEED_FLOOR,
+    SOLVER_LATERAL_OVERLAP_GAIN, SOLVER_LATERAL_PARTING_ITERATIONS, SOLVER_LATERAL_PINCH_CONE,
+    SOLVER_LATERAL_TIE_EPS, SOLVER_LIGHT_YIELDER_SHARE, SOLVER_MOVER_IDLE_SHARE,
+    SOLVER_MOVING_EXCESS_SHARE_DEN, SOLVER_MOVING_EXCESS_SHARE_NUM, SOLVER_PINCHED_EXCESS_DROP_DIV,
+    SOLVER_PINCHED_FLAT_ITERATIONS, SOLVER_PINCH_MIN_BODIES, SOLVER_PINCH_MIN_WALL_HELD,
+    SOLVER_STEP_RADIUS_CAP, SOLVER_UNRECORDED_TOP_SPEED,
 };
 use sim_types::{EntityId, SimScalar, SimVec2};
 
@@ -69,7 +70,9 @@ const FLAG_UNTOLERATED: u8 = 1 << 4;
 /// excess.
 #[derive(Debug, Clone, Copy)]
 struct CrowdPass {
-    /// The crowd has at least 64 bodies and at least four held by walls.
+    /// The crowd has at least [`SOLVER_PINCH_MIN_BODIES`] bodies and at least
+    /// [`SOLVER_PINCH_MIN_WALL_HELD`] held by walls or structures (`held_by_terrain`, not `D-H7l`'s
+    /// `held`: a pinch is geometry the crowd cannot leave).
     terrain_pinched: bool,
     /// Some friend pair with a moving body overlaps by more than the catalog's
     /// `moving_overlap_permille` of its radius sum ([`FLAG_UNTOLERATED`]).
@@ -119,7 +122,11 @@ fn crowd_extension_continues(
         true
     } else {
         *flat_iters += 1;
-        let flat_cap = if pass.terrain_pinched { 1 } else { 4 };
+        let flat_cap = if pass.terrain_pinched {
+            SOLVER_PINCHED_FLAT_ITERATIONS
+        } else {
+            SOLVER_CROWD_FLAT_ITERATIONS
+        };
         *flat_iters <= flat_cap
     }
 }
@@ -612,12 +619,21 @@ impl ContactSolver {
             *best_excess = Some(excess);
             return true;
         }
-        let held_walls = self.held_by_terrain.iter().filter(|&&h| h).count();
         let pass = CrowdPass {
-            terrain_pinched: self.bodies.len() >= 64 && held_walls >= 4,
+            terrain_pinched: self.terrain_pinched(),
             untolerated: self.horizon.untolerated,
         };
         crowd_extension_continues(pass, iteration, excess, best_excess, flat_iters)
+    }
+
+    /// Whether the crowd is terrain-pinched ([`CrowdPass::terrain_pinched`]): at least
+    /// [`SOLVER_PINCH_MIN_BODIES`] bodies, of which at least [`SOLVER_PINCH_MIN_WALL_HELD`] were
+    /// refused by a wall or structure on their latest correction. It counts `held_by_terrain`, not
+    /// `held`: bodies held by an enemy limit or a band are not pressed against geometry, and
+    /// `D-H7j`'s plateau argument concerns pressure the terrain holds.
+    fn terrain_pinched(&self) -> bool {
+        let held_walls = self.held_by_terrain.iter().filter(|&&h| h).count();
+        self.bodies.len() >= SOLVER_PINCH_MIN_BODIES && held_walls >= SOLVER_PINCH_MIN_WALL_HELD
     }
 
     fn prepare_horizon_state(&mut self, n: usize, report: &mut impl FnMut(MovementInvariant)) {
@@ -928,9 +944,11 @@ impl ContactSolver {
     ) -> Result<(bool, i128), MovementMathError> {
         let pair = self.horizon.pairs[p_idx];
         let (ia, ib) = (pair.a as usize, pair.b as usize);
+        // `A-2`'s share transfer reads `held` (`D-H7l`): whether the body ended short of half its
+        // step whatever refused it, since the question is whether a yielder actually yielded.
         let held = (
-            self.held_by_terrain[ia] || self.horizon.held_by_enemy[ia] || self.pinned[ia],
-            self.held_by_terrain[ib] || self.horizon.held_by_enemy[ib] || self.pinned[ib],
+            self.held[ia] || self.horizon.held_by_enemy[ia] || self.pinned[ia],
+            self.held[ib] || self.horizon.held_by_enemy[ib] || self.pinned[ib],
         );
         let moves = (self.steps[ia].moves, self.steps[ib].moves);
         if !allow_lateral && pair.cached_at == moves && pair.cached_held == held {
@@ -1084,8 +1102,9 @@ impl ContactSolver {
 
 #[cfg(test)]
 mod tests {
+    use super::super::horizon_primitives::flag_readers;
     use super::*;
-    use crate::movement::solver::{ContactParty, Ring};
+    use crate::movement::solver::{BodyStep, ContactParty, Ring};
     use crate::movement::{MotionPolicy, MovementLayer};
     use sim_types::{CollisionClass, PlayerId};
 
@@ -1521,5 +1540,83 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Plan §15.1 item 1: `A-2`'s share transfer (`accumulate_horizon_pair`) reads `held`
+    /// (`D-H7l`: the body ended short of half its step, whatever refused it), not
+    /// `held_by_terrain`.
+    #[test]
+    fn a2_share_transfer_reads_held_not_terrain() {
+        let (pa, pb) = (pt(2, 1, 5, 1), pt(28, 10, 5, 1));
+        let outcomes = flag_readers::outcomes(
+            &[0],
+            || {
+                let mut solver = ContactSolver {
+                    bodies: vec![
+                        make_body((1, 0, 10), (false, false, false), (pa, pa), s(1, 2)),
+                        make_body((2, 0, 10), (false, false, false), (pb, pb), s(1, 2)),
+                    ],
+                    steps: vec![BodyStep::default(); 2],
+                    pinned: vec![false; 2],
+                    ..ContactSolver::default()
+                };
+                solver.horizon.held_by_enemy = vec![false; 2];
+                solver.horizon.committed_steps = vec![SimVec2::ZERO; 2];
+                solver.horizon.follows = vec![None; 2];
+                solver.horizon.top_speeds = vec![s(1, 8); 2];
+                solver.horizon.accum = vec![WideAccum::default(); 2];
+                solver.horizon.enemy_accum = vec![(0, 0); 2];
+                solver.horizon.pairs = vec![HorizonPair {
+                    a: 0,
+                    b: 1,
+                    id_key: (EntityId(1), EntityId(2)),
+                    cached_at: (0, 0),
+                    cached_held: (false, false),
+                    cached: None,
+                }];
+                solver
+            },
+            |solver| {
+                let res = solver.accumulate_horizon_pair(0, test_settings(), false);
+                assert!(matches!(res, Ok((true, _))), "{res:?}");
+                let acc = &solver.horizon.accum;
+                (acc[0].dx, acc[0].dy, acc[1].dx, acc[1].dy)
+            },
+        );
+        flag_readers::assert_reads_held(&outcomes);
+    }
+
+    /// Plan §15.1 item 1: the C-3' crowd extension's pinch test counts bodies held by walls
+    /// (`held_by_terrain`), not `D-H7l`'s `held`, and needs [`SOLVER_PINCH_MIN_WALL_HELD`] of
+    /// them in a crowd of at least [`SOLVER_PINCH_MIN_BODIES`].
+    #[test]
+    fn terrain_pinch_counts_held_by_terrain_not_held() {
+        let crowd = || {
+            let bodies = (0..SOLVER_PINCH_MIN_BODIES)
+                .map(|i| {
+                    let x = SimScalar::from_i32(i32::try_from(i).unwrap_or(0));
+                    let at = SimVec2::new(x, SimScalar::ZERO);
+                    let id = u32::try_from(i).unwrap_or(0) + 1;
+                    make_body((id, 0, 10), (false, false, false), (at, at), s(1, 4))
+                })
+                .collect();
+            ContactSolver {
+                bodies,
+                ..ContactSolver::default()
+            }
+        };
+        let walls: Vec<usize> = (0..SOLVER_PINCH_MIN_WALL_HELD).collect();
+        let outcomes = flag_readers::outcomes(&walls, crowd, |solver| solver.terrain_pinched());
+        flag_readers::assert_reads_terrain(&outcomes);
+        assert!(outcomes[2], "four bodies held by walls pinch a crowd of 64");
+        let fewer = flag_readers::outcomes(&walls[1..], crowd, |solver| solver.terrain_pinched());
+        assert_eq!(fewer, [false; 4], "three bodies held by walls do not");
+        let small = || {
+            let mut solver = crowd();
+            solver.bodies.pop();
+            solver
+        };
+        let smaller = flag_readers::outcomes(&walls, small, |solver| solver.terrain_pinched());
+        assert_eq!(smaller, [false; 4], "a crowd of 63 is never pinched");
     }
 }

@@ -780,6 +780,8 @@ fn clamp_against_neighbour(
 
 #[cfg(test)]
 mod tests {
+    use super::super::horizon_pass::WideAccum;
+    use super::super::horizon_primitives::flag_readers;
     use super::*;
     use crate::movement::solver::{BodyStep, ContactParty, Ring};
     use crate::movement::{MotionPolicy, MovementLayer};
@@ -1046,5 +1048,150 @@ mod tests {
             "slid tangentially along wall out of overlap: {unpinched:?}"
         );
         Ok(())
+    }
+
+    /// A friendly step back and to the side, against last tick's velocity `(1/4, 0)`: the
+    /// open-ground cone keeps more of its backward part than the near-wall cap does.
+    fn diag_back_mover(start: SimVec2) -> ContactSolver {
+        let mut solver = ContactSolver {
+            bodies: vec![make_body(
+                (1, 0, 10),
+                (false, false),
+                (start, start),
+                s(1, 2),
+            )],
+            enemy_sums: vec![SimVec2::ZERO],
+            ..ContactSolver::default()
+        };
+        solver.horizon.top_speeds = vec![s(1, 4)];
+        solver.horizon.prev_velocities = vec![pt(1, 4, 0, 1)];
+        solver.horizon.order_continuing = vec![true];
+        solver
+    }
+
+    /// Plan §15.1 item 1: `plan_horizon_steps`'s near-wall reversal bound reads
+    /// `held_by_terrain` (a wall the body cannot leave), not `D-H7l`'s `held`.
+    #[test]
+    fn plan_horizon_steps_bounds_reversal_by_terrain_not_by_held() {
+        let outcomes = flag_readers::outcomes(
+            &[0],
+            || {
+                let mut solver = diag_back_mover(pt(10, 1, 10, 1));
+                solver.horizon.accum = vec![WideAccum {
+                    dx: i128::from(s(-1, 1).raw()),
+                    dy: i128::from(s(1, 1).raw()),
+                    count: 1,
+                }];
+                solver.horizon.enemy_accum = vec![(0, 0)];
+                solver
+            },
+            |solver| {
+                let mut faults = Vec::new();
+                solver.plan_horizon_steps(&mut |f| faults.push(f));
+                assert!(faults.is_empty(), "{faults:?}");
+                planned_step(solver.planned[0])
+            },
+        );
+        flag_readers::assert_reads_terrain(&outcomes);
+    }
+
+    /// Plan §15.1 item 1: `keep_horizon_rings`'s near-wall reversal bound reads
+    /// `held_by_terrain`, not `held`.
+    #[test]
+    fn keep_horizon_rings_bounds_reversal_by_terrain_not_by_held() {
+        let (centre, ranged) = (pt(10, 1, 10, 1), pt(6, 1, 10, 1));
+        let outcomes = flag_readers::outcomes(
+            &[1],
+            || {
+                let mut solver = diag_back_mover(ranged);
+                solver.bodies.insert(
+                    0,
+                    make_body((2, 1, 10), (true, false), (centre, centre), s(1, 2)),
+                );
+                solver.rings = vec![
+                    None,
+                    Some(Ring {
+                        target: 0,
+                        min: SimScalar::ZERO,
+                        max: s(5, 1),
+                    }),
+                ];
+                solver.enemy_sums = vec![SimVec2::ZERO; 2];
+                solver.horizon.top_speeds = vec![s(1, 4); 2];
+                solver.horizon.prev_velocities = vec![SimVec2::ZERO, pt(1, 4, 0, 1)];
+                solver.horizon.order_continuing = vec![false, true];
+                solver.planned = vec![None, Some(Ok(pt(-1, 4, 1, 4)))];
+                solver
+            },
+            |solver| {
+                let mut faults = Vec::new();
+                solver.keep_horizon_rings(&mut |f| faults.push(f));
+                assert!(faults.is_empty(), "{faults:?}");
+                planned_step(solver.planned[1])
+            },
+        );
+        flag_readers::assert_reads_terrain(&outcomes);
+    }
+
+    /// Plan §15.1 item 1: Sub-Pass B's near-wall reversal bound on a hard clamp
+    /// (`compute_body_hard_clamp`) reads `held_by_terrain`, not `held`.
+    #[test]
+    fn subpass_b_bounds_reversal_by_terrain_not_by_held() {
+        let (from, holder) = (pt(10, 1, 10, 1), pt(105, 10, 96, 10));
+        let outcomes = flag_readers::outcomes(
+            &[0],
+            || {
+                let mut solver = diag_back_mover(from);
+                solver.bodies.push(make_body(
+                    (2, 0, 10),
+                    (true, false),
+                    (holder, holder),
+                    s(1, 2),
+                ));
+                solver.steps = vec![BodyStep::default(); 2];
+                solver.horizon.follows = vec![None; 2];
+                solver.horizon.committed_steps = vec![SimVec2::ZERO; 2];
+                solver.horizon.top_speeds = vec![s(1, 4); 2];
+                solver.horizon.prev_velocities = vec![pt(1, 4, 0, 1), SimVec2::ZERO];
+                solver.horizon.order_continuing = vec![true, false];
+                solver.horizon.pre_pos = vec![from, holder];
+                solver.horizon.csr_offsets = vec![0, 1, 2];
+                solver.horizon.csr_nbrs = vec![1, 0];
+                solver
+            },
+            |solver| {
+                let mut faults = Vec::new();
+                let pos = solver.compute_body_hard_clamp(0, &mut |f| faults.push(f));
+                assert!(faults.is_empty(), "{faults:?}");
+                pos
+            },
+        );
+        flag_readers::assert_reads_terrain(&outcomes);
+    }
+
+    /// Plan §15.1 item 1: `clamp_wall_clipped_reversals` skips a body a wall already holds
+    /// (`held_by_terrain`); a body held only by an enemy limit or its band (`held`) is still
+    /// re-bounded.
+    #[test]
+    fn clamp_wall_clipped_reversals_skips_by_terrain_not_by_held() {
+        let start = pt(10, 1, 10, 1);
+        let outcomes = flag_readers::outcomes(
+            &[0],
+            || {
+                let mut solver = diag_back_mover(start);
+                solver.planned = vec![Some(Ok(pt(-12, 100, 24, 100)))];
+                solver
+            },
+            |solver| {
+                let mut faults = Vec::new();
+                solver.clamp_wall_clipped_reversals(
+                    &mut |_, target| Ok(Some(SimVec2::new(target.x, start.y))),
+                    &mut |f| faults.push(f),
+                );
+                assert!(faults.is_empty(), "{faults:?}");
+                planned_step(solver.planned[0])
+            },
+        );
+        flag_readers::assert_reads_terrain(&outcomes);
     }
 }
