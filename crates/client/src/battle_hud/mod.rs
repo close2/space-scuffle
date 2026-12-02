@@ -186,6 +186,7 @@ impl Plugin for BattleHudPlugin {
                         .in_set(BattleSet::PreparePresentation),
                     attack_snapshots::sync_attack_snapshots
                         .after(fog::refresh_battle_fog)
+                        .after(crate::fog_of_war::refresh_fog_field)
                         .in_set(BattleSet::PreparePresentation),
                     placement::update_placement_preview.in_set(BattleSet::Present),
                 )

@@ -334,3 +334,69 @@ WP1's darker fogged ground exposed a pre-existing leak: a camera-facing effect c
 - **Tests.** The `area_link_gpu_tests` claim is the red-first test (red on `e7a72537`, green after); the unit
   test `only_a_selected_fog_cut_is_flagged_to_be_judged_on_the_ground` proves a line window (a beam cut to its
   ends) carries no flag, with or without a fog cut, so it renders as before.
+
+## As built: WP2 (2026-12-02, branch `fog-wp2`)
+
+**What landed.**
+- **Frozen foundation (B-277).** `battle_hud/attack_snapshots.rs` `still_lanes` holds a foundation's image on the
+  Constructing layer of its seen progress through `flipbook_clock::scene_lanes` (the live path's
+  `construction_lanes`), and every other image on Idle layer 0 as before; the uniform keeps `anim_state` and the
+  progress, so the dome's build fill matches.
+- **Look (B-278).** `effects.ron` `attack_snapshot`: `Shell(tint: (0.36, 0.40, 0.46, 0.10), veil: 0.0, matte: 0.85,
+  shadow: 1.0)`, one look for attack and remembered images (D-5).
+- **The image's fog term.** The shell's free lane `driven.w` carries the image's fog darkening, `1 - level`, of the
+  `FogField` cell under its centre (`FogField::level_at`, new); 0 for every live bubble, which `effects::stance`
+  writes, so nothing else changes. `bubble_dome.wgsl` imports `fog_of_war.wgsl` and applies `fog_of_war_shade`
+  after its tone mapping, as `terrain.wgsl` does, so the image sits in the fog at the ground's brightness, with
+  its saturation and haze. The look reaches every bubble material through one shared storage buffer at binding 5,
+  `bubble_shader::FOG_OF_WAR_LOOK_BUFFER` (inserted neutral by `BubbleDomeMaterialPlugin`, written once with the
+  loaded look by `fog_of_war::load_fog_of_war_look` at `Startup`), so no live bubble pays a per-material uniform.
+  The pool's restyle key gains the level, and the pool runs after `refresh_fog_field` and also when the field
+  changed.
+- **Billboards (D-4).** `runtime_battle/scene.rs`: every resource node's billboard owns its material (towers
+  already did); `update_map_presentation` multiplies the tint by the cell's level (`fogged_tint`, linear light),
+  written only when it differs. No field (sandbox, editor) leaves the tint.
+- **Q0167:** default (a) kept: images are never picked, inspected or ordered at (the `battle_fog_tests` M-13 and
+  P-14 claims are green).
+
+**Decisions taken while building (recorded so they can be brought back).**
+1. **F-6's opacity is measured as see-through, not as changed pixels.** The plan's proxy, "the `without` and
+   `remembered` frames differ in at least 95 % of the footprint", cannot hold once both the image and the ground
+   are dimmed: an opaque dark image over darkened ground matches the ground within 12 levels in about 11 % of the
+   footprint (measured 10,802 of 12,100 changed). The child shoots the image again over the ground drawn without
+   the fog flag (`remembered_nofog_image`), and the parent asserts that at most 0.10 of the ground's change shows
+   through it. radv: 0.060, exactly a live bubble's glass (`bubble_optics.ron` `shell_alpha` 0.94); the base's
+   translucent look failed the old proxy (8,011 changed). G-8's 50 % changed bound stays.
+2. **The tint was lowered to α 0.10** (D-5 says "light"; Q0020 art). The bubble's tint formula brightens a dark
+   structure's media, so α 0.30 put the image 31 % above F-6's prediction and α 0.15 23.5 %. Without any tint the
+   image is 15.6 % above it (the held Idle layer, the haze over a darker picture and the 6 % of ground behind
+   the glass); α 0.10 measures +20.9 % on radv, inside the ±25 % bound with little margin, to be watched on
+   lavapipe.
+3. **The foundation stays frozen while the truth changes.** F-6 also stages the start structure as a foundation
+   at 30 % (as `remembered_structure_tests` R-4 does), lets a scout see it and die, shoots it, then writes the
+   structure finished (the simulation advances a foundation only while a builder works it) and shoots again
+   after five ticks: the image changes in 0 pixels, and differs from the finished image in 6,628 of 12,100
+   (bound: a quarter).
+4. **F-7 uses the node farthest from both start positions**, staged unexplored on the HUD's view like F-1, and seen
+   by a scout three units away. radv: unexplored keeps 0.027 of the visible node's luminance (level 0.020), fogged
+   0.331 (level 0.302). The billboard is multiplied before Bevy's tone mapping (a `StandardMaterial`), the ground
+   after it; the measured shares agree within 0.03, so no custom billboard shader was written.
+5. **An image with no level** (no field, or none built yet, or off the map) is drawn without fog, as every cell
+   of a battle without a field is; under the `Player` profile the field is built on the frame before the pool
+   reads it.
+
+**Tests.** Unit: F-5 and two more in `attack_snapshots` (the shell's fog darkening per level; a foundation without
+a Constructing slice holds layer 0), `fog_field` `a_point_reads_the_level_of_its_cell`, `scene`
+`a_billboard_tint_is_darkened_by_its_cells_level`. Headless (`battle_fog_tests`):
+`a_remembered_image_takes_its_cells_fog_level`, `a_map_billboard_owns_its_material_and_takes_its_cells_fog_level`.
+GPU: `attack_snapshot_gpu_tests` G-8 + F-6 (seven shots), `fog_of_war_gpu_tests` F-7; P-17, P-18, F-1, F-2 and F-4
+stay green. `crates/gate/suites.ron`: `attack_snapshot_gpu_tests` triggers on the fog field, the fog-of-war module,
+`bubble_dome.wgsl`, `fog_of_war.wgsl` and `fog_of_war.ron`. Red on the base `f90f6c1a`:
+`~/scratch/fog-of-war/wp2/red/` (F-5 held layer 0 for 33; F-6 changed 8,011 and +201 % luminance; F-7 kept 0.303;
+both headless claims). Evidence: `~/scratch/fog-of-war/wp2/after/` and the before/after sheet
+`~/scratch/fog-of-war/wp2/before_after/remembered_finished_and_foundation.png`. `DESIGN.md`: B-277 and B-278
+fixed, the "Smog fog presentation" row.
+
+**Not touched:** the minimap and the fade (WP3); the stale docs of §1 and the visual review (WP4);
+`crates/client/src/effects/*`.
+
