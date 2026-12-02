@@ -23,8 +23,12 @@
 //!   only where the viewer sees it: [`area_sight`] tests the fog cells the disc overlaps; an
 //!   area wholly in fog holds nothing, and one seen in part is cut by a half plane that lies
 //!   beyond every corner of every unseen cell (fail-closed by construction; a clip window across
-//!   the disc, [`EffectRuntime::set_fog_clip`]). The cut also holds for the effects the area
-//!   lays, which follow its current clip every frame.
+//!   the disc, [`EffectRuntime::set_fog_cut`]). The cut is drawn soft: its end is moved inward
+//!   by `CLIP_FEATHER_OUTSIDE × fog_cut_feather` (`effects.ron`) and the decals fade over
+//!   `fog_cut_feather` from there, wholly on the seen side, so the cut along the fog's cells
+//!   reads as fog rather than a ruled line (note N-2 of plan `2026-12-02-small-fixes-round`,
+//!   B-132). The cut also holds for the effects the area lays, which follow its current clip
+//!   every frame.
 //! - An enemy area the viewer stops seeing is cut to nothing on that frame ([`CLIP_NOTHING`]),
 //!   with what it laid, and released: it erodes out unseen.
 //! - A tether is drawn only while both its bubbles are drawn as they are
@@ -72,9 +76,12 @@ const SIGHT_SAMPLES: usize = 17;
 /// Axes tried for the cut of an area seen in part, evenly round the turn.
 const CUT_DIRECTIONS: usize = 32;
 
-/// World units the cut keeps beyond the unseen cells: the decals' clip feather reaches
-/// `0.6 × clip_feather` past a clip's end (`decal.wgsl`, `CLIP_FEATHER_OUTSIDE`), 0.009 for the
-/// default feather; this margin covers feathers up to 0.08.
+/// World units the cut keeps beyond the farthest corner of the unseen cells. The decals' fade
+/// across the cut no longer reaches past it: the fog window's drawn end is moved inward by
+/// `CLIP_FEATHER_OUTSIDE × fog_cut_feather` (`runtime::fog_window`), so the fade, of
+/// `fog_cut_feather`, starts at the cut and runs onto the seen side. The margin is a guard of
+/// its own against the rasteriser's anti-aliasing and the cells' sampling, and grows the disc
+/// whose cells are taken, so an unseen cell only the look's soft lip could reach is cut too.
 const CUT_MARGIN: f32 = 0.05;
 
 /// A clip window no point lies inside: a look whose area the viewer stopped seeing draws
@@ -358,11 +365,12 @@ pub struct Keep<'a> {
     pub delta: f64,
 }
 
-/// Cuts `slot`'s look and every effect it laid that is still live to `clip`.
-fn clip_area(slot: &AreaSlot, clip: LineClip, runtime: &mut EffectRuntime) {
-    runtime.set_fog_clip(slot.handle, clip);
+/// Cuts `slot`'s look and every effect it laid that is still live to `clip`, its ends faded
+/// over `feather` world units on the seen side ([`EffectRuntime::set_fog_cut`]).
+fn clip_area(slot: &AreaSlot, clip: LineClip, feather: f32, runtime: &mut EffectRuntime) {
+    runtime.set_fog_cut(slot.handle, clip, feather);
     for child in slot.children.iter().flatten() {
-        runtime.set_fog_clip(*child, clip);
+        runtime.set_fog_cut(*child, clip, feather);
     }
 }
 
@@ -385,7 +393,8 @@ fn keep_area(looks: &mut AreaLooks, area: &AreaView, sight: AreaSight, keep: &mu
     let clip = match sight {
         AreaSight::Hidden => {
             if let Ok(index) = found {
-                clip_area(&looks.areas[index], CLIP_NOTHING, keep.runtime);
+                let feather = keep.catalog.fog_cut_feather;
+                clip_area(&looks.areas[index], CLIP_NOTHING, feather, keep.runtime);
             }
             return;
         }
@@ -440,7 +449,7 @@ fn keep_area(looks: &mut AreaLooks, area: &AreaView, sight: AreaSight, keep: &mu
     let slot = &mut looks.areas[index];
     slot.kept = true;
     lay(slot, area, (anchor, bound), keep);
-    clip_area(slot, clip, keep.runtime);
+    clip_area(slot, clip, keep.catalog.fog_cut_feather, keep.runtime);
 }
 
 /// Lays `slot`'s `emit` effect when its beat is due, remembering it as a child of the area.
@@ -798,7 +807,8 @@ pub fn keep_missiles_seen(
                 handle
             }
         };
-        keep.runtime.set_fog_clip(handle, clip);
+        keep.runtime
+            .set_fog_cut(handle, clip, keep.catalog.fog_cut_feather);
         shed(missile.id, effect, anchor, clip, keep);
     }
     // One pass: the slots no longer published are released and go, so many missiles landing on
@@ -834,7 +844,8 @@ fn shed(id: u32, effect: EffectId, anchor: Vec3, clip: LineClip, keep: &mut Keep
         delay: 0.0,
     };
     if let Some(laid) = keep.runtime.spawn(keep.catalog, &request, keep.now) {
-        keep.runtime.set_fog_clip(laid, clip);
+        keep.runtime
+            .set_fog_cut(laid, clip, keep.catalog.fog_cut_feather);
     }
 }
 
@@ -899,7 +910,8 @@ pub fn lay_spell_impact_seen(
         delay: 0.0,
     };
     let handle = keep.runtime.spawn(keep.catalog, &request, keep.now)?;
-    keep.runtime.set_fog_clip(handle, clip);
+    keep.runtime
+        .set_fog_cut(handle, clip, keep.catalog.fog_cut_feather);
     Some(handle)
 }
 
