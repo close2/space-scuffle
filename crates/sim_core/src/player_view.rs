@@ -432,6 +432,7 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => SiteRefusal::NearResources,
             PlacementFlag::Fogged => SiteRefusal::NotVisible,
+            PlacementFlag::Creep => SiteRefusal::OnCreep,
         },
         // Site checks raise none of these except the identity pair, which is the caller's error.
         BuildRejection::UnknownStructure(_)

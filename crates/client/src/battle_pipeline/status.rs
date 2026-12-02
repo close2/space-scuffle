@@ -68,6 +68,9 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
 const NEAR_RESOURCES_REASON: &str = "too close to resources";
 /// The reason for a site a structure must see and the player does not (D-9).
 const NOT_VISIBLE_REASON: &str = "the site must be in sight";
+/// The reason for a site with creep that a structure refuses (5.0.14's "Can't build on creep";
+/// plan `2026-12-02-creep` D-6).
+const ON_CREEP_REASON: &str = "can't build on creep";
 
 /// Says why a site cannot be ordered, in the words of the matching [`BuildRejection`].
 #[must_use]
@@ -87,6 +90,7 @@ pub const fn site_reason(refusal: SiteRefusal) -> &'static str {
         SiteRefusal::ExtractorNeedsGas => "an extractor needs a gas node under it",
         SiteRefusal::NearResources => NEAR_RESOURCES_REASON,
         SiteRefusal::NotVisible => NOT_VISIBLE_REASON,
+        SiteRefusal::OnCreep => ON_CREEP_REASON,
     }
 }
 
@@ -214,6 +218,7 @@ pub fn write_build_rejection(output: &mut String, rejection: &BuildRejection) {
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => NEAR_RESOURCES_REASON,
             PlacementFlag::Fogged => NOT_VISIBLE_REASON,
+            PlacementFlag::Creep => ON_CREEP_REASON,
         },
         BuildRejection::Invariant(_) => "the battle cannot process this order",
     };
