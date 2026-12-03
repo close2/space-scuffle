@@ -12,6 +12,9 @@
 //!    maximum, and damage taken stays taken. Nothing regenerates until completion: life moves
 //!    only with the work and with damage, and energy holds the archetype's start energy.
 //!    Shields, supply, weapons and production wait for completion.
+//! 5. **Completion.** Each builder's `Construct` order ends. A builder at the edge of a gas
+//!    extractor that has just completed, able to gather and with nothing queued behind its
+//!    order, gathers from it instead (plan `2026-12-03-worker-to-unfinished-extractor` D-5).
 //!
 //! # Interruptions
 //! - **Builder lost or called away:** construction pauses. The foundation keeps its progress,
@@ -82,6 +85,15 @@ pub struct Construction {
 }
 
 impl Construction {
+    /// Whether a builder advanced this foundation on `latest_tick`, the world's latest simulated
+    /// tick (`SimWorld::current_tick` between steps): someone is working at it now, rather than
+    /// it standing paused. Presentation reads it to choose a right click's order on one's own
+    /// unfinished extractor (plan `2026-12-03-worker-to-unfinished-extractor` D-6).
+    #[must_use]
+    pub fn is_worked_on(&self, latest_tick: Tick) -> bool {
+        self.last_worked_tick == Some(latest_tick)
+    }
+
     /// Hit points this construction has built so far on a structure whose maximum is `max_hp`:
     /// the health an unhurt foundation has now. A foundation is laid with health `max_hp` less
     /// what its worked ticks add (every tick `hp_per_tick`, the last also `final_hp_residue`),
@@ -730,10 +742,7 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::FoundationLost));
             return;
         };
-        if target.construction.is_none() {
-            self.end_task(id, None);
-            return;
-        }
+        let finished = target.construction.is_none();
         let Some(site) = self
             .map
             .structures()
@@ -743,6 +752,10 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::FoundationLost));
             return;
         };
+        if finished {
+            self.end_construct(id, foundation, site, None);
+            return;
+        }
         match self.approach_footprint(id, site, Self::approach_edge) {
             crate::economy::Approach::Walking => {}
             crate::economy::Approach::Unreachable => {
@@ -753,9 +766,36 @@ impl SimWorld {
                     actor.current_anim = AnimState::Cast;
                 }
                 if self.work_on_foundation(foundation) {
-                    self.end_task(id, Some(TaskEventKind::StructureCompleted { foundation }));
+                    let completed = TaskEventKind::StructureCompleted { foundation };
+                    self.end_construct(id, foundation, site, Some(completed));
                 }
             }
+        }
+    }
+
+    /// Ends builder `id`'s `Construct` order on `foundation`, which has completed, raising
+    /// `event` if any. A builder at the edge of a gas extractor completed this tick, able to
+    /// gather and with nothing queued behind, gathers from it instead: its order is replaced by
+    /// `Harvest` on the node beneath, and it claims with the extractor's waiters on the next tick
+    /// (plan `2026-12-03-worker-to-unfinished-extractor` D-5; 5.0.14's refinery check finds the
+    /// worker constructing it, `WorkerConstructingThisRefinery`).
+    fn end_construct(
+        &mut self,
+        id: EntityId,
+        foundation: EntityId,
+        site: Footprint,
+        event: Option<TaskEventKind>,
+    ) {
+        let Some(target) = self.builder_gathers_at(id, foundation, site) else {
+            self.end_task(id, event);
+            return;
+        };
+        if let Some(event) = event {
+            self.report_task_event(id, event);
+        }
+        self.replace_task_order(id, UnitOrder::Harvest { target });
+        if let Some(actor) = self.entities.get_mut(&id) {
+            actor.current_anim = AnimState::Idle;
         }
     }
 

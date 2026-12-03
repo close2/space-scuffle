@@ -613,14 +613,23 @@ fn next_after_a_dry_geyser(completed: bool) -> Result<Option<UnitOrder>, Box<dyn
         node(ResourceKind::Gas, (11, 10), 5_000),
     ])?;
     let worker = kinds(&world)?.worker;
-    if let Some(spec) = world.catalog.get_mut(worker)?.capabilities.harvester.as_mut() {
+    if let Some(spec) = world
+        .catalog
+        .get_mut(worker)?
+        .capabilities
+        .harvester
+        .as_mut()
+    {
         spec.acquires.insert(ResourceKind::Gas);
     }
     let extractor = kinds(&world)?.extractor;
     world.spawn_structure(extractor, ME, 10, 3)?;
     let second = world.spawn_structure(extractor, ME, 10, 9)?;
     if !completed {
-        let site = world.entities.get_mut(&second).ok_or("the second extractor")?;
+        let site = world
+            .entities
+            .get_mut(&second)
+            .ok_or("the second extractor")?;
         site.is_completed = false;
         site.construction = Some(sim_core::production::construction::Construction {
             remaining_ticks: 10_000,
@@ -640,7 +649,11 @@ fn next_after_a_dry_geyser(completed: bool) -> Result<Option<UnitOrder>, Box<dyn
             break;
         }
     }
-    assert_eq!(world.map.resources()[0].remaining, 0, "the first geyser ran dry");
+    assert_eq!(
+        world.map.resources()[0].remaining,
+        0,
+        "the first geyser ran dry"
+    );
     step(&mut world, Vec::new());
     Ok(world.entities[&crew[0]].order_queue.front().cloned())
 }

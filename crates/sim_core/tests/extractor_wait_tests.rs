@@ -616,7 +616,10 @@ fn lose(rotation: u32, loss: Loss) -> Result<u64, Box<dyn Error>> {
                 .filter(|e| e.order_queue.front() == Some(&foundation))
                 .map(|e| e.id)
                 .collect();
-            step(&mut scene.world, vec![command(ME, builders, UnitOrder::Stop)]);
+            step(
+                &mut scene.world,
+                vec![command(ME, builders, UnitOrder::Stop)],
+            );
             let rifle = soldier_kind(&scene.world)?;
             let enemy = scene.world.spawn_unit(rifle, RIVAL, point(24.5, 6.5))?;
             scene
@@ -659,7 +662,11 @@ fn lose(rotation: u32, loss: Loss) -> Result<u64, Box<dyn Error>> {
             .get(&scene.extractor)
             .is_none_or(|extractor| !extractor.is_alive()),
         "{loss:?}: the extractor is lost ({:?})",
-        scene.world.entities.get(&scene.extractor).map(|e| (e.hp, e.is_completed)),
+        scene
+            .world
+            .entities
+            .get(&scene.extractor)
+            .map(|e| (e.hp, e.is_completed)),
     );
     ended.sort_unstable();
     let mut expected = scene.waiters.clone();
@@ -826,7 +833,11 @@ fn a_waiting_worker_is_no_body() -> TestResult {
 fn a_rally_to_an_unfinished_extractor_waits() -> TestResult {
     let mut scene = scene(0, &[], false)?;
     // A scratch train time, so the worker comes out while the extractor still rises.
-    scene.world.catalog.get_mut(scene.kinds.worker)?.build_time_ticks = 20;
+    scene
+        .world
+        .catalog
+        .get_mut(scene.kinds.worker)?
+        .build_time_ticks = 20;
     let hall = structure_at(&scene.world, (3, 3)).ok_or("the hall")?;
     let geyser = node_at(&scene.world, GEYSER)?;
     issue(

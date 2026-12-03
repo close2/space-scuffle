@@ -200,6 +200,42 @@ impl SimWorld {
             .map(|placed| (Footprint::of_structure(placed), placed.footprint()))
     }
 
+    /// The gas node `builder` gathers from once the extractor `foundation` it constructs has
+    /// completed (plan `2026-12-03-worker-to-unfinished-extractor` D-5; 5.0.14
+    /// `WorkerConstructingThisRefinery`): `foundation` completed during this tick's task phase,
+    /// it is a gas extractor of the builder's player standing over a geyser, the builder is a
+    /// harvester (every harvester gathers any kind; `HarvesterSpec::acquires` only governs moving
+    /// on), it stands within reach of the site, and nothing is queued behind its `Construct`
+    /// order. `None` otherwise: its order then ends as any finished build's does.
+    pub(crate) fn builder_gathers_at(
+        &self,
+        builder: EntityId,
+        foundation: EntityId,
+        site: Footprint,
+    ) -> Option<ResourceNodeId> {
+        if !self.economy.completed_this_phase.contains(&foundation) {
+            return None;
+        }
+        self.harvester_spec(builder)?;
+        let actor = self.entities.get(&builder)?;
+        if actor.order_queue.len() != 1 || !self.within_reach(actor, site) {
+            return None;
+        }
+        let owner = actor.owner;
+        // PERFORMANCE RATIONALE:
+        // Why: No index maps a structure to the node beneath it, and one is not worth keeping
+        //      for a lookup made once per builder per completed extractor.
+        // What: A scan of the map's nodes for the geyser whose cell the structure occupies.
+        // Trade-off: O(nodes) on a completion tick only.
+        (0_u32..)
+            .zip(self.map.resources())
+            .map(|(index, _)| ResourceNodeId(index))
+            .find(|&node| {
+                self.own_gas_extractor(owner, node)
+                    .is_some_and(|(structure, _)| structure == foundation)
+            })
+    }
+
     /// The structure a gatherer of `node` goes inside while it gathers: the live structure over
     /// the node when its archetype hides its harvesters (plan `2026-11-24-hidden-harvesters`
     /// D-1, D-2); `None` for a mineral field or an extractor that does not hide them.
