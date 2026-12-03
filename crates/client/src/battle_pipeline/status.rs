@@ -292,7 +292,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::NoCapableHarvester => "no selected unit can harvest",
         GameCommandError::UnknownResourceNode(_) => "that resource node is unavailable",
         GameCommandError::ResourceExhausted(_) => "that resource node is exhausted",
-        GameCommandError::ExtractorRequired(_) => "this gas node needs your completed extractor",
+        GameCommandError::ExtractorRequired(_) => "this gas node needs your extractor",
         GameCommandError::NoCargo => "no selected unit carries cargo",
         GameCommandError::SingleRecipientRequired => {
             "select exactly one structure to cancel a queued job"
