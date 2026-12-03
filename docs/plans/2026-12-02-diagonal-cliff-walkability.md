@@ -1349,7 +1349,7 @@ map's corners.
   would break "simulation and drawn cliff edges agree everywhere". It is a deviation, not a faithful reading.
 - **The faithful alternative to the bevel** changes the drawing: square map corners, walked square, as in 5.0.14. That
   is a change of look, and the answer said "the bevelled look stays". It is the owner's call.
-- **Filed:** [Q0172](../questions/open/0172-map-corner-bevels.md), not blocking, with default (a): keep the map's
+- **Filed:** [Q0172](../questions/closed/0172-map-corner-bevels.md), not blocking, with default (a): keep the map's
   corners bevelled in drawing and simulation. Its option (b) is square map corners, only where both legs are the
   map's edge, since an abyss-band end is a real cliff corner. Its option (c), exclusion in the simulation only, is
   listed as not recommended.
@@ -1645,6 +1645,26 @@ A3.13 stands with these changes:
   green and its B-267 pins unchanged. The oracle gate holds, and (q1) is reported, with the new bug row if R4
   confirms it.
 - **New item 10:** the exit test and the horizon pins edited with reason lines, as A4.4 says.
+
+## Amendment 5 (orchestrator, 2026-12-03): WP4b merges with R3's request as a known B-286 case
+
+A4.4 made WP4b's merge wait for a fix of the request R3 traced (the 58-point portal-midpoint fallback of WP-K's
+route-check property). R3 found its cause pre-existing (R3-b): the legal-only retry of TA* keeps only the first
+`NAV_TA_STAR_TRIANGLE_VISITS` arrivals per state and drops the only channel whose pull is legal, and `main` at
+`7d773a3f` fails the same request the same way with a known structure in the map's corner cell `(47, 0)` instead of the
+bevel (evidence §13). The defect is registered as **B-286**; its fix needs a redesign of the retry, which its own plan
+surveys.
+
+- **A4.4's merge condition is replaced.** WP4b may merge with R3's request recorded as a known B-286 case in
+  `a_fresh_route_passes_the_route_check_under_its_own_knowledge` (`movement/locomotion.rs`,
+  `known_refused_routes`), beside B-267's four, with a comment citing B-286, evidence §13 and the `main`-only
+  reproduction. The property stays strict for every other request: any other refused route fails it.
+- **B-286's plan removes that entry**: its work package adds the check that the request is no longer refused and
+  deletes it from the list. The entry is a record of a defect the bevels expose, not an accepted behaviour.
+- A4.3's route-quality rule otherwise stands: (q2) stays empty on every corpus apart from this one request.
+- The orchestrator's other two decisions on WP4b's R6 report: `Horizon`'s wall-shadow query
+  (`blocking_segments_within`) counts as a navigation read for (i-m); B3′'s projected 48.4 ticks/s is Horizon's
+  existing cost (`main` projects 48.9; the canyon row measures 51 natively on both trees), recorded, not a stop.
 
 ## As built (WP0 to WP3)
 

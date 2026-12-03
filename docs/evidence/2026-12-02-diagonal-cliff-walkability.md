@@ -626,3 +626,20 @@ Same branch and base as §13. Material: `~/scratch/b250/` (dumps, scripts, logs;
     all four maps; the deepest drop under an admitted centre in a convex half-cut quadrant of `showcase_canyon` is 0 at
     radius 0.3125 (0.16 before the clip), the fixture's ramp dual cell still reports 3.0 (A3.10).
   - Records: `DESIGN.md` B-250, the drawing plan's Amendment 3, this plan's As built and index row; Q0146 closed.
+
+## 15. Amendment 5: B-286 recorded, WP4b on `main` `e6eedc14` (schema 73 -> 74)
+
+- **Four-build proofs before the merge** (`scripts/proof.sh`; golden replays, sandbox, and `sim_map`'s mesh, route
+  and determinism pins, on native debug and release and `wasm32-wasip1` release and debug): the latent form
+  `11661fca` (schema 72) and the schema-74 tree `31d8bf8c` both 12 of 12 green (`proof-latent/status`,
+  `proof-final/status`).
+- **Merge of `origin/main` `e6eedc14`** (creep WP6 to WP8, schema 73): the checksum, its encoding tests, both golden
+  fixtures, the sandbox constant and the horizon scene pins are taken from `main` whole. With the caps left out
+  (`scripts/nocaps.py`), the merged tree reproduces `main`'s goldens, sandbox (`8_268_859_528_980_207_438`), pocket
+  pin and every `horizon_wp21`/`wp23` scene pin except `enemy-press` 311's (native release; four builds in
+  `proof-latent73/status`).
+- **Schema 73 -> 74 again:** the section `convex-bevels` and the caps; both goldens re-recorded under A3.7 step 2's
+  header, the sandbox `468_128_845_794_407_077`, the scene pins with their reasons (`enemy-press` 311's (i-m) trace
+  kept); four builds in `proof-head74/status`.
+- **B-286:** R3's request is the fifth entry of `known_refused_routes` in the route-check property, citing B-286, §13
+  and the `main`-only reproduction; B-286's fix removes it (plan Amendment 5). Q0172 is closed with its answer (a).

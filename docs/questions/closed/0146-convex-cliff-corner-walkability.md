@@ -37,6 +37,6 @@ on branch `b250-wp4b`: `b401a63f`, `11661fca`, `31d8bf8c`, `60c0640e`). The navi
 triangle beyond it, the clearance field, the traversal predicate, the swept-body test and placement follow. A unit now
 stands at least its radius behind the drawn toe (radius 0.3125: 0.3135, was 0.0898), so none is drawn over the drop.
 The bevelled look is unchanged, and the `default_arena` golden replays were re-recorded for the checksum only (schema
-74, provisional): no golden replay's behaviour moved. The map's own corners stay bevelled under
-[Q0172](../open/0172-map-corner-bevels.md)'s default. Bug B-250 is fixed. WP4b's merge waits for a separate fix of the
-pathfinder's visit cap (the plan's evidence §13).
+74, provisional): no golden replay's behaviour moved. The map's own corners stay bevelled, as you answered in
+[Q0172](0172-map-corner-bevels.md) (a). Bug B-250 is fixed. One pathfinder defect the bevels expose (B-286, the plan's
+evidence §13 and Amendment 5) is recorded and fixed separately.
