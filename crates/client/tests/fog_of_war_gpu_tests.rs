@@ -120,7 +120,13 @@ const STEADY_TICKS: u32 = 25;
 /// Points sampled per cell along the border row.
 const BORDER_SAMPLES_PER_CELL: u32 = 40;
 /// Cells either side of the border the row samples.
-const BORDER_REACH_CELLS: f32 = 1.5;
+const BORDER_REACH_CELLS: f32 = 2.5;
+/// Cells from the border at which each plateau's samples start: past the half of the shipped
+/// border width (2 cells, plan WP4) and the half cell of the bilinear read.
+const PLATEAU_FROM_CELLS: f64 = 1.5;
+/// Cells on each side of the border, along the row, that must hold that side's state: every
+/// cell a plateau sample reads.
+const BORDER_HELD_CELLS: i64 = 3;
 
 /// F-1: smallest ratio of visible to fogged mean linear luminance.
 const VISIBLE_OVER_FOGGED: f64 = 1.8;
@@ -146,9 +152,9 @@ struct FogReport {
     /// For each shot of [`SHOTS`], whether every cell of the patch held the shot's state.
     states_held: Vec<bool>,
     /// The first fogged cell of the patch's row beyond the scout's sight, toward −x, and whether
-    /// the two cells on each side of the border hold one state.
+    /// the [`BORDER_HELD_CELLS`] cells on each side of the border hold one state.
     border_cell: [u32; 2],
-    /// Whether the two cells each side of the border held fogged and visible.
+    /// Whether the [`BORDER_HELD_CELLS`] cells each side of the border held fogged and visible.
     border_held: bool,
     /// The border's row, sampled toward +x: `(cells from the border, window x, window y)`.
     border: Vec<(f32, u32, u32)>,
@@ -292,8 +298,8 @@ fn assert_soft_border(report: &FogReport, visible: &image::RgbImage, nofog: &ima
         values.sort_by(f64::total_cmp);
         values[values.len() / 2]
     };
-    let low = plateau(-f64::from(BORDER_REACH_CELLS)..=-1.0);
-    let high = plateau(1.0..=f64::from(BORDER_REACH_CELLS));
+    let low = plateau(-f64::from(BORDER_REACH_CELLS)..=-PLATEAU_FROM_CELLS);
+    let high = plateau(PLATEAU_FROM_CELLS..=f64::from(BORDER_REACH_CELLS));
     assert!(
         high >= VISIBLE_OVER_FOGGED * low,
         "premise: the row crosses from fogged ({low:.3}) to visible ({high:.3})"
@@ -418,8 +424,8 @@ const fn shot_state(shot: usize) -> VisibilityState {
 }
 
 /// Finds the border the scout's sight draws on the patch's row toward −x, and samples the row
-/// across it into `report`: the first cell that is not visible must be fogged, and the two
-/// cells on each side of the border must hold one state.
+/// across it into `report`: the first cell that is not visible must be fogged, and the
+/// [`BORDER_HELD_CELLS`] cells on each side of the border must hold one state.
 fn record_border(
     report: &mut FogReport,
     model: &HudModel,
@@ -436,12 +442,10 @@ fn record_border(
         return;
     };
     report.border_cell = [first as u32, cy];
-    report.border_held = [first, first - 1]
-        .into_iter()
-        .all(|x| state(x) == Some(VisibilityState::Fogged))
-        && [first + 1, first + 2]
-            .into_iter()
-            .all(|x| state(x) == Some(VisibilityState::Visible));
+    report.border_held = (0..BORDER_HELD_CELLS)
+        .all(|step| state(first - step) == Some(VisibilityState::Fogged))
+        && (1..=BORDER_HELD_CELLS)
+            .all(|step| state(first + step) == Some(VisibilityState::Visible));
     let boundary = first as f32 + 1.0;
     let samples = (2.0 * BORDER_REACH_CELLS * BORDER_SAMPLES_PER_CELL as f32) as u32;
     report.border = (0..=samples)

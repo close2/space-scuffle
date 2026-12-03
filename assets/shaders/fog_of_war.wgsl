@@ -22,7 +22,7 @@ struct FogOfWarLook {
     // The haze's linear RGB; w unused.
     haze_color: vec4<f32>,
     // (noise period in world units, drift in world units per second, border width in cells,
-    // unused).
+    // up to 3, unused).
     shape: vec4<f32>,
 };
 
@@ -43,6 +43,37 @@ fn fog_field_uv(xz: vec2<f32>, map_size: vec2<f32>, edge_width: f32) -> vec2<f32
     let half_width = 0.5 * clamp(edge_width, 0.01, 1.0);
     let blended = smoothstep(vec2<f32>(0.5 - half_width), vec2<f32>(0.5 + half_width), fraction);
     return (base + vec2<f32>(0.5) + blended) / map_size;
+}
+
+// The field's level at map point `xz` (D-3). Up to one cell of `edge_width` the field is read
+// once, at `fog_field_uv`. Wider, four reads that each blend over one cell are averaged at the
+// corners of a square of side `edge_width - 1` centred on `xz`: a straight border then blends over
+// `edge_width` cells, and the one-cell stair the cell grid of the viewer's sight draws is smoothed
+// with it (plan WP4). A cell whose neighbours within half the width share its level keeps it, so
+// visible ground away from a border reads 1 and is drawn unchanged.
+// PERFORMANCE RATIONALE:
+// Why: a border one cell wide shows the stair of the sight raster as a jagged outline at the
+// battle camera's zoom, and a wider blend from one bilinear read is impossible.
+// What: four bilinear reads of the R8 field per ground fragment, chosen by a uniform branch only
+// when the look asks for more than one cell; no CPU blur and no second field texture.
+// Trade-off: three more texture reads per ground fragment under the fog-of-war flag (measured in
+// the plan's WP4 frame budget); the blend is a box of tents, not a true disc.
+fn fog_field_level(
+    field: texture_2d<f32>,
+    field_sampler: sampler,
+    xz: vec2<f32>,
+    map_size: vec2<f32>,
+    edge_width: f32,
+) -> f32 {
+    let spread = 0.5 * max(edge_width - 1.0, 0.0);
+    if (spread <= 0.0) {
+        return textureSampleLevel(field, field_sampler, fog_field_uv(xz, map_size, edge_width), 0.0).r;
+    }
+    let a = textureSampleLevel(field, field_sampler, fog_field_uv(xz + vec2<f32>(-spread, -spread), map_size, 1.0), 0.0).r;
+    let b = textureSampleLevel(field, field_sampler, fog_field_uv(xz + vec2<f32>(spread, -spread), map_size, 1.0), 0.0).r;
+    let c = textureSampleLevel(field, field_sampler, fog_field_uv(xz + vec2<f32>(-spread, spread), map_size, 1.0), 0.0).r;
+    let d = textureSampleLevel(field, field_sampler, fog_field_uv(xz + vec2<f32>(spread, spread), map_size, 1.0), 0.0).r;
+    return 0.25 * (a + b + c + d);
 }
 
 fn fog_hash(p: vec2<f32>) -> f32 {
