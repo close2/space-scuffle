@@ -1297,3 +1297,14 @@ Records: B-251 fixed and B-246's status pointing here (`DESIGN.md` §4); the dra
 throughput figure of `DESIGN.md` §5 was restated (WP2's bars held, evidence §7). The review capture's brink poses
 needed the review child staged at legal points; that edit was made for the capture only and not committed (evidence
 §11). Amendment 3's WP4 (B-250): WP4a merged (`e6757e5e`); WP4b and WP4c are open, so this plan stays `Partly done`.
+
+**WP4b (branch `b250-wp4b`, base `5ddfd66b`): stopped on S-2.** The clip is built in its latent form (no
+`convex-bevels` section, no clearance caps, schema 72): every A3.6 test is green, the goldens and the sandbox reproduce
+unchanged (native release), and the `sim_map` mesh and route pins are re-pinned with reasons. The `enemy-press` seed
+311 harness world moves at tick 447 (`Solver`) and 500 (`Horizon`), before any body comes within its radius of a
+`T_V` (first at 463 and 698): the toe ends change the corner triangles, which fan across open maps, and TA* and the
+funnel read the triangulation. A partial-knowledge route in `locomotion.rs`'s property now falls back (B-267's class),
+and the map-corner exit test is refused, as designed. Deviations recorded: the endpoint test refuses the open `T_V`
+(not the closed half-plane: T-BT1's guard), node crossings are reported by `validate_resource_footprints`. The checksum
+step (next free schema; 73 is creep WP6's, so 74), the census, throughput and WP4c wait for the orchestrator's decision
+(evidence §12).

@@ -88,7 +88,7 @@ fn segment_segment(a: P, b: P, c: P, d: P) -> f64 {
 
 /// The walls of `map` as unit cell edges merged into runs, with known structures as blocked
 /// cells: an edge is a wall where exactly one side is usable, or both are and terrain does not
-/// connect them. The map border is a wall.
+/// connect them. The map border is a wall, and so is the toe of every convex bevel.
 #[must_use]
 pub fn walls_of(map: &GameMap) -> Vec<(P, P)> {
     let (w, h) = (map.width() as i64, map.height() as i64);
@@ -136,6 +136,20 @@ pub fn walls_of(map: &GameMap) -> Vec<(P, P)> {
                     start = None;
                 }
                 _ => {}
+            }
+        }
+    }
+    // The toe of every convex bevel, from `B = C − (0, dy/2)` to `L = C − (dx/2, 0)` (plan
+    // `2026-12-02-diagonal-cliff-walkability` Amendment 3): the triangle beyond it is terrain no
+    // ground unit enters. The rule is `GameMap::convex_bevels`, which `convex_bevel_tests` holds
+    // equal to an independent statement of it; the oracle shares no mesh code.
+    for y in 0..map.height() {
+        for x in 0..map.width() {
+            for bevel in map.convex_bevels(x, y).bevels((x, y)) {
+                let (cx, cy) = bevel.corner();
+                let (cx, cy) = (cx as f64, cy as f64);
+                let (dx, dy) = (f64::from(bevel.dir.0), f64::from(bevel.dir.1));
+                runs.push(((cx, cy - dy / 2.0), (cx - dx / 2.0, cy)));
             }
         }
     }
