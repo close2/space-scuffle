@@ -1376,3 +1376,254 @@ fn the_bevel_fixture_builds_a_mesh() {
     );
     assert!(!map.convex_bevels(23, 9).contains((1, 1)));
 }
+
+// -------------------------------------------------------------------------------------------------
+// T-BM3 (Amendment 4, A4.2, Lemma L-6)
+// -------------------------------------------------------------------------------------------------
+
+/// One triangle of a recorded mesh: its vertices in the mesh's counter-clockwise order (lattice
+/// units), the kinds of the edges opposite them, and its label's variant.
+type RecordedTriangle = ([(i32, i32); 3], [String; 3], String);
+
+/// The triangles of one map's mesh, as recorded on the base commit (`main`, before the bevels).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CavityRecord {
+    map: String,
+    triangles: Vec<RecordedTriangle>,
+}
+
+/// The maps T-BM3 covers: the bevel fixture, both shipped maps, a 48 × 48 open map, and the
+/// 48 × 48 map of twelve seeded 5.0.14 contours of `sim_core`'s route-check property
+/// (`movement::locomotion::tests::partly_known_contours`, rebuilt here from the same seed).
+fn cavity_maps() -> Vec<(&'static str, GameMap)> {
+    let open = GameMap::new(48, 48, MapCell::default_ground(sim_map::CliffLevel(0)))
+        .expect("a 48 x 48 map");
+    let mut maps: Vec<(&'static str, GameMap)> = maps().into_iter().collect();
+    maps.push(("open_48", open));
+    maps.push(("property_contours_48", property_contours()));
+    maps
+}
+
+/// The 48 × 48 map of the route-check property of WP-K: twelve contour structures drawn from
+/// `ChaCha8Rng` seeded `0x0B_0263`, in the property's order and ranges.
+fn property_contours() -> GameMap {
+    use rand::{Rng, SeedableRng};
+    const CONTOURS: [(u8, u16, u16); 5] = [(5, 10, 6), (3, 6, 2), (3, 6, 3), (2, 4, 2), (2, 2, 1)];
+    let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0B_0263);
+    let mut map = GameMap::new(48, 48, MapCell::default_ground(sim_map::CliffLevel(0)))
+        .expect("a 48 x 48 map");
+    let mut placed = 0_u32;
+    for index in 0..12_u32 {
+        let (size, half, chamfer) = CONTOURS[rng.gen_range::<u32, _>(0..5) as usize];
+        let footprint = StructureFootprint {
+            width: size,
+            height: size,
+            shape: FootprintShape::Box {
+                half_width_q: half,
+                half_height_q: half,
+                chamfer_q: chamfer,
+            },
+        };
+        let cell = (
+            rng.gen_range::<u32, _>(2..40),
+            rng.gen_range::<u32, _>(2..40),
+        );
+        placed += u32::from(
+            map.place_structure(EntityId(9_400 + index), cell, footprint)
+                .is_ok(),
+        );
+    }
+    assert!(
+        placed >= 8,
+        "premise: the property's layout places {placed} structures"
+    );
+    map
+}
+
+/// The triangles of `mesh`, recorded.
+fn recorded_triangles(mesh: &NavMesh) -> Vec<RecordedTriangle> {
+    (0..mesh.triangle_count() as u32)
+        .map(|t| {
+            let v = mesh.triangle_vertices(t).map(|v| {
+                let p = mesh.vertex(v);
+                (p.x, p.y)
+            });
+            let kinds = mesh.edge_kinds(t).map(|k| format!("{k:?}"));
+            (v, kinds, kind_name(mesh.label(t).kind).to_owned())
+        })
+        .collect()
+}
+
+/// A lattice edge by its two ends, the smaller first.
+type LatticeEdge = ((i32, i32), (i32, i32));
+
+/// A triangle's vertex set, sorted: the key two meshes share a triangle by.
+fn triangle_key(t: &RecordedTriangle) -> [(i32, i32); 3] {
+    let mut v = t.0;
+    v.sort_unstable();
+    v
+}
+
+/// Orientation of `c` against the line `a → b`, exact: positive for a left turn.
+fn orient(a: (i32, i32), b: (i32, i32), c: (i32, i32)) -> i64 {
+    let (abx, aby) = (i64::from(b.0 - a.0), i64::from(b.1 - a.1));
+    let (acx, acy) = (i64::from(c.0 - a.0), i64::from(c.1 - a.1));
+    abx * acy - aby * acx
+}
+
+/// Whether `d` lies strictly inside the circumcircle of the counter-clockwise triangle `t`.
+fn in_circumcircle(t: [(i32, i32); 3], d: (i32, i32)) -> bool {
+    let row = |p: (i32, i32)| {
+        let (dx, dy) = (i128::from(p.0 - d.0), i128::from(p.1 - d.1));
+        (dx, dy, dx * dx + dy * dy)
+    };
+    let ((ax, ay, aa), (bx, by, bb), (cx, cy, cc)) = (row(t[0]), row(t[1]), row(t[2]));
+    aa * (bx * cy - by * cx) - bb * (ax * cy - ay * cx) + cc * (ax * by - ay * bx) > 0
+}
+
+/// Whether `p` lies in the closed counter-clockwise triangle `t`.
+fn in_closed_triangle(t: [(i32, i32); 3], p: (i32, i32)) -> bool {
+    (0..3).all(|k| orient(t[k], t[(k + 1) % 3], p) >= 0)
+}
+
+/// Whether the open segment `a → b` meets the open interior of the counter-clockwise triangle `t`:
+/// no edge line of `t` has both ends on its outer closed side, and the segment's line does not
+/// have all three vertices on one closed side.
+fn segment_crosses_triangle(t: [(i32, i32); 3], a: (i32, i32), b: (i32, i32)) -> bool {
+    let separated_by_edge = (0..3)
+        .any(|k| orient(t[k], t[(k + 1) % 3], a) <= 0 && orient(t[k], t[(k + 1) % 3], b) <= 0);
+    let sides = t.map(|v| orient(a, b, v));
+    let separated_by_segment = sides.iter().all(|&s| s >= 0) || sides.iter().all(|&s| s <= 0);
+    !separated_by_edge && !separated_by_segment
+}
+
+/// Twice the area of a counter-clockwise triangle, in squared lattice units.
+fn twice_area(t: [(i32, i32); 3]) -> i64 {
+    orient(t[0], t[1], t[2])
+}
+
+/// The set `R` of Lemma L-6 on the recorded mesh `m`: the triangles in the constrained cavity of
+/// some toe end (reached from a triangle whose closure holds the point across `Free` edges only,
+/// each with the point strictly inside its circumcircle), and the triangles some toe crosses.
+fn cavity_set(m: &[RecordedTriangle], bevels: &[ConvexBevel]) -> BTreeSet<usize> {
+    // Adjacency by shared edge.
+    let mut by_edge: BTreeMap<LatticeEdge, Vec<(usize, usize)>> = BTreeMap::new();
+    for (i, t) in m.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (t.0[(k + 1) % 3], t.0[(k + 2) % 3]);
+            by_edge
+                .entry((a.min(b), a.max(b)))
+                .or_default()
+                .push((i, k));
+        }
+    }
+    let neighbour = |i: usize, k: usize| {
+        let t = &m[i].0;
+        let (a, b) = (t[(k + 1) % 3], t[(k + 2) % 3]);
+        by_edge[&(a.min(b), a.max(b))]
+            .iter()
+            .find(|&&(j, _)| j != i)
+            .map(|&(j, _)| j)
+    };
+    let mut set = BTreeSet::new();
+    for bevel in bevels {
+        let (cx, cy) = bevel.corner();
+        let (cx, cy) = (4 * cx as i32, 4 * cy as i32);
+        let (dx, dy) = (i32::from(bevel.dir.0), i32::from(bevel.dir.1));
+        let (b, l) = ((cx, cy - 2 * dy), (cx - 2 * dx, cy));
+        for p in [b, l] {
+            let mut stack: Vec<usize> = (0..m.len())
+                .filter(|&i| in_closed_triangle(m[i].0, p))
+                .collect();
+            let mut seen: BTreeSet<usize> = stack.iter().copied().collect();
+            while let Some(i) = stack.pop() {
+                set.insert(i);
+                for k in 0..3 {
+                    if m[i].1[k] != "Free" {
+                        continue;
+                    }
+                    if let Some(j) = neighbour(i, k) {
+                        if !seen.contains(&j) && in_circumcircle(m[j].0, p) {
+                            seen.insert(j);
+                            stack.push(j);
+                        }
+                    }
+                }
+            }
+        }
+        for (i, t) in m.iter().enumerate() {
+            if segment_crosses_triangle(t.0, b, l) {
+                set.insert(i);
+            }
+        }
+    }
+    set
+}
+
+/// T-BM3 (guard, A4.2 Lemma L-6): on every map it covers, the bevels change only their cavities.
+/// Every triangle of `main`'s mesh outside `R` is a triangle of the bevelled mesh with the same
+/// label, and the bevelled mesh's other triangles cover exactly `R`'s area.
+#[test]
+fn the_bevels_change_only_their_cavities() {
+    let current: Vec<CavityRecord> = cavity_maps()
+        .into_iter()
+        .map(|(name, map)| CavityRecord {
+            map: name.to_owned(),
+            triangles: recorded_triangles(&NavMesh::build(&map).expect("the map builds a mesh")),
+        })
+        .collect();
+    if recording() {
+        compare_or_record("convex_bevel_cavities.ron", &current);
+        return;
+    }
+    let recorded: Vec<CavityRecord> = load_record("convex_bevel_cavities.ron");
+    let mut failures = Vec::new();
+    for ((name, map), (main, now)) in cavity_maps().into_iter().zip(recorded.iter().zip(&current)) {
+        assert_eq!(main.map, name, "the record's maps in order");
+        let bevels = independent_bevels(&map);
+        let r = cavity_set(&main.triangles, &bevels);
+        let now_keys: BTreeMap<[(i32, i32); 3], &RecordedTriangle> =
+            now.triangles.iter().map(|t| (triangle_key(t), t)).collect();
+        let mut kept = BTreeSet::new();
+        for (i, t) in main.triangles.iter().enumerate() {
+            if r.contains(&i) {
+                continue;
+            }
+            match now_keys.get(&triangle_key(t)) {
+                Some(n) if n.2 == t.2 => {
+                    kept.insert(triangle_key(t));
+                }
+                Some(n) => failures.push(format!(
+                    "{name}: triangle {:?} outside R relabelled {} -> {}",
+                    t.0, t.2, n.2
+                )),
+                None => failures.push(format!("{name}: triangle {:?} outside R is gone", t.0)),
+            }
+        }
+        let r_area: i64 = r.iter().map(|&i| twice_area(main.triangles[i].0)).sum();
+        let new_area: i64 = now
+            .triangles
+            .iter()
+            .filter(|t| !kept.contains(&triangle_key(t)))
+            .map(|t| twice_area(t.0))
+            .sum();
+        if r_area != new_area {
+            failures.push(format!(
+                "{name}: the re-triangulated area {new_area} is not R's {r_area} (twice, lattice)"
+            ));
+        }
+        println!(
+            "{name}: {} bevels, |R| = {} of {} triangles, {} triangles after",
+            bevels.len(),
+            r.len(),
+            main.triangles.len(),
+            now.triangles.len()
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failures, e.g.:\n{}",
+        failures.len(),
+        sample(&failures, 12)
+    );
+}

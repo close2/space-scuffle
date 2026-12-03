@@ -38,6 +38,13 @@
 //! - No two constraints cross: a diagonal unit edge crosses no lattice line inside, axis-aligned
 //!   unit edges meet only at lattice points, and a lattice point where edges branch, turn or
 //!   change kind is a vertex. `NavMeshError::ConstraintRecovery` guards the rule.
+//! - **Cavity locality** (Lemma L-6, plan `2026-12-02-diagonal-cliff-walkability` Amendment 4):
+//!   [`NavMesh::build`] inserts every vertex before any constraint, and the toe ends of the convex
+//!   bevels after every other vertex. Let `R` be the triangles of the mesh built without bevels
+//!   that lie in the cavity of some toe end or are crossed by some toe. Every other triangle is a
+//!   triangle of the mesh with bevels, with the same vertices and label; the bevels
+//!   re-triangulate exactly the region `R` covers. On an open map `R` holds the corner's fan,
+//!   which can reach across the map (Lemma L-5: no conforming mesh keeps it).
 //! - The mesh is a pure function of the map's cells and structures: insertion order of
 //!   structures cannot matter, and removing a structure restores the terrain mesh exactly (its
 //!   cells' flags are restored). A structure whose shape is the full box of its cells cuts
@@ -697,13 +704,12 @@ impl ConstraintGraph<'_> {
     /// the quarter points of every closed footprint rectangle that are; then, in row-major order,
     /// the ends of every convex bevel's toe not among them (edge midpoints, plan
     /// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-3′ item 3).
-    // PERFORMANCE RATIONALE:
-    // Why: The lattice has many cocircular point sets, so the Delaunay triangulation breaks ties
-    // by insertion order; every map has toe ends at its corners, and inserting them among the
-    // other vertices changed tie-breaks across the whole map and routes far from any bevel.
-    // What: The toe ends are inserted after every other vertex, so the triangulation of the rest
-    // is built exactly as without bevels and each toe end changes only its own cavity.
-    // Trade-off: Two sorted runs instead of one, and an order the reader must know about.
+    //
+    // The order is for determinism and locality (Lemma L-6 of plan
+    // `2026-12-02-diagonal-cliff-walkability` Amendment 4, module Invariants): the lattice has
+    // many cocircular point sets, so the triangulation breaks ties by insertion order. With the
+    // toe ends last, the mesh up to them is the mesh without bevels, and each toe end and each
+    // toe changes only its own cavity and the triangles it crosses.
     fn vertices(&self, map: &GameMap) -> Vec<LatticePoint> {
         let mut vertices = self.corner_and_footprint_vertices(map);
         let mut toe_ends: Vec<(i32, i32)> = self
