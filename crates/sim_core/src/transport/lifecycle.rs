@@ -78,6 +78,16 @@ impl SimWorld {
                         // Every member removed here dies, so its death spawn is queued first
                         // (plan `2026-12-01-death-spawns-and-hangar-commands` D-3).
                         self.queue_death_spawn(id);
+                        // A member killed by this tick's damage is gone before the snapshot
+                        // lists the tick's struck entities, so it is noted here (plan
+                        // `2026-12-02-small-fixes-round` N-3).
+                        if self
+                            .entities
+                            .get(&id)
+                            .is_some_and(|member| member.ticks_since_last_damage == 0)
+                        {
+                            self.presentation.record_struck_reaped(id);
+                        }
                         // Exclusive access preserves every prepared member until commit.
                         self.entities.remove(&id);
                     }

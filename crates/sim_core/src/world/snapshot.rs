@@ -5,7 +5,8 @@
 //! one bubble per entity not carried in a transport (a gatherer inside a structure is published
 //! with `housed` set, so its client keeps one render entity through every gas trip; plan
 //! `2026-11-24-hidden-harvesters` D-9), the catalog statuses each such bubble
-//! bears, the effect engine's areas, links and spell missiles, and the tick's visual events,
+//! bears, the entities damaged on the tick (`struck`, including those reaped on it), the effect
+//! engine's areas, links and spell missiles, and the tick's visual events,
 //! including a `SpellImpact` per spell missile that landed during the tick. A bubble's attack
 //! cycle (`AttackSwing`) is derived from the weapon state machine through the same weapon
 //! resolution combat uses, with no state of its own; its concealment, stance, status and
@@ -21,8 +22,10 @@
 //!
 //! # Invariants
 //! - Writing a snapshot changes no authoritative state and no checksum; it only drains
-//!   `pending_events`, the tick's barrier hits and the tick's spell-missile landings.
-//! - Bubbles are ordered by entity ID, statuses by `(entity, status)`, areas by persistent id.
+//!   `pending_events`, the tick's barrier hits, the tick's spell-missile landings and the
+//!   entities reaped on their damage tick.
+//! - Bubbles are ordered by entity ID, statuses by `(entity, status)`, areas by persistent id,
+//!   and the struck list by entity ID, each entity once.
 //! - A spell impact follows the tick's other events, in the order the impacts ran.
 
 use super::presentation::{self, SnapshotPose};
@@ -72,6 +75,7 @@ impl SimWorld {
         output.bubbles.clear();
         output.bubbles.reserve(self.entities.len());
         output.statuses.clear();
+        output.struck.clear();
         output.combat_events.clear();
         output.tick = Tick(self.current_tick);
         output.checksum = self.last_checksum;
@@ -82,6 +86,9 @@ impl SimWorld {
 
         self.presentation.settle_barrier_hits();
         for entity in self.entities.values() {
+            if entity.ticks_since_last_damage == 0 {
+                output.struck.push(entity.id);
+            }
             if entity.is_loaded_in_transport() {
                 continue;
             }
@@ -95,6 +102,7 @@ impl SimWorld {
             output.bubbles.push(bubble);
         }
         self.presentation.clear_barrier_hits();
+        self.merge_struck_reaped(&mut output.struck);
 
         output.combat_events.append(&mut self.pending_events);
         for landed in self.presentation.drain_spell_impacts() {
@@ -108,6 +116,18 @@ impl SimWorld {
                 owner: landed.owner,
                 source: landed.source,
             });
+        }
+    }
+
+    /// Adds the entities reaped on their damage tick to `struck`, the living struck entities in
+    /// id order, and keeps the list sorted and each entity once (plan
+    /// `2026-12-02-small-fixes-round` N-3).
+    fn merge_struck_reaped(&mut self, struck: &mut Vec<EntityId>) {
+        let before = struck.len();
+        struck.extend(self.presentation.drain_struck_reaped());
+        if struck.len() > before {
+            struck.sort_unstable();
+            struck.dedup();
         }
     }
 

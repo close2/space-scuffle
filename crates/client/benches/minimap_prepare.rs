@@ -216,6 +216,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         selected: &[],
         snapshots: fog.attack_snapshots(),
         rallies: &[],
+        order_paths: &[],
         alerts: None,
         tick: 0,
     };

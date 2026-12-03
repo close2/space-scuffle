@@ -424,6 +424,15 @@ pub struct RenderSnapshot {
     /// frames without statuses keep their bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statuses: Vec<StatusView>,
+    /// The entities whose shields or life took damage on this tick, of any owner, sorted by id
+    /// and each listed once (plan `2026-12-02-small-fixes-round` N-3, B-248).
+    /// It includes an entity killed and reaped on the tick of that damage, which is then absent
+    /// from `bubbles`. The client raises "under attack" alerts from it on the presented tick the
+    /// damage landed, as 5.0.14 alerts on damage (`core` AlertData:22–35). Presentation only and
+    /// unhashed; empty when nothing was damaged, and then left out of the serialized frame, so
+    /// frames without damage keep their bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub struck: Vec<EntityId>,
 }
 
 impl RenderSnapshot {

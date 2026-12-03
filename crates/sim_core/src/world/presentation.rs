@@ -6,8 +6,9 @@
 //! its concealment, stance, status flags and barrier fraction, and the [`EffectSource`] of a
 //! weapon it fires. Also owns [`PresentationWorkspace`], the provenance the tick records for
 //! events that outlive their cause: the source of each projectile in flight, which barriers
-//! absorbed damage this tick, and where spell missiles landed this tick (plan
-//! `2026-11-17-effect-snapshot-identity` D-6). It also holds each player's attack snapshots:
+//! absorbed damage this tick, where spell missiles landed this tick (plan
+//! `2026-11-17-effect-snapshot-identity` D-6), and which entities were reaped on the tick they
+//! took damage (plan `2026-12-02-small-fixes-round` N-3). It also holds each player's attack snapshots:
 //! the attackers that struck that player's units from where it did not see them, each in the pose
 //! of its last such strike (plan `2026-11-24-attacker-snapshot` D-1, D-4), and each player's
 //! remembered structures: every structure of another player it was shown, as it last saw it
@@ -28,8 +29,8 @@
 //! - Presentation only: nothing here is hashed, consumes randomness or is read by a tick
 //!   decision, so recording or dropping it cannot move a checksum (plan D-1).
 //! - The workspace holds one entry per live projectile it was told about; entries leave
-//!   with their projectile. Spell-missile landings are held in fixed point and only until the
-//!   next snapshot, which `step_into` writes every tick.
+//!   with their projectile. Spell-missile landings and struck reaped entities are held (in
+//!   fixed point) only until the next snapshot, which `step_into` writes every tick.
 //! - Its buffers keep their capacity, so a warmed workspace allocates nothing in steady state.
 //! - Attack snapshots are sorted by `(viewer, attacker)`, at most one per pair, and in fixed
 //!   point. They last across ticks, but they are presentation like the rest: no tick decision
@@ -133,6 +134,10 @@ pub(crate) struct PresentationWorkspace {
     barrier_hits: Vec<EntityId>,
     /// Spell missiles that landed since the last snapshot, in the order their impacts ran.
     spell_impacts: Vec<SpellImpactRecord>,
+    /// Entities reaped since the last snapshot on the tick they took damage, in reap order
+    /// (plan `2026-12-02-small-fixes-round` N-3): they are no longer in the entity map when the
+    /// snapshot lists the tick's struck entities, so a one-hit kill still raises its alert.
+    struck_reaped: Vec<EntityId>,
     // PERFORMANCE RATIONALE:
     // Why: Every `Snapshot` strike on an unseen attacker records or refreshes an entry, every
     // tick prunes the list, and every view reads one player's entries in attacker order; none of
@@ -199,6 +204,17 @@ impl PresentationWorkspace {
     /// capacity.
     pub(crate) fn drain_spell_impacts(&mut self) -> std::vec::Drain<'_, SpellImpactRecord> {
         self.spell_impacts.drain(..)
+    }
+
+    /// Notes that `entity`, reaped on this tick, took damage on it.
+    pub(crate) fn record_struck_reaped(&mut self, entity: EntityId) {
+        self.struck_reaped.push(entity);
+    }
+
+    /// Removes and yields the entities reaped on their damage tick since the last snapshot,
+    /// keeping the buffer's capacity.
+    pub(crate) fn drain_struck_reaped(&mut self) -> std::vec::Drain<'_, EntityId> {
+        self.struck_reaped.drain(..)
     }
 
     /// Records `record`, replacing the entry of the same viewer and attacker if there is one: a

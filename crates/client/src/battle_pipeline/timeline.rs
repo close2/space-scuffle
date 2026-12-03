@@ -1,13 +1,18 @@
 //! Retains adjacent immutable snapshots and their ordered combat evidence. Spatial
 //! presentation advances every frame; discrete membership and events advance only
 //! at the corresponding displayed tick. Pause/tab return hold the exact current pose.
+//!
+//! Besides the visual events it queues each tick's struck entities (`RenderSnapshot::struck`,
+//! plan `2026-12-02-small-fixes-round` N-3, B-248), each with the struck bubble's owner and
+//! position, so the minimap raises its "under attack" alerts on the presented tick the damage
+//! landed, as 5.0.14 alerts on damage, not on the strike's visual event.
 
 use std::collections::VecDeque;
 
 use bevy::prelude::Resource;
 use sim_types::{
-    AreaView, BubbleRenderInstance, CombatEventVisual, LinkView, RenderSnapshot, SpellMissileView,
-    StatusView, Tick,
+    AreaView, BubbleRenderInstance, CombatEventVisual, EntityId, LinkView, PlayerId,
+    RenderSnapshot, SpellMissileView, StatusView, Tick,
 };
 
 use super::commands::SessionGeneration;
@@ -23,6 +28,28 @@ pub struct PresentedCombatEvent {
     pub within_tick_sequence: usize,
     /// Immutable original event positions, unaffected by later entity reuse.
     pub event: CombatEventVisual,
+}
+
+/// One entity whose shields or life took damage on a tick (`RenderSnapshot::struck`), with
+/// what its bubble showed when the tick was staged (plan `2026-12-02-small-fixes-round` N-3).
+///
+/// The owner, position and kind are read when the tick is staged, from that tick's bubbles or,
+/// for an entity reaped on its damage tick (which that tick no longer publishes), from the
+/// previous tick's, so a unit killed by its first hit still raises an alert where it stood.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PresentedStrike {
+    /// Successful session commit that produced the damage.
+    pub generation: SessionGeneration,
+    /// Fully executed simulation tick on which the damage landed.
+    pub tick: Tick,
+    /// The damaged entity.
+    pub entity: EntityId,
+    /// Its owner.
+    pub owner: PlayerId,
+    /// Its map position, world units.
+    pub at: [f32; 2],
+    /// Whether it is a structure (its shape has a footprint).
+    pub structure: bool,
 }
 
 /// Explicit misuse or unrepresentable timeline identity; no silent default pose.
@@ -85,6 +112,10 @@ pub struct BattleFrameState {
     presented_fraction: f32,
     hold_current: bool,
     pending_events: VecDeque<PresentedCombatEvent>,
+    /// Struck entities awaiting their displayed tick, in tick and entity order. Bounded: staging
+    /// drops the entries of ticks already presented, so with no reader it holds only the ticks
+    /// not yet presented.
+    pending_struck: VecDeque<PresentedStrike>,
 }
 
 impl BattleFrameState {
@@ -114,6 +145,7 @@ impl BattleFrameState {
         self.current.checksum = 0;
         self.hold_current = true;
         self.pending_events.clear();
+        self.pending_struck.clear();
         Ok(&mut self.current)
     }
 
@@ -201,7 +233,50 @@ impl BattleFrameState {
                 event,
             });
         }
+        self.stage_struck(generation);
         Ok(())
+    }
+
+    /// Queues the current tick's struck entities with their bubbles' owner and position: this
+    /// tick's bubble, or the previous tick's for an entity reaped on its damage tick. An entity
+    /// in neither was never presented and is skipped.
+    // PERFORMANCE RATIONALE:
+    // Why: A fight strikes many entities on every tick, and staging must not allocate or scan.
+    // What: Both frames' bubbles are sorted by entity, so each struck entity is two binary
+    // searches at most; the queue keeps its capacity.
+    // Trade-off: O(S log N) per tick for S struck entities, instead of a merge walk that would
+    // need a second cursor through the previous frame.
+    fn stage_struck(&mut self, generation: SessionGeneration) {
+        // Entries whose tick was already presented were offered on that frame; a profile without
+        // a reader (the sandbox has no minimap) or a frame that skipped presentation leaves them,
+        // so they are dropped here and the queue holds only ticks not yet presented.
+        if self.presented_valid {
+            let shown = self.presented.tick;
+            while self
+                .pending_struck
+                .front()
+                .is_some_and(|strike| strike.tick <= shown)
+            {
+                self.pending_struck.pop_front();
+            }
+        }
+        let tick = self.current.tick;
+        let previous = self.previous_valid.then_some(&self.previous.bubbles);
+        for &entity in &self.current.struck {
+            let Some(bubble) = bubble_of(&self.current.bubbles, entity)
+                .or_else(|| previous.and_then(|bubbles| bubble_of(bubbles, entity)))
+            else {
+                continue;
+            };
+            self.pending_struck.push_back(PresentedStrike {
+                generation,
+                tick,
+                entity,
+                owner: bubble.owner,
+                at: [bubble.world_pos[0], bubble.world_pos[1]],
+                structure: bubble.shape.footprint().is_some(),
+            });
+        }
     }
 
     /// Snaps paused/suspended presentation to current and prevents resume rewind.
@@ -360,12 +435,27 @@ impl BattleFrameState {
         }
     }
 
+    /// Removes the next struck entity whose damage tick is displayed, in tick order (plan
+    /// `2026-12-02-small-fixes-round` N-3), as [`Self::pop_presented_event`] does for events.
+    pub fn pop_presented_struck(&mut self) -> Option<PresentedStrike> {
+        if self.presented_valid
+            && self
+                .pending_struck
+                .front()
+                .is_some_and(|strike| strike.tick <= self.presented.tick)
+        {
+            self.pending_struck.pop_front()
+        } else {
+            None
+        }
+    }
+
     /// The buffers rebuilt on every frame, as `(name, address, capacity in elements)`.
     ///
-    /// `previous` and `current` trade places on each tick by design, so only the presented pose
-    /// and the event queue are listed. A `VecDeque` exposes no buffer address, only a moving
-    /// front, so the queue reports address 0 and its capacity. Evidence for the steady-state
-    /// tests; not part of the timeline's interface.
+    /// `previous` and `current` trade places on each tick by design, so only the presented pose,
+    /// the event queue and the struck queue are listed. A `VecDeque` exposes no buffer address,
+    /// only a moving front, so each queue reports address 0 and its capacity. Evidence for the
+    /// steady-state tests; not part of the timeline's interface.
     #[doc(hidden)]
     pub fn retained_buffers(&self) -> impl Iterator<Item = (&'static str, usize, usize)> + '_ {
         [
@@ -380,6 +470,7 @@ impl BattleFrameState {
                 self.presented.combat_events.capacity(),
             ),
             ("frames.pending_events", 0, self.pending_events.capacity()),
+            ("frames.pending_struck", 0, self.pending_struck.capacity()),
         ]
         .into_iter()
     }
@@ -389,6 +480,14 @@ impl BattleFrameState {
     pub fn pending_event_count(&self) -> usize {
         self.pending_events.len()
     }
+}
+
+/// The bubble of `entity` in `bubbles`, which are sorted by entity.
+fn bubble_of(bubbles: &[BubbleRenderInstance], entity: EntityId) -> Option<&BubbleRenderInstance> {
+    bubbles
+        .binary_search_by_key(&entity, |bubble| bubble.entity_id)
+        .ok()
+        .and_then(|index| bubbles.get(index))
 }
 
 fn compatible(previous: &BubbleRenderInstance, current: &BubbleRenderInstance) -> bool {

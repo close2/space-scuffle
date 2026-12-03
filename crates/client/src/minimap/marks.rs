@@ -16,7 +16,9 @@
 //!    `snapshot_alpha`, for exactly as long as the view lists it (D-6, closes B-204);
 //! 6. **rally lines** of the selected own structures: from the structure through each slot's
 //!    waypoints in `(slot, index)` order, in `rally_color` (D-12);
-//! 7. **rings**: alert and player pings, which the shader animates from the presented tick (D-13).
+//! 7. **order paths** of the selected own units: from the unit through the place of each queued
+//!    order, coloured by the order's kind (plan `2026-12-02-small-fixes-round` N-4, B-249);
+//! 8. **rings**: alert and player pings, which the shader animates from the presented tick (D-13).
 //!
 //! One rule decides which units are listed, the world's own: [`presence_of`] must say
 //! [`Presence::Shown`] and the archetype must be selectable and order-targetable, the capability
@@ -47,7 +49,9 @@
 
 use sim_core::catalog::UnitCatalog;
 use sim_map::grid::ResourceNode;
-use sim_types::{AttackSnapshotView, BubbleRenderInstance, EntityId, PlayerId, RallyView};
+use sim_types::{
+    AttackSnapshotView, BubbleRenderInstance, EntityId, OrderPathView, PlayerId, RallyView,
+};
 
 use super::alerts::AlertLog;
 use super::layout::MinimapLayout;
@@ -111,6 +115,8 @@ pub struct MarkSources<'a> {
     pub snapshots: &'a [AttackSnapshotView],
     /// The viewer's rally waypoints, sorted by entity, then slot and index.
     pub rallies: &'a [RallyView],
+    /// The places of the viewer's units' queued orders, sorted by entity and index.
+    pub order_paths: &'a [OrderPathView],
     /// Alerts, pings and struck units; `None` draws none.
     pub alerts: Option<&'a AlertLog>,
     /// The presented tick.
@@ -140,6 +146,7 @@ pub fn build_marks(
     push_bubbles(sources, out, subjects, false);
     push_snapshots(sources, out, subjects);
     push_rallies(sources, out, subjects);
+    push_order_paths(sources, out, subjects);
     push_rings(sources, out, subjects);
 }
 
@@ -293,9 +300,57 @@ fn push_rallies(
                 from = origin;
                 slot = Some(rally.slot);
             }
-            out.push(segment(sources, from, rally.point));
+            out.push(segment(
+                sources,
+                from,
+                rally.point,
+                sources.style.rally.linear,
+                sources.style.rally_px,
+            ));
             subjects.push(MarkSubject::Other);
             from = rally.point;
+        }
+    }
+}
+
+// PERFORMANCE RATIONALE:
+// Why: Order paths are rebuilt with the marks on every presented tick.
+// What: The selection and the order paths are both sorted by entity, so one merge walk pairs
+// them, with a binary search into the sorted bubbles for each unit's position.
+// Trade-off: O(selected + paths + selected units × log bubbles) per rebuild instead of a map,
+// which would allocate.
+/// Pushes the order paths of the selected own units (plan `2026-12-02-small-fixes-round` N-4):
+/// from the unit's presented position to its first order's place, then place to place, each leg
+/// in the colour of the order it leads into.
+fn push_order_paths(
+    sources: &MarkSources<'_>,
+    out: &mut Vec<MinimapMark>,
+    subjects: &mut Vec<MarkSubject>,
+) {
+    let mut paths = sources.order_paths;
+    for id in sources.selected {
+        let start = paths.partition_point(|path| path.entity < *id);
+        paths = &paths[start..];
+        let end = paths.partition_point(|path| path.entity == *id);
+        let (own, rest) = paths.split_at(end);
+        paths = rest;
+        let Some(mut from) = bubble_at(sources.bubbles, *id)
+            .filter(|bubble| Some(bubble.owner) == sources.viewer)
+            .map(|bubble| [bubble.world_pos[0], bubble.world_pos[1]])
+        else {
+            continue;
+        };
+        for path in own {
+            let color = sources.style.order_paths.of(path.kind).linear;
+            out.push(segment(
+                sources,
+                from,
+                path.point,
+                color,
+                sources.style.order_path_px,
+            ));
+            subjects.push(MarkSubject::Other);
+            from = path.point;
         }
     }
 }
@@ -338,8 +393,14 @@ fn push_rings(
     }
 }
 
-/// A rally line from map point `from` to `to`, in `rally_color`.
-fn segment(sources: &MarkSources<'_>, from: [f32; 2], to: [f32; 2]) -> MinimapMark {
+/// A line from map point `from` to `to` in linear `color`, `stroke` pixels wide.
+fn segment(
+    sources: &MarkSources<'_>,
+    from: [f32; 2],
+    to: [f32; 2],
+    color: [f32; 4],
+    stroke: f32,
+) -> MinimapMark {
     let layout = sources.layout;
     MinimapMark {
         a: layout
@@ -348,10 +409,10 @@ fn segment(sources: &MarkSources<'_>, from: [f32; 2], to: [f32; 2]) -> MinimapMa
         b: layout
             .to_minimap(bevy::math::Vec2::from_array(to))
             .to_array(),
-        color: sources.style.rally.linear,
+        color,
         kind: MARK_SEGMENT,
         start_tick: 0,
-        stroke: sources.style.rally_px,
+        stroke,
         extra: 0.0,
     }
 }
