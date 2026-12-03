@@ -213,7 +213,10 @@ use std::collections::BTreeMap;
 /// rule's delay, its accumulator counting towards the delay); and the `UnitOrder` tag 24,
 /// `SetCreepGeneration`, and its `bool` (plan `2026-12-02-creep` WP6). The number is provisional,
 /// the next free at merge (72 is the slowing plan's, on `main`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 73;
+/// Schema 75 adds each entity's spent charges, `Entity::ability_uses` (four `u8`), after
+/// `generating_creep` (plan `2026-12-02-creep` WP-T, D-10: the Creep Tumor's one spawn). The
+/// number is provisional, the next free at merge (74 is held by branch `b250-wp4b`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 75;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

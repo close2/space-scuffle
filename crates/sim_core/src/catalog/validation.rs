@@ -948,13 +948,15 @@ impl UnitArchetypeDef {
 }
 
 /// Checks the mode-toggle rule of [`UnitArchetypeDef::validate_mode_abilities`] for one ability
-/// at `field` of `definition`, whose archetype holds `modes`.
+/// at `field` of `definition`, whose archetype holds `modes`, and its usage
+/// ([`ability_usage`]).
 fn mode_ability(
     definition: &str,
     field: &str,
     ability: &AbilitySpec,
     modes: &[UnitModeSpecDef],
 ) -> SimResult<()> {
+    ability_usage(definition, field, ability, modes)?;
     if !matches!(ability.target_kind, AbilityTargetKind::ToggleMode) {
         return if ability.leave_name.is_some() {
             Err(invalid(
@@ -980,6 +982,18 @@ fn mode_ability(
             "must name a mode of the same archetype",
         ));
     }
+    if ability.usage.automatic {
+        // Entered once by the unit itself and never left: no command leaves it.
+        return if ability.leave_name.is_some() {
+            Err(invalid(
+                definition,
+                &format!("{field}.leave_name"),
+                "an automatic mode switch is never left, so it names no leave command",
+            ))
+        } else {
+            Ok(())
+        };
+    }
     if ability
         .leave_name
         .as_deref()
@@ -990,6 +1004,70 @@ fn mode_ability(
             &format!("{field}.leave_name"),
             "a ToggleMode ability must name its leave command",
         ));
+    }
+    Ok(())
+}
+
+/// Checks the usage of one ability at `field` of `definition`, whose archetype holds `modes`
+/// (plan `2026-12-02-creep` D-10): an automatic ability is a `ToggleMode` switch with no charge
+/// limit and no mode of its own (it is cast from the default stance); a charge limit is at
+/// least one use; `in_mode` names one of the archetype's modes; and a `PlaceStructure` effect
+/// aims at a point and names a structure (whether the slug names a structure row placed by an
+/// ability is checked against the complete catalog, `UnitCatalog::validate_production_references`).
+fn ability_usage(
+    definition: &str,
+    field: &str,
+    ability: &AbilitySpec,
+    modes: &[UnitModeSpecDef],
+) -> SimResult<()> {
+    let usage = &ability.usage;
+    if usage.automatic
+        && (!matches!(ability.target_kind, AbilityTargetKind::ToggleMode)
+            || usage.charges.is_some()
+            || usage.in_mode.is_some())
+    {
+        return Err(invalid(
+            definition,
+            &format!("{field}.usage.automatic"),
+            "only a ToggleMode ability without charges or a mode of its own is automatic",
+        ));
+    }
+    if usage.charges == Some(0) {
+        return Err(invalid(
+            definition,
+            &format!("{field}.usage.charges"),
+            "a charge limit allows at least one use",
+        ));
+    }
+    if let Some(mode) = &usage.in_mode {
+        if !modes.iter().any(|held| held.mode_name == *mode) {
+            return Err(invalid(
+                definition,
+                &format!("{field}.usage.in_mode"),
+                "must name a mode of the same archetype",
+            ));
+        }
+    }
+    if let AbilityEffectSpec::PlaceStructure(spec) = &ability.effect {
+        if !matches!(ability.target_kind, AbilityTargetKind::TargetPosition) {
+            return Err(invalid(
+                definition,
+                &format!("{field}.target_kind"),
+                "a PlaceStructure ability aims at a point",
+            ));
+        }
+        if spec.structure.trim().is_empty() {
+            return Err(invalid(
+                definition,
+                &format!("{field}.effect.structure"),
+                "must name a structure",
+            ));
+        }
+        distinct_flags(
+            definition,
+            &format!("{field}.effect.site_excludes"),
+            &spec.site_excludes,
+        )?;
     }
     Ok(())
 }
@@ -1879,7 +1957,52 @@ impl StructureArchetypeDef {
             }
         }
         distinct_flags(&self.slug, "placement_excludes", &self.placement_excludes)?;
-        self.validate_creep()
+        self.validate_creep()?;
+        self.validate_modes()?;
+        self.validate_placed_by_ability()
+    }
+
+    /// A structure's modes (plan `2026-12-02-creep` D-10) validate as a unit's and override no
+    /// weapon, mover, sight or collision class, which no structure rule reads; its abilities
+    /// follow the mode-toggle and usage rules of a unit's ([`mode_ability`]).
+    fn validate_modes(&self) -> SimResult<()> {
+        for mode in &self.modes {
+            mode.validate(&self.slug)?;
+            if mode.ground_weapon_override.is_some()
+                || mode.air_weapon_override.is_some()
+                || mode.mover_type_override.is_some()
+                || mode.sight_radius_override.is_some()
+                || mode.collision_class.is_some()
+            {
+                return Err(invalid(
+                    &self.slug,
+                    &format!("modes.{}", mode.mode_name),
+                    "a structure's mode overrides no weapon, mover, sight or collision class",
+                ));
+            }
+        }
+        for (index, ability) in self.abilities.iter().enumerate() {
+            mode_ability(
+                &self.slug,
+                &format!("abilities[{index}]"),
+                ability,
+                &self.modes,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A structure only an ability lays (plan `2026-12-02-creep` D-10) costs nothing: the
+    /// ability pays (the Queen's 25 energy), and 5.0.14's Creep Tumor has no `CostResource`.
+    fn validate_placed_by_ability(&self) -> SimResult<()> {
+        if self.placed_by_ability && (self.mineral_cost != 0 || self.gas_cost != 0) {
+            return Err(invalid(
+                &self.slug,
+                "placed_by_ability",
+                "a structure only an ability lays costs no minerals or gas",
+            ));
+        }
+        Ok(())
     }
 
     /// The creep fields (plan `2026-12-02-creep` D-2, D-6, D-9): required flags distinct, none
@@ -2163,6 +2286,7 @@ mod tests {
                 single_caster: true,
                 target_filter: None,
                 origin: None,
+                usage: Default::default(),
             };
             for capability_list in [false, true] {
                 let mut file: CatalogFile = ron::from_str(units)?;

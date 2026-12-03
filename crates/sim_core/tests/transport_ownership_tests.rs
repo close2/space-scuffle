@@ -128,6 +128,7 @@ fn ability(effect: AbilityEffectSpec) -> AbilitySpec {
         single_caster: true,
         target_filter: None,
         origin: None,
+        usage: Default::default(),
     }
 }
 fn command(actor: EntityId, order: UnitOrder) -> PlayerCommand {

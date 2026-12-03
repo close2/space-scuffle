@@ -459,6 +459,7 @@ fn author_blink(world: &mut SimWorld, kind: UnitTypeId) -> TestResult {
         single_caster: true,
         target_filter: None,
         origin: None,
+        usage: Default::default(),
     }];
     Ok(())
 }

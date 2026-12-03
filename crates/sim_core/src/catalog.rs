@@ -333,6 +333,12 @@ pub struct UnitArchetype {
     /// bodies only; a structure has 1.
     #[serde(default = "creep_speed_default")]
     pub creep_speed_multiplier: SimScalar,
+    /// Whether only an ability lays this structure (5.0.14 `CAbilBuild` with `PeonMaintained 0`
+    /// on a unit that is no worker: the Creep Tumor; plan `2026-12-02-creep` D-10). No worker
+    /// raises it ([`Self::can_raise`]), and its foundation raises itself, one worked tick every
+    /// tick, with no builder. `false` for every other archetype. Catalog data, not hashed.
+    #[serde(default)]
+    pub placed_by_ability: bool,
     /// The default stance's orders when authored (plan `2026-11-24-attack-orders` D-1): the
     /// archetype's `default_stance_orders` in `units.ron`, for a unit whose 5.0.14 unit type
     /// breaks the derived rule of [`Self::stance_orders`] (the unburrowed Lurker carries
@@ -405,6 +411,7 @@ impl UnitArchetype {
         self.capabilities.can_construct
             && self.faction == structure.faction
             && matches!(structure.shape, ShapeKind::BuildingDome { .. })
+            && !structure.placed_by_ability
     }
 
     /// The radius this archetype's bubble is drawn at, in world units (plan
@@ -1094,7 +1101,38 @@ impl UnitCatalog {
         self.validate_impact_spawns()?;
         self.validate_strafes()?;
         self.validate_bounces()?;
-        self.validate_death_spawns()
+        self.validate_death_spawns()?;
+        self.validate_placed_structures()
+    }
+
+    /// Checks every `PlaceStructure` ability against the complete catalog (plan
+    /// `2026-12-02-creep` D-10): its slug names a structure row of the caster's faction that only
+    /// an ability lays (`placed_by_ability`).
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] at `abilities[i].effect.structure` of the caster.
+    fn validate_placed_structures(&self) -> SimResult<()> {
+        for archetype in self.archetypes() {
+            for (index, ability) in archetype.abilities.iter().enumerate() {
+                let sim_types::AbilityEffectSpec::PlaceStructure(spec) = &ability.effect else {
+                    continue;
+                };
+                let placed = self.get_by_slug(&spec.structure).filter(|target| {
+                    target.placed_by_ability
+                        && target.faction == archetype.faction
+                        && matches!(target.shape, ShapeKind::BuildingDome { .. })
+                });
+                if placed.is_none() {
+                    return Err(SimCoreError::CatalogInvalidValue {
+                        definition: archetype.slug.clone(),
+                        field: format!("abilities[{index}].effect.structure"),
+                        reason: "must name a structure of the caster's faction that only an \
+                                 ability lays (placed_by_ability)",
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Checks that every unit a rally slot of `archetype` excludes (plan `2026-11-25-rallies`
@@ -1556,7 +1594,7 @@ impl HangarSpecDef {
     clippy::struct_excessive_bools,
     reason = "mirrors `UnitModeSpec`'s independent stance facts as authored in RON"
 )]
-struct UnitModeSpecDef {
+pub(crate) struct UnitModeSpecDef {
     mode_name: String,
     #[serde(default)]
     cast_ticks: u16,
@@ -2731,6 +2769,7 @@ impl UnitArchetypeDef {
             placement_excludes: PlacementFlags::empty(),
             placement_requires: PlacementFlags::empty(),
             creep_speed_multiplier: self.creep_speed_multiplier,
+            placed_by_ability: false,
             default_stance_orders: self.default_stance_orders,
             collision_class,
             selectable: self.selectable,
@@ -2935,6 +2974,15 @@ struct StructureArchetypeDef {
     /// Active tactical abilities.
     #[serde(default)]
     pub abilities: Vec<AbilitySpec>,
+    /// The structure's modes (plan `2026-12-02-creep` D-10: the Creep Tumor's burrow), authored
+    /// as a unit's; empty when omitted. A structure's mode carries no weapon, mover, sight or
+    /// collision class override.
+    #[serde(default)]
+    pub(crate) modes: Vec<UnitModeSpecDef>,
+    /// Whether only an ability lays this structure and its foundation raises itself (see
+    /// [`UnitArchetype::placed_by_ability`]); `false` when omitted.
+    #[serde(default)]
+    pub placed_by_ability: bool,
     /// The units the structure leaves when it dies (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-1); `None` when omitted.
     #[serde(default)]
@@ -2980,6 +3028,7 @@ impl StructureArchetypeDef {
     fn capabilities(
         &self,
         unit_ids: &BTreeMap<String, UnitTypeId>,
+        modes: &[UnitModeSpec],
     ) -> SimResult<ArchetypeCapabilities> {
         let death_spawn = self
             .death_spawn
@@ -3002,7 +3051,7 @@ impl StructureArchetypeDef {
             can_construct: false,
             transport_capacity: 0,
             abilities: self.abilities.clone(),
-            modes: Vec::new(),
+            modes: modes.to_vec(),
             hangar: None,
             strike_magazine: None,
             death_spawn,
@@ -3015,13 +3064,26 @@ impl StructureArchetypeDef {
     /// Converts a structure definition into a unified [`UnitArchetype`], resolving its faction
     /// and weapon classes against `factions` and its death spawn's unit against `unit_ids`.
     pub fn into_archetype(
-        self,
+        mut self,
         factions: &FactionCatalog,
         unit_ids: &BTreeMap<String, UnitTypeId>,
     ) -> SimResult<UnitArchetype> {
         // Exact: validation admits only multiples of 1/16 (plan `2026-11-18-structure-radius` D-2).
         let radius = SimScalar::from_num(self.radius);
-        let capabilities = self.capabilities(unit_ids)?;
+        // A structure's modes (plan `2026-12-02-creep` D-10: the tumor's burrow) resolve as a
+        // unit's; no structure authors a collision class, so the table is empty.
+        let modes = std::mem::take(&mut self.modes)
+            .into_iter()
+            .map(|mode| {
+                mode.into_mode_spec(
+                    factions,
+                    &CollisionClassTable::default(),
+                    &self.slug,
+                    unit_ids,
+                )
+            })
+            .collect::<SimResult<Vec<_>>>()?;
+        let capabilities = self.capabilities(unit_ids, &modes)?;
         // No rule reads a structure's terrain radius (units meet its shape, B-131, B-134, and it
         // never moves). The shape's smaller half-extent keeps `motion_entry`'s map-edge domain
         // check true for a footprint flush with the border (it is at most half the footprint's
@@ -3116,12 +3178,13 @@ impl StructureArchetypeDef {
             rally: self.rally,
             researches_upgrades: self.researches_upgrades,
             armor_class: None,
-            modes: Vec::new(),
+            modes,
             effects: self.effects,
             raised_body: None,
             placement_excludes: PlacementFlags::of(&self.placement_excludes),
             placement_requires: PlacementFlags::of(&self.placement_requires),
             creep_speed_multiplier: SimScalar::ONE,
+            placed_by_ability: self.placed_by_ability,
             // Structures always derive their default stance (plan `2026-11-24-attack-orders`
             // D-1): every shipped one follows the rule.
             default_stance_orders: None,

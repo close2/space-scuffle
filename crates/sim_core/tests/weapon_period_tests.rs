@@ -264,6 +264,7 @@ fn invalid_overclock_admission_preserves_costs_cooldowns_and_existing_buffs() ->
             single_caster: true,
             target_filter: None,
             origin: None,
+            usage: Default::default(),
         }];
         assert!(!world.execute_ability(attacker, 0, None, None));
         assert_eq!(world.entities[&attacker], before);

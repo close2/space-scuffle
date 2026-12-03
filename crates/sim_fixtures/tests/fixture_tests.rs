@@ -220,7 +220,7 @@ use std::path::PathBuf;
 /// generation switch is encoded; with it unhashed at schema 72 the tree reproduces
 /// `7_361_911_636_887_098_967` (native debug and release, wasm32-wasip1 debug and release).
 /// Behaviour: none. (73 is provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 8_268_859_528_980_207_438;
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 10_782_376_636_321_699_103;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

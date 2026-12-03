@@ -13,7 +13,7 @@
 //! | State | Writer | Gate |
 //! |---|---|---|
 //! | `Idle` | `Entity::from_archetype`, every task end, arrival | none: every entity starts idle |
-//! | `Constructing` | `production::construction`, when a foundation is placed | a `Build` order, admitted only for a builder that [`UnitArchetype::can_raise`] the structure |
+//! | `Constructing` | `production::construction`, when a foundation is placed | a `Build` order, admitted only for a builder that [`UnitArchetype::can_raise`] the structure, or a `PlaceStructure` cast for a structure `placed_by_ability` (plan `2026-12-02-creep` D-10) |
 //! | `Walk` | `movement::locomotion::step_toward` | the actor is not `is_immobile` on that tick |
 //! | `Attack` | `movement::locomotion`, in range during a weapon windup or backswing | the actor is not immobile and has a weapon |
 //! | `Cast` | `economy::harvest` at a node, `production::construction` at a foundation | `capabilities.harvester` or `capabilities.can_construct` |
@@ -123,9 +123,10 @@ impl UnitCatalog {
     /// archetype here can raise it. See the module table for each rule.
     #[must_use]
     pub fn publishable_actions(&self, archetype: &UnitArchetype) -> ActionSet {
-        let raised = self
-            .archetypes()
-            .any(|builder| builder.can_raise(archetype));
+        let raised = archetype.placed_by_ability
+            || self
+                .archetypes()
+                .any(|builder| builder.can_raise(archetype));
         let mobile = archetype.can_ever_move();
         let casts =
             archetype.capabilities.harvester.is_some() || archetype.capabilities.can_construct;
@@ -245,6 +246,7 @@ mod tests {
             single_caster: true,
             target_filter: None,
             origin: None,
+            usage: Default::default(),
         });
         assert!(anchored.can_ever_move());
     }

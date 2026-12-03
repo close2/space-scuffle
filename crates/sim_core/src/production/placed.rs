@@ -1,0 +1,224 @@
+//! Structures an ability lays (plan `2026-12-02-creep` D-10): the Queen analogue's and the Creep
+//! Tumor analogue's Spawn Creep Tumor, 5.0.14 `CAbilBuild` with `PeonMaintained 0`.
+//!
+//! # Responsibility
+//! Owns the site such an ability lays a foundation on, its admission against the structure's
+//! placement rules and the ability's own refused flags, and the foundations that raise
+//! themselves with no builder.
+//!
+//! # How it fits
+//! The cast pipeline (`world::casts`, `world::abilities`) admits a `PlaceStructure` cast with
+//! [`SimWorld::check_placed_site`] (the player's knowledge when the order is given, the truth
+//! when the cast runs) and lays the foundation through `construction`'s
+//! `SimWorld::place_foundation`, which pays the structure's own cost (none, by validation).
+//! The production phase (`world::upkeep`) then advances each such foundation one worked tick
+//! per tick ([`SimWorld::raise_placed_foundations`]) until it completes as any foundation does.
+//!
+//! # Invariants
+//! - The site is the structure's footprint centred on the cell under the target point (for an
+//!   even side, on the cell corner nearest the point), so a 1×1 structure stands on the
+//!   target's cell.
+//! - Admission and the cast judge the site by one rule ([`SimWorld::check_placed_site`]); only
+//!   whose knowledge of structures counts differs, as for a worker's `Build`.
+//! - No ground body may stand on the site when the foundation is laid: the cast is refused
+//!   instead, so a foundation never traps a unit.
+//! - A foundation whose archetype is `placed_by_ability` is advanced by no builder: workers
+//!   cannot raise it (`UnitArchetype::can_raise`).
+
+use super::construction::{BuildRejection, Knowledge};
+use crate::economy::Footprint;
+use crate::{SimWorld, UnitArchetype};
+use sim_types::{
+    EntityId, PlaceStructureSpec, PlacementFlags, PlayerId, ShapeKind, SimScalar, SimVec2,
+};
+
+impl SimWorld {
+    /// The archetype a `PlaceStructure` ability lays, if its slug resolves (catalog validation
+    /// guarantees it for a loaded catalog).
+    pub(crate) fn placed_structure(&self, spec: &PlaceStructureSpec) -> Option<&UnitArchetype> {
+        self.catalog
+            .get_by_slug(&spec.structure)
+            .filter(|arch| arch.placed_by_ability)
+    }
+
+    /// The footprint `arch` takes when an ability lays it at `point` (world units): centred on
+    /// the cell under the point, so its minimum corner is `⌊point − (side − 1) / 2⌋` on each
+    /// axis.
+    ///
+    /// # Errors
+    /// [`BuildRejection::NotAStructure`] for an archetype without a footprint and
+    /// [`BuildRejection::OutOfBounds`] when the footprint leaves the map.
+    pub(crate) fn placed_site(
+        &self,
+        arch: &UnitArchetype,
+        point: SimVec2,
+    ) -> Result<Footprint, BuildRejection> {
+        let ShapeKind::BuildingDome {
+            footprint_w,
+            footprint_h,
+            ..
+        } = arch.shape
+        else {
+            return Err(BuildRejection::NotAStructure(arch.unit_type_id));
+        };
+        let corner = |coordinate: SimScalar, side: u8| {
+            let offset = SimScalar::from_i32(i32::from(side) - 1) * SimScalar::HALF;
+            // Q32.32: the arithmetic shift by 32 floors to whole cells.
+            u32::try_from(coordinate.saturating_sub(offset).raw() >> 32).ok()
+        };
+        let (Some(left), Some(bottom)) =
+            (corner(point.x, footprint_w), corner(point.y, footprint_h))
+        else {
+            return Err(BuildRejection::OutOfBounds);
+        };
+        let (width, height) = (u32::from(footprint_w), u32::from(footprint_h));
+        if u64::from(left) + u64::from(width) > u64::from(self.map.width())
+            || u64::from(bottom) + u64::from(height) > u64::from(self.map.height())
+        {
+            return Err(BuildRejection::OutOfBounds);
+        }
+        Ok(Footprint {
+            left,
+            bottom,
+            width,
+            height,
+        })
+    }
+
+    /// The site a `PlaceStructure` cast by `player` at `point` lays its structure on, judged
+    /// with `knowledge` (plan `2026-12-02-creep` D-10): inside the map, the structure's
+    /// prerequisites met, the ground and its structures as for a worker's `Build`, no cell
+    /// carrying a flag the structure or the ability refuses or lacking one the structure
+    /// requires, and, judged with [`Knowledge::Full`] (the cast itself), no ground body standing
+    /// on it.
+    ///
+    /// # Errors
+    /// The [`BuildRejection`] that refuses the site.
+    pub(crate) fn check_placed_site(
+        &self,
+        player: PlayerId,
+        arch: &UnitArchetype,
+        spec: &PlaceStructureSpec,
+        point: SimVec2,
+        knowledge: Knowledge,
+    ) -> Result<Footprint, BuildRejection> {
+        let site = self.placed_site(arch, point)?;
+        if let Some(missing) =
+            self.missing_prerequisite(player, arch.unit_type_id, &arch.requires_structures)?
+        {
+            return Err(BuildRejection::MissingPrerequisite(missing));
+        }
+        let extra = PlacementFlags::of(&spec.site_excludes);
+        self.check_site_excluding(player, arch, site, knowledge, extra)?;
+        if knowledge == Knowledge::Full
+            && self
+                .entities
+                .values()
+                .any(|body| self.stands_on(body, site))
+        {
+            return Err(BuildRejection::Obstructed);
+        }
+        Ok(site)
+    }
+
+    /// Advances each foundation of `foundations` that raises itself (its archetype is
+    /// `placed_by_ability`) by one worked tick, in the given order (entity id order, from the
+    /// upkeep walk); a foundation that completes becomes a working structure as a worker's does.
+    pub(crate) fn raise_placed_foundations(&mut self, foundations: &[EntityId]) {
+        for &foundation in foundations {
+            self.work_on_foundation(foundation);
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use sim_map::{CliffLevel, GameMap, MapCell};
+
+    fn world() -> SimWorld {
+        let cells = vec![MapCell::default_ground(CliffLevel(0)); 16 * 16];
+        let map = GameMap::from_cells(16, 16, cells, Vec::new(), Vec::new())
+            .expect("invariant: a flat 16×16 map is valid");
+        crate::test_support::world(map, 1)
+    }
+
+    fn structure_of_side(world: &SimWorld, side: u8) -> UnitArchetype {
+        let mut arch = world
+            .catalog
+            .archetypes()
+            .find(|arch| matches!(arch.shape, ShapeKind::BuildingDome { .. }))
+            .cloned()
+            .expect("invariant: the shipped catalog has structures");
+        if let ShapeKind::BuildingDome {
+            footprint_w,
+            footprint_h,
+            ..
+        } = &mut arch.shape
+        {
+            *footprint_w = side;
+            *footprint_h = side;
+        }
+        arch
+    }
+
+    fn point(x: f64, y: f64) -> SimVec2 {
+        SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y))
+    }
+
+    /// An odd side centres on the cell under the point; an even side on the nearest corner.
+    #[test]
+    fn the_site_centres_on_the_targets_cell() {
+        let world = world();
+        let one = structure_of_side(&world, 1);
+        let site = world.placed_site(&one, point(5.9, 7.1)).expect("inside");
+        assert_eq!((site.left, site.bottom, site.width), (5, 7, 1));
+        let three = structure_of_side(&world, 3);
+        let site = world.placed_site(&three, point(5.5, 7.5)).expect("inside");
+        assert_eq!((site.left, site.bottom), (4, 6));
+        let two = structure_of_side(&world, 2);
+        let site = world.placed_site(&two, point(6.2, 6.9)).expect("inside");
+        assert_eq!((site.left, site.bottom), (5, 6));
+    }
+
+    /// A site that leaves the map is refused, on either side.
+    #[test]
+    fn a_site_off_the_map_is_out_of_bounds() {
+        let world = world();
+        let three = structure_of_side(&world, 3);
+        assert!(matches!(
+            world.placed_site(&three, point(0.5, 5.5)),
+            Err(BuildRejection::OutOfBounds)
+        ));
+        assert!(matches!(
+            world.placed_site(&three, point(15.5, 5.5)),
+            Err(BuildRejection::OutOfBounds)
+        ));
+        let one = structure_of_side(&world, 1);
+        assert!(world.placed_site(&one, point(15.5, 0.5)).is_ok());
+    }
+
+    /// WP-T: a unit's spent charges are hashed state (`Entity::ability_uses`), so two worlds
+    /// that differ only in a spent tumor spawn disagree.
+    #[test]
+    fn the_checksum_covers_spent_charges() {
+        let mut world = world();
+        let tumor = world
+            .catalog
+            .archetypes()
+            .find(|arch| arch.placed_by_ability)
+            .map(|arch| arch.unit_type_id)
+            .expect("invariant: the shipped catalog has a row placed by an ability");
+        let id = world
+            .spawn_structure(tumor, PlayerId(0), 4, 4)
+            .expect("invariant: a 1×1 structure fits on open ground");
+        let base = world.compute_checksum();
+        world
+            .entities
+            .get_mut(&id)
+            .expect("invariant: the tumor was just spawned")
+            .ability_uses[1] = 1;
+        assert_ne!(world.compute_checksum(), base, "spent charges are hashed");
+    }
+}
