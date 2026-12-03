@@ -344,3 +344,65 @@ interruption) are read the way that keeps a player's command authoritative, and 
   ValidatorData:945–977, AbilData:1874–1888, UnitData (the five gas structures); `liberty` ValidatorData:143–145;
   `core` AbilData:353–380.
 - 5.0.14 patch notes, read 2026-12-02.
+
+---
+
+## As built
+
+Built on branch `b196` from `main` `907bbe81` (Horizon on `main`).
+
+| WP | Commit | What |
+|---|---|---|
+| WP0 | `af0d17f1` | B-196 restated with S1 to S6; pointer from plan `2026-11-24-hidden-harvesters` D-12. Fixture search (§7): no golden, matrix battle, sandbox or scenario issues `Harvest`, `Build` or `Construct`; the harness's geysers are scenery |
+| WP1 | `f8a0316f` | D-1 to D-4 and the status text of D-6 |
+| WP2 | `237b8369` | D-5, and `Construction::is_worked_on` (the accessor of D-6, which rode in this commit with `construction.rs`) |
+| WP3 | `f93f589d` | D-6's right-click rows |
+| WP4 | this commit | Records |
+
+**As planned.**
+- D-1: `gather_site` and `pending_gas_site` share `own_gas_extractor(player, node) -> (structure, ready)`
+  and `structure_site`. `admit_harvest` admits when either is `Some`; `ExtractorRequired` reads "needs your
+  extractor" in its doc, its `Display` and the client.
+- D-2: `step_wait_for_site` (approach the shape, stand `Idle`, count `wait_ticks`, no claim). The transient
+  list is `EconomyWorkspace::completed_this_phase`, pushed by `finish_structure` and cleared at the **start
+  and the end** of `update_unit_tasks` (after claim resolution), so no other phase reads it. While listed, an
+  extractor is pending, and `next_node` and moving on (both read `gather_site`) skip it for that phase.
+- D-3, D-4: no code beyond D-2. No file under `crates/sim_core/src/movement/` changed.
+- D-6: `friendly_rows` offers `Construct` on one's own unfinished extractor only while
+  `Construction::is_worked_on(Tick(world.current_tick))` is false, and `Harvest { node }` on an extractor that
+  is completed or worked on.
+
+**Decisions made while building (Q0002).**
+- **D-5's "allows Gas".** `HarvesterSpec` has no gather-kind restriction: every harvester gathers any kind
+  (admission admits any harvester), and `acquires` only governs moving on. So D-5's test is "the builder's
+  archetype has a `HarvesterSpec`". The no-harvester case of P-9 removes the capability on a scratch catalog.
+- **D-5's "a builder working at the extractor on its completion tick"** is read exactly: the extractor is in
+  `completed_this_phase` **and** the builder is within construction reach of its site (`within_reach`). A
+  builder still walking to the foundation, or one whose `Construct` reaches a long-completed extractor, ends
+  its order as before.
+- **Event without ending.** `SimWorld::report_task_event` raises a `TaskEvent` without touching orders;
+  `end_task` uses it, and D-5 raises `StructureCompleted` through it before replacing the order.
+- **A cancelled extractor** is dead from the command phase (`cancel_foundations` sets its health to 0), so
+  its waiters' orders end with `ExtractorLost` on the cancel's own tick, not the next one; P-4 counts the
+  events of the loss tick.
+- **The client rally** (`rally_target`) still sets a unit rally on one's own unfinished extractor, as before
+  (`a_click_sets_the_rally_its_target_means` unchanged: "an unfinished extractor stays a unit"). A rally to the geyser node itself reaches the wait
+  (P-7). Making a right-click rally on an unfinished extractor a node rally is out of scope; recorded here
+  for a later round.
+
+**Tests.**
+- `crates/sim_core/tests/extractor_wait_tests.rs`: P-1 `admission_accepts_only_ones_own_unfinished_extractor`,
+  P-2 `a_worker_waits_beside_an_unfinished_extractor`, P-3 `completion_grants_by_arrival_order` (builder id
+  lowest and highest, near waiter's id lower and higher) and `an_equal_wait_grants_the_lower_id`, P-4
+  `losing_the_extractor_ends_the_wait` (cancelled and destroyed), P-5 `a_new_order_ends_the_wait`, P-6
+  `a_waiting_worker_is_no_body` (Horizon: the walker's trace equals the trace with no worker there, the waiter
+  never moves; a stopped worker there is met), P-7 `a_rally_to_an_unfinished_extractor_waits`, P-8
+  `cargo_is_delivered_before_the_wait`; P-11 checksums equal for rotations 0, 1 and 7 on P-2, P-3 and P-4.
+- P-9 `the_builder_gathers_from_its_extractor` in `construction_lifecycle_tests.rs`; P-10
+  `a_dry_geyser_never_sends_its_worker_to_an_unfinished_extractor` in `harvest_occupancy_tests.rs` (on a
+  scratch catalog whose harvester acquires gas, so only the extractor's state can refuse).
+- P-12: `a_worked_unfinished_extractor_is_waited_at` (context order) and
+  `a_gas_node_without_your_extractor_asks_for_an_extractor` (status).
+- §7 restatements: none needed; no existing test ran an extractor build to completion with a free harvester
+  builder. Goldens, checksum-state tests and the harvest, rally, construction and hidden-harvester suites
+  are unchanged (no stop rule fired).
