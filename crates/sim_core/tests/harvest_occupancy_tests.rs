@@ -609,7 +609,7 @@ fn moving_on_respects_the_acquire_radius() -> TestResult {
 fn next_after_a_dry_geyser(completed: bool) -> Result<Option<UnitOrder>, Box<dyn Error>> {
     let gas = harvest_of(&flat_world(Vec::new())?, ResourceKind::Gas)?;
     let mut world = flat_world(vec![
-        node(ResourceKind::Gas, (11, 4), u32::from(gas.amount)),
+        node(ResourceKind::Gas, (11, 4), gas.amount),
         node(ResourceKind::Gas, (11, 10), 5_000),
     ])?;
     let worker = kinds(&world)?.worker;
