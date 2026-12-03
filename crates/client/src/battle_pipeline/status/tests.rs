@@ -497,6 +497,13 @@ fn a_refused_site_reads_like_the_same_rejection_on_arrival() {
             },
         ),
         (
+            SiteRefusal::NeedsCreep,
+            BuildRejection::MissingFlag {
+                flag: PlacementFlag::Creep,
+                cell: (3, 4),
+            },
+        ),
+        (
             SiteRefusal::InvalidRequest,
             BuildRejection::UnknownStructure(UnitTypeId(1)),
         ),
@@ -511,7 +518,8 @@ fn a_refused_site_reads_like_the_same_rejection_on_arrival() {
     }
 }
 
-/// Plan `2026-11-19-footprint-flags` D-9: the two placement flags read as the game's reasons.
+/// Plan `2026-11-19-footprint-flags` D-9 and plan `2026-12-02-creep` D-6: the placement flags
+/// read as the game's reasons, refused and required.
 #[test]
 fn a_flagged_site_says_which_rule_refused_it() {
     assert_eq!(
@@ -523,6 +531,10 @@ fn a_flagged_site_says_which_rule_refused_it() {
         "the site must be in sight"
     );
     assert_eq!(site_reason(SiteRefusal::OnCreep), "can't build on creep");
+    assert_eq!(
+        site_reason(SiteRefusal::NeedsCreep),
+        "must be built on creep"
+    );
     let mut text = String::new();
     write_build_rejection(
         &mut text,

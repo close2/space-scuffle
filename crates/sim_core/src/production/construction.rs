@@ -153,6 +153,17 @@ pub enum BuildRejection {
         /// The cell, in grid cells.
         cell: (u32, u32),
     },
+    /// A cell of the site lacks a placement flag the structure requires (plan
+    /// `2026-12-02-creep` D-6: the Zerg footprints require `Creep`). The first such cell, by `y`
+    /// then `x`, and its lowest missing flag in [`PlacementFlag`] order. A cell that carries a
+    /// refused flag is reported as [`Self::FlaggedSite`] first.
+    #[error("site cell {cell:?} is not {flag:?}, which the structure requires")]
+    MissingFlag {
+        /// The required flag the cell lacks.
+        flag: PlacementFlag,
+        /// The cell, in grid cells.
+        cell: (u32, u32),
+    },
     /// Authoritative state is malformed.
     #[error(transparent)]
     Invariant(#[from] ProductionInvariant),
@@ -360,13 +371,17 @@ impl SimWorld {
         Ok(())
     }
 
-    /// Whether any cell of `site` carries a placement flag `arch` refuses, for `player`.
+    /// Whether any cell of `site` carries a placement flag `arch` refuses, or lacks one it
+    /// requires, for `player`.
     ///
     /// A cell carries the flags every standing resource node's ring applies on it (nodes are
     /// public; a mined-out field that has left the map applies nothing, plan
-    /// `2026-11-20-resource-footprints` D-5 P3) and `Fogged` when `player` does not see it now. Knowledge plays no
-    /// part: both are the same at admission, on arrival and in the preview. Cells are visited by
-    /// `y` then `x`, so the reported cell and flag are deterministic.
+    /// `2026-11-20-resource-footprints` D-5 P3), `Fogged` when `player` does not see it now, and
+    /// `Creep` when the creep field has creep on it (creep is neutral and judged from the truth,
+    /// like the nodes; plan `2026-12-02-creep` D-6). Knowledge of the site's structures plays no
+    /// part: the flags are the same at admission, on arrival and in the preview. Cells are
+    /// visited by `y` then `x`, and a cell's refused flag is reported before its missing one, so
+    /// the reported cell and flag are deterministic.
     ///
     /// 5.0.14's `Masked` (a cell not yet explored, refused by every footprint's `Check`) has no
     /// flag of its own: a melee map reveals all its terrain at the start, so no cell of a match
@@ -378,11 +393,13 @@ impl SimWorld {
         site: Footprint,
     ) -> Result<(), BuildRejection> {
         let refused = arch.placement_excludes;
-        if refused.is_empty() {
+        let required = arch.placement_requires;
+        let judged = refused | required;
+        if judged.is_empty() {
             return Ok(());
         }
         let rules = self.catalog.placement_rules();
-        let vision = if refused.has(PlacementFlag::Fogged) {
+        let vision = if judged.has(PlacementFlag::Fogged) {
             Some(
                 self.vision_maps
                     .get(player)
@@ -391,6 +408,9 @@ impl SimWorld {
         } else {
             None
         };
+        let creep = judged
+            .has(PlacementFlag::Creep)
+            .then(|| self.creep().field());
         for y in site.bottom..site.bottom + site.height {
             for x in site.left..site.left + site.width {
                 let mut flags = PlacementFlags::empty();
@@ -398,7 +418,7 @@ impl SimWorld {
                     if let Some(reach) = rules.reach(node.kind) {
                         let dx = i64::from(x) - i64::from(node.cell.0);
                         let dy = i64::from(y) - i64::from(node.cell.1);
-                        if reach.applies.intersects(refused) && reach.covers(dx, dy) {
+                        if reach.applies.intersects(judged) && reach.covers(dx, dy) {
                             flags |= reach.applies;
                         }
                     }
@@ -406,8 +426,14 @@ impl SimWorld {
                 if vision.is_some_and(|map| map.visibility_at(x, y) != VisibilityState::Visible) {
                     flags |= PlacementFlags::FOGGED;
                 }
+                if creep.is_some_and(|field| field.has_creep(x, y)) {
+                    flags |= PlacementFlags::CREEP;
+                }
                 if let Some(flag) = (flags & refused).first() {
                     return Err(BuildRejection::FlaggedSite { flag, cell: (x, y) });
+                }
+                if let Some(flag) = required.difference(flags).first() {
+                    return Err(BuildRejection::MissingFlag { flag, cell: (x, y) });
                 }
             }
         }
