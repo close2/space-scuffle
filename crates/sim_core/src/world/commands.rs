@@ -200,6 +200,7 @@ impl SimWorld {
                 | UnitOrder::HangarBuild
                 | UnitOrder::HangarCancelLast
                 | UnitOrder::SetHangarAutoBuild { .. }
+                | UnitOrder::SetCreepGeneration { .. }
         ) {
             self.dispatch_game_command(command_index, cmd);
             return;

@@ -1216,6 +1216,52 @@ fn a_route_ending_on_a_field_leaves_a_worker_harvesting() -> TestResult {
     Err(format!("toured {toured}, never carried a load").into())
 }
 
+/// Plan `2026-12-03-harvest-yields-to-queued-orders` P-11 (D-3, B-284): a worker whose route
+/// passes a field before its last point mines the field once, delivers, then walks to the point
+/// and stands there with no order; the field loses exactly one load.
+#[test]
+fn a_route_through_a_field_mines_once_and_goes_on() -> TestResult {
+    let mut b = Base::new()?;
+    let field = ResourceNodeId(0);
+    let end = at(16.5, 16.5);
+    let before = b.world.map.resources()[0].remaining;
+    b.shift_rally(b.hall, RallyTarget::Node(field), false)?;
+    b.shift_rally(b.hall, RallyTarget::Point(end), true)?;
+    let (child, _) = b.train(b.hall, b.worker)?;
+    assert_eq!(
+        b.orders(child),
+        [
+            UnitOrder::Harvest { target: field },
+            UnitOrder::Move { target: end }
+        ]
+    );
+    let (mut carried, mut delivered) = (false, false);
+    for _ in 0..3_000 {
+        b.tick();
+        let entity = &b.world.entities[&child];
+        let carrying = entity.cargo.is_some();
+        delivered |= carried && !carrying;
+        carried = carrying;
+        if delivered {
+            assert_eq!(entity.task.gather_ticks, 0, "it never gathers again");
+            assert!(!carrying);
+            if (entity.position - end).length_sq() < SimScalar::ONE && entity.order_queue.is_empty()
+            {
+                let load = b
+                    .world
+                    .catalog
+                    .placement_rules()
+                    .harvest(ResourceKind::Mineral)
+                    .ok_or("no mineral harvest row")?
+                    .amount;
+                assert_eq!(b.world.map.resources()[0].remaining, before - load);
+                return Ok(());
+            }
+        }
+    }
+    Err(format!("delivered {delivered}, never idle at the point").into())
+}
+
 /// P-4 (D-5, S10 posts 1 and 35): a waypoint on a unit that has died is dropped and the new unit
 /// goes on to the next; when every waypoint has died the route is cancelled and the unit gets
 /// no order.

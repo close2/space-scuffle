@@ -133,6 +133,56 @@ fn a_build_stage_holds_its_mask_and_birth_replaces_it_without_a_gap() -> TestRes
     Ok(())
 }
 
+/// WP6 (AB-12): a waiting source holds no cell and counts one tick per grow step; once its
+/// delay has elapsed it takes its mask and carries the ticks past the delay into its first
+/// period. Waiting again for an entity with a source changes nothing; stopping a waiting source
+/// leaves no patch.
+#[test]
+fn a_waiting_source_counts_its_delay_and_carries_the_rest_into_its_period() -> TestResult {
+    let map = flat(16)?;
+    let rules = default_rules()?;
+    let mut world = CreepWorld::new(16, 16);
+    let source = (EntityId(3), SOURCE, (8, 8));
+    let delay = SimScalar::from_num(2.5);
+    world.wait(source);
+    world.wait(source);
+    assert_eq!(world.sources.len(), 1);
+    assert_eq!(world.sources[0].phase, CreepPhase::Delay);
+    for tick in 1..=2 {
+        assert_eq!(tick_world(&mut world, &rules), []);
+        assert!(!world.delay_elapsed(EntityId(3), delay), "tick {tick}");
+        assert_eq!(world.field.count(), 0);
+    }
+    assert_eq!(tick_world(&mut world, &rules), []);
+    assert!(world.delay_elapsed(EntityId(3), delay));
+    // The rule's own delay is 0, so the whole three ticks carry; 3 >= 2.5 claims next tick.
+    world.activate_after_delay(&map, &rules, source, CreepStage::Birth)?;
+    assert_eq!(world.sources[0].phase, CreepPhase::Growing);
+    assert_eq!(world.sources[0].period_acc, SimScalar::from_i32(3));
+    assert_eq!(world.field.count(), 9);
+    assert_eq!(tick_world(&mut world, &rules), []);
+    assert_eq!(
+        world.field.count(),
+        10,
+        "the carried ticks complete a period at once"
+    );
+
+    let waiting = (EntityId(4), SOURCE, (2, 2));
+    world.wait(waiting);
+    let taken = world.sources.remove(0);
+    world.stop(taken)?;
+    let waiter = world.sources.remove(0);
+    assert_eq!(waiter.entity, EntityId(4));
+    let patches = world.patches.len();
+    world.stop(waiter)?;
+    assert_eq!(
+        world.patches.len(),
+        patches,
+        "a waiting source leaves no patch"
+    );
+    Ok(())
+}
+
 #[test]
 fn growth_claims_one_cell_per_exact_period_then_is_grown() -> TestResult {
     let map = flat(16)?;
@@ -432,5 +482,37 @@ fn the_checksum_covers_cells_sources_and_patches_but_not_derived_state() -> Test
         });
         assert_ne!(changed(&mut fresh, &edit), with_patch);
     }
+    Ok(())
+}
+
+/// WP6: a unit's creep generation switch is hashed state, and so is a source waiting out its
+/// delay (its phase tag and accumulator).
+#[test]
+fn the_checksum_covers_the_generation_switch_and_a_waiting_source() -> TestResult {
+    let mut world = crate::test_support::world(flat(48)?, 3);
+    let generator = world
+        .catalog
+        .archetypes()
+        .find(|archetype| archetype.capabilities.creep_generation.is_some())
+        .map(|archetype| archetype.unit_type_id)
+        .ok_or("no row has a creep generation switch")?;
+    let unit = world.spawn_unit(generator, sim_types::PlayerId(0), SimVec2::from_i32(30, 30))?;
+    let base = world.compute_checksum();
+    world
+        .entities
+        .get_mut(&unit)
+        .ok_or("the unit")?
+        .generating_creep = true;
+    let switched = world.compute_checksum();
+    assert_ne!(switched, base, "the switch is hashed");
+    world.creep.wait((unit, CreepSourceId(0), (30, 30)));
+    let waiting = world.compute_checksum();
+    assert_ne!(waiting, switched, "a waiting source is hashed");
+    world.creep.sources[0].period_acc = SimScalar::ONE;
+    assert_ne!(
+        world.compute_checksum(),
+        waiting,
+        "its accumulator is hashed"
+    );
     Ok(())
 }

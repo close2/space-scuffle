@@ -934,6 +934,9 @@ fn capable(
         UnitOrder::HangarBuild
         | UnitOrder::HangarCancelLast
         | UnitOrder::SetHangarAutoBuild { .. } => archetype.capabilities.hangar.is_some(),
+        // The creep generation switch goes to every selected unit that has one (plan
+        // `2026-12-02-creep` WP6); whether it may be turned on is the simulation's typed answer.
+        UnitOrder::SetCreepGeneration { .. } => archetype.capabilities.creep_generation.is_some(),
         // The simulation's rule (plan `2026-11-23-production-queue` D-3): a completed structure
         // that trains units has a rally; completion is `can_receive_order`'s check.
         // A structure that trains units has a rally (plan `2026-11-23-production-queue` D-3); a
@@ -1062,6 +1065,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::HangarBuild
         | UnitOrder::HangarCancelLast
         | UnitOrder::SetHangarAutoBuild { .. }
+        | UnitOrder::SetCreepGeneration { .. }
         | UnitOrder::LoadUnit { .. } => return Ok(None),
     };
     let entity = entity.ok_or(SubmissionError::InvalidTarget(aimed_at))?;

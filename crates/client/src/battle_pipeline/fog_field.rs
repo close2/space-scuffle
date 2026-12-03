@@ -19,7 +19,10 @@
 //! [`BattleProfile::Player`](crate::battle_presentation::BattleProfile::Player); the sandbox, the
 //! editor and the headless check have none, so their terrain is drawn as it is.
 //!
-//! The creep package (D-9) masks a creep layer with the same bytes through [`FogField::levels`].
+//! Creep (fog plan D-9; creep plan WP8) needs no mask from this field: the terrain draws only
+//! the creep the view says the viewer knows
+//! ([`CreepCoverage`](super::creep_coverage::CreepCoverage)), composed before lighting, so this
+//! field's darkening, applied after lighting, dims remembered creep like the ground under it.
 //!
 //! # Invariants
 //! - The targets are rebuilt only when the fog was refilled or closed, or the map's size or the

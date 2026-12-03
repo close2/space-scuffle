@@ -27,7 +27,9 @@
 //! lets it be picked. The fog only copies the list; the rule that made it is the simulation's.
 //! The view's `remembered_structures` are the same kind of image: structures of other players
 //! the viewer was shown and does not see now, as it last saw them (plan `2026-12-01-minimap`
-//! Amendment 1, D-17). The fog copies them alike; they are images, not units.
+//! Amendment 1, D-17). The fog copies them alike; they are images, not units. The view's known
+//! creep (plan `2026-12-02-creep` D-12) is copied too, for the creep coverage
+//! ([`super::creep_coverage`]): the creep the viewer last saw on each explored cell.
 //!
 //! # How it fits
 //! The simulation writes a viewer-scoped [`PlayerView`] once per tick. The HUD copies the part
@@ -129,6 +131,11 @@ pub struct BattleFog {
     /// Still images of other players' structures the viewer was shown, sorted by entity, as the
     /// view listed them (plan `2026-12-01-minimap` D-17).
     remembered_structures: Vec<RememberedStructureView>,
+    /// The creep the viewer knows of, as the view published it (plan `2026-12-02-creep` D-12):
+    /// one bit per cell, row-major, bit `i % 64` of word `i / 64`; empty when none is known.
+    creep: Vec<u64>,
+    /// The view's creep revision, which moves exactly when [`Self::creep`] does.
+    creep_revision: u64,
     /// Session, viewer and tick this fog was written for.
     written: Option<(SessionGeneration, PlayerId, Tick)>,
     /// Session whose map seeded `node_present`.
@@ -173,6 +180,11 @@ impl BattleFog {
                 "fog.remembered_structures",
                 self.remembered_structures.as_ptr().addr(),
                 self.remembered_structures.capacity(),
+            ),
+            (
+                "fog.creep",
+                self.creep.as_ptr().addr(),
+                self.creep.capacity(),
             ),
         ]
         .into_iter()
@@ -290,6 +302,22 @@ impl BattleFog {
         &self.remembered_structures
     }
 
+    /// The creep the viewer knows of, as the latest view published it (plan `2026-12-02-creep`
+    /// D-12): bit `i % 64` of word `i / 64` is row-major cell `i`. Visible cells hold the true
+    /// creep, explored cells in fog the creep last seen there, unexplored cells none. Empty when
+    /// the viewer knows of no creep, before the first refresh and after [`Self::close`].
+    #[must_use]
+    pub fn creep(&self) -> &[u64] {
+        &self.creep
+    }
+
+    /// The view's creep revision: it moves exactly when [`Self::creep`] changes, so a reader may
+    /// skip an unchanged one (creep plan AB-24). Zero before the viewer first knew of creep.
+    #[must_use]
+    pub const fn creep_revision(&self) -> u64 {
+        self.creep_revision
+    }
+
     /// What the viewer knows of each cell, row-major with the map's width as stride: the view's
     /// three states. Empty before the first refresh and after [`Self::close`].
     #[must_use]
@@ -356,6 +384,8 @@ impl BattleFog {
         self.attack_revealed.clear();
         self.attack_snapshots.clear();
         self.remembered_structures.clear();
+        self.creep.clear();
+        self.creep_revision = 0;
         self.written = None;
     }
 
@@ -403,6 +433,8 @@ impl BattleFog {
             .clone_from(&view.remembered_structures);
         self.remembered_structures
             .sort_unstable_by_key(|image| image.entity);
+        self.creep.clone_from(&view.creep);
+        self.creep_revision = view.creep_revision;
         for node in &view.visible_nodes {
             if let Some(present) = self.node_present.get_mut(node.id.0 as usize) {
                 *present = node.remaining > 0;

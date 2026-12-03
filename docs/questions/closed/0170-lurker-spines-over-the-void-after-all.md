@@ -35,3 +35,10 @@ would add a field to the checksum, so the recorded replays would need a re-recor
 
 ## Answer
 
+(b) No change — agreed. Matches StarCraft II 5.0.14 (`voidmulti` EffectData:820–823 replaces `CliffLevelGE1` with `WeaponInRange`). Close B-177 as not a bug and avoid any checksum schema change.
+
+## Resolution
+
+Answered (b) by the owner on 2026-12-03 (`5ec0faef`). Nothing is built: Lurker spines keep acting at every point, as
+5.0.14 does. B-177 is closed as not a bug in `DESIGN.md` §4. The unbuilt design in `~/scratch/b177/` is not used.
+Closed 2026-12-03 by the orchestrator.

@@ -619,13 +619,12 @@
 // (`WeaponSpec::stops_without_deceleration`) are encoded, so every checkpoint changed. No behaviour did: with the
 // schema left at 71 and both fields unhashed, both fixtures reproduce as recorded for plan 2026-12-02-creep WP2.
 // Proved on native debug and release and wasm32-wasip1 release and debug.
-// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability Amendment 3 WP4b (checksum schema 72 -> 74, provisional,
-// the next free at merge; 73 is held by the creep plan's WP6): the checksum also encodes the map's convex bevels and the
-// capped clearance field, so every checkpoint changed. No behaviour did: in the latent form at schema 72, both fixtures
-// reproduce as recorded for plan 2026-12-03-slowing-and-no-deceleration WP1 (Amendment 4, A4.6). Proved on native
-// debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-12-02-creep WP6 (checksum schema 72 -> 73, provisional, the next free at merge): each
+// entity's creep generation switch (`Entity::generating_creep`) is encoded, so every checkpoint changed. No behaviour
+// did: with the schema left at 72 and the switch unhashed, both fixtures reproduce as recorded for plan
+// 2026-12-03-slowing-and-no-deceleration WP1. Proved on native debug and release and wasm32-wasip1 debug and release.
 (
-    checksum_schema: 74,
+    checksum_schema: 73,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -651,25 +650,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x30ebe33dec5fe9b6,
-        0x36be85633bb765ac,
-        0x587c333a17da3042,
-        0xe6b744eb5028fafd,
-        0xd2e6a74135e2a6f4,
-        0xb6ef23567c3ff373,
-        0xfeda17f73b424c0b,
-        0xee23f4f40261abc9,
-        0x5dc47fe9f32598c9,
-        0x7969f6a6ec732598,
-        0x1c8707a3f408cc13,
-        0x3fbc74e45194154f,
-        0x71d235875f6bb677,
-        0x6936df953e825049,
-        0xe675365faa6da3ee,
-        0x1f09ba096fb62e64,
-        0xd74db63954de0ff9,
-        0x009f50b002d23557,
-        0x5b5e62c23d4ffcd0,
-        0xf46ec79ea773173e,
+        0x993faa2ca2421f7b,
+        0x9ca657acf917a400,
+        0x629d6b65236f6c75,
+        0x11955aa2197c8883,
+        0xd7efe5f4ee6d44be,
+        0x32d284008e158f47,
+        0x32d914665333e41d,
+        0x77783dd5546ca4ee,
+        0x2ea7f5ab37c516ae,
+        0xc37d37d9ad36448f,
+        0x30ba86a100bcb74f,
+        0x62a2eb9de89d54ad,
+        0x480aa4b6b3cb6cb7,
+        0x8f0883819473b9da,
+        0x1d9492afc03e3748,
+        0xb6b2706d410425c3,
+        0x35043163daa6faa3,
+        0x459e74a7099f3d8a,
+        0xd7646228c81d95b2,
+        0x434af1a4418f0ecc,
     ],
 )

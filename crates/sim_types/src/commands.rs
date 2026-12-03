@@ -165,6 +165,15 @@ pub enum UnitOrder {
         /// The unit to pick up.
         passenger: EntityId,
     },
+    /// Switch each selected unit's creep generation on or off (`StarCraft` II 5.0.14
+    /// `GenerateCreep`, a `CAbilBehavior` with `Flags Toggle` and `Transient`, `liberty`
+    /// AbilData:3639–3646; plan `2026-12-02-creep` WP6). An instant command: it never enters an
+    /// order queue, cancels no order, and Shift is ignored. Turning it on needs one of the
+    /// archetype's `CreepGenerationSpec::requires_any_structure`; turning it off needs nothing.
+    SetCreepGeneration {
+        /// On or off.
+        on: bool,
+    },
 }
 
 impl UnitOrder {
@@ -809,6 +818,22 @@ mod tests {
         let authored = format!("death_spawn:Some({})", ron::to_string(&spawn)?);
         let read: ArchetypeCapabilities = ron::from_str(&text.replace(field, &authored))?;
         assert_eq!(read.death_spawn, Some(spawn));
+        Ok(())
+    }
+
+    /// Plan `2026-12-02-creep` WP6: the creep generation switch reads and writes as RON in a
+    /// tick bundle, in its authored form.
+    #[test]
+    fn the_creep_generation_switch_round_trips() -> Result<(), Box<dyn std::error::Error>> {
+        for on in [false, true] {
+            let order = UnitOrder::SetCreepGeneration { on };
+            let text = ron::to_string(&order)?;
+            assert_eq!(ron::from_str::<UnitOrder>(&text)?, order, "{text}");
+        }
+        assert_eq!(
+            ron::from_str::<UnitOrder>("SetCreepGeneration(on: true)")?,
+            UnitOrder::SetCreepGeneration { on: true }
+        );
         Ok(())
     }
 

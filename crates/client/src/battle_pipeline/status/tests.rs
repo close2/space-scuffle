@@ -191,10 +191,14 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
             HangarRejection::NothingQueued => 38,
             HangarRejection::NoAutoBuildSwitch => 39,
         },
+        GameCommandError::CreepGeneration(rejection) => match rejection {
+            CreepGenerationRejection::NoSwitch => 40,
+            CreepGenerationRejection::MissingStructure(_) => 41,
+        },
     }
 }
 
-fn game_errors() -> [GameCommandError; 40] {
+fn game_errors() -> [GameCommandError; 42] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -244,6 +248,10 @@ fn game_errors() -> [GameCommandError; 40] {
         GameCommandError::Hangar(HangarRejection::Gas),
         GameCommandError::Hangar(HangarRejection::NothingQueued),
         GameCommandError::Hangar(HangarRejection::NoAutoBuildSwitch),
+        GameCommandError::CreepGeneration(CreepGenerationRejection::NoSwitch),
+        GameCommandError::CreepGeneration(CreepGenerationRejection::MissingStructure(UnitTypeId(
+            41,
+        ))),
     ]
 }
 

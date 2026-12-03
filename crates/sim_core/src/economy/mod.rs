@@ -173,6 +173,9 @@ pub enum GameCommandError {
     /// `2026-12-01-death-spawns-and-hangar-commands` D-6).
     #[error(transparent)]
     Hangar(#[from] crate::hangar::HangarRejection),
+    /// A creep generation switch changed nothing; see the reason (plan `2026-12-02-creep` WP6).
+    #[error(transparent)]
+    CreepGeneration(#[from] crate::creep::CreepGenerationRejection),
     /// The transport lifecycle refused the operation.
     #[error(transparent)]
     Transport(#[from] TransportAdmissionError),
@@ -443,6 +446,9 @@ impl SimWorld {
             | UnitOrder::HangarCancelLast
             | UnitOrder::SetHangarAutoBuild { .. } => {
                 self.admit_hangar_command(player, recipients, &cmd.order)
+            }
+            UnitOrder::SetCreepGeneration { on } => {
+                self.admit_creep_generation(player, recipients, on)
             }
             _ => Err(GameCommandError::UnsupportedOrder),
         }
@@ -794,7 +800,10 @@ impl SimWorld {
         });
     }
 
-    /// Replaces the front task order of `id` with `order`, starting it from a clean leg.
+    /// Replaces the front task order of `id` with `order`, starting it from a clean leg. The
+    /// orders queued behind it are kept, and still wait for the replacement to end (plan
+    /// `2026-12-03-harvest-yields-to-queued-orders` D-1: a harvest moving on to another node
+    /// yields only at that trip's delivery).
     pub(crate) fn replace_task_order(&mut self, id: EntityId, order: UnitOrder) {
         if let Some(actor) = self.entities.get_mut(&id) {
             // Task orders only: a route order inserted here would bypass the ordinal count of
