@@ -426,7 +426,7 @@ impl ModeStyle {
 
 /// Composes the prompt of `id`'s `slot` clip: the mode's `look` if the style gives one, else the
 /// unit's Idle `veo_prompts` entry, then the slot's action text from the style's `modes`
-/// section, then the style sentence.
+/// section, then the current style generation's sentence (plan `2026-12-03-swarm-media` A1.3).
 ///
 /// # Errors
 /// [`BakerError::UnknownArchetype`] for a slug that is not an exact catalog slug, and
@@ -451,15 +451,16 @@ pub fn build_mode_prompt(
     let look = spec
         .and_then(|spec| spec.look.as_deref())
         .or_else(|| archetype.veo_prompt(AnimState::Idle));
+    let house = style.style.current().text();
     Ok(match look {
         Some(look) => ComposedPrompt {
-            text: format!("{look} {text} {}", style.style),
+            text: format!("{look} {text} {house}"),
             authored: true,
         },
         None => ComposedPrompt {
             text: format!(
-                "{}: {} {text} {}",
-                archetype.display_name, archetype.lore_description, style.style
+                "{}: {} {text} {house}",
+                archetype.display_name, archetype.lore_description
             ),
             authored: false,
         },

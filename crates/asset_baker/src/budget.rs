@@ -262,6 +262,7 @@ mod tests {
                 prompt: String::new(),
                 keyframe_sha256: None,
                 last_frame_sha256: None,
+                style_version: None,
                 parameters: VeoParameters {
                     aspect_ratio: None,
                     duration_seconds: None,

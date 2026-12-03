@@ -4,23 +4,58 @@
 // `asset_baker` alone reads this file; the simulation and the client never do. A Veo prompt is
 // composed as: the identity's authored `veo_prompts[State]` (units.ron, structures.ron), then
 // the action text below for that state and the identity's drawing kind (`unit_sphere` or
-// `building_dome`, or the identity's override), then the style sentence. A clip's negative
-// prompt is the global one of `media/veo_request.ron` plus its kind's `negative_terms`.
+// `building_dome`, or the identity's override), then the current style generation's sentence.
+// A clip's negative prompt is the global one of `media/veo_request.ron`, then the generation's
+// `negative_terms`, then its kind's and the identity's.
 // Editing this file changes every future prompt and needs no rebuild (charter §3.3). Clips
 // that already exist are not regenerated for a change here.
 //
 // The rules below are checked by `asset_baker validate-prompts`, and by `generate-veo` before it
 // reads any credential, for every clip a run would pay for.
 (
-    // Ends every prompt. It describes the look in plain words and names no game, studio, show
-    // or franchise (see `deny_list`). It avoids "cinematic", "hero framing" and "portrait",
-    // which invited camera moves, and asks for a plain backdrop: "radial studio backdrop" gave
-    // radiating stripes, which the owner rejected (2026-11-04). Since 2026-11-30 the backdrop is
-    // one flat rose-magenta key colour, #FF00AA, which the baker removes (plan
-    // docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md, §3.3 and §12); it replaced the
-    // dark slate-indigo backdrop (#0B101B), which no generator rendered as asked. Action texts
-    // and authored prompts therefore say "plain backdrop", never "dark backdrop".
-    style: "Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, on a solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, with no floor, no shadow, no gradient, no vignette and no reflections; the subject lit by neutral white light from the front, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+    // The house sentence that ends every prompt, in versioned generations (plan
+    // docs/plans/2026-12-03-swarm-media.md, Amendment 1, A1.3; matte plan Amendment 6). New
+    // requests use `current`; the ledger and provenance record the generation each clip was
+    // asked with, and `audit-media --strict` checks a clip against its own. A text a ledger line
+    // used is never edited (a test over docs/evidence/veo/ledger.jsonl fails): a change of
+    // wording is a new generation. Ids are opaque keys; `since` (YYYY-MM-DD) orders them for a
+    // hand-in that names none.
+    // - text: the sentence. It describes the look in plain words and names no game, studio,
+    //   show or franchise (see `deny_list`). It avoids "cinematic", "hero framing" and
+    //   "portrait", which invited camera moves; "radial studio backdrop" gave radiating stripes,
+    //   which the owner rejected (2026-11-04). Action texts and authored prompts say "plain
+    //   backdrop", never "dark backdrop".
+    // - negative_terms: plain nouns appended, after ", ", to the global negative prompt of
+    //   `media/veo_request.ron`, before the drawing kind's and the identity's terms. None adds
+    //   nothing. No term names pink, magenta or rose: it would fight the key.
+    style: (
+        current: "g2",
+        versions: {
+            // The rose-magenta key backdrop (#FF00AA) of plan
+            // 2026-11-30-unit-matte-v2-and-glass-landing (§3.3, §12, WP-M0), which replaced the
+            // dark slate-indigo backdrop (#0B101B) no generator rendered as asked. The outside
+            // generator's request documents use it. Veo drew it as a dim mauve paper sweep with
+            // a gradient, a vignette and a floor (Swarm media plan WP1, 2026-12-03).
+            "g1": (
+                since: "2026-11-30",
+                text: "Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, on a solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, with no floor, no shadow, no gradient, no vignette and no reflections; the subject lit by neutral white light from the front, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+                negative_terms: None,
+            ),
+            // Plan 2026-12-03-swarm-media, Amendment 1, K-D2: the backdrop described as a flat
+            // colour fill of the frame, not a lit surface; no studio, backdrop or rim-light
+            // words; the glow colours come from the identity's own look text.
+            "g2": (
+                since: "2026-12-03",
+                text: "Stylized hand-painted 3D game character, painterly, bold proportions, 3/4 isometric front view, cut out on one solid bright hot-pink magenta colour (#FF00AA) filling the whole frame like a flat digital fill: no shading, no light falloff, no darker corners, no floor, no horizon, no shadow, no reflection. Even neutral white light on the subject from the front; its glows only in the colours named above.",
+                negative_terms: Some("photo studio, backdrop paper sweep, floor, ground plane, horizon, cast shadow, floor reflection, dark background, dim muted background"),
+            ),
+        },
+    ),
+
+    // Placed between an identity's Idle look and the style sentence in the prompt of a start
+    // picture (pin) made by the image model (`asset_baker generate-pin`, Swarm media plan
+    // Amendment 1, A1.4). The wording of the request document's pin requests.
+    pin_text: "One still picture in 16:9 landscape format: the whole subject centred in the frame with a clear margin on every side, nothing else in the picture.",
 
     // Action text per drawing kind, placed between the identity's prompt and the style
     // (docs/plans/2026-11-04-veo-structure-action-text.md, D-1 and D-2). It mirrors `framing`:

@@ -1078,3 +1078,67 @@ Evidence: [`docs/evidence/veo/2026-12-03-batch-swarm-a.md`](../evidence/veo/2026
   exists).
 - Left of the row caps: `ancient_tree_dome` 8 generations ($3.20), `nectar_worker` 9 ($3.60), `amber_pollen_dome`
   10 ($4.00).
+
+### As built: WP-K0 (2026-12-03, branch `veo-k0` from `veo-key-plan`)
+
+A free code package: no request was made and nothing was generated. Every network test runs against a loopback fake
+server through the curl shim, with recorded `generateContent` reply shapes carrying pictures the tests draw.
+
+- **Style generations (A1.3).** `assets/catalog/media_style.ron` `style:` is `(current: "g2", versions: {g1, g2})`:
+  g1 is the old sentence byte for byte (382 characters, no terms), g2 is A1.2's sentence (403 characters) with
+  A1.2's negative terms. New module `asset_baker::style_generations` (`StyleGenerations`, `StyleVersion`,
+  `check_sent`, `check_ledger_generations`); a loaded set always holds its `current`, and `MediaStyle::load` checks
+  every generation's text and terms, and the new `pin_text`, against the deny list and placeholder markers.
+  `build_action_prompt` composes on the current generation, `build_action_prompt_on` on a given one,
+  `build_mode_prompt` on the current one; every Veo negative prompt is the global text, the generation's terms,
+  then the kind's and the identity's.
+- **Ledger and provenance.** `request_started`, `mode_clip_request_started`, `image_request_started`,
+  `external_downloaded` and `external_pin_downloaded` gain `style_version` (and `image_request_started` gains
+  `seed`), defaulted and written only when present; `ClipOrigin::Veo` and `ExternalVeo` gain `style_version`, also
+  written only when present, so committed records keep their bytes and provenance stays at format 3. Bakes copy it
+  from the request line (`veo_origin_from_ledger`, `veo_origin_of_mode_clip`, `external_origin`).
+- **Audit.** `AuditInputs`, `VerifyContext` and `ModeVerifyContext` take the registered generations;
+  `audit-media` loads them from `media_style.ron`. A record naming a generation is unverified
+  (`StyleGenerationMismatch`) when the generation is unregistered, its request line records another, or the sent
+  texts lack its sentence or terms. **Decision:** the sentence is looked for anywhere in the prompt, not only at
+  its end, because an Omni request appends the picture roles and the folded negative prompt after it; an edited
+  sentence is still caught. A record naming none is checked exactly as before.
+- **Hand-ins.** `ClipAttempt` and `PinAttempt` take an optional `style_version`; `HandinContext::match_generation`
+  uses a named generation, else tries the registered ones newest first and records the first exact match, else
+  compares with the current one (so a mismatch is `PromptMismatch`). A g1 hand-in from today's request documents
+  imports unchanged. An image-model pin records no generation (its prompt is the request list's).
+- **Immutability.** `ledger_tests::the_committed_ledger_carries_every_style_generation_it_names` runs
+  `check_ledger_generations` over `docs/evidence/veo/ledger.jsonl` and checks that every unversioned unit request on
+  the key backdrop ends on a registered sentence (WP1's three seed requests end on g1); editing a used text fails it.
+  `crates/gate/suites.ron`: `ledger_tests`, `handin_tests` and `pin_tests` join the catalog rule, and a new
+  "media ledger" rule runs `ledger_tests`, `provenance_tests` and `bake_integrity_tests` when the ledger changes.
+- **`key-check --clip | --still` (A1.4 item 2).** `matte::measure::border_figures` is the matte's D-3 measurement
+  without refusals; `measure_key` now calls it and refuses in D-3's order (no second implementation).
+  `asset_baker::key_check` decodes every frame (or the still) with the canonical decode at the native size, whole
+  frame, and prints the measured key (sRGB, OKLab), R-1's distance, R-2's p99 and a clip's largest per-frame drift,
+  each with its limit from `media_style.ron` and PASS/FAIL; it exits nonzero on any FAIL and writes nothing.
+  **Decision:** it measures the native frame (D-3 step 1); the bake measures the kept frames at its own scale and
+  framing, so C-1's scratch bake stays the authority.
+- **`generate-pin --unit --max-images --seed` (A1.4 item 3).** `asset_baker::unit_pin::run_pin_job` sends one
+  16:9 `1K` request per picture (`ImageClient::with_aspect_ratio`, effects keep `1:1`; `generationConfig.seed`,
+  picture `k` sends `seed + k`), prompt `{veo_prompts[Idle]} {pin_text} {current sentence}`
+  (`prompts::build_pin_prompt`). The prompt check and the budget (the whole `--max-images` at the model's price,
+  default model `gemini-nano-banana-2.1`) come before any credential; `--dry-run` stops there. Ledger:
+  `image_request_started` of the new kind `unit_pin` (its `set` is `unit_pin`, its `element` the slug, with
+  `seed` and `style_version`), then `image_downloaded`, or `image_quota_refused` (exit status 3) /
+  `image_request_failed`. **Decision:** the slug rides in `element` under the fixed set `unit_pin` rather than in a
+  new field, so every image line keeps one shape and the budget and effect code read it unchanged.
+- **`install-pin --unit --from-ledger <request>`.** `unit_pin::install_pin_from_ledger` installs only the picture
+  the named `generate-pin` request of that identity downloaded, with its recorded bytes: untouched if it is a
+  1280×720 PNG, else its uniform scale to cover 1280×720 and centre crop (Lanczos3, checked with
+  `matches_cover_crop`); `check_pin_format` applies; the original is kept as
+  `<--originals-dir>/<slug>_idle.original.<ext>` (default `docs/evidence/veo/pins`), and a new free ledger event
+  `pin_installed` records both hashes, sizes, the transform and the generation. `--pin` (hand-ins) is unchanged.
+- **Goldens and dry run.** `unit_prompts_golden.txt` re-taken: all 128 lines move to g2; composed on g1 the
+  prompts reproduce the previous list exactly.
+  `validate-prompts` on the 29 present rows: "Prompts valid for 68 clip(s) to generate."; the dry run is
+  `~/scratch/swarm-media/dry-run-g2.txt`, longest composed prompt **1181 of 1200** (as A1.7 expected), budget line
+  "$129.65 spent of $230.00, $100.35 remaining."
+- **Checks.** `cargo test -p asset_baker` green (every target, including `prompt_tests`, `ledger_tests`,
+  `provenance_tests`, `handin_tests`, `bake_integrity_tests`, `matte_v2_tests`, `veo_cli_tests` and the new
+  `pin_tests`); `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: "34 of 34 verified".

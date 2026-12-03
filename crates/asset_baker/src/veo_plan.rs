@@ -36,8 +36,7 @@ use crate::error::BakerError;
 use crate::ledger::LedgerHistory;
 use crate::prompts::{
     build_action_prompt, check_keyframe, check_negative_prompt, check_pin, check_prompt,
-    compose_negative_prompt, ActionSource, ComposedPrompt, KeyframeSource, MediaStyle, PromptIssue,
-    PromptProblem,
+    ActionSource, ComposedPrompt, KeyframeSource, MediaStyle, PromptIssue, PromptProblem,
 };
 use crate::veo_client::VeoParameters;
 use sim_types::enums::AnimState;
@@ -144,8 +143,12 @@ pub struct PlannedClip {
     /// Where the clip's action text came from: its drawing kind or its override.
     pub action_source: ActionSource,
     /// The negative prompt the clip sends: the global text of `media/veo_request.ron`, then
-    /// `", "`, then its drawing kind's terms; `None` sends no field.
+    /// the style generation's terms, then its drawing kind's and its identity's, each after
+    /// `", "`; `None` sends no field.
     pub negative_prompt: Option<String>,
+    /// The style generation the prompt and negative prompt were composed on (the current one),
+    /// which the request's ledger line records (plan `2026-12-03-swarm-media` A1.3).
+    pub style_version: String,
 }
 
 impl PlannedClip {
@@ -453,10 +456,12 @@ pub fn plan_run(
                 keyframe: resolve_keyframe(&dirs.keyframes, slug, state),
                 pin_end: style.loops.pins_end(slug, state),
                 action_source: action.source,
-                negative_prompt: compose_negative_prompt(
+                negative_prompt: MediaStyle::clip_negative_prompt(
                     parameters.negative_prompt.as_deref(),
+                    style.style.current(),
                     action.clip_negative_terms().as_deref(),
                 ),
+                style_version: style.style.current().id.to_string(),
             });
         }
     }
