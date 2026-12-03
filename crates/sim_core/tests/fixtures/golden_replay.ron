@@ -614,8 +614,13 @@
 // edge at 40.1°, so its open arc and its aim moved (its slot memory first, its walk from tick 156, with entity 16 of
 // `blue_infantry`, whose aim at 242.6° the old blot from the sample at 232.5° hid). A ring that meets terrain, as the
 // amendment expects. Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-12-03-slowing-and-no-deceleration WP1 (checksum schema 71 -> 72, provisional, the next
+// free at merge): each entity's own motion (`Entity::own_velocity`) and each weapon's `NoDeceleration`
+// (`WeaponSpec::stops_without_deceleration`) are encoded, so every checkpoint changed. No behaviour did: with the
+// schema left at 71 and both fields unhashed, both fixtures reproduce as recorded for plan 2026-12-02-creep WP2.
+// Proved on native debug and release and wasm32-wasip1 release and debug.
 (
-    checksum_schema: 71,
+    checksum_schema: 72,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -640,26 +645,26 @@
         (tick: 640, squads: ["red_psi"], order: HoldPosition),
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
-checksums: [
-        0xb1cdceb9f1e940c3,
-        0x15fa0a6f938074b6,
-        0x7a1fbd245889f2d4,
-        0x2c29ba0642c86d8f,
-        0xe29f9d07326afff1,
-        0xeb8cfc2da1e01432,
-        0xe2f9fa58635a254a,
-        0x255f18114efe18c2,
-        0x86eaad287c018062,
-        0xb7e72530e83e898e,
-        0xb4d562138b485394,
-        0x109ca0cf4ad9d9ef,
-        0x2692a42f42282ab4,
-        0x55f3128b7ac9a794,
-        0x6a81ccd315152750,
-        0xe0322e4dfa4decc2,
-        0xfa71e64c5dec3146,
-        0x8a81663ce9fa5313,
-        0x795cec1c4bb7c8c7,
-        0x942c38f9df7d7987,
+    checksums: [
+        0x91eb83332b4d9c1c,
+        0xb79dc2e9d9ee1128,
+        0xf8f176a32db5cd86,
+        0xe17a8bec0cd271db,
+        0x938eda5e3eb77c55,
+        0x746bfe3702eca2bf,
+        0x03a775e4bae4016c,
+        0x2e10e9574b7c7d64,
+        0x21f153b9b0c6c8dc,
+        0xb3188e0dc6c5b3a5,
+        0xf9efecafbf7b1c72,
+        0xf92782ce2b0819cf,
+        0x33f07d8e12283b9b,
+        0xedcd74e23f67c330,
+        0xa6eb0a0e3b422ebb,
+        0xc7f341ac851b73c9,
+        0xb8978307e45b392d,
+        0x30dfa15ae89aa9c0,
+        0x14cf975edf85a404,
+        0xd53842732031ca55,
     ],
 )

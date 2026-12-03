@@ -268,6 +268,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         turret_turn_rate: SimAngle::from_degrees(999),
         turret_idle: sim_types::TurretIdle::Hold,
         allowed_movement: sim_types::AllowedMovement::Stopped,
+        stops_without_deceleration: false,
         fires_outside_attack_order: false,
         fires_at_other_targets: false,
         locks_turret_while_firing: false,

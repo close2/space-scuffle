@@ -6295,3 +6295,79 @@ fn zerg_structures_leave_broodlings_as_5_0_14() -> TestResult {
     }
     Ok(())
 }
+
+/// The 5.0.14 weapons among the modelled analogues that stop their unit without deceleration,
+/// `LegacyOptions NoDeceleration 1`: `(analogue, source)` (plan
+/// `2026-12-03-slowing-and-no-deceleration` §2.1 S6, D-7; B-181). Every weapon of every
+/// other archetype, and every mode's weapon, keeps the engine default (no `NoDeceleration`).
+const SC2_NO_DECELERATION: [(&str, &str); 5] = [
+    ("SCV", "FusionCutter: voidmulti WeaponData:103"),
+    ("Probe", "ParticleBeam: voidmulti WeaponData:195"),
+    ("Drone", "Spines: voidmulti WeaponData:218"),
+    ("Mutalisk", "GlaiveWurm: liberty WeaponData:400"),
+    (
+        "Baneling",
+        "VolatileBurst: liberty WeaponData:473, overridden in neither swarm nor voidmulti",
+    ),
+];
+
+/// P-14 (plan `2026-12-03-slowing-and-no-deceleration` §6): the shipped catalog carries
+/// `NoDeceleration` on exactly the five analogues' weapons of S6, and the Carrier analogue's
+/// launch weapon is `AllowedMovement Slowing` (`InterceptorLaunch`, `liberty` WeaponData:608).
+#[test]
+fn stopping_options_follow_starcraft() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let mut flagged = std::collections::BTreeSet::new();
+    let mut carrier_weapons = 0;
+    for archetype in catalogs.units.archetypes() {
+        let name = analogue(archetype);
+        let listed = SC2_NO_DECELERATION.iter().find(|(unit, _)| *unit == name);
+        let own = [
+            &archetype.weapon,
+            &archetype.ground_weapon,
+            &archetype.air_weapon,
+        ];
+        for weapon in own.into_iter().flatten() {
+            assert_eq!(
+                weapon.stops_without_deceleration,
+                listed.is_some(),
+                "{} {}: NoDeceleration as StarCraft II's weapon ({})",
+                archetype.slug,
+                weapon.name,
+                listed.map_or("no NoDeceleration", |row| row.1),
+            );
+            if listed.is_some() {
+                flagged.insert(name.to_owned());
+            }
+            if name == "Carrier" {
+                carrier_weapons += 1;
+                assert_eq!(
+                    weapon.allowed_movement,
+                    sim_types::AllowedMovement::Slowing,
+                    "{} {}: InterceptorLaunch AllowedMovement Slowing (liberty WeaponData:608)",
+                    archetype.slug,
+                    weapon.name,
+                );
+            }
+        }
+        for mode in &archetype.modes {
+            let weapons = [&mode.ground_weapon_override, &mode.air_weapon_override];
+            for weapon in weapons.into_iter().filter_map(|w| w.as_ref()?.as_ref()) {
+                assert!(
+                    !weapon.stops_without_deceleration,
+                    "{} mode weapon {}: no modelled mode weapon is NoDeceleration",
+                    archetype.slug, weapon.name
+                );
+            }
+        }
+    }
+    let expected: std::collections::BTreeSet<String> = SC2_NO_DECELERATION
+        .iter()
+        .map(|(unit, _)| (*unit).to_owned())
+        .collect();
+    assert_eq!(
+        flagged, expected,
+        "every NoDeceleration analogue is modelled"
+    );
+    assert!(carrier_weapons > 0, "the Carrier analogue is armed");
+}

@@ -212,7 +212,11 @@ use std::path::PathBuf;
 /// Horizon schema 70): the world's creep section is encoded; with it left out at schema 70 the
 /// merged tree reproduces `1_467_594_746_845_474_088` (Linux debug). Behaviour: none (no shipped
 /// row names a creep source). (71 is provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 5_760_841_943_033_461_472;
+/// Re-recorded for plan 2026-12-03-slowing-and-no-deceleration WP1 (checksum schema 71 -> 72):
+/// each entity's own motion and each weapon's `NoDeceleration` are encoded; with both unhashed at
+/// schema 71 the tree reproduces `5_760_841_943_033_461_472` (native debug and release, wasm32-wasip1
+/// debug and release). Behaviour: none. (72 is provisional, the next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 7_361_911_636_887_098_967;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
