@@ -1076,14 +1076,16 @@ pub(crate) fn order_subject<'w>(
         .map_err(|_| SubmissionError::MissingArchetype(aimed_at))
 }
 
-/// The mode `ability` of `archetype` toggles, if it is a mode ability: a `ToggleMode` ability
-/// whose `SwitchMode` effect names one of the archetype's own modes. The one rule the command
-/// card and admission share; it reads mechanics, never a name.
+/// The mode `ability` of `archetype` toggles, if it is a mode ability a player commands: a
+/// `ToggleMode` ability whose `SwitchMode` effect names one of the archetype's own modes and
+/// that the unit does not cast by itself (an automatic ability has no command; plan
+/// `2026-12-02-creep` D-10). The one rule the command card and admission share; it reads
+/// mechanics, never a name.
 #[must_use]
 pub fn mode_of_ability<'a>(archetype: &UnitArchetype, ability: &'a AbilitySpec) -> Option<&'a str> {
     match (&ability.target_kind, &ability.effect) {
         (AbilityTargetKind::ToggleMode, AbilityEffectSpec::SwitchMode { mode_name })
-            if archetype.get_mode(mode_name).is_some() =>
+            if archetype.get_mode(mode_name).is_some() && !ability.usage.automatic =>
         {
             Some(mode_name.as_str())
         }
@@ -1101,15 +1103,17 @@ pub fn mode_ability_index(archetype: &UnitArchetype, mode_name: &str) -> Option<
         .and_then(|index| u8::try_from(index).ok())
 }
 
-/// What `ability` aims at, if it is a targeted effect-tree ability: a `TargetPosition` or
-/// `TargetEntity` ability whose effect is `AbilityEffectSpec::Effect`. The one rule the command
-/// card, the command modes and admission share; it reads mechanics, never a name.
+/// What `ability` aims at, if it is a targeted cast: a `TargetPosition` or `TargetEntity`
+/// ability whose effect is `AbilityEffectSpec::Effect`, or a `TargetPosition` ability that lays a
+/// structure (`AbilityEffectSpec::PlaceStructure`, plan `2026-12-02-creep` D-10). The one rule
+/// the command card, the command modes and admission share; it reads mechanics, never a name.
 #[must_use]
 pub const fn cast_of_ability(ability: &AbilitySpec) -> Option<CastTarget> {
     match (&ability.target_kind, &ability.effect) {
-        (AbilityTargetKind::TargetPosition, AbilityEffectSpec::Effect(_)) => {
-            Some(CastTarget::Point)
-        }
+        (
+            AbilityTargetKind::TargetPosition,
+            AbilityEffectSpec::Effect(_) | AbilityEffectSpec::PlaceStructure(_),
+        ) => Some(CastTarget::Point),
         (AbilityTargetKind::TargetEntity, AbilityEffectSpec::Effect(_)) => Some(CastTarget::Unit),
         _ => None,
     }

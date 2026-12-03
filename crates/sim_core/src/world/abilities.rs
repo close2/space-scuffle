@@ -14,11 +14,15 @@
 //!   energy, cooldowns and the entity untouched.
 
 use crate::catalog::UnitArchetype;
+use crate::economy::Footprint;
 use crate::entity::{Entity, PreparedOverclock};
 use crate::movement::{DisplacementAdmissionError, MovementInvariant, MovementMathError};
+use crate::production::construction::Knowledge;
 use crate::SimWorld;
 use rand::Rng;
-use sim_types::{AbilityEffectSpec, AbilitySource, EntityId, SimScalar, SimVec2, UnitModeSpec};
+use sim_types::{
+    AbilityEffectSpec, AbilitySource, EntityId, SimScalar, SimVec2, UnitModeSpec, UnitTypeId,
+};
 
 /// Everything an admitted cast will write, computed without mutation.
 struct PreparedCast {
@@ -37,14 +41,38 @@ struct PreparedCast {
     /// The effect tree's origin, placed at admission (plan D-6); the caster's position for
     /// every other ability.
     origin: SimVec2,
+    /// Whether the cast spends one of the ability's limited uses (`AbilityUsage::charges`).
+    spends_use: bool,
+    /// The structure and site a `PlaceStructure` effect lays (plan `2026-12-02-creep` D-10);
+    /// `None` for every other effect.
+    site: Option<(UnitTypeId, Footprint)>,
+}
+
+/// What an ability effect's own admission prepared for the commit.
+#[derive(Default)]
+struct PreparedEffect {
+    /// The prepared buff of an overclock effect.
+    overclock: Option<PreparedOverclock>,
+    /// The structure and site of a `PlaceStructure` effect.
+    site: Option<(UnitTypeId, Footprint)>,
 }
 
 /// The verdict of an ability effect's own admission checks.
 enum EffectAdmission {
     /// The cast is refused without payment.
     Refused,
-    /// The cast may proceed, with the prepared buff of an overclock effect (`None` otherwise).
-    Admitted(Option<PreparedOverclock>),
+    /// The cast may proceed with what the effect prepared.
+    Admitted(PreparedEffect),
+}
+
+/// Who casts an ability: its player, through a command, or the unit itself (an automatic
+/// ability, plan `2026-12-02-creep` D-10). Only the unit itself casts an automatic ability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caster {
+    /// The unit's player.
+    Player,
+    /// The unit itself.
+    Itself,
 }
 
 /// The channel, in ticks, of entering `spec` (or of leaving it when `leaving`): the direction's
@@ -178,11 +206,30 @@ impl SimWorld {
         target_pos: Option<SimVec2>,
         target_entity: Option<EntityId>,
     ) -> Result<bool, MovementInvariant> {
-        let Some(cast) = self.admit_cast(entity_id, ability_index, target_pos, target_entity)?
+        self.try_cast_as(
+            Caster::Player,
+            entity_id,
+            ability_index,
+            target_pos,
+            target_entity,
+        )
+    }
+
+    /// Admits and commits a cast by `caster`; `Ok(false)` for an ordinary refusal.
+    pub(crate) fn try_cast_as(
+        &mut self,
+        caster: Caster,
+        entity_id: EntityId,
+        ability_index: u8,
+        target_pos: Option<SimVec2>,
+        target_entity: Option<EntityId>,
+    ) -> Result<bool, MovementInvariant> {
+        let Some(cast) =
+            self.admit_cast(caster, entity_id, ability_index, target_pos, target_entity)?
         else {
             return Ok(false);
         };
-        Ok(self.commit_cast(entity_id, cast, target_pos, target_entity))
+        self.commit_cast(entity_id, cast, target_pos, target_entity)
     }
 
     /// Whether a cast of the ability at `ability_index` by `entity_id`, aimed at `target_pos` in
@@ -205,7 +252,13 @@ impl SimWorld {
         target_entity: Option<EntityId>,
     ) -> bool {
         matches!(
-            self.admit_cast(entity_id, ability_index, target_pos, target_entity),
+            self.admit_cast(
+                Caster::Player,
+                entity_id,
+                ability_index,
+                target_pos,
+                target_entity
+            ),
             Ok(Some(_))
         )
     }
@@ -213,10 +266,11 @@ impl SimWorld {
     /// Runs every check of a cast, in order, without mutation.
     ///
     /// Returns `Ok(None)` for an ordinary refusal (dead, uncompleted, hidden, channeling, unknown
-    /// or locked ability, cooldown, energy, range or placement) and an error for malformed
-    /// authored data.
+    /// or locked ability, an automatic ability cast by a player, cooldown, spent charges, the
+    /// wrong mode, energy, range or placement) and an error for malformed authored data.
     fn admit_cast(
         &self,
+        caster: Caster,
         entity_id: EntityId,
         ability_index: u8,
         target_pos: Option<SimVec2>,
@@ -245,14 +299,11 @@ impl SimWorld {
         let Some(ability) = arch.abilities.get(ability_index as usize) else {
             return Ok(None);
         };
-        if !self.is_ability_unlocked(arch, entity.owner, &ability.name) {
+        if !self.is_ability_unlocked(arch, entity.owner, &ability.name)
+            || ability.usage.automatic != (caster == Caster::Itself)
+            || !entity.ability_ready(arch, ability_index)
+        {
             return Ok(None);
-        }
-
-        if let Some(&cd) = entity.ability_cooldowns.get(ability_index as usize) {
-            if cd > 0 {
-                return Ok(None);
-            }
         }
 
         let admission = |source| MovementInvariant::Admission {
@@ -274,7 +325,7 @@ impl SimWorld {
         }
 
         let mut origin = entity.position;
-        if matches!(ability.effect, AbilityEffectSpec::Effect(_)) {
+        if ability.effect.is_targeted_cast() {
             // The cast pipeline of plan `2026-11-10-spellcaster-mechanics` D-7: the target
             // suits the ability and is seen, it stands in range of the caster's edge, and the
             // origin finds a place (D-6).
@@ -305,7 +356,7 @@ impl SimWorld {
             .checked_sub(ability.energy_cost)
             .ok_or_else(|| admission(crate::entity::EntityAdmissionError::PaymentOverflow))?;
         // Validate every fallible payment/rate/placement before any commit.
-        let EffectAdmission::Admitted(overclock) =
+        let EffectAdmission::Admitted(prepared) =
             self.admit_effect(entity_id, entity, arch, &ability.effect, target_pos)?
         else {
             return Ok(None);
@@ -314,10 +365,12 @@ impl SimWorld {
             ability_index,
             energy: prepared_energy,
             cooldown_ticks: ability.cooldown_ticks,
-            overclock,
+            overclock: prepared.overclock,
             effect: ability.effect.clone(),
             backswing_ticks: ability.cast_backswing_ticks,
             origin,
+            spends_use: ability.usage.charges.is_some(),
+            site: prepared.site,
         }))
     }
 
@@ -336,16 +389,16 @@ impl SimWorld {
             entity: entity_id,
             source,
         };
-        let mut prepared_overclock = None;
+        let mut prepared = PreparedEffect::default();
         match effect {
             AbilityEffectSpec::Overclock(spec) => {
-                let Some(prepared) = entity.prepare_overclock(*spec).map_err(admission)? else {
+                let Some(overclock) = entity.prepare_overclock(*spec).map_err(admission)? else {
                     return Ok(EffectAdmission::Refused);
                 };
                 // With the creep factor at its largest (plan `2026-12-02-creep` D-7).
                 self.effective_max_speed(arch, entity.owner)
                     .and_then(|base| {
-                        base.checked_mul(prepared.multiplier)
+                        base.checked_mul(overclock.multiplier)
                             .and_then(|speed| speed.checked_mul(arch.creep_speed_multiplier))
                             .ok_or(MovementMathError::Unrepresentable)
                     })
@@ -354,7 +407,7 @@ impl SimWorld {
                         operation: "Overclock effective speed",
                         source,
                     })?;
-                prepared_overclock = Some(prepared);
+                prepared.overclock = Some(overclock);
             }
             AbilityEffectSpec::SiegeModeToggle { .. }
             | AbilityEffectSpec::CloakToggle { .. }
@@ -395,27 +448,53 @@ impl SimWorld {
                     return Ok(EffectAdmission::Refused);
                 }
             }
+            // The cast itself judges the site with the truth, and a unit on it refuses it (plan
+            // `2026-12-02-creep` D-10).
+            AbilityEffectSpec::PlaceStructure(spec) => {
+                let structure =
+                    self.placed_structure(spec)
+                        .ok_or(MovementInvariant::InvalidState {
+                            entity: entity_id,
+                            reason: "PlaceStructure names no structure placed by an ability",
+                        })?;
+                let Some(point) = target_pos else {
+                    return Ok(EffectAdmission::Refused);
+                };
+                match self.check_placed_site(entity.owner, structure, spec, point, Knowledge::Full)
+                {
+                    Ok(site) => prepared.site = Some((structure.unit_type_id, site)),
+                    Err(crate::production::construction::BuildRejection::Invariant(source)) => {
+                        return Err(MovementInvariant::Production {
+                            entity: entity_id,
+                            source,
+                        });
+                    }
+                    Err(_) => return Ok(EffectAdmission::Refused),
+                }
+            }
         }
-        Ok(EffectAdmission::Admitted(prepared_overclock))
+        Ok(EffectAdmission::Admitted(prepared))
     }
 
-    /// Commits an admitted cast: payment and cooldown, then the effect.
+    /// Commits an admitted cast: payment, cooldown and a spent use, then the effect.
     ///
-    /// Returns `false`, with nothing written, only if the caster or its archetype vanished
-    /// since admission, which cannot happen while admission and commit run back to back.
+    /// Returns `Ok(false)`, with nothing written, only if the caster or its archetype vanished
+    /// since admission, which cannot happen while admission and commit run back to back. A
+    /// `PlaceStructure` effect whose admitted site cannot take its foundation reports the
+    /// production invariant that failed; the cast is then paid for and lays nothing.
     fn commit_cast(
         &mut self,
         entity_id: EntityId,
         cast: PreparedCast,
         target_pos: Option<SimVec2>,
         target_entity: Option<EntityId>,
-    ) -> bool {
+    ) -> Result<bool, MovementInvariant> {
         // All placement/ability preparation precedes even cooldown bookkeeping.
         let Some(entity) = self.entities.get_mut(&entity_id) else {
-            return false;
+            return Ok(false);
         };
         let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
-            return false;
+            return Ok(false);
         };
         let PreparedCast {
             ability_index,
@@ -425,7 +504,10 @@ impl SimWorld {
             effect,
             backswing_ticks,
             origin,
+            spends_use,
+            site,
         } = cast;
+        let owner = entity.owner;
         entity.cast_lock_ticks = backswing_ticks;
         if let Some(prepared) = overclock {
             entity.commit_overclock(prepared);
@@ -434,9 +516,16 @@ impl SimWorld {
         if let Some(cooldown) = entity.ability_cooldowns.get_mut(usize::from(ability_index)) {
             *cooldown = cooldown_ticks;
         }
+        if spends_use {
+            if let Some(used) = entity.ability_uses.get_mut(usize::from(ability_index)) {
+                *used = used.saturating_add(1);
+            }
+        }
 
         match effect {
-            AbilityEffectSpec::Overclock(_) | AbilityEffectSpec::Effect(_) => {
+            AbilityEffectSpec::Overclock(_)
+            | AbilityEffectSpec::Effect(_)
+            | AbilityEffectSpec::PlaceStructure(_) => {
                 // The prepared buff committed atomically with resources above; an effect's
                 // walk starts below, once the caster is no longer borrowed.
             }
@@ -484,7 +573,24 @@ impl SimWorld {
                 (target_pos, target_entity),
             );
         }
-        true
+        if let Some((structure, site)) = site {
+            // The foundation raises itself from the next production phase on (plan
+            // `2026-12-02-creep` D-10).
+            self.place_foundation(structure, owner, site)
+                .map_err(|rejection| match rejection {
+                    crate::production::construction::BuildRejection::Invariant(source) => {
+                        MovementInvariant::Production {
+                            entity: entity_id,
+                            source,
+                        }
+                    }
+                    _ => MovementInvariant::InvalidState {
+                        entity: entity_id,
+                        reason: "an admitted structure site refused its foundation",
+                    },
+                })?;
+        }
+        Ok(true)
     }
 
     /// Starts the walk of an `Effect` ability's root for a committed cast: the target unit if

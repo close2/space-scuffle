@@ -623,8 +623,12 @@
 // entity's creep generation switch (`Entity::generating_creep`) is encoded, so every checkpoint changed. No behaviour
 // did: with the schema left at 72 and the switch unhashed, both fixtures reproduce as recorded for plan
 // 2026-12-03-slowing-and-no-deceleration WP1. Proved on native debug and release and wasm32-wasip1 debug and release.
+// Re-recorded for plan 2026-12-02-creep WP-T (checksum schema 73 -> 75, provisional; 74 is held by
+// branch b250-wp4b): each entity's spent ability charges (`Entity::ability_uses`) are hashed. With the
+// field unhashed at schema 73 every checkpoint reproduced on native debug and release and wasm32-wasip1
+// debug and release. Behaviour: none in these worlds (no Swarm unit or structure).
 (
-    checksum_schema: 73,
+    checksum_schema: 75,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -650,25 +654,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x993faa2ca2421f7b,
-        0x9ca657acf917a400,
-        0x629d6b65236f6c75,
-        0x11955aa2197c8883,
-        0xd7efe5f4ee6d44be,
-        0x32d284008e158f47,
-        0x32d914665333e41d,
-        0x77783dd5546ca4ee,
-        0x2ea7f5ab37c516ae,
-        0xc37d37d9ad36448f,
-        0x30ba86a100bcb74f,
-        0x62a2eb9de89d54ad,
-        0x480aa4b6b3cb6cb7,
-        0x8f0883819473b9da,
-        0x1d9492afc03e3748,
-        0xb6b2706d410425c3,
-        0x35043163daa6faa3,
-        0x459e74a7099f3d8a,
-        0xd7646228c81d95b2,
-        0x434af1a4418f0ecc,
+        0x593600e32dbf791f,
+        0x18af0adb3d3bdb8d,
+        0x0a126f28957facab,
+        0xd38df52e25feab77,
+        0x8253e34f6dae806c,
+        0x80dc2f19620a86c5,
+        0xe04cebecd7f1854e,
+        0x59c5c77f5cd0ef6d,
+        0x4e9863168e47e406,
+        0x0502444555d10af8,
+        0xcbc337fe03fca6a4,
+        0x0a187f0efb76fcb3,
+        0x2d59513916c09a07,
+        0x0bc810f8cbe4fe94,
+        0xffd15865dffe4d12,
+        0xf4a52fc509571788,
+        0x0c916d94602dd421,
+        0x7892d4090a287f87,
+        0x064d068668c2cf69,
+        0xc5ed7829a54a1c48,
     ],
 )

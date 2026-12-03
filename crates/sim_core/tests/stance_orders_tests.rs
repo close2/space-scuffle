@@ -46,12 +46,14 @@ fn step(world: &mut SimWorld) {
     });
 }
 
-/// Every shipped archetype that declares a mode, with each mode's switch ability index.
+/// Every shipped unit that declares a mode, with each mode's switch ability index. A structure's
+/// mode (the Creep Tumor analogue's burrow, entered by itself; plan `2026-12-02-creep` D-10) has
+/// no command and no stance orders to switch between; `creep_tumor_tests` covers it.
 fn moded_archetypes(world: &SimWorld) -> Vec<(UnitArchetype, Vec<(usize, u8)>)> {
     world
         .catalog
         .archetypes()
-        .filter(|arch| !arch.modes.is_empty())
+        .filter(|arch| !arch.modes.is_empty() && !arch.is_immobile_by_default())
         .map(|arch| {
             let switches = arch
                 .modes
@@ -168,6 +170,7 @@ fn the_shipped_modes_differ_from_their_default_stance_in_hold_position_only_wher
     let anchoring: Vec<_> = world
         .catalog
         .archetypes()
+        .filter(|arch| !arch.is_immobile_by_default())
         .flat_map(|arch| arch.modes.iter())
         .filter(|mode| mode.is_immobile)
         .collect();
@@ -285,9 +288,12 @@ fn switches_of(arch: &UnitArchetype) -> Vec<(usize, u8)> {
         .iter()
         .enumerate()
         .filter_map(|(mode, spec)| {
+            // An automatic switch (the Creep Tumor analogue's burrow, plan `2026-12-02-creep`
+            // D-10) is the unit's own and no player's command, so its mode is not reached here.
             let ability = arch.abilities.iter().position(|ability| {
-                matches!(&ability.effect,
-                    AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == spec.mode_name)
+                !ability.usage.automatic
+                    && matches!(&ability.effect,
+                        AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == spec.mode_name)
             })?;
             Some((mode, u8::try_from(ability).ok()?))
         })

@@ -99,6 +99,15 @@ pub enum MovementInvariant {
         /// Failed invariant, expressed in simulation units.
         reason: &'static str,
     },
+    /// A cast that lays a structure (plan `2026-12-02-creep` D-10) met corrupt production state:
+    /// the caster's player, the structure's archetype or the foundation's spawn.
+    #[error("cast by entity {entity:?} could not lay its structure: {source}")]
+    Production {
+        /// The caster.
+        entity: EntityId,
+        /// The production invariant that failed.
+        source: crate::production::ProductionInvariant,
+    },
 }
 
 /// Ordinary Move/AttackMove rejection or an explicitly diagnosed invariant failure.

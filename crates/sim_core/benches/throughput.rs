@@ -115,6 +115,17 @@ struct Scenario {
     /// are data, as a spell load's `caster_slug` is.
     #[serde(default)]
     squads: Vec<SquadLoad>,
+    /// Creep sources on a flat map (plan `2026-12-02-creep` §6 and WP9, the `creep` row): this
+    /// many town halls of the creep faction, half for each player, each placed at setup with
+    /// its creep fully grown, beside its army's corner and in the armies' path. The armies are
+    /// then that faction's units: the first ground unit of the catalog, by id, of the town
+    /// hall's faction whose speed creep raises and that has a weapon, found by property. The
+    /// measured ticks include the speed factor of every ground body on creep, the players'
+    /// creep knowledge in fog, and the armies crossing creep edges. The town hall is the
+    /// structure of the lowest id with a creep source, placed by no ability and requiring no
+    /// other structure.
+    #[serde(default)]
+    creep_sources: u32,
 }
 
 /// One squad of a squad scenario: `count` units of `unit_slug` for player `player` (0 or 1),
@@ -168,6 +179,8 @@ impl Scenario {
         } else if !self.squads.is_empty() {
             let units: u32 = self.squads.iter().map(|squad| squad.count).sum();
             format!("{map}, {units} squad units")
+        } else if self.creep_sources > 0 {
+            format!("{map}, {} creep sources", self.creep_sources)
         } else if self.spells.is_empty() {
             map
         } else {
@@ -233,10 +246,14 @@ fn build_world(
         catalogs.units.clone(),
         catalogs.upgrades.clone(),
     )?;
-    let unit_type = world
-        .catalog
-        .id_by_slug(&config.unit_slug)
-        .ok_or("scenario unit_slug is not in the catalog")?;
+    let unit_type = if scenario.creep_sources > 0 {
+        spawn_creep_sources(&mut world, scenario)?
+    } else {
+        world
+            .catalog
+            .id_by_slug(&config.unit_slug)
+            .ok_or("scenario unit_slug is not in the catalog")?
+    };
     // Before the armies, so no unit stands where a structure is placed.
     spawn_razed_structures(&mut world, scenario)?;
     let far_edge = scenario.map_cells - 1 - FORMATION_MARGIN;
@@ -420,6 +437,58 @@ fn spawn_razed_structures(world: &mut SimWorld, scenario: &Scenario) -> Result<(
         world.spawn_structure(kind, PlayerId(1), x, y)?;
     }
     Ok(())
+}
+
+/// Minimum corners of the first player's creep sources on a flat map (for a 5×5 town hall on a
+/// 64-cell map): beside its army's formation (cells 5 to 24 by 5 to 14), one of them on the
+/// diagonal path; the second player's are their mirror images.
+const CREEP_SOURCE_SITES: [(u32, u32); 3] = [(5, 18), (18, 18), (28, 6)];
+
+/// Places `scenario.creep_sources` creep-spreading town halls, half for each player (the first
+/// player's at [`CREEP_SOURCE_SITES`], the second's mirrored through the map's centre), and
+/// returns the army unit of their faction (see [`Scenario::creep_sources`]).
+fn spawn_creep_sources(
+    world: &mut SimWorld,
+    scenario: &Scenario,
+) -> Result<sim_types::UnitTypeId, Box<dyn Error>> {
+    let hall = world
+        .catalog
+        .archetypes()
+        .filter(|arch| {
+            arch.capabilities.creep_source.is_some()
+                && !arch.placed_by_ability
+                && arch.requires_structures.is_empty()
+        })
+        .min_by_key(|arch| arch.unit_type_id)
+        .ok_or("a creep scenario needs a town hall that spreads creep")?;
+    let (kind, faction) = (hall.unit_type_id, hall.faction);
+    let width = match hall.shape {
+        sim_types::ShapeKind::BuildingDome { footprint_w, .. } => u32::from(footprint_w),
+        sim_types::ShapeKind::UnitSphere => return Err("the creep source is no structure".into()),
+    };
+    let army = world
+        .catalog
+        .archetypes()
+        .filter(|arch| {
+            arch.faction == faction
+                && matches!(arch.shape, sim_types::ShapeKind::UnitSphere)
+                && arch.mover_type == sim_types::MoverType::Ground
+                && arch.creep_speed_multiplier > SimScalar::ONE
+                && arch.weapon.is_some()
+        })
+        .min_by_key(|arch| arch.unit_type_id)
+        .ok_or("a creep scenario needs a ground unit of the creep faction that creep speeds up")?
+        .unit_type_id;
+    let per_player = scenario.creep_sources / 2;
+    let sites = CREEP_SOURCE_SITES
+        .get(..usize::try_from(per_player)?)
+        .ok_or("a creep scenario places at most six sources")?;
+    let mirror = scenario.map_cells - width;
+    for &(x, y) in sites {
+        world.spawn_structure(kind, PlayerId(0), x, y)?;
+        world.spawn_structure(kind, PlayerId(1), mirror - x, mirror - y)?;
+    }
+    Ok(army)
 }
 
 /// The units alive in `world` that a clock will kill (spawned units with a timed life).
