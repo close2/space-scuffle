@@ -1660,20 +1660,44 @@ fn a_held_attack_snapshot_changes_nothing_on_running_frames() {
     );
 }
 
-/// F-4 (plan `2026-12-02-fog-of-war-presentation`): running frames rebuild the fog-of-war field
-/// on every new view, in place, and create, modify and remove no asset (its image lives in the
-/// render world and is written there) and spawn nothing.
+/// F-4 and F-9 (plan `2026-12-02-fog-of-war-presentation`): running frames rebuild the
+/// fog-of-war field on every new view and fade its shown levels, in place, and create, modify and
+/// remove no asset (its image lives in the render world and is written there) and spawn nothing.
 #[test]
 fn running_frames_rebuild_the_fog_field_in_place() {
     let mut harness = skirmish();
     settle(&mut harness, true);
+    // A worker walks out of the base, so its sight moves over cells that turn visible and fogged
+    // in the window, and they fade (F-9); the base's own sight never changes.
+    let worker = local_workers(&harness)[0];
+    let first = harness.open_ground(harness.simulated_position(worker), 14.0);
+    let second = harness.open_ground(first, 14.0);
+    let unit = harness
+        .world_mut()
+        .entities
+        .get_mut(&worker)
+        .expect("the worker lives");
+    for (target, queued) in [(first, false), (second, true)] {
+        unit.issue_order(
+            sim_types::UnitOrder::Move {
+                target: battle_harness::sim_position(target),
+            },
+            queued,
+        )
+        .expect("a move is admitted");
+    }
     harness.resume();
     run_ticks(&mut harness, WARM_TICKS);
     let field = |harness: &Harness| {
         let field = harness.app.world().resource::<FogField>();
-        (field.generation(), field.levels().len(), field.size())
+        (
+            field.rebuilds(),
+            field.fade_steps(),
+            field.levels().len(),
+            field.size(),
+        )
     };
-    let (generation, cells, size) = field(&harness);
+    let (rebuilds, fades, cells, size) = field(&harness);
     assert_eq!(
         cells,
         size.x as usize * size.y as usize,
@@ -1684,13 +1708,22 @@ fn running_frames_rebuild_the_fog_field_in_place() {
     let buffers = retained_buffers(harness.app.world());
     reset(&mut harness);
     run_ticks(&mut harness, MOVING_TICKS);
-    let (after, ..) = field(&harness);
+    let (rebuilt, faded, ..) = field(&harness);
     assert!(
-        after >= generation + u64::from(MOVING_TICKS) / 2,
+        rebuilt >= rebuilds + u64::from(MOVING_TICKS) / 2,
         "the field was rebuilt {} times in {MOVING_TICKS} ticks",
-        after - generation
+        rebuilt - rebuilds
     );
-    assert_eq!(tallies(&harness).others(&[]), Vec::new(), "asset events");
+    assert!(faded > fades, "the window holds a fade (F-9)");
+    // The walking worker's bubble is redrawn as it walks, as every walking unit's is (bounded by
+    // `selected_structure_keeps_card_queue_and_feed_buffers_on_every_tick`); nothing else is
+    // written.
+    let bubbles = type_name::<Assets<BubbleDomeMaterial>>();
+    assert_eq!(
+        tallies(&harness).others(&[(bubbles, EventKind::Modified)]),
+        Vec::new(),
+        "asset events other than the walking worker's bubble material"
+    );
     assert_eq!(census(&harness), entities, "entities spawned or despawned");
     assert_eq!(
         moved(&buffers, &retained_buffers(harness.app.world())),

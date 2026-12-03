@@ -25,6 +25,9 @@
 //! - M-11: the sandbox has no minimap at all; the default layout puts it inside the command panel
 //!   with the world rectangle unchanged; a layout without the panel draws it alone, reserving
 //!   nothing.
+//! - F-8 (plan `2026-12-02-fog-of-war-presentation` WP3): the minimap's fog byte of every cell is
+//!   the minimap's darkening of the level the world's fog field draws it at, through the fades a
+//!   staged view starts; settled, both are one function of the cell's state.
 //! - The shipped shader parses and validates as WGSL, with the entry points the pipelines name.
 //!
 //! Marks are compared bit for bit: the builder is a pure function, so a mark's centre and colour
@@ -69,13 +72,17 @@ use bevy::window::CursorMoved;
 use client::battle_hud::{HudGeometry, HudLayout};
 use client::battle_input::command_mode::CommandMode;
 use client::battle_pipeline::fog::BattleFog;
+use client::battle_pipeline::fog_field::FogField;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_selection::BattleSelection;
+use client::fog_of_war::look::FogOfWarLook;
 use client::minimap::layout::{MinimapLayout, EDGE_INSET};
 use client::minimap::marks::{build_marks, MarkSources};
 use client::minimap::style::{MinimapStyle, MinimapStyleError, MINIMAP_STYLE_PATH};
 use client::minimap::terrain::{write_cell_texels, CELL_TEXEL_BYTES};
-use client::minimap::{ColorMode, MinimapFrame, MinimapMark, MinimapSettings, MINIMAP_FORMAT};
+use client::minimap::{
+    fog_byte, ColorMode, MinimapFrame, MinimapMark, MinimapSettings, MINIMAP_FORMAT,
+};
 use client::player_presentation::PlayerPalette;
 use client::runtime_battle::MapPresentation;
 use client::runtime_battle::SKIRMISH_SCENARIO;
@@ -84,7 +91,7 @@ use client::{ClientMode, RtsCamera};
 use sim_map::grid::{CellFlags, GameMap, TerrainKind};
 use sim_map::validation::CellRect;
 use sim_types::snapshot::BubbleRenderInstance;
-use sim_types::{Concealment, EntityId, PlayerCommand, PlayerId, UnitOrder};
+use sim_types::{Concealment, EntityId, PlayerCommand, PlayerId, UnitOrder, VisibilityState};
 
 fn assets() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
@@ -2084,6 +2091,101 @@ fn m14_a_remembered_structure_is_a_square_of_its_owner_until_the_spot_is_seen() 
         "the view drops it"
     );
     assert_eq!(images(&harness), 0, "no image square once it is shown");
+}
+
+// --- F-8: one fog for both views (plan 2026-12-02-fog-of-war-presentation WP3) -----------------
+
+/// Every cell's state, the world field's target and shown bytes, and the minimap's fog byte.
+fn fog_bytes(harness: &Harness) -> Vec<(VisibilityState, u8, u8, u8)> {
+    let world = harness.app.world();
+    let fog = world.resource::<BattleFog>();
+    let field = world.resource::<FogField>();
+    let minimap = frame(harness).fog();
+    assert_eq!(field.size(), frame(harness).map_size(), "one map");
+    assert_eq!(minimap.len(), field.levels().len(), "one byte per cell");
+    fog.cell_states()
+        .iter()
+        .zip(field.targets())
+        .zip(field.levels())
+        .zip(minimap)
+        .map(|(((state, target), shown), mini)| (*state, *target, *shown, *mini))
+        .collect()
+}
+
+/// F-8: for every cell of a staged view holding all three states, the minimap's fog byte is the
+/// minimap's darkening of the level the world's field draws the cell at, on every frame of the
+/// fades the staging starts; once settled, both bytes are one function of the cell's state: the
+/// field's the look's level of it, the minimap's `minimap.ron`'s darkening of it.
+#[test]
+fn f8_the_minimap_and_the_world_draw_one_fog() {
+    let mut harness = skirmish();
+    harness.step(2);
+    let generation = harness
+        .app
+        .world()
+        .resource::<BattleSession>()
+        .commands
+        .generation()
+        .expect("a committed session");
+    let mut staged = view(&harness).clone();
+    let width = staged.map_width as usize;
+    let rotation = [
+        VisibilityState::Unexplored,
+        VisibilityState::Fogged,
+        VisibilityState::Visible,
+    ];
+    for (index, state) in staged.visibility.iter_mut().enumerate() {
+        let (x, y) = (index % width, index / width);
+        // Bands three cells wide, so most cells change state and every change of state occurs.
+        *state = rotation[(x / 3 + y / 3) % rotation.len()];
+    }
+    // The same session, viewer and tick: the HUD's next refresh takes this fog as current.
+    harness.app.world_mut().resource_mut::<BattleFog>().refill(
+        generation,
+        &staged,
+        std::iter::empty(),
+    );
+
+    let style = harness.app.world().resource::<MinimapStyle>().clone();
+    let look = harness.app.world().resource::<FogOfWarLook>().clone();
+    let levels = look.levels();
+    let darkening = style.fog_darkening;
+    let mut faded_frames = 0;
+    for _ in 0..20 {
+        harness.step(1);
+        let bytes = fog_bytes(&harness);
+        assert_eq!(bytes.len(), staged.visibility.len());
+        if harness.app.world().resource::<FogField>().is_fading() {
+            faded_frames += 1;
+        }
+        for (index, (state, _, shown, mini)) in bytes.iter().enumerate() {
+            assert_eq!(*state, staged.visibility[index], "the staged view is drawn");
+            assert_eq!(
+                *mini,
+                fog_byte(darkening, levels, *shown),
+                "cell {index}: the minimap draws the world's level {shown}"
+            );
+        }
+    }
+    assert!(faded_frames > 0, "the comparison covers frames of a fade");
+    assert!(
+        !harness.app.world().resource::<FogField>().is_fading(),
+        "settled within 20 frames of 40 ms"
+    );
+    let unit_byte = |value: f32| (value * 255.0).round() as u8;
+    for (state, target, shown, mini) in fog_bytes(&harness) {
+        let (level, dark) = match state {
+            VisibilityState::Visible => (levels.visible, darkening.visible),
+            VisibilityState::Fogged => (levels.fogged, darkening.fogged),
+            VisibilityState::Unexplored => (levels.unexplored, darkening.unexplored),
+        };
+        assert_eq!(
+            (target, shown),
+            (level, level),
+            "{state:?}: the world's level"
+        );
+        assert_eq!(mini, unit_byte(dark), "{state:?}: the minimap's darkening");
+    }
 }
 
 // --- The shader ----------------------------------------------------------------------------------
