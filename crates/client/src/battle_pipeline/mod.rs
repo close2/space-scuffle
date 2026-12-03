@@ -3,6 +3,7 @@
 //! rendering never advances the simulation or consumes untracked events.
 
 pub mod clock;
+pub mod creep_coverage;
 pub mod driver;
 pub mod fog;
 pub mod fog_field;

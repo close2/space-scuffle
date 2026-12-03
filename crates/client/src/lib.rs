@@ -41,6 +41,7 @@ pub mod bubble_optics;
 pub mod bubble_shader;
 pub mod camera;
 pub mod camera_drag;
+pub mod creep;
 pub mod editor;
 pub mod effects;
 pub mod flipbook_clock;
@@ -501,6 +502,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(battle_input::BattleInputPlugin)
         .add_plugins(battle_hud::BattleHudPlugin)
         .add_plugins(fog_of_war::FogOfWarPlugin)
+        .add_plugins(creep::CreepPlugin)
         .add_plugins(minimap::MinimapPlugin);
 }
 
