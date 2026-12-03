@@ -402,3 +402,46 @@ once (S4); (b) yields at once (one reading of S2's LotV `CancelableArray`). Eith
   (`CAbilHarvest` default); `liberty` AbilData:703–714, :1094–1099, :2241–2243; `voidmulti` AbilData:679–683,
   :1890–1901; `balancemulti` AbilData:578–582. No layer sets a queue field on any harvest ability.
 - Wiki mirror `~/scratch/sc2-wiki/sc2mapster/pages/Data__Abilities__Harvest.wikitext` (timestamp 2020-11-23).
+
+## As built
+
+Built on branch `harvest-queue` from the plan commit `b395b4c7` by the implementation agent, 2026-12-03.
+
+**WP1 (`e92cc02f`).** As planned, D-1 to D-4:
+
+- `SimWorld::yields_to_queue` (`economy/harvest.rs`): `order_queue.len() > 1`, read only on a delivery tick. Its two
+  call sites are `step_harvest`'s carrying branch (`step_delivery(..) && yields_to_queue(..)` → `end_task(id, None)`)
+  and `step_return_cargo` after a delivery (before the resume). Q0171's (b) would be a third call site at the top of
+  the empty branch; the function's doc says where.
+- Module docs of `economy/harvest.rs` ("# The cycle", "# Rules"), `replace_task_order`'s doc (`economy/mod.rs`) and
+  `give_rally_order`'s last sentence (`production/rally.rs`) restated.
+- Tests, each run red on the unchanged tree first; the failure each showed there:
+
+| # | Test | Failure on the unchanged tree |
+|---|---|---|
+| P-1 | `harvest_queue_tests::an_empty_worker_mines_once_then_moves` | after the delivery the queue was `[Harvest(0), Move]`, expected `[Move]` |
+| P-2 | `harvest_queue_tests::a_queued_order_waits_for_the_gather_and_the_delivery` | front after the delivery `Harvest(0)`, expected the `Move` |
+| P-3 | `harvest_queue_tests::a_carrying_worker_delivers_then_moves` | queue `[Harvest(0), Move]` after the delivery, expected `[Move]` |
+| P-4 | `harvest_queue_tests::a_harvest_given_with_cargo_and_a_queue_only_delivers` | the same |
+| P-6 | `harvest_queue_tests::return_cargo_yields_to_its_queue` | the same (the `ReturnCargo` turned into `Harvest(0)` ahead of the `Move`) |
+| P-7 | `harvest_queue_tests::a_queued_build_runs_after_the_trip` | front after the delivery `Harvest(0)`, expected the `Build` |
+| P-8 | `hidden_harvester_tests::a_queued_order_runs_after_the_delivery` | queue `[Harvest(0), Move]` after the delivery, expected `[Move]` |
+| P-10 | `harvest_queue_tests::exhaustion_keeps_the_queue_until_the_trip_ends` | first half: after the trip on the second field the queue was `[Harvest(1), Move]`; the second half (`ResourceExhausted`, the `Move` at once) passed on the old tree, as planned |
+| P-11 | `rally_tests::a_route_through_a_field_mines_once_and_goes_on` | "it never gathers again": `gather_ticks` 50 after the first delivery |
+| P-12 | `player_view_tests::a_yielded_harvest_leaves_the_order_path` | after the delivery `[(0, Other, field), (1, Move, point)]`, expected `[(0, Move, point)]` |
+| P-13 | `harvest_queue_tests::a_queued_harvest_switches_nodes_after_one_trip` | queue `[Harvest(0), Harvest(1)]` after the first delivery |
+
+- P-5 `without_a_queue_the_cycle_never_ends` and the P-14 rotation runs (`the_yield_is_the_same_under_every_rotation`
+  on P-1's and both P-3 worlds; `hidden_harvester_tests::the_housed_yield_is_the_same_under_every_rotation` on
+  P-8's) are green. The harvest-queue rotation test also checks that its run yielded, so it failed on the old tree too.
+- §7's restatement: `harvest_timing_tests::a_queued_order_during_the_wait_is_unchanged` keeps its name and follows
+  its twin through the delivery tick, then checks the `Move` is the only order. No other test moved: `full_match_tests`,
+  `golden_replay_tests`, `scenario_tests`, `checksum_state_tests`, every harvest suite, `rally_tests`,
+  `player_view_tests`, `construction_lifecycle_tests`, the transport suites and the `sim_core` unit tests are green
+  unmodified. S-1 to S-4 did not trigger.
+- Deviations from the plan's text: P-12 checks the view written after the delivery's own tick (the queue has already
+  yielded in that tick's task phase), not the tick after. P-10's setup empties the field by hand, as another
+  worker's last take would; the worker finds out when it arrives (the field is out of its sight at the order).
+- P-9 was not written: `b196` was not on `main` when WP1 was built (D-5: whichever lands later carries it).
+
+**WP2.** B-284's row fixed; the Economy row of `DESIGN.md` §3 gains the rule and the new test file; the index row.
