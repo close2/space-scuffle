@@ -40,3 +40,4 @@ ordinary ground.
 
 ## Answer
 
+(a) "Not over the void" — agreed. A spine point hits on walkable terrain of any of our levels (0..=3) and does nothing (and does not render) over `Abyss` or off-map, preserving StarCraft II's `CliffLevelGE1` intent without breaking flat level-0 maps.
