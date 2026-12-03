@@ -45,6 +45,7 @@
 
 mod commands;
 mod effects;
+mod knowledge;
 mod order;
 mod phase;
 
@@ -411,6 +412,8 @@ pub struct CreepWorld {
     pool: Vec<Vec<u32>>,
     /// The order search's reused buffers. Not state.
     scratch: OrderScratch,
+    /// What each player knows of creep (D-12, WP7): presentation, never hashed.
+    pub(crate) remembered: knowledge::RememberedCreep,
 }
 
 impl Default for CreepField {
