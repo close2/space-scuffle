@@ -266,12 +266,19 @@ pub fn update_rally_markers(
 /// wide.
 #[must_use]
 pub fn line_transform(from: Vec3, to: Vec3) -> Transform {
+    ground_line(from, to, LINE_WIDTH)
+}
+
+/// The transform that lays the unit plane along the ground from `from` to `to`, `width` world
+/// units wide (Bevy world space).
+#[must_use]
+pub fn ground_line(from: Vec3, to: Vec3, width: f32) -> Transform {
     let span = to - from;
     let length = Vec2::new(span.x, span.z).length();
     let heading = (-span.z).atan2(span.x);
     Transform::from_translation((from + to) * 0.5)
         .with_rotation(Quat::from_rotation_y(heading))
-        .with_scale(Vec3::new(length.max(f32::EPSILON), 1.0, LINE_WIDTH))
+        .with_scale(Vec3::new(length.max(f32::EPSILON), 1.0, width))
 }
 
 #[cfg(test)]

@@ -731,8 +731,9 @@ fn events_and_snapshots_written_before_ends_still_read() {
     );
 }
 
-/// A frame without strike ends, statuses or impacts serializes to exactly the text it had before
-/// those facts existed (captured from `main` at `92d7d39f`), so recorded frames keep their bytes.
+/// A frame without strike ends, statuses, impacts or struck entities serializes to exactly the
+/// text it had before those facts existed (captured from `main` at `92d7d39f`), so recorded
+/// frames keep their bytes.
 #[test]
 fn a_frame_without_the_new_facts_keeps_its_bytes() {
     let events = vec![
@@ -802,6 +803,22 @@ fn a_frame_without_the_new_facts_keeps_its_bytes() {
         text.ends_with(",statuses:[(entity:(8),status:(1))])"),
         "the statuses close the frame: {text}"
     );
+
+    // The struck list (plan `2026-12-02-small-fixes-round` N-3, B-248): absent when empty, so
+    // the frame above keeps its bytes; when present it closes the frame and round-trips.
+    let struck = RenderSnapshot {
+        struck: vec![EntityId(3), EntityId(8)],
+        ..with_ends
+    };
+    let text = ron::to_string(&struck).expect("invariant: valid snapshot serialization");
+    assert!(
+        text.ends_with(",statuses:[(entity:(8),status:(1))],struck:[(3),(8)])"),
+        "the struck list closes the frame: {text}"
+    );
+    let read: RenderSnapshot = ron::from_str(&text).expect("invariant: the frame reads back");
+    assert_eq!(read, struck);
+    let read: RenderSnapshot = ron::from_str(&before).expect("invariant: an old frame reads");
+    assert_eq!(read.struck, Vec::new());
 }
 
 /// T-14's event side (plan `2026-11-27-missile-throws-and-escorts` D-6): a projectile's `bend`,

@@ -13,6 +13,9 @@
 //! - `BubbleUniformGpu` memory layout is strictly 192 bytes and 16-byte aligned matching `bubble_dome.wgsl`.
 //! - Every `BubbleDomeMaterial` binds the shared clock buffer at binding 3: [`BubbleDomeMaterial::new`]
 //!   is the only constructor, and [`BubbleDomeMaterialPlugin`] registers the material with its clock.
+//! - Every `BubbleDomeMaterial` binds the shared fog-of-war look at binding 5
+//!   ([`FOG_OF_WAR_LOOK_BUFFER`]); a bubble reads it only when its shell carries a fog darkening,
+//!   which only the snapshot pool writes (plan `2026-12-02-fog-of-war-presentation` D-5).
 //! - Mobile units and building domes share one full UV sphere mesh. A dome is placed with its centre
 //!   on the ground, so its lower half lies below the terrain and only the upper half is seen.
 //! - Missing or malformed media is retained as typed unavailable status; no texture is substituted.
@@ -27,6 +30,7 @@ use sim_types::snapshot::BubbleRenderInstance;
 use std::collections::BTreeMap;
 
 use crate::flipbook_clock::{FlipbookClockPlugin, FlipbookLanes, FLIPBOOK_CLOCK_BUFFER};
+use crate::terrain::FogOfWarParams;
 
 /// ECS Component wrapping authoritative [`BubbleRenderInstance`] snapshot data.
 #[derive(Component, Clone, Debug, Deref, DerefMut)]
@@ -184,7 +188,9 @@ mod gpu_layout {
         /// x: 1 when effects drive this bubble's concealment look (the legacy cloak shimmer of
         /// `cloaked` is then off), else 0; y: share of the glass's specular highlight taken
         /// away; z: share of the bubble's shadow taken away (its shadow caster shrinks into the
-        /// body, `bubble_shadow.wgsl`); w: padding.
+        /// body, `bubble_shadow.wgsl`); w: the fog darkening of a snapshot image, `1 - level`
+        /// for the fog level in `[0, 1]` of its cell (plan `2026-12-02-fog-of-war-presentation`
+        /// D-5): 0 draws the bubble as it is, and only the snapshot pool writes more.
         pub driven: Vec4,
     }
 }
@@ -466,6 +472,10 @@ pub struct BubbleDomeMaterial {
     /// effect system holds a look on the unit ([`crate::effects::stance`]).
     #[uniform(4)]
     pub shell: ShellUniformGpu,
+    /// The fog of war's look shared by every bubble, always [`FOG_OF_WAR_LOOK_BUFFER`]; read
+    /// only where the shell's fog darkening is above zero.
+    #[storage(5, read_only, visibility(fragment))]
+    pub fog_of_war: Handle<ShaderStorageBuffer>,
     /// Transparency blend mode.
     pub alpha_mode: AlphaMode,
 }
@@ -480,6 +490,7 @@ impl BubbleDomeMaterial {
             video_texture,
             flipbook_clock: FLIPBOOK_CLOCK_BUFFER,
             shell: ShellUniformGpu::default(),
+            fog_of_war: FOG_OF_WAR_LOOK_BUFFER,
             alpha_mode: AlphaMode::Blend,
         }
     }
@@ -518,8 +529,39 @@ impl Plugin for BubbleDomeMaterialPlugin {
             MaterialPlugin::<BubbleDomeMaterial>::default(),
             FlipbookClockPlugin,
         ));
+        // A headless app has no storage buffer assets and nothing to draw.
+        if let Some(mut buffers) = app
+            .world_mut()
+            .get_resource_mut::<Assets<ShaderStorageBuffer>>()
+        {
+            buffers.insert(
+                FOG_OF_WAR_LOOK_BUFFER.id(),
+                ShaderStorageBuffer::from(NEUTRAL_FOG_LOOK),
+            );
+        }
     }
 }
+
+/// Fixed id of the fog of war's look that every bubble material binds at binding 5 (plan
+/// `2026-12-02-fog-of-war-presentation` D-5).
+///
+/// The handle is weak: the asset is inserted under this id at plugin build, neutral (all zero:
+/// no bubble reads it then, as no shell carries a fog darkening without a look), and is
+/// rewritten once with the loaded look by
+/// [`load_fog_of_war_look`](crate::fog_of_war::load_fog_of_war_look) before any battle bubble
+/// exists. Nothing removes it, because no strong handle exists whose drop could.
+pub const FOG_OF_WAR_LOOK_BUFFER: Handle<ShaderStorageBuffer> =
+    Handle::weak_from_u128(0x0f06_0f3a_2026_1202_b0bb_1e5f_0c10_0c4b);
+
+/// The look [`FOG_OF_WAR_LOOK_BUFFER`] holds until a fog of war's look is loaded: all zero, read
+/// by no bubble, because only a snapshot pool, which exists only with a loaded look, writes a
+/// fog darkening into a shell.
+const NEUTRAL_FOG_LOOK: FogOfWarParams = FogOfWarParams {
+    fogged: Vec4::ZERO,
+    unexplored: Vec4::ZERO,
+    haze_color: Vec4::ZERO,
+    shape: Vec4::ZERO,
+};
 
 impl Material for BubbleDomeMaterial {
     fn vertex_shader() -> ShaderRef {

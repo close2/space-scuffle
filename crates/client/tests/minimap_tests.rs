@@ -409,6 +409,8 @@ fn m3_each_bad_value_names_the_file_and_the_field() {
             "remembered_alpha",
         ),
         ("flash_ticks: 75", "flash_ticks: 0", "flash_ticks"),
+        // B-249: an order path's width is positive.
+        ("order_path_px: 1.0", "order_path_px: 0.0", "order_path_px"),
         (
             "ring_radius_px: (4.0, 14.0)",
             "ring_radius_px: (14.0, 4.0)",
@@ -664,6 +666,10 @@ fn build_twice(
             .resource::<client::battle_hud::model::HudModel>()
             .view
             .rallies,
+        order_paths: &world
+            .resource::<client::battle_hud::model::HudModel>()
+            .view
+            .order_paths,
         alerts: world.get_resource::<client::minimap::alerts::AlertLog>(),
         tick: harness
             .app
@@ -1379,24 +1385,10 @@ fn m7_a_structure_rallies_and_nothing_orders_without_a_selection_or_a_match() {
 
 // --- M-8: alerts, pings and the struck flash -----------------------------------------------------
 
-/// Sends a strike on `target` by `attacker`, as the pipeline publishes one, and runs a frame.
-fn strike(harness: &mut Harness, attacker: EntityId, target: EntityId) {
-    let to = presented(harness, target)
-        .expect("the target is presented")
-        .world_pos;
-    harness
-        .app
-        .world_mut()
-        .send_event(client::CombatVisualEvent(
-            sim_types::CombatEventVisual::HitscanTracer {
-                from: to,
-                to,
-                owner: ENEMY,
-                source: sim_types::EffectSource::default(),
-                ends: Some(sim_types::StrikeEnds { attacker, target }),
-            },
-        ));
-    harness.step(1);
+/// Makes `target` take real damage from a soldier of its opponent and presents the damage tick
+/// (B-248: alerts come from the damage, not from a strike's visual event). Returns that tick.
+fn strike(harness: &mut Harness, target: EntityId) -> u32 {
+    harness.damage(target, attack_snapshot_stage::SOLDIER)
 }
 
 fn alert_log(harness: &Harness) -> &client::minimap::alerts::AlertLog {
@@ -1452,10 +1444,15 @@ fn m8_strikes_raise_alerts_by_5014s_overlap_rule() {
     run_ticks(&mut harness, 2);
     let lines = feed_lines(&harness).len();
     // 1. A strike on a unit: one Unit alert, one ping, one feed line.
-    strike(&mut harness, enemy_unit, worker);
+    let struck_on = strike(&mut harness, worker);
     let start = tick_now(&harness);
     assert_eq!(alert_log(&harness).alerts().len(), 1);
     assert_eq!(alert_log(&harness).alerts()[0].kind, AlertKind::Unit);
+    assert_eq!(
+        alert_log(&harness).alerts()[0].tick,
+        struck_on,
+        "raised on the damage tick"
+    );
     assert_eq!(alert_log(&harness).pings().len(), 1);
     assert_eq!(feed_lines(&harness).len(), lines + 1);
     assert_eq!(feed_lines(&harness).last(), Some(&style.alerts.text_unit));
@@ -1465,16 +1462,16 @@ fn m8_strikes_raise_alerts_by_5014s_overlap_rule() {
         "the dot flashes"
     );
     // 2. Near the first, within the window: nothing.
-    strike(&mut harness, enemy_unit, structure);
+    strike(&mut harness, structure);
     assert_eq!(alert_log(&harness).alerts().len(), 1, "local overlap");
     // 3. Far away within the window: a second alert.
-    strike(&mut harness, enemy_unit, far);
+    strike(&mut harness, far);
     assert_eq!(alert_log(&harness).alerts().len(), 2, "far away");
     // 4. Anywhere else within the window: nothing (overlap_global).
-    strike(&mut harness, enemy_unit, away);
+    strike(&mut harness, away);
     assert_eq!(alert_log(&harness).alerts().len(), 2, "global overlap");
     // 5. Another player's unit struck: nothing.
-    strike(&mut harness, worker, enemy_unit);
+    strike(&mut harness, enemy_unit);
     assert_eq!(alert_log(&harness).alerts().len(), 2, "not the viewer's");
     assert_eq!(feed_lines(&harness).len(), lines + 2, "one line per alert");
     // Space: newest, then older, then wraps.
@@ -1482,7 +1479,8 @@ fn m8_strikes_raise_alerts_by_5014s_overlap_rule() {
     harness.tap_key(KeyCode::Space);
     assert!(camera_at(&mut harness).distance(far_at) < 1.0);
     harness.tap_key(KeyCode::Space);
-    assert!(camera_at(&mut harness).distance(harness.simulated_position(worker)) < 1.0);
+    let first_at = alert_log(&harness).alerts()[0].at;
+    assert!(camera_at(&mut harness).distance(first_at) < 1.0);
     harness.tap_key(KeyCode::Space);
     assert!(camera_at(&mut harness).distance(far_at) < 1.0, "wraps");
     // Pings end after ping_ticks, the flash after flash_ticks.
@@ -1495,16 +1493,22 @@ fn m8_strikes_raise_alerts_by_5014s_overlap_rule() {
         mark_of(&harness, worker, style.attacked.linear).is_none(),
         "the flash ended"
     );
+    // The strikes take ticks of real combat, so the later timers run from the newest alert.
+    let newest = alert_log(&harness)
+        .alerts()
+        .last()
+        .expect("two alerts")
+        .tick;
     run_until(&mut harness, "the pings end", |h| {
-        until(h, attack.ping_ticks + 2)
+        tick_now(h) >= newest + attack.ping_ticks + 2
     });
     harness.step(1);
     assert_eq!(alert_log(&harness).pings().len(), 0, "pings ended");
     // After the window, a new strike anywhere raises one again.
     run_until(&mut harness, "the window ends", |h| {
-        until(h, attack.overlap_ticks + 2)
+        tick_now(h) >= newest + attack.overlap_ticks + 2
     });
-    strike(&mut harness, enemy_unit, away);
+    strike(&mut harness, away);
     assert_eq!(
         alert_log(&harness).alerts().last().map(|a| a.kind),
         Some(AlertKind::Unit)
@@ -1518,8 +1522,7 @@ fn m8_alt_click_pings_and_the_town_alert_is_its_own_kind() {
     let mut harness = skirmish();
     let style = harness.app.world().resource::<MinimapStyle>().clone();
     let structure = harness.local_structure();
-    let enemy_unit = mobile(&harness, ENEMY)[0];
-    strike(&mut harness, enemy_unit, structure);
+    strike(&mut harness, structure);
     assert_eq!(alert_log(&harness).alerts()[0].kind, AlertKind::Town);
     assert_eq!(feed_lines(&harness).last(), Some(&style.alerts.text_town));
     // Alt + left click on the minimap pings and moves no camera.
@@ -1555,6 +1558,100 @@ fn m8_alt_click_pings_and_the_town_alert_is_its_own_kind() {
         .filter(|mark| mark.kind == client::minimap::marks::MARK_RING)
         .count();
     assert_eq!(rings, alert_log(&harness).pings().len());
+}
+
+/// B-248 (plan `2026-12-02-small-fixes-round` N-3): a missile soldier's alert comes on the tick
+/// its missile lands and damages, not at launch.
+#[test]
+fn m8_a_projectile_alerts_on_its_arrival_tick() {
+    let mut harness = skirmish();
+    let staged = attack_snapshot_stage::stage_missile(harness.world_mut());
+    let full = {
+        let victim = &harness.world().entities[&staged.victim];
+        victim.hp + victim.shields
+    };
+    harness.resume();
+    let mut launched = None;
+    let mut damaged = None;
+    for _ in 0..4_000 {
+        harness.step(1);
+        let world = harness.world();
+        if launched.is_none()
+            && world
+                .projectiles
+                .iter()
+                .any(|projectile| projectile.attacker_id == Some(staged.attacker))
+        {
+            launched = Some(world.current_tick);
+        }
+        let victim = &world.entities[&staged.victim];
+        if damaged.is_none() && victim.hp + victim.shields < full {
+            damaged = Some(world.current_tick - u32::from(victim.ticks_since_last_damage));
+        }
+        if !alert_log(&harness).alerts().is_empty() {
+            break;
+        }
+    }
+    harness.pause();
+    let launched = launched.expect("the missile soldier launched");
+    let damaged = damaged.expect("the missile landed");
+    assert!(
+        launched < damaged,
+        "the missile flew: {launched} then {damaged}"
+    );
+    let alert = alert_log(&harness).alerts()[0];
+    assert_eq!(
+        alert.tick, damaged,
+        "raised on the arrival tick, not at launch"
+    );
+    assert!(alert.at.distance(staged.low) < 1.0, "at the victim");
+}
+
+/// B-248: damage over time (a storm, which has no strike event) raises an alert, and every
+/// damaging tick refreshes the victim's struck flash.
+#[test]
+fn m8_damage_over_time_alerts_and_refreshes_the_flash_on_each_damaging_tick() {
+    let mut harness = skirmish();
+    let staged = attack_snapshot_stage::stage_caster(harness.world_mut());
+    run_ticks(&mut harness, 2);
+    assert!(
+        alert_log(&harness).alerts().is_empty(),
+        "nothing struck yet"
+    );
+    attack_snapshot_stage::cast_storm(harness.world_mut(), &staged);
+    let vitals = |harness: &Harness| {
+        let victim = &harness.world().entities[&staged.victim];
+        victim.hp + victim.shields
+    };
+    harness.resume();
+    let mut last = vitals(&harness);
+    let mut damaging = Vec::new();
+    for _ in 0..80 {
+        harness.step(1);
+        let now = vitals(&harness);
+        if now < last {
+            let victim = &harness.world().entities[&staged.victim];
+            damaging.push(harness.world().current_tick - u32::from(victim.ticks_since_last_damage));
+        }
+        last = now;
+    }
+    harness.pause();
+    assert!(damaging.len() >= 3, "the storm damaged on {damaging:?}");
+    let alerts = alert_log(&harness).alerts();
+    assert_eq!(
+        alerts.len(),
+        1,
+        "one alert; the overlap rule holds the rest"
+    );
+    assert_eq!(
+        alerts[0].tick, damaging[0],
+        "raised on the first damaging tick"
+    );
+    let last_damage = *damaging.last().expect("damaged");
+    assert!(
+        alert_log(&harness).flashes(staged.victim, last_damage, 1),
+        "the flash was refreshed on the last damaging tick {last_damage}"
+    );
 }
 
 // --- M-9: B-183's attacker snapshot on the minimap (B-204) ---------------------------------------
@@ -1718,10 +1815,14 @@ fn m10_the_selected_structures_rallies_are_lines_from_the_structure() {
     let mut harness = skirmish();
     let structure = harness.local_structure();
     harness.look_at_unit(structure);
-    // A worker has no rally: no line.
+    // A worker has no rally: its only lines are its order path (B-249).
     let worker = mobile(&harness, LOCAL_PLAYER)[0];
     harness.select(worker);
-    assert_eq!(segments(&harness), [], "a unit draws no rally line");
+    assert_eq!(
+        segments(&harness),
+        expected_order_lines(&harness, worker),
+        "a unit draws no rally line"
+    );
     harness.select(structure);
     assert_eq!(
         segments(&harness),
@@ -1752,6 +1853,110 @@ fn m10_the_selected_structures_rallies_are_lines_from_the_structure() {
         .clear();
     harness.step(1);
     assert_eq!(segments(&harness), [], "deselected, no line");
+}
+
+// --- M-15: order paths of selected units (B-249) ------------------------------------------------
+
+/// The lines M-15 expects for the unit `id`: from its presented centre through the place of each
+/// queued order the view lists, in index order, each in its kind's colour; written again here so
+/// that the test does not read the code it checks.
+fn expected_order_paths(harness: &Harness, id: EntityId) -> Vec<([f32; 2], [f32; 2], [f32; 4])> {
+    let layout = frame(harness).layout().expect("a layout");
+    let style = harness.app.world().resource::<MinimapStyle>();
+    let pixel = |world: [f32; 2]| layout.to_minimap(Vec2::from_array(world)).to_array();
+    let origin = presented(harness, id).expect("the unit is presented");
+    let mut from = [origin.world_pos[0], origin.world_pos[1]];
+    let mut paths: Vec<_> = view(harness)
+        .order_paths
+        .iter()
+        .filter(|path| path.entity == id)
+        .collect();
+    paths.sort_by_key(|path| path.index);
+    let mut lines = Vec::new();
+    for path in paths {
+        let color = match path.kind {
+            sim_types::OrderPathKind::Move => style.order_paths.move_,
+            sim_types::OrderPathKind::Attack => style.order_paths.attack,
+            sim_types::OrderPathKind::Other => style.order_paths.other,
+        };
+        lines.push((pixel(from), pixel(path.point), color.linear));
+        from = path.point;
+    }
+    lines
+}
+
+/// [`expected_order_paths`] without colours.
+fn expected_order_lines(harness: &Harness, id: EntityId) -> Vec<([f32; 2], [f32; 2])> {
+    expected_order_paths(harness, id)
+        .into_iter()
+        .map(|(a, b, _)| (a, b))
+        .collect()
+}
+
+/// The segment marks of the frame with their colours.
+fn coloured_segments(harness: &Harness) -> Vec<([f32; 2], [f32; 2], [f32; 4])> {
+    frame(harness)
+        .marks()
+        .iter()
+        .filter(|mark| mark.kind == client::minimap::marks::MARK_SEGMENT)
+        .map(|mark| (mark.a, mark.b, mark.color))
+        .collect()
+}
+
+#[test]
+fn m15_a_selected_units_queued_moves_are_lines_from_the_unit() {
+    let mut harness = skirmish();
+    let worker = mobile(&harness, LOCAL_PLAYER)[0];
+    harness.look_at_unit(worker);
+    harness.select(worker);
+    let home = harness.simulated_position(worker);
+    let first = harness.open_ground(home, 6.0);
+    let second = harness.open_ground(first, 6.0);
+    // Two moves, the second queued, as setup: the orders' input is proved by the battle input
+    // tests; this test is about what is drawn.
+    let unit = harness
+        .world_mut()
+        .entities
+        .get_mut(&worker)
+        .expect("the worker lives");
+    for (point, queue) in [(first, false), (second, true)] {
+        unit.issue_order(
+            UnitOrder::Move {
+                target: battle_harness::sim_position(point),
+            },
+            queue,
+        )
+        .expect("a move is admitted");
+    }
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    let paths = view(&harness)
+        .order_paths
+        .iter()
+        .filter(|path| path.entity == worker)
+        .map(|path| (path.kind, path.point))
+        .collect::<Vec<_>>();
+    assert_eq!(paths.len(), 2, "two queued moves: {paths:?}");
+    assert!(paths
+        .iter()
+        .all(|(kind, _)| *kind == sim_types::OrderPathKind::Move));
+    let lines = coloured_segments(&harness);
+    assert_eq!(lines.len(), 2, "two segments: {lines:?}");
+    assert_eq!(lines, expected_order_paths(&harness, worker));
+    let green = harness
+        .app
+        .world()
+        .resource::<MinimapStyle>()
+        .order_paths
+        .move_;
+    assert!(lines.iter().all(|(_, _, color)| *color == green.linear));
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<BattleSelection>()
+        .clear();
+    harness.step(1);
+    assert_eq!(segments(&harness), [], "unselected, no line");
 }
 
 // --- M-14: remembered structures (Amendment 1, B-252) -------------------------------------------
