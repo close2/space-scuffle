@@ -426,8 +426,10 @@ impl SimWorld {
     ///
     /// A refused order is skipped, so the next waypoint's order becomes the first issued, as a
     /// refused player order would leave the unit. An invariant failure is reported as a
-    /// diagnostic and ends the issuing. Orders queued after a `Harvest` never run, since the
-    /// harvest does not end; that is the game's route that ends in minerals (S10 post 25).
+    /// diagnostic and ends the issuing. A route that ends on a node leaves the child harvesting,
+    /// the game's route that ends in minerals (S10 post 25); orders queued after a `Harvest`
+    /// run once the child has mined and delivered one load (plan
+    /// `2026-12-03-harvest-yields-to-queued-orders` D-3, B-284).
     // PERFORMANCE RATIONALE:
     // Why: A spawn issues up to `max_waypoints` admissions and must not allocate.
     // What: The route is read by index, one waypoint copied at a time, rather than cloned.
