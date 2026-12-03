@@ -77,3 +77,88 @@ candidates are compared with it as they are.
 
 - Matrix, seeds of record: 244 runs, 0 expectation failures; `~/scratch/slowing/base-matrix/matrix.csv`.
 - Harness, development range: 14 families × 1000 seeds, `~/scratch/slowing/base-harness/<family>.csv`.
+
+## 2. WP2: stopping to attack inside the band, and `NoDeceleration`
+
+Tree: WP2's commit (on WP1 `2e665077`). Tools rebuilt from it into `~/scratch/slowing/bin-wp2/`.
+
+### 2.1 From order to first swing at 12 world units (§1.4's measurement)
+
+| Analogue | Plane | Enters band (base → WP2) | First swing | Own speed at swing | Separation at swing | Band |
+|---|---|---|---|---|---|---|
+| `cloak_gunship` | Ground | 45 → 38 | 45 → 38 | 0.15400 | 7.0810 | 7.1250 |
+| `flying_saucer` | Air | 46 → 35 | 46 → 35 | 0.23800 | 6.0930 | 6.2500 |
+| `grav_harvester` | Ground | 89 → 79 | 89 → 79 | 0.15750 | 0.9036 | 0.9500 |
+| `mothership_carrier` | Ground | 52 → 37 | (launches) | — | — | 9.6250 |
+| `mothership_carrier` | Air | 49 → 35 | (launches) | — | — | 9.8750 |
+| `nectar_worker` | Ground | 89 → 79 | 89 → 79 | 0.15750 | 0.9036 | 0.9500 |
+| `prismatic_saucer` | Ground | 53 → 41 | 53 → 41 | 0.15400 | 7.3464 | 7.3750 |
+| `prismatic_saucer` | Air | 51 → 40 | 51 → 40 | 0.15400 | 7.5004 | 7.6250 |
+| `sky_bastion` | Air | 46 → 37 | 46 → 37 | 0.18880 | 6.3559 | 6.3750 |
+| `sky_leviathan` | Air | 44 → 34 | 44 → 34 | 0.18880 | 7.1923 | 7.2500 |
+| `sonic_bat` | Ground | 55 → 45 | 55 → 45 | 0.22400 | 3.8710 | 3.8750 |
+| `sonic_bat` | Air | 54 → 44 | 54 → 44 | 0.22400 | 4.0950 | 4.1250 |
+| `spore_matriarch` | Ground | 26 → 18 | 26 → 18 | 0.06331 | 11.3669 | 11.3750 |
+| `vector_interceptor` | Air | 27 → 19 | none → 23 | 0.12107 | 9.7506 | 10.3750 |
+| `welder_drone` | Ground | 89 → 79 | 89 → 79 | 0.15750 | 0.9036 | 0.9500 |
+
+Each unit now reaches its band at its top speed (the swing's own speed is the chase's step), about `v ÷ (2d)` ticks
+sooner, as §7 expected: 10 ticks for the workers and the Mutalisk analogue (`sonic_bat`). The swing still starts on the
+entry tick for every analogue except `vector_interceptor`, whose air weapon now swings at all (it never did on the
+base; its unit now stands inside its band). The glide after entry is cut by the wind-up's hold in WP2 for every
+`Slowing` weapon (WP3 lets it run); `NoDeceleration` halts the workers and `sonic_bat`.
+
+### 2.2 Matrix, seeds of record (244 runs)
+
+0 expectation failures (base 0). Moved runs, all on worlds with a finite-deceleration attacker; every ground-only
+battle is byte-identical (S-6 holds):
+
+| Battle | Seed | Winner | Change |
+|---|---|---|---|
+| `34_20_hydras_vs_12_mutas` | 11 | blue → blue | end 206 → 191, blue survivors 19 → 18 |
+| `34_20_hydras_vs_12_mutas` | 22 | blue → blue | end 206 → 196, blue survivors 19 → 20 |
+| `34_20_hydras_vs_12_mutas` | 33 | blue → blue | end 201 → 202, blue survivors 18 → 19 |
+| `22a_reaper_vs_2_workers` | all four | unchanged | `blocked_attacker_ticks` lower (51 → 42, 49 → 38, 38 → 28, 50 → 34); seed 22: the attacking workers nudged 4 unit-ticks, at most 0.0089 |
+| `35_12_vikings_vs_6_colossi` | 3203386110, 22, 33 | unchanged | `blocked_attacker_ticks` 84 → 81, 215 → 207, 181 → 180; seed 33: one attacking Viking nudged once, 0.0042 |
+
+Hard checks: `hold_moved_clean_ticks` (H-1, holding units) 0 on both sides of every run, as on the base (S-1);
+`attack_left_band_ticks` 0 everywhere (S-3); the nudges above are of attacking units within their band, which the
+owner's rule allows. No winner changed (S-7), no stall (S-4: no run's shots or blocked ticks grew where its winner
+held; `blocked_attacker_ticks` fell in every moved run).
+
+### 2.3 Harness, development range
+
+All 14 families × 1000 seeds byte-identical to the base CSVs. Every scene family uses scratch archetypes whose
+deceleration is instant, and the mirror family's armies stop at once too, so nothing in them moves (P-4, S-6).
+
+### 2.4 Goldens and the sandbox
+
+`golden_replay`, `golden_replay_orders` and `DEFAULT_SANDBOX_CHECKSUM` reproduce WP1's values: the orders fixture's
+`flying_saucer` spotter never stops to attack in it. Not re-recorded.
+
+### 2.5 Cost (C-0)
+
+Callgrind `Ir` of `ticks = 300` minus `ticks = 0` (scratch copy of the throughput benchmark reading a one-row table,
+`slowing_c0.rs`), projected as `P = Q ÷ I` with the Horizon evidence's calibrated `Q`:
+
+| Row | `I` base (M/tick) | `I` WP2 | Change | `Q` (G/s) | `P` WP2 (≥ 55) |
+|---|---:|---:|---:|---:|---:|
+| `64x64, 400` | 83.078 | 82.481 | −0.7 % | 5.839 | 70.8 |
+| `hangar, 200` | 16.659 | 17.335 | +4.1 % (the Carrier's fight moved) | 5.792 | 334.1 |
+
+S-8 holds. Measured on the WP2 tree before §2.6's animation condition in `coast`, which adds one comparison
+per coasting unit; the benchmark's armies are instant-deceleration units, which never glide.
+
+### 2.6 Found while building: the walk animation still ends momentum
+
+Reading only `own_velocity` in `coast` (the plan's D-2 "instead of the animation proxy") glided units that a phase
+outside movement had stopped: a worker entering the extractor it gathers in (`hidden_harvester_tests` P-7: it came out
+0.018 from where it went in) and workers trained at a hall that glided onto a resource node
+(`resource_footprint_tests::nothing_spawns_on_a_node`). Those phases end a unit's walk by its animation (task arrival
+and end set `Idle`, a housed worker `Cast`) and live outside this plan's files (§11). `coast` therefore glides only a
+unit whose animation is still `Walk`, along its own motion (not its achieved velocity, so P-10 holds); the stop inside
+the band (`stop_to_attack`) does not read the animation. Recorded in the plan's As built.
+
+`hangar_tests::the_hangar_is_data_changed_without_recompiling` asserted exactly 4 launches in 600 ticks with
+`max_count: 4`; the Carrier now chases back into its band at speed after its fleeing target, so its 4 members launch
+again (14 launches, 0 builds). Restated as "nothing is built, at least 4 launches", with a comment citing D-2.

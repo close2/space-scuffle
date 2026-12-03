@@ -773,7 +773,12 @@ fn the_hangar_is_data_changed_without_recompiling() -> TestResult {
     let four = load(units.replacen("max_count: 8,", "max_count: 4,", 1))?;
     let (mut world, carrier, target) = shipped_fight(four)?;
     let (launches, builds) = launches_and_builds(&mut world, carrier, target, 600);
-    assert_eq!((launches.len(), builds.len()), (4, 0));
+    // Nothing is built: the four docked members are all it has. They launch, return when the
+    // target runs from the leash, and launch again: since plan
+    // `2026-12-03-slowing-and-no-deceleration` D-2 the Carrier chases at speed back into its band
+    // instead of braking short of it, so it re-enters launch range within the 600 ticks.
+    assert_eq!(builds.len(), 0, "{builds:?}");
+    assert!(launches.len() >= 4, "{launches:?}");
 
     // The first tick a member returns: the hangar unit closes on its target, launches, and at
     // tick 61 is ordered away. Under the leash measured from the Carrier to the target (Q0151

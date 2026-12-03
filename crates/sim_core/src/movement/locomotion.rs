@@ -90,6 +90,10 @@ pub(crate) struct MotionEntry {
     /// Speed lost per tick when braking, world units per tick per tick, or `None` when the
     /// archetype stops within one tick (its `deceleration` is at least its `max_speed`).
     pub(crate) deceleration: Option<SimScalar>,
+    /// The actor's own motion on the tick before, world units per tick
+    /// ([`Entity::own_velocity`] as the movement phase found it, before it rests every unit):
+    /// what a glide carries on (plan `2026-12-03-slowing-and-no-deceleration` D-1, D-2).
+    pub(crate) own_velocity: SimVec2,
     /// Authored priority for friendly contact.
     pub(crate) push_priority: u8,
     /// Hull rate in binary angle units per tick (the archetype's `turn_rate`).
@@ -818,6 +822,7 @@ impl SimWorld {
             speed,
             step,
             deceleration,
+            own_velocity: actor.own_velocity,
             push_priority: arch.push_priority,
             turn_rate: arch.turn_rate.raw(),
             turn_before_move: arch.turn_before_move,
@@ -1486,39 +1491,29 @@ impl SimWorld {
 
     /// Settles a unit with no walk this tick, whose order ended without arriving or which holds
     /// (B-39, the owner's answer to Q0067): a unit with a finite deceleration glides on along its
-    /// last velocity, losing its deceleration each tick until it rests; terrain that refuses the
-    /// glide stops it at once. Any other unit rests now; its animation is the caller's.
+    /// own motion of the tick before ([`MotionEntry::own_velocity`]), losing its deceleration each
+    /// tick until it rests; terrain that refuses the glide stops it at once. Any other unit rests
+    /// now; its animation is the caller's. A push is not own motion, so a pushed unit at rest does
+    /// not glide (plan `2026-12-03-slowing-and-no-deceleration` D-1).
+    ///
+    /// Only a unit still walking glides: the phases that stop a unit outside movement, a task's
+    /// arrival or end and a worker entering the structure it gathers in, end its walk animation,
+    /// and with it its momentum (as-built note of plan `2026-12-03-slowing-and-no-deceleration`
+    /// WP2). A stop to attack inside the band glides by [`Pursuit::stop_to_attack`] instead.
     fn coast(
         &self,
         entry: MotionEntry,
         actor: &Entity,
         proposal: &mut MotionProposal,
     ) -> Result<(), MovementInvariant> {
-        let id = entry.id;
-        let fault = |e| arithmetic(id, e);
-        let mut glide = None;
-        // Only a unit that walked last tick has momentum of its own: the velocity of one that
-        // stood is what a push gave it, and a push does not carry on.
-        let walked = actor.current_anim == AnimState::Walk && actor.velocity != SimVec2::ZERO;
-        if let Some(deceleration) = entry.deceleration.filter(|_| walked) {
-            let speed = distance(actor.velocity, SimVec2::ZERO).map_err(fault)?;
-            let left = speed.saturating_sub(deceleration);
-            if left > SimScalar::ZERO {
-                let heading = direction(actor.velocity, SimVec2::ZERO).map_err(fault)?;
-                let step = checked_vec_scale(heading, left).map_err(fault)?;
-                let to = checked_vec_add(actor.position, step).map_err(fault)?;
-                if entry.policy.permits_segment(&self.map, actor.position, to) {
-                    glide = Some((to, step));
-                }
-            }
-        }
-        if let Some((to, step)) = glide {
-            proposal.position = to;
-            proposal.velocity = step;
+        let step = if actor.current_anim == AnimState::Walk {
+            glide_step(entry).map_err(|e| arithmetic(entry.id, e))?
         } else {
-            proposal.velocity = SimVec2::ZERO;
-        }
-        Ok(())
+            SimVec2::ZERO
+        };
+        settle_glide(&self.map, entry, actor, step, proposal)
+            .map(|_| ())
+            .map_err(|e| arithmetic(entry.id, e))
     }
 
     /// Prepares one pursuer's motion toward `target_id`: aim when in range, otherwise chase.
@@ -1645,7 +1640,7 @@ impl SimWorld {
                 *target_id = chosen_target;
                 *pursuit = next_pursuit;
                 let (target_at, _) = self.pursued_motion(chosen_target, next_target);
-                if pursuit.aim_if_in_range(entry.id, actor, target_at, proposal)? {
+                if pursuit.aim_if_in_range(&self.map, entry, actor, target_at, proposal)? {
                     proposal.memory.slot = Some(SlotClaim {
                         target: chosen_target,
                         point: target_at,
@@ -1749,7 +1744,7 @@ impl SimWorld {
             };
             return Ok(PursuitStart::Chase(proposal, pass));
         }
-        if pursuit.aim_if_in_range(id, actor, target_at, &mut proposal)? {
+        if pursuit.aim_if_in_range(&self.map, entry, actor, target_at, &mut proposal)? {
             return Ok(PursuitStart::Settled(proposal));
         }
         Ok(PursuitStart::Chase(proposal, pursuit))
@@ -1895,6 +1890,7 @@ impl SimWorld {
             origin,
             target_moving: target_vel != SimVec2::ZERO,
             has_turret: weapon.has_turret,
+            stops_without_deceleration: weapon.stops_without_deceleration,
             max,
             min,
             leash: self.catalog.movement_rules().acquire_leash_radius(),
@@ -1920,6 +1916,10 @@ pub(super) struct Pursuit {
     target_moving: bool,
     /// Whether the weapon aims a turret rather than the whole body.
     has_turret: bool,
+    /// Whether the weapon stops its unit without deceleration (`NoDeceleration`, plan
+    /// `2026-12-03-slowing-and-no-deceleration` D-3): the band's weapon, so the stop reads the
+    /// weapon the band was measured for.
+    stops_without_deceleration: bool,
     /// Furthest centre separation the weapon reaches, in raw fixed-point units.
     pub(super) max: i128,
     /// Nearest centre separation the weapon reaches, in raw fixed-point units; 0 when unbounded.
@@ -1934,14 +1934,17 @@ pub(super) struct Pursuit {
 }
 
 impl Pursuit {
-    /// Stops and aims at `goal` when `actor` stands within the band, and reports whether it did.
+    /// Stops to attack and aims at `goal` when `actor` stands within the band, and reports
+    /// whether it did ([`Self::stop_to_attack`]).
     fn aim_if_in_range(
         &self,
-        id: EntityId,
+        map: &SimMap,
+        entry: MotionEntry,
         actor: &Entity,
         goal: SimVec2,
         proposal: &mut MotionProposal,
     ) -> Result<bool, MovementInvariant> {
+        let id = entry.id;
         let separation = i128::from(
             distance(actor.position, goal)
                 .map_err(|e| arithmetic(id, e))?
@@ -1950,7 +1953,9 @@ impl Pursuit {
         if separation > self.max || separation < self.min {
             return Ok(false);
         }
-        proposal.velocity = SimVec2::ZERO;
+        let gliding = self
+            .stop_to_attack(map, entry, actor, goal, proposal)
+            .map_err(|e| arithmetic(id, e))?;
         let aim = direction(goal, actor.position).map_err(|e| arithmetic(id, e))?;
         // A turret is turned by the weapon phase alone, at its own rate; a hull weapon asks the
         // hull to face the goal, which it does within its rate when the proposal commits.
@@ -1962,11 +1967,138 @@ impl Pursuit {
             WeaponPhase::Windup { .. } | WeaponPhase::Backswing { .. }
         ) {
             AnimState::Attack
+        } else if gliding {
+            AnimState::Walk
         } else {
             AnimState::Idle
         };
         Ok(true)
     }
+
+    /// The unit's stop inside its band (plan `2026-12-03-slowing-and-no-deceleration` D-2, D-3):
+    /// it halts when its deceleration is instant, its weapon stops without deceleration, or it
+    /// has no own motion; otherwise it glides along its own motion at its deceleration (the B-39
+    /// law), the glide cut so that its centre stays within `[min, max]` of `goal` and refused by
+    /// terrain as [`SimWorld::coast`]'s is. Writes the proposal's position and velocity and
+    /// reports whether the unit glides.
+    fn stop_to_attack(
+        &self,
+        map: &SimMap,
+        entry: MotionEntry,
+        actor: &Entity,
+        goal: SimVec2,
+        proposal: &mut MotionProposal,
+    ) -> Result<bool, MovementMathError> {
+        let step = if self.stops_without_deceleration {
+            SimVec2::ZERO
+        } else {
+            band_cut(
+                actor.position,
+                glide_step(entry)?,
+                goal,
+                (self.min, self.max),
+            )?
+        };
+        settle_glide(map, entry, actor, step, proposal)
+    }
+}
+
+/// The glide a unit's own motion carries on this tick, world units per tick: along
+/// [`MotionEntry::own_velocity`], its length the own speed less the deceleration (B-39, the owner's
+/// answer to Q0067). Zero for a unit that stops within one tick, has no own motion, or whose
+/// glide is spent.
+fn glide_step(entry: MotionEntry) -> Result<SimVec2, MovementMathError> {
+    let Some(deceleration) = entry.deceleration else {
+        return Ok(SimVec2::ZERO);
+    };
+    if entry.own_velocity == SimVec2::ZERO {
+        return Ok(SimVec2::ZERO);
+    }
+    let speed = distance(entry.own_velocity, SimVec2::ZERO)?;
+    let left = speed.saturating_sub(deceleration);
+    if left <= SimScalar::ZERO {
+        return Ok(SimVec2::ZERO);
+    }
+    checked_vec_scale(direction(entry.own_velocity, SimVec2::ZERO)?, left)
+}
+
+/// Writes the glide `step` into `proposal` when terrain permits its segment from `actor`'s
+/// position, and reports whether the unit glides; a zero or refused step rests it.
+fn settle_glide(
+    map: &SimMap,
+    entry: MotionEntry,
+    actor: &Entity,
+    step: SimVec2,
+    proposal: &mut MotionProposal,
+) -> Result<bool, MovementMathError> {
+    if step != SimVec2::ZERO {
+        let to = checked_vec_add(actor.position, step)?;
+        if entry.policy.permits_segment(map, actor.position, to) {
+            proposal.position = to;
+            proposal.velocity = step;
+            return Ok(true);
+        }
+    }
+    proposal.velocity = SimVec2::ZERO;
+    Ok(false)
+}
+
+/// The longest prefix of the glide `step` from `from` that keeps the centre inside the band
+/// `[min, max]` (raw centre separations, as [`Pursuit`] holds them) of `centre`, all in world
+/// units; `from` lies in the band. The line meets the outer circle once ahead and, when it closes
+/// on the centre, may meet the inner circle first; the step ends at the nearer meeting, a
+/// fixed-point epsilon short of it, and a step whose end still falls outside the band, by rounding,
+/// is cut to zero (plan `2026-12-03-slowing-and-no-deceleration` D-2).
+fn band_cut(
+    from: SimVec2,
+    step: SimVec2,
+    centre: SimVec2,
+    (min, max): (i128, i128),
+) -> Result<SimVec2, MovementMathError> {
+    if step == SimVec2::ZERO {
+        return Ok(SimVec2::ZERO);
+    }
+    let length = distance(step, SimVec2::ZERO)?;
+    let along = direction(step, SimVec2::ZERO)?;
+    let offset = checked_vec_sub(from, centre)?;
+    let b = checked_dot(offset, along)?;
+    let c = checked_dot(offset, offset)?;
+    let radius = |raw: i128| i64::try_from(raw).map(SimScalar::from_raw);
+    let outer = radius(max).map_err(|_| MovementMathError::Unrepresentable)?;
+    let square = |s: SimScalar| s.checked_mul(s).ok_or(MovementMathError::Unrepresentable);
+    let root = |s: SimScalar| {
+        s.max(SimScalar::ZERO)
+            .sqrt()
+            .map_err(|_| MovementMathError::Unrepresentable)
+    };
+    // |o + s·u|² = c + 2·s·b + s²: the outer edge ahead at s = −b + √(b² − c + max²).
+    let mut reach =
+        root(square(b)?.saturating_sub(c).saturating_add(square(outer)?))?.saturating_sub(b);
+    if min > 0 && b < SimScalar::ZERO {
+        let inner = radius(min).map_err(|_| MovementMathError::Unrepresentable)?;
+        let disc = square(b)?.saturating_sub(c).saturating_add(square(inner)?);
+        if disc >= SimScalar::ZERO {
+            reach = reach.min(
+                SimScalar::ZERO
+                    .saturating_sub(b)
+                    .saturating_sub(root(disc)?),
+            );
+        }
+    }
+    let cut = if reach >= length {
+        length
+    } else {
+        reach
+            .saturating_sub(SimScalar::EPSILON)
+            .max(SimScalar::ZERO)
+    };
+    let kept = checked_vec_scale(along, cut)?;
+    let end = i128::from(distance(checked_vec_add(from, kept)?, centre)?.raw());
+    Ok(if end > max || end < min {
+        SimVec2::ZERO
+    } else {
+        kept
+    })
 }
 
 /// Whether a motion stage settled the order (`Break`) or the next stage should run (`Continue`).
@@ -2735,14 +2867,13 @@ impl MotionDraft<'_> {
             }
         }
         let max_reach = pursuit_max_scalar(pursuit.max).map_err(self.fault())?;
-        // Brake to stop on the edge of the weapon's band rather than within a tick (B-39), or on
-        // the gap point, which lies on that edge.
-        let reach = if pursuit.gap.is_some() {
-            SimScalar::ZERO
-        } else {
-            max_reach
-        };
-        self.brake(reach)?;
+        // A gap point is a destination the chase brakes onto (B-39). The band is not: a unit
+        // that decides to attack starts its stop inside the band, at its deceleration or at once
+        // ([`Pursuit::aim_if_in_range`]; plan `2026-12-03-slowing-and-no-deceleration` D-2,
+        // the 5.0.11 patch note that workers had to wait for their full deceleration).
+        if pursuit.gap.is_some() {
+            self.brake(SimScalar::ZERO)?;
+        }
         let use_horizon = self.uses_horizon_crowd(scene) && pursuit.max > 0;
         scene.gather_neighbours(self.entry, self.actor.position, use_horizon, neighbours);
         let horizon = use_horizon.then_some(HorizonContext {
@@ -3779,8 +3910,63 @@ fn keep_terrain_view(
 
 #[cfg(test)]
 mod tests {
-    use super::{after_wall_slide, hull_allows_step, WallSlide};
+    use super::{after_wall_slide, band_cut, hull_allows_step, WallSlide};
     use sim_types::{SimAngle, SimScalar, SimVec2};
+
+    fn raw(x: f64) -> i128 {
+        i128::from(SimScalar::from_num(x).raw())
+    }
+
+    /// Plan `2026-12-03-slowing-and-no-deceleration` D-2: a glide inside the band is kept whole.
+    #[test]
+    fn a_glide_inside_the_band_is_kept() -> Result<(), super::MovementMathError> {
+        let kept = band_cut(v(7.5, 0.0), v(0.1, 0.0), v(10.0, 0.0), (0, raw(3.0)))?;
+        assert_eq!(kept, v(0.1, 0.0));
+        Ok(())
+    }
+
+    /// D-2: a glide leaving the outer edge stops just inside it.
+    #[test]
+    fn a_glide_out_of_the_band_stops_on_its_outer_edge() -> Result<(), super::MovementMathError> {
+        let centre = v(10.0, 0.0);
+        let kept = band_cut(v(7.05, 0.0), v(-0.2, 0.0), centre, (0, raw(3.0)))?;
+        let end = SimVec2::new(SimScalar::from_num(7.05) + kept.x, kept.y);
+        let separation = i128::from(end.distance(centre).raw());
+        assert!(separation <= raw(3.0), "{separation}");
+        assert!(kept.x < SimScalar::from_num(-0.0499), "{kept:?}");
+        Ok(())
+    }
+
+    /// D-2: a tangential glide is cut where it meets the outer circle.
+    #[test]
+    fn a_tangential_glide_is_cut_on_the_circle() -> Result<(), super::MovementMathError> {
+        let centre = v(0.0, 0.0);
+        let kept = band_cut(v(2.9, 0.0), v(0.0, 1.0), centre, (0, raw(3.0)))?;
+        // √(3² − 2.9²) ≈ 0.7681.
+        let y = f64::from(kept.y.to_f32());
+        assert!((y - 0.7681).abs() < 1e-3, "{kept:?}");
+        Ok(())
+    }
+
+    /// D-2: a glide closing on the centre stops on the inner edge of a band with a minimum.
+    #[test]
+    fn a_glide_stops_on_the_inner_edge() -> Result<(), super::MovementMathError> {
+        let centre = v(0.0, 0.0);
+        let kept = band_cut(v(2.2, 0.0), v(-0.5, 0.0), centre, (raw(2.0), raw(6.0)))?;
+        let x = f64::from(kept.x.to_f32());
+        assert!((x + 0.2).abs() < 1e-3, "{kept:?}");
+        Ok(())
+    }
+
+    /// A zero glide stays zero.
+    #[test]
+    fn no_glide_is_no_step() -> Result<(), super::MovementMathError> {
+        assert_eq!(
+            band_cut(v(1.0, 0.0), SimVec2::ZERO, v(0.0, 0.0), (0, raw(3.0)))?,
+            SimVec2::ZERO
+        );
+        Ok(())
+    }
 
     fn v(x: f64, y: f64) -> SimVec2 {
         SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y))
