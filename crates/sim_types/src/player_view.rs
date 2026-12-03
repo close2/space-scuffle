@@ -136,6 +136,27 @@ pub struct PlayerView {
     /// such units keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub creep_generation: Vec<CreepGenerationView>,
+    /// The creep the viewer knows of (plan `2026-12-02-creep` D-12, §4, WP7): one bit per map
+    /// cell, row-major, bit `i % 64` of word `i / 64` for cell `y * map_width + x`. A cell the
+    /// viewer sees now holds the true creep, an explored cell in fog the creep last seen there,
+    /// an unexplored cell none. Empty when the viewer knows of no creep at all; skipped then, so
+    /// a record without creep keeps its serialized bytes. Creep is neutral: whose source made
+    /// it is not recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub creep: Vec<u64>,
+    /// Changes exactly when the viewer's known creep does, so a reader can skip an unchanged
+    /// [`Self::creep`]; 0 before the viewer first knew of creep, and skipped then.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub creep_revision: u64,
+}
+
+/// Whether a revision is the initial 0, for `skip_serializing_if`.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl PlayerView {
@@ -166,6 +187,8 @@ impl PlayerView {
         self.remembered_structures.clear();
         self.order_paths.clear();
         self.creep_generation.clear();
+        self.creep.clear();
+        self.creep_revision = 0;
     }
 
     /// The jobs of `queue`, front of the queue first.
@@ -653,6 +676,8 @@ mod tests {
                 on: true,
                 lock: Some(OptionLock::MissingStructure(UnitTypeId(41))),
             }],
+            creep: vec![0b10],
+            creep_revision: 3,
         }
     }
 
@@ -775,6 +800,27 @@ mod tests {
             "an empty list is skipped: {text}"
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-02-creep` WP7 (CR-11): a view without known creep serializes without
+    /// either creep field, so its bytes are those of a view written before them, and reads back
+    /// empty; a non-empty one round-trips.
+    #[test]
+    fn a_view_without_creep_keeps_its_bytes() {
+        let mut view = populated();
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(with.contains("creep:") && with.contains("creep_revision"));
+        let back: PlayerView = ron::from_str(&with).expect("its own output parses");
+        assert_eq!(back, view);
+        view.creep.clear();
+        view.creep_revision = 0;
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("creep:") && !text.contains("creep_revision"),
+            "{text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("missing fields read as empty");
         assert_eq!(back, view);
     }
 

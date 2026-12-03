@@ -103,6 +103,7 @@ impl SimWorld {
         );
         self.record_attack_snapshots(viewer, out);
         self.record_remembered_structures(viewer, out);
+        self.record_known_creep(viewer, out);
         for (node, index) in self.map.resources().iter().zip(0_u32..) {
             if vision.visibility_at(node.cell.0, node.cell.1) == VisibilityState::Visible {
                 out.visible_nodes.push(VisibleNodeView {
