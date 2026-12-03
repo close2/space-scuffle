@@ -77,6 +77,7 @@ use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use client::battle_hud::HudGeometry;
 use client::battle_pipeline::fog::BattleFog;
+use client::battle_pipeline::fog_field::FogField;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
 use client::minimap::render::MinimapRenderEvidence;
@@ -1470,8 +1471,12 @@ fn stage_marks(
     sources: MarksChildSources<'_>,
     evidence: Res<'_, MinimapRenderEvidence>,
     diagnostics: Res<'_, bevy::diagnostic::DiagnosticsStore>,
+    field: Option<Res<'_, FogField>>,
 ) {
     let (frame, style, terrain, fog, palette) = sources;
+    // A change of sight fades the fog over `fade_seconds` (plan
+    // `2026-12-02-fog-of-war-presentation` D-7): the drawn frames are counted once it settled.
+    let fading = field.as_deref().is_some_and(FogField::is_fading);
     let tick = session.published().map_or(0, |published| published.tick);
     let staging = staging.as_mut();
     staging.phase = match staging.phase {
@@ -1501,8 +1506,13 @@ fn stage_marks(
                 since: evidence.frames(),
             }
         }
-        MarksPhase::Drawing { shot, since } if evidence.frames() < since + DRAWN_FRAMES => {
-            MarksPhase::Drawing { shot, since }
+        MarksPhase::Drawing { shot, since }
+            if evidence.frames() < since + DRAWN_FRAMES || fading =>
+        {
+            MarksPhase::Drawing {
+                shot,
+                since: if fading { evidence.frames() } else { since },
+            }
         }
         MarksPhase::Drawing { shot, .. } => {
             let frame = frame.expect("the minimap exists");
