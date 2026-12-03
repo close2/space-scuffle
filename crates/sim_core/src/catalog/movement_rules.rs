@@ -3,7 +3,9 @@
 //! The file holds the group-routing tolerance of plan `2026-11-10-group-routing` (D-7, sanctioned
 //! deviation S-7), the leash of an automatic chase (5.0.14's `AcquireLeashRadius`, plan
 //! `2026-11-18-contour-footprints` Amendment 4, B-142), the follow's resume drift (5.0.14's
-//! `FollowRangeSlop`, plan `2026-11-26-follow-order` D-4) and the contact rules of plan
+//! `FollowRangeSlop`, plan `2026-11-26-follow-order` D-4), the range within which a follower of an
+//! enemy it can attack switches to attacking it (5.0.14's `FollowAcquireRange`, the same plan's
+//! Amendment 1, B-221) and the contact rules of plan
 //! `2026-11-20-contact-solver` (§3.6): which movement pipeline runs, the contact solver's
 //! iteration count, its dead band and moving-overlap bound (sanctioned deviation D-α), the side
 //! rule's horizon factor, the D-β switch, the crowd extension C-3′ of plan
@@ -12,7 +14,8 @@
 //! world is built with. Like every catalog it is not hashed; lockstep peers must load equal files.
 //!
 //! Invariants: a [`MovementRules`] value always has a tolerance in `0..=1000` permille, a leash
-//! radius of at least one world unit, a whole follow slop of at least zero world units, and
+//! radius of at least one world unit, a whole follow slop and a whole follow-acquire range of at
+//! least zero world units, and
 //! [`ContactRules`] with at least one iteration,
 //! `0 < dead_band_permille < moving_overlap_permille < 1000`, a horizon factor of at least 1,
 //! `iterations ≤ crowd_iterations ≤ 1000` and a crowd depth of at least 1.
@@ -33,6 +36,11 @@ pub const STARCRAFT_ACQUIRE_LEASH_RADIUS: u16 = 21;
 /// at `5444e12f13`). The rules a catalog is built with before `movement_rules.ron` replaces them
 /// carry it; the file authors the shipped value.
 pub const STARCRAFT_FOLLOW_RANGE_SLOP: u16 = 1;
+
+/// 5.0.14's follow-acquire range, in world units: `CAbilMove` `FollowAcquireRange` 6 (core
+/// `AbilData.xml`:1371–1377 at `5444e12f13`). The rules a catalog is built with before
+/// `movement_rules.ron` replaces them carry it; the file authors the shipped value.
+pub const STARCRAFT_FOLLOW_ACQUIRE_RANGE: u16 = 6;
 
 /// The most averaged iterations per tick C-3′ may run (plan `2026-11-26-friend-crowd-overlap`
 /// §4.1): a bound on the cost of one tick, far above any derived value.
@@ -226,6 +234,7 @@ pub struct MovementRules {
     lane_tolerance_permille: u16,
     acquire_leash_radius: u16,
     follow_range_slop: u16,
+    follow_acquire_range: u16,
     contact: ContactRules,
 }
 
@@ -242,6 +251,7 @@ struct MovementRulesFile {
 struct PursuitFile {
     acquire_leash_radius: u32,
     follow_range_slop: u32,
+    follow_acquire_range: u32,
 }
 
 #[derive(Deserialize)]
@@ -259,6 +269,7 @@ impl MovementRules {
         lane_tolerance_permille: 0,
         acquire_leash_radius: STARCRAFT_ACQUIRE_LEASH_RADIUS,
         follow_range_slop: STARCRAFT_FOLLOW_RANGE_SLOP,
+        follow_acquire_range: STARCRAFT_FOLLOW_ACQUIRE_RANGE,
         contact: ContactRules::LEGACY,
     };
 
@@ -280,6 +291,7 @@ impl MovementRules {
             lane_tolerance_permille,
             acquire_leash_radius: STARCRAFT_ACQUIRE_LEASH_RADIUS,
             follow_range_slop: STARCRAFT_FOLLOW_RANGE_SLOP,
+            follow_acquire_range: STARCRAFT_FOLLOW_ACQUIRE_RANGE,
             contact: ContactRules::LEGACY,
         })
     }
@@ -321,6 +333,24 @@ impl MovementRules {
         })
     }
 
+    /// These rules with the follow-acquire range set to `range` world units, edge to edge (plan
+    /// `2026-11-26-follow-order` Amendment 1, B-221).
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] for a range above `u16::MAX`.
+    pub fn with_follow_acquire_range(self, range: u32) -> SimResult<Self> {
+        let follow_acquire_range =
+            u16::try_from(range).map_err(|_| SimCoreError::CatalogInvalidValue {
+                definition: "pursuit".to_owned(),
+                field: "follow_acquire_range".to_owned(),
+                reason: "must be a whole number of world units from 0 to 65535",
+            })?;
+        Ok(Self {
+            follow_acquire_range,
+            ..self
+        })
+    }
+
     /// These rules with the contact rules `contact`, validated.
     ///
     /// # Errors
@@ -345,6 +375,7 @@ impl MovementRules {
         Self::with_lane_tolerance(file.group_routing.lane_tolerance_permille)?
             .with_acquire_leash_radius(file.pursuit.acquire_leash_radius)?
             .with_follow_range_slop(file.pursuit.follow_range_slop)?
+            .with_follow_acquire_range(file.pursuit.follow_acquire_range)?
             .with_contact(file.contact)
     }
 
@@ -367,6 +398,14 @@ impl MovementRules {
     #[must_use]
     pub fn follow_range_slop(self) -> SimScalar {
         SimScalar::from_i32(i32::from(self.follow_range_slop))
+    }
+
+    /// The follow-acquire range, world units, edge to edge: a follower of an enemy it can attack
+    /// switches its follow to an attack on that enemy once the gap between their edges is at
+    /// most this (5.0.14's `FollowAcquireRange`; plan `2026-11-26-follow-order` Amendment 1).
+    #[must_use]
+    pub fn follow_acquire_range(self) -> SimScalar {
+        SimScalar::from_i32(i32::from(self.follow_acquire_range))
     }
 
     /// The group-routing tolerance in permille: a member adopts its group's lane when the lane
@@ -414,17 +453,60 @@ mod tests {
         Ok(())
     }
 
-    /// A `movement_rules.ron` text with the given leash and contact section, and the follow slop 1.
+    /// A `movement_rules.ron` text with the given leash and contact section, the follow slop 1
+    /// and the follow-acquire range 6.
     fn text(leash: u32, contact: &str) -> String {
         text_with_slop(leash, "1", contact)
     }
 
-    /// A `movement_rules.ron` text with the given leash, follow slop and contact section.
+    /// A `movement_rules.ron` text with the given leash, follow slop and contact section, and the
+    /// follow-acquire range 6.
     fn text_with_slop(leash: u32, slop: &str, contact: &str) -> String {
+        text_with_follow(leash, slop, "6", contact)
+    }
+
+    /// A `movement_rules.ron` text with the given leash, follow slop, follow-acquire range and
+    /// contact section.
+    fn text_with_follow(leash: u32, slop: &str, acquire: &str, contact: &str) -> String {
         format!(
             "(group_routing: (lane_tolerance_permille: 75), pursuit: (acquire_leash_radius: \
-             {leash}, follow_range_slop: {slop}), contact: {contact})"
+             {leash}, follow_range_slop: {slop}, follow_acquire_range: {acquire}), contact: \
+             {contact})"
         )
+    }
+
+    /// Plan `2026-11-26-follow-order` Amendment 1 (B-221): the follow-acquire range is a whole
+    /// number of world units from 0 to 65535, read from the file, and required; any other value
+    /// is refused.
+    #[test]
+    fn the_follow_acquire_range_is_read_and_must_be_whole_and_in_range() -> SimResult<()> {
+        let rules = MovementRules::from_ron_str(&text_with_follow(21, "1", "3", CONTACT))?;
+        assert_eq!(rules.follow_acquire_range(), SimScalar::from_i32(3));
+        let touching = MovementRules::from_ron_str(&text_with_follow(21, "1", "0", CONTACT))?;
+        assert_eq!(touching.follow_acquire_range(), SimScalar::ZERO);
+        assert_eq!(
+            MovementRules::PER_UNIT.follow_acquire_range(),
+            SimScalar::from_i32(i32::from(STARCRAFT_FOLLOW_ACQUIRE_RANGE))
+        );
+        assert!(matches!(
+            MovementRules::from_ron_str(&text_with_follow(21, "1", "65536", CONTACT)),
+            Err(SimCoreError::CatalogInvalidValue { .. })
+        ));
+        for refused in ["-1", "1.5"] {
+            assert!(
+                matches!(
+                    MovementRules::from_ron_str(&text_with_follow(21, "1", refused, CONTACT)),
+                    Err(SimCoreError::RonDeserializationError(_))
+                ),
+                "{refused}"
+            );
+        }
+        let missing = text(21, CONTACT).replace(", follow_acquire_range: 6", "");
+        assert!(matches!(
+            MovementRules::from_ron_str(&missing),
+            Err(SimCoreError::RonDeserializationError(_))
+        ));
+        Ok(())
     }
 
     /// Plan `2026-11-26-follow-order` D-4: the follow slop is a whole number of world units from
