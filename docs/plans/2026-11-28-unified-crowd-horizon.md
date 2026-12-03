@@ -1,0 +1,3353 @@
+# Unified SC2 Horizon Crowd, Combat & Push-Priority Movement (`UnifiedSC2Horizon`)
+
+**Status:** Active (Amendment 10 (§14, Q0162 (a)): `WP21` fix round planned, then Stage A′ and a final check on HZ-B2/HZ-C2; Amendment 7 `WP13`–`WP20` active on branch `horizon-fix` at the owner's request of 2026-11-30; Amendment 8 `WP15b` built, Amendment 9 `WP15c` (B-268) planned before `WP20`; WP1–WP8 & Amendment 5 reviewed on `469b4443`; Amendment 6 `WP9`–`WP12` done on `3cc363b0`, third review NOT READY; earlier: for `origin/main` `d828222e` merge, second-review remediation, and fresh 3-stage acceptance)
+**Companion Evidence & Reference Study:** [docs/evidence/2026-11-28-unified-crowd-horizon.md](../evidence/2026-11-28-unified-crowd-horizon.md) and [docs/evidence/unified-crowd-horizon/](../evidence/unified-crowd-horizon/)
+
+---
+
+## 1. Purpose, Scope & StarCraft II Alignment
+
+### 1.1 Problem Statement
+Earlier local-movement iterations in `sim_core` hit coupled failure modes when evaluated across combat concaves, narrow chokes, hold-position plugs, and mixed-priority crowds (documented in `DESIGN.md` §4 under `B-103`, `B-192`, `B-193`, `B-219`, `B-220`, `B-225`, and `B-241`):
+
+1. **Euclidean Centre & Single-Target Ring Fixation (`B-192`):** Under `MovementPipeline::Solver`, an `AttackMove` unit acquires the nearest visible enemy (`AttackOrigin::Acquired`) and aims only at that single enemy's engagement ring. When the vanguard enemy's ring fills (`RingAim::Stand`), rear melee and ranged units stand idle behind the front column even when adjacent enemies 1.5 world units away have completely open arcs (`28_100_lings_vs_10_immortals`, `S02`, `S09`, `S20`).
+2. **Single-Threat TTC Intent Blindness:** `intent_heading` (`crates/sim_core/src/movement/intent.rs`) inspects only a single time-to-collision partner and injects full-speed steps directly into unpushable fronts (`HoldPosition` barriers `S07`, attacking ranks `S03`, U-pockets `S15`, 4-way crossings `S17`).
+3. **Standby Outer-Row Ring Self-Shadowing (`S22`):** Units waiting 1.0–1.8 world units outside a melee ring cast wide angular shadows onto `R_eng` if not filtered to the tight melee engagement band, prematurely cutting outer-ring capacity in half during 360° surrounds.
+4. **Outer-Unit Choke-Shoulder Wall Grinding (`B-241`, `S04`, `S05`, `S24`):** Units starting aligned with a narrow gap receive a straight-line route (or hold an un-rechecked first leg for `ROUTE_CHECK_PERIOD = 8` ticks). When lateral crowd separation pushes outer units behind a choke lip, normal wall projection (`slide_along_wall`) cancels forward velocity without routing around the shoulder corner.
+5. **Crowd-Crush Tunneling & Attacker Band Shoving (`B-193`, `B-219`, `B-220`, `B-225`, `S13`):** Averaging soft friendly separation with enemy or anchored contacts in a single Jacobi pass allows dense friendly crowds (e.g. 24 Zerglings pressing a 1-Zealot `HoldPosition` wall-off plug) to shove engaged attackers out of band or pop through narrow plugs unless followed by a pure-Jacobi unilateral hard-clamp pass referencing tick-start orientation.
+
+### 1.2 StarCraft II (Patch 5.0.14) Citations & Owner Decisions
+- **Push Priority (`CUnit::PushPriority`, LotV 5.0.14 `UnitData`):** StarCraft II resolves friendly contact asymmetrically when `PushPriority` differs and treats `HoldPosition` (`AbilCmd HoldFire / HoldPos`) as unpushable by all movers regardless of priority.
+- **Shipped Catalog Policy (Owner Instruction):** Shipped archetypes in [units.ron](../../assets/catalog/units.ron) retain `push_priority: 10` for now, giving crisp **StarCraft: Brood War-style firm firing lines** among equal-priority units (`0.000` front-rank shove, `S03`), while the engine implements the **full SC1 + SC2 hierarchical push-priority matrix** so any unit authored with `push_priority > ally.push_priority` (e.g. `20` vs `10`) plows cleanly through attacking, moving, or idle lower-priority allies (`S11`, `S12`) while still respecting friendly `HoldPosition` (`S07`, `S13`). Both regimes are verified thoroughly in unit and integration tests.
+- **Pursuit & Leash Constants:** Automatic chases respect `AcquireLeashRadius = 21` (`pursuit.leash_extension` in [movement_rules.ron](../../assets/catalog/movement_rules.ron)), `Follow` orders respect `FollowRangeSlop = 1` (`pursuit.follow_range_slop`), ground units meet walls/structures/resources at `terrain_radius = min(InnerRadius, Radius)` and other bodies at `collision_radius`, and sanctioned deviations in [0052-sanctioned-sc2-deviations.md](../questions/closed/0052-sanctioned-sc2-deviations.md) (`S-7` group lane homotopy, `Q0089` full-ring standby without stall drop) remain intact.
+
+---
+
+## 2. Architectural Decisions
+
+### D-1 — `MovementPipeline::Horizon` as Shipped Default
+`MovementPipeline` in `crates/sim_core/src/catalog/movement_rules.rs` gains a fourth variant `Horizon`:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MovementPipeline {
+    Legacy,
+    Solver,
+    Gated,
+    Horizon,
+}
+```
+
+- `assets/catalog/movement_rules.ron` switches `contact.pipeline` from `Solver` to `Horizon`.
+- **Why a dedicated variant instead of overwriting `Solver` in place:**
+  - Every production entry point (`client`, scenarios, `showcase.ron`, `golden_replay_tests`, `sc2_battle_benchmarks_tests`, `sc2_who_wins_matchup_matrix_tests`, `skirmish_match_tests`, `movement_contact_tests`, `wall_contact_tests`, `push_priority_tests`, `follow_order_tests`, `route_following_tests`, `group_routing_tests`, `structure_contact_tests`, `terrain_radius_tests`, `hull_turning_tests`, and the new `unified_crowd_horizon_tests`) loads the shipped `movement_rules.ron` and runs `Horizon` (`UnifiedSC2Horizon`) end-to-end.
+  - Existing white-box regression tests in `solver_pipeline_tests.rs` and `contact_solver_tests.rs` that explicitly construct `MovementPipeline::Solver` or `MovementPipeline::Gated` (such as `contact_shares_answer_the_push_table` and `an_idle_friend_is_pushed_along_the_line_of_centres`, which explicitly prohibited lateral lane-parting under `Solver`) remain valid and green without weakening historical solver invariants, while `the_shipped_rules_run_the_solver_pipeline_since_the_switch_over` is updated to assert `MovementPipeline::Horizon`.
+  - Cross-pipeline behavioral suites (`collision_class_tests.rs`, `stutter_step_tests.rs`, `weapon_validation_tests.rs`, `hidden_harvester_tests.rs`, `checked_movement_tests.rs`, `collision.rs` unit tests, `target_acquisition.rs` unit tests) add `MovementPipeline::Horizon` to their pipeline arrays, and `sim_fixtures::harness` / `sim_fixtures::trace::crowd` accept `"horizon"` for A/B diagnostics.
+
+### D-2 — Exact Fixed-Point Circle Algebra & Zero Steady-State Allocations
+- **Charter Check C7 (Zero Floats):** No `f32` or `f64` appears anywhere in `crates/sim_core/src/movement/**` or `crates/sim_map/src/**`. All coordinates use `SimScalar` (signed Q32.32) and `SimVec2`; all bearings and angular intervals use `SimAngle` (`u16` binary angles, `65_536` units per full turn, exact modular wrapping at `0` / `360°`); squared distances and accumulator sums use `i128` / `u128`.
+- **Exact Inverse-Sine Helper (`asin_angle`):**
+  For `0 <= num` and `0 < den`:
+  - Let `n = u128::try_from(num.raw().max(0)).unwrap_or(0)` and `d = u128::try_from(den.raw().max(1)).unwrap_or(1)`.
+  - If `n >= d`, return `SimAngle::DEG_90.raw()` (`16_384`).
+  - Otherwise compute `adj = (d * d - n * n).isqrt()` (guaranteed `< d <= i64::MAX as u128`) and return `SimAngle::atan2(num, SimScalar::from_raw(adj as i64)).raw()`.
+  - Uses `sim_types`'s monotonic 14-step LUT binary search in `SimAngle::atan2(y, x)` — zero floats, zero division overflow, deterministic to 1 binary angle unit (`0.0055°`).
+- **Zero Per-Tick Heap Allocations:**
+  - Circle interval union and complement (`FreeArcList`) operate on stack arrays (`[(u32, u32); 64]`, 512 bytes on the stack) for up to 32 angular blockers, spilling only to a reusable `Vec<(u32, u32)>` inside `MovementWorkspace` if a single body ever has >32 simultaneous angular blockers.
+  - Nearby NavMesh wall contacts and per-body Jacobi accumulators live in retained `Vec` buffers inside `MovementWorkspace` and `ContactSolver`, verified by `sync_allocation_count_tests.rs` and `sync_steady_state_tests.rs`.
+
+### D-3 — Strict Permutation Invariance (`PermDiff == 0`)
+- **Phase 5 (`step_movement_and_steering`):** Every unit reads neighbor positions, velocities, radii, push priorities, orders, and `attacking_at_start` strictly from the immutable tick-start snapshot (`self.movement.tick_start`, `self.movement.obstacles`, `self.movement.attacking_at_start`).
+- **Phase 6 (`resolve_collisions_and_push` under `Horizon`):**
+  - **Sub-pass A (Hierarchical Jacobi + Lateral Parting):** Pairs are visited in canonical `(low_id, high_id)` order (`EntityId` ascending). Per-body displacements accumulate into `(dx_raw: i128, dy_raw: i128, count: u32)` before dividing and clamping onto `pre_pos`, so pair-visitation order cannot even change intermediate saturation or rounding.
+  - **Sub-pass B (Pure-Jacobi Unilateral Hard Clamp + Wall Settle):** Every body computes its unilateral clamp starting strictly from `pre_pos` (the output of Sub-pass A), iterating candidate spatial-grid neighbors sorted by `EntityId`, followed by `terrain_step` / `settle_on_terrain` referencing `tick_start`.
+- Consequently, `world.set_movement_order_rotation(offset)` produces **bit-for-bit identical** entity positions, headings, orders, and world checksums across all `offset` values.
+
+### D-4 — Unified SC1 + SC2 Push-Priority Matrix
+
+Define `is_unpushable_by(target, target_attacking, pusher)` on tick-start snapshot state:
+1. `target.owner != pusher.owner` (enemy body), OR
+2. `target.holds_ground` (`HoldPosition`, immobile structure/sieged unit, or `unpushable` flag — **holds even if `pusher.push_priority > target.push_priority`**), OR
+3. `target.push_priority > pusher.push_priority`, OR
+4. `target.push_priority == pusher.push_priority && target_attacking` (equal-priority attacker anchored in its weapon band or actively winding up / cooling down in range).
+
+| Mover $i$ vs Neighbor $j$ | Phase 5: Polar Horizon Shadow on $i$ | Phase 6 Sub-Pass A Shares $(w_i, w_j)$ | Lateral Parting on $j$? | Sub-Pass B Hard Clamp on $i$? |
+|---|---|---|---|---|
+| **Enemy (`owner_i != owner_j`)** | Hard shadow (exempt when $j$ is $i$'s close melee target) | Stationary/attacking/holding $j$: `(1, 0)`; both moving: speed-proportional | Never | Yes (unilateral if $j$ stationary/holding/attacking; symmetric midpoint if both moving) |
+| **Friendly `HoldPosition` / Immobile** | Hard shadow (even if `prio_i > prio_j`) | `(1, 0)` (`0.000` drift) | Never | Yes (`i` clamped outside `r_i + r_j` using tick-start fallback normal) |
+| **`prio_i > prio_j` (Non-holding Ally)** | **Zero shadow** + `1/2` speed throttle while overlapping ahead | `(2/25, 23/25)` = `(0.08, 0.92)` | **Yes** ($\perp \hat{\mathbf{v}}_i$, deterministic `EntityId` tie-break) | No (`j` yields to `i`) |
+| **`prio_i == prio_j` & $j$ Attacking** | Hard shadow | `(1, 0)` (`0.000` shove on firing line) | Never | Yes (`i` clamped outside $j$'s disc; zero radial shove on $j$) |
+| **`prio_i == prio_j` & $j$ Idle / Resting Follow** | **Zero shadow** | `(3/25, 22/25)` = `(0.12, 0.88)` | **Yes** ($\perp \hat{\mathbf{v}}_i$) | Only if terrain holds $j$ immobile (`B-220` transfer) |
+| **`prio_i == prio_j` & Both Moving** | Co-moving (`cos > 7/20`): ignored; oncoming/crossing (`cos < 3/20`): asymmetric right-hand rotary shadow | `(1/2, 1/2)` | No | Only if terrain holds partner immobile |
+| **`prio_i < prio_j` (Light vs Heavy)** | Hard shadow (widened to `1.15 * (r_i + r_j)` if heavy is stationary or approaching) | `(23/25, 2/25)` (or `(1, 0)` if heavy holding/attacking) | Never | Yes if heavy is stationary/holding/attacking |
+
+### D-5 — Subtle `sim_core` Subsystem Interactions Preserved
+1. **Air Units (`MovementLayer::Air`, `CollisionClass::AIR`, `flying_escorts`):** Air units skip all ground NavMesh `segment_is_passable`, `blocking_contacts_within`, and `settle_on_terrain` calls; they clamp only to map bounds (`policy.contains`) and shadow/collide solely against bodies where `b.policy.class.touches(a.policy.class)`.
+2. **Collision Classes & Cliff Separation (`CollisionClass::touches`, `tall_walker`, `BURROWED`, `is_hidden`, `foundation`):** Horizon scans, frontier ring scans, chord-occlusion counts, and both solver sub-passes query only `self.movement.grids[class.index()]` and gate every pair with `!b.ghost && !b.foundation && a.class.touches(b.class) && bodies_touch(&self.map, a, b)` so units across a cliff edge or in disjoint collision classes never shadow or push each other.
+3. **`turn_before_move` (`HullGate` in `locomotion.rs`):** `polar_horizon_heading` computes the desired displacement vector, and `gate_step_by_facing` runs afterward unchanged: if `actor.heading.diff(step_dir) > turn_rate`, the unit rotates in place with `velocity = SimVec2::ZERO`. Phase 6 contact displacements never alter `actor.heading` and are never gated by hull facing.
+4. **`Follow` Order (`locomotion/follow.rs`) & `Flee` (`movement/flee.rs`):** Resting followers report `stands_idle() == true` and are smoothly parted (`3/25, 22/25`) without losing `follow_rest`; active followers steer via `polar_horizon_heading` with `ignored = Some(target)` and `brake_for_rests`. `Flee` issues `UnitOrder::Move`, automatically inheriting horizon steering and choke-corner unwrap.
+5. **`RouteGroup` Homotopy Lanes (`movement/groups.rs`) & Braking (`braking_speed`):** `upkeep_route` continues to invoke `GroupedSearch::decide` for grouped `Move` / `AttackMove` commands (`S-7`), and `MotionEntry::step` (accelerated + braked speed budget) feeds `polar_horizon_heading` as the per-tick step magnitude.
+6. **Spillover Retargeting (`AttackOrigin::Acquired` vs `AttackOrigin::Explicit`):**
+   - `AttackOrigin::Explicit` (player focus-fire right-click / `A`-click on a unit, `S14`): **never** switches targets; wraps around blocking front-screen enemies onto the explicit target's open engagement ring.
+   - `AttackOrigin::Acquired` (auto-acquired during `AttackMove`, `Follow(AcquireMove)`, or idle scan, `S02`, `S09`, `S20`, `B-192`): evaluates visible, weapon-valid enemy candidates within `AcquireLeashRadius` (`21`) of `chase_started_at`, scoring travel distance + current-target stickiness hysteresis (`-0.45` world units) + chord-blocker cost + pocket-occlusion penalty, and updates the front `UnitOrder::AttackTarget { target, origin: AttackOrigin::Acquired }` when an adjacent enemy offers a substantially cleaner open arc while the current target's ring is saturated or occluded.
+
+---
+
+## 3. Checksum Schema & Golden Replay Impact
+
+- `MovementMemory` (`crates/sim_core/src/entity.rs`) gains `pub side_pref: i16` (signed Q10 preference in `[-1024, 1024]`, initialized to `0` and reset in `MovementMemory::restart()`, decayed per tick by `(i32::from(side_pref) * 4 / 5) as i16` when unobstructed and nudged toward `+1024` CCW / `-1024` CW when turning around a horizon shadow).
+- `crates/sim_core/src/checksum/encoding.rs` hashes `entity.movement.side_pref` immediately after `side_left`.
+- `CHECKSUM_SCHEMA_VERSION` in `crates/sim_core/src/checksum.rs` increments from `63` to `64` (or next free integer if another branch merges first).
+- Because `pipeline: Horizon` is the active shipped pipeline, `golden_replay.ron` and `golden_replay_orders.ron` move both by schema header and by simulation trajectories, and are re-recorded once in `WP5` with the mandatory four-target determinism proof (`debug`, `release`, `wasm32-wasip1`, plus `cargo check --target wasm32-unknown-unknown -p sim_core`).
+
+---
+
+## 4. Work Packages
+
+Every production function across all work packages must stay strictly **<= 100 lines** (`clippy::too_many_lines`, Charter Check C8), carry `//!` module docs (Check C4) and `///` rustdoc comments on public items, use zero `.unwrap()` and zero `let _ =` on fallible results (Check C12), and avoid `HashMap`/`HashSet`/clocks (Check C9).
+
+---
+
+### WP1 — Circle Interval Algebra, `sim_map` Local Wall Contacts & Schema 64
+
+**Goal:** Build the exact fixed-point angular math, stack-allocated circle interval complement, `sim_map` local wall-edge query for ground horizon shadows, `MovementPipeline::Horizon` catalog plumbing (initially latent while `movement_rules.ron` still reads `Solver` until `WP4`), and `MovementMemory::side_pref` (Schema 64).
+
+#### Files to Modify / Create
+1. `crates/sim_map/src/navmesh/segment.rs`, `crates/sim_map/src/navmesh/search.rs`, `crates/sim_map/src/pathfinding.rs`:
+   - Add `Pathfinder::blocking_contacts_within(&mut self, map: &GameMap, request: &PathRequestWithVision<'_>, point: SimVec2, out: &mut Vec<WallContact>)`:
+     - Uses the exact same allocation-free `SegmentScratch` flood as `nearest_blocking_point` (`segment.rs:404`), pushing one `WallContact { point, distance_sq, normal }` per blocking triangle edge within `request.radius` of `point`.
+     - Sorts `out` by `(c.point.x.raw(), c.point.y.raw(), c.normal.x.raw(), c.normal.y.raw())` and deduplicates coincident wall points so results are 100% deterministic and independent of CDT triangle numbering.
+   - Add `blocking_contacts_within_exhaustive` (`#[must_use]`, test/reference helper) and unit + property tests in `crates/sim_map/src/navmesh/segment.rs` and `crates/sim_map/tests/wall_contact_tests.rs`.
+2. `crates/sim_core/src/movement/concave.rs` & `crates/sim_core/src/movement/math.rs`:
+   - Add `pub(crate) fn asin_half_angle(num: SimScalar, den: SimScalar) -> u16` (exact `u128::isqrt` + `SimAngle::atan2` helper).
+   - Add `FreeArc` (`pub start: u32, pub end: u32` on `[0, 65536)` after splitting wrap-around blocked intervals) and stack-backed `FreeArcList` (`arcs: [(u32, u32); 64], len: usize`):
+     - `pub(crate) fn subtract_intervals(blocked: &[ArcInterval], workspace_scratch: &mut Vec<(u32, u32)>) -> FreeArcList`
+     - `pub(crate) fn total_free_units(&self) -> u32` (exact sum of `end - start` in `0..=65536`, giving open-ring fraction without floats).
+     - `pub(crate) fn closest_angle_with_margin(&self, desired: SimAngle, max_margin: u16, side_pref: i16, right_bias: i32) -> Option<(SimAngle, i16)>`:
+       - If `desired` lies inside a free arc `[a, b]` with clearance `>= max_margin` from both ends, returns `(desired, decayed_pref)`.
+       - Otherwise evaluates both shrunk endpoints `a + margin` and `b - margin` (`margin = max_margin.min(((b - a) * 7 / 20) as u16)`) across every free arc, scoring integer binary-angle cost `|turn| * 1024 - i32::from(side_pref) * sign(turn) * 140 + if turn < 0 { right_bias } else { 0 }` (ties broken clockwise, matching `choose_slot`), returning `(best_angle, updated_side_pref)`.
+3. `crates/sim_core/src/catalog/movement_rules.rs`:
+   - Add `MovementPipeline::Horizon`; `runs_solver(self)` returns `true` for `Solver | Gated | Horizon`; add `runs_horizon(self) -> bool`.
+4. `crates/sim_core/src/entity.rs`, `crates/sim_core/src/checksum.rs`, `crates/sim_core/src/checksum/encoding.rs`:
+   - Add `pub side_pref: i16` to `MovementMemory` (`0` default, reset to `0` in `MovementMemory::restart()`).
+   - Encode `entity.movement.side_pref` in `encoding.rs`; bump `CHECKSUM_SCHEMA_VERSION` to `64` and update schema-pinning unit tests in `checksum.rs`.
+
+#### WP1 Unit & Property Tests
+- Property test in `concave.rs`: for random sets of 0..24 `ArcInterval`s on `S^1`, `FreeArcList::subtract_intervals` agrees at every sampled `SimAngle` with `!is_free`, `total_free_units` is invariant under permutation of `blocked`, and `asin_half_angle` is monotonic and within `<= 2` binary units of `sin`.
+- Property test in `crates/sim_map/tests/wall_contact_tests.rs`: `blocking_contacts_within` matches `blocking_contacts_within_exhaustive` on seeded maps with cliffs, ramps, and structures.
+
+---
+
+### WP2 — Open-Arc Engagement Frontier, Lead Prediction & Spillover Retargeting
+
+**Goal:** Implement `crates/sim_core/src/movement/frontier.rs` (wired into `prepare_movement_snapshot` and `prepare_pursuit` when `pipeline == MovementPipeline::Horizon`) so combat swarms bloom into concaves, wrap moving targets, respect tight outer melee rings (`S22`), never retarget explicit snipes (`S14`), and spill over from saturated/occluded vanguard targets onto adjacent open enemies (`S02`, `S09`, `S20`, `B-192`).
+
+#### Files to Create / Modify
+1. `crates/sim_core/src/movement/frontier.rs` (new module, declared in `crates/sim_core/src/movement/mod.rs`):
+   - **Snapshot Activation:** In `prepare_movement_snapshot` (`locomotion.rs:934`), populate `self.movement.attacking_at_start` whenever `pipeline.runs_horizon() || pipeline == MovementPipeline::Gated`, so both Phase 5 and Phase 6 read exact tick-start engagement state.
+   - **Helper `is_unpushable_by(other: &SteeringObstacle, other_attacking: bool, actor: &MotionEntry) -> bool`:** Implements `D-4` cleanly in <25 lines.
+   - **Moving-Target Lead Prediction (`predicted_target_center`):**
+     - For target `e` at tick-start position `pos_e` and velocity `vel_e`, compute `dist_gap = (dist(pos_u, pos_e) - r_eng).max(ZERO)`.
+     - `t_lead = (dist_gap / (actor.max_speed * 25)).clamp(ZERO, SimScalar::from_raw(19_i64 << 27))` (`0.0` to `0.30` s = `0..7.5` ticks; Note: `actor.max_speed` in `sim_core` is already in world units per tick, so `ticks_lead = (dist_gap / actor.max_speed).clamp(ZERO, SimScalar::from_num(7))` and `pred = pos_e + vel_e * ticks_lead * (11 / 20)`!).
+     - Validate `pred` for ground targets via `policy.contains(map, pred)` and `probe_permits(map, pathfinder, target_policy, pos_e, pred)` (falling back to `pos_e` if `pred` crosses a cliff/wall).
+   - **Tight Melee vs Ranged Ring Occupancy (`compute_open_engagement_arcs`):**
+     - Engagement radius `r_eng = weapon_reach + actor.radius + target.radius - RING_MARGIN` (`0.06` world units so arrival lands solidly inside weapon range).
+     - Scan spatial-grid neighbors within `r_eng + actor.radius + max_body_radius + 0.25` touching `actor.policy.class` and passing `bodies_touch`:
+       - Skip `actor.id`, `target.id`, and any friendly unit where `actor.push_priority > other.push_priority && !other.holds_ground` (heavy pushers see through low-priority allies onto the engagement ring, `S11`).
+       - **Tight Melee Outer-Row Filter (`S22` fix):** Let `is_melee = weapon_reach <= MELEE_REACH_CUTOFF` (`0.55` world units). An ally/blocker at distance `d_ek` from `pred` casts a ring shadow only when `(d_ek - r_eng).abs() < cutoff`, where `cutoff = (actor.radius + other.radius) * 41 / 50` (`0.82`) for melee and `actor.radius + other.radius + 0.15` for ranged.
+       - Shadow half-width uses exact chord formula `2 * asin_half_angle(actor.radius + other.radius + RING_PAD, 2 * r_eng)` (`RING_PAD = 0.02`).
+       - For ground units, sample 16 evenly spaced ring probes (or project nearby `blocking_contacts_within` wall segments) to block ring arcs that lie inside walls, cliffs, or structure footprints.
+     - Subtract blocked intervals via `FreeArcList::subtract_intervals`.
+   - **Chord-Occlusion & Multi-Enemy Spillover Scoring (`select_frontier_goal`):**
+     - `count_chord_blockers`: counts unpushable bodies (other than `target.id`) intersecting the straight segment `[actor.pos, ring_pt]` within `(actor.radius + other.radius) * 17 / 20` (`0.85`).
+     - **Explicit Order (`AttackOrigin::Explicit`):** Candidate list is `[target_id]` ONLY (`S14` focus-fire snipe preserved 100%). If `free_arcs` is non-empty, picks the minimum-cost point `(dist_to_pt + chord_blockers * 1.35 - side_hyst)` across free arcs; if `free_arcs` is empty, aims at a standby ring `r_eng + actor.radius * 2 + 0.5` behind the least-occluded approach angle without incrementing stall counters (`Q0089`).
+     - **Automatic Order (`AttackOrigin::Acquired`):**
+       - Evaluates up to 8 nearest visible, weapon-valid (`passes_weapon_filters`, within `AcquireLeashRadius = 21` of `chase_started_at`) enemy candidates from `self.movement.tick_start` (sorted by `(dist_sq, enemy_id)`).
+       - Candidate score: `travel_dist + chord_blockers * 1.80 + pocket_penalty(open_fraction) - if enemy_id == current_target { 0.45 } else { 0.0 }`, where `pocket_penalty` adds `2.5 * (1 - open_frac / 0.22)` when `open_frac < 0.22` (`total_free_units < 14_418`).
+       - If the winning enemy `best_enemy != current_target`, updates `actor.order_queue[0]` in-place to `UnitOrder::AttackTarget { target: best_enemy, origin: AttackOrigin::Acquired }` (clearing cached route if the target switched) and aims directly at `best_ring_point`!
+       - If **every** reachable candidate has `total_free_units == 0`, keeps `current_target` and returns `FrontierDecision::Standby` (`RingAim::Stand` / standby ring at `r_eng + 2 * r_u + 0.5` if `dist > standby_r`, standing still with zero jitter once at standby).
+
+#### WP2 Unit Tests (`frontier.rs`)
+- Melee outer-row standby units at `r_eng + 1.5` do not shadow inner melee slots (`S22` 16/16 capacity).
+- `AttackOrigin::Explicit` never switches `target_id` even when `target_id` is 100% occluded behind 8 enemies (`S14`).
+- `AttackOrigin::Acquired` spills over to an unoccluded second-row enemy when the vanguard enemy's ring is saturated (`S02`, `B-192`), while `-0.45` hysteresis prevents target ping-pong on symmetric ties.
+- High-priority unit (`push_priority: 20`) ignores `push_priority: 10` attacking allies on `r_eng` (`S11`).
+
+---
+
+### WP3 — Analytical 1D Polar Horizon Steering & Choke-Shoulder Funnel Unwrap
+
+**Goal:** Implement `crates/sim_core/src/movement/horizon.rs` and immediate active-leg disc passability unwrap in `locomotion.rs` so units curve smoothly around walls, `HoldPosition` lines, and firing ranks, form spontaneous right-hand rotary lanes in counterflow and 4-way crossings (`S08`, `S17`), and never grind into choke shoulders (`S04`, `S05`, `S15`, `S16`, `S19`, `S24`, `B-241`).
+
+#### Files to Create / Modify
+1. `crates/sim_core/src/movement/locomotion.rs` (`upkeep_route` / `MotionDraft::walk` / `MotionDraft::chase`):
+   - **Immediate Choke-Shoulder Unwrap under `MovementPipeline::Horizon`:**
+     - Currently (`locomotion.rs:1917`), a unit walking straight to `goal` with `route.is_empty()` only checks `permits_segment` (centre-only!) or slides into a wall until `slide_along_wall` stalls, and a unit with waypoints only checks `permits_segment` every `ROUTE_CHECK_PERIOD` (8 ticks).
+     - Under `Horizon`, for `MovementLayer::Ground`, check `probe_permits(map, pathfinder, policy, actor.position, current_aim_leg_end)` when:
+       1. `actor.movement.route.is_empty()` and `!probe_permits(map, pathfinder, policy, actor.position, goal)` (unit was pushed laterally behind a choke shoulder on a straight walk — bypasses `repath_cooldown` once because `route` is empty!), OR
+       2. `!actor.movement.route.is_empty()` and (`tick % ROUTE_CHECK_PERIOD == 0` or last tick's step was clipped by terrain) and `!probe_permits(map, pathfinder, policy, actor.position, first_waypoint)` (re-plans via CDT radius-exact NavMesh funnel under `repath_cooldown`, respecting `RouteGroup` homotopy when grouped).
+     - Because `sim_map`'s CDT NavMesh + radius-exact funnel already encodes exact `terrain_radius` clearance across arbitrary diagonal walls (`S24`), U-pockets (`S15`), S-bends (`S16`), and mixed-radius SimCity gaps (`S19`), triggering it the instant lateral push invalidates disc clearance eliminates outer-unit choke grinding (`S04`, `S05`, `B-241`) in $O(1)$ amortized cost!
+2. `crates/sim_core/src/movement/horizon.rs` (new module, <300 lines split into 4 focused functions <= 80 lines each):
+   - `horizon_step(ctx, actor, origin, goal, step_budget, ignored) -> Result<(SimVec2, i16), MovementMathError>`:
+     - `lookahead = (actor.max_speed * 22).max(actor.policy.radius * 7 / 2)` (~`0.88` s at 25 Hz, scaled to unit speed/radius).
+     - **1. Wall Horizon Shadows (`cast_wall_shadows`, ground only):**
+       - Calls `pathfinder.blocking_contacts_within(map, &contact_request(origin, lookahead + terrain_radius), origin, &mut workspace.wall_contacts)`.
+       - For each `WallContact`, `diff = contact.point - origin`, `d = sqrt(contact.distance_sq)`, `phi = SimAngle::atan2(diff.y, diff.x)`, `r_eff = terrain_radius + 0.04`:
+         - If `d <= r_eff`: `half = 17_039` (`0.52 * 32768`, blocking the entire inward wall half-plane).
+         - Else: `half = asin_half_angle(r_eff, d)`.
+     - **2. Neighbor Horizon Shadows (`cast_body_shadows`):**
+       - Queries `grids[actor.policy.class.index()]` within `lookahead + actor.policy.radius + max_radius`, filtering `!other.ghost && !other.foundation && bodies_touch`.
+       - **Close melee target exemption:** skips `ignored == Some(other.id)` when `d <= actor.policy.radius + other.radius + 0.45` so melee units step cleanly into contact range.
+       - **`actor.push_priority > other.push_priority` (non-holding ally):** casts **zero shadow**; if `d < (r_i + r_j) * 23 / 20` and `cos(other - origin, desired_dir) > 7 / 20`, sets `parting_throttle = true` (`speed_scale = min(speed_scale, 1/2)` so lower-priority allies part smoothly ahead in Phase 6).
+       - **Unpushable body (`is_unpushable_by(other, other_attacking, actor)`):**
+         - Effective shadow radius `r_sum = r_i + r_j + 0.02`, widened to `(r_i + r_j) * 23 / 20` when `other` is a higher-priority ally moving toward `actor` (`S12`).
+         - Casts `ArcInterval { centre: phi, half: half.min(18_022) }` (`0.55 * pi`).
+       - **Equal-priority idle / resting-follow ally:** casts **zero shadow** (`S06`).
+       - **Equal-priority moving ally:**
+         - Relative heading cosine `align` against `desired_dir`: if `align > 7 / 20` (`0.35`, co-moving), **ignored** (columns march cohesively!).
+         - If `align < 3 / 20` (`0.15`, oncoming or 90° crossing, `S08`, `S17`) and `d < (r_i + r_j) * 16 / 5` (`3.2`): casts asymmetric right-hand rotary shadow `centre = phi + 1_872` (`+0.18 rad` CCW shift of shadow -> leaves CW / right-hand pass open!) with `half = (asin * 17 / 20).min(13_762)` and sets `has_oncoming_peer = true` (`right_bias = -1_872` cost bonus for CW turns).
+     - **3. Free-Arc Selection & Throttle (`choose_horizon_velocity`):**
+       - Computes `FreeArcList::subtract_intervals`.
+       - If `free_arcs.is_empty()` (completely boxed 360°): steps along `desired_dir` throttled to `step_budget * 9 / 50` (`0.18`, preventing crush force buildup against wall plugs, `S13`).
+       - Otherwise calls `closest_angle_with_margin(desired_angle, 522 /* ~0.05 rad */, actor.movement.side_pref, right_bias)`:
+         - Applies smooth turn throttle `cos_scale = 1 - (|turn| / 32768) * 9 / 25` (`>= 0.55`, minimum `0.35` on >108° hairpin escapes).
+         - Multiplies by `step_budget` (which already incorporates `accelerated_speed` and `braking_speed`), then passes through `keep_terrain_view` / `slide_along_wall` and `gate_step_by_facing` (`turn_before_move`).
+
+#### WP3 Unit Tests (`horizon.rs`)
+- Head-on equal-priority movers pick consistent right-to-right (CW) rotary pass (`S08`).
+- Four orthogonal movers meeting at the origin form a CCW/CW rotary roundabout with zero deadlock (`S17`).
+- Equal-priority idle friend ahead casts zero shadow; `HoldPosition` friend ahead casts hard shadow even against `push_priority: 20` (`S06`, `S07`).
+- `side_pref` hysteresis keeps a chosen flank across consecutive ticks instead of flipping left/right.
+
+---
+
+### WP4 — Hierarchical Push-Priority Jacobi Solver, Lateral Parting & Hard Non-Tunneling Clamp
+
+**Goal:** Implement the two-subpass `Horizon` contact resolution in `crates/sim_core/src/movement/solver.rs` and `collision.rs`, then switch `assets/catalog/movement_rules.ron` to `pipeline: Horizon`.
+
+#### Files to Modify
+1. `crates/sim_core/src/movement/solver.rs` (or modular submodule `crates/sim_core/src/movement/solver/horizon_pass.rs` to keep `solver.rs` clean and every function <= 100 lines!):
+   - **Sub-Pass A — Canonical Pairwise Jacobi Relaxation + Lateral Lane-Parting (`10` iterations):**
+     - Collect active overlapping/near pairs in canonical `(low_id, high_id)` order from `grids[class]` (`a.class.touches(b.class)` and `bodies_touch`).
+     - Per-body accumulators `(dx_raw: i128, dy_raw: i128, count: u32)` initialized to `(0, 0, 0)` each iteration.
+     - For each overlapping pair `(a, b)` with `overlap = (r_a + r_b) - d > 0`:
+       - Normal `n = (pos_b - pos_a) / d` (if `d == 0`, deterministic axis `(1, 0)` since `a.id < b.id`).
+       - **Shares `(w_a, w_b)` in exact rational `u32` parts of `100` (`D-4`):**
+         - `a.owner != b.owner`: if `a` immobile/holding/attacking and `b` immobile/holding/attacking -> `(0, 0)`; else if `a` immobile/holding/attacking -> `(0, 100)`; else if `b` immobile/holding/attacking -> `(100, 0)`; else speed-proportional `(v_a / (v_a + v_b), v_b / (v_a + v_b))`.
+         - Same owner, `a.holds && b.holds`: `(0, 0)`; `a.holds`: `(0, 100)`; `b.holds`: `(100, 0)`.
+         - **Terrain-held transfer (`B-220` fix):** if iteration `> 0` and one friendly body was clamped by terrain on the previous iteration (`held_by_terrain[idx]`), its share transfers `(0, 100)` to the unheld partner so one-cell gap overlaps resolve instead of stalling!
+         - Same owner, `a.prio > b.prio`: `(8, 92)` + lateral parting on `b` (`S11`, `S12`).
+         - Same owner, `b.prio > a.prio`: `(92, 8)` + lateral parting on `a`.
+         - Same owner, equal priority:
+           - `a.attacking && b.attacking`: `(0, 0)` (or `(50, 50)` tangential-only within weapon band if spawned overlapping).
+           - `a.attacking`: `(0, 100)`; `b.attacking`: `(100, 0)` (`0.000` shove on equal-tier firing line, `S03`, `B-225`).
+           - `a.idle && !b.idle`: `(88, 12)` + lateral parting on `a` (`S06`).
+           - `b.idle && !a.idle`: `(12, 88)` + lateral parting on `b` (`S06`).
+           - Both moving or both idle: `(50, 50)`.
+       - **Lateral Lane-Parting Impulse (`lateral_parting_delta`, iterations `0..6`):**
+         - When mover `m` parts yielder `y` (`prio_m > prio_y` or `y.idle`) and `|vel_m| > 0.1 * max_speed_m`:
+           - Unit velocity `v_hat = vel_m / |vel_m|`, left perpendicular `perp = (-v_hat.y, v_hat.x)`.
+           - Signed offset `lat = dot(snap_pos_y - snap_pos_m, perp)`; sign `+1` if `lat > 0.001`, `-1` if `lat < -0.001`, else deterministic `EntityId` parity `(m.id.0.wrapping_add(y.id.0) & 1 == 0) -> +1 / -1`.
+           - Adds `perp * (sign * overlap * 11 / 20)` (`0.55 * overlap`) into `y`'s accumulator!
+       - Apply per-body averaged step with crowd damping `scale = min(1, 1.35 / max(1, 0.75 * count))`, capped per iteration to `0.45 * max_radius`, followed by `terrain_step` against `tick_start` (`settle_on_terrain`), setting `held_by_terrain[idx]` if terrain refused/clipped the move.
+   - **Sub-Pass B — Pure-Jacobi Unilateral Hard Non-Tunneling Clamp (`3` passes):**
+     - Each pass snapshots `pre_pos = solver.positions` before touching any body (`PermDiff == 0`).
+     - For each body `i` that is NOT `holds_ground`, collects spatial-grid neighbors from `pre_pos` sorted by `EntityId`:
+       - Against any stationary/holding/attacking enemy or friendly `HoldPosition` or friendly unpushable attacker (`w_i == 100` against `j`):
+         - If `dist(cur_i, pre_pos[j]) < min_d`:
+           - **Anti-tunneling tick-start orientation guard (`S13` fix):** compute `snap_diff = tick_start[i] - tick_start[j]`. If `d <= min_d * 7 / 20` (`0.35 * min_d`) or `dot(cur_i - pre_pos[j], snap_diff) < 0` (crowd pressure tried to pop `i` across `j`'s centre!), take normal `n` from `snap_diff` instead of `cur_i - pre_pos[j]`, and project `cur_i = pre_pos[j] + n * min_d`!
+       - Against a moving enemy (`a.owner != b.owner`, both mobile): symmetric midpoint clamp `(min_d - d) / 2` along `n` so moving enemies have `0.0%` overlap without pushing stationary lines (`B-193`).
+     - Run final `terrain_step` (`settle_on_terrain` referencing `tick_start`) so hard body clamps never push a disc into a wall, cliff, or structure footprint (`wall_contact_tests.rs` invariant).
+2. `assets/catalog/movement_rules.ron`:
+   - Switch `pipeline: Solver` to `pipeline: Horizon`.
+   - Update `crates/sim_core/src/catalog/movement_rules.rs` unit test (`line 531`) and `crates/sim_core/tests/contact_solver_tests.rs` (`lines 195, 1111`) to assert `MovementPipeline::Horizon` as the shipped pipeline while keeping `Solver` and `Gated` tests on `rules_on(MovementPipeline::Solver)` / `rules_on(MovementPipeline::Gated)`.
+   - Add `"horizon" => MovementPipeline::Horizon` in `crates/sim_fixtures/src/harness/mod.rs` and `crates/sim_fixtures/src/trace/crowd.rs`.
+
+#### WP4 Unit Tests (`solver.rs` & `collision.rs`)
+- Exact `PermDiff == 0` unit test on mixed `push_priority` (`10`, `20`), `HoldPosition`, attacking, and enemy bodies under arbitrary `set_movement_order_rotation` offsets.
+- 24-body crowd crush against a 1-body `HoldPosition` choke plug: `0` breaches, `0.000` holder displacement, `0` wall penetration (`S13`).
+- Terrain-held `0 / 100` share transfer resolves overlap in a 1-cell gap (`B-220`).
+
+---
+
+### WP5 — End-to-End Integration Suite, Legacy Test Updates, Matchup Matrix, Golden Replays & Gate Verification
+
+**Goal:** Prove `UnifiedSC2Horizon` end-to-end across all constellations, subsystems, SC2 benchmarks, matchup matrix, golden replays, zero-allocation checks, and throughput gates.
+
+#### Files to Create / Modify
+1. **New Comprehensive Integration Suite — `crates/sim_core/tests/unified_crowd_horizon_tests.rs`:**
+   - Exercises the full `SimWorld::step` + `PlayerCommand` pipeline using shipped catalogs (plus targeted `push_priority: 20` catalog overrides for hierarchical SC2 priority tests while `units.ron` remains at `push_priority: 10`), asserting `world.diagnostics().is_empty()` on every tick:
+     1. `melee_swarm_surrounds_single_and_spills_over_to_open_enemies` (`S01`, `S02`, `B-192`)
+     2. `ranged_army_blooms_into_concave_without_shoving_front_firing_rank` (`S03`, `B-225`)
+     3. `wide_formation_marches_through_narrow_and_angled_chokes_without_wall_grinding` (`S04`, `S05`, `S24`, `B-241`)
+     4. `movers_part_idle_friends_laterally_while_hold_position_drifts_zero` (`S06`, `S07`)
+     5. `counterflow_corridor_and_four_way_crossing_self_organize_without_gridlock` (`S08`, `S17`)
+     6. `mixed_melee_behind_ranged_wraps_into_engagement` (`S09`)
+     7. `higher_push_priority_heavy_plows_through_attacking_ally_line` (`S11` — tests `push_priority: 20` pushing through actively attacking `push_priority: 10` line in `< 50` ticks, while `HoldPosition` `push_priority: 10` still blocks `push_priority: 20` with `0.000` drift!)
+     8. `higher_push_priority_heavy_pushes_through_oncoming_moving_choke_crowd` (`S12`)
+     9. `hold_position_wall_plug_withstands_twenty_four_unit_crush_with_zero_breaches` (`S13`, `B-193`)
+     10. `explicit_attack_target_snipes_rear_boss_without_retargeting_front_screen` (`S14`)
+     11. `deep_u_pocket_s_bend_and_mixed_radius_simcity_filter_complete_cleanly` (`S15`, `S16`, `S19`)
+     12. `melee_pack_leads_and_surrounds_fleeing_target_and_fills_360_ambush_ring` (`S18`, `S22`)
+     13. `stutter_step_kiting_and_turn_before_move_and_air_and_collision_classes_hold` (`S21`, `turn_before_move`, `MovementLayer::Air`, `CollisionClass`)
+     14. `movement_order_rotation_is_bit_for_bit_identical_with_mixed_priorities` (`S25`, `set_movement_order_rotation` offsets `0`, `7`, `19`, `37` -> identical entity positions and `world.compute_checksum()`)
+2. **Existing Suite Updates & Cross-Pipeline Coverage:**
+   - `crates/sim_core/tests/push_priority_tests.rs`: add explicit test verifying shipped `units.ron` equal-priority (`10 == 10`) firm firing lines alongside `20 > 10` heavy-through-attacker breakthrough on `Horizon`.
+   - Add `MovementPipeline::Horizon` to pipeline arrays in `collision_class_tests.rs`, `stutter_step_tests.rs`, `weapon_validation_tests.rs`, `hidden_harvester_tests.rs`, and `checked_movement_tests.rs`.
+   - Check `crates/gate/suites.ron`: fast integration tests in `crates/sim_core/tests/*.rs` are automatically covered by `"crates/sim_core/**"` -> `Test("sim_core")` unless marked slow (`suites.ron` requires listing a test binary under `slow` only if its runtime warrants the slow tier; keep `unified_crowd_horizon_tests.rs` crisp `< 2 s` in debug so it runs in `quick` and `package`!).
+3. **Matchup Matrix, Bug Register & `DESIGN.md` Updates:**
+   - Run `sc2_battle_benchmarks_tests` and `sc2_who_wins_matchup_matrix_tests`.
+   - When battle `28_100_lings_vs_10_immortals` holds on all 4 seeds (`Verdict::StaleKnownBug("B-192")`), remove `known_bug: Some("B-192")` from `crates/sim_core/tests/fixtures/matchup_matrix.ron` and mark `B-192` fixed in `DESIGN.md` §4 (alongside updating `B-193`, `B-219`, `B-220`, `B-225`, `B-241` and `DESIGN.md` §2/§3 movement summary).
+   - If any close matchup shifts survivor counts due to improved concave/surround formation (`AGENTS.md` §8), verify unit behavior has zero stalls/defects, record the trace in `docs/evidence/2026-11-28-unified-crowd-horizon.md`, and restate the range in `matchup_matrix.ron` per `AGENTS.md` §8.
+4. **Four-Build Golden Replay Re-Record & Performance / Allocation Verification:**
+   - Re-record `crates/sim_core/tests/fixtures/golden_replay.ron` and `golden_replay_orders.ron` once on the final tree and verify bit-identical checkpoints across:
+     1. `cargo test -p sim_core --test golden_replay_tests` (Linux x86_64 debug)
+     2. `cargo test --release -p sim_core --test golden_replay_tests` (Linux x86_64 release)
+     3. `cargo test --target wasm32-wasip1 -p sim_core --test golden_replay_tests` (`wasm32` determinism)
+     4. `cargo check --target wasm32-unknown-unknown -p sim_core` (zero engine/OS deps, Charter Check C2)
+   - Run `cargo bench -p sim_core --bench throughput` and verify every scenario exceeds real-time (`>= 25` ticks/s, targeting `>= 50` ticks/s on the 400-unit clash) and `sync_steady_state_tests` / `sync_allocation_count_tests` pass with zero steady-state allocations.
+   - Run `cargo gate package` (via verifier / `flock ~/scratch/gate.lock`) to obtain a green stamp.
+
+---
+
+## 5. Risks, Edge Cases & Mitigations
+
+| Risk / Edge Case | Mitigation Built into the Design |
+|---|---|
+| **Target oscillation (`AttackOrigin::Acquired`)** between two equidistant enemies | `-0.45` world-unit current-target stickiness bonus in `select_frontier_goal`, plus deterministic `EntityId` tie-breaking. |
+| **Explicit focus-fire (`AttackOrigin::Explicit`) accidentally retargeting** | `select_frontier_goal` restricts candidates to `[target_id]` whenever `origin == AttackOrigin::Explicit`, verified by dedicated rear-boss snipe test (`S14`). |
+| **Melee units orbiting instead of stepping into strike range** | Close melee target exemption in `cast_body_shadows` (`d <= r_i + r_target + 0.45`) plus `RING_MARGIN = 0.06` inside weapon reach. |
+| **Units across a cliff edge shadowing or pushing each other** | Every horizon, frontier, and solver neighbor query filters by `bodies_touch(&self.map, a, b)` and `a.policy.class.touches(b.policy.class)`. |
+| **24-unit crowd popping through a 1-unit `HoldPosition` choke plug** | Sub-Pass B unilateral hard-clamp uses tick-start `snap_pos` normal whenever `d <= 0.35 * min_d` or `dot(cur_diff, snap_diff) < 0` (`S13`), followed by `settle_on_terrain`. |
+| **Outer choke units grinding into shoulder walls on straight-line orders** | Immediate `probe_permits` active-leg check triggers CDT NavMesh radius-exact funnel pathing on the first tick lateral push invalidates disc clearance (`S04`, `S05`, `B-241`). |
+
+---
+
+## 6. Stage 2 Implementation Amendments
+
+### Amendment 1 — Phase 4 Acquisition Cooperation with Spillover Slots
+In `crates/sim_core/src/target_acquisition.rs`, Phase 4 (`decide_acquisition`) previously replaced any out-of-reach `Engagement::Acquired` order with the Euclidean-nearest visible enemy every tick, calling `unit.movement.restart()` and erasing spillover target switches chosen by Phase 5 (`frontier.rs`). Under `MovementPipeline::Horizon`, `decide_acquisition` retains an active equal-rank `Engagement::Acquired` target that holds `entity.movement.slot` unless a nearer enemy is already inside weapon reach (`reaches_from_here`), eliminating target ping-pong between Phase 4 and Phase 5.
+
+### Amendment 2 — Closed-Form Wall + Body Pinch Tangent Slide (`S13`)
+In `crates/sim_core/src/movement/solver/horizon_pass.rs` (`Sub-Pass B`), when a body is wedged between a blocking wall and an immovable `HoldPosition` plug (`S13`), `terrain_step` cancels the wall-inward component of a purely radial clamp. `resolve_wall_body_pinch` computes the exact wall-tangent slide `sqrt(min_d^2 - perp_sq) - b_proj` onto the body's tick-start side, preserving `0` breaches and `0` overlap under 24-unit choke crushes.
+
+### Amendment 3 — Q10 Angle-Cost Hysteresis, `D-δ` Melee Ring-Tangent Nudging & Standing-Leader Follow Guard (`P-6`, `S03`, `S07`, `S22`)
+In `crates/sim_core/src/movement/concave.rs` (`closest_angle_with_margin`), angular turn cost is scaled by `1024`, so `side_pref` hysteresis (`5_460` per Q10 unit = `30` degrees at full commitment) and `right_bias` (`-1_872 * 1_024` = `-10.3` degrees) are scaled in matching Q10 binary-angle units, paired with a `3.6` world-unit body horizon in `horizon.rs` and unconditional `ignore_far` exemption on straight pursuits and `Follow` orders (`acceleration_tests`, `attack_dash_tests`, `fire_rules_tests`, `trace_tests`). Sanctioned `D-δ` (`Q0095`, `nudge_engaged_along_ring`) is preserved on `Horizon` in Sub-Pass A for engaged melee attackers (`project_ring_tangent` + `melee_rings` radial band clamp) while Sub-Pass B keeps strict non-stacking (`38b` control intact, `S22` >= 10 attackers, `S03` ranged firing line `0.000` shove). Finally, followers yield `(100, 0)` to their standing `Follow` leader (`P-6` `twelve_followers_bunch_round_their_target`) and square structure footprints use the pursuer's ground reference (`structure_radius_tests`).
+
+---
+
+### Amendment 4 — Architectural Review Remediation, `>= 50 TPS` Speed & Full Acceptance Protocol (`WP6`–`WP8`)
+
+Architectural and acceptance review of `HEAD` (`ee83476e`) against the project's pre-registered movement acceptance contract ([2026-12-02-contact-layer-acceptance.md](2026-12-02-contact-layer-acceptance.md) §3–§4, [evidence](../evidence/2026-12-02-contact-layer-acceptance.md) §3 & §5.2) identified five exact root-cause items that `WP6`–`WP8` resolve cleanly before acceptance and held-out seed evaluation.
+
+#### 6.4.1 Root-Cause Review Diagnosis on `ee83476e`
+
+1. **Friendly Engaged Stacking (`98.8% / 99.3% / 99.6%` overlap in Battles 26/28/29 — `F-1'` & `F-2'`):**
+   - In `crates/sim_core/src/movement/solver/horizon_pass.rs:193–195`, `if a.party.engaged && b.party.engaged { return Ok(plain(0, 0)); }` assigned `(0, 0)` contact shares to any two equal-priority engaged friends (shadowing `nudge.is_some()` at lines `204–205`, while Sub-Pass B also skipped engaged pairs at line `768`). Whenever two chasers stepped into weapon range on the same coordinate, they remained `99.6%` stacked for the rest of the fight.
+   - In `crates/sim_core/src/movement/horizon.rs:270`, co-moving allies (`cos_align > 7/20`) were unconditionally ignored even at immediate bumper contact (`d < comb_r + 3/2 * step_budget`) while converging onto a target's engagement band.
+   - `HORIZON_JACOBI_ITERATIONS` (`horizon_pass.rs:38`) was hardcoded to `12` instead of reading `settings.iterations` (`21`) with C-3' adaptive crowd extension when max friend overlap exceeds `moving_overlap_permille` (`5%`).
+
+2. **29 Out-of-Band Attacker Ticks (`H-1b: attack_left_band_ticks == 0`) & `H-2` Enemy-Push Gaps (`E2-T5`):**
+   - `crates/sim_core/src/movement/collision.rs:583–589` and `horizon_pass.rs:554` populated `melee_rings` only for melee attackers (omitting ranged attackers), clamped against tick-start `tgt.pos_at_tick_start` instead of `target`'s end-of-tick position (whereas `sim_fixtures::trace::contact_checks::left_band` checks `in_band_at(start, target_end) && !in_band(end, target_end)`), and ran `terrain(&body, wanted)` *after* the radial pull without re-checking band membership or running end-of-solve `restore_bands`.
+   - `horizon_pass.rs:126–128` (`enemy_pair_action`) returned `plain(50, 50)` whenever `spd_a + spd_b <= EPSILON` (both Phase 5 `committed_steps` zero), so when a friendly walker pushed an idle friend into a standing enemy post (`E2-T5` and `enemy-press` `Stance::Idle`), the standing enemy post was displaced by `50%`, violating `H-2`; and `collision.rs:475` did not populate `solver.enemy_push` (`SimWorld::enemy_pair_push`) under `Horizon`.
+
+3. **Throughput Hotspots (`42 TPS` on `64x64/400` and `45 TPS` on `67-caster/400` vs `>= 50 TPS` native & `>= 55 TPS` callgrind `C-0`):**
+   - `crates/sim_map/src/navmesh/search.rs:1264` (`segment_is_passable`) lacked the $O(1)$ `NavMesh::contact_free_near` open-ground fast path that `wall_contact` already used, causing `~100,000` CDT triangle floods per tick across `disc_fits_at` and `probe_permits` on open `64x64` fields.
+   - `horizon.rs:346` invoked `cast_wall_shadows` for all 400 units whenever `!scratch.intervals.is_empty()` without a 1-byte `Pathfinder::clearance_at` pre-check.
+   - `frontier.rs:790–829` & `639` evaluated up to `8` spillover enemies × `40+` candidate ring angles × `chord_occlusion_cost` (`~6M` body-chord `isqrt` checks/tick) even when `current_target`'s direct bearing was unobstructed, without per-target ring caching or lower-bound angle pruning.
+   - `horizon_pass.rs:312 & 604–631` ran `run_horizon_subpass_b` interleaved 4 times per tick, rebuilding `BodyGrid` and running 400 per-body `Vec::sort_unstable_by_key` calls (`1,600` sorts/tick) instead of running once after Sub-Pass A over the already `(id_a, id_b)`-sorted `self.horizon.pairs`.
+
+4. **Charter Hygiene & `Q0149` (Battle 26):**
+   - Swallowed `unwrap_or` / `let Ok(...) else` math conversions in `frontier.rs`, `horizon.rs`, `horizon_pass.rs`, `concave.rs`, `math.rs`, and `sim_map/src/navmesh/segment.rs:635` must propagate `MovementMathError` via `?` (or use lossless bounded bitmasks `(x & 0xFFFF) as u16`).
+   - Inline tuning literals in `frontier.rs`, `horizon.rs`, and `horizon_pass.rs` belong as named constants in `crates/sim_core/src/movement/tuning.rs`.
+   - Performance data structures and fast paths require Charter §2.3 (`C11`) `// PERFORMANCE RATIONALE:` blocks (`Why:`, `What:`, `Trade-off:`).
+   - Battle `26_100_lings_vs_6_colossi` in `crates/sim_core/tests/fixtures/matchup_matrix.ron` must revert its `claim` and `expect` back to `origin/main`'s `(blue: (0, 31), red: (0, 3))` per [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md) and [2026-12-02-contact-layer-acceptance.md](2026-12-02-contact-layer-acceptance.md) §4.5 (taking `known_bug: Some("B-209")` without rewriting the claim if a seed of record misses cleanly while `B-209` walk-under remains parked).
+
+5. **Proactive Zig-Zag (`T1`: `M1` & `M1-hi`) Audit Across All 13 Families, Battles 26–29 & Clashes:**
+   - **Full-ring queue-tail bounce (`corridor` & `deep-queue`):** `frontier.rs:585–607` (`standby_target_eval`) returned `FrontierAim::Gap` toward `standby_r` when `!chosen.open` and `actor_dist > standby_r + 0.4`, making queued rear ranks step into standing allies and bounce backward (`M1 > 0` against `Solver`'s `0.00`). Returning `FrontierAim::Stand` whenever `!chosen.open` and (`actor_dist <= standby_r` or a standing friendly body lies ahead within `lookahead` along `bearing`) eliminates queue-tail injection (`corridor M1 == 0.00`).
+   - **File-order lateral parity flip (`gap`, `hold-line`, `lanes`):** `horizon_pass.rs:249` broke dead-centre lateral-parting ties with `(mover.id.0 + yielder.id.0) & 1`, which alternated `+perp` / `-perp` as consecutive movers in a column met the same idle ally. Breaking ties by `yielder.id.0 & 1` alone keeps lateral parting strictly unidirectional.
+   - **Contact-caused reversal sloshing (`Battles 26–29 red`):** Interleaving Sub-Pass B inside Sub-Pass A caused Sub-Pass A <-> Sub-Pass B ping-pong; running Sub-Pass B strictly once after Sub-Pass A and keeping engaged ranged units (`nudge.is_none()`) firm `(0, 100)` against unengaged movers prevents `G`'s contact-reversal sloshing on Colossi, Immortals, and Stalkers while engaged-vs-engaged `(50, 50)` eliminates stacking.
+
+---
+
+### WP6 — Contact Layer Remediation (`F-1'`/`F-2'`, `H-1b == 0`, `H-2 == 0`, `T1` Guards, `tuning.rs` & Error Hygiene)
+
+**Goal:** Eliminate friendly engaged stacking (`F-1'`/`F-2'`), guarantee `attack_left_band_ticks == 0` (`H-1b`) and `shove_e_pair == 0` (`H-2` + `SimWorld::enemy_pair_push`), harden `T1` zig-zag guards, centralize all tuning constants in `tuning.rs`, and remove every swallowed `unwrap_or` math error.
+
+#### Files to Modify
+1. `crates/sim_core/src/movement/collision.rs` & `crates/sim_core/src/movement/solver/horizon_pass.rs` (keeping every function `<= 100` lines, splitting `crates/sim_core/src/movement/solver/horizon_band.rs` if needed):
+   - **Full `Ring` & `Walk` Attachment for All `attacking_at_start` Units:**
+     - Populate `solver.walks` (`Walk { committed: body.position, from }`) and `solver.rings` (`Option<Ring { target: target_slot, min: band.min, max: band.max }>`) for **every** non-holding `attacking_at_start` body (melee **and** ranged) under `Horizon`, alongside `body.party.nudge = self.nudge_radial(entry, actor)` (which remains `Some(radial)` for melee when `nudge_engaged_along_ring` is on and `None` for ranged).
+     - Wire `solver.enemy_push` and `self.record_gated_probes(&solver)` when `gated || horizon` so `SimWorld::enemy_pair_push(id)` reports exact L1 enemy-pair displacements under `Horizon` (`H-2`).
+   - **E-2 Enemy Gap-Closing Bound & `held_by_enemy` Transfer (`H-2`, `E2-T3`, `E2-T4`, `E2-T5`):**
+     - Run `place_committed` at the start of `solve_horizon` and `bound_enemy_steps` + `closes_too_far` in each application so no body closes on an enemy by more than its frozen Phase 5 gap share (`enemy_weights`: an enemy with zero Phase 5 walk has share `0` and allowance `0`, so standing/holding/attacking enemies move `0` raw units even when an idle friend is pushed into them!).
+     - In `enemy_pair_action`: compute shares strictly from Phase 5 closing speeds toward each other; if neither body walked toward the other in Phase 5 (`closing_a == 0 && closing_b == 0`), a body still at `body.start` (`position == start`) gets share `0` and a body displaced from `start` gets share `100` (falling back to `(50, 50)` only when both already overlapped at `start`, i.e. `FirstContactPairs` spawn overlap).
+     - **E-2 & Ring-Pin Share Transfer (`A-2` / `B-220`):** Track `held_by_enemy[slot]` (set when E-2 shortens a body's step to `< 50%`) and `pinned[slot]` (set when `ring_step` + `band_scale` + `terrain` admits `< 50%` of an engaged unit's friend correction). In `horizon_pair_action`, any friendly body with `held_by_terrain || held_by_enemy || pinned` counts as held and transfers `(0, 100)` to its movable friendly partner (`(0, 0)` if both are held or holding), resolving pressed queues behind enemies (`E2-T5`) and walls (`B-220`) without overlap buildup.
+   - **Corrected Friendly Engaged Shares (`F-1'` & `F-2'`):**
+     - Replace `if a.party.engaged && b.party.engaged { return Ok(plain(0, 0)); }` with:
+       - Two equal-priority engaged friends (`a.party.engaged && b.party.engaged`): **`(50, 50)`** (subject to `pinned` / `held` transfer above; never `(0, 0)` unless both are held/pinned!), with each body's friendly correction turned onto its target circle by `ring_step` and bounded inside its weapon band by `band_scale`.
+       - One engaged melee friend (`nudge.is_some()`) + one unengaged equal-priority friend: **`(50, 50)`** (with `ring_step` + `band_scale` on the engaged melee unit, transferring `(0, 100)` to the unengaged friend when `pinned`).
+       - One engaged ranged friend (`nudge.is_none()`) + one unengaged equal-priority friend: **`(0, 100)`** (ranged firing post stays firm with zero `T1` sloshing; `(100, 0)` only if the unengaged friend is held by terrain or E-2).
+   - **Exact End-of-Tick Weapon Band Preservation (`H-1b: attack_left_band_ticks == 0`):**
+     - Apply `keep_rings` -> `bound_enemy_steps` -> `keep_bands` (scaling steps via 16-step `band_scale` against `[target_at, target_ahead, target_walk_from, target_walk_committed]`), then two-stage `move_planned` (unringed bodies move first, `centres[slot] = bodies[ring.target].position` is snapshotted, then ringed bodies move only if `band_admits` holds after `terrain`!).
+     - Run `restore_bands` (`RESTORE_ROUNDS = 4`) at the very end of `solve_horizon` (after the final hard passes) against `bodies[ring.target].position` (the target's exact end-of-tick position!), guaranteeing `attack_left_band_ticks == 0` across all melee and ranged units.
+   - **Pass Order, `yielder.id` Tie-Break & C-3' Adaptive Extension:**
+     - Run averaged Jacobi iterations `1..=max_iters`, where base `K = u16::from(settings.iterations)` (`21`) and C-3' extends past `K` up to `horizon_crowd_iterations` (`64` default on `Horizon` when `settings.crowd_iterations == K`, or `settings.crowd_iterations` when explicitly raised via `with_crowd_iterations`) **only** on ticks where `max_friend_overlap > moving_overlap_permille` (`5%`, i.e. `excess > 0`) and `excess < last_excess`, breaking **immediately** as soon as `excess == 0` (`<= 5%`).
+     - Run one monotone `HardFriends` pass (`bound_summed_steps`) + one Sub-Pass B unilateral anti-tunneling hard clamp + `restore_bands` **once** after the averaged loop (never interleaved inside the loop).
+     - In `lateral_parting_impulse`, break dead-centre ties (`side.abs() <= eps`) using `yielder.id.0 & 1 == 1` (independent of `mover.id`).
+2. `crates/sim_core/src/movement/horizon.rs` & `crates/sim_core/src/movement/frontier.rs`:
+   - **Close Co-Moving Pursuit Bumper (`horizon.rs`):** In `cast_moving_ally_shadow`, before ignoring a co-moving peer (`cos_align > COMOVING_ALIGN_COS`), if `input.ignored.is_some()` (pursuing a target) and `d < comb_r + input.step_budget * 3 / 2` and `desired_angle.diff(phi).unsigned_abs() < 4_551` (`~25°`), cast a narrow bumper shadow (`asin_half_angle(comb_r * 4 / 5, d.max(comb_r)).min(5_461)`) so co-moving chasers fan out onto adjacent ring slots instead of stepping onto the exact same point when entering weapon range (leaving non-pursuit columns and non-overlapping `stutter` rows untouched).
+   - **Full-Ring Queue-Tail `Stand` (`frontier.rs`, `T1` fix for `corridor` & `deep-queue`):** When `!chosen.open` (target's engagement ring has zero admissible free angles), return `FrontierAim::Stand` immediately not only when `actor_dist <= standby_r`, but also whenever any friendly obstacle `other` ahead along `bearing` (`cos > 1/2`) within `query.entry.policy.radius * 4 + other.radius * 2 + query.entry.step` is standing (`other.is_standing()` or engaged), preventing queued rear ranks from stepping into a stationary queue and bouncing back.
+3. `crates/sim_core/src/movement/tuning.rs`, `concave.rs`, `math.rs`, `sim_map/src/navmesh/segment.rs`:
+   - Extract all inline tuning rationals, binary-angle thresholds, iteration counts, and hysteresis weights from `frontier.rs`, `horizon.rs`, and `horizon_pass.rs` into documented `pub(crate) const` items in `tuning.rs`.
+   - Replace every swallowed `unwrap_or` / `let Ok(...) else` math operation across `frontier.rs`, `horizon.rs`, `horizon_pass.rs`, `concave.rs`, `math.rs`, and `segment.rs:635` with `?` propagation (`MovementMathError` -> `SimulationDiagnostic::MovementInvariant`) or exact lossless bitmasks (`(x & 0xFFFF) as u16`).
+
+---
+
+### WP7 — Algorithmic Speedups (`>= 50 TPS` Native & `>= 55 TPS` Callgrind `C-0`) & `C11` Rationale Docs
+
+**Goal:** Eliminate redundant open-ground CDT floods, unoccluded spillover scans, and Sub-Pass B grid rebuilds/sorts so **every** row of `crates/sim_core/benches/throughput_scenarios.ron` projects `>= 55` ticks/s under Callgrind (`C-0`) and runs `>= 50` ticks/s natively, with `100%` deterministic bit-identity on the fast paths and full `// PERFORMANCE RATIONALE:` (`C11`) documentation.
+
+#### Files to Modify
+1. `crates/sim_map/src/navmesh/mod.rs`, `crates/sim_map/src/navmesh/search.rs`, `crates/sim_map/src/pathfinding.rs`:
+   - **Open-Ground Fast Path in `segment_is_passable` & Clearance Pre-Check:**
+     - Add `NavMesh::contact_free_box(&self, map: &GameMap, a: SimVec2, b: SimVec2, radius: SimScalar) -> bool` checking `[min(a.x, b.x) - radius, max(a.x, b.x) + radius] × [min(a.y, b.y) - radius, max(a.y, b.y) + radius]` against `self.contact_free`, accelerated when the box spans `> 4` cells by `Pathfinder::clearance_at` (`c = clearance_at(cx, cy)`: since `c` is the cell's maximum half-cell clearance in eighths and any point in cell `(cx, cy)` lies within `sqrt(2) + 1/4 < 2` world units = `16` eighths of the winning half-cell point and outside every marked wall/structure/resource half-cell, `i32::from(c) - 16 > ceil_eighths(reach)` guarantees zero blocking edges in `O(1)`!).
+     - Wire `if access.is_all_known() && mesh.contact_free_box(map, a, b, request.radius) { return true; }` at the top of `navmesh::search::segment_is_passable` (mirroring `wall_contact` at `search.rs:1294`), with a `// PERFORMANCE RATIONALE:` block and a property test in `crates/sim_map/tests/wall_contact_tests.rs` proving exact agreement with `segment_clear` across random segments, cliffs, structures, and resource nodes.
+2. `crates/sim_core/src/movement/horizon.rs`:
+   - **Clearance-Gated `cast_wall_shadows`:** Skip `blocking_segments_within` in `cast_wall_shadows` whenever `pathfinder.navmesh().is_none_or(|m| m.contact_free_box(input.map, origin, origin, max_reach))` (eliminating `~98%` of wall-shadow CDT queries on open `64x64` and `128x128` 400-unit clashes; bit-identical to running `blocking_segments_within`).
+3. `crates/sim_core/src/movement/frontier.rs` & `crates/sim_core/src/movement/mod.rs`:
+   - **1. Unobstructed Current-Target Fast Path:** Evaluate `current_target` first (before querying `spatial_hash` for spillover candidates). For `AttackOrigin::Acquired`, if `current_target` has an admissible open direct bearing (`free_arcs.contains_angle(bearing)`), non-pocketed ring (`open_units >= POCKET_OPEN_THRESHOLD`), and zero chord occlusion (`chord_occlusion_cost == SimScalar::ZERO`), return `FrontierAim::Straight` immediately without collecting or scoring 7 alternative spillover enemies.
+   - **2. Per-Tick `FrontierRingCache` in `MovementWorkspace`:** Mirroring `ring.rs:283` (`ring_intervals_of`), cache per-tick target ring data keyed by `(target_id, pred, actor_radius, terrain_radius, r_eng, is_melee, class)` in retained workspace buffers (`frontier_ring_cache`, `frontier_ring_tagged`, `frontier_terrain_blocked`, cleared each tick in `prepare_movement_snapshot`):
+     - Computes `TERRAIN_RING_SAMPLES` (`24` `disc_fits_at` checks) and raw body ring intervals **once per contested target per tick** instead of once per chaser (`50x–100x` reduction in `64x64/400` and Battles 26–29), then filters per-chaser `id != actor.id`, `push_priority`, and `fixed || ahead` in pure integer arithmetic. Add a toggleable unit test proving bit-identity with cache on vs off.
+   - **3. Exact Lower-Bound Branch-and-Bound in `evaluate_target_frontier`:** Compute the cheap geometric `base_score` (excluding `occ + pocket_spike`, which is strictly `>= 0`) for each candidate angle first, sort the stack array `[(base_score, cand_ang); 98]` ascending by `base_score`, and break out of the loop the instant `base_score >= best_total_score` (`100%` mathematically identical minimum to exhaustive evaluation, cutting `chord_occlusion_cost` grid scans by `20x–40x`).
+4. `crates/sim_core/src/movement/solver/horizon_pass.rs`:
+   - **Reuse Canonical `self.horizon.pairs` in Sub-Pass B & Dead-Band Early Exit:** Build a flat retained CSR adjacency slice `(nbr_offsets, nbr_slots)` directly from `self.horizon.pairs` (already filtered by `touches` + `connected` and sorted by `(id_a, id_b)`!), eliminating Sub-Pass B's `BodyGrid::rebuild`, `400` `for_each_near` scans, `400` `Vec::sort_unstable_by_key` calls, and redundant `connected` checks; skip Sub-Pass B completely when no pair in `self.horizon.pairs` violates its bound.
+   - Ensure every performance optimization in `concave.rs`, `horizon.rs`, `frontier.rs`, `horizon_pass.rs`, and `sim_map/src/navmesh/search.rs` carries a compliant `// PERFORMANCE RATIONALE:` block (`Why:`, `What:`, `Trade-off:`; Charter Check `C11`).
+
+---
+
+### WP8 — Automated Guards (`gated-wp2` Red3 + Battles 26–29), Battle 26 `Q0149` Restoration & Full Acceptance Verification
+
+**Goal:** Lock in automated tests for the 3 `gated-wp2` failure modes and Battles 26–29 contact invariants, restore Battle 26's claim/range per `Q0149`, and execute the binding three-stage `Development -> Acceptance -> Held-Out` verification protocol.
+
+#### Files to Create / Modify
+1. `crates/sim_core/tests/fixtures/matchup_matrix.ron`:
+   - Revert `26_100_lings_vs_6_colossi`'s `claim` and `expect` to `origin/main`'s `"A hundred zerglings that pack round each colossus mostly overwhelm six colossi; when the colossi win, they win narrowly"` and `expect: (blue: (0, 31), red: (0, 3))` ([Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md); per [2026-12-02-contact-layer-acceptance.md](2026-12-02-contact-layer-acceptance.md) §4.5, if a seed of record misses cleanly while all §4.1–§4.3 checks pass, mark `known_bug: Some("B-209")` without rewriting the claim).
+2. `crates/sim_core/tests/contact_solver_tests.rs` & `crates/sim_core/tests/stutter_step_tests.rs`:
+   - Add `_under_horizon` counterparts for all three `gated-wp2` red tests ([evidence](../evidence/2026-12-02-contact-layer-acceptance.md) §5.2) plus `A3-T1`:
+     - `contact_solver_tests::a_grazing_walker_slides_along_an_enemy_under_horizon` (`E2-T3`: walker clears `CENTRE.0 + sum`, post moves `0`, overlap `<= ROUNDING`).
+     - `contact_solver_tests::a_body_pressed_by_friends_stops_at_an_enemy_under_horizon` (`E2-T5`: both 2-cell corridor and open field; post moves `0`, idle friend touches post without stopping short, friend overlap bounded).
+     - `contact_solver_tests::an_attacker_whose_target_steps_away_is_not_pushed_out_of_its_band_under_horizon` (`A3-T1`, testing both melee and ranged attackers against `left_band`).
+     - `stutter_step_tests::a_move_order_steps_on_the_next_tick_under_horizon` and `stutter_step_tests::an_attack_order_resumes_fire_under_horizon` (`I2-T11` / `H-7`, including `movement_harness` `Family::Stutter` seed 1 asserting `stutter_lag_max == 1`, `stutter_short == 0`, `stutter_fire_late == 0`).
+3. **New Automated Battle Check Binary — `crates/sim_core/tests/horizon_battle_checks_tests.rs` + `crates/gate/suites.ron`:**
+   - Register `"sim_core/horizon_battle_checks_tests": (class: Slow),` in `crates/gate/suites.ron` (right beside `"sim_core/sc2_who_wins_matchup_matrix_tests": (class: Slow)` so `package`, `merge`, and `full` gates run it automatically).
+   - Plays Battles `26_100_lings_vs_6_colossi`, `27_100_lings_vs_8_ultralisks`, `28_100_lings_vs_10_immortals`, and `29_100_lings_vs_12_stalkers` across the 4 seeds of record under `BattleRun` + `ContactMeter`, asserting for every battle:
+     - `hold_moved_clean_ticks == 0` (`H-1`),
+     - `attack_left_band_ticks == 0` (`H-1b`),
+     - `shove_e_pair == 0.0` and `enemy_overlap <= 0.005` (`H-2`),
+     - `corrected_overlap <= 0.15` on every seed and mean across seeds `<= 0.10` (`F-2'`), and `corrected_overlap_ticks` at most `20%` of `MovementPipeline::Solver`'s on the same seeds (`F-1'`),
+     - `M1` and `M1-hi` per side within `Solver`'s bounds (`T1`).
+4. **Binding Three-Stage Measurement, Golden & Gate Protocol (`flock ~/scratch/gate.lock`, scratch under `~/scratch/horizon-acceptance/`):**
+   - **Stage 1 — Development Range (must pass 100% before touching Acceptance or Held-Out seeds):**
+     1. **`T1` (`M1` & `M1-hi`, first stop):** Measure `Solver` (`S`) vs `Horizon` (`H`) on all 13 `movement_harness` families (`seeds 1..=1000`), Battles 26–29 (`24` judging seeds, both sides + `trace::blocking` proposal/contact split), and both 400-unit clashes (`pulse_bot`, `razor_mantis`, seeds `7` and `1..=4`). Every `M1` and `M1-hi` must lie within `S`'s 95% bootstrap upper bound (2,000 resamples, seed 7) or `<= 1.0 / 0.25` where `S` meets that floor.
+     2. **Hard Checks (`H-1` to `H-7`):** `hold_moved_clean_ticks == 0` (`H-1`), `attack_left_band_ticks == 0` (`H-1b`), `shove_e_pair == 0` & `enemy_overlap <= 0.5%` (`H-2`), permutation offset `7` `0` differences across all 14,000 scenes (`H-3`), terrain penetration `<= 2^-10` (`H-5`), `stutter` `lag == 1` & `stutter_short == 0` & `stutter_fire_late == 0` (`H-7`).
+     3. **Crowd Overlap (`F-1'`, `F-2'`, `F-3'`):** Friend pair-ticks `> 5%` at most `20%` of `S`'s in Battles 26–29 and both clashes (`F-1'`); mean `corrected_overlap <= 10%` and max `<= 15%` (`F-2'`); harness `fo_move_max` not above `S` beyond noise (`F-3'`).
+     4. **Step Rule, Known Answers & Matrix (`B1`–`B9`, `T2`–`T9`, 24-seed matrix, Battles 31 & 33, showcases):** Verify Battle 28 (`B-192`) holds on all 24 seeds, Battle 26 follows §4.5 / `Q0149`, and any moved Class R survivor range has a clean trace (`AGENTS.md` §8).
+     5. **Throughput (`C-0` Callgrind + Native `>= 50 TPS`):** Run `valgrind --tool=callgrind` (0 vs 300 measured ticks) on all 10 rows of `throughput_scenarios.ron` for `S` and `H`; verify `P(H, row) >= 55` ticks/s on **every** row, plus native `cargo bench -p sim_core --bench throughput` `>= 50` ticks/s on every row (recorded when 1-minute host load `< 8`).
+   - **Stage 2 — Acceptance Range (`300,001..=301,000`, run ONCE only after Stage 1 passes completely):**
+     - Play all 13 harness families + mirror on `seeds 300,001..=301,000` for `S` and `H`; verify every judged check (`T1`, `H-1`..`H-7`, `F-1'`/`F-3'`, step rule, known answers) holds with zero re-tuning.
+   - **Stage 3 — Held-Out Range (`9,100,001..=9,101,000` + matrix 45th..68th non-record seeds, run ONCE) & Final Re-Record:**
+     - Confirm development directions on held-out harness and `>= 2/3` hold rate on restated Class R claims on held-out matrix seeds.
+     - Re-record `golden_replay.ron`, `golden_replay_orders.ron`, and `DEFAULT_SANDBOX_CHECKSUM` once on the final tree and verify 4-build determinism (`debug`, `release`, `wasm32-wasip1` debug & release, plus `wasm32-unknown-unknown` build check), RX 580 `showcase_storyboard_tests` / `showcase_tests` (`with-gpu-lock` per command), `sync_allocation_count_tests` / `sync_steady_state_tests`, full `S` vs `H` evidence tables in [docs/evidence/2026-11-28-unified-crowd-horizon.md](../evidence/2026-11-28-unified-crowd-horizon.md) and `DESIGN.md` §4–§5, and `cargo gate package`.
+
+---
+
+## Amendment 5 — Rebase onto `origin/main` `27ac4f14` (Schema 68, `WP-G0`, `WP-I1` Strafe, `WP-C1` Colossus Walk-Under, `WP-H3` `shove_e`, `Q0153` Audit)
+
+### Context
+Rebasing `unified-crowd-horizon` from `cd11ec75` onto `origin/main` (`27ac4f14`) incorporates five upstream merges from [2026-12-03-movement-work-on-solver.md](2026-12-03-movement-work-on-solver.md), [2026-11-27-missile-throws-and-escorts.md](2026-11-27-missile-throws-and-escorts.md), and [2026-12-02-diagonal-cliff-walkability.md](2026-12-02-diagonal-cliff-walkability.md):
+1. **`WP-G0` (`8bdd752e`, [Q0150](../questions/closed/0150-remove-latent-gated-pipeline.md) (a)):** Deleted the latent `MovementPipeline::Gated` variant, `GatedRules`, `MovementProbes`, `SimWorld::enemy_pair_push`, and `C'` solver paths (~3,700 lines).
+2. **`WP-I1` (`528d5a19`, `B-229`):** Added `CWeaponStrafe` loiter passes (`movement/strafe.rs`, `MovementMemory::strafe_exit`, `WeaponSpec::strafe`), `#[repr(align(16))]` on `Entity` (`entity.rs`), and bumped `CHECKSUM_SCHEMA_VERSION` to `67`.
+3. **`WP-C1` (`74d1668a`, [Q0149](../questions/closed/0149-colossus-walk-under-without-crowd-fix.md) (a) & [Q0152](../questions/closed/0152-colossus-walk-under-attackers-pushed-out-of-band.md) (a), `B-209`):** Enabled `collision_class: Some("tall_walker")` on `tripod_annihilator` in `assets/catalog/units.ron` and restated `26_100_lings_vs_6_colossi` to `expect: (blue: (1, 45), red: (0, 0))` ("A hundred zerglings walk beneath six colossi and overwhelm them").
+4. **Diagonal-Cliff Walkability (`diagonal.rs`):** Added diagonal cliff cuts to `sim_map` and checksum schema `66`.
+5. **`WP-H3` (`73db3e8d`, [Q0155](../questions/closed/0155-enemies-push-under-solver.md)):** Retired `*_shove_e_pair` with `Gated` and established `D-SHOVE-E` (`blue_shove_e + red_shove_e`, `SideChecks::shove_e`) as the pipeline-independent enemy-shove meter (`H-S3`).
+
+### Architectural & Data Adjustments on `27ac4f14`
+1. **Self-Contained `Horizon` Primitives After `WP-G0` (`horizon_primitives.rs`):**
+   - `MovementPipeline` has strictly `{ Legacy, Solver, Horizon }` (`a_file_naming_the_deleted_gated_pipeline_is_refused` keeps `Gated` and `gated: (...)` rejected at RON load).
+   - Extracted the exact fixed-point `Walk`, `Ring`, `EnemyPair`, `Limit`, `place_committed`, `bound_enemy_steps`, `ring_step`, `band_admits`, `in_band`, `keep_bands`, `move_planned`, and `restore_bands` primitives into `crates/sim_core/src/movement/solver/horizon_primitives.rs` (zero `unwrap_or` math fallbacks, zero `MovementProbes`), keeping `solver.rs`'s `Solver` path completely untouched.
+2. **Checksum Schema `67 -> 68` & `WP-I1` Strafe Pass Integration (`locomotion.rs`):**
+   - Preserved `Entity`'s `#[repr(align(16))]` + `C11` rationale, `strafe_exit`, and `diagonal-cuts`, bumping `CHECKSUM_SCHEMA_VERSION` from `67` to **`68`** for `MovementMemory::side_pref: i16` immediately after `side_left`.
+   - Guarded `apply_horizon_frontier` and `HorizonContext` in `locomotion.rs` with `pursuit.max > 0` so `WP-I1`'s strafing passes (`Pursuit { max: 0, min: 0, gap: Some(goal), .. }`) fly straight along their loiter-pass goal at top speed without ring-slot or oncoming-rotary deflection (`strafe_tests` `6/6` green).
+3. **True Non-Touching Walk-Under Physics for `WP-C1` (`tall_walker` Colossus, `B-209`):**
+   - In `keep_horizon_rings` (`horizon_band.rs`), allow direct 2D friendly separation inside `[ring.min, ring.max]` whenever `!body.policy.class.touches(centre.policy.class)` (in addition to `body.party.nudge.is_none()`), so engaged Zerglings pressed by outer allies step inward into the `[0, 1.475]` disc beneath a Colossus rather than being pinned to its outer circumference while still guaranteeing `H-1b == 0`.
+   - In `frontier.rs`, skip outer `melee_skirt_aim` detours and evaluate an under-hull inner engagement ring (`2 * r_actor`) when `!actor_class.touches(target_class) && pursuit.min <= 0`. Across all 24 development seeds of `26_100_lings_vs_6_colossi`, Zerglings win **24 of 24** (`19..38` survivors, inside `origin/main`'s `(1, 45)` without restatement), with `F-2'` mean `4.38%` / max `6.35%`, `F-1'` `6` pair-ticks total (`0.25`/seed vs `Solver`'s `2,261.0`/seed), `H-1b = 0` (vs `Solver`'s `43.79`/seed), and `shove_e = 0.0000`.
+4. **`WP-H3` `D-SHOVE-E` (`shove_e`) Verification & `Q0153` `tuning.rs` Alignment:**
+   - Updated `horizon_battle_checks_tests.rs` to assert `A5.3`'s `H-S3` (`blue_shove_e + red_shove_e` mean within `Solver`'s 95% bootstrap upper bound) plus `red_shove_e == 0.0` on ranged defender lines (`26`, `28`, `29`). Across all `1,464` 24-seed matrix runs, total `D-SHOVE-E` drops `85.0%` (`359.67 -> 54.09`), `H-1b == 0`, record misses `== 0`, and total 24-seed misses drop to **`6` / `1,464`**.
+   - Consolidated all remaining solver threshold constants (`SOLVER_HORIZON_CROWD_ITERATIONS = 96`, `SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS = 22`, `SOLVER_HELD_BY_ENEMY_MAX_L1 = 1 << 22`, `SOLVER_SETTLED_STEP_MIN_L1 = 1 << 14`, `SOLVER_REVERSE_SPEED_CAP = 7 / 32`, `HORIZON_BUMPER_CONE = 2_184`, `HORIZON_WALL_CORNER_SETTLE_ANGLE = 20_570`, `HORIZON_MARCH_RECOVERY_RATE = 1_300`, `FRONTIER_MELEE_SLIDE_RING_RATIO = 4 / 3`) in `crates/sim_core/src/movement/tuning.rs` with zero inline magic-number divergence (`Q0153`).
+
+---
+
+## 10. Amendment 6 — Second-Review Remediation, `origin/main` (`d828222e`) Merge, Best-Practice Performance & Fresh 3-Stage Acceptance (`WP9`–`WP12`)
+
+### 10.1 Engineering Constraint & Scope
+A comprehensive second architectural and measurement review of `469b4443` (`H`) against `Solver` (`S`) verified that `H-S1` (`HoldPosition` drift `0/0`), `H-S2` (attackers pushed out of weapon band `0` vs `Solver`'s `4,159` across 1,464 matrix runs and `0` across all 13,000 harness scenes), `H-S3` (`D-SHOVE-E` reduced `81%–83%`), `F-1'` (`<= 0.035` of `Solver`), `F-2'` (mean `4.06%–7.70%`, max `<= 10.56%`), `H-7` (`stutter` lag `1` in `1,000 / 1,000` scenes), `wedge` (`1,000 / 1,000` vs `0`), `hold-line` (`961 / 1,000` vs `45`), `28_100_lings_vs_10_immortals` (`24 / 24` Zergling wins, `B-192` fixed), `26_100_lings_vs_6_colossi` (`24 / 24` walk-under wins), and the four-build deterministic goldens all hold, while identifying **eight remaining blockers** before merge.
+
+**Explicit Owner Constraint on Performance:**
+> *"If performance can not be improved with best practices improvements, do not improve! (I do not want to squeeze 5% more performance with an ugly code!)"*
+
+Every performance change in `WP10` is strictly a clean, idiomatic, best-practice algorithmic fix removing accidental redundant full-map work identified by Callgrind — **zero** micro-hacks, obfuscated bit-twiddling, or leaky abstractions.
+
+---
+
+### 10.2 Root-Cause Diagnosis Across All Eight Review Areas
+
+1. **Speed (`C-0` Callgrind Projection on `128x128, 400` and `64x64, 400`, plus `salvo` 11th Row):**
+   - On `469b4443`, `128x128, 400` ("armies apart", pure open-field `AttackMove` march with zero combat) cost **`141.127 M` Ir/tick** (`3.90x` `Solver`'s `36.169 M`, projecting `P(H) = 45.6 < 55.0`), and `64x64, 400` cost **`107.095 M` Ir/tick** (`1.96x` `Solver`'s `54.574 M`, projecting `P(H) = 54.5 < 55.0`).
+   - Function-level Callgrind annotation of `128x128, 400` (`42.34 B` measured Ir over `300` ticks) proved **`72.9%` (`31.12 B` Ir = `103.7 M` Ir/tick)** came from three clean, accidental defects:
+     1. **Non-short-circuited boolean in `MotionDraft::propose_step` (`crates/sim_core/src/movement/locomotion.rs:2426–2435`):** `let leg_blocked = !policy.permits_segment(map, actor.position, next) || (... && !probe_permits(map, pathfinder, policy, actor.position, next));` was evaluated **before** checking `if refused && self.ground && self.cooled_down && !self.proposal.route(actor).is_empty()`. On `99.99%` of ticks where `refused == false`, all 400 units unconditionally marched a `220`-cell Bresenham DDA (`permits_segment`, `15.99 B` Ir = `37.5%`) and a `109 x 109 = 11,881`-cell 2D clearance-box scan (`probe_permits` -> `NavMesh::contact_free_box`, `15.13 B` Ir = `35.5%`), and discarded `leg_blocked`.
+     2. **Ungated every-tick full-map sweep in `MotionDraft::unwrap_horizon_walk_leg` (`locomotion.rs:2144–2178`):** Unlike `MotionDraft::chase` (`locomotion.rs:2478`), which gates `first_leg_disc_blocked` on `wall_within_horizon(scene.map, scene.pathfinder, self.entry, self.actor.position)`, `unwrap_horizon_walk_leg` invoked `first_leg_disc_blocked(pos, only)` every tick across `150` world units of open field even when zero walls lay within `wall_within_horizon` (`upkeep_route` already re-checks long routes every `ROUTE_CHECK_PERIOD = 8` ticks).
+     3. **Missing `O(1)` point-clearance check on `start == goal` and unbounded `O(L^2)` box pre-check on long segments (`crates/sim_map/src/pathfinding.rs:605–622`, `crates/sim_map/src/navmesh/search.rs:1281`):** `NavMesh::contact_free_box` (`crates/sim_map/src/navmesh/mod.rs:1088–1121`) is an exact rectangular cell scan whose public contract (`wall_contact_tests.rs:427`) checks every cell touched by the closed box, while `Pathfinder::is_clear_within` (`pathfinding.rs:722–737`, used by `cast_wall_shadows`) already performs the `O(1)` 1-byte `clearance_at` check **first** and only falls back to `contact_free_near` (`9x9` cells) near walls. However, `navmesh::search::segment_is_passable` (`navmesh/search.rs:1281`) invoked `mesh.contact_free_box(map, a, b, request.radius)` unconditionally even on `108`-cell full-map diagonals — scanning `109 x 109 = 11,881` cells before returning `false` at map borders and running the `O(L)` 1D `segment_clear` flood anyway — and `Pathfinder::segment_is_passable` (`pathfinding.rs:605–622`) did not take the `O(1)` `is_clear_within` fast-path when `start == goal` (`disc_fits_at`, called 24x per engagement ring) on all-known queries.
+     4. On `64x64, 400` (`54.5` vs `55.0` TPS), those exact same functions (`contact_free_box` `1.80 B` Ir + `ground_segment_is_connected` / `cardinal_edge_is_connected` `7.53 B` Ir) accounted for **`~31 M` Ir/tick**. Fixing (1)–(3) while leaving `NavMesh::contact_free_box` / `contact_free_near` completely intact is cleaner, shorter Rust that preserves `100%` of `cast_wall_shadows`'s `O(1)` open-ground skip and choke-shoulder unwrapping while cutting `128x128, 400` by `~95 M` Ir/tick and `64x64, 400` by `~20 M` Ir/tick.
+   - Upstream `origin/main` (`b9c55327`) also added an **11th** row, `salvo` (`64x64`, 80 ground units + 160 throwing air units), to `crates/sim_core/benches/throughput_scenarios.ron`.
+
+2. **Bisected Cause of Both `main`-Merge Regressions (`8d972572` -> `469b4443`: `corridor` T1 & `deep-queue` Overlap):**
+   - `git diff 8d972572..469b4443 -- crates/sim_core/src/movement/frontier.rs` isolated both regressions to a single Amendment 5 edit in `standby_target_eval` (`frontier.rs:739–809`):
+     - Commit `8d972572` (`PRE`) returned `EvalKind::Standby { straight: false, stand_now: true }` (`FrontierAim::Stand`) whenever every reachable angle on the target's ring was full, achieving `corridor` `M1 = 0.00 / M1-hi = 0.00` (`fo_move_max = 0.0022`) and `deep-queue` `fo_move_max = 0.0099` (`501 / 1,000` known answers vs `Solver`'s `490 / 1,000`).
+     - Commit `469b4443` replaced `stand_now: true` with `let stand_now = touching_standing_blocker_ahead(...)` and `straight: !stand_now`. Because `touching_standing_blocker_ahead` required touching a `velocity == ZERO` body, Ranks `3..12` in `corridor` and `deep-queue` received `straight: true` and charged full speed into Rank `2` (`fo_move_max = 0.2513`, `65 / 1,000` known answers), while Jacobi pushed Rank `2` backward (`velocity != ZERO`), sustaining forward-backward oscillation (`corridor` `M1 = 0.91, M1-hi = 0.23`).
+   - Restoring `PRE`'s `stand_now: true` (`straight: false`, `aim_point: stand_pt, ring_point: stand_pt`) eliminates both regressions while keeping `WP-C1` walk-under (`TargetSpec::inner_ring`) and `WP-I1` strafe (`pursuit.max == 0`) completely intact.
+
+3. **Battle 31 Disengagement (`18 / 24` Time-Outs) & Battle 33 `1v1` Time-Outs (`3 / 24`):**
+   - **Battle 31 (`31_15_marauders_vs_15_stalkers`):** `shock_golem` and `warp_strider` both author `weapon_range = 6.0` and `scan_range = 6.5` (`scan_range - weapon_range = 0.5 < 2 * collision_radius = 1.125..1.25`). When Rank 1 engages at `x ≈ 29.0` vs `x ≈ 36.1`, Rank 2 and Rank 3 (`x = 26.6..27.9` and `x = 37.3..39.2`) stand `8.2..10.2` world units from the front enemy column (`> 7.6875` centre-to-centre `scan_range`) and therefore remain unengaged `AttackMove` walkers (`input.ignored.is_none()`). In `horizon_step` (`horizon.rs`), engaged Rank 1 allies cast `±90°` hard body shadows, and because `HORIZON_MAX_TURN = 29_127 (~160°)` applied unconditionally even when blocked **solely** by allied `attacking_at_start` units, rear `AttackMove` units turned `95°–150°` sideways/backward (e.g. on seed 2, Stalker `22` at `(36.73, 47.03)` — `0.03` units outside `scan_range` — turned `150°` East `vx = +0.04` away from the fight and hiked `13` world units South to `y = 34.40`, while northern Marauders hiked North to `y = 53.99`). That stretched a `5`-unit squad into a `20`-unit ribbon (`y = 34.4..54.0` > `2 * scan_range`), so when Blue won the north (`y = 48..52`) and Red won the south (`y = 34..37`), the two surviving wings marched along `AttackMove(45, 48)` and `AttackMove(20, 48)` `12–15` world units apart without ever entering `scan_range`.
+   - **Battle 33 (`33_24_marines_vs_12_zealots`):** Unit-by-unit trace of `seed 1` confirmed **zero disengagement**: at tick `499` (of `ticks: 500`), Marine `12` (`(30.55, 46.37)`, `21 HP`, `tgt = 33, act = engaged`) and Zealot `33` (`(29.85, 46.93)`, `22 HP`, `tgt = 12, act = engaged`) stand `0.896` world units apart (`<= 0.975` melee reach), actively striking each other in a genuine 20-second photo-finish (matching `matchup_matrix.ron`'s documented `17 of 68` unresolved at `500` ticks).
+
+4. **Battle 38b (`38b_marines_beat_zerglings_without_fungal`) Open-Field Idle-Caster Snowplow & `CS == S` Invariant:**
+   - **Hard Invariant (`CS == S`):** Authored coordinates, counts, and orders in `crates/sim_core/tests/fixtures/matchup_matrix.ron` (`38a` and `38b`, including `mycelium_shaman` at `origin: (41.0, 45.0)`) must **NOT** be edited so `CS` (branch binary + branch fixtures switched to `pipeline: Solver`) remains bit-for-bit identical to `S` (`origin/main`) across all 1,464 matrix runs and both clashes.
+   - **Root Cause (`H` vs `S` across all 24 seeds of `38b`):** Under `Horizon`, Marines already win `18 / 24` development seeds (`blue = 1` alive Infestor, `red = 2..8` Marines), and Zerglings won **only** on the `6 / 24` seeds (`3203386110, 1, 6, 7, 13, 14`) where Zergling rows 2 (`y = 44.5 -> 45.0`) and 3 (`y = 45.5 -> 45.0`) straddled `mycelium_shaman` (`(41.0, 45.0)`, `idle = true`) and snowplowed their own unarmed `90`-HP spellcaster `7.2` world units East (`41.0 -> 48.2`) into Marine weapon range (`6.125`), soaking 45 ticks of Marine fire:
+     1. Unlike `Solver`'s `side_blockers` (`steering.rs:546–595, 661–674`), which gently deflects walkers around an ahead `idle` ally, `Horizon`'s `cast_single_body_shadow` (`horizon.rs:312–315`) returned `Ok(())` unconditionally for every `other_idle` ally, so Zergling rows 2 and 3 charged straight into `mycelium_shaman` from opposite rear flanks.
+     2. In `horizon_pass.rs` (`lateral_parting_impulse`, lines `288–306`), `SOLVER_LATERAL_TIE_EPS` was only `1 / 16` (`~3.6°`), so Row 2 (`side ≈ +0.37`) pushed `shaman` `+y` while Row 3 (`side ≈ -0.37`) pushed `shaman` `-y` — cancelling `±y` to `0`, pinching `shaman` on `y = 45.0`, and letting `SOLVER_IDLE_YIELDER_SHARE` (`85%`) snowplow `shaman` straight along `+x` into Marine range.
+   - Gently parting around a lone open-space idle ally in `horizon.rs` (when open clearance holds and no enemy/`HoldPosition` backstop or idle cluster is present, preserving `E2-T5` `gap <= 1/64`, `S06`, and `S10`) plus widening `lateral_parting_impulse`'s rear-pinch tie-break cone in `horizon_pass.rs` eliminates the `7.2`-unit snowplow and restores `24 / 24` Marine wins in `38b` (`blue: (0, 1), red: (2, 8)`) disjoint from `38a`'s `24 / 24` Zergling wins (`red: (0, 0)`) while keeping `CS == S` `100%` intact.
+
+5. **Charter Compliance (`AGENTS.md` §1.1, §4):**
+   - Remaining swallowed `MovementMathError`s in `solver/horizon_band.rs` (`clamp_wall_clipped_reversals`, `compute_body_hard_clamp`, `settle_one_subpass_b_body`), `solver/horizon_primitives.rs` (`place_committed`, `closes_too_far`), and `locomotion.rs` (`i64::try_from(pursuit.max).unwrap_or(i64::MAX)`).
+   - Remaining inline magic literals in `horizon_band.rs` (`7 / 32` duplicating `SOLVER_REVERSE_SPEED_CAP`, `/ 4`, `/ 2`, `* 8`, `from_raw(64)`), `frontier.rs` (`+ 50`, `5 * deficit / (2 * units)`, `1 / 20`, `/ 25`, `/ 4`, `/ 8_192`), `horizon.rs` (`7 / 20`, `3 / 4`, `/ 4`), `concave.rs` (`4 / 5`), and `locomotion.rs` (`18`, `7 / 2`, `2`, `4 * radius + 2`).
+   - Missing `#[cfg(test)] mod tests` unit tests in `solver/horizon_band.rs` and `solver/horizon_primitives.rs`, and sparse unit tests in `frontier.rs` and `horizon.rs`.
+
+6. **Loosened / Stale Tests & Missing Guards:**
+   - `contact_solver_tests::the_shipped_rules_run_the_solver_pipeline_since_the_switch_over` carries a stale name while asserting `Horizon`.
+   - `collision_and_immobility_tests::test_higher_priority_melee_slides_around_engaged_ranged_ally` loosened `ranged_drift` to `< 2.0` for `push_priority: 11` (`stag_behemoth`) instead of asserting exact weapon-band membership, bounded axial drift, and tight `r_ranged + r_melee` lateral parting. (`hangar_tests.rs` on `HEAD` is already byte-identical to `origin/main`.)
+   - `stutter_step_tests.rs` `I2-T11` tests only seeds `1..=5` instead of `1..=20` with `hard == 1.0`; `solver_pipeline_tests.rs` lacks `the_canyon_march_has_no_zig_zag_under_horizon`; `horizon_battle_checks_tests.rs` lacks guards on `corridor` `T1`, `deep-queue` overlap/known-answers, and Battle 31 non-timeout.
+
+7. **Upstream `origin/main` (`d828222e`) & Records (`DESIGN.md` §4–§5, `docs/plans/README.md`):**
+   - `origin/main` advanced from `27ac4f14` to `d828222e`: `32f72bb6` (`ultralisk-cleave`: `SplashShape::Arc` for `B-19`, `CHECKSUM_SCHEMA_VERSION` `67 -> 68`, battles 15 and 27 move, `B-257` opened), `e6757e5e` (`b250-wp4a`: `ConvexBevel`), `53ad4924` (answers [Q0154](../questions/closed/0154-corner-fix-and-an-uninvolved-dodge.md) (a) and [Q0155](../questions/closed/0155-enemies-push-under-solver.md) (a)), `d828222e` / `b9c55327` (`missiles-wp6`: `B-231` and `B-253` fixed, Banshee turn rate `40.28°/s`, battles 20 and 35 move, 11th bench row `salvo`), and `df87abe2` (`2026-11-30-unit-matte-v2-and-glass-landing`, [Q0156](../questions/closed/0156-glass-bubble-ground-contact.md), `B-258`–`B-261`).
+   - Because `ultralisk-cleave` took schema `68`, `MovementMemory::side_pref` bumps `CHECKSUM_SCHEMA_VERSION` to **`69`**.
+   - `DESIGN.md` §4 must record `B-193` as **open / reduced** (not fixed) with exact `D-SHOVE-E` figures per [Q0155](../questions/closed/0155-enemies-push-under-solver.md) (a), qualify `B-219` with `deep-queue`, reconcile `B-241` with `WP-W2` ([Q0148](../questions/closed/0148-wall-clearance-wp2-on-solver.md) (a), [Q0154](../questions/closed/0154-corner-fix-and-an-uninvolved-dodge.md) (a)), and replace `DESIGN.md` §5's loaded-host native numbers with the 11-row Callgrind `Ir/tick` & `P(H)` table.
+
+8. **Fresh Pre-Registered Seed Sets (`WP12`):**
+   - Because `300,001..=301,000`, `9,100,001..=9,101,000`, and matrix `45th..68th` non-record seeds were already played in Round 1 (and `9,200,001..=9,201,000` / `69th..92nd` belong to `wall-clearance` `HA`, while `141st..164th` belong to `collision-classes` `HD`), `WP12` pre-registers **100% fresh, never-played** Acceptance and Held-Out seed sets and enforces a hard gate so neither is touched until `100%` of Development passes.
+
+---
+
+### 10.3 Remediation Work Packages (`WP9`–`WP12`)
+
+#### Work Package `WP9` — Merge `origin/main` (`d828222e`), Schema `69`, Regressions, Disengagement & Open-Field Idle Parting
+**Goal:** Rebase/merge `origin/main` (`d828222e`) cleanly, bump `CHECKSUM_SCHEMA_VERSION` to `69`, restore `PRE`'s saturated-ring standby (`corridor` & `deep-queue`), fix Battle 31's firing-line lateral runaway, and eliminate Battle `38b`'s open-field idle-caster snowplow without touching authored coordinates (`CS == S` preserved).
+
+1. **Merge `origin/main` (`d828222e`) & Bump Checksum Schema to `69`:**
+   - Merge `origin/main` (`d828222e`), preserving all upstream combat, map, and catalog additions (`SplashShape::Arc`, `ConvexBevel`, Banshee turn rate, `salvo` benchmark scenario, `DESIGN.md` rows `B-19`, `B-231`, `B-253`, `B-257`–`B-261`, and `docs/plans/README.md` entries).
+   - Set `CHECKSUM_SCHEMA_VERSION: u32 = 69` in `crates/sim_core/src/checksum.rs` (keeping `SplashShape::Arc` + `MovementMemory::side_pref` in `checksum/encoding.rs`) and update `crates/sim_core/tests/checksum_state_tests.rs`.
+2. **Fix `corridor` T1 & `deep-queue` Overlap Regressions (`crates/sim_core/src/movement/frontier.rs`):**
+   - Remove `touching_standing_blocker_ahead` and restore `standby_target_eval` to return `EvalKind::Standby { straight: false, stand_now: true }` with `aim_point: stand_pt, ring_point: stand_pt` whenever a target's engagement ring has zero admissible open angles (`G-6` / `Q0089`: full-ring standby holds order and accrues zero stall while `TargetSpec::inner_ring` preserves `WP-C1` walk-under).
+3. **Fix Battle 31 Firing-Line Lateral Runaway (`crates/sim_core/src/movement/horizon.rs`, `locomotion.rs`, `tuning.rs`):**
+   - Add `pub(crate) const HORIZON_FIRING_LINE_MAX_TURN: u16 = 10_923;` (`~60°`) and `pub(crate) const HORIZON_FIRING_LINE_WAIT_SHELL: SimScalar = ratio(3, 20);` (`0.15` world units) to `tuning.rs`.
+   - Pass `is_attack_move: bool` on `HorizonInput` (`true` when `ignored.is_none()` and the front order is `UnitOrder::AttackMove` or `UnitOrder::Follow { kind: FollowKind::AcquireMove, .. }`).
+   - In `BodyScanModifiers` (`horizon.rs`), record:
+     - `has_allied_attacker_shadow: bool` when an allied `attacking_at_start` body (`!obstacle_holds_ground`) emits a shadow in `cast_unpushable_body_shadow`, and
+     - `has_hard_barrier_shadow: bool` when a wall segment (`!scratch.wall_segments.is_empty()`), enemy (`other.owner != body.owner`), `HoldPosition`/immobile/structure ally (`obstacle_holds_ground`), or higher-priority anchored ally emits a shadow, plus `touching_allied_front_ahead: bool` when an allied blocker ahead in the forward hemisphere lies within `r_a + r_b + HORIZON_FIRING_LINE_WAIT_SHELL`.
+   - When `input.is_attack_move && modifiers.has_allied_attacker_shadow && !modifiers.has_hard_barrier_shadow`:
+     - Pass `HORIZON_FIRING_LINE_MAX_TURN` (`~60°`) instead of `HORIZON_MAX_TURN` (`~160°`) to `free_arcs.closest_angle_with_margin`, so rear `AttackMove` units wrap forward-diagonally onto the immediate flanks of their firing line (`cos >= 0.5`) and **never** turn `90°–160°` backward/sideways to hike `13` world units outside `scan_range`.
+     - When `closest_angle_with_margin` returns `None` under that firing-line cap: if `modifiers.touching_allied_front_ahead` is true (or `prev_heading.is_some()`), return `(SimVec2::ZERO, decay_side_pref(input.side_pref))` so deep-reserve ranged ranks wait cleanly behind Rank 1/2 until a slot opens or an enemy enters `scan_range`; otherwise step forward along `desired_dir` at `HORIZON_BOXED_THROTTLE` (`0.18 * step_budget`) so a Rank-2 unit `0.03` world units short of `scan_range` (such as Stalker `22` on Battle 31 seed 2) steps into `scan_range` and engages immediately.
+   - Verify all non-firing-line scenarios (`hold-line`, `wedge`, `enemy-press`, `canyon`, `26`–`29`) are completely unaffected, Battle 31 resolves decisively (`end_tick < 1000`, one side `0`) on **`24 / 24`** development seeds, and Battle 33 has zero disengagements.
+4. **Fix Battle `38b` Open-Field Idle-Caster Snowplow While Preserving `CS == S` (`crates/sim_core/src/movement/horizon.rs`, `solver/horizon_pass.rs`, `tuning.rs`, `crates/sim_core/tests/fixtures/matchup_matrix.ron`):**
+   - **Do NOT edit authored coordinates, counts, or orders in `crates/sim_core/tests/fixtures/matchup_matrix.ron` (`mycelium_shaman` stays at `origin: (41.0, 45.0)` in `38a` and `38b`),** preserving `CS == S` bit-for-bit across all 1,464 matrix runs and both clashes (every column except `expectation_met`).
+   - **Soft Open-Terrain Lone-Idle Deflection (`horizon.rs:312–315`, `tuning.rs`):** When `other` is an admitted equal-priority `other_idle` ally (`other.owner == body.owner && body.push_priority == other.push_priority && !obstacle_holds_ground`), emit a gentle core shadow `(phi - half, phi + half)` with `eff_r = (r_base * HORIZON_IDLE_PART_RADIUS_NUM / HORIZON_IDLE_PART_RADIUS_DEN).min(d - SimScalar::EPSILON)` (`3 / 4` of `r_base`), max half-angle `HORIZON_IDLE_PART_MAX_HALF` (`5_461 ≈ 30°`), within `r_base < d <= r_base.saturating_add(HORIZON_IDLE_PART_SHELL)` (`1.5` world units) **only when all four conditions hold**:
+     1. `input.pathfinder.is_clear_within(input.map, other.pos, other.radius.saturating_add(HORIZON_IDLE_PART_CLEAR_MARGIN))` (`1.5` world units — `O(1)` 1-byte clearance check; `false` in narrow corridors like `E2-T5(Some(2))` and chokes like `S10`),
+     2. `d > r_base` at tick start (so touching/overlapping movers in `push_priority_tests` and `S06` act via contact parting immediately),
+     3. No enemy (`n.owner != body.owner`) or holding/immobile body (`obstacle_holds_ground`) in `input.neighbours` lies ahead of `other` along `desired_dir` (`checked_dot(n.pos - other.pos, desired_dir)? > SimScalar::ZERO`) within `other.radius + n.radius + HORIZON_IDLE_BACKSTOP_REACH` (`2.5` world units — **`false` in `E2-T5(None)` where enemy `post` stands `1.0` unit East of `idle`**, so `walker` casts zero shadow and presses `idle` straight to `gap <= 1/64` of `post`), and
+     4. No other `idle` friendly body in `input.neighbours` stands within `other.radius + n.radius + HORIZON_IDLE_CLUSTER_GAP` (`0.5` world units) of `other` (**`false` in `S06`'s `4 x 2` idle cluster**, so movers march straight through and part multi-unit idle clusters `parted >= 2`).
+   - **Anti-Pinch Unidirectional Rear Tie-Break (`solver/horizon_pass.rs:288–306`, `tuning.rs`):** In `lateral_parting_impulse`, when `checked_dot(rel_dir, v_hat)? > SimScalar::ZERO` (approaching `yielder` from behind), widen the `yielder.id.0 & 1 == 1` tie-break cone from `SOLVER_LATERAL_TIE_EPS` (`1 / 16`) to `SOLVER_LATERAL_PINCH_CONE` (`ratio(1, 2)`, `30°`), so two straddling march columns (`y = 44.5` and `y = 45.5` around `y = 45.0`) nudge `yielder` consistently to one side of the lane instead of cancelling `±y` to zero and snowplowing `yielder` forward.
+   - **Disjoint Paired Control in `matchup_matrix.ron`:** Restore `38b`'s strict control claim `"Control of 38a: without Fungal Growth the same marines beat the zerglings"` and set **disjoint** expectations: `38a` `expect: (blue: (7, 12), red: (0, 0))` (tightened to exact post-fix Zergling-win range, `24 / 24` Zergling wins) vs `38b` `expect: (blue: (0, 1), red: (2, 8))` (`24 / 24` Marine wins, `0` Zerglings alive, `0..1` idle caster).
+
+---
+
+#### Work Package `WP10` — Best-Practice Algorithmic Performance Cleanup (`C-0 >= 55` Projected TPS Across All 11 Rows)
+**Goal:** Apply only clean, idiomatic, best-practice structural fixes for the three Callgrind hotspots so every one of the **11** rows of `crates/sim_core/benches/throughput_scenarios.ron` (including `128x128, 400`, `64x64, 400`, and `salvo`) clears `P(H, row) >= 55.0` ticks/s with zero ugly micro-optimizations.
+
+1. **Short-Circuit `leg_blocked` Behind `refused` in `MotionDraft::propose_step` (`crates/sim_core/src/movement/locomotion.rs:2426–2437`):**
+   - Move the `!policy.permits_segment(map, actor.position, next) || (context.horizon.is_some() && self.proposal.route(actor).len() <= 1 && !probe_permits(map, pathfinder, policy, actor.position, next))` check **inside** `if refused && self.ground && self.cooled_down && !self.proposal.route(actor).is_empty()`.
+   - Eliminates `400` full-map `permits_segment` + `probe_permits` sweeps per unrefused tick (`~73%` of `128x128, 400` instructions) with **100% bit-identical** behaviour!
+2. **Gate `MotionDraft::unwrap_horizon_walk_leg` on `wall_within_horizon` (`locomotion.rs:2144–2178`):**
+   - Mirror `MotionDraft::chase` (`locomotion.rs:2478`): return early from `unwrap_horizon_walk_leg` when `!wall_within_horizon(scene.map, scene.pathfinder, self.entry, pos)`.
+   - Preserves immediate choke-shoulder unwrapping whenever any wall or cliff lies within `max(speed * 18, radius * 3.5, 2.0)` world units (`S04`, `S05`, `S24`, `B-241`), while skipping redundant full-map `first_leg_disc_blocked` sweeps in open terrain (`upkeep_route` still runs `route_is_usable` on `check_route` every `ROUTE_CHECK_PERIOD = 8` ticks). Document with a `// PERFORMANCE RATIONALE:` (`C11`) comment block (`Why:` / `What:` / `Trade-off:`).
+3. **`O(1)` Point-Clearance Shortcut & Local-Span Guard in `segment_is_passable` (`crates/sim_map/src/pathfinding.rs:605–622`, `crates/sim_map/src/navmesh/search.rs:1281`):**
+   - Keep `NavMesh::contact_free_box` and `NavMesh::contact_free_near` (`crates/sim_map/src/navmesh/mod.rs:1088–1133`) **`100%` unchanged**, so `Pathfinder::is_clear_within` (`pathfinding.rs:722–737`, called by `cast_wall_shadows` in `horizon.rs:193` across `~10x10..16x16`-cell horizons) keeps its `O(1)` 1-byte `clearance_at` fast check + `9x9` `contact_free_near` near-wall fallback, and `wall_contact_tests.rs`'s exhaustive contract test (`box_hits >= 50`) stays untouched.
+   - In `Pathfinder::segment_is_passable` (`pathfinding.rs:605–622`), when `start == goal` (`disc_fits_at`, called 24x per engagement ring) and `request` is all-known (`request.vision.is_none() && request.known_structures.is_none() && !request.block_unexplored_ramps`), return `true` immediately in `O(1)` when `self.is_clear_within(map, start, request.radius)` holds.
+   - In `navmesh::search::segment_is_passable` (`navmesh/search.rs:1281`), guard `mesh.contact_free_box(map, a, b, request.radius)` with `const MAX_BOX_PRECHECK_SPAN: SimScalar = SimScalar::from_raw(4 << 32);` (`(a.x - b.x).abs() <= MAX_BOX_PRECHECK_SPAN && (a.y - b.y).abs() <= MAX_BOX_PRECHECK_SPAN`, `4` world units per axis): short local steps (`step_toward`, `disc_fits_at`, `predicted_target_center`) keep `contact_free_box`, while long route legs (`> 4` cells span, such as a `108`-cell diagonal) skip the `O(L^2)` rectangle scan in `O(1)` and run the 1D `O(L)` `segment_clear` flood directly. `100%` bit-identical and documented with `// PERFORMANCE RATIONALE:` (`C11`).
+4. **No Ugly Micro-Optimizations:** Do not introduce unsafe code, unreadable bit-twiddling, or behavioural approximations anywhere; if all 11 Callgrind rows already clear `P(H, row) >= 55.0` ticks/s after items 1–3, stop optimizing immediately per the owner's instruction.
+
+---
+
+#### Work Package `WP11` — Charter Hygiene, Subsystem Unit Tests & Regression Guards
+**Goal:** Satisfy every Charter §1.1 and §4 item (`0` swallowed `MovementMathError`s, `0` inline magic numbers, thorough unit tests per module, tightened test assertions, and automated regression guards).
+
+1. **Propagate Every `MovementMathError` to `SimulationDiagnostic::MovementInvariant` (`AGENTS.md` §1.1, `C12`):**
+   - `crates/sim_core/src/movement/solver/horizon_band.rs`:
+     - Pass `report: &mut impl FnMut(MovementInvariant)` to `clamp_wall_clipped_reversals`, replacing every `let Ok(..) else { continue }`, `.is_ok_and(..)`, `if let Ok(Some(settled)) = terrain(..)`, and `if let Ok(rebounded) = bound_friendly_horizon_step(..)` with a single `Result<(), MovementMathError>` step reporting `MovementInvariant::Arithmetic { entity: body.id, operation: "horizon wall reversal clamp", source }` on `Err`.
+     - Propagate `Err(source)` to `report` in `compute_body_hard_clamp` (`"horizon hard clamp bound"`) and `settle_one_subpass_b_body` (`checked_vec_add` and `resolve_wall_body_pinch`, `"horizon hard clamp pinch"`).
+   - `crates/sim_core/src/movement/solver/horizon_primitives.rs`:
+     - Propagate `walk.step()` errors in `place_committed` (`"contact solver committed walk"`) and convert `closes_too_far` (`line 722`) to return `Result<bool, MovementMathError>`, reporting any arithmetic fault through `report` at both call sites (`place_committed` and `settle_one_subpass_b_body` / `move_planned`).
+   - `crates/sim_core/src/movement/locomotion.rs`:
+     - Replace `i64::try_from(pursuit.max).unwrap_or(i64::MAX)` (`lines 2498, 2509`) with a checked helper `pursuit_max_scalar(pursuit.max).map_err(self.fault())?` returning `Result<SimScalar, MovementMathError>`.
+2. **Consolidate All Remaining Inline Magic Literals into `crates/sim_core/src/movement/tuning.rs` (`AGENTS.md` §1.1):**
+   - `horizon_band.rs`: replace duplicated `top_speed * 7 / 32` (`line 314`) with `top_speed.saturating_mul(SOLVER_REVERSE_SPEED_CAP)`; extract `/ 4` (`SOLVER_M1_MIN_SPEED_DIV`), `/ 2` (`SOLVER_REVERSE_CONE_SLOPE`), `* 8` (`SOLVER_RING_PIN_RATIO`), and `SimScalar::from_raw(64)` (`SOLVER_WALL_PINCH_SLACK`).
+   - `frontier.rs`: extract `+ 50` (`FRONTIER_UNLEASHED_STANDBY_PENALTY`), `5` and `2` in pocket deficit (`FRONTIER_POCKET_DEFICIT_NUM`, `FRONTIER_POCKET_DEFICIT_DEN`), `1 / 20` (`FRONTIER_MIN_CHORD_LEN`, `FRONTIER_SKIRT_MIN_OFFSET`), `/ 25` (`FRONTIER_CHORD_END_MARGIN_DIV`), `/ 4` (`FRONTIER_REVERSE_VEL_DIV`), and `/ 8_192` (`FRONTIER_SIDE_PREF_DIV`).
+   - `horizon.rs`: extract rotary shift `7 / 20` (`HORIZON_ROTARY_SHIFT_NUM`, `HORIZON_ROTARY_SHIFT_DEN`), rotary half `3 / 4` (`HORIZON_ROTARY_HALF_NUM`, `HORIZON_ROTARY_HALF_DEN`), and `/ 4` (`SOLVER_M1_MIN_SPEED_DIV`).
+   - `concave.rs`: extract `side_pref * 4 / 5` (`HORIZON_SIDE_DECAY_NUM = 4`, `HORIZON_SIDE_DECAY_DEN = 5`).
+   - `locomotion.rs`: reuse `HORIZON_WALL_SPEED_TICKS`, `HORIZON_WALL_RADIUS_FACTOR`, and `TERRAIN_GUARD_HORIZON` in `wall_within_horizon`, and extract `4 * radius + 2` to `HORIZON_MELEE_NUDGE_RADIUS_FACTOR` and `HORIZON_MELEE_NUDGE_MAX_SLACK` in `tuning.rs`.
+3. **Add Subsystem `#[cfg(test)] mod tests` Unit Suites (`AGENTS.md` §4):**
+   - `crates/sim_core/src/movement/solver/horizon_band.rs`: unit tests covering (a) `bound_friendly_horizon_step` open-ground `-1 / sqrt(5)` cone vs `near_wall` `SOLVER_REVERSE_SPEED_CAP` cap, (b) `keep_horizon_rings` melee tangential curve vs ranged 2D band freedom vs non-touching `CollisionClass` walk-under, (c) `clamp_wall_clipped_reversals`, (d) `build_subpass_b_csr` canonical `EntityId` ordering and inactive fast exit, and (e) `clamp_against_neighbour` + `resolve_wall_body_pinch`.
+   - `crates/sim_core/src/movement/solver/horizon_primitives.rs`: unit tests covering (a) `Walk::step` and `place_committed` `E-2` gap-closing bound, (b) `bound_enemy_steps` multi-enemy simultaneous guard scaling, (c) `ring_step`, `in_band`, `band_admits`, and `keep_bands`, and (d) `restore_bands` end-of-solve recovery.
+   - `crates/sim_core/src/movement/frontier.rs`, `horizon.rs` & `solver/horizon_pass.rs`: expand `#[cfg(test)] mod tests` to cover `engagement_ring_radius`, `predicted_target_center` wall clamping (`S18`), `compute_ally_ring_interval` melee outer-row filtering (`S22`), `standby_target_eval` `FrontierAim::Stand` return, `chord_occlusion_cost`, `HORIZON_FIRING_LINE_MAX_TURN` vs `HoldPosition` `160°` wrap, open-terrain lone-idle deflection vs enemy-backstop/corridor/cluster suppression, `SOLVER_LATERAL_PINCH_CONE` straddle parting, `apply_heading_continuity`, and `emit_comoving_bumper`.
+4. **Tighten Existing Tests & Add Permanent Regression Guards:**
+   - `crates/sim_core/tests/contact_solver_tests.rs`: rename `the_shipped_rules_run_the_solver_pipeline_since_the_switch_over` to `the_shipped_rules_run_the_horizon_pipeline`, and add `walker_half_a_unit_short_passes_stationary_enemy_without_moving_it_under_horizon` (`E2-T3` half-unit-short walker).
+   - `crates/sim_core/tests/collision_and_immobility_tests.rs`: tighten `test_higher_priority_melee_slides_around_engaged_ranged_ally` so `check_higher_priority == true` (`push_priority: 11` parting `push_priority: 10`) asserts exact weapon-band membership on every tick (`0` out-of-band ticks), axial drift `< 0.25`, and lateral parting `<= r_ranged + r_melee + 0.10`, plus verify the `Solver` pipeline control (`< 0.15`); confirm `git diff origin/main -- crates/sim_core/tests/hangar_tests.rs` remains empty.
+   - `crates/sim_core/tests/stutter_step_tests.rs`: expand `a_move_order_steps_on_the_next_tick_under_horizon` and `an_attack_order_resumes_fire_under_horizon` from `1..=5` to **`1..=20`**, asserting `hard == 1.0` on every scene (`I2-T11`).
+   - `crates/sim_core/tests/solver_pipeline_tests.rs`: add `the_canyon_march_has_no_zig_zag_under_horizon` on `showcase_canyon` (`0` velocity zig-zags `> 8°`).
+   - `crates/sim_core/tests/horizon_battle_checks_tests.rs`: add permanent guards for (a) `corridor` `T1` (`M1 == 0.00, M1-hi == 0.00`) and `fo_move_max <= 0.01` on seeds `1..=50`, (b) `deep-queue` `fo_move_max <= 0.02` and known-answer pass rate `>= Solver` on seeds `1..=50`, and (c) Battle 31 decisive resolution (`end_tick < 1000`, one side `0`) across all 24 development seeds and zero timeouts on any matrix battle where `Solver` resolves across all 24 development seeds.
+
+---
+
+#### Work Package `WP12` — Strict 3-Stage Verification on Freshly Registered Seeds, Golden Re-Record & Accurate Records
+**Goal:** Verify `100%` of Development checks first, then run the freshly registered Acceptance and Held-Out seed sets once each, re-record the four-build deterministic goldens at schema `69`, update `DESIGN.md` §4–§5, `docs/evidence/2026-11-28-unified-crowd-horizon.md`, and `docs/plans/README.md`, and pass `cargo gate package`.
+
+1. **Fresh Pre-Registered Seed Sets (Verified Unused Repo-Wide):**
+   - **Stage A — Development (run first; iterate only here if needed):**
+     - Harness (all 13 families + `mirror`): seeds **`1..=1,000`** (plus `--permute 7` across all families for `H-3` `PermDiff == 0`).
+     - Matchup matrix (all 61 battles): **`24` development seeds** (`4` of record + first `20` non-record seeds, `--seeds 20`).
+     - Clashes (`pulse_bot`, `razor_mantis`): **`5` development seeds** (`seed 7` + first `4` extra seeds, `--seeds 4`).
+     - Throughput (`C-0` Callgrind): all **`11` rows** of `crates/sim_core/benches/throughput_scenarios.ron` (`0` and `300` measured ticks, arms `S` and `H` in one session under `flock ~/scratch/gate.lock`), requiring `P(H, row) = Q(row) / I(H, row) >= 55.0` ticks/s on every one of the 11 rows (calibrating `Q(salvo)` from quiet-host `Solver` when 1-minute load `< 8`, or from `I(S, salvo)` and the quiet-host `64x64, 400` / `brood` IPC rate when load `>= 8`, recording the host load explicitly).
+     - **Hard Gate:** Do **NOT** execute Stage B or Stage C until **every** check of Stage A passes `100%` (`CS == S` across all 1,464 matrix runs and both clashes, `C-0 >= 55.0` on all 11 rows, `T1` green on every family/battle/clash including `corridor == 0.00 / 0.00`, `deep-queue` `fo_move_max` & known-answers restored, `H-S1 == 0`, `H-S2 == 0`, `H-S3` within `S` upper bound, `H-3 == 0`, `H-7` `1,000 / 1,000`, `F-1'`/`F-2'` green, Battle 31 `0 / 24` timeouts, Battle `38a`/`38b` `24 / 24` disjoint wins).
+   - **Stage B — Fresh Acceptance (run ONCE after Stage A is 100% green):**
+     - Harness (all 13 families + `mirror`, arms `S` and `H`): seeds **`400,001..=401,000`**.
+     - Matchup matrix (all 61 battles, arms `S` and `H`): the tool's **`93rd` to `116th` non-record seeds** (`--seed 96` through `--seed 119`, `24` fresh seeds per battle).
+     - Clashes (`pulse_bot`, `razor_mantis`, arms `S` and `H`): seeds **`101..=105`**.
+   - **Stage C — Fresh Held-Out (run ONCE after Stage B is 100% green):**
+     - Harness (all 13 families + `mirror`, arms `S` and `H`): seeds **`9,300,001..=9,301,000`**.
+     - Matchup matrix (all 61 battles, arms `S` and `H`): the tool's **`117th` to `140th` non-record seeds** (`--seed 120` through `--seed 143`, `24` fresh seeds per battle, strictly disjoint from `HD`'s `144..=167`).
+     - Clashes (`pulse_bot`, `razor_mantis`, arms `S` and `H`): seeds **`201..=205`**.
+2. **Four-Build Golden Re-Record (`CHECKSUM_SCHEMA_VERSION = 69`):**
+   - Re-record `crates/sim_core/tests/fixtures/golden_replay.ron` and `golden_replay_orders.ron` once on the final merged tree and verify bit-identical passes across **all four builds**: native debug, native release, `wasm32-wasip1` debug, and `wasm32-wasip1` release, plus `cargo check -p sim_types -p sim_map -p sim_core --target wasm32-unknown-unknown`.
+3. **Accurate Records (`DESIGN.md` §4–§5, Evidence & Plan Index):**
+   - `DESIGN.md` §4:
+     - `B-192`: **fixed** (`28_100_lings_vs_10_immortals` `24 / 24` Zergling wins, `known_bug` removed).
+     - `B-193`: **open (reduced, not fixed)** per [Q0155](../questions/closed/0155-enemies-push-under-solver.md) (a) — state exact post-merge `D-SHOVE-E` figures across the 1,464 matrix runs, `clash_razor_mantis`, and `enemy-press`, keeping `B-193` open until `H-S3` reads `0`.
+     - `B-219`: **fixed in combat crowds; `deep-queue` reported** with exact post-fix `F-1'`/`F-2'` and `deep-queue` figures.
+     - `B-220`, `B-225`: **fixed** (`H-S2 == 0` everywhere; `gap` overlap `0.025` vs `0.120`).
+     - `B-241`: **reconciled with `WP-W2` ([Q0148](../questions/closed/0148-wall-clearance-wp2-on-solver.md) (a), [Q0154](../questions/closed/0154-corner-fix-and-an-uninvolved-dodge.md) (a))** — measure `route_trace` on `showcase_canyon` (`S` vs `H`) alongside `the_canyon_march_has_no_zig_zag_under_horizon` and record the exact `route_clearance` figures, keeping `B-241` open for `WP-W2` if any `route_clearance` cutting-leg residual remains on `showcase_canyon`.
+     - Preserve every upstream `origin/main` bug row (`B-19`, `B-231`, `B-253`, `B-257`–`B-261`).
+   - `DESIGN.md` §5: replace the loaded-host wall-clock claim with the exact 11-row Callgrind `Ir/tick` (`I(S)`, `I(H)`, `H/S`, `Q(row)`, `P(H, row) >= 55` ticks/s) table (recording native wall-clock only if 1-minute load `< 8`).
+   - Update [docs/evidence/2026-11-28-unified-crowd-horizon.md](../evidence/2026-11-28-unified-crowd-horizon.md) with the complete post-merge Stage A (`1..=1,000`), Stage B (`400,001..=401,000`), Stage C (`9,300,001..=9,301,000`), 11-row Callgrind `C-0`, `CS == S` identity check, Battle 31, Battle 33, and Battle `38a`/`38b` tables.
+   - **Plan Status While Unmerged:** Keep both `docs/plans/2026-11-28-unified-crowd-horizon.md` (`Status: Active`) and its chronological row in `docs/plans/README.md` (`Active`, keeping the `[evidence](../evidence/2026-11-28-unified-crowd-horizon.md)` link) at **`Active`** on the branch while unmerged; flip to `Done` only when merging to `main`.
+
+
+
+---
+
+## 11. Amendment 7 — The Owner's Request to Fix Horizon: Target Commitment, Merge of `main` (Schema 70), Queue Completion, Charter Remnants, B-241 on Horizon and Fresh Acceptance (`WP13`–`WP20`)
+
+- **Date:** 2026-11-30. **Author:** planning agent for the orchestrator (charter §6, full plan level: the work moves
+  battle outcomes, goldens and the checksum schema).
+- **Branch:** `horizon-fix`, cut from `origin/unified-crowd-horizon` `3cc363b0`. `unified-crowd-horizon` itself is
+  never pushed to or rewritten; every package below commits on `horizon-fix` (or on branches cut from it).
+- **Inputs:** the third review (`docs/reviews/2026-11-30-unified-crowd-horizon-third-review.md` on `main`, verdict
+  NOT READY narrowly), the re-review (`2026-11-29-unified-crowd-horizon-re-review.md`), evidence and scripts under
+  `~/scratch/horizon-review-3/`, WP-W2's instruments under `~/scratch/wall-clearance-w2/`, and planning's own scratch
+  measurements under `~/scratch/horizon-fix/` (§11.3; development seeds only).
+
+### 11.1 The owner's request, and how Q0153 and Q0147 now read
+
+> *"please fix the unified-crowd-horizon in one of the following rounds. I hope that the remaining problems are easy
+> to fix. (I think it could also fix the wall-clearance bug)"* (owner, 2026-11-30, verbatim)
+
+- **Q0153** was closed (a): Horizon stays on its branch while movement work continues on `Solver`. The request is a
+  later, explicit owner direction that chooses what Q0153 offered as (b), "fix and re-judge". It is recorded here as
+  the authority for this amendment. Q0153 stays closed; its resolution gains a line pointing at this amendment (WP19).
+- **Q0147** (a) said "no further solver redesign rounds". This amendment is not a new design round: it fixes the
+  defects three reviews found in an existing pipeline, at the owner's request. Any package below that would need a new
+  mechanism beyond those named here stops (§11.6) instead of growing into one.
+- **Still open: switching `main`'s pipeline.** Merging this branch makes `Horizon` the shipped pipeline (D-1) and
+  moves every battle. "Fix" reads naturally as "fix it so that it can ship", but the owner has not said that the
+  shipped default changes, and work in flight on `Solver` (WP-W2, WP-W3) depends on the answer. The orchestrator files
+  it on `main` as **Q0159** (draft in §11.8), default (a): Horizon replaces `Solver` as the shipped pipeline once WP20's
+  final review finds it merge ready; `Solver` stays selectable in the catalog.
+
+### 11.2 Scope: every open item, mapped to a package
+
+| # | Item (third review §8 and the orchestrator's brief) | Package |
+|---|---|---|
+| 0 | **Blocker:** zergling target churn against large targets (battle 27 seed 1: 807 switches vs `Solver`'s 126; engaged share 0.073 vs 0.222) and battle 26 seed 16 lost | WP14 (+ guard in WP18) |
+| 1 | Merge `main` (now `f7394bb2`, 77 commits past `d828222e`): schema 70, conflicts, goldens on four builds, sandbox checksum, battles 16b and 34 re-measured | WP13 |
+| 2 | Battle 26 seed 16 and 36a seed 21 misses: explain or restate | WP14 (traced), WP19 (records) |
+| 3 | Queue completion in single-file queues (`corridor` 1,636 → 1,366 of 1,803; `deep-queue` 3,525 → 3,290 of 3,809) | WP15 |
+| 4 | Charter remnants (two dropped errors, inline tuned numbers, WP9 values vs plan, constants documented by battle, the assist goal's SC2 basis, three new `too_many_arguments`, a test doc/assert mismatch) | WP17 |
+| 5 | General guard: no matrix battle times out where `Solver` resolves | WP18 |
+| 6 | Battle 28's fixture comment (B-193 is open), battle 31's 20/4 → 15/9, record of misses | WP19 |
+| 7 | Seeds: Stage B/C played HB's and HC's matrix columns; new acceptance needs fresh, registered sets | §11.7 (registered here) |
+| 8 | The owner's hint: does Horizon fix B-241? Port D-A3? | §11.4 (measured), WP16 |
+| 9 | WP-W2's fate | §11.5 (recommendation) |
+
+### 11.3 What planning measured (scratch, development seeds only)
+
+Everything here used the matrix's 24 development seeds (4 of record and the tool's first 20 others), the showcase
+seeds `default` and 1 to 8, and the crowd scenes 1 to 8, all already played by earlier reviews. No acceptance or
+held-out seed was touched. Prototype binaries are scratch builds of `3cc363b0` with an environment switch; nothing
+from them is committed. Scripts: `~/scratch/horizon-fix/scripts/` (`churn.py`, `churn2.py`, `snap.py`, `orbit.py`,
+`eng.py`, `boot.py`, `queue1.sh`, `wc_legs_horizon.rs`); outputs `~/scratch/horizon-fix/out/`; the prototype diff
+(P1 and P2 behind environment switches, scratch only) `~/scratch/horizon-fix/proto-p1-p2.diff`.
+
+#### 11.3.1 The churn, located
+
+From the review's traces (`~/scratch/horizon-review-3/out/trace/{S,H}/27_100_lings_vs_8_ultralisks/seed_1_units.csv`),
+counting a switch whenever a zergling's `target` changes:
+
+| Arm | Switches | Median ticks since that unit's previous switch | Switches within 2 / 5 ticks | To an enemy that is not the nearest | Consecutive "not nearest → not nearest" | Activity at the switch |
+|---|---:|---:|---|---:|---:|---|
+| S (`Solver`) | 126 | 23 | 12 / 25 | 15 | 3 | 87 approaching, 19 flanking, 16 engaged |
+| H (`3cc363b0`) | **807** | **3** | 361 / 612 | **585** | **338** | 589 approaching, 206 flanking, 3 engaged |
+
+Battle 26 seed 16 reads the same (H: 512 of 693 switches to an enemy that is not the nearest; S 14 of 161).
+
+**Mechanism.** In `SimWorld::frontier_aim` (`frontier.rs`), an `Acquired` chaser whose current target is *open* but
+not "unbeatable" or "unoccluded direct" re-scores up to seven other enemies every tick and takes the lowest score.
+The score has discrete terms that jump by much more than the current-target stickiness
+(`FRONTIER_STICKINESS_BONUS` = 0.45): one chord blocker adds `FRONTIER_CHORD_BLOCKER_WEIGHT` = 2.2, the pocket
+penalty up to 2.5, the pocket spike 18. As the crowd moves, a single body crossing a chord flips the arg-min, so a
+zergling approaching a clump of eight large ultralisks is re-pointed every few ticks, mostly to a farther enemy, and
+walks a different line each time. Phase 4 (`target_acquisition.rs`, B-9 rule) does not cause it: Amendment 1's
+cooperation already defers to the frontier while the chaser holds a slot.
+
+**The fix is a commitment rule, not a retuned weight** (WP14, D-H7a). Prototype P1 adds one condition: an `Acquired`
+chaser keeps its current target while that target's engagement ring has an admissible open angle; spill-over is
+evaluated only when the current target evaluates to `Standby` (no admissible angle). Measured on the 24 development
+seeds (whole matrix, 1,464 runs):
+
+| Battle (blue = zerglings) | S engaged / strikes per 1,000 unit-ticks [95 % CI] | H | P1 (commitment rule) | Wins b/r/− S → H → P1 |
+|---|---|---|---|---|
+| 26 vs colossi | 0.310 / 26.2 [0.304–0.315 / 25.7–26.6] | 0.323 / 27.1 | 0.314 / 26.3 | 24/0/0 → 23/1/0 → 23/1/0 |
+| **27 vs ultralisks** | **0.222 / 20.4** [0.213–0.231 / 19.7–21.2] | **0.073 / 7.1** | **0.106 / 10.7** [0.100–0.113 / 10.1–11.2] | 0/24/0 all arms |
+| 28 vs immortals (B-192) | 0.205 / 17.4 | 0.280 / 23.3 | 0.269 / 22.3 | 6/18/0 → 24/0/0 → **24/0/0** |
+| 29 vs stalkers | 0.125 / 10.8 | 0.174 / 14.7 | 0.168 / 14.1 | 24/0/0 all arms |
+| 31 marauders vs stalkers | — | — | — | 20/4/0 → 15/9/0 → 16/8/0 |
+| 33 marines vs zealots | — | — | — | 24/0/0 → 10/13/1 → 15/6/3 |
+| 36a storm | — | — | — | 24/0/0 → 23/1/0 → **24/0/0** |
+
+On battle 27 seed 1, P1 switches **40** times (807 under H), never to a farther enemy, 35 of them while engaged; the
+median gap between a unit's switches is 66 ticks. B-192 stays fixed (28: 24 of 24). 36a seed 21 resolves. Battle 26
+seed 16 still loses, and seed 8 now loses instead (one colossus left): battle 26's miss is not churn alone (WP14 item 3).
+
+**What P1 does not fix.** Battle 27's engaged share rises only from 0.073 to 0.106, against `Solver`'s 0.222. The
+churn was half the story. In P1's seed-1 trace (ticks 100–130), the approaching zerglings walk a median 3.58 world
+units while closing only 0.98 on their (mostly stationary, engaged) target and sweeping 16° around it (ticks 130–160:
+3.92 walked, 0.49 closed, 55° swept); under S they walk 1.81 to close 0.78. At tick 120, 51 zerglings are
+"approaching" at a median 4.2 units from their target's centre under P1, against 18 at 2.5 under S, where 12 more
+stand "blocked", pressed against the front. Horizon's zerglings travel round the clump towards open arcs on its far
+side while the cleave kills them; `Solver`'s press in at the near side and take the first slot that opens. A second
+prototype (P2: the kept slot stored in the target's frame so a moving target does not invalidate it) changed nothing
+(seed 1: 680 switches alone, 38 with P1, engaged share no better); it is recorded as a negative result and not
+carried. WP14 item 2 traces and fixes this second cause.
+
+**P1 in the harness** (seeds 1–1,000, six families): `corridor`, `deep-queue`, `surround-moving`, `hold-line` and
+`wedge` are byte-identical to H, so the commitment rule does not touch the queue-completion loss (WP15 is a separate
+cause). `enemy-press` moves in 999 scenes: answers 496 → 494, hard failures 665 → 670, completions 229 → 236, but
+`rev_amp` 3,756 → 4,318 (+15 %) and `fo_move_over` 5,955 → 7,591. WP14 must read `enemy-press`'s T1 (M1, M1-hi)
+against S's bound before accepting D-H7a; a rise there is traced, not tolerated.
+
+**P1's other movements** (24 development seeds): misses of record 0 → 3 (`38a` seed 11, `38b` seed 11, `40` seed of
+record), all on bounds that WP9 set to Horizon's own measured range ("tightened to exact post-fix … range",
+Amendment 6 WP9 item 4): 38b's marines win with 9 left against a bound of 8, 38a's zerglings win with 6 left against
+7. Bounds fitted to one build are a test-set fit (owner, 2026-11-20); WP19 restates them from the claim.
+
+#### 11.3.2 B-241 on Horizon (the owner's hint), measured with WP-W2's own instruments
+
+Arms: **CS** = the branch binary with `pipeline: Solver` (proven identical to `main`'s `Solver` by the third review;
+its ramp-W figures below equal WP-W2's base `pb` exactly), **H** = Horizon, and WP-W2's candidate **pc** (`Solver` with
+the held-leg rule and D-A3, from `~/scratch/wall-clearance-w2/cmp/pc/`). Instruments: `wc_legs` (WP-W2's per-leg
+M-5b meter, `~/scratch/wall-clearance-w2/scripts/wc_legs.rs`, built on the Horizon tree with a `solver|horizon`
+argument), `route_trace`'s clearance meter (M-1 to M-4, H-W1 deepest, H-W2 deeper unit-ticks), WP-W2's `legs.py` and
+wall-clearance's `compare.py`. Showcase and showcase_effects, seeds `default` and 1 to 8, 3,000 ticks; crowd scenes
+seeds 1 to 8 (144 scenes). Output: `~/scratch/horizon-fix/out/b241/` (`legs-CS-H.md`, `cmp-CS-H.md`).
+
+| Figure | CS (`Solver`) | **H (Horizon)** | pc (WP-W2 on `Solver`) | WP-W2 target / hard check |
+|---|---:|---:|---:|---|
+| M-5b longest held cutting walk leg, showcases (18 runs) | 122 | **151** | 8 | ≤ 19 |
+| Held legs over 19 ticks, showcases | 27 | **27** | 0 | 0 |
+| M-5b longest held leg, crowd scenes | 110 | **89** | 19 | ≤ 19 |
+| Held legs over 19 ticks, crowd scenes | 367 | **451** | 0 | 0 |
+| M-3 reversals, ramp W channel, nine seeds (`showcase`) | 9 | **9** | 0 | the rhino-13 reversal gone |
+| M-1 / M-4, ramp W channel (`showcase`) | 333 / 235.4 | **504 / 279.1** | 366 / 246.3 | not worse |
+| M-1 / M-2 / M-3 / M-4, whole map (`showcase`) | 3,844 / 10,537 / 259 / 3,309 | **935 / 4,509 / 9 / 492** | 2,784 / 9,454 / 91 / 1,865 | not worse |
+| H-W1 deepest unit-tick | ≤ 2.1 × 10⁻⁶ | **≤ 9.4 × 10⁻¹⁰** | ≤ 5.1 × 10⁻⁶ | ≤ 2.4 × 10⁻⁵ |
+| H-W2 deeper unit-ticks, nine seeds, both scenarios | 2 | **0** | 1 | ≤ base |
+
+**Answer to the owner's hint: no, Horizon does not fix the wall-clearance bug.** Horizon removes most wall contact in
+crowds (whole-map wall ticks −76 %, reversals 259 → 9, the central block 3,268 → 232) and never presses a body into a
+wall (H-W1, H-W2). But B-241 itself, a unit holding a route leg that cuts a wall corner, is unchanged or worse: the
+longest held cutting leg is 151 ticks (122 under `Solver`), 27 legs on the showcases still exceed 19 ticks, the crowd
+scenes have more of them (451 against 367), the ramp-W reversal count stays 9, and ramp W's wall contact rises.
+Horizon's `unwrap_horizon_walk_leg` acts only on a leg's first disc test near walls and never refuses a held leg that a
+crowd pushed off its line. WP-W2's two rules address exactly that and reach the target (8 and 0) on `Solver`. Also
+measured: the `showcase` battle's outcome differs on eight of the nine seeds (player 1 wins six under CS and none
+under H; player 0 wins six under H; time-outs move from three seeds to three others); WP20 reports it with the
+showcase battle's claim, if any.
+
+So the two are complementary: Horizon fixes crowd-on-wall contact, WP-W2 fixes held legs. WP16 carries WP-W2's
+mechanism onto Horizon.
+
+### 11.4 Decision on D-A3 and the held-leg rule
+
+- **D-A3** (WP-W2 Amendment 3: a route starting inside the first corner's rounding circle leaves along its own
+  tangent) is a route-emission rule in `sim_map` (`navmesh/funnel.rs`). It reads no pipeline, has no constant, and is
+  proved on constructed geometry (A3.5). It applies to Horizon unchanged: any re-search that starts in a corner's
+  margin, which Horizon's crowd also produces, otherwise gets the radial first leg. **Port it** (WP16 step 1).
+- **The held-leg rule** (WP-W2 D-2 items 1–2: `probe_permits` instead of `permits_segment` in `route_is_usable`'s
+  first-leg test and in `propose_step`'s refusal) is what moves M-5b. On `Solver` it stopped on own-step zig-zags after
+  re-plans (B-260 on the W2 branch, Q0154 (a)); a diagnosis agent is on that now (`w2-a9-plan` / `w2-diag`). Horizon's
+  `propose_step` already applies `probe_permits` when the route has one leg left, so on Horizon the rule is a
+  narrower change. **Port it as a measured step** (WP16 step 2), after the diagnosis agent reports, with WP-W2's own
+  acceptance (M-5b ≤ 19 per held leg; H-W1, H-W2; the split zig-zag guards of Q0154 (a), now run under Horizon) and
+  stop rule S-H5.
+
+### 11.5 Recommendation on WP-W2 (the orchestrator decides)
+
+**Pause WP-W2 on `Solver` after its diagnosis round reports; do not supersede it yet; port its mechanism to Horizon in
+WP16.**
+- Do not stop the diagnosis agent now (it is running, and its finding about re-plan jitter is needed by WP16 either
+  way).
+- Do not start another `Solver` build round for WP-W2 while Q0159 is open: if Horizon ships, a `Solver`-only fix to
+  route following would be measured and merged for a pipeline that is about to stop being the default.
+- D-A3 is independent of either pipeline. If the orchestrator wants it on `main` sooner, it can be extracted from
+  `e9b35ad1`/`25b3f1cc` (the `funnel.rs` part, its tests and the `contour_route_checksum` re-pin) as its own small
+  package on `main`; WP16 then only re-measures it under Horizon.
+- If the owner answers Q0159 (b) (keep `Solver`), WP-W2 resumes on `Solver` as planned and WP16 step 2 is dropped.
+- WP-W3 (B-242) waits for the same answer; its seed set HE stays reserved to it.
+
+Side finding: the W2 branch's `8e4a6e5e` files bug **B-260**, but `main` now uses numbers up to B-262; WP-W2's records
+must renumber it at its merge (next free on `main`: B-263; this amendment takes B-263 below).
+
+### 11.6 Work packages
+
+Order is binding: WP13 first, so that every later measurement is taken on the merged tree. One building agent at a
+time on `horizon-fix` (charter §4.3); WP17 may run beside WP15 only in a separate worktree, since they touch different
+files. Sizes: XS < ½ day, S ≈ 1 day, M ≈ 2–3 days.
+
+#### WP13 — Merge `main` (`f7394bb2` or newer), schema 70 (M)
+
+**Files:** `crates/sim_core/src/checksum.rs`, `crates/sim_core/src/checksum/encoding.rs`,
+`crates/sim_core/tests/checksum_state_tests.rs`, `crates/sim_core/tests/fixtures/golden_replay.ron`,
+`golden_replay_orders.ron`, `crates/sim_fixtures/tests/fixture_tests.rs` (`DEFAULT_SANDBOX_CHECKSUM`), `DESIGN.md`,
+`docs/plans/README.md`, `crates/sim_core/tests/fixtures/matchup_matrix.ron` (only if a bound must be restated).
+
+1. `git merge origin/main` (never chained with a gate in one command; inspect the conflicts first). A trial merge on
+   2026-11-30 conflicts in **seven** files: the five the review named (`checksum.rs`, `checksum/encoding.rs`, both
+   goldens, `fixture_tests.rs`), plus `DESIGN.md` and `docs/plans/README.md`.
+2. **Schema 70.** `main`'s WP8d took 69 (bounce chains). Horizon's `MovementMemory::side_pref` encoding becomes 70;
+   the schema comment states both additions (69: bounce chains; 70: `side_pref`). `checksum_state_tests.rs` asserts
+   70.
+3. **Semantic checks the textual merge cannot show.** `main` changed the funnel (`B-255`, `B-259`: the one-triangle
+   shortcut is now held to the segment predicate) and `navmesh/search.rs`, the file in which WP10 added the
+   `MAX_BOX_PRECHECK_SPAN` guard in `segment_is_passable`. The implementer reads both diffs together and states in
+   the commit that the guard still only skips the rectangle pre-check (the `segment_clear` test still runs) on every
+   path through the merged function; `wall_contact_tests.rs` and the funnel/arc tests must pass unchanged.
+4. **Goldens re-recorded once on the merged tree**, then verified bit-identical on four builds: native debug, native
+   release, `wasm32-wasip1` debug and release, plus `cargo check -p sim_types -p sim_map -p sim_core --target
+   wasm32-unknown-unknown`. The first differing checkpoint of each golden, old against new, is traced and named in
+   the commit (expected: the first tick at which a `Horizon` movement or a `main` funnel change moves a body; a first
+   difference inside an unrelated system is a stop, S-H1).
+5. **Re-measure on the merged tree** (development seeds, arms S = `main` `Solver`, H = merged branch): the whole
+   matrix (main's funnel WP6 moved routes for every battle), with battles **16b** (main's glaive restatement, made
+   under `Solver`) and **34** called out; both clashes; the harness families. Any battle whose expectation now
+   misses under H is traced and restated from its claim (charter §8), never by widening to the measured range.
+6. `cargo gate package` on the merged tree; the stamp is reported.
+
+**Acceptance:** goldens green on four builds; 16b and 34 hold or are restated with a trace; package gate green.
+
+#### WP14 — Target commitment and the large-target approach (M; the blocker)
+
+**Files:** `crates/sim_core/src/movement/frontier.rs`, `crates/sim_core/src/movement/locomotion.rs`
+(`apply_horizon_frontier`), `crates/sim_core/src/movement/tuning.rs`, `crates/sim_core/tests/horizon_battle_checks_tests.rs`,
+`crates/sim_core/tests/target_selection_tests.rs` (or a new `frontier_commitment_tests.rs`).
+
+**StarCraft II basis.** Liquipedia, *Automatic Targeting* (wikitext read 2026-11-05, quoted in
+`docs/evidence/2026-11-05-sc2-deviation-fixes.md` §4.1): "Once a target is chosen, it will remain the target until it
+ceases being a valid target …, leaves the weapon range or a higher-priority target enters the weapon range"; the
+closest-candidate tie-break applies "only if it lost its previous target". The project's B-9 rule
+(`target_acquisition.rs` module doc, item 3) implements this. Horizon's spill-over (B-192's fix) is a recorded
+deviation that lets an out-of-reach chaser leave a target whose ring is full; SC2 has no explicit rule for it (no
+source here states one). D-H7a narrows the deviation to that case, so that everywhere else the unit behaves as SC2's
+keep-target rule says.
+
+1. **D-H7a — commit while the ring is open.** An `AttackOrigin::Acquired` chaser keeps its current target while the
+   frontier finds an admissible open angle on that target's engagement ring (`EvalKind::Open`). Spill-over candidates
+   are collected and scored only when the current target evaluates to `EvalKind::Standby`.
+   - **D-H7b — spill only to an open ring.** A spill-over candidate replaces the current target only if it is `Open`;
+     a `Standby` candidate never replaces a `Standby` current target (today the two are compared by score, which can
+     move a queued unit between two full rings).
+   - Both are conditions on states the frontier already computes; no constant is added, and
+     `FRONTIER_STICKINESS_BONUS` keeps its present role (choosing among angles and among open spill candidates).
+   - `Explicit` orders are unchanged (S14). Phase 4's B-9 rule and Amendment 1's cooperation are unchanged.
+   - Cost: fewer spill evaluations than today; measured in WP20 (C-0).
+   - Red-first tests: (i) a chaser whose current target has one open angle and whose neighbour enemy scores lower by
+     more than the stickiness keeps its target (red on `3cc363b0`); (ii) a chaser whose target's ring is full spills to
+     an open neighbour (B-192; green before and after); (iii) a chaser between two full rings stands at its current
+     target's standby point and keeps its target (D-H7b; red if today's score comparison switches it).
+2. **Trace and fix the large-target approach (the second cause of §11.3.1).** With D-H7a in, trace battle 27 seed 1
+   and battle 26 seeds 8 and 16 per zergling: the frontier's decision each tick (`Straight`, `Gap` with the chosen
+   angle and its distance from the bearing, `Stand`), the chord-occlusion count, and the open-arc list of the
+   current target. Instrument as unhashed diagnostic output, as WP-W2 Amendment 6 item 1 did. The question to answer
+   is why approaching zerglings walk round the clump instead of taking the nearest slot that opens. Candidate
+   mechanisms to test, in this order, each a stated rule rather than a weight:
+   - (h1) chord occlusion counts *engaged allies standing on the target's ring* as blockers of the near-side chord, so
+     every near slot reads occluded and the far arc wins (the score should count bodies between the unit and the ring,
+     not bodies on it);
+   - (h2) the arc search scores the ring endpoint by straight chord plus half the swept arc, so a far arc behind a clump
+     of other large targets is under-costed (the cost should be the walk round the obstacles the unit must pass, which
+     the frontier already knows as occupied intervals);
+   - (h3) the unit gives up a near slot that opens because its kept slot elsewhere carries the kept-slot bonus.
+   The fix is the located mechanism. If the trace shows that the gap comes from the owner's contact rules themselves
+   (zerglings no longer compress into one another, F-2′ 4 % against `Solver`'s 18 %, so fewer fit at the front),
+   that part is not a bug: it is recorded with its figures as a consequence of Q0155/Q0152's rules and the guard bar
+   below is restated by the orchestrator in a short amendment, never by the implementer.
+3. **Battle 26 seeds 8 and 16, battle 36a seed 21.** Traced after items 1–2; each ends as fixed, or as a recorded
+   close-battle result (charter §8: a close battle whose winner flips because of better movement is restated, not a
+   bug).
+
+**Acceptance (development seeds; registered now, before any build):**
+- battle 27, zerglings: switches per run not above `Solver`'s 95 % upper bound; engaged share and strikes per 1,000
+  unit-ticks not below `Solver`'s 95 % lower bound (today 0.213 and 19.7), unless item 2 records the contact-rule
+  residual as above;
+- battle 26, zerglings: engaged share and strikes not below `Solver`'s lower bound (0.304, 25.7), and 24 of 24 wins
+  (the Q0149/Q0152 claim), or each loss traced and restated with the owner if it is the claim that is wrong;
+- battle 28: 24 of 24 zergling wins (B-192 stays fixed); battle 29 unchanged in winner;
+- no other matrix battle's zergling or zealot target switches above twice `Solver`'s per run without a trace;
+- every Stage A check of Amendment 6 still holds (T1 everywhere, H-S1 = 0, H-S2 = 0, H-S3, F-1′/F-2′, `deep-queue`
+  answers, battles 31 and 38a/38b).
+
+#### WP15 — Queue completion in single-file queues (M; fix or recorded decision)
+
+**Files:** `crates/sim_core/src/movement/frontier.rs` (`standby_target_eval`, `compute_open_engagement_arcs`),
+`tuning.rs`, `crates/sim_core/tests/horizon_battle_checks_tests.rs`.
+
+**Located cause (review §3.3, confirmed by reading the code).** `standby_target_eval` returns `stand_now: true`
+whenever the target's ring has no admissible open angle, and `apply_horizon_frontier` then zeroes the velocity: the unit
+stands **where it is**, however far from weapon range. For a ranged attacker the engagement region is the whole band
+inside weapon range, not the ring at its outer edge; in a one-cell corridor the ring's only open arc is taken by the
+first attacker, so every attacker behind it stands, although the next several could step forward and fire over the
+first (corridor ranges 4–6 against body diameters near 1). `Solver`'s ring aim lets them walk on until they are in
+range. PRE's `stand_now: true` and `3cc363b0`'s are identical, so this is not a merge regression; `469b4443`'s attempt
+(`touching_standing_blocker_ahead`) failed because it let rear ranks walk full speed into the rank ahead, which
+contact then pushed back (T1 zig-zag).
+
+**Rule (D-H7c): a full ring stops a ranged unit only where it would touch the unit ahead.** When a ranged chaser's
+target ring is full and the unit is outside weapon range, it keeps walking its own approach line toward the target,
+with its step limited to the free distance to the nearest body ahead on that line (the gap minus contact slack), and
+stands once that gap is zero or once it is inside weapon range. This is car-following, not pushing: the proposal never
+enters the body ahead, so contact has nothing to push back, which is what broke `469b4443`. Melee units keep today's
+stand (their engagement region is the ring).
+
+**Acceptance:** `corridor` attackers in their slot ≥ `Solver`'s 95 % lower bound (S 1,636 of 1,803 on seeds 1–1,000),
+`deep-queue` likewise (S 3,525 of 3,809); `corridor` and `deep-queue` T1 (M1, M1-hi) stay 0.00 / 0.00; `deep-queue`
+`fo_move_max` and known answers not worse than `3cc363b0`; every other family not worse.
+
+**Fallback (stop rule S-H4).** If D-H7c cannot meet T1 and completion together, the package stops, `3cc363b0`'s stand is
+kept, and the completion loss is recorded in `DESIGN.md` §4 as bug **B-263** ("Horizon: ranged attackers queued
+behind a full engagement ring stand out of range in single-file queues", with the figures) with an owner question
+drafted for the orchestrator. Charter §8 counts "units stalling instead of engaging reachable targets" as a bug, so it
+is never recorded as a deviation without the owner.
+
+#### WP16 — B-241 on Horizon: port D-A3, then the held-leg rule (S + M)
+
+**Files:** step 1: `crates/sim_map/src/navmesh/funnel.rs`, `crates/sim_map/tests/funnel_tests.rs`, the route-checksum
+pins (`contour_route_checksum`, `PATH_GOLDEN`); step 2: `crates/sim_core/src/movement/locomotion.rs`
+(`route_is_usable`, `propose_step`), `crates/sim_core/tests/route_following_tests.rs`,
+`crates/sim_core/tests/solver_pipeline_tests.rs`, `collision_and_immobility_tests.rs`.
+
+1. **D-A3, as specified in `2026-12-03-movement-work-on-solver` Amendment 3 (§A3.3) on branch `wall-clearance-w2`**,
+   re-applied (not cherry-picked: `main`'s funnel WP6 moved the code) with its four red-first tests (A3.5), the
+   departure flag of Amendment 6 item 1 if WP-W2's split guards are used, and the route pins re-recorded. Its
+   acceptance is WP-W2's A3.5/A3.6 rows. If the orchestrator lands D-A3 on `main` first (§11.5), this step is only the
+   re-measurement.
+2. **The held-leg rule** (WP-W2 D-2 items 1–2), only after the WP-W2 diagnosis agent reports, and incorporating its
+   finding if it names a cause in route following rather than in `Solver`'s steering.
+   **Acceptance (WP-W2's, read under Horizon):** M-5b no held cutting walk leg longer than 19 ticks on the nine
+   showcase seeds of both scenarios and the crowd scenes 1–8; the rhino-13 ramp-W reversal gone; H-W1 ≤ 2.4 × 10⁻⁵;
+   H-W2 ≤ base (base = Horizon at the end of WP15); the two split zig-zag guards under Q0154 (a) green for the
+   acted-on set (run under Horizon); the 1,000-scene T1 not worse; whole-map M-1 to M-4 not worse beyond noise.
+3. **Stop rule S-H5.** If step 2 fails a hard check, it is reverted, the step-1 result stands, and B-241 stays open on
+   Horizon with WP16's figures. It does not block WP20 (B-241 was open before this amendment).
+
+#### WP17 — Charter remnants (S)
+
+**Files:** `solver/horizon_primitives.rs`, `solver/horizon_pass.rs`, `frontier.rs`, `horizon.rs`, `locomotion.rs`,
+`tuning.rs`, `tests/collision_and_immobility_tests.rs`, `DESIGN.md` §4 (assist deviation).
+
+1. **Errors (§1.1, C12).** `place_committed`: the `let Ok(step) = walk.step() else { … continue }` and the
+   `walk.step().ok() != Some(step)` comparison both report through `MovementInvariant::Arithmetic { operation:
+   "horizon committed walk", .. }` (WP11 item 1 named it). `record_initial_enemy_holds`: `if let Ok(taken) =
+   checked_vec_sub(..)` becomes a propagated error (`"horizon enemy hold record"`). A unit test per site injects an
+   unrepresentable step and asserts the diagnostic.
+2. **Inline tuned numbers → `tuning.rs`, each documented by mechanism.** `horizon_pass.rs`: the Jacobi damping
+   `(95 * c).max(100)` and `125`; `mover_top_speed / 10` and `ONE / 64` in the lateral parting; `* 4 / 5` of
+   `moving_overlap_permille`; the `ONE / 8` top-speed default; the `/ 64` excess step. `frontier.rs`
+   `spillover_dist_cap`: `(s + 1/4) · 5/3 + r_eng + 5` — derive it from the score's lower bound
+   (`FRONTIER_DIRECT_DIST_WEIGHT` = 3/5 is the 5/3; the `1/4` and `5` must be named as what they bound) and the
+   leash's `+ 3`. Exact arithmetic must not change (worlds byte-identical; asserted by the goldens).
+3. **WP9 lone-idle values.** The built values differ from Amendment 6: radius plan 3/4 of r, built 1; half-angle plan
+   30°, built 70° (`12_743`); shell plan 1.5, built 2. This amendment **adopts the built values** (they are what
+   Stage A measured; changing them now would move worlds for no defect) and records the difference here. The
+   no-op ratio `HORIZON_IDLE_PART_RADIUS_NUM / _DEN` (1/1) is deleted.
+4. **Constants documented by mechanism, not battle.** Every `tuning.rs` doc that names a battle as its reason
+   (`HORIZON_CONCAVE_FOCUS_SPAN` "Battle 31", `HORIZON_ASSIST_CLEAR_MARGIN` "deep-queue, 40", the `WP9`
+   firing-line pair, and any other) is rewritten to say what geometric situation the value separates and why that
+   value; the battle may follow as an example. Owner rule 2026-11-20 (no test-set fitting).
+5. **`engaged_ally_assist_goal`.** An unengaged attack-moving unit walks to a nearby engaged ally's target when the
+   allies' targets lie within 3.25 units: an assist response beyond its own scan range. No StarCraft II rule found by
+   this project says an attack-moving unit does this (5.0.14's alert is for idle units hit nearby, which
+   `alert_idle_allies` already models). So: either remove it (first, measure whether D-H7a/WP14 makes it unnecessary
+   for battle 31 and S01), or keep it as a **recorded deviation that allows more** (charter §8), listed in `DESIGN.md`
+   §4's deviation notes with its trigger and figures. The orchestrator records which in a short note before WP20.
+6. **The three new `#[expect(clippy::too_many_arguments)]`** (`horizon.rs` twice, `locomotion.rs` once on
+   `engaged_ally_assist_goal`) are replaced by small parameter structs (the split-borrow reason is met by passing
+   `&SimMap`, `&mut Pathfinder` and a borrowed `MovementTables` view). The other four pre-existing ones in Horizon
+   modules are reported in the commit; replacing them is optional.
+7. **Test doc/assert mismatch.** `test_higher_priority_melee_slides_around_engaged_ranged_ally`: its doc says axial
+   drift `< 0.25`, it asserts `<= r_melee`. Assert what the doc promises if it holds on every tick; otherwise correct
+   the doc to the asserted bound and state why `r_melee` is the right one.
+
+**Acceptance:** worlds byte-identical to the tree before WP17 except where item 5 removes the assist (then that
+change is measured like WP14); clippy, C3, C10–C14 green.
+
+#### WP18 — Guards (S)
+
+**File:** `crates/sim_core/tests/horizon_battle_checks_tests.rs`.
+1. **Zergling engagement against `Solver`**, battles 26 and 27, the 24 development seeds: engaged share and strikes per
+   1,000 unit-ticks of the zerglings under Horizon not below `Solver`'s per-seed mean minus its 95 % bootstrap
+   half-width, computed in the test from both pipelines' runs (so a later change to `Solver` cannot silently move
+   the bar). Target switches per run of the zerglings in 27 not above `Solver`'s upper bound. If WP14 item 2 records a
+   contact-rule residual, the bound is the orchestrator's restated one.
+2. **The general time-out guard** (WP11 item 4c, still unwritten): on the 24 development seeds, no matrix battle times
+   out under Horizon on a seed where `Solver` resolves it. Battle 33's seed-18 photo finish, if it persists, is the
+   only allowed exception, named in the test with its trace (`out/trace-H-33_24_marines_vs_12_zealots-18.log` in the
+   third review: both sides engaged at tick 500).
+3. Unit-level guards from WP14's red-first tests stay in `frontier.rs`'s test module.
+Runtime: both guards replay 2 × 48 runs; if that exceeds the gate's budget for its tier, they are placed in the
+`full` tier of `crates/gate/suites.ron`, never `#[ignore]`d.
+
+#### WP19 — Records (XS)
+
+- `matchup_matrix.ron`: battle 28's comment says "B-192 fixed"; B-193 stays open (it said both). Battles 38a/38b and
+  any bound WP9 set to a measured range are restated from their claims. Battle 31's split (`Solver` 20/4, Horizon
+  15/9 on `3cc363b0`): restated as a close-battle shift from movement (charter §8, owner rule 2026-11-24), with the
+  final figure from WP20.
+- `DESIGN.md` §4: B-241 with §11.3.2's figures and WP16's outcome; B-263 if WP15 falls back; the assist deviation if
+  kept; battle 26 seed 16 / 36a seed 21 as WP14 traced them.
+- Evidence `docs/evidence/2026-11-28-unified-crowd-horizon.md`: a section for Amendment 7 (churn traces, P1/P2,
+  B-241 table, WP13–WP16 results, the seed sets of §11.7 and their single runs).
+- Q0153's resolution gains a line: "Reopened in effect by the owner's request of 2026-11-30; see plan Amendment 7".
+- `docs/plans/README.md`: the plan row stays `Active` and names Amendment 7.
+
+#### WP20 — Verification and review (M)
+
+1. **Stage A (development):** Amendment 6's Stage A list in full (harness 1–1,000 with `--permute 7`, matrix 24 seeds,
+   clashes 5 seeds, C-0 callgrind on all 11 rows ≥ 55 projected, CS = S identity) plus WP14–WP16's acceptance and
+   WP18's guards. Stage B and C do not start until every Stage A item passes.
+2. **Stage B (acceptance) and Stage C (held-out)** on the sets of §11.7, each run once, arms S and H; no tuning from
+   them. A contradiction of a development direction in either is a stop (S-H6).
+3. Goldens on four builds; `cargo gate package` on the final tree (merged with the newest `main` again if `main` moved;
+   a schema bump by `main` after WP13 takes the next number).
+4. A fourth review by an agent that did not build any package, re-running the third review's table and this
+   amendment's acceptance rows.
+
+### 11.7 Fresh seed sets (registered now, before any build)
+
+Checked unused with `git grep` over `docs/` on `main` `f7394bb2`, `wall-clearance-w2` `8e4a6e5e`, `w2-a9-plan`, and
+`origin/unified-crowd-horizon` `3cc363b0` (Amendment 8 of the movement-on-solver plan: the open branches are checked
+too). Matrix seeds are the tool's non-record seeds by ordinal; `--seed n` plays the (n − 3)th, as Amendment 6's
+`--seed 96` = 93rd shows.
+
+| Set | Harness (13 families + mirror) | Matrix (every battle) | Clashes (`pulse_bot`, `razor_mantis`) | Showcases (both scenarios), crowd scenes (WP16) |
+|---|---|---|---|---|
+| **HZ-A** (acceptance, Stage B) | 600,001–601,000 | 189th–212th (`--seed 192` … `--seed 215`) | 301–305 | showcases 1,073–1,096; crowd 1,121–1,128 |
+| **HZ-H** (held-out, Stage C) | 9,400,001–9,401,000 | 213th–236th (`--seed 216` … `--seed 239`) | 401–405 | showcases 1,097–1,120; crowd 1,129–1,136 |
+
+- **Never played by this branch again:** Amendment 6's Stage B/C sets (400,001–401,000; 9,300,001–9,301,000; matrix
+  93rd–140th; clashes 101–105 and 201–205), HA to HE, the Gated and collision-classes sets, and 500,001–500,016.
+- **Owed to WP-W2/WP-W3:** Horizon's Stage B and C played HB's matrix column (already withdrawn and replaced by HE,
+  movement-on-solver Amendment 8) and **HC's matrix column** (117th–140th, `--seed 120..143`), which WP-W2 still holds
+  as its held-out set. WP-W2 has not read Horizon's tables; if WP-W2 resumes on `Solver` (Q0159 (b)), the orchestrator
+  decides whether HC's matrix column is replaced as HB's was. Recorded here so it is not missed.
+- **Development** stays as Amendment 6's Stage A. Only development seeds may be used for design and tracing.
+
+### 11.8 Owner question to file (Q0159, drafted; the orchestrator files it on `main`)
+
+> **Q0159: When the fixed Horizon passes its review, does it replace `Solver` as the shipped movement?**
+> - Blocking: no. Default until answered: **(a)**.
+> - (a) Yes: Horizon merges as the shipped pipeline, `Solver` stays selectable in the catalog; WP-W2's route rules
+>   are carried onto Horizon (plan `2026-11-28-unified-crowd-horizon` Amendment 7, WP16), and WP-W2/WP-W3 on `Solver`
+>   pause.
+> - (b) No: Horizon merges latent (`pipeline: Solver` stays shipped), and WP-W2/WP-W3 resume on `Solver`.
+> - (c) Something else.
+> - Background: §11.3's figures; Horizon clears most crowd-contact rules `Solver` fails (H-S2 0, H-S3 −88 %, friend
+>   overlap a tenth), costs 0.45–3.3× `Solver`'s instructions per tick (all rows ≥ 55 projected), and does not by itself
+>   fix B-241.
+
+### 11.9 Stop rules (fixed in advance)
+
+- **S-H1.** A golden's first difference after WP13 lies in a system neither `main` nor Horizon changed: stop and trace.
+- **S-H2.** WP14's D-H7a/b breaks B-192 (battle 28 below 24 of 24 on development seeds) or a T1 figure: stop; no
+  weight is retuned to compensate. One amendment by the orchestrator is allowed.
+- **S-H3.** WP14 item 2 finds no mechanism (the trace explains less than half of the engaged-share gap): stop with the
+  traces; the orchestrator decides between a restated bar (with the owner if a claim changes) and a further package.
+- **S-H4.** WP15's fallback, above.
+- **S-H5.** WP16 step 2 fails a hard check: revert step 2 only.
+- **S-H6.** Stage B or C contradicts a development direction: stop before merging; report.
+- **S-H7.** Any change to `Solver`'s behaviour (CS ≠ S): stop; Horizon work must leave `Solver` byte-identical. (amended by §15.1 item 3: D-A3 excepted in the harness)
+
+### 11.10 Risks
+
+| Risk | Mitigation |
+|---|---|
+| The large-target approach gap (§11.3.1, second cause) is the contact rules' own consequence and cannot reach `Solver`'s engaged share | WP14 item 2 separates it by trace; S-H3; the bar is restated by the orchestrator, not the implementer |
+| `main` keeps moving (77 commits since `d828222e`) and another schema bump lands | WP13 first; WP20 re-merges and takes the next number |
+| D-H7c reintroduces corridor zig-zags | car-following never proposes into a body; S-H4 fallback |
+| Porting the held-leg rule brings WP-W2's re-plan jitter to Horizon | it waits for the diagnosis agent; S-H5 |
+| Fitted bounds (38a/38b) hide real movement changes | restated from claims in WP19 |
+
+### 11.11 Out of scope (recorded, charter §8)
+
+- New crowd-contact mechanisms; the owner's contact rules (Q0152, Q0155) stand as they are.
+- B-193 (enemy pushes) beyond Amendment 6's reduction; it stays open.
+- `Solver` itself (S-H7).
+- The showcase battle's winner flip under Horizon is reported in WP20, not fixed, unless a claim on it exists.
+
+### 11.12 As built: `WP13` and `WP14` (2026-11-30, implementation agent)
+
+Branch `horizon-fix`. Development seeds only (the matrix's 24, harness 1–1,000, clashes 1–4); HZ-A and HZ-H not
+touched. Scratch: `~/scratch/horizon-fix/wp13m/` (binaries, assets per arm, `measure.sh`, `battles.sh`,
+`acc14.py`), `~/scratch/horizon-fix/wp14/` (traces, `scripts/why.py`, `shadow.py`, `nearest.py`, `capacity.py`,
+`causes.py`, and the scratch instrumentation and prototypes as one diff, `trace-instrumentation-and-protos.diff`).
+Numbers: B-263, B-264, Q0159 and Q0160 were taken by other work meanwhile (next free B-265, Q0161); this package
+files none.
+
+#### `WP13` — merge of `main` `f7394bb2`, schema 70 (`4fd2af25`)
+
+- **Conflicts (seven files, as the trial merge said).** `checksum.rs`/`encoding.rs`: `main`'s `WP8d` keeps 69 (bounce
+  chains), `side_pref` is 70; `the_schema_is_70` replaces both `the_schema_is_69`; `main`'s bounce-chain test kept;
+  every test header byte 69 → 70. Goldens and `fixture_tests.rs`: both sides' records kept, the branch's orders script
+  kept, lists re-recorded once. `DESIGN.md`: B-192 takes the branch's row (`main`'s was unchanged since the merge
+  base), B-193 the branch's row with `main`'s move of Q0155 to `closed/`. `docs/plans/README.md`: both new rows. This
+  plan's links to Q0149, Q0155, Q0156 point at `closed/`.
+- **Item 3 (semantic check).** `main`'s B-255/B-259 diff to `navmesh/search.rs` touches TA*'s goal acceptance and
+  `route`'s one-triangle shortcut only; `segment_is_passable`, `segment_clear` and `contact_free_box` are untouched,
+  so on every path `MAX_BOX_PRECHECK_SPAN` only skips the `contact_free_box` early `true` and `segment_clear` runs
+  whenever the pre-check is skipped or fails.
+- **Item 4 (goldens).** With the schema left at 69 and `main`'s two new fields unhashed, the merged tree reproduces
+  both fixtures' Amendment 6 lists and the sandbox checksum exactly: the first difference of each golden is
+  checkpoint 1, by the encoding alone, and neither `main`'s funnel changes nor its bounce chains move a body under
+  Horizon (S-H1 not hit). New lists proved on the four builds; `wasm32-unknown-unknown` check green.
+
+#### `WP14` — target commitment and the large-target approach (`f4aad770`)
+
+- **D-H7a, D-H7b** as specified (`commits_to_current_target`, `spill_candidate_replaces` in `frontier.rs`); no
+  constant added; `spillover_dist_cap` deleted, since it bounded candidates only for an open current target, which
+  now always commits (WP17 item 2's derivation of it is moot). Red-first test (i) is red under `3cc363b0`'s rule
+  (verified); (ii) is the existing four-enemy spill-over test; (iii) is a unit test of D-H7b. Test (iii) could not be
+  red on `3cc363b0`: `finish_frontier_aim` already returned the current target for any `Standby` winner.
+- **Item 2: the located mechanism is not h1–h3.** Traced per zergling on battle 27 seed 1 under D-H7a (frontier
+  decision, every candidate's score terms, the bearing's shadow sources). Of 8,252 decisions, 48 % aim within 20° of
+  the bearing; 36 % take a far arc because the bearing itself is shadowed and no nearer angle is open; h1 (chord
+  occlusion by bodies on the ring), h2 and h3 (kept slot) together decide under 16 %. The shadow is another
+  ultralisk in 19–25 % of decisions, and then the chaser's target is never the nearest enemy (100 %). The cause is
+  Amendment 1's cooperation in `target_acquisition.rs`: any out-of-reach automatic chase holding a frontier slot kept
+  its target, which suppressed the B-9 rule's re-pick for a target out of reach. Ultralisks therefore kept chasing far
+  zerglings (ultralisk travel over ticks 100–200: 45.2 world units against `Solver`'s 26.2), so the zerglings chasing
+  them could not close, while chasers committed to rear ultralisks walked round the clump. Ultralisk 105, for
+  example, had 20–32 chasers and none engaged, with 187–272° of its ring open, while it walked after zergling 33,
+  5–6 units away. Prototypes (scratch): removing the cooperation raises battle 27's strikes from 216 to 344–375 on
+  seeds 1, 8 and 16 but multiplies switches (28: about 2,200). Re-picking the nearest open ring inside the frontier
+  instead is worse (101 strikes).
+- **D-H7e (built, `f4aad770` then `d4ad0a14`): Phase 4 never swaps an out-of-reach Horizon chase straight back to
+  the target it left, and otherwise re-picks by the B-9 key.** `MovementMemory::left_target` (hashed; schema 70 beside
+  `side_pref`, both new on this branch) is the enemy the chase last left for its present target. The frontier writes
+  it on a spill, and Phase 4 on a re-pick under the horizon pipeline only (`engage_remembering`). Amendment 1's
+  cooperation shrinks to that one case. It is what stops the frontier and Phase 4 undoing each other on a spill
+  (B-192), and it adds no constant. Every other out-of-reach automatic chase re-picks as the B-9 rule says.
+  - The first build (`f4aad770`) remembered spills only (`spilled_from`). The development matrix then showed a new
+    time-out: battle 15 seed 15, the plated ultralisk against eight marines, killed nothing in 300 ticks. Its
+    out-of-reach re-pick swapped 8 → 9 → 8 every tick. The frontier aims at ring points off the bearing, so the hull
+    faces the aim point and `LeastTurning` flips; every re-pick restarts the chase, and the turn-before-move hull
+    never sets off. `left_target` closes it (battle 15: 0 time-outs of 24, as under `Solver`).
+  - Variants measured and not carried (development seeds, battle traces): deferring for any spilled chase (`E2`) cut
+    switches in 28/29 by a quarter or more but lowered battle 27's engaged share to 0.144; re-picking only for a
+    strictly closer enemy fixed battle 15 but kept only 0.121 of battle 27's engaged share.
+  - Test: `an_unspilled_out_of_reach_chase_takes_the_enemy_that_comes_closer` (red without the rule, verified; it
+    also asserts the re-pick remembers the target it left).
+- **Goldens.** With `left_target` unhashed, `golden_replay_orders` reproduces `WP13`'s list at every checkpoint, and
+  `golden_replay` reproduces checkpoints 1–3. The first behavioural difference is tick 194: entity 18 (`blue_armor`),
+  chasing `red_psi` 22 (5.84 away, ring open), keeps it under D-H7a where `WP13` spilled it to 23 (6.95 away) by
+  score. Proved on the four builds.
+- **Item 3.** Battle 26 seed 16 now wins (and seed 8, which D-H7a alone lost, too): 24 of 24. Battle 36a seed 21
+  resolves as a zealot win with 2 of blue's units left against the bound's 3 to 5 (`Solver`: 4). That is a close-battle result
+  for WP19's records (charter §8), not a broken behaviour.
+- **Acceptance (24 development seeds; evidence §10.3).**
+
+  | Row | Bar | `WP14` (H14e) | Verdict |
+  |---|---|---|---|
+  | 27 switches per run | ≤ S upper 110.8 | 190.5 [175.8–205.4] (H13 872.0; D-H7a alone 61.3) | **not met** |
+  | 27 engaged / strikes | ≥ S lower 0.215 / 20.1 | 0.177 / 17.6 (H13 0.073 / 7.6; D-H7a alone 0.108 / 11.1) | **not met**; 61 % of D-H7a's gap closed |
+  | 26 engaged / strikes, wins | ≥ 0.306 / 25.8; 24 of 24 | 0.332 / 28.1; 24 of 24 | met |
+  | 28 wins (B-192) | 24 of 24 | 24 of 24 | met (S-H2 not hit) |
+  | 29 winner | unchanged | 24 of 24 | met |
+  | Other battles' zergling/zealot switches | ≤ 2× S or traced | 28, 29, 33, 36a/b, 38a/b, 32 above; all traced (spill-over and the re-picks after it; evidence §10.3), every one lower than H13 | traced |
+  | Stage A: T1 | S's 95 % upper bound | holds in every family, 26–29 and both clashes (`enemy-press` 0.26 / 0.07, as H13) | met |
+  | Stage A: H-S1 / H-S2 / H-S3 (matrix) | 0 / 0 / not above S | 432 (= S and H13) / 0 / 62.30 in 133 runs (H13 55.21; S 454.04) | met |
+  | Matrix misses | — | 0 of record; 5 over all seeds (16b ×2 as `main` restated, 36a seed 21, 40 seeds 7 and 13) | — |
+
+- **Stage A, rest (evidence §10.4).** Harness byte-identical to H13 except `enemy-press` (answers 496 → 512,
+  completions 229 → 259) and `mirror`; `deep-queue` answers (501) and `corridor` completion unchanged; clashes
+  H-S2 0, H-S3 `razor_mantis` 2.45 per run (H13 2.40). Battles 31 (16/8/0) and 38a/38b hold as before; 33 is 15/8/1
+  (H13 10/13/1).
+- **Stop rules.** S-H1 not hit (goldens' first differences are the encoding and D-H7a). S-H2 not hit (B-192 holds;
+  T1 holds). S-H3 not hit: the located mechanism explains 61 % of the engaged-share gap that remained after D-H7a
+  (0.108 → 0.177 of S's 0.223). S-H7 not hit (CS = S on all 1,464 runs and both clashes after `WP13` and after `WP14`).
+- **For the orchestrator.**
+  - Battle 27's residual (0.177 against 0.215) is not located. The ultralisks still travel 46.5 world units over
+    ticks 100–200 (S 26.2). Moving ultralisks chase targets 2.5–6 units away while a zergling stands 1.4–1.5 from
+    their centre. They do so without any Horizon deferral (7 ultralisk spills after tick 100): Phase 4's own key
+    (`LeastTurning`) chooses those targets. `Solver`'s zerglings also press "blocked" against the front (19 % of
+    zergling ticks against 2 %), which the owner's contact rules forbid; part of the gap may be that consequence
+    (item 2's contact-rule clause). The bar is the orchestrator's to restate.
+  - Battle 27's switches (190.5) exceed the bar because of the spill-over (B-192) and the B-9 re-picks that follow
+    it. `Solver` spills nothing. The switch structure is otherwise like `Solver`'s (seed 1 under the spill-only prototype: A→B→A 35 against 38; median gap between a unit's switches 74 ticks against 87).
+  - Time-outs where `Solver` resolves (WP18's guard): the same 18 runs as before `WP14` (21 ×10, 38b ×7, 33 seed 1
+    instead of seed 18).
+
+### 11.13 Amendment 7 — orchestrator note on WP14 (2026-11-30)
+
+Recorded by the implementation agent from the orchestrator's decision. The decisions are quoted verbatim; the
+details below them are the implementation agent's.
+
+> Orchestrator decision on WP14 (Q0159 was answered (a) by the owner: the fixed Horizon will ship, Solver stays
+> selectable). D-H7e is accepted as built (mechanism, traced, fixes the battle 15 time-out) — record it as a
+> deviation from D-H7a's "cooperation unchanged" text. Battle 27's two unmet rows are restated per S-H3 / item 2,
+> not tuned:
+> (1) Engaged share / strikes: Solver's bound is not a valid bar where Solver reaches it partly by zerglings pressing
+> "blocked" into the front rank (19 % of zergling ticks vs Horizon 2 %), which the owner's contact rules forbid. New
+> bar: Horizon battle 27 zergling engaged share and strikes per 1,000 unit-ticks must not fall below H14e's
+> development figures (0.177 / 17.6) in any later package — a no-regression guard — and the residual is recorded in
+> the evidence as "located in part (owner contact rules), rest unlocated" with B-265 filed open for the unlocated
+> part (ultralisks' LeastTurning far-target picks).
+> (2) Switches: the remaining excess over Solver is traced to B-192's full-ring spill-over (Solver has none). New
+> bar: per-battle zergling switches must not exceed H14e's figures (battle 27: 190.5 per run) in later packages,
+> and every switch to a non-nearest enemy must be a full-ring spill or a B-9 re-pick (a WP18 guard that classifies
+> switches). Record as a sanctioned consequence of B-192's deviation in the evidence.
+
+- **D-H7e is a deviation from D-H7a's text.** D-H7a said "Phase 4's B-9 rule and Amendment 1's cooperation are
+  unchanged". As built, the cooperation is narrowed to one case (§11.12): Phase 4 never swaps an out-of-reach
+  Horizon chase straight back to `MovementMemory::left_target`.
+- **The restated bars** are WP18's guards. Battle 27's engaged share and strikes are floored at 0.177 and 17.6.
+  Zergling switches per run are capped at H14e's figures (26: 126.7; 27: 190.5; 28: 1,012.5; 29: 1,220.2). A
+  classifier checks that every switch to a non-nearest enemy is a full-ring spill or a B-9 re-pick.
+- **B-265** (`DESIGN.md` §4) is the unlocated part of battle 27's residual.
+
+### 11.14 As built: `WP15` to `WP19` (2026-11-30, implementation agent)
+
+#### `WP15` — queue completion: stopped under S-H4
+
+- **D-H7c built and measured, then reverted** (diff kept as `~/scratch/horizon-fix/wp15-dh7c-reverted.diff`). The
+  build added `FrontierAim::Queue`: a ranged chaser whose target's ring is full steps along its approach line no
+  further than where its disc would touch the next body ahead, less a 2⁻²⁰ slack. The step was taken as an exact
+  snap under the disc probe and the hull gate.
+- **Harness seeds 1–1,000:**
+
+  | Family | Arm | Attackers in their slot | Stuck-with-room unit-ticks | Give-ups | T1 (M1 / M1-hi) |
+  |---|---|---|---|---|---|
+  | `corridor` | S | 1,636 | 2,502 | 20 | 0.00 / 0.00 (upper 0.00) |
+  | `corridor` | WP14 | 1,366 | 921,696 | 90 | 0.00 / 0.00 |
+  | `corridor` | D-H7c | 1,437 | 505,593 | 90 | **> 0** (2 reversals in 2 scenes) |
+  | `deep-queue` | S | 3,525 | 21,968 | 142 | 68.83 / 1.66 |
+  | `deep-queue` | WP14 | 3,290 | 1,373,316 | 167 | 0.02 / 0.00 |
+  | `deep-queue` | D-H7c | 3,291 | 1,360,360 | 150 | 0.02 / 0.01 |
+
+- **Verdict.** Neither completion bar is met, and `corridor`'s T1 fails, so S-H4 applies: `3cc363b0`'s stand is kept
+  and the loss is recorded as **B-266** (the amendment's B-263 was taken). `deep-queue`'s stuck-with-room ticks barely
+  move, so most stalled units there do not stand through the full-ring path the review located. The rest of the cause
+  is not located, and finding it would be a new mechanism, beyond this package.
+- **Owner question, drafted for the orchestrator (Q0161, the next free number):**
+  > **Q0161: Under the shipped Horizon, ranged units in single-file queues stall out of range (B-266). Accept it
+  > until a separate package locates the cause, or hold Horizon's shipping for it?**
+  > - Blocking: no. Default until answered: **(a)**.
+  > - (a) Ship with B-266 open; a later package traces the stalls that are not full-ring stands.
+  > - (b) Hold the switch of the shipped pipeline until `corridor` and `deep-queue` reach `Solver`'s completion.
+  > - (c) Something else.
+  > - Background: `corridor` 1,366 / `Solver` 1,636 of 1,803; `deep-queue` 3,290 / 3,525 of 3,809 (seeds 1–1,000);
+  >   charter §8 counts units stalling instead of engaging reachable targets as a bug, so it is not a deviation
+  >   without the owner.
+
+#### `WP16` step 1 — D-A3 on Horizon (`f5cc04fd`)
+
+- **Port.** D-A3 is re-applied from `wall-clearance-w2`, not cherry-picked: `e9b35ad1`'s `depart_from_inside` in
+  `funnel.rs`, and the `sim_map` part of `25b3f1cc`, the derived and unhashed `departed` flag on
+  `FunnelRoute`/`MeshRoute`/`PathResult`. WP-W2's `sim_core` route events, used only by its held-leg guards, are left
+  out.
+- **Tests (A3.5).** The tests are W2's final ones (`9cb69271`). Two of the three funnel tests failed on the merged
+  funnel without the rule; the movement test passes either way, as on W2. `contour_route_checksum` re-pinned to
+  W2's value: the same six of 803 routes move.
+- **Goldens.** `golden_replay` first differs at tick 175 (`red_psi` 21–25) and the orders fixture at tick 331
+  (units 9–13 under their `Move`), each a departure D-A3 changed. Four builds green.
+- **A3.6 rows read under Horizon (development seeds).**
+  - Matrix (1,464 runs) and both clashes byte-identical to `WP14`.
+  - Harness: `gap` completions 14,441 → 14,437 (give-ups 3 → 7), `corner` unchanged in completion, `lanes`
+    29,463 → 29,465 (answers 995 → 997); every other family byte-identical.
+  - T1 holds everywhere.
+  - `MeshSearch` fallback counters were not instrumented here (reported, not measured).
+- **Step 2 (the held-leg rule) is not built**, per the orchestrator: its diagnosis is plan
+  `2026-12-03-movement-work-on-solver` Amendment 9 (B-263 being fixed as WP-K on `main`, B-264, Q0160). B-241 stays
+  open under Horizon (`DESIGN.md` §4 records §11.3.2's figures).
+
+#### `WP17` — charter remnants (`1614b05d`)
+
+Items 1–4, 6 and 7 are as specified, with worlds byte-identical (goldens unchanged).
+- **Item 1.** One unit test per reachable error site. The comparison site's error cannot occur once the first site
+  passed, and it is reported the same way.
+- **Item 2.** `spillover_dist_cap` was already deleted in `WP14`; the frontier's `+ 4` scan margin and `+ 3` leash
+  slack became `FRONTIER_SPILL_SCAN_MARGIN` and `FRONTIER_SPILL_LEASH_SLACK`.
+- **Item 3.** The built values are adopted and the 1/1 ratio is deleted.
+- **Item 5 (assist): kept, as a recorded deviation that allows more** (`DESIGN.md` §4 note). Measured with a
+  scratch switch: without the assist, `ranged_army_blooms_into_concave_without_shoving_front_firing_rank` (S03) and
+  `mixed_melee_behind_ranged_wraps_into_engagement` (S09) fail, and battle 31 becomes 18/6 with a mean end at tick
+  681 (568 and 16/8 with it).
+- **Item 7.** The documented `< 0.25` bound does not hold (0.2557 at tick 5), so the doc states the asserted
+  `r_melee` and why.
+
+#### `WP18` — guards
+
+New `crates/sim_core/tests/horizon_guard_tests.rs` (catalogue class `Slow`: run by `package` and `full`, not by
+`quick`):
+- **Battle 26.** Engaged share and strikes not below `Solver`'s per-seed mean less its bootstrap half-width, computed
+  in the test from both pipelines' runs.
+- **Battle 27.** The restated floors (0.1768 / 17.62; H14e's exact figures 0.176811 / 17.6285, so the note's rounded
+  0.177 would have failed H14e itself) and the switch cap 190.5.
+- **Battles 26, 28 and 29.** Switch caps 126.71 / 1,012.55 / 1,220.25; 28 and 29 must not time out.
+- **The switch classifier.** Every switch of a zergling to a non-nearest enemy must leave `left_target` set and
+  naming another enemy. A Phase 4 re-pick and a frontier spill can both act on one tick, writing the field twice, so
+  the guard cannot require it to name the target seen before the tick. It catches a third mechanism only on units
+  that have not spilled or been re-picked yet. Seen while building it: battle 27 seed of record tick 113, where a B-9
+  re-pick to an ultralisk Phase 4 judged in reach was spilled by the frontier, which judged it out of band.
+- **The time-out guard** over the whole matrix: `Solver` is played only where `Horizon` times out. It fails on any
+  run outside an explicit list of 18 runs that `Horizon` leaves unresolved where `Solver` resolves: battle 21 on 10
+  seeds, battle 38b on 7, battle 33 seed 1. Battles 21 and 38b are fights `Solver` itself leaves unresolved on 13
+  and 17 of 24 seeds. The list is reported to the orchestrator, not accepted by the implementer.
+
+#### `WP19` — records
+
+- `matchup_matrix.ron`:
+  - 28's comment says B-192 fixed and B-193 open.
+  - 31 (16/8/0, `Solver` 20/4/0) and 33 (15/8/1) are restated as close battles moved by movement.
+  - 36a, 38a and 38b are restated from their claims, never from a measured range: 36a blue 1–7 (a zealot win), 38a
+    blue 1–17 (a zergling win), 38b red 1–10 (a marine win).
+  - 40's seeds 7 and 13 are recorded.
+- `DESIGN.md` §4: B-241 (§11.3.2's figures and `WP16`), B-265, B-266, and the note on Horizon's recorded deviations
+  (the assist, spill-over with D-H7e).
+- Q0153's resolution gains its line; `docs/plans/README.md` names Amendment 7.
+- Evidence §10.5–§10.7.
+
+## 12. Amendment 8 (orchestrator, 2026-11-30) — B-266 Located: the Engagement Ring's Terrain Samples; the Fix by Mechanism (`WP15b`)
+
+- **Date:** 2026-11-30. **Author:** a diagnosis agent for the orchestrator (charter §6, full plan level: the change
+  moves harness scenes and goldens). **Branch:** `horizon-fix` `c94561b2`.
+- **Scratch (never committed):** detached worktree `.claude/worktrees/horizon-b266`; everything else under
+  `~/scratch/horizon-fix/b266/`: `proto.diff` (instrumentation and prototypes as one diff, each behind an environment
+  switch), `b266_trace.rs` (the per-tick tracer), `tr/` (traces), `out/<arm>/` (harness CSVs, matrix, clashes),
+  `cmp.py`, `agg*/report.txt` (the harness's own `--aggregate` verdicts). Development seeds only: harness 1–1,000,
+  the matrix's 24, clashes 1–4. HZ-A and HZ-H not touched.
+- **Why.** `WP15` stopped under S-H4 with most of the stall unlocated (§11.14). A 60-fold rise of stuck-with-room
+  unit-ticks reads as charter §8's "units stalling instead of engaging reachable targets", so the orchestrator had it
+  traced before filing Q0161.
+- **Arms.** S = `main`'s `Solver` (`wp13m/out/S`); H = `horizon-fix` `c94561b2` (re-run here: byte-identical to
+  `wp13m/out/H16` in all 13 families); prototypes P1–P3 below, each H plus switches.
+
+### 12.1 Diagnosis
+
+#### 12.1.1 The located mechanism (M1): the ring's terrain is sampled at 15° and each failing sample blots out ±10.4°
+
+`append_terrain_ring_samples` (`frontier.rs`) tests 24 points of the target's engagement ring, at
+`(s + ½) · 15°`, with `disc_fits_at`. Each point whose disc does not fit pushes a blocked interval of fixed half-width
+`FRONTIER_TERRAIN_SAMPLE_HALF` = 1,900 binary units (±10.4°) round itself. Two consequences, both independent of the
+crowd:
+
+1. **The blocked set over-covers every wall edge by up to 10.4°.** The true boundary lies somewhere between a fitting
+   and a failing sample, 15° apart; the failing sample's interval reaches 10.4° back toward the fitting one whatever
+   the truth. A ring slot within that band is never offered.
+2. **A terrain-free arc that holds no fitting sample disappears.** When the ring's only open arc is narrower than the
+   sample pitch and lies between two failing samples, the whole ring reads blocked. In a corridor this happens when
+   the ring's free half-angle `asin((w/2 − r_t) / r_eng)` is below 7.5°, the angle of the nearest sample.
+
+When the ring has no admissible angle, `evaluate_target_frontier` falls back to `standby_target_eval`
+(`stand_now: true`) and `apply_horizon_frontier` zeroes the velocity: the pursuer stands **where it is**. `Solver`'s
+ring rule (`ring.rs`) has no sampled terrain arcs: it tests terrain only at the candidate angle (`RingWalk`), and when
+its own bearing point is not admissible it chases straight in. So `Solver` is unaffected.
+
+#### 12.1.2 Traces (development seeds; `tr/`)
+
+- **`corridor` seed 59** (`w=2; R=0.75; r=0.875; k=11`; pillar at (53, 8), band 2.625, Horizon ring 2.605). The
+  corridor admits ring points within ±2.7° of the axis; samples at ±7.5° fail, so all 24 do. Under H **every one of the
+  11 attackers, the leader included, receives `FrontierAim::Stand` on every tick from tick 0 to 1,380**
+  (15,180 = 11 × 1,380 stand decisions; nobody moves a lattice unit; the leader, unit 12, stands at x = 29 with nothing
+  in front of it). The meter counts the whole column as stuck with room from tick 250: 12,430 unit-ticks, the scene's
+  entire figure. Under S the leader is in range at tick 214 and the column queues behind it. With P1 (below) the
+  leader is in range at tick 214, as under S, and the scene's stuck count is 0.
+- **`corridor` as a family.** H completes nobody in **134 of 1,000 scenes** (S: 0), all `w = 2` with `r ∈ {0.75,
+  0.875}`, exactly the scenes whose free half-angle is under 7.5°. They hold 813,713 of H's 921,696 stuck unit-ticks
+  and 134 of its 270-unit completion deficit.
+- **`deep-queue` seed 412** (`w=6; ranks=12; files=6; R=0.25; r=0.375`; pillar (48, 8), band 3.625). Both pipelines
+  fill the front the same way, but S places 8 attackers in band and H 6: S's two extra stand in the corners against
+  the walls, at about 44.4° off the axis. The terrain admits the ring to 46.7°; the sample at 52.5° fails and blots out
+  everything beyond 42.1°, so H never offers the corner slots. Units 8 and 13, next in line, receive `Stand` every tick.
+  Because the two corner points stay free, **every one of the 66 queued units counts as stuck with room on every
+  tick** (37,302 unit-ticks; S 0). The 60-fold figure is mostly this amplification: one hidden slot multiplies by the
+  depth of the queue and the length of the scene.
+- **`deep-queue` seed 21** (`w=3; R=0.25; r=0.625`; one of the 27 scenes where H completes nobody). The two front
+  attackers' own bearings (15.1° off the axis) are terrain-free, but the failing sample at 22.5° blots out everything
+  beyond 12.1°. The frontier sends each to a `Gap` point at 10.6°, which lies inside its neighbour's disc; the pair press
+  into one another 0.02 outside the band for the whole scene (unit 2: 757 `Gap` and 23 `Straight` decisions; the scene
+  records 6 `NoProgress` give-ups). With P1 both bearings are open: `Straight`, in band, 814 `SETTLED`.
+- **Why `D-H7c` barely moved `deep-queue`.** `D-H7c` acted only on non-melee chasers whose ring was full; the stalls
+  are melee and ranged alike, and the rings were not full but **terrain-erased**. `WP15`'s located cause (§11.6: "ranged
+  attackers … corridor ranges 4–6") was also built on a wrong premise: the harness's corridor ranges are 0.25–1
+  (`CORRIDOR_RANGES`), so half the attackers are melee by `FRONTIER_MELEE_REACH_CUTOFF`.
+
+#### 12.1.3 How much of B-266 M1 explains
+
+Two measurements, development seeds 1–1,000:
+
+| Arm | `corridor` in slot (of 1,803) | stuck-with-room | give-ups | `deep-queue` in slot (of 3,809) | stuck-with-room | give-ups |
+|---|---:|---:|---:|---:|---:|---:|
+| S | 1,636 [95 % 1,571–1,704] | 2,502 [701–4,951] | 20 [12–29] | 3,525 [3,424–3,625] | 21,968 [14,298–30,389] | 142 [101–187] |
+| H (`c94561b2`) | 1,366 | 921,696 | 90 | 3,290 | 1,373,316 | 167 |
+| **Oracle** (H with 1,024 samples of ±33 units: terrain arcs nearly exact) | 1,587 | 22,529 | 216 | 3,681 | 33,978 | 139 |
+| **P1** (D-H7f items 1–2 below) | 1,597 | 13,871 | 209 | 3,682 | 25,384 | 191 |
+
+The oracle, which changes nothing but the resolution of the terrain arcs, removes **97.6 %** of `corridor`'s and
+**97.5 %** of `deep-queue`'s stuck-with-room ticks and all 161 scenes in which H completes nobody, and lifts both
+completions inside (`corridor`) or above (`deep-queue`) `Solver`'s interval. **M1 is the cause of B-266.** P1
+clears 98.6 % and 98.2 % (908,968 of 921,696 and 1,288,018 of 1,373,316 unit-ticks lie in scenes it clears
+entirely).
+
+#### 12.1.4 What M1's removal exposes (secondary mechanisms, traced)
+
+Once the hidden slots are offered, units walk to them, and two older behaviours surface:
+
+- **M2 — the stall rule abandons an order queued behind a friend Horizon may not push** (both families' give-ups).
+  `deep-queue` seed 920, unit 7: it walks to a corner `Gap` (45.585, 10.496) that units 5, 19 and 25 stand between; under
+  the owner's contact rules it may not press through them, so it gains no ground, wanders 2.9 units backward round the
+  crowd, and gives up at tick 285 (`NoProgress`, order dropped; 19 give-ups in the scene under P1). `corridor` seed 44
+  (`R = 0.25`, melee), units 3 and 4: the frontier aims them `Straight` at ring points beside the engaged leader that
+  overlap it, because an attacking ally is nudgeable (owner 2026-11-29, `obstacle_holds_ground` excludes attackers)
+  and the melee packing shadow (`FRONTIER_MELEE_PACK_FACTOR`) is narrower than the leader's disc; against the corridor
+  wall the nudge has nowhere to send the leader, so they press without progress and give up (6 give-ups). The stall rule's
+  D-4 exemption (`friend_holds_ahead`, plan `2026-11-19-crowd-edge-steering`) only covers *anchored* friends; under
+  `Solver` a unit may press a walking friend, so no progress there meant stuck, but under Horizon the contact rules
+  forbid the press, so the time is spent queued, not stalled. Give-ups by range under P1 show it: `corridor` all melee
+  (152 at 0.25, 57 at 0.5), `deep-queue` all non-melee (123 at 0.75, 67 at 1).
+- **M3 — slots that fit only at zero clearance are not taken** (`corridor`'s residual stuck ticks). `corridor` seed 78
+  (`w=3; r=0.5`): three bodies of diameter 1 fill the 3-wide corridor exactly; S puts two attackers beside the leader at
+  exactly 1.000 from it; Horizon's ring sits `FRONTIER_RANGED_RING_MARGIN` (0.02) inside the band and its shadows are
+  widened by the same 0.02, so the leader's shadow (±21.5°) meets the terrain edge (21.5°) and the slot reads full.
+  All of P2's `corridor` stuck ticks (14,034 in 15 scenes) are this class (`w=3, r=0.5`: 9,623; `w=4, r=0.375`:
+  4,411, where an in-band unit that settled first stands on the only path to the last corner slot — `corridor` seed 96).
+  It is not a stall of a unit that could reach a slot by Horizon's own contact slack; it is the slack itself.
+  `deep-queue`'s residual (P3: 30,407 unit-ticks in 19 scenes, all `w = 6`, `r ∈ {0.375, 0.5}`) was traced in one
+  scene of the subclass M3b (seed 721: unit 7, which settled in band first, stands 0.03 off the only path to the last
+  corner slot, which `Solver` fills by packing at exact contact); the other 18 scenes are not classified here and are
+  listed by the build.
+
+### 12.2 The fix by mechanism (`WP15b`)
+
+No constant is retuned and none is added; each item is a rule stated by its mechanism.
+
+#### `D-H7f` — the ring's terrain arcs are located, not sampled
+
+1. **Boundaries by bisection.** The 24 lattice samples stay as the classifier (fit / fail, with the existing
+   connectivity test for melee). Between every fitting sample and its failing neighbour, the boundary is located by
+   bisection on the angle with the *same* predicate (`disc_fits_at` and `on_connected_ground`), down to one binary
+   angle unit; a run of failing samples blocks exactly `[first failing angle, last failing angle]` of its run. The
+   resolution is the angle representation itself, so the frontier's terrain arcs and its candidate test
+   (`prefilter_candidate_angle`'s `disc_fits_at`) agree. `FRONTIER_TERRAIN_SAMPLE_HALF` is deleted. The cached path
+   (`populate_frontier_ring_cache`) stores the located intervals per target and tick, as today.
+2. **The bearing's own arc is carved.** When the pursuer's own bearing point fits but a terrain interval covers it
+   (a free arc narrower than the sample pitch between two failing samples, as in a corridor narrower than its ring),
+   its free arc is located by the same bisection, stepping a pitch at a time outward until a failing angle brackets
+   each side, and is removed from the terrain intervals. Per pursuer, only in that case. **Performance:** the carved arc
+   is the same for every pursuer whose bearing lies in it (a queue shares it); the build caches it per (target, failing
+   run) and tick in the frontier ring cache, with a `// PERFORMANCE RATIONALE:` block, and the cache's bit-identity test
+   is extended to it.
+3. **Terrain alone never makes a stand.** If, after 1–2, the ring has no admissible angle and no body interval took part
+   (terrain alone closes the ring, or the bearing's arc could not be carved because the bearing point does not fit),
+   the pursuer chases straight in, as `Solver`'s ring rule does when its bearing point is not admissible. A stand is
+   reserved for a ring that bodies fill. (Not prototyped. Its red-first test: a lone unit whose target's ring is
+   terrain-free only on an arc narrower than the sample pitch that neither a sample nor the unit's bearing falls in;
+   it must chase, not stand at spawn.)
+
+#### `D-H7g` — under Horizon, time queued behind a friend it may not push is not a stall
+
+The pursuit stall check (`check_pursuit_progress`) treats a tick as *queued* when, under `MovementPipeline::Horizon`,
+a friend that does not yield to the unit (`yields_to` false) lies within one step of its edge toward its next point,
+whether that friend is anchored, walking or attacking. This extends D-4's exemption (anchored friends) by the owner's
+contact rules: allies are not pushed except an attacker within its own band, so a unit stopped by a friend is waiting
+in a queue, not stuck. `Solver` is unchanged (S-H7). A unit that is truly stuck against terrain or an enemy still gives
+up after `STALL_ABANDON_TICKS`, as today.
+
+#### Not changed, and why
+
+- **M3 (zero-clearance slots)** is the 0.02 contact slack Horizon keeps everywhere (`FRONTIER_RANGED_RING_MARGIN`); a
+  slot that fits only at exact contact is not taken. That is recorded as a **minor deviation** (charter §8: minor
+  differences in details are allowed if recorded) in `DESIGN.md` §4 with this section's figures, not tuned away. The
+  harness's `w=3, r=0.5` and `w=4, r=0.375` corridors are built at or near exact fit, which is why the class is
+  visible there. If the orchestrator prefers to fix it, it is a separate package (taking the slot at the band's edge
+  with the touch tolerance of the solver), not part of `WP15b`.
+- **The body-fit test of a candidate against engaged allies** was prototyped (P2a: refuse a ring point whose disc
+  overlaps a friend that holds ground) and is **inert** (byte-identical to P1 on both families): attacking friends are
+  deliberately nudgeable by the owner's rule, so the overlapping candidates of M2 are admitted by design, and D-H7g is
+  what handles them. Not carried.
+- `D-H7c` (car-following from the full-ring stand) stays reverted; with D-H7f the rings it addressed are mostly not full.
+
+### 12.3 Prototype figures (development seeds; scratch only, not tuned to)
+
+Arms (`proto.diff`, environment switches on one scratch build of `c94561b2`): **P1** = D-H7f items 1–2
+(`HZ_EXACT`, `HZ_CARVE`); **P2** = P1 + D-H7g for chases to a `Gap` only (`HZ_QUEUE`); **P3** = P1 + D-H7g as
+specified (`HZ_QUEUE2`, any chase). P2a (P1 + the body-fit test, `HZ_BODYFIT`) was byte-identical to P1 and is
+dropped. Harness seeds 1–1,000; S's 95 % bootstrap intervals (per scene, 10,000 resamples) in brackets.
+
+| Family / figure | S | H | P1 | P2 | **P3** |
+|---|---:|---:|---:|---:|---:|
+| `corridor` in slot (of 1,803) | 1,636 [1,571–1,704] | 1,366 | 1,597 | 1,597 | **1,597** |
+| `corridor` scenes completing nobody | 0 | 134 | 0 | 0 | **0** |
+| `corridor` stuck-with-room | 2,502 [701–4,951] | 921,696 | 13,871 | 14,034 | **14,034** (all class M3) |
+| `corridor` give-ups | 20 [12–29] | 90 | 209 | 34 | **4** |
+| `corridor` reversals (`rev_amp`, sum) / T1 | 0 / holds | 0 / holds | 0 / holds | 0 / holds | **0 / holds** |
+| `deep-queue` in slot (of 3,809) | 3,525 [3,424–3,625] | 3,290 | 3,682 | 3,681 | **3,681** |
+| `deep-queue` scenes completing nobody | 0 | 27 | 0 | 0 | **0** |
+| `deep-queue` stuck-with-room | 21,968 [14,298–30,389] | 1,373,316 | 25,384 | 30,407 | **30,407** (class M3, 19 scenes, all `w = 6`) |
+| `deep-queue` give-ups | 142 [101–187] | 167 | 191 | 0 | **0** |
+| `deep-queue` T1 M1 / M1-hi (S bound 119.97 / 2.74) | 68.83 / 1.66 | 0.02 / 0.00 | 0.09 / 0.03 | 0.00 / 0.00 | **0.00 / 0.00** |
+| `deep-queue` known answer holds | 49.0 % | 50.1 % | 71.7 % | 71.7 % | **71.7 %** |
+| `deep-queue` `fo_move_max` | 0.190 | 0.161 | 0.244 | 0.244 | **0.244** (one scene, 655; all others ≤ 0.145) |
+| `enemy-press` give-ups / completions | — | 3,500 / 259 | 3,558 / 257 | 3,258 / 257 | **3,141 / 257** |
+| `surround-moving` give-ups / reversals | — | 1,470 / 9 | 1,469 / 9 | 1,423 / 10 | **1,177 / 0** |
+
+- **Other families.** P1 and P2 leave `gap`, `cross`, `corner`, `hold-line`, `wedge`, `hallway`, `stutter` and
+  `lanes` byte-identical to H; P2 moves `arc` (give-ups 170 → 139) and P1/P2 move `enemy-press` and
+  `surround-moving` as tabled. The harness's own verdicts (`agg1`, `agg2`): **no T1 to T7 or K verdict changes from
+  holds to fails in any family**; T1 holds everywhere (`corridor` 0.00 / 0.00).
+  P3 moves the same five families as P2 and no other; on `arc` it removes all give-ups (170 → 0, T4 now holds; S
+  318) while stuck-with-room rises 8,602 → 10,114 (S 104,464): a unit now waits where it used to abandon its order.
+  `agg3/report.txt` holds P3's verdicts.
+- **Matrix (24 development seeds, 1,464 runs) and clashes (`pulse_bot`, `razor_mantis`, seeds 1–4 and 7):** P1, P2
+  and P3 are **byte-identical to H** on every run (misses of record 0; 4 over all seeds, as H on this catalog). No matrix
+  battle puts an engagement ring against terrain that the samples misjudge.
+- **Not met by any prototype:** `corridor`'s stuck-with-room (14,034 against S's upper 4,951) and `deep-queue`'s by 18
+  unit-ticks (30,407 against 30,389), both entirely class M3; `deep-queue`'s `fo_move_max` in one scene (655). These
+  are what 12.4 makes the build trace and list, not tune.
+
+### 12.4 Acceptance (registered now, before the build; development seeds)
+
+- **`corridor`** (seeds 1–1,000): attackers in slot ≥ `Solver`'s 95 % lower bound (1,571); T1 M1 and M1-hi 0.00 /
+  0.00 with **0 reversals** (`rev_amp` sum 0); give-ups ≤ `Solver`'s 95 % upper bound (29); stuck-with-room
+  ≤ `Solver`'s upper bound (4,951) **once the M3 class is excluded** — every scene above zero stuck is listed with its
+  class (M3 or new), and any scene not of class M3 fails the row.
+- **`deep-queue`**: in slot ≥ 3,424; give-ups ≤ 187; T1 within `Solver`'s bound (M1 ≤ 119.97, M1-hi ≤ 2.74, as
+  today); stuck-with-room ≤ 30,389 under the same M3 rule as `corridor` (every scene listed and classed; a scene
+  outside M3/M3b fails the row); known answers not worse than H; `fo_move_max` not above `Solver`'s 0.190, and any
+  scene above H's 0.161 traced (P3: one, seed 655, at 0.244; a mechanism found there is fixed, not tolerated).
+- **No scene of either family completes nobody** (H: 134 and 27).
+- **Every other harness family** not worse than H on T1, give-ups, completion and known answers; scenes that move are
+  listed by family.
+- **WP14's guards hold**: `horizon_guard_tests.rs` (battle 26 against S, battle 27 floors 0.1768 / 17.62, switch caps
+  and classifier, the 18-run time-out list), B-192 (battle 28 24/24), S-H7 (CS = S), and the matrix's misses of record
+  0. On the development matrix P1 to P3 are byte-identical to H on all 1,464 runs, so any movement of a battle in the
+  build is traced.
+- **Unit tests (red first):** (i) a pursuer in a corridor whose ring's free half-angle is under 7.5° gets `Straight`,
+  not `Stand` (red on `c94561b2`); (ii) a ring slot 44° off a wall-bounded axis (deep-queue's corner) is offered
+  (red); (iii) the located boundary agrees with `disc_fits_at` to one binary unit on both sides; (iv) the carved arc is
+  bit-identical cached and uncached; (v) a pursuer behind a walking friend that does not yield accrues no stall under
+  Horizon and still accrues it under `Solver`; (vi) item 3's lone-unit test.
+- **Cost:** C-0 callgrind on all 11 rows ≥ 55 TPS projected (bisection runs per target only where its ring meets a
+  wall; the carve only for a pursuer whose bearing lies in a blocked run).
+- Goldens re-recorded once and proved on the four builds; the first differing checkpoint of each is traced to a ring
+  that meets terrain (S-H1 otherwise).
+
+### 12.5 Stop rules
+
+- **S-H8.** If D-H7f misses `corridor`'s or `deep-queue`'s completion bar, or `corridor` T1 shows any reversal, the
+  package stops and reports the traces; no constant is tuned. One orchestrator amendment is allowed.
+- **S-H9.** If D-H7g raises T1 or the stuck-with-room figure of any family beyond `Solver`'s bound (a waiting unit
+  that never gets a slot is a stall the meter sees), revert D-H7g only and report the give-up figures; D-H7f stands.
+- **S-H10.** If any matrix battle or clash moves, it is traced before acceptance; a move whose first difference lies in
+  a scene without terrain on an engagement ring stops the package.
+- S-H2 (B-192), S-H7 (`Solver` byte-identical) apply unchanged.
+
+### 12.6 Place in the work-package order
+
+`WP15b` comes **before `WP20`** and after `WP19` (one building agent at a time on `horizon-fix`): it reopens WP15
+under this amendment. B-266 is closed by it if 12.4 holds (`DESIGN.md` §4: fixed, with this section's figures; M3
+recorded as the minor deviation above). WP20's Stage A then re-measures every family on the `WP15b` tree.
+
+### 12.7 Q0161
+
+**Not filed.** The cause of B-266 is located (M1), a fix by mechanism exists and reaches both completion bars on
+development seeds, so the owner question drafted in §11.14 is moot. If `WP15b` stops under S-H8, the orchestrator files
+Q0161 as drafted, default (a) (ship with B-266 open), with this section's figures as background.
+
+### 12.8 As built: `WP15b` (2026-12-01, implementation agent)
+
+- **Step 0, merge (`204a1b63`).** `main` `70a669e9` (WP-K) merged; one code conflict in `propose_step`, resolved so
+  that `Solver` reads exactly `main`'s rule (`known_leg_permits`) and `Horizon` keeps its one-leg `probe_permits`
+  disjunct. `Solver` matrix and clashes equal `main`'s (CS = S, outcome columns), the branch's `Solver` harness and
+  everything under `Horizon` are byte-identical to before the merge, goldens unchanged (evidence §10.8).
+- **Built (`29f37265`).** `movement/frontier/terrain.rs` holds `D-H7f`: rule 1 (`RingTerrain::append_blocked_arcs`,
+  bisection to one binary unit between the 24 samples; `FRONTIER_TERRAIN_SAMPLE_HALF` deleted), rule 2
+  (`locate_bearing_arc` and `carve_free_arc`; carved arcs cached per ring-cache slot and tick in
+  `frontier_ring_carves`), rule 3 (`terrain_alone_closes`, applied by `chase_when_terrain_closes`: a stand whose ring the
+  terrain intervals alone close becomes a straight chase, kept as a non-open standby so spill-over still applies). Rule
+  3 is read as "terrain alone closes the ring", which covers both cases of §12.2's parenthesis; a stand on a ring that
+  terrain leaves open stays a stand. `D-H7g` is `friend_unyielding_ahead` in the pursuit stall check, under `Horizon`
+  only. No constant added or retuned.
+- **Decision recorded.** Rule 2 brackets each side by stepping one pitch (2,730 units) at a time from the bearing, as
+  §12.2 says; a reused cached arc equals the one a pursuer would locate whenever the predicate changes once between its
+  bearing and each end (bisection's own precondition), and the bit-identity test checks it on a carving column.
+- **Acceptance (§12.4), development seeds only** (table in evidence §10.9). Met: both completion bars, give-ups, T1
+  with 0 reversals, no scene completing nobody, known answers, stuck-with-room once M3/M3b are excluded (every scene
+  listed and classed: `corridor` 8 M3 and 7 M3b scenes, `deep-queue` 19 M3b scenes, none of a new class), every other
+  family's T verdicts (only `arc` T4 moves, from fails to holds), WP14's guards, B-192, CS = S, misses of record 0,
+  C-0 (lowest 58.9 ticks/s, the casters row), goldens on four builds. W is byte-identical to the prototype P3 in all 13
+  families and to H on the matrix and the clashes, so S-H10 has nothing to trace.
+- **Not met: `deep-queue` `fo_move_max`** 0.244 against `Solver`'s 0.190, in seed 655 alone. Traced (evidence §10.9):
+  every queued pursuer is given the same one-body corner pocket, which a settled in-band unit seals, and the column
+  compresses against the wall. That is a new mechanism (slot reachability or capacity), filed as **B-268**, not fixed
+  here: no rule of §12.2 addresses it and a fix needs its own plan. B-266 therefore stays open on this one row
+  (`DESIGN.md` §4).
+- **Two strict readings for the orchestrator.** (1) `deep-queue`'s raw stuck-with-room figure, 30,407, is 18 above
+  `Solver`'s upper bound, and `D-H7g` raised it from P1's 25,384; S-H9 read on the raw figure would revert `D-H7g`
+  (and put `deep-queue` give-ups at 191 > 187 and `corridor`'s at 209 > 29), read like §12.4's row (M3/M3b excluded) it
+  does not fire. This build applies §12.4's reading. (2) `enemy-press` completes 257 attackers against H's 259 (470
+  scenes move, give-ups 3,500 → 3,141, answers and T1 unchanged); the family has no completion bar.
+- **Stop rules.** S-H8 not fired (both completion bars met, `corridor` 0 reversals), so Q0161 stays unfiled; S-H9 as
+  above; S-H10 nothing moved; S-H2 and S-H7 hold.
+- **Records.** `DESIGN.md` §4: B-266 updated, B-268 added, M3 recorded as a minor deviation of `Horizon` with M3b.
+
+## 13. Amendment 9 (orchestrator, 2026-12-01) — B-268 Located: the Whole Queue Is Sent at a Corner Pocket a Settled Friend Holds Shut; the Fix by Mechanism (`WP15c`)
+
+- **Date:** 2026-12-01. **Author:** a planning agent for the orchestrator (charter §6, full plan level: the change
+  moves harness scenes and may move goldens). **Branch:** `horizon-fix` `e1fa3093`.
+- **Scratch (never committed):** detached worktree `.claude/worktrees/horizon-b268` (removed after this amendment);
+  everything else under `~/scratch/horizon-fix/b268/`: `proto.diff` (instrumentation and every prototype as one diff,
+  each behind the switch `HZ_CAP`), `b268_trace.rs` (the tracer: per-tick frontier decisions, groups of pursuers
+  sharing one `Gap` point, largest moving friend overlap), `tr*.txt` (traces), `census/` (the shared-slot census),
+  `out/<arm>/` (harness CSVs, matrix, clashes), `cmp.py`, `class-p10-dq-serial.txt` (the WP15b classifier on the
+  chosen prototype). **Development seeds only:** harness 1–1,000, the matrix's 24, clashes 1–4 and 7. HZ-A, HZ-H, HF,
+  HE and HC not touched.
+- **Arms.** S = `main`'s `Solver` (`wp13m/out/S`); W = `WP15b` (`wp13m/out/HW1`; the scratch build with every switch
+  off, B0, is byte-identical to it on `deep-queue`); prototypes P1–P11 below, each W plus one switch.
+
+### 13.1 Orchestrator rulings on `WP15b` (recorded here)
+
+1. **S-H9.** §12.4's reading applies: stuck-with-room is counted with the M3 and M3b classes excluded, so S-H9 did
+   not fire and `D-H7g` stands. The raw `deep-queue` figure, 30,407 unit-ticks against `Solver`'s upper bound
+   30,389, is recorded as such (evidence §10.9).
+2. **M3b.** The 13 `deep-queue` scenes in which a settled in-band attacker seals the corner by 0.1 stay classed M3b.
+   A unit waiting behind a slot held by a settled attacker of its own band is natural queueing, not a stall: the owner's
+   rule (2026-11-29) lets allies nudge an attacker only within its band, so the sealing unit legitimately holds. This
+   is part of `Horizon`'s recorded minor deviation M3/M3b (`DESIGN.md` §4).
+
+### 13.2 Diagnosis
+
+#### 13.2.1 What every queued pursuer is told (the shared slot)
+
+The frontier (`evaluate_target_frontier`) offers a pursuer the free arcs of its target's engagement ring. Bodies cast
+shadows on the ring only when they stand within its radial band (`compute_ally_ring_interval` returns nothing for a
+friend more than `r_sum + FRONTIER_RANGED_OUTER_MARGIN` off the ring), and the candidate points of a free arc are fixed
+by the arc alone (`build_candidate_angles`: its two endpoints less `FRONTIER_ARC_ENDPOINT_MARGIN`). So every queued
+pursuer of a ring whose own bearing point is shadowed is offered the same few points, and, distance dominating the
+score, all of them choose the same one. `Solver`'s ring rule does the same by design ("There are no claims and no
+contention", `ring.rs`), and so does StarCraft II's steering as far as it is documented (each unit aims at "the gap
+closest to the centre of its path", movement survey SC-2).
+
+This is ordinary, not a fault by itself. A census of the development seeds 1–100 under W (the tracer groups this
+tick's `Gap` decisions by target and point) finds groups of three or more pursuers sharing one point in five families,
+exactly the five `WP15b` moved: `deep-queue` 93 scenes (largest group 47), `corridor` 58 (10), `arc` 89 (18),
+`enemy-press` 100 (42), `surround-moving` 100 (23); none in the other eight. In every scene but one the convergence
+overlaps no pair beyond `Solver`'s worst (harness `fo_move_max`); the exception is seed 655.
+
+#### 13.2.2 Seed 655: the shared slot is a pocket no pursuer can enter
+
+`deep-queue` seed 655 (`w=6; ranks=11; files=6; R=0.75; r=0.375; v=0.1875`), pillar (50, 8), ring radius 4.105,
+corridor `5 ≤ y ≤ 11`, so a centre must keep `y ≤ 10.625`.
+
+- **Ticks 12–27.** Both corner pockets of the ring are open; the six files split, about 30 pursuers aimed `Gap` at
+  each corner point (`tr655.txt`: groups of 28–31 at (46.78, 5.45) and (46.83, 10.60)).
+- **Tick 28.** The south pocket closes. From then on **all 59 queued pursuers** are aimed at one point,
+  (46.825, 10.602): a 0.64° free arc between the located north-wall edge and the shadow of unit 7, which settled in
+  band at (46.387, 9.949) on its own bearing point (`Straight`).
+- **The pocket is closed while unit 7 holds.** To reach the point from the queue a disc must pass between unit 7 and
+  the wall: unit 7's centre is 0.676 below the line `y = 10.625`, while a walker of radius 0.375 passes a friend of
+  radius 0.375 no closer than 0.720 (the radius sum less the horizon pass's moving bound, 4/5 of
+  `moving_overlap_permille` = 4 %). The radial way in from outside the ring runs into the wall. The pocket opens only
+  when unit 7 gives way: unit 13, the nearest pursuer, slides along the wall from tick 46, presses unit 7 down the ring
+  by 0.07 (9.949 → 9.879, with unit 6 giving 0.013) by tick 76, an owner-legal nudge within its band, and enters at
+  tick 80. The column converged on the point from tick 28; the overlap peaked at tick 46.
+- **The column compresses.** All six files steer north-east at the one point; the south files press the north files
+  against the wall; walkers 42 and 48, side by side between units 41/47/53 to the south and 49/55 on the wall, close
+  from 0.651 to 0.567 between ticks 40 and 46 (`fo_move` 0.244 at tick 46).
+- **Why H stood and `Solver` stands.** Before `WP15b` the ±10.4° blot of the 142.5° terrain sample hid the pocket:
+  the ring read full and the queue stood (`fo_move` 0.101). Under `Solver` unit 7 settles in the corner itself, at
+  (46.470, 10.134), packing at exact contact (M3); the ring has no free angle and the whole queue stands from tick 20
+  (`fo_move` 0.010).
+
+**Mechanism (M4).** The frontier offers a pocket of the ring that lies between terrain and a settled body although no
+pursuer can walk into it under the contact rules until that body is pressed aside; because a free arc's points are
+shared, the whole queue is sent at it, and the queue's lateral convergence on one point against a wall is what
+overlaps two walkers. Remove the pocket while the body holds and the ring reads full, as it does under H and
+`Solver`, and the queue stands: the M3b queueing of ruling 2.
+
+#### 13.2.3 The other families
+
+- **Moving friend overlap above `Solver`.** Against S's per-family maximum, W is above only in `deep-queue` (655) and,
+  by hundredths, in `corridor` (0.029 against 0.010; H 0.021) and `hallway` (0.026 against 0.010; unchanged by
+  `WP15b`); both of the latter are the contact layer's tolerated overlap, not a squeeze.
+- **`enemy-press`.** The pattern is present (shared points in every scene, groups to 42) and `WP15b` raised the
+  family's moving overlap: 32 scenes rise by more than 0.05 over H, the worst seed 311 from 0.084 to 0.940 (S 0.999;
+  the pair is two defenders of player 1). It stays below `Solver`'s 1.000, so no bar fails, and the reservation
+  prototypes below remove it (P1: 0.012 in 311), so the attackers' convergence is implicated; it is not a corner
+  pocket, so M4's rule leaves it (P11: 0.940). Registered as **B-269** (trace in `WP20`).
+- **`arc`, `corridor`, `surround-moving`** show the pattern with no overlap or stall above S.
+
+### 13.3 Survey: how crowds avoid sending many units at one slot
+
+| # | Source | What it does | Bearing on M4 |
+|---|---|---|---|
+| R-1 | StarCraft II, GDC 2011 (Anhalt), notes as cited in the movement survey (SC-2, SC-4) | One A* per agent; local steering aims each unit at "the gap closest to the centre of its path"; no slot claims are described | Same shared-gap behaviour as `Solver` and `Horizon`; no reservation to copy |
+| R-2 | Blizzard, *Game Guide: Unit Positioning* (SC-10) | Units outside the concave stand; the player moves them | A rear unit with no reachable place stands; it is not sent at an unreachable one |
+| R-3 | Units holding, attacking or patrolling block; idle ones are pushed (SC-8; owner rule 2026-11-29: allies nudge attackers only within their band) | A fighting unit is a hard obstacle for its allies | A pocket behind a settled attacker is reachable only through the gap it leaves |
+| R-4 | Pentheny, *Advanced Techniques for Robust, Efficient Crowds*, Game AI Pro 2 ch. 17 (FF-7) | Agents "pile up at popular, shared path waypoints"; congestion cost on a grid, with hysteresis | Names the failure; congestion costs are a tuned field, not adopted |
+| R-5 | Action-game attack slots and tokens: *Battle Circle AI* (Tuts+, <https://code.tutsplus.com/battle-circle-ai-let-your-player-feel-like-theyre-fighting-lots-of-enemies--gamedev-13535t>); attack-token systems (<https://www.strayspark.studio/blog/attack-token-system-ue5-group-combat-that-feels-fair>) | A target owns a few positional slots; an agent claims one before approaching and releases it after | Slot reservation; prototyped below as P1–P4 |
+| R-6 | Supreme Commander 1 and 2 (Emerson, Game AI Pro ch. 23; FF-1) | Colliding units "stopped and waited for the conflict to resolve" (SupCom 1); physics pushing (SupCom 2) | Waiting is the established answer when a place is not reachable |
+
+The simplest sound rule is R-2 read with R-3: **offer a place only if the walker can get there under the contact
+rules it walks by**. Reservation (R-5) solves a different problem (who of several reaching pursuers goes first) and,
+as measured below, changes who reaches which slot in every family that queues.
+
+### 13.4 Prototypes (development seeds; scratch only, not tuned to)
+
+Each arm is W plus one rule; figures over harness seeds 1–1,000 (`deep-queue` unless named).
+
+| Arm | Rule | in slot (W 3,681; bar ≥ 3,424) | give-ups (≤ 187) | stuck-with-room raw | `fo_move_max` (≤ 0.190) | other families |
+|---|---|---:|---:|---:|---:|---|
+| P1 | Reservation: a free arc holds ⌊chord / 2r⌋ + 1 pursuers; friends whose tick-start claim lies in it and who are nearer their claim than the actor take it | 3,498 | 144 | 778,834 | 0.066 | `corridor` 1,573 in slot, stuck 88,756; `surround-moving` answers 167 → 17; `enemy-press` 0.940 → 0.528 |
+| P3 | P1 with capacity from the ring's own shadow width | (spot seeds as P1; run stopped) | | | | |
+| P4 | Reservation in queue order: standing friends of the target count too, all ranked by distance to the arc's midpoint | 3,493 | 101 | 1,550,399 | 0.046 | `corridor` 1,573, stuck 87,011 |
+| P8 | **Sealed pocket** (rule D-H7h below without its direct-reach clause) | 3,649 | 0 | 127,386 | 0.145 | eight `w=4, r=0.875` scenes lose their second slot (2 → 1) |
+| P9 | P8, but a sealing attacker is first moved along the ring by the slack its far neighbour leaves (0.063 for unit 7) | = W on seeds 401–460 | | | 0.244 (655 offered again) | rejected: offering a pocket that opens by a press re-creates the convergence |
+| P10 | P8 plus the direct-reach clause, enemies still settled bodies | 3,657 | 0 | 121,742 | 0.145 (849; 655: 0.063) | `enemy-press` 203 scenes move, completions 257 → 235 (seed 963: 12 → 0) |
+| **P11** | **D-H7h as specified: P10 with settled friends only** | **3,657** | **0** | **121,742** (M3 4,390, M3b 117,352, other 0) | **0.145** (849; 655: 0.063) | `enemy-press` 139 scenes move, completions 257 (= W); 11 other families byte-identical; see 13.6 |
+
+- **Why reservation fails here.** Under W the fill of a corner is a race the nearest few win while the rest press
+  behind them; with reservation one pursuer goes and the others stand while the meter sees room, and when that one is
+  blocked the slot is never filled (P1 seed 412: unit 8 never reaches the corner W's unit 8 took by tick 100). It also
+  flickers: a claim exists only after a tick spent walking, so a newly opened arc sends everyone for one tick (P1)
+  unless standing friends count (P4), and a moving target's claims go stale (`surround-moving`'s answers). Two
+  formulations, both measured, miss the stuck-with-room row by a factor of 25 to 50 (all of it units standing while
+  their slot's one claimant fails to arrive, which is not M3 or M3b) and give up 183 to 188 of W's attackers in slot;
+  P1 also drops `surround-moving`'s known answers from 167 to 17. No reservation rule is proposed.
+- **Why P8 needed the direct-reach clause.** In the `w=4, r=0.875` scenes (seed 11: unit 3 stands at (48.490, 8.987),
+  0.05 from its slot) the pursuer already stands in the pocket's mouth; the clause offers the arc whenever the
+  pursuer's own straight walk reaches it.
+
+### 13.5 The rule (`WP15c`)
+
+No constant is added or retuned; the rule reads the contact layer's catalog tolerance and the frontier's existing
+geometry.
+
+#### `D-H7h` — a ring pocket the walker cannot enter is not offered
+
+For a ground pursuer, after `D-H7f` has built its target ring's free arcs, a free arc `A` that is not the whole ring is
+a **pocket** when one end abuts terrain (a located terrain interval) and the other abuts the shadow of a **settled
+friend** `B`: a body of the pursuer's owner anchored at tick start (`SteeringObstacle::anchored`: attacking in band,
+holding position, immobile). Enemies are not settled bodies here: they move and fight on their own, and a pocket
+beside one is not a queue behind an ally (P10, which counted them, moved 203 `enemy-press` scenes and cost 22
+completions there, seed 963 alone 12 → 0). Let `M` be the ring point at `A`'s middle angle and `ρ` the closest a
+walker may pass `B` under the contact rules: `r_B + r_actor` less `SOLVER_MOVING_EXCESS_SHARE_NUM /
+SOLVER_MOVING_EXCESS_SHARE_DEN` of `moving_overlap_permille` of it (the horizon pass's own moving bound between
+friends). The pocket is **reachable** when any of these holds:
+
+1. **Direct:** the pursuer's straight walk to `M` keeps its centre at least `ρ` from `B` and `disc_sweeps` it (the
+   pursuer is already in the pocket's mouth);
+2. **From outside:** `disc_sweeps` from `M` out along its bearing to the standby radius
+   (`r_eng + 2·r_actor + FRONTIER_STANDBY_OFFSET`, where queued units stand);
+3. **Past `B`:** a `RingWalk` round `B` at radius `ρ`, from `M`'s bearing seen from `B` to `B`'s back (the bearing of
+   `B` from the target), stays on terrain.
+
+An unreachable pocket is removed from the pursuer's free arcs. If no arc remains, the existing rules apply unchanged:
+the pursuer stands (`standby_target_eval`), keeps its order, accrues no stall, and spills over if `Acquired`. `B`'s
+possible nudge is deliberately not counted: an attacker yields only within its band and only when pressed (owner,
+2026-11-29), so a pocket that opens only by pressing `B` is a slot held by a settled attacker, and waiting behind it is
+the M3b queueing of §13.1, ruling 2. Counting the nudge (P9) offers seed 655's pocket again, and with it the
+convergence. **Cost, recorded:** the corner slots W reached by pressing a settled attacker aside are left empty
+(13.6), as `Solver` leaves them; this extends the M3/M3b minor deviation.
+
+- **Reads:** the tick-start snapshot only (`obstacles`, `attacking_at_start`, `grids`), the static map and the catalog
+  contact rules; ties between candidate bodies broken by id. Permutation invariance (`PermDiff == 0`) holds.
+- **Finding `B`.** The build tags each body interval with its body in both the cached and uncached ring paths
+  (`CachedRingBody` already carries the id), and records which interval bounds each end of a free arc when
+  `FreeArcList::subtract_intervals` builds it, rather than searching the grid as the prototype does.
+- **Performance.** Clauses 2 and 3 depend only on the ring and the arc, not on the pursuer: the build caches the
+  verdict per ring-cache slot and arc with the ring cache (cleared each tick), with a `// PERFORMANCE RATIONALE:` block
+  and an extension of the cache's bit-identity test; clause 1 is one segment test per pursuer and pocket. Pockets exist
+  only on rings that meet terrain.
+- **`Solver`** is unchanged (S-H7).
+
+### 13.6 Prototype P10 against the `WP15b` acceptance (development seeds)
+
+Arms as in 13.4; S's 95 % bootstrap intervals as §12.4. P11's `deep-queue` is byte-identical to P10's.
+
+| Row (§12.4) | Bar | S | W | **P11** | Verdict |
+|---|---|---:|---:|---:|---|
+| `deep-queue` `fo_move_max` | ≤ 0.190 | 0.190 | 0.244 (655) | **0.145** (849; 655: 0.063) | **pass** (T7 fails → holds) |
+| `deep-queue` in slot (of 3,809) | ≥ 3,424 | 3,525 | 3,681 | 3,657 | pass |
+| `deep-queue` give-ups | ≤ 187 | 142 | 0 | 0 | pass |
+| `deep-queue` T1 M1 / M1-hi | ≤ 119.97 / 2.74 | 68.83 / 1.66 | 0.00 / 0.00 | 0.00 / 0.00 (reversals 2 → 0) | pass |
+| `deep-queue` stuck-with-room, M3/M3b excluded | ≤ 30,389 | 21,968 | 30,407 raw; 0 other | 121,742 raw (37 scenes: M3 4,390, M3b 117,352); **0 other** | pass |
+| `deep-queue` known answers | ≥ W | 49.0 % | 71.7 % | 72.4 % | pass |
+| `corridor` (all rows) | §12.4 | — | — | byte-identical to W | pass |
+| scenes completing nobody | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | pass |
+| other families' harness verdicts | none from holds to fails | — | — | none; 10 families and the mirror byte-identical to W | pass |
+| `enemy-press` | T1, give-ups, completion, answers not worse | — | 0.26 / 0.07; 3,141; 257; 51.3 % | 0.27 / 0.08 (M1 under an order 0.16 = W; the rise is idle defenders, inside W's 95 % interval [0.19, 0.33]); 3,145; 257; 51.3 % | see note |
+| `surround-moving` | as above | — | — | 2 scenes move; totals equal W | pass |
+| matrix (1,464 runs), clashes | byte-identical or traced | — | — | byte-identical to W; misses of record 0 | pass |
+
+- **What moves in `deep-queue`.** 34 scenes. 23 lose attackers in slot (532 and 929 two each, the others one) and one gains (719, 4 → 5): net
+  −24. In 22 of the 23 W
+  had more attackers in slot than the scene's known answer (W 8 against 7, or 6 against 5), each the corner slot W's
+  pursuers reached by pressing a settled attacker aside. Three scenes now hold fewer than their known answer where
+  `Solver` holds more (515, 532, 929: P11 6, answer 7, S 8). The stuck-with-room rise is the queue now waiting
+  behind those corners: every one of the 37 scenes was re-run with the `WP15b` classifier (`class-p10-dq-serial.txt`):
+  M3 at the ring's slack (172, 747 and parts of 309, 429, 719), otherwise M3b, the room opening only when a settled
+  in-band friend yields 0.01–0.1 (0.2 in 429) — ruling 2's natural queueing. No other class.
+- **`enemy-press` note.** The family is chaotic (`WP15b` moved 470 of its scenes); P11 closes a pocket in 139 scenes on
+  a handful of ticks each (seed 601: 13 decisions), and the outcomes diverge. Completions and answers are unchanged,
+  give-ups +4 (W 3,141, H 3,500), the T1 point estimate +0.01 in idle defenders' reversals only. Read strictly
+  against W's point figure the T1 row moves by 0.01; read against W's interval it holds. The acceptance below takes
+  the interval for this family and says so.
+- **Cost.** Not measured on the prototype (it searches the grid and allocates; the build caches, 13.5). Registered in
+  13.8.
+
+### 13.7 Tests (red first on `e1fa3093`)
+
+1. `a_corner_pocket_sealed_by_a_settled_attacker_is_not_offered` — a corridor ring whose only free arc lies between
+   the wall and an in-band attacker standing nearer the wall than a walker's passing distance: the queued pursuer gets
+   `Stand` (red: `Gap` at the pocket).
+2. `a_queue_does_not_converge_on_a_sealed_pocket` — the seed-655 geometry built directly (pillar, wall, seven
+   in-band attackers, a 6-file queue): no pursuer is aimed at the pocket point while unit 7 holds, and the largest
+   moving friend overlap stays at or below 0.190 (red: 59 pursuers aimed at it, overlap 0.244).
+3. `a_pocket_reachable_past_its_body_is_offered` — the same with the attacker one passing distance plus 0.01 from the
+   wall: `Gap` at the pocket (guards against over-closing; green before and after).
+4. `a_pursuer_in_the_pockets_mouth_is_offered_it` — the `w=4, r=0.875` geometry of seed 11 (P8's failure): `Gap`
+   (green before; red under P8, which is why clause 1 exists).
+5. `a_pocket_open_from_outside_is_offered` — a pocket against a lone rock in open ground whose radial way in is clear:
+   offered (clause 2).
+6. `a_pocket_beside_an_enemy_is_offered` — the same geometry as test 1 with the in-band body an enemy: offered (P10's
+   failure, green before and after).
+7. `the_pocket_verdict_is_bit_identical_cached_and_uncached` — the cache proof.
+8. `solver_is_unaffected_by_the_pocket_rule` — `Solver` byte-identical on a sealed-pocket scene.
+
+### 13.8 Acceptance (registered now, before the build; development seeds only)
+
+Every row of §12.4 that `WP15b` passes must still pass, and the failing one must pass:
+
+- **`deep-queue`** (seeds 1–1,000): in slot ≥ 3,424 (`Solver`'s 95 % lower bound); give-ups ≤ 187; T1 M1 ≤ 119.97 and
+  M1-hi ≤ 2.74; known answers not worse than W (71.7 %); every scene whose attackers in slot fall below W's is listed with its
+  pocket; **`fo_move_max` ≤ 0.190** in every scene, seed 655 included;
+  stuck-with-room ≤ 30,389 once M3 and M3b are excluded, every scene above zero listed and classed by the `WP15b`
+  classifier (M3: no room at the ring's slack; M3b: the room is a pocket behind a settled in-band body, at any yield
+  that body would need), and any scene of another class fails the row.
+- **`corridor`**: in slot ≥ 1,571; T1 0.00 / 0.00 with 0 reversals; give-ups ≤ 29; stuck-with-room ≤ 4,951 with M3/M3b
+  excluded, classed as above.
+- **No scene of either family completes nobody.**
+- **Every other harness family** (`enemy-press` as below) not worse than W on T1, give-ups, completion and known answers (the harness's
+  `--aggregate` verdicts: no T or K verdict from holds to fails); scenes that move are listed by family.
+- **`enemy-press`** (no completion bar, as in §10.9): completions and known answers not below W (257, 51.3 %)
+  and give-ups not above H (3,500), the references `WP15b` passed on; T1 M1 inside W's 95 % interval [0.19, 0.33] with its verdict holding (the family is chaotic:
+  a pocket closed on a few ticks diverges a scene); `fo_move_max` not above W's 0.940 (B-269 is traced in `WP20`,
+  not fixed here).
+- **WP14's guards** (`horizon_guard_tests.rs`), B-192 (battle 28 24/24), S-H7 (CS = S) and the matrix's misses of
+  record 0 hold; a matrix battle or clash that moves is traced to a ring pocket (S-H12).
+- **Cost:** C-0 callgrind on all 11 rows ≥ 55 TPS projected.
+- **Goldens:** re-recorded once if they move, proved on the four builds, the first differing checkpoint traced to a
+  ring that meets terrain.
+
+### 13.9 Stop rules
+
+- **S-H11.** If D-H7h leaves any `deep-queue` scene above 0.190, or lowers `deep-queue` in slot below 3,424 or
+  `corridor` below 1,571, the package stops and reports the traces; no constant is tuned and no reservation rule is
+  substituted (P1–P4 measured). One orchestrator amendment is allowed; after it, the orchestrator files Q0161 (13.11).
+- **S-H12.** If a matrix battle or clash moves and its first difference lies in a scene with no ring pocket, the
+  package stops.
+- **S-H13.** If any stuck-with-room scene of `deep-queue` or `corridor` is of neither class M3 nor M3b, the package
+  stops and reports it.
+- S-H2 (B-192) and S-H7 (`Solver` byte-identical) apply unchanged.
+
+### 13.10 Place in the work-package order
+
+`WP15c` comes **after `WP15b` and before `WP20`** (one building agent at a time on `horizon-fix`). B-268 is closed by it
+if 13.8 holds; then B-266 is closed too (its last row was this one). `WP20`'s Stage A re-measures every family on the
+`WP15c` tree and traces B-269.
+
+### 13.11 Q0161 (reserved, not filed)
+
+A rule by mechanism exists and its prototype meets every row on development seeds, so Q0161 is **not filed**. If
+`WP15c` stops under S-H11 after its one amendment, the orchestrator files it on `main` as drafted:
+
+> **Q0161: Ship `Horizon` with B-268 open?**
+> - **Blocking:** no. **Default until answered:** (a).
+> - Under `Horizon`, a queue of pursuers whose target's engagement ring has one corner pocket left — between a wall and
+>   an attacker already firing — is sent at that pocket, though no pursuer can walk into it; in one development scene
+>   of 1,000 (`deep-queue` seed 655) the converging column overlaps two walking friends by 24 % of their radii, against
+>   19 % for `Solver`'s worst scene. Every other measured row of the fix (`WP15b`) is met.
+> - (a) Ship `Horizon` as the default with B-268 open and `Solver` selectable in `movement_rules.ron`
+>   (recommended); (b) keep `Solver` the default until B-268 is fixed.
+
+### 13.12 As built: `WP15c` (2026-12-01, implementation agent)
+
+- **Step 0.** `origin/main` is still `70a669e9` (merged in `204a1b63`), so no merge was needed and CS = S stands as
+  recorded in evidence §10.8.
+- **Built (`ab64f8c2`).** `movement/frontier/pocket.rs` holds `D-H7h` as §13.5 states it:
+  `SimWorld::close_unreachable_pockets` runs on every ring the frontier builds (`offered_engagement_arcs`, cached or
+  not), after `D-H7f`; clauses 1 (`walks_straight_in`), 2 (`opens_from_outside`) and 3 (`opens_past_body`), with
+  `ρ = r_sum − friend_moving_bound(r_sum)`, the horizon pass's own bound, now one shared function. Clauses 2 and 3 are
+  cached per ring-cache slot, arc and body for the tick (`frontier_pocket_verdicts`, `PERFORMANCE RATIONALE`). Every
+  body interval carries its tag in both ring paths (`CachedRingBody::Ally::seal`, `push_body_ring_shadow`). No
+  constant added or retuned; `Solver` unchanged.
+- **Decisions recorded.**
+  1. *Which interval bounds an arc end* is read by exact end matching after `FreeArcList::subtract_intervals` (an
+     interval whose last blocked angle is the arc's start − 1, or whose first is its end), not recorded inside the
+     subtraction: it is the same interval, the subtraction stays shared with the horizon steering unchanged, and the
+     scan runs only on rings with terrain intervals and a free arc short of the whole ring.
+  2. *Only a settled friend's disc shadow seals.* A friend on a small melee ring (`packs_melee_chord`: melee, no inner
+     ring, `r_eng < 2·r_sum`) shadows the ring with the packing chord, which already lets pursuers stand closer to it
+     than its disc allows, so the passing distance `ρ` is not that ring's rule. P11 found `B` by its disc-shadow
+     distance (`r_B + r + 0.02` within 1/64) and so never sealed a packed chord; the first build, tagging every settled
+     shadow, did, and was measured on development seeds before this choice (evidence §10.10): `corridor` moved in 58
+     scenes (all `R ≤ 0.5`), 19 fewer in slot (1,578, still ≥ 1,571; `Solver` holds the same 1 in each), and
+     `enemy-press` completions fell from 257 to 249 (all eight in `range=0.5` scenes), failing §13.8's row. The build
+     keeps P11's measured scope; whether melee packing rings should seal too is left to the orchestrator.
+  3. The rule also runs on the inner ring of a melee pursuer under a target of another collision class; no development
+     scene has such a pocket.
+  4. Test 7 is the cache proof of `D-H7h`'s verdicts on the seed-655 front with a 12-pursuer queue (checksums equal
+     with the ring cache on and off; the cached run records the sealed verdict). Test 8 pins `Solver`'s checksum of
+     test 2's hand-built scene, recorded on `863cfd02` before the rule existed.
+- **Orchestrator ruling (2026-12-01), recorded.** `enemy-press`'s T1 row is judged against `WP15b`'s 95 % interval
+  [0.19, 0.33], as §13.8 reads it, not against W's single figure.
+- **Acceptance (§13.8), development seeds only** (table in evidence §10.10). Met: `deep-queue` `fo_move_max` 0.145
+  (849; seed 655: 0.063), in slot 3,658, give-ups 0, T1 0.00 / 0.00 (reversals 2 → 0), known answers 72.4 %,
+  stuck-with-room 121,597 raw in 37 scenes, all M3 (4,390) or M3b (117,207), none of another class; `corridor`
+  byte-identical to `WP15b`; no scene completes nobody; 11 other families and the mirror byte-identical to `WP15b`
+  (`surround-moving` included); `enemy-press` completions 257, answers 51.3 %, give-ups 3,150 (≤ H's 3,500), T1 0.25
+  inside [0.19, 0.33] and holding, `fo_move_max` 0.940 (= W); the only harness verdict that changes is `deep-queue`
+  T7, from fails to holds. Matrix (1,464 runs) and both clashes byte-identical to `WP15b`, misses of record 0;
+  `Solver` byte-identical (CS). C-0 lowest 59.0 ticks/s (the casters row). Goldens unchanged on the four builds.
+- **Below W's in slot (`deep-queue`).** 23 scenes lose an attacker (532 and 929 two), two gain one (399, 719): net
+  −23. In 22 of the 23, W held more than the scene's known answer, the extra one being the corner slot W's pursuers
+  reached by pressing a settled attacker aside; 515, 532 and 929 now hold fewer than their answer where `Solver` holds
+  more. Each is listed with its class in evidence §10.10.
+- **Stop rules.** S-H11 not fired (every `deep-queue` scene ≤ 0.190, in slot 3,658 ≥ 3,424, `corridor` 1,597 ≥
+  1,571), so Q0161 stays unfiled; S-H12 nothing moved; S-H13 not fired (no stuck scene outside M3/M3b); S-H2 and S-H7
+  hold.
+- **Records.** `DESIGN.md` §4: B-268 fixed; B-266 fixed (its last row, `deep-queue` `fo_move_max`, is met); B-269
+  stays open for `WP20`; the M3/M3b deviation restated with `WP15c`'s figures.
+
+### 13.13 As built: `WP20` items 1–3 (2026-12-01, verification agent)
+
+- **Tree.** `a10ba577` (code identical to `WP15c` `ab64f8c2`); `origin/main` still `70a669e9`, so no merge and no
+  schema bump. No code changed. Figures: evidence §10.11; scratch `~/scratch/horizon-fix/wp20/`.
+- **Orchestrator decisions, recorded.**
+  1. §13.12 decision 2 is accepted: only a settled friend's own disc shadow seals a pocket; melee packing chords do not.
+  2. §11.6 `WP17` item 5 (`engaged_ally_assist_goal`) is kept as a recorded deviation that allows more, as `WP17`
+     recorded (`DESIGN.md` §4).
+- **Stage A: every item passes.**
+  - CS = S on the 1,464 matrix rows (expectation flags aside) and both clashes.
+  - The H build is byte-identical to `WP15c`'s on the harness, the matrix and the clashes.
+  - T1 holds in every family; the harness verdicts are unchanged.
+  - H-S1 / H-S2 / H-S3, H-3 (0 of 14,000), H-7 (1,000 / 1,000), T9, F-1′/F-2′, battles 31 and 38a/38b: all pass.
+  - The `WP14`, `WP15b`, `WP15c` and `WP16` rows hold, and `WP18`'s four guards pass.
+  - Misses of record: 0.
+  - C-0 by direct callgrind projection: lowest 67.7 ticks/s, on `showcase_canyon`.
+- **B-269 traced** (evidence §10.11). Fleeing unarmed defenders are herded onto the map edge. A defender walking along
+  the edge column is carried by Phase 5's committed walk into an idle friend that the edge, a friend and an enemy box
+  in. The relaxation gives that friend 98–100 % of the separation, and the friend cannot move. It is never flagged
+  held, so A-2 never returns the share to the walker. The overlap reaches 0.94 and is released in one 0.95 jump when
+  the friend flees.
+  - Fix direction, for a plan: bound the committed walk against an idle friend that cannot yield, or judge "held" on
+    the yielder's applied displacement.
+  - B-269 stays open; no code changed.
+- **Stage B and Stage C, played once each: S-H6 fires.** Three harness rows contradict a development direction:
+  - `stutter` H-7: 999 and 998 of 1,000, all at `a=6; r=0.375; R=4; v=0.1875; m=8`, lag 3, short 1; `Solver` 1,000
+    in both;
+  - `deep-queue` `fo_move_max` in Stage B: 0.194 against `Solver`'s 0.190 and §13.8's bar, so T7 fails;
+  - `corner` in Stage C: 2 give-ups and 2 deadlocks in one scene, so T4 fails.
+
+  Battles 31 (B 11/13, C 12/12) and 33 (B 5/16/3, C 10/11/3) cross the majority in the development direction. The
+  behaviour checks show no stall or turn-back; the zealots, and the stalkers, engage more. `enemy-press` completions
+  in Stage C (156) fall below `Solver`'s 95 % interval [171, 424]; the family has no bar. Every other row agrees with
+  development, including all B-241 meters and the showcase flip. Per S-H6 the branch does not merge until the
+  orchestrator decides. Under §11.7, the held-out scenes are not traced.
+- **Goldens:** unchanged on the four builds; `wasm32-unknown-unknown` check green.
+
+## 14. Amendment 10 (orchestrator, 2026-12-01) — `WP20`'s Held-Out Contradictions Reproduced on Development Seeds: Four Mechanisms, B-269, and the Fix Round `WP21`
+
+- **Date:** 2026-12-01. **Author:** a planning agent for the orchestrator (charter §6, full plan level: the change
+  moves harness scenes, matrix battles and goldens). **Branch:** `horizon-fix` `7037d534` (code identical to `WP15c`
+  `ab64f8c2`).
+- **Scratch (never committed):** detached worktrees `.claude/worktrees/horizon-wp21p` (instrumented prototype, every
+  rule behind a switch `HZ_P`) and `.claude/worktrees/horizon-wp21c` (the same rules always on, no instrumentation, for
+  the cost runs), both removed after this amendment; everything else under `~/scratch/horizon-fix/wp21/`:
+  `proto.diff` (instrumentation, tracers `wp21_trace.rs`, `wp21_filter.rs`, `b269_trace.rs`, and every switch),
+  `proto-clean.diff` (the four rules as measured for cost), `out/dev/<arm>/` (harness, matrix, clashes), `out/XD/<arm>/`
+  and `out/XDc/` (extended development runs), `c0/` (callgrind), `agg-P4.txt` (the harness's own verdicts), `cmp.py`,
+  `fam.py`, `h7.py`, traces `st-*.txt`, `dq2909.txt`, `c3232.txt`, `b269-824.err`.
+- **Seeds.** Development (harness 1–1,000, the matrix's 24, clashes 1–4 and 7) and the extended development set XD of
+  §14.2. HZ-A and HZ-H (`WP20`'s Stage B and C) were **not traced or replayed**; only their published rows (§13.13) are
+  quoted. HF, HE, HC, HA–HD, Amendment 6's sets and 500,001–500,016 were not touched.
+- **Arms.** S = `main`'s `Solver` (`wp20/out/A/S`); H = `WP15c` (`wp20/out/A/H`; the scratch build with every switch
+  off, B0, is byte-identical to it on the harness XD `stutter` sample, the 1,464 matrix runs and both clashes);
+  prototype arms are H plus the switches named.
+
+### 14.1 The owner's answer to Q0162 (binding)
+
+The owner answered Q0162 with **(a), fix first**, and wrote: *"please be careful not to over fit the test set, but
+genuinely improve the algorithm"*. This amendment takes that as binding on `WP21` and on every later fix of this plan:
+
+1. **Mechanism, not scenes.** Every rule is derived from a traced mechanism and justified by general geometry or
+   StarCraft II behaviour; for each rule §14.3–§14.7 state *why it is right in general*, independent of the scene
+   that exposed it. A rule that only patches one parameter set (for example `a=6; r=0.375; R=4; v=0.1875; m=8`) is
+   not acceptable; a rule that removes a defect class is preferred.
+2. **No constant chosen to pass a figure.** No constant is added or retuned in `WP21`. Where a rule needs a
+   threshold it reuses an existing one whose meaning already fits (named in the rule), and says so.
+3. **Broad improvement, not only the reproduced cases.** Acceptance (§14.11) requires every family on the full
+   development set and the extended development set XD to improve or not worsen, with the harness's own verdicts,
+   and lists every scene that moves; the reproduced scenes are a necessary row, never a sufficient one.
+4. **Rejected prototypes are recorded** with their figures (§14.9), so a rule that happened to fix a scene but
+   worsened a family is visible.
+
+The orchestrator records the answer on `main` (Q0162 moves to `closed/` with the owner's line).
+
+### 14.2 The extended development set XD (registered here, used for design and tracing)
+
+Held-out scenes may not be traced, so each held-out row is reproduced on fresh development seeds of the same
+families. **XD = harness seeds 7,000,001–7,100,000**, every family; checked unused with `git grep` over `docs/` of
+every local and remote branch head (185 refs, `origin/main` `6ac34d42`, `horizon-fix` `7037d534`, all open branches):
+no number in 7,000,001–7,100,000 appears. XD is development: it may be traced and replayed, and it is never used as
+an acceptance or held-out set.
+
+- **Runs made.** `stutter`, `deep-queue`, `corner` and `enemy-press` on 7,000,001–7,010,000 (10,000 scenes, S and H);
+  `corner` scenes with `w=3; r=1` among 7,010,001–7,100,000 (3,358 scenes, `wp21_filter`, S and H).
+- **Why the rows hid from development.** Harness scenes are pure functions of their parameter draw (the seed also
+  seeds the world's `ChaCha8Rng`). Three of the four rows are rare layouts: the `stutter` failure needs one of 3,024
+  equally likely parameter sets, which the 1,000 development seeds do not contain and each held-out set happened to
+  (B once, C twice); the `deep-queue` and `corner` rows likewise sit in one layout each (§14.4, §14.5). XD contains
+  each.
+
+### 14.3 Row 1 — `stutter` H-7 (B-270, rule `D-H7i`)
+
+**Reproduced.** XD `stutter` 10,000 scenes: H fails H-7 in 2 (7,003,623 and 7,007,149, both `a=6; r=0.375; R=4;
+v=0.1875; m=8`, lag 3, short 1, as Stage B/C), S in 0. The layout occurs twice in XD and fails both times.
+
+**Trace (XD 7,003,623, fourth move-back, cue at tick 190).** Six attackers stand in band of the pillar, each touching
+its neighbours after three cycles. On tick 191 all six receive the `Move` back. Unit 17 at (29.434, 25.237) touches
+unit 11 at (29.162, 24.538) (gap 0.000, bearing 248.7°) and unit 14 at (29.689, 25.945) (gap 0.003, bearing 70.2°);
+its goal lies due west (180°).
+- The tick-start obstacle snapshot (`obstacle_of`) still marks 11 and 14 `anchored`: `engaged` →
+  `is_anchored_in_combat` reads them as fighting. Their order is already `Move`, so only the weapon-phase clause can
+  hold — they are still in a weapon phase (wind-up, backswing or turning).
+- Steering therefore treats both as unpushable friends holding ground (`cast_unpushable_body_shadow`). Touching, each
+  casts a half-plane (`HORIZON_BODY_MAX_HALF`). The two half-planes leave one sliver, about −20.6° (east-south-east),
+  160° off the goal and inside `HORIZON_MAX_TURN`.
+- With no previous heading on a fresh order, unit 17 steps (+0.1195, −0.0453), *toward the target*.
+- On tick 192 the continuity settle (a reversal beyond `HORIZON_REVERSE_SETTLE_ANGLE`) stands it still; from tick 193
+  it walks at full speed (`st-H-190.txt`).
+- Result: lag 3, and 1.006 travelled against the meter's 0.9 · 0.1875 · 7 = 1.181.
+- Units 11 and 14 themselves walk at once: each treats the other five the same way, but nothing closes its own way
+  west.
+- `Solver` has no horizon shadow, so it walks.
+
+**Mechanism M5 (defect class).** On the tick a friend receives a new non-attack order, steering still reads it as
+anchored in combat, so walkers treat friends that are about to walk away with them as immovable walls. Any group order
+given mid-fight — stutter-step, retreat, regroup, a move-back of a firing line — meets it on its first tick. The
+`stutter` layout is only the case where two such walls close every forward bearing. The snapshot already knows the
+fresh order: `cast_moving_ally_shadow` zeroes a fresh-ordered friend's tick-start velocity (`fresh_command_ids`), but
+`anchored` was left as it was.
+
+**Rule `D-H7i` — a fresh non-attack order releases the anchor.** In the tick-start obstacle snapshot under
+`Horizon`, a unit in `fresh_command_ids` (its non-queued order replaced by a player command this tick) whose front
+order is not `AttackTarget` or `AttackMove` is not `anchored` through `engaged`. `cannot_be_pushed` (Hold Position,
+immobile, unpushable) still anchors. The contact solver's own party (`engaged` in the solve) is unchanged.
+- *Why it is right in general.* In StarCraft II a move order interrupts the attack at once: stutter-stepping exists
+  because a moving order cancels the backswing and the unit walks on the next game tick. A unit walking away is not a
+  fighter holding ground. The snapshot describes the order in force this tick, as the velocity rule beside it already
+  does.
+- *Owner rules.* Hold Position is unaffected (it anchors through `cannot_be_pushed`). Allies still nudge an
+  *attacking* unit only within its band, since an attack order keeps the anchor. Enemies are untouched.
+- *Constants.* None.
+
+**Prototype `st1`.**
+- XD `stutter`: 0 of 10,000 fail (H 2).
+- Development: H-7 1,000 / 1,000; 920 scenes move (all through the first tick of each move-back); in band 3,436 →
+  3,451; T1 M1 49.77 → 49.24 (the family's T1 "fails" on both arms' own figures, as in every stage; S 50.07).
+- No other harness family, matrix battle or clash moves under `st1` alone.
+
+### 14.4 Row 2 — `deep-queue` `fo_move_max` (B-271, rule `D-H7j`)
+
+**Reproduced.** XD `deep-queue` 10,000 scenes:
+
+| Arm | max `fo_move_max` | scenes > 0.190 | scenes > 0.145 | per-1,000 block maxima |
+|---|---:|---:|---:|---|
+| S | 0.19038 | 2 (`w=5; ranks=12; files=3; R=0.25`) | 31 | 0.144–0.190 |
+| H | 0.19420 | 2 (7,002,909 and 7,003,257: `w=6; ranks=12; files=6; R=0.25; r=0.375; v=0.125`, the layout of Stage B's 600,126) | 9 | 0.109–0.194 |
+
+`Solver`'s own worst is 0.19038 on development, Stage B, Stage C and XD alike, so the bar "≤ 0.190" is `Solver`'s
+worst scene. H's tail is thinner than S's (9 against 31 scenes above 0.145), but one layout exceeds S's worst by 0.004.
+
+**Trace (XD 7,002,909, `dq2909.txt`).** 72 attackers, corridor `5 ≤ y ≤ 11`, pillar (53, 8), ring radius 3.625.
+- From tick 60, 64 of the 65 queued pursuers are aimed `Gap` at two points of the ring's reachable north corner
+  pocket, (50.436, 10.534) and (50.479, 10.577). This is the shared-slot convergence of §13.2.1. The pocket is
+  reachable, so `D-H7h` rightly offers it.
+- The column compresses against the in-band front (units 4 and 5) and the north wall. Pair 17–23 reaches 0.194 at
+  tick 77, with neighbours at −0.05 to −0.10 gap on all sides.
+- **The relaxation is cut short.** Every tick from 61 to 80 the horizon pass stops after 22 iterations
+  (`SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS`). The crowd has 73 bodies (≥ 64) and at least four are held by walls, so
+  `should_continue_crowd_extension` applies the pinch cap.
+- At the cap the friends' summed excess is still falling by more than the pinch test's 1/64 per iteration (flat count
+  0). The residue is carried into the next tick: the summed excess grows from 4.3 × 10⁸ to 5.5 × 10⁹ raw (0.1 → 1.3
+  world units) over ticks 61–71.
+- With the cap lifted the pass converges in 3–16 iterations a tick and the scene's worst is 0.113.
+
+**Mechanism M6 (defect class).** In any crowd of 64 or more bodies touching terrain, the horizon pass stops at a
+fixed iteration count even while it is still converging, so pressure from a column of walkers accumulates over ticks
+instead of being relaxed. The catalog (`movement_rules.ron`, `crowd_iterations`) documents the contract as
+"the solver keeps iterating while a friend pair overlaps by more than `moving_overlap_permille` and the friends'
+summed excess over it still falls". The hard pinch cap breaks that contract. It was added for cost (Amendment 6), and
+the 1/64 plateau test beside it is what recognises a pinch the terrain genuinely holds.
+
+**Rule `D-H7j` — the pinched crowd keeps the catalog's crowd contract.** Past `SOLVER_HORIZON_TERRAIN_PINCH_ITERATIONS`
+in a terrain-pinched crowd, the pass continues while (i) the summed excess still falls by the existing 1/64 test, and
+(ii) some friend pair with at least one moving body overlaps by more than the catalog's `moving_overlap_permille` of
+its radius sum (pairs in which both bodies hold are not counted). The pass stops at the existing ceiling
+(`SOLVER_HORIZON_CROWD_ITERATIONS`) as before.
+- *Why it is right in general.* It enforces the catalog's stated tolerance where the crowd is still converging, and
+  leaves the plateau test to stop pinches the terrain holds. The pass's own convergence decides, not the scene.
+- *Constants.* None added; the cap stays as the point after which the pass must justify continuing.
+
+**Prototypes.**
+- `pc` (cap removed; plateau test only): 7,002,909 0.194 → 0.113.
+- `pcu` (this rule): 0.112.
+- `bk` (bound Phase 5's committed walk against a blocked, non-idle friend, as E-2 bounds enemies) was **rejected**:
+  0.194 → 0.235, because the bounded walkers are flagged held and A-2 moves their share onto the column.
+- Development under `pcu` (arm P4): `deep-queue` `fo_move_max` 0.145 → 0.135; four scenes move; stuck-with-room
+  121,597 → 122,077; in slot, give-ups, T1 and known answers unchanged.
+- No matrix battle or clash moves under `pcu` alone.
+
+**Cost: `D-H7j` fails C-0 as prototyped.** Callgrind (§10.11's projection) of the clean build of all four rules
+(`proto-clean.diff`, arm P5):
+
+| Row | I(H) M/tick | I(P5) M/tick | P5/H | P(H) | P(P5) |
+|---|---:|---:|---:|---:|---:|
+| `64x64, 0` | 2.100 | 2.100 | 1.000 | 2693.5 | 2693.5 |
+| `64x64, 100` | 9.047 | 9.133 | 1.010 | 625.3 | 619.4 |
+| `64x64, 400` | 84.015 | 77.236 | 0.919 | 69.5 | 75.6 |
+| `128x128, 400` | 38.259 | 38.267 | 1.000 | 168.3 | 168.2 |
+| `256x256, 0` | 33.360 | 33.360 | 1.000 | 169.6 | 169.6 |
+| `showcase_canyon, 400` | 97.568 | 121.888 | 1.249 | 67.7 | **54.2** |
+| `67 casters, 400` | 58.945 | 56.425 | 0.957 | 96.0 | 100.3 |
+| `hangar, 200` | 16.822 | 17.688 | 1.051 | 344.3 | 327.5 |
+| `spawner, 200` | 17.964 | 18.222 | 1.014 | 314.9 | 310.4 |
+| `razed, 100` | 16.043 | 15.973 | 0.996 | 352.6 | 354.2 |
+| `salvo, 80+160` | 19.868 | 19.742 | 0.994 | 284.7 | 286.5 |
+
+- **Attribution.** The other three rules cost nothing on the canyon row (`D-H7j` off: 97.41 M/tick, 67.8 ticks/s).
+- **Why it costs.** The canyon's 400-unit march always holds a moving friend pair beyond 5 % (the B-219 residue F-2′
+  measures), so (ii) never ends the extension there. `pc` and a variant that also excludes engaged pairs cost the
+  same (39.3–39.7 G instructions at tick 300 against 32.4 G).
+- **So `WP21` builds `D-H7j` behind an exact speed-up, or not at all** (S-H15, §14.12). The speed-up must change no
+  result: for example, in the extension iterations, visit only pairs whose bodies moved in the previous iteration, or
+  their neighbours. Every other pair's contribution is already cached and unchanged (K-1), so it can be summed once.
+  The speed-up is proved bit-identical by a cached/uncached test, as `D-H7h`'s was.
+
+### 14.5 Row 3 — `corner` give-ups (B-272, rule `D-H7k`)
+
+**Reproduced.** XD `corner` 10,000 scenes: H 0 give-ups, S 30 (13 scenes, all `w=3; r=1`). The held-out failure was
+`w=3; r=1; n=14`. Among the 3,358 `w=3; r=1` scenes of XD 7,010,001–7,100,000:
+- H gives up twice, in two scenes (7,010,061 `n=22`; 7,013,232 `n=12`), each with one deadlock;
+- S gives up 264 times in 112 scenes.
+
+**Trace (XD 7,013,232, `c3232.txt`).** A wall at x = 24 with an opening of 2.5 between geyser lobes, about
+22.25 ≤ y ≤ 24.75. The walkers have radius 1, so one passes at a time.
+- From tick 250 four walkers jam at the mouth:
+  - unit 1 at (23.00, 23.42) steers north-east toward its funnel waypoint, into unit 8 at (23.23, 25.40);
+  - unit 8 steers south into unit 1 and is held by the geyser lobe (`held_by_terrain`);
+  - units 5 (21.61, 22.01) and 4 (21.41, 24.60) press from behind.
+- Each tick the committed walks re-insert the same pressure and the relaxation cancels it. The steps are about 0.003
+  a tick.
+- Unit 5 gives up at tick 463 (`NoProgress`). The pressure goes, and unit 1 passes at tick 484, unit 8 at 497 and
+  unit 4 at 512.
+
+**Mechanism M7 (defect class).** A walker on a non-pursuit order casts no steering shadow for a friend that has
+stopped. `cast_moving_ally_shadow` hands slow friends to `emit_slow_pursuit_shadow`, which emits only for pursuits. So
+two blocked walkers each steer straight into the other, forever: a head-on doorway lock. Only a give-up from behind
+releases it. The class is any jam where blocked walkers face each other (doorways, chokes, crossing flows), not the
+`w=3; r=1` layout. That layout is where the 2.5 opening admits one radius-1 body at a time.
+
+**Rule `D-H7k` — a blocked walker steers round a stopped friend it touches.** A non-pursuit walker gets the
+slow-peer shadow that pursuers already cast (`emit_slow_pursuit_shadow`'s geometry and its existing constants), for a
+friend that it touches (within the padded radius sum) and that is slower than `HORIZON_MOVING_PEER_SPEED_FRAC` of the
+walker's top speed. Two conditions: the walker's order is continuing, and the walker itself achieved no more than that
+same fraction last tick.
+- *Why it is right in general.* In StarCraft II a unit that cannot advance paths round a stationary friend; it pushes
+  only idle friends, and a friend that is itself blocked is not idle. A blocked walker pressing into a blocked friend
+  makes no progress by construction, while a turn along the friend's tangent can. The walker must be blocked itself
+  before the shadow applies, so free-flowing walkers keep their pass-through behaviour (moving friends push each
+  other, D-β).
+- *Constants.* None; `HORIZON_MOVING_PEER_SPEED_FRAC` is the horizon's own "actively moving" threshold.
+
+**Prototypes.**
+- `dj` (the shadow for every non-pursuit walker, blocked or not): fixes both XD scenes but is **rejected**. `cross`
+  give-ups rise 22 → 29, `enemy-press` reversals 3,702 → 4,604 and `lanes` moves in 993 scenes, so walkers that were
+  flowing now deflect.
+- `dj2` (this rule) fixes both XD scenes (7,013,232: 12 of 12 complete, 0 give-ups; 7,010,061: 22 of 22). On
+  development, alone:
+
+  | Family | Give-ups H → `dj2` | Change |
+  |---|---|---|
+  | `gap` | 7 → 6 | |
+  | `cross` | 22 → 21 | |
+  | `hold-line` | 100 → 88 | `fo_move_max` 0.185 → 0.103 |
+  | `lanes` | 4 → 2 | |
+  | `corner` | 0 → 0 | |
+  | `hallway` | unchanged | |
+  | `enemy-press` | — | completions 257 → 291 |
+
+  T1 holds in every family.
+- `dj2` is the only one of the four rules that moves the matrix: 86 of 1,464 runs in ten battles (21, 26–31, 33–35).
+  - No winner count changes but battle 33's (H 15/8/1 → 16/7/1, toward S).
+  - B-192 holds (28: 24/24), 26 stays 24/24, H-S1 432 = S, H-S2 0, H-S3 62.3 → 62.8, misses of record 0.
+  - Both clashes move.
+
+### 14.6 Row 4 — `enemy-press` completions (noise verdict; B-273 registered for a trace)
+
+**Measured on XD** (10,000 scenes each):
+
+| Arm | Completions | Per-1,000 blocks | 1,000-scene bootstrap 95 % (99 %) | Idle-stance share |
+|---|---:|---|---|---|
+| S | 3,421 | 267–430 | [222, 476] ([187, 518]) | 3,047 |
+| H | 2,352 | 174–295 | [145, 344] ([124, 387]) | 1,849 |
+
+Development 257, Stage B 301 and Stage C 156 all lie inside H's own 95 % range.
+
+**Verdict: the Stage C row is noise.** Completions are concentrated in a few hundred scenes per 10,000, so one
+1,000-scene set swings by ±80. Stage C's 156 is H's own spread, not a contradiction of a development *mechanism*.
+"H inside S's interval" held on development by chance: H's mean per 1,000 (235) lies near the bottom of S's range.
+
+**What is not noise.** H completes about 31 % fewer `enemy-press` walkers than S on XD, almost all in idle-stance
+scenes. Under S, the scenes that complete move the enemy line by contact much more (enemy-moved unit-ticks 612.6 per
+completing idle scene against 344.3 under H). The owner's rule forbids that ("enemies never push"; H-S3 0.07 against
+24.75 shoves per scene). The difference is consistent with that rule, but it is not traced: whether H's walkers also
+stall where an SC2 unit would path round an idle enemy is open.
+- It is registered as **B-273 (open, to trace)**.
+- `WP21` does not fix it (no mechanism located).
+- The family has no completion bar. §14.11 judges it against H's own XD interval and against S's direction
+  separately.
+
+### 14.7 B-269 — the boxed idle friend (rule `D-H7l`)
+
+**Traced again (development seed 311, `b269-824.err`, tick 825).** Defender 3 walks north along the map's east edge
+into idle defender 6, which is boxed in by the edge, defender 5 and enemy 37.
+- The relaxation gives 6 98 % of the separation. Its step (0.12, 0.08) is slid by the terrain to (47.5, 28.25), a
+  move of more than half its length, so `refused_by_terrain` is false.
+- `move_body` then rejects the slid position because it closes too far on enemy 37 (`closes_too_far` against E-2's
+  limits). The body stays at its start, and nothing marks it held: the match arm `Some(next) if !admitted(next) => {}`
+  drops the step silently.
+- A-2's 0/100 transfer therefore never returns the share to 3. Every iteration repeats it, and the overlap grows
+  0.21 → 0.94 over ticks 823–832.
+
+**Mechanism M8 (defect class).** "Held" is judged on the terrain probe's answer, not on where the body ended up. A
+step refused by the enemy limit or by the band check (`band_admits`) leaves a body exactly where it was, and
+unflagged. Its partner keeps pushing into a body that cannot move: any yielder boxed by an enemy or by its weapon band
+meets this, not only fleeing defenders on a map edge.
+
+**Rule `D-H7l` — held is judged by the applied displacement.** In `move_body`, `held_by_terrain` is set from
+`refused_by_terrain(from, attempted, position actually taken)`. This is the same half-step test, applied after
+admission instead of before.
+- *Why it is right in general.* A-2's purpose is that a body that cannot move does not take the separation. Whether
+  terrain, an enemy limit or a weapon band stopped it is immaterial. The owner's rules are kept: an attacker held at
+  its band edge now hands the push back to the ally, so allies still move it only within its band, and Hold Position
+  bodies never move.
+- *Constants.* None.
+
+**Prototype `b1`.**
+- Seed 311: 0.940 → 0.251; 632: 0.502 → 0.040; 929: 0.497 → 0.189; 372: 0.476 → 0.049.
+- Development under P4: `enemy-press` `fo_move_max` 0.940 → 0.457, scenes above 0.3 13 → 3, give-ups
+  3,150 → 3,098.
+- No other harness family, matrix battle or clash moves under `b1` alone.
+- `bk` (§14.4) also fixes 311 (0.040) but is rejected there.
+
+### 14.8 Battles 31 and 33: minor deviations (no broken behaviour)
+
+`WP20`'s behaviour checks found no stall, give-up rise or reversal under H: zealots engage more (741 → 1,300
+unit-ticks in B), stalkers more, marauders and marines less, and there are no time-outs in 31. This amendment's traces
+found nothing broken in either battle. The four rules move 31 in 17 development runs and 33 in 3, all through
+`D-H7k`; the winner counts stay 16/8 and become 16/7/1. Under charter §8 (movement beats close-matchup winners) both
+flips are recorded as **minor deviations** in `DESIGN.md` §4:
+- battle 31's blue majority falls (S 20/4 → H 16/8 on development, 11/13 and 12/12 held out);
+- battle 33's zealots win some fights (S 24/0 → H 15–16/7–8 on development, 5/16/3 and 10/11/3 held out).
+
+Neither has a claim that `WP21` must restore; the matrix expectations stay as recorded.
+
+### 14.9 Prototype summary (development seeds 1–1,000; arm P4 = `D-H7i` + `D-H7j` + `D-H7k` + `D-H7l`)
+
+| Family | H give-ups | P4 give-ups | H `fo_move_max` | P4 `fo_move_max` | H T1 M1 | P4 T1 M1 | Scenes moved | Other |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `gap` | 7 | 6 | 0.107 | 0.106 | 0.55 | 0.53 | 432 | |
+| `arc` | 0 | 0 | 0.040 | 0.040 | 0.00 | 0.00 | 0 | |
+| `cross` | 22 | 21 | 0.057 | 0.057 | 0.16 | 0.17 | 258 | |
+| `corridor` | 4 | 4 | 0.029 | 0.029 | 0.00 | 0.00 | 0 | |
+| `corner` | 0 | 0 | 0.102 | 0.102 | 0.26 | 0.26 | 444 | |
+| `hold-line` | 100 | 88 | 0.185 | 0.103 | 0.15 | 0.16 | 217 | T7 fails → holds |
+| `enemy-press` | 3,150 | 3,098 | 0.940 | 0.457 | 0.25 | 0.25 | 456 | completions 257 → 291, answers 51.3 % → 51.2 % |
+| `deep-queue` | 0 | 0 | 0.145 | 0.135 | 0.00 | 0.00 | 4 | in slot 3,658 = |
+| `wedge`, `hallway`, `surround-moving` | = | = | = | = | = | = | 0 | byte-identical |
+| `stutter` | 0 | 0 | 0.035 | 0.037 | 49.77 | 49.24 | 920 | H-7 1,000 / 1,000 |
+| `lanes` | 4 | 2 | 0.093 | 0.079 | 0.89 | 0.87 | 807 | answers 99.7 % → 99.8 % |
+
+- **Verdicts.** The harness's own verdicts (`--aggregate`, `agg-P4.txt`) change in one place only: `hold-line` T7
+  fails → holds. No T or K verdict goes from holds to fails.
+- **Matrix and clashes.** 86 runs move, all through `D-H7k` (the per-switch matrices `M-st1`, `M-b1`, `M-pcu` are
+  byte-identical to H); both clashes move. The prototype's broad effect is an improvement or no change in every
+  family on every measured row but four small ones:
+  - `cross` T1 0.16 → 0.17;
+  - `hold-line` T1 0.15 → 0.16;
+  - `stutter` `fo_move_max` 0.035 → 0.037;
+  - `enemy-press` answers 513 → 512.
+
+  Each is inside H's interval and named in §14.11.
+- **Rejected:** `dj` (§14.5), `bk` (§14.4), `pc` (same as `pcu`, without the catalog contract's pair condition).
+- **XD under P4** (`out/XD/P4`): `stutter` H-7 10,000 / 10,000 (H 9,998). The `deep-queue`, `corner` and
+  `enemy-press` XD runs of P4 were still running when this amendment was committed; `WP21` repeats all four on the
+  built tree and reports them as §14.11 rows.
+
+### 14.10 `WP21` — the fix round (M)
+
+Built by one implementation agent on `horizon-fix` (charter §6 stage 2), after `origin/main` is merged if it moved (a
+schema bump takes the next number).
+
+1. **`D-H7i`** (§14.3) in `obstacle_of` (`movement/locomotion.rs`), `Horizon` only; doc comment citing M5 and SC2's
+   move-cancels-attack.
+2. **`D-H7l`** (§14.7) in `move_body` (`movement/solver/horizon_primitives.rs`).
+3. **`D-H7k`** (§14.5) in `emit_slow_pursuit_shadow`'s gate (`movement/horizon.rs`).
+4. **`D-H7j`** (§14.4) in `should_continue_crowd_extension` plus a per-pair flag set where the pair's excess is built
+   (`movement/solver/horizon_pass.rs`), **with an exact speed-up** that brings `showcase_canyon` back to ≥ 55 projected,
+   proved bit-identical. If no exact speed-up reaches 55, `D-H7j` is not committed and S-H15 applies.
+5. **Tests, red first on `7037d534`:**
+   1. `a_fresh_move_order_releases_the_anchor_of_a_firing_friend`: two touching in-band attackers flank a third
+      (the 7,003,623 geometry built directly); all three get one `Move`; the middle one's first step points within
+      90° of its goal (red: 160° off).
+   2. `a_fresh_attack_order_keeps_the_anchor`: the same scene with an `AttackTarget` re-issue; the flanking units
+      still shadow as anchored (green before and after).
+   3. `hold_position_anchors_through_a_fresh_command`: a Hold Position friend given a fresh hold still casts its hard
+      shadow (green before and after).
+   4. `a_doorway_lock_of_two_blocked_walkers_resolves`: the 7,013,232 opening, two radius-1 walkers meeting at the
+      mouth and two pressing behind; all four pass without a give-up within the harness bound (red: give-up at
+      tick 463).
+   5. `a_free_flowing_walker_still_passes_through_a_moving_friend`: two walkers in a crossing flow at speed; no
+      shadow is cast (green before and after; guards `dj`'s failure).
+   6. `a_step_refused_by_an_enemy_limit_marks_the_body_held`: an idle friend boxed by an edge and an enemy, a walker
+      pressing into it; A-2 returns the share and the overlap stays within the moving tolerance (red: 0.94 class).
+   7. `a_pinched_crowd_relaxes_while_it_converges`: a 73-body column against a wall with a pair beyond 5 %; the pass
+      continues past 22 iterations while the excess falls (red), and stops at the plateau when the wall holds it
+      (green before and after).
+   8. `the_extension_speed_up_is_bit_identical`: checksums with and without the speed-up on the `showcase_canyon` and
+      `deep-queue` worlds.
+   9. `solver_is_unaffected_by_wp21`: `Solver` byte-identical on a scene of each rule (S-H7).
+6. **Records.** `DESIGN.md` §4: B-270, B-271, B-272 fixed with figures (or B-271 open under S-H15), B-269 fixed,
+   B-273 open; the two minor deviations of §14.8. Evidence §10.12 updated with the built figures. Plan §14 "as built".
+
+### 14.11 Acceptance (registered now, before the build; development and XD only)
+
+Every row is read on the built tree. "Not worse" means the harness's own verdict does not go from holds to fails
+*and* the point figure is inside H's 95 % interval where the harness gives one.
+
+**A. The reproduced rows (necessary, not sufficient):**
+- **`stutter` H-7:** 1,000 / 1,000 on development and 10,000 / 10,000 on XD 7,000,001–7,010,000 (S 10,000).
+- **`deep-queue`** `fo_move_max`: ≤ 0.19038 (`Solver`'s worst) in every development scene and every XD scene of
+  7,000,001–7,010,000, and the number of XD scenes above 0.145 not above H's 9. If `D-H7j` is withheld under S-H15,
+  this row is not met and Q0163 decides.
+- **`corner`:** 0 give-ups and 0 deadlocks on development, on XD 7,000,001–7,010,000 and on the 3,358 `w=3; r=1`
+  XD scenes (H 2; S 264).
+- **B-269:** `enemy-press` development scenes above 0.3 not above P4's 3 (H 13), seeds 311, 632, 929 and 372 each
+  ≤ 0.3.
+
+**B. Broad improvement (the owner's condition):**
+- **Harness, development 1–1,000, all 13 families and the mirror:** for every family, give-ups, deadlocks,
+  completions, known answers, in slot and `fo_move_max` not worse than H; T1 M1 and M1-hi inside H's 95 % interval;
+  no verdict from holds to fails. Every scene that moves is listed by family with the rule that moved it (per-switch
+  runs as §14.9).
+- **Harness, XD 7,000,001–7,010,000, `stutter`, `deep-queue`, `corner`, `enemy-press`:** the same rows against H's
+  XD run. For `enemy-press`, completions are judged against H's XD figure (2,352), not S's (B-273).
+- **H-3 permutation:** 0 non-identical scenes of 14,000 (`--permute 7`).
+- **Every Stage A row of `WP20` and every `WP14`–`WP15c` row** (§11.6, §12.4, §13.8) still passes. That includes:
+  CS = S (S-H7), H-S1 / H-S2 / H-S3, T9, F-1′/F-2′, battles 31 and 38a/38b, the `WP14` battle-27 floors and switch
+  caps, B-192 (28 24/24), 26 24/24, misses of record 0, and `WP18`'s four guards.
+- **Matrix and clashes:** every battle that moves is traced to `D-H7k` or another `WP21` rule by a per-switch run
+  (S-H16).
+- **B-241 meters on the development showcases and crowd scenes:** not worse than `WP20`'s development column
+  (§10.11).
+- **C-0:** callgrind on all 11 rows ≥ 55 TPS projected.
+- **Goldens:** re-recorded once and proved on the four builds; the first differing checkpoint of each is traced to a
+  `WP21` rule.
+
+### 14.12 Stop rules (fixed in advance)
+
+- **S-H14.** If a rule misses its row in §14.11 A, or worsens a family in §14.11 B, that rule is reverted and its bug
+  stays open. No constant is tuned and no variant is fitted to the failing scene; a variant must come with a new
+  traced mechanism in an orchestrator amendment (one allowed per rule).
+- **S-H15.** If `D-H7j` cannot be made ≥ 55 projected on every C-0 row by an exact speed-up, it is withheld. B-271
+  stays open, and the orchestrator files Q0163 (§14.15) before the final check.
+- **S-H16.** If a matrix battle or clash moves under a switch whose rule has no mechanism in that battle, the package
+  stops and reports the trace.
+- **S-H17.** If the final check (§14.13 step 3) contradicts a development direction, Horizon does not merge. The
+  orchestrator files a question to the owner with the figures. There is no third fix round without the owner's answer,
+  and the new held-out scenes are not traced.
+- S-H2 (B-192) and S-H7 (`Solver` byte-identical) apply unchanged.
+
+### 14.13 Order
+
+1. **`WP21`** (§14.10), one building agent on `horizon-fix`.
+2. **Stage A′:** `WP20` item 1 in full on the `WP21` tree, plus §14.11. The fourth review (§11.6 `WP20` item 4)
+   follows on this tree.
+3. **Final check:** HZ-B2 (acceptance) and HZ-C2 (held-out), §14.14, each **played once**, arms S and H, with no code
+   or tuning between or after. Directions are the development directions of Stage A′. A contradiction is S-H17.
+4. If step 3 agrees, Horizon merges as Q0159 (a) and Q0162 (a) provide.
+
+### 14.14 Fresh seed sets (registered now, before any build)
+
+Checked unused with `git grep` over `docs/` of every local and remote branch head on 2026-12-01 (185 refs,
+`origin/main` `6ac34d42`, `horizon-fix` `7037d534`, `origin/unified-crowd-horizon` and every open branch):
+- harness numbers 700,001–701,000 and 9,500,001–9,501,000: no occurrence;
+- matrix ordinals: none beyond the 260th (HF's 237th–260th, `--seed 240..263`, is the last used);
+- clash seeds 501–505 and 601–605: no occurrence;
+- showcase and crowd seeds 3,001–3,064: no occurrence as seeds (used sets end at HF's 2,001–2,032 and HZ-H's
+  1,097–1,136).
+
+Matrix seeds are the tool's non-record seeds by ordinal; `--seed n` plays the (n − 3)th.
+
+| Set | Harness (13 families + mirror) | Matrix (every battle) | Clashes (`pulse_bot`, `razor_mantis`) | Showcases (both scenarios), crowd scenes |
+|---|---|---|---|---|
+| **HZ-B2** (acceptance) | 700,001–701,000 | 261st–284th (`--seed 264` … `--seed 287`) | 501–505 | showcases 3,001–3,024; crowd 3,049–3,056 |
+| **HZ-C2** (held-out) | 9,500,001–9,501,000 | 285th–308th (`--seed 288` … `--seed 311`) | 601–605 | showcases 3,025–3,048; crowd 3,057–3,064 |
+
+- Each is played **once**, at §14.13 step 3 only. No scene of either is traced, replayed or used for design, ever.
+- **Never played by this branch again:** HZ-A, HZ-H (`WP20`), and the sets §11.7 lists.
+- XD (§14.2) is development and is never used as an acceptance set.
+
+### 14.15 Q0163 (drafted, not filed; filed by the orchestrator only under S-H15)
+
+> **Q0163: Horizon's fix for crowd overlap in deep queues costs 20 % on one throughput row. Accept the cost, or ship
+> with the overlap bug open?**
+> - **Blocking:** no. **Default until answered:** (b).
+> - In crowds of 64 or more units touching walls, Horizon stops relaxing friend overlap after 22 iterations even while
+>   it is still converging (B-271). In one rare `deep-queue` layout two walking friends then overlap by 19.4 % of
+>   their radii, against 19.0 % for `Solver`'s worst scene. Relaxing until the crowd stops converging fixes it
+>   (11.2 %), but costs the 400-unit `showcase_canyon` throughput row 25 % of its speed. That row falls from 67.7 to
+>   54.2 ticks a second projected, below the plan's floor of 55; the charter requires 25.
+> - (a) Accept the cost: lower the plan's C-0 floor for that row to 50 and ship the fix.
+> - (b) Ship without the fix, B-271 open; the `deep-queue` bar is read as "no more scenes above 0.190 than
+>   `Solver`" on a 10,000-scene development set (H 2, S 2), not as one set's worst scene.
+> - (c) Something else.
+
+### 14.16 Bugs registered (`DESIGN.md` §4)
+
+- **B-270** — M5, `stutter` move-back lag (§14.3); fixed by `D-H7i` in `WP21`.
+- **B-271** — M6, the pinch cap stops a still-converging relaxation (§14.4); fixed by `D-H7j` in `WP21` or open
+  under S-H15.
+- **B-272** — M7, head-on doorway lock of blocked walkers (§14.5); fixed by `D-H7k` in `WP21`.
+- **B-273** — `enemy-press` completions about 31 % below `Solver` on XD, idle stance (§14.6); open, to trace.
+- **B-269** — now located as M8 (§14.7); fixed by `D-H7l` in `WP21`.
+
+### 14.17 As built: `WP21` (2026-12-01, implementation agent)
+
+`origin/main` `196c5efa` (docs only) merged first (`bd532878`; `DESIGN.md` B-241 kept the branch's row with the Q0148
+and Q0154 links moved to `closed/`). Rules built in the order of §14.13, each test red first on `bd532878` (code
+identical to `7037d534`). Scratch: `~/scratch/horizon-fix/wp21b/`. Evidence §10.12 ("`WP21` as built").
+
+| Rule | Commit | Verdict | Row (§14.11 A) |
+|---|---|---|---|
+| `D-H7i` (B-270) | `3ca4fbf1` | kept | `stutter` H-7: development 1,000 / 1,000; XD 10,000 / 10,000 (H 9,998) |
+| `D-H7l` (B-269) | `b69a0236` | kept (see below) | seeds 311 / 632 / 929 / 372: 0.251 / 0.040 / 0.189 / 0.049; development scenes above 0.3: 4 (H 13; P4's bar 3) |
+| `D-H7k` (B-272) | `79c91ea0` | **reverted** `8011ce64` (S-H14) | `corner` `w=3; r=1` XD: 3 give-ups in 2 scenes (7,052,186; 7,095,064) against H's 2 in 2 and the bar 0 |
+| `D-H7j` (B-271) | `267d1f76` | kept | `deep-queue` `fo_move_max` worst: development 0.135 (H 0.145), XD 0.14687 (H 0.19420; bar 0.19038); XD scenes above 0.145: 1 (H 9) |
+
+- **`D-H7i` as built.** `SimWorld::walks_off_this_tick` (`movement/locomotion.rs`), `Horizon` only. Correction to §14.3's
+  trace: under both solver pipelines `engaged` is "in band of a live target" (its current target), not
+  `is_anchored_in_combat`; the anchor came through the current target that a fresh `Move` does not yet clear. The rule
+  and its reason are unchanged.
+- **`D-H7l` as built.** `move_body` (`movement/solver/horizon_primitives.rs`) judges held after admission. Its §14.11 A
+  row was registered against the four-rule prototype's 3 scenes above 0.3, a figure that counted `D-H7k`'s effect
+  (P4: 146, 408, 874). With `D-H7k` reverted the built tree has 4 (59, 146, 472, 874; worst 0.529, H 0.940 in 13
+  scenes), and the four traced seeds each meet the bar. The rule is kept because the miss comes from the revert of
+  another rule, not from `D-H7l`; this is a judgement left to the orchestrator (reverting `b69a0236` restores H's 13).
+- **`D-H7k` reverted (S-H14).** It completed both traced doorway scenes and moved the matrix exactly as §14.9 recorded
+  (86 runs, ten battles, all its own), but the extended row failed: two other `w=3; r=1` scenes now give up. It also
+  alone lengthened the development crowd scenes' longest held cutting walk leg (B-241 meter, 89 → 123; legs over 19
+  457 → 438). No variant was fitted; B-272 stays open, and a variant needs a new traced mechanism (one amendment).
+  With it reverted, the matrix (1,464 runs) and both clashes are byte-identical to H, so §14.8's two minor deviations
+  stand as recorded and battle 33 stays 15/8/1.
+- **`D-H7j` as built, with an exact speed-up.** `crowd_extension_continues` and `FLAG_UNTOLERATED`
+  (`movement/solver/horizon_pass.rs`), as prototyped. The line-level callgrind of the prototype on `showcase_canyon`
+  showed the added extension iterations spent most of their cost on uncached Verlet pairs that do not touch: each
+  copied both `SolverBody`s and divided for the dead band before being rejected (9.2 M visits in 300 ticks, two thirds
+  rejected). The speed-up rejects a pair beyond its radius sum from the positions and radii alone first; the dead band
+  is never negative, so this rejects only pairs the full test rejects, with the same cache record. Proved by
+  `the_early_pair_rejection_agrees_with_the_dead_band_test` (predicate) and `the_extension_speed_up_is_bit_identical`
+  (four scenes' checksums recorded on the prototype before the speed-up); the canyon binary's world is unchanged by
+  construction. It helps every row (it is not specific to `D-H7j`).
+- **C-0 (callgrind, `Ir(300) − Ir(0)`, §10.11's Q), built tree:** `64x64, 0` 2,693.5; `64x64, 100` 628.0; `64x64, 400`
+  70.6; `128x128, 400` 168.6; `256x256, 0` 169.6; `showcase_canyon, 400` **55.7** (118.538 M/tick; H 67.7, the
+  prototype without the speed-up 54.2); `67 casters, 400` 97.2; `hangar, 200` 348.3; `spawner, 200` 318.5;
+  `razed, 100` 354.9; `salvo, 80+160` 287.0. Every row ≥ 55.
+- **Owner's ruling on S-H15 (2026-12-01, in chat), superseding it:** "is 55 ticks an arbitrary limit? if yes and we
+  can't get there for the fix, 54 sounds acceptable." The 55 bar is this plan's headroom (charter §3.1 asks ≥ 25).
+  `D-H7j` ships if every C-0 row stays ≥ 54 projected and the release bench ≥ 25 ticks/s. The built tree meets 55
+  anyway, so the ruling was not needed; Q0163 is not filed.
+- **What moved (development, harness 1–1,000):** only `stutter` (920 scenes, `D-H7i`), `enemy-press` (180,
+  `D-H7l`, with `D-H7i`/`D-H7j` not moving it alone per §14.9) and `deep-queue` (4, `D-H7j`); every other family and
+  the mirror byte-identical to H. Verdicts (`--aggregate`): identical to H's in every family (`hold-line` T7 stays "fails" as under H; it held only with `D-H7k`). Matrix, clashes, B-241 meters (showcases and crowd
+  scenes) and goldens (four builds) byte-identical to H; goldens not re-recorded.
+- **§14.11 B, development:** every family's give-ups, deadlocks, completions, answers, in slot and `fo_move_max` not
+  worse than H or inside H's 95 % interval: `enemy-press` completions 257 → 252 [166, 364], give-ups 3,150 → 3,186
+  [2,770, 3,516], deadlocks 32,728 → 32,792 [31,899, 33,602], reversals 3,702 → 3,748 [2,738, 4,868], answers 513 =;
+  `stutter` in band 3,436 → 3,451, reversals 11,702 → 11,730 [11,283, 12,108], `fo_move_max` 0.035 → 0.037;
+  `deep-queue` stuck-with-room 121,597 → 122,077 [78,304, 172,062], `fo_move_max` 0.145 → 0.135.
+- **§14.11 B, XD 7,000,001–7,010,000 (against H's XD run, 95 % bootstrap of H):** `stutter` 9,279 scenes move, H-7
+  10,000 / 10,000, in band 34,273 → 34,252 [33,937, 34,600], reversals 117,286 → 117,913 [115,941, 118,556],
+  stuck-with-room 8,714 → 9,182 [8,120, 9,376]; `deep-queue` 52 move, completions =, worst 0.19420 → 0.14687,
+  stuck-with-room 2,020,302 → 2,007,659; `corner` byte-identical to H (0 give-ups; every move had been `D-H7k`'s);
+  `enemy-press` 1,662 move, completions 2,352 → 2,347 [2,051, 2,691] (judged against H, B-273), give-ups 29,162 →
+  29,274 [28,061, 30,350], deadlocks 324,620 → 324,598, reversals 40,771 → 33,703, worst overlap 0.99957 → 0.59824,
+  scenes above 0.3 152 → 47, answers 5,257 =. Every row better or inside H's interval.
+- **H-3 permutation (`--permute 7`):** 0 non-identical scenes of 14,000. `WP18`'s four guards
+  (`horizon_guard_tests`, release): 4 / 4 pass (447.5 s). **Left to Stage A′ (§14.13 step 2):** `WP14`'s battle-27
+  floors (the matrix is byte-identical to H, so they stand as measured) and the fourth review.
+- **Orchestrator rulings (2026-12-01, after `WP21`, before Stage A′):**
+  1. **`D-H7l` is kept.** Its §14.11 A row (≤ 3 development `enemy-press` scenes above 0.3) was the four-rule
+     prototype's figure, which counted `D-H7k`. With `D-H7k` reverted, the count is 4, against H's 13. The miss
+     comes from the other rule's revert, not from `D-H7l`.
+  2. **B-272 stays open.** Its known rate on development is 2 give-ups in XD's 3,358 `w=3; r=1` `corner` scenes,
+     against `Solver`'s 264. Registered now, before the final check: in HZ-B2 and HZ-C2 the `corner` give-ups row is
+     judged as H ≤ S and H's rate no worse than the XD rate's 95 % interval (2 of 3,358 scenes, Clopper–Pearson
+     [0.072, 2.150] per 1,000 scenes; "no worse" means H's point rate is not above 2.150 per 1,000). It is not
+     judged as 0, because development no longer shows 0.
+  3. **`hold-line` T7 stays "fails"**, as under H. It held only with `D-H7k`.
+  4. **The owner's 54 ticks/s ruling is recorded.** C-0's lowest row is 55.7, so the ruling was not needed.
+
+### 14.18 As built: Stage A′ (2026-12-01, verification agent)
+
+- **Tree.** `horizon-fix` `87469784`. `origin/main` is still `196c5efa`, already merged (`bd532878`), so there is no
+  merge. No code changed. Scratch: `~/scratch/horizon-fix/stageA2/` (`measure.sh`, `c0/`, `b241.sh`, `rows.py`,
+  `cmpall.sh`, `logs/`, `out/{H,CS}/`). Evidence §10.13.
+- **Every Stage A′ row passes; every row was re-run on this tree.** The binaries are not byte-identical to `WP21`'s
+  (the `.text` of the tools is identical; 194 bytes of build id and panic line numbers differ after the comment
+  reflow of `87469784`). So no figure of `WP21` is reused. Arm S is `WP20`'s outputs from the unchanged `main`
+  `70a669e9` binaries; `main`'s crates have not changed since.
+- **Outputs.** Every H output file is byte-identical to `WP21`'s F:
+  - the 14 development harness files and the 14 permutation files;
+  - the 1,464 matrix rows and both clashes;
+  - the four XD families and the 3,358 XD `corner` `w=3; r=1` scenes;
+  - the B-241 meters;
+  - the `--aggregate` report.
+
+  The matrix, the clashes and the B-241 meters are also byte-identical to `WP20`'s H, so the `WP14` rows stand as
+  measured there.
+- **Rows that do not pass as registered:**
+  - `D-H7l`'s 3-scene bar (4 scenes);
+  - `corner` 0 on XD `w=3; r=1` (2 give-ups, B-272).
+
+  Both are settled by the rulings above and are not failures of Stage A′.
+- **Release throughput** (`cargo bench -p sim_core --bench throughput`, native, 1-min load 9.2–10.4 from another
+  user): every row ≥ 25 ticks/s; the lowest is `showcase_canyon` at 53.
+- **Next:** the fourth review (§11.6 `WP20` item 4) on this tree, then the final check (§14.13 step 3).
+
+**Orchestrator ruling on B-272's final-check bar (2026-12-01, written before HZ-B2/HZ-C2 are played).** The verification agent's reading is amended, because a final-check set's `corner` row is 1,000 scenes over every parameter set. The rate from the `w=3; r=1` subset alone would overstate the expected count.
+- **Development rate:** Horizon gave up in 2 `corner` scenes out of 14,358 on development seeds: 1,000 development scenes, 10,000 XD scenes and the 3,358 XD `w=3; r=1` scenes. Both are in the `w=3; r=1` subset. Taken over every parameter set, the rate is 0.139 per 1,000 scenes, with an exact 95 % upper bound of 0.503.
+- **The bar for HZ-B2 and HZ-C2:** in each set, Horizon's `corner` give-ups are counted in scenes, not units. The row holds if Horizon has at most **2** give-up scenes **and** no more give-up units than Solver in the same set.
+- **Why 2:** at the upper-bound rate of 0.503 per 1,000, a Poisson count over 1,000 scenes reaches 3 or more with probability 1.4 %. Stage C's single scene with two units is thus within the bar. A third scene, or more give-ups than Solver, contradicts development under S-H17.
+- **Fixed in advance:** this bar is set before either set is played, and nothing in it depends on them.
+
+## 15. Amendment 11 (orchestrator, 2026-12-02) — The Fourth Review: One Flag Split, the Records Put Right, and `WP22` Before the Final Check
+
+The fourth independent review ([`independent_review_horizon_4.md`](../evidence/independent_review_horizon_4.md),
+tree `8bcefaa6`) found **no blocker** and reads READY WITH NOTES. It rebuilt every arm and reproduced every Stage A′
+row. Its four should-fix items and its notes are dealt with here, **before** HZ-B2 and HZ-C2 are played, because
+any code change after the final check would spend the fresh sets. `8bcefaa6`'s package gate was red only from
+GPU-lock waits; the `--resume` rerun is green (stamp `734f3bc5`).
+
+### 15.1 Decisions
+
+1. **S1 — split the flag, by each reader's purpose, not by results.** `D-H7l` made `held_by_terrain` mean "the
+   body ended short of half its step, whatever refused it". Plan §14.7 scoped that meaning to A-2's share
+   transfer only. `WP22` gives the solver two vectors:
+   - `held` — the body ended short of half its step (`D-H7l`'s judgement on actual displacement). Read by A-2's
+     share transfer, the only reader §14.7 names.
+   - `held_by_terrain` — the body was refused by a wall or structure, the meaning before `D-H7l`. Read by every
+     reader whose doc or record says "held by walls": `terrain_pinched` and `D-H7j`'s extension
+     (`horizon_pass.rs:615–617`, doc `:72`, B-271's record), `bound_friendly_horizon_step`'s `near_wall`
+     (`horizon_band.rs:141`, `:200`, `:528`), the restore-pass skip (`horizon_band.rs:306`) and
+     `horizon_pass.rs:932–933`.
+
+   The assignment follows what each rule is *for*: the pinch cap, the near-wall reversal bound and the restore
+   skip reason about geometry a body cannot leave; A-2 reasons about whether a yielder actually yielded. If the
+   implementer finds that a reader's mechanism genuinely concerns "held by anything" (e.g. `D-H7j`'s plateau
+   argument does not depend on walls), it may keep that reader on `held`, but only with the mechanism written in
+   its doc, never because a row reads better. Each reader gets one test that fails if it reads the other vector.
+2. **Re-measure before the final check.** If the split changes any output, the development and XD rows of §14 are
+   re-measured on the built tree (harness 1–1,000 with `--permute 7`, the 24-seed matrix, the dev clashes, XD
+   7,000,001–7,010,000 for `deep-queue`, `enemy-press`, `corner`, `stutter`, and the 3,358 XD `corner w=3; r=1`
+   scenes), plus C-0 callgrind and the native bench. The registered bars and rulings of §14.17 and the B-272
+   ruling stand unchanged. A row that newly fails is reported to the orchestrator, not tuned.
+3. **S2 — S-H7 is amended, not worked around.** The D-A3 route rule (`WP16` step 1) lives in `sim_map` and is
+   shared by both pipelines, so `pipeline: Solver` on `horizon-fix` differs from `main` in harness `gap` (233
+   scenes), `corner` (366) and `lanes` (295); the matrix and the clashes are byte-identical. That is D-A3's
+   intended effect on every pipeline, not a Horizon change leaking into `Solver`. **S-H7 now reads:** CS = S on
+   the matrix and the clashes; in the harness, CS may differ from S only in scenes whose first route leg starts
+   inside its first corner's circle (D-A3), and the final check's arm S remains `main`'s `Solver`. The merge
+   records D-A3's effect on `Solver` in `DESIGN.md`.
+4. **S3 — `DESIGN.md` §5's Horizon cost table** takes the built tree's C-0 figures (the review's §2 row 1, or
+   `WP22`'s re-measure if the split changes them).
+5. **S4 — `surround-moving` give-ups become B-274.** Horizon gives up 1,177 units in 828 of 1,000 development
+   scenes; `Solver` gives up none, and knows the answer in none (Horizon 167). `WP22` classifies a sample of at
+   least 30 give-up units over at least 20 scenes into: (i) no free reachable slot round the target remains (the
+   ring is full — a correct give-up), (ii) a free slot is reachable and the unit stops (a bug). If (ii) is found
+   at all, the orchestrator decides before the final check whether it blocks; if every sample is (i), B-274 is
+   registered as the minor deviation it is (Horizon stops where `Solver` jostles forever) with the figures.
+6. **N7 — the evidence's XD `corner` "Solver 264 in 112" is CS.** Relabel it; `main`'s `Solver` reads 312 in 124.
+   The B-272 bar's "no more give-up units than Solver" is judged against the final check's arm S as played
+   (`main`'s `Solver` on the same set), which the ruling already implies. Not a change of bar.
+7. **N3, N6, N10 — code hygiene with no behaviour change.** Name the inline literals at `horizon_pass.rs:617`
+   (64 bodies, 4 held), `horizon_pass.rs:122` (caps 1 and 4) and `frontier.rs:1683` (`ONE / 8`) as documented
+   constants in `tuning.rs` with their reasons; add a unit test of `move_body`'s held judgement (refused by an
+   enemy limit, by a band, by a wall; and not held when it takes at least half its step); repair the docs of
+   `engage_remembering` and `engage` (`target_acquisition.rs:1274–1292`).
+8. **Recorded, not changed:** N2 (older constants documented by the battle that motivated them — kept, since each
+   now also states a mechanism; any new constant must not), N5 (the two bars moved after results, each with its
+   reason, both before the fresh sets), N8 (battle 27's floor depends on the metric; the guard's own trace metric
+   is the registered one), N9 (six `too_many_arguments` expectations: allowed by the charter, which forbids only
+   `too_many_lines` suppressions), N11 (enemies never push: open as B-193 and B-273, as recorded).
+9. **N4 — the owner is asked.** `deep-queue` stuck-with-room is 5.6× `Solver`'s, ruled natural queueing (M3/M3b);
+   `D-H7h` does not use the in-band nudge the owner's rule of 2026-11-29 allows. That allows less, not more, so
+   it is filed as Q0164 with the default: keep it as a recorded minor deviation and proceed to the final check.
+   Q0163 stays unused (its number appears in B-271 as "not filed").
+
+### 15.2 `WP22` and what follows
+
+1. `WP22` (implementation agent): items 1, 2, 5 and 7; then `cargo gate quick` and the tests its change needs.
+   The orchestrator does items 3, 4, 6, 8 and 9 in the records.
+2. Package gate on the final tree (verifier).
+3. The final check (§14.13 step 3): HZ-B2, then HZ-C2, each played once, arms S and H, under §14's bars, the
+   B-272 ruling and S-H17.
+4. Merge to `main` if both sets agree with development.
+
+### 15.3 As built: `WP22` (2026-12-02, implementation agent)
+
+Tree `horizon-fix` `80e87ce2` (code and tests) on `ebcf6645`. Scratch: `~/scratch/horizon-fix/wp22/` (`scripts/`,
+`out/H/`, `c0/`, `logs/`). Evidence §10.14.
+
+- **Item 1, the split.** `ContactSolver` has two vectors, both set in `move_body`:
+  - `held`: `D-H7l`'s judgement (the body ended short of half its step, whatever refused it). Read only by `A-2`'s
+    share transfer (`accumulate_horizon_pair`, the `held` pair of the `K-1` cache key).
+  - `held_by_terrain`: the terrain probe's own answer, before the enemy limit and the band, as before `D-H7l`. Read by
+    `terrain_pinched` (now a method, `D-H7j`'s extension), the near-wall reversal bound in `plan_horizon_steps`,
+    `keep_horizon_rings` and Sub-Pass B (`compute_body_hard_clamp`), and the skip in `clamp_wall_clipped_reversals`.
+  - **One correction to §15.1 item 1's list:** it names `horizon_pass.rs:932–933` among the readers to restore. Those
+    lines *are* `A-2`'s share transfer: they build the `held` pair that `horizon_pair_action` turns into the
+    `0 / 100` shares. Restoring them would have left `held` with no reader and reverted `D-H7l`. They stay on `held`,
+    as item 1's first bullet requires. No reader was kept on `held` for any other reason; `terrain_pinched`'s doc
+    states why it counts walls (`D-H7j`'s plateau argument concerns pressure the terrain holds).
+  - Either flag changing counts as one move of the body (`BodyStep::moves`), as each did before.
+  - **Tests.** `flag_readers` (test support in `horizon_primitives.rs`) runs a reader on the four combinations of the
+    two flags. Six reader tests: five assert that only `held_by_terrain` changes the outcome, the `A-2` test that only
+    `held` does. Each was checked red by pointing its reader at the other vector (six mutations, each failed exactly
+    one test). `move_body_judges_held_by_the_position_taken_and_terrain_by_the_probe` covers the judgement: a wall
+    sets both flags; an enemy limit or a band sets `held` only; exactly half the step, three fifths or the whole step
+    sets neither; 0.24 of a 0.5 step sets both.
+  - Docs: `solver.rs`'s field docs, `CrowdPass::terrain_pinched` (was `horizon_pass.rs:72`) and the module doc of
+    `horizon_pass.rs`.
+- **Item 7, hygiene (behaviour-identical by construction; same values).** In `tuning.rs`:
+  - `SOLVER_PINCH_MIN_BODIES` (64) and `SOLVER_PINCH_MIN_WALL_HELD` (4);
+  - `SOLVER_PINCHED_FLAT_ITERATIONS` (1) and `SOLVER_CROWD_FLAT_ITERATIONS` (4);
+  - `FRONTIER_SPILL_SIDE_BONUS_MAX` (`1 / 8` = `HORIZON_SIDE_MAX / 8_192`, the largest side-preference bonus).
+
+  Each doc states its mechanism. One observation, recorded and not changed: the spillover lower bound does not
+  subtract `FRONTIER_KEPT_SLOT_BONUS`, which a spillover target holding the unit's kept slot could also earn, so that
+  prune may not be exact for such a target. `engage_remembering` and `engage` (`target_acquisition.rs`) have whole
+  docs again.
+- **Item 2, outputs.** The split changes outputs, only in `enemy-press`: 3 development scenes (179, 220, 252) and 17
+  XD scenes. Every other file is byte-identical to Stage A′'s H: 13 other harness families and the mirror; the 14
+  permutation files (0 non-identical scenes of 14,000); the matrix (1,464 runs); both clashes; XD `stutter`,
+  `deep-queue` and `corner`; the 3,358 XD `corner` `w=3; r=1` scenes. Goldens pass unchanged on all four builds.
+  Every §14 row passes as before; none newly fails:
+
+  | Row | Bar | Stage A′ | `WP22` |
+  |---|---|---|---|
+  | `stutter` H-7 | 1,000; XD 10,000 | 1,000; 10,000 | = |
+  | `deep-queue` `fo_move_max` | ≤ 0.19038; XD > 0.145 ≤ 9 | 0.135; 0.14687, 1 | = |
+  | `corner` give-ups | 0 / 0; XD `w=3; r=1` under the B-272 ruling | 0 / 0; 2 in 2 scenes | = |
+  | B-269 (`D-H7l`) | 4 scenes (ruling); 311 / 632 / 929 / 372 ≤ 0.3 | 4 (59, 146, 472, 874), worst 0.529; 0.251 / 0.040 / 0.189 / 0.049 | = |
+  | `enemy-press` development | inside H's 95 % interval | completions 252, give-ups 3,186, deadlocks 32,792, reversals 3,748, answers 513 | 252, 3,186, 32,800 [31,899, 33,602], 3,729 [2,738, 4,868], 513 |
+  | `enemy-press` XD | completions in [2,051, 2,691] | 2,347; give-ups 29,274; worst 0.598; > 0.3: 47; answers 5,257 | 2,346; 29,300 [28,061, 30,350]; 0.598; 47; 5,257 |
+  | Harness verdicts (`--aggregate`) | none from holds to fails | — | 83 of 83 verdicts identical to H (one value text: `enemy-press` M3 2.379 → 2.378) |
+  | H-3 (`--permute 7`) | 0 | 0 | 0 |
+  | Matrix, clashes, `WP14` battles | byte-identical to H | = | = |
+  | C-0 (callgrind) | ≥ 55 (owner: 54 acceptable) | lowest 55.7 (`showcase_canyon`) | lowest **55.5** (`showcase_canyon`, 118.867 M/tick, +0.28 %) |
+  | Release bench | ≥ 25 ticks/s | lowest 53 | lowest 53 (`showcase_canyon`) |
+
+  The C-0 cost is consistent with the narrower pinch test: fewer crowds count as pinched, so a few more run the
+  extension past the cap (not profiled). It is inside the 55 headroom. `WP18`'s four guards pass (446.2 s) and so does
+  `horizon_battle_checks_tests`.
+- **Item 5, B-274.** Every one of Horizon's 1,177 `surround-moving` give-ups (828 scenes) is the walking target's,
+  not an attacker's. Spawn 0 walks its queued `Move` corners, and each give-up is `NoProgress` after 250 ticks without
+  progress. No attacker gives up, so the item is read for the walker. Its two classes are:
+  - (i) no free path toward the goal of the leg it gave up; under the owner's rule it may not push the enemies round
+    it;
+  - (ii) a free path exists and the walker does not take it.
+
+  The scratch classifier (`scripts/b274.rs`, not committed) tested every give-up at every tick of its 250-tick
+  window. Its question: can the walker's body reach a point 1 world unit closer to its goal without overlapping an
+  attacker?
+  - (i) for **1,010** give-ups in 718 scenes. There was never such a path, or it never stayed open for one second. In
+    760 of them it was never open; typically the walker stands caged by `cap` attackers (e.g. seed 2: six attackers at
+    2.00–2.22 round a walker whose bodies need 2.00).
+  - (ii) for **167** give-ups in 163 scenes. A static path stayed open for more than a second: 137 for part of the
+    window and 30 (29 scenes) for the whole of it.
+
+  The traced whole-window case (seed 25, tick 394) is not a unit that stands still. It walks about 16 world units in
+  the window, circling its goal at 3–5 units. The attacker nearest it always sits on its goal side, within the
+  attackers' band, as the attackers re-engage. Its step toward the goal closes on that enemy and is refused (`E-2`;
+  enemies never push), so it slides round. A static free path therefore exists at every tick while the moving
+  attackers keep closing it. **Verdict: (ii) is found**, in 167 of 1,177 (14 %) by the static test and in 30 of them
+  for the whole window. By §15.1 item 5 the orchestrator decides whether it blocks the final check. The sample table
+  (every give-up of the first 30 scenes with one: 41 units) is in evidence §10.14.
+
+**Orchestrator rulings on `WP22` (2026-12-02, before HZ-B2/HZ-C2 are played).**
+1. **`horizon_pass.rs:932–933` stays on `held`.** Those lines build A-2's share-transfer pair itself; §15.1 item 1
+   listed them among the wall readers by mistake. The item's first bullet (A-2 reads `held`) governs. Agreed as built.
+2. **B-274 does not block the final check; it is registered as a minor deviation.** Every `surround-moving`
+   give-up is the *walking target* giving up its own move after 250 ticks without progress (`NoProgress`); no
+   attacker gives up. In 1,010 of 1,177 the walker is caged by the full ring of attackers for the whole window
+   (class (i), correct). In the 167 class (ii) give-ups the walker is not stalled: in the 30 traced whole-window
+   cases it walks 4–23 units (median 14.6) while the pursuing attackers re-engage on the side it moves to and
+   close each gap; its step through the gap is refused only because it would close on an enemy. That is the
+   owner's rule of 2026-11-29 (enemies never push) acting on a surround that works, not a unit stalling with a
+   reachable goal it ignores. `Solver`'s 0 comes from walkers shoving their way out of the ring, which that rule
+   forbids. Charter §8: behaviour not broken, so a minor deviation, with the figures and the trace recorded. A
+   later package may still let a caged walker path round the ring's open side rather than straight at its goal;
+   that is an improvement to consider after the merge, not a correction.
+3. **`FRONTIER_KEPT_SLOT_BONUS` and the spill-over prune** (§15.3): recorded; exactness of the prune for a
+   spill-over target holding the unit's kept slot is a performance bound, not a behaviour change, and is left for
+   a later package.
+4. **Next:** records (S2, S3, S4 as B-274, N7), merge of `main` `59a858c1` (docs only), package gate, final check.
+
+### 15.4 As built: final check (HZ-B2, HZ-C2) (2026-12-02, verification agent)
+
+- **Trees.** Arm H: `horizon-fix` `ac64b01c` (tree `5472c6dc`, package gate green), built in a scratch detached
+  worktree. Arm S: `origin/main` `59a858c1`, `Solver` with `main`'s catalog. `main`'s crates are unchanged since
+  `70a669e9`. Both builds reproduce development byte for byte: `gap` and `enemy-press` 1–1,000 equal `WP22`'s H
+  and `WP20`'s S. No code or constant changed. Scratch: `~/scratch/horizon-fix/final/`. Evidence §10.15.
+- **HZ-B2 was played once, arms S and H:**
+  - harness 700,001–701,000 (13 families and the mirror);
+  - matrix `--seed 264..287` (1,464 runs per arm);
+  - clashes 501–505;
+  - showcases 3,001–3,024 (both scenarios) and crowd scenes 3,049–3,056.
+
+  The B-241 meters were also read on CS, `WP20`'s registered base. Development directions come from Stage A′
+  and `WP22` (§14.18, §15.3), with the bars of §14, §14.6, §14.17 and the B-272 ruling.
+- **HZ-B2 contradicts development on one row (S-H17).** In `gap`, the harness verdict T7 goes from holds
+  (development: friend overlap max 0.107) to **fails**: the max is 0.174, against T7's bar of 0.15. Two scenes
+  exceed the bar, 700,458 (0.174) and 700,583 (0.158). Both have the parameter set `w=1; r=0.625; n=23;
+  v=0.1875; mixed=0`. `Solver` reads 0.834 in the same set, with 243 scenes above 0.15. The other 81 of 82
+  verdicts equal development's.
+
+  This is the same kind of row as `WP20`'s `deep-queue` T7 crossing (§13.13). Per S-H17 it is reported as a
+  contradiction and not reinterpreted. The scenes were not traced or replayed.
+- **Every other HZ-B2 row agrees with development or meets its bar:**
+  - `stutter` H-7: 1,000 / 1,000.
+  - `deep-queue` `fo_move_max`: worst 0.128, against the bar of 0.19038 and S's 0.168.
+  - `corner`, under the B-272 ruling: H 0 give-ups in 0 scenes, S 7 in 3.
+  - H-S1 / H-S2 / H-S3 in the harness and the matrix.
+  - F-2′: H 4.1–6.9 %, S 14.5–47.4 %.
+  - in slot: `corridor` 1,568, above S's lower bound of 1,560; `deep-queue` 3,613, above S's 3,502.
+  - Known answers: H ≥ S.
+  - `enemy-press` completions: 168, inside H's XD 95 % interval [145, 344] and in the H < S direction (§14.6).
+  - B-192 and battles 26–29, 36a, 38a and 38b.
+  - Battles 31 and 33 cross the majority in the direction recorded as minor deviations (§14.8).
+  - Every B-241 meter.
+- **HZ-C2 was not played.** The plan gives no instruction to play HZ-C2 after HZ-B2 has contradicted development.
+  The brief for this check said to stop in that case, so HZ-C2 (harness 9,500,001–9,501,000, matrix
+  `--seed 288..311`, clashes 601–605, showcases 3,025–3,048, crowd 3,057–3,064) is still unplayed and unspent.
+  Whether to play it is the orchestrator's decision.
+- **Verdict: contradicts development under S-H17** (HZ-B2 `gap` T7). Horizon does not merge. The orchestrator
+  files the question to the owner with these figures. No third fix round without the owner's answer.
+
+### 15.5 Diagnosis of the HZ-B2 `gap` T7 miss on development seeds (2026-12-02, under Q0165's default)
+
+Diagnosis only; no fix is built until the owner answers Q0165. Built `7ed7020b`; seeds 1–1,000 and XD
+7,000,001–7,100,000 only; no held-out scene replayed. Scratch: `~/scratch/horizon-fix/gapT7/` (`instr.diff`, `out/`).
+
+- **Reproduced.** Development 1–1,000: worst 0.107, none above 0.15. XD 7,000,001–7,010,000 (whole family): 5 of
+  10,000 above 0.15, worst 0.321. Every `w=1` scene of XD's 100,000 (9,860): 29 above 0.15, worst 0.436. The
+  HZ-B2 layout `w=1; r=0.625; n=23; v=0.1875; mixed=0` in XD: 3 of 28. About 0.3 scenes per 1,000 `gap` scenes,
+  all `w=1` with an impassable gap (r ≥ 0.5625), n ≥ ~20, faster walkers worse. Development's 0 and HZ-B2's 2 are
+  draws from one rare tail. Byte-identical on `8bcefaa6` and `7037d534`: the defect predates `WP21` and `WP22`.
+  `Solver`: development 231 scenes above 0.15 (worst 0.958).
+- **Mechanism A (`mixed=0`, HZ-B2's layout).** At an impassable goal the crowd arrives a layer per tick; the front
+  goes idle and the units at the wall are wall-held. Rear walkers keep walking at full speed into the idle crowd,
+  because settled squadmates stand beyond `ARRIVAL_WITNESS_REACH`. Shares are walker–idle 2/98, idle–idle 50/50,
+  wall-held 0/100 (A-2), so a chain of idle bodies is asked to yield into bodies that cannot. The averaged Jacobi
+  either hits the 96-iteration crowd ceiling while still converging, or settles at a balance point
+  (0.98 · 0.131 ≈ 0.50 · 0.262) that no iteration count removes. The residue accumulates across ticks just behind
+  the wall-held front (0.168), then releases in one tick when the walkers arrive (jumps of 0.5–0.59). 23-body
+  crowds: the pinch cap and `D-H7j` play no part. Attribution arms (632 scenes `w=1; r=0.625; n=20..24;
+  mixed=0`): as built 11 above 0.15; ceiling 2,000 → 1; A-2 off → 4; witness reach lifted → 1; walker–idle
+  50/50 → 0 (attribution only, not candidate fixes).
+- **Mechanism B (`mixed=1`, the family's worst scenes).** `resolve_wall_body_pinch` (S13) slides a body up to
+  0.46 in one tick along a corner tangent onto a higher-priority walker, with no speed bound and no re-check
+  against its other neighbours. Skipping it: the `mixed=1` tail 16 → 6 scenes above 0.15 (worst 0.436 → 0.179).
+- **Fix directions, from the mechanisms (for a `WP23` plan if Q0165 is answered (b)):**
+  1. Generalise A-2 from "refused by terrain, an enemy or a band" to "backed": a yielder whose correction the
+     solve cancelled through its other contacts (A-2's own half-step test, judged in the pass) counts as held for
+     that pair, so "backed by a wall" passes through a chain of friends. Plain "idle" is wrong (it would break
+     idle parting, `cross`, B-220).
+  2. Arrival: a squadmate settled on the same goal is a witness wherever it stands (transitive cluster arrival,
+     as StarCraft II groups stop on bumping arrived members). Complements 1; moves many families.
+  3. Not the ceiling alone (the balance point shows iterations cannot fix it).
+  4. Bound S13's slide by the body's top speed or the clearance needed, and reject a slide that creates a deeper
+     overlap than it removes.
+
+## 16. Amendment 12 (orchestrator, 2026-12-02) — Q0165: the Backed Chain and the Corner Slide (`WP23`), and the Final Check on HZ-C2
+
+- **Author:** a planning agent for the orchestrator (charter §6, full plan: the change moves harness scenes,
+  possibly matrix battles, and goldens). **Branch:** `horizon-fix` `415b6cc3` (code identical to `ac64b01c`).
+- **When it applies.** If the owner answers Q0165 **(b)**, `WP23` runs on `horizon-fix` before the merge. Under
+  **(a)** the same rules run as a post-merge package on `main` (§16.11). **Nothing here is built until the owner
+  answers.**
+- **Rests on** §15.5 (scratch `~/scratch/horizon-fix/gapT7/`).
+- **Arms.** H: `ac64b01c`'s Horizon. S: `main`'s `Solver`. CS: `Solver` on this branch (S-H7 as amended by §15.1
+  item 3). Prototype and attribution arms: H plus named scratch switches, never committed.
+
+### 16.1 Binding constraints
+
+1. **The owner's rule (§14.1) applies in full.** Each rule comes from a traced mechanism and is justified by
+   general geometry or StarCraft II behaviour. No constant is added or retuned; each threshold reuses an existing
+   one whose meaning fits, named in the rule. No rule mentions `w`, `r`, `n`, `v`, `mixed` or a seed. The XD
+   scenes of §15.5 may be traced as evidence of a mechanism, not as targets.
+2. **The owner's movement rules (2026-11-29).** Allies nudge an attacker only within its weapon band (H-1b,
+   `band_admits`, `restore_bands`); Hold Position never moves (`holding`/`fixed` take a 0 share before any rule
+   here is read); enemies never push (`enemy_pair_action` and E-2 run before, and apart from, every rule here).
+3. **Charter §8.** Where a rule's StarCraft II basis cannot be verified from a primary source, the rule says so.
+4. **Forbidden during development:** playing, tracing, replaying or reading the parameters of any held-out set
+   (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016). HZ-B2 is **spent**; its scenes
+   700,458 and 700,583 are never replayed. Development is harness 1–1,000, the 24-seed matrix, clashes 1–4 and 7,
+   and XD 7,000,001–7,100,000 (§14.2).
+
+### 16.2 Mechanisms and bugs registered (`DESIGN.md` §4)
+
+- **M9 / B-275 (mechanism A): the backed idle chain.** At a goal no unit can reach, the front goes idle and its
+  first layer is wall-held. A-2 hands the push back only from a body itself refused (`held`, `held_by_enemy`,
+  `pinned`); an idle body pressed into a wall-held body is not refused, its step is cancelled by its other
+  contacts. Walkers keep 2/98 against it; the averaged Jacobi runs out of iterations or settles at a balance point
+  (0.98 · 0.131 ≈ 0.50 · 0.262); the residue builds up behind the front over ticks. The class is any idle chain
+  grounded on a wall, an enemy limit, a band or a Hold Position unit.
+- **M10 / B-276 (mechanism B): the unbounded S13 slide.** `resolve_wall_body_pinch` slides a body along a wall
+  tangent by whatever one unilateral neighbour needs (up to 0.46 in a tick), bounded by no speed and re-checked
+  against no other neighbour.
+
+### 16.3 Rule `D-H7m`: a backed body is held for A-2 (required; mechanism A)
+
+In Sub-Pass A, from iteration 2 of each solve, body *y* is **backed** when both held in iteration *k*−1 (judged
+from *k*−1's double-buffered state, so visiting order does not matter):
+1. **Cancelled:** *y*'s net displacement in *k*−1 fell short of half of the largest single-pair ask on *y* in
+   *k*−1 (that pair's contribution after *y*'s Jacobi scaling) — `refused_by_terrain`'s half-step comparison.
+2. **Grounded:** in *k*−1, *y* was in an active contact (`FLAG_ACTIVE`) with a body *g* that is `fixed` or
+   `holding`, or was `held`, `held_by_enemy`, `pinned` or backed.
+
+A-2's tuple (`horizon_pass.rs:949–951`) becomes `held || held_by_enemy || pinned || backed`. Nothing else reads
+`backed` (§15.1's split stands). Backed is not carried across ticks; it reaches one more body per iteration.
+- **Why.** A-2 exists so that a body that cannot move does not take the separation (§14.7); a body whose every
+  yield is undone by a body that cannot move cannot move either. Both conditions are needed: in `cross`'s sandwich
+  (B-220 idle parting) the idle friend is cancelled but not grounded, so its 98/2 parting is unchanged; a grounded
+  body that can slide sideways is not cancelled and still yields. StarCraft II crowds pushed into a dead end stop
+  compressing at the wall (observed behaviour, not sourced from 5.0.14 data).
+- **Owner rules.** It only moves a share from a backed yielder to its partner; holding and fixed bodies match
+  before; enemy pairs never reach it; a receiving attacker stays bounded by band admission and `restore_bands`.
+- **Determinism and cost.** Integer only; per body an iteration-start position, the largest ask (`i128`) and two
+  `bool` buffers, resized in `prepare_horizon_state` (no steady-state allocation). "Grounded" is ORed during the
+  existing pair accumulation. The K-1 cache key takes `backed` as it takes `held`. **Constants:** none.
+
+### 16.4 Rule `D-H7n`: arrival on a squadmate that cannot give way (optional; mechanism A)
+
+Plan `2026-11-20-contact-solver` §3.10 A-2(b) lets a unit on its last leg arrive at an arrived friend wherever it
+stands if it cannot push that friend by priority. `D-H7n` adds a second reason: the witness ended the previous
+tick's solve backed or `held`. The witness must still be the same owner, settled on the same goal (`settled_on`),
+touching within `ARRIVAL_TOUCH_MARGIN`, on connected ground. The end-of-solve bit is carried in the obstacle
+snapshot (`SteeringObstacle`), so it is world state and checksummed (schema bump if serialized).
+- **Why.** Pressing into a group that cannot give way gains nothing (B-158's reason). The unbounded arrival chain
+  rejected in the contact-solver plan §5.3 (a clump's tail reaching back through a *passable* gap) is excluded by
+  construction: that tail is not backed, because it gives way into the gap.
+- **StarCraft II basis — unverified.** StarCraft II group moves are commonly described as units stopping on
+  bumping an arrived member; this comes from secondary sources, not 5.0.14 data. `D-H7n` is stricter than that
+  description. Recorded as "unverified" in `DESIGN.md` if kept.
+- **Optional:** built third, kept only on its own attribution (S-H18). **Constants:** none.
+
+### 16.5 Rule `D-H7o`: the S13 slide is bounded and re-checked (required; mechanism B)
+
+In `resolve_wall_body_pinch` (`horizon_band.rs`):
+1. **Bounded:** the total slide from `settled` is at most the body's top speed for the tick (`top_speeds[slot]`).
+2. **Re-checked:** the slid position is kept only if the body's deepest overlap with any CSR neighbour (at
+   `pre_pos`, any owner or priority) is strictly smaller there than at `settled`; otherwise `settled` stands.
+- **Why.** S13 corrects the body's own walk along a wall; a correction longer than a tick's walk is a teleport, and
+  one that deepens another overlap defeats its purpose. StarCraft II units slide along walls at their own speed.
+- It only shortens or withholds a slide. **Constants:** none. `Solver` is untouched (S13 is Horizon-only).
+
+### 16.6 `WP23`: build order and attribution
+
+One implementation agent on `horizon-fix`, after merging `origin/main` if it has moved. Each rule is its own commit,
+its tests red first on `415b6cc3`: **`D-H7o`** first, **`D-H7m`** second, **`D-H7n`** third. Every acceptance run is
+made on the per-switch arms O, M, O+M and O+M+N; every scene, battle or clash that moves is listed by family and
+assigned to its rule (S-H16).
+
+### 16.7 Tests (red first where marked)
+
+1. `a_body_backed_by_a_wall_held_chain_hands_the_push_to_its_partner` (**red**).
+2. `a_sandwiched_idle_friend_is_still_parted` (the `cross`/B-220 guard; green before and after).
+3. `a_grounded_body_that_can_slide_still_yields` (green before and after).
+4. `backed_reaches_one_more_body_each_iteration_from_the_previous_iteration`; a chain scene added to
+   `solve_horizon_is_bit_identical_across_body_permutations`.
+5. One per owner rule: `a_hold_position_friend_grounds_a_chain_and_never_moves`,
+   `an_attacker_at_its_band_edge_grounds_a_chain_and_moves_only_in_band`,
+   `an_enemy_limited_body_grounds_a_chain_and_no_enemy_moves`.
+6. `a2_share_transfer_reads_backed` (extends `flag_readers`; fails if a wall reader reads `backed`).
+7. `the_wall_corner_slide_is_bounded_by_top_speed`, `a_slide_that_deepens_another_overlap_is_withheld` (**red**, on
+   7,065,557's geometry built directly); the existing `…resolve_wall_body_pinch_slide_along_wall` stays green.
+8. (`D-H7n`) `a_unit_touching_a_backed_squadmate_settled_on_its_goal_arrives` (**red**), plus
+   `a_column_behind_a_passable_gap_does_not_end_its_orders`, `a_stranger_or_a_friend_on_another_goal_is_never_a_witness`,
+   `a_witness_across_disconnected_ground_is_refused`.
+9. Integration: `an_impassable_one_wide_gap_crowd_stays_within_t7` (an XD-traced geometry built directly; **red**),
+   `solver_is_unaffected_by_wp23`; `WP18`'s four guards and `horizon_battle_checks_tests` pass.
+
+### 16.8 Acceptance (registered now, before any build; development and XD only)
+
+"Not worse" = no harness verdict from holds to fails, and the point figure no worse than H or inside H's 95 %
+bootstrap interval (§14.11). T7's figure is `max(fo_move_max, fo_rest_max)`.
+
+**A. The reproduced rows (necessary, not sufficient).**
+
+| Row | H (built) | Bar |
+|---|---:|---|
+| XD `w=1` subset of 7,000,001–7,100,000 (9,860 scenes): scenes with T7 > 0.15 | 29 (`mixed=0` 13, `mixed=1` 16), worst 0.436 | **≤ 5** |
+| Same subset: scenes with T7 > 0.10 | 146 | ≤ 146 |
+| Same subset: give-ups / completions | 362 / 60,451 | not worse |
+| Each rule alone: `D-H7o` on `mixed=1`, `D-H7m` on `mixed=0` | 16 / 13 | strictly fewer on its own subset |
+| Development `gap` (1–1,000) | T7 holds, worst 0.107, give-ups 7 | T7 holds, worst ≤ 0.107, give-ups ≤ 7 |
+
+*Why ≤ 5:* H's tail is 29 / 9,860 = 2.94 per 1,000 `w=1` scenes (exact Poisson 95 % [1.97, 4.22]); ≤ 5 against 29 on
+equal exposure is a real improvement (conditional test *p* ≈ 2 × 10⁻⁵). A 1,000-scene set holds about 100 `w=1`
+scenes; at the bar's exact 95 % upper bound (1.07 per 1,000) P(≥ 2 scenes above 0.15) = 0.5 %.
+
+**B. Broad improvement (the owner's condition).**
+- Harness development 1–1,000, all 13 families and the mirror, `--permute 7`: give-ups, deadlocks, completions,
+  known answers, in slot and `fo_move_max` not worse; T1 M1/M1-hi inside H's interval; H-3 0 of 14,000; every moved
+  scene listed with its rule.
+- Harness XD 7,000,001–7,010,000, all 13 families (H run first on `ac64b01c`): the same rows; `enemy-press`
+  completions against H's XD figure (B-273); the 3,358 XD `corner w=3; r=1` scenes under the B-272 ruling's rate.
+- `cross`/B-220 guard (development and XD): give-ups ≤ 22, `fo_move_max` ≤ 0.057, T1 inside H's interval; for each
+  `cross` scene `D-H7m` moves, the trace names the grounded body (none named = defect, S-H18).
+- Arrival guard (`D-H7n` only): completions in passable-gap scenes (`gap` `r < 0.5625` or `w ≥ 2`), `corridor`,
+  `lanes`, `deep-queue` not below H's interval; orders ended by `D-H7n` beyond the old reach counted by family.
+- Every §14 row as on development: §14.11 A as built (§14.17, §15.3); CS = S as amended; H-S1/H-S2/H-S3; T9;
+  F-1′/F-2′; B-192 and battle 26 24/24; misses of record 0; `WP14`'s battle-27 floors; battles 31, 33, 38a/38b;
+  battles missing their expected outcome ≤ 4; battle 33's time-outs and 39a's unresolved runs not above H; `WP18`'s
+  guards; the B-241 meters.
+- Matrix (1,464 runs) and development clashes: every moved battle traced to a `WP23` rule by the per-switch runs.
+- C-0 callgrind, 11 rows: ≥ 55 projected; 54–55 accepted under the owner's ruling and recorded. Release bench
+  ≥ 25 ticks/s.
+- Goldens re-recorded **once**, after the last kept rule, proved on the four builds; each first differing
+  checkpoint traced to a `WP23` rule.
+
+### 16.9 Stop rules (fixed in advance)
+
+- **S-H18.** A rule that misses its §16.8 A row or worsens a §16.8 B family is reverted and its bug stays open. No
+  constant is tuned, no variant fitted to a scene; a variant needs a new traced mechanism in an orchestrator
+  amendment.
+- **S-H19.** If the kept rules miss the XD `w=1` bar (≤ 5), HZ-C2 is **not played**; the figures go to the owner
+  and Q0165 returns to (a) or (c). No bar moves.
+- **S-H20.** A rule taking a C-0 row below 54 with no bit-identical speed-up restoring it is withheld.
+- **S-H21.** If the orchestrator does not accept `D-H7n`'s flagged basis, `D-H7n` is not built; `WP23` goes on.
+- S-H2, S-H7 (as amended), S-H16 and S-H17 apply unchanged.
+
+### 16.10 The final check: HZ-C2, played once
+
+**Preconditions:** `WP23` built; §16.8 met on the built tree; a verifier's package gate green; no code change
+afterwards. **Played once**, arms S (`main`'s `Solver`) and H (the `WP23` tree): harness 9,500,001–9,501,000,
+matrix `--seed 288..311`, clashes 601–605, showcases 3,025–3,048, crowd scenes 3,057–3,064.
+
+**Bars:** every bar applied at HZ-B2 (§15.4), unchanged, with one registered exception: **`gap` T7 is read by
+count**, as the B-272 ruling did for `corner`. It holds if H has at most **1** `gap` scene above 0.15, not above S's
+count, and that scene's figure is not above the `WP23` tree's XD `w=1` worst (recorded in evidence before HZ-C2).
+T7 in every other family stays max-based.
+
+*Honest limit:* with about 100 `w=1` scenes, HZ-C2 checks that development is not contradicted; it cannot prove the
+fix by itself (H as it stands would meet ≤ 1 with probability 0.97). The fix is proved on XD's 9,860 scenes.
+
+**Consequence (S-H17).** If HZ-C2 agrees, Horizon merges (Q0159 (a), Q0162 (a), Q0165 (b)). If it contradicts,
+Horizon does not merge; the figures go to the owner untraced; no registered fresh set remains, and any further check
+needs new sets registered only after the owner's answer.
+
+### 16.11 Under Q0165 (a): a post-merge package on `main`
+
+The same rules, tests, acceptance, stop rules and attribution on a branch from `main` after the merge; arm H is
+`main`'s shipped Horizon; B-275 and B-276 open on `main` from the merge. HZ-C2 is played once as the **package's**
+check before it merges, with §16.10's bars; a contradiction keeps the package out of `main` but does not unship
+Horizon. Goldens re-recorded in the package under `main`'s rule. `D-H7n` may wait for an StarCraft II verification.
+`Solver` stays selectable and byte-identical (S-H7 as amended); the forbidden sets stay forbidden.
+
+### 16.12 What the evidence records (§10.16)
+
+Trees and commits per rule; that no held-out set was played, traced or read; the XD `w=1` tail histograms (§15.5's
+bins) per arm (H, O, M, O+M, O+M+N, S) split by `mixed` and passability, the scenes above 0.15 and 0.10 by seed,
+give-ups and completions; every moved scene, battle and clash with its rule; the `cross` grounded-body traces;
+`D-H7n`'s ended orders; one trace per mechanism on the built tree (e.g. 7,071,755 and 7,065,557); the C-0 table,
+the release bench, the goldens' first differing checkpoints; §16.8's verdict tables; HZ-C2's rows against §16.10.
+
+**Orchestrator decisions on Amendment 12 (2026-12-02).** S-H21: `D-H7n`'s flagged basis is accepted as a minor,
+recorded "unverified" basis, because the rule is stricter than the described StarCraft II behaviour and is built
+only third and kept only on its own attribution. B-275/B-276 and M9/M10 are checked as next free at commit time.
+
+### 16.13 As built: `WP23` (2026-12-02, implementation agent)
+
+Branch `horizon-fix`, after merging `origin/main` (docs only; `b45f1f49`). Scratch: `~/scratch/horizon-fix/wp23/`
+(`scripts/`, `out/{O,Ms,OMd,H}/`, `c0/`, `logs/`, `tr/`; `tree-J` holds the never-committed per-switch and trace
+build). Evidence §10.16. No held-out set was played, traced, replayed or read: development only (harness 1–1,000,
+the 24-seed matrix, clashes 1–4 and 7, XD 7,000,001–7,100,000).
+
+- **Commits.** `0f8358ad` `D-H7o` (code and its tests); `63c65494` `D-H7m` (code and its tests); `ae645ce2` reverts
+  `D-H7m` under S-H18; `40669c20` the integration tests of the kept rule. `D-H7n` was not built.
+- **Arms.** H: `ac64b01c`'s crates (`final/bin/*-H`; development outputs `wp22/out/H`). O: `0f8358ad` (= the kept
+  tree `40669c20`'s crates). OM: `63c65494`. M alone (Ms): `63c65494` with a scratch switch that skips `D-H7o`
+  (`tree-J`, never committed). S: `main`'s `Solver` (`gapT7/out/S`).
+- **`D-H7o` (kept; B-276 fixed).** As §16.5: `resolve_wall_body_pinch` now slides (`slide_along_wall`, the old body),
+  then `bound_wall_slide` shortens a slide longer than `top_speeds[slot]` to that length along its direction,
+  re-settled through the terrain probe (withheld if the probe moves it beyond the bound), and keeps the result only if
+  `deepest_overlap` (the largest `min_d − d` over the body's CSR neighbours at `pre_pos`, any owner) is strictly
+  smaller there than at the wall-settled position. Tests red on `b45f1f49`: `the_wall_corner_slide_is_bounded_by_top_speed`
+  and `a_slide_that_deepens_another_overlap_is_withheld`, built from 7,065,557's traced tick 340 (`U17` and eight
+  friends, the gap's corner terrain modelled directly); the old code slides 0.4600 to (23.4547, 25.6946), as traced.
+  The existing slide test now gives its bodies a top speed of 1 (the bound would otherwise shorten its 0.8 slide).
+- **`D-H7m` (built, reverted under S-H18; B-275 open).** Built as §16.3: buffers `backed`, `grounded`, `largest_ask`
+  (`i128`) and `iteration_start` in `HorizonSolverScratch`; each cached pair carries its two asks (`overlap · w / 100`);
+  `apply_cached_horizon_pair` ORs grounding and keeps the largest ask; `judge_backed` runs before every accumulation
+  from iteration 2 (`fell_short_of_half_its_ask`, the half-step test on lengths after `jacobi_scale`); `A-2`'s tuple
+  reads `backed`; `flag_readers` gained a fifth case so every wall reader's test also asserts it ignores `backed`.
+  All §16.7 tests were written and were red where marked. It met every reproduced XD row by a wide margin but
+  **missed the development `gap` row**: worst 0.10844 (seed 228, `w=1; r=0.625; n=21; v=0.1875; mixed=0`, tick 63,
+  units 8–13; H 0.06899) against the registered `≤ 0.107` (H 0.10706, seed 759). Traced (`tr/t228.*`): both units are
+  idle in the arrived crowd, and their `backed` judgement alternates between iterations: in the iteration after a
+  body is backed its partners take its shares, so it has no ask, is not cancelled and is released; it is backed
+  again one or two iterations later. The pair's overlap settles higher than under H. The alternation follows from
+  the rule as specified (cancelled is judged afresh each iteration from that iteration's asks); a rule that kept a
+  backed body backed would be a variant. Per S-H18 the rule is reverted, no constant tuned and no variant fitted.
+- **`D-H7n` not built.** Its registered arm is O+M+N and its witness reads `backed`, `D-H7m`'s judgement; with
+  `D-H7m` reverted an O+N arm (witness `held` only) would be a variant the amendment did not register. It also needs
+  world state (`SteeringObstacle`) and a checksum/schema change. Left for an orchestrator decision.
+
+**§16.8 A (reproduced rows).**
+
+| Row | H | Bar | O (kept) | Ms (M alone) | OM | Verdict for the kept tree |
+|---|---:|---|---:|---:|---:|---|
+| XD `w=1` subset (9,860): scenes T7 > 0.15 | 29 (13 / 16) | ≤ 5 | **19** (13 / 6) | 9 (1 / 8) | 1 (1 / 0) | **misses** (S-H19) |
+| Same: T7 > 0.10 | 146 | ≤ 146 | 129 | 28 | 6 | pass |
+| Same: give-ups / completions | 362 / 60,451 (95 % [280, 446] / [59,021, 61,947]) | not worse | 378 / 60,440 (inside) | 353 / 60,465 | 344 / 60,475 | pass |
+| Each rule alone on its subset | `mixed=1` 16; `mixed=0` 13 | strictly fewer | `D-H7o`: 6 | `D-H7m`: 1 | — | pass (both) |
+| Development `gap` 1–1,000 | T7 holds, 0.107, 7 | holds, ≤ 0.107, ≤ 7 | holds, 0.107, 6 | holds, **0.108**, 7 | holds, **0.108**, 7 | O pass; M **misses** |
+
+XD `w=1` worst: H 0.436, O **0.216** (7,070,239, `mixed=0`, a B-275 scene), Ms 0.282, OM 0.152. This is the
+figure §16.10 asks to record for the kept tree (0.216); HZ-C2 is not played (below).
+
+**§16.8 B (broad improvement), kept tree O against H.**
+| Row | Bar | H | O | Verdict |
+|---|---|---|---|---|
+| Harness development 1–1,000, 13 families and the mirror | not worse; every moved scene listed | — | only `gap` moves (20 scenes, all `D-H7o`); 13 other files byte-identical; `gap` done 14,437 → 14,438, give-ups 7 → 6, deadlocks 6 → 6, `fo_move_max` 0.1071 → 0.1071 | pass |
+| Harness verdicts (`--aggregate`, against `WP20`'s S) | none from holds to fails | 82 | 82 of 82 identical (`gap` T1 M1 0.55 → 0.54, inside H's [0.496, 0.600]) | pass |
+| H-3 (`--permute 7`) | 0 of 14,000 | 0 | 0 | pass |
+| Harness XD 7,000,001–7,010,000, 13 families | not worse; moved scenes listed | H run on `ac64b01c` (9 families new in `wp23/out/H/xd`, 4 from `WP22`) | only `gap` moves (95 scenes, all `D-H7o`); 12 families byte-identical to H; `gap` done 141,631 → 141,628 [140,411, 142,863], give-ups 126 → 131 [83, 175], deadlocks 54 → 55 [39, 70], worst T7 0.321 → 0.211 | pass |
+| XD `enemy-press` completions (B-273) | against H's XD figure | 2,346 | byte-identical (2,346) | pass |
+| XD `corner` `w=3; r=1` (3,358 scenes, B-272 ruling) | rate | 2 give-ups in 2 scenes | byte-identical (2 in 2) | pass |
+| `cross`/B-220 guard | give-ups ≤ 22, `fo_move_max` ≤ 0.057 | 22, 0.057 | byte-identical | pass (`D-H7m`'s grounded-body traces moot: reverted) |
+| Arrival guard (`D-H7n`) | — | — | not built | n/a |
+| §14 rows: §14.11 A, H-S1/H-S2/H-S3, T9, F-1′/F-2′, B-192, battles 26–40, misses, `WP14` floors | as on development | — | matrix (1,464 runs) and both clashes byte-identical to H; harness files of every §14 row byte-identical save `gap` | pass |
+| `WP18`'s four guards, `horizon_battle_checks_tests` | pass | — | pass (guards 1,156 s) | pass |
+| B-241 meters (showcases default, 1–8; crowd 1–8) | not worse | Stage A′ H | byte-identical outputs | pass |
+| C-0 callgrind, 11 rows | ≥ 55 projected | lowest 55.6 | lowest **55.8** (`showcase_canyon`, −0.42 % `Ir`) | pass |
+| Release bench | ≥ 25 ticks/s | 53 | 30 (`showcase_canyon`, at load 25–38) | pass |
+| Goldens | re-recorded once if moved; four builds | — | unchanged by `D-H7o`, pass on native debug/release and `wasm32-wasip1` debug/release; nothing re-recorded | pass |
+
+**Verdict.** `D-H7o` is kept (B-276 fixed). `D-H7m` is reverted (B-275 open). The kept rules miss the XD `w=1` bar
+(19 > 5), so under **S-H19 HZ-C2 is not played**; the figures go to the owner and Q0165 returns to (a) or (c). No bar
+moved. Informative, not acceptance: OM's development harness, matrix and clashes are in evidence §10.16 so the
+orchestrator can see what `D-H7m` does elsewhere.
+
+## 17. Amendment 13 (orchestrator, 2026-12-02) — `D-H7m`'s Second Form: a Backed Judgement That Cannot Flip Within a Tick (`WP24`)
+
+- **Author:** a planning agent for the orchestrator (charter §6, full plan: the change moves harness scenes,
+  possibly matrix battles and goldens). **Branch:** `horizon-fix` after `ebb50cda` (kept tree: `40669c20`'s crates,
+  rule `D-H7o` only).
+- **When it applies.** Under Q0168's default ((b), one more round), `WP24` is built and measured on `horizon-fix`
+  on development and XD seeds only. Nothing merges and no held-out set is played until the owner answers Q0168
+  (§17.8). Under (a), §17.9.
+- **Rests on** §16.3 (the first form, `D-H7m`), §16.13 (why it was reverted) and the `WP23` trace
+  `~/scratch/horizon-fix/wp23/tr/t228.{out,err}` (development `gap` seed 228, ticks 55–63, units 8 and 13).
+- **Not reopened.** §16.1's binding constraints, §16.8's bars and the forbidden sets stand unchanged. HZ-B2 stays
+  spent. No prototype of the rule below was run before this amendment was written: the bars are fixed before any
+  figure of it exists.
+
+### 17.1 The traced mechanism: the first form negates its own evidence
+
+In §16.3 a body *y* is backed for iteration *k* when, in iteration *k*−1, it was **cancelled** (net displacement
+short of half its largest single-pair ask after Jacobi scaling) and **grounded**. `A-2` then gives *y* a 0 share in
+every pair where it is the refused side. The trace of seed 228 (idle units 8 and 13 inside the arrived crowd, ticks
+61–63) shows the consequence in every backed episode, not in one:
+
+| Iteration | U13 (tick 63, as traced) | Effect |
+|---|---|---|
+| *k*−1 | ask 0.130, displacement (−0.006, +0.001): cancelled; grounded | judged backed for *k* |
+| *k* | backed; **ask 0.000, count 0**; grounded false | `A-2` hands every share to the partners |
+| *k*+1 | not backed (`fell_short_of_half_its_ask` returns false for ask 0); ask 0.132, moves +0.052 | released; yields again into the crowd |
+| *k*+2 … | cancelled and grounded again | backed again three to seven iterations later |
+
+The judgement's two inputs are measured on the share *y* is asked to take, and the judgement itself sets that share
+to zero, so the evidence vanishes the iteration after it is acted on: a self-negating switch, which in a Jacobi
+iteration produces a limit cycle instead of a fixed point. In tick 63 U13 is backed in 5 of its 25 judged
+iterations and released in the iteration after each; the body yields in the iterations between, so the pair 8–13 settles nearer the
+walker–idle regime than either regime's fixed point (seed 228's worst 0.069 under H, 0.108 under OM). Grounding
+flips with it (U13 "grounded false" in iteration *k*), so no rule that re-judges either input each iteration is
+free of the cycle. The defect is in the rule's form, not in seed 228's layout.
+
+### 17.2 Survey of forms that cannot flip
+
+1. **Latch for the rest of the solve (monotone active set).** Once backed in a solve, a body stays backed until the
+   solve ends; a new body is admitted by §16.3's test from the previous iteration's buffers. This is the structure
+   of *shock propagation* (Guendelman, Bridson and Fedkiw, "Nonconvex rigid bodies with stacking", SIGGRAPH 2003;
+   Erleben, PhD thesis, 2005, ch. 6): bodies resting on the immovable ground are treated as immovable layer by layer
+   for the rest of the step, so a stack's lower layers never take the push back. The set only grows, so the
+   judgement terminates (at most *n* changes per solve) and cannot cycle. Propagation stays one body per iteration.
+   Constants: none.
+2. **Judge once, at a fixed iteration (e.g. the first).** No cycle, but no chain either: backing reaches one body
+   per iteration and in the trace U13 is first judged backed at iteration 10 (tick 61), 7 (tick 62) and 6 (tick 63),
+   so any judging iteration is a tuned constant, and iteration 1 sees nothing. Rejected.
+3. **Release by the body's own test (active-set release on its own multiplier).** Keep re-judging, but measure
+   "cancelled" on the share *y* would take without the backed transfer, so the transfer cannot erase it. It needs
+   every pair's action computed twice (with and without `backed`) in the hot loop (C-0 risk), and it still releases
+   through grounding, which the trace shows vanishing in the same iteration. Either it flips through grounding or,
+   with grounding latched too, it is form 1 at twice the cost. Rejected.
+
+(Carrying backed across ticks would be world state, checksummed and schema-bumped, and §16.3 excluded it; not
+considered.)
+
+**Chosen: form 1.** It removes exactly the traced feedback, adds no constant, buffer or pass, and keeps every
+§16.3 property (judged from *k*−1's double buffers, order-independent, not carried across ticks, read only by
+`A-2`). Its known cost is a bounded one: a body whose ground stops being held later in the same solve stays backed
+until the tick ends (one tick of error), and is judged afresh next tick. §17.4's guards and §16.8's B rows decide
+whether that cost is acceptable; it is not tuned.
+
+### 17.3 Rule `D-H7m′`: a backed body is held for `A-2` until the solve ends
+
+In Sub-Pass A, from iteration 2 of each solve, body *y* is backed in iteration *k* when it was backed in *k*−1, or
+when both of §16.3's conditions held in *k*−1 (cancelled: `refused_by_terrain`'s half-step test on lengths;
+grounded: an active contact with a body that is `fixed`, `holding`, `held`, `held_by_enemy`, `pinned` or backed).
+`backed` is cleared at the start of each solve and is never released within it. `A-2`'s tuple is
+`held || held_by_enemy || pinned || backed`; nothing else reads `backed`.
+
+- **Why.** As §16.3: a body whose yield is undone by a body that cannot move cannot move either. Judging whether it
+  can by the share it was last given turns that fact into an oscillation; within one tick the crowd's ground does
+  not change in kind, so the judgement is made once per body per tick, as shock propagation does per step.
+- **Owner rules (2026-11-29).** Unchanged from §16.3: holding and fixed bodies match before `A-2`; enemy pairs never
+  reach it; a receiving attacker stays bounded by band admission and `restore_bands`.
+- **StarCraft II basis.** As §16.3 (crowds pushed into a dead end stop compressing at the wall; observed, not
+  sourced from 5.0.14 data).
+- **Determinism and cost.** Integer only; an OR on `bool` buffers. The K-1 cache key changes at most once per body
+  per solve (fewer recomputations than the first form). **Constants:** none.
+
+### 17.4 Where in code
+
+Start from `git revert ae645ce2` (restores `63c65494`'s first form and its tests exactly), then one change:
+
+- `crates/sim_core/src/movement/solver/horizon_pass.rs`
+  - `ContactSolver::judge_backed`: `backed[slot] = backed[slot] || (grounded[slot] && fell_short_of_half_its_ask(…))`;
+    a backed body skips the test. Its rustdoc states the latch, the §17.1 mechanism and shock propagation.
+  - `prepare_horizon_state`: `backed` cleared per solve (already in `63c65494`; asserted by a test below).
+  - Module `//!`: "`backed` is `D-H7m′`'s, latched for the rest of the solve".
+  - `CachedHorizonPair` (`ask_a`, `ask_b`), `apply_cached_horizon_pair` (grounding, largest ask), `jacobi_scale`,
+    `fell_short_of_half_its_ask`, `A-2`'s `refused` tuple: as in `63c65494`, unchanged.
+- `crates/sim_core/src/movement/solver/horizon_primitives.rs`: as in `63c65494` (`flag_readers`' fifth case).
+- `crates/sim_core/tests/horizon_wp23_tests.rs`: `an_impassable_one_wide_gap_crowd_stays_within_t7` regains XD
+  7,071,755 (`mixed=0`, mechanism A); `solver_is_unaffected_by_wp23` unchanged.
+
+### 17.5 Tests
+
+Red on the kept tree (`ebb50cda`) unless marked. "Red on `63c65494`" proves the test sees the §17.1 mechanism.
+
+1. `a_backed_body_stays_backed_for_the_rest_of_the_solve` (**red** on the kept tree **and** on `63c65494`): a
+   wall-held front, two touching idle friends behind it, walkers pressing in (the roles of tick 63, built directly,
+   not loaded from seed 228); solves capped at `crowd_iterations` = 2, 3, … , 24 read `horizon.backed`; once a body
+   is backed at cap *k* it is backed at every larger cap. If no directly built scene flips on `63c65494`, the
+   implementer stops and reports (the mechanism would be misread), and does not adjust the scene to fit.
+2. `a_backed_body_with_no_ask_left_is_not_released` (**red** on both): `judge_backed` with `backed` set, ask 0 and
+   grounded false keeps it backed.
+3. `backed_is_cleared_at_the_start_of_each_solve` (**red** on the kept tree): a second solve with the walkers removed
+   starts and ends with no body backed.
+4. `63c65494`'s tests, restored: `a_body_backed_by_a_wall_held_chain_hands_the_push_to_its_partner` and
+   `backed_reaches_one_more_body_each_iteration_from_the_previous_iteration` (**red**), `a2_share_transfer_reads_backed`
+   (**red**), the chain scene in `solve_horizon_is_bit_identical_across_body_permutations`, and the guards
+   `a_sandwiched_idle_friend_is_still_parted`, `a_grounded_body_that_can_slide_still_yields`,
+   `a_hold_position_friend_grounds_a_chain_and_never_moves`,
+   `an_attacker_at_its_band_edge_grounds_a_chain_and_moves_only_in_band`,
+   `an_enemy_limited_body_grounds_a_chain_and_no_enemy_moves` (green before and after). A guard that turns red under
+   the latch is a stop under S-H22, not a test to edit.
+5. Integration: `an_impassable_one_wide_gap_crowd_stays_within_t7` with 7,071,755 (**red**: 0.168 on the kept
+   tree), `solver_is_unaffected_by_wp23`, `WP18`'s four guards, `horizon_battle_checks_tests`, and `D-H7o`'s tests.
+
+No test asserts a figure of development seed 228: that scene is read only through §16.8 A's development `gap` row.
+
+### 17.6 Arms and acceptance (registered now, before any build; development and XD only)
+
+- **Arms.** **O**: the kept tree (`40669c20`'s crates; outputs `wp23/out/O`, already measured). **O+M2**: `WP24`'s
+  tree. Every scene, battle or clash that moves from O to O+M2 is listed by family and assigned to `D-H7m′`
+  (S-H16). H (`ac64b01c`) stays the reference of every "not worse" bar, as registered in §16.8. OM (`63c65494`,
+  first form) is shown beside for information only.
+- **Bars: §16.8 A and B, unchanged in every row and figure.** In particular:
+  - XD `w=1` subset (9,860 scenes): scenes with T7 > 0.15 **≤ 5**; T7 > 0.10 ≤ 146; give-ups and completions not
+    worse.
+  - The rule alone on its subset: O+M2's `mixed=0` count strictly below 13 (H's and O's).
+  - Development `gap` 1–1,000: T7 holds, worst **≤ 0.107**, give-ups ≤ 7.
+  - Every §16.8 B row: harness development (13 families and the mirror, `--permute 7`, H-3 0 of 14,000), harness XD
+    7,000,001–7,010,000, the `cross`/B-220 guard with a grounded-body trace for every moved `cross` scene, every §14
+    row, matrix (1,464 runs) and development clashes with every moved battle traced, C-0 ≥ 55 projected (54–55
+    recorded), release bench ≥ 25 ticks/s, goldens re-recorded once if moved, on the four builds, each first
+    differing checkpoint traced to `D-H7m′`.
+- The arrival guard of §16.8 B does not apply (`D-H7n` is not built, §17.7).
+
+### 17.7 `D-H7n` is not re-enabled in `WP24`
+
+`D-H7n` stays unbuilt. Reasons: it is optional (§16.4); it adds world state, a checksum schema change and moved
+goldens; and a second rule on the same bars in the same round is the fitting risk the owner named (Q0168 (b)). Its
+registered arm (O+M+N) would also measure two rules at once. If `D-H7m′` is kept, `D-H7n` may return only in a later
+package of its own, planned by an orchestrator amendment after Q0168 is answered, with arm O+M2+N attributed against
+O+M2 and a check not yet spent.
+
+### 17.8 Stop rules (fixed in advance)
+
+- **S-H22.** If O+M2 misses any §16.8 A row, worsens any §16.8 B family, turns a §17.5 guard red, or S-H20 withholds
+  it, `D-H7m′` is reverted and B-275 stays open. **Nothing further is tried without the owner:** no third form, no
+  constant, no variant; the figures go into Q0168.
+- **S-H23.** HZ-C2 is played **only after the owner answers Q0168**, and then only as that answer allows:
+  - (b): if `D-H7m′` is kept and §16.10's preconditions hold (built, §16.8 met, a verifier's package gate green, no
+    code change afterwards), HZ-C2 is played once on the O+M2 tree with §16.10's bars. The `gap` count bar's worst
+    is O+M2's XD `w=1` worst, recorded in evidence before HZ-C2. S-H17's consequence is unchanged.
+  - (b) with S-H22 fired: HZ-C2 is not played; S-H19 stands.
+  - (a) or (c): §17.9 or the owner's instruction.
+- S-H2, S-H7 (as amended), S-H16, S-H17, S-H19 and S-H20 apply unchanged.
+
+### 17.9 Under Q0168 (a)
+
+Horizon merges with `D-H7o` (O). `WP24` then runs as a post-merge package on `main` as §16.11 describes: arm O is
+`main`'s shipped Horizon, the bars and stop rules above apply, and HZ-C2 is the package's own check, played once
+after the package meets §16.8. A miss keeps the package out of `main` and does not unship Horizon.
+
+### 17.10 Work package and records
+
+| WP | Scope | Branch | Size | Depends on | Done when |
+|---|---|---|---|---|---|
+| `WP24` | `D-H7m′` (§17.3–§17.5): revert `ae645ce2`, latch `backed` per solve, tests red first; measure O+M2 against §17.6; keep or revert under S-H22; `DESIGN.md` B-275 (fixed, or open with the figures); evidence §10.17 | `horizon-fix` (under Q0168 (a): a branch from `main`) | S | the running package gate on `ebb50cda`; Q0168's default (b) | §17.6 verdict tables recorded, the commit kept or reverted, a verifier's package gate green; HZ-C2 not played (S-H23) |
+
+Evidence §10.17 records: trees and commits; that no held-out set was played, traced, replayed or read; the XD `w=1`
+tail histograms for O, O+M2 and OM split by `mixed` and passability; seed 228's per-iteration `backed` trace on
+O+M2 (one tick, showing no release); every moved scene, battle and clash with its rule; §17.6's verdict tables;
+the C-0 table, the bench and the goldens' first differing checkpoints.
+
+### 17.11 As built: `WP24` (2026-12-02, implementation agent)
+
+Branch `horizon-wp24` from `horizon-fix` `f7a22ad4` (worktree `~/scratch/horizon-wp24-wt`). Scratch:
+`~/scratch/horizon-fix/wp24/` (`scripts/` copied from `wp23/scripts/`, `out/M2/`, `logs/`, `tr/`; `out/O` and
+`out/OMd` link to `WP23`'s outputs; `tree-T` was the never-committed trace build, removed). Evidence §10.17. No
+held-out set was played, traced, replayed or read: development `gap` 1–1,000 and XD 7,000,001–7,100,000 only. HZ-C2
+was not played.
+
+- **Commits.** `1fd256e3` reverts `ae645ce2` (crates identical to `63c65494`; the integration test regains XD
+  7,071,755); `7123f8b4` `D-H7m′`: `ContactSolver::judge_backed` skips a body already backed, so `backed` only grows
+  within a solve (rustdoc states the latch, §17.1's mechanism and shock propagation; module `//!` and the field doc
+  updated); `5678e4a8` reverts both under **S-H22**: the crates are the kept tree's again (`40669c20`, `D-H7o` only;
+  `git diff f7a22ad4 5678e4a8 -- crates` is empty).
+- **Tests (§17.5), written before the latch.** `a_backed_body_stays_backed_for_the_rest_of_the_solve` (an idle front
+  at the wall `x = 2`, two touching idle friends, two walkers pressing in; `iterations` 2, `crowd_iterations`
+  2 … 24) was **red on `63c65494`**: body 1 (the friend touching the front) backed at cap 5 and released at cap 6, the
+  first directly built scene tried, not adjusted. `a_backed_body_with_no_ask_left_is_not_released` was red on
+  `63c65494`; `backed_is_cleared_at_the_start_of_each_solve` passed on `63c65494` (red on the kept tree, which has no
+  `backed`). Under the latch all three, `63c65494`'s tests and its five guards passed unchanged, as did
+  `horizon_wp23_tests` with 7,071,755. The tests left with the rule in `5678e4a8`.
+- **Trace (seed 228, tick 63, O+M2).** U13 is first backed at iteration 7 and stays backed through iteration 24
+  while its ask and count keep changing (ask 0.098 → 0.013); no release. Seed 228's T7 is 0.038 (H 0.069, OM 0.108).
+
+**§17.6 / §16.8 A (reproduced rows).**
+
+| Row | H | Bar | O (kept) | O+M2 (`D-H7m′`) | OM (info) | Verdict for O+M2 |
+|---|---:|---|---:|---:|---:|---|
+| XD `w=1` subset (9,860): scenes T7 > 0.15 | 29 (13 / 16) | ≤ 5 | 19 (13 / 6) | **0** (0 / 0) | 1 (1 / 0) | pass |
+| Same: T7 > 0.10 | 146 | ≤ 146 | 129 | **5** | 6 | pass |
+| Same: give-ups / completions | 362 / 60,451 (95 % [280, 446] / [59,021, 61,947]) | not worse | 378 / 60,440 | 381 / 60,435 (inside) | 344 / 60,475 | pass |
+| The rule alone on its subset (`mixed=0` > 0.15) | 13 | strictly below 13 | 13 | **0** | 1 | pass |
+| Development `gap` 1–1,000: T7 holds, worst, give-ups | holds, 0.107, 7 | holds, ≤ 0.107, **≤ 7** | holds, 0.107, 6 | holds, 0.082, **10** | holds, 0.108, 7 | **misses (give-ups)** |
+
+XD `w=1` worst: H 0.436, O 0.216, **O+M2 0.126** (7,072,618, `w=1; r=0.5625; n=23; v=0.125; mixed=0`), OM 0.152.
+
+The miss: development `gap` give-ups 10 against the registered ≤ 7 (deadlocked 6 → 10, completions 14,438 →
+14,434; 819 of 1,000 scenes move from O). Scenes that gain give-ups against O: 175, 181, 344, 361, 481 (×3), 740,
+782 (×2), all two- or three-wide passable gaps (`w=2; r ≥ 0.75` or `w=3; r=1`); scenes that lose them: 165, 237,
+325, 568, 738. The first form had the same direction on 361 and 782 (OM 7 in all).
+
+**Verdict.** `D-H7m′` misses a §16.8 A row, so under **S-H22** it is reverted (`5678e4a8`) and **B-275 stays open**.
+§16.8 B was not measured on O+M2: S-H22 fires on an A row alone, and a reverted rule moves no B family. No constant
+was tuned, no third form or variant tried; the figures go to the owner in Q0168. `D-H7n` stays unbuilt (§17.7).
+**HZ-C2 is not played** (S-H23: S-H22 fired; S-H19 stands). Goldens are untouched (the kept tree's code).

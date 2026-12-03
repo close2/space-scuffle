@@ -3,7 +3,7 @@
 //! Domain admission validates identities/rates once; data-dependent operations still
 //! return explicit errors when their required final values cannot be represented.
 
-use sim_types::{PlayerId, SimScalar, SimVec2};
+use sim_types::{PlayerId, SimAngle, SimScalar, SimVec2};
 
 /// Invalid movement input or a required result outside deterministic Q32.32 range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -172,9 +172,10 @@ pub(crate) fn squared_distance(a: SimVec2, b: SimVec2) -> (u128, u128) {
 }
 
 pub(crate) fn within_distance(a: SimVec2, b: SimVec2, threshold: i128) -> bool {
-    let Ok(n) = u128::try_from(threshold) else {
+    if threshold < 0 {
         return false;
-    };
+    }
+    let n = threshold.unsigned_abs();
     // Thresholds are sums of at most two nonnegative signed raw radii and a
     // positive fixed margin: fewer than65 bits. Larger thresholds cover every
     // representable planar position pair without needing a square.
@@ -217,6 +218,28 @@ fn raw_norm(a: SimVec2, b: SimVec2) -> u128 {
         }
     }
     low
+}
+
+/// Exact fixed-point inverse-sine `arcsin(clamp(num / den, 0, 1))` in binary angle units
+/// (`0..=16_384`, where `16_384` is 90°).
+///
+/// Uses `u128::isqrt` on `den² - num²` followed by [`SimAngle::atan2`], avoiding floating-point
+/// instructions and division overflow across the entire positive `SimScalar` range.
+///
+/// # Errors
+/// [`MovementMathError::Unrepresentable`] if the adjacent cathetus exceeds `i64::MAX`.
+pub(crate) fn asin_half_angle(num: SimScalar, den: SimScalar) -> Result<u16, MovementMathError> {
+    if num <= SimScalar::ZERO {
+        return Ok(0);
+    }
+    if den <= SimScalar::ZERO || num >= den {
+        return Ok(SimAngle::DEG_90.raw());
+    }
+    let n = u128::from(num.raw().unsigned_abs());
+    let d = u128::from(den.raw().unsigned_abs());
+    let adj_raw =
+        i64::try_from((d * d - n * n).isqrt()).map_err(|_| MovementMathError::Unrepresentable)?;
+    Ok(SimAngle::atan2(num, SimScalar::from_raw(adj_raw)).raw())
 }
 
 #[cfg(test)]
@@ -264,6 +287,35 @@ mod tests {
             ),
             Ok(SimVec2::X_AXIS)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn asin_half_angle_is_monotonic_and_matches_sine_lut() -> Result<(), MovementMathError> {
+        assert_eq!(asin_half_angle(SimScalar::ZERO, SimScalar::ONE)?, 0);
+        assert_eq!(asin_half_angle(SimScalar::from_num(-1), SimScalar::ONE)?, 0);
+        assert_eq!(
+            asin_half_angle(SimScalar::ONE, SimScalar::ONE)?,
+            SimAngle::DEG_90.raw()
+        );
+        assert_eq!(
+            asin_half_angle(SimScalar::from_num(3), SimScalar::from_num(2))?,
+            SimAngle::DEG_90.raw()
+        );
+        let den = SimScalar::from_num(10);
+        let mut prev = 0_u16;
+        for step in 0..=1_000_i32 {
+            let num = SimScalar::from_num(step) / 100;
+            let angle = asin_half_angle(num, den)?;
+            assert!(angle >= prev, "step {step}: {angle} < {prev}");
+            prev = angle;
+            let reconstructed = SimAngle::from_raw(angle).sin() * den;
+            let diff = (reconstructed - num).abs();
+            assert!(
+                diff <= SimScalar::from_raw(1_i64 << 22),
+                "step {step}: angle {angle}, diff {diff:?}"
+            );
+        }
         Ok(())
     }
 }

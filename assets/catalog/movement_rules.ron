@@ -25,8 +25,11 @@
 // answer Q0092 (a); sanctioned deviations D-alpha and D-beta of
 // `docs/questions/closed/0052-sanctioned-sc2-deviations.md`).
 // - `pipeline`: the migration switch, Legacy (the earlier local movement, kept as the tests'
-//   reference) or Solver (intent steering and the contact solver, shipped). The latent Gated
-//   pipeline and its `gated` section were deleted under owner answer Q0150 (a).
+//   reference), Solver (intent steering and the contact solver), or Horizon (plan
+//   `docs/plans/2026-11-28-unified-crowd-horizon.md`, shipped: open-arc engagement frontier with
+//   spillover retargeting, 1D polar horizon steering, immediate choke-shoulder funnel unwrap, and
+//   hierarchical push-priority Jacobi relaxation with unilateral anti-tunneling hard clamp). The
+//   latent Gated pipeline and its `gated` section were deleted under owner answer Q0150 (a).
 // - `iterations` (C-3, plan Amendments 1 and 2): Jacobi iterations of the contact solver per tick:
 //   the smallest count with at most 2 of 2,000 generated crowds ending with a friendly pair above
 //   the moving bound and none above 8 %, each crowd a 9 x 9 hexagonal crowd standing in contact with
@@ -67,7 +70,7 @@
         follow_range_slop: 1,
     ),
     contact: (
-        pipeline: Solver,
+        pipeline: Horizon,
         iterations: 21,
         dead_band_permille: 10,
         moving_overlap_permille: 50,

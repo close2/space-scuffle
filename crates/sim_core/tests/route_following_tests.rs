@@ -1232,3 +1232,47 @@ fn shipped_map(name: &str) -> Result<GameMap, Box<dyn Error>> {
         .join(name);
     Ok(sim_map::MapFile::load(&path)?.decode()?.to_game_map()?)
 }
+
+/// Plan `2026-12-03-movement-work-on-solver` Amendment 3 (D-A3, B-241), at the movement level: a
+/// wide walker (radius 0.5) standing half the corner margin inside the rounding circle of the
+/// south-west corner (10, 10) of a solid 4 × 4 block, at 200° from it, and ordered to the far
+/// side (16, 8), walks round the corner at once. Its first proposed step has a larger part along
+/// the tangent of its own circle about the corner (counter-clockwise, the sense of the rounding)
+/// than along the outward radius. Before D-A3 its route began with a leg straight out along the
+/// radius to the circle, and so did its step.
+#[test]
+fn a_unit_in_a_corners_margin_walks_round_it_without_stepping_out() -> TestResult {
+    let mut map = GameMap::new(24, 24, MapCell::default_ground(CliffLevel(0)))?;
+    for y in 10..14 {
+        for x in 10..14 {
+            map.cell_mut(x, y)?.flags = CellFlags::empty();
+        }
+    }
+    let mut world = world_on(map)?;
+    let corner = (10.0, 10.0);
+    let margin = f64::from(sim_map::CORNER_SAFETY_MARGIN.to_f32());
+    let d = 0.5 + margin / 2.0;
+    let angle = 200.0_f64.to_radians();
+    let start = at(corner.0 + d * angle.cos(), corner.1 + d * angle.sin());
+    let kind = world.catalog.id_by_slug(WIDE).ok_or("wide walker")?;
+    let unit = world.spawn_unit(kind, BLUE, start)?;
+    order(
+        &mut world,
+        &[unit],
+        UnitOrder::Move {
+            target: at(16.0, 8.0),
+        },
+    );
+    let step = point(world.proposed_step(unit).ok_or("no proposed step")?);
+    let s = point(start);
+    let n = ((s.0 - corner.0) / d, (s.1 - corner.1) / d);
+    let along_n = step.0 * n.0 + step.1 * n.1;
+    let along_t = -step.0 * n.1 + step.1 * n.0;
+    assert!(
+        along_t > along_n,
+        "the first step leaves the corner along the radius: tangent {along_t}, radial \
+         {along_n}, step {step:?}, route {:?}",
+        route(&world, unit)
+    );
+    Ok(())
+}
