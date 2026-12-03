@@ -9,12 +9,20 @@
 //! # Clearance model
 //! The clearance field answers one question for each cell: how large a disc can stand somewhere
 //! inside this cell without overlapping a wall? Walls are blocked cells, cliff edges, the map
-//! border and the foot of every diagonal cut (plan `2026-12-02-diagonal-cliff-walkability` D-4,
-//! marked at the cut cell's centre, the one lattice point of the foot that is not a cell corner).
-//! The answer is a Euclidean distance field over the half-cell lattice, so it is symmetric: it
-//! cannot depend on which side of a unit a wall lies, and mirroring a map mirrors its clearance.
-//! Routes no longer read it; it is part of the simulation's checksum and of the map tools'
-//! diagnostics.
+//! border, the foot of every diagonal cut (plan `2026-12-02-diagonal-cliff-walkability` D-4,
+//! marked at the cut cell's centre, the one lattice point of the foot that is not a cell corner)
+//! and the toe of every convex bevel (the same plan's Amendment 3, D-4′). The answer is a
+//! Euclidean distance field over the half-cell lattice, so it is symmetric: it cannot depend on
+//! which side of a unit a wall lies, and mirroring a map mirrors its clearance. Routes no longer
+//! read it; it is part of the simulation's checksum and of the map tools' diagnostics.
+//!
+//! A toe's ends `B` and `L` and its corner `C` are lattice points on cliff edges, already marked,
+//! but the nearest point of a bevel's triangle to a lattice point can lie inside the toe, between
+//! lattice points. By Lemma L-3 that happens only for the points `p_j = C − j·(dx, dy)/2`
+//! (`j ≥ 1`) on the diagonal through `C`, which lie `(2j − 1)/(2√2)` cells from the toe's
+//! midpoint: `8·(2j − 1)²` squared eighths. Each such point carries that value as a **cap**, and
+//! a cell's clearance takes the smaller of a point's distance and its cap. The caps are terrain
+//! only, so both fields use them.
 //!
 //! # Invariants
 //! - `clearance_at` is zero on every cell no unit may enter; a cell cut by a structure's contour
@@ -110,6 +118,9 @@ struct ClearanceWorkspace {
     lattice_height: usize,
     /// Lattice points lying on a wall.
     walls: Vec<bool>,
+    /// Per lattice point, the most a disc standing there may claim beside a convex bevel's toe,
+    /// in squared eighths of a cell (Lemma L-3); `u32::MAX` for no cap. Terrain only.
+    caps: Vec<u32>,
     /// Squared distance to the nearest wall, in squared half-cell units.
     squared_distance: Vec<u32>,
     /// One-dimensional distance to the nearest wall along each column.
@@ -129,6 +140,7 @@ impl ClearanceWorkspace {
             lattice_width,
             lattice_height,
             walls: vec![false; points],
+            caps: vec![u32::MAX; points],
             squared_distance: vec![0; points],
             column_distance: vec![0; points],
             envelope_column: vec![0; lattice_width],
@@ -183,6 +195,50 @@ impl ClearanceWorkspace {
                     let edge = 2 * y as usize + 2;
                     for offset in 0..=2 {
                         self.mark_wall(2 * x as usize + offset, edge);
+                    }
+                }
+            }
+        }
+        self.cap_bevel_rays(map);
+    }
+
+    /// Fills [`Self::caps`] for every convex bevel of `map` (plan
+    /// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-4′): along the inner ray
+    /// `p_j = 2C − j·(dx, dy)` of the half-cell lattice, from `j = 1` (the bevelled cell's centre)
+    /// to the first marked wall point or the lattice's edge, each point's cap is at most
+    /// `8·(2j − 1)²`. Past a wall on the ray the cap cannot bind, since that wall is nearer than
+    /// the toe. Called after every terrain wall is marked.
+    // PERFORMANCE RATIONALE:
+    // Why: The clearance rebuild runs on every structure change, and the cap of Lemma L-3 needs
+    // only the few lattice points on each bevel's inner diagonal.
+    // What: One walk per bevel along its ray into the retained `caps` buffer, stopping at the
+    // first wall, with the bevels read from the cells' clip summary.
+    // Trade-off: A second per-point buffer of the lattice's size, filled on terrain marks only,
+    // against an exact distance to each toe segment for every point.
+    fn cap_bevel_rays(&mut self, map: &GameMap) {
+        self.caps.fill(u32::MAX);
+        for y in 0..map.height() {
+            for x in 0..map.width() {
+                let bevels: BevelCorners = map.convex_bevels(x, y);
+                for bevel in bevels.bevels((x, y)) {
+                    let (cx, cy) = bevel.corner();
+                    let (dx, dy) = (i64::from(bevel.dir.0), i64::from(bevel.dir.1));
+                    let mut j = 1_i64;
+                    loop {
+                        let (px, py) = (2 * cx - j * dx, 2 * cy - j * dy);
+                        let (Ok(px), Ok(py)) = (usize::try_from(px), usize::try_from(py)) else {
+                            break;
+                        };
+                        if px >= self.lattice_width || py >= self.lattice_height {
+                            break;
+                        }
+                        let at = py * self.lattice_width + px;
+                        if self.walls[at] {
+                            break;
+                        }
+                        let cap = u32::try_from(8 * (2 * j - 1).pow(2)).unwrap_or(u32::MAX);
+                        self.caps[at] = self.caps[at].min(cap);
+                        j += 1;
                     }
                 }
             }
@@ -316,19 +372,21 @@ impl ClearanceWorkspace {
         }
     }
 
-    /// Writes the clearance of each cell: the best clearance at any lattice point in the cell.
+    /// Writes the clearance of each cell: the best clearance at any lattice point in the cell,
+    /// each point's own clearance capped beside a convex bevel's toe ([`Self::caps`]).
     fn write_cell_clearance(&self, grid: &mut [u8], width: usize) {
         for (index, clearance) in grid.iter_mut().enumerate() {
             let (x, y) = (index % width, index / width);
-            let mut best = 0;
+            let mut best = 0_u64;
             for offset_y in 0..=2 {
                 for offset_x in 0..=2 {
                     let point = (2 * y + offset_y) * self.lattice_width + 2 * x + offset_x;
-                    best = best.max(self.squared_distance[point]);
+                    // Squared eighths of a cell are 16 times squared half cells.
+                    let own = 16 * u64::from(self.squared_distance[point]);
+                    best = best.max(own.min(u64::from(self.caps[point])));
                 }
             }
-            // Distance in eighths of a cell is 4 * sqrt(best), since `best` is in half cells.
-            *clearance = u8::try_from((16 * u64::from(best)).isqrt()).unwrap_or(u8::MAX);
+            *clearance = u8::try_from(best.isqrt()).unwrap_or(u8::MAX);
         }
     }
 }

@@ -119,21 +119,62 @@ fn wall_points(blocked: &[bool]) -> Vec<(i64, i64)> {
     points
 }
 
-/// Brute-force clearance of a cell, in eighths of a world unit.
+/// The toes of the four map-corner bevels of a flat map, in half-cell lattice units: each runs
+/// between the two edge midpoints beside its map corner (plan
+/// `2026-12-02-diagonal-cliff-walkability` Amendment 3). A map of one level has no other convex
+/// corner, whatever its walkability flags.
+fn corner_toes() -> [((i64, i64), (i64, i64)); 4] {
+    let s = i64::from(2 * SIDE);
+    [
+        ((0, 1), (1, 0)),
+        ((s - 1, 0), (s, 1)),
+        ((0, s - 1), (1, s)),
+        ((s - 1, s), (s, s - 1)),
+    ]
+}
+
+/// Sixteen times the squared distance, in squared half cells (so squared eighths of a cell),
+/// from lattice point `p` to the unit diagonal segment `toe`, rounded down: exact, since the
+/// squared distance to the segment's interior is `cross² / 2`.
+fn toe_distance_eighths(p: (i64, i64), toe: ((i64, i64), (i64, i64))) -> i64 {
+    let (a, b) = toe;
+    let d = (b.0 - a.0, b.1 - a.1);
+    let (ap, bp) = ((p.0 - a.0, p.1 - a.1), (p.0 - b.0, p.1 - b.1));
+    let along = ap.0 * d.0 + ap.1 * d.1;
+    let length = d.0 * d.0 + d.1 * d.1;
+    if along <= 0 {
+        16 * (ap.0 * ap.0 + ap.1 * ap.1)
+    } else if along >= length {
+        16 * (bp.0 * bp.0 + bp.1 * bp.1)
+    } else {
+        let cross = ap.0 * d.1 - ap.1 * d.0;
+        16 * cross * cross / length
+    }
+}
+
+/// Brute-force clearance of a cell, in eighths of a world unit: the best lattice point of the
+/// cell, by its distance to the nearest wall point or map-corner toe.
 fn oracle_clearance(walls: &[(i64, i64)], x: i64, y: i64) -> u8 {
     let mut best = 0;
     for offset_y in 0..=2 {
         for offset_x in 0..=2 {
             let (point_x, point_y) = (2 * x + offset_x, 2 * y + offset_y);
-            let nearest = walls
+            let nearest_wall = walls
                 .iter()
-                .map(|&(wall_x, wall_y)| (wall_x - point_x).pow(2) + (wall_y - point_y).pow(2))
+                .map(|&(wall_x, wall_y)| {
+                    16 * ((wall_x - point_x).pow(2) + (wall_y - point_y).pow(2))
+                })
                 .min()
                 .unwrap_or(0);
-            best = best.max(nearest);
+            let nearest_toe = corner_toes()
+                .into_iter()
+                .map(|toe| toe_distance_eighths((point_x, point_y), toe))
+                .min()
+                .unwrap_or(i64::MAX);
+            best = best.max(nearest_wall.min(nearest_toe));
         }
     }
-    u8::try_from((16 * best.unsigned_abs()).isqrt()).unwrap_or(u8::MAX)
+    u8::try_from(best.unsigned_abs().isqrt()).unwrap_or(u8::MAX)
 }
 
 /// Fallbacks from a wedged start that `funnel_paths_are_legal_and_no_shorter_than_a_straight_line`
@@ -160,17 +201,22 @@ proptest! {
         }
     }
 
-    /// Blocked cells have zero clearance, and every open cell admits the smallest unit.
+    /// Blocked cells have zero clearance, and every open cell admits the smallest unit, except
+    /// a map-corner cell: its bevel (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3)
+    /// leaves its centre `1/(2√2)` from the toe, two eighths, when its neighbours are blocked.
     #[test]
     fn zero_clearance_means_exactly_blocked(blocked in obstacle_mask(4)) {
         let map = build_map(&blocked)?;
         let pathfinder = Pathfinder::new(&map);
         for (index, &is_blocked) in blocked.iter().enumerate() {
             let index = index as u32;
-            let clearance = pathfinder.clearance_at(index % SIDE, index / SIDE);
+            let (x, y) = (index % SIDE, index / SIDE);
+            let clearance = pathfinder.clearance_at(x, y);
             prop_assert_eq!(clearance == 0, is_blocked);
+            let corner = (x == 0 || x == SIDE - 1) && (y == 0 || y == SIDE - 1);
             if !is_blocked {
-                prop_assert!(clearance >= required_clearance(SMALL_RADIUS));
+                let required = if corner { 2 } else { required_clearance(SMALL_RADIUS) };
+                prop_assert!(clearance >= required, "cell ({}, {}): {}", x, y, clearance);
             }
         }
     }

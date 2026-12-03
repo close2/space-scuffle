@@ -814,26 +814,40 @@ mod tests {
         // tried (D-9); with no rally the cell nearest the map's centre would be (S-exit-order).
         let half = SimScalar::HALF;
         let rally_at = |world: &mut crate::SimWorld, x: i32, y: i32| {
-            world.entities.get_mut(&producer).ok_or("producer").map(|e| {
-                e.rallies = vec![sim_types::RallyRoute::single(
-                    0,
-                    sim_types::RallyTarget::Point(SimVec2::new(
-                        SimScalar::from_num(x),
-                        SimScalar::from_num(y),
-                    )),
-                )];
-            })
+            world
+                .entities
+                .get_mut(&producer)
+                .ok_or("producer")
+                .map(|e| {
+                    e.rallies = vec![sim_types::RallyRoute::single(
+                        0,
+                        sim_types::RallyTarget::Point(SimVec2::new(
+                            SimScalar::from_num(x),
+                            SimScalar::from_num(y),
+                        )),
+                    )];
+                })
         };
         rally_at(&mut world, 0, 16)?;
         world.rebuild_production_occupancy()?;
         let edge = world.production_exit(producer, product)?.ok_or("an exit")?;
-        assert_eq!(edge.x, half, "the exit is on column 0, 0.5 from the edge: {edge:?}");
-        assert!(edge.y > SimScalar::ONE, "the exit is not the corner cell: {edge:?}");
+        assert_eq!(
+            edge.x, half,
+            "the exit is on column 0, 0.5 from the edge: {edge:?}"
+        );
+        assert!(
+            edge.y > SimScalar::ONE,
+            "the exit is not the corner cell: {edge:?}"
+        );
         // The corner cell is bevelled: refused for terrain radius 0.5, the next candidate taken.
         rally_at(&mut world, 0, 0)?;
         world.rebuild_production_occupancy()?;
         let next = world.production_exit(producer, product)?.ok_or("an exit")?;
-        assert_ne!(next, SimVec2::new(half, half), "the bevelled corner cell is refused");
+        assert_ne!(
+            next,
+            SimVec2::new(half, half),
+            "the bevelled corner cell is refused"
+        );
         Ok(())
     }
 
