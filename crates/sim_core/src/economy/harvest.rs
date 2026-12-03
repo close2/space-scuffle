@@ -16,14 +16,25 @@
 //!   chosen when the wait ends. Income is credited on arrival, not when gathered, so cargo lost
 //!   with its carrier was never income.
 //!
+//! With nothing queued behind it the cycle never ends. With an order queued behind it, the
+//! `Harvest` ends at the worker's next delivery and the queued orders then run in order (plan
+//! `2026-12-03-harvest-yields-to-queued-orders` D-1, B-284; 5.0.14 keeps harvesting "unless it is
+//! queued another order", and a worker "will try to at least mine once"). The delivery is the
+//! only yield point ([`SimWorld::yields_to_queue`]): an empty worker walking to its node, waiting
+//! in its line or gathering first gathers, returns and delivers (Q0171's default (a)); a carrying
+//! worker delivers and never gathers again under that order. So no worker yields while it is
+//! inside its extractor or holds cargo. `ReturnCargo` yields at its delivery the same way (D-2);
+//! with nothing queued it resumes the node it last gathered from.
+//!
 //! # Rules
 //! - Workers gathering, waiting or returning walk through other units, as mineral walking does
 //!   in `StarCraft` II, so a crowded line never jams on itself.
 //! - The wait is uninterruptible (5.0.14 `WaitToReturn`, B-160): a non-queued order given
 //!   during it is taken, but the rest of the wait is carried into the unit's action lock
 //!   (`Entity::cast_lock_ticks`), so the new order starts when the wait would have ended; the
-//!   cargo stays on the unit (plan `2026-11-23-harvest-occupancy` D-5). A queued order waits
-//!   behind the `Harvest` order. `ReturnCargo` given outside the wait does not wait.
+//!   cargo stays on the unit (plan `2026-11-23-harvest-occupancy` D-5). A queued order given
+//!   during it changes nothing until the delivery, where it runs (see the cycle above).
+//!   `ReturnCargo` given outside the wait does not wait.
 //!
 //! # The line (plan `2026-11-23-harvest-occupancy` D-1 to D-3, B-61)
 //! - **One gatherer per node.** A node is occupied by the alive unit whose front order is
@@ -242,7 +253,26 @@ impl SimWorld {
             .harvester
     }
 
+    /// Whether `id`'s front task order gives way to the orders queued behind it, read on the
+    /// tick it delivers its cargo (plan `2026-12-03-harvest-yields-to-queued-orders` D-1, D-2):
+    /// true when anything is queued behind the front order.
+    ///
+    /// The one predicate of the yield, read from the hashed queue alone, so nothing is
+    /// remembered between ticks. Its only call sites are the two deliveries (`Harvest`'s and
+    /// `ReturnCargo`'s), which makes an empty worker mine once before it yields (Q0171's default
+    /// (a)). Q0171's alternative (b), an empty worker yielding at once, would add one call site
+    /// at the top of `step_harvest`'s empty branch, for a worker neither gathering nor housed.
+    fn yields_to_queue(&self, id: EntityId) -> bool {
+        self.entities
+            .get(&id)
+            .is_some_and(|actor| actor.order_queue.len() > 1)
+    }
+
     /// One tick of a `Harvest` order at the front of `id`'s queue.
+    ///
+    /// With cargo it waits out its return delay and delivers; on the delivery the order ends if
+    /// an order is queued behind it (D-1). Empty, it walks to the node, waits its turn, gathers
+    /// and takes.
     pub(crate) fn step_harvest(&mut self, id: EntityId, target: ResourceNodeId) {
         let Some(spec) = self.harvester_spec(id) else {
             self.end_task(id, Some(TaskEventKind::NotCapable));
@@ -261,7 +291,10 @@ impl SimWorld {
                 actor.task.return_ticks -= 1;
                 return;
             }
-            self.step_delivery(id, owner, position);
+            // The trip ends at the depot: an order queued behind it runs from here (D-1).
+            if self.step_delivery(id, owner, position) && self.yields_to_queue(id) {
+                self.end_task(id, None);
+            }
             return;
         }
         let Some(node) = self.map.resources().get(target.0 as usize) else {
@@ -706,8 +739,9 @@ impl SimWorld {
 
     /// One tick of a `ReturnCargo` order at the front of `id`'s queue.
     ///
-    /// Once delivered the unit goes back to the node it last gathered from, if that still
-    /// has anything; otherwise the order simply ends.
+    /// Once delivered, the order ends if an order is queued behind it, which then runs (plan
+    /// `2026-12-03-harvest-yields-to-queued-orders` D-2); otherwise the unit goes back to the
+    /// node it last gathered from, if that still has anything, and with none the order ends.
     pub(crate) fn step_return_cargo(&mut self, id: EntityId) {
         let Some(actor) = self.entities.get_mut(&id) else {
             return;
@@ -720,6 +754,10 @@ impl SimWorld {
         let owner = actor.owner;
         let position = actor.position;
         if !self.step_delivery(id, owner, position) {
+            return;
+        }
+        if self.yields_to_queue(id) {
+            self.end_task(id, None);
             return;
         }
         let resume = self
