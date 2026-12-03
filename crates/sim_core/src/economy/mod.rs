@@ -114,8 +114,10 @@ pub enum GameCommandError {
     /// The node has nothing left.
     #[error("resource node {0:?} is exhausted")]
     ResourceExhausted(ResourceNodeId),
-    /// A gas node yields only through this player's completed extractor over it.
-    #[error("resource node {0:?} needs your completed extractor")]
+    /// A gas node is harvested only through this player's own live extractor over it: a
+    /// completed one yields, and a worker sent to one under construction waits beside it until
+    /// it completes (plan `2026-12-03-worker-to-unfinished-extractor` D-1).
+    #[error("resource node {0:?} needs your extractor")]
     ExtractorRequired(ResourceNodeId),
     /// Nothing selected is carrying cargo.
     #[error("no selected unit carries cargo")]
@@ -285,6 +287,11 @@ pub(crate) struct EconomyWorkspace {
     /// The gatherers whose housing structure is dead or gone, in entity-ID order (plan
     /// `2026-11-24-hidden-harvesters` D-5); cleared every reap, never hashed.
     released: Vec<EntityId>,
+    /// The structures completed during this tick's task phase, in completion order (plan
+    /// `2026-12-03-worker-to-unfinished-extractor` D-2): an extractor listed here is still a
+    /// pending site, not a gather site, until the phase ends. Cleared at the start and the end
+    /// of every task phase, so no other phase and no restored world reads it; never hashed.
+    pub(crate) completed_this_phase: Vec<EntityId>,
 }
 
 /// A rectangle of grid cells, a building's or a resource node's.
@@ -544,6 +551,7 @@ impl SimWorld {
     // What: Collect the working units into one retained ID list per tick.
     // Trade-off: An O(N) scan per tick, with no allocation after the population high-water mark.
     pub fn update_unit_tasks(&mut self) {
+        self.economy.completed_this_phase.clear();
         let mut ids = std::mem::take(&mut self.economy.ids);
         ids.clear();
         ids.extend(
@@ -574,6 +582,7 @@ impl SimWorld {
         }
         self.economy.ids = ids;
         self.resolve_resource_claims();
+        self.economy.completed_this_phase.clear();
     }
 
     /// The radius of `actor`, in world units.
