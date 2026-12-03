@@ -5,10 +5,10 @@
 //! a load error naming the file and field at fault, and a renamed source is a data-only change
 //! (charter §3.3, C6).
 //!
-//! No shipped archetype has a creep generation switch yet (WP6), which the census test pins so
-//! that package's data change is visible. The town halls' sources and placement flags, the speeds
-//! of WP4 and the off-creep damage of WP5 are pinned by `creep_placement_tests.rs`,
-//! `creep_speed_tests.rs` and `creep_damage_tests.rs`.
+//! The census test pins the one shipped creep generation switch (WP6) by its data; its
+//! behaviour is `creep_generation_tests.rs`'s (CR-7). The town halls' sources and placement
+//! flags, the speeds of WP4 and the off-creep damage of WP5 are pinned by
+//! `creep_placement_tests.rs`, `creep_speed_tests.rs` and `creep_damage_tests.rs`.
 
 use sim_core::catalog::{CatalogLoadError, CreepMask, RuntimeCatalogs};
 use sim_core::SimCoreError;
@@ -242,25 +242,62 @@ fn shipped_masks_are_point_symmetric_about_their_centre() -> TestResult {
     Ok(())
 }
 
-/// No shipped archetype has a creep generation switch yet (WP6), and a required flag is only
-/// ever `Creep`. The town halls' sources and WP3's placement data are pinned by
+/// WP6 census: exactly one shipped row has a creep generation switch, an air unit (5.0.14's
+/// Overlord, the only `GenerateCreep` holder in the melee catalog besides its transport form).
+/// Its rule is the only one with a delay, its 2×2 birth mask has four cells, and its switch
+/// requires any of the two upgraded town halls: the structures that name a town hall's source
+/// and are not the first of their line (they have a prerequisite). A required flag is only ever
+/// `Creep`. The town halls' sources and WP3's placement data are pinned by
 /// `creep_placement_tests.rs`, WP4's speeds by `creep_speed_tests.rs`, WP5's damage by
 /// `creep_damage_tests.rs`.
 #[test]
-fn no_shipped_unit_generates_creep_yet() -> TestResult {
+fn one_shipped_unit_generates_creep() -> TestResult {
     let catalogs = shipped()?;
-    for arch in catalogs.units.archetypes() {
+    let units = &catalogs.units;
+    for arch in units.archetypes() {
         assert!(
             PlacementFlags::CREEP.contains(arch.placement_requires),
             "{}",
             arch.slug
         );
-        assert!(
-            arch.capabilities.creep_generation.is_none(),
-            "{}",
-            arch.slug
-        );
     }
+    let switches: Vec<_> = units
+        .archetypes()
+        .filter_map(|arch| Some((arch, arch.capabilities.creep_generation.as_ref()?)))
+        .collect();
+    let [(holder, generation)] = switches.as_slice() else {
+        return Err(format!("one switch expected, got {}", switches.len()).into());
+    };
+    assert_eq!(holder.mover_type, sim_types::MoverType::Air);
+    let rule = units
+        .creep_rules()
+        .source_id(&generation.source)
+        .and_then(|id| units.creep_rules().source(id))
+        .ok_or("the switch names a loaded rule")?;
+    assert!(rule.delay_ticks > SimScalar::from_i32(26));
+    assert!(rule.delay_ticks < SimScalar::from_i32(27));
+    assert_eq!(rule.birth.cells().len(), 4);
+    let delayed = units
+        .creep_rules()
+        .sources()
+        .iter()
+        .filter(|source| source.delay_ticks > SimScalar::ZERO)
+        .count();
+    assert_eq!(delayed, 1, "only the generation rule waits");
+    let mut upgraded: Vec<&str> = units
+        .archetypes()
+        .filter(|arch| arch.capabilities.creep_source.is_some())
+        .filter(|arch| !arch.requires_structures.is_empty())
+        .map(|arch| arch.slug.as_str())
+        .collect();
+    upgraded.sort_unstable();
+    let mut required: Vec<&str> = generation
+        .requires_any_structure
+        .iter()
+        .map(String::as_str)
+        .collect();
+    required.sort_unstable();
+    assert_eq!(required, upgraded);
     Ok(())
 }
 
@@ -298,8 +335,8 @@ fn an_unknown_source_is_a_load_error_in_the_naming_file() -> TestResult {
         replace_after(
             text,
             "slug: \"amber_pollen_dome\"",
-            "capabilities: (",
-            "capabilities: (\n                creep_generation: Some((source: \"no_such_source\")),",
+            "source: \"make_creep_2x2_overlord\"",
+            "source: \"no_such_source\"",
         )
     })?;
     match bundle.load() {
@@ -330,15 +367,12 @@ fn a_generation_switch_requires_known_structures() -> TestResult {
         (r#"["canopy_grove_dome", "canopy_grove_dome"]"#, false),
     ] {
         let bundle = Bundle::new("generation-requirements")?;
-        let line = format!(
-            "capabilities: (\n                creep_generation: Some((source: \"make_creep_2x2_overlord\", \
-             requires_any_structure: {required})),"
-        );
+        let line = format!("requires_any_structure: {required},");
         bundle.edit("units.ron", |text| {
             replace_after(
                 text,
                 "slug: \"amber_pollen_dome\"",
-                "capabilities: (",
+                "requires_any_structure: [\"canopy_grove_dome\", \"primal_world_tree_dome\"],",
                 &line,
             )
         })?;

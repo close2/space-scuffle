@@ -1,0 +1,29 @@
+// The look of creep on the battle terrain (plan docs/plans/2026-12-02-creep.md D-11, §4, WP8). Read at run time by
+// the client (crates/client/src/creep/look.rs); changing it needs no rebuild. Presentation only: the simulation never
+// reads it, and it names no unit, structure or faction.
+//
+// Creep is a procedural ground material in assets/shaders/creep.wgsl, composed into the terrain's albedo, normal and
+// roughness before lighting, so the fog of war darkens remembered creep like the ground under it. The values are art
+// (Q0020), chosen after StarCraft II's look: a dark, wet, purple-brown organic film, raised veins, a lumpy rim, and a
+// faint glow (5.0.14 lights creep with its own specular, diffuse and emissive multipliers; SC2Mapster, Lighting
+// Editor). Colours are sRGB in [0, 1]; lengths are world units (one unit is one map cell); times are seconds of the
+// presentation clock.
+(
+    format_version: 1,
+    base_color: (0.25, 0.065, 0.20),        // the film between the veins
+    vein_color: (0.56, 0.15, 0.42),         // the raised veins
+    rim_color: (0.15, 0.05, 0.11),        // the lumpy rim where creep meets bare ground
+    glow_color: (0.62, 0.20, 0.52),       // the veins' faint emissive pulse
+    glow_strength: 0.05,                  // emissive of a vein at the pulse's peak, linear (added to the lit colour)
+    subsurface_color: (0.30, 0.06, 0.20), // light scattered through the film, added as emissive
+    subsurface_strength: 0.06,
+    roughness: 0.74,                      // the wet film; veins are glossier by `vein_gloss`
+    vein_gloss: 0.12,
+    pattern_scale: 1.7,                   // world units per period of the vein pattern
+    warp: 1.1,                            // how far the pattern is domain-warped, in periods
+    relief: 0.28,                         // strength of the normal the veins and lumps tilt
+    edge_noise: 0.28,                     // how far noise moves the rim, as a share of a cell's coverage step
+    edge_softness: 0.06,                  // coverage over which the rim blends into bare ground
+    pulse_seconds: 3.5,                   // one period of the glow's slow pulse
+    blend_seconds: 1.0,                   // 5.0.14 CreepBlendTime 1 (core GameData): a cell fades in or out over it
+)

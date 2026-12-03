@@ -4,14 +4,16 @@
 //! # Responsibility
 //! [`SimWorld::update_creep`] keeps [`super::CreepWorld`] in step with the entities, in this
 //! order:
-//! 1. **Stop** every source whose structure is gone or whose archetype no longer names its rule
-//!    (death, reaping, a cancelled foundation, a morph): its prefix is released and the cells left
-//!    without support become a patch.
-//! 2. **Grow** every growing source, by entity id.
+//! 1. **Stop** every source whose entity is gone or no longer wants its rule at its anchor
+//!    (death, reaping, a cancelled foundation, a morph; for a generating unit also its switch
+//!    turned off, a move, a load or ground that is not pathable): its prefix is released and the
+//!    cells left without support become a patch.
+//! 2. **Grow** every growing source, by entity id; a source waiting out its delay counts a tick.
 //! 3. **Recede** every patch that existed before this phase, in creation order.
-//! 4. **Add** a source for each structure that names a rule and has none, by entity id: the build
-//!    mask while it is under construction, the birth mask once complete; a source in its build
-//!    stage whose structure completed this tick takes its birth mask.
+//! 4. **Add** a source for each entity that wants a rule and has none, by entity id: one that
+//!    waits when the rule has a delay, else the build mask while a structure is under
+//!    construction and the birth mask otherwise; a waiting source whose delay has elapsed takes
+//!    that mask, and a source in its build stage whose structure completed takes its birth mask.
 //! 5. **Damage** every living structure that carries an `off_creep_damage` and stands off creep
 //!    on a tick that ends its period, by entity id (D-9, [`super::effects`]).
 //!
@@ -23,9 +25,19 @@
 //! foundation laid or a structure completed by production is seen the same tick) and before
 //! unit tasks. `SimWorld::spawn_structure` calls [`SimWorld::start_creep_source`].
 //!
+//! # Generating units (WP6)
+//! A unit whose archetype has `capabilities.creep_generation` wants its rule while its switch
+//! is on (`Entity::generating_creep`), it is alive, completed, outside any carrier and not
+//! displaced, its own motion of the last movement phase was zero (5.0.14's
+//! `CasterIsStationary`), and the cell under it is ground-pathable with no structure or
+//! resource on it (`Pathable`). Its anchor is the cell under its position, fixed while the
+//! source lives: a unit pushed into another cell stops its source and starts again there. With
+//! the Overlord's rule that is 26.79 ticks of waiting, then the 2×2 birth mask, then one cell
+//! every 11.25 ticks up to the grown mask; when it stops, its cells recede (CR-7).
+//!
 //! # Invariants
-//! - Rules are found through each archetype's `capabilities.creep_source` name, never through
-//!   an identity (charter §3.3).
+//! - Rules are found through each archetype's `capabilities.creep_source` or
+//!   `capabilities.creep_generation` name, never through an identity (charter §3.3).
 //! - A world whose creep rules have no source and that has no live source or patch skips steps
 //!   1 to 4: worlds without creep pay one comparison per tick there. The damage step always runs,
 //!   since a structure off creep is damaged whether or not creep exists anywhere.
@@ -36,22 +48,28 @@ use crate::catalog::UnitCatalog;
 use crate::entity::Entity;
 use crate::weapon_timing::SimulationDiagnostic;
 use crate::world::SimWorld;
-use sim_types::{CreepSourceId, EntityId, SimScalar, Tick};
+use sim_map::{CellFlags, SimMap};
+use sim_types::{CreepSourceId, EntityId, SimScalar, SimVec2, Tick};
 
-/// The rule `entity`'s archetype names, if any. An archetype missing from the catalog names
-/// none (the production phase reports such an entity).
+/// The rule `entity` wants to be a source of now, if any: its archetype's `creep_source`, or
+/// its `creep_generation` source while the unit generates ([`generates_now`]). An archetype
+/// missing from the catalog wants none (the production phase reports such an entity).
 ///
 /// # Errors
 /// [`CreepError::UnknownSource`] when the name is not a rule of the catalog's creep rules.
 fn wanted_rule(
     catalog: &UnitCatalog,
+    map: &SimMap,
     entity: &Entity,
 ) -> Result<Option<CreepSourceId>, CreepError> {
     let Ok(archetype) = catalog.get(entity.unit_type_id) else {
         return Ok(None);
     };
-    let Some(name) = archetype.capabilities.creep_source.as_deref() else {
-        return Ok(None);
+    let capabilities = &archetype.capabilities;
+    let name = match (&capabilities.creep_source, &capabilities.creep_generation) {
+        (Some(name), _) => name.as_str(),
+        (None, Some(generation)) if generates_now(map, entity) => generation.source.as_str(),
+        (None, _) => return Ok(None),
     };
     catalog
         .creep_rules()
@@ -61,6 +79,28 @@ fn wanted_rule(
             entity: entity.id,
             name: name.to_owned(),
         })
+}
+
+/// Whether a unit with a generation switch makes creep now (see the module docs): its switch is
+/// on, it is alive, completed, outside any carrier and not displaced, its own motion was zero,
+/// and the cell under it is ground-pathable with no structure or resource on it.
+fn generates_now(map: &SimMap, entity: &Entity) -> bool {
+    if !entity.generating_creep
+        || !entity.is_alive()
+        || !entity.is_completed
+        || entity.is_loaded_in_transport()
+        || entity.displacement.is_some()
+        || entity.own_velocity != SimVec2::ZERO
+    {
+        return false;
+    }
+    let (x, y) = anchor_of(entity);
+    map.cell(x, y).is_ok_and(|cell| {
+        cell.flags.contains(CellFlags::GROUND_PATHABLE)
+            && !cell.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE)
+            && !cell.flags.contains(CellFlags::OCCUPIED_BY_RESOURCE)
+            && cell.occupying_resource.is_none()
+    })
 }
 
 /// The grid cell holding `entity`'s position: the cell its masks are offset from.
@@ -110,7 +150,7 @@ impl SimWorld {
             return;
         };
         let tick = Tick(self.current_tick);
-        let result = wanted_rule(&self.catalog, entity).and_then(|rule| match rule {
+        let result = wanted_rule(&self.catalog, &self.map, entity).and_then(|rule| match rule {
             Some(rule) => self.creep.activate(
                 &self.map,
                 self.catalog.creep_rules(),
@@ -125,14 +165,17 @@ impl SimWorld {
         }
     }
 
-    /// Step 1: stops each source whose structure is gone or no longer names its rule.
+    /// Step 1: stops each source whose entity is gone, no longer wants its rule, or has left its
+    /// anchor cell.
     fn stop_gone_creep_sources(&mut self, tick: Tick) {
         let mut index = 0;
         while let Some(state) = self.creep.sources.get(index) {
-            let wanted = self
-                .entities
-                .get(&state.entity)
-                .and_then(|entity| wanted_rule(&self.catalog, entity).ok().flatten());
+            let wanted = self.entities.get(&state.entity).and_then(|entity| {
+                wanted_rule(&self.catalog, &self.map, entity)
+                    .ok()
+                    .flatten()
+                    .filter(|_| anchor_of(entity) == state.anchor)
+            });
             if wanted == Some(state.rule) {
                 index += 1;
                 continue;
@@ -145,7 +188,8 @@ impl SimWorld {
         }
     }
 
-    /// Step 4: activates each structure that names a rule and has no source, and moves each
+    /// Step 4: activates each entity that wants a rule and has no source (waiting first when
+    /// the rule has a delay), starts each waiting source whose delay has elapsed, and moves each
     /// source in its build stage whose structure completed to its birth mask.
     fn add_creep_sources(&mut self, tick: Tick) {
         let Self {
@@ -157,7 +201,7 @@ impl SimWorld {
             ..
         } = self;
         for (&id, entity) in entities.iter() {
-            let rule = match wanted_rule(catalog, entity) {
+            let rule = match wanted_rule(catalog, map, entity) {
                 Ok(Some(rule)) => rule,
                 Ok(None) => continue,
                 Err(source) => {
@@ -165,21 +209,35 @@ impl SimWorld {
                     continue;
                 }
             };
+            let Some(delay) = catalog.creep_rules().source(rule).map(|r| r.delay_ticks) else {
+                tick_diagnostics.push(SimulationDiagnostic::CreepInvariant {
+                    tick,
+                    source: CreepError::UnknownRule { rule },
+                });
+                continue;
+            };
             let under_construction = entity.construction.is_some();
-            let stage = match creep.source_of(id) {
-                None if under_construction => CreepStage::Build,
-                None => CreepStage::Birth,
-                Some(state) if state.phase == super::CreepPhase::Build && !under_construction => {
-                    CreepStage::Birth
+            let first = if under_construction {
+                CreepStage::Build
+            } else {
+                CreepStage::Birth
+            };
+            let source = (id, rule, anchor_of(entity));
+            let result = match creep.source_of(id).map(|state| state.phase) {
+                None if delay > SimScalar::ZERO => {
+                    creep.wait(source);
+                    Ok(())
+                }
+                None => creep.activate(map, catalog.creep_rules(), source, first),
+                Some(super::CreepPhase::Delay) if creep.delay_elapsed(id, delay) => {
+                    creep.activate_after_delay(map, catalog.creep_rules(), source, first)
+                }
+                Some(super::CreepPhase::Build) if !under_construction => {
+                    creep.activate(map, catalog.creep_rules(), source, CreepStage::Birth)
                 }
                 Some(_) => continue,
             };
-            if let Err(source) = creep.activate(
-                map,
-                catalog.creep_rules(),
-                (id, rule, anchor_of(entity)),
-                stage,
-            ) {
+            if let Err(source) = result {
                 tick_diagnostics.push(SimulationDiagnostic::CreepInvariant { tick, source });
             }
         }

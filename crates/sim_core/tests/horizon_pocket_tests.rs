@@ -47,7 +47,7 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// The world checksum of the scene played [`SCENE_TICKS`] ticks under `Solver`, recorded on
 /// `horizon-fix` `863cfd02`, before `D-H7h` was built. `D-H7h` is a `Horizon` rule, so `Solver`
 /// plays this scene bit for bit as before (S-H7).
-const SOLVER_CHECKSUM: u64 = 8_623_783_220_564_522_293;
+const SOLVER_CHECKSUM: u64 = 2_023_076_820_431_114_303;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

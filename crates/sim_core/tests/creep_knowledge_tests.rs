@@ -1,0 +1,201 @@
+//! CR-11 of plan `2026-12-02-creep` (WP7): what each player knows of creep, through the public
+//! tick API and `SimWorld::write_player_view`.
+//!
+//! # Responsibility
+//! Proves D-12 on a world with real creep: a player's `PlayerView::creep` equals the true creep
+//! on every cell it sees, holds the creep last seen on explored cells in fog while the truth
+//! there changes, and is clear on cells it never explored; its `creep_revision` moves only when
+//! that knowledge does; a world without creep publishes no creep at all.
+//!
+//! # How it fits
+//! The creep comes from a complete town hall that names a source (its start creep is grown at
+//! tick 0, plan AB-9) and recedes once it is killed (D-5). The other player looks with a scout
+//! placed at setup and killed again; rows are chosen by their data, never named (charter
+//! §3.3).
+//!
+//! # Invariants
+//! - Behaviour is reached through `step`; setup may spawn or kill an entity, never
+//!   while a test measures.
+//! - After every step the leak check holds: no known bit on an unexplored cell, and the truth on
+//!   every visible cell.
+
+use sim_core::SimWorld;
+use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_types::{
+    EntityId, MoverType, PlacementFlag, PlayerId, PlayerView, ShapeKind, SimScalar, SimVec2, Tick,
+    TickBundle, UnitTypeId, VisibilityState,
+};
+use std::error::Error;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const OWNER: PlayerId = PlayerId(0);
+const VIEWER: PlayerId = PlayerId(1);
+const SIDE: u32 = 96;
+/// The hall's minimum corner; its creep reaches about 14 cells around (30, 30).
+const HALL_SITE: (u32, u32) = (28, 28);
+/// Where the viewer's scout stands: at the creep's eastern edge.
+const SCOUT: (i32, i32) = (44, 30);
+
+fn step(world: &mut SimWorld) {
+    let bundle = TickBundle {
+        tick: Tick(world.current_tick),
+        commands: Vec::new(),
+        state_checksum: None,
+    };
+    world.step(&bundle);
+    assert_eq!(world.diagnostics(), []);
+}
+
+fn view_of(world: &SimWorld, viewer: PlayerId) -> PlayerView {
+    let mut view = PlayerView::default();
+    world.write_player_view(viewer, &mut view);
+    view
+}
+
+fn known(view: &PlayerView, cell: usize) -> bool {
+    view.creep
+        .get(cell / 64)
+        .is_some_and(|word| word & (1 << (cell % 64)) != 0)
+}
+
+/// The leak check of D-12 for `viewer`: no known creep on an unexplored cell, and on every
+/// visible cell exactly the truth. Returns the number of known cells.
+fn check_view(world: &SimWorld, viewer: PlayerId) -> usize {
+    let view = view_of(world, viewer);
+    let field = world.creep().field();
+    let mut count = 0;
+    for (cell, state) in view.visibility.iter().enumerate() {
+        let bit = known(&view, cell);
+        let index = u32::try_from(cell).unwrap_or(u32::MAX);
+        match state {
+            VisibilityState::Unexplored => assert!(!bit, "cell {cell} is unexplored"),
+            VisibilityState::Visible => {
+                assert_eq!(bit, field.has_creep_index(index), "visible cell {cell}");
+            }
+            VisibilityState::Fogged => {}
+        }
+        count += usize::from(bit);
+    }
+    count
+}
+
+/// A flat world with a complete town hall of [`OWNER`] that spreads creep, returning it.
+fn creeped_world() -> Result<(SimWorld, EntityId), Box<dyn Error>> {
+    let cells = vec![MapCell::default_ground(CliffLevel(0)); (SIDE * SIDE) as usize];
+    let map = GameMap::from_cells(SIDE, SIDE, cells, Vec::new(), Vec::new())?;
+    let mut world = sim_fixtures::try_world(map, 41)?;
+    let hall = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.capabilities.creep_source.is_some()
+                && matches!(arch.shape, ShapeKind::BuildingDome { .. })
+                && arch.placement_excludes.has(PlacementFlag::NearResources)
+        })
+        .ok_or("no town hall names a creep source")?
+        .unit_type_id;
+    let id = world.spawn_structure(hall, OWNER, HALL_SITE.0, HALL_SITE.1)?;
+    Ok((world, id))
+}
+
+/// A ground unit type of the viewer's to scout with.
+fn scout_type(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
+    Ok(world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.mover_type == MoverType::Ground
+                && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
+                && arch.sight_radius > SimScalar::from_i32(5)
+        })
+        .ok_or("no ground unit")?
+        .unit_type_id)
+}
+
+/// CR-11: the viewer knows nothing before it looks; a scout shows it the truth where it sees;
+/// once the scout is gone the knowledge is frozen while the creep recedes in fog, the revision
+/// does not move, and nothing leaks; a second look shows the receded truth and moves the
+/// revision.
+#[test]
+fn fogged_creep_is_frozen_at_last_sight_and_unexplored_shows_none() -> TestResult {
+    let (mut world, hall) = creeped_world()?;
+    step(&mut world);
+    assert!(
+        world.creep().field().count() > 400,
+        "the hall's start creep"
+    );
+    let blind = view_of(&world, VIEWER);
+    assert_eq!(
+        blind.creep,
+        Vec::<u64>::new(),
+        "nothing explored, nothing known"
+    );
+    assert_eq!(blind.creep_revision, 0);
+    let own = check_view(&world, OWNER);
+    assert!(own > 0, "the owner sees its own creep");
+
+    let scout_kind = scout_type(&world)?;
+    let at = SimVec2::from_i32(SCOUT.0, SCOUT.1);
+    let scout = world.spawn_unit(scout_kind, VIEWER, at)?;
+    step(&mut world);
+    let seen = check_view(&world, VIEWER);
+    assert!(seen > 0, "the scout sees creep");
+    let first = view_of(&world, VIEWER);
+    assert!(first.creep_revision > 0);
+    step(&mut world);
+    assert_eq!(
+        view_of(&world, VIEWER).creep_revision,
+        first.creep_revision,
+        "unchanged knowledge keeps its revision"
+    );
+
+    world.entities.get_mut(&scout).ok_or("the scout")?.hp = SimScalar::ZERO;
+    step(&mut world);
+    step(&mut world);
+    assert!(!world.entities.contains_key(&scout), "the scout is gone");
+    world.entities.get_mut(&hall).ok_or("the hall")?.hp = SimScalar::ZERO;
+    let frozen = view_of(&world, VIEWER);
+    let before = world.creep().field().count();
+    for _ in 0..1_500 {
+        step(&mut world);
+        check_view(&world, VIEWER);
+    }
+    assert!(
+        world.creep().field().count() + 60 < before,
+        "the creep receded meanwhile"
+    );
+    let later = view_of(&world, VIEWER);
+    assert_eq!(later.creep, frozen.creep, "fogged creep stays as last seen");
+    assert_eq!(later.creep_revision, frozen.creep_revision);
+
+    world.spawn_unit(scout_kind, VIEWER, at)?;
+    step(&mut world);
+    let again = check_view(&world, VIEWER);
+    let looked = view_of(&world, VIEWER);
+    assert!(looked.creep_revision > frozen.creep_revision);
+    assert!(again < seen, "the second look shows the receded creep");
+    Ok(())
+}
+
+/// CR-11: a world without creep publishes no creep in any view, so its views keep their
+/// serialized bytes.
+#[test]
+fn a_world_without_creep_publishes_none() -> TestResult {
+    let cells = vec![MapCell::default_ground(CliffLevel(0)); (SIDE * SIDE) as usize];
+    let map = GameMap::from_cells(SIDE, SIDE, cells, Vec::new(), Vec::new())?;
+    let mut world = sim_fixtures::try_world(map, 43)?;
+    let scout_kind = scout_type(&world)?;
+    world.spawn_unit(scout_kind, OWNER, SimVec2::from_i32(20, 20))?;
+    for _ in 0..5 {
+        step(&mut world);
+    }
+    for viewer in [OWNER, VIEWER] {
+        let view = view_of(&world, viewer);
+        assert_eq!(view.creep, Vec::<u64>::new());
+        assert_eq!(view.creep_revision, 0);
+        let text = ron::to_string(&view)?;
+        assert!(!text.contains("creep"), "{text}");
+    }
+    Ok(())
+}

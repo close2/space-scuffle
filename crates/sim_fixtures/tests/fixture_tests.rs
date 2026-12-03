@@ -216,7 +216,11 @@ use std::path::PathBuf;
 /// each entity's own motion and each weapon's `NoDeceleration` are encoded; with both unhashed at
 /// schema 71 the tree reproduces `5_760_841_943_033_461_472` (native debug and release, wasm32-wasip1
 /// debug and release). Behaviour: none. (72 is provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 7_361_911_636_887_098_967;
+/// Re-recorded for plan 2026-12-02-creep WP6 (checksum schema 72 -> 73): each entity's creep
+/// generation switch is encoded; with it unhashed at schema 72 the tree reproduces
+/// `7_361_911_636_887_098_967` (native debug and release, wasm32-wasip1 debug and release).
+/// Behaviour: none. (73 is provisional, the next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 8_268_859_528_980_207_438;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

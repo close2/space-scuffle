@@ -17,7 +17,7 @@
 //!
 //! # What it may write
 //! Input events only: `CursorMoved`, `MouseButtonInput`, `MouseWheel` and `KeyboardInput`, at
-//! most one per frame. With a cursor move it also records the cursor on the `Window`, as a window backend
+//! most one per frame, a pointer event also as its `WindowEvent` copy, as winit sends it. With a cursor move it also records the cursor on the `Window`, as a window backend
 //! does, because the headless client has no backend to do it.
 //!
 //! # How it fits
@@ -40,7 +40,7 @@ use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::input::ButtonState;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
+use bevy::window::{PrimaryWindow, WindowEvent};
 use bevy_egui::egui;
 use client::battle_hud::card::{CardAction, CommandCard};
 use client::battle_hud::catalog::ArchetypeCommands;
@@ -463,6 +463,7 @@ impl Screen<'_, '_> {
 /// Sends the next scripted event, or plans the next one.
 #[expect(
     clippy::needless_pass_by_value,
+    clippy::too_many_arguments,
     reason = "Bevy passes system parameters by value"
 )]
 fn fly(
@@ -473,6 +474,7 @@ fn fly(
     mut buttons: EventWriter<'_, MouseButtonInput>,
     mut keys: EventWriter<'_, KeyboardInput>,
     mut wheel: EventWriter<'_, MouseWheel>,
+    mut window_events: EventWriter<'_, WindowEvent>,
 ) {
     let tick = screen.tick();
     assert!(
@@ -491,18 +493,23 @@ fn fly(
     match pilot.script.pop_front() {
         Some(Step::Cursor(position)) => {
             native.set_cursor_position(Some(position));
-            cursor.send(CursorMoved {
+            let moved = CursorMoved {
                 window,
                 position,
                 delta: None,
-            });
+            };
+            // As winit delivers it: the event and its `WindowEvent` copy.
+            cursor.send(moved.clone());
+            window_events.send(WindowEvent::CursorMoved(moved));
         }
         Some(Step::Mouse(button, state)) => {
-            buttons.send(MouseButtonInput {
+            let input = MouseButtonInput {
                 button,
                 state,
                 window,
-            });
+            };
+            buttons.send(input);
+            window_events.send(WindowEvent::MouseButtonInput(input));
         }
         Some(Step::Key(key_code, state)) => {
             keys.send(KeyboardInput {

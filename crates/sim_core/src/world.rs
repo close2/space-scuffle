@@ -469,6 +469,7 @@ impl SimWorld {
         // Presentation only, after the last phase that changes an entity: each player's memory
         // of the structures it was shown (plan `2026-12-01-minimap` Amendment 1, D-16).
         self.update_remembered_structures();
+        self.update_remembered_creep();
         self.last_checksum = self.compute_checksum();
         self.write_render_snapshot(output);
     }
