@@ -35,3 +35,4 @@ would add a field to the checksum, so the recorded replays would need a re-recor
 
 ## Answer
 
+(b) No change — agreed. Matches StarCraft II 5.0.14 (`voidmulti` EffectData:820–823 replaces `CliffLevelGE1` with `WeaponInRange`). Close B-177 as not a bug and avoid any checksum schema change.
