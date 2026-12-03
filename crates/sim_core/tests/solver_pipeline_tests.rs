@@ -557,12 +557,7 @@ type Heading = (f64, f64);
 /// A turn between two headings: the tick, its sign and its size in degrees.
 type Turn = (u32, f64, f64);
 
-/// Amendment 3, item 5: the kept `battlefield_bubble_trajectories_are_smooth_without_micro_jitter`
-/// played under the solver pipeline. Its zig-zag was traced to the parked-corner aim (L24)
-/// reading a body beyond the legacy reach, which the side rule's wider neighbour list had let in;
-/// with every rule but the side rule reading the near reach, the march has no zig-zag.
-#[test]
-fn the_canyon_march_has_no_zig_zag_under_the_solver() -> TestResult {
+fn assert_canyon_march_has_no_zig_zag(pipeline: MovementPipeline) -> TestResult {
     use sim_core::scenario::{PlayerSetup, StartLoadoutCatalog};
     use sim_map::MapFile;
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -577,7 +572,7 @@ fn the_canyon_march_has_no_zig_zag_under_the_solver() -> TestResult {
     let mut world = sim_fixtures::scenario_world(&doc, &loadouts, &players, 1_592_639_215)?;
     let rules = world.catalog.movement_rules();
     let contact = ContactRules {
-        pipeline: MovementPipeline::Solver,
+        pipeline,
         ..rules.contact()
     };
     world
@@ -667,8 +662,24 @@ fn the_canyon_march_has_no_zig_zag_under_the_solver() -> TestResult {
     assert_eq!(
         zig_zags,
         [],
-        "velocity zig-zags (> 8° each way on consecutive ticks)"
+        "{pipeline:?}: velocity zig-zags (> 8° each way on consecutive ticks)"
     );
     assert_eq!(world.diagnostics(), []);
     Ok(())
+}
+
+/// Amendment 3, item 5: the kept `battlefield_bubble_trajectories_are_smooth_without_micro_jitter`
+/// played under the solver pipeline. Its zig-zag was traced to the parked-corner aim (L24)
+/// reading a body beyond the legacy reach, which the side rule's wider neighbour list had let in;
+/// with every rule but the side rule reading the near reach, the march has no zig-zag.
+#[test]
+fn the_canyon_march_has_no_zig_zag_under_the_solver() -> TestResult {
+    assert_canyon_march_has_no_zig_zag(MovementPipeline::Solver)
+}
+
+/// Plan `2026-11-28-unified-crowd-horizon` WP11: the same `showcase_canyon` march under
+/// `MovementPipeline::Horizon` produces zero consecutive-tick velocity zig-zags `> 8°`.
+#[test]
+fn the_canyon_march_has_no_zig_zag_under_horizon() -> TestResult {
+    assert_canyon_march_has_no_zig_zag(MovementPipeline::Horizon)
 }

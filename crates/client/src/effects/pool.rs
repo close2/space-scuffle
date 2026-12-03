@@ -82,6 +82,11 @@ pub struct EffectInstance {
     /// The clip window every layer without a clip of its own is cut to: where the fog begins
     /// across an area the viewer sees in part (WP10); no clip otherwise.
     pub fog_clip: super::particles::LineClip,
+    /// World units over which `fog_clip`'s ends fade out, wholly inside the window
+    /// ([`super::runtime::with_fog`]): the vocabulary's `fog_cut_feather` for an area's cut
+    /// (note N-2 of plan `2026-12-02-small-fixes-round`), 0 for a cut that keeps each layer's
+    /// own clip edge (a shot's, a beam's).
+    pub fog_feather: f32,
     /// What its line gives every instance alike, kept in step with `line` (plan
     /// `2026-11-19-retained-effect-instances` D-3).
     pub line_frame: LineFrame,
@@ -357,6 +362,7 @@ mod tests {
             held_exit: 0.0,
             oneshot_end: 0.0,
             fog_clip: [0.0; 4],
+            fog_feather: 0.0,
             line_frame: LineFrame::of(None),
             marks: MarksCache::UNSET,
         }

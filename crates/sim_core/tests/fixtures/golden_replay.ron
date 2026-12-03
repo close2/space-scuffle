@@ -586,8 +586,36 @@
 // one-triangle request of this replay whose straight leg fails the predicate; before the fix it walked that leg. With
 // the old shortcut restored (scratch flag `B259_OFF`) both fixtures reproduce as recorded for WP8d. Proved on native
 // debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon (WP1-WP12 & Amendment 6, checksum schema 68 -> 69):
+// `MovementMemory` encodes `side_pref: i16` after `side_left`, and `assets/catalog/movement_rules.ron`
+// selects `contact.pipeline: Horizon`. Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP13 (merge of `main` f7394bb2; checksum schema
+// 69 -> 70: `main`'s WP8d took 69 for the bounce chains, Horizon's `MovementMemory::side_pref` is numbered 70). Every
+// checkpoint changed, from checkpoint 1, and only through the encoding: with the schema left at 69 and `main`'s two
+// new fields (`WeaponSpec::bounce`, `ActiveProjectile::chain`) unhashed, the merged tree reproduces this fixture's
+// Amendment 6 list (3cc363b0) at every checkpoint, so neither `main`'s funnel changes (B-255, B-259) nor its bounce
+// chains move a body here under `Horizon`. Proved on native debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP14 (D-H7a/b target commitment, D-H7e
+// deferral of automatic targeting to the frontier; schema 70 gains `MovementMemory::left_target`). Every checkpoint
+// changed through the encoding (an option tag per unit); with `left_target` unhashed, checkpoints 1 to 3 (ticks 1 to
+// 150) reproduce the WP13 list and the first behavioural difference is tick 194 (checkpoint 4): entity 18 of
+// `blue_armor`, chasing `red_psi` entity 22 (5.84 away) whose engagement ring is open, keeps it under D-H7a, where the
+// WP13 rule spilled it to entity 23 (6.95 away) by score. Proved on native debug and release and wasm32-wasip1 release
+// and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP16 step 1 (D-A3 ported from plan
+// 2026-12-03-movement-work-on-solver Amendment 3: a route starting inside the rounding circle of the first vertex it
+// rounds leaves along its own tangent). Checkpoints 1 to 3 are unchanged; the first difference is tick 175, where the
+// five `red_psi` units 21 to 25 take a departure that D-A3 changed (sim_map's only behaviour change). Proved on native
+// debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 8 WP15b (D-H7f: the engagement ring's terrain arcs
+// are located by bisection instead of sampled with a fixed ±10.4° blot; D-H7g). Checkpoints 1 and 2 are unchanged; the
+// first difference is tick 148 (checkpoint 3): entity 35 of `red_siege`, chasing entity 15 on a ring (radius 8.23)
+// that meets terrain, whose failing samples 7.5° to 37.5° used to block it to 47.9° and now block it to the located
+// edge at 40.1°, so its open arc and its aim moved (its slot memory first, its walk from tick 156, with entity 16 of
+// `blue_infantry`, whose aim at 242.6° the old blot from the sample at 232.5° hid). A ring that meets terrain, as the
+// amendment expects. Proved on native debug and release and wasm32-wasip1 release and debug.
 (
-    checksum_schema: 70,
+    checksum_schema: 71,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -612,26 +640,26 @@
         (tick: 640, squads: ["red_psi"], order: HoldPosition),
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
-    checksums: [
-        0x56f07fc30553fa4d,
-        0xdca41a096502ed40,
-        0xd8424f738a4ef708,
-        0xdc8f9c4493d30f92,
-        0xbf5d4acd0dbccd70,
-        0x7d38ce4eb148f317,
-        0xe4a7348e6d380610,
-        0xbf270f135ac73641,
-        0x595f8a4a03b565e2,
-        0x87f909da869dc028,
-        0x50a380d0d76f7b1c,
-        0x6d1e1a29d07ab596,
-        0xe75b7df95866e5cc,
-        0xeda7384333f63705,
-        0x47e5dd9c03e825b0,
-        0xf73af29384c9bd21,
-        0xd3569722505916ab,
-        0xb95216ee729017fd,
-        0x61abf295fbac67c3,
-        0x504244c12f1af7aa,
+checksums: [
+        0xb1cdceb9f1e940c3,
+        0x15fa0a6f938074b6,
+        0x7a1fbd245889f2d4,
+        0x2c29ba0642c86d8f,
+        0xe29f9d07326afff1,
+        0xeb8cfc2da1e01432,
+        0xe2f9fa58635a254a,
+        0x255f18114efe18c2,
+        0x86eaad287c018062,
+        0xb7e72530e83e898e,
+        0xb4d562138b485394,
+        0x109ca0cf4ad9d9ef,
+        0x2692a42f42282ab4,
+        0x55f3128b7ac9a794,
+        0x6a81ccd315152750,
+        0xe0322e4dfa4decc2,
+        0xfa71e64c5dec3146,
+        0x8a81663ce9fa5313,
+        0x795cec1c4bb7c8c7,
+        0x942c38f9df7d7987,
     ],
 )

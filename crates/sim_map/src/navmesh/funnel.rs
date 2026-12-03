@@ -20,6 +20,12 @@
 //!   (plan Amendment 2), where the dip is half the margin ([`ARC_CHORD_DIP`] at the full margin).
 //!   The polyline is therefore never longer than the tangent-and-arc route, and every leg keeps
 //!   at least `r + margin / 2` from the vertices it rounds.
+//! - **A start inside the circle of the first vertex it rounds** (plan
+//!   `2026-12-03-movement-work-on-solver` Amendment 3, D-A3) leaves along the tangent of its own
+//!   circle about that vertex, not along the radius: straight to the arc's leave point when that
+//!   point lies in the band the tangent keeps, else along the tangent to the circle and on round
+//!   the arc ([`depart_from_inside`]). The first leg never comes nearer the vertex than the start,
+//!   its direction is continuous in the start position, and the route is never longer.
 //! - The refinement's candidates are the channel's portal vertices, the start and goal triangles'
 //!   vertices, and every obstacle vertex within `r + margin` of the leg under test, found by a
 //!   flood around the leg (plan `2026-11-19-funnel-fallbacks` D-3): a structure corner beyond an
@@ -94,6 +100,10 @@ pub struct FunnelRoute {
     pub waypoints: Vec<SimVec2>,
     /// Sum of the polyline's leg lengths, in world units.
     pub length: SimScalar,
+    /// Whether the route's first leg is a D-A3 departure ([`depart_from_inside`]): the start
+    /// lies inside the rounding circle of the first vertex the route rounds. A diagnostic, read
+    /// by callers that report it; it never changes the waypoints.
+    pub departed: bool,
 }
 
 /// One tangent between two anchors.
@@ -288,11 +298,12 @@ pub(crate) fn radius_funnel(
         (&mut free, &mut obstacles.scratch.judged),
     );
     let anchors = string_pull(mesh, (&items, extra), (rho, strategy), &free, obstacles);
-    let waypoints = match emission {
+    let (waypoints, departed) = match emission {
         Emission::Inscribed { dip } => emit_waypoints(mesh, &anchors, (rho, dip), &free),
-        Emission::ZeroRoom { radius } => {
-            emit_zero_room(mesh, &anchors, (rho, radius), &free, obstacles)
-        }
+        Emission::ZeroRoom { radius } => (
+            emit_zero_room(mesh, &anchors, (rho, radius), &free, obstacles),
+            false,
+        ),
     };
     obstacles.scratch.free = free;
     let mut length = SimScalar::ZERO;
@@ -303,6 +314,7 @@ pub(crate) fn radius_funnel(
         anchors,
         waypoints,
         length,
+        departed,
     }
 }
 
@@ -878,19 +890,21 @@ fn arc_points(
 /// tangent points and, between them, the points of the arc halved until every chord keeps at
 /// least `rho - dip` from the vertex. The polyline is then never longer than the
 /// tangent-and-arc route and dips at most `dip` inside its circle. A free vertex (`free`, D-1) has
-/// no circle: it is emitted once, as itself.
+/// no circle: it is emitted once, as itself. Returns the waypoints and whether the first leg is a
+/// D-A3 departure ([`depart_from_inside`]).
 fn emit_waypoints(
     mesh: &NavMesh,
     anchors: &[Anchor],
     (rho, dip): (SimScalar, SimScalar),
     free: &[u32],
-) -> Vec<SimVec2> {
+) -> (Vec<SimVec2>, bool) {
     let tangents: Vec<Tangent> = anchors
         .windows(2)
         .map(|pair| tangent(mesh, (pair[0], pair[1]), rho, free))
         .collect();
     let floor = rho - dip;
     let mut points = vec![centre(mesh, anchors[0])];
+    let mut departed = false;
     for j in 1..anchors.len().saturating_sub(1) {
         let c = centre(mesh, anchors[j]);
         let Anchor::Vertex(_, side) = anchors[j] else {
@@ -902,18 +916,97 @@ fn emit_waypoints(
             continue;
         }
         let (enter, leave) = (tangents[j - 1].to, tangents[j].from);
+        let arc_sign = if side == Side::Left { 1 } else { -1 };
+        let n_out = (leave - c).normalize_or_zero();
+        if let (1, Anchor::Point(start)) = (j, anchors[0]) {
+            let departure = Departure {
+                start,
+                centre: c,
+                rho,
+                floor,
+                n_out,
+                arc_sign,
+            };
+            if depart_from_inside(&departure, &mut points) {
+                departed = true;
+                points.push(leave);
+                continue;
+            }
+        }
         points.push(enter);
         let n_in = (enter - c).normalize_or_zero();
-        let n_out = (leave - c).normalize_or_zero();
         if n_in != SimVec2::ZERO && n_out != SimVec2::ZERO {
-            let arc_sign = if side == Side::Left { 1 } else { -1 };
             arc_points((c, rho, floor), (n_in, n_out), arc_sign, 0, &mut points);
         }
         points.push(leave);
     }
     points.push(centre(mesh, anchors[anchors.len() - 1]));
     points.dedup();
-    points
+    (points, departed)
+}
+
+/// The first rounded vertex of a route whose start may lie inside its circle (D-A3): the start
+/// and the vertex `centre` in world units, the circle's radius `rho` and chord `floor`, the unit
+/// normal `n_out` at which the arc leaves, and the arc's sense (`1` counter-clockwise, `-1`
+/// clockwise).
+struct Departure {
+    start: SimVec2,
+    centre: SimVec2,
+    rho: SimScalar,
+    floor: SimScalar,
+    n_out: SimVec2,
+    arc_sign: i32,
+}
+
+/// D-A3 (plan `2026-12-03-movement-work-on-solver` Amendment 3): the departure of a start that
+/// lies strictly inside the circle of the first vertex it rounds, `0 < d < rho` with `d` its
+/// distance from the vertex, and behind the arc's leave point by less than a half turn.
+///
+/// Today's tangent from such a start is degenerate: it runs along the radius, so the route would
+/// begin with a leg straight out to the circle and then turn about 90° onto the arc. Instead the
+/// route leaves along the tangent of the start's own circle, `T = perp(n_s) · σ`:
+/// - **straight to the leave point** when that point lies in the band the tangent line keeps,
+///   `(L − c) · n_s ≥ d`: nothing is pushed, and the caller pushes the leave point;
+/// - **otherwise along `T`** to where it meets the circle, `P₁ = S + T · sqrt(rho² − d²)`, then
+///   round the arc from `P₁` to the leave point with [`arc_points`] and the same floor.
+///
+/// Every point of the first leg is at least `d` from the vertex, so the clearance the start has
+/// never drops; the direction of the first leg tends to the ordinary tangent as `d → rho`; and
+/// the tangent-and-arc is never longer than the radial leg and arc it replaces. Returns whether
+/// the departure applied; when it did not, nothing was pushed and the caller emits the arc as
+/// before.
+fn depart_from_inside(departure: &Departure, points: &mut Vec<SimVec2>) -> bool {
+    let Departure {
+        start,
+        centre: c,
+        rho,
+        floor,
+        n_out,
+        arc_sign,
+    } = *departure;
+    let away = start - c;
+    let d = away.length();
+    if d >= rho || d == SimScalar::ZERO || n_out == SimVec2::ZERO {
+        return false;
+    }
+    let n_s = away.normalize_or_zero();
+    if n_s == SimVec2::ZERO || n_s.cross_2d(n_out) * arc_sign <= SimScalar::ZERO {
+        return false;
+    }
+    if (n_out * rho).dot(n_s) >= d {
+        return true;
+    }
+    let Ok(run) = (rho * rho - d * d).sqrt() else {
+        return false;
+    };
+    let p1 = start + perp(n_s) * (run * arc_sign);
+    let n1 = (p1 - c).normalize_or_zero();
+    if n1 == SimVec2::ZERO {
+        return false;
+    }
+    points.push(p1);
+    arc_points((c, rho, floor), (n1, n_out), arc_sign, 0, points);
+    true
 }
 
 /// The finest step of a zero-room arc, as a fraction of a turn: `1 / 2^ZERO_ROOM_ARC_SPLITS`
@@ -1465,6 +1558,68 @@ mod tests {
     /// Every emitted arc point lies on the circle, and every chord between consecutive points
     /// (tangent points included) keeps at least `rho - ARC_CHORD_DIP` from the centre, for
     /// small turns, a right angle, a half turn and a wrap beyond it, in both senses.
+    /// D-A3's departure: a start inside the circle, behind the leave point, leaves along its own
+    /// tangent (case 2, a tangent point on the circle, then the arc) or straight to the leave point
+    /// (case 1, nothing pushed); a start on or outside the circle, or ahead of the leave point,
+    /// is left to the ordinary emission (nothing pushed, `false`).
+    #[test]
+    fn a_start_inside_the_circle_departs_along_its_own_tangent() {
+        let c = SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(10));
+        let rho = SimScalar::from_num(0.55);
+        let floor = rho - ARC_CHORD_DIP;
+        let at = |degrees: f64, d: f64| c + unit(degrees) * SimScalar::from_num(d);
+        let departure = |start: SimVec2, leave_degrees: f64| Departure {
+            start,
+            centre: c,
+            rho,
+            floor,
+            n_out: unit(leave_degrees),
+            arc_sign: 1,
+        };
+        // Case 2: 0.525 from the vertex at 200°, leaving at 300° counter-clockwise.
+        let start = at(200.0, 0.525);
+        let mut points = Vec::new();
+        assert!(depart_from_inside(&departure(start, 300.0), &mut points));
+        let first = points
+            .first()
+            .copied()
+            .expect("invariant: case 2 pushes P1");
+        let tolerance = SimScalar::from_raw(1 << 16);
+        assert!(
+            (first.distance(c) - rho).abs() <= tolerance,
+            "{first:?} off the circle"
+        );
+        let tangent = perp(unit(200.0));
+        let leg = first - start;
+        assert!(
+            leg.cross_2d(tangent).abs() <= tolerance,
+            "{leg:?} not along the tangent"
+        );
+        assert!(
+            leg.dot(tangent) > SimScalar::ZERO,
+            "{leg:?} leaves backwards"
+        );
+        // Case 1: the leave point at 210° lies in the band the tangent keeps.
+        let mut points = Vec::new();
+        assert!(depart_from_inside(&departure(start, 210.0), &mut points));
+        assert!(
+            points.is_empty(),
+            "case 1 goes straight to the leave point: {points:?}"
+        );
+        // Just outside the circle, well outside it, at the vertex, or ahead of the leave point:
+        // not applied.
+        for (start, leave) in [
+            (at(200.0, 0.56), 300.0),
+            (at(200.0, 0.8), 300.0),
+            (c, 300.0),
+            (at(200.0, 0.525), 150.0),
+        ] {
+            let mut points = Vec::new();
+            assert!(!depart_from_inside(&departure(start, leave), &mut points));
+            assert_eq!(points, []);
+        }
+    }
+
     #[test]
     fn arc_points_stay_on_the_circle_and_chords_keep_the_floor() {
         let c = SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(7));

@@ -167,6 +167,300 @@ pub(crate) fn slot_point(
     )
 }
 
+/// Full turn in binary angle units (`2^16`).
+pub(crate) const FULL_TURN: u32 = 65_536;
+
+/// Stack capacity of [`FreeArcList`] (covers up to 32 wrap-splitting blockers without heap use).
+const STACK_ARC_CAP: usize = 64;
+
+/// Losslessly wraps an unwrapped `u32` binary angle modulo `65_536` into [`SimAngle`].
+#[must_use]
+pub(crate) const fn wrap_binary_angle(raw: u32) -> SimAngle {
+    let [b0, b1, _, _] = raw.to_le_bytes();
+    SimAngle::from_raw(u16::from_le_bytes([b0, b1]))
+}
+
+/// Decays a Q10 lateral turn preference (`[-1024, 1024]`) when desired heading is clear.
+#[must_use]
+pub(crate) const fn decay_side_pref(side_pref: i16) -> i16 {
+    let num = super::tuning::HORIZON_SIDE_DECAY_NUM;
+    let den = super::tuning::HORIZON_SIDE_DECAY_DEN;
+    (side_pref / den) * num + ((side_pref % den) * num) / den
+}
+
+/// Updates a Q10 lateral turn preference (`[-1024, 1024]`) after a signed binary-angle `turn`.
+#[must_use]
+pub(crate) fn update_side_pref(side_pref: i16, turn: i16) -> i16 {
+    if turn.unsigned_abs() <= super::tuning::HORIZON_SIDE_TURN_DEADZONE {
+        return decay_side_pref(side_pref);
+    }
+    let clamped = side_pref.clamp(
+        -super::tuning::HORIZON_SIDE_MAX,
+        super::tuning::HORIZON_SIDE_MAX,
+    );
+    let target = if turn > 0 {
+        super::tuning::HORIZON_SIDE_MAX
+    } else {
+        -super::tuning::HORIZON_SIDE_MAX
+    };
+    i16::midpoint(clamped, target)
+}
+
+/// A maximal contiguous unblocked half-open interval `[start, end)` of binary angles on `S^1`.
+///
+/// When the whole circle is free, `start = 0` and `end = 65_536`. Otherwise `0 <= start < 65_536`
+/// and `start < end < start + 65_536` (a free arc wrapping across `0` has `end > 65_536`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct FreeArc {
+    /// Inclusive start in binary angle units (`0..65_536`).
+    pub start: u32,
+    /// Exclusive end in unwrapped binary angle units (`start + 1 ..= start + 65_536`).
+    pub end: u32,
+}
+
+impl FreeArc {
+    /// Angular width in binary angle units (`1..=65_536`).
+    #[must_use]
+    pub(crate) const fn width(self) -> u32 {
+        self.end.saturating_sub(self.start)
+    }
+
+    /// Whether `angle` lies inside `[start, end)` modulo `65_536`.
+    #[must_use]
+    pub(crate) fn contains(self, angle: SimAngle) -> bool {
+        let raw = u32::from(angle.raw());
+        (self.start..self.end).contains(&raw) || (self.start..self.end).contains(&(raw + FULL_TURN))
+    }
+}
+
+/// Stack-backed complement of blocked [`ArcInterval`]s on `S^1`.
+// PERFORMANCE RATIONALE:
+// Why: Polar horizon steering and engagement-ring scans subtract angular shadows for every active
+//      mover each tick; heap-allocating `Vec`s per unit would violate steady-state zero-allocation.
+// What: Store up to 64 maximal free arcs inline on the stack and sort up to 64 split linear
+//      segments on the stack, spilling to a retained workspace `Vec` only past 32 blockers.
+// Trade-off: 512 bytes of stack frame during arc subtraction for zero per-tick heap allocations.
+#[derive(Debug, Clone)]
+pub(crate) struct FreeArcList {
+    arcs: [FreeArc; STACK_ARC_CAP],
+    len: usize,
+}
+
+impl FreeArcList {
+    /// Empty complement (entire circle blocked).
+    #[must_use]
+    pub(crate) const fn empty() -> Self {
+        Self {
+            arcs: [FreeArc { start: 0, end: 0 }; STACK_ARC_CAP],
+            len: 0,
+        }
+    }
+
+    /// Full circle `[0, 65_536)` free.
+    #[must_use]
+    pub(crate) const fn full() -> Self {
+        let mut arcs = [FreeArc { start: 0, end: 0 }; STACK_ARC_CAP];
+        arcs[0] = FreeArc {
+            start: 0,
+            end: FULL_TURN,
+        };
+        Self { arcs, len: 1 }
+    }
+
+    /// Whether every angle on `S^1` is blocked.
+    #[must_use]
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Slice of maximal contiguous free arcs on `S^1`.
+    #[must_use]
+    pub(crate) fn as_slice(&self) -> &[FreeArc] {
+        &self.arcs[..self.len]
+    }
+
+    /// Exact sum of free binary angle units in `0..=65_536`.
+    #[must_use]
+    pub(crate) fn total_free_units(&self) -> u32 {
+        self.as_slice().iter().map(|arc| arc.width()).sum()
+    }
+
+    /// Whether `angle` lies inside any free arc of the complement.
+    #[must_use]
+    pub(crate) fn contains_angle(&self, angle: SimAngle) -> bool {
+        self.as_slice().iter().any(|arc| arc.contains(angle))
+    }
+
+    /// These free arcs less those whose index `i` has bit `i` of `dropped` set (an arc of the
+    /// list is removed whole; the others keep their order).
+    #[must_use]
+    pub(crate) fn without(&self, dropped: u64) -> Self {
+        let mut kept = Self::empty();
+        for (index, &arc) in self.as_slice().iter().enumerate() {
+            if dropped & (1_u64 << index) == 0 {
+                kept.arcs[kept.len] = arc;
+                kept.len += 1;
+            }
+        }
+        kept
+    }
+
+    /// Computes the exact complement of `blocked` on `S^1`.
+    pub(crate) fn subtract_intervals(
+        blocked: &[ArcInterval],
+        workspace_scratch: &mut Vec<(u32, u32)>,
+    ) -> Self {
+        if blocked.is_empty() {
+            return Self::full();
+        }
+        if blocked.iter().any(|b| b.half >= HALF_TURN) {
+            return Self::empty();
+        }
+        if blocked.len() <= STACK_ARC_CAP / 2 {
+            let mut stack_segs = [(0_u32, 0_u32); STACK_ARC_CAP];
+            let mut count = 0_usize;
+            for interval in blocked {
+                let c = interval.centre.raw();
+                let lo = c.wrapping_sub(interval.half);
+                let hi = c.wrapping_add(interval.half);
+                if lo <= hi {
+                    stack_segs[count] = (u32::from(lo), u32::from(hi) + 1);
+                    count += 1;
+                } else {
+                    stack_segs[count] = (0, u32::from(hi) + 1);
+                    stack_segs[count + 1] = (u32::from(lo), FULL_TURN);
+                    count += 2;
+                }
+            }
+            return Self::from_segments(&mut stack_segs[..count]);
+        }
+        workspace_scratch.clear();
+        for interval in blocked {
+            let c = interval.centre.raw();
+            let lo = c.wrapping_sub(interval.half);
+            let hi = c.wrapping_add(interval.half);
+            if lo <= hi {
+                workspace_scratch.push((u32::from(lo), u32::from(hi) + 1));
+            } else {
+                workspace_scratch.push((0, u32::from(hi) + 1));
+                workspace_scratch.push((u32::from(lo), FULL_TURN));
+            }
+        }
+        Self::from_segments(workspace_scratch.as_mut_slice())
+    }
+
+    fn from_segments(segs: &mut [(u32, u32)]) -> Self {
+        if segs.is_empty() {
+            return Self::full();
+        }
+        segs.sort_unstable_by_key(|&(s, _)| s);
+        let mut arcs = [FreeArc { start: 0, end: 0 }; STACK_ARC_CAP];
+        let mut len = 0_usize;
+        let mut cur_s = segs[0].0;
+        let mut cur_e = segs[0].1;
+        let mut cursor = 0_u32;
+        for &(s, e) in &segs[1..] {
+            if s <= cur_e {
+                cur_e = cur_e.max(e);
+            } else {
+                if cur_s > cursor && len < STACK_ARC_CAP {
+                    arcs[len] = FreeArc {
+                        start: cursor,
+                        end: cur_s,
+                    };
+                    len += 1;
+                }
+                cursor = cur_e;
+                cur_s = s;
+                cur_e = e;
+            }
+        }
+        if cur_s > cursor && len < STACK_ARC_CAP {
+            arcs[len] = FreeArc {
+                start: cursor,
+                end: cur_s,
+            };
+            len += 1;
+        }
+        if cur_e < FULL_TURN && len < STACK_ARC_CAP {
+            arcs[len] = FreeArc {
+                start: cur_e,
+                end: FULL_TURN,
+            };
+            len += 1;
+        }
+        if len >= 2 && arcs[0].start == 0 && arcs[len - 1].end == FULL_TURN {
+            let first_end = arcs[0].end;
+            let last_start = arcs[len - 1].start;
+            arcs.copy_within(1..len - 1, 0);
+            arcs[len - 2] = FreeArc {
+                start: last_start,
+                end: FULL_TURN + first_end,
+            };
+            len -= 1;
+        }
+        Self { arcs, len }
+    }
+
+    /// Selects the free angle nearest `desired` within `max_turn` binary units and up to
+    /// `max_margin` clearance from blockers, applying `side_pref` hysteresis and `right_bias`
+    /// rotary preference (ties clockwise).
+    #[must_use]
+    pub(crate) fn closest_angle_with_margin(
+        &self,
+        desired: SimAngle,
+        max_margin: u16,
+        max_turn: u16,
+        side_pref: i16,
+        right_bias: i32,
+        prev_heading: Option<SimAngle>,
+    ) -> Option<(SimAngle, i16)> {
+        if self.is_empty() {
+            return None;
+        }
+        let du = u32::from(desired.raw());
+        let mut best: Option<((i32, i32, bool), SimAngle, i16)> = None;
+        for &arc in self.as_slice() {
+            if arc.width() >= FULL_TURN {
+                return Some((desired, decay_side_pref(side_pref)));
+            }
+            let inclusive_span = arc.width() - 1;
+            let margin = u32::from(max_margin).min(
+                inclusive_span * super::tuning::HORIZON_ARC_MARGIN_NUM
+                    / super::tuning::HORIZON_ARC_MARGIN_DEN,
+            );
+            let lo = arc.start + margin;
+            let hi = arc.end - 1 - margin;
+            if (lo..=hi).contains(&du) || (lo..=hi).contains(&(du + FULL_TURN)) {
+                return Some((desired, decay_side_pref(side_pref)));
+            }
+            for raw in [lo, hi] {
+                let cand = wrap_binary_angle(raw);
+                let turn = desired.diff(cand);
+                if turn.unsigned_abs() > max_turn {
+                    continue;
+                }
+                let turn_i32 = i32::from(turn);
+                let cont_pen = prev_heading.map_or(0, |prev| {
+                    let v_diff = i32::from(prev.diff(cand).unsigned_abs());
+                    let over = (v_diff - i32::from(super::tuning::HORIZON_CONTINUITY_KNEE)).max(0);
+                    over * super::tuning::HORIZON_CONTINUITY_WEIGHT
+                });
+                let cost = turn_i32.abs() * 1_024 + cont_pen
+                    - i32::from(side_pref)
+                        * turn_i32.signum()
+                        * super::tuning::HORIZON_SIDE_HYST_WEIGHT
+                    + if turn_i32 < 0 { right_bias } else { 0 };
+                let key = (cost, turn_i32.abs(), turn_i32 >= 0);
+                if best.is_none_or(|(b_key, _, _)| key < b_key) {
+                    best = Some((key, cand, turn));
+                }
+            }
+        }
+        best.map(|(_, angle, turn)| (angle, update_side_pref(side_pref, turn)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +573,116 @@ mod tests {
             half: HALF_TURN,
         };
         assert_eq!(choose_slot(degrees(10), &[all], |_| true), None);
+    }
+
+    /// `without` removes exactly the arcs whose bits are set and keeps the others in order,
+    /// including the arc that wraps across zero; no bit set keeps the list as it is.
+    #[test]
+    fn without_drops_exactly_the_marked_arcs() {
+        let blocked = [
+            ArcInterval {
+                centre: SimAngle::from_raw(1_000),
+                half: 100,
+            },
+            ArcInterval {
+                centre: SimAngle::from_raw(20_000),
+                half: 100,
+            },
+            ArcInterval {
+                centre: SimAngle::from_raw(40_000),
+                half: 100,
+            },
+        ];
+        let list = FreeArcList::subtract_intervals(&blocked, &mut Vec::new());
+        assert_eq!(list.as_slice().len(), 3);
+        assert_eq!(list.without(0).as_slice(), list.as_slice());
+        let kept = list.without(0b010);
+        assert_eq!(kept.as_slice(), [list.as_slice()[0], list.as_slice()[2]]);
+        assert!(list.without(0b111).is_empty());
+        assert!(
+            list.as_slice()[2].end > FULL_TURN,
+            "premise: the last arc wraps"
+        );
+        assert_eq!(list.without(0b011).as_slice(), [list.as_slice()[2]]);
+    }
+
+    #[test]
+    fn free_arc_list_agrees_with_is_free_and_is_permutation_invariant() {
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0xFCA1_2026);
+        let mut scratch = Vec::new();
+        for trial in 0..80_u32 {
+            let count = rng.gen_range::<u32, _>(0..40) as usize;
+            let mut intervals = Vec::with_capacity(count);
+            for _ in 0..count {
+                intervals.push(ArcInterval {
+                    centre: SimAngle::from_raw(rng.gen::<u16>()),
+                    half: rng.gen_range::<u16, _>(0..20_000),
+                });
+            }
+            let free = FreeArcList::subtract_intervals(&intervals, &mut scratch);
+            let step = if trial < 12 { 1_u32 } else { 17_u32 };
+            let mut counted = 0_u32;
+            let mut k = 0_u32;
+            while k < FULL_TURN {
+                let angle = wrap_binary_angle(k);
+                let expected = is_free(angle, &intervals);
+                assert_eq!(
+                    free.contains_angle(angle),
+                    expected,
+                    "trial {trial} angle {k}"
+                );
+                if expected {
+                    counted += 1;
+                }
+                k += step;
+            }
+            if step == 1 {
+                assert_eq!(free.total_free_units(), counted);
+            }
+            let mut reversed = intervals.clone();
+            reversed.reverse();
+            let free_rev = FreeArcList::subtract_intervals(&reversed, &mut scratch);
+            assert_eq!(free.total_free_units(), free_rev.total_free_units());
+            assert_eq!(free.as_slice(), free_rev.as_slice());
+        }
+    }
+
+    #[test]
+    fn closest_angle_with_margin_has_no_zero_crossing_seam_and_respects_hysteresis(
+    ) -> Result<(), &'static str> {
+        let mut scratch = Vec::new();
+        // Single blocker at 180°: 2° lies well clear of blockers across 0° and stays unshifted.
+        let opposite = [ArcInterval {
+            centre: degrees(180),
+            half: 4_096,
+        }];
+        let free = FreeArcList::subtract_intervals(&opposite, &mut scratch);
+        let (chosen, pref) = free
+            .closest_angle_with_margin(SimAngle::from_raw(364), 522, u16::MAX, 500, 0, None)
+            .ok_or("expected open angle")?;
+        assert_eq!(chosen, SimAngle::from_raw(364));
+        assert_eq!(pref, 400);
+
+        // Symmetric blocker directly ahead at 0°: zero pref ties clockwise; positive pref picks CCW.
+        let ahead = [ArcInterval {
+            centre: SimAngle::ZERO,
+            half: 4_096,
+        }];
+        let free_ahead = FreeArcList::subtract_intervals(&ahead, &mut scratch);
+        let (cw, cw_pref) = free_ahead
+            .closest_angle_with_margin(SimAngle::ZERO, 200, u16::MAX, 0, 0, None)
+            .ok_or("expected cw angle")?;
+        assert!(SimAngle::ZERO.diff(cw) < 0, "ties break clockwise: {cw:?}");
+        assert!(cw_pref < 0);
+        let (ccw, ccw_pref) = free_ahead
+            .closest_angle_with_margin(SimAngle::ZERO, 200, u16::MAX, 800, 0, None)
+            .ok_or("expected ccw angle")?;
+        assert!(
+            SimAngle::ZERO.diff(ccw) > 0,
+            "positive side_pref holds CCW: {ccw:?}"
+        );
+        assert!(ccw_pref > 0);
+        Ok(())
     }
 }
