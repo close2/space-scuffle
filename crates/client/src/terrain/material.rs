@@ -7,6 +7,11 @@
 //! - Binds the fog of war's look ([`FogOfWarParams`], 110) and its per-cell field, a filtered
 //!   `R8Unorm` texture (111/112), applied after lighting under [`OVERLAY_FLAG_FOG_OF_WAR`] (plan
 //!   `2026-12-02-fog-of-war-presentation` D-4).
+//! - Binds creep's look ([`CreepLookParams`], 113) and the per-cell creep coverage, a filtered
+//!   `R8Unorm` texture (114/115), composed into the ground before lighting under
+//!   [`OVERLAY_FLAG_CREEP`] (plan `2026-12-02-creep` §4, D-11). The creep plan's §4 first named
+//!   bindings 110/111 for the coverage; the fog of war took 110–112 first, so creep follows at
+//!   113–115 (creep plan AB-26).
 //! - Declares the fragment shader extension pointing to `shaders/terrain.wgsl`.
 use asset_baker::TerrainTheme;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -34,6 +39,13 @@ pub const OVERLAY_FLAG_VALIDATION: u32 = 1 << 5;
 /// Set only for a battle presented to a player (`BattleProfile::Player`); kept apart from the
 /// editor's hard-edged [`OVERLAY_FLAG_LOS`] preview, which reads the overlay texture.
 pub const OVERLAY_FLAG_FOG_OF_WAR: u32 = 1 << 6;
+/// Overlay bitflag: creep, a procedural ground material composed before lighting wherever the
+/// creep coverage (binding 114) says so, with the look of binding 113 (plan `2026-12-02-creep`
+/// D-11).
+///
+/// Set for a battle's terrain (both profiles) when the creep look is loaded; the editor's
+/// terrain never sets it, so it never reads the coverage.
+pub const OVERLAY_FLAG_CREEP: u32 = 1 << 7;
 
 mod gpu_layout {
     //! Holds one `ShaderType` struct, so the lint expectation below covers nothing else.
@@ -89,8 +101,29 @@ mod gpu_layout {
         /// border width (cells); `w` unused.
         pub shape: Vec4,
     }
+
+    /// Uniform buffer struct bound at `@group(2) @binding(113)`: creep's look, `creep.wgsl`'s
+    /// `CreepLook` (112 bytes, std140). Colours are linear RGB.
+    #[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
+    pub struct CreepLookParams {
+        /// The film between the veins; `w` its perceptual roughness.
+        pub base: Vec4,
+        /// The raised veins; `w` how much less rough a vein is than the film.
+        pub vein: Vec4,
+        /// The rim where creep meets bare ground; `w` the coverage over which the rim blends.
+        pub rim: Vec4,
+        /// The veins' emissive pulse; `w` its strength at the pulse's peak.
+        pub glow: Vec4,
+        /// Light scattered through the film, added as emissive; `w` its strength.
+        pub subsurface: Vec4,
+        /// The pattern's period (world units), its domain warp (periods), the relief's normal
+        /// strength and the rim's noise (share of a cell's coverage step).
+        pub shape: Vec4,
+        /// The glow pulse's period in seconds; `yzw` unused.
+        pub timing: Vec4,
+    }
 }
-pub use gpu_layout::{FogOfWarParams, TerrainParams};
+pub use gpu_layout::{CreepLookParams, FogOfWarParams, TerrainParams};
 
 impl TerrainParams {
     /// Constructs [`TerrainParams`] directly from the declarative [`TerrainTheme`] and map grid dimensions.
@@ -165,6 +198,59 @@ pub struct TerrainExtension {
     #[texture(111)]
     #[sampler(112)]
     pub fog_field: Handle<Image>,
+    /// Creep's look, read only under [`OVERLAY_FLAG_CREEP`].
+    #[uniform(113)]
+    pub creep: CreepLookParams,
+    /// The creep coverage: one `R8Unorm` byte per map cell, sampled bilinearly, read only under
+    /// [`OVERLAY_FLAG_CREEP`].
+    #[texture(114)]
+    #[sampler(115)]
+    pub creep_coverage: Handle<Image>,
+}
+
+impl CreepLookParams {
+    /// The look of a terrain that draws no creep (the editor). The shader reads it only under
+    /// [`OVERLAY_FLAG_CREEP`], which such a terrain never sets.
+    pub const NONE: Self = Self {
+        base: Vec4::ZERO,
+        vein: Vec4::ZERO,
+        rim: Vec4::new(0.0, 0.0, 0.0, 0.5),
+        glow: Vec4::ZERO,
+        subsurface: Vec4::ZERO,
+        shape: Vec4::new(1.0, 0.0, 0.0, 0.0),
+        timing: Vec4::new(1.0, 0.0, 0.0, 0.0),
+    };
+}
+
+/// The battle's presentation layers a terrain draws above its theme: each is drawn only when
+/// its look is given, and none is in the editor.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TerrainLayers {
+    /// The fog of war's look, for a battle presented to a player: when given,
+    /// [`OVERLAY_FLAG_FOG_OF_WAR`] is set and the ground is shaded from the fog field.
+    pub fog_of_war: Option<FogOfWarParams>,
+    /// Creep's look, for a battle: when given, [`OVERLAY_FLAG_CREEP`] is set and creep is
+    /// composed from the creep coverage.
+    pub creep: Option<CreepLookParams>,
+}
+
+impl TerrainLayers {
+    /// The overlay flags of the layers that have a look: [`OVERLAY_FLAG_FOG_OF_WAR`] and
+    /// [`OVERLAY_FLAG_CREEP`].
+    #[must_use]
+    pub const fn overlay_flags(&self) -> u32 {
+        let fog = if self.fog_of_war.is_some() {
+            OVERLAY_FLAG_FOG_OF_WAR
+        } else {
+            0
+        };
+        let creep = if self.creep.is_some() {
+            OVERLAY_FLAG_CREEP
+        } else {
+            0
+        };
+        fog | creep
+    }
 }
 
 impl FogOfWarParams {

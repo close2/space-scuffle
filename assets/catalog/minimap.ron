@@ -8,6 +8,10 @@
     level_brightness: [0.55, 0.70, 0.85, 1.0], // cliff levels 0..=3 (art, Q0020)
     unpathable_color: (0.06, 0.06, 0.08),
     edge_mix: 0.6,
+    // Creep (plan docs/plans/2026-12-02-creep.md §5): the ground of a cell the viewer knows creep on is mixed
+    // toward `creep_color` by `creep_mix`, before fog darkens it; 5.0.14 tints its minimap terrain purple there.
+    creep_color: (0.36, 0.12, 0.32),  // art (Q0020), the creep look's vein colour, darkened
+    creep_mix: 0.7,
     fog_darkening: (visible: 0.0, fogged: 0.45, unexplored: 0.85), // S2 lerp to black; levels are art (Q0020)
     min_dot_px: 3.0,                  // core GameUIData:696 MinUnitDotSize
     border_px: 1.0,                   // :693 BorderSize

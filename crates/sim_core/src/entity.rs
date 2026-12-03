@@ -850,6 +850,12 @@ pub struct Entity {
     /// `2026-11-28-broodlings` D-5): the upkeep counts it down and the unit dies, with no damage
     /// source, on the tick it reaches 0. `None` for every unit without a clock; hashed.
     pub(crate) timed_life: Option<u16>,
+    /// Whether the unit's creep generation switch is on (5.0.14 `GenerateCreep`; plan
+    /// `2026-12-02-creep` WP6). Set only by `UnitOrder::SetCreepGeneration`, on a unit whose
+    /// archetype has `capabilities.creep_generation`, and read only together with that
+    /// capability: the creep phase makes the unit a source while the switch is on and the unit
+    /// stays still over ground-pathable cells. Off at spawn; hashed.
+    pub(crate) generating_creep: bool,
 }
 
 impl Entity {
@@ -986,6 +992,7 @@ impl Entity {
                 .strike_magazine
                 .map(StrikeMagazineState::stocked),
             timed_life: None,
+            generating_creep: false,
         }
     }
 
@@ -1076,6 +1083,14 @@ impl Entity {
     #[must_use]
     pub const fn timed_life(&self) -> Option<u16> {
         self.timed_life
+    }
+
+    /// Whether the unit's creep generation switch is on (plan `2026-12-02-creep` WP6). The unit
+    /// is a creep source only while the switch is on and it stays still over ground-pathable
+    /// cells; [`crate::creep::CreepWorld::source_of`] says whether it is one now.
+    #[must_use]
+    pub const fn generating_creep(&self) -> bool {
+        self.generating_creep
     }
 
     /// Whether this unit's strike magazine has no armed charge, so its weapon may start no swing
@@ -1960,7 +1975,8 @@ mod order_walks_tests {
             | UnitOrder::SetRally { .. }
             | UnitOrder::HangarBuild
             | UnitOrder::HangarCancelLast
-            | UnitOrder::SetHangarAutoBuild { .. } => false,
+            | UnitOrder::SetHangarAutoBuild { .. }
+            | UnitOrder::SetCreepGeneration { .. } => false,
         }
     }
 
@@ -2029,6 +2045,7 @@ mod order_walks_tests {
             UnitOrder::LoadUnit {
                 passenger: EntityId(99),
             },
+            UnitOrder::SetCreepGeneration { on: true },
         ];
         let entity = world.entities.get_mut(&unit).ok_or("unit")?;
         for order in orders {
@@ -2166,6 +2183,7 @@ mod weapon_target_tests {
             UnitOrder::LoadUnit {
                 passenger: EntityId(99),
             },
+            UnitOrder::SetCreepGeneration { on: true },
         ];
         for order in &orders {
             match order {
@@ -2192,7 +2210,8 @@ mod weapon_target_tests {
                 | UnitOrder::HangarBuild
                 | UnitOrder::HangarCancelLast
                 | UnitOrder::SetHangarAutoBuild { .. }
-                | UnitOrder::LoadUnit { .. } => {}
+                | UnitOrder::LoadUnit { .. }
+                | UnitOrder::SetCreepGeneration { .. } => {}
             }
         }
         orders

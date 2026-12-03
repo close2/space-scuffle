@@ -80,7 +80,7 @@ const FOG_FORMAT: TextureFormat = TextureFormat::R8Unorm;
 /// Instances the marks draw adds past the marks for the camera frustum's edges.
 const FRUSTUM_EDGES: u32 = 4;
 
-/// The shader's `MinimapUniform`, 160 bytes.
+/// The shader's `MinimapUniform`, 176 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 struct MinimapUniform {
@@ -100,8 +100,10 @@ struct MinimapUniform {
     frustum_px: f32,
     frustum_color: [f32; 4],
     frustum: [[f32; 4]; 2],
+    /// Creep's tint: linear RGB, and in `w` how far a fully covered cell is mixed toward it.
+    creep: [f32; 4],
 }
-const _: () = assert!(size_of::<MinimapUniform>() == 160);
+const _: () = assert!(size_of::<MinimapUniform>() == 176);
 
 /// What the renderer created and drew, shared between the main and render worlds.
 ///
@@ -194,6 +196,7 @@ pub struct ExtractedMinimap {
     image: Option<AssetId<Image>>,
     albedo: Option<AssetId<Image>>,
     splat: Option<AssetId<Image>>,
+    creep: Option<AssetId<Image>>,
     layout: Option<MinimapLayout>,
     map_size: UVec2,
     cells: Vec<u8>,
@@ -226,6 +229,7 @@ pub fn extract_minimap(
     extracted.image = frame.image.as_ref().map(Handle::id);
     extracted.albedo = frame.albedo.as_ref().map(Handle::id);
     extracted.splat = frame.splat.as_ref().map(Handle::id);
+    extracted.creep = frame.creep.as_ref().map(Handle::id);
     extracted.layout = frame.layout;
     extracted.map_size = frame.map_size;
     extracted.terrain_on = frame.terrain_on;
@@ -277,6 +281,7 @@ impl FromWorld for MinimapPipeline {
                     texture_2d_array(TextureSampleType::Float { filterable: true }),
                     sampler(SamplerBindingType::Filtering),
                     storage_buffer_read_only_sized(false, None),
+                    texture_2d(TextureSampleType::Float { filterable: true }),
                     texture_2d(TextureSampleType::Float { filterable: true }),
                 ),
             ),
@@ -404,6 +409,7 @@ struct BoundResources {
     splat: bevy::render::render_resource::TextureViewId,
     marks: bevy::render::render_resource::BufferId,
     fog: bevy::render::render_resource::TextureViewId,
+    creep: bevy::render::render_resource::TextureViewId,
 }
 
 /// Writes the uniform, uploads what changed and keeps the bind group current.
@@ -428,10 +434,11 @@ pub fn prepare_minimap_gpu(
         return;
     };
     let lookup = |id: Option<AssetId<Image>>| id.and_then(|id| images.get(id));
-    let (Some(target), Some(albedo), Some(splat)) = (
+    let (Some(target), Some(albedo), Some(splat), Some(creep)) = (
         lookup(extracted.image),
         lookup(extracted.albedo),
         lookup(extracted.splat),
+        lookup(extracted.creep),
     ) else {
         return;
     };
@@ -451,6 +458,7 @@ pub fn prepare_minimap_gpu(
         splat: splat.texture_view.id(),
         marks: marks.id(),
         fog: fog.id(),
+        creep: creep.texture_view.id(),
     };
     if gpu.bound != Some(bound) {
         let sampler = gpu.sampler.get_or_insert_with(|| {
@@ -476,6 +484,7 @@ pub fn prepare_minimap_gpu(
                 &*sampler,
                 marks.as_entire_binding(),
                 fog,
+                &creep.texture_view,
             )),
         ));
         gpu.bound = Some(bound);
@@ -521,6 +530,10 @@ fn write_uniform(
         frustum_px: style.frustum_px,
         frustum_color: style.frustum.linear,
         frustum,
+        creep: {
+            let [r, g, b, _] = style.creep.linear;
+            [r, g, b, style.creep_mix]
+        },
     };
     let uniform = gpu.uniform.get_or_insert_with(|| {
         counters.uniform_buffers.fetch_add(1, Ordering::Relaxed);

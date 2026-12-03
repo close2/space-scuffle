@@ -9,7 +9,8 @@
 //! waited longest is granted first; losing the extractor ends the wait with `ExtractorLost` and
 //! keeps the queue; a new order ends the wait for good; a waiting worker is no body to another
 //! unit under `Horizon`; a rally reaches the wait; cargo is delivered first. Each scene runs under
-//! movement order rotations 0, 1 and 7 to the same checksums.
+//! movement order rotations 0, 1 and 7 to the same checksums. An order queued behind the wait
+//! runs after the worker's first delivery (plan `2026-12-03-harvest-yields-to-queued-orders` P-9).
 //!
 //! # How it fits
 //! Worlds come from `sim_fixtures`' shipped catalogs on a flat map. Every archetype is found by
@@ -937,4 +938,112 @@ fn cargo_is_delivered_before_the_wait() -> TestResult {
         "delivery first ({delivered}), then the wait ({waited})"
     );
     Ok(())
+}
+
+/// Plan `2026-12-03-harvest-yields-to-queued-orders` P-9 (D-5, B-284): a `Move` queued behind a
+/// worker waiting at its own unfinished extractor waits through the wait, the worker gathers once
+/// the extractor completes, delivers, and only then moves. A builder with nothing queued behind
+/// its work gathers from the extractor it finished; one with a `Move` queued walks it instead
+/// (pinned: plan `2026-12-03-worker-to-unfinished-extractor` D-5).
+#[test]
+fn a_queued_order_behind_the_wait_runs_after_one_trip() -> TestResult {
+    let mut scene = scene(0, &[point(14.5, 9.5)], false)?;
+    let waiter = scene.waiters[0];
+    let geyser = node_at(&scene.world, GEYSER)?;
+    let builder = scene
+        .world
+        .entities
+        .values()
+        .find(|e| {
+            e.order_queue.front()
+                == Some(&UnitOrder::Construct {
+                    foundation: scene.extractor,
+                })
+        })
+        .map(|e| e.id)
+        .ok_or("the builder")?;
+    send(&mut scene.world, vec![waiter], GEYSER)?;
+    let away = UnitOrder::Move {
+        target: point(4.5, 30.5),
+    };
+    step(
+        &mut scene.world,
+        vec![PlayerCommand {
+            queue: true,
+            ..command(ME, vec![waiter], away.clone())
+        }],
+    );
+    until_completed(&mut scene)?;
+    assert_eq!(
+        scene.world.entities[&waiter].order_queue.front(),
+        Some(&UnitOrder::Harvest { target: geyser }),
+        "the wait kept the harvest"
+    );
+    let (mut gathered, mut carried) = (false, false);
+    for _ in 0..2_000 {
+        step(&mut scene.world, Vec::new());
+        let entity = &scene.world.entities[&waiter];
+        gathered |= entity.task.gather_ticks > 0;
+        let carrying = entity.cargo.is_some();
+        if carried && !carrying {
+            assert!(gathered, "it gathered once");
+            let queue: Vec<_> = entity.order_queue.iter().cloned().collect();
+            assert_eq!(
+                queue,
+                std::slice::from_ref(&away),
+                "it yields at the delivery"
+            );
+            break;
+        }
+        if !carrying {
+            assert!(
+                matches!(entity.order_queue.front(), Some(UnitOrder::Harvest { .. })),
+                "no yield before the delivery"
+            );
+        }
+        carried = carrying;
+    }
+    assert!(gathered && carried, "the waiter never delivered");
+    assert!(
+        scene.world.entities[&builder]
+            .order_queue
+            .front()
+            .is_some_and(
+                |order| matches!(order, UnitOrder::Harvest { target } if *target == geyser)
+            ),
+        "the builder with nothing queued gathers"
+    );
+
+    // A builder with a `Move` queued behind its `Build` walks it once the extractor completes.
+    let (mut world, kinds) = world(0)?;
+    let builder = worker(&mut world, kinds, point(15.5, 6.5))?;
+    step(&mut world, Vec::new());
+    let build = UnitOrder::Build {
+        structure_type: kinds.extractor,
+        cell_x: GEYSER.0 - 1,
+        cell_y: GEYSER.1 - 1,
+    };
+    issue(&mut world, ME, vec![builder], build, false)?;
+    step(
+        &mut world,
+        vec![PlayerCommand {
+            queue: true,
+            ..command(ME, vec![builder], away.clone())
+        }],
+    );
+    assert_eq!(world.entities[&builder].order_queue.len(), 2, "queued");
+    for _ in 0..(4 * BUILD_TICKS) {
+        step(&mut world, Vec::new());
+        if structure_at(&world, GEYSER).is_some_and(|id| world.entities[&id].is_completed) {
+            step(&mut world, Vec::new());
+            let queue: Vec<_> = world.entities[&builder]
+                .order_queue
+                .iter()
+                .cloned()
+                .collect();
+            assert_eq!(queue, [away], "the builder with a queue follows it");
+            return Ok(());
+        }
+    }
+    Err("the extractor never completed".into())
 }

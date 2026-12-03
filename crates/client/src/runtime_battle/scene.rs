@@ -15,9 +15,10 @@ use super::BattleDefinition;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::FogField;
 use crate::camera::RtsCamera;
+use crate::creep::look::CreepLook;
 use crate::fog_of_war::look::FogOfWarLook;
 use crate::scene_controller::RenderEntityMap;
-use crate::terrain::{spawn_terrain_owned, TerrainMaterial};
+use crate::terrain::{spawn_terrain_owned, TerrainLayers, TerrainMaterial};
 use crate::{LabState, LabTab, ResolvedAssetsRoot, SelectionState};
 use bevy::prelude::*;
 use sim_map::ResourceKind;
@@ -305,7 +306,9 @@ fn commit_battle(
 ///
 /// The terrain shades the fog of war when the fog's look is loaded, which
 /// [`FogOfWarPlugin`](crate::fog_of_war::FogOfWarPlugin) does only for a battle presented to a
-/// player; the sandbox's terrain is drawn as it is.
+/// player; the sandbox's terrain is drawn as it is. It draws creep when the creep look is
+/// loaded, which [`CreepPlugin`](crate::creep::CreepPlugin) does for every battle profile (plan
+/// `2026-12-02-creep` D-11).
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -330,7 +333,7 @@ pub fn manage_battle_scene(
     mut cameras: Query<'_, '_, &mut RtsCamera>,
     effects: Query<'_, '_, Entity, BattleEffectFilter>,
     mut session: ResMut<'_, crate::battle_pipeline::session::BattleSession>,
-    fog_look: Option<Res<'_, FogOfWarLook>>,
+    (fog_look, creep_look): (Option<Res<'_, FogOfWarLook>>, Option<Res<'_, CreepLook>>),
 ) {
     if lab.current_tab != LabTab::LiveBattle
         || ((session.world().is_some() || lab.battle_failure.is_some())
@@ -377,7 +380,10 @@ pub fn manage_battle_scene(
         assets_root.as_path(),
         Some(new_root),
         Some(0),
-        fog_look.as_deref().map(FogOfWarLook::params),
+        TerrainLayers {
+            fog_of_war: fog_look.as_deref().map(FogOfWarLook::params),
+            creep: creep_look.as_deref().map(CreepLook::params),
+        },
     ) {
         commands.entity(new_root).despawn_recursive();
         record_battle_failure(&mut lab, "Battle terrain initialization", &error);
