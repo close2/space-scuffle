@@ -713,3 +713,10 @@ skirmish, whose stage log was not compared (below).
 
 Not done here: the client skirmish's stage log (§7.3) was not compared; the showcase, both showcase scenarios and the
 matrix are byte-identical, and looks do not change, so no client effects test was run beyond `cargo gate quick`.
+
+## Amendment 3 (orchestrator, 2026-12-03): F-1 is not a difference from 5.0.14
+
+§14 F-1 and S13 cite only `swarm` EffectData:3023 (`CliffLevelGE1`). `voidmulti` EffectData:820–823 replaces that
+validator (index 0) with `WeaponInRange`, so in 5.0.14 the Lurker's search has no cliff-level limit, which is how ours
+behaves. F-1 is withdrawn and B-177 is not a bug. The owner is asked in Q0170 whether to keep Q0169's answer (a) as a
+sanctioned deviation. By default nothing is built.
