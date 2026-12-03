@@ -443,6 +443,9 @@ impl SimWorld {
         // A wind-up whose target was lost before this tick has ended before anything reads it
         // (plan `2026-11-25-wind-up-and-hold-facing` D-1).
         self.end_lost_swings();
+        // A follower of an enemy it can attack becomes its attacker within the follow-acquire
+        // range before acquisition reads its order (plan `2026-11-26-follow-order` Amendment 1).
+        self.switch_follows_to_attacks();
         self.acquire_targets();
         self.trigger_attack_dashes();
         self.step_movement_and_steering();
