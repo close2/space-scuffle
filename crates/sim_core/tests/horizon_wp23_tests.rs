@@ -93,12 +93,12 @@ fn solver_is_unaffected_by_wp23() {
 }
 
 /// `Solver`'s world checksum after `gap` XD 7,071,755, before `WP23`.
-const SOLVER_GAP_A_CHECKSUM: u64 = 8_596_433_239_727_431_829;
+const SOLVER_GAP_A_CHECKSUM: u64 = 14_434_075_237_232_818_568;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
-const SOLVER_GAP_B_CHECKSUM: u64 = 3_413_731_768_181_064_307;
+const SOLVER_GAP_B_CHECKSUM: u64 = 6_855_403_888_182_472_943;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 17_320_788_948_473_740_676;
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 17_355_703_506_654_141_322;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
-const SOLVER_CROSS_CHECKSUM: u64 = 6_910_483_182_921_642_997;
+const SOLVER_CROSS_CHECKSUM: u64 = 12_610_586_356_724_636_317;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 14_481_851_600_322_042_752;
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 9_636_980_490_625_295_856;

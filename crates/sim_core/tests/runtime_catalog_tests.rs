@@ -4764,3 +4764,55 @@ fn an_edited_strafe_changes_the_passes_without_recompiling() -> TestResult {
     bundle.finish()?;
     Ok(())
 }
+
+/// Plan `2026-12-03-slowing-and-no-deceleration` WP1 (D-4): `stops_without_deceleration` is read
+/// from `units.ron` at run time. A copied catalog whose `NoDeceleration` lines are removed reads
+/// the engine default, `false`, on every weapon that carried it, in the same binary.
+#[test]
+fn an_edited_no_deceleration_option_is_read_without_recompiling() -> TestResult {
+    let shipped = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let flagged: Vec<_> = shipped
+        .units
+        .archetypes()
+        .filter(|archetype| {
+            [
+                &archetype.weapon,
+                &archetype.ground_weapon,
+                &archetype.air_weapon,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|weapon| weapon.stops_without_deceleration)
+        })
+        .map(|archetype| archetype.unit_type_id)
+        .collect();
+    assert!(
+        !flagged.is_empty(),
+        "premise: a shipped weapon stops without deceleration"
+    );
+    let bundle = Bundle::new("no-deceleration")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let option = "stops_without_deceleration: true,";
+    assert!(units.contains(option), "premise: the option is spelled out");
+    std::fs::write(bundle.directory.join(FILES[0]), units.replace(option, ""))?;
+    let edited = bundle.load()?;
+    for unit_type in flagged {
+        let archetype = edited.units.get(unit_type)?;
+        for weapon in [
+            &archetype.weapon,
+            &archetype.ground_weapon,
+            &archetype.air_weapon,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(
+                !weapon.stops_without_deceleration,
+                "{} {}: an omitted option reads the engine default",
+                archetype.slug, weapon.name
+            );
+        }
+    }
+    bundle.finish()?;
+    Ok(())
+}

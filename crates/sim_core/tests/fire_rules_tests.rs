@@ -949,3 +949,118 @@ fn the_next_swing_starts_no_later() -> TestResult {
     );
     Ok(())
 }
+
+// ---------------------------------------------------------------------------------------------
+// A `Stopped` weapon outside an attack order waits for rest (plan
+// `2026-12-03-slowing-and-no-deceleration` P-12, D-6)
+// ---------------------------------------------------------------------------------------------
+
+/// One tick of the glide scene: the shooter's own speed, whether it was at rest by D-6's law and
+/// whether its weapon was in a swing.
+#[derive(Debug, Clone)]
+struct GlideFrame {
+    own_speed: f32,
+    at_rest: bool,
+    swinging: bool,
+}
+
+/// A scratch ground shooter with a finite deceleration (top speed 0.1 at once, braking 0.01)
+/// and a hull weapon of reach 3 that fires outside an attack order with `movement`, walking east
+/// at top speed past a holding scratch enemy 2.5 north of its path; at tick 30, beside the
+/// enemy, it is told to Stop and glides. Returns the frames from the Stop on.
+fn glide_scene(
+    movement: sim_types::AllowedMovement,
+) -> Result<Vec<GlideFrame>, Box<dyn std::error::Error>> {
+    let mut world = shipped_world()?;
+    let source = find(&world, MoverType::Ground, |weapon| {
+        weapon.fires_outside_attack_order
+    })?;
+    let mut arch = world.catalog.get(source)?.clone();
+    arch.unit_type_id = free_type(&world);
+    "scratch_glide_shooter".clone_into(&mut arch.slug);
+    arch.max_speed = SimScalar::from_num(0.1);
+    arch.acceleration = SimScalar::from_num(0.1);
+    arch.deceleration = SimScalar::from_num(0.01);
+    arch.turn_before_move = false;
+    arch.capabilities.attack_dash = None;
+    for weapon in weapons_mut(&mut arch) {
+        weapon.max_range = SimScalar::from_i32(3);
+        weapon.min_range = SimScalar::ZERO;
+        weapon.allowed_movement = movement;
+        weapon.stops_without_deceleration = false;
+        weapon.fires_outside_attack_order = true;
+        weapon.firing_arc = SimAngle::PI;
+        weapon.acquire_arc = SimAngle::PI;
+    }
+    let shooter_type = arch.unit_type_id;
+    world.catalog.register(arch);
+    let dummy_type = scratch_dummy(&mut world, MoverType::Ground, 20, 1)?;
+    let shooter = world.spawn_unit(shooter_type, PlayerId(0), point(10, 20))?;
+    let enemy = world.spawn_unit(
+        dummy_type,
+        PlayerId(1),
+        SimVec2::new(SimScalar::from_num(13), SimScalar::from_num(22.5)),
+    )?;
+    hold(&mut world, enemy)?;
+    let deceleration = world.catalog.get(shooter_type)?.deceleration;
+    let mut frames = Vec::new();
+    for tick in 0..90 {
+        let commands = match tick {
+            0 => vec![order(
+                0,
+                shooter,
+                UnitOrder::Move {
+                    target: point(40, 20),
+                },
+            )],
+            30 => vec![order(0, shooter, UnitOrder::Stop)],
+            _ => Vec::new(),
+        };
+        step(&mut world, tick, commands);
+        let unit = world.entities.get(&shooter).ok_or("shooter")?;
+        if tick >= 30 {
+            frames.push(GlideFrame {
+                own_speed: unit.own_velocity.length().to_f32(),
+                at_rest: unit.own_velocity.length() <= deceleration,
+                swinging: matches!(
+                    unit.weapon_phase,
+                    WeaponPhase::Windup { .. } | WeaponPhase::Backswing { .. }
+                ),
+            });
+        }
+    }
+    Ok(frames)
+}
+
+/// P-12 (plan `2026-12-03-slowing-and-no-deceleration` D-6): a `Stopped` weapon that fires
+/// outside attack orders, on a unit with a finite deceleration, starts no swing while its unit
+/// still glides from its Stop, and starts on the first tick its unit is at rest; a `Slowing`
+/// weapon starts during the glide. The stopped unit takes the enemy acquisition finds as an
+/// acquired attack order on its first idle tick, so the scene reads the gate under that order;
+/// the same gate serves a weapon working outside an attack order (`combat::motion_allows_swing`,
+/// whose unit tests pin both).
+#[test]
+fn a_stopped_weapon_outside_an_attack_order_waits_for_rest() -> TestResult {
+    let first_swing = |frames: &[GlideFrame]| -> Result<usize, Box<dyn std::error::Error>> {
+        Ok(frames
+            .iter()
+            .position(|frame| frame.swinging)
+            .ok_or_else(|| format!("it swings: {frames:?}"))?)
+    };
+    let stopped = glide_scene(sim_types::AllowedMovement::Stopped)?;
+    let rest = stopped
+        .iter()
+        .position(|frame| frame.at_rest)
+        .ok_or("it comes to rest")?;
+    assert!(rest > 0, "it glides first: {stopped:?}");
+    let swing = first_swing(&stopped)?;
+    assert_eq!(swing, rest, "{stopped:?}");
+
+    let slowing = glide_scene(sim_types::AllowedMovement::Slowing)?;
+    let swing = first_swing(&slowing)?;
+    assert!(
+        !slowing[swing].at_rest && slowing[swing].own_speed > 0.0,
+        "a Slowing weapon starts while its unit glides: {slowing:?}"
+    );
+    Ok(())
+}

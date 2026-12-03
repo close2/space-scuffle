@@ -1883,7 +1883,8 @@ impl StructureArchetypeDef {
     }
 
     /// The creep fields (plan `2026-12-02-creep` D-2, D-6, D-9): required flags distinct, none
-    /// also excluded and never `Fogged` (a site cannot require that its builder not see it), and
+    /// also excluded and none but `Creep` (no 5.0.14 melee footprint requires `NearResources`,
+    /// and a site cannot require that its builder not see it), and
     /// an off-creep damage of a positive amount every tick or slower. Source names are checked
     /// against `creep_rules.ron` once it is loaded (`UnitCatalog::set_creep_rules`).
     fn validate_creep(&self) -> SimResult<()> {
@@ -1899,11 +1900,16 @@ impl StructureArchetypeDef {
                 "must not name a flag placement_excludes names",
             ));
         }
-        if self.placement_requires.contains(&PlacementFlag::Fogged) {
+        if self
+            .placement_requires
+            .iter()
+            .any(|flag| *flag != PlacementFlag::Creep)
+        {
             return Err(invalid(
                 &self.slug,
                 "placement_requires",
-                "must not require Fogged, a state of the placing player's vision",
+                "may require only Creep: no 5.0.14 melee footprint requires another modelled flag, \
+                 and Fogged is a state of the placing player's vision",
             ));
         }
         if self
@@ -3963,7 +3969,7 @@ mod placement_flag_tests {
     }
 
     /// Plan `2026-12-02-creep` D-6: `placement_requires` is required on every structure row,
-    /// names a flag once, never one the row excludes and never `Fogged`; `[Creep]` loads.
+    /// names a flag once, never one the row excludes and none but `Creep`; `[Creep]` loads.
     #[test]
     fn placement_requires_is_required_and_checked() -> TestResult {
         let (text, slug) = first_row_field("placement_requires:", None)?;
@@ -3978,6 +3984,7 @@ mod placement_flag_tests {
         for line in [
             "placement_requires: [Creep, Creep],",
             "placement_requires: [Fogged],",
+            "placement_requires: [NearResources],",
         ] {
             let (text, slug) = first_row_field("placement_requires:", Some(line))?;
             assert!(
@@ -3989,25 +3996,24 @@ mod placement_flag_tests {
                 "{line}"
             );
         }
-        let (text, slug) =
+        // The first row (a town hall analogue of a faction that refuses creep) excludes
+        // `Creep`: requiring it too is refused.
+        let (both, slug) =
             first_row_field("placement_requires:", Some("placement_requires: [Creep],"))?;
-        let catalog = load(&text)?;
-        let arch = catalog.get_by_slug(&slug).ok_or("the edited row")?;
-        assert_eq!(arch.placement_requires, PlacementFlags::CREEP);
-        // The first row excludes `NearResources`: requiring it too is refused.
-        let both = text.replacen(
-            "placement_requires: [Creep],",
-            "placement_requires: [NearResources],",
-            1,
-        );
-        assert!(
-            arch.placement_excludes.has(PlacementFlag::NearResources),
-            "the first row excludes NearResources"
-        );
         assert!(matches!(
             load(&both),
             Err(SimCoreError::CatalogInvalidValue { field, .. }) if field == "placement_requires"
         ));
+        let text = both.replacen(
+            "placement_excludes: [NearResources, Creep],",
+            "placement_excludes: [NearResources],",
+            1,
+        );
+        assert_ne!(text, both, "the first row excludes NearResources and Creep");
+        let catalog = load(&text)?;
+        let arch = catalog.get_by_slug(&slug).ok_or("the edited row")?;
+        assert_eq!(arch.placement_requires, PlacementFlags::CREEP);
+        assert_eq!(arch.placement_excludes, PlacementFlags::NEAR_RESOURCES);
         Ok(())
     }
 

@@ -647,7 +647,9 @@ no case relies on firing under `Move`).
 
 - **F-1: B-178, `Slowing` against `Stopped`.** Needs the movement phase to report "braking under the order" apart
   from pushes. Hook: `AllowedMovement` is already in the data; the rule reads `Slowing` when the movement phase
-  exposes it (after the contact solver).
+  exposes it (after the contact solver). **Settled by plan
+  [`2026-12-03-slowing-and-no-deceleration`](2026-12-03-slowing-and-no-deceleration.md) WP3** (`Entity::own_velocity`,
+  `wind_up_motion`, the `Stopped` rest gate).
 - **F-2: B-180, `OnlyFireAtAttackOrderTarget 0`.** Needs a per-weapon target inside an attack order. Hook: the field
   would sit beside `fires_outside_attack_order`; D-4's `Track` scan is the acquisition it would use. **Settled by plan
   [`2026-11-24-fire-rules`](2026-11-24-fire-rules.md) WP3** (`fires_at_other_targets`, `Entity::weapon_target`).

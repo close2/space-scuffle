@@ -325,7 +325,7 @@ pub struct UnitArchetype {
     /// footprint `Check` layer with a positive requirement: the Zerg `3x3Creep`, `2x2Creep` and
     /// `2x2Creep2` footprints require `Creep`; plan `2026-12-02-creep` D-6). Empty for a mobile
     /// unit and for every structure that requires nothing; never meets
-    /// [`Self::placement_excludes`] and never holds `Fogged`.
+    /// [`Self::placement_excludes`] and holds no flag but `Creep`.
     #[serde(default)]
     pub placement_requires: PlacementFlags,
     /// Factor on this unit's speed while it walks on creep (5.0.14 `SpeedMultiplierCreep`; plan
@@ -1813,6 +1813,11 @@ struct WeaponSpecDef {
     /// [`WeaponSpec::allowed_movement`]). Omitted reads the engine default, `Stopped`.
     #[serde(default)]
     pub(crate) allowed_movement: AllowedMovement,
+    /// Whether the weapon stops its unit without deceleration when it attacks, `StarCraft` II's
+    /// `LegacyOptions NoDeceleration` (see [`WeaponSpec::stops_without_deceleration`]). Omitted
+    /// reads the engine default, `false`.
+    #[serde(default)]
+    pub(crate) stops_without_deceleration: bool,
     /// Whether the weapon fires outside an attack order, the inverse of `StarCraft` II's
     /// `OnlyFireWhileInAttackOrder` (see [`WeaponSpec::fires_outside_attack_order`]). Omitted reads
     /// the engine default, `false`.
@@ -2454,6 +2459,7 @@ impl UnitArchetypeDef {
             },
             turret_idle: w.turret_idle.to_spec(),
             allowed_movement: w.allowed_movement,
+            stops_without_deceleration: w.stops_without_deceleration,
             fires_outside_attack_order: w.fires_outside_attack_order,
             fires_at_other_targets: w.fires_at_other_targets,
             locks_turret_while_firing: w.locks_turret_while_firing,
@@ -2834,7 +2840,7 @@ struct StructureArchetypeDef {
     /// The placement flags every cell of the structure's site must carry (plan
     /// `2026-12-02-creep` D-6): `[Creep]` for the Zerg structures whose 5.0.14 footprint is
     /// `3x3Creep`, `2x2Creep` or `2x2Creep2`. Required, so a catalog written before the field
-    /// fails to load; no flag twice, none also excluded, never `Fogged`.
+    /// fails to load; no flag twice, none also excluded, none but `Creep`.
     pub placement_requires: Vec<PlacementFlag>,
     /// Mineral resource cost.
     pub mineral_cost: u32,
