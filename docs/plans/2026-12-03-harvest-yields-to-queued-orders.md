@@ -445,3 +445,21 @@ Built on branch `harvest-queue` from the plan commit `b395b4c7` by the implement
 - P-9 was not written: `b196` was not on `main` when WP1 was built (D-5: whichever lands later carries it).
 
 **WP2.** B-284's row fixed; the Economy row of `DESIGN.md` §3 gains the rule and the new test file; the index row.
+
+**WP3.** As planned, D-7:
+
+- New module `crates/client/src/battle_input/right_presses.rs`: the system parameter `RightPresses` (the frame's
+  `WindowEvent` reader and a `Local<Option<Vec2>>` holding the primary window's cursor at the end of the previous
+  frame) and the pure fold `fold_right_presses` (a `CursorMoved` of the window moves the running cursor, a
+  `CursorLeft` clears it, each right `Pressed` reports the running cursor). Four unit tests cover press order,
+  the previous frame's cursor, other buttons and windows, and a press after the cursor left.
+- `battle_input/mod.rs`: the right-press branch of `handle_normal_pointer` moved to `issue_right_presses`, called
+  after it, which issues `issue_pointer_order` once per reported press at that press's cursor, clamped by the
+  extracted `BattleView::clamp_to_viewport` (the rule of `cursor_in_viewport`). The gates stay per frame. The frame's
+  events are consumed on every path (the early return, targeting mode, no window), so no press carries over.
+  `BattleView::windows` now yields the window's `Entity` too. Targeting mode's right press still cancels the mode.
+- Harnesses: `battle_harness.rs` `move_cursor` and `send_mouse` also send the `WindowEvent` copy, as winit does, and
+  gain `right_clicks_in_one_frame`; `skirmish_pilot.rs` sends the copies too (its `fly` system takes one more event
+  writer).
+- P-15 `battle_input_tests::two_right_presses_in_one_frame_issue_two_orders`, red on the old `battle_input/mod.rs`:
+  "shift true: one order per press", 1 pending order where 2 were expected.
