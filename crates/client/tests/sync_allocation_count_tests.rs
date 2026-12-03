@@ -558,8 +558,8 @@ fn refresh_snapshot_fog(
 }
 
 /// Adds the view writer, the fog refill, the fog-of-war field and the attack-snapshot pool after
-/// the live sync. The field is rebuilt from the fog on every refill with the shipped look (plan
-/// `2026-12-02-fog-of-war-presentation` F-4).
+/// the live sync. The field is rebuilt from the fog on every refill with the shipped look and
+/// faded on every frame (plan `2026-12-02-fog-of-war-presentation` F-4, F-9).
 fn add_snapshot_presentation(app: &mut App) -> TestResult {
     let root = app.world().resource::<client::ResolvedAssetsRoot>().clone();
     let look = client::fog_of_war::look::FogOfWarLook::load(root.as_path())?;
@@ -581,16 +581,18 @@ fn add_snapshot_presentation(app: &mut App) -> TestResult {
     Ok(())
 }
 
-/// How many times the fog-of-war field was rebuilt, 0 in a child without it.
-fn fog_field_generation(app: &App) -> u64 {
+/// How many times the fog-of-war field's targets were rebuilt and how many fade steps moved its
+/// shown levels, both 0 in a child without it.
+fn fog_field_counts(app: &App) -> (u64, u64) {
     app.world()
         .get_resource::<client::battle_pipeline::fog_field::FogField>()
-        .map_or(0, client::battle_pipeline::fog_field::FogField::generation)
+        .map_or((0, 0), |field| (field.rebuilds(), field.fade_steps()))
 }
 
-/// The running live child's check of the fog-of-war field after its window: it covers the map
-/// and was rebuilt during the window, so the counted frames include rebuilds.
-fn check_fog_field(app: &App, generation_before: u64) -> TestResult {
+/// The running live child's check of the fog-of-war field after its window: it covers the map,
+/// was rebuilt during the window and faded during it (plan `2026-12-02-fog-of-war-presentation`
+/// F-9), so the counted frames include rebuilds and fade steps.
+fn check_fog_field(app: &App, (rebuilds_before, fades_before): (u64, u64)) -> TestResult {
     let field = app
         .world()
         .resource::<client::battle_pipeline::fog_field::FogField>();
@@ -598,10 +600,17 @@ fn check_fog_field(app: &App, generation_before: u64) -> TestResult {
     if field.levels().len() != size.x as usize * size.y as usize || field.levels().is_empty() {
         return Err(format!("the fog field does not cover the map: {size}").into());
     }
-    if field.generation() <= generation_before + 2 {
+    if field.rebuilds() <= rebuilds_before + 2 {
         return Err(format!(
-            "the fog field was not rebuilt in the window: {generation_before} then {}",
-            field.generation()
+            "the fog field was not rebuilt in the window: {rebuilds_before} then {}",
+            field.rebuilds()
+        )
+        .into());
+    }
+    if field.fade_steps() <= fades_before {
+        return Err(format!(
+            "the fog field did not fade in the window: {fades_before} steps then {}",
+            field.fade_steps()
         )
         .into());
     }
@@ -613,9 +622,9 @@ const MINIMAP_SIDE: u32 = 172;
 
 /// Adds the minimap's frame systems after the fog refill: the alert log fed by the published
 /// strikes, the layout and cells, the marks rebuilt on every tick (with the held attack snapshot's
-/// square) and the fog bytes rebuilt on every refill (plan `2026-12-01-minimap` M-S2, extended in
-/// WP4). The map's billboards are stood in for with one record per node, as the battle scene
-/// makes them, so resource squares are listed too. No renderer and no egui run here.
+/// square) and the fog bytes rebuilt from the fog-of-war field whenever it moves (plan
+/// `2026-12-01-minimap` M-S2, extended in WP4). The map's billboards are stood in for with one
+/// record per node, as the battle scene makes them, so resource squares are listed too. No renderer and no egui run here.
 fn add_minimap(app: &mut App) -> TestResult {
     let root = app.world().resource::<client::ResolvedAssetsRoot>().clone();
     let style = client::minimap::style::MinimapStyle::load(root.as_path())?;
@@ -661,7 +670,7 @@ fn add_minimap(app: &mut App) -> TestResult {
                 client::minimap::refresh_minimap_fog,
             )
                 .chain()
-                .after(refresh_snapshot_fog)
+                .after(client::fog_of_war::refresh_fog_field)
                 .after(publish_combat_events),
         );
     Ok(())
@@ -1813,7 +1822,7 @@ fn run_child(variant: Variant) -> TestResult {
     let brood_before = app.world().get_resource::<BroodWatch>().copied();
     let pool_before = app.world().resource::<client::RenderEntityMap>().stats();
     let marks_before = marks_generation(&app);
-    let fog_field_before = fog_field_generation(&app);
+    let fog_field_before = fog_field_counts(&app);
     measured_steady_frames(&mut app, frames);
     if matches!(
         variant,

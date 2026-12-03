@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use serde::Deserialize;
+
+use crate::battle_pipeline::fog_field::FogLevels;
 use sim_map::CliffLevel;
 
 /// Path of the file beneath the runtime assets root.
@@ -242,6 +244,37 @@ pub struct FogDarkening {
     pub fogged: f32,
     /// A cell the viewer never saw.
     pub unexplored: f32,
+}
+
+impl FogDarkening {
+    /// The darkening of a cell the world's fog field draws at `level`, anchored on `levels`, the
+    /// field's level of each state (plan `2026-12-02-fog-of-war-presentation` D-1, WP3).
+    ///
+    /// At a state's level it is that state's darkening; between two states' levels, on the way
+    /// of a fade (D-7), it is interpolated linearly in the level between their darkenings, so the
+    /// minimap fades with the world. A level outside `[unexplored, visible]` is clamped to it.
+    /// Levels that do not order `unexplored < fogged < visible` (the fog's loader refuses them)
+    /// fall to the darkening of the nearer state above.
+    #[must_use]
+    pub fn of_level(self, levels: FogLevels, level: u8) -> f32 {
+        let between = |low: u8, high: u8, dark_low: f32, dark_high: f32| {
+            if high <= low {
+                return dark_high;
+            }
+            let share = f32::from(level.clamp(low, high) - low) / f32::from(high - low);
+            dark_low + (dark_high - dark_low) * share
+        };
+        if level >= levels.fogged {
+            between(levels.fogged, levels.visible, self.fogged, self.visible)
+        } else {
+            between(
+                levels.unexplored,
+                levels.fogged,
+                self.unexplored,
+                self.fogged,
+            )
+        }
+    }
 }
 
 /// `StarCraft` II's team colours (`OverrideColors`), used in team colour mode.
@@ -706,5 +739,45 @@ mod tests {
     fn an_unknown_field_does_not_parse() {
         let text = GOOD.replace("edge_mix: 0.6,", "edge_mix: 0.6, unknown_field: 1.0,");
         assert!(matches!(parse(&text), Err(MinimapStyleError::Parse { .. })));
+    }
+
+    /// WP3 (plan `2026-12-02-fog-of-war-presentation` D-1): at a state's level the darkening is
+    /// that state's; between two states' levels it is linear in the level; outside the range it
+    /// is clamped; unordered levels fall to the state above.
+    #[test]
+    fn the_darkening_of_a_level_interpolates_between_the_states() {
+        let darkening = FogDarkening {
+            visible: 0.0,
+            fogged: 0.45,
+            unexplored: 0.85,
+        };
+        let levels = FogLevels {
+            visible: 255,
+            fogged: 77,
+            unexplored: 5,
+        };
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+        assert!(close(darkening.of_level(levels, 255), 0.0));
+        assert!(close(darkening.of_level(levels, 77), 0.45));
+        assert!(close(darkening.of_level(levels, 5), 0.85));
+        assert!(
+            close(darkening.of_level(levels, 166), 0.225),
+            "half way, fogged to visible"
+        );
+        assert!(
+            close(darkening.of_level(levels, 41), 0.65),
+            "half way, unexplored to fogged"
+        );
+        assert!(
+            close(darkening.of_level(levels, 0), 0.85),
+            "below unexplored, clamped"
+        );
+        let flat = FogLevels {
+            visible: 77,
+            fogged: 77,
+            unexplored: 77,
+        };
+        assert!(close(darkening.of_level(flat, 77), 0.0));
+        assert!(close(darkening.of_level(flat, 10), 0.45));
     }
 }

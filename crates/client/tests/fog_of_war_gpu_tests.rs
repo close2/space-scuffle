@@ -29,9 +29,10 @@
 //! fogged plateau to the visible one over at least [`MIN_EDGE_CELLS`] of a cell. The child
 //! projects each sample of the row from a world point, so distances are in cells.
 //!
-//! Then the clock runs [`STEADY_TICKS`] ticks and the child reads the upload's evidence (F-4,
-//! render half): the field was written in place on new views, into the one texture Bevy created
-//! for it.
+//! Then the scout dies, the clock runs [`STEADY_TICKS`] ticks and the child reads the upload's
+//! evidence (F-4, render half): the field was written in place as the scout's sight left the
+//! patch and faded (WP3: a view that changes nothing is not written), into the one texture Bevy
+//! created for it.
 //!
 //! A second child (F-7) frames the mineral node farthest from both start positions and shoots it
 //! fogged (as the battle starts), unexplored (staged on the HUD's view as above) and visible (a
@@ -72,6 +73,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use client::battle_hud::model::HudModel;
+use client::battle_pipeline::fog_field::FogField;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
 use client::fog_of_war::upload::FogUploadEvidence;
@@ -99,7 +101,8 @@ const LOCAL_PLAYER: PlayerId = PlayerId(0);
 
 /// Camera distance, in world units, that frames the patch and its border from close by.
 const CAMERA_DISTANCE: f32 = 16.0;
-/// Rendered frames between a change and its capture.
+/// Rendered frames between a change and its capture, counted once the fog of war's fade settled
+/// (plan `2026-12-02-fog-of-war-presentation` D-7).
 const SETTLE_FRAMES: u32 = 4;
 /// Frames the camera's look height must hold still before a shot.
 const STILL_CAMERA_FRAMES: u32 = 3;
@@ -460,6 +463,8 @@ struct Staging {
     cell: Option<(u32, u32)>,
     /// Whether the view the HUD holds marks the patch unexplored (see [`stage_unexplored`]).
     unexplored: bool,
+    /// The scout that sees the patch for the `visible` shot.
+    scout: Option<EntityId>,
     report: FogReport,
 }
 
@@ -648,6 +653,7 @@ fn stage_shots(
     session: Res<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
     model: Res<'_, HudModel>,
+    field: Option<Res<'_, FogField>>,
     evidence: Res<'_, FogUploadEvidence>,
     mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
     mut exit: EventWriter<'_, AppExit>,
@@ -655,6 +661,8 @@ fn stage_shots(
     if !session.is_ready() {
         return;
     }
+    // A change of sight fades the ground over `fade_seconds`: frames are counted once it settled.
+    let fading = field.as_deref().is_some_and(FogField::is_fading);
     let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
@@ -721,9 +729,9 @@ fn stage_shots(
             }
             Phase::Settling { shot, frames: 0 }
         }
-        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES => Phase::Settling {
+        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES || fading => Phase::Settling {
             shot,
-            frames: frames + 1,
+            frames: if fading { 0 } else { frames + 1 },
         },
         Phase::Settling { shot, .. } => {
             capture(&mut commands, &staging.directory, shot);
@@ -791,7 +799,7 @@ fn capture(commands: &mut Commands<'_, '_>, directory: &Path, shot: usize) {
                 1 => {
                     staging.unexplored = false;
                     let world = session.world_mut().expect("a ready session has a world");
-                    spawn_scout(world, x + SCOUT_OFFSET as u32, y);
+                    staging.scout = Some(spawn_scout(world, x + SCOUT_OFFSET as u32, y));
                     lab.battle_paused = false;
                     Phase::Waiting { shot: 2, since }
                 }
@@ -810,6 +818,15 @@ fn capture(commands: &mut Commands<'_, '_>, directory: &Path, shot: usize) {
                 }
                 _ => {
                     terrain.overlay_flags |= OVERLAY_FLAG_FOG_OF_WAR;
+                    // The scout dies, so its sight leaves the patch while the clock runs: the
+                    // field's shown levels fade and are written (WP3: nothing is written while
+                    // the view stays the same).
+                    if let Some(scout) = staging.scout {
+                        let world = session.world_mut().expect("a ready session has a world");
+                        if let Some(unit) = world.entities.get_mut(&scout) {
+                            unit.hp = SimScalar::ZERO;
+                        }
+                    }
                     staging.report.uploads.0 = evidence.uploads();
                     lab.battle_paused = false;
                     Phase::Running {
@@ -1095,6 +1112,7 @@ fn stage_billboard_shots(
     session: Res<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
     model: Res<'_, HudModel>,
+    field: Option<Res<'_, FogField>>,
     presentation: Option<Res<'_, client::runtime_battle::MapPresentation>>,
     look: Res<'_, client::fog_of_war::look::FogOfWarLook>,
     mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
@@ -1102,6 +1120,8 @@ fn stage_billboard_shots(
     if !session.is_ready() {
         return;
     }
+    // A change of sight fades the ground over `fade_seconds`: frames are counted once it settled.
+    let fading = field.as_deref().is_some_and(FogField::is_fading);
     let (Ok((camera, camera_transform, mut rts)), Some(presentation)) =
         (cameras.get_single_mut(), presentation)
     else {
@@ -1168,10 +1188,10 @@ fn stage_billboard_shots(
             }
             BillboardPhase::Settling { shot, frames: 0 }
         }
-        BillboardPhase::Settling { shot, frames } if frames < SETTLE_FRAMES => {
+        BillboardPhase::Settling { shot, frames } if frames < SETTLE_FRAMES || fading => {
             BillboardPhase::Settling {
                 shot,
-                frames: frames + 1,
+                frames: if fading { 0 } else { frames + 1 },
             }
         }
         BillboardPhase::Settling { shot, .. } => {
