@@ -360,8 +360,8 @@ impl GameMap {
     // PERFORMANCE RATIONALE:
     // Why: The traversal predicate asks this of both ends of every ground segment, some twenty
     // thousand times a tick; a five-read pre-filter cost 4 % of a flat 100-unit tick.
-    // What: Inlined: one bit of the map's clip summary (built with the map, dropped by every
-    // mutable access to its cells) answers a cell with neither cut nor bevel; without it, one
+    // What: Inlined: the cut bit of the map's clip summary (built with the map, dropped by
+    // every mutable access to its cells) answers a cell without a cut; without the summary, one
     // read rejects a cell at level 0 (never cut), abyss or ramp, then five reads, then the 3x3
     // block.
     // Trade-off: A derived bit per cell and a scan when a map is built; the pre-filters restate
@@ -370,7 +370,7 @@ impl GameMap {
     #[must_use]
     #[inline]
     pub fn diagonal_cut(&self, x: u32, y: u32) -> Option<DiagonalCut> {
-        if x >= self.width() || y >= self.height() || !self.may_be_clipped(x, y) {
+        if x >= self.width() || y >= self.height() || !self.may_be_cut(x, y) {
             return None;
         }
         let cell = self
@@ -389,16 +389,19 @@ impl GameMap {
     // PERFORMANCE RATIONALE:
     // Why: The traversal predicate, the swept-body test and placement ask this of every cell
     // they touch, and a full evaluation reads nine cells and runs the cut rule.
-    // What: One bit of the map's clip summary answers a cell with neither cut nor bevel, which
-    // is almost every cell; Amendment 2's one-read rejection of level-0 cells does not carry
-    // over, because a level-0 cell is bevelled beside the void and at the map's corners.
-    // Trade-off: The summary's bit per cell, shared with [`Self::diagonal_cut`]; checked by
+    // What: The map's clip summary stores every cell's bevel bits, so a map built and not since
+    // edited answers from one byte; Amendment 2's one-read rejection of level-0 cells does not
+    // carry over, because a level-0 cell is bevelled beside the void and at the map's corners.
+    // Trade-off: The summary's byte per cell, shared with [`Self::diagonal_cut`]; checked by
     // `the_clip_summary_never_hides_a_clip`.
     #[must_use]
     #[inline]
     pub fn convex_bevels(&self, x: u32, y: u32) -> BevelCorners {
-        if x >= self.width() || y >= self.height() || !self.may_be_clipped(x, y) {
+        if x >= self.width() || y >= self.height() {
             return BevelCorners::NONE;
+        }
+        if let Some(bits) = self.summarised_bevels(x, y) {
+            return BevelCorners::from_bits(bits);
         }
         let (cx, cy) = (i64::from(x), i64::from(y));
         let mut block: BlockLevels = [[None; 3]; 3];

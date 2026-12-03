@@ -260,12 +260,18 @@ struct EdgeGrid {
     horizontal: Vec<Option<EdgeKind>>,
     /// Edge from lattice `(x, y)` to `(x, y + 1)`, at `y * (width + 1) + x`.
     vertical: Vec<Option<EdgeKind>>,
-    /// Per cell, row-major: its diagonal cut's direction ([`CutFoot::code`]), `0` for none (plan
-    /// `2026-12-02-diagonal-cliff-walkability` D-3).
-    cuts: Vec<u8>,
-    /// Per cell, row-major: the bits of its convex bevels ([`BevelCorners::bits`]), `0` for none
-    /// (the same plan's Amendment 3, D-3′ item 1).
-    bevels: Vec<u8>,
+    /// Per cell, row-major: its clip byte. The low four bits are its diagonal cut's direction
+    /// ([`CutFoot::code`], `0` for none; plan `2026-12-02-diagonal-cliff-walkability` D-3), the
+    /// high four the bits of its convex bevels ([`BevelCorners::bits`]; the same plan's
+    /// Amendment 3, D-3′ item 1). `0` for a cell with neither.
+    // PERFORMANCE RATIONALE:
+    // Why: The build asks every diagonal lattice step whether its cell is clipped, so this is
+    // read hundreds of thousands of times per rebuild.
+    // What: One byte per cell holds both the cut and the bevels, so the common answer "neither"
+    // is one read.
+    // Trade-off: Two packed fields instead of two vectors, unpacked by `cut_code` and
+    // `bevel_bits`.
+    clips: Vec<u8>,
 }
 
 /// A clip line of a cell on the quarter lattice: the foot of its diagonal cut, the line
@@ -348,25 +354,32 @@ impl EdgeGrid {
                 };
             }
         }
-        let cell_order =
-            || (0..map.height()).flat_map(move |y| (0..map.width()).map(move |x| (x, y)));
-        let cuts = cell_order()
+        let clips = (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| (x, y)))
             .map(|(x, y)| {
-                map.diagonal_cut(x, y)
-                    .map_or(0, |cut| CutFoot::code(cut.dir))
+                let cut = map
+                    .diagonal_cut(x, y)
+                    .map_or(0, |cut| CutFoot::code(cut.dir));
+                cut | (map.convex_bevels(x, y).bits() << 4)
             })
-            .collect();
-        let bevels = cell_order()
-            .map(|(x, y)| map.convex_bevels(x, y).bits())
             .collect();
         Self {
             width,
             height,
             horizontal,
             vertical,
-            cuts,
-            bevels,
+            clips,
         }
+    }
+
+    /// The cut code of the cell at row-major index `at` ([`CutFoot::code`], `0` for none).
+    fn cut_code(&self, at: usize) -> u8 {
+        self.clips[at] & 0b1111
+    }
+
+    /// The bevel bits of the cell at row-major index `at` ([`BevelCorners::bits`]).
+    fn bevel_bits(&self, at: usize) -> u8 {
+        self.clips[at] >> 4
     }
 
     /// The clip lines of cell `(x, y)`: the foot of its diagonal cut, if it has one, then the
@@ -374,7 +387,7 @@ impl EdgeGrid {
     fn clips(&self, x: usize, y: usize) -> impl Iterator<Item = CutFoot> {
         let (cut, bevels) = if x < self.width && y < self.height {
             let at = y * self.width + x;
-            (self.cuts[at], self.bevels[at])
+            (self.cut_code(at), self.bevel_bits(at))
         } else {
             (0, 0)
         };
@@ -391,8 +404,7 @@ impl EdgeGrid {
 
     /// Whether cell `(x, y)` has a diagonal cut or a convex bevel.
     fn clipped(&self, x: usize, y: usize) -> bool {
-        let at = y * self.width + x;
-        self.cuts[at] != 0 || self.bevels[at] != 0
+        self.clips[y * self.width + x] != 0
     }
 
     /// The two edge midpoints `B` and `L` of every convex bevel, the ends of its toe, in lattice
@@ -407,7 +419,7 @@ impl EdgeGrid {
                     u32::try_from(x).unwrap_or(u32::MAX),
                     u32::try_from(y).unwrap_or(u32::MAX),
                 );
-                BevelCorners::from_bits(self.bevels[y * self.width + x]).bevels(cell)
+                BevelCorners::from_bits(self.bevel_bits(y * self.width + x)).bevels(cell)
             })
             .flat_map(|bevel| {
                 let (cx, cy) = bevel.corner();
@@ -435,6 +447,16 @@ impl EdgeGrid {
         let mid = (i64::from(2 * x + dx), i64::from(2 * y + dy));
         let cell = |v: i64| usize::try_from(v.div_euclid(2 * i64::from(LATTICE_PER_CELL))).ok();
         let (cx, cy) = (cell(mid.0)?, cell(mid.1)?);
+        // PERFORMANCE RATIONALE:
+        // Why: The build asks this for every diagonal step at every candidate vertex and along
+        // every run, and almost every cell has neither a cut nor a bevel; building the clip
+        // iterator for each ask cost a third of a canyon rebuild.
+        // What: One read of the cell's two codes answers an unclipped cell before any clip line
+        // is made.
+        // Trade-off: A second test of the codes `clips` reads again for a clipped cell.
+        if cx >= self.width || cy >= self.height || !self.clipped(cx, cy) {
+            return None;
+        }
         self.clips(cx, cy)
             .any(|foot| foot.dir.0 * foot.dir.1 == -i64::from(dx * dy) && foot.side(mid, 2) == 0)
             .then_some(EdgeKind::Wall)
@@ -443,8 +465,12 @@ impl EdgeGrid {
     /// Whether lattice point `(x, y)` at scale `scale` lies strictly beyond a clip line of cell
     /// `cell`: in the outer triangle of its cut or in the triangle of one of its bevels.
     fn beyond_a_clip(&self, cell: (usize, usize), point: (i64, i64), scale: i64) -> bool {
-        self.clips(cell.0, cell.1)
-            .any(|foot| foot.side(point, scale) > 0)
+        cell.0 < self.width
+            && cell.1 < self.height
+            && self.clipped(cell.0, cell.1)
+            && self
+                .clips(cell.0, cell.1)
+                .any(|foot| foot.side(point, scale) > 0)
     }
 
     fn east(&self, x: usize, y: usize) -> Option<EdgeKind> {
