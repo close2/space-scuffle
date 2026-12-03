@@ -437,14 +437,24 @@ fn a_worker_waits_beside_an_unfinished_extractor() -> TestResult {
     Ok(())
 }
 
+/// What [`grant`] observed.
+struct GrantRun {
+    /// The tick the extractor completed on.
+    completed: u32,
+    /// The tick a waiter was granted the node on.
+    granted_on: u32,
+    /// The granted waiter.
+    granted: EntityId,
+    /// The waiter that arrived first.
+    near: EntityId,
+    /// The checksum one tick after the grant.
+    checksum: u64,
+}
+
 /// P-3: the grant tick and the granted waiter of a scene whose near waiter arrives first and far
 /// waiter later, with the builder's and the waiters' `EntityId`s in the order given; and the
 /// checksum one tick after the grant (P-11).
-fn grant(
-    rotation: u32,
-    builder_last: bool,
-    near_first: bool,
-) -> Result<(u32, u32, EntityId, EntityId, u64), Box<dyn Error>> {
+fn grant(rotation: u32, builder_last: bool, near_first: bool) -> Result<GrantRun, Box<dyn Error>> {
     let near = point(14.5, 9.5);
     let far = point(6.5, 16.5);
     let spots = if near_first { [near, far] } else { [far, near] };
@@ -501,13 +511,13 @@ fn grant(
         "the other waits on"
     );
     step(&mut scene.world, Vec::new());
-    Ok((
+    Ok(GrantRun {
         completed,
-        scene.world.current_tick - 1,
-        granted[0],
-        near_id,
-        scene.world.compute_checksum(),
-    ))
+        granted_on: scene.world.current_tick - 1,
+        granted: granted[0],
+        near: near_id,
+        checksum: scene.world.compute_checksum(),
+    })
 }
 
 #[test]
@@ -516,15 +526,17 @@ fn completion_grants_by_arrival_order() -> TestResult {
         for near_first in [false, true] {
             let mut checksums = Vec::new();
             for rotation in ROTATIONS {
-                let (completed, granted_on, granted, near, checksum) =
-                    grant(rotation, builder_last, near_first)?;
+                let run = grant(rotation, builder_last, near_first)?;
                 assert_eq!(
-                    granted_on,
-                    completed + 1,
+                    run.granted_on,
+                    run.completed + 1,
                     "every waiter claims the next tick"
                 );
-                assert_eq!(granted, near, "the longest wait wins, whatever the ids");
-                checksums.push(checksum);
+                assert_eq!(
+                    run.granted, run.near,
+                    "the longest wait wins, whatever the ids"
+                );
+                checksums.push(run.checksum);
             }
             assert!(
                 checksums.windows(2).all(|pair| pair[0] == pair[1]),
@@ -571,27 +583,8 @@ enum Loss {
     Destroyed,
 }
 
-/// P-4: the extractor lost while two workers wait: each `Harvest` ends with `ExtractorLost`, and
-/// the queued order behind it runs. Returns the end checksum.
-fn lose(rotation: u32, loss: Loss) -> Result<u64, Box<dyn Error>> {
-    let mut scene = scene(rotation, &[point(14.5, 9.5), point(12.5, 11.5)], false)?;
-    send(&mut scene.world, scene.waiters.clone(), GEYSER)?;
-    let behind = UnitOrder::Move {
-        target: point(4.5, 30.5),
-    };
-    step(
-        &mut scene.world,
-        vec![PlayerCommand {
-            queue: true,
-            ..command(ME, scene.waiters.clone(), behind.clone())
-        }],
-    );
-    for _ in 0..120 {
-        step(&mut scene.world, Vec::new());
-    }
-    for &waiter in &scene.waiters {
-        assert!(scene.world.entities[&waiter].task.wait_ticks > 0, "waiting");
-    }
+/// Loses `scene`'s extractor as `loss` says.
+fn inflict(scene: &mut Scene, loss: Loss) -> TestResult {
     match loss {
         Loss::Cancelled => {
             step(
@@ -638,6 +631,31 @@ fn lose(rotation: u32, loss: Loss) -> Result<u64, Box<dyn Error>> {
             );
         }
     }
+    Ok(())
+}
+
+/// P-4: the extractor lost while two workers wait: each `Harvest` ends with `ExtractorLost`, and
+/// the queued order behind it runs. Returns the end checksum.
+fn lose(rotation: u32, loss: Loss) -> Result<u64, Box<dyn Error>> {
+    let mut scene = scene(rotation, &[point(14.5, 9.5), point(12.5, 11.5)], false)?;
+    send(&mut scene.world, scene.waiters.clone(), GEYSER)?;
+    let behind = UnitOrder::Move {
+        target: point(4.5, 30.5),
+    };
+    step(
+        &mut scene.world,
+        vec![PlayerCommand {
+            queue: true,
+            ..command(ME, scene.waiters.clone(), behind.clone())
+        }],
+    );
+    for _ in 0..120 {
+        step(&mut scene.world, Vec::new());
+    }
+    for &waiter in &scene.waiters {
+        assert!(scene.world.entities[&waiter].task.wait_ticks > 0, "waiting");
+    }
+    inflict(&mut scene, loss)?;
     // A cancelled foundation is dead from the command phase, so its waiters' orders may end on
     // the loss's own tick: the events of that tick count too.
     let mut ended = Vec::new();
