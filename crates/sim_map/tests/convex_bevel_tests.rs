@@ -442,19 +442,16 @@ fn assert_no_disc_beyond_a_bevel(name: &str, map: &GameMap) {
 }
 
 #[test]
-#[ignore = "B-250: WP4b"]
 fn no_disc_stands_beyond_a_bevel_bevel_fixture() {
     assert_no_disc_beyond_a_bevel("bevel_fixture", &bevel_fixture());
 }
 
 #[test]
-#[ignore = "B-250: WP4b"]
 fn no_disc_stands_beyond_a_bevel_showcase_canyon() {
     assert_no_disc_beyond_a_bevel("showcase_canyon", &showcase_canyon());
 }
 
 #[test]
-#[ignore = "B-250: WP4b"]
 fn no_disc_stands_beyond_a_bevel_default_arena() {
     assert_no_disc_beyond_a_bevel("default_arena", &arena::default_arena());
 }
@@ -727,7 +724,6 @@ fn behind_cell(map: &GameMap, bevel: &ConvexBevel) -> Option<(u32, u32)> {
 /// a goal in `T_V`, from a cell behind the bevel, is no point of the bevel's quadrant closer
 /// than the radius to the toe.
 #[test]
-#[ignore = "B-250: WP4b"]
 fn routes_and_contact_agree_on_bevels() {
     let mut failures = Vec::new();
     for (name, map) in maps() {
@@ -840,13 +836,26 @@ fn diagonal_wall_edges(map: &GameMap) -> BTreeSet<((i32, i32), (i32, i32))> {
 }
 
 /// The kind `main`'s rule gives a triangle whose centroid lies in cell `(cx, cy)` beyond no foot
-/// and no toe: a structure's or node's cell carries its occupant, a usable cell is open, any
-/// other is blocked. Compared by variant (the occupant's id is the mesh's business).
-fn expected_kind(map: &GameMap, cx: u32, cy: u32) -> &'static str {
+/// and no toe, with `(sx, sy)` three times the centroid in lattice units: a node's or a
+/// structure's cell carries its occupant where the centroid lies inside the occupant's shape (plan
+/// `2026-11-18-contour-footprints` D-4; a chamfered corner of the cell is open ground), a usable
+/// cell is open, any other is blocked. Compared by variant (the occupant's id is the mesh's
+/// business).
+fn expected_kind(map: &GameMap, (cx, cy): (u32, u32), (sx, sy): (i64, i64)) -> &'static str {
     let cell = map.cell(cx, cy).expect("the centroid lies on the map");
-    if cell.occupying_resource.is_some() {
+    let in_node = cell.occupying_resource.is_some_and(|node| {
+        map.resources()
+            .get(node.0 as usize)
+            .and_then(|r| r.placed)
+            .is_some_and(|placed| placed.footprint.contains_open_scaled(sx, sy, 3))
+    });
+    let in_structure = cell
+        .occupying_structure
+        .and_then(|id| map.structures().get(&id))
+        .is_some_and(|placed| placed.footprint().contains_open_scaled(sx, sy, 3));
+    if in_node {
         "Resource"
-    } else if cell.occupying_structure.is_some() {
+    } else if in_structure {
         "Structure"
     } else if usable(map, i64::from(cx), i64::from(cy)) {
         "Open"
@@ -911,7 +920,7 @@ fn mesh_failures(name: &str, map: &GameMap, mesh: &NavMesh) -> Vec<String> {
         let want = if beyond_foot || beyond_toe {
             "Blocked"
         } else {
-            expected_kind(map, cx, cy)
+            expected_kind(map, (cx, cy), (sx, sy))
         };
         if kind_name(label.kind) != want {
             failures.push(format!(
@@ -936,7 +945,6 @@ fn structure_edge(map: &GameMap, edge: ((i32, i32), (i32, i32))) -> bool {
 
 /// T-BM1 on the bevel fixture and both shipped maps.
 #[test]
-#[ignore = "B-250: WP4b"]
 fn bevels_are_walls_and_beyond_is_blocked() {
     let mut failures = Vec::new();
     for (name, map) in maps() {
@@ -1061,7 +1069,6 @@ fn footprint_placements() -> Vec<Placement> {
 /// builds a mesh whose labels are T-BM1's, and a constructed outline with a diagonal across a toe
 /// is refused with `DiagonalCliff`.
 #[test]
-#[ignore = "B-250: WP4b"]
 fn footprints_on_bevelled_cells_build_a_mesh() {
     let map = bevel_fixture();
     let mut failures = Vec::new();
@@ -1086,23 +1093,42 @@ fn footprints_on_bevelled_cells_build_a_mesh() {
             Err(e) => failures.push(format!("{f:?} at {site:?}: the mesh fails: {e}")),
         }
     }
-    // A 1x1 outline over the corner cell of the first plateau towards (-1, -1) whose edge from the
-    // cell's centre to C crosses the toe at its midpoint: the triangle (0, 0), (-2, -2), (0, -2)
-    // in quarter cells from the cell's centre.
+    // Two 1x1 outlines over the corner cell of the first plateau towards (-1, -1), in quarter
+    // cells from the cell's centre. The first, the triangle (0, 0), (-2, -2), (0, -2), runs from
+    // the cell's centre to C and meets the toe at its middle lattice point, which Lemma L-4 makes
+    // a vertex: it is admitted and builds a mesh with T-BM1's labels. The second,
+    // (0, 0), (-1, 0), (-2, -1), (-2, -2), (0, -2), has the unit edge (-1, 0) -> (-2, -1), the
+    // perpendicular diagonal of the quarter square of the toe's edge from B: the one crossing the
+    // mesh cannot take, refused with `DiagonalCliff`.
     let (cell, dir) = plateau_corners(FOOTPRINT_PLATEAUS[0])[0];
     assert_eq!(dir, (-1, -1), "premise: the first corner faces (-1, -1)");
-    let crossing = FootprintShape::Outline(
-        QuarterOutline::new(&[(0, 0), (-2, -2), (0, -2)]).expect("invariant: three vertices fit"),
-    );
+    let outline = |vertices: &[(i16, i16)]| StructureFootprint {
+        width: 1,
+        height: 1,
+        shape: FootprintShape::Outline(
+            QuarterOutline::new(vertices).expect("invariant: the vertices fit"),
+        ),
+    };
+    let mut through = map.clone();
+    match through.place_structure(EntityId(9_001), cell, outline(&[(0, 0), (-2, -2), (0, -2)])) {
+        Ok(()) => match NavMesh::build(&through) {
+            Ok(mesh) => {
+                built += 1;
+                failures.extend(mesh_failures(
+                    "outline through the toe's middle",
+                    &through,
+                    &mesh,
+                ));
+            }
+            Err(e) => failures.push(format!("outline through the toe's middle: mesh fails: {e}")),
+        },
+        Err(e) => failures.push(format!("outline through the toe's middle: refused: {e}")),
+    }
     let mut refused = map.clone();
     let outcome = refused.place_structure(
-        EntityId(9_001),
+        EntityId(9_002),
         cell,
-        StructureFootprint {
-            width: 1,
-            height: 1,
-            shape: crossing,
-        },
+        outline(&[(0, 0), (-1, 0), (-2, -1), (-2, -2), (0, -2)]),
     );
     println!("an outline crossing the toe of {cell:?} {dir:?}: {outcome:?}");
     match outcome {
@@ -1158,7 +1184,6 @@ fn lane_cuts_ignore_bevels() {
 /// T-BT1: a segment from the bevelled cell's centre that ends in `T_V`, the reverse, and the
 /// stationary segment in `T_V` are not connected.
 #[test]
-#[ignore = "B-250: WP4b"]
 fn segments_ending_beyond_a_bevel_are_not_connected() {
     let mut failures = Vec::new();
     let mut tried = 0_usize;

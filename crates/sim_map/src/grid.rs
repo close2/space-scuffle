@@ -308,21 +308,22 @@ pub struct GameMap {
     /// Counts mutable accesses to cells. Derived state, neither saved nor hashed.
     #[serde(skip)]
     cell_revision: u64,
-    /// Which cells have a diagonal cut (`crate::diagonal`), one bit per cell in row-major order:
-    /// established by a scan when the map is constructed, and dropped by every mutable access to
-    /// cells, after which [`Self::diagonal_cut`] evaluates the rule for every cell. Derived state,
-    /// neither saved nor hashed; it only ever skips work whose answer it knows, so it cannot go
-    /// stale.
+    /// Which cells are clipped (`crate::diagonal`): have a diagonal cut or a convex bevel, one bit
+    /// per cell in row-major order (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3,
+    /// D-1′). Established by a scan when the map is constructed, and dropped by every mutable
+    /// access to cells, after which [`Self::diagonal_cut`] and [`Self::convex_bevels`] evaluate
+    /// their rules for every cell. Derived state, neither saved nor hashed; it only ever skips
+    /// work whose answer it knows, so it cannot go stale.
     #[serde(skip)]
-    cut_summary: Option<CutSummary>,
+    clip_summary: Option<ClipSummary>,
 }
 
-/// The cells of a map that have a diagonal cut, as a bit set (see [`GameMap::diagonal_cut`]).
+/// The cells of a map that have a diagonal cut or a convex bevel, as a bit set (see
+/// [`GameMap::diagonal_cut`] and [`GameMap::convex_bevels`]). Every map has at least the bevels
+/// of its four corner cells, so the set is never empty and only the per-cell bit decides.
 #[derive(Debug, Clone, Default)]
-struct CutSummary {
-    /// Whether any cell has a cut.
-    any: bool,
-    /// Bit `i % 64` of word `i / 64` is set when cell `i` (row-major) has a cut.
+struct ClipSummary {
+    /// Bit `i % 64` of word `i / 64` is set when cell `i` (row-major) is clipped.
     cells: Vec<u64>,
 }
 
@@ -347,9 +348,9 @@ impl GameMap {
             resources: Vec::new(),
             watchtowers: Vec::new(),
             cell_revision: 0,
-            cut_summary: None,
+            clip_summary: None,
         }
-        .with_cut_summary())
+        .with_clip_summary())
     }
 
     /// Constructs a game map from an existing collection of cells and entities.
@@ -374,9 +375,9 @@ impl GameMap {
             resources,
             watchtowers,
             cell_revision: 0,
-            cut_summary: None,
+            clip_summary: None,
         }
-        .with_cut_summary())
+        .with_clip_summary())
     }
 
     /// Width of the map in 1x1 grid cells.
@@ -405,53 +406,58 @@ impl GameMap {
     #[inline]
     pub fn cells_mut(&mut self) -> &mut [MapCell] {
         self.cell_revision = self.cell_revision.wrapping_add(1);
-        self.cut_summary = None;
+        self.clip_summary = None;
         &mut self.cells
     }
 
-    /// `self` with its cut summary established: which cells have a diagonal cut.
-    fn with_cut_summary(mut self) -> Self {
-        let mut summary = CutSummary {
-            any: false,
+    /// `self` with its clip summary established: which cells have a diagonal cut or a convex
+    /// bevel.
+    // PERFORMANCE RATIONALE:
+    // Why: The traversal predicate, placement and the swept-body test ask each touched cell for
+    // its cut and bevels, tens of thousands of times a tick, and almost every cell has neither;
+    // evaluating the rules costs up to twenty cell reads per cell.
+    // What: One scan when the map is built sets a bit per clipped cell; the queries read that bit
+    // first and answer an unclipped cell from it alone.
+    // Trade-off: A bit per cell and a scan of the map at construction (one 3x3 block per cell);
+    // the summary is dropped by every mutable access to cells, so it can only skip work whose
+    // answer it knows (`the_clip_summary_never_hides_a_clip`).
+    fn with_clip_summary(mut self) -> Self {
+        let mut summary = ClipSummary {
             cells: vec![0; self.cells.len().div_ceil(64)],
         };
         for y in 0..self.height {
             for x in 0..self.width {
-                if self.diagonal_cut(x, y).is_some() {
+                if self.diagonal_cut(x, y).is_some() || !self.convex_bevels(x, y).is_empty() {
                     let index = y as usize * self.width as usize + x as usize;
                     summary.cells[index / 64] |= 1 << (index % 64);
-                    summary.any = true;
                 }
             }
         }
-        self.cut_summary = Some(summary);
+        self.clip_summary = Some(summary);
         self
     }
 
-    /// Whether the map is proved to have no diagonal cut (plan
-    /// `2026-12-02-diagonal-cliff-walkability` D-9): `true` from construction on a map without
-    /// one, until the first mutable access to its cells. `false` decides nothing. Read by the
-    /// unit tests of the summary.
+    /// Whether cell `(x, y)` is proved to have neither a diagonal cut nor a convex bevel (plan
+    /// `2026-12-02-diagonal-cliff-walkability` D-9, Amendment 3 D-1′): `true` from construction
+    /// for an unclipped cell, until the first mutable access to the map's cells. `false` decides
+    /// nothing. Read by the unit tests of the summary.
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn proved_cut_free(&self) -> bool {
-        self.cut_summary
-            .as_ref()
-            .is_some_and(|summary| !summary.any)
+    pub(crate) fn proved_unclipped(&self, x: u32, y: u32) -> bool {
+        self.clip_summary.is_some() && !self.may_be_clipped(x, y)
     }
 
-    /// Whether cell `(x, y)`, on the map, may have a diagonal cut: `false` only when the summary
-    /// built with the map proves it has none.
+    /// Whether cell `(x, y)`, on the map, may have a diagonal cut or a convex bevel: `false` only
+    /// when the summary built with the map proves it has neither.
     #[must_use]
     #[inline]
-    pub(crate) fn may_be_cut(&self, x: u32, y: u32) -> bool {
-        self.cut_summary.as_ref().is_none_or(|summary| {
+    pub(crate) fn may_be_clipped(&self, x: u32, y: u32) -> bool {
+        self.clip_summary.as_ref().is_none_or(|summary| {
             let index = y as usize * self.width as usize + x as usize;
-            summary.any
-                && summary
-                    .cells
-                    .get(index / 64)
-                    .is_some_and(|word| word & (1 << (index % 64)) != 0)
+            summary
+                .cells
+                .get(index / 64)
+                .is_some_and(|word| word & (1 << (index % 64)) != 0)
         })
     }
 
@@ -543,7 +549,7 @@ impl GameMap {
             return Err(self.out_of_bounds(x, y));
         }
         self.cell_revision = self.cell_revision.wrapping_add(1);
-        self.cut_summary = None;
+        self.clip_summary = None;
         let idx = (y as usize) * (self.width as usize) + (x as usize);
         Ok(&mut self.cells[idx])
     }
@@ -858,6 +864,15 @@ impl GameMap {
         let ((cell_x, cell_y), w, h) = (cell, footprint.width, footprint.height);
         footprint.validate()?;
         self.can_place_building(cell_x, cell_y, w, h)?;
+        // An outline may cover a bevelled cell but not cross its toe (plan
+        // `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-6′ item 2, Lemma L-4).
+        if self.outline_crosses_a_toe(&PlacedFootprint::new(cell, footprint)) {
+            return Err(MapError::PlacementBlocked {
+                cell_x,
+                cell_y,
+                reason: PlacementFailureReason::DiagonalCliff,
+            });
+        }
 
         let mut prior_flags = Vec::with_capacity(usize::from(w) * usize::from(h));
         for dy in 0..h {
@@ -1008,6 +1023,13 @@ impl GameMap {
                 return Err(ResourceFootprintFailure::CliffLevelMismatch { x, y });
             }
         }
+        // A node may cover a bevelled cell but its outline may not cross the toe (plan
+        // `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-6′ item 2, Lemma L-4); the
+        // failure names the footprint's first cell.
+        let placed = PlacedFootprint::new((left, bottom), footprint);
+        if self.outline_crosses_a_toe(&placed) {
+            return Err(ResourceFootprintFailure::DiagonalCliff { x: left, y: bottom });
+        }
         let mut prior_flags = [CellFlags::empty(); 16];
         for (slot, (x, y)) in prior_flags.iter_mut().zip(cells) {
             let at = self.index_of(x, y);
@@ -1018,7 +1040,6 @@ impl GameMap {
                 .remove(CellFlags::BUILDABLE | CellFlags::GROUND_PATHABLE);
             cell.occupying_resource = Some(node);
         }
-        let placed = PlacedFootprint::new((left, bottom), footprint);
         let resource = &mut self.resources[index];
         resource.pos = placed.centre().to_sim();
         resource.placed = Some(PlacedResource {
@@ -1135,6 +1156,15 @@ impl GameMap {
             return Err(not_over);
         }
         let (left, bottom) = placed.top_left;
+        // As `place_structure`: the shape may not cross a convex bevel's toe (plan
+        // `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-6′ item 2).
+        if self.outline_crosses_a_toe(&PlacedFootprint::new((left, bottom), footprint)) {
+            return Err(MapError::PlacementBlocked {
+                cell_x: left,
+                cell_y: bottom,
+                reason: PlacementFailureReason::DiagonalCliff,
+            });
+        }
         let cells = Self::rectangle(left, bottom, footprint.width, footprint.height);
         for (x, y) in cells.clone() {
             if let Some(other) = self.cells[self.index_of(x, y)].occupying_structure {

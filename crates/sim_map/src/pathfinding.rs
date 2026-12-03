@@ -10,9 +10,11 @@
 //! The clearance field answers one question for each cell: how large a disc can stand somewhere
 //! inside this cell without overlapping a wall? Walls are blocked cells, cliff edges, the map
 //! border and the foot of every diagonal cut (plan `2026-12-02-diagonal-cliff-walkability` D-4,
-//! marked at the cut cell's centre, the one lattice point of the foot that is not a cell corner). The answer is a Euclidean distance field, so it is symmetric: it cannot depend on which
-//! side of a unit a wall lies, and mirroring a map mirrors its clearance. Routes no longer read it;
-//! it is part of the simulation's checksum and of the map tools' diagnostics.
+//! marked at the cut cell's centre, the one lattice point of the foot that is not a cell corner).
+//! The answer is a Euclidean distance field over the half-cell lattice, so it is symmetric: it
+//! cannot depend on which side of a unit a wall lies, and mirroring a map mirrors its clearance.
+//! Routes no longer read it; it is part of the simulation's checksum and of the map tools'
+//! diagnostics.
 //!
 //! # Invariants
 //! - `clearance_at` is zero on every cell no unit may enter; a cell cut by a structure's contour
@@ -21,13 +23,13 @@
 //!   chamfer, never claim a disc that does not fit, and a full-box shape marks exactly its cells.
 //! - The mesh and the clearance field always describe the same map state, and `nav_version`
 //!   changes whenever either is rebuilt.
-//! - The diagonal cuts (plan `2026-12-02-diagonal-cliff-walkability` D-1) are built once from the
-//!   terrain, as the lane cuts are.
+//! - The diagonal cuts and the convex bevels (plan `2026-12-02-diagonal-cliff-walkability` D-1,
+//!   Amendment 3 D-1′) are built once from the terrain, as the lane cuts are.
 //! - The lane cuts (plan `2026-11-10-group-routing`, D-2) are built once from the terrain and
 //!   kept across structure rebuilds; `K`, the most cuts any mesh edge crosses, is recomputed
 //!   with every mesh.
 
-use crate::diagonal::DiagonalCut;
+use crate::diagonal::{BevelCorners, DiagonalCut};
 use crate::error::{MapError, Result};
 use crate::grid::{GameMap, PlacedStructure};
 use crate::navmesh::lanes::{LaneCuts, LaneWord};
@@ -353,6 +355,9 @@ pub struct Pathfinder {
     /// The map's diagonal cuts in row-major order (plan `2026-12-02-diagonal-cliff-walkability`
     /// D-1): terrain only, so built once, as the lane cuts are.
     diagonal_cuts: Vec<DiagonalCut>,
+    /// The map's bevelled cells in row-major order, each with its bevelled corners (the same
+    /// plan's Amendment 3, D-1′, A3.5): terrain only, so built once.
+    convex_bevels: Vec<((u32, u32), BevelCorners)>,
 }
 
 impl Pathfinder {
@@ -377,6 +382,11 @@ impl Pathfinder {
                 .flat_map(|y| (0..width).map(move |x| (x, y)))
                 .filter_map(|(x, y)| map.diagonal_cut(x, y))
                 .collect(),
+            convex_bevels: (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .map(|cell| (cell, map.convex_bevels(cell.0, cell.1)))
+                .filter(|(_, bevels)| !bevels.is_empty())
+                .collect(),
         };
         pathfinder.recompute_clearance(map);
         pathfinder
@@ -388,6 +398,15 @@ impl Pathfinder {
     #[must_use]
     pub fn diagonal_cuts(&self) -> &[DiagonalCut] {
         &self.diagonal_cuts
+    }
+
+    /// The map's bevelled cells in row-major order, each with its bevelled corners, as the
+    /// pathfinder was built with them (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3,
+    /// D-1′, A3.5). Terrain only, so they do not change with structures; the checksum hashes
+    /// them.
+    #[must_use]
+    pub fn convex_bevels(&self) -> &[((u32, u32), BevelCorners)] {
+        &self.convex_bevels
     }
 
     /// Navigation version incremented on clearance changes.

@@ -37,15 +37,18 @@
 //! simulation's walkability clip of the triangle beyond the foot (plan D-2 to D-6) reads the same
 //! rule. The bevel is the drawing's own marching-squares geometry; the bevel rule restates it in
 //! the simulation's terms, and the client test `the_simulation_bevels_where_the_mesher_cuts_*`
-//! holds the two equal on every shipped map. Nothing in the simulation reads the bevels yet: their
-//! clip (Amendment 3, `WP4b`) is a later package, so the query changes no world.
+//! holds the two equal on every shipped map. The simulation clips the open triangle `T_V` beyond
+//! each toe exactly as it clips a cut's outer triangle (Amendment 3, D-2′ to D-6′): the
+//! navigation mesh walls the toe and blocks the triangle, the clearance field caps the cells beside
+//! it, the traversal predicate refuses an endpoint beyond it, and placement keeps swept bodies
+//! out of it.
 //!
 //! # Invariants
-//! - **Pure:** a cut is a function of the 3x3 block of cells around `X` alone, evaluated on
-//!   demand. The map keeps only a summary of which cells are cut, built with the map and dropped
-//!   by every mutable access to its cells, so editing a cell can never leave a stale cut behind.
-//!   A bevel is a function of its dual cell's four cells plus the cut test of `X`'s 3x3 block,
-//!   evaluated on demand with no summary.
+//! - **Pure:** a cut is a function of the 3x3 block of cells around `X` alone, and a bevel a
+//!   function of its dual cell's four cells plus the cut test of `X`'s 3x3 block, both evaluated
+//!   on demand. The map keeps only a summary of which cells are clipped (cut or bevelled), built
+//!   with the map and dropped by every mutable access to its cells, so editing a cell can never
+//!   leave a stale cut or bevel behind.
 //! - **At most one cut per cell:** the directions are tried in one fixed order and the first that
 //!   holds is the cell's cut.
 //! - **No ramp in the block:** a block holding a ramp cell has no cut. A dual cell holding a ramp
@@ -58,7 +61,9 @@
 
 use sim_types::SimVec2;
 
+use crate::footprint::PlacedFootprint;
 use crate::grid::{GameMap, TerrainKind};
+use crate::navmesh::predicates::LATTICE_PER_CELL;
 
 /// The four corner directions `(dx, dy)` a cut can take, each component `±1`, in the order the
 /// predicate tries them.
@@ -242,6 +247,23 @@ impl ConvexBevel {
         let side = dx * i128::from(p.x.raw()) + dy * i128::from(p.y.raw());
         2 * side > i128::from(self.foot_constant_doubled()) << 32
     }
+
+    /// Whether world point `p` (world units, one per cell) lies in the open triangle
+    /// `T_V = {C, B, L}`: beyond the toe ([`Self::beyond`]) and strictly on the cell's side of
+    /// both cell lines through `C`. A point on the toe or on one of the two cliff edges from `C`
+    /// is not in it. Exact on the raw Q32.32 coordinates, as [`Self::beyond`].
+    ///
+    /// Beyond the toe and strictly inside one of the two lines through `C`, a point is strictly
+    /// inside the other bounds of the half-cell box at `C` too, so the three tests are the whole
+    /// open triangle.
+    #[must_use]
+    #[inline]
+    pub fn contains(&self, p: SimVec2) -> bool {
+        let (cx, cy) = self.corner();
+        let inside =
+            |v: i64, c: i64, d: i8| i128::from(d) * (i128::from(v) - (i128::from(c) << 32)) < 0;
+        inside(p.x.raw(), cx, self.dir.0) && inside(p.y.raw(), cy, self.dir.1) && self.beyond(p)
+    }
 }
 
 /// The set of a cell's bevelled corners ([`ConvexBevel`]): four bits, bit `i` for the `i`-th corner
@@ -338,16 +360,17 @@ impl GameMap {
     // PERFORMANCE RATIONALE:
     // Why: The traversal predicate asks this of both ends of every ground segment, some twenty
     // thousand times a tick; a five-read pre-filter cost 4 % of a flat 100-unit tick.
-    // What: Inlined: one bit of the map's cut summary (built with the map, dropped by every
-    // mutable access to its cells) answers an uncut cell; without it, one read rejects a cell
-    // at level 0 (never cut), abyss or ramp, then five reads, then the 3x3 block.
+    // What: Inlined: one bit of the map's clip summary (built with the map, dropped by every
+    // mutable access to its cells) answers a cell with neither cut nor bevel; without it, one
+    // read rejects a cell at level 0 (never cut), abyss or ramp, then five reads, then the 3x3
+    // block.
     // Trade-off: A derived bit per cell and a scan when a map is built; the pre-filters restate
     // part of the rule, checked by `the_early_out_never_drops_a_cut` and
-    // `a_level_zero_cell_is_never_cut`, the summary by `the_cut_summary_never_hides_a_cut`.
+    // `a_level_zero_cell_is_never_cut`, the summary by `the_clip_summary_never_hides_a_clip`.
     #[must_use]
     #[inline]
     pub fn diagonal_cut(&self, x: u32, y: u32) -> Option<DiagonalCut> {
-        if x >= self.width() || y >= self.height() || !self.may_be_cut(x, y) {
+        if x >= self.width() || y >= self.height() || !self.may_be_clipped(x, y) {
             return None;
         }
         let cell = self
@@ -363,12 +386,18 @@ impl GameMap {
     /// The bevelled corners of cell `(x, y)` (grid cells; plan
     /// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-1′): [`ConvexBevel::corners_of_block`]
     /// on the 3x3 block around it, read through [`marching_level`]. Empty for a cell off the map.
-    ///
-    /// Evaluated on demand from the cells, with no summary: nothing in the simulation reads it
-    /// on a hot path yet (the clip that will is `WP4b` of that amendment).
+    // PERFORMANCE RATIONALE:
+    // Why: The traversal predicate, the swept-body test and placement ask this of every cell
+    // they touch, and a full evaluation reads nine cells and runs the cut rule.
+    // What: One bit of the map's clip summary answers a cell with neither cut nor bevel, which
+    // is almost every cell; Amendment 2's one-read rejection of level-0 cells does not carry
+    // over, because a level-0 cell is bevelled beside the void and at the map's corners.
+    // Trade-off: The summary's bit per cell, shared with [`Self::diagonal_cut`]; checked by
+    // `the_clip_summary_never_hides_a_clip`.
     #[must_use]
+    #[inline]
     pub fn convex_bevels(&self, x: u32, y: u32) -> BevelCorners {
-        if x >= self.width() || y >= self.height() {
+        if x >= self.width() || y >= self.height() || !self.may_be_clipped(x, y) {
             return BevelCorners::NONE;
         }
         let (cx, cy) = (i64::from(x), i64::from(y));
@@ -379,6 +408,50 @@ impl GameMap {
             }
         }
         ConvexBevel::corners_of_block(&block)
+    }
+
+    /// Whether the outline of `footprint` crosses the toe of a convex bevel (plan
+    /// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-6′ item 2, Lemma L-4): one of its
+    /// unit diagonal edges on the quarter lattice runs perpendicular to a toe through the
+    /// midpoint of one of the toe's two unit edges. That is the only way an outline edge meets a
+    /// toe at a point inside both, and the one placement the navigation mesh cannot take, since
+    /// its constraints may not cross. An outline edge lying along a toe is no crossing: the mesh
+    /// keeps it as the stronger `Wall`.
+    ///
+    /// Structures and resource nodes may otherwise cover bevelled cells (A3.10).
+    #[must_use]
+    pub fn outline_crosses_a_toe(&self, footprint: &PlacedFootprint) -> bool {
+        let contour = footprint.contour();
+        let count = contour.len();
+        let per_cell = 2 * i64::from(LATTICE_PER_CELL);
+        (0..count).any(|i| {
+            let (u, v) = (contour[i], contour[(i + 1) % count]);
+            let (sx, sy) = ((v.x - u.x).signum(), (v.y - u.y).signum());
+            if sx == 0 || sy == 0 {
+                return false;
+            }
+            let length = (v.x - u.x).abs();
+            (0..length).any(|k| {
+                // The unit edge's midpoint, doubled, in lattice units.
+                let mid = (
+                    i64::from(2 * (u.x + k * sx) + sx),
+                    i64::from(2 * (u.y + k * sy) + sy),
+                );
+                let (Ok(cx), Ok(cy)) = (
+                    u32::try_from(mid.0.div_euclid(per_cell)),
+                    u32::try_from(mid.1.div_euclid(per_cell)),
+                ) else {
+                    return false;
+                };
+                self.convex_bevels(cx, cy).bevels((cx, cy)).any(|bevel| {
+                    let (dx, dy) = (i64::from(bevel.dir.0), i64::from(bevel.dir.1));
+                    let across = dx * dy == i64::from(sx * sy);
+                    let on_toe = 2 * (dx * mid.0 + dy * mid.1)
+                        == 2 * i64::from(LATTICE_PER_CELL) * bevel.foot_constant_doubled();
+                    across && on_toe
+                })
+            })
+        })
     }
 
     /// [`Self::diagonal_cut`] of a plateau cell `(x, y)` on the map above level 0: the
@@ -590,17 +663,22 @@ mod tests {
         }
     }
 
-    /// The cut summary only skips work it knows the answer to: a map built flat is proved free of
-    /// cuts, a mutable access to its cells withdraws the proof, and a cell then cut is found; a
-    /// map built with a cut is never proved free.
+    /// The clip summary only skips work it knows the answer to: the centre of a map built flat is
+    /// proved free of cuts and bevels, a mutable access to its cells withdraws the proof, and a
+    /// cell then cut is found; a cell built with a cut or a bevel is never proved free, and a
+    /// flat map's four corner cells carry their bevels.
     #[test]
     #[expect(clippy::expect_used, reason = "a failed fixture is a failed test")]
-    fn the_cut_summary_never_hides_a_cut() {
+    fn the_clip_summary_never_hides_a_clip() {
         let mut map = GameMap::new(3, 3, MapCell::default_ground(CliffLevel(0)))
             .expect("invariant: 3x3 is a valid map size");
-        assert!(map.proved_cut_free());
+        assert!(map.proved_unclipped(1, 1));
+        for (x, y) in [(0, 0), (2, 0), (0, 2), (2, 2)] {
+            assert!(!map.proved_unclipped(x, y), "corner ({x}, {y}) is bevelled");
+            assert_eq!(map.convex_bevels(x, y).len(), 1);
+        }
         let built = block_map(RUN_CELL, None);
-        assert!(!built.proved_cut_free(), "edited through cell_mut");
+        assert!(!built.proved_unclipped(1, 1), "edited through cell_mut");
         for (j, row) in (0_u32..).zip(RUN_CELL) {
             for (i, level) in (0_u32..).zip(row) {
                 let level = u8::try_from(level).expect("invariant: RUN_CELL is ground");
@@ -609,7 +687,7 @@ mod tests {
                     .cliff_level = CliffLevel(level);
             }
         }
-        assert!(!map.proved_cut_free());
+        assert!(!map.proved_unclipped(1, 1));
         assert!(
             map.diagonal_cut(1, 1).is_some(),
             "the edited step cell is cut"
@@ -617,10 +695,15 @@ mod tests {
         let rebuilt = GameMap::from_cells(3, 3, map.cells().to_vec(), Vec::new(), Vec::new())
             .expect("invariant: the cells fill the 3x3 map");
         assert!(
-            !rebuilt.proved_cut_free(),
-            "a map built with a cut is never proved free"
+            !rebuilt.proved_unclipped(1, 1),
+            "a cell built with a cut is never proved free"
         );
         assert_eq!(rebuilt.diagonal_cut(1, 1), map.diagonal_cut(1, 1));
+        for y in 0..3 {
+            for x in 0..3 {
+                assert_eq!(rebuilt.convex_bevels(x, y), map.convex_bevels(x, y));
+            }
+        }
     }
 
     /// No cell at level 0 is cut: on every block round a level-0 centre whose other cells take

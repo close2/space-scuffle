@@ -592,6 +592,7 @@ fn exact_fit_routes_agree_with_the_oracle() {
     use rand::{Rng, SeedableRng};
     let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0e_8ac7_f175);
     let (mut routes, mut exact, mut within, mut worst) = (0u32, 0u32, 0u32, 1.0f64);
+    let mut at_bevelled_corners = 0_u32;
     for map_index in 0..60_u32 {
         let radius_f = if map_index % 2 == 0 { 0.5 } else { 1.0 };
         let blocked: Vec<bool> = (0..CELLS)
@@ -603,12 +604,23 @@ fn exact_fit_routes_agree_with_the_oracle() {
         let radius = SimScalar::from_num(radius_f);
         let tight = oracle::Oracle::new(oracle::walls_of(&map), radius_f - 1e-5);
         let mut pathfinder = Pathfinder::new(&map);
+        // The population drawn from is the cell centres where the disc fitted before the map's
+        // corner cells were bevelled (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3),
+        // so the sample is the one this test was written on: an open corner cell's centre fitted
+        // a disc of 0.5 (tangent to both borders; the even maps) and never one of 1.0. Such a
+        // centre lies `1/(2√2)` behind its bevel's toe now, so a pair that draws one is skipped
+        // and counted.
         let mut fitting = Vec::new();
         for y in 0..SIDE {
             for x in 0..SIDE {
                 let p = centre(x, y);
                 let request = mesh_request(p, p, radius);
-                if pathfinder.segment_is_passable(&map, &request, p, p) {
+                let corner = (x == 0 || x == SIDE - 1) && (y == 0 || y == SIDE - 1);
+                let fitted_before_the_bevel =
+                    map_index % 2 == 0 && !blocked[(y * SIDE + x) as usize];
+                if pathfinder.segment_is_passable(&map, &request, p, p)
+                    || (corner && fitted_before_the_bevel)
+                {
                     fitting.push(p);
                 }
             }
@@ -622,6 +634,14 @@ fn exact_fit_routes_agree_with_the_oracle() {
                 fitting[draw_index(&mut rng, fitting.len())],
             );
             let request = mesh_request(start, goal, radius);
+            let bevelled = |p: SimVec2| {
+                let (x, y) = (p.x.saturating_to_u32(), p.y.saturating_to_u32());
+                !map.convex_bevels(x, y).is_empty()
+            };
+            if bevelled(start) || bevelled(goal) {
+                at_bevelled_corners += 1;
+                continue;
+            }
             let mesh = pathfinder.find_route_mesh(&map, &request);
             let reference = tight.shortest(to_f64(start), to_f64(goal));
             let (Ok(route), Some(reference)) = (&mesh, reference) else {
@@ -657,7 +677,8 @@ fn exact_fit_routes_agree_with_the_oracle() {
     }
     eprintln!(
         "exact fits against the oracle: {routes} routes (worst ratio {worst:.4}), {within} of \
-         {exact} zero-room routes within 1 %"
+         {exact} zero-room routes within 1 %; {at_bevelled_corners} pairs at a bevelled corner \
+         cell skipped"
     );
     assert!(
         routes >= 200 && exact >= 20,

@@ -22,13 +22,19 @@
 //! - Constraints are the map border, every cell edge where terrain does not connect, every cell
 //!   edge where the `(cliff_level, ramp)` tag changes, the boundary of every structure's
 //!   footprint shape, every interior cell line of a structure's footprint clipped to its
-//!   shape, and the foot of every diagonal cut (`crate::diagonal`, plan
+//!   shape, the foot of every diagonal cut (`crate::diagonal`, plan
 //!   `2026-12-02-diagonal-cliff-walkability` D-3): a chain of north-east or north-west unit
-//!   edges of kind `Wall` along the cut cell's anti-diagonal. Each triangle therefore lies in one
-//!   region of uniform label, and a structure triangle in one cell, so knowledge stays per cell.
-//! - Every triangle whose centroid lies beyond a cut's foot, in the cut cell's outer triangle, is
-//!   `Blocked`: no ground unit stands there, from either level (D-2). Placement keeps structures
-//!   and resource nodes off cut cells, so a foot meets no other constraint inside its cell.
+//!   edges of kind `Wall` along the cut cell's anti-diagonal, and the toe of every convex bevel
+//!   (the same plan's Amendment 3, D-3′): two unit diagonal edges of kind `Wall` from the edge
+//!   midpoint `B` to the edge midpoint `L` beside the bevel's corner `C`, both vertices. Each
+//!   triangle therefore lies in one region of uniform label, and a structure triangle in one
+//!   cell, so knowledge stays per cell.
+//! - Every triangle whose centroid lies beyond a cut's foot, in the cut cell's outer triangle, or
+//!   beyond a bevel's toe, in its triangle `T_V = {C, B, L}`, is `Blocked`, whatever stands over
+//!   it: no ground unit stands there, from either level (D-2, D-2′). Placement keeps structures
+//!   and resource nodes off cut cells, so a foot meets no other constraint inside its cell; they
+//!   may cover bevelled cells, but their outlines may not cross a toe (Lemma L-4), so a toe meets
+//!   another constraint only at a lattice point or along a shared edge, which stays a `Wall`.
 //! - No two constraints cross: a diagonal unit edge crosses no lattice line inside, axis-aligned
 //!   unit edges meet only at lattice points, and a lattice point where edges branch, turn or
 //!   change kind is a vertex. `NavMeshError::ConstraintRecovery` guards the rule.
@@ -55,6 +61,7 @@ pub mod segment;
 use sim_types::{EntityId, ResourceNodeId, SimScalar, SimVec2, VisibilityState};
 use thiserror::Error;
 
+use crate::diagonal::{BevelCorners, ConvexBevel};
 use crate::footprint::PlacedFootprint;
 use crate::grid::{CellFlags, GameMap, RampDir};
 use crate::pathfinding::PathRequestWithVision;
@@ -237,7 +244,8 @@ struct CellClass {
     structure: bool,
 }
 
-/// Constraint kinds of every unit cell edge of a map, and the diagonal cut of every cell.
+/// Constraint kinds of every unit cell edge of a map, and the diagonal cut and convex bevels of
+/// every cell.
 struct EdgeGrid {
     width: usize,
     height: usize,
@@ -248,17 +256,25 @@ struct EdgeGrid {
     /// Per cell, row-major: its diagonal cut's direction ([`CutFoot::code`]), `0` for none (plan
     /// `2026-12-02-diagonal-cliff-walkability` D-3).
     cuts: Vec<u8>,
+    /// Per cell, row-major: the bits of its convex bevels ([`BevelCorners::bits`]), `0` for none
+    /// (the same plan's Amendment 3, D-3′ item 1).
+    bevels: Vec<u8>,
 }
 
-/// The foot of a cell's diagonal cut on the quarter lattice: the line `dx·x + dy·y = k` in grid
-/// cells, so `dx·X + dy·Y = LATTICE_PER_CELL·k` for lattice coordinates `(X, Y)` (plan
-/// `2026-12-02-diagonal-cliff-walkability` D-3).
+/// A clip line of a cell on the quarter lattice: the foot of its diagonal cut, the line
+/// `dx·x + dy·y = k` in grid cells, or the toe of one of its convex bevels, the line
+/// `dx·x + dy·y = κ` with `κ` a half-integer (plan `2026-12-02-diagonal-cliff-walkability` D-3,
+/// Amendment 3 D-3′ item 2). Stored with the doubled constant `k2` (`2k` or `2κ`), so that
+/// `2·(dx·X + dy·Y) = LATTICE_PER_CELL·k2` for lattice coordinates `(X, Y)` on the line. Within
+/// its cell a foot runs between two opposite corners and a toe between the two edge midpoints
+/// beside the bevel's corner, so a point of the cell on the line lies on the clip.
 #[derive(Clone, Copy)]
 struct CutFoot {
-    /// The cut's corner direction `(dx, dy)`, each `±1`.
+    /// The clip's corner direction `(dx, dy)`, each `±1`: the line's normal, towards the
+    /// clipped triangle.
     dir: (i64, i64),
-    /// The foot's constant `k`, in grid cells.
-    k: i64,
+    /// The line's constant doubled, in grid cells: `2k` for a foot, the odd `2κ` for a toe.
+    k2: i64,
 }
 
 impl CutFoot {
@@ -275,14 +291,22 @@ impl CutFoot {
         let corner = |v: usize, d: i64| i64::try_from(v).unwrap_or(i64::MAX) + i64::from(d > 0);
         Some(Self {
             dir: (dx, dy),
-            k: dx * corner(cell.0, dx) + dy * corner(cell.1, dy) - 1,
+            k2: 2 * (dx * corner(cell.0, dx) + dy * corner(cell.1, dy) - 1),
         })
     }
 
-    /// `dx·X + dy·Y` against the foot at scale `scale` (lattice units times `scale`): positive
-    /// beyond the foot, zero on it.
+    /// The toe of `bevel` ([`ConvexBevel::foot_constant_doubled`]).
+    fn of_bevel(bevel: &ConvexBevel) -> Self {
+        Self {
+            dir: (i64::from(bevel.dir.0), i64::from(bevel.dir.1)),
+            k2: bevel.foot_constant_doubled(),
+        }
+    }
+
+    /// `2·(dx·X + dy·Y)` against the line at scale `scale` (lattice units times `scale`):
+    /// positive beyond the line, towards the clipped triangle, zero on it.
     fn side(&self, (x, y): (i64, i64), scale: i64) -> i64 {
-        self.dir.0 * x + self.dir.1 * y - scale * i64::from(LATTICE_PER_CELL) * self.k
+        2 * (self.dir.0 * x + self.dir.1 * y) - scale * i64::from(LATTICE_PER_CELL) * self.k2
     }
 }
 
@@ -317,12 +341,16 @@ impl EdgeGrid {
                 };
             }
         }
-        let cuts = (0..map.height())
-            .flat_map(|y| (0..map.width()).map(move |x| (x, y)))
+        let cell_order =
+            || (0..map.height()).flat_map(move |y| (0..map.width()).map(move |x| (x, y)));
+        let cuts = cell_order()
             .map(|(x, y)| {
                 map.diagonal_cut(x, y)
                     .map_or(0, |cut| CutFoot::code(cut.dir))
             })
+            .collect();
+        let bevels = cell_order()
+            .map(|(x, y)| map.convex_bevels(x, y).bits())
             .collect();
         Self {
             width,
@@ -330,29 +358,86 @@ impl EdgeGrid {
             horizontal,
             vertical,
             cuts,
+            bevels,
         }
     }
 
-    /// The foot of cell `(x, y)`'s diagonal cut, if it has one.
-    fn foot(&self, x: usize, y: usize) -> Option<CutFoot> {
-        if x >= self.width || y >= self.height {
-            return None;
-        }
-        CutFoot::of((x, y), self.cuts[y * self.width + x])
+    /// The clip lines of cell `(x, y)`: the foot of its diagonal cut, if it has one, then the
+    /// toe of each of its convex bevels in [`BevelCorners`] order. Empty off the map.
+    fn clips(&self, x: usize, y: usize) -> impl Iterator<Item = CutFoot> {
+        let (cut, bevels) = if x < self.width && y < self.height {
+            let at = y * self.width + x;
+            (self.cuts[at], self.bevels[at])
+        } else {
+            (0, 0)
+        };
+        let cell = (
+            u32::try_from(x).unwrap_or(u32::MAX),
+            u32::try_from(y).unwrap_or(u32::MAX),
+        );
+        CutFoot::of((x, y), cut).into_iter().chain(
+            BevelCorners::from_bits(bevels)
+                .bevels(cell)
+                .map(|bevel| CutFoot::of_bevel(&bevel)),
+        )
+    }
+
+    /// Whether cell `(x, y)` has a diagonal cut or a convex bevel.
+    fn clipped(&self, x: usize, y: usize) -> bool {
+        let at = y * self.width + x;
+        self.cuts[at] != 0 || self.bevels[at] != 0
+    }
+
+    /// The two edge midpoints `B` and `L` of every convex bevel, the ends of its toe, in lattice
+    /// units: points where the toe branches off a cliff edge, so mesh vertices (Amendment 3,
+    /// D-3′ item 3). A bevel of cell `X` in direction `(dx, dy)` with corner `C` has
+    /// `B = 4C − (0, 2dy)` and `L = 4C − (2dx, 0)`.
+    fn toe_ends(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        (0..self.height)
+            .flat_map(move |y| (0..self.width).map(move |x| (x, y)))
+            .flat_map(move |(x, y)| {
+                let cell = (
+                    u32::try_from(x).unwrap_or(u32::MAX),
+                    u32::try_from(y).unwrap_or(u32::MAX),
+                );
+                BevelCorners::from_bits(self.bevels[y * self.width + x]).bevels(cell)
+            })
+            .flat_map(|bevel| {
+                let (cx, cy) = bevel.corner();
+                let corner = (
+                    i32::try_from(cx).unwrap_or(i32::MAX) * LATTICE_PER_CELL,
+                    i32::try_from(cy).unwrap_or(i32::MAX) * LATTICE_PER_CELL,
+                );
+                let half = LATTICE_PER_CELL / 2;
+                let (dx, dy) = (i32::from(bevel.dir.0), i32::from(bevel.dir.1));
+                [
+                    (corner.0, corner.1 - half * dy),
+                    (corner.0 - half * dx, corner.1),
+                ]
+            })
     }
 
     /// The terrain kind of the diagonal unit lattice edge from lattice point `(x, y)` one step
-    /// along `(dx, dy)` (each `±1`): `Wall` when it lies on the foot of the cut of the cell that
-    /// contains it (plan `2026-12-02-diagonal-cliff-walkability` D-3 item 2). A foot runs along
-    /// its cell's anti-diagonal for its direction: north-west for `dx·dy = 1`, north-east for
-    /// `dx·dy = -1`. The edge's midpoint `(2x + dx, 2y + dy) / 2` never lies on a cell line, so
-    /// its cell is the one whose interior holds the edge.
+    /// along `(dx, dy)` (each `±1`): `Wall` when it lies on the foot of the cut, or on the toe of
+    /// a convex bevel, of the cell that contains it (plan `2026-12-02-diagonal-cliff-walkability`
+    /// D-3 item 2, Amendment 3 D-3′ item 2). A clip line runs perpendicular to its direction:
+    /// north-west for `dx·dy = 1`, north-east for `dx·dy = -1`. The edge's midpoint
+    /// `(2x + dx, 2y + dy) / 2` never lies on a cell line, so its cell is the one whose interior
+    /// holds the edge, and within that cell the line is exactly the clip.
     fn diagonal_kind(&self, (x, y): (i32, i32), (dx, dy): (i32, i32)) -> Option<EdgeKind> {
         let mid = (i64::from(2 * x + dx), i64::from(2 * y + dy));
         let cell = |v: i64| usize::try_from(v.div_euclid(2 * i64::from(LATTICE_PER_CELL))).ok();
-        let foot = self.foot(cell(mid.0)?, cell(mid.1)?)?;
-        let along = foot.dir.0 * foot.dir.1 == -i64::from(dx * dy);
-        (along && foot.side(mid, 2) == 0).then_some(EdgeKind::Wall)
+        let (cx, cy) = (cell(mid.0)?, cell(mid.1)?);
+        self.clips(cx, cy)
+            .any(|foot| foot.dir.0 * foot.dir.1 == -i64::from(dx * dy) && foot.side(mid, 2) == 0)
+            .then_some(EdgeKind::Wall)
+    }
+
+    /// Whether lattice point `(x, y)` at scale `scale` lies strictly beyond a clip line of cell
+    /// `cell`: in the outer triangle of its cut or in the triangle of one of its bevels.
+    fn beyond_a_clip(&self, cell: (usize, usize), point: (i64, i64), scale: i64) -> bool {
+        self.clips(cell.0, cell.1)
+            .any(|foot| foot.side(point, scale) > 0)
     }
 
     fn east(&self, x: usize, y: usize) -> Option<EdgeKind> {
@@ -383,11 +468,11 @@ impl EdgeGrid {
             .flat_map(|y| (0..w).map(move |x| (x, y)))
             .map(|(x, y)| {
                 let own = class(x, y);
-                // A cut cell's foot is a wall inside it (plan
-                // `2026-12-02-diagonal-cliff-walkability` D-3 item 1).
+                // A cut cell's foot and a bevelled cell's toes are walls inside it (plan
+                // `2026-12-02-diagonal-cliff-walkability` D-3 item 1, Amendment 3 D-3′ item 1).
                 own.usable
                     && !own.structure
-                    && self.cuts[y * w + x] == 0
+                    && !self.clipped(x, y)
                     && !blocks(self.horizontal[y * w + x], y.checked_sub(1).map(|y| (x, y)))
                     && !blocks(
                         self.horizontal[(y + 1) * w + x],
@@ -608,9 +693,43 @@ impl ConstraintGraph<'_> {
         !straight
     }
 
-    /// Every vertex in row-major `(y, x)` order: the cell corners that are vertices, and the
-    /// quarter points of every closed footprint rectangle that are.
+    /// Every vertex: first, in row-major `(y, x)` order, the cell corners that are vertices and
+    /// the quarter points of every closed footprint rectangle that are; then, in row-major order,
+    /// the ends of every convex bevel's toe not among them (edge midpoints, plan
+    /// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-3′ item 3).
+    // PERFORMANCE RATIONALE:
+    // Why: The lattice has many cocircular point sets, so the Delaunay triangulation breaks ties
+    // by insertion order; every map has toe ends at its corners, and inserting them among the
+    // other vertices changed tie-breaks across the whole map and routes far from any bevel.
+    // What: The toe ends are inserted after every other vertex, so the triangulation of the rest
+    // is built exactly as without bevels and each toe end changes only its own cavity.
+    // Trade-off: Two sorted runs instead of one, and an order the reader must know about.
     fn vertices(&self, map: &GameMap) -> Vec<LatticePoint> {
+        let mut vertices = self.corner_and_footprint_vertices(map);
+        let mut toe_ends: Vec<(i32, i32)> = self
+            .terrain
+            .toe_ends()
+            .map(|(x, y)| (y, x))
+            .filter(|&(y, x)| {
+                vertices
+                    .binary_search_by_key(&(y, x), |p| (p.y, p.x))
+                    .is_err()
+            })
+            .collect();
+        toe_ends.sort_unstable();
+        toe_ends.dedup();
+        vertices.extend(
+            toe_ends
+                .into_iter()
+                .filter(|&(y, x)| self.is_vertex((x, y)))
+                .map(|(y, x)| LatticePoint::new(x, y)),
+        );
+        vertices
+    }
+
+    /// The cell corners that are vertices and the quarter points of every closed footprint
+    /// rectangle that are, in row-major `(y, x)` order.
+    fn corner_and_footprint_vertices(&self, map: &GameMap) -> Vec<LatticePoint> {
         let (w, h) = (signed(map.width()), signed(map.height()));
         let mut candidates: Vec<(i32, i32)> = (0..=h)
             .flat_map(|y| (0..=w).map(move |x| (y * LATTICE_PER_CELL, x * LATTICE_PER_CELL)))
@@ -852,17 +971,19 @@ impl NavMesh {
             .and_then(|cell| cell.occupying_structure)
             .and_then(|id| map.structures().get(&id))
             .filter(|placed| placed.contains_open_scaled(sx, sy, 3));
-        // A triangle beyond a cut's foot is terrain no ground unit enters (plan
-        // `2026-12-02-diagonal-cliff-walkability` D-2, D-3 item 5): exact on three times the
-        // centroid, which never lies on the foot, a constraint.
-        let beyond_foot = edges
-            .foot(cx as usize, cy as usize)
-            .is_some_and(|foot| foot.side((sx, sy), 3) > 0);
-        let kind = if let Some(node) = resource {
+        // A triangle beyond a cut's foot or a bevel's toe is terrain no ground unit enters (plan
+        // `2026-12-02-diagonal-cliff-walkability` D-2, D-3 item 5, Amendment 3 D-3′ item 5):
+        // exact on three times the centroid, which never lies on a foot or toe, a constraint.
+        // It is tested before the occupants: terrain is known to every player, so a bevel
+        // triangle under a structure stays closed to a request that does not know the structure.
+        let beyond_foot = edges.beyond_a_clip((cx as usize, cy as usize), (sx, sy), 3);
+        let kind = if beyond_foot {
+            TriangleKind::Blocked
+        } else if let Some(node) = resource {
             TriangleKind::Resource(node)
         } else if let Some(placed) = occupant {
             TriangleKind::Structure(placed.id)
-        } else if class.usable && !beyond_foot {
+        } else if class.usable {
             TriangleKind::Open
         } else {
             TriangleKind::Blocked

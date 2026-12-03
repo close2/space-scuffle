@@ -388,3 +388,96 @@ log `~/scratch/closing-wp/tk-prime.log`): largest drop of the drawn terrain unde
 Every figure is within the 0.2 limit (stop rule 6 holds). The convex half cuts (B-250, Amendment 3's WP4) are
 reported, not limited: canyon 0.16 at radius 0.3125, fixture 3.0 at the dual cell with a ramp corner (as §10.4
 finding 1 records).
+
+## 12. Amendment 3, WP4b: the clip, and its stop on S-2 (B-250)
+
+Branch `b250-wp4b`, base `main` `5ddfd66b` (schema 72; Horizon shipped). Scratch material: `~/scratch/b250/`
+(logs, probes, the caps work held back), the `main` worktree `~/scratch/b250-main`. **WP4b stopped on stop rule S-2**
+(A3.11): a measured harness world moves with no body within its radius of any `T_V` on `main` before its first
+difference. The behaviour is built and committed in its latent form (no `convex-bevels` section, no clearance caps,
+schema 72) for the orchestrator; the checksum step, the re-record, the measured-world census, throughput and WP4c are
+not done.
+
+### 12.1 Step 0 and the base
+
+- Funnel WP6 merged (`5ef53764`, 2026-11-30). WP-W2 stopped on G-5 (movement plan Amendment 9) and, with WP-W3, was
+  paused by Q0159 (a) (Horizon ships; their route mechanisms move to Horizon's WP16). Neither is in flight, so A3.9
+  item 2 was read as met ("merged or stopped"); recorded here for the orchestrator.
+- WP4b step 1: the T-BW2 and T-BT1 records re-made on the base with `SPACE_SCUFFLE_RECORD_BEVEL=1` are byte-identical
+  to WP4a's (no commit needed).
+
+### 12.2 What was built (latent form)
+
+- `sim_map::diagonal`: the clip summary (a bit per cell with a cut **or** a bevel, `may_be_clipped`; the flat-map
+  early-out of `convex_bevels`); `ConvexBevel::contains` (the open triangle); `GameMap::outline_crosses_a_toe` (L-4).
+- `navmesh/mod.rs`: `EdgeGrid::bevels`; `CutFoot` with the doubled constant; `diagonal_kind` walls toes; the toe ends
+  `B`, `L` are vertices **inserted after every other vertex** (see 12.4); bevelled cells are not contact-free; a
+  triangle beyond a foot or toe is `Blocked` before the occupant tests.
+- `traversal.rs`: the endpoint test also refuses an endpoint in an open `T_V`. Deviation from D-5′'s letter
+  (`ConvexBevel::beyond`): a point on a bevel's leg (the cliff edge from `C`) is not refused, because T-BT1's guard
+  half (legal points answer as on `main`) counts leg points as legal; with `beyond` 4,971 fixture, 6,157 canyon and
+  438 (arena).
+- `grid.rs`: `place_structure`, `place_structure_over_resource` and `place_resource_footprint` refuse an outline
+  crossing a toe (`DiagonalCliff`). Map validation reports a node's crossing through `validate_resource_footprints`
+  (`ResourceFootprintInvalid` / `DiagonalCliff`), not `EntityOnDiagonalCliff`: check 23 has no node shapes; starts are
+  boxes and never cross. A deviation of D-6′ item 2's wording.
+- `pathfinding.rs`: `Pathfinder::convex_bevels` (for the section). The caps of D-4′ are written and tested
+  (`~/scratch/b250/caps/`: T-BC1 green on the bevel fixture, the brute-force clearance oracle extended with the corner
+  toes) but held back with the checksum step, as A3.7 step 2 places them.
+- `sim_core::movement::geometry`: `segment_meets_a_bevel` beside `segment_meets_outer_triangle`.
+
+### 12.3 Tests
+
+Green in release on the branch: every `sim_map` target (T-BW1, T-BW3, T-BM1, T-BM2, T-BT1 both halves, T-BV1/2, T-BL,
+T-BP1, T-BC1 canyon and arena), T-BG1 (unit), T-BG2 to T-BG4 and the large-body guard, both golden replays and the
+sandbox (**unchanged at schema 72 in the latent form**, native release), the matchup matrix test.
+WP4a finding 2 resolved itself: with the toe a mesh wall, `nearest_reachable_point` skips a bevelled cell centre the
+disc does not fit, so T-BG2 and T-BW3 hold with no change to the answer.
+
+Test changes, each with its reason in the file: T-BM2's constructed crossing was an outline through the toe's middle
+lattice point (a vertex by L-4, admitted); it now builds that one and refuses the true L-4 crossing; T-BM1/T-BM2's
+expected labels follow the occupant's shape (a chamfered corner is open ground, as on `main`); T-M1 and T-W2 of
+`diagonal_walkability_tests` accept toes and bevel triangles; the route oracle (`support/oracle.rs`) walls the toes;
+`navmesh_tests` accepts toe runs and restates the open map (12 vertices, 10 triangles); `funnel_tests`'s zigzag goal
+moves off the bevelled corner cell; `exact_fit_routes_agree_with_the_oracle` keeps `main`'s sample (corner pairs
+skipped: 5; worst ratio 1.0443 as on `main`). Re-pinned (every map's corners are bevelled): `SHOWCASE_MESH_DIGEST`,
+`SQUARE_STRUCTURES_MESH_DIGEST`, `CONTOUR_STRUCTURES_MESH_DIGEST`, `SHOWCASE_RESOURCE_MESH_DIGEST`, `PATH_GOLDEN`,
+`CONTOUR_PATH_GOLDEN` (cornered paths and failures unchanged, 166/200 and 255/142), `RESTRICTED_ROUTES_DIGEST`,
+`contour_route_checksum` (14 of 1,000 requests differ; 803 routes and 9 portal-midpoint fallbacks on both trees).
+
+Red on the branch (not edited, they are the stop's evidence):
+- `sim_core` `production::exits::tests::an_exit_cell_at_the_map_corner_admits_the_terrain_disc`: the corner cell is
+  bevelled, so egress refuses it (expected; the test needs a non-corner edge cell).
+- `sim_core` `movement::locomotion::tests::a_fresh_route_passes_the_route_check_under_its_own_knowledge`: a fifth
+  refused route, start (41.388, 11.598), goal (35.472, 41.428), r 0.7327. On `main` a clean 11-point route; on the
+  branch a 58-point portal-midpoint fallback (B-267's class). A movement file (S-8 if pinned).
+- `sim_core` `horizon_wp21_tests::{solver_is_unaffected_by_wp21, the_extension_speed_up_is_bit_identical}`,
+  `horizon_wp23_tests::solver_is_unaffected_by_wp23`: the `enemy-press` seed 311 scene's checksum moves under both
+  pipelines.
+
+### 12.4 The stop (S-2) and its cause
+
+`enemy-press` seed 311 (48 × 48 open map, four corner bevels), per-tick probe of both trees (bodies within their
+terrain radius of a `T_V`, exact on raw coordinates for `inside`, `f64` for distance):
+
+| Pipeline | First differing tick | First body near a `T_V` on `main` |
+|---|---:|---:|
+| `Solver` | 447 | 463 (unit 1 at `(47, 0)` towards `(1, -1)`, 0.456) |
+| `Horizon` | 500 | 698 (unit 1, same corner, 0.498) |
+
+The world moves before any body reaches a bevel: class (iii), S-2. The goldens and the sandbox did not move.
+
+Cause, as far as traced: the clip changes the triangulation of open ground far from the corners. On an open map the
+corners' triangles fan across the whole map (on `default_arena` the corner `(0, 0)` holds 18 triangles reaching to
+`(86, 32)` and `(256, 0)` in lattice units); with the toe the fans start at `B` and `L` instead of `C`. Inserting the
+toe ends last keeps the rest of the triangulation as on `main` (a 16 × 16 map: only the corner triangles differ), but
+the fans themselves are the corners' triangles. TA*'s channel choice, Demyen widths and the funnel's fallbacks depend
+on the triangulation, so requests whose channel crosses a fan change: the contour corpus (above), the partial-knowledge
+route that now falls back, and `enemy-press` 311 before its bodies reach the corner. These are the pre-existing
+sensitivities (B-141's kept fallbacks, B-149, B-267), not a property of the bevel geometry.
+
+Options for the orchestrator (none built): (a) accept such moves as explained by the mesh, which A3.7 (iii) names as
+the example of an unexplained move, so an amendment; (b) keep the open map's fans, e.g. by also inserting the cell
+corners' neighbours or other Steiner-free vertices so the corner region is triangulated locally (would need its own
+proof that it removes the reach); (c) bevel only ground-side and void-side plateau corners but not the map's own
+corners and border ends (the owner's answer and A3.10 include them).
