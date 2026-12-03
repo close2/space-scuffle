@@ -536,3 +536,95 @@ fn arrival_rechecks_the_creep() -> TestResult {
     }
     Err("the builder neither built nor gave up".into())
 }
+
+/// The shipped sources (plan census, `docs/evidence/2026-12-02-creep.md`): exactly the town hall
+/// analogues that accept creep name a source, and each names the town hall rule, the one with a
+/// build mask (`makeCreep8x6`). No other structure and no unit names one.
+#[test]
+fn the_town_halls_that_accept_creep_name_the_town_hall_source() -> TestResult {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let rule = catalogs
+        .units
+        .creep_rules()
+        .sources()
+        .iter()
+        .find(|rule| rule.build.is_some())
+        .ok_or("no creep rule with a build mask")?
+        .name
+        .clone();
+    let mut named = 0;
+    for arch in catalogs.units.archetypes() {
+        let hall = footprint(arch).is_some()
+            && accepts_either(arch)
+            && arch.placement_excludes.has(PlacementFlag::NearResources);
+        let expected = hall.then(|| rule.clone());
+        assert_eq!(arch.capabilities.creep_source, expected, "{}", arch.slug);
+        named += usize::from(hall);
+    }
+    assert_eq!(named, 3, "the Hatchery, Lair and Hive analogues");
+    Ok(())
+}
+
+/// End to end on shipped data, with no catalog edit: a town hall analogue that names a source,
+/// standing complete, has its grown creep, and a builder of its faction orders a tech structure
+/// that requires creep (one whose prerequisites the town hall alone meets) onto that creep, walks
+/// there and lays its foundation; the same order off creep is refused with `MissingFlag`.
+#[test]
+fn a_builder_places_tech_on_its_town_halls_creep() -> TestResult {
+    let cells = vec![MapCell::default_ground(CliffLevel(0)); (SIDE * SIDE) as usize];
+    let map = GameMap::from_cells(SIDE, SIDE, cells, Vec::new(), Vec::new())?;
+    let mut world = sim_fixtures::try_world(map, 31)?;
+    world.player_resources[PlayerSlot::ALL[0]].minerals = RICH;
+    world.player_resources[PlayerSlot::ALL[0]].gas = RICH;
+    let hall = world
+        .catalog
+        .archetypes()
+        .find(|arch| arch.capabilities.creep_source.is_some())
+        .ok_or("no shipped structure names a creep source")?;
+    let (hall, hall_slug) = (hall.unit_type_id, hall.slug.clone());
+    let tech = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.placement_requires.has(PlacementFlag::Creep)
+                && !arch.placement_excludes.has(PlacementFlag::Fogged)
+                && !arch.requires_structures.is_empty()
+                && arch
+                    .requires_structures
+                    .iter()
+                    .all(|slug| *slug == hall_slug)
+        })
+        .ok_or("no tech row needs only the town hall")?
+        .unit_type_id;
+    world.spawn_structure(hall, ME, SOURCE_SITE.0, SOURCE_SITE.1)?;
+    let size = footprint(world.catalog.get(tech)?).ok_or("not a structure")?;
+    assert_eq!(
+        first_cell(&world, ON_CREEP, size, false),
+        None,
+        "grown creep"
+    );
+    let builder = builder_for(&mut world, tech, (12, 20))?;
+    assert_eq!(
+        admit(&mut world, builder, tech, OFF_CREEP)?,
+        Err(GameCommandError::Build(BuildRejection::MissingFlag {
+            flag: PlacementFlag::Creep,
+            cell: OFF_CREEP,
+        }))
+    );
+    assert_eq!(world.preview_site(ME, tech, ON_CREEP.0, ON_CREEP.1), Ok(()));
+    assert!(admit(&mut world, builder, tech, ON_CREEP)?.is_ok());
+    for _ in 0..ARRIVAL_LIMIT {
+        step(&mut world, Vec::new());
+        if world
+            .entities
+            .values()
+            .any(|entity| entity.unit_type_id == tech)
+        {
+            return Ok(());
+        }
+        if let Some(event) = world.task_events().first() {
+            return Err(format!("the build ended: {event:?}").into());
+        }
+    }
+    Err("the builder never laid the foundation".into())
+}

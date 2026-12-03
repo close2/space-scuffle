@@ -1641,6 +1641,7 @@
             // 5.0.14 PlacementFootprint Footprint6x5DropOffCreepSource (liberty:8211): its Check refuses NearResources (Footprint:2213).
             placement_excludes: [NearResources],
             placement_requires: [],
+            creep_source: Some("make_creep_8x6"), // makeCreep8x6, liberty BehaviorData:1061-1069, voidmulti :574-576 (plan 2026-12-02-creep S1)
             // 5.0.14 engine radius 2.75 = max(Radius 2.0, liberty UnitData:8208; Footprint6x5DropOffCreepSourceContour Shape 2.6926, Footprint:2261).
             radius: 2.75,
             mineral_cost: 275, // 5.0.14 calibrated
@@ -1706,6 +1707,7 @@
             // 5.0.14 PlacementFootprint Footprint6x5DropOffCreepSource (liberty:8293): its Check refuses NearResources (Footprint:2213).
             placement_excludes: [NearResources],
             placement_requires: [],
+            creep_source: Some("make_creep_8x6"), // makeCreep8x6, liberty BehaviorData:1061-1069, voidmulti :574-576 (plan 2026-12-02-creep S1)
             // 5.0.14 engine radius 2.75 = max(Radius 2.0, liberty UnitData:8290; Footprint6x5DropOffCreepSourceContour Shape 2.6926, Footprint:2261).
             radius: 2.75,
             mineral_cost: 150,
@@ -1771,6 +1773,7 @@
             // 5.0.14 PlacementFootprint Footprint6x5DropOffCreepSource (liberty:8373): its Check refuses NearResources (Footprint:2213).
             placement_excludes: [NearResources],
             placement_requires: [],
+            creep_source: Some("make_creep_8x6"), // makeCreep8x6, liberty BehaviorData:1061-1069, voidmulti :574-576 (plan 2026-12-02-creep S1)
             // 5.0.14 engine radius 2.75 = max(Radius 2.0, liberty UnitData:8370; Footprint6x5DropOffCreepSourceContour Shape 2.6926, Footprint:2261).
             radius: 2.75,
             mineral_cost: 200,

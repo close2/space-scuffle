@@ -5,10 +5,10 @@
 //! a load error naming the file and field at fault, and a renamed source is a data-only change
 //! (charter §3.3, C6).
 //!
-//! Creep is latent: no shipped archetype names a source yet, which the census test pins so a
-//! later package's data change is visible. The placement flags of WP3, the speeds of WP4 and the
-//! off-creep damage of WP5 are pinned by `creep_placement_tests.rs`, `creep_speed_tests.rs` and
-//! `creep_damage_tests.rs`.
+//! No shipped archetype has a creep generation switch yet (WP6), which the census test pins so
+//! that package's data change is visible. The town halls' sources and placement flags, the speeds
+//! of WP4 and the off-creep damage of WP5 are pinned by `creep_placement_tests.rs`,
+//! `creep_speed_tests.rs` and `creep_damage_tests.rs`.
 
 use sim_core::catalog::{CatalogLoadError, CreepMask, RuntimeCatalogs};
 use sim_core::SimCoreError;
@@ -242,12 +242,12 @@ fn shipped_masks_are_point_symmetric_about_their_centre() -> TestResult {
     Ok(())
 }
 
-/// Creep stays latent (plan §8): no shipped archetype names a creep source or generation
-/// switch yet. WP3's placement data is pinned by `creep_placement_tests.rs` (a required flag is
-/// only ever `Creep`), WP4's speeds by `creep_speed_tests.rs`, WP5's damage by
+/// No shipped archetype has a creep generation switch yet (WP6), and a required flag is only
+/// ever `Creep`. The town halls' sources and WP3's placement data are pinned by
+/// `creep_placement_tests.rs`, WP4's speeds by `creep_speed_tests.rs`, WP5's damage by
 /// `creep_damage_tests.rs`.
 #[test]
-fn no_shipped_archetype_uses_creep_yet() -> TestResult {
+fn no_shipped_unit_generates_creep_yet() -> TestResult {
     let catalogs = shipped()?;
     for arch in catalogs.units.archetypes() {
         assert!(
@@ -255,7 +255,6 @@ fn no_shipped_archetype_uses_creep_yet() -> TestResult {
             "{}",
             arch.slug
         );
-        assert!(arch.capabilities.creep_source.is_none(), "{}", arch.slug);
         assert!(
             arch.capabilities.creep_generation.is_none(),
             "{}",
@@ -274,8 +273,8 @@ fn an_unknown_source_is_a_load_error_in_the_naming_file() -> TestResult {
         replace_after(
             text,
             "slug: \"ancient_tree_dome\"",
-            "placement_requires: [],",
-            "placement_requires: [],\n            creep_source: Some(\"no_such_source\"),",
+            "creep_source: Some(\"make_creep_8x6\"),",
+            "creep_source: Some(\"no_such_source\"),",
         )
     })?;
     match bundle.load() {
@@ -382,12 +381,7 @@ fn a_renamed_source_is_a_data_change() -> TestResult {
         Ok(text.replace("\"make_creep_8x6\"", "\"renamed_town_hall_creep\""))
     })?;
     bundle.edit("structures.ron", |text| {
-        replace_after(
-            text,
-            "slug: \"ancient_tree_dome\"",
-            "placement_requires: [],",
-            "placement_requires: [],\n            creep_source: Some(\"renamed_town_hall_creep\"),",
-        )
+        Ok(text.replace("\"make_creep_8x6\"", "\"renamed_town_hall_creep\""))
     })?;
     let catalogs = bundle.load()?;
     let name = catalogs
