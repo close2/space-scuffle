@@ -61,6 +61,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use client::battle_hud::attack_snapshots::{AttackSnapshotBubble, AttackSnapshotPool};
 use client::battle_hud::model::HudModel;
+use client::battle_pipeline::fog_field::FogField;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
 use client::runtime_battle::SKIRMISH_SCENARIO;
@@ -86,7 +87,8 @@ const REPORT_FILE: &str = "snapshot.ron";
 
 /// Camera distance, in world units, that frames the fight from close by.
 const CAMERA_DISTANCE: f32 = 16.0;
-/// Rendered frames between a change and its capture.
+/// Rendered frames between a change and its capture, counted once the fog of war's fade settled
+/// (plan `2026-12-02-fog-of-war-presentation` D-7).
 const SETTLE_FRAMES: u32 = 3;
 /// Frames the camera's look height must hold still before a shot.
 const STILL_CAMERA_FRAMES: u32 = 3;
@@ -353,6 +355,7 @@ fn stage_shots(
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
     model: Res<'_, HudModel>,
+    field: Option<Res<'_, FogField>>,
     pool: Option<Res<'_, AttackSnapshotPool>>,
     images: Query<'_, '_, (&GlobalTransform, &Visibility), With<AttackSnapshotBubble>>,
     mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
@@ -360,6 +363,8 @@ fn stage_shots(
     if !session.is_ready() {
         return;
     }
+    // A change of sight fades the ground over `fade_seconds`: frames are counted once it settled.
+    let fading = field.as_deref().is_some_and(FogField::is_fading);
     let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
@@ -404,9 +409,9 @@ fn stage_shots(
                 patch((camera, camera_transform), centre, radius * FOOTPRINT_HALF);
             Phase::Settling { shot: 0, frames: 0 }
         }
-        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES => Phase::Settling {
+        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES || fading => Phase::Settling {
             shot,
-            frames: frames + 1,
+            frames: if fading { 0 } else { frames + 1 },
         },
         Phase::Settling { shot, .. } => {
             capture(&mut commands, &staging.directory, shot);
@@ -877,6 +882,7 @@ fn stage_remembered(
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
     model: Res<'_, HudModel>,
+    field: Option<Res<'_, FogField>>,
     pool: Option<Res<'_, AttackSnapshotPool>>,
     images: Query<'_, '_, (&GlobalTransform, &Visibility), With<AttackSnapshotBubble>>,
     mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
@@ -884,6 +890,8 @@ fn stage_remembered(
     if !session.is_ready() {
         return;
     }
+    // A change of sight fades the ground over `fade_seconds`: frames are counted once it settled.
+    let fading = field.as_deref().is_some_and(FogField::is_fading);
     let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
@@ -966,10 +974,10 @@ fn stage_remembered(
                 patch((camera, camera_transform), centre, radius * FOOTPRINT_HALF);
             RememberedPhase::Settling { shot: 0, frames: 0 }
         }
-        RememberedPhase::Settling { shot, frames } if frames < SETTLE_FRAMES => {
+        RememberedPhase::Settling { shot, frames } if frames < SETTLE_FRAMES || fading => {
             RememberedPhase::Settling {
                 shot,
-                frames: frames + 1,
+                frames: if fading { 0 } else { frames + 1 },
             }
         }
         RememberedPhase::Settling { shot, .. } => {

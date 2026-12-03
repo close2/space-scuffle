@@ -55,6 +55,13 @@
 //!   rebuilt; a geyser stays. The map keeps every node in its list so identifiers hold.
 //! - Gas yields only through a completed extractor owned by the harvester's player, standing
 //!   over the node. Workers gather from the extractor's edge.
+//! - A worker sent to its player's own extractor under construction walks to its edge as to a
+//!   finished one and waits there, outside it, a ghost to other units and not idle, counting
+//!   `task.wait_ticks` but claiming nothing; it claims on the tick after the extractor completes
+//!   (plan `2026-12-03-worker-to-unfinished-extractor` D-1 to D-4, B-196). An extractor
+//!   completed during a tick's task phase stays pending to the phase's end, so every waiter
+//!   claims together whatever the entity order. If the extractor dies or is cancelled first,
+//!   the order ends with [`TaskEventKind::ExtractorLost`].
 //!
 //! # Inside the extractor (plan `2026-11-24-hidden-harvesters` D-2 to D-7, B-161)
 //! - A worker granted a node whose gather site is a structure that hides its harvesters
@@ -116,6 +123,11 @@ impl SimWorld {
     /// The cells and shape a player's worker gathers from at `node`, if it can gather there
     /// now: a standing field's own footprint, or the completed extractor over a geyser (plan
     /// `2026-11-20-resource-footprints` D-7).
+    ///
+    /// An extractor completed during this tick's task phase is not a gather site until the
+    /// phase has ended: it is still [pending](Self::pending_gas_site) for the rest of the
+    /// phase, so every worker waiting at it claims on the next tick, together, whatever the
+    /// entity order (plan `2026-12-03-worker-to-unfinished-extractor` D-2).
     fn gather_site(
         &self,
         player: PlayerId,
@@ -128,27 +140,100 @@ impl SimWorld {
                 Some((Footprint::of_placed(&placed), placed))
             }
             ResourceKind::Gas => {
-                let structure = self
-                    .map
-                    .cell(resource.cell.0, resource.cell.1)
-                    .ok()?
-                    .occupying_structure?;
-                let extractor = self.entities.get(&structure)?;
-                let working = extractor.owner == player
-                    && extractor.is_alive()
-                    && extractor.is_completed
-                    && self
-                        .catalog
-                        .get(extractor.unit_type_id)
-                        .is_ok_and(|arch| arch.capabilities.is_gas_extractor);
-                working.then(|| {
-                    self.map
-                        .structures()
-                        .get(&structure)
-                        .map(|placed| (Footprint::of_structure(placed), placed.footprint()))
-                })?
+                let (structure, ready) = self.own_gas_extractor(player, node)?;
+                ready.then(|| self.structure_site(structure))?
             }
         }
+    }
+
+    /// The cells and shape a player's worker waits at for `node`: the player's own live gas
+    /// extractor over the geyser while it is under construction, or while it has completed only
+    /// during this tick's task phase (plan `2026-12-03-worker-to-unfinished-extractor` D-1,
+    /// D-2). `None` for a mineral field, a bare geyser, another player's extractor, or an
+    /// extractor a worker can gather from now ([`Self::gather_site`]).
+    fn pending_gas_site(
+        &self,
+        player: PlayerId,
+        node: ResourceNodeId,
+    ) -> Option<(Footprint, PlacedFootprint)> {
+        let resource = self.map.resources().get(node.0 as usize)?;
+        if resource.kind != ResourceKind::Gas {
+            return None;
+        }
+        let (structure, ready) = self.own_gas_extractor(player, node)?;
+        (!ready).then(|| self.structure_site(structure))?
+    }
+
+    /// The live gas extractor of `player` standing over the geyser `node`, and whether it yields
+    /// now: completed, and not completed during this tick's task phase (D-2). `None` when no
+    /// structure stands over the node, or it is another player's, dead, or not a gas extractor.
+    /// Shared by [`Self::gather_site`] and [`Self::pending_gas_site`] (D-1).
+    fn own_gas_extractor(
+        &self,
+        player: PlayerId,
+        node: ResourceNodeId,
+    ) -> Option<(EntityId, bool)> {
+        let resource = self.map.resources().get(node.0 as usize)?;
+        let structure = self
+            .map
+            .cell(resource.cell.0, resource.cell.1)
+            .ok()?
+            .occupying_structure?;
+        let extractor = self.entities.get(&structure)?;
+        let own = extractor.owner == player
+            && extractor.is_alive()
+            && self
+                .catalog
+                .get(extractor.unit_type_id)
+                .is_ok_and(|arch| arch.capabilities.is_gas_extractor);
+        let ready =
+            extractor.is_completed && !self.economy.completed_this_phase.contains(&structure);
+        own.then_some((structure, ready))
+    }
+
+    /// The cells and shape of the placed `structure`: where a worker stands to gather from, or
+    /// wait at, an extractor.
+    fn structure_site(&self, structure: EntityId) -> Option<(Footprint, PlacedFootprint)> {
+        self.map
+            .structures()
+            .get(&structure)
+            .map(|placed| (Footprint::of_structure(placed), placed.footprint()))
+    }
+
+    /// The gas node `builder` gathers from once the extractor `foundation` it constructs has
+    /// completed (plan `2026-12-03-worker-to-unfinished-extractor` D-5; 5.0.14
+    /// `WorkerConstructingThisRefinery`): `foundation` completed during this tick's task phase,
+    /// it is a gas extractor of the builder's player standing over a geyser, the builder is a
+    /// harvester (every harvester gathers any kind; `HarvesterSpec::acquires` only governs moving
+    /// on), it stands within reach of the site, and nothing is queued behind its `Construct`
+    /// order. `None` otherwise: its order then ends as any finished build's does.
+    pub(crate) fn builder_gathers_at(
+        &self,
+        builder: EntityId,
+        foundation: EntityId,
+        site: Footprint,
+    ) -> Option<ResourceNodeId> {
+        if !self.economy.completed_this_phase.contains(&foundation) {
+            return None;
+        }
+        self.harvester_spec(builder)?;
+        let actor = self.entities.get(&builder)?;
+        if actor.order_queue.len() != 1 || !self.within_reach(actor, site) {
+            return None;
+        }
+        let owner = actor.owner;
+        // PERFORMANCE RATIONALE:
+        // Why: No index maps a structure to the node beneath it, and one is not worth keeping
+        //      for a lookup made once per builder per completed extractor.
+        // What: A scan of the map's nodes for the geyser whose cell the structure occupies.
+        // Trade-off: O(nodes) on a completion tick only.
+        (0_u32..)
+            .zip(self.map.resources())
+            .map(|(index, _)| ResourceNodeId(index))
+            .find(|&node| {
+                self.own_gas_extractor(owner, node)
+                    .is_some_and(|(structure, _)| structure == foundation)
+            })
     }
 
     /// The structure a gatherer of `node` goes inside while it gathers: the live structure over
@@ -196,7 +281,9 @@ impl SimWorld {
         if node.remaining == 0 && self.sees_cell(player, node.cell) {
             return Err(GameCommandError::ResourceExhausted(target));
         }
-        if self.gather_site(player, target).is_none() {
+        if self.gather_site(player, target).is_none()
+            && self.pending_gas_site(player, target).is_none()
+        {
             return Err(GameCommandError::ExtractorRequired(target));
         }
         let mut count = 0;
@@ -286,11 +373,34 @@ impl SimWorld {
             }
             return;
         }
-        let Some((site, shape)) = self.gather_site(owner, target) else {
+        if let Some(site) = self.gather_site(owner, target) {
+            self.step_gather(id, target, site);
+        } else if let Some(site) = self.pending_gas_site(owner, target) {
+            self.step_wait_for_site(id, site);
+        } else {
             self.end_task(id, Some(TaskEventKind::ExtractorLost));
-            return;
-        };
-        self.step_gather(id, target, (site, shape));
+        }
+    }
+
+    /// One tick of waiting for the player's own extractor under construction (plan
+    /// `2026-12-03-worker-to-unfinished-extractor` D-2): walk to its edge as to a finished one,
+    /// then stand there counting `task.wait_ticks` up, outside it and claiming nothing, since
+    /// its node cannot be granted before it is complete. On the tick after it completes the
+    /// worker claims with the ticks it has waited, so the first to arrive is granted first.
+    /// The order stays at the front, so the worker is not idle (5.0.14 patch notes), and its
+    /// harvest walk (`is_mineral_walking`, set by [`Self::step_harvest`]) keeps it a ghost to
+    /// other units (D-4).
+    fn step_wait_for_site(&mut self, id: EntityId, (site, shape): (Footprint, PlacedFootprint)) {
+        match self.approach_shape(id, site, &shape) {
+            Approach::Walking => {}
+            Approach::Unreachable => self.end_task(id, Some(TaskEventKind::Unreachable)),
+            Approach::Arrived => {
+                if let Some(actor) = self.entities.get_mut(&id) {
+                    actor.task.wait_ticks = actor.task.wait_ticks.saturating_add(1);
+                    actor.current_anim = AnimState::Idle;
+                }
+            }
+        }
     }
 
     /// One tick of gathering at `target`: walk to its site, gather for its kind's time, then

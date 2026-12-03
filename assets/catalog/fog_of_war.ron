@@ -1,4 +1,4 @@
-// Fog of war in the world view (plan docs/plans/2026-12-02-fog-of-war-presentation.md D-2, D-3).
+// Fog of war in the world view (plan docs/plans/2026-12-02-fog-of-war-presentation.md D-2, D-3, D-7).
 // Read at run time by the client under the Player profile; changing it needs no rebuild.
 // Visible ground is drawn as it is: nothing is added, so it has no entry here.
 // `brightness` multiplies the ground's linear colour as the screen shows it (lit and tone-mapped)
@@ -15,4 +15,5 @@
     haze_scale: 7.0,                  // world units (cells) per period of the haze's noise
     haze_speed: 0.12,                 // world units per second the haze drifts
     edge_width: 1.0,                  // cells over which a state's border blends (D-3), in (0, 1]
+    fade_seconds: 0.25,               // seconds a cell takes to fade from black to full sight (D-7), in [0, 2]
 )
