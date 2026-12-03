@@ -517,9 +517,11 @@ faded), F-7 (0.027, 0.331); `attack_snapshot_gpu_tests` G-8, F-6, P-17; `minimap
    (a few hundredths of a millisecond on the RX 580), no new texture and no CPU cost. A true round blur is left out.
 4. **Billboards stay undesaturated** in fog (a minor note of the review); a desaturating billboard material would be
    its own change.
-5. **The showcase's `battle` take fails at `march` on `main` (B-285)**, because the viewer's army now dies by tick
-   626; the fog changes no simulation state. Not fixed here: re-timing the storyboard, or finding which simulation
-   change moved the outcome, is outside this plan.
+5. **The showcase's `battle` take failed at `march` on `main` (B-285)**: since Horizon (`8e541a4a`) the viewer wins
+   the near-tie lane fight, and `march` followed the enemy's survivors. Fixed by a short note on this branch: the
+   storyboard is re-timed (`clash` 420 frames, `march` and `assault` follow the viewer's survivors to the enemy base
+   and hall, captions retold); the radv render completes, `clash` ticks 299 to 721, `march` 722 to 979, `assault`
+   980 to 1,378 (evidence §4).
 
 **Tests.** As in the evidence §5: `fog_of_war_gpu_tests` (F-1, F-2, F-4, F-7), `attack_snapshot_gpu_tests` (G-8,
 F-6, P-17), `area_link_gpu_tests`, `battle_fog_tests` (new Q0167 test), `fog_of_war::look` (new wide-border test),
