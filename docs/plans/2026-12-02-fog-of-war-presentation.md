@@ -477,3 +477,52 @@ GPU (radv): `fog_of_war_gpu_tests` F-1 (visible/fogged 3.31, fogged/unexplored 1
 visible), F-2 (0.75 cell), F-4 render half (2 writes into the one texture while the dead scout's sight
 faded), F-7 (0.027, 0.331); `attack_snapshot_gpu_tests` G-8, F-6, P-17; `minimap_gpu_tests` G-1 to G-7
 (G-3 green). Logs: `~/scratch/fog-of-war/wp3/`.
+
+## As built: WP4 (2026-12-03, branch `fog-wp4`)
+
+**What landed.**
+- **Review** on radv captures of the three states, the edges, a remembered base, the foundation, billboards and the
+  showcase's `battle` take ([evidence](../evidence/2026-12-03-fog-of-war.md) §1, §2;
+  `~/scratch/fog-of-war/wp4/review/`). Accepted as they are: the three states' levels, the remembered image, the
+  frozen foundation and the billboards.
+- **Soft edges (defect found by the review, fixed within D-3).** A one-cell border showed the sight raster's
+  one-cell stair as a jagged outline at the battle camera's zoom. `fog_of_war.wgsl` gains `fog_field_level`
+  (`terrain.wgsl` calls it): above one cell of `edge_width`, four one-cell reads averaged over a square of side
+  `edge_width - 1`, with a `// PERFORMANCE RATIONALE:` block. `fog_of_war.ron` `edge_width` 1.0 → 2.0 (Q0020, art);
+  the loader accepts `(0, 3]` (`look::MAX_EDGE_WIDTH`). F-2 samples 2.5 cells each side with plateaus from 1.5 cells
+  and three cells held each side (`BORDER_HELD_CELLS`): radv 2.425 cells.
+- **Frame budget.** `frame_budget --fog-of-war on|off` (`FogOfWarRun`, `clear_fog_of_war_flag`, the report's
+  `RunVariant::fog_of_war`, serde default for older reports): both arms run the `Player` profile, `off` clears only
+  the terrain's flag. Three interleaved pairs at 400 units, `--render-diagnostics`: the main opaque pass's mean GPU
+  time +0.094 ms (median; pairs +0.090, +0.099, +0.034), the three main passes +0.047 ms. The 0.3 ms bar holds.
+  Recorded in `DESIGN.md` §5 ("Fog of war").
+- **Docs.** The four stale items of §1: `battle_hud/fog.rs`'s module doc (remembered structures are drawn by the
+  snapshot pool; the ground is shaded by `fog_of_war`); the effect lab's veil (`effects/lab/scene.rs`
+  `FOG_VEIL_OPACITY` and `spawn_fog_veil`, `lab/program.rs` `fog_below_x`, `client_diagnostics` `--fog-seen-from` help
+  and the fog take's description) now say it is the lab's own stand-in, not how the battle draws fog; items 1 and 4
+  were fixed by WP1 to WP3 and the `DESIGN.md` rows updated: "Smog fog presentation", "Showcase video",
+  `PlayerView`, B-279 (WP4's edge), and the new **B-285**.
+- **Q0167 (a)** checked and tested: `battle_fog_tests`
+  `an_order_aimed_at_a_remembered_image_reaches_the_ground_underneath` (attack-move and right click at a pixel the
+  image covers are point orders at the ground the ray meets behind it; no order names the structure).
+
+**Decisions taken while building (recorded so they can be brought back).**
+1. **The fog's cost is measured by GPU time, not frame interval.** The bar is GPU time, and the slice was 54–83 %
+   busy with other builds during every run, so the intervals are not figures of record. A quiet-host interval A/B
+   can be added later with the same option.
+2. **The `off` arm keeps the `Player` profile** rather than comparing with the sandbox, which differs by the HUD,
+   the minimap and the hidden enemies. The snapshot images' fog term stays in both arms; the arena has none on
+   screen.
+3. **The border is a box of four tents, not a disc or a CPU blur:** three more texture reads per ground fragment
+   (a few hundredths of a millisecond on the RX 580), no new texture and no CPU cost. A true round blur is left out.
+4. **Billboards stay undesaturated** in fog (a minor note of the review); a desaturating billboard material would be
+   its own change.
+5. **The showcase's `battle` take failed at `march` on `main` (B-285)**: since Horizon (`8e541a4a`) the viewer wins
+   the near-tie lane fight, and `march` followed the enemy's survivors. Fixed by a short note on this branch: the
+   storyboard is re-timed (`clash` 420 frames, `march` and `assault` follow the viewer's survivors to the enemy base
+   and hall, captions retold); the radv render completes, `clash` ticks 299 to 721, `march` 722 to 979, `assault`
+   980 to 1,378 (evidence §4).
+
+**Tests.** As in the evidence §5: `fog_of_war_gpu_tests` (F-1, F-2, F-4, F-7), `attack_snapshot_gpu_tests` (G-8,
+F-6, P-17), `area_link_gpu_tests`, `battle_fog_tests` (new Q0167 test), `fog_of_war::look` (new wide-border test),
+the `frame_budget` unit tests (three new) and `showcase_storyboard_tests`, all green on radv.

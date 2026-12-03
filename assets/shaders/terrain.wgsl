@@ -4,7 +4,7 @@
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::{view, globals},
 }
-#import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_field_uv, fog_of_war_shade}
+#import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_field_level, fog_of_war_shade}
 #import "shaders/creep.wgsl"::{CreepLook, creep_coverage_uv, creep_surface}
 
 // -----------------------------------------------------------------------------
@@ -404,8 +404,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // whatever lies on the ground is fogged with it (plan 2026-12-02-fog-of-war-presentation
     // D-2, D-4, D-9).
     if ((params.overlay_flags & 64u) != 0u) {
-        let fog_uv = fog_field_uv(wp.xz, params.map_size, fog_look.shape.z);
-        let fog_level = textureSampleLevel(fog_field, fog_field_sampler, fog_uv, 0.0).r;
+        let fog_level = fog_field_level(
+            fog_field, fog_field_sampler, wp.xz, params.map_size, fog_look.shape.z,
+        );
         out.color = vec4<f32>(
             fog_of_war_shade(out.color.rgb, fog_level, wp.xz, globals.time, fog_look),
             out.color.a,
