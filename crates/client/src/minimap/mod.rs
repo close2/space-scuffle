@@ -23,7 +23,8 @@
 //!                     collect_minimap_keys (Alt+T terrain, Alt+F colours, Alt+G ping, Space)
 //! Present             collect_alerts (the timeline's struck queue), after
 //!                     publish_combat_events; prepare_minimap_frame,
-//!                     build_minimap_marks, refresh_minimap_fog, update_minimap_frustum, after
+//!                     build_minimap_marks, refresh_minimap_fog (from the world's FogField,
+//!                     refreshed and faded in PreparePresentation), update_minimap_frustum, after
 //!                     camera_control_system
 //! ExtractSchedule     render::extract_minimap (clone_from into retained vectors)
 //! Render              render::prepare_minimap_gpu (uploads on change only); MinimapNode
@@ -59,6 +60,7 @@ use crate::assets::ResolvedAssetsRoot;
 use crate::battle_hud::HudLayout;
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::fog::BattleFog;
+use crate::battle_pipeline::fog_field::{FogField, FogLevels};
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
@@ -72,8 +74,8 @@ use crate::player_presentation::PlayerPalette;
 use crate::runtime_battle::MapPresentation;
 use crate::terrain::{TerrainFieldImages, TerrainMaterial, TerrainMaterialHandle, TerrainState};
 use layout::MinimapLayout;
-use sim_types::{EntityId, VisibilityState};
-use style::{MinimapStyle, MinimapStyleStatus};
+use sim_types::EntityId;
+use style::{FogDarkening, MinimapStyle, MinimapStyleStatus};
 
 /// Format of the minimap image: linear colours written, sRGB stored, so egui, which samples it
 /// as linear, shows exactly the colour the shader computed.
@@ -284,7 +286,8 @@ impl MinimapFrame {
         self.marks_generation
     }
 
-    /// The fog bytes, one per cell row-major: how far each cell darkens toward the background.
+    /// The fog bytes, one per cell row-major: how far each cell darkens toward the background,
+    /// from the level the world's fog field draws the cell at ([`fog_byte`]).
     #[must_use]
     pub fn fog(&self) -> &[u8] {
         &self.fog
@@ -667,9 +670,11 @@ pub fn build_minimap_marks(mut frame: ResMut<'_, MinimapFrame>, inputs: MarkInpu
     frame.marks_generation += 1;
 }
 
-/// Rebuilds the fog bytes when the fog was refilled or the map changed size (plan
-/// `2026-12-01-minimap` D-4). A fog with no cells for this map reads as unexplored, so the
-/// minimap fails closed.
+/// Rebuilds the fog bytes from the world's [`FogField`] whenever its shown levels moved or the
+/// map changed size (plan `2026-12-01-minimap` D-4; plan `2026-12-02-fog-of-war-presentation`
+/// D-1, WP3): each cell's byte is `minimap.ron`'s `fog_darkening` at the level the world draws
+/// the cell at ([`fog_byte`]), so the minimap and the world show one fog and fade together. A
+/// field that does not cover this map reads as unexplored, so the minimap fails closed.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -677,36 +682,46 @@ pub fn build_minimap_marks(mut frame: ResMut<'_, MinimapFrame>, inputs: MarkInpu
 pub fn refresh_minimap_fog(
     mut frame: ResMut<'_, MinimapFrame>,
     style: Option<Res<'_, MinimapStyle>>,
-    fog: Option<Res<'_, BattleFog>>,
+    field: Option<Res<'_, FogField>>,
 ) {
     let frame = frame.as_mut();
-    let (Some(style), Some(fog)) = (style.as_deref(), fog.as_deref()) else {
+    let (Some(style), Some(field)) = (style.as_deref(), field.as_deref()) else {
+        return;
+    };
+    let Some(levels) = field.fog_levels() else {
         return;
     };
     let size = frame.map_size;
-    let key = (fog.refills(), size);
+    let key = (field.generation(), size);
     if frame.fog_key == Some(key) {
         return;
     }
     let darkening = style.fog_darkening;
-    let byte = |state: VisibilityState| {
-        let level = match state {
-            VisibilityState::Visible => darkening.visible,
-            VisibilityState::Fogged => darkening.fogged,
-            VisibilityState::Unexplored => darkening.unexplored,
-        };
-        unit_byte(level)
-    };
     let cells = size.x as usize * size.y as usize;
-    let states = fog.cell_states();
     frame.fog.clear();
-    if states.len() == cells {
-        frame.fog.extend(states.iter().map(|state| byte(*state)));
+    if field.size() == size {
+        frame.fog.extend(
+            field
+                .levels()
+                .iter()
+                .map(|level| fog_byte(darkening, levels, *level)),
+        );
     } else {
-        frame.fog.resize(cells, byte(VisibilityState::Unexplored));
+        frame
+            .fog
+            .resize(cells, fog_byte(darkening, levels, levels.unexplored));
     }
     frame.fog_key = Some(key);
     frame.fog_generation += 1;
+}
+
+/// The minimap's fog byte of a cell the world draws at fog level `level`: how far the cell
+/// darkens toward the background, `darkening` at that level ([`FogDarkening::of_level`]) as a
+/// byte. The one function both views' fog goes through (plan
+/// `2026-12-02-fog-of-war-presentation` F-8).
+#[must_use]
+pub fn fog_byte(darkening: FogDarkening, levels: FogLevels, level: u8) -> u8 {
+    unit_byte(darkening.of_level(levels, level))
 }
 
 /// What [`collect_alerts`] reads besides the log.

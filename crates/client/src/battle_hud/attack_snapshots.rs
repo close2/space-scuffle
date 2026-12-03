@@ -331,7 +331,7 @@ pub fn sync_attack_snapshots(
     for (index, (kind, id, tick, bubble)) in attacks.chain(remembered).enumerate() {
         let level = field
             .as_deref()
-            .and_then(|field| field.level_at(Vec2::new(bubble.world_pos[0], bubble.world_pos[1])))
+            .and_then(|field| field.target_at(Vec2::new(bubble.world_pos[0], bubble.world_pos[1])))
             .unwrap_or(CLEAR_LEVEL);
         let wanted = (generation, kind, id, tick, level);
         let slot = pool.slots.get(index).copied();

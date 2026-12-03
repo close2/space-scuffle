@@ -309,6 +309,13 @@ impl BattleFog {
         self.written == written
     }
 
+    /// The session this fog was last written for, or `None` before the first refill and after
+    /// [`Self::close`]. The fog-of-war field starts a fresh picture when it moves.
+    #[must_use]
+    pub fn session(&self) -> Option<SessionGeneration> {
+        self.written.map(|(generation, ..)| generation)
+    }
+
     /// How many times this fog has been rewritten, for tests of its change detection.
     #[must_use]
     pub const fn refills(&self) -> u64 {

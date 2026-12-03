@@ -11,7 +11,8 @@
 //! ```text
 //! Startup              load_fog_of_war_look: the look (also into the bubbles' look buffer),
 //!                      or the app ends with the error
-//! PreparePresentation  refresh_fog_field, after refresh_battle_fog: the field's bytes
+//! PreparePresentation  refresh_fog_field, after refresh_battle_fog: the field's targets, and
+//!                      one frame of the fade of its shown levels (D-7)
 //! ExtractSchedule      upload::extract_fog_field: the bytes, when their generation moved
 //! Render               upload::upload_fog_field (PrepareResources): written in place
 //! ```
@@ -99,8 +100,10 @@ pub fn load_fog_of_war_look(
     }
 }
 
-/// Rebuilds the [`FogField`] from the [`BattleFog`] when the fog was refilled or closed, the
-/// committed map changed size or the look changed. One comparison on any other frame.
+/// Rebuilds the [`FogField`]'s targets from the [`BattleFog`] when the fog was refilled or
+/// closed, the committed map changed size or the look changed, then moves its shown levels one
+/// frame of `Time<Virtual>` along the look's fade (D-7). One comparison and one flag test on any
+/// other frame; with the clock paused the shown levels hold still.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -109,6 +112,7 @@ pub fn refresh_fog_field(
     session: Res<'_, BattleSession>,
     fog: Res<'_, BattleFog>,
     look: Option<Res<'_, FogOfWarLook>>,
+    time: Res<'_, Time<Virtual>>,
     mut field: ResMut<'_, FogField>,
 ) {
     let Some(look) = look else {
@@ -117,11 +121,15 @@ pub fn refresh_fog_field(
     let size = session
         .world()
         .map(|world| UVec2::new(world.map.width(), world.map.height()));
-    // Marked changed only when the bytes change.
-    if field
+    // Marked changed only when the targets change: the billboards and the snapshot images read
+    // the targets, and the terrain and the minimap follow the shown levels by the generation.
+    let rebuilt = field
         .bypass_change_detection()
-        .refresh(&fog, size, look.levels())
-    {
+        .refresh(&fog, size, look.levels());
+    field
+        .bypass_change_detection()
+        .ease(time.delta_secs(), look.fade_seconds);
+    if rebuilt {
         field.set_changed();
     }
 }
