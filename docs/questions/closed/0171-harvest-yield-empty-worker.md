@@ -29,3 +29,10 @@ Recommendation: (a), the default, unless the game shows (b).
 ## Answer
 
 (a) It mines once first — agreed. An empty worker walking to or waiting at a mineral field finishes one full gather-and-return cycle (mines, returns, delivers) and then executes the Shift-queued order, matching StarCraft II behaviour.
+
+## Resolution
+
+Answered (a) by the owner on 2026-12-03 (`cbe31a6c`). Built as the default in plan
+`2026-12-03-harvest-yields-to-queued-orders` WP1 (merged in `448a0a29`). An empty worker gathers, returns and delivers
+once, then carries out the queued order (`SimWorld::yields_to_queue`, `harvest_queue_tests`). Closed 2026-12-03 by the
+orchestrator.

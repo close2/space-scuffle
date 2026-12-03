@@ -355,7 +355,7 @@ D-7 and P-15; the harness change. Separable; may land after WP2 or be dropped (t
 | `crates/sim_core/tests/extractor_wait_tests.rs` | 1 (if on `main`) | P-9 |
 | `crates/client/src/battle_input/mod.rs` | 3 | D-7 |
 | `crates/client/tests/support/battle_harness.rs`, `crates/client/tests/battle_input_tests.rs` | 3 | harness events, P-15 |
-| `DESIGN.md`, this plan, `docs/plans/README.md`, the two pointed plans, `docs/questions/open/0171-*` | 0, 2 | records |
+| `DESIGN.md`, this plan, `docs/plans/README.md`, the two pointed plans, `docs/questions/closed/0171-*` | 0, 2 | records |
 
 `crates/sim_core/tests/harvest_queue_tests.rs` is a fast test target: `crates/gate/suites.ron` lists only slow,
 valgrind and triggered targets by name, so the new file needs no catalog row (`sim_core/@fast` selects it).
@@ -364,7 +364,7 @@ valgrind and triggered targets by name, so the new file needs no catalog row (`s
 
 ## 12. Owner question
 
-**Q0171** (`docs/questions/open/0171-harvest-yield-empty-worker.md`, not blocking): does an empty worker that is
+**Q0171** (`docs/questions/closed/0171-harvest-yield-empty-worker.md`, not blocking): does an empty worker that is
 walking to its node or waiting in its line yield at once to a queued order, or mine once first? Default (a), mine
 once (S4); (b) yields at once (one reading of S2's LotV `CancelableArray`). Either answer is one call site of
 `yields_to_queue` and two tests (D-1).
