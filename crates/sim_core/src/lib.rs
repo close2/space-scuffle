@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod checksum;
 pub mod combat;
 pub(crate) mod combat_resolution;
+pub mod creep;
 pub mod economy;
 pub mod effects;
 pub mod entity;
