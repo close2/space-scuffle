@@ -6,7 +6,8 @@
 //   background. On the map, the ground is the splat-weighted sum of the theme's albedo layers,
 //   each read at its last mip (the 1x1 linear average of the real baked texture), times the
 //   brightness of the cell's cliff level; unwalkable cells are `unpathable`, and the high side of
-//   a cliff edge is mixed toward the cliff layer's colour. Fog, sampled bilinearly so its edges
+//   a cliff edge is mixed toward the cliff layer's colour. Creep's coverage, sampled bilinearly,
+//   mixes the ground toward the creep tint. Fog, sampled bilinearly so its edges
 //   are soft, then lerps the colour toward the background, as 5.0.14's MinimapTerrain.fx lerps
 //   to black.
 // - `mark_vs` / `mark_fs`: one six-vertex quad per instance of the marks storage buffer, in
@@ -49,6 +50,8 @@ struct MinimapUniform {
     // The view's ground trapezoid in pixels: top-left, top-right (xy, zw of [0]), bottom-right,
     // bottom-left (of [1]).
     frustum: array<vec4<f32>, 2>,
+    // Creep's tint: linear RGB, and in w how far a fully covered cell is mixed toward it.
+    creep: vec4<f32>,
 }
 
 // One shape in minimap pixels (Rust `MinimapMark`, 48 bytes).
@@ -73,6 +76,9 @@ struct MinimapMark {
 @group(0) @binding(6) var<storage, read> marks: array<MinimapMark>;
 // R8Unorm, one byte per cell: how far fog darkens the cell toward the background (D-4).
 @group(0) @binding(7) var fog: texture_2d<f32>;
+// R8Unorm, one byte per cell: the terrain's creep coverage, 1 where the viewer knows creep
+// (client::battle_pipeline::creep_coverage; plan docs/plans/2026-12-02-creep.md §5).
+@group(0) @binding(8) var creep: texture_2d<f32>;
 
 // Mark kinds (Rust `minimap::marks::MARK_*`).
 const MARK_SQUARE: u32 = 0u;
@@ -146,7 +152,10 @@ fn terrain_fs(in: FullScreen) -> @location(0) vec4<f32> {
     }
     let cell = vec2<i32>(floor(world));
     let darkening = textureSampleLevel(fog, splat_sampler, world / minimap.map_size, 0.0).r;
-    return vec4<f32>(mix(ground_color(cell), minimap.background.rgb, darkening), 1.0);
+    // Creep tints the ground before fog darkens it, so remembered creep is darkened with it.
+    let coverage = textureSampleLevel(creep, splat_sampler, world / minimap.map_size, 0.0).r;
+    let ground = mix(ground_color(cell), minimap.creep.rgb, minimap.creep.w * coverage);
+    return vec4<f32>(mix(ground, minimap.background.rgb, darkening), 1.0);
 }
 
 struct MarkOut {

@@ -10,6 +10,9 @@
 //! - **Fog Field Texture:** A filtered `R8Unorm` texture, one fog level per cell, that lives in
 //!   the render world only and is written in place there (`fog_of_war::upload`, plan
 //!   `2026-12-02-fog-of-war-presentation` D-8).
+//! - **Creep Coverage Texture:** A filtered `R8Unorm` texture, one creep coverage byte per cell,
+//!   that lives in the render world only and is written in place there, a band of changed rows
+//!   at a time (`creep::upload`, plan `2026-12-02-creep` §4).
 //! - **Zero Per-Frame Heap Allocations:** Updates write directly into the pre-allocated
 //!   raw byte buffers of Bevy [`Image`] assets.
 
@@ -81,6 +84,18 @@ pub fn create_fog_field_image(width: u32, height: u32) -> Image {
         ..default()
     });
     image
+}
+
+/// Creates the `WxH` creep coverage [`Image`]: one `R8Unorm` byte per cell, every cell `0`
+/// (bare), sampled bilinearly with its edges clamped, so the coverage blends between cell
+/// centres and creep's rim falls on a cell's border.
+///
+/// Like the fog field it is a render-world asset ([`RenderAssetUsages::RENDER_WORLD`]): Bevy
+/// moves it out of the main world when it uploads it, and its texels are written in place in the
+/// render world from the [`CreepCoverage`](crate::battle_pipeline::creep_coverage::CreepCoverage).
+#[must_use]
+pub fn create_creep_coverage_image(width: u32, height: u32) -> Image {
+    create_fog_field_image(width, height)
 }
 
 /// Creates a new `WxH` [`Image`] initialized with tactical overlay channels from the simulation map.
