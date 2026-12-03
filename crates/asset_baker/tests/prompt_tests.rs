@@ -477,8 +477,12 @@ fn actions_every_unit_prompt_matches_the_golden_list() {
     assert_eq!(lines, golden);
 }
 
+/// Every structure's prompt holds its kind's text, or its own override for that state (the
+/// Sylvan Swarm's living structures, plan `2026-12-03-swarm-media` D-6, so that the
+/// Directorate's kind texts and their hashes stay unchanged). Either way it keeps the kind's
+/// negative terms and asks for no breathing or scanning.
 #[test]
-fn actions_every_structure_uses_the_building_dome_texts() {
+fn actions_every_structure_uses_the_building_dome_texts_or_its_own_override() {
     let catalog = catalog();
     let style = style();
     let domes: Vec<&sim_core::UnitArchetype> =
@@ -508,10 +512,16 @@ fn actions_every_structure_uses_the_building_dome_texts() {
         for state in catalog.publishable_actions(archetype).iter() {
             let prompt =
                 build_action_prompt(&catalog, &style, &archetype.slug, state).expect("prompt");
-            let expected = match state {
-                AnimState::Idle => &idle,
-                AnimState::Constructing => &constructing,
-                other => panic!("{} publishes {other:?}", archetype.slug),
+            let own = style
+                .actions
+                .overrides
+                .get(&archetype.slug)
+                .and_then(|states| states.get(&state));
+            let expected = match (own, state) {
+                (Some(text), _) => text,
+                (None, AnimState::Idle) => &idle,
+                (None, AnimState::Constructing) => &constructing,
+                (None, other) => panic!("{} publishes {other:?}", archetype.slug),
             };
             assert!(
                 prompt.text.contains(expected.as_str()),
@@ -533,7 +543,19 @@ fn actions_every_structure_uses_the_building_dome_texts() {
             .actions
             .text_for(&archetype.slug, &archetype.shape, AnimState::Idle)
             .expect("an Idle text");
-        assert_eq!(text.source, ActionSource::Kind(DrawingKind::BuildingDome));
+        let own_idle = style
+            .actions
+            .overrides
+            .get(&archetype.slug)
+            .is_some_and(|states| states.contains_key(&AnimState::Idle));
+        assert_eq!(
+            text.source,
+            if own_idle {
+                ActionSource::Override
+            } else {
+                ActionSource::Kind(DrawingKind::BuildingDome)
+            }
+        );
         assert_eq!(
             text.negative_terms,
             style.actions.building_dome.negative_terms.as_deref()
