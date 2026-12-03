@@ -68,9 +68,9 @@ pub use math::{SimAngle, SimScalar, SimVec2};
 pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
     AbilityLockView, AttackSnapshotView, CarrierView, CastStateView, CommandOptionView,
-    CommandSubject, HangarView, ModeStateView, OptionLock, OrderPathKind, OrderPathView,
-    PlayerView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SiteRefusal,
-    StructureQueueView, VisibleNodeView,
+    CommandSubject, CreepGenerationView, HangarView, ModeStateView, OptionLock, OrderPathKind,
+    OrderPathView, PlayerView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView,
+    SiteRefusal, StructureQueueView, VisibleNodeView,
 };
 pub use presentation::{
     AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,

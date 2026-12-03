@@ -31,11 +31,11 @@ use crate::{Entity, SimWorld};
 use sim_map::PlacementFailureReason;
 use sim_types::{
     AbilityEffectSpec, AbilityLockView, AttackSnapshotView, CarrierView, CastStateView,
-    CommandOptionView, CommandSubject, EntityId, HangarView, ModeStateView, OrderPathKind,
-    OrderPathView, PlacementFlag, PlayerId, PlayerStatusView, PlayerView, QueuedItem,
-    QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId, ShapeKind,
-    SimVec2, SiteRefusal, StructureQueueView, Tick, UnitOrder, UnitTypeId, VisibilityState,
-    VisibleNodeView,
+    CommandOptionView, CommandSubject, CreepGenerationView, EntityId, HangarView, ModeStateView,
+    OptionLock, OrderPathKind, OrderPathView, PlacementFlag, PlayerId, PlayerStatusView,
+    PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView,
+    ResourceNodeId, ShapeKind, SimVec2, SiteRefusal, StructureQueueView, Tick, UnitOrder,
+    UnitTypeId, VisibilityState, VisibleNodeView,
 };
 
 impl SimWorld {
@@ -69,6 +69,7 @@ impl SimWorld {
         out.completed_types.sort_unstable();
         out.completed_types.dedup();
         self.record_options(out);
+        self.record_creep_generation(viewer, out);
         // Entity-ID order, so the list is sorted (plan `2026-11-09-effect-visualization` D-5).
         out.revealed.extend(
             self.entities
@@ -102,6 +103,7 @@ impl SimWorld {
         );
         self.record_attack_snapshots(viewer, out);
         self.record_remembered_structures(viewer, out);
+        self.record_known_creep(viewer, out);
         for (node, index) in self.map.resources().iter().zip(0_u32..) {
             if vision.visibility_at(node.cell.0, node.cell.1) == VisibilityState::Visible {
                 out.visible_nodes.push(VisibleNodeView {
@@ -259,6 +261,34 @@ impl SimWorld {
         }
         if entity.is_completed {
             out.completed_types.push(entity.unit_type_id);
+        }
+    }
+
+    /// Fills `out.creep_generation` with `viewer`'s living, completed units outside any carrier
+    /// whose archetype has a creep generation switch, by entity ID (plan `2026-12-02-creep`
+    /// WP6): the switch and, when it may not be turned on, the first structure missing.
+    fn record_creep_generation(&self, viewer: PlayerId, out: &mut PlayerView) {
+        for entity in self.entities.values().filter(|entity| {
+            entity.owner == viewer
+                && entity.is_alive()
+                && entity.is_completed
+                && !entity.is_loaded_in_transport()
+        }) {
+            let Some(spec) = self
+                .catalog
+                .get(entity.unit_type_id)
+                .ok()
+                .and_then(|arch| arch.capabilities.creep_generation.as_ref())
+            else {
+                continue;
+            };
+            out.creep_generation.push(CreepGenerationView {
+                entity: entity.id,
+                on: entity.generating_creep,
+                lock: self
+                    .missing_generation_structure(viewer, spec)
+                    .map(OptionLock::MissingStructure),
+            });
         }
     }
 

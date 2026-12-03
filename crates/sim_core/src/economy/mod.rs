@@ -173,6 +173,9 @@ pub enum GameCommandError {
     /// `2026-12-01-death-spawns-and-hangar-commands` D-6).
     #[error(transparent)]
     Hangar(#[from] crate::hangar::HangarRejection),
+    /// A creep generation switch changed nothing; see the reason (plan `2026-12-02-creep` WP6).
+    #[error(transparent)]
+    CreepGeneration(#[from] crate::creep::CreepGenerationRejection),
     /// The transport lifecycle refused the operation.
     #[error(transparent)]
     Transport(#[from] TransportAdmissionError),
@@ -443,6 +446,9 @@ impl SimWorld {
             | UnitOrder::HangarCancelLast
             | UnitOrder::SetHangarAutoBuild { .. } => {
                 self.admit_hangar_command(player, recipients, &cmd.order)
+            }
+            UnitOrder::SetCreepGeneration { on } => {
+                self.admit_creep_generation(player, recipients, on)
             }
             _ => Err(GameCommandError::UnsupportedOrder),
         }
