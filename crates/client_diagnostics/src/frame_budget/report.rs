@@ -233,13 +233,17 @@ pub struct FrameBudgetReport {
     pub frames: Vec<FrameSample>,
 }
 
-/// What a run changed besides the scenario: the D-11 camera and the effect stress mode.
+/// What a run changed besides the scenario: the D-11 camera, the effect stress mode and the
+/// fog-of-war arm.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RunVariant {
     /// Whether the camera was HDR with bloom (`--hdr-bloom`).
     pub hdr_bloom: bool,
     /// What `--effect-stress` and `--capture` did; `None` when neither was given.
     pub effect_stress: Option<super::effect_stress::StressSummary>,
+    /// The `--fog-of-war` arm, `None` for the sandbox (and in reports written before it).
+    #[serde(default)]
+    pub fog_of_war: Option<super::FogOfWarRun>,
 }
 
 /// The report schema version this build writes and reads. Version 2 added the display path
@@ -527,6 +531,15 @@ fn variant_text(variant: &RunVariant) -> String {
             "shipped (no HDR, no bloom)"
         }
     );
+    text.push_str(match variant.fog_of_war {
+        None => "- Profile: sandbox (no fog of war)\n",
+        Some(super::FogOfWarRun::On) => {
+            "- Profile: the local player (`Player`), fog of war on the ground (`--fog-of-war on`)\n"
+        }
+        Some(super::FogOfWarRun::Off) => {
+            "- Profile: the local player (`Player`), the ground's fog term off (`--fog-of-war off`)\n"
+        }
+    });
     let Some(stress) = &variant.effect_stress else {
         return text;
     };
@@ -932,5 +945,23 @@ mod tests {
         let result = FrameBudgetReport::load(&path);
         assert!(matches!(result, Err(ReportError::Version(1))), "{result:?}");
         Ok(())
+    }
+
+    /// The summary names the run's profile: the sandbox, or the `--fog-of-war` arm (plan
+    /// `2026-12-02-fog-of-war-presentation` WP4).
+    #[test]
+    fn the_summary_names_the_profile_of_each_fog_of_war_arm() {
+        let sandbox = variant_text(&RunVariant::default());
+        assert!(sandbox.contains("Profile: sandbox"), "{sandbox}");
+        for (arm, flag) in [
+            (super::super::FogOfWarRun::On, "`--fog-of-war on`"),
+            (super::super::FogOfWarRun::Off, "`--fog-of-war off`"),
+        ] {
+            let text = variant_text(&RunVariant {
+                fog_of_war: Some(arm),
+                ..RunVariant::default()
+            });
+            assert!(text.contains("(`Player`)") && text.contains(flag), "{text}");
+        }
     }
 }
