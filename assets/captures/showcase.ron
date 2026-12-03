@@ -93,6 +93,18 @@
 // last death, `march` ends on combat at the viewer's base at tick 981, and `assault` (to about tick 1,381)
 // covers both worker deaths; no scene length changed. Scene ticks are in
 // docs/evidence/2026-11-18-structure-radius.md §5.
+// Retold for plan 2026-11-28-unified-crowd-horizon (Horizon ships, 8e541a4a): the lane fight is a
+// near tie, and since Horizon the viewer (player 0) wins it; the enemy's last unit dies at tick 707
+// (with `contact.pipeline: Solver` player 1 wins again; neither side stalls, so this is a movement
+// change, AGENTS.md section 8, B-285). `clash` is 420 frames (400 before) so that it covers that
+// death; `march` follows the viewer's first living pulse bot or rhino beetle (player 1's before) to
+// the enemy base and ends on combat there; `assault` shows the viewer's survivors at the enemy's
+// workers and hall. Timeline at main bb31d27b: first shot at tick 297; the viewer's survivors #7
+// and #8 reach (46, 52) by about tick 1,000; the first hit at the base is at tick 975, on a
+// welder_drone; the enemy's workers die at ticks 1,028 and 1,115; #7 dies at tick 1,060; the hall
+// still stands at tick 4,000. Render-checked on radv (fog plan WP4): `clash` runs from tick 299 to 721,
+// `march` from 722 and ends on combat at the enemy base at tick 980, and `assault` runs to tick 1,378;
+// scene ticks are in docs/evidence/2026-12-03-fog-of-war.md section 4.
 // Effects take added by plan 2026-11-09-effect-visualization WP14 (Amendment 31): a second battle
 // (scenarios/showcase_effects.ron), so the `battle` take's scenario and outcome are its own.
 // Player 0's siege line anchors and burrows where it spawns, in a row on the near side of its hall
@@ -172,7 +184,7 @@
                 (
                     name: "clash",
                     speed: Speed(1),
-                    length: Frames(400),
+                    length: Frames(420),
                     camera: FollowCombat(distance: 16.0, pitch_deg: 52.0),
                     overlay: Caption(
                         title: "Combat",
@@ -185,10 +197,10 @@
                     speed: Speed(4),
                     badge: Some("Fast-forward ×4"),
                     length: UntilCombat(min: 5, max: 200),
-                    camera: FollowUnit(player: 1, unit_types: ["pulse_bot", "rhino_beetle"], distance: 16.0, pitch_deg: 55.0),
+                    camera: FollowUnit(player: 0, unit_types: ["pulse_bot", "rhino_beetle"], distance: 16.0, pitch_deg: 55.0),
                     overlay: Caption(
                         title: "Pathfinding",
-                        body: "The enemy's survivors head for your base, each on its own route on a navigation mesh sized to its body; the fog hides them until your base sees them.",
+                        body: "Your survivors head for the enemy base, each on its own route on a navigation mesh sized to its body.",
                         subsystems: ["Movement and pathfinding"],
                     ),
                 ),
@@ -200,7 +212,7 @@
                     camera: FollowCombat(distance: 18.0, pitch_deg: 55.0),
                     overlay: Caption(
                         title: "Assault",
-                        body: "The attackers cut down your workers and lay siege to your hall.",
+                        body: "Your survivors cut down the enemy's workers and lay siege to its hall.",
                         subsystems: ["Combat"],
                     ),
                 ),

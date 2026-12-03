@@ -1281,6 +1281,371 @@ and large outputs under `~/scratch/convex-bevel/`. The verifier runs `cargo gate
 | `crates/gate/suites.ron` | new targets, if needed | 4a |
 | `DESIGN.md`, evidence, drawing plan, this plan, `docs/plans/README.md`, `docs/questions/` | records, Q0146 closed | 4c |
 
+## Amendment 4 (orchestrator, 2026-12-03): WP4b after its stop on S-2, the map's corners, the mesh's reach and the schema
+
+WP4b (branch `b250-wp4b`, head `befbcf26`, base `5ddfd66b`) built the clip in its latent form and stopped on stop
+rule S-2 (its evidence §12; its `## As built` note). The `enemy-press` harness world, seed 311, moves at tick 447 under
+`Solver` and at tick 500 under `Horizon`. Its first body comes within its radius of a `T_V` only at ticks 463 and 698.
+The cause the builder traced: the toe's ends `B` and `L` change the triangles that fan out from each bevel's corner
+`C`, and on a map with few vertices those fans reach across the whole map. TA*, Demyen's widths and the funnel's
+fallbacks read the triangulation, so requests whose channel crosses a fan change. In the contour corpus, 14 of 1,000
+requests change. One partial-knowledge route of the `locomotion.rs` property becomes a 58-point portal-midpoint
+fallback (B-267's class). The map-corner exit test is refused, as designed. The builder offered three options: (a)
+count triangulation-driven moves as explained; (b) keep the open maps' fans local; (c) exclude the map's own corners
+and border ends. This amendment chooses and restates WP4b. It is written against `main` at `7d773a3f` (schema 72).
+
+**Decision, in short.**
+1. The map's own corners and the abyss-band ends at the border **stay bevelled** (A3.10 stands). Excluding them would
+   be a deviation that needs the owner, not a reading of Q0146. Q0172 is filed with default "keep", and WP4b follows
+   that default (A4.1).
+2. Option (b) in its strong form, "the triangulation outside the bevelled cell is byte-identical", is impossible for
+   any conforming mesh (Lemma L-5). Its attainable form, **cavity locality**, is what WP4b already built. It becomes a
+   proved invariant with a guard test, T-BM3 (A4.2).
+3. Option (a) is adopted in a bounded, checkable form. A3.7 gains a class **(i-m) mesh-explained**: the first
+   difference is traced to a navigation answer whose triangles lie in T-BM3's changed set. Every changed route is
+   compared request by request. A clean route on `main` that becomes a fallback, a route-check refusal or no route on
+   WP4b is a regression and is never restated. The 58-point route is such a regression. It is fixed before WP4b
+   merges, not pinned (A4.3, A4.4).
+4. A3.9 item 2 is met: WP-W2 and WP-W3 are paused by Q0159 (a), and their successor, Horizon WP16 step 2, is not
+   built (A4.5).
+5. Schema **74** (creep WP6 holds 73). The section `convex-bevels` and every held-back clearance cap of D-4′ go in
+   (A4.6).
+
+### A4.1 Are the map's corners convex cliff corners in Q0146's sense?
+
+**What our mesher draws at the border.** `surface_class` returns `SurfaceClass::Void` (marching level −1) for a cell
+off the map, the same class as `TerrainKind::Abyss` (`crates/client/src/terrain/mesher.rs`). An edge whose low side is
+void, "the abyss or the map's border", is drawn as a cliff wall set back by `WALL_JITTER_AMPLITUDE` (module docs,
+**Setback**), and "unwalkable abyss drops fade into the void backdrop" (`terrain/mod.rs`). So every map is drawn as an
+island. Its edge is a cliff falling into the void, and a corner cell whose two outer neighbours are off the map is a
+lone-high corner of its dual cell. It draws the 45° half cut `[C, B, L]`, exactly as an abyss-side plateau corner
+does (A3.1). On `main` a body of radius 0.3125 standing in a map corner reaches `0.224` cells past the drawn toe, over
+the void backdrop: the void-side overhang that A3.2 already recorded. Both shipped maps have this:
+- `default_arena` has an abyss band (terrain `A`, rows 30 to 33, with a 4-wide bridge at columns 30 to 33) that reaches
+  both borders. Its 8 bevels are the 4 map corners and the 4 band ends at the border, as A3.2 counts. The handover
+  note "the arena has none" (no abyss) is corrected here.
+- `showcase_canyon` has 16 border bevels among its 110.
+- Every `GameMap::new` map, which means every harness and test map, has its 4 corner bevels.
+
+**What 5.0.14 does at the map's edge.**
+- The Galaxy Editor's playable area is a rectangle inside the full map, offset by a fixed buffer. Its "Playable Size"
+  is "the actual area of a map in which units can path" (s2editor-guides, *Creating a Map*,
+  <https://s2editor-guides.readthedocs.io/New_Tutorials/01_Introduction/005_Creating_a_Map/>). The buffer is
+  "unplayable area around the map" (*Map Properties*,
+  <https://s2editor-guides.readthedocs.io/New_Tutorials/01_Introduction/008_Map_Properties/>) [DOC].
+- The edge is a pathing bound, not a cliff. Nothing in the data bevels it: the bounds are rectangles, and CliffData
+  carries no pathing (§2 S1) [DATA, INF].
+- Units walk into its square corners, and the buffer's terrain is drawn darkened, not as a drop [COMM, **verify** in
+  the editor; no page found states it].
+
+So 5.0.14 has no convex cliff corner at the map's edge, and our game has one because it draws the edge as a cliff.
+
+**Reading.** Q0146 asks about "a small unit standing right in the corner … drawn hanging … over the cut". The map
+corner is exactly that, with the void below instead of low ground. The question's own count, "20 on default_arena",
+was all border instances: A3.2 shows every `default_arena` bevel lies at the border. The answer also accepted
+"updating `default_arena` golden replays as needed", which only border bevels can cause. Q0146 (b) therefore covers the
+map's corners.
+- **Option (c), excluding them from the simulation only**, would bring back the drawn overhang the owner removed. It
+  would break "simulation and drawn cliff edges agree everywhere". It is a deviation, not a faithful reading.
+- **The faithful alternative to the bevel** changes the drawing: square map corners, walked square, as in 5.0.14. That
+  is a change of look, and the answer said "the bevelled look stays". It is the owner's call.
+- **Filed:** [Q0172](../questions/open/0172-map-corner-bevels.md), not blocking, with default (a): keep the map's
+  corners bevelled in drawing and simulation. Its option (b) is square map corners, only where both legs are the
+  map's edge, since an abyss-band end is a real cliff corner. Its option (c), exclusion in the simulation only, is
+  listed as not recommended.
+- **WP4b follows the default.** If the owner answers (b), it becomes its own small package: the mesher stops cutting a
+  dual cell whose high corner's two outer neighbours are both off the map; `corners_of_block` gains the same
+  condition; T-BD keeps them equal; the goldens are re-recorded. It is not built into WP4b.
+- Excluding the map's corners would not have removed the stop anyway. The interior bevels (94 on the canyon) re-apex
+  their own fans too (A4.2), so A3.7 needs the class of A4.3 either way.
+
+### A4.2 Option (b): local fans. The strong form is impossible; the attainable form is cavity locality
+
+**Survey.**
+- The mesh is a constrained Delaunay triangulation (`navmesh/cdt.rs`): incremental insertion with Lawson flips (the
+  Bowyer–Watson cavity expressed as flips), constraint recovery by Sloan's edge flipping (S. W. Sloan, 1993), and a
+  final Lawson pass. On a lattice, cocircular point sets are common, so ties go by insertion order.
+- Inserting a point into a constrained Delaunay triangulation changes exactly its **cavity**: the triangles whose open
+  circumcircle contains the point and which the point can see past constraints (L. P. Chew, "Constrained Delaunay
+  triangulations", *Algorithmica* 4, 1989; Bowyer 1981 and Watson 1981 for the unconstrained cavity).
+- Inserting a constraint segment changes only the triangles the segment crosses, which are then re-triangulated on
+  each side.
+- Delaunay refinement with Steiner points bounds triangle size, so every insertion would be local (J. Ruppert, *J.
+  Algorithms* 18, 1995; J. R. Shewchuk, *Comput. Geom.* 22, 2002). Kallmann's local clearance triangulations refine
+  the mesh for the same reason: path answers depend on triangle shape (M. Kallmann, "Dynamic and robust local clearance
+  triangulations", *ACM ToG* 33(5), 2014).
+- TA* itself searches the triangle graph, and its answers depend on the triangulation (D. Demyen and M. Buro,
+  "Efficient triangulation-based pathfinding", AAAI 2006). StarCraft II's own mesh is a Delaunay triangulation (§2 S4),
+  so it shares this property [INF].
+
+**Lemma L-5 (no conforming mesh keeps the outside byte-identical).** Let `C` be a bevel's corner and `t` a triangle of
+`main`'s mesh with vertex `C` whose wedge at `C` meets `X`'s quadrant and which has a vertex strictly behind the toe.
+Then `t` is not a triangle of any mesh that walls the toe `B → L`. *Proof:* every ray from `C` into `X`'s quadrant
+meets the segment `B → L`, at most ½ from `C`. Take a ray from `C` towards `t`'s vertex behind the toe. Close to that
+ray inside the wedge, `t` contains points of `T_V` near `C` and points behind the toe, so the open segment `B → L`
+crosses the interior of `t`. A constrained edge cannot cross a triangle, so `t` must be split. ∎ The hypothesis fails
+only for a triangle lying wholly inside `T_V`, which needs footprint quarter points inside the bevel triangle; such a
+triangle is `Blocked` and small, and does not reach outside the cell.
+
+On an open map these triangles reach across the map: on the builder's 16 × 16 probe map (`~/scratch/b250/m58_*.txt`)
+the corner fans are the only triangles that differ, and on `default_arena` the corner `(0, 0)` holds 18, reaching to
+lattice point `(256, 0)`. Any conforming mesh, Steiner points
+or not, therefore changes triangles far outside the bevelled cell. Splitting them at the cell's boundary would leave
+T-junctions, which break the triangle adjacency TA* walks, or would need non-lattice Steiner points, which break the
+mesh's exact integer predicates.
+- Option (b)'s strong proof obligation cannot be met, and (b) is **rejected** in that form.
+- Steiner refinement of open ground would make every fan local, but it changes every mesh and every route on every
+  map. It is out of scope and recorded in A4.8.
+
+**The attainable form: Lemma L-6 (cavity locality).** WP4b inserts the toe ends after every other vertex, in
+row-major order, and then the toe constraints. Let `M` be `main`'s mesh and `M′` WP4b's. Let `R` be the set of
+triangles of `M` that lie in the cavity of some toe end (open circumcircle containing it, visible from it) or are
+crossed by some toe. Then every triangle of `M` not in `R` is a triangle of `M′`, with the same vertices and the same
+label. `M′` re-triangulates exactly the region covered by `R`.
+- *Proof sketch:* up to the last non-toe vertex, the insertion sequence is `main`'s, so the intermediate mesh equals
+  `M` before constraints. WP4b must **verify** that `main` inserts its constraints after all vertices too. If it
+  interleaves them, the lemma is restated with the toe ends inserted after `main`'s constraint pass.
+- Each toe-end insertion flips only its cavity (Chew). Each toe recovery flips only the triangles it crosses (Sloan).
+- The final Lawson pass flips only edges that are not locally Delaunay, and every edge outside the changed region was
+  locally Delaunay in `M`. Strict `incircle` does not flip a cocircular tie. ∎
+- Lemma L-6 is what the builder's 16 × 16 observation ("only the corner triangles differ") already shows. It is now a
+  stated invariant and has a guard (A4.4, T-BM3).
+- The `// PERFORMANCE RATIONALE:` block on `vertices` (`navmesh/mod.rs`) justifies an ordering for determinism and
+  locality, not for performance. It becomes an ordinary comment that cites L-6, since the charter reserves that tag
+  for performance (§2.3).
+
+### A4.3 A3.7 restated: what explains a move, and what a move may not do
+
+A3.7's census, prediction, latent proof and re-record stand, with these changes.
+
+**Classes.** A moved golden, sandbox or measured world is classified by its first differing tick:
+- **(i-g) geometry-explained:** A3.7's (i), unchanged. The probe lists a body within its radius of a `T_V` on `main`
+  at or before the first differing tick.
+- **(i-m) mesh-explained (new).** All three hold:
+  1. at the first differing tick, the first differing unit (lowest entity id) received a navigation answer that
+     differs between the trees: a path request, a re-plan, a route check, `nearest_reachable_point`, or a
+     `segment_is_passable` or `locate` call that reads the mesh;
+  2. that request's TA* channel, or the triangles it read, include on `main` a triangle of T-BM3's set `R` for that
+     map;
+  3. the route-quality rule below holds for that request.
+
+  The trace is recorded in the evidence: the request, both answers and the first triangle of `R` in the channel.
+- **(ii) broken** and **(iii) unexplained:** as A3.7. A move matching neither (i-g) nor (i-m) is (iii), which is stop
+  rule S-2′. A3.7's example of (iii), "a route that differs because the mesh's triangle indices shifted and a tie broke
+  another way", stays (iii) **unless** the shift is inside `R`.
+- A battle whose winner changes under (i-m) is restated as under (i): charter §8, the owner's rule of 2026-11-24. No
+  layout, seed or rule is chosen to keep a winner (owner, 2026-11-20).
+
+**Route-quality rule (per request, never net).** On every route corpus WP4b measures, each request whose answer
+differs is put in one of five buckets:
+- **(q1)** a clean funnel route on both trees;
+- **(q2)** clean on `main`, and on WP4b a portal-midpoint fallback, a route-check refusal or no route: a **regression**;
+- **(q3)** the reverse of (q2): an improvement, recorded;
+- **(q4)** a fallback on both trees;
+- **(q5)** the answer changes because a sample now lies in or within `r` of a `T_V`: the clip itself, as T-BW2's
+  unseated-sample rule.
+
+The corpora are:
+- the contour corpus of `contour_route_checksum`, 1,000 requests;
+- the `locomotion.rs` property `a_fresh_route_passes_the_route_check_under_its_own_knowledge`, 541 routes;
+- T-BW2's pairs;
+- `exact_fit_routes_agree_with_the_oracle`;
+- every route request the harness probe logs in a moved world.
+
+**(q2) must be empty**, request by request. That a corpus keeps the same number of fallbacks (the contour corpus has 9
+on both trees) does not excuse a request that moved from clean to fallback. A (q2) request is stop rule **S-10**. It is
+handled as in A4.4.
+
+**(q1) length changes.** Over its first 14 changed requests, the contour corpus shows clean routes whose length moves
+by about ±30 world units in both directions. For example, `(13.0, 11.5) → (34.0, 37.5)` at r 0.9375 goes from 44.44
+to 81.77, and `(25.0, 34.0) → (46.25, 21.0)` at r 0.8125 goes from 95.41 to 64.55 (`~/scratch/b250/routes_*.txt`).
+This is TA*'s channel choice changing between homotopy classes when triangle shapes change. B-149's fix left the
+choice sensitive to the triangulation, and the bevel only perturbs the triangulation.
+- For each such request, WP4b checks whether the shorter of the two routes passes `segment_is_passable` leg by leg on
+  **both** meshes and stays clear of every `T_V`.
+- If it does, the longer answer was available-but-missed. WP4b registers a **new bug row**, "TA*'s channel choice
+  misses a channel up to N world units shorter when triangle shapes change far from the route", with the requests and
+  both lengths. Its number is the next free at merge, marked provisional.
+- (q1) changes are then recorded and do not stop WP4b. They are neither better nor worse movement from the bevel: they
+  are a pre-existing search defect, measured in both directions. Gating B-250 on TA*'s optimality would make this
+  package fix a different bug.
+- The sum of (q1) length changes per corpus is reported, not gated. A gate on a corpus total would be fitting to the
+  corpus.
+- The oracle-backed corpus (`exact_fit_routes_agree_with_the_oracle`) keeps its existing bound (worst ratio ≤
+  `main`'s 1.0443), and that is a gate.
+
+**Stop rules.**
+- **S-2′** replaces S-2: a golden, the sandbox or a measured world moves and its first difference is neither (i-g)
+  nor (i-m), or T-BM3 fails on any map.
+- **S-10** is new: a (q2) request on any corpus.
+- S-1 and S-3 to S-9 stand.
+
+### A4.4 The 58-point fallback: fixed before WP4b merges; and the other reds
+
+**Request.** Start `(41.388, 11.598)`, goal `(35.472, 41.428)`, r `0.7327`, on the property's 48 × 48 map with twelve
+5.0.14 contours and half its cells known. On `main` it is an 11-point funnel route that the route check accepts. On
+WP4b it is a 58-point portal-midpoint fallback that the route check refuses (`~/scratch/b250/dbgroute_*.txt`). Neither
+endpoint is near a corner, so the change is (i-m)-explainable, and it is bucket (q2).
+
+**It must be fixed. It is not pinned as B-267.**
+- B-267's four pinned cases exist on `main` without bevels, and that pin records a defect that is already there.
+  Pinning a fifth would record a regression this package introduces, which the route-quality rule forbids.
+- The cause is a funnel or route-check defect that the new triangle shapes expose. It is B-267's class by its
+  symptom. Whether it is B-267's **cause** is what the trace decides.
+
+**WP4b resume step R3 (diagnosis, before any other new work).** Trace the request on both trees: TA*'s channel, the
+funnel stage that gives up (fitted retry, zero-room retry of B-141's D-2, or refinement), and the obstacle vertices it
+read. Two outcomes:
+- **(R3-a) The cause is WP4b's own code.** Examples: the toe ends `B` and `L` entered as obstacle corners where funnel
+  WP6's free-vertex rule should not keep their circle; a bevel corner treated as 90° instead of 135°; a `Blocked`
+  label wrong in the fan. WP4b fixes it on its branch. A constructed red-first test pins the mechanism, not this
+  request, and the property goes green with its four B-267 pins unchanged.
+- **(R3-b) The cause is pre-existing.** The funnel or route check fails on this channel shape whatever made it.
+  - *Shown by:* a constructed mesh without bevels that reproduces the failure on `main`. A different structure layout
+    is acceptable; perturbing the request is not.
+  - WP4b **stops and reports**. The orchestrator files the cause under B-267, or under a new row if the cause
+    differs, and has it fixed as its own package. That is a short note if it is single-cause with an obvious test,
+    otherwise a plan (charter §6).
+  - WP4b rebases on that fix, and its merge waits for it. WP4b's other resume steps (R4 to R7) may run in the
+    meantime, on the branch.
+
+**The other reds.**
+- **`production::exits::tests::an_exit_cell_at_the_map_corner_admits_the_terrain_disc`.** The refusal is correct: the
+  corner cell's centre is `0.354` behind its bevel, less than the test's terrain radius 0.5 (D-6′).
+  - The test's subject, inherited from the inner-radius plan, is that the terrain disc and not the collision ring
+    decides the map's bounds. It moves to an edge cell that is not a corner: the rally at the middle of the left edge,
+    `(0, 16)` on its 32 × 32 map.
+  - It gains a second assertion: for that rally at the corner, the corner cell is refused for r 0.5 and the next
+    candidate is taken.
+  - Its name and doc state the bevel, with a reason line (A3.13 item 1). This is a test edit in `production/`, not a
+    movement file, so S-8 is not touched.
+- **`horizon_wp21_tests::{solver_is_unaffected_by_wp21, the_extension_speed_up_is_bit_identical}` and
+  `horizon_wp23_tests::solver_is_unaffected_by_wp23`** pin `enemy-press` seed 311 checksums. Once the world is
+  classified (i-m), and (ii)'s checks pass for its first affected units, they are re-pinned with the reason "plan
+  `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels re-apex the corner fans (Lemma L-6);
+  first difference tick 447 (`Solver`) / 500 (`Horizon`), request <…>, triangle <…> of `R`".
+  - Each test still compares the two pipelines or the two code paths it exists to compare, on the same tree.
+
+**Accepted deviations of §12.2** (they follow from A3.6's guards, not from the results):
+1. The endpoint test refuses the **open** `T_V`. Points on a bevel's legs stay legal, because T-BT1's guard counts
+   them legal on `main`, and bodies are kept `r` away by D-6′ either way.
+2. Map validation reports a node's toe crossing through `validate_resource_footprints` (`ResourceFootprintInvalid` /
+   `DiagonalCliff`), since check 23 has no node shapes.
+
+### A4.5 A3.9 item 2 for WP-W2 and WP-W3
+
+A3.9 item 2 asks that WP-W2 and WP-W3 be "merged or stopped". Its stated reason is that WP4b's census and
+classification should run against the movement that ships, and should not shift those packages' baselines while they
+are being accepted.
+- WP-W2 stopped on G-5 (movement plan Amendment 9).
+- WP-W2 and WP-W3 were then paused by Q0159 (a) (closed): Horizon ships and their route mechanisms move to Horizon
+  Amendment 7 WP16.
+- WP16 step 1 (D-A3) is on `main` (`f5cc04fd`). WP16 step 2 (the held-leg rule) is **not built**, per the
+  orchestrator. Its diagnosis is the movement plan's Amendment 9, and no package is scheduled.
+
+Neither package, nor its successor, is measuring or re-recording, and WP-W3's schema step will not come. So the item
+is **met**: "paused, with the mechanisms moved to another plan" reads as "stopped" here. What carries over is the stall
+rule's hand-off (A3.9 item 3): WP4b's census list of moved measured worlds is handed to whichever package later builds
+WP16 step 2, or any other successor of WP-W2 or WP-W3, to re-baseline on the merged tree before that package's
+acceptance runs. The builder's reading in evidence §12.1 is confirmed.
+
+### A4.6 The checksum step: schema 74 and the held-back caps
+
+- **Schema 74**, provisional. `main` is at 72 and creep WP6 (branch `creep-wp6`) holds 73. If `main` passes 73 before
+  WP4b merges, WP4b takes the next free number and repeats A3.7 step 2. If WP4b is ready before creep WP6, the
+  orchestrator decides the merge order and renumbers whichever lands second. Schema numbers on `main` only rise.
+- **What goes in, from `~/scratch/b250/caps/`.** The files are taken as diffs against `befbcf26` and re-applied after
+  the base merge, not copied over files that `main` has changed.
+  1. `pathfinding_with_caps.rs` → `crates/sim_map/src/pathfinding.rs`, the whole of D-4′:
+     - `ClearanceWorkspace::caps`;
+     - `cap_bevel_rays`, called after every terrain mark, with its `// PERFORMANCE RATIONALE:`;
+     - `write_cell_clearance`'s `min(16·best, cap)`;
+     - the module docs' Lemma L-3 paragraph.
+
+     Every cap goes in. None is partial or held back, because they are read only by the checksum (D-4′).
+  2. `clearance_field_tests_full.rs` → `crates/sim_map/tests/clearance_field_tests.rs`: T-BC1 loses its
+     `#[ignore = "B-250: WP4b step 4 …"]` and runs on the bevel fixture, `showcase_canyon` and `default_arena`.
+  3. `pathfinding_properties_full.rs` → `crates/sim_map/tests/pathfinding_properties.rs`: the brute-force clearance
+     oracle gains the four map-corner toes (`corner_toes`, `toe_distance_eighths`), and the property's corner cells
+     require 2 eighths.
+  4. `apply_checksum.py <tree> 74`. It adds:
+     - `encode_convex_bevels` and the `"convex-bevels"` section after `"diagonal-cuts"`;
+     - the `CHECKSUM_SCHEMA_VERSION` doc and value;
+     - the header bytes and `the_schema_is_74` in `checksum/encoding.rs`.
+
+     The script asserts that each anchor occurs once. If `main`'s text has moved, the edit is made by hand to the same
+     effect.
+- **Then A3.7 step 2:** the four builds re-record both goldens and the sandbox under step 2's header, at schema 72 →
+  74. The step-1 sentence ("No behaviour did: in the latent form at schema 72, both fixtures reproduce as recorded …")
+  is true for the goldens and the sandbox, which did not move. Step 1 must still be completed on all four builds
+  (A4.7 R2): only native release was run.
+
+### A4.7 WP4b resumed: the steps, in order
+
+On branch `b250-wp4b`, worktree `~/scratch/b250-wt`, `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/b250-wt`,
+large outputs under `~/scratch/b250/`.
+- **R0. Base.** Merge `origin/main` (`7d773a3f` or later) into `b250-wp4b`. Check the conflicts first, and do not
+  chain a gate after the merge. Confirm `main`'s schema is still 72. Re-make the T-BW2 and T-BT1 records on the new
+  base in their own commit, if they differ.
+- **R1. Records and comment.**
+  - The `vertices` comment becomes an ordinary comment citing L-6 (A4.2).
+  - Verify L-6's premise about `main`'s order of constraints and vertices, and restate the lemma in the module docs'
+    Invariants.
+- **R2. T-BM3 `the_bevels_change_only_their_cavities_<map>`** (`convex_bevel_tests.rs`, guard). It covers the bevel
+  fixture, both shipped maps, a 48 × 48 `GameMap::new` map and the property's 48 × 48 contour map.
+  - A record mode (`SPACE_SCUFFLE_RECORD_BEVEL=1`, never the default) writes `main`'s triangles from the base commit
+    to `crates/sim_map/tests/fixtures/convex_bevel_cavities.ron`: the vertex triples, sorted, with labels.
+  - The test computes `R` on the recorded `M` from first principles: `incircle` against each toe end, the visibility
+    rule, and the crossing test against each toe. It asserts L-6: `M \ R ⊆ M′`, and `M′ \ M` covers exactly the union
+    of `R`'s area.
+  - It prints `|R|` per map for the evidence. It also serves A4.3's (i-m) traces, since `R`'s triangles are what the
+    traces look up.
+  - Then complete A3.7 step 1's latent proof on all four builds: native debug and release, `wasm32-wasip1` debug and
+    release (8 of 8, plus the sandbox on four).
+- **R3. The 58-point fallback** (A4.4). The outcome (R3-a) fixes it on the branch. The outcome (R3-b) stops and
+  reports, and the steps below continue on the branch while the fix is made elsewhere.
+- **R4. Route corpora** (A4.3), request by request, with the five buckets:
+  - (q2) must be empty apart from R3's request, which is handled there;
+  - (q1) length changes are checked and get the bug row if confirmed;
+  - the oracle gate holds;
+  - the exit-test edit (A4.4).
+- **R5. The checksum step** (A4.6), its own commit: schema 74, the section, every cap, re-record, four builds.
+- **R6. Census and classification** (A3.7 as restated):
+  - every measured set of A3.7, with `enemy-press` 311 among the first classified;
+  - the horizon pins re-pinned only after their world is classified (i-m) and passes (ii);
+  - throughput and mesh build to A3.8's bars. B5′ now includes `cap_bevel_rays`.
+- **R7. WP4c** as A3.12, plus:
+  - the new TA* bug row (if R4 confirms it);
+  - this amendment's As-built line;
+  - B-250's row: "WP4b lands after funnel WP6; A3.9 item 2 met (Amendment 4 A4.5)".
+
+  Q0146 closes as A3.12 says. Q0172 stays open until it is answered and is not a merge condition.
+
+Stop rules for the resumed package: A4.3's S-2′ and S-10, and S-1 and S-3 to S-9 of A3.11.
+
+### A4.8 Decisions and out of scope (recorded)
+
+- **The map's corners stay bevelled.** Q0172 asks the owner whether he prefers square map corners. The default is
+  followed, and an answer of (b) is its own package (A4.1).
+- **Steiner refinement of open ground** (Ruppert or Chew style), which would make every corner fan local and steady
+  TA*'s channel choice on open maps, is out of scope. It changes every mesh and every route on every map, and it is a
+  candidate fix for the new TA* row, not for B-250.
+- **TA*'s channel-choice sensitivity** (A4.3 (q1)) is registered, not fixed here.
+- **B-267's four pinned cases** are untouched. The fifth case is a regression of this package and is fixed (R3-a) or
+  becomes a prerequisite (R3-b). It is never pinned.
+
+### A4.9 Acceptance (WP4b) restated
+
+A3.13 stands with these changes:
+- **Item 3:** the latent proof on four builds (8 of 8 plus the sandbox), then schema 74 with the section and every cap
+  of D-4′, re-recorded on four builds.
+- **Item 4:** every moved world is (i-g) or (i-m), with nothing in (ii) or (iii).
+- **New item 8:** T-BM3 green on every map it covers.
+- **New item 9:** the route-quality rule. (q2) is empty on every corpus, R3's request included, with the property
+  green and its B-267 pins unchanged. The oracle gate holds, and (q1) is reported, with the new bug row if R4
+  confirms it.
+- **New item 10:** the exit test and the horizon pins edited with reason lines, as A4.4 says.
+
 ## As built (WP0 to WP3)
 
 Built on branches `diagonal-walk` (WP0, WP1), `diagonal-walk-wp2` and `closing-wp` (WP3). Figures are in the evidence

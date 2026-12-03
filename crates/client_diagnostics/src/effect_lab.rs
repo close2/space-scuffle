@@ -284,9 +284,9 @@ impl Look {
             }
             Self::Fog => {
                 "shipped camera; the line's first search points and the attacker behind them lie in \
-                 the viewer's fog (`--fog-seen-from`), the fogged ground darkened to a quarter with a \
-                 hard edge as the battle terrain draws it, and only the seen points admitted (plan \
-                 Amendment 2, R6)"
+                 the viewer's fog (`--fog-seen-from`), the fogged ground under the lab's veil \
+                 (darkened to a quarter with a hard edge; the battle's fog of war is softer and \
+                 desaturated), and only the seen points admitted (plan Amendment 2, R6)"
             }
             Self::Repeat => {
                 "shipped camera; the effect spawned on the same spot several times as an \
