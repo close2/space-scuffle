@@ -29,7 +29,7 @@ use sim_core::movement::MovementLayer;
 use sim_core::SimWorld;
 use sim_types::{
     AttackOrigin, EntityId, FollowKind, PlayerId, RallyTarget, ResourceNodeId, SimScalar, SimVec2,
-    UnitOrder,
+    Tick, UnitOrder,
 };
 
 use super::order_marker::OrderMarkerKind;
@@ -132,10 +132,11 @@ impl SmartPlan {
 /// | Target | Rows, in order (the first the member takes wins) |
 /// |---|---|
 /// | Enemy unit `e` | `AttackTarget { e, Explicit }`; else `Follow { e, Move }` when `e` is mobile; else `Move` to the ground below it |
-/// | Friendly foundation `f` | `Construct { f }`; else `Move` to the ground |
+/// | Friendly foundation `f` (an extractor only while no builder works at it) | `Construct { f }`; else `Move` to the ground |
 /// | Friendly completed carrier `c` | `Load { c }`; else `Follow { c, Move }`; nothing for `c` itself |
 /// | Friendly completed dropoff | `ReturnCargo` (a member holding cargo); else `Move` to the ground |
 /// | Friendly completed extractor on node `n` | `Harvest { n }`; else `Move` to the ground |
+/// | Friendly unfinished extractor on node `n` that a builder worked at on the latest tick | `Harvest { n }` (the worker waits beside it and gathers when it completes); else `Move` to the ground |
 /// | Friendly mobile ground unit `u` | `LoadUnit { u }` (a carrier member); else `Follow { u, Move }`; nothing for `u` itself |
 /// | Friendly mobile air unit `u` | `Follow { u, Move }`; nothing for `u` itself |
 /// | Any other friendly structure | `Move` to the ground |
@@ -285,15 +286,19 @@ fn friendly_rows(world: &SimWorld, friend: EntityId, ground: Vec3) -> Vec<UnitOr
     let completed = entity.is_completed;
     let mobile = !archetype.is_immobile_by_default();
     let walker = MovementLayer::from_mover(archetype.mover_type) == MovementLayer::Ground;
+    let extractor = archetype.capabilities.is_gas_extractor;
+    // An unfinished extractor a builder works at offers the wait for its gas instead of more
+    // hands (plan `2026-12-03-worker-to-unfinished-extractor` D-6); a paused one is resumed.
+    let worked = entity
+        .construction
+        .is_some_and(|record| record.is_worked_on(Tick(world.current_tick)));
     [
-        entity
-            .construction
-            .is_some()
+        (entity.construction.is_some() && !(extractor && worked))
             .then_some(UnitOrder::Construct { foundation: friend }),
         (completed && archetype.capabilities.transport_capacity > 0)
             .then_some(UnitOrder::Load { carrier: friend }),
         (completed && archetype.is_resource_dropoff).then_some(UnitOrder::ReturnCargo),
-        (completed && archetype.capabilities.is_gas_extractor)
+        (extractor && (completed || worked))
             .then(|| node_under(world, friend))
             .flatten()
             .map(|target| UnitOrder::Harvest { target }),
@@ -853,7 +858,52 @@ mod tests {
                 },
                 vec![unit]
             )],
-            "an unfinished extractor gives no gas"
+            "a paused unfinished extractor is resumed"
+        );
+        Ok(())
+    }
+
+    /// Plan `2026-12-03-worker-to-unfinished-extractor` P-12 (D-6): on one's own unfinished
+    /// extractor that a builder worked at on the latest tick, a worker takes `Harvest` (it waits
+    /// for the gas) and a soldier the ground `Move`; once the work pauses, `Construct` again.
+    #[test]
+    fn a_worked_unfinished_extractor_is_waited_at() -> TestResult {
+        let mut world = flat_world()?;
+        let unit = worker(&mut world, 0)?;
+        let other = soldier(&mut world, 1)?;
+        let extractor = structure_where(&mut world, unit, EXTRACTOR_CORNER, |a| {
+            a.capabilities.is_gas_extractor
+        })?;
+        unfinish(&mut world, extractor)?;
+        let target = PointerTarget::Friendly(extractor, POINT);
+        let gas = ResourceNodeId(0);
+        let latest = Tick(world.current_tick);
+        let record = world
+            .entities
+            .get_mut(&extractor)
+            .ok_or("extractor absent")?
+            .construction
+            .as_mut()
+            .ok_or("unfinished")?;
+        record.last_worked_tick = Some(latest);
+        assert_eq!(
+            plan_on(&world, &[unit, other], target),
+            [
+                (UnitOrder::Harvest { target: gas }, vec![unit]),
+                (ground_move(), vec![other]),
+            ],
+            "a worked extractor is waited at"
+        );
+        world.current_tick += 1;
+        assert_eq!(
+            plan_on(&world, &[unit], target),
+            [(
+                UnitOrder::Construct {
+                    foundation: extractor
+                },
+                vec![unit]
+            )],
+            "no work on the latest tick: paused, so resumed"
         );
         Ok(())
     }
