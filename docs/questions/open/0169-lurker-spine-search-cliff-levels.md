@@ -41,3 +41,9 @@ ordinary ground.
 ## Answer
 
 (a) "Not over the void" — agreed. A spine point hits on walkable terrain of any of our levels (0..=3) and does nothing (and does not render) over `Abyss` or off-map, preserving StarCraft II's `CliffLevelGE1` intent without breaking flat level-0 maps.
+
+**Owner note (local SC2 wiki mirror, 2026-12-03):** A local read-only StarCraft II wiki mirror is now available on this machine at `~/scratch/sc2-wiki/` for checking engine/editor/unit mechanics that are not stated explicitly in the 5.0.14 XML game data:
+- `~/scratch/sc2-wiki/sc2mapster/` (916 pages, `INDEX.tsv`) — SC2Mapster Wiki (editor, data fields, validators, effects, behaviors, terrain)
+- `~/scratch/sc2-wiki/starcraft-fandom/` (455 pages, `INDEX.tsv`) — StarCraft Wiki (SC2 Terran/Protoss/Zerg units, buildings, attributes, gameplay)
+- Refresh/extend via `~/scratch/sc2-wiki/mirror_sc2_wiki.py` (MediaWiki API; Liquipedia is currently gated by Cloudflare Turnstile 429 on this IP).
+Use it as a secondary reference alongside SC2 5.0.14 game data (which remains authoritative where it speaks); content is CC-BY-SA-3.0 local reference only — never copy wiki text into shipped game files.
