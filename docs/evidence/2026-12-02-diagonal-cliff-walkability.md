@@ -481,3 +481,37 @@ the example of an unexplained move, so an amendment; (b) keep the open map's fan
 corners' neighbours or other Steiner-free vertices so the corner region is triangulated locally (would need its own
 proof that it removes the reach); (c) bevel only ground-side and void-side plateau corners but not the map's own
 corners and border ends (the owner's answer and A3.10 include them).
+
+## 13. Amendment 4, WP4b resumed: R0 to R3, and the stop on R3-b
+
+Branch `b250-wp4b` with `b250-amend4` (`0f1d6175`) merged; `main` `7d773a3f` (schema 72) is its base. Scratch:
+`~/scratch/b250/` (the base worktree `~/scratch/b250-base`).
+
+- **R0.** The T-BW2 and T-BT1 records re-made on `7d773a3f` are byte-identical to the committed ones.
+- **R1.** `NavMesh::build` inserts every vertex before any constraint, on `main` as on the branch, so Lemma L-6's
+  premise holds. The module Invariants state L-6, and the comment on `vertices` cites it (no performance tag).
+- **R2.** T-BM3 `the_bevels_change_only_their_cavities` (guard; `main`'s meshes recorded on `7d773a3f` in
+  `fixtures/convex_bevel_cavities.ron`): green on every map. `|R|` per map: bevel fixture 135 of 158 triangles (354
+  after), `showcase_canyon` 280 of 502 (914 after), `default_arena` 12 of 14 (34 after), 48 × 48 open map 2 of 2
+  (10 after), the route-check property's contour map 49 of 518 (526 after). The latent proof on four builds was
+  started (`~/scratch/b250/scripts/proof.sh latent 11661fca`, status in `~/scratch/b250/proof-latent/status`).
+- **R3. The 58-point fallback: (R3-b), pre-existing.** Request: start raw `(177760017545, 49812353398)`, goal raw
+  `(152348992770, 177930191072)`, radius raw `3147011907` (0.7327), on the property's map with its knowledge mask.
+  Traced with scratch prints in `search::route` on both trees (`~/scratch/b250/r3_main.txt`, `r3_wt.txt`):
+  - On both trees TA*'s first channel and its pinned, fitted and zero-room pulls are illegal (the same zigzag through
+    (37.8, 25.8)); the start is wedged on both (its first leg fails `segment_is_passable` on both meshes).
+  - On `main` the legal-only TA* (plan `2026-11-20-tastar-budget` D-3) finds an 11-point route of 32.99; on the
+    branch it finds none, and the portal midpoints of the first channel are returned. The branch's first channel
+    starts in the re-apexed fan of the map corner `(48, 0)` (portal `(164, 49)–(192, 2)`, `(192, 2)` a toe end).
+  - **The legal-only search's visit cap decides it.** With `NAV_TA_STAR_TRIANGLE_VISITS` raised from 4 to 64 on the
+    branch, the legal-only search finds a legal 25-point route of 51.77. Every leg of `main`'s route after its wedged
+    start passes the segment predicate on the branch's mesh, so a legal channel exists that the capped search drops.
+  - **Reproduced on `main` without bevels:** `main` at `7d773a3f`, the same map and request, plus one known 1 × 1
+    structure in the map's corner cell `(47, 0)` with the outline `(2, 0), (0, −2), (2, −2)` (quarter cells from the
+    cell's centre; it occupies exactly the bevel's triangle, 6.6 cells from the request's nearest point): the request
+    is a 57-point portal-midpoint fallback. With all four corners so occupied: 58 points, as on the branch. With the
+    cap at 64, the one-corner layout gives the same legal 51.77 route; at caps 8 and 16 it still falls back.
+  - So the cause is pre-existing: the legal-only retry (and TA* generally) keeps only the first four nodes per
+    (triangle, entry edge) state, and with near-equal bounds which four survive depends on the triangulation (B-149's
+    mechanism, named there for the anytime budget and the visit cap). The bevel only changes the triangulation, as a
+    structure in the same place does. Per A4.4 WP4b stops and reports; the fix is its own package.
