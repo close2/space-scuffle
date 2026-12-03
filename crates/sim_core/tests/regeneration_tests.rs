@@ -171,7 +171,7 @@ fn regenerating_structures(world: &SimWorld) -> Vec<UnitTypeId> {
 
 /// A flat 64 by 64 world in which `ME` can lay `structure` at [`SITE`]: a builder of its
 /// faction, its prerequisite structures completed, money, a gas node under the site if the
-/// structure is an extractor, and its creep requirement lifted.
+/// structure is an extractor, and its creep requirement and off-creep damage lifted.
 fn foundation_world(structure: UnitTypeId) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
     let shipped = sim_fixtures::world(flat_map(Vec::new())?, 7);
     let arch = shipped.catalog.get(structure)?.clone();
@@ -195,9 +195,11 @@ fn foundation_world(structure: UnitTypeId) -> Result<(SimWorld, EntityId), Box<d
         Vec::new()
     };
     let mut world = sim_fixtures::world(flat_map(nodes)?, 7);
-    // These worlds have no creep: the structure's creep rules (plan `2026-12-02-creep` D-6) are
-    // another rule's business and are lifted.
-    world.catalog.get_mut(structure)?.placement_requires = sim_types::PlacementFlags::empty();
+    // These worlds have no creep: the structure's creep rules (plan `2026-12-02-creep` D-6,
+    // D-9) are another rule's business and are lifted.
+    let lifted = world.catalog.get_mut(structure)?;
+    lifted.placement_requires = sim_types::PlacementFlags::empty();
+    lifted.capabilities.off_creep_damage = None;
     for (slot, required) in (0_u32..).zip(&arch.requires_structures) {
         let id = world
             .catalog

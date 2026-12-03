@@ -1881,6 +1881,7 @@
             // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:8889, Footprint:2146): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:8886; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
             mineral_cost: 200,
@@ -1935,6 +1936,7 @@
             // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:8447, Footprint:2146): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:8444; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
             mineral_cost: 75,
@@ -1990,6 +1992,7 @@
             // 5.0.14 PlacementFootprint Footprint2x2Creep2 (liberty:8618): its Check refuses Fogged (Footprint:1217).
             placement_excludes: [Fogged],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.125 = max(Radius 0.875, liberty UnitData:8615; Footprint2x2ZergSpineCrawler Shape 1.1181, Footprint:5369).
             radius: 1.125,
             mineral_cost: 100,
@@ -2082,6 +2085,7 @@
             // 5.0.14 PlacementFootprint Footprint2x2Creep2 (liberty:8752): its Check refuses Fogged (Footprint:1217).
             placement_excludes: [Fogged],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 0.875 = max(Radius 0.875, liberty UnitData:8749; Footprint2x2Contour2 Shape 0.559, Footprint:162).
             radius: 0.875,
             mineral_cost: 75,
@@ -2155,6 +2159,7 @@
             // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:11768, Footprint:2146): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:11765; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
             mineral_cost: 150,
@@ -2209,6 +2214,7 @@
             // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:9969, Footprint:2146): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:9966; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
             mineral_cost: 100,
@@ -2263,6 +2269,7 @@
             // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:8952, Footprint:2146): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:8949; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
             mineral_cost: 100,
@@ -2317,6 +2324,7 @@
             // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:679, Footprint:2146): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:676; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
             mineral_cost: 150,
@@ -2372,6 +2380,7 @@
             // 5.0.14 PlacementFootprint Footprint2x2Creep (liberty:9014, Footprint:1199): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.125 = max(Radius 1.0, liberty UnitData:9011; Footprint2x2CreepContour Shape 1.1181, Footprint:2073).
             radius: 1.125,
             mineral_cost: 200,
@@ -2430,6 +2439,7 @@
             // 5.0.14 PlacementFootprint Footprint2x2Creep (liberty:9085, Footprint:1199): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.125 = max(Radius 1.0, liberty UnitData:9082; Footprint2x2IgnoreCreepContour Shape 1.1181, Footprint:1238).
             radius: 1.125,
             mineral_cost: 100,
@@ -2484,6 +2494,7 @@
             // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:2080, Footprint:2146): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:2077; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
             mineral_cost: 100,
@@ -2538,6 +2549,7 @@
             // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:9902, Footprint:2146): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:9899; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
             mineral_cost: 150,
@@ -2589,6 +2601,7 @@
             // 5.0.14 PlacementFootprint Footprint3x3Creep (liberty:9218, Footprint:2146): no modelled flag beyond the shared defaults.
             placement_excludes: [],
             placement_requires: [Creep],
+            off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:9215; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
             mineral_cost: 150,
