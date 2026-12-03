@@ -5,8 +5,9 @@
 //! a load error naming the file and field at fault, and a renamed source is a data-only change
 //! (charter §3.3, C6).
 //!
-//! WP1 is latent: no shipped archetype names a source, requires a flag, or sets a creep speed or
-//! off-creep damage yet, which the census test pins so a later package's data change is visible.
+//! Creep is latent: no shipped archetype names a source, or sets a creep speed or off-creep
+//! damage yet, which the census test pins so a later package's data change is visible. The
+//! placement flags of WP3 are pinned by `creep_placement_tests.rs`.
 
 use sim_core::catalog::{CatalogLoadError, CreepMask, RuntimeCatalogs};
 use sim_core::SimCoreError;
@@ -240,20 +241,15 @@ fn shipped_masks_are_point_symmetric_about_their_centre() -> TestResult {
     Ok(())
 }
 
-/// WP1 is latent (plan §8): no shipped archetype names a creep source or generation switch,
-/// requires a placement flag, takes off-creep damage or moves faster on creep.
+/// Creep stays latent (plan §8): no shipped archetype names a creep source or generation
+/// switch, takes off-creep damage or moves faster on creep yet. WP3's placement data is pinned
+/// by `creep_placement_tests.rs`; a required flag is only ever `Creep`.
 #[test]
 fn no_shipped_archetype_uses_creep_yet() -> TestResult {
     let catalogs = shipped()?;
     for arch in catalogs.units.archetypes() {
-        assert_eq!(
-            arch.placement_requires,
-            PlacementFlags::empty(),
-            "{}",
-            arch.slug
-        );
         assert!(
-            !arch.placement_excludes.has(sim_types::PlacementFlag::Creep),
+            PlacementFlags::CREEP.contains(arch.placement_requires),
             "{}",
             arch.slug
         );
