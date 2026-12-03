@@ -6,7 +6,8 @@
 //! the row's `return_delay_ticks` before it walks back, and a row without a delay sends it back at
 //! once; the node is drawn down at the take, before the wait, and a field emptied by the take
 //! leaves the map then; a new order during the wait starts when the wait would have ended and the
-//! cargo stays (plan `2026-11-23-harvest-occupancy` D-5, B-160), while a queued one changes nothing;
+//! cargo stays (plan `2026-11-23-harvest-occupancy` D-5, B-160), while a queued one changes nothing
+//! until the delivery, where it runs (plan `2026-12-03-harvest-yields-to-queued-orders` D-1);
 //! a trip is its two walking legs plus the row's two times; and a near geyser of the showcase
 //! earns the game's rate (§6.2).
 //!
@@ -385,7 +386,9 @@ fn a_new_order_during_the_wait_starts_after_it() -> TestResult {
 }
 
 /// D-5: a queued (Shift) `Move` given during the wait lands behind the `Harvest` order and changes
-/// nothing else: the worker follows its uninterrupted twin to the tick.
+/// nothing else until the delivery: the worker follows its uninterrupted twin to the tick through
+/// the tick it delivers, and its `Move` is then its only order (restated by plan
+/// `2026-12-03-harvest-yields-to-queued-orders` §7, D-1: the harvest yields at the delivery).
 #[test]
 fn a_queued_order_during_the_wait_is_unchanged() -> TestResult {
     let (mut twin, _) = waiting_world()?;
@@ -430,8 +433,24 @@ fn a_queued_order_during_the_wait_is_unchanged() -> TestResult {
         );
         step(&mut world, Vec::new());
         step(&mut twin, Vec::new());
+        if twin.entities[&worker].cargo.is_none() {
+            // The delivery: the same load banked in both, then the `Move` runs.
+            assert_eq!(world.entities[&worker].cargo, None);
+            assert_eq!(
+                world.player_resources[PlayerSlot::ALL[0]].minerals,
+                twin.player_resources[PlayerSlot::ALL[0]].minerals
+            );
+            assert_eq!(
+                world.entities[&worker]
+                    .order_queue
+                    .iter()
+                    .collect::<Vec<_>>(),
+                vec![&UnitOrder::Move { target }]
+            );
+            return Ok(());
+        }
     }
-    Ok(())
+    Err("the twin never delivered".into())
 }
 
 /// D-5: `ReturnCargo` given during the wait is held like any other order: the worker stands

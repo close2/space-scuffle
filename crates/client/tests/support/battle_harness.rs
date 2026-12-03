@@ -17,7 +17,10 @@
 //! # Invariants
 //! - `Harness::step` fails the test on the frame a battle failure appears, so no test can pass
 //!   across a fatal media or simulation error.
-//! - Gestures reach the client only as Bevy events. Only the setup helpers (`look_at`, `resume`,
+//! - Gestures reach the client only as Bevy events, each pointer event both as its own event and
+//!   as its `WindowEvent` copy, in the order winit sends them (plan
+//!   `2026-12-03-harvest-yields-to-queued-orders` D-7: right presses are read from the ordered
+//!   `WindowEvent`s). Only the setup helpers (`look_at`, `resume`,
 //!   `pause`, `world_mut`) write state directly, and none of them issues an order.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::cast_precision_loss)]
@@ -32,7 +35,7 @@ use bevy::prelude::*;
 use bevy::render::settings::{RenderCreation, WgpuSettings};
 use bevy::render::RenderPlugin;
 use bevy::time::TimeUpdateStrategy;
-use bevy::window::PrimaryWindow;
+use bevy::window::{PrimaryWindow, WindowEvent};
 use bevy::winit::WinitPlugin;
 use client::battle_input::order_marker::{OrderMarker, OrderMarkerKind};
 use client::battle_pipeline::session::BattleSession;
@@ -377,21 +380,61 @@ impl Harness {
             .query::<&mut Window>()
             .single_mut(self.app.world_mut())
             .set_cursor_position(Some(position));
-        self.app.world_mut().send_event(CursorMoved {
-            window,
-            position,
-            delta: None,
-        });
+        self.queue_cursor(window, position);
         self.step(1);
     }
 
-    pub fn send_mouse(&mut self, button: MouseButton, state: ButtonState) {
+    /// Queues a cursor move for the next frame as winit delivers it: the event and its
+    /// `WindowEvent` copy.
+    fn queue_cursor(&mut self, window: Entity, position: Vec2) {
+        let moved = CursorMoved {
+            window,
+            position,
+            delta: None,
+        };
+        self.app.world_mut().send_event(moved.clone());
+        self.app
+            .world_mut()
+            .send_event(WindowEvent::CursorMoved(moved));
+    }
+
+    /// Queues a button change for the next frame as winit delivers it: the event and its
+    /// `WindowEvent` copy.
+    fn queue_mouse(&mut self, button: MouseButton, state: ButtonState) {
         let window = self.window();
-        self.app.world_mut().send_event(MouseButtonInput {
+        let input = MouseButtonInput {
             button,
             state,
             window,
-        });
+        };
+        self.app.world_mut().send_event(input);
+        self.app
+            .world_mut()
+            .send_event(WindowEvent::MouseButtonInput(input));
+    }
+
+    pub fn send_mouse(&mut self, button: MouseButton, state: ButtonState) {
+        self.queue_mouse(button, state);
+        self.step(1);
+    }
+
+    /// Right-clicks each of `positions` within one rendered frame, as a player can at a low
+    /// frame rate: every press and release with the cursor moves between them, then one frame.
+    /// The window's cursor ends at the last position, as winit leaves it.
+    pub fn right_clicks_in_one_frame(&mut self, positions: &[Vec2]) {
+        let window = self.window();
+        for &position in positions {
+            self.queue_cursor(window, position);
+            self.queue_mouse(MouseButton::Right, ButtonState::Pressed);
+            self.queue_mouse(MouseButton::Right, ButtonState::Released);
+        }
+        if let Some(&last) = positions.last() {
+            self.app
+                .world_mut()
+                .query::<&mut Window>()
+                .single_mut(self.app.world_mut())
+                .set_cursor_position(Some(last));
+        }
         self.step(1);
     }
 
