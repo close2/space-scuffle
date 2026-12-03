@@ -62,6 +62,15 @@ pub struct InvalidBuffAttackRate {
 /// authoritative and already checksummed. Consumers must report these failures.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SimulationDiagnostic {
+    /// A creep source or patch broke the creep invariants and was left as it was this tick
+    /// (plan `2026-12-02-creep` §3.2).
+    #[error("simulation tick {tick:?}: {source}")]
+    CreepInvariant {
+        /// Tick at which the state was observed.
+        tick: Tick,
+        /// The failed creep invariant.
+        source: crate::creep::CreepError,
+    },
     /// A malformed hangar relation left a hangar untouched this tick (plan
     /// `2026-11-28-carrier-interceptors` D-8).
     #[error("simulation tick {tick:?}: {source}")]
