@@ -491,7 +491,11 @@ fn two_right_presses_in_one_frame_issue_two_orders() {
         } else {
             harness.right_clicks_in_one_frame(&pixels);
         }
-        assert_eq!(harness.pending_orders(), 2, "shift {shift}: one order per press");
+        assert_eq!(
+            harness.pending_orders(),
+            2,
+            "shift {shift}: one order per press"
+        );
 
         harness.resume();
         harness.step(1);

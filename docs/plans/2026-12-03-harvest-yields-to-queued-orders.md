@@ -442,7 +442,11 @@ Built on branch `harvest-queue` from the plan commit `b395b4c7` by the implement
 - Deviations from the plan's text: P-12 checks the view written after the delivery's own tick (the queue has already
   yielded in that tick's task phase), not the tick after. P-10's setup empties the field by hand, as another
   worker's last take would; the worker finds out when it arrives (the field is out of its sight at the order).
-- P-9 was not written: `b196` was not on `main` when WP1 was built (D-5: whichever lands later carries it).
+- P-9: `b196` merged to `main` (`bb31d27b`) after WP1, so the merge of `origin/main` into this branch carries
+  `extractor_wait_tests::a_queued_order_behind_the_wait_runs_after_one_trip` (D-5). Red against `main`'s
+  `harvest.rs`: "it yields at the delivery", queue `[Harvest(0), Move]`, expected `[Move]`. Its builder half (nothing
+  queued: gathers; a `Move` queued: walks it) passes on both trees, as planned (pinned). The merge's only textual
+  conflicts were records and the doc of `replace_task_order` beside b196's new `report_task_event`.
 
 **WP2.** B-284's row fixed; the Economy row of `DESIGN.md` §3 gains the rule and the new test file; the index row.
 
