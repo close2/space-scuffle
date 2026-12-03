@@ -1142,3 +1142,29 @@ server through the curl shim, with recorded `generateContent` reply shapes carry
 - **Checks.** `cargo test -p asset_baker` green (every target, including `prompt_tests`, `ledger_tests`,
   `provenance_tests`, `handin_tests`, `bake_integrity_tests`, `matte_v2_tests`, `veo_cli_tests` and the new
   `pin_tests`); `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: "34 of 34 verified".
+
+### As built: the key-backdrop experiment A1.5 (2026-12-03, branch `veo-exp` from `veo-k0`): failed bar C, K-S1
+
+Evidence: [`docs/evidence/veo/2026-12-03-batch-swarm-a-key.md`](../evidence/veo/2026-12-03-batch-swarm-a-key.md).
+
+- **E1.** Three `generate-pin` requests on g2 (ledger $0.33). The first went to the tool's default location
+  `us-central1`, where the image model is not served (HTTP 404, no image; the tool counts a non-quota failure as
+  paid, Google does not bill it); the free `effect-image-preflight` showed the model callable at `global`, where every
+  earlier request of this model ran, and the two images were requested there. Seed 1 passed P-1 to P-3 (0.0375,
+  p99 0.0127) but left 4.95 % free below a leg tip (4.86 % after the cover crop), so it failed P-4; seed 2 passed
+  bar P (0.0433, p99 0.0119, margins ≥ 7.1 %) and was installed as the pin. E1′ was not run.
+- **E2.** One Idle pinned at both ends ($0.40), operation `4109f88c`: `key-check --clip` PASS (0.0455, p99 0.0077,
+  drift 0.0022), `loop-check` growth −0.50 % and repaired wrap 0.9923 (the worst inner step fails, soft S-a), no
+  floor, shadow or cyan by eye, audio present. **The scratch bake refused it, R-4 `KeyInUnit`** at frame 0 (169 of
+  30,644 silhouette pixels near the key, largest blob 66 px against 64): key-coloured pockets enclosed between the
+  legs and the body. C-1 failed, so **K-S1 fired: all Swarm spending is stopped** and Q0174 goes to the owner.
+- **Records.** Ledger $129.65 → **$130.38** of $230.00 ($0.73); `nectar_worker`'s row has $2.87 left; the holds for
+  Q0144 and the tumor are untouched. The pin was removed from `assets/ai_keyframes/` (nothing in `assets/` changed);
+  the clip is `rejected_in_review` with the figures; seed 2's original is kept under `docs/evidence/veo/pins/`.
+  `audit-media --strict`: 34 of 34 verified; `cargo test -p asset_baker` green.
+- **Finding for Q0174's text.** g2 and the image-model pin fixed the backdrop's colour, uniformity and the camera;
+  the refusal is about enclosed backdrop pockets of a thin-legged subject, which a different key colour (option (b))
+  would not remove.
+- **Follow-up for WP-K0's tool (not done here):** `generate-pin`'s default `--location` is `us-central1`, where the
+  image model is not served for this project; it should default to `global` or preflight first, so a 404 is not
+  charged in the ledger.
