@@ -6,7 +6,8 @@
 // (255) after that rounding; 0.30 shows fogged ground at about 58 % of its sRGB level. `saturation`
 // mixes from grey (0) to the ground's own colour (1). `haze` is how far, at most, a slowly drifting
 // smog haze mixes the ground toward `haze_color` (sRGB in [0, 1]). The values are art (Q0020),
-// reviewed in WP4; D-2's starting value 0.45 left fogged ground too close to visible ground.
+// reviewed in WP4 (docs/evidence/2026-12-03-fog-of-war.md); D-2's starting value 0.45 left fogged
+// ground too close to visible ground.
 (
     format_version: 1,
     fogged: (brightness: 0.30, saturation: 0.35, haze: 0.06),
@@ -14,6 +15,6 @@
     haze_color: (0.30, 0.38, 0.48),   // a dim cool smog, from the smog volume's base tint (0.28, 0.46, 0.68)
     haze_scale: 7.0,                  // world units (cells) per period of the haze's noise
     haze_speed: 0.12,                 // world units per second the haze drifts
-    edge_width: 1.0,                  // cells over which a state's border blends (D-3), in (0, 1]
+    edge_width: 2.0,                  // cells over which a state's border blends (D-3), in (0, 3]; WP4's review: 1.0 left the sight raster's one-cell stair as a jagged outline
     fade_seconds: 0.25,               // seconds a cell takes to fade from black to full sight (D-7), in [0, 2]
 )

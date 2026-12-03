@@ -2279,6 +2279,101 @@ fn level_share_at(harness: &Harness, at: Vec2) -> f32 {
     f32::from(levels.of(state)) / f32::from(levels.visible)
 }
 
+/// The ground point a click at window position `on_screen` lands on, on the level plane at
+/// `altitude` (world units): where the camera's ray through that pixel meets it.
+fn ground_behind(harness: &mut Harness, on_screen: Vec2, altitude: f32) -> Vec2 {
+    let ray = harness.pixel_ray(on_screen);
+    let distance = ray
+        .intersect_plane(Vec3::new(0.0, altitude, 0.0), InfinitePlane3d::new(Vec3::Y))
+        .expect("the camera looks down onto the ground");
+    let point = ray.get_point(distance);
+    Vec2::new(point.x, point.z)
+}
+
+/// Q0167 (a), fog plan `2026-12-02-fog-of-war-presentation` WP4: an attack-move and a right
+/// click aimed at the middle of a remembered structure's image pass through it to the ground
+/// underneath. Each is a point order at the ground the cursor's ray meets behind the image,
+/// never an order on the structure, and nothing is selected.
+#[test]
+fn an_order_aimed_at_a_remembered_image_reaches_the_ground_underneath() {
+    let mut harness = skirmish();
+    let (structure, at) = remember_enemy_base(&mut harness);
+    let worker = harness
+        .world()
+        .entities
+        .values()
+        .find(|unit| unit.owner == LOCAL_PLAYER && !unit.is_immobile)
+        .map(|unit| unit.id)
+        .expect("a local unit");
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<client::battle_selection::BattleSelection>()
+        .select_only(worker);
+    harness.look_at(at);
+    let drawn = drawn_snapshots(&mut harness);
+    let [(image, where_drawn)] = drawn.as_slice() else {
+        panic!("one image drawn: {drawn:?}");
+    };
+    // A dome stands on the ground at its translation, its radius its scale: half its height
+    // above its centre is a pixel the image covers, above the ground.
+    let radius = harness
+        .app
+        .world()
+        .get::<BubbleInstance>(*image)
+        .expect("a snapshot bubble carries its instance")
+        .0
+        .radius;
+    let on_screen = harness.screen_position(Vec3::new(at.x, where_drawn.y + 0.5 * radius, at.y));
+    let altitude = harness
+        .world()
+        .map
+        .terrain_altitude_scalar(sim_position(at))
+        .to_f32();
+    let ground = ground_behind(&mut harness, on_screen, altitude);
+    assert!(
+        ground.distance(at) > 1e-2,
+        "premise: the pixel shows the image, not the ground at its centre"
+    );
+
+    *harness
+        .app
+        .world_mut()
+        .resource_mut::<client::battle_input::command_mode::CommandMode>() =
+        client::battle_input::command_mode::CommandMode::AttackMove;
+    harness.step(1);
+    harness.click(MouseButton::Left, on_screen);
+    let orders = pending(&harness);
+    let Some(UnitOrder::AttackMove { target }) = orders.last().map(|order| order.order.clone())
+    else {
+        panic!("an attack-move on the image is an attack-move to the ground: {orders:?}");
+    };
+    let target = Vec2::new(target.x.to_f32(), target.y.to_f32());
+    assert!(
+        target.distance(ground) < 0.5,
+        "attack-move reaches {target}, not the ground {ground} under the cursor"
+    );
+
+    harness.click(MouseButton::Right, on_screen);
+    let orders = pending(&harness);
+    let Some(UnitOrder::Move { target }) = orders.last().map(|order| order.order.clone()) else {
+        panic!("a right click on the image is a move to the ground: {orders:?}");
+    };
+    let target = Vec2::new(target.x.to_f32(), target.y.to_f32());
+    assert!(
+        target.distance(ground) < 0.5,
+        "the move reaches {target}, not the ground {ground} under the cursor"
+    );
+    assert!(
+        orders.iter().all(|order| !matches!(
+            order.order,
+            UnitOrder::AttackTarget { target, .. } if target == structure
+        )),
+        "no order names the remembered structure: {orders:?}"
+    );
+    assert_eq!(harness.selection().ids(), [worker], "the selection stays");
+}
+
 /// D-5 (B-278): a remembered structure's image is opaque (no veil) and its shell carries the
 /// fog darkening of its cell, `1 - level`, so the shader shades it as the ground round it; the
 /// rest of its shell is the catalog's snapshot look.
