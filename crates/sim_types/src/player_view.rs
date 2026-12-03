@@ -130,6 +130,12 @@ pub struct PlayerView {
     /// order paths keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order_paths: Vec<OrderPathView>,
+    /// The viewer's living, completed units outside any carrier whose archetype has a creep
+    /// generation switch, by entity ID (plan `2026-12-02-creep` WP6): the card's Generate Creep
+    /// entry reads them. Never holds another player's. Skipped when empty, so a record without
+    /// such units keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub creep_generation: Vec<CreepGenerationView>,
 }
 
 impl PlayerView {
@@ -159,6 +165,7 @@ impl PlayerView {
         self.hangars.clear();
         self.remembered_structures.clear();
         self.order_paths.clear();
+        self.creep_generation.clear();
     }
 
     /// The jobs of `queue`, front of the queue first.
@@ -309,6 +316,21 @@ pub struct CarrierView {
     pub slots_used: u32,
     /// Passenger slots in all.
     pub capacity: u32,
+}
+
+/// One of the viewer's units with a creep generation switch (plan `2026-12-02-creep` WP6;
+/// 5.0.14 `GenerateCreep`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreepGenerationView {
+    /// The unit.
+    pub entity: EntityId,
+    /// Whether its switch is on. A unit whose switch is on makes creep only while it stays
+    /// still over ground-pathable cells; this is the switch, not whether creep is made now.
+    pub on: bool,
+    /// Why the switch cannot be turned on now: [`OptionLock::MissingStructure`] naming the
+    /// first structure of the archetype's requirement when the viewer has none of them
+    /// completed. `None` when it may be turned on. Turning it off is never locked.
+    pub lock: Option<OptionLock>,
 }
 
 /// One of the viewer's hangar units (plan `2026-12-01-death-spawns-and-hangar-commands` D-10):
@@ -626,6 +648,11 @@ mod tests {
                     point: [12.0, 6.5],
                 },
             ],
+            creep_generation: vec![CreepGenerationView {
+                entity: EntityId(46),
+                on: true,
+                lock: Some(OptionLock::MissingStructure(UnitTypeId(41))),
+            }],
         }
     }
 
@@ -722,6 +749,29 @@ mod tests {
         let text = ron::to_string(&view).expect("the view has no unserializable field");
         assert!(
             !text.contains("remembered_structures"),
+            "an empty list is skipped: {text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-02-creep` WP6: a view without creep generation units serializes without
+    /// the field, so its bytes are those of a view written before it; a non-empty list
+    /// round-trips.
+    #[test]
+    fn a_view_without_creep_generation_keeps_its_bytes() {
+        let mut view = populated();
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            with.contains("creep_generation"),
+            "a non-empty list is written"
+        );
+        let back: PlayerView = ron::from_str(&with).expect("its own output parses");
+        assert_eq!(back, view);
+        view.creep_generation.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("creep_generation"),
             "an empty list is skipped: {text}"
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
