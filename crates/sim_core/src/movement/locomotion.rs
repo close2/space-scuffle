@@ -1332,7 +1332,7 @@ impl SimWorld {
     /// Settles an actor that does not walk this tick, or finds the point its order walks to.
     ///
     /// Breaks with the finished action for a unit that holds, winds up a weapon that does not fire
-    /// while moving ([`Self::wind_up_holds`]), pursues, casts or has nothing to do. Continues with
+    /// while moving ([`Self::wind_up_motion`]), pursues, casts or has nothing to do. Continues with
     /// the proposal and the goal in world units.
     fn walking_goal(
         &self,
@@ -1379,9 +1379,16 @@ impl SimWorld {
             }
             return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
         }
-        if self.wind_up_holds(actor)? {
-            proposal.velocity = SimVec2::ZERO;
-            return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
+        match self.wind_up_motion(actor)? {
+            WindUp::Free => {}
+            WindUp::Hold => {
+                proposal.velocity = SimVec2::ZERO;
+                return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
+            }
+            WindUp::Glide(target) => {
+                self.glide_through_wind_up(entry, actor, target, &mut proposal)?;
+                return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
+            }
         }
         let target = match actor.order_queue.front() {
             Some(UnitOrder::Move { target } | UnitOrder::AttackMove { target }) => *target,
@@ -1456,24 +1463,26 @@ impl SimWorld {
             .then(|| clamp_into_domain(entry.policy, &self.map, point))
     }
 
-    /// Whether `actor`'s swing holds it this tick: it is in its wind-up and the weapon of the
-    /// swing does not fire while moving (plan `2026-11-23-turret-wind-up` D-6, B-90, B-45;
-    /// `StarCraft` II's `AllowedMovement`, where only `Moving` fires on the move). The mount plays
-    /// no part. `Slowing` holds like `Stopped` (B-178).
+    /// How `actor`'s swing lets it move this tick (plan `2026-12-03-slowing-and-no-deceleration`
+    /// D-5, B-178; plan `2026-11-23-turret-wind-up` D-6, B-90, B-45): outside a wind-up, or for a
+    /// weapon that fires on the move (`Moving`), its order moves it ([`WindUp::Free`]); a
+    /// `Slowing` weapon lets it glide on at its deceleration through the wind-up
+    /// ([`WindUp::Glide`]); a `Stopped` or `NoDeceleration` weapon, or a swing with no weapon to
+    /// resolve (the engine default), holds it ([`WindUp::Hold`]). The mount plays no part.
     ///
-    /// The weapon of the swing is the one the combat phase resolves for it (Amendment 2): against
-    /// the plane of the swing's bound target; a sieged unit's siege weapon first. A swing with no
-    /// weapon to resolve holds, the engine default. A swing whose target is gone holds nothing
-    /// (plan `2026-11-25-wind-up-and-hold-facing` D-2, B-207): in a full tick
+    /// The weapon of the swing is the one the combat phase resolves for it (plan
+    /// `2026-11-23-turret-wind-up` Amendment 2): against the plane of the swing's bound target; a
+    /// sieged unit's siege weapon first. A swing whose target is gone holds nothing (plan
+    /// `2026-11-25-wind-up-and-hold-facing` D-2, B-207): in a full tick
     /// [`SimWorld::end_lost_swings`] has already ended it, and any other lost swing, before the
-    /// movement phase; only a direct call of the movement phase can still find one. Both
-    /// movement pipelines call this through [`Self::walking_goal`], before pursuit.
-    fn wind_up_holds(&self, actor: &Entity) -> Result<bool, MovementInvariant> {
+    /// movement phase; only a direct call of the movement phase can still find one. Every
+    /// movement pipeline calls this through [`Self::walking_goal`], before pursuit.
+    fn wind_up_motion(&self, actor: &Entity) -> Result<WindUp, MovementInvariant> {
         let WeaponPhase::Windup { target_id, .. } = actor.weapon_phase else {
-            return Ok(false);
+            return Ok(WindUp::Free);
         };
         let Some(target) = self.entities.get(&target_id) else {
-            return Ok(false);
+            return Ok(WindUp::Free);
         };
         let arch = self
             .catalog
@@ -1484,9 +1493,46 @@ impl SimWorld {
             .catalog
             .get(target.unit_type_id)
             .map_or(MoverType::Ground, |target| target.mover_type);
-        Ok(arch
-            .weapon_against(plane, actor.active_siege_weapon())
-            .is_none_or(|weapon| weapon.allowed_movement != AllowedMovement::Moving))
+        let Some(weapon) = arch.weapon_against(plane, actor.active_siege_weapon()) else {
+            return Ok(WindUp::Hold);
+        };
+        Ok(match weapon.allowed_movement {
+            AllowedMovement::Moving => WindUp::Free,
+            AllowedMovement::Slowing if !weapon.stops_without_deceleration => {
+                WindUp::Glide(target_id)
+            }
+            AllowedMovement::Slowing | AllowedMovement::Stopped => WindUp::Hold,
+        })
+    }
+
+    /// A `Slowing` wind-up's motion (D-5): the unit's order does not walk it; it glides on along
+    /// its own motion at its deceleration, cut at its band of the swing's `target` as a stop to
+    /// attack is ([`Pursuit::stop_to_attack`]), so the invariant "an engaged attacker is in its
+    /// band" holds through the swing. A unit whose deceleration is instant glides zero: it holds.
+    fn glide_through_wind_up(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        target_id: EntityId,
+        proposal: &mut MotionProposal,
+    ) -> Result<(), MovementInvariant> {
+        let fault = |e| arithmetic(entry.id, e);
+        let mut step = glide_step(entry).map_err(fault)?;
+        if step != SimVec2::ZERO {
+            let band = match self.entities.get(&target_id) {
+                Some(target) => {
+                    self.pursuit_band(entry, actor, target, target_id, AttackOrigin::Explicit)?
+                }
+                None => None,
+            };
+            step = match band {
+                Some(band) => band_cut(actor.position, step, band.target_pos, (band.min, band.max))
+                    .map_err(fault)?,
+                None => SimVec2::ZERO,
+            };
+        }
+        settle_glide(&self.map, entry, actor, step, proposal).map_err(fault)?;
+        Ok(())
     }
 
     /// Settles a unit with no walk this tick, whose order ended without arriving or which holds
@@ -1897,6 +1943,17 @@ impl SimWorld {
             gap: None,
         }))
     }
+}
+
+/// How a unit's swing lets it move this tick ([`SimWorld::wind_up_motion`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindUp {
+    /// Not in a wind-up, or a weapon that fires on the move: the order moves the unit.
+    Free,
+    /// A `Slowing` wind-up against this target: the unit glides at its deceleration.
+    Glide(EntityId),
+    /// A wind-up that holds the unit where it stands.
+    Hold,
 }
 
 /// How a pursuit's first stage ended ([`SimWorld::start_pursuit`]).
