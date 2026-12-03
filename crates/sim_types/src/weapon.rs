@@ -518,9 +518,12 @@ pub struct WeaponSpec {
     /// weapon.
     pub turret_idle: TurretIdle,
     /// Whether the weapon's unit may move while it attacks (`StarCraft` II's `AllowedMovement`):
-    /// a wind-up holds its unit unless this is [`AllowedMovement::Moving`], and a weapon that
-    /// fires outside an attack order does so while its unit's order walks it only when it is
-    /// `Moving` (plan `2026-11-23-turret-wind-up` D-2, D-6). Independent of the mount.
+    /// a wind-up holds its unit when this is [`AllowedMovement::Stopped`], lets it glide to a stop
+    /// when [`AllowedMovement::Slowing`], and leaves it to its order when
+    /// [`AllowedMovement::Moving`]; a `Stopped` weapon starts only once its unit is at rest; a
+    /// weapon that fires outside an attack order does so while its unit's order walks it only
+    /// when it is `Moving` (plan `2026-11-23-turret-wind-up` D-2, D-6; plan
+    /// `2026-12-03-slowing-and-no-deceleration` D-5, D-6). Independent of the mount.
     #[serde(default)]
     pub allowed_movement: AllowedMovement,
     /// Whether the weapon stops its unit without deceleration when the unit attacks with it:
@@ -976,12 +979,14 @@ pub enum AttackVisibility {
 /// how a weapon aims, this says whether its unit may be moving when it fires.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AllowedMovement {
-    /// The unit stands to fire (no `AllowedMovement`, the engine default): its wind-up holds it.
+    /// The unit stands to fire (no `AllowedMovement`, the engine default): its swing starts only
+    /// once its own motion has come to rest, and its wind-up holds it (D-5, D-6 of plan
+    /// `2026-12-03-slowing-and-no-deceleration`).
     #[default]
     Stopped,
-    /// The unit may still be decelerating when it fires (`Slowing`). Treated as
-    /// [`AllowedMovement::Stopped`] until the movement phase reports braking apart from pushes
-    /// (bug B-178).
+    /// The unit may still be decelerating when it fires (`Slowing`): its swing may start while
+    /// it glides to a stop, and its wind-up lets the glide go on at its deceleration, though its
+    /// order does not walk it (plan `2026-12-03-slowing-and-no-deceleration` D-5, D-6).
     Slowing,
     /// The unit fires while it moves (`Moving`): its wind-up does not hold it.
     Moving,

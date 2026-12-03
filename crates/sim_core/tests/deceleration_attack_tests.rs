@@ -241,6 +241,14 @@ impl Arena {
         Ok(f64::from(d.to_f32()))
     }
 
+    /// Whether the chaser's own speed on the last tick is at most its deceleration, compared in
+    /// fixed point: its next glide step is zero (plan D-6's "at rest").
+    fn at_rest(&self) -> Result<bool, Box<dyn std::error::Error>> {
+        let chaser = self.world.entities.get(&self.chaser).ok_or("chaser")?;
+        let arch = self.world.catalog.get(chaser.unit_type_id)?;
+        Ok(chaser.own_velocity.length() <= arch.deceleration)
+    }
+
     /// Whether the chaser's weapon is in a swing (wind-up or backswing).
     fn swinging(&self) -> Result<bool, Box<dyn std::error::Error>> {
         Ok(matches!(
@@ -260,6 +268,7 @@ struct Sample {
     own_speed: f64,
     separation: f64,
     swinging: bool,
+    at_rest: bool,
 }
 
 /// Plays `arena` for `ticks` ticks and records the chaser after each.
@@ -271,6 +280,7 @@ fn record(arena: &mut Arena, ticks: u32) -> Result<Vec<Sample>, Box<dyn std::err
             own_speed: arena.own_speed()?,
             separation: arena.separation()?,
             swinging: arena.swinging()?,
+            at_rest: arena.at_rest()?,
         });
     }
     Ok(samples)
@@ -522,4 +532,135 @@ fn glides_respect_the_contact_rules() -> TestResult {
         );
     }
     assert_rotation_free(build, 200)
+}
+
+/// The first tick on which the chaser is in a swing.
+fn swing_tick(samples: &[Sample]) -> Result<usize, Box<dyn std::error::Error>> {
+    Ok(samples
+        .iter()
+        .position(|s| s.swinging)
+        .ok_or("the chaser never swung")?)
+}
+
+#[test]
+fn a_slowing_weapon_starts_while_its_unit_glides() -> TestResult {
+    // P-5: a `Slowing` weapon starts on the tick its unit enters the band, and the glide goes on
+    // through the wind-up at the deceleration; with `NoDeceleration` the unit halts instead.
+    let slowing = Chaser {
+        movement: AllowedMovement::Slowing,
+        damage_point: 6,
+        ..Chaser::MOVING
+    };
+    let mut arena = Arena::new(slowing)?;
+    let samples = record(&mut arena, 150)?;
+    let entry = entry_tick(&samples)?;
+    let swing = swing_tick(&samples)?;
+    assert_eq!(swing, entry, "it starts on entry: {samples:?}");
+    for (offset, pair) in samples[entry..entry + 4].windows(2).enumerate() {
+        let want = (pair[0].own_speed - f64::from(DECELERATION)).max(0.0);
+        assert!(
+            pair[1].swinging && (pair[1].own_speed - want).abs() < EPSILON,
+            "wind-up tick {}: own speed {}, expected {want}: {samples:?}",
+            offset + 1,
+            pair[1].own_speed
+        );
+    }
+    assert!(samples[entry + 1].own_speed > 0.0, "it glides: {samples:?}");
+    assert_rotation_free(|| Arena::new(slowing), 150)?;
+
+    let halting = Chaser {
+        no_deceleration: true,
+        ..slowing
+    };
+    let mut arena = Arena::new(halting)?;
+    let samples = record(&mut arena, 150)?;
+    let entry = entry_tick(&samples)?;
+    assert_eq!(swing_tick(&samples)?, entry, "{samples:?}");
+    assert!(
+        samples[entry + 1..].iter().all(|s| s.own_speed == 0.0),
+        "NoDeceleration halts it: {samples:?}"
+    );
+    assert_rotation_free(|| Arena::new(halting), 150)
+}
+
+#[test]
+fn a_stopped_weapon_waits_for_rest() -> TestResult {
+    // P-6: a `Stopped` weapon on a unit with a finite deceleration starts no swing on a tick
+    // whose unit is not at rest (own speed above its deceleration: its next glide step is not
+    // zero), and starts on the first tick it is.
+    let stopped = Chaser {
+        movement: AllowedMovement::Stopped,
+        ..Chaser::MOVING
+    };
+    let mut arena = Arena::new(stopped)?;
+    let samples = record(&mut arena, 150)?;
+    let entry = entry_tick(&samples)?;
+    let rest = samples[entry..]
+        .iter()
+        .position(|s| s.at_rest)
+        .ok_or("it comes to rest")?
+        + entry;
+    assert!(rest > entry, "it glides first: {samples:?}");
+    assert_eq!(swing_tick(&samples)?, rest, "{samples:?}");
+    // The wind-up holds it.
+    assert!(
+        samples[rest + 1..rest + 4]
+            .iter()
+            .all(|s| s.own_speed == 0.0),
+        "{samples:?}"
+    );
+    assert_rotation_free(|| Arena::new(stopped), 150)
+}
+
+#[test]
+fn a_moving_weapon_is_unchanged() -> TestResult {
+    // P-7: a `Moving` weapon starts on its entry tick and its wind-up holds nothing: its unit
+    // glides by the band's law from entry on, swing or not.
+    let mut arena = Arena::new(Chaser::MOVING)?;
+    let samples = record(&mut arena, 150)?;
+    let entry = entry_tick(&samples)?;
+    assert_eq!(swing_tick(&samples)?, entry, "{samples:?}");
+    let mut previous = samples[entry].own_speed;
+    for sample in &samples[entry + 1..] {
+        let want = (previous - f64::from(DECELERATION)).max(0.0);
+        assert!((sample.own_speed - want).abs() < EPSILON, "{samples:?}");
+        previous = sample.own_speed;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_nudge_never_delays_a_stopped_swing() -> TestResult {
+    // P-8 (the gate's half): the gate reads own motion, so a friend's nudge of a gliding
+    // attacker with a `Stopped` weapon does not delay its swing past its own rest.
+    let stopped = Chaser {
+        movement: AllowedMovement::Stopped,
+        ..Chaser::MOVING
+    };
+    let build = || -> Result<Arena, Box<dyn std::error::Error>> {
+        let mut arena = Arena::new(stopped)?;
+        let friend = arena.bystander(0, at(17.9, 14.8), false)?;
+        arena
+            .world
+            .entities
+            .get_mut(&friend)
+            .ok_or("friend")?
+            .issue_order(
+                UnitOrder::Move {
+                    target: at(17.9, 34.0),
+                },
+                false,
+            )?;
+        Ok(arena)
+    };
+    let mut arena = build()?;
+    let samples = record(&mut arena, 300)?;
+    let entry = entry_tick(&samples)?;
+    let rest = samples[entry..]
+        .iter()
+        .position(|s| s.at_rest)
+        .ok_or_else(|| format!("it comes to rest: {samples:?}"))?
+        + entry;
+    assert_eq!(swing_tick(&samples)?, rest, "{samples:?}");
+    assert_rotation_free(build, 300)
 }

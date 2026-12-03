@@ -70,6 +70,9 @@ pub(crate) struct ResolvedWeapon<'a> {
     pub(crate) max_range: SimScalar,
     /// Attack period after cooldown upgrades and attack-rate buffs, in ticks; at least 1.
     pub(crate) period_ticks: u16,
+    /// Whether the unit's own motion lets the weapon start a swing this tick
+    /// ([`motion_allows_swing`]); `true` for a weapon stepped without its unit's archetype.
+    pub(crate) motion_allows_swing: bool,
 }
 
 impl<'a> ResolvedWeapon<'a> {
@@ -80,6 +83,7 @@ impl<'a> ResolvedWeapon<'a> {
             spec,
             max_range: spec.max_range,
             period_ticks: spec.period_ticks,
+            motion_allows_swing: true,
         }
     }
 
@@ -605,8 +609,10 @@ impl Mandate {
 /// `2026-11-23-turret-wind-up` D-2): its data clears `StarCraft` II's
 /// `OnlyFireWhileInAttackOrder` ([`WeaponSpec::fires_outside_attack_order`]), and, while the
 /// unit's order walks it (`walking`, [`Entity::order_walks`]), it is
-/// [`AllowedMovement::Moving`]. `Slowing` is read as `Stopped` (bug B-178). The mount plays no
-/// part.
+/// [`AllowedMovement::Moving`]: a `Slowing` weapon's unit may still glide, but not be walked by
+/// its order, and a `Stopped` weapon also waits for its unit to come to rest
+/// ([`motion_allows_swing`], plan `2026-12-03-slowing-and-no-deceleration` D-6). The mount
+/// plays no part.
 #[must_use]
 pub(crate) fn fires_without_attack_order(weapon: &WeaponSpec, walking: bool) -> bool {
     weapon.fires_outside_attack_order
@@ -828,7 +834,7 @@ fn step_ready_weapon(
         // CRITICAL COOLDOWN GUARD:
         // An entity may align with a target while its weapon is on cooldown,
         // but MUST NOT start a swing until cooldown has fully elapsed!
-        may_start_swing(entity) && start_swing(entity, weapon, target)
+        may_start_swing(entity, weapon) && start_swing(entity, weapon, target)
     } else if !mandate.may_slew(weapon.spec) {
         false
     } else {
@@ -859,7 +865,7 @@ fn slew_and_try_swing(
     let aim = weapon_aim(entity, weapon.spec);
     let arc = swing_arc(entity, weapon.spec, target);
     if is_within_firing_arc(aim, entity.position, target.position, arc) {
-        if may_start_swing(entity) {
+        if may_start_swing(entity, weapon) {
             return start_swing(entity, weapon, target);
         }
         entity.weapon_phase = WeaponPhase::Ready;
@@ -867,12 +873,46 @@ fn slew_and_try_swing(
     false
 }
 
-/// Whether an aimed weapon may start its swing this tick: its cooldown has run out and, for a
-/// unit with a strike magazine, a charge is armed (plan `2026-11-28-broodlings` D-3). A weapon
-/// held by either waits as a weapon on cooldown does: it keeps its target and its place in its
-/// cycle, and swings on the first tick both allow.
-fn may_start_swing(entity: &Entity) -> bool {
-    entity.weapon_cooldown_remaining == 0 && !entity.strike_magazine_empty()
+/// Whether an aimed weapon may start its swing this tick: its cooldown has run out, for a unit
+/// with a strike magazine a charge is armed (plan `2026-11-28-broodlings` D-3), and its unit's
+/// own motion allows it ([`ResolvedWeapon::motion_allows_swing`], plan
+/// `2026-12-03-slowing-and-no-deceleration` D-6). A weapon held by any of them waits as a weapon
+/// on cooldown does: it keeps its target and its place in its cycle, and swings on the first tick
+/// all allow.
+fn may_start_swing(entity: &Entity, weapon: ResolvedWeapon<'_>) -> bool {
+    entity.weapon_cooldown_remaining == 0
+        && !entity.strike_magazine_empty()
+        && weapon.motion_allows_swing
+}
+
+/// Whether `entity` stands at rest for `weapon`, a weapon of its archetype `arch` (plan
+/// `2026-12-03-slowing-and-no-deceleration` D-6): it took no own step this tick
+/// ([`Entity::own_velocity`], written by this tick's movement phase, so pushes never count), its
+/// deceleration is instant, the weapon stops it without deceleration, or its own speed is at
+/// most its deceleration, so its next glide step is zero ("still decelerating" read with the
+/// glide's own law, no constant).
+#[must_use]
+pub(crate) fn at_rest(entity: &Entity, arch: &UnitArchetype, weapon: &WeaponSpec) -> bool {
+    let own = entity.own_velocity;
+    own == SimVec2::ZERO
+        || arch.deceleration >= arch.max_speed
+        || weapon.stops_without_deceleration
+        || own.length() <= arch.deceleration
+}
+
+/// Whether `entity`'s own motion lets `weapon` start a swing (plan
+/// `2026-12-03-slowing-and-no-deceleration` D-6, B-178; `StarCraft` II's `AllowedMovement`):
+/// a `Moving` weapon at any time; a `Slowing` weapon while its unit still decelerates, so at any
+/// time the order's own rule allows; a `Stopped` weapon only once its unit is [`at_rest`]. Both
+/// mandates read it: under an attack order it is the only motion condition; outside one it adds
+/// to [`fires_without_attack_order`]'s.
+#[must_use]
+pub(crate) fn motion_allows_swing(
+    entity: &Entity,
+    arch: &UnitArchetype,
+    weapon: &WeaponSpec,
+) -> bool {
+    weapon.allowed_movement != AllowedMovement::Stopped || at_rest(entity, arch, weapon)
 }
 
 /// Steps a rotating weapon until it is aligned, or returns it to ready if the target left.
@@ -1165,4 +1205,91 @@ fn step_backswing(
         },
     };
     false
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of the motion gate of plan `2026-12-03-slowing-and-no-deceleration` D-6, on a
+    //! scratch copy of the first shipped armed mobile archetype.
+
+    use super::{at_rest, fires_without_attack_order, motion_allows_swing};
+    use crate::catalog::UnitArchetype;
+    use crate::entity::Entity;
+    use sim_types::{AllowedMovement, EntityId, PlayerId, SimScalar, SimVec2, WeaponSpec};
+
+    /// A scratch archetype of top speed 0.1 braking at 0.01, and its weapon with `movement`.
+    fn glider(movement: AllowedMovement) -> Result<(UnitArchetype, WeaponSpec), &'static str> {
+        let catalogs = crate::test_support::shipped_catalogs();
+        let mut arch = catalogs
+            .units
+            .archetypes()
+            .find(|arch| arch.weapon.is_some() && arch.max_speed > SimScalar::ZERO)
+            .ok_or("a shipped armed unit")?
+            .clone();
+        arch.max_speed = SimScalar::from_num(0.1);
+        arch.deceleration = SimScalar::from_num(0.01);
+        let mut weapon = arch.weapon.clone().ok_or("its weapon")?;
+        weapon.allowed_movement = movement;
+        weapon.stops_without_deceleration = false;
+        weapon.fires_outside_attack_order = true;
+        Ok((arch, weapon))
+    }
+
+    /// A unit of `arch` whose own motion this tick was `own` world units per tick along x.
+    fn moving(arch: &UnitArchetype, own: f64) -> Entity {
+        let mut entity = Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
+        entity.own_velocity = SimVec2::new(SimScalar::from_num(own), SimScalar::ZERO);
+        entity
+    }
+
+    #[test]
+    fn a_unit_is_at_rest_once_its_next_glide_step_is_zero() -> Result<(), &'static str> {
+        let (arch, weapon) = glider(AllowedMovement::Stopped)?;
+        assert!(at_rest(&moving(&arch, 0.0), &arch, &weapon));
+        assert!(at_rest(&moving(&arch, 0.01), &arch, &weapon));
+        assert!(!at_rest(&moving(&arch, 0.02), &arch, &weapon));
+        let mut halting = weapon.clone();
+        halting.stops_without_deceleration = true;
+        assert!(at_rest(&moving(&arch, 0.05), &arch, &halting));
+        let mut instant = arch.clone();
+        instant.deceleration = instant.max_speed;
+        assert!(at_rest(&moving(&instant, 0.05), &instant, &weapon));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_stopped_weapon_waits_for_rest() -> Result<(), &'static str> {
+        for (movement, waits) in [
+            (AllowedMovement::Stopped, true),
+            (AllowedMovement::Slowing, false),
+            (AllowedMovement::Moving, false),
+        ] {
+            let (arch, weapon) = glider(movement)?;
+            assert_eq!(
+                motion_allows_swing(&moving(&arch, 0.05), &arch, &weapon),
+                !waits,
+                "{movement:?}"
+            );
+            assert!(motion_allows_swing(&moving(&arch, 0.0), &arch, &weapon));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn outside_an_attack_order_a_gliding_unit_fires_only_by_both_rules() -> Result<(), &'static str>
+    {
+        // P-12's own-initiative branch: the order no longer walks the unit, but it glides; a
+        // `Stopped` weapon also waits for rest, a `Slowing` one fires while it glides.
+        for (movement, fires) in [
+            (AllowedMovement::Stopped, false),
+            (AllowedMovement::Slowing, true),
+        ] {
+            let (arch, weapon) = glider(movement)?;
+            let unit = moving(&arch, 0.05);
+            let allowed = fires_without_attack_order(&weapon, false)
+                && motion_allows_swing(&unit, &arch, &weapon);
+            assert_eq!(allowed, fires, "{movement:?}");
+        }
+        Ok(())
+    }
 }

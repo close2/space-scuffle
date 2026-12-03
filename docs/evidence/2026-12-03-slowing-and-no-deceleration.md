@@ -162,3 +162,46 @@ the band (`stop_to_attack`) does not read the animation. Recorded in the plan's 
 `hangar_tests::the_hangar_is_data_changed_without_recompiling` asserted exactly 4 launches in 600 ticks with
 `max_count: 4`; the Carrier now chases back into its band at speed after its fleeing target, so its 4 members launch
 again (14 launches, 0 builds). Restated as "nothing is built, at least 4 launches", with a comment citing D-2.
+
+## 3. WP3: `Slowing` glides through the wind-up, `Stopped` waits for rest
+
+Tree: WP3's commit (on WP2). Tools in `~/scratch/slowing/bin-wp3/`.
+
+### 3.1 From order to first swing (§1.4's measurement)
+
+Identical to §2.1 on every row: every measured analogue's weapon is `Slowing` or `Moving` (or the Carrier's launch,
+now `Slowing`), so each still starts on its entry tick. WP3 changes what follows the start: a `Slowing` unit without
+`NoDeceleration` glides through its wind-up (pinned by P-5 on a scratch unit), where WP2 held it. No shipped weapon is
+`Stopped` on a finite-deceleration unit, so D-6's wait is pinned by the constructed tests only (P-6, P-8, P-12 and
+the `combat` unit tests).
+
+### 3.2 Matrix, seeds of record
+
+0 expectation failures. Against WP2 only `35_12_vikings_vs_6_colossi` moved (all four seeds): the Viking analogue's
+`Slowing` wind-up now glides. Against the base, the moved runs are those of §2.2 plus:
+
+| Battle | Seed | Winner | Change (base → WP3) |
+|---|---|---|---|
+| `35_12_vikings_vs_6_colossi` | 22 | unchanged | blue shots 86 → 89, blocked ticks 215 → 199; one attacking Viking nudged once, 0.076 (within its band) |
+| `35_12_vikings_vs_6_colossi` | 33 | unchanged | attacking Vikings nudged 2 unit-ticks, at most 0.0058 |
+
+Hard checks: `hold_moved_clean_ticks` totals 72 over the matrix on the base, WP2 and WP3 alike, all in
+`37a_abduct_sieged_tank` (the abducted tank, unchanged by this plan; S-1 holds); `attack_left_band_ticks` 0 in every
+run (S-3); no winner changed (S-7); no stall (S-4).
+
+### 3.3 Harness, development range
+
+All 14 families × 1000 seeds byte-identical to the base CSVs (as in WP2).
+
+### 3.4 Goldens and the sandbox
+
+Unchanged (WP1's values reproduce). Not re-recorded.
+
+### 3.5 Cost (C-0)
+
+| Row | `I` base (M/tick) | `I` WP3 | Change | `Q` (G/s) | `P` WP3 (≥ 55) |
+|---|---:|---:|---:|---:|---:|
+| `64x64, 400` | 83.078 | 82.469 | −0.7 % | 5.839 | 70.8 |
+| `hangar, 200` | 16.659 | 17.335 | +4.1 % | 5.792 | 334.1 |
+
+Instruction delta WP3 against WP2: −0.012 M/tick and −0.0004 M/tick, within noise. S-8 holds.
