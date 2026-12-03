@@ -93,12 +93,29 @@ fn solver_is_unaffected_by_wp23() {
 }
 
 /// `Solver`'s world checksum after `gap` XD 7,071,755, before `WP23`.
-const SOLVER_GAP_A_CHECKSUM: u64 = 14_434_075_237_232_818_568;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 72 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 72 reproduces `14_434_075_237_232_818_568`).
+const SOLVER_GAP_A_CHECKSUM: u64 = 16_361_007_212_615_921_987;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
-const SOLVER_GAP_B_CHECKSUM: u64 = 6_855_403_888_182_472_943;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 72 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 72 reproduces `6_855_403_888_182_472_943`).
+const SOLVER_GAP_B_CHECKSUM: u64 = 7_267_886_319_976_456_286;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 17_355_703_506_654_141_322;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 72 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 72 reproduces `17_355_703_506_654_141_322`).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 3_892_501_402_185_819_151;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
-const SOLVER_CROSS_CHECKSUM: u64 = 12_610_586_356_724_636_317;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 72 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 72 reproduces `12_610_586_356_724_636_317`).
+const SOLVER_CROSS_CHECKSUM: u64 = 6_776_137_762_594_198_106;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 9_636_980_490_625_295_856;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
+/// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
+/// unit 1's goal in the bevelled corner cell (47, 0) answers (46.5, 0.5) for (47.5, 0.5)
+/// (`Solver`), and `Horizon`'s wall-shadow query (`blocking_segments_within`) sees the toe of
+/// (47, 0) (evidence §14, (i-m)); with the schema step 72 -> 74 (was `9_636_980_490_625_295_856`).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 8_248_197_195_501_388_734;

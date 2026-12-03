@@ -608,7 +608,6 @@ fn assert_bevelled_cells_never_overstate_clearance(name: &str, map: &GameMap) {
 }
 
 #[test]
-#[ignore = "B-250: WP4b step 4 (the clearance caps go in with the checksum section)"]
 fn bevelled_cells_never_overstate_clearance_bevel_fixture() {
     assert_bevelled_cells_never_overstate_clearance("bevel_fixture", &bevel::bevel_fixture());
 }
