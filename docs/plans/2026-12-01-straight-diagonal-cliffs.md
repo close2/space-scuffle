@@ -863,3 +863,18 @@ Plan [`2026-12-02-diagonal-cliff-walkability`](2026-12-02-diagonal-cliff-walkabi
   `brink_*` poses; figures in that plan's evidence §11.
 - **The convex half-cut quadrants (Amendment 1, B-250)** are still reported, not limited. That plan's Amendment 3
   (WP4) bevels them in the simulation; B-250 stays open until its WP4b lands.
+
+## Amendment 3 (2026-12-03, diagonal walkability WP4b): T-K's convex quadrants are limited; B-250 fixed
+
+Plan [`2026-12-02-diagonal-cliff-walkability`](2026-12-02-diagonal-cliff-walkability.md) Amendments 3 and 4 (owner
+answer [Q0146](../questions/closed/0146-convex-cliff-corner-walkability.md) (b)) bevel every convex plateau corner in the
+simulation along the toe this plan's mesher draws (`MARCHING_CASES`' lone-high half cuts), the map's own corners
+included (Q0172's default).
+
+- **T-K″** (`brink_drop_at_bevels_where_the_simulation_admits_a_body_*`) holds the convex half-cut quadrants to the same
+  0.2 limit as every other cell: on `showcase_canyon` the largest drop under an admitted centre there is 0 (0.16 before),
+  and only a dual cell with a ramp corner is still reported (3.0 on the diagonal fixture; that plan's A3.10).
+- **T-BD** (`the_simulation_bevels_where_the_mesher_cuts_*`) holds the simulation's bevels equal to the mesher's half
+  cuts on all four maps.
+- Amendment 1's B-250 is fixed by that plan's WP4b (`DESIGN.md` §4). No drawing changed: the mesher goldens, pick hashes
+  and terrain counts are unchanged.
