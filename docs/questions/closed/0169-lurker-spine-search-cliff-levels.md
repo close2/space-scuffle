@@ -47,3 +47,11 @@ ordinary ground.
 - `~/scratch/sc2-wiki/starcraft-fandom/` (455 pages, `INDEX.tsv`) — StarCraft Wiki (SC2 Terran/Protoss/Zerg units, buildings, attributes, gameplay)
 - Refresh/extend via `~/scratch/sc2-wiki/mirror_sc2_wiki.py` (MediaWiki API; Liquipedia is currently gated by Cloudflare Turnstile 429 on this IP).
 Use it as a secondary reference alongside SC2 5.0.14 game data (which remains authoritative where it speaks); content is CC-BY-SA-3.0 local reference only — never copy wiki text into shipped game files.
+
+## Resolution
+
+Answered (a) by the owner on 2026-12-03 (`12a25245`). B-177 in `DESIGN.md` §4 now records the answer and stays open
+until it is built: a Lurker spine point acts on walkable terrain of every level (0 to 3) and does nothing, and draws
+nothing, over `Abyss` or off the map. The work belongs to plan `2026-11-23-splash-cliff-levels` §14 F-1, which
+now has its level mapping. The owner's note on the local wiki mirror (`~/scratch/sc2-wiki/`, a secondary reference
+behind the 5.0.14 game data) applies to all agents. Closed 2026-12-03 by the orchestrator.
