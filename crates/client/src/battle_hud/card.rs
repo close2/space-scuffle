@@ -223,6 +223,12 @@ pub enum CardLabel {
         /// Whether every selected hangar unit that may switch builds by itself.
         on: bool,
     },
+    /// The creep generation switch (5.0.14 `GenerateCreep`; plan `2026-12-02-creep` WP6):
+    /// "Generate Creep" when `on` is false, "Stop Generating Creep" when it is true.
+    CreepGeneration {
+        /// Whether every selected unit with a switch has it on, so the entry turns it off.
+        on: bool,
+    },
     /// The next page.
     More,
     /// The previous page.
@@ -455,6 +461,46 @@ fn hangar_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut
             CardLabel::HangarAutoBuild { on },
         ));
     }
+}
+
+/// The creep generation entry, if a selected unit has a switch (plan `2026-12-02-creep` WP6),
+/// from the view's `creep_generation`. When every such unit has it on, the entry turns it off
+/// and is never locked; otherwise it turns it on, locked by the first unit's missing structure
+/// when every unit whose switch is off is locked.
+fn creep_generation_entry(model: &HudModel, facts: &[SelectedFact]) -> Option<CardEntry> {
+    let view = &model.view;
+    let holders = || {
+        facts
+            .iter()
+            .filter(|fact| !fact.foundation)
+            .filter_map(|fact| {
+                view.creep_generation
+                    .binary_search_by_key(&fact.id, |entry| entry.entity)
+                    .ok()
+                    .and_then(|index| view.creep_generation.get(index))
+            })
+    };
+    holders().next()?;
+    let on = holders().all(|entry| entry.on);
+    let lock = if on {
+        None
+    } else {
+        holders()
+            .filter(|entry| !entry.on)
+            .map(|entry| entry.lock)
+            .try_fold(None, |first: Option<OptionLock>, lock| {
+                lock.map(|lock| first.or(Some(lock)))
+            })
+            .flatten()
+            .map(CardLock::Option)
+    };
+    Some(CardEntry {
+        lock,
+        ..CardEntry::free(
+            CardAction::Order(UnitOrder::SetCreepGeneration { on: !on }),
+            CardLabel::CreepGeneration { on },
+        )
+    })
 }
 
 /// The lock of `option`, media first: a player cannot do anything about that one.
@@ -752,6 +798,9 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
         ));
     }
     hangar_entries(model, facts, &mut emit);
+    if let Some(entry) = creep_generation_entry(model, facts) {
+        emit(entry);
+    }
     // `options` sorts every train before every research, and each list by catalog identity.
     for option in &view.options {
         match option.subject {
@@ -877,6 +926,8 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
         CardLabel::HangarCancel { .. } => "Cancel last build",
         CardLabel::HangarAutoBuild { on: true } => "Auto-build: On",
         CardLabel::HangarAutoBuild { on: false } => "Auto-build: Off",
+        CardLabel::CreepGeneration { on: false } => "Generate Creep",
+        CardLabel::CreepGeneration { on: true } => "Stop Generating Creep",
         CardLabel::More => "More",
         CardLabel::Back => "Back",
     }
@@ -2408,6 +2459,71 @@ mod tests {
         assert!(card.text[3].caption.ends_with("Auto-build: Off"));
         assert!(slot_with(&card, CardLabel::HangarCancel { requeue: false }).is_some());
         assert_eq!(card.text[2].tooltip, "");
+        Ok(())
+    }
+
+    /// Creep plan WP6: a unit with a creep generation switch shows "Generate Creep", locked
+    /// with "Requires" and the first required structure until the player has one; with it the
+    /// entry turns the switch on, and once on it reads "Stop Generating Creep" and turns it off.
+    #[test]
+    fn a_creep_generator_shows_its_switch_locked_until_a_required_structure() -> TestResult {
+        let mut world = flat_world()?;
+        let generator = type_where(&world, |a| a.capabilities.creep_generation.is_some())?;
+        let spec = world
+            .catalog
+            .get(generator)?
+            .capabilities
+            .creep_generation
+            .clone()
+            .ok_or("a switch")?;
+        let required = world
+            .catalog
+            .get_by_slug(spec.requires_any_structure.first().ok_or("a requirement")?)
+            .ok_or("a structure")?
+            .unit_type_id;
+        let at = SimVec2::new(SimScalar::from_i32(70), SimScalar::from_i32(70));
+        let unit = world.spawn_unit(generator, ME, at)?;
+        let card = card_for(&world, &[unit]);
+        let entry = slot_with(&card, CardLabel::CreepGeneration { on: false }).ok_or("entry")?;
+        assert_eq!(
+            entry.action,
+            CardAction::Order(UnitOrder::SetCreepGeneration { on: true })
+        );
+        assert_eq!(
+            entry.lock,
+            Some(CardLock::Option(OptionLock::MissingStructure(required)))
+        );
+        let index = labels(&card)
+            .iter()
+            .position(|label| *label == CardLabel::CreepGeneration { on: false })
+            .ok_or("position")?;
+        assert!(card.text[index].caption.ends_with("Generate Creep"));
+        assert_eq!(
+            card.text[index].tooltip,
+            format!("Requires {}", world.catalog.get(required)?.display_name)
+        );
+
+        world.spawn_structure(required, ME, 10, 10)?;
+        order(&mut world, Vec::new());
+        let card = card_for(&world, &[unit]);
+        let entry = slot_with(&card, CardLabel::CreepGeneration { on: false }).ok_or("entry")?;
+        assert_eq!(entry.lock, None);
+        order(
+            &mut world,
+            vec![(vec![unit], UnitOrder::SetCreepGeneration { on: true })],
+        );
+        let card = card_for(&world, &[unit]);
+        let entry = slot_with(&card, CardLabel::CreepGeneration { on: true }).ok_or("on")?;
+        assert_eq!(
+            entry.action,
+            CardAction::Order(UnitOrder::SetCreepGeneration { on: false })
+        );
+        assert_eq!(entry.lock, None);
+        let index = labels(&card)
+            .iter()
+            .position(|label| *label == CardLabel::CreepGeneration { on: true })
+            .ok_or("position")?;
+        assert!(card.text[index].caption.ends_with("Stop Generating Creep"));
         Ok(())
     }
 

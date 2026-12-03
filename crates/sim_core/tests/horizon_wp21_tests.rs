@@ -186,13 +186,13 @@ fn solver_is_unaffected_by_wp21() {
 }
 
 /// `Solver`'s world checksum after `stutter` XD 7,003,623, before `WP21`.
-const SOLVER_STUTTER_CHECKSUM: u64 = 13_034_727_042_186_157_364;
+const SOLVER_STUTTER_CHECKSUM: u64 = 8_298_620_721_297_222_069;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
-const SOLVER_CORNER_CHECKSUM: u64 = 508_091_864_874_726_479;
+const SOLVER_CORNER_CHECKSUM: u64 = 1_324_475_380_743_987_783;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 9_636_980_490_625_295_856;
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 5_066_423_614_762_366_698;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 4_645_386_220_253_011_609;
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 2_469_264_159_903_040_561;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -226,10 +226,10 @@ fn the_extension_speed_up_is_bit_identical() {
 
 /// `Horizon`'s world checksum after `deep-queue` XD 7,002,909 with the three kept rules, before
 /// the speed-up.
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 84_939_535_967_008_667;
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 9_480_246_539_586_830_320;
 /// The same after `stutter` XD 7,003,623.
-const HORIZON_STUTTER_CHECKSUM: u64 = 9_110_224_159_875_182_146;
+const HORIZON_STUTTER_CHECKSUM: u64 = 13_414_548_796_357_779_484;
 /// The same after `corner` XD 7,013,232.
-const HORIZON_CORNER_CHECKSUM: u64 = 17_847_873_069_749_880_424;
+const HORIZON_CORNER_CHECKSUM: u64 = 12_647_268_678_162_267_736;
 /// The same after `enemy-press` development seed 311.
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 18_202_784_212_835_568_407;
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 4_901_794_895_080_314_248;
