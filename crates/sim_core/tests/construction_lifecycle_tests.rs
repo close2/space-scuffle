@@ -660,3 +660,101 @@ fn the_damage_look_of_a_foundation_reads_damage_not_build_progress() -> TestResu
     );
     Ok(())
 }
+
+/// How P-9's builder stands when its extractor completes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GasBuilder {
+    /// A harvester with nothing queued behind its build.
+    Free,
+    /// A harvester with a `Move` queued behind its build.
+    Queued,
+    /// A builder that cannot gather (its harvester capability removed on a scratch catalog).
+    NoHarvester,
+}
+
+/// Raises an extractor over the fixture's geyser with `kind` of builder; returns the builder's
+/// front order at the end of the completion tick, whether `StructureCompleted` was raised on
+/// that tick, and whether the builder has started a gather 200 ticks later.
+fn raise_extractor(kind: GasBuilder) -> Result<(Option<UnitOrder>, bool, bool), Box<dyn Error>> {
+    let (mut world, worker, _) = fixture()?;
+    let builder_kind = world.entities[&worker].unit_type_id;
+    let extractor = {
+        let builder_arch = world.catalog.get(builder_kind)?;
+        world
+            .catalog
+            .archetypes()
+            .find(|a| a.capabilities.is_gas_extractor && builder_arch.can_raise(a))
+            .map(|a| a.unit_type_id)
+            .ok_or("an extractor the builder raises")?
+    };
+    world.catalog.get_mut(extractor)?.build_time_ticks = 50;
+    if kind == GasBuilder::NoHarvester {
+        world.catalog.get_mut(builder_kind)?.capabilities.harvester = None;
+    }
+    idle(&mut world, 1);
+    order(&mut world, ME, vec![worker], build(extractor, 19, 19));
+    if kind == GasBuilder::Queued {
+        let tick = world.current_tick;
+        world.step(&TickBundle {
+            tick: Tick(tick),
+            commands: vec![PlayerCommand {
+                player_id: ME,
+                entities: vec![worker],
+                order: UnitOrder::Move { target: at(12, 30) },
+                queue: true,
+            }],
+            state_checksum: None,
+        });
+    }
+    let site = walk_until_laid(&mut world, extractor)?;
+    for _ in 0..200 {
+        idle(&mut world, 1);
+        if world.entities[&site].is_completed {
+            break;
+        }
+    }
+    assert!(world.entities[&site].is_completed, "{kind:?}: completed");
+    let front = world.entities[&worker].order_queue.front().cloned();
+    let event = world.task_events().iter().any(|event| {
+        event.entity == worker
+            && event.kind == TaskEventKind::StructureCompleted { foundation: site }
+    });
+    let mut gathered = false;
+    for _ in 0..200 {
+        idle(&mut world, 1);
+        gathered |= world.entities[&worker].task.gather_ticks > 0;
+    }
+    Ok((front, event, gathered))
+}
+
+/// Plan `2026-12-03-worker-to-unfinished-extractor` P-9 (D-5): the builder of an extractor, able
+/// to gather and with nothing queued, gathers from it once it completes; one with a queued order
+/// follows its queue; a builder that cannot gather stands, its order ended, as before. Each
+/// raises `StructureCompleted`.
+#[test]
+fn the_builder_gathers_from_its_extractor() -> TestResult {
+    let (front, event, gathered) = raise_extractor(GasBuilder::Free)?;
+    assert_eq!(
+        front,
+        Some(UnitOrder::Harvest {
+            target: sim_types::ResourceNodeId(0)
+        })
+    );
+    assert!(
+        event && gathered,
+        "free: completed {event}, gathered {gathered}"
+    );
+    let (front, event, gathered) = raise_extractor(GasBuilder::Queued)?;
+    assert_eq!(front, Some(UnitOrder::Move { target: at(12, 30) }));
+    assert!(
+        event && !gathered,
+        "queued: completed {event}, gathered {gathered}"
+    );
+    let (front, event, gathered) = raise_extractor(GasBuilder::NoHarvester)?;
+    assert_eq!(front, None);
+    assert!(
+        event && !gathered,
+        "no harvester: completed {event}, gathered {gathered}"
+    );
+    Ok(())
+}

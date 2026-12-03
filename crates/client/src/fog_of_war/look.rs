@@ -16,6 +16,8 @@
 //! - `haze_color` is authored as sRGB channels in `[0, 1]` and handed to the shader linear.
 //! - `haze_scale` is in world units (one unit is one cell), `haze_speed` in world units per
 //!   second, `edge_width` in cells.
+//! - `fade_seconds` is in seconds of the presentation clock (`Time<Virtual>`), the time a cell
+//!   takes to fade across the whole range (D-7).
 //!
 //! # Invariants
 //! - A loaded [`FogOfWarLook`] passed every check of [`FogOfWarLook::from_text`]: every value is
@@ -36,6 +38,10 @@ pub const FOG_OF_WAR_PATH: &str = "catalog/fog_of_war.ron";
 
 /// The only `format_version` this loader reads.
 pub const FOG_OF_WAR_FORMAT: u32 = 1;
+
+/// The longest fade the loader accepts, in seconds: a fade longer than this would show a
+/// change of sight well after the units that caused it moved on (D-7).
+pub const MAX_FADE_SECONDS: f32 = 2.0;
 
 /// The level of a visible cell: the ground as lit.
 pub const VISIBLE_LEVEL: u8 = u8::MAX;
@@ -111,6 +117,7 @@ struct LookFile {
     haze_scale: f32,
     haze_speed: f32,
     edge_width: f32,
+    fade_seconds: f32,
 }
 
 /// One state's look as authored.
@@ -150,6 +157,10 @@ pub struct FogOfWarLook {
     pub haze_speed: f32,
     /// Cells over which the border between two states blends, in `(0, 1]` (D-3).
     pub edge_width: f32,
+    /// Seconds of the presentation clock a cell takes to fade across the whole range, from the
+    /// unexplored black to full sight (D-7); a smaller change of state takes its share of it.
+    /// Zero cuts at once.
+    pub fade_seconds: f32,
 }
 
 impl FogOfWarLook {
@@ -217,6 +228,10 @@ impl FogOfWarLook {
         if !file.edge_width.is_finite() || file.edge_width <= 0.0 || file.edge_width > 1.0 {
             return Err(("edge_width", "must be finite and in (0, 1]"));
         }
+        if !file.fade_seconds.is_finite() || !(0.0..=MAX_FADE_SECONDS).contains(&file.fade_seconds)
+        {
+            return Err(("fade_seconds", "must be finite and in [0, 2] seconds"));
+        }
         let linear = Color::srgb(r, g, b).to_linear();
         Ok(Self {
             fogged,
@@ -226,6 +241,7 @@ impl FogOfWarLook {
             haze_scale: file.haze_scale,
             haze_speed: file.haze_speed,
             edge_width: file.edge_width,
+            fade_seconds: file.fade_seconds,
         })
     }
 
@@ -314,6 +330,7 @@ mod tests {
         haze_scale: 7.0,
         haze_speed: 0.12,
         edge_width: 0.75,
+        fade_seconds: 0.25,
     )";
 
     fn parse(text: &str) -> Result<FogOfWarLook, FogLookError> {
@@ -346,6 +363,9 @@ mod tests {
         assert!((params.fogged.x - 115.0 / 255.0).abs() < 1e-6);
         assert!((params.unexplored.y - 0.25).abs() < 1e-6);
         assert!((params.shape.z - 0.75).abs() < 1e-6);
+        assert!((look.fade_seconds - 0.25).abs() < 1e-6);
+        let cut = parse(&GOOD.replace("fade_seconds: 0.25", "fade_seconds: 0.0")).expect("loads");
+        assert_eq!(cut.fade_seconds, 0.0, "no fade cuts at once");
         assert!(params.haze_color.x < 0.30, "the haze is handed over linear");
     }
 
@@ -400,6 +420,9 @@ mod tests {
             ("haze_speed: 0.12", "haze_speed: -0.12", "haze_speed"),
             ("edge_width: 0.75", "edge_width: 0.0", "edge_width"),
             ("edge_width: 0.75", "edge_width: 1.25", "edge_width"),
+            ("fade_seconds: 0.25", "fade_seconds: -0.1", "fade_seconds"),
+            ("fade_seconds: 0.25", "fade_seconds: NaN", "fade_seconds"),
+            ("fade_seconds: 0.25", "fade_seconds: 2.5", "fade_seconds"),
         ];
         for (from, to, field) in cases {
             let text = GOOD.replacen(from, to, 1);

@@ -403,3 +403,77 @@ fixed, the "Smog fog presentation" row.
 **Not touched:** the minimap and the fade (WP3); the stale docs of §1 and the visual review (WP4);
 `crates/client/src/effects/*`.
 
+
+## As built: WP3 (2026-12-03, branch `fog-wp3`)
+
+**What landed.**
+- **Fade (D-7).** `FogField` holds two bytes per cell: the **target**, the level of the cell's state (what
+  WP1 called the field's bytes), and the **shown** level, which `FogField::ease` moves toward the target by
+  at most `fade_step(dt, fade_seconds)` = ⌈255 · dt / fade_seconds⌉ per frame, never past it
+  (`ease_level`, a pure function of target, shown and step). `refresh_fog_field` rebuilds the targets as
+  before and then eases one frame of `Time<Virtual>`; the pass over the bytes runs only while some cell
+  is fading. `FogField::levels` is now the shown levels (the terrain upload and the minimap read it) and
+  `FogField::targets` the targets; `generation` moves whenever the shown levels may have changed, and
+  the new `rebuilds` counts target rebuilds. `fade_seconds` is data, `fog_of_war.ron` (0.25, validated
+  finite and in `[0, 2]`, `FogLookError::Value`; 0 cuts at once).
+- **One fog for both views (D-1).** `refresh_minimap_fog` builds the minimap's fog bytes from the field's
+  shown levels, `minimap::fog_byte` = `minimap.ron` `fog_darkening` at the level
+  (`FogDarkening::of_level`): a state's own darkening at its level, linear in the level between two
+  states' levels, so the minimap fades with the world. Its key is the field's generation and the map's
+  size; a field of another size reads as unexplored (fails closed, as before). It no longer reads
+  `BattleFog::cell_states`.
+- `crates/gate/suites.ron`: `minimap_gpu_tests` triggers on the fog field, the fog-of-war module and
+  `fog_of_war.ron`; the "fog of war look" rule also selects `minimap_tests` and `minimap_gpu_tests`.
+
+**Decisions taken while building (recorded so they can be brought back).**
+1. **Billboards and snapshot images take the target, not the fading level.** `FogField::level_at` (WP2) is
+   renamed `target_at` and reads the target. A node's billboard and a snapshot image appear and vanish
+   with the cell's state itself, at once, so fading only their darkness would have them pop in at full
+   sight and then dim; and reading the shown level would rewrite their materials on every frame of a
+   fade (asset modifications), where today they change only when a state does. The field is marked
+   changed (Bevy change detection, which the snapshot pool and billboards read) only when the targets
+   are rebuilt; the shown levels' steps are announced by `generation`.
+2. **A new session, map size or set of levels shows its levels at once** (D-10): the field remembers the
+   session (`BattleFog::session`, new), size and levels its shown bytes belong to and copies the targets
+   when any of them moves, so a battle never opens with a fade from black.
+3. **The clock is `Time<Virtual>`**, as the effects use. With it paused, `dt` is 0 and no byte moves; with
+   the battle paused but the clock running (the lab's pause), a fade in progress finishes and the
+   picture then holds still, since the targets no longer change.
+4. **The fade crosses the whole range in `fade_seconds`**: a step is a share of 0 to 255, so a smaller
+   change (fogged to visible, 77 to 255 with the shipped look) takes its share of the time
+   (0.17 s), and every change is done within `fade_seconds` plus one frame.
+5. **The GPU children count their settle frames once the fade settled.** `fog_of_war_gpu_tests` (F-1,
+   F-2, F-7), `attack_snapshot_gpu_tests` (G-8, F-6) and `minimap_gpu_tests` (the marks child, G-2,
+   G-3) shot a few frames after a staged change of sight; with the fade those frames could fall inside
+   it. Each now holds its settle (or drawn-frame) count at zero while `FogField::is_fading`, so it
+   measures the settled fog it always claimed; the bounds are unchanged.
+6. **F-8's red is a compile failure.** On the base the minimap and the world are built from the same states
+   without a fade, so a consistency claim cannot fail there; the test does not compile on the base
+   (`fog_byte`, `FogField::targets`, `is_fading` are new), as WP1's CPU tests did. F-9's unit tests
+   (`fog_field`) are likewise new API. Log: `~/scratch/fog-of-war/wp3/red/minimap_tests_on_base.log`.
+7. **F-4's render half kills the scout before its running ticks.** The field's generation now moves only
+   when a shown level may have changed, so 25 ticks of an unchanged view write nothing (WP1 wrote the
+   same bytes on every refill); measured on the first run: 0 uploads over 25 ticks. The child now kills
+   the scout as the clock starts, so the patch's cells fade from visible to fogged while it runs, and
+   the claim (written in place, into the one texture) is measured on that fade.
+8. **F-9's window needs a walking unit.** In 200 ticks of the shipped skirmish's start the base's sight
+   never changes, so `sync_steady_state_tests` `running_frames_rebuild_the_fog_field_in_place` now
+   sends a worker out of the base before its window, asserts that the window holds fade steps, and lets
+   the walking worker's own bubble material be modified (as every walking unit's is, bounded by
+   `selected_structure_keeps_card_queue_and_feed_buffers_on_every_tick`); no other asset event, no spawn
+   and no retained buffer moved. The valgrind running live child (its staged fight) asserts fade steps in
+   its counted window too (`check_fog_field`).
+
+**Tests.** Unit: F-9 in `fog_field` (`a_cell_turning_visible_reaches_its_level_within_the_fade_monotonically`
+for frames of 1/144 to 0.3 s, `with_the_clock_paused_the_bytes_do_not_change`,
+`a_fade_allocates_nothing_and_a_settled_field_does_not_move`,
+`no_fade_time_or_a_new_session_shows_the_targets_at_once`, `a_step_never_passes_its_target`), the
+loader's `fade_seconds` cases, `minimap::style` `the_darkening_of_a_level_interpolates_between_the_states`.
+Headless: F-8 `minimap_tests` `f8_the_minimap_and_the_world_draw_one_fog` (every cell of a staged view in
+three-cell bands of all three states, on each of 20 frames of 40 ms, fades included; settled, the field's
+byte is the look's level of the state and the minimap's `minimap.ron`'s darkening of it);
+`sync_steady_state_tests` (F-4 and F-9 window), `battle_fog_tests` (WP2's claims, unchanged).
+GPU (radv): `fog_of_war_gpu_tests` F-1 (visible/fogged 3.31, fogged/unexplored 13.40, unexplored 0.023 of
+visible), F-2 (0.75 cell), F-4 render half (2 writes into the one texture while the dead scout's sight
+faded), F-7 (0.027, 0.331); `attack_snapshot_gpu_tests` G-8, F-6, P-17; `minimap_gpu_tests` G-1 to G-7
+(G-3 green). Logs: `~/scratch/fog-of-war/wp3/`.

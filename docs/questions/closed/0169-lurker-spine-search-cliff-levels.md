@@ -40,3 +40,23 @@ ordinary ground.
 
 ## Answer
 
+(a) "Not over the void" — agreed. A spine point hits on walkable terrain of any of our levels (0..=3) and does nothing (and does not render) over `Abyss` or off-map, preserving StarCraft II's `CliffLevelGE1` intent without breaking flat level-0 maps.
+
+**Owner note (local SC2 wiki mirror, 2026-12-03):** A local read-only StarCraft II wiki mirror is now available on this machine at `~/scratch/sc2-wiki/` for checking engine/editor/unit mechanics that are not stated explicitly in the 5.0.14 XML game data:
+- `~/scratch/sc2-wiki/sc2mapster/` (916 pages, `INDEX.tsv`) — SC2Mapster Wiki (editor, data fields, validators, effects, behaviors, terrain)
+- `~/scratch/sc2-wiki/starcraft-fandom/` (455 pages, `INDEX.tsv`) — StarCraft Wiki (SC2 Terran/Protoss/Zerg units, buildings, attributes, gameplay)
+- Refresh/extend via `~/scratch/sc2-wiki/mirror_sc2_wiki.py` (MediaWiki API; Liquipedia is currently gated by Cloudflare Turnstile 429 on this IP).
+Use it as a secondary reference alongside SC2 5.0.14 game data (which remains authoritative where it speaks); content is CC-BY-SA-3.0 local reference only — never copy wiki text into shipped game files.
+
+## Resolution
+
+Answered (a) by the owner on 2026-12-03 (`12a25245`). B-177 in `DESIGN.md` §4 now records the answer and stays open
+until it is built: a Lurker spine point acts on walkable terrain of every level (0 to 3) and does nothing, and draws
+nothing, over `Abyss` or off the map. The work belongs to plan `2026-11-23-splash-cliff-levels` §14 F-1, which
+now has its level mapping. The owner's note on the local wiki mirror (`~/scratch/sc2-wiki/`, a secondary reference
+behind the 5.0.14 game data) applies to all agents. Closed 2026-12-03 by the orchestrator.
+
+**Correction (orchestrator, 2026-12-03).** The B-177 builder found that this question's background is incomplete:
+`voidmulti` EffectData:820–823 overrides `LurkerMPSearch`'s validator at index 0 with `WeaponInRange`, replacing
+`swarm`'s `CliffLevelGE1`. In 5.0.14, the Lurker's spines therefore have **no** cliff-level limit, and option (c) is
+the game's behaviour. Nothing was built under (a). The owner is asked again in Q0170.

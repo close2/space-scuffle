@@ -153,9 +153,11 @@ SuiteCatalog(
         // client in its child: on lavapipe (CI) four threads ran four clients at once and lost the
         // 16 GB runner (run 45994749351, 2.6 GB left and falling); one thread, as for the status
         // looks.
+        // The minimap's fog is the world's fog field mapped through its darkening (plan
+        // 2026-12-02-fog-of-war-presentation WP3), so the field, its fade and its look trigger it.
         "client/minimap_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(2), triggers: [
-            "crates/client/src/{minimap/**,battle_hud/**,battle_pipeline/fog.rs}",
-            "assets/{shaders/minimap.wgsl,catalog/minimap.ron}",
+            "crates/client/src/{minimap/**,battle_hud/**,battle_pipeline/fog.rs,battle_pipeline/fog_field.rs,fog_of_war/**}",
+            "assets/{shaders/minimap.wgsl,catalog/minimap.ron,catalog/fog_of_war.ron}",
         ]),
         // Fog of war on the ground (plan 2026-12-02-fog-of-war-presentation WP1, F-1, F-2, F-4)
         // and on the map billboards (WP2, F-7): two parents, each a whole skirmish client in its
@@ -312,7 +314,8 @@ SuiteCatalog(
         (
             // The fog of war's look (plan 2026-12-02-fog-of-war-presentation WP1): the loader's
             // unit tests read the shipped file, the player's client loads it at startup, and the
-            // GPU tests draw it on the ground and on the snapshot images (WP2).
+            // GPU tests draw it on the ground and on the snapshot images (WP2); its fade and
+            // levels make the minimap's fog (WP3).
             name: "fog of war look",
             paths: ["assets/catalog/fog_of_war.ron"],
             targets: [
@@ -321,6 +324,8 @@ SuiteCatalog(
                 "client/sync_steady_state_tests",
                 "client/fog_of_war_gpu_tests",
                 "client/attack_snapshot_gpu_tests",
+                "client/minimap_tests",
+                "client/minimap_gpu_tests",
             ],
         ),
         (
