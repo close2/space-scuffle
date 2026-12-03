@@ -1078,3 +1078,8 @@ WP8 on lavapipe), and by code this change cannot reach a beam: `launch_from_shoo
 unless the published event is a `ProjectileVisual`, and `at_struck_surface` is unchanged for `BeamVisual`. The valgrind effect stream now sends a
 projectile a frame; its window difference stays 0. `git diff main -- crates/sim_*` is empty. Evidence:
 `identity_b133_cross_plane_projectile_radv.png` beside `identity_wp4b_cross_plane_projectile_radv.png`.
+
+## Amendment (pointer, 2026-12-02)
+
+Amendment: note N-2 of [`2026-12-02-small-fixes-round`](2026-12-02-small-fixes-round.md) softens the fog cut of an area
+seen in part (B-132): `fog_cut_feather` in `effects.ron`, the drawn end moved inward so the fade lies on the seen side.

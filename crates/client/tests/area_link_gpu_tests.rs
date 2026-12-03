@@ -19,6 +19,9 @@
 //!   sight and pulls a unit of its own, deeper in the fog, with its tether. The parent checks
 //!   that the storm's `Critical` layers change no pixel of ground the viewer does not see and do
 //!   change the ground it sees, and the child that no tether look is held (both ends hidden).
+//!   The cut fades out on the seen side (note N-2 of plan `2026-12-02-small-fixes-round`,
+//!   B-132): the look's change of the floor, averaged along the cut, steps by at most
+//!   [`CUT_STEP_LEVELS`] between neighbouring pixels across it.
 //! - **Sequences** (evidence only): the looks cast again and pictured every other frame at the
 //!   default zoom, assembled by the parent into contact sheets.
 //!
@@ -283,6 +286,12 @@ struct Report {
     fog_circle: Vec<[f32; 2]>,
     /// The cut's line across the enemy area, window pixels, if it is seen in part.
     fog_cut: Option<[[f32; 2]; 2]>,
+    /// Paths across the cut of the enemy area, window pixels from [`CUT_PROFILE_BEFORE`]
+    /// world units on the unseen side of the cut to [`CUT_PROFILE_AFTER`] on the seen side,
+    /// each within [`CUT_PROFILE_SHARE`] of the radius of the centre (note N-2 of plan
+    /// `2026-12-02-small-fixes-round`, B-132).
+    #[serde(default)]
+    fog_cut_profiles: Vec<[[f32; 2]; 2]>,
     /// Whether the fog edge chosen runs along a change of ground level (a cliff, V1-3).
     fog_cliff: bool,
     /// Window pixels of the areas' centres in the crowd picture (V1-2).
@@ -1129,6 +1138,10 @@ fn record(
                     staging.report.fog_cut = Some([-1.0, 1.0].map(|side| {
                         project(world, camera, on_cut + axis.perp() * side * area.radius)
                     }));
+                    staging.report.fog_cut_profiles =
+                        cut_profiles(centre, area.radius, axis, on_cut)
+                            .map(|ends| ends.map(|end| project(world, camera, end)))
+                            .collect();
                 }
             }
             staging.report.fog_held = looks.held();
@@ -1141,6 +1154,39 @@ fn record(
         }
         _ => {}
     }
+}
+
+/// World units on the unseen side of an area's fog cut at which a cut profile starts (N-2).
+const CUT_PROFILE_BEFORE: f32 = 0.3;
+/// World units on the seen side of an area's fog cut at which a cut profile ends (N-2): past
+/// the drawn end and the whole fade of the shipped `fog_cut_feather` (0.6, drawn end 0.36 in).
+const CUT_PROFILE_AFTER: f32 = 1.2;
+/// Share of an area's radius within which both ends of a cut profile lie, clear of its rim.
+const CUT_PROFILE_SHARE: f32 = 0.85;
+/// Paths across the cut, `CUT_PROFILE_PATHS` evenly along it.
+const CUT_PROFILE_PATHS: i32 = 13;
+
+/// Paths across the fog cut of the area of `radius` round `centre` (map `x, y`): the cut runs
+/// through `on_cut` across `axis`, the seen side along `axis`. Each path runs along `axis`
+/// from [`CUT_PROFILE_BEFORE`] before the cut to [`CUT_PROFILE_AFTER`] after it, and is kept
+/// when both ends lie within [`CUT_PROFILE_SHARE`] of the radius.
+fn cut_profiles(
+    centre: Vec2,
+    radius: f32,
+    axis: Vec2,
+    on_cut: Vec2,
+) -> impl Iterator<Item = [Vec2; 2]> {
+    let half = CUT_PROFILE_PATHS / 2;
+    (-half..=half).filter_map(move |step| {
+        let across = on_cut + axis.perp() * radius * step as f32 / (half + 1) as f32;
+        let ends = [
+            across - axis * CUT_PROFILE_BEFORE,
+            across + axis * CUT_PROFILE_AFTER,
+        ];
+        ends.iter()
+            .all(|end| end.distance(centre) <= CUT_PROFILE_SHARE * radius)
+            .then_some(ends)
+    })
 }
 
 /// Requests a screenshot to `path`; `done` runs once it is written.
@@ -2174,6 +2220,57 @@ fn edge_visibility(
     (median, spill)
 }
 
+/// Most change, 0 to 255 in any channel, between neighbouring pixels across an area's fog cut
+/// of the look's change of the floor, averaged along the cut (N-2).
+const CUT_STEP_LEVELS: f32 = 24.0;
+
+/// The look's change of the floor (`with` against `without`, per channel) across the fog cut,
+/// one pixel apart along the paths of `profiles` (window-pixel ends, all across the cut from
+/// the same distance before it), averaged over the paths so the look's own texture evens out
+/// and what is left is the cut's profile: a ruled cut steps the look's whole strength at once,
+/// a soft one ramps. Returns the profile's samples, `[r, g, b]` change in levels.
+fn cut_profile(
+    profiles: &[[[f32; 2]; 2]],
+    with: &image::RgbImage,
+    without: &image::RgbImage,
+) -> Vec<[f32; 3]> {
+    let count = profiles
+        .iter()
+        .map(|[from, to]| {
+            Vec2::from_array(*from)
+                .distance(Vec2::from_array(*to))
+                .ceil() as usize
+        })
+        .min()
+        .unwrap_or(0)
+        .max(1);
+    let paths = profiles.len().max(1) as f32;
+    (0..=count)
+        .map(|index| {
+            let mut sum = [0.0_f32; 3];
+            for [from, to] in profiles {
+                let at = Vec2::from_array(*from)
+                    .lerp(Vec2::from_array(*to), index as f32 / count as f32)
+                    .to_array();
+                if let (Some(a), Some(b)) = (pixel_at(with, at), pixel_at(without, at)) {
+                    for c in 0..3 {
+                        sum[c] += f32::from(a[c]) - f32::from(b[c]);
+                    }
+                }
+            }
+            sum.map(|total| total / paths)
+        })
+        .collect()
+}
+
+/// The largest step, in any channel, between neighbouring samples of `profile`.
+fn largest_step(profile: &[[f32; 3]]) -> f32 {
+    profile
+        .windows(2)
+        .flat_map(|pair| (0..3).map(move |c| (pair[1][c] - pair[0][c]).abs()))
+        .fold(0.0, f32::max)
+}
+
 #[test]
 fn areas_and_tethers_are_drawn_to_their_published_extent_and_only_where_seen() -> TestResult {
     if gpu_run::gpu_tests_opted_out() {
@@ -2524,6 +2621,38 @@ fn areas_and_tethers_are_drawn_to_their_published_extent_and_only_where_seen() -
     assert_eq!(
         unseen_changed, 0,
         "nothing of an enemy's area is drawn where the viewer does not see"
+    );
+    // N-2 of plan `2026-12-02-small-fixes-round` (B-132): the cut fades out over the seen
+    // side; along every path across it the look's change of the floor steps by at most
+    // CUT_STEP_LEVELS between neighbouring pixels.
+    let profile = cut_profile(&report.fog_cut_profiles, &full, &fog_bare);
+    let step = largest_step(&profile);
+    let deepest = profile
+        .iter()
+        .flat_map(|change| change.iter().map(|level| level.abs()))
+        .fold(0.0_f32, f32::max);
+    eprintln!(
+        "driver {driver}: enemy area's fog cut: {} paths across it; the look's change averaged \
+         along the cut reaches {deepest:.0} levels and steps by at most {step:.1} levels between \
+         neighbouring pixels (most {CUT_STEP_LEVELS}); profile {:?}; paths (window px) {:?}",
+        report.fog_cut_profiles.len(),
+        profile
+            .iter()
+            .map(|change| change.map(f32::round))
+            .collect::<Vec<_>>(),
+        report.fog_cut_profiles
+    );
+    assert!(
+        !report.fog_cut_profiles.is_empty(),
+        "the enemy area is cut by the fog with room for a path across the cut"
+    );
+    assert!(
+        deepest > CUT_STEP_LEVELS,
+        "the look changes the floor across the cut by more than one allowed step: {deepest}"
+    );
+    assert!(
+        step <= CUT_STEP_LEVELS,
+        "the fog cut fades out, no ruled edge: a step of {step} levels"
     );
     // The cut fails closed: a straight cut across the fog's staircase of cells gives up the seen
     // ground nearest the edge (Amendment 20), and the Critical floor is faint inside the rim, so

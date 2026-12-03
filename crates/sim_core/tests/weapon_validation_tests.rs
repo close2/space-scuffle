@@ -1186,7 +1186,11 @@ fn across(arena: &Arena) -> SimVec2 {
 /// position) and strikes nothing on the way.
 #[test]
 fn a_players_order_on_a_lost_target_walks_to_where_it_was_last_seen_and_ends() -> TestResult {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         let (mut arena, target, last_seen, from) =
             lose_after_strike(0xB5C, pipeline, None, across)?;
         let row = arena.world.entities[&arena.shooter].position.y;
@@ -1234,7 +1238,11 @@ fn a_players_order_on_a_lost_target_walks_to_where_it_was_last_seen_and_ends() -
 /// toward the point.
 #[test]
 fn a_lost_target_seen_again_resumes_the_attack() -> TestResult {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         let (mut arena, target, _, from) = lose_after_strike(0xB5D, pipeline, None, across)?;
         let start = arena.world.entities[&arena.shooter].position;
         steps(&mut arena.world, from, from + 9);
@@ -1432,7 +1440,11 @@ fn the_reveals_end_ends_the_answer() -> TestResult {
 /// foot of the cliff.
 #[test]
 fn an_unreachable_last_seen_point_is_replaced_by_the_nearest_reachable_one() -> TestResult {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         let mut world = sim_fixtures::world(plateau_map()?, 0xB5F);
         on_pipeline(&mut world, pipeline)?;
         let (arch, mut weapon) = instant_archetype(&world)?;

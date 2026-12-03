@@ -62,8 +62,11 @@ use super::lanes::{LaneCuts, LaneScratch, LaneWord, WORD_ROOT};
 use super::predicates::LatticePoint;
 use super::predicates::{lattice_distance_sq, lattice_point_segment_width, SquaredWidth};
 use super::segment::{
-    nearest_blocking_point, nearest_blocking_point_exhaustive, obstacle_vertices_near,
-    segment_clear, SegmentScratch, WallContact,
+    blocking_contacts_within as collect_blocking_contacts,
+    blocking_contacts_within_exhaustive as collect_blocking_contacts_exhaustive,
+    blocking_segments_within as collect_blocking_segments, nearest_blocking_point,
+    nearest_blocking_point_exhaustive, obstacle_vertices_near, segment_clear, SegmentScratch,
+    WallContact, WallSegment,
 };
 use super::{next, prev, Access, NavMesh};
 use crate::error::{MapError, Result};
@@ -229,6 +232,10 @@ pub struct MeshRoute {
     pub zero_room: bool,
     /// Search nodes expanded.
     pub expansions: u32,
+    /// Whether the route's first leg is a departure from inside the rounding circle of the first
+    /// corner it rounds (plan `2026-12-03-movement-work-on-solver` Amendment 3, D-A3). A
+    /// diagnostic for the movement's route events; it never changes the waypoints.
+    pub departed: bool,
 }
 
 /// Reusable buffers of the mesh queries.
@@ -1072,6 +1079,7 @@ fn route(
         fallback: false,
         zero_room: false,
         expansions,
+        departed: false,
     };
     let lane = restriction.map(|r| LaneQuery {
         cuts: r.cuts,
@@ -1145,16 +1153,14 @@ fn route(
             Anchor::Point(_) | Anchor::Pass(..) => None,
         })
         .collect();
+    let departed = legal && route.departed;
     let (waypoints, fallback) = if legal {
         (route.waypoints, false)
     } else {
         search.fallbacks += 1;
         (portal_midpoints(mesh, start, goal, &search.portals), true)
     };
-    let mut total_length = SimScalar::ZERO;
-    for pair in waypoints.windows(2) {
-        total_length += pair[0].distance(pair[1]);
-    }
+    let total_length = polyline_length(&waypoints);
     Ok(MeshRoute {
         waypoints,
         total_length,
@@ -1162,7 +1168,17 @@ fn route(
         fallback,
         zero_room,
         expansions,
+        departed,
     })
+}
+
+/// The length of the polyline `points`: the sum of its legs, world units.
+fn polyline_length(points: &[SimVec2]) -> SimScalar {
+    let mut length = SimScalar::ZERO;
+    for pair in points.windows(2) {
+        length += pair[0].distance(pair[1]);
+    }
+    length
 }
 
 /// The narrowest width of the channel `portals`, in cells squared: the least distance between
@@ -1271,7 +1287,26 @@ pub fn segment_is_passable(
     a: SimVec2,
     b: SimVec2,
 ) -> bool {
+    const MAX_BOX_PRECHECK_SPAN: SimScalar = SimScalar::from_raw(4 << 32);
     let access = Access::new(mesh, map, request);
+    // PERFORMANCE RATIONALE:
+    // Why: Local steering (`probe_permits`) and engagement-ring probes (`disc_fits_at`) test short
+    //      ground segments thousands of times per tick in 400-unit clashes, whereas a full-map
+    //      route leg (`~108` cells) would make an `O(L^2)` bounding-box scan visit ~11,881 cells
+    //      before falling through to the `O(L)` 1D `segment_clear` portal walk anyway.
+    // What: Run the exact `contact_free_box` early-out only on all-known local segments spanning
+    //       at most `MAX_BOX_PRECHECK_SPAN` (4 world units) per axis; longer route legs go
+    //       straight to `segment_clear`.
+    // Trade-off: Two axis-span comparisons before `contact_free_box`, preserving bit-identical
+    //            passability (`contact_free_box` is strictly a sound `true` shortcut for
+    //            `segment_clear`, verified in `wall_contact_tests.rs`).
+    if access.is_all_known()
+        && (a.x - b.x).abs() <= MAX_BOX_PRECHECK_SPAN
+        && (a.y - b.y).abs() <= MAX_BOX_PRECHECK_SPAN
+        && mesh.contact_free_box(map, a, b, request.radius)
+    {
+        return true;
+    }
     segment_clear(mesh, &access, &mut search.segment, a, b, request.radius)
 }
 
@@ -1309,6 +1344,54 @@ pub fn wall_contact_exhaustive(
 ) -> Option<WallContact> {
     let access = Access::new(mesh, map, request);
     nearest_blocking_point_exhaustive(mesh, &access, p, request.radius)
+}
+
+/// Collects every blocking mesh contact within `request.radius` of `p` into `out` without
+/// allocating beyond `out`'s existing capacity.
+pub fn blocking_contacts_within(
+    mesh: &NavMesh,
+    search: &mut MeshSearch,
+    map: &GameMap,
+    request: &PathRequestWithVision<'_>,
+    p: SimVec2,
+    out: &mut Vec<WallContact>,
+) {
+    out.clear();
+    let access = Access::new(mesh, map, request);
+    if access.is_all_known() && mesh.contact_free_near(map, p, request.radius) {
+        return;
+    }
+    collect_blocking_contacts(mesh, &access, &mut search.segment, p, request.radius, out);
+}
+
+/// Unpruned fixed-point reference of [`blocking_contacts_within`], for tests and diagnostics.
+#[must_use]
+pub fn blocking_contacts_within_exhaustive(
+    mesh: &NavMesh,
+    map: &GameMap,
+    request: &PathRequestWithVision<'_>,
+    p: SimVec2,
+) -> Vec<WallContact> {
+    let access = Access::new(mesh, map, request);
+    collect_blocking_contacts_exhaustive(mesh, &access, p, request.radius)
+}
+
+/// Collects every blocking mesh edge segment within `request.radius` of `p` into `out` without
+/// allocating beyond `out`'s existing capacity.
+pub fn blocking_segments_within(
+    mesh: &NavMesh,
+    search: &mut MeshSearch,
+    map: &GameMap,
+    request: &PathRequestWithVision<'_>,
+    p: SimVec2,
+    out: &mut Vec<WallSegment>,
+) {
+    out.clear();
+    let access = Access::new(mesh, map, request);
+    if access.is_all_known() && mesh.contact_free_near(map, p, request.radius) {
+        return;
+    }
+    collect_blocking_segments(mesh, &access, &mut search.segment, p, request.radius, out);
 }
 
 /// Marks every triangle a disc of `radius` reaches from `start` (width test included) in

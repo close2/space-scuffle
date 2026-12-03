@@ -1213,3 +1213,265 @@ fn b258_the_clamp_keeps_to_the_near_exit() {
         );
     }
 }
+
+// --- A start inside the rounding circle (plan `2026-12-03-movement-work-on-solver` Amendment 3,
+// D-A3, B-241): a route whose start lies inside the circle of the first vertex it rounds leaves
+// along the tangent of its own circle about that vertex, not straight out along the radius.
+
+/// The corner every D-A3 scene rounds: the south-west corner of a 4 × 4 structure at cell
+/// (10, 10) on a flat 24 × 24 map, world units.
+const A3_CORNER: (f64, f64) = (10.0, 10.0);
+
+/// The goal of every D-A3 scene, south-east of the structure, world units.
+const A3_GOAL: (f64, f64) = (16.0, 8.0);
+
+/// The body radius of every D-A3 scene, world units.
+const A3_RADIUS: f64 = 0.5;
+
+/// The D-A3 map: flat, with one 4 × 4 structure at cell (10, 10).
+fn a3_map() -> GameMap {
+    let mut map = GameMap::new(24, 24, MapCell::default_ground(CliffLevel(1))).unwrap();
+    map.place_structure(
+        EntityId(1),
+        (10, 10),
+        sim_map::StructureFootprint::square(4, 4),
+    )
+    .unwrap();
+    map
+}
+
+/// The exact value of a fixed-point point, for measurement only (`to_f32` would lose the raw
+/// grid's steps at these coordinates).
+fn exact(p: SimVec2) -> (f64, f64) {
+    let unit = f64::from(1u32 << 16) * f64::from(1u32 << 16);
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "raw values of a few world units"
+    )]
+    (p.x.raw() as f64 / unit, p.y.raw() as f64 / unit)
+}
+
+/// The rounding circle's radius of the D-A3 body, `r + CORNER_SAFETY_MARGIN`, world units.
+fn a3_rho() -> f64 {
+    exact(SimVec2::new(
+        SimScalar::from_num(A3_RADIUS) + CORNER_SAFETY_MARGIN,
+        SimScalar::ZERO,
+    ))
+    .0
+}
+
+/// The start `d` world units from [`A3_CORNER`] at `degrees` (counter-clockwise from east).
+fn a3_start(degrees: f64, d: f64) -> SimVec2 {
+    let a = degrees.to_radians();
+    at(A3_CORNER.0 + d * a.cos(), A3_CORNER.1 + d * a.sin())
+}
+
+/// The route of the D-A3 body from `start` to [`A3_GOAL`], with the pathfinder that found it.
+fn a3_route(map: &GameMap, start: SimVec2) -> (sim_map::MeshRoute, Pathfinder) {
+    let mut pathfinder = Pathfinder::new(map);
+    let request = mesh_request(
+        start,
+        at(A3_GOAL.0, A3_GOAL.1),
+        SimScalar::from_num(A3_RADIUS),
+    );
+    let route = pathfinder
+        .find_route_mesh(map, &request)
+        .expect("a route exists");
+    (route, pathfinder)
+}
+
+/// The first leg of `route` from `start` in the start's own frame about [`A3_CORNER`]: its
+/// components along the outward radius `n_s` and along the counter-clockwise tangent
+/// `T = perp(n_s)` (the sense in which these routes round the corner), as fractions of its
+/// length, and its length in world units.
+fn first_leg_frame(start: SimVec2, route: &sim_map::MeshRoute) -> (f64, f64, f64) {
+    let (from, to) = (exact(start), exact(route.waypoints[1]));
+    let dist = (from.0 - A3_CORNER.0).hypot(from.1 - A3_CORNER.1);
+    let normal = ((from.0 - A3_CORNER.0) / dist, (from.1 - A3_CORNER.1) / dist);
+    let tangent = (-normal.1, normal.0);
+    let leg = (to.0 - from.0, to.1 - from.1);
+    let len = leg.0.hypot(leg.1);
+    (
+        (leg.0 * normal.0 + leg.1 * normal.1) / len,
+        (leg.0 * tangent.0 + leg.1 * tangent.1) / len,
+        len,
+    )
+}
+
+/// D-A3, case 2 (A3.5): starts `r + f · margin` from the corner, `f` in {0.25, 0.5, 0.75, 0.9},
+/// at 190° to 210°, leave along the tangent of their own circle: the first leg never approaches
+/// the vertex, and it is parallel to `T`. Before D-A3 the first leg was the radius (`along_n` 1).
+#[test]
+fn a_start_inside_the_rounding_circle_leaves_along_its_own_tangent() {
+    let map = a3_map();
+    let margin = a3_rho() - A3_RADIUS;
+    for (degrees, f) in [(200.0, 0.5), (195.0, 0.25), (210.0, 0.75), (190.0, 0.9)] {
+        let start = a3_start(degrees, A3_RADIUS + f * margin);
+        let (route, _) = a3_route(&map, start);
+        assert!(
+            route.departed,
+            "{degrees}° f {f}: the departure is not reported"
+        );
+        let (along_n, along_t, len) = first_leg_frame(start, &route);
+        assert!(
+            along_n >= -1e-6,
+            "{degrees}° f {f}: the first leg approaches the corner ({along_n}): {route:?}"
+        );
+        assert!(
+            along_t >= along_n && (1.0 - along_t) * len <= 1e-6,
+            "{degrees}° f {f}: the first leg is not the start's own tangent \
+             (along_t {along_t}, along_n {along_n}, length {len}): {route:?}"
+        );
+    }
+}
+
+/// The signed angle from `a` to `b` about [`A3_CORNER`] in `sense` (1 counter-clockwise, -1
+/// clockwise), in `[0, 2π)`, radians.
+fn arc_angle(a: (f64, f64), b: (f64, f64), sense: f64) -> f64 {
+    let (ua, ub) = (
+        (a.0 - A3_CORNER.0, a.1 - A3_CORNER.1),
+        (b.0 - A3_CORNER.0, b.1 - A3_CORNER.1),
+    );
+    let angle = (ua.0 * ub.1 - ua.1 * ub.0).atan2(ua.0 * ub.0 + ua.1 * ub.1) * sense;
+    angle.rem_euclid(std::f64::consts::TAU)
+}
+
+/// D-A3's properties (A3.5) on a grid of starts inside the circle: angles 185° to 265° in 5°
+/// steps, `d = r + f · margin` with `f` in eighths from 1/8 to 7/8.
+/// - P2: every point of the first leg is at least `d` (less one raw step) from the vertex.
+/// - P3: the first leg and the arc from its end `P₁` to the leave point `L` are no longer than
+///   the radial leg `rho − d` and the arc from the radial point to `L`, computed from the emitted
+///   `P₁` and `L`.
+/// - Every leg passes the segment predicate.
+/// - The first leg heads forward: its tangent part exceeds its radial part.
+///
+/// The properties are D-A3's, so they are asserted on the routes that round the corner. From
+/// starts south of it (here 235° to 265° at most depths) the straight leg to the goal passes the
+/// corner at the disc's radius or more, the route rounds nothing, D-A3 does not apply, and the
+/// route is the same as before D-A3 (it may pass nearer the vertex than the start does, which the
+/// segment predicate allows); for those only the segment predicate and the absence of a
+/// departure are asserted. Most of the grid rounds the corner (asserted).
+#[test]
+fn a_start_inside_the_rounding_circle_keeps_its_clearance_and_is_no_longer() {
+    let map = a3_map();
+    let rho = a3_rho();
+    let margin = rho - A3_RADIUS;
+    let raw = 1.0 / (f64::from(1u32 << 16) * f64::from(1u32 << 16));
+    let c = A3_CORNER;
+    let mut rounding = 0;
+    for step in 0..=16 {
+        let degrees = 185.0 + 5.0 * f64::from(step);
+        for eighth in 1..=7 {
+            let d = A3_RADIUS + f64::from(eighth) / 8.0 * margin;
+            let start = a3_start(degrees, d);
+            let (route, mut pathfinder) = a3_route(&map, start);
+            let request = mesh_request(
+                start,
+                at(A3_GOAL.0, A3_GOAL.1),
+                SimScalar::from_num(A3_RADIUS),
+            );
+            for pair in route.waypoints.windows(2) {
+                assert!(
+                    pathfinder.segment_is_passable(&map, &request, pair[0], pair[1]),
+                    "{degrees}° {eighth}/8: leg {pair:?}"
+                );
+            }
+            if route.turns.is_empty() {
+                assert!(
+                    !route.departed,
+                    "{degrees}° {eighth}/8: a straight route departs"
+                );
+                continue;
+            }
+            rounding += 1;
+            let s = exact(start);
+            let d = (s.0 - c.0).hypot(s.1 - c.1);
+            let p1 = exact(route.waypoints[1]);
+            // P2: the nearest point of the first leg to the vertex.
+            let leg = (p1.0 - s.0, p1.1 - s.1);
+            let along = (((c.0 - s.0) * leg.0 + (c.1 - s.1) * leg.1)
+                / (leg.0 * leg.0 + leg.1 * leg.1))
+                .clamp(0.0, 1.0);
+            let nearest = (s.0 + along * leg.0, s.1 + along * leg.1);
+            let clearance = (nearest.0 - c.0).hypot(nearest.1 - c.1);
+            assert!(
+                clearance >= d - raw,
+                "{degrees}° {eighth}/8: the first leg comes {clearance} from the vertex, the \
+                 start {d}: {route:?}"
+            );
+            let (along_n, along_t, _) = first_leg_frame(start, &route);
+            assert!(
+                along_t > along_n,
+                "{degrees}° {eighth}/8: the first leg does not head forward (along_t {along_t}, \
+                 along_n {along_n}): {route:?}"
+            );
+            // P3, when the route rounds the corner: L is the last of the waypoints from P₁ on
+            // that lie on the circle.
+            let on_circle = |p: (f64, f64)| ((p.0 - c.0).hypot(p.1 - c.1) - rho).abs() <= 1e-6;
+            if !on_circle(p1) {
+                continue;
+            }
+            let leave = route.waypoints[1..]
+                .iter()
+                .map(|&w| exact(w))
+                .take_while(|&w| on_circle(w))
+                .last()
+                .expect("invariant: P₁ lies on the circle");
+            let sense = 1.0;
+            let radial = (c.0 + (s.0 - c.0) / d * rho, c.1 + (s.1 - c.1) / d * rho);
+            let new = leg.0.hypot(leg.1) + rho * arc_angle(p1, leave, sense);
+            let old = (rho - d) + rho * arc_angle(radial, leave, sense);
+            assert!(
+                new <= old + 1e-9,
+                "{degrees}° {eighth}/8: tangent and arc {new} longer than radius and arc {old}"
+            );
+        }
+    }
+    assert!(
+        rounding * 2 > 17 * 7,
+        "only {rounding} of the 119 starts round the corner"
+    );
+}
+
+/// D-A3, P4 (A3.5): a start on or outside the rounding circle routes exactly as before D-A3.
+/// The reference waypoints, raw fixed-point coordinates, were recorded on the base before D-A3.
+#[test]
+fn a_start_outside_every_circle_routes_as_before() {
+    let map = a3_map();
+    let rho = a3_rho();
+    let mut found = Vec::new();
+    for degrees in [190.0, 200.0, 210.0] {
+        for beyond in [1e-3, 0.05, 0.25] {
+            let (route, _) = a3_route(&map, a3_start(degrees, rho + beyond));
+            assert!(
+                !route.departed,
+                "{degrees}° +{beyond}: a departure is reported"
+            );
+            found.push(
+                route
+                    .waypoints
+                    .iter()
+                    .map(|p| (p.x.raw(), p.y.raw()))
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    let expected: Vec<Vec<(i64, i64)>> = A3_OUTSIDE_REFERENCE.iter().map(|r| r.to_vec()).collect();
+    assert_eq!(found, expected);
+}
+
+/// The reference routes of [`a_start_outside_every_circle_routes_as_before`], recorded on the
+/// base: raw coordinates of each waypoint, starts in its loop order.
+#[rustfmt::skip]
+#[allow(clippy::unreadable_literal, reason = "raw fixed-point values, compared as recorded")]
+const A3_OUTSIDE_REFERENCE: [&[(i64, i64)]; 9] = [
+    &[(40619098842, 42538729862), (40652252750, 42400127270), (41279415911, 41279229463), (42400383716, 40652191424), (68719476736, 34359738368)],
+    &[(40411842705, 42502185014), (40981127011, 41643929136), (41596617367, 41013341210), (42400383716, 40652191424), (68719476736, 34359738368)],
+    &[(39565899286, 42353022365), (41648190043, 40978307368), (42400383716, 40652191424), (68719476736, 34359738368)],
+    &[(40725865020, 42140273063), (40782583333, 42009533272), (41431360487, 41140013512), (42400383716, 40652191424), (68719476736, 34359738368)],
+    &[(40528103515, 42068293762), (41237773685, 41321931901), (42400383716, 40652191424), (68719476736, 34359738368)],
+    &[(39720913700, 41774500696), (42010286534, 40782256704), (42400383716, 40652191424), (68719476736, 34359738368)],
+    &[(40900200476, 41766409470), (40978759838, 41647504941), (41594860338, 41014570161), (42400383716, 40652191424), (68719476736, 34359738368)],
+    &[(40717942488, 41661182771), (41546435550, 41049392756), (42400383716, 40652191424), (68719476736, 34359738368)],
+    &[(39974032330, 41231686042), (68719476736, 34359738368)],
+];

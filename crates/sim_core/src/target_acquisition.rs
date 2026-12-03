@@ -653,10 +653,16 @@ impl SimWorld {
         self.scratch_neighbors = neighbors;
         self.scratch_targets = candidates;
 
+        let horizon = self
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_horizon();
         for &(unit_id, decision) in &acquisitions {
             if let Some(unit) = self.entities.get_mut(&unit_id) {
                 match decision {
-                    Acquisition::Engage(target) => Self::engage(unit, target),
+                    Acquisition::Engage(target) => Self::engage_remembering(unit, target, horizon),
                     Acquisition::ReleaseHoldTarget => unit.current_target = None,
                     Acquisition::AbandonAttack => {
                         unit.order_queue.pop_front();
@@ -927,6 +933,27 @@ impl SimWorld {
         // A valid target in reach is kept unless a candidate outranks it.
         let outranked = scan.current.is_none_or(|held| best.rank() > held.rank());
         if reachable_current.is_some() && !outranked {
+            return None;
+        }
+        // Under `MovementPipeline::Horizon`, an out-of-range automatic chase whose frontier slot
+        // is on its valid equal-rank target keeps it while `best`, not inside weapon reach, is
+        // the enemy the chase last left (`MovementMemory::left_target`); any other `best`
+        // replaces it as above (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`).
+        if self
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_horizon()
+            && matches!(engagement, Engagement::Acquired(_))
+            && !outranked
+            && current.is_some_and(|cur| entity.movement.slot.is_some_and(|s| s.target == cur))
+            && entity.movement.left_target == Some(best.entity_id)
+            && self
+                .entities
+                .get(&best.entity_id)
+                .is_none_or(|cand| !self.reaches_from_here(entity, arch, cand))
+        {
             return None;
         }
         Some(Acquisition::Engage(best.entity_id))
@@ -1244,7 +1271,33 @@ impl SimWorld {
         result
     }
 
-    /// Commits an acquired target to `unit` according to its front order.
+    /// Commits the acquired `target` to `unit` through [`Self::engage`]. Under the horizon
+    /// pipeline (`horizon`), when the unit's front order is an automatic (`Acquired`) attack on a
+    /// different target, that target is remembered as `MovementMemory::left_target`, which
+    /// acquisition will not swap straight back to (plan `2026-11-28-unified-crowd-horizon`
+    /// Amendment 7, `D-H7e`); otherwise `left_target` is cleared. Under `Solver` nothing beyond
+    /// [`Self::engage`] is recorded.
+    fn engage_remembering(unit: &mut Entity, target: EntityId, horizon: bool) {
+        let left = match unit.order_queue.front() {
+            Some(UnitOrder::AttackTarget {
+                target: held,
+                origin: AttackOrigin::Acquired,
+            }) if *held != target => Some(*held),
+            _ => None,
+        };
+        Self::engage(unit, target);
+        if horizon {
+            unit.movement.left_target = left;
+        }
+    }
+
+    /// Commits the acquired `target` to `unit` (its `current_target`, with any `weapon_target`
+    /// cleared) according to its front order: an attack-move or an acquiring Follow (Scan Move)
+    /// gets the attack put in front of it, to resume when the attack ends; an automatic or
+    /// ordered attack is replaced by the new one; an idle or empty queue takes the attack as its
+    /// only order. Any other front order (e.g. Hold Position) is kept and only the targets
+    /// change. When the order changes, the unit's funnel waypoints are cleared and its movement
+    /// memory restarts for the new walk (`MovementMemory::restart`).
     fn engage(unit: &mut Entity, target: EntityId) {
         unit.current_target = Some(target);
         unit.weapon_target = None;

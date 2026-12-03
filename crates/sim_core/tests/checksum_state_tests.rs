@@ -1626,3 +1626,51 @@ fn a_follow_and_its_rest_change_the_world_checksum() {
         world.entities.insert(EntityId(1), original.clone());
     }
 }
+
+/// Plan `2026-11-28-unified-crowd-horizon` §3, WP9 (schema 70, numbered by Amendment 7 `WP13`):
+/// a unit's polar-horizon lateral preference `side_pref` is hashed in the world checksum;
+/// positive and negative, each alone.
+#[test]
+fn a_side_pref_changes_the_world_checksum() {
+    let mut world = world();
+    let original = world.entities[&EntityId(1)].clone();
+    let base = world.compute_checksum();
+    let mut left = original.clone();
+    left.movement.side_pref = 512;
+    world.entities.insert(EntityId(1), left);
+    let left_hash = world.compute_checksum();
+    assert_ne!(base, left_hash, "checksum omitted positive side_pref");
+
+    let mut right = original.clone();
+    right.movement.side_pref = -512;
+    world.entities.insert(EntityId(1), right);
+    let right_hash = world.compute_checksum();
+    assert_ne!(base, right_hash, "checksum omitted negative side_pref");
+    assert_ne!(
+        left_hash, right_hash,
+        "checksum conflated opposite side_pref signs"
+    );
+}
+
+/// Plan `2026-11-28-unified-crowd-horizon` Amendment 7, `WP14` (`D-H7e`, schema 70): the enemy a
+/// horizon chase spilled from, `MovementMemory::left_target`, is hashed in the world checksum,
+/// and two different enemies hash differently.
+#[test]
+fn a_left_target_changes_the_world_checksum() {
+    let mut world = world();
+    let original = world.entities[&EntityId(1)].clone();
+    let base = world.compute_checksum();
+    let mut first = original.clone();
+    first.movement.left_target = Some(EntityId(2));
+    world.entities.insert(EntityId(1), first);
+    let first_hash = world.compute_checksum();
+    assert_ne!(base, first_hash, "checksum omitted left_target");
+    let mut second = original;
+    second.movement.left_target = Some(EntityId(3));
+    world.entities.insert(EntityId(1), second);
+    assert_ne!(
+        first_hash,
+        world.compute_checksum(),
+        "checksum conflated left_target ids"
+    );
+}

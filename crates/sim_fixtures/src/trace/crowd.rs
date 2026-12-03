@@ -566,7 +566,8 @@ pub fn parse_crowd_args(
                 pipeline = Some(match value.as_str() {
                     "legacy" => sim_core::catalog::MovementPipeline::Legacy,
                     "solver" => sim_core::catalog::MovementPipeline::Solver,
-                    _ => return Err(usage("--pipeline legacy|solver")),
+                    "horizon" => sim_core::catalog::MovementPipeline::Horizon,
+                    _ => return Err(usage("--pipeline legacy|solver|horizon")),
                 });
             }
             "--crowd-iterations" => {
