@@ -289,3 +289,97 @@ creep plan's. Cocoon and egg rows carry no creep rule.
 
 `DESIGN.md`: B-63 (split, creep pointing to its plan), B-86, B-68 (Warp Gate Technology), B-239 (cross-reference),
 N-1, the Production row, §5 for the two new benchmark scenarios.
+
+---
+
+## Amendment 1 (WP0 records agent, 2026-12-02): verification, records, census
+
+Settled against the game data (`~/scratch/combat_wp3_data/`, `5444e12f13`) and the web. Liquipedia refused every
+direct fetch with HTTP 429 and the StarCraft Wiki with HTTP 402, so the web statements below are search-engine
+excerpts of the named pages; each one agrees with the data cited beside it. Excerpts and notes:
+`~/scratch/morphs-plan/game-data-excerpts.md` and `~/scratch/morphs-plan/web-sources.md`.
+
+### A1.1 Records
+
+- **N-1 is B-280** in `DESIGN.md` §4 (fixed by WP2). **D-15 is B-281** (the hatchery command stands in for larva's
+  conjoined selection, `SpawnLarva` `ConjoinedLink SpawnLarvaConjoined`) and **B-282** (larva walk plain ground and
+  live off creep until the creep plan supplies `has_creep_near`). B-279 was the highest number on `origin/main` and
+  every branch; B-280 to B-282 were free.
+- B-63 was already split into B-63a (creep) and B-63b–d (larva, warp-in, power) by the creep plan's WP0; this plan
+  closes B-63b–d. The §13 "B-63 (split)" entry is done.
+
+### A1.2 Verify items
+
+| Item | Verdict | Source |
+|---|---|---|
+| V1 vitals by fraction | **Holds** for unit morphs, start and cancel. Holds by default for structure morphs: no text found; the data switches `Stats` only at the end and heals no structure morph | Liquipedia *Cocoon*: a cocoon "will be as damaged as the unit that created it, based on percentage of total life", and the percentage carries over on cancel; `liberty` AbilData:2293–2318 (`SectionArray Stats` Delay = duration, no `Finish` effect) |
+| V2 egg cancel returns the larva | **Flipped.** Cancelling an egg refunds 100 % of the cost and returns its supply, but the egg dies and **no larva comes back** | `LarvaTrain` `KillOnCancel 1` (`liberty` AbilData:2476); `CAbilTrain` default has no `RefundFraction` (100 %, `core` AbilData:1028–1040); Liquipedia *Larva (LotV)*: cancelling "will kill the Egg and does not refund the larva"; *Cocoon*: larva-based cocoon 100 %, the larva is killed |
+| V3 supply increment at start | **Holds**, returned on cancel | Real morphs never set `IgnoreFood`/`IgnoreUnitCost` (only the burrow morphs do, `voidmulti` AbilData `BurrowBaneling*`, `BurrowRavager*`), so cost and food difference are charged when the morph executes; Lurker "total supply of three ... the last one coming from the lurker morph" (TL.net *Legacy of the Week: Lurker*) |
+| V4 unit morph on a selection | **Flipped.** One command morphs **one** source, unit and structure alike; a player morphs several by repeating the command (rapid fire) | `Flags BestUnit 1` on every `MorphTo*` and `UpgradeTo*` (`voidmulti` AbilData:1699, `void` :220, :250, `liberty` :2529, :3235, :2299), absent on `SiegeMode` (which sieges every tank); TL.net rapid-fire threads: "a banelings morph starts on each press" |
+| V5 warp-in vitals | **Holds**: life and shields start at 10 %, energy at 100 %, and rise with progress; damage taken during the warp stays taken. **Addition:** a warp killed by losing power refunds 100 % of the cost and restores the gate's charge | `CAbilWarpable` `VitalStartFactor` Life 0.1, Shields 0.1, Energy 1 (`core` AbilData:1213–1219); `CAbilWarpTrain` `RefundFraction` −1 on resources, `Charge` and `Cooldown` (`core` AbilData:1221–1230); Liquipedia *Warp Gate (LotV)*: "gradually gains health and shields, but if attacked ... less health and/or shields"; "If the Pylon ... is destroyed, the unit warping in is instantly destroyed, and its mineral and vespene costs are fully refunded, and the Warp Gate cooldown is reset" |
+| V6 supply and drop-off during a structure morph | **Holds**, and larva keep spawning | Source and target both carry `ResourceDropOff` and the town halls' `SpawnLarva` (`liberty` UnitData:10387–10390 and :10533–10536; :8218–8221, :8250 and :8300–8303, :8332); `Stats` switch only at the end of the morph |
+| S11 `TimeStart 30` | **Inert.** The shared `WarpGateTrain` charge has `CountStart 1` = `CountMax 1`, so a new Warp Gate holds a ready charge; `TimeStart` would time only a regeneration that birth never needs. `WarpCharge` starts ready | `void` AbilData:921–932; Liquipedia *Warp Gate (LotV)*: Warp Gates "can warp in units immediately once the ... conversion from a Gateway is complete, with no cooldown timer activated" |
+| D-8 larva after the hatchery dies | **Holds**: they stay and wander; they die off creep once creep recedes (B-282, creep plan) | Liquipedia *Larva (LotV)*: larvae "will die if they are not on the Creep"; StarEdit thread: an orphan larva "will meander about (and die if it touches non-creep)" |
+
+### A1.3 Defaults changed (R-6)
+
+- **D-5** (V4), replacing its first sentence: "`UnitOrder::Morph { into }` given to a selection morphs **one**
+  source, chosen as `select_producer` chooses a producer: the first selected recipient that passes admission;
+  invalid recipients refuse the whole command as they do for `Produce`. It is one transaction." WP1's tests add:
+  a morph ordered to three eligible sources morphs exactly one and leaves the others byte-equal; a second command
+  morphs the next. WP3's card issues one command per press. Q-D's default changes to match (A1.5).
+- **D-9** (V2), replacing "Egg cancel per V2": "Cancelling an egg refunds 100 % of the product's cost and returns its
+  supply; the egg dies (a `TrainingCancel` death, `CAbilTrain` `DeathTypeOnCancel`) and no larva returns." The
+  egg is not a D-5 morph for cancel purposes: `MorphSpec::refund_percent` 100 and a `cancel_kills: bool` (true on
+  the larva's egg morph) carry this as data. WP7's egg-cancel test asserts the refund, the supply and the larva
+  count lowered by one.
+- **D-13** (V5 addition), replacing "dies at level 0; no cancel": "dies at level 0 with a full refund of its cost,
+  its supply returned and the gate's `WarpCharge` made ready; a warping unit killed by damage refunds nothing; no
+  cancel." WP6's power-loss test asserts the refund and the ready charge.
+- **D-13** (`TimeStart`): `WarpCharge` is ready when a gate finishes its morph into a Warp Gate, including after a
+  morph back and forth.
+
+### A1.4 Census on `main` `69623f12` (schema 69, unchanged since `d99ebdcf`)
+
+- §3 catalog facts hold: `orbital_relay_dome` 150/0, 625 ticks, requires `assembly_bay_dome`;
+  `planetary_bulwark_dome` 150/150, 893, requires `weapons_arsenal_dome` (B-280); `canopy_grove_dome` 150/100,
+  `primal_world_tree_dome` 200/150, `apex_spire_dome` 100/150, `ancient_tree_dome` 275, `chitin_spire_dome`
+  200/200 (so D-2's totals are right); `mortar_stag` is in no `trains_units`; `warp_gate_tech` is upgrade 42 with
+  `effects: []`; `ProductionItem::{Unit, Research}`; `CONSTRUCTION_CANCEL_REFUND_PERCENT` 75; the Hatchery family
+  provides 6 supply.
+- The creep plan's WP1 is on `main`: every structure row now has `placement_requires`, and
+  `crates/sim_core/tests/creep_rules_tests.rs` names `canopy_grove_dome` and `primal_world_tree_dome` (creep
+  sources). WP4 keeps both rows valid there.
+- **Correction to §3 "Measured worlds".** Morph-target unit rows are named well beyond the two files listed; all of
+  them spawn the unit directly, so none moves as long as the target rows' stats stay as they are (D-2 changes only
+  structure costs; WP4 removes `burrow_scorpion` and `spore_matriarch` from `trains_units` only):
+  the loadout `showcase_siege_line` (`burrow_scorpion` ×2, so the showcase spawns a morph target);
+  `crates/sim_core/tests/fixtures/matchup_matrix.ron` (`burrow_scorpion`, `spore_matriarch`, `volatile_tick`);
+  `crates/sim_core/benches/throughput_scenarios.ron` (`spore_matriarch`); sim tests `missile_mover_tests.rs`
+  (`mortar_stag`, `spore_matriarch`), `burrow_attack_tests.rs`, `abduct_tests.rs`, `fungal_growth_tests.rs`,
+  `psionic_storm_tests.rs`, `spells_and_abilities_tests.rs` (`burrow_scorpion`); `catalog_reference_values_tests.rs`
+  (`warp_gate_tech`, which WP6 changes); client `effect_catalog_tests.rs`, `tests/data/effect_lab_blocks.ron`; and
+  `asset_baker/tests/fixtures/unit_prompts_golden.txt` (clips of all four unit targets). Goldens still hold no
+  `Produce`, `Build` or `Research`; every loadout's town hall is `foundry_core_dome`; `assets/media/required_set.ron`
+  names no Swarm or Enclave structure.
+- Owner questions Q0166–Q0168 are answered and concern creep and Horizon; none bears on this plan.
+
+### A1.5 Owner questions, drafted for the orchestrator to file
+
+- **Q-A Zergling pair and half supply** — first needed by **WP4** (the Baneling morph waits for it), then WP7.
+  "5.0.14's larva makes two Zerglings for 50 minerals and 1 supply (0.5 each), and the Baneling is a 25/25 morph of
+  one Zergling. Our supply is whole units. (a, default) One Zergling per egg at 50/1, the Baneling trained whole at
+  its nest (Q0135), the pair part of B-86 left open; (b) half-unit supply across the ledger, two Zerglings at 25/0.5
+  each and the Baneling a 25/25 morph (a checksum schema change); (c) two Zerglings for 50 at 1 supply each (a
+  supply deviation)."
+- **Q-B Structure-morph look** — first needed by **WP3**. "While a Command Center analogue morphs into an Orbital or
+  Planetary Fortress analogue, what should it show? (a, default) its own Idle clip with a progress bar, switching
+  to the target's clips at finish; (b) the target's Constructing clip for the whole morph."
+- **Q-C Playable Swarm or Enclave start** — first needed by **WP8** (WP3 shows Directorate morphs only). "Should a
+  player be able to start a match as Swarm or Enclave in the client? (a, default) no: their larva, morphs, power and
+  warp-in run in the simulation and the headless card only; (b) yes, which needs media for about 30 Swarm and 25
+  Enclave identities (flagged as a need, not a request)."
+- **Q-D Unit morph on a multi-selection** — first needed by **WP1** (admission semantics). Changed by V4: "With
+  several Roach analogues selected, should one Morph command turn (a, default, as 5.0.14's `BestUnit`) one of them
+  into a Ravager analogue, the player repeating the command for more, or (b) every selected one (a recorded
+  deviation that allows more)?"
