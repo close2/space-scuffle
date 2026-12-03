@@ -217,7 +217,7 @@ pub fn vocabulary_with_noise(
 ) -> String {
     format!(
         "(format_version: 1, textures: [{manifest:?}, {noise:?}], {RAMPS_AND_CURVES} \
-         emitters: {{ {emitters} }}, effects: {{ {effects} }}, {BUDGET}, defaults: ())",
+         emitters: {{ {emitters} }}, effects: {{ {effects} }}, {BUDGET}, defaults: (), {FOG_CUT})",
         manifest = manifest.display().to_string(),
         noise = noise.display().to_string()
     )
@@ -227,6 +227,10 @@ pub fn vocabulary_with_noise(
 pub const BUDGET: &str = "budget: (particles: 512, sprites: 256, decals: 64, lights: 4, \
      effects: 64, classes: { Major: 16, Minor: 32, Ambient: 16 }, min_screen_px: 0.0, \
      full_particle_px: 64.0, crowd_threshold: 24)";
+
+/// The fog cut's feather of fixture vocabularies (note N-2 of plan
+/// `2026-12-02-small-fixes-round`), as the shipped vocabulary sets it.
+pub const FOG_CUT: &str = "fog_cut_feather: 0.6";
 
 /// The common ramps and curves of fixture vocabularies.
 pub const RAMPS_AND_CURVES: &str = r#"
@@ -247,7 +251,7 @@ pub const RAMPS_AND_CURVES: &str = r#"
 pub fn vocabulary(manifest: &Path, emitters: &str, effects: &str, defaults: &str) -> String {
     format!(
         "(format_version: 1, textures: [{manifest:?}], {RAMPS_AND_CURVES} \
-         emitters: {{ {emitters} }}, effects: {{ {effects} }}, {BUDGET}, defaults: ({defaults}))",
+         emitters: {{ {emitters} }}, effects: {{ {effects} }}, {BUDGET}, defaults: ({defaults}), {FOG_CUT})",
         manifest = manifest.display().to_string()
     )
 }

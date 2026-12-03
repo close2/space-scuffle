@@ -442,7 +442,11 @@ fn displacement_in_wind_up(
 /// pipelines hold alike (Amendment 2).
 #[test]
 fn a_wind_up_holds_its_unit_unless_its_weapon_fires_while_moving() {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         for has_turret in [false, true] {
             for allowed in [
                 AllowedMovement::Stopped,
@@ -475,7 +479,11 @@ fn a_wind_up_holds_its_unit_unless_its_weapon_fires_while_moving() {
 /// a swing before movement; this is the movement phase called alone.
 #[test]
 fn a_wind_up_whose_target_is_gone_holds_nothing() {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         for has_turret in [false, true] {
             for allowed in [
                 AllowedMovement::Stopped,
@@ -673,7 +681,11 @@ fn walk_after_a_kill(
 /// of the gone target does that tick. Every `AllowedMovement`, both mounts, both pipelines.
 #[test]
 fn a_wind_up_whose_target_was_killed_holds_nothing_on_the_next_tick() {
-    for pipeline in [MovementPipeline::Solver, MovementPipeline::Legacy] {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
         for has_turret in [false, true] {
             for allowed in [
                 AllowedMovement::Stopped,
@@ -814,6 +826,50 @@ fn a_cooling_weapon_starts_its_next_swing_when_the_cooldown_ends() {
             next_swing_at(&mut world, unit, other, t),
             t + u32::from(cooldown),
             "cooldown {cooldown}"
+        );
+    }
+}
+
+fn horizon_stutter_rows() -> Vec<sim_fixtures::harness::report::Row> {
+    use sim_fixtures::harness::report::parse_csv;
+    use sim_fixtures::harness::{run_range, Family, RunOptions};
+    let options = RunOptions::with_pipeline(MovementPipeline::Horizon)
+        .expect("invariant: valid Horizon options");
+    let csv =
+        run_range(Family::Stutter, (1, 20), false, 4, &options).expect("invariant: stutter plays");
+    parse_csv(&csv)
+}
+
+/// I2-T11 / H-7 (`WP8`, `WP11`): under `MovementPipeline::Horizon`, every `Move` cue in
+/// `Family::Stutter` across all 20 scenes (`1..=20`, with two `Role::Stand` friends packed behind
+/// each attacker) steps on the very next tick (`stutter_lag_max == 1`) and achieves full
+/// displacement (`stutter_short == 0`).
+#[test]
+fn a_move_order_steps_on_the_next_tick_under_horizon() {
+    use sim_fixtures::harness::report::number;
+    let rows = horizon_stutter_rows();
+    assert_eq!(rows.len(), 20);
+    for row in &rows {
+        assert_eq!(number(row, "stutter_lag_max"), 1.0, "{row:?}");
+        assert_eq!(number(row, "stutter_short"), 0.0, "{row:?}");
+        assert!(number(row, "stutter_windows") > 0.0, "{row:?}");
+    }
+}
+
+/// I2-T11 / H-7 (`WP8`, `WP11`): under `MovementPipeline::Horizon`, every `Attack` cue following a
+/// stutter move-back across all 20 scenes (`1..=20`) resumes fire within one weapon period
+/// (`stutter_fire_late == 0`) with zero hard-check violations (`hard == 1.0`).
+#[test]
+fn an_attack_order_resumes_fire_under_horizon() {
+    use sim_fixtures::harness::report::number;
+    let rows = horizon_stutter_rows();
+    assert_eq!(rows.len(), 20);
+    for row in &rows {
+        assert_eq!(number(row, "stutter_fire_late"), 0.0, "{row:?}");
+        assert_eq!(
+            number(row, "hard"),
+            1.0,
+            "stutter hard checks must hold: {row:?}"
         );
     }
 }
