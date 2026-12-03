@@ -84,8 +84,11 @@ impl SimWorld {
                 continue;
             }
             let archetype = self.catalog.get(entity.unit_type_id)?;
+            // The creep factor at its largest (plan `2026-12-02-creep` D-7): the unit may step
+            // onto creep after the upgrade lands.
             Self::effective_speed_with_state(archetype, &staged_player)?
                 .checked_mul(entity.speed_multiplier()?)
+                .and_then(|speed| speed.checked_mul(archetype.creep_speed_multiplier))
                 .ok_or(MovementMathError::Unrepresentable)?;
             let mut hp = entity.hp;
             let mut max_hp = entity.max_hp;

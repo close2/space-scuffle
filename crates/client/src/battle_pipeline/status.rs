@@ -71,6 +71,9 @@ const NOT_VISIBLE_REASON: &str = "the site must be in sight";
 /// The reason for a site with creep that a structure refuses (5.0.14's "Can't build on creep";
 /// plan `2026-12-02-creep` D-6).
 const ON_CREEP_REASON: &str = "can't build on creep";
+/// The reason for a site without creep that a structure requires (5.0.14's "Must build on
+/// creep"; plan `2026-12-02-creep` D-6).
+const NEEDS_CREEP_REASON: &str = "must be built on creep";
 
 /// Says why a site cannot be ordered, in the words of the matching [`BuildRejection`].
 #[must_use]
@@ -91,6 +94,7 @@ pub const fn site_reason(refusal: SiteRefusal) -> &'static str {
         SiteRefusal::NearResources => NEAR_RESOURCES_REASON,
         SiteRefusal::NotVisible => NOT_VISIBLE_REASON,
         SiteRefusal::OnCreep => ON_CREEP_REASON,
+        SiteRefusal::NeedsCreep => NEEDS_CREEP_REASON,
     }
 }
 
@@ -219,6 +223,12 @@ pub fn write_build_rejection(output: &mut String, rejection: &BuildRejection) {
             PlacementFlag::NearResources => NEAR_RESOURCES_REASON,
             PlacementFlag::Fogged => NOT_VISIBLE_REASON,
             PlacementFlag::Creep => ON_CREEP_REASON,
+        },
+        BuildRejection::MissingFlag { flag, .. } => match flag {
+            PlacementFlag::Creep => NEEDS_CREEP_REASON,
+            // A loaded catalog requires no other flag, so only an archetype edited in memory
+            // gets here; it reads as the preview's `InvalidRequest`.
+            PlacementFlag::NearResources | PlacementFlag::Fogged => "this structure is unavailable",
         },
         BuildRejection::Invariant(_) => "the battle cannot process this order",
     };

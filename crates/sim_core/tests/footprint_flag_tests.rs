@@ -14,8 +14,8 @@
 //!
 //! # Invariants
 //! - Behaviour is reached through `PlayerCommand` and `preview_site`. Setup may place entities,
-//!   set money, lift prerequisites (another rule's business) or move a node, never while a test
-//!   measures.
+//!   set money, lift prerequisites and required flags (another rule's business) or move a node,
+//!   never while a test measures.
 //! - Cells are grid cells; a site is named by its minimum corner.
 
 use sim_core::catalog::{RuntimeCatalogs, UnitArchetype};
@@ -59,8 +59,10 @@ fn node(kind: ResourceKind, cell: (u32, u32)) -> ResourceNode {
     }
 }
 
-/// A flat `SIDE`-cell map holding `nodes`, built on `catalogs` with prerequisites lifted and
-/// money that never decides.
+/// A flat `SIDE`-cell map holding `nodes`, built on `catalogs` with prerequisites and required
+/// flags lifted and money that never decides. These worlds have no creep, so the crawler rows'
+/// `Creep` requirement (plan `2026-12-02-creep` D-6, tested in `creep_placement_tests.rs`) is
+/// lifted like a prerequisite: it is another rule's business.
 fn world_on(
     catalogs: RuntimeCatalogs,
     nodes: Vec<ResourceNode>,
@@ -70,7 +72,9 @@ fn world_on(
     let mut world = SimWorld::with_catalogs(map, 11, catalogs.units, catalogs.upgrades)?;
     let ids: Vec<UnitTypeId> = world.catalog.archetypes().map(|a| a.unit_type_id).collect();
     for id in ids {
-        world.catalog.get_mut(id)?.requires_structures.clear();
+        let arch = world.catalog.get_mut(id)?;
+        arch.requires_structures.clear();
+        arch.placement_requires = PlacementFlags::empty();
     }
     world.player_resources[PlayerSlot::ALL[0]].minerals = RICH;
     world.player_resources[PlayerSlot::ALL[0]].gas = RICH;
@@ -303,7 +307,11 @@ fn other_structures_ignore_the_reach() -> TestResult {
         .find(|arch| {
             footprint(arch) == (3, 3)
                 && !arch.trains_units.is_empty()
-                && arch.placement_excludes.is_empty()
+                && arch
+                    .placement_excludes
+                    .difference(PlacementFlags::CREEP)
+                    .is_empty()
+                && arch.placement_requires.is_empty()
         })
         .ok_or("no 3x3 production row")?
         .unit_type_id;
@@ -501,6 +509,9 @@ fn production_row_refusing(text: &str) -> String {
             for kept in &mut block {
                 if kept.trim_start() == "placement_excludes: []," {
                     *kept = kept.replace("[]", "[NearResources]");
+                    done = true;
+                } else if kept.trim_start() == "placement_excludes: [Creep]," {
+                    *kept = kept.replace("[Creep]", "[NearResources, Creep]");
                     done = true;
                 }
             }

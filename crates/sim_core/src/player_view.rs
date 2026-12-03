@@ -495,6 +495,12 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
             PlacementFlag::Fogged => SiteRefusal::NotVisible,
             PlacementFlag::Creep => SiteRefusal::OnCreep,
         },
+        BuildRejection::MissingFlag { flag, .. } => match flag {
+            PlacementFlag::Creep => SiteRefusal::NeedsCreep,
+            // A loaded catalog requires no other flag (`placement_requires` names only `Creep`),
+            // so only an archetype edited in memory reaches these; it is the caller's error.
+            PlacementFlag::NearResources | PlacementFlag::Fogged => SiteRefusal::InvalidRequest,
+        },
         // Site checks raise none of these except the identity pair, which is the caller's error.
         BuildRejection::UnknownStructure(_)
         | BuildRejection::NotAStructure(_)
