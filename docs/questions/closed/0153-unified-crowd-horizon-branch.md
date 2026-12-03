@@ -51,3 +51,5 @@ Recommendation: (b) only if Horizon's direction is what you want long term, sinc
 Closed (a) on 2026-11-28 by the orchestrator. `unified-crowd-horizon` and the review branch `horizon-review` stay
 unmerged as the record; movement work continues on `Solver` (`docs/plans/2026-12-03-movement-work-on-solver.md`). The
 owner's note that another agent will review the branch separately creates no package here.
+
+Reopened in effect by the owner's request of 2026-11-30; see plan `2026-11-28-unified-crowd-horizon` Amendment 7.
