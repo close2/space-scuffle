@@ -207,6 +207,41 @@ fn presentable_refuses_an_identity_without_media() -> TestResult {
     Ok(())
 }
 
+/// Every identity of the shipped required set (`assets/media/required_set.ron`, read from the
+/// file, so no slug is named here) is admitted by the running client's registry, with every
+/// action the simulation can publish for it. The audit proves the media's provenance; this
+/// proves the client shows it (plan `2026-12-03-swarm-media` §11).
+#[test]
+fn every_required_identity_is_presentable() -> TestResult {
+    let (app, catalog) = shipped_media()?;
+    let required = asset_baker::provenance::RequiredSet::load(
+        &root().join(asset_baker::provenance::REQUIRED_SET_FILE),
+        &catalog,
+    )?;
+    assert!(
+        !required.identities.is_empty(),
+        "the required set names identities"
+    );
+    let status = app.world().resource::<ClientMediaStatus>();
+    let registry = app.world().resource::<FlipbookRegistry>();
+    for identity in &required.identities {
+        let archetype = catalog
+            .get_by_slug(&identity.slug)
+            .ok_or_else(|| format!("{} is a catalog identity", identity.slug))?;
+        status
+            .presentable(registry, archetype.unit_type_id)
+            .map_err(|error| format!("{} is not presentable: {error}", identity.slug))?;
+        for action in catalog.publishable_actions(archetype).iter() {
+            status
+                .require(registry, archetype.unit_type_id, action)
+                .map_err(|error| {
+                    format!("{} lacks its published {action:?}: {error}", identity.slug)
+                })?;
+        }
+    }
+    Ok(())
+}
+
 /// Boots the media registry on a temporary root holding `slug`'s real files, with `strip`
 /// removed from its metadata. The directory must outlive the app.
 fn media_without(
