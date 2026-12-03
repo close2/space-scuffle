@@ -501,7 +501,7 @@ faded), F-7 (0.027, 0.331); `attack_snapshot_gpu_tests` G-8, F-6, P-17; `minimap
   `FOG_VEIL_OPACITY` and `spawn_fog_veil`, `lab/program.rs` `fog_below_x`, `client_diagnostics` `--fog-seen-from` help
   and the fog take's description) now say it is the lab's own stand-in, not how the battle draws fog; items 1 and 4
   were fixed by WP1 to WP3 and the `DESIGN.md` rows updated: "Smog fog presentation", "Showcase video",
-  `PlayerView`, B-279 (WP4's edge), and the new **B-284**.
+  `PlayerView`, B-279 (WP4's edge), and the new **B-285**.
 - **Q0167 (a)** checked and tested: `battle_fog_tests`
   `an_order_aimed_at_a_remembered_image_reaches_the_ground_underneath` (attack-move and right click at a pixel the
   image covers are point orders at the ground the ray meets behind it; no order names the structure).
@@ -517,7 +517,7 @@ faded), F-7 (0.027, 0.331); `attack_snapshot_gpu_tests` G-8, F-6, P-17; `minimap
    (a few hundredths of a millisecond on the RX 580), no new texture and no CPU cost. A true round blur is left out.
 4. **Billboards stay undesaturated** in fog (a minor note of the review); a desaturating billboard material would be
    its own change.
-5. **The showcase's `battle` take fails at `march` on `main` (B-284)**, because the viewer's army now dies by tick
+5. **The showcase's `battle` take fails at `march` on `main` (B-285)**, because the viewer's army now dies by tick
    626; the fog changes no simulation state. Not fixed here: re-timing the storyboard, or finding which simulation
    change moved the outcome, is outside this plan.
 
