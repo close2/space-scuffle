@@ -531,9 +531,6 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
             SiteRefusal::CoversResource
         }
         BuildRejection::ExtractorNeedsGas => SiteRefusal::ExtractorNeedsGas,
-        // Only a cast judged with the truth reports it; the preview judges with the viewer's
-        // knowledge and never does (plan `2026-12-02-creep` D-10).
-        BuildRejection::Obstructed => SiteRefusal::InvalidRequest,
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => SiteRefusal::NearResources,
             PlacementFlag::Fogged => SiteRefusal::NotVisible,
@@ -551,7 +548,10 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
         | BuildRejection::MissingPrerequisite(_)
         | BuildRejection::Minerals { .. }
         | BuildRejection::Gas { .. }
-        | BuildRejection::Invariant(_) => SiteRefusal::InvalidRequest,
+        | BuildRejection::Invariant(_)
+        // Only a cast judged with the truth reports a unit on the site; the preview judges with
+        // the viewer's knowledge and never does (plan `2026-12-02-creep` D-10).
+        | BuildRejection::Obstructed => SiteRefusal::InvalidRequest,
     }
 }
 

@@ -1371,7 +1371,7 @@ fn install_scratch_cast(
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     });
     Ok((kind, u8::try_from(archetype.abilities.len() - 1)?))
 }

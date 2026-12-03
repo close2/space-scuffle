@@ -2286,7 +2286,7 @@ mod tests {
                 single_caster: true,
                 target_filter: None,
                 origin: None,
-                usage: Default::default(),
+                usage: sim_types::AbilityUsage::default(),
             };
             for capability_list in [false, true] {
                 let mut file: CatalogFile = ron::from_str(units)?;

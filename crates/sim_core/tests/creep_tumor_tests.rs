@@ -340,7 +340,7 @@ fn no_worker_takes_a_build_order_for_the_tumor() -> TestResult {
         .map(|outcome| outcome.result.clone())
         .collect();
     assert_eq!(outcomes, [Err(GameCommandError::NoCapableBuilder)]);
-    assert!(field.tumors().is_empty());
+    assert_eq!(field.tumors(), []);
     Ok(())
 }
 
@@ -365,7 +365,7 @@ fn the_queen_spawn_needs_creep_and_energy_but_not_sight() -> TestResult {
     // Refused orders change nothing.
     field.cast(queen, index, FIRST);
     field.steps(200);
-    assert!(field.tumors().is_empty());
+    assert_eq!(field.tumors(), []);
     Ok(())
 }
 

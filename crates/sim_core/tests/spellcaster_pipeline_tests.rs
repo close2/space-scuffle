@@ -46,7 +46,7 @@ fn ability(kind: AbilityTargetKind, effect: &str) -> AbilitySpec {
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     }
 }
 

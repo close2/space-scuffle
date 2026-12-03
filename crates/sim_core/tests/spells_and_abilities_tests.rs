@@ -79,7 +79,7 @@ fn test_overclock_stim_hp_cost_and_stat_multipliers() {
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     };
 
     world.catalog.get_mut(pulse_bot_id).unwrap().abilities = vec![ability];
@@ -182,7 +182,7 @@ fn stim_is_refused_unless_life_exceeds_its_cost() {
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     }];
 
     for (life, admitted) in [(9, false), (10, false), (11, true)] {
@@ -344,7 +344,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     };
 
     world.catalog.get_mut(crawler_id).unwrap().abilities = vec![ability];
@@ -492,7 +492,7 @@ fn test_blink_teleport_across_cliff_chasm() {
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     };
 
     world.catalog.get_mut(crawler_id).unwrap().abilities = vec![ability];
@@ -603,7 +603,7 @@ fn test_psionic_storm_area_damage_and_non_stacking() {
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     };
 
     world.catalog.get_mut(caster_type_id).unwrap().abilities = vec![storm_ability];
@@ -701,7 +701,7 @@ fn test_cloak_invisibility_and_detector_reveal() {
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     };
 
     world.catalog.get_mut(pulse_bot_id).unwrap().abilities = vec![cloak_ability];
@@ -1159,7 +1159,7 @@ fn a_transient_ability_leaves_the_orders() {
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     }];
     command(
         &mut world,
