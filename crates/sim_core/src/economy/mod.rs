@@ -775,15 +775,23 @@ impl SimWorld {
         actor.current_funnel_waypoints.clear();
         actor.movement.restart();
         actor.current_anim = AnimState::Idle;
-        let owner = actor.owner;
         if let Some(kind) = kind {
-            self.economy.events.push(TaskEvent {
-                tick: Tick(self.current_tick),
-                entity: id,
-                owner,
-                kind,
-            });
+            self.report_task_event(id, kind);
         }
+    }
+
+    /// Raises a [`TaskEvent`] of `kind` for `id` on this tick, without touching its orders; a
+    /// unit that no longer exists raises nothing.
+    pub(crate) fn report_task_event(&mut self, id: EntityId, kind: TaskEventKind) {
+        let Some(owner) = self.entities.get(&id).map(|actor| actor.owner) else {
+            return;
+        };
+        self.economy.events.push(TaskEvent {
+            tick: Tick(self.current_tick),
+            entity: id,
+            owner,
+            kind,
+        });
     }
 
     /// Replaces the front task order of `id` with `order`, starting it from a clean leg.
