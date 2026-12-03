@@ -6,8 +6,10 @@
 //! - [`CreepField`]: one bit per map cell (creep or none, D-1) and, per cell, how many active
 //!   sources support it.
 //! - [`CreepSourceState`]: one per structure whose archetype names a creep source rule
-//!   (`capabilities.creep_source`, resolved against `creep_rules.ron`), with its growth order,
-//!   the claimed prefix of that order and its period accumulator.
+//!   (`capabilities.creep_source`, resolved against `creep_rules.ron`), and one per unit whose
+//!   creep generation switch is on while it stays still over ground-pathable cells
+//!   (`capabilities.creep_generation`, WP6), with its growth order, the claimed prefix of that
+//!   order and its accumulator (towards the rule's delay first, then towards each period).
 //! - [`RecessionPatch`]: the cells a stopped source left without support, removed farthest
 //!   first, one decay step at a time (D-5).
 //!
@@ -22,7 +24,8 @@
 //! [`crate::SimWorld`] holds one [`CreepWorld`]; the creep phase ([`phase`]) runs in
 //! `SimWorld::step_into` right after production and buffs and before unit tasks, so the
 //! placement and movement of the same tick read the final creep. A completed structure spawned
-//! at setup (`SimWorld::spawn_structure`) applies its source's start mask at once (D-3). Every
+//! at setup (`SimWorld::spawn_structure`) applies its source's start mask at once (D-3). The
+//! generation switch is admitted by [`commands`] (`UnitOrder::SetCreepGeneration`). Every
 //! rate is catalog data (`assets/catalog/creep_rules.ron`, owner answer Q0166 (a)); nothing
 //! here names a source, structure or faction. The checksum hashes the cell bits, the sources
 //! (sorted by entity) and the patches (in creation order); the support counts and each source's
@@ -40,9 +43,12 @@
 //! - Retired order and patch buffers return to a pool, so a world in steady state allocates
 //!   nothing here.
 
+mod commands;
 mod effects;
 mod order;
 mod phase;
+
+pub use commands::CreepGenerationRejection;
 
 use crate::weapon_timing::SimulationDiagnostic;
 use order::OrderScratch;
@@ -282,6 +288,9 @@ impl CreepField {
 /// How far a source has come (D-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreepPhase {
+    /// Waiting out its rule's `delay_ticks` before its first mask (5.0.14 `Delay`; the
+    /// Overlord's 1.5 s, plan AB-12): no cells yet, its accumulator counting towards the delay.
+    Delay,
     /// Its structure is under construction: the build mask's cells, no growth.
     Build,
     /// Active and claiming cells each period.
@@ -301,7 +310,8 @@ pub struct CreepSourceState {
     pub(crate) anchor: (u32, u32),
     /// Build, growing or grown.
     pub(crate) phase: CreepPhase,
-    /// Ticks accumulated towards the next growth step, `0 ≤ acc < period` between ticks.
+    /// Ticks accumulated towards the delay while [`CreepPhase::Delay`], and towards the next
+    /// growth step afterwards, `0 ≤ acc < period` between ticks.
     pub(crate) period_acc: SimScalar,
     /// The length of the claimed prefix of `order`.
     pub(crate) cursor: u32,
@@ -549,6 +559,66 @@ impl CreepWorld {
         supported.and(released)
     }
 
+    /// Makes `entity` a source of `rule` at `anchor` that waits out the rule's delay before its
+    /// first mask: [`CreepPhase::Delay`], no cells, the accumulator at zero. Does nothing when
+    /// `entity` already has a source.
+    pub(crate) fn wait(&mut self, (entity, rule, anchor): (EntityId, CreepSourceId, (u32, u32))) {
+        let Err(index) = self
+            .sources
+            .binary_search_by_key(&entity, |state| state.entity)
+        else {
+            return;
+        };
+        let order = self.take_buffer();
+        self.sources.insert(
+            index,
+            CreepSourceState {
+                entity,
+                rule,
+                anchor,
+                phase: CreepPhase::Delay,
+                period_acc: SimScalar::ZERO,
+                cursor: 0,
+                order,
+            },
+        );
+    }
+
+    /// Whether `entity`'s source waits in [`CreepPhase::Delay`] and has reached `delay` ticks.
+    pub(crate) fn delay_elapsed(&self, entity: EntityId, delay: SimScalar) -> bool {
+        self.source_of(entity)
+            .is_some_and(|state| state.phase == CreepPhase::Delay && state.period_acc >= delay)
+    }
+
+    /// Starts `entity`'s waiting source with the initial mask of `stage` (as [`Self::activate`])
+    /// and carries the ticks it waited past `delay` into its first period, so its growth steps
+    /// fall exactly where the delay and the periods add up to.
+    ///
+    /// # Errors
+    /// As [`Self::activate`].
+    pub(crate) fn activate_after_delay(
+        &mut self,
+        map: &SimMap,
+        rules: &CreepRules,
+        (entity, rule, anchor): (EntityId, CreepSourceId, (u32, u32)),
+        stage: CreepStage,
+    ) -> Result<(), CreepError> {
+        let source = rules.source(rule).ok_or(CreepError::UnknownRule { rule })?;
+        let carry = self.source_of(entity).map_or(SimScalar::ZERO, |state| {
+            (state.period_acc - source.delay_ticks).max(SimScalar::ZERO)
+        });
+        let result = self.activate(map, rules, (entity, rule, anchor), stage);
+        let started = self
+            .sources
+            .binary_search_by_key(&entity, |state| state.entity)
+            .ok()
+            .and_then(|index| self.sources.get_mut(index));
+        if let Some(state) = started.filter(|state| state.phase == CreepPhase::Growing) {
+            state.period_acc = carry;
+        }
+        result
+    }
+
     /// Supports the next `count` cells of `state`'s order (all of them unconditionally: an
     /// initial mask, not a growth step).
     fn advance(&mut self, state: &mut CreepSourceState, count: usize) -> Result<(), CreepError> {
@@ -599,6 +669,11 @@ impl CreepWorld {
         diagnostics: &mut Vec<SimulationDiagnostic>,
     ) {
         for state in &mut self.sources {
+            if state.phase == CreepPhase::Delay {
+                // The add step starts the source once the delay is reached (`activate_after_delay`).
+                state.period_acc += SimScalar::ONE;
+                continue;
+            }
             if state.phase != CreepPhase::Growing {
                 continue;
             }

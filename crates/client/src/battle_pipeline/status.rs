@@ -9,6 +9,7 @@
 use std::fmt::Write;
 
 use sim_core::{
+    creep::CreepGenerationRejection,
     economy::{GameCommandError, GameCommandReceipt, TaskEventKind},
     hangar::HangarRejection,
     movement::{DisplacementAdmissionError, MovementAdmissionError},
@@ -278,7 +279,19 @@ const fn hangar_reason(rejection: HangarRejection) -> &'static str {
     }
 }
 
-/// Appends why the simulation refused an economy, construction, transport or hangar command.
+/// Why the simulation refused a creep generation switch (plan `2026-12-02-creep` WP6), in the
+/// feed's style. The feed names no structure; the card's lock names the one missing.
+const fn creep_generation_reason(rejection: CreepGenerationRejection) -> &'static str {
+    match rejection {
+        CreepGenerationRejection::NoSwitch => "no selected unit can generate creep",
+        CreepGenerationRejection::MissingStructure(_) => {
+            "generating creep needs a structure you do not have"
+        }
+    }
+}
+
+/// Appends why the simulation refused an economy, construction, transport, hangar or creep
+/// generation command.
 pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
     let reason = match error {
         GameCommandError::MatchOver => "the match is over",
@@ -326,6 +339,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::RallyWaypointsFull => "the rally holds its most waypoints",
         GameCommandError::Transport(error) => transport_reason(error),
         GameCommandError::Hangar(rejection) => hangar_reason(*rejection),
+        GameCommandError::CreepGeneration(rejection) => creep_generation_reason(*rejection),
         GameCommandError::Production(error) => {
             write_production_reason(output, error);
             return;

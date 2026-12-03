@@ -168,6 +168,7 @@ impl HudModel {
             buffer!("hud.view.overclock_ready", view.overclock_ready),
             buffer!("hud.view.visible_nodes", view.visible_nodes),
             buffer!("hud.view.order_paths", view.order_paths),
+            buffer!("hud.view.creep_generation", view.creep_generation),
             buffer!("hud.last_selection", self.last_selection),
             buffer!("hud.groups", self.groups),
             buffer!("hud.selected_types", self.selected_types),

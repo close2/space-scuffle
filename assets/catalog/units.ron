@@ -4593,6 +4593,14 @@
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
+                // GenerateCreep (liberty AbilData:3639-3646; Overlord liberty UnitData:7395): a
+                // toggle granting makeCreep2x2Overlord (creep_rules.ron, Delay 1.5 and Period
+                // 0.63 Normal s from voidmulti BehaviorData:567-570); its On button requires
+                // HaveLair, a Lair or Hive analogue.
+                creep_generation: Some((
+                    source: "make_creep_2x2_overlord",
+                    requires_any_structure: ["canopy_grove_dome", "primal_world_tree_dome"],
+                )),
             ),
             veo_prompts: {
                 Idle: "Amber Spore Balloon: Huge buoyant jellyfish-like biological gas sac drifting lazily with trailing tentacles.",
