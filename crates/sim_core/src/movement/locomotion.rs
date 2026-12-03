@@ -806,10 +806,13 @@ impl SimWorld {
             .catalog
             .get(actor.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(id))?;
+        // Base and upgrades × buffs × creep (plan `2026-12-02-creep` D-7), then statuses.
+        let creep = self.creep_speed_factor(arch, actor);
         let speed = self
             .effective_max_speed(arch, actor.owner)
             .and_then(|base| {
                 base.checked_mul(actor.speed_multiplier()?)
+                    .and_then(|speed| speed.checked_mul(creep))
                     .ok_or(MovementMathError::Unrepresentable)
             })
             .map(|speed| actor.status_modifiers().move_speed(speed))

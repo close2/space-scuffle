@@ -1103,9 +1103,12 @@ fn can_raise_matches_admission_for_every_catalog_pair() -> TestResult {
     world.player_resources[PlayerSlot::ALL[0]].gas = RICH;
     let ids: Vec<UnitTypeId> = world.catalog.archetypes().map(|a| a.unit_type_id).collect();
 
-    // Prerequisites are another rule's business: lift them so only the pair decides.
+    // Prerequisites and required placement flags (creep, plan `2026-12-02-creep` D-6) are
+    // another rule's business: lift them so only the pair decides.
     for &id in &ids {
-        world.catalog.get_mut(id)?.requires_structures.clear();
+        let arch = world.catalog.get_mut(id)?;
+        arch.requires_structures.clear();
+        arch.placement_requires = sim_types::PlacementFlags::empty();
     }
     let mut members = Vec::with_capacity(ids.len());
     let mut next_site = 0;

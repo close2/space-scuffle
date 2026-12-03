@@ -294,7 +294,11 @@ fn structures(world: &SimWorld) -> (UnitTypeId, Vec<UnitTypeId>) {
         .find(|arch| {
             arch.shape.footprint() == Some((3, 3))
                 && !arch.capabilities.is_gas_extractor
-                && arch.placement_excludes.is_empty()
+                && arch
+                    .placement_excludes
+                    .difference(sim_types::PlacementFlags::CREEP)
+                    .is_empty()
+                && arch.placement_requires.is_empty()
         })
         .expect("invariant: the shipped catalog has a plain 3×3 structure")
         .unit_type_id;

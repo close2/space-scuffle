@@ -5257,7 +5257,8 @@ fn b134_footprint_shapes_follow_starcraft() -> TestResult {
 /// The placement flags each structure's 5.0.14 placement footprint `Check` refuses beyond the
 /// shared defaults (plan `2026-11-19-footprint-flags` §2.3, D-2): the town halls' `NearResources`
 /// (`Footprint5x5DropOff` Footprint:1838, `Footprint6x5DropOffCreepSource` Footprint:2213) and the
-/// crawlers' `Fogged` (`Footprint2x2Creep2` Footprint:1217). Every other structure refuses none.
+/// crawlers' `Fogged` (`Footprint2x2Creep2` Footprint:1217). Every other structure refuses none
+/// of these; `Creep` is checked from [`SC2_CREEP_REQUIRED`] and [`SC2_CREEP_EITHER`].
 const SC2_PLACEMENT_EXCLUDES: [(&str, sim_types::PlacementFlag, &str); 9] = [
     (
         "Command Center",
@@ -5306,6 +5307,40 @@ const SC2_PLACEMENT_EXCLUDES: [(&str, sim_types::PlacementFlag, &str); 9] = [
     ),
 ];
 
+/// The structures whose 5.0.14 placement footprint requires `Creep` (plan `2026-12-02-creep`
+/// §2.1 S7, D-6): `Footprint3x3Creep` (liberty Footprint:2146-2150), `Footprint2x2Creep` and
+/// `Footprint2x2Creep2` (Footprint:1199-1216), carried by the 13 rows of S8 (liberty `UnitData`
+/// 8918, 8476, 8655, 8788, 11797, 9998, 8981, 667, 9044, 9115, 2068, 9934, 9247).
+const SC2_CREEP_REQUIRED: [&str; 13] = [
+    "Spawning Pool",
+    "Evolution Chamber",
+    "Spine Crawler",
+    "Spore Crawler",
+    "Roach Warren",
+    "Baneling Nest",
+    "Hydralisk Den",
+    "Lurker Den",
+    "Spire",
+    "Greater Spire",
+    "Infestation Pit",
+    "Nydus Network",
+    "Ultralisk Cavern",
+];
+
+/// The structures whose 5.0.14 placement footprint clears the default `Creep` refusal without
+/// requiring it (S7): the Hatchery family (`Footprint6x5DropOffCreepSource`, liberty
+/// Footprint:2214) and the gas buildings (`Footprint3x3CappedGeyser`, `FootprintGeyserRounded`,
+/// Footprint:1518, 1539). Every other structure keeps the default footprint's refusal (core
+/// Footprint:3-17, S6).
+const SC2_CREEP_EITHER: [&str; 6] = [
+    "Hatchery",
+    "Lair",
+    "Hive",
+    "Extractor",
+    "Refinery",
+    "Assimilator",
+];
+
 #[test]
 fn the_shipped_flag_sets() {
     let catalogs = sim_fixtures::shipped_catalogs();
@@ -5314,7 +5349,7 @@ fn the_shipped_flag_sets() {
     for archetype in catalogs.units.archetypes() {
         if !is_structure(archetype) {
             assert!(
-                archetype.placement_excludes.is_empty(),
+                archetype.placement_excludes.is_empty() && archetype.placement_requires.is_empty(),
                 "{} is mobile",
                 archetype.slug
             );
@@ -5328,10 +5363,24 @@ fn the_shipped_flag_sets() {
             .map_or(sim_types::PlacementFlags::empty(), |(_, flag, _)| {
                 flag.bit()
             });
-        assert_eq!(archetype.placement_excludes, expected, "{name}");
         if !expected.is_empty() {
             flagged.insert(name.to_owned());
         }
+        let requires = SC2_CREEP_REQUIRED.contains(&name);
+        let refuses_creep = !requires && !SC2_CREEP_EITHER.contains(&name);
+        let creep = sim_types::PlacementFlags::CREEP;
+        let expected_excludes = if refuses_creep {
+            expected | creep
+        } else {
+            expected
+        };
+        let expected_requires = if requires {
+            creep
+        } else {
+            sim_types::PlacementFlags::empty()
+        };
+        assert_eq!(archetype.placement_excludes, expected_excludes, "{name}");
+        assert_eq!(archetype.placement_requires, expected_requires, "{name}");
     }
     assert_eq!(structures, 49, "every structure row is checked");
     assert_eq!(flagged.len(), SC2_PLACEMENT_EXCLUDES.len(), "{flagged:?}");

@@ -148,10 +148,12 @@ impl SimWorld {
             .catalog
             .get(actor.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(id))?;
+        // With the creep factor at its largest (plan `2026-12-02-creep` D-7).
         self.effective_max_speed(arch, actor.owner)
             .and_then(|speed| {
                 speed
                     .checked_mul(prepared.multiplier)
+                    .and_then(|speed| speed.checked_mul(arch.creep_speed_multiplier))
                     .ok_or(MovementMathError::Unrepresentable)
             })
             .map_err(|source| MovementInvariant::Arithmetic {
@@ -340,9 +342,11 @@ impl SimWorld {
                 let Some(prepared) = entity.prepare_overclock(*spec).map_err(admission)? else {
                     return Ok(EffectAdmission::Refused);
                 };
+                // With the creep factor at its largest (plan `2026-12-02-creep` D-7).
                 self.effective_max_speed(arch, entity.owner)
                     .and_then(|base| {
                         base.checked_mul(prepared.multiplier)
+                            .and_then(|speed| speed.checked_mul(arch.creep_speed_multiplier))
                             .ok_or(MovementMathError::Unrepresentable)
                     })
                     .map_err(|source| MovementInvariant::Arithmetic {
