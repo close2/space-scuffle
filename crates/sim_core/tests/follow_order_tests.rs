@@ -4,8 +4,9 @@
 //! Checks `UnitOrder::Follow` end to end through `PlayerCommand`s: its admission and typed
 //! refusals (P-2), and the takers it filters; following a walking friend within the dead band
 //! (P-3); rest, slop and resume (P-4); how a follow ends (P-5); a group bunching round its
-//! target (P-6); and resting followers yielding as idle bodies (P-8), against constructed worlds
-//! on open ground.
+//! target (P-6); resting followers yielding as idle bodies (P-8); and the follow-acquire switch
+//! of a follower of an enemy it can attack (Amendment 1, B-221), against constructed worlds on
+//! open ground.
 //!
 //! # Invariants
 //! Archetypes are chosen by capability (mobility, the A command of the default stance, transport
@@ -16,8 +17,8 @@ use sim_core::movement::{checked_distance, MovementAdmissionError, MovementRecei
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AnimState, AttackCommand, EntityId, FollowKind, MoverType, PlayerCommand, PlayerId, ShapeKind,
-    SimScalar, SimVec2, StanceOrders, Tick, TickBundle, UnitOrder, UnitTypeId,
+    AnimState, AttackCommand, AttackOrigin, EntityId, FollowKind, MoverType, PlayerCommand,
+    PlayerId, ShapeKind, SimScalar, SimVec2, StanceOrders, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -64,6 +65,9 @@ struct Kinds {
     /// Another mobile armed ground archetype, its default stance rewritten by the fixture to carry
     /// no A command.
     unarmed_no_a: UnitTypeId,
+    /// A mobile unit whose default stance's A command is Attack and whose weapons reach air
+    /// units only: it cannot attack a ground unit.
+    air_only: UnitTypeId,
 }
 
 struct Fixture {
@@ -119,6 +123,13 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     })
     .ok_or("no second mobile armed ground unit")?;
     let unarmed_no_a = with_no_a_command(&mut world, other)?;
+    let air_only = find(&world, |a| {
+        mobile(a)
+            && a.stance_orders(None).attack == AttackCommand::Attack
+            && a.stance_weapon_against(None, MoverType::Ground).is_none()
+            && a.stance_weapon_against(None, MoverType::Air).is_some()
+    })
+    .ok_or("no mobile unit armed against air only")?;
     Ok(Fixture {
         world,
         kinds: Kinds {
@@ -128,6 +139,7 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
             structure,
             sprinter,
             unarmed_no_a,
+            air_only,
         },
     })
 }
@@ -997,4 +1009,226 @@ fn the_follow_works_through_player_commands_alone() -> TestResult {
         }
     }
     Ok(())
+}
+
+/// The point `gap` world units, edge to edge, east of `follower`'s centre for a unit of `kind`.
+fn east_at_gap(
+    f: &Fixture,
+    follower: EntityId,
+    kind: UnitTypeId,
+    gap: SimScalar,
+) -> Result<SimVec2, Box<dyn Error>> {
+    let from = f.world.entities[&follower].position;
+    let radii = f
+        .world
+        .catalog
+        .get(f.world.entities[&follower].unit_type_id)?
+        .collision_radius
+        + f.world.catalog.get(kind)?.collision_radius;
+    Ok(SimVec2::new(from.x + radii + gap, from.y))
+}
+
+/// An enemy soldier holding position, placed `gap` world units, edge to edge, east of a new
+/// follower of `kind` at `home`; the follower is then ordered to follow it (with `then` queued
+/// behind, if any). Returns the follower and the enemy.
+fn enemy_ahead(
+    f: &mut Fixture,
+    kind: UnitTypeId,
+    home: SimVec2,
+    gap: SimScalar,
+    then: Option<UnitOrder>,
+) -> Result<[EntityId; 2], Box<dyn Error>> {
+    let follower = f.spawn(kind, ME, home)?;
+    let enemy = f.spawn(f.kinds.soldier, THEM, at(46, 46))?;
+    f.command(THEM, vec![enemy], UnitOrder::HoldPosition, false);
+    let place = east_at_gap(f, follower, f.kinds.soldier, gap)?;
+    f.teleport(enemy, place);
+    if let Some(entity) = f.world.entities.get_mut(&enemy) {
+        entity.hp = SimScalar::from_num(10_000);
+    }
+    f.follow(vec![follower], enemy, FollowKind::Move, false);
+    let followed = matches!(f.front(follower), Some(UnitOrder::Follow { .. }));
+    let attacks = matches!(f.front(follower), Some(UnitOrder::AttackTarget { .. }));
+    if !followed && !attacks {
+        return Err(format!("the follow was not kept: {:?}", f.front(follower)).into());
+    }
+    if let Some(order) = then {
+        f.command(ME, vec![follower], order, true);
+    }
+    Ok([follower, enemy])
+}
+
+/// Steps until `follower`'s front order is an attack on `enemy`, at most `limit` ticks. Returns
+/// the edge gap at the start of the tick it switched in and at the start of the tick before,
+/// raw Q32.32; every earlier tick's front order is the follow.
+fn switch_gaps(
+    f: &mut Fixture,
+    follower: EntityId,
+    enemy: EntityId,
+    limit: u32,
+) -> Result<(i128, i128), Box<dyn Error>> {
+    let mut before = i128::MAX;
+    for tick in 0..limit {
+        let start = f.gap(follower, enemy);
+        f.idle(1);
+        match f.front(follower) {
+            Some(UnitOrder::AttackTarget { target, origin }) if target == enemy => {
+                assert_eq!(origin, AttackOrigin::Explicit, "the attack is the player's");
+                return Ok((start, before));
+            }
+            Some(UnitOrder::Follow { target, .. }) if target == enemy => before = start,
+            other => return Err(format!("tick {tick}: front order {other:?}").into()),
+        }
+    }
+    Err("the follower never switched to attacking".into())
+}
+
+/// The catalog's follow-acquire range, raw Q32.32.
+fn acquire_range(f: &Fixture) -> i128 {
+    i128::from(
+        f.world
+            .catalog
+            .movement_rules()
+            .follow_acquire_range()
+            .raw(),
+    )
+}
+
+/// Amendment 1 test 1 (B-221; §2.2 rule 7, S2, S5, S6): an armed follower of an enemy it can hit
+/// switches to attacking it once the edge gap is 6, the shipped `FollowAcquireRange`, and not at
+/// 6.5: placed 6.5 away it still follows after its first tick and switches only once the gap at
+/// a tick's start is at most 6; placed 6 away it switches on its first tick.
+#[test]
+fn an_armed_follower_switches_to_attacking_its_enemy_within_the_acquire_range() -> TestResult {
+    let mut f = fixture()?;
+    assert_eq!(
+        acquire_range(&f),
+        6_i128 << 32,
+        "the shipped range is 5.0.14's 6"
+    );
+    let six_and_a_half = SimScalar::from_num(6) + SimScalar::HALF;
+    let kind = f.kinds.soldier;
+    let [follower, enemy] = enemy_ahead(&mut f, kind, at(4, 10), six_and_a_half, None)?;
+    f.idle(1);
+    assert_eq!(
+        f.front(follower),
+        Some(follow_of(enemy, FollowKind::Move)),
+        "at 6.5 the follow stands"
+    );
+    let (at_switch, before) = switch_gaps(&mut f, follower, enemy, 200)?;
+    assert!(at_switch <= acquire_range(&f), "switched at {at_switch}");
+    assert!(before > acquire_range(&f), "still followed at {before}");
+    assert_eq!(f.world.entities[&follower].current_target, Some(enemy));
+
+    let six = SimScalar::from_num(6);
+    let kind = f.kinds.soldier;
+    // The follow's own tick reads the gap of 6 before anything moves: it switches at once.
+    let [second, other] = enemy_ahead(&mut f, kind, at(4, 30), six, None)?;
+    assert_eq!(
+        f.front(second),
+        Some(UnitOrder::AttackTarget {
+            target: other,
+            origin: AttackOrigin::Explicit
+        }),
+        "at 6 it attacks on the follow's own tick"
+    );
+    Ok(())
+}
+
+/// Amendment 1 test 2: a follower whose weapons reach air units only cannot attack the ground
+/// enemy it follows, so it keeps following it until it rests by it.
+#[test]
+fn a_follower_that_cannot_hit_its_enemy_keeps_following() -> TestResult {
+    let mut f = fixture()?;
+    let kind = f.kinds.air_only;
+    let [follower, enemy] = enemy_ahead(&mut f, kind, at(4, 10), SimScalar::from_num(7), None)?;
+    for tick in 0..400 {
+        f.idle(1);
+        assert_eq!(
+            f.front(follower),
+            Some(follow_of(enemy, FollowKind::Move)),
+            "tick {tick}"
+        );
+        if f.rests(follower) {
+            return Ok(());
+        }
+    }
+    Err("the follower never rested by its enemy".into())
+}
+
+/// Amendment 1 test 3: the switch replaces only the front follow; an order queued behind it
+/// stays behind the attack.
+#[test]
+fn the_switch_keeps_the_orders_queued_behind_the_follow() -> TestResult {
+    let mut f = fixture()?;
+    let later = UnitOrder::Move { target: at(4, 40) };
+    let kind = f.kinds.soldier;
+    let [follower, enemy] = enemy_ahead(
+        &mut f,
+        kind,
+        at(4, 10),
+        SimScalar::from_num(7),
+        Some(later.clone()),
+    )?;
+    switch_gaps(&mut f, follower, enemy, 200)?;
+    let queue: Vec<UnitOrder> = f.world.entities[&follower]
+        .order_queue
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(
+        queue,
+        vec![
+            UnitOrder::AttackTarget {
+                target: enemy,
+                origin: AttackOrigin::Explicit
+            },
+            later
+        ]
+    );
+    Ok(())
+}
+
+/// Amendment 1 test 4: the range is read from the catalog's movement rules: with a range of 3
+/// the follower switches once the gap at a tick's start is at most 3, and not while it is more.
+#[test]
+fn the_acquire_range_is_read_from_the_movement_rules() -> TestResult {
+    let mut f = fixture()?;
+    let rules = f
+        .world
+        .catalog
+        .movement_rules()
+        .with_follow_acquire_range(3)?;
+    f.world.catalog.set_movement_rules(rules);
+    assert_eq!(acquire_range(&f), 3_i128 << 32);
+    let kind = f.kinds.soldier;
+    let [follower, enemy] = enemy_ahead(&mut f, kind, at(4, 10), SimScalar::from_num(5), None)?;
+    let (at_switch, before) = switch_gaps(&mut f, follower, enemy, 200)?;
+    assert!(at_switch <= 3_i128 << 32, "switched at {at_switch}");
+    assert!(before > 3_i128 << 32, "still followed at {before}");
+    Ok(())
+}
+
+/// Amendment 1 test 5: a follow of one's own unit never switches, however close: an armed
+/// follower of a friend rests by it with the follow its order on every tick.
+#[test]
+fn a_follow_of_a_friend_never_switches() -> TestResult {
+    let mut f = fixture()?;
+    let follower = f.spawn(f.kinds.soldier, ME, at(4, 10))?;
+    let friend = f.spawn(f.kinds.soldier, ME, at(12, 10))?;
+    f.follow(vec![follower], friend, FollowKind::Move, false);
+    for tick in 0..400 {
+        f.idle(1);
+        assert_eq!(
+            f.front(follower),
+            Some(follow_of(friend, FollowKind::Move)),
+            "tick {tick}"
+        );
+        if f.rests(follower) {
+            f.idle(25);
+            assert_eq!(f.front(follower), Some(follow_of(friend, FollowKind::Move)));
+            return Ok(());
+        }
+    }
+    Err("the follower never rested by its friend".into())
 }

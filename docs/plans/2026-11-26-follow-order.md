@@ -157,7 +157,7 @@ algorithm, and it is not tuned against any seed set (§6).
 |---|---|---|---|
 | Resume drift | `FollowRangeSlop 1` | `movement_rules.ron` `pursuit.follow_range_slop: 1` | S2 |
 | Rest gap | touch (**verify**) | centre distance ≤ radius sum + `ARRIVAL_TOUCH_MARGIN` (0.15, the existing arrival margin) | §2.2 rule 2 |
-| Follow-acquire range on a followed enemy | `FollowAcquireRange 6` | not modelled: no follower here can attack the enemy it follows (B-221) | S2, S5, S6 |
+| Follow-acquire range on a followed enemy | `FollowAcquireRange 6` | 6, `movement_rules.ron` `pursuit.follow_acquire_range`, edge to edge (Amendment 1, B-221 fixed) | S2, S5, S6 |
 | Battlecruiser's slop | class default (not in data) | 1, the world rule | S3; B-223 |
 
 ---
@@ -386,6 +386,8 @@ WP0 registers these rows with provisional numbers:
 - **B-221 (open, minor, deferred):** "A follower that can attack the enemy it follows never switches to attacking it
   within 5.0.14's `FollowAcquireRange` 6 (S5, S6). Unreachable through the client (no `M` command). Only a
   `PlayerCommand` can create it."
+  **Fixed** by Amendment 1: the switch is modelled, the range read from `movement_rules.ron`
+  `pursuit.follow_acquire_range`.
 - **B-222 (open, deferred):** "A right click gives its order to the members that take it and leaves the rest. 5.0.14
   resolves the smart command per unit: in a selection right-clicking a Medivac, a Viking follows it while marines
   board, and an unarmed unit right-clicking an enemy moves to it (**verify**)."
