@@ -543,7 +543,7 @@ pub fn update_map_presentation(
             tint,
             field
                 .as_deref()
-                .and_then(|field| field.level_at(Vec2::new(record.position.x, record.position.z))),
+                .and_then(|field| field.target_at(Vec2::new(record.position.x, record.position.z))),
         );
         // `get_mut` flags the asset modified, so an unchanged tint must stay on `get`.
         let tint_changed = materials

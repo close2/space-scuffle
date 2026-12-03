@@ -359,6 +359,7 @@ module doc is widened to name both kinds.
   `voidmulti` BehaviorData:1121–1146, EffectData:2554–2655, ValidatorData:951–970). Here `Harvest` on an unfinished
   extractor is refused (`ExtractorRequired`)." Open, deferred: an admission and economy change, not part of hiding.
   The reading of S10's effect chain is **verify**.
+  Planned by [`2026-12-03-worker-to-unfinished-extractor`](2026-12-03-worker-to-unfinished-extractor.md) (S1 to S6 read the chain).
 
 ---
 

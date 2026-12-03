@@ -9,6 +9,12 @@
 //! target is gone. Admission belongs to [`crate::movement`], acquisition to
 //! [`crate::target_acquisition`].
 //!
+//! It also owns the follow-acquire switch (plan `2026-11-26-follow-order` §2.2 rule 7 and
+//! Amendment 1, B-221; 5.0.14's `FollowAcquireRange`): before acquisition runs, a follower of an
+//! enemy it can attack, by the rule an attack order's admission uses ([`Entity::can_attack`]),
+//! has its follow replaced by an explicit attack on that enemy once the gap between their edges
+//! is at most the movement rules' `follow_acquire_range`. The rest of its queue stays.
+//!
 //! # How it fits
 //! A child of [`super`], the locomotion module: `walking_goal` hands a follower here, and the
 //! walk reuses the pursuit's draft, route upkeep, steering and stall measure, with a dead band
@@ -24,7 +30,8 @@
 //!   arrival touch rule (the radius sum plus [`ARRIVAL_TOUCH_MARGIN`]), the stall limit is a
 //!   move's ([`STALL_ABANDON_TICKS`]), and the slop is authored data.
 //! - A follow ends only when its target is gone, dead, carried or housed, or, with an order
-//!   queued behind it, when the follower rests by its target (D-5). A stall or an unreachable
+//!   queued behind it, when the follower rests by its target (D-5), or becomes an attack by the
+//!   follow-acquire switch, which never turns back into the follow. A stall or an unreachable
 //!   target rests the follower instead, because its target may come back (D-4 rules 3 and 4).
 
 use super::{
@@ -44,7 +51,7 @@ use crate::movement::tuning::{
 use crate::movement::{MotionPolicy, MovementInvariant, MovementLayer};
 use crate::steering::{FollowRest, SteeringObstacle};
 use crate::SimWorld;
-use sim_types::{AnimState, EntityId, SimScalar, SimVec2, Tick, UnitOrder};
+use sim_types::{AnimState, AttackOrigin, EntityId, SimScalar, SimVec2, Tick, UnitOrder};
 
 /// What a follower does this tick, decided from the tick-start snapshot before it walks.
 enum FollowStep {
@@ -67,6 +74,91 @@ impl MotionProposal {
 }
 
 impl SimWorld {
+    /// The follow-acquire switch (plan `2026-11-26-follow-order` §2.2 rule 7 and Amendment 1,
+    /// B-221): every unit whose front order follows an enemy it may switch on
+    /// ([`Self::follow_acquired`]) has that order replaced by an explicit `AttackTarget` on the
+    /// same enemy, as 5.0.14 turns a move on a unit into an attack within `FollowAcquireRange`.
+    /// The rest of its queue stays. The unit's targets are set and its walk starts afresh as
+    /// acquisition's engagement does; when the attack ends, the follow does not resume.
+    ///
+    /// Runs once per tick before acquisition, so the new attack is acquisition's explicit order
+    /// in the same tick. Every decision reads the tick-start state of the follower and its target
+    /// only, and a switch changes neither position nor any other follower's decision, so the
+    /// result does not depend on the order followers are visited in.
+    // PERFORMANCE RATIONALE:
+    // Why: The pass runs every tick over every entity, and the battle loop allocates nothing in
+    //      steady state.
+    // What: The switching followers are gathered into the world's reused `scratch_neighbors`
+    //       buffer (idle between phases; acquisition clears it before use) instead of a fresh
+    //       `Vec`, then rewritten one by one.
+    // Trade-off: The pass borrows a buffer named for another phase, so it must return it before
+    //            acquisition takes it, which `SimWorld::step_into`'s phase order guarantees.
+    pub(crate) fn switch_follows_to_attacks(&mut self) {
+        let mut switching = std::mem::take(&mut self.scratch_neighbors);
+        switching.clear();
+        switching.extend(
+            self.entities
+                .values()
+                .filter(|actor| self.follow_acquired(actor).is_some())
+                .map(|actor| actor.id),
+        );
+        for &id in &switching {
+            let Some(actor) = self.entities.get_mut(&id) else {
+                continue;
+            };
+            let Some(front) = actor.order_queue.front_mut() else {
+                continue;
+            };
+            let &mut UnitOrder::Follow { target, .. } = front else {
+                continue;
+            };
+            *front = UnitOrder::AttackTarget {
+                target,
+                origin: AttackOrigin::Explicit,
+            };
+            actor.current_target = Some(target);
+            actor.weapon_target = None;
+            actor.current_funnel_waypoints.clear();
+            actor.movement.restart();
+        }
+        switching.clear();
+        self.scratch_neighbors = switching;
+    }
+
+    /// The enemy `actor` switches to attacking this tick (B-221): its front order follows
+    /// `target`, another player's unit that is followable, shown to `actor`'s player, and that
+    /// `actor` can attack ([`Entity::can_attack`], the rule of an attack order's admission), and
+    /// the gap between their edges, the centre distance less both collision radii in world
+    /// units, is at most the movement rules' `follow_acquire_range`. `None` otherwise, among
+    /// others for a follow of one's own unit, a hidden follower, or a follower whose weapons
+    /// cannot target the enemy.
+    fn follow_acquired(&self, actor: &Entity) -> Option<EntityId> {
+        let Some(&UnitOrder::Follow { target, .. }) = actor.order_queue.front() else {
+            return None;
+        };
+        if actor.is_hidden() || !actor.is_alive() {
+            return None;
+        }
+        let followed = self.followable(target)?;
+        if followed.owner == actor.owner
+            || !Self::shown_to(&self.map, &self.vision_maps, actor.owner, followed)
+        {
+            return None;
+        }
+        let archetype = self.catalog.get(actor.unit_type_id).ok()?;
+        let target_archetype = self.catalog.get(followed.unit_type_id).ok()?;
+        if !actor.can_attack(archetype, followed, target_archetype) {
+            return None;
+        }
+        let own = MotionPolicy::resolve(&self.catalog, &self.map, actor).ok()?;
+        let theirs = MotionPolicy::resolve(&self.catalog, &self.map, followed).ok()?;
+        let range = self.catalog.movement_rules().follow_acquire_range();
+        let reach = i128::from(range.raw())
+            + i128::from(own.radius.raw())
+            + i128::from(theirs.radius.raw());
+        within_distance(actor.position, followed.position, reach).then_some(target)
+    }
+
     /// The rest `actor`'s follow keeps this tick, for its steering obstacle (D-4): the front
     /// order is a follow, the follower rests ([`crate::MovementMemory::follow_rest`]), and the
     /// target, still followable, stands within `follow_range_slop` of the rest's anchor. A

@@ -388,6 +388,18 @@ fn invariants_keep_the_one_wording() {
     assert_eq!(text, expected);
 }
 
+/// Plan `2026-12-03-worker-to-unfinished-extractor` D-6 (P-12): a worker may be sent to an
+/// extractor under construction, so the refusal asks for an extractor, not a completed one.
+#[test]
+fn a_gas_node_without_your_extractor_asks_for_an_extractor() {
+    let mut text = String::new();
+    write_game_reason(
+        &mut text,
+        &GameCommandError::ExtractorRequired(ResourceNodeId(3)),
+    );
+    assert_eq!(text, "this gas node needs your extractor");
+}
+
 #[test]
 fn game_outcomes_report_acceptance_refunds_and_refusals() {
     let cases = [

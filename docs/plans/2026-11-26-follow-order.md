@@ -157,7 +157,7 @@ algorithm, and it is not tuned against any seed set (§6).
 |---|---|---|---|
 | Resume drift | `FollowRangeSlop 1` | `movement_rules.ron` `pursuit.follow_range_slop: 1` | S2 |
 | Rest gap | touch (**verify**) | centre distance ≤ radius sum + `ARRIVAL_TOUCH_MARGIN` (0.15, the existing arrival margin) | §2.2 rule 2 |
-| Follow-acquire range on a followed enemy | `FollowAcquireRange 6` | not modelled: no follower here can attack the enemy it follows (B-221) | S2, S5, S6 |
+| Follow-acquire range on a followed enemy | `FollowAcquireRange 6` | 6, `movement_rules.ron` `pursuit.follow_acquire_range`, edge to edge (Amendment 1, B-221 fixed) | S2, S5, S6 |
 | Battlecruiser's slop | class default (not in data) | 1, the world rule | S3; B-223 |
 
 ---
@@ -386,6 +386,8 @@ WP0 registers these rows with provisional numbers:
 - **B-221 (open, minor, deferred):** "A follower that can attack the enemy it follows never switches to attacking it
   within 5.0.14's `FollowAcquireRange` 6 (S5, S6). Unreachable through the client (no `M` command). Only a
   `PlayerCommand` can create it."
+  **Fixed** by Amendment 1: the switch is modelled, the range read from `movement_rules.ron`
+  `pursuit.follow_acquire_range`.
 - **B-222 (open, deferred):** "A right click gives its order to the members that take it and leaves the rest. 5.0.14
   resolves the smart command per unit: in a selection right-clicking a Medivac, a Viking follows it while marines
   board, and an unarmed unit right-clicking an enemy moves to it (**verify**)."
@@ -808,3 +810,28 @@ Differences from the text above, each needed to meet the plan's own acceptance:
    entry no longer hold.
 
 Measured results (P-0, §7's worlds per package, §5's proof, P-13) are in the evidence.
+
+## Amendment 1 (orchestrator, 2026-12-03): B-221, the follow-acquire switch (short note, charter §6)
+
+- **What changes.** A unit following an enemy that it **can** attack (a weapon that can target that enemy now, by
+  the same test `AttackTarget` admission uses) switches its order to attacking that enemy once the enemy is within
+  `FollowAcquireRange` of it, edge to edge as 5.0.14 measures acquire ranges. The range is data: a new field
+  `follow_acquire_range` (default 6) beside the existing follow fields in `assets/catalog/movement_rules.ron`, read
+  by the follow code; no constant in Rust. The switch replaces the front `Follow` order with `AttackTarget` on the
+  same entity and keeps the rest of the queue; the attack follows the existing attack rules (leash, visibility, the
+  target dying), and when it ends the follow does not resume (5.0.14: the order became an attack).
+- **Why.** §2.2 rule 7 and S2, S5, S6: 5.0.14 switches within 6. It was deferred only because no client gesture made
+  such a follower; a `PlayerCommand` can, and the rule must hold for every command source. A follower that cannot
+  attack the enemy (rally, Scan Move, unarmed or wrong target class) keeps following, unchanged.
+- **Where.** The follow order's per-tick step (the module that resolves `UnitOrder::Follow`, now under the
+  `Horizon` pipeline merged in 8e541a4a); no movement code changes.
+- **Tests (red first).** In `crates/sim_core/tests/follow_order_tests.rs`, on a test catalog chosen by capability,
+  not by name:
+  1. an armed follower of an enemy it can hit switches to `AttackTarget` when the gap closes to 6, not at 6.5;
+  2. an air-only weapon following a ground enemy keeps following;
+  3. a follower whose queue holds later orders keeps them after the switch;
+  4. the range is read from data (a catalog with range 3 switches at 3);
+  5. a follow of a friendly unit never switches.
+  Goldens: no recorded replay contains a follow of an enemy by a unit able to attack it, so none moves; the builder
+  confirms by running the golden tests unchanged.
+- **Records.** B-221 → fixed in `DESIGN.md` §4; §14's B-221 bullet points here.
