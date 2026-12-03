@@ -415,8 +415,8 @@ not done.
   triangle beyond a foot or toe is `Blocked` before the occupant tests.
 - `traversal.rs`: the endpoint test also refuses an endpoint in an open `T_V`. Deviation from D-5′'s letter
   (`ConvexBevel::beyond`): a point on a bevel's leg (the cliff edge from `C`) is not refused, because T-BT1's guard
-  half (legal points answer as on `main`) counts leg points as legal; with `beyond` 4,971 fixture, 6,157 canyon and
-  438 (arena).
+  half (legal points answer as on `main`) counts leg points as legal; with `beyond` its connected answers fell by
+  4,971 (fixture), 6,157 (canyon) and 438 (arena).
 - `grid.rs`: `place_structure`, `place_structure_over_resource` and `place_resource_footprint` refuse an outline
   crossing a toe (`DiagonalCliff`). Map validation reports a node's crossing through `validate_resource_footprints`
   (`ResourceFootprintInvalid` / `DiagonalCliff`), not `EntityOnDiagonalCliff`: check 23 has no node shapes; starts are
