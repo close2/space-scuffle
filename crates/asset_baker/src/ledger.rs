@@ -195,6 +195,11 @@ pub enum LedgerEvent {
         /// end frames existed, and not written when no end frame was sent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         last_frame_sha256: Option<String>,
+        /// The style generation (`media_style.ron` `style.versions`) the prompt was composed
+        /// on (plan `2026-12-03-swarm-media` A1.3). Absent from lines written before
+        /// generations existed, and then not written, so those lines keep their bytes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style_version: Option<String>,
         /// The generation parameters sent.
         parameters: VeoParameters,
     },
@@ -276,14 +281,16 @@ pub enum LedgerEvent {
         /// The error, with the key redacted.
         error: String,
     },
-    /// A paid image-model request (effect textures, plan `2026-11-09-effect-visualization.md`
-    /// §6.6) is about to be sent. Counted at its model's price like a Veo start.
+    /// A paid image-model request is about to be sent: an effect texture (plan
+    /// `2026-11-09-effect-visualization.md` §6.6) or a unit's start picture (`generate-pin`,
+    /// plan `2026-12-03-swarm-media` A1.4, kind [`ImageRequestKind::UnitPin`]). Counted at its
+    /// model's price like a Veo start.
     ImageRequestStarted {
         /// `<run id>/<sequence>`, linking the events of one request.
         request_id: String,
-        /// Effect texture set the image is for.
+        /// Effect texture set the image is for; [`UNIT_PIN_SET`] for a unit's start picture.
         set: String,
-        /// Element of the set.
+        /// Element of the set; the catalog slug for a unit's start picture.
         element: String,
         /// Model identifier.
         model: String,
@@ -298,6 +305,15 @@ pub enum LedgerEvent {
         /// SHA-256 of the image sent with an edit request (the element on black), if any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_sha256: Option<String>,
+        /// The sample seed sent (`generationConfig.seed`), if any. Absent from lines written
+        /// before seeds were sent, and then not written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seed: Option<u32>,
+        /// The style generation (`media_style.ron` `style.versions`) a unit pin's prompt was
+        /// composed on (plan `2026-12-03-swarm-media` A1.3). Absent from lines written before
+        /// generations existed, and then not written, so those lines keep their bytes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style_version: Option<String>,
     },
     /// An image request returned an image, which was written and validated.
     ImageDownloaded {
@@ -471,6 +487,11 @@ pub enum LedgerEvent {
         /// SHA-256 of the end frame sent as `lastFrame`, if any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         last_frame_sha256: Option<String>,
+        /// The style generation (`media_style.ron` `style.versions`) the prompt was composed
+        /// on (plan `2026-12-03-swarm-media` A1.3). Absent from lines written before
+        /// generations existed, and then not written, so those lines keep their bytes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style_version: Option<String>,
         /// The generation parameters sent.
         parameters: VeoParameters,
     },
@@ -633,6 +654,11 @@ pub enum LedgerEvent {
         keyframe_sha256: Option<String>,
         /// SHA-256 of the end picture sent as `lastFrame`, if any.
         last_frame_sha256: Option<String>,
+        /// The style generation whose composed texts the hand-in matched (A1.3), or the one it
+        /// names; `None` for a documented prompt variant that names none and for lines written
+        /// before generations existed, and then not written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style_version: Option<String>,
         /// The `handin.json` the attempt was read from.
         handin: String,
         /// SHA-256 of that `handin.json`, so that a later edit of the record shows.
@@ -688,6 +714,11 @@ pub enum LedgerEvent {
         generated_utc: String,
         /// The request's ID in the request documents (`P-01`, ...), if the hand-in names it.
         request_id: Option<String>,
+        /// The style generation of a Veo-seed pin whose Idle texts the hand-in matched (A1.3),
+        /// or the one it names; `None` for an image-model pin, a documented prompt variant that
+        /// names none and lines written before generations existed, and then not written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style_version: Option<String>,
         /// The `handin.json` the attempt was read from.
         handin: String,
         /// SHA-256 of that `handin.json`.
@@ -714,6 +745,36 @@ pub enum LedgerEvent {
         /// Picture height in pixels.
         height: u32,
         /// Where the picture is (the hand-in file).
+        path: String,
+    },
+    /// A start picture that `generate-pin` downloaded was installed as the identity's pin by
+    /// `install-pin --from-ledger` (plan `2026-12-03-swarm-media` A1.4). The pin is the image
+    /// untouched, or its uniform scale to cover 1280×720 and centre crop, the only edit
+    /// permitted. Not a request; it costs nothing.
+    PinInstalled {
+        /// The `image_request_started` request that produced the image.
+        request_id: String,
+        /// Catalog slug.
+        slug: String,
+        /// The style generation the image's prompt was composed on, as its request recorded it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style_version: Option<String>,
+        /// SHA-256 of the image the service returned, as its `image_downloaded` line recorded it.
+        original_sha256: String,
+        /// Where the original is kept as evidence (`docs/evidence/veo/pins/...`).
+        original_path: String,
+        /// Width of the original in pixels.
+        original_width: u32,
+        /// Height of the original in pixels.
+        original_height: u32,
+        /// What was done to the original: `None` when the pin is its bytes untouched, else a
+        /// description of the scale-to-cover and centre crop (and the PNG encoding).
+        transform: Option<String>,
+        /// SHA-256 of the installed pin, lowercase hex.
+        sha256: String,
+        /// File size of the pin in bytes.
+        bytes: u64,
+        /// Where the pin was installed (`assets/ai_keyframes/<slug>_idle.png`).
         path: String,
     },
     /// A reviewer rejected a downloaded clip.
@@ -749,7 +810,15 @@ pub enum ImageRequestKind {
     /// An edit of the element on black: the same element on pure white, the second picture of
     /// a difference-matte pair.
     OnWhiteEdit,
+    /// A unit's 16:9 start picture on the key backdrop (`generate-pin`, plan
+    /// `2026-12-03-swarm-media` A1.4). Its `set` is [`UNIT_PIN_SET`] and its `element` the slug.
+    UnitPin,
 }
+
+/// The `set` of the image-model lines of a unit's start picture ([`ImageRequestKind::UnitPin`]):
+/// their `element` is the catalog slug. Effect texture sets are named after effects
+/// (`fx_...`), so the name cannot meet one.
+pub const UNIT_PIN_SET: &str = "unit_pin";
 
 impl LedgerEvent {
     /// The unit's Veo clip this event concerns, or `None` for an image-model or effect-clip
@@ -783,7 +852,8 @@ impl LedgerEvent {
             | Self::ModeClipStartFailed { .. }
             | Self::ModeClipRejected { .. }
             | Self::ModeClipRejectionWithdrawn { .. }
-            | Self::ExternalPinDownloaded { .. } => None,
+            | Self::ExternalPinDownloaded { .. }
+            | Self::PinInstalled { .. } => None,
         }
     }
 
@@ -911,7 +981,8 @@ impl LedgerEvent {
             | Self::ImageDownloaded { .. }
             | Self::ImageQuotaRefused { .. }
             | Self::ImageRequestFailed { .. }
-            | Self::ExternalPinDownloaded { .. } => return None,
+            | Self::ExternalPinDownloaded { .. }
+            | Self::PinInstalled { .. } => return None,
         })
     }
 }

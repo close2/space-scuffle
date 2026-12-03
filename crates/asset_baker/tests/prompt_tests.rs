@@ -24,6 +24,7 @@ mod common;
 use asset_baker::ledger::LedgerHistory;
 use asset_baker::prompts::{atlas_loops, KeyframeSource, PromptIssue, MEDIA_STYLE_FILE};
 use asset_baker::prompts::{check_prompt, ActionSource, ComposedPrompt, DrawingKind};
+use asset_baker::style_generations::{StyleGenerations, StyleVersion};
 use asset_baker::veo_plan::{published_states, ClipAction};
 use asset_baker::{
     build_action_prompt, plan_run, BakerError, MediaStyle, VeoDirs, VeoParameters,
@@ -102,7 +103,7 @@ fn prompts_are_composed_from_the_catalog_and_the_style_file() {
                 .text_for(&authored, &archetype.shape, AnimState::Idle)
                 .expect("an Idle text")
                 .text,
-            style.style
+            style.style.current().text()
         )
     );
     let fallback =
@@ -115,7 +116,19 @@ fn a_style_edit_changes_every_prompt_without_a_rebuild() {
     let catalog = catalog();
     let mut style = style();
     let (authored, _) = authored_and_unauthored(&catalog);
-    style.style = "Flat watercolour look.".to_string();
+    let current = style.style.current().id.to_string();
+    style.style = StyleGenerations::new(
+        &current,
+        std::collections::BTreeMap::from([(
+            current.clone(),
+            StyleVersion {
+                since: "2026-12-03".to_string(),
+                text: "Flat watercolour look.".to_string(),
+                negative_terms: None,
+            },
+        )]),
+    )
+    .expect("a valid generation");
 
     let prompt = build_action_prompt(&catalog, &style, &authored, AnimState::Walk).expect("prompt");
 
@@ -449,6 +462,8 @@ fn actions_every_unit_prompt_matches_the_golden_list() {
     // Taken on the code before the action policy existed (WP1 step 1): units are unchanged.
     // Re-taken on 2026-11-30 for the rose-magenta backdrop of `style` (plan
     // 2026-11-30-unit-matte-v2-and-glass-landing, WP-M0), which changes every prompt.
+    // Re-taken on 2026-12-03 for style generation g2 (plan 2026-12-03-swarm-media A1.3): every
+    // line moves; composed on g1, the prompts still give the previous list exactly.
     let golden = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unit_prompts_golden.txt"),
     )
@@ -707,11 +722,18 @@ fn actions_every_shipped_text_of_every_kind_passes_check_prompt() {
         );
         assert_eq!(issues, Vec::new(), "{place}");
     }
-    let sentence = ComposedPrompt {
-        text: style.style.clone(),
-        authored: true,
-    };
-    assert_eq!(check_prompt(&style, &sentence), Vec::new());
+    for generation in style.style.iter() {
+        let sentence = ComposedPrompt {
+            text: generation.text().to_string(),
+            authored: true,
+        };
+        assert_eq!(
+            check_prompt(&style, &sentence),
+            Vec::new(),
+            "{}",
+            generation.id
+        );
+    }
 }
 
 #[test]
@@ -733,7 +755,7 @@ fn actions_every_published_clip_prompt_fits_the_length_limit() {
 }
 
 #[test]
-fn actions_a_planned_clip_sends_the_global_negative_text_plus_its_kinds_terms() {
+fn actions_a_planned_clip_sends_the_global_negative_text_plus_its_generations_and_kinds_terms() {
     let catalog = catalog();
     let style = style();
     let request = request();
@@ -760,11 +782,18 @@ fn actions_a_planned_clip_sends_the_global_negative_text_plus_its_kinds_terms() 
         .negative_terms
         .clone()
         .expect("dome negative terms");
+    // The global text, then the current style generation's terms (plan 2026-12-03-swarm-media
+    // A1.3), then the kind's.
+    let house = match style.style.current().negative_terms() {
+        Some(generation) => format!("{global}, {generation}"),
+        None => global.clone(),
+    };
     for clip in &plan.clips {
+        assert_eq!(clip.style_version, style.style.current().id);
         let expected = if clip.slug == dome.slug {
-            format!("{global}, {terms}")
+            format!("{house}, {terms}")
         } else {
-            global.clone()
+            house.clone()
         };
         assert_eq!(clip.negative_prompt.as_deref(), Some(expected.as_str()));
         assert_eq!(
@@ -899,5 +928,132 @@ fn invalid_negative_overrides_are_refused_at_load() {
     assert!(
         matches!(blank, Err(BakerError::DataFile { .. })),
         "{blank:?}"
+    );
+}
+
+// --- Style generations (plan 2026-12-03-swarm-media A1.3, A1.4) ------------------------------
+
+#[test]
+fn generations_a_prompt_on_any_generation_ends_with_its_sentence() {
+    let catalog = catalog();
+    let style = style();
+    let (authored, _) = authored_and_unauthored(&catalog);
+    let current =
+        build_action_prompt(&catalog, &style, &authored, AnimState::Idle).expect("prompt");
+    let on_current = asset_baker::prompts::build_action_prompt_on(
+        &catalog,
+        &style,
+        &authored,
+        AnimState::Idle,
+        style.style.current(),
+    )
+    .expect("prompt");
+    assert_eq!(
+        current, on_current,
+        "a prompt is composed on the current generation"
+    );
+    for generation in style.style.iter() {
+        let prompt = asset_baker::prompts::build_action_prompt_on(
+            &catalog,
+            &style,
+            &authored,
+            AnimState::Idle,
+            generation,
+        )
+        .expect("prompt");
+        assert!(
+            prompt.text.ends_with(generation.text()),
+            "{}",
+            generation.id
+        );
+        let identity = prompt.text.strip_suffix(generation.text()).expect("suffix");
+        assert_eq!(
+            identity,
+            current
+                .text
+                .strip_suffix(style.style.current().text())
+                .unwrap()
+        );
+    }
+}
+
+#[test]
+fn generations_the_shipped_style_registers_an_older_one_and_a_current_one_with_terms() {
+    let style = style();
+    let newest = style.style.newest_first();
+    assert!(
+        newest.len() >= 2,
+        "the generation of the request documents stays registered"
+    );
+    assert_eq!(
+        newest[0].id,
+        style.style.current().id,
+        "the current one is the newest"
+    );
+    // A1.2 K-D2: no negative term names the key colour, which would fight the key.
+    for generation in style.style.iter() {
+        for word in ["pink", "magenta", "rose"] {
+            assert!(
+                !generation
+                    .negative_terms()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(word),
+                "{}: {word}",
+                generation.id
+            );
+        }
+    }
+}
+
+#[test]
+fn generations_the_pin_prompt_is_the_idle_look_the_pin_text_and_the_current_sentence() {
+    let catalog = catalog();
+    let style = style();
+    let (authored, unauthored) = authored_and_unauthored(&catalog);
+    let look = catalog
+        .get_by_slug(&authored)
+        .and_then(|a| a.veo_prompt(AnimState::Idle))
+        .expect("an Idle look");
+    let prompt = asset_baker::prompts::build_pin_prompt(&catalog, &style, &authored).expect("pin");
+    assert!(prompt.authored);
+    assert_eq!(
+        prompt.text,
+        format!("{look} {} {}", style.pin_text, style.style.current().text())
+    );
+    assert_eq!(check_prompt(&style, &prompt), Vec::new());
+    let fallback =
+        asset_baker::prompts::build_pin_prompt(&catalog, &style, &unauthored).expect("fallback");
+    assert!(check_prompt(&style, &fallback).contains(&PromptIssue::NotAuthored));
+}
+
+#[test]
+fn generations_an_unknown_current_or_an_unfit_text_is_refused_at_load() {
+    let style = style();
+    let current = style.style.current();
+    let current_line = format!("current: \"{}\"", current.id);
+    let unknown = load_edited(|text| text.replace(&current_line, "current: \"missing\""));
+    assert!(
+        matches!(&unknown, Err(BakerError::DataFile { reason, .. }) if reason.contains("not a registered generation")),
+        "{unknown:?}"
+    );
+    // Every generation is checked, not only the current one.
+    let oldest = style.style.newest_first().pop().expect("a generation");
+    let term = style.deny_list.first().expect("a denied term");
+    let denied =
+        load_edited(|text| text.replace(oldest.text(), &format!("{} {term} look.", oldest.text())));
+    assert!(
+        matches!(&denied, Err(BakerError::DataFile { reason, .. }) if reason.contains(oldest.id) && reason.contains(term.as_str())),
+        "{denied:?}"
+    );
+    let marker = style
+        .placeholder_markers
+        .iter()
+        .find(|marker| marker.chars().all(char::is_alphabetic))
+        .expect("a word marker");
+    let marked = load_edited(|text| text.replace(&style.pin_text, &format!("{marker} pin text.")));
+    assert!(
+        matches!(&marked, Err(BakerError::DataFile { reason, .. }) if reason.contains("pin_text")),
+        "{marked:?}"
     );
 }

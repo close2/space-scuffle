@@ -30,6 +30,9 @@
 //! WP13) live in `mode_cli`; the commands for an outside generator's hand-ins (`import-handin`,
 //! `install-pin`; `docs/media/README.md`) live in `handin_cli`. A handed-in clip, once
 //! imported, goes through `review`, `install-clip` and `bake-unit-videos` like a download.
+//! The key-backdrop commands (`key-check`, `generate-pin`; plan
+//! `docs/plans/2026-12-03-swarm-media.md` Amendment 1) live in `pin_cli`; a picture
+//! `generate-pin` made becomes a pin by `install-pin --from-ledger <request>`.
 //!
 //! # Invariants
 //! - The catalog is read once per run, from disk; nothing is compiled in.
@@ -70,6 +73,7 @@ use std::process::ExitCode;
 mod effect_cli;
 mod handin_cli;
 mod mode_cli;
+mod pin_cli;
 mod rebake_cli;
 
 #[derive(Parser, Debug)]
@@ -430,6 +434,11 @@ enum Commands {
     #[command(flatten)]
     Handins(handin_cli::HandinCommand),
 
+    /// The key backdrop (plan `2026-12-03-swarm-media.md` Amendment 1): `key-check` of a clip
+    /// or a still, and in-house start pictures from the image model (`generate-pin`).
+    #[command(flatten)]
+    Pins(pin_cli::PinCommand),
+
     /// Re-bakes atlases from their provenance records with the `media_style.ron` matte (plan
     /// `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10); `--changed-only` skips atlases
     /// whose inputs are unchanged.
@@ -476,18 +485,29 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Error: {error}");
-            let baker = error.downcast_ref::<BakerError>().or_else(|| {
-                match error.downcast_ref::<asset_baker::effects::EffectError>() {
-                    Some(asset_baker::effects::EffectError::Baker(inner)) => Some(inner.as_ref()),
-                    _ => None,
-                }
-            });
+            let baker = error
+                .downcast_ref::<BakerError>()
+                .or_else(|| error.downcast_ref().and_then(of_effect))
+                .or_else(
+                    || match error.downcast_ref::<asset_baker::unit_pin::PinError>() {
+                        Some(asset_baker::unit_pin::PinError::Image(effect)) => of_effect(effect),
+                        _ => None,
+                    },
+                );
             match baker {
                 Some(BakerError::VeoQuotaExhausted { .. }) => ExitCode::from(EXIT_QUOTA),
                 Some(BakerError::VeoRunStopped { .. }) => ExitCode::from(EXIT_STOPPED),
                 _ => ExitCode::FAILURE,
             }
         }
+    }
+}
+
+/// The `BakerError` inside an effect error, if any.
+fn of_effect(effect: &asset_baker::effects::EffectError) -> Option<&BakerError> {
+    match effect {
+        asset_baker::effects::EffectError::Baker(inner) => Some(inner.as_ref()),
+        _ => None,
     }
 }
 
@@ -588,6 +608,7 @@ fn run(cli: Cli) -> RunResult {
         Commands::Effects(command) => effect_cli::run(assets, command),
         Commands::Modes(command) => mode_cli::run(assets, command),
         Commands::Handins(command) => handin_cli::run(assets, command),
+        Commands::Pins(command) => pin_cli::run(assets, command),
         Commands::Rebake(args) => rebake_cli::run(assets, &args),
         Commands::MatteSheet(args) => run_matte_sheet(assets, &args),
     }
@@ -791,12 +812,14 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
         Some(path) => Some(ledger::read_ledger_numbered(path)?),
         None => None,
     };
+    let style = MediaStyle::load(&root)?;
     let audit = asset_baker::media_audit::audit_media(
         &root,
         &catalogs.units,
         &asset_baker::media_audit::AuditInputs {
             required: &required,
             ledger: ledger.as_deref(),
+            styles: Some(&style.style),
         },
     );
     audit.write_json(&args.report)?;

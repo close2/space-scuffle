@@ -89,6 +89,7 @@ pub fn run_effect_clip(
             end_frame: None,
             parameters: job.parameters,
             out_dir: job.out_dir,
+            style_version: None,
         },
     )?;
     Ok(EffectClipResult {

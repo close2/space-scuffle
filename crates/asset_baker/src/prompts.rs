@@ -512,8 +512,12 @@ pub fn compose_negative_prompt(global: Option<&str>, kind_terms: Option<&str>) -
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MediaStyle {
-    /// Sentence that ends every prompt.
-    pub style: String,
+    /// The registered style generations, whose current sentence ends every new prompt (plan
+    /// `2026-12-03-swarm-media` A1.3).
+    pub style: crate::style_generations::StyleGenerations,
+    /// The text placed between an identity's Idle look and the style sentence in the prompt of
+    /// a start picture made by the image model (`generate-pin`, A1.4).
+    pub pin_text: String,
     /// Action text per drawing kind and per-identity overrides.
     pub actions: ActionPolicy,
     /// Longest composed prompt accepted, in characters (Unicode scalar values).
@@ -577,10 +581,78 @@ impl MediaStyle {
             path: path.clone(),
             source,
         })?;
-        ron::from_str(&text).map_err(|error| BakerError::DataFile {
-            path,
+        let style: Self = ron::from_str(&text).map_err(|error| BakerError::DataFile {
+            path: path.clone(),
             reason: error.to_string(),
-        })
+        })?;
+        style.check_house_texts(&path)?;
+        Ok(style)
+    }
+
+    /// Checks every style generation's sentence and negative terms, not only the current
+    /// one's, and the pin text against the deny list and the placeholder markers (A1.3).
+    ///
+    /// # Errors
+    /// [`BakerError::DataFile`] naming the first text that breaks a rule.
+    fn check_house_texts(&self, path: &Path) -> Result<(), BakerError> {
+        let generations = self.style.iter().flat_map(|generation| {
+            let text = (
+                format!("style.versions {}", generation.id),
+                generation.text(),
+            );
+            let terms = generation.negative_terms().map(|terms| {
+                (
+                    format!("style.versions {} negative_terms", generation.id),
+                    terms,
+                )
+            });
+            std::iter::once(text).chain(terms)
+        });
+        let pin = std::iter::once(("pin_text".to_string(), self.pin_text.as_str()));
+        for (place, text) in generations.chain(pin) {
+            let issues: Vec<String> = check_negative_prompt(self, text)
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            if text.trim().is_empty() {
+                return Err(BakerError::DataFile {
+                    path: path.to_path_buf(),
+                    reason: format!("{place} is blank"),
+                });
+            }
+            if !issues.is_empty() {
+                return Err(BakerError::DataFile {
+                    path: path.to_path_buf(),
+                    reason: format!("{place}: {}", issues.join("; ")),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The house part of a clip's negative prompt on `generation`: the global text of
+    /// `media/veo_request.ron`, then `", "`, then the generation's terms (A1.3). The drawing
+    /// kind's and the identity's terms follow it ([`ActionText::clip_negative_terms`]).
+    #[must_use]
+    pub fn house_negative_prompt(
+        global: Option<&str>,
+        generation: crate::style_generations::StyleRef<'_>,
+    ) -> Option<String> {
+        compose_negative_prompt(global, generation.negative_terms())
+    }
+
+    /// The whole negative prompt of a clip on `generation` whose drawing kind and identity add
+    /// `clip_terms`: the global text, the generation's terms, then `clip_terms`.
+    #[must_use]
+    pub fn clip_negative_prompt(
+        global: Option<&str>,
+        generation: crate::style_generations::StyleRef<'_>,
+        clip_terms: Option<&str>,
+    ) -> Option<String> {
+        compose_negative_prompt(
+            Self::house_negative_prompt(global, generation).as_deref(),
+            clip_terms,
+        )
     }
 }
 
@@ -612,17 +684,63 @@ pub fn build_action_prompt(
     slug: &str,
     state: AnimState,
 ) -> Result<ComposedPrompt, BakerError> {
+    build_action_prompt_on(catalog, style, slug, state, style.style.current())
+}
+
+/// [`build_action_prompt`] on a given style generation instead of the current one: what a clip
+/// requested on an older generation was asked with (a hand-in, A1.3).
+///
+/// # Errors
+/// As [`build_action_prompt`].
+pub fn build_action_prompt_on(
+    catalog: &sim_core::UnitCatalog,
+    style: &MediaStyle,
+    slug: &str,
+    state: AnimState,
+    generation: crate::style_generations::StyleRef<'_>,
+) -> Result<ComposedPrompt, BakerError> {
     let archetype = crate::veo_client::exact_catalog_archetype(slug, catalog)?;
     let action = style.actions.require(slug, &archetype.shape, state)?.text;
+    let house = generation.text();
     Ok(match archetype.veo_prompt(state) {
         Some(prompt) => ComposedPrompt {
-            text: format!("{prompt} {action} {}", style.style),
+            text: format!("{prompt} {action} {house}"),
             authored: true,
         },
         None => ComposedPrompt {
             text: format!(
-                "{}: {} {action} {}",
-                archetype.display_name, archetype.lore_description, style.style
+                "{}: {} {action} {house}",
+                archetype.display_name, archetype.lore_description
+            ),
+            authored: false,
+        },
+    })
+}
+
+/// The prompt of `slug`'s start picture made by the image model (`generate-pin`, plan
+/// `2026-12-03-swarm-media` A1.4): the identity's Idle `veo_prompts` text, the style's
+/// `pin_text`, then the current generation's sentence. An identity without an authored Idle
+/// text gets the display-name fallback, marked unauthored, which [`check_prompt`] refuses.
+///
+/// # Errors
+/// [`BakerError::UnknownArchetype`] if `slug` is not an exact catalog slug.
+pub fn build_pin_prompt(
+    catalog: &sim_core::UnitCatalog,
+    style: &MediaStyle,
+    slug: &str,
+) -> Result<ComposedPrompt, BakerError> {
+    let archetype = crate::veo_client::exact_catalog_archetype(slug, catalog)?;
+    let pin = &style.pin_text;
+    let house = style.style.current().text();
+    Ok(match archetype.veo_prompt(AnimState::Idle) {
+        Some(look) => ComposedPrompt {
+            text: format!("{look} {pin} {house}"),
+            authored: true,
+        },
+        None => ComposedPrompt {
+            text: format!(
+                "{}: {} {pin} {house}",
+                archetype.display_name, archetype.lore_description
             ),
             authored: false,
         },
@@ -1084,8 +1202,16 @@ mod tests {
     #[test]
     fn the_shipped_style_passes_its_own_rules_and_names_no_franchise() {
         let rules = style();
-        let sentence = authored(&rules.style);
-        assert_eq!(check_prompt(&rules, &sentence), Vec::new());
+        for generation in rules.style.iter() {
+            let sentence = authored(generation.text());
+            assert_eq!(
+                check_prompt(&rules, &sentence),
+                Vec::new(),
+                "{}",
+                generation.id
+            );
+        }
+        assert_eq!(check_prompt(&rules, &authored(&rules.pin_text)), Vec::new());
         for (place, text) in rules.actions.texts() {
             assert_eq!(check_prompt(&rules, &authored(text)), Vec::new(), "{place}");
         }

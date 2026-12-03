@@ -4,7 +4,9 @@
 //! # Responsibility
 //! Proves that the ledger round-trips every event in order, that its history decides resume,
 //! review and regeneration correctly, that the rolling budget excludes quota refusals and old
-//! lines, and that a damaged ledger is refused with its line number.
+//! lines, and that a damaged ledger is refused with its line number. It also proves that the
+//! committed ledger carries every style generation it names (plan `2026-12-03-swarm-media`
+//! A1.3): a text a ledger line used cannot be edited without this test failing.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
@@ -28,6 +30,7 @@ fn started(request_id: &str, state: AnimState) -> LedgerEvent {
         prompt: "a prompt".to_string(),
         keyframe_sha256: None,
         last_frame_sha256: None,
+        style_version: None,
         parameters: VeoParameters::default(),
     }
 }
@@ -133,6 +136,7 @@ fn a_last_frame_hash_is_written_only_when_an_end_frame_was_sent() {
         prompt: "a prompt".to_string(),
         keyframe_sha256: Some("a".repeat(64)),
         last_frame_sha256: Some("a".repeat(64)),
+        style_version: None,
         parameters: VeoParameters::default(),
     };
     let (_dir, path) = ledger_with(vec![pinned.clone(), started("r/2", AnimState::Attack)]);
@@ -169,6 +173,7 @@ fn a_seed_and_a_per_clip_negative_text_round_trip_and_an_absent_seed_writes_no_f
         prompt: "a prompt".to_string(),
         keyframe_sha256: None,
         last_frame_sha256: None,
+        style_version: None,
         parameters,
     };
     let (_dir, path) = ledger_with(vec![
@@ -380,6 +385,8 @@ fn image_started(request_id: &str, model: &str, kind: ImageRequestKind) -> Ledge
         prompt_sha256: "c".repeat(64),
         prompt: "an isolated smoke puff".to_string(),
         source_sha256: matches!(kind, ImageRequestKind::OnWhiteEdit).then(|| "d".repeat(64)),
+        seed: None,
+        style_version: None,
     }
 }
 
@@ -444,4 +451,135 @@ fn image_lines_round_trip_and_count_as_paid_starts_unless_refused_for_quota() {
     );
     assert!(events[1].clip().is_none());
     assert_eq!(events[0].clip(), Some((SLUG, AnimState::Idle)));
+}
+
+// --- Style generations (plan 2026-12-03-swarm-media A1.3) ------------------------------------
+
+/// The shipped media style.
+fn shipped_style() -> asset_baker::MediaStyle {
+    asset_baker::MediaStyle::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+    )
+    .expect("the shipped style loads")
+}
+
+/// A unit-clip start line naming `style_version`, with `prompt` and `negative`.
+fn started_on(
+    request_id: &str,
+    style_version: Option<&str>,
+    prompt: &str,
+    negative: Option<&str>,
+) -> LedgerEvent {
+    LedgerEvent::RequestStarted {
+        request_id: request_id.to_string(),
+        slug: SLUG.to_string(),
+        state: AnimState::Idle,
+        model: "fixture-model".to_string(),
+        mode: ApiMode::VertexExpress,
+        prompt_sha256: asset_baker::ledger::sha256_hex(prompt.as_bytes()),
+        prompt: prompt.to_string(),
+        keyframe_sha256: None,
+        last_frame_sha256: None,
+        style_version: style_version.map(str::to_string),
+        parameters: VeoParameters {
+            negative_prompt: negative.map(str::to_string),
+            ..VeoParameters::default()
+        },
+    }
+}
+
+#[test]
+fn the_committed_ledger_carries_every_style_generation_it_names() {
+    // Editing a text a ledger line used fails here: a change of wording is a new generation.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/evidence/veo/ledger.jsonl");
+    let ledger = asset_baker::ledger::read_ledger_numbered(&path).expect("the committed ledger");
+    let style = shipped_style();
+    let problems = asset_baker::style_generations::check_ledger_generations(&ledger, &style.style);
+    assert!(problems.is_empty(), "{problems:#?}");
+    // The unit-clip requests made on the key backdrop before generations were recorded end on
+    // a registered generation's sentence, so that sentence was never edited either.
+    let [r, g, b] = style.matte.key.srgb;
+    let key = format!("#{r:02X}{g:02X}{b:02X}");
+    let mut on_the_key = 0;
+    for numbered in &ledger {
+        if let LedgerEvent::RequestStarted {
+            prompt,
+            style_version: None,
+            ..
+        } = &numbered.record.event
+        {
+            if prompt.contains(&key) {
+                on_the_key += 1;
+                assert!(
+                    style
+                        .style
+                        .iter()
+                        .any(|generation| prompt.ends_with(generation.text())),
+                    "ledger line {} ends on no registered generation",
+                    numbered.line
+                );
+            }
+        }
+    }
+    assert!(
+        on_the_key > 0,
+        "the ledger holds requests on the key backdrop"
+    );
+}
+
+#[test]
+fn a_ledger_line_that_breaks_its_style_generation_is_named() {
+    let style = shipped_style();
+    let current = style.style.current();
+    let terms = current.negative_terms();
+    let good = format!("A beetle. Its action. {}", current.text());
+    let edited = format!("A beetle. Its action. {} Edited.", &current.text()[1..]);
+    let (_dir, path) = ledger_with(vec![
+        started("r/0", AnimState::Idle),
+        started_on("r/1", Some(current.id), &good, terms),
+        started_on("r/2", Some(current.id), &edited, terms),
+        started_on("r/3", Some("no-such-generation"), &good, terms),
+        started("r/4", AnimState::Idle),
+    ]);
+    let ledger = asset_baker::ledger::read_ledger_numbered(&path).expect("read");
+    let problems = asset_baker::style_generations::check_ledger_generations(&ledger, &style.style);
+    let lines: Vec<usize> = problems.iter().map(|problem| problem.line).collect();
+    // The unversioned line before the first versioned one is fine; the edited text, the
+    // unregistered generation and the unversioned start after them are not.
+    assert_eq!(lines, [3, 4, 5], "{problems:#?}");
+    assert!(
+        problems[0].message.contains("sentence"),
+        "{}",
+        problems[0].message
+    );
+    assert!(
+        problems[1].message.contains("not registered"),
+        "{}",
+        problems[1].message
+    );
+    assert!(problems[2].message.contains("names no style generation"));
+}
+
+#[test]
+fn a_style_version_and_a_seed_are_written_only_when_present() {
+    let (_dir, path) = ledger_with(vec![
+        started_on("r/1", Some("g-test"), "p", None),
+        started_on("r/2", None, "p", None),
+        image_started("r/3", "image-model", ImageRequestKind::OnBlack),
+    ]);
+    let text = std::fs::read_to_string(&path).expect("text");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines[0].contains(r#""style_version":"g-test""#),
+        "{}",
+        lines[0]
+    );
+    assert!(!lines[1].contains("style_version"), "{}", lines[1]);
+    assert!(!lines[2].contains("style_version") && !lines[2].contains("\"seed\""));
+    let records = read_ledger(&path).expect("read");
+    assert_eq!(
+        records[0].event,
+        started_on("r/1", Some("g-test"), "p", None)
+    );
 }
