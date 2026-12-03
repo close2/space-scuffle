@@ -1450,3 +1450,9 @@ Evidence: [`2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-devia
 - **Bounds.** A chain makes at most 8 bounces (`MAX_BOUNCE_STEPS`), and a bouncing weapon has no area, impact spawn,
   launch channel or movers (validation), since no 5.0.14 weapon this catalog models combines them.
 - **WP8** is complete apart from WP8e's record (B-21, fixed by its own plan).
+
+## Pointer (2026-12-03): B-39's pursuit brake moved into the band
+
+Plan [`2026-12-03-slowing-and-no-deceleration`](2026-12-03-slowing-and-no-deceleration.md) WP2 (D-2) moves the start of
+a chase's deceleration from before the weapon's band to inside it (the 5.0.11 patch note on workers), keeping Q0067's
+rate; the glide reads the unit's own motion (`Entity::own_velocity`) instead of its achieved velocity.
