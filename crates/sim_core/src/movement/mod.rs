@@ -12,9 +12,11 @@ pub(crate) mod collision;
 pub(crate) mod concave;
 pub(crate) mod contact;
 mod flee;
+pub(crate) mod frontier;
 pub(crate) mod geometry;
 mod grid;
 pub mod groups;
+pub(crate) mod horizon;
 pub(crate) mod intent;
 mod locomotion;
 pub(crate) mod math;
@@ -288,6 +290,29 @@ pub(crate) struct MovementWorkspace {
     tick_start: Vec<(EntityId, SimVec2, SimVec2)>,
     /// The ring rule's blocked arcs, cleared per chase (Amendment 7, item 2).
     ring_intervals: Vec<concave::ArcInterval>,
+    /// Overflow segment buffer for [`concave::FreeArcList::subtract_intervals`].
+    arc_scratch: Vec<(u32, u32)>,
+    /// Retained entity-id buffer for `frontier.rs` spillover candidate scans.
+    frontier_ids: Vec<EntityId>,
+    /// Retained per-tick target ring cache entries for `frontier.rs` (`WP7`).
+    frontier_ring_cache: Vec<frontier::FrontierRingCacheEntry>,
+    frontier_ring_used: usize,
+    /// Retained tagged body intervals for `frontier_ring_cache`.
+    frontier_ring_bodies: Vec<frontier::CachedRingBody>,
+    /// Retained located terrain intervals for `frontier_ring_cache` (`D-H7f` rule 1).
+    frontier_ring_terrain: Vec<concave::ArcInterval>,
+    /// This tick's carved bearing arcs (`D-H7f` rule 2), each with its `frontier_ring_cache` slot.
+    frontier_ring_carves: Vec<(usize, frontier::CarvedArc)>,
+    /// This tick's pocket verdicts (`D-H7h` clauses 2 and 3), each keyed by its
+    /// `frontier_ring_cache` slot, free arc and sealing body.
+    frontier_pocket_verdicts: Vec<frontier::PocketVerdict>,
+    /// Per body interval of `ring_intervals` built by the frontier: the index in this tick's
+    /// steering list of the settled friend that cast it, or `None` (`D-H7h`).
+    ring_body_tags: Vec<Option<usize>>,
+    /// Retained scratch buffers for `horizon.rs` polar-horizon steering.
+    horizon_scratch: horizon::HorizonScratch,
+    /// Entities whose non-queued orders were freshly replaced by player commands this tick.
+    pub(crate) fresh_command_ids: Vec<EntityId>,
     /// P8 (plan Amendment 11): this tick's rings already scanned, the first `ring_cache_used`
     /// of them, each with its span of `ring_tagged`.
     ring_cache: Vec<RingCacheEntry>,
@@ -311,6 +336,24 @@ pub(crate) struct MovementWorkspace {
     /// order it fills the contact solver in ([`SimWorld::set_movement_order_rotation`]). 0, the
     /// shipped order, in every world no probe touched. Never hashed, snapshotted or replayed.
     order_rotation: u32,
+    /// `Horizon` only (plan `2026-11-28-unified-crowd-horizon` WP6): the units attacking at the
+    /// tick's start, whose attack target stood in their weapon band in the tick-start snapshot,
+    /// sorted by id; built once per tick by the movement phase before any body moves. Each carries
+    /// its target and weapon band ([`AttackBand`]), by which the contact solver keeps it in band.
+    attacking_at_start: Vec<(EntityId, AttackBand)>,
+}
+
+/// An attacking unit's target and weapon band at the tick's start (`Horizon` only, plan
+/// `2026-11-28-unified-crowd-horizon` WP6): the centre distances, world units, between which its
+/// weapon reaches that target, both radii included, as the pursuit measures them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AttackBand {
+    /// The unit's attack target.
+    pub target: EntityId,
+    /// The nearest centre distance the weapon reaches, world units; zero when it has no minimum.
+    pub min: SimScalar,
+    /// The farthest centre distance the weapon reaches, world units.
+    pub max: SimScalar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -533,6 +576,16 @@ impl SimWorld {
         self.movement.order_rotation
     }
 
+    /// The target and weapon band of `id` when it was attacking at the tick's start under the
+    /// `Horizon` pipeline (`None` otherwise, and under every other pipeline).
+    pub(crate) fn attack_band_at_tick_start(&self, id: EntityId) -> Option<AttackBand> {
+        let attacking = &self.movement.attacking_at_start;
+        attacking
+            .binary_search_by_key(&id, |&(entity, _)| entity)
+            .ok()
+            .map(|index| attacking[index].1)
+    }
+
     /// Returns command-level movement results since the latest tick clear/drain.
     #[must_use]
     pub fn movement_outcomes(&self) -> &[MovementOutcome] {
@@ -694,6 +747,11 @@ impl SimWorld {
                 entity.commit_follow_order(target, kind, queue);
             }
         }
+        if !queue {
+            self.movement
+                .fresh_command_ids
+                .extend_from_slice(&self.movement.recipients);
+        }
         Ok(receipt)
     }
 
@@ -794,6 +852,11 @@ impl SimWorld {
             }
         }
         let recipients = std::mem::take(&mut self.movement.recipients);
+        if !queue {
+            self.movement
+                .fresh_command_ids
+                .extend_from_slice(&recipients);
+        }
         self.form_route_group(player, &recipients, order);
         self.movement.recipients = recipients;
         Ok(receipt)

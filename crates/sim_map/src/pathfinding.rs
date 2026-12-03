@@ -32,7 +32,7 @@ use crate::error::{MapError, Result};
 use crate::grid::{GameMap, PlacedStructure};
 use crate::navmesh::lanes::{LaneCuts, LaneWord};
 use crate::navmesh::search::{LaneRestriction, MeshRoute, MeshSearch};
-use crate::navmesh::segment::WallContact;
+use crate::navmesh::segment::{WallContact, WallSegment};
 use crate::navmesh::{self, NavMesh};
 use crate::vision::PlayerVisionMap;
 use sim_types::{SimScalar, SimVec2};
@@ -93,6 +93,10 @@ pub struct PathResult {
     pub waypoints: Vec<SimVec2>,
     /// Total Euclidean length of the string-pulled path.
     pub total_length: SimScalar,
+    /// Whether the first leg departs from inside the rounding circle of the first corner the
+    /// path rounds ([`MeshRoute::departed`], plan `2026-12-03-movement-work-on-solver` D-A3). A
+    /// diagnostic; it never changes the waypoints.
+    pub departed: bool,
 }
 
 /// Reusable storage for the clearance distance transform.
@@ -551,6 +555,7 @@ impl Pathfinder {
         self.find_route_mesh(map, request).map(|route| PathResult {
             waypoints: route.waypoints,
             total_length: route.total_length,
+            departed: route.departed,
         })
     }
 
@@ -594,6 +599,7 @@ impl Pathfinder {
             .map(|route| PathResult {
                 waypoints: route.waypoints,
                 total_length: route.total_length,
+                departed: route.departed,
             })
     }
 
@@ -609,6 +615,20 @@ impl Pathfinder {
         start: SimVec2,
         goal: SimVec2,
     ) -> bool {
+        // PERFORMANCE RATIONALE:
+        // Why: Engagement-ring slot probing (`disc_fits_at`) calls `segment_is_passable` with
+        //      `start == goal` up to 24 times per ringed target; scanning a cell box on every
+        //      point probe repeats work already answered by the 1-byte clearance transform.
+        // What: When `start == goal` and the request knows the whole map, return `true` in O(1)
+        //       whenever `is_clear_within` proves zero blocking edges within `request.radius`.
+        // Trade-off: One branch and table read before `navmesh::search::segment_is_passable`;
+        //            `false` falls through to the exact mesh query, keeping behaviour identical.
+        let all_known = request.vision.is_none()
+            && request.known_structures.is_none()
+            && !request.block_unexplored_ramps;
+        if start == goal && all_known && self.is_clear_within(map, start, request.radius) {
+            return true;
+        }
         self.navmesh.as_ref().is_some_and(|mesh| {
             navmesh::search::segment_is_passable(
                 mesh,
@@ -652,6 +672,118 @@ impl Pathfinder {
     ) -> Option<WallContact> {
         let mesh = self.navmesh.as_ref()?;
         navmesh::search::wall_contact_exhaustive(mesh, map, request, point)
+    }
+
+    /// Collects one [`WallContact`] per blocking triangle edge within `request.radius` world units
+    /// of `point` reachable across open portals within `request.radius`, sorted and deduplicated
+    /// by wall point so results are deterministic and independent of triangulation numbering.
+    ///
+    /// Uses the mesh's reusable flood buffers and writes into `out` without allocating once `out`
+    /// has capacity. Clears `out` when `point` is off the mesh, in a closed triangle, or no
+    /// blocking edge lies within `request.radius`.
+    pub fn blocking_contacts_within(
+        &mut self,
+        map: &GameMap,
+        request: &PathRequestWithVision<'_>,
+        point: SimVec2,
+        out: &mut Vec<WallContact>,
+    ) {
+        out.clear();
+        let all_known = request.vision.is_none()
+            && request.known_structures.is_none()
+            && !request.block_unexplored_ramps;
+        if all_known && self.is_clear_within(map, point, request.radius) {
+            return;
+        }
+        let Some(mesh) = self.navmesh.as_ref() else {
+            return;
+        };
+        navmesh::search::blocking_contacts_within(
+            mesh,
+            &mut self.mesh_search,
+            map,
+            request,
+            point,
+            out,
+        );
+    }
+
+    /// Unpruned fixed-point reference of [`Self::blocking_contacts_within`], for tests and
+    /// diagnostic tools.
+    #[must_use]
+    pub fn blocking_contacts_within_exhaustive(
+        &self,
+        map: &GameMap,
+        request: &PathRequestWithVision<'_>,
+        point: SimVec2,
+    ) -> Vec<WallContact> {
+        let Some(mesh) = self.navmesh.as_ref() else {
+            return Vec::new();
+        };
+        navmesh::search::blocking_contacts_within_exhaustive(mesh, map, request, point)
+    }
+
+    /// Exact open-ground early-out for all-known radius queries around `point`.
+    ///
+    /// Returns `true` when `point` lies on open walkable ground and no blocking terrain, border,
+    /// structure, or resource edge lies within `radius` world units of `point`; `false` decides
+    /// nothing and callers run the mesh query.
+    // PERFORMANCE RATIONALE:
+    // Why: Horizon wall-shadow scans query a ~4.1-unit lookahead around all 400 units each tick,
+    //      for which `contact_free_near` alone would scan an 81-cell square (32,400 cell checks).
+    // What: Read the 1-byte `clearance_at(cx, cy)` distance transform first; because any point in
+    //      cell `(cx, cy)` lies within `sqrt(2)` of the cell's best lattice point and every
+    //      blocking edge lies within `sqrt(2)/4` of a marked wall lattice point (`sqrt(2) +
+    //      sqrt(2)/4 < 2` world units = 16 eighths), `c - 16 > ceil(radius * 8)` proves zero
+    //      blocking edges in O(1), falling back to `contact_free_near` closer to walls.
+    // Trade-off: One integer comparison on the existing clearance grid before `contact_free_near`,
+    //      verified against `blocking_contacts_within_exhaustive` in `wall_contact_tests.rs`.
+    #[must_use]
+    pub fn is_clear_within(&self, map: &GameMap, point: SimVec2, radius: SimScalar) -> bool {
+        if radius < SimScalar::ZERO || self.navmesh.is_none() {
+            return false;
+        }
+        let Ok((cx, cy)) = map.world_to_cell(point) else {
+            return false;
+        };
+        let c = i128::from(self.clearance_at(cx, cy));
+        let eighths_ceil = (i128::from(radius.raw()) + ((1_i128 << 29) - 1)) >> 29;
+        if c - 16 > eighths_ceil {
+            return true;
+        }
+        self.navmesh
+            .as_ref()
+            .is_some_and(|mesh| mesh.contact_free_near(map, point, radius))
+    }
+
+    /// Collects every blocking mesh edge segment within `request.radius` world units of `point`
+    /// reachable across open portals within `request.radius`, carrying canonical endpoints and
+    /// [`WallContact`] in deterministic order without allocating once `out` has capacity.
+    pub fn blocking_segments_within(
+        &mut self,
+        map: &GameMap,
+        request: &PathRequestWithVision<'_>,
+        point: SimVec2,
+        out: &mut Vec<WallSegment>,
+    ) {
+        out.clear();
+        let all_known = request.vision.is_none()
+            && request.known_structures.is_none()
+            && !request.block_unexplored_ramps;
+        if all_known && self.is_clear_within(map, point, request.radius) {
+            return;
+        }
+        let Some(mesh) = self.navmesh.as_ref() else {
+            return;
+        };
+        navmesh::search::blocking_segments_within(
+            mesh,
+            &mut self.mesh_search,
+            map,
+            request,
+            point,
+            out,
+        );
     }
 
     /// Finds the world point closest to `request.goal` that a disc of `request.radius` can reach

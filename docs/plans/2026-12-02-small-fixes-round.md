@@ -20,6 +20,9 @@ citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<laye
   tick 0 a 3×3 structure on an `Unexplored` cell is admitted; a crawler on the same kind of cell is refused with
   `FlaggedSite { flag: Fogged, .. }`.
 - Goldens: none. Size XS.
+- **Built** (branch `small-fixes-1`): the doc sentence, the test and the closed B-148 row. The simulation starts
+  every cell `Fogged` and never returns one to `Unexplored`, so no match holds an unexplored cell; the test builds that
+  state by hand through the public vision map, and the B-148 record says so.
 
 ## N-2. B-132: an area seen in part is cut along whole fog cells (plans `2026-11-09-effect-visualization` WP10, `2026-11-17-effect-snapshot-identity` WP6)
 
@@ -35,6 +38,13 @@ citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<laye
   subject: no lit pixel in an unseen cell (existing), and no step above 24/255 between neighbouring pixels across the
   cut. A radv capture for the look review.
 - Goldens: none. Size S. If the fog-of-war presentation plan's soft fog edge lands first, match its edge width.
+- **Built** (branch `small-fixes-1`): `fog_cut_feather: 0.6` at the top level of `effects.ron`; `EffectRuntime::set_fog_cut`
+  carries it per effect (`fog_feather`, 0 for shots and beams, which keep their cut); `runtime::with_fog`, `fog_window`
+  and `decal_window` move the fog window's ends inward by `CLIP_FEATHER_OUTSIDE × fog_cut_feather` and give the decals
+  that feather. The GPU subject averages the look's change over five paths across the cut, so the look's own texture
+  evens out: 18.4 levels at most on radv, 28 with a near-zero feather (the ruled cut). Edge width set independently of
+  `fog-wp1`'s 1.0-cell soft edge (not on `main` yet); the look review may match it. Capture:
+  `~/scratch/small-fixes-1/fog_cut_hard_vs_soft_radv.png`.
 
 ## N-3. B-248: attack alert raised by the visual event, not by damage (plan `2026-12-01-minimap`, D-11/D-13)
 

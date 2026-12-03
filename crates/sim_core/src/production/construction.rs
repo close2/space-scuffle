@@ -367,6 +367,10 @@ impl SimWorld {
     /// `2026-11-20-resource-footprints` D-5 P3) and `Fogged` when `player` does not see it now. Knowledge plays no
     /// part: both are the same at admission, on arrival and in the preview. Cells are visited by
     /// `y` then `x`, so the reported cell and flag are deterministic.
+    ///
+    /// 5.0.14's `Masked` (a cell not yet explored, refused by every footprint's `Check`) has no
+    /// flag of its own: a melee map reveals all its terrain at the start, so no cell of a match
+    /// is unexplored, and an `Unexplored` cell counts as not seen for `Fogged` (B-148, closed).
     fn check_flags(
         &self,
         player: PlayerId,

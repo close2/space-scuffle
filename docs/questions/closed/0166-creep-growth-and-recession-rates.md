@@ -26,3 +26,13 @@ Forum measurements say a source adds "a fixed number of tiles per second", that 
 (a) Our default — agreed. Use 1 cell per SC2 growth period nearest-first and 1 cell per 1.05 s farthest-first for decay, keeping every rate data-driven in `assets/catalog/creep_rules.ron` so it can be tuned later without code changes.
 
 ## Resolution
+
+Carried out as the default. Creep plan `2026-12-02-creep` WP1 (merged in e1f0d552) put every rate in
+`assets/catalog/creep_rules.ron`, converted from game-data seconds (Normal speed) to ticks at 25 ticks per Faster
+second:
+- growth: one cell per source period (town hall 0.352 s = 6.29 ticks, others 0.63 s = 11.25 ticks), after a
+  26.79-tick delay for the overlord's source only;
+- decay: one cell per 1.05 s = 18.75 ticks.
+
+WP2 grows nearest-first and recedes farthest-first from those rows, so the rates stay tunable without code changes.
+Closed 2026-12-02 by the orchestrator.
