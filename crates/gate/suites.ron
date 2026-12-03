@@ -167,6 +167,9 @@ SuiteCatalog(
         // A selected structure's rally (plan 2026-11-23-production-queue WP5): one child, three
         // shots.
         "client/rally_gpu_tests": (class: Gpu),
+        // A selected unit's order path (plan 2026-12-02-small-fixes-round N-4, B-249): one child,
+        // three shots.
+        "client/order_path_gpu_tests": (class: Gpu),
         // Review captures of the air shadow over a cliff (plan 2026-11-30-terrain-and-air-indicators
         // §6.2): an ignored parent that runs one child only when its review variable is set.
         "client/air_indicator_review_gpu_tests": (class: Gpu),
@@ -362,7 +365,13 @@ SuiteCatalog(
             // Plan 2026-11-23-production-queue WP5: the rally reticle and line.
             name: "rally display",
             paths: ["crates/client/src/battle_input/rally_marker.rs"],
-            targets: ["client/rally_gpu_tests"],
+            targets: ["client/rally_gpu_tests", "client/order_path_gpu_tests"],
+        ),
+        (
+            // Plan 2026-12-02-small-fixes-round N-4: the order-path reticle and line.
+            name: "order path display",
+            paths: ["crates/client/src/battle_input/order_path_marker.rs"],
+            targets: ["client/order_path_gpu_tests"],
         ),
         (
             name: "live sync",

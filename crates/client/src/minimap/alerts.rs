@@ -19,9 +19,13 @@
 //!
 //! # Time
 //! Everything runs on the **presented simulation tick**, not on wall time: a paused game holds its
-//! pings, the speed controls scale them, and tests are deterministic. A strike is judged on the
-//! tick of the frame that presents its visual event (the event carries no tick of its own), so at
-//! a high game speed several ticks' strikes share the frame's tick.
+//! pings, the speed controls scale them, and tests are deterministic. A strike is the damage
+//! itself, not its visual event (plan `2026-12-02-small-fixes-round` N-3, B-248): the snapshot's
+//! struck list names each entity damaged on a tick, the timeline queues it with that tick, and it
+//! is judged on that tick once the presentation reaches it. So a projectile alerts on arrival,
+//! not at launch, damage over time alerts on each damaging tick, and at a high game speed the
+//! ticks a frame presents keep their own ticks. A ping's ring starts on the presented tick that
+//! first shows it, so it is always drawn from the start of its animation.
 //!
 //! # Invariants
 //! - Every list keeps its capacity: a steady state allocates nothing.
@@ -135,16 +139,18 @@ impl AlertLog {
         self.generation += 1;
     }
 
-    /// Records a strike on the viewer's unit `id` at `at` on presented tick `tick`, and raises
-    /// an alert of `kind` with its ping unless the overlap rule holds it back. Returns whether an
-    /// alert was raised.
+    /// Records a strike on the viewer's unit `id` at `at` on simulation tick `tick` (the tick the
+    /// damage landed), and raises an alert of `kind` with its ping unless the overlap rule holds
+    /// it back. The ping starts on `shown`, the presented tick that first shows it, at least
+    /// `tick`, so its ring is always drawn from its first frame (a frame may present a later tick
+    /// than the damage's). Returns whether an alert was raised.
     pub fn record_strike(
         &mut self,
         style: &AlertStyle,
         id: EntityId,
         kind: AlertKind,
         at: Vec2,
-        tick: u32,
+        (tick, shown): (u32, u32),
     ) -> bool {
         match self.struck.binary_search_by_key(&id, |(entity, _)| *entity) {
             Ok(index) => self.struck[index].1 = tick,
@@ -167,7 +173,7 @@ impl AlertLog {
         self.alerts.push(Alert { kind, at, tick });
         self.pings.push(Ping {
             at,
-            tick,
+            tick: shown.max(tick),
             ticks: attack.ping_ticks,
             color: attack.color.linear,
         });
@@ -273,15 +279,21 @@ mod tests {
         let alerts = &style.alerts;
         let mut log = AlertLog::default();
         let here = Vec2::new(10.0, 10.0);
-        assert!(log.record_strike(alerts, EntityId(1), AlertKind::Unit, here, 100));
+        assert!(log.record_strike(alerts, EntityId(1), AlertKind::Unit, here, (100, 100)));
         let near = here + Vec2::new(alerts.attack.overlap_radius - 1.0, 0.0);
-        assert!(!log.record_strike(alerts, EntityId(2), AlertKind::Unit, near, 110));
+        assert!(!log.record_strike(alerts, EntityId(2), AlertKind::Unit, near, (110, 110)));
         let far = here + Vec2::new(alerts.attack.overlap_radius * 3.0, 0.0);
-        assert!(log.record_strike(alerts, EntityId(3), AlertKind::Town, far, 120));
+        assert!(log.record_strike(alerts, EntityId(3), AlertKind::Town, far, (120, 120)));
         let elsewhere = here + Vec2::new(0.0, alerts.attack.overlap_radius * 3.0);
-        assert!(!log.record_strike(alerts, EntityId(4), AlertKind::Unit, elsewhere, 130));
+        assert!(!log.record_strike(alerts, EntityId(4), AlertKind::Unit, elsewhere, (130, 130)));
         let later = 100 + alerts.attack.overlap_ticks;
-        assert!(log.record_strike(alerts, EntityId(4), AlertKind::Unit, elsewhere, later));
+        assert!(log.record_strike(
+            alerts,
+            EntityId(4),
+            AlertKind::Unit,
+            elsewhere,
+            (later, later)
+        ));
         assert_eq!(log.alerts().len(), 3);
     }
 
@@ -290,18 +302,42 @@ mod tests {
         let style = style();
         let mut log = AlertLog::default();
         let (a, b) = (Vec2::new(1.0, 1.0), Vec2::new(60.0, 60.0));
-        log.record_strike(&style.alerts, EntityId(1), AlertKind::Unit, a, 0);
-        log.record_strike(&style.alerts, EntityId(2), AlertKind::Unit, b, 1);
+        log.record_strike(&style.alerts, EntityId(1), AlertKind::Unit, a, (0, 0));
+        log.record_strike(&style.alerts, EntityId(2), AlertKind::Unit, b, (1, 1));
         assert_eq!(log.next_jump(), Some(b));
         assert_eq!(log.next_jump(), Some(a));
         assert_eq!(log.next_jump(), Some(b));
+    }
+
+    /// B-248: a frame that presents a later tick than the damage's starts the ping's ring on the
+    /// presented tick, while the alert and the flash keep the damage tick.
+    #[test]
+    fn a_late_presented_strike_starts_its_ring_when_shown() {
+        let style = style();
+        let mut log = AlertLog::default();
+        assert!(log.record_strike(
+            &style.alerts,
+            EntityId(7),
+            AlertKind::Unit,
+            Vec2::ZERO,
+            (40, 42),
+        ));
+        assert_eq!(log.alerts()[0].tick, 40);
+        assert_eq!(log.pings()[0].tick, 42);
+        assert!(log.flashes(EntityId(7), 40, 1));
     }
 
     #[test]
     fn pings_alerts_and_flashes_end_on_their_ticks() {
         let style = style();
         let mut log = AlertLog::default();
-        log.record_strike(&style.alerts, EntityId(5), AlertKind::Unit, Vec2::ZERO, 10);
+        log.record_strike(
+            &style.alerts,
+            EntityId(5),
+            AlertKind::Unit,
+            Vec2::ZERO,
+            (10, 10),
+        );
         assert!(log.flashes(EntityId(5), 10 + style.flash_ticks - 1, style.flash_ticks));
         assert!(!log.flashes(EntityId(5), 10 + style.flash_ticks, style.flash_ticks));
         log.prune(&style, 10 + style.alerts.attack.ping_ticks - 1);
