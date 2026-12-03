@@ -769,12 +769,18 @@ mod tests {
         Ok(())
     }
 
-    /// Review F-2 (plan `2026-11-18-inner-radius` T7): at the map's corner the ring's corner
-    /// cell (0, 0) has its centre 0.5 from both edges. A product of radius 0.625 and terrain
-    /// radius 0.5 exits there: the map-bounds check and both egress checks use the terrain
-    /// radius, and either one at the radius 0.625 would refuse the cell.
+    /// Review F-2 (plan `2026-11-18-inner-radius` T7): at the map's edge the ring's cell on
+    /// column 0 has its centre 0.5 from the edge. A product of radius 0.625 and terrain radius
+    /// 0.5 exits there: the map-bounds check and both egress checks use the terrain radius, and
+    /// either one at the radius 0.625 would refuse the cell.
+    ///
+    /// Restated for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4 (A4.4): the map's
+    /// corner cell (0, 0) is bevelled, its centre `1/(2√2)` behind the toe, less than the terrain
+    /// radius 0.5, so the case moved from the corner (rally `(0, 0)`, where it was written) to the
+    /// ring's cell on the left edge nearest the rally `(0, 16)`. A rally at the corner now has the
+    /// corner cell refused and the next candidate taken.
     #[test]
-    fn an_exit_cell_at_the_map_corner_admits_the_terrain_disc(
+    fn an_exit_cell_at_the_map_edge_admits_the_terrain_disc(
     ) -> Result<(), Box<dyn std::error::Error>> {
         use sim_types::{MoverType, PlayerId, SimScalar, SimVec2};
         let map = sim_map::GameMap::new(
@@ -804,19 +810,30 @@ mod tests {
         arch.collision_radius = SimScalar::from_num(0.625);
         arch.terrain_radius = SimScalar::from_num(0.5);
         let producer = world.spawn_structure(producer_type, PlayerId(0), 1, 1)?;
-        // A rally at the map's corner makes the corner cell the first tried (D-9); with no rally
-        // the cell nearest the map's centre would be (S-exit-order).
+        // A rally on the map's left edge makes the ring's cell on column 0 nearest it the first
+        // tried (D-9); with no rally the cell nearest the map's centre would be (S-exit-order).
         let half = SimScalar::HALF;
-        world.entities.get_mut(&producer).ok_or("producer")?.rallies =
-            vec![sim_types::RallyRoute::single(
-                0,
-                sim_types::RallyTarget::Point(SimVec2::new(SimScalar::ZERO, SimScalar::ZERO)),
-            )];
+        let rally_at = |world: &mut crate::SimWorld, x: i32, y: i32| {
+            world.entities.get_mut(&producer).ok_or("producer").map(|e| {
+                e.rallies = vec![sim_types::RallyRoute::single(
+                    0,
+                    sim_types::RallyTarget::Point(SimVec2::new(
+                        SimScalar::from_num(x),
+                        SimScalar::from_num(y),
+                    )),
+                )];
+            })
+        };
+        rally_at(&mut world, 0, 16)?;
         world.rebuild_production_occupancy()?;
-        assert_eq!(
-            world.production_exit(producer, product)?,
-            Some(SimVec2::new(half, half))
-        );
+        let edge = world.production_exit(producer, product)?.ok_or("an exit")?;
+        assert_eq!(edge.x, half, "the exit is on column 0, 0.5 from the edge: {edge:?}");
+        assert!(edge.y > SimScalar::ONE, "the exit is not the corner cell: {edge:?}");
+        // The corner cell is bevelled: refused for terrain radius 0.5, the next candidate taken.
+        rally_at(&mut world, 0, 0)?;
+        world.rebuild_production_occupancy()?;
+        let next = world.production_exit(producer, product)?.ok_or("an exit")?;
+        assert_ne!(next, SimVec2::new(half, half), "the bevelled corner cell is refused");
         Ok(())
     }
 
