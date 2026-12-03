@@ -380,3 +380,90 @@ fn presented_statuses_follow_bubble_membership() -> TestResult {
     );
     Ok(())
 }
+
+/// B-248 (plan `2026-12-02-small-fixes-round` N-3): a tick's struck entities wait for their
+/// displayed tick, carry their bubble's owner and position, and an entity reaped on its damage
+/// tick is placed from the previous tick's bubble.
+#[test]
+fn struck_entities_wait_for_their_tick_and_a_reaped_one_keeps_its_last_bubble() -> TestResult {
+    let (mut state, mut world) = fixture()?;
+    let (living, reaped) = {
+        let bubbles = &state.current().bubbles;
+        (
+            bubbles.first().ok_or("fixture absent")?.clone(),
+            bubbles.get(1).ok_or("fixture has two bubbles")?.clone(),
+        )
+    };
+    let shield = SimScalar::ZERO;
+    world
+        .entities
+        .get_mut(&living.entity_id)
+        .ok_or("actor absent")?
+        .apply_damage(shield, SimScalar::ONE, sim_types::SimAngle::ZERO);
+    let dying = world
+        .entities
+        .get_mut(&reaped.entity_id)
+        .ok_or("actor absent")?;
+    let life = dying.hp;
+    dying.apply_damage(shield, life, sim_types::SimAngle::ZERO);
+    world.reap_dead_and_emit_shatter();
+    world.current_tick = 1;
+    world.write_render_snapshot(state.begin_tick()?);
+    state.finish_tick()?;
+    assert_eq!(state.current().struck, [living.entity_id, reaped.entity_id]);
+    state.present(0.5)?;
+    assert_eq!(
+        state.pop_presented_struck(),
+        None,
+        "tick 1 is not displayed"
+    );
+    state.present(1.0)?;
+    let first = state.pop_presented_struck().ok_or("the living strike")?;
+    let second = state.pop_presented_struck().ok_or("the reaped strike")?;
+    assert_eq!(state.pop_presented_struck(), None, "each once");
+    assert_eq!((first.entity, first.tick), (living.entity_id, Tick(1)));
+    assert_eq!(first.owner, living.owner);
+    assert_eq!(second.entity, reaped.entity_id);
+    assert_eq!(second.owner, reaped.owner);
+    assert_eq!(
+        second.at,
+        [reaped.world_pos[0], reaped.world_pos[1]],
+        "placed where its last bubble stood"
+    );
+    assert_eq!(second.structure, reaped.shape.footprint().is_some());
+    Ok(())
+}
+
+/// B-248: with no reader (the sandbox has no minimap), the struck queue keeps only the ticks not
+/// yet presented, so it never grows.
+#[test]
+fn an_unread_struck_queue_keeps_only_unpresented_ticks() -> TestResult {
+    let (mut state, mut world) = fixture()?;
+    let id = state
+        .current()
+        .bubbles
+        .first()
+        .ok_or("fixture absent")?
+        .entity_id;
+    for tick in 1..=50 {
+        world
+            .entities
+            .get_mut(&id)
+            .ok_or("actor absent")?
+            .apply_damage(SimScalar::ZERO, SimScalar::ZERO, sim_types::SimAngle::ZERO);
+        world.current_tick = tick;
+        world.write_render_snapshot(state.begin_tick()?);
+        state.finish_tick()?;
+        state.present(1.0)?;
+        assert_eq!(state.current().struck, [id]);
+    }
+    let mut left = 0;
+    while state.pop_presented_struck().is_some() {
+        left += 1;
+    }
+    assert_eq!(
+        left, 1,
+        "only the last presented tick's strike is still queued"
+    );
+    Ok(())
+}

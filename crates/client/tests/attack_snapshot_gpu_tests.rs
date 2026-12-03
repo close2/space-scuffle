@@ -1,5 +1,7 @@
 //! The attack snapshot on a real GPU: drawn, dimmed, and absent from the sandbox (plan
-//! `2026-11-24-attacker-snapshot` P-17, P-18).
+//! `2026-11-24-attacker-snapshot` P-17, P-18); a remembered structure drawn opaque, dimmed as the
+//! fog dims the ground under it and frozen at the construction stage it was seen at (plan
+//! `2026-12-01-minimap` G-8, plan `2026-12-02-fog-of-war-presentation` F-6; B-277, B-278).
 //!
 //! # Responsibility
 //! Proves the snapshot all the way to pixels on the real bubble shader and the shipped media.
@@ -62,8 +64,10 @@ use client::battle_hud::model::HudModel;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
 use client::runtime_battle::SKIRMISH_SCENARIO;
+use client::terrain::{TerrainParamsState, OVERLAY_FLAG_FOG_OF_WAR};
 use client::{ClientMode, LabState, RtsCamera};
 use serde::{Deserialize, Serialize};
+use sim_types::BubbleRenderInstance;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -120,6 +124,15 @@ struct SnapshotReport {
     sandbox_pool: bool,
     /// Whether the sandbox child's simulation had recorded the snapshot it did not draw.
     sandbox_recorded: bool,
+    /// Whether the view remembered the staged foundation as a foundation at the staged progress.
+    #[serde(default)]
+    foundation_listed: bool,
+    /// The progress the view remembered the staged foundation at.
+    #[serde(default)]
+    foundation_progress: f32,
+    /// Whether the view still remembered a foundation after the structure finished unseen.
+    #[serde(default)]
+    finished_unseen: bool,
 }
 
 /// Runs `child` on the virtual GPU and returns its report and directory.
@@ -564,16 +577,58 @@ fn sandbox_snapshot_child() {
 
 // ---------------------------------------------------------------------------------------------
 // G-8 (plan 2026-12-01-minimap Amendment 1): a remembered structure, drawn with the same look.
+// F-6 (plan 2026-12-02-fog-of-war-presentation WP2, B-277, B-278): opaque, dimmed as the fog
+// dims the ground round it, and frozen at the construction stage it was seen at.
 // ---------------------------------------------------------------------------------------------
 
 /// Name of the libtest entry of the remembered-structure child.
 const REMEMBERED_CHILD_TEST: &str = "remembered_structure_child";
 
-/// The remembered-structure child's three shots, in order.
-const REMEMBERED_SHOTS: [&str; 3] = ["remembered", "remembered_without", "remembered_live"];
+/// The remembered-structure child's shots, in order:
+/// - `remembered`: the finished start structure, scouted and left, drawn by the pool;
+/// - `remembered_without`: the same frame with the image hidden (the fogged ground under it);
+/// - `remembered_nofog`: the same frame without the terrain's fog-of-war flag (the ground under
+///   it as a visible cell draws it);
+/// - `remembered_nofog_image`: the image shown again over that brighter ground;
+/// - `remembered_live`: a second scout sees the structure, live;
+/// - `foundation`: the same structure staged as a foundation at 30 %, seen, then left;
+/// - `foundation_later`: the same view after the foundation finished building, unseen.
+const REMEMBERED_SHOTS: [&str; 7] = [
+    "remembered",
+    "remembered_without",
+    "remembered_nofog",
+    "remembered_nofog_image",
+    "remembered_live",
+    "foundation",
+    "foundation_later",
+];
 
-/// G-8: the enemy's start structure, scouted and left, is drawn by the pool where its footprint
-/// projects, dimmer than the same structure live.
+/// F-6: largest share of a change of the ground behind the image that shows through it. A
+/// live bubble's glass is 0.94 opaque (`bubble_optics.ron` `shell_alpha`), so 0.06 of the ground
+/// shows through it; the translucent snapshot look before B-278 let through about half.
+const SEE_THROUGH_SHARE: f64 = 0.10;
+/// F-6: largest relative error of the image's mean linear luminance against the fogged
+/// ground's own darkening ratio applied to the live structure's.
+const DARKENING_TOLERANCE: f64 = 0.25;
+/// F-6: share of the footprint the remembered foundation must change from the remembered
+/// finished structure. The two differ in the flipbook layer and in the dome's build fill, which
+/// leaves seven tenths of the shell's height unbuilt.
+const FOUNDATION_SHARE: f64 = 0.25;
+/// F-6: largest share of the footprint that may change while the foundation is held unseen and
+/// finishes building. Only the haze drifts over the held image.
+const FROZEN_SHARE: f64 = 0.02;
+/// The progress the foundation is staged and seen at.
+const FOUNDATION_PROGRESS: f32 = 0.3;
+/// Ticks of the staged foundation's whole construction.
+const FOUNDATION_TICKS: u32 = 1_000;
+/// Ticks the clock runs after the hidden foundation finished, before its later shot.
+const FINISHED_TICKS: u32 = 5;
+
+/// G-8 and F-6: the enemy's start structure, scouted and left, is drawn by the pool where its
+/// footprint projects, opaque, darkened as the fogged ground under it is darkened, and less
+/// saturated than the same structure live; staged as a foundation and seen at 30 %, it is
+/// remembered as that foundation, and the image does not change while the foundation finishes
+/// unseen.
 #[test]
 fn a_remembered_structure_is_drawn_dimmed_on_the_real_shader() -> TestResult {
     if gpu_run::gpu_tests_opted_out() {
@@ -581,6 +636,10 @@ fn a_remembered_structure_is_drawn_dimmed_on_the_real_shader() -> TestResult {
     }
     let (report, directory) = run_child(REMEMBERED_CHILD_TEST, "remembered structure")?;
     assert!(report.listed && report.revealed, "{report:?}");
+    assert!(
+        report.foundation_listed && report.finished_unseen,
+        "premise: {report:?}"
+    );
     let shot = |name: &str| -> TestResult<image::RgbImage> {
         Ok(image::open(directory.path().join(format!("{name}.png")))?.to_rgb8())
     };
@@ -591,34 +650,92 @@ fn a_remembered_structure_is_drawn_dimmed_on_the_real_shader() -> TestResult {
             std::fs::copy(directory.path().join(&file), Path::new(&keep).join(&file))?;
         }
     }
-    let [image, without, live] = [
+    let [image, without, nofog, nofog_image, live, foundation, later] = [
         shot(REMEMBERED_SHOTS[0])?,
         shot(REMEMBERED_SHOTS[1])?,
         shot(REMEMBERED_SHOTS[2])?,
+        shot(REMEMBERED_SHOTS[3])?,
+        shot(REMEMBERED_SHOTS[4])?,
+        shot(REMEMBERED_SHOTS[5])?,
+        shot(REMEMBERED_SHOTS[6])?,
     ];
-    let pixels = patch_pixels(report.footprint, &image);
+    let footprint = report.footprint;
+    let pixels = patch_pixels(footprint, &image);
     assert!(pixels > 50, "the footprint is on screen: {report:?}");
-    let changed = changed_pixels(&without, &image, report.footprint);
+    let changed = changed_pixels(&without, &image, footprint);
     let (dimmed, lit) = (
-        mean_chroma(&image, report.footprint),
-        mean_chroma(&live, report.footprint),
+        mean_chroma(&image, footprint),
+        mean_chroma(&live, footprint),
     );
+    let ground = mean_luminance(&without, footprint) / mean_luminance(&nofog, footprint);
+    let see_through = (mean_luminance(&nofog_image, footprint) - mean_luminance(&image, footprint))
+        / (mean_luminance(&nofog, footprint) - mean_luminance(&without, footprint));
+    let expected = ground * mean_luminance(&live, footprint);
+    let remembered = mean_luminance(&image, footprint);
+    let as_foundation = changed_pixels(&image, &foundation, footprint);
+    let while_held = changed_pixels(&foundation, &later, footprint);
     eprintln!(
-        "driver {}: footprint {:?} of {pixels} pixels; the image changed {changed}; mean chroma \
-         {dimmed:.2} remembered, {lit:.2} live",
+        "driver {}: footprint {footprint:?} of {pixels} pixels; the image changed {changed}; \
+         {see_through:.3} of the ground's change shows through it; mean chroma {dimmed:.2} \
+         remembered, {lit:.2} live; the fog keeps {ground:.3} of the ground's luminance; the image's luminance {remembered:.4} against {expected:.4} \
+         expected ({:+.1} %); the foundation (seen at {:.3}) changed {as_foundation}, and \
+         {while_held} while it finished unseen",
         gpu_run::selected_driver().driver,
-        report.footprint,
+        (remembered / expected - 1.0) * 100.0,
+        report.foundation_progress,
     );
     assert!(
         changed as f64 >= FOOTPRINT_SHARE * pixels as f64,
         "the image changed only {changed} of {pixels} pixels of its footprint"
     );
     assert!(
+        see_through <= SEE_THROUGH_SHARE,
+        "{see_through:.3} of the ground's change shows through the image: not opaque"
+    );
+    assert!(
         dimmed <= DIMMED_SHARE * lit,
         "the remembered structure's mean chroma {dimmed:.2} is not at most {DIMMED_SHARE} of \
          the live structure's {lit:.2}"
     );
+    assert!(
+        (remembered / expected - 1.0).abs() <= DARKENING_TOLERANCE,
+        "the image's mean luminance {remembered:.4} is not within {DARKENING_TOLERANCE} of the \
+         live structure's darkened as the fogged ground ({ground:.3} x live = {expected:.4})"
+    );
+    assert!(
+        as_foundation as f64 >= FOUNDATION_SHARE * pixels as f64,
+        "the remembered foundation changed only {as_foundation} of {pixels} pixels from the \
+         remembered finished structure"
+    );
+    assert!(
+        while_held as f64 <= FROZEN_SHARE * pixels as f64,
+        "the remembered foundation changed {while_held} of {pixels} pixels while it finished \
+         unseen"
+    );
     Ok(())
+}
+
+/// One sRGB level in `[0, 255]` as linear light in `[0, 1]`.
+fn linear(level: u8) -> f64 {
+    let c = f64::from(level) / 255.0;
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Mean linear luminance (Rec. 709) over `patch`.
+fn mean_luminance(image: &image::RgbImage, patch: [u32; 4]) -> f64 {
+    let [left, top, right, bottom] = clamp_patch(patch, image);
+    let mut sum = 0.0;
+    for y in top..bottom {
+        for x in left..right {
+            let [r, g, b] = image.get_pixel(x, y).0;
+            sum += 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+        }
+    }
+    sum / patch_pixels(patch, image).max(1) as f64
 }
 
 /// What the remembered-structure child is waiting for.
@@ -630,8 +747,11 @@ enum RememberedPhase {
     Scouting {
         until: u32,
     },
-    /// The scout is dead; the clock runs until the view remembers the structure.
-    Forgetting,
+    /// The scout is dead; the clock runs until the view remembers the structure, as a
+    /// foundation when `foundation`.
+    Forgetting {
+        foundation: bool,
+    },
     /// The camera's height settles.
     Framing {
         still: u32,
@@ -648,6 +768,11 @@ enum RememberedPhase {
     },
     /// A second scout shows the structure; the clock runs until the view drops the image.
     Revealing,
+    /// The foundation was finished unseen; the clock runs until tick `until` after the
+    /// simulation holds it finished.
+    Finishing {
+        until: Option<u32>,
+    },
     Done,
 }
 
@@ -658,7 +783,7 @@ struct RememberedStaging {
     phase: RememberedPhase,
     /// The enemy's start structure and its map centre.
     structure: Option<(sim_types::EntityId, Vec2)>,
-    /// The first scout, which dies once it has shown the structure.
+    /// The scout that shows the structure now, which dies once it has.
     scout: Option<sim_types::EntityId>,
     report: SnapshotReport,
 }
@@ -701,13 +826,43 @@ fn sim_at(point: Vec2) -> sim_types::SimVec2 {
     )
 }
 
-/// Whether the local view remembers `structure`.
-fn remembered(model: &HudModel, structure: sim_types::EntityId) -> bool {
+/// The local view's image of `structure`, if it remembers it.
+fn remembered(model: &HudModel, structure: sim_types::EntityId) -> Option<&BubbleRenderInstance> {
     model
         .view
         .remembered_structures
         .iter()
-        .any(|entry| entry.entity == structure)
+        .find(|entry| entry.entity == structure)
+        .map(|entry| &entry.bubble)
+}
+
+/// Kills `unit`: it is reaped in a later tick, after that tick's vision.
+fn kill(world: &mut sim_core::SimWorld, unit: sim_types::EntityId) {
+    if let Some(unit) = world.entities.get_mut(&unit) {
+        unit.hp = sim_types::SimScalar::ZERO;
+    }
+}
+
+/// Stages `structure` as a foundation [`FOUNDATION_PROGRESS`] of the way through a
+/// construction of [`FOUNDATION_TICKS`], as the simulation's own remembered-structure test R-4
+/// does.
+fn stage_foundation(world: &mut sim_core::SimWorld, structure: sim_types::EntityId) {
+    let entity = world
+        .entities
+        .get_mut(&structure)
+        .expect("the structure lives");
+    let max_hp = entity.max_hp;
+    let remaining = (FOUNDATION_TICKS as f32 * (1.0 - FOUNDATION_PROGRESS)).round() as u32;
+    entity.construction = Some(sim_core::production::construction::Construction {
+        remaining_ticks: remaining,
+        total_ticks: FOUNDATION_TICKS,
+        hp_per_tick: max_hp / sim_types::SimScalar::from_num(FOUNDATION_TICKS),
+        final_hp_residue: sim_types::SimScalar::ZERO,
+        paid_minerals: 0,
+        paid_gas: 0,
+        last_worked_tick: None,
+    });
+    entity.hp = max_hp * sim_types::SimScalar::from_num(FOUNDATION_PROGRESS);
 }
 
 /// Advances the remembered-structure child by one frame.
@@ -763,22 +918,33 @@ fn stage_remembered(
         RememberedPhase::Scouting { until } if tick < until => RememberedPhase::Scouting { until },
         RememberedPhase::Scouting { .. } => {
             let world = session.world_mut().expect("a ready session has a world");
-            let scout = staging.scout.expect("staged");
-            if let Some(unit) = world.entities.get_mut(&scout) {
-                unit.hp = sim_types::SimScalar::ZERO;
-            }
-            RememberedPhase::Forgetting
+            kill(world, staging.scout.expect("staged"));
+            RememberedPhase::Forgetting { foundation: false }
         }
-        RememberedPhase::Forgetting => {
+        RememberedPhase::Forgetting { foundation } => {
             let (structure, _) = staging.structure.expect("staged");
-            if remembered(&model, structure) && pooled_image(pool.as_deref(), &images).is_some() {
+            let image = remembered(&model, structure);
+            let as_wanted = image.is_some_and(|image| {
+                (image.anim_state == sim_types::AnimState::Constructing) == foundation
+            });
+            if as_wanted && pooled_image(pool.as_deref(), &images).is_some() {
                 lab.battle_paused = true;
-                RememberedPhase::Framing {
-                    still: 0,
-                    height: rts.look_at_y,
+                if foundation {
+                    let progress = image
+                        .and_then(|image| image.build_or_queue_progress)
+                        .unwrap_or(1.0);
+                    staging.report.foundation_progress = progress;
+                    staging.report.foundation_listed =
+                        (progress - FOUNDATION_PROGRESS).abs() < 0.01;
+                    RememberedPhase::Settling { shot: 5, frames: 0 }
+                } else {
+                    RememberedPhase::Framing {
+                        still: 0,
+                        height: rts.look_at_y,
+                    }
                 }
             } else {
-                RememberedPhase::Forgetting
+                RememberedPhase::Forgetting { foundation }
             }
         }
         RememberedPhase::Framing { still, height } if still < STILL_CAMERA_FRAMES => {
@@ -793,7 +959,7 @@ fn stage_remembered(
         }
         RememberedPhase::Framing { .. } => {
             let (structure, _) = staging.structure.expect("staged");
-            staging.report.listed = remembered(&model, structure);
+            staging.report.listed = remembered(&model, structure).is_some();
             let (_, centre, radius) =
                 pooled_image(pool.as_deref(), &images).expect("the image is drawn");
             staging.report.footprint =
@@ -813,13 +979,40 @@ fn stage_remembered(
         RememberedPhase::Capturing { shot } => RememberedPhase::Capturing { shot },
         RememberedPhase::Revealing => {
             let (structure, _) = staging.structure.expect("staged");
-            if remembered(&model, structure) {
+            if remembered(&model, structure).is_some() {
                 RememberedPhase::Revealing
             } else {
                 lab.battle_paused = true;
                 staging.report.revealed = true;
-                RememberedPhase::Settling { shot: 2, frames: 0 }
+                RememberedPhase::Settling { shot: 4, frames: 0 }
             }
+        }
+        RememberedPhase::Finishing { until: None } => {
+            let (structure, _) = staging.structure.expect("staged");
+            let world = session.world().expect("a ready session has a world");
+            let finished = world
+                .entities
+                .get(&structure)
+                .is_some_and(|unit| unit.construction.is_none());
+            let held = remembered(&model, structure)
+                .is_some_and(|image| image.anim_state == sim_types::AnimState::Constructing);
+            if finished && held {
+                RememberedPhase::Finishing {
+                    until: Some(tick + FINISHED_TICKS),
+                }
+            } else {
+                RememberedPhase::Finishing { until: None }
+            }
+        }
+        RememberedPhase::Finishing { until: Some(until) } if tick < until => {
+            RememberedPhase::Finishing { until: Some(until) }
+        }
+        RememberedPhase::Finishing { .. } => {
+            lab.battle_paused = true;
+            let (structure, _) = staging.structure.expect("staged");
+            staging.report.finished_unseen = remembered(&model, structure)
+                .is_some_and(|image| image.anim_state == sim_types::AnimState::Constructing);
+            RememberedPhase::Settling { shot: 6, frames: 0 }
         }
         RememberedPhase::Done => RememberedPhase::Done,
     };
@@ -833,6 +1026,7 @@ fn capture_remembered(commands: &mut Commands<'_, '_>, directory: &Path, shot: u
               mut staging: ResMut<'_, RememberedStaging>,
               mut session: ResMut<'_, BattleSession>,
               mut lab: ResMut<'_, LabState>,
+              mut terrain: ResMut<'_, TerrainParamsState>,
               pool: Option<Res<'_, AttackSnapshotPool>>,
               mut visibilities: Query<'_, '_, &mut Visibility, With<AttackSnapshotBubble>>,
               mut exit: EventWriter<'_, AppExit>| {
@@ -845,6 +1039,7 @@ fn capture_remembered(commands: &mut Commands<'_, '_>, directory: &Path, shot: u
                 .to_rgb8()
                 .save(&path)
                 .expect("a screenshot must be written");
+            let (structure, at) = staging.structure.expect("staged");
             staging.phase = match shot {
                 0 => {
                     for entity in pool.iter().flat_map(|pool| pool.entities()) {
@@ -855,13 +1050,52 @@ fn capture_remembered(commands: &mut Commands<'_, '_>, directory: &Path, shot: u
                     RememberedPhase::Settling { shot: 1, frames: 0 }
                 }
                 1 => {
-                    let (_, at) = staging.structure.expect("staged");
-                    spawn_scout(
+                    // The same frame as a visible cell draws the ground: no fog-of-war flag.
+                    assert_ne!(
+                        terrain.overlay_flags & OVERLAY_FLAG_FOG_OF_WAR,
+                        0,
+                        "premise: the player's terrain shades the fog"
+                    );
+                    terrain.overlay_flags &= !OVERLAY_FLAG_FOG_OF_WAR;
+                    RememberedPhase::Settling { shot: 2, frames: 0 }
+                }
+                2 => {
+                    // The image again, over the brighter ground.
+                    for entity in pool.iter().flat_map(|pool| pool.entities()) {
+                        if let Ok(mut visibility) = visibilities.get_mut(entity) {
+                            *visibility = Visibility::Inherited;
+                        }
+                    }
+                    RememberedPhase::Settling { shot: 3, frames: 0 }
+                }
+                3 => {
+                    terrain.overlay_flags |= OVERLAY_FLAG_FOG_OF_WAR;
+                    staging.scout = Some(spawn_scout(
                         session.world_mut().expect("a ready session has a world"),
                         at,
-                    );
+                    ));
                     lab.battle_paused = false;
                     RememberedPhase::Revealing
+                }
+                4 => {
+                    // Seen as a foundation, then left.
+                    let world = session.world_mut().expect("a ready session has a world");
+                    stage_foundation(world, structure);
+                    kill(world, staging.scout.expect("the second scout"));
+                    lab.battle_paused = false;
+                    RememberedPhase::Forgetting { foundation: true }
+                }
+                5 => {
+                    // It finishes unseen. The simulation advances a foundation only while a
+                    // builder works it, so the staging writes the finished state, as it wrote
+                    // the foundation.
+                    let world = session.world_mut().expect("a ready session has a world");
+                    if let Some(unit) = world.entities.get_mut(&structure) {
+                        unit.construction = None;
+                        unit.hp = unit.max_hp;
+                    }
+                    lab.battle_paused = false;
+                    RememberedPhase::Finishing { until: None }
                 }
                 _ => {
                     let text = ron::to_string(&staging.report).expect("plain data");

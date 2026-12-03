@@ -2261,6 +2261,104 @@ fn an_attack_snapshot_and_a_remembered_structure_share_the_pool() {
     assert_eq!(shown(&mut harness), before, "a held frame changes nothing");
 }
 
+// --- Fog of war on snapshots and billboards (plan 2026-12-02-fog-of-war-presentation WP2) -------
+
+/// The fog's level of the cell under map point `at` in the HUD's view, as a share of the visible
+/// level.
+fn level_share_at(harness: &Harness, at: Vec2) -> f32 {
+    use client::fog_of_war::look::FogOfWarLook;
+
+    let view = &model(harness).view;
+    let (x, y) = harness
+        .world()
+        .map
+        .world_to_cell(sim_position(at))
+        .expect("the point is on the map");
+    let state = view.visibility[y as usize * view.map_width as usize + x as usize];
+    let levels = harness.app.world().resource::<FogOfWarLook>().levels();
+    f32::from(levels.of(state)) / f32::from(levels.visible)
+}
+
+/// D-5 (B-278): a remembered structure's image is opaque (no veil) and its shell carries the
+/// fog darkening of its cell, `1 - level`, so the shader shades it as the ground round it; the
+/// rest of its shell is the catalog's snapshot look.
+#[test]
+fn a_remembered_image_takes_its_cells_fog_level() {
+    let mut harness = skirmish();
+    let (_, at) = remember_enemy_base(&mut harness);
+    let level = level_share_at(&harness, at);
+    assert!(level < 1.0, "premise: the structure's cell is not visible");
+    let drawn = drawn_snapshots(&mut harness);
+    let [(entity, _)] = drawn.as_slice() else {
+        panic!("one image drawn: {drawn:?}");
+    };
+    let world = harness.app.world();
+    let handle = &world
+        .get::<MeshMaterial3d<BubbleDomeMaterial>>(*entity)
+        .expect("a snapshot bubble has a material")
+        .0;
+    let shell = world
+        .resource::<Assets<BubbleDomeMaterial>>()
+        .get(handle)
+        .expect("its material exists")
+        .shell;
+    let look = world
+        .resource::<EffectCatalog>()
+        .snapshot_look()
+        .expect("the shipped catalog names a snapshot look");
+    assert!((shell.driven.w - (1.0 - level)).abs() < 1e-6, "{shell:?}");
+    assert_eq!(look.veil, 0.0, "the shipped look is opaque");
+    assert_eq!(shell.shape.y, look.veil, "the look's veil");
+    assert_eq!(shell.tint, look.tint, "the look's tint");
+}
+
+/// D-4: every map billboard owns its material, and a resource node's colour is white times the
+/// fog level of its cell: white where the viewer sees it, darker where it does not.
+#[test]
+fn a_map_billboard_owns_its_material_and_takes_its_cells_fog_level() {
+    let mut harness = skirmish();
+    harness.step(2);
+    let objects: Vec<(usize, AssetId<StandardMaterial>)> = {
+        let world = harness.app.world_mut();
+        world
+            .query::<(&MapObject, &MeshMaterial3d<StandardMaterial>)>()
+            .iter(world)
+            .map(|(object, material)| (object.index(), material.0.id()))
+            .collect()
+    };
+    let distinct: std::collections::BTreeSet<_> = objects.iter().map(|(_, id)| *id).collect();
+    assert_eq!(distinct.len(), objects.len(), "one material per billboard");
+    let resources = harness.world().map.resources().len();
+    let (mut seen, mut unseen) = (0, 0);
+    for (index, id) in objects.iter().filter(|(index, _)| *index < resources) {
+        let position = harness.app.world().resource::<MapPresentation>().objects[*index].position;
+        let level = level_share_at(&harness, Vec2::new(position.x, position.z));
+        let colour = harness
+            .app
+            .world()
+            .resource::<Assets<StandardMaterial>>()
+            .get(*id)
+            .expect("the billboard's material exists")
+            .base_color
+            .to_linear();
+        for channel in [colour.red, colour.green, colour.blue] {
+            assert!(
+                (channel - level).abs() < 1e-5,
+                "node {index}: colour {colour:?} for level {level}"
+            );
+        }
+        if level < 1.0 {
+            unseen += 1;
+        } else {
+            seen += 1;
+        }
+    }
+    assert!(
+        seen > 0 && unseen > 0,
+        "premise: nodes in both states ({seen}, {unseen})"
+    );
+}
+
 // --- Fog of war on the ground (plan 2026-12-02-fog-of-war-presentation WP1, F-1's sandbox half) ---
 
 /// What the battle's terrain is drawn with: its overlay flags as the material holds them, and the

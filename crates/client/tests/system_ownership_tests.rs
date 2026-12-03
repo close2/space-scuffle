@@ -107,6 +107,9 @@ const CONCERNS: &[Concern] = &[
             "Update: client::battle_pipeline::driver::advance_battle_ticks",
             // Drains the session's combat events for presentation.
             "Update: client::battle_pipeline::driver::publish_combat_events",
+            // Drains the session's struck queue for the minimap's alerts (plan
+            // 2026-12-02-small-fixes-round N-3, B-248).
+            "Update: client::minimap::collect_alerts",
             // The command commit systems: each queues the player's orders on the session.
             "Update: client::battle_hud::actions::apply_hud_intent",
             "Update: client::battle_hud::actions::collect_card_keys",

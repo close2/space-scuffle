@@ -16,9 +16,8 @@
 //!   remembered structure is created only from the viewer's own sight and holds the pose that
 //!   sight showed, so it leaks nothing the viewer was not shown.
 //! - Integers and enums, except presentation output converted from fixed point on its way out
-//!   (charter §3.2): a rally's point and the render records of attack snapshots and remembered
-//!   structures. Nothing here
-//!   flows back into the simulation.
+//!   (charter §3.2): a rally's point, an order path's point and the render records of attack
+//!   snapshots and remembered structures. Nothing here flows back into the simulation.
 //! - Every list has a documented sort order, so equal worlds give equal views.
 //! - `visibility.len() == map_width * map_height`, in row-major order.
 
@@ -123,6 +122,14 @@ pub struct PlayerView {
     /// without remembered structures keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remembered_structures: Vec<RememberedStructureView>,
+    /// The places of the viewer's own units' queued orders, front of each queue first, sorted by
+    /// `(entity, index)` (plan `2026-12-02-small-fixes-round` N-4, B-249): the client draws a
+    /// selected unit's order path through them, as 5.0.14 draws its `DefaultPath`. An order on a
+    /// unit of another player is listed only while the viewer is shown that unit, so no enemy in
+    /// fog leaks. Never holds another player's units. Skipped when empty, so a record without
+    /// order paths keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order_paths: Vec<OrderPathView>,
 }
 
 impl PlayerView {
@@ -151,6 +158,7 @@ impl PlayerView {
         self.attack_snapshots.clear();
         self.hangars.clear();
         self.remembered_structures.clear();
+        self.order_paths.clear();
     }
 
     /// The jobs of `queue`, front of the queue first.
@@ -239,6 +247,36 @@ pub struct RallyView {
     /// Its rally resolved to a point on the map plane, world units `[x, y]`: presentation
     /// output, converted from fixed point (charter §3.2). A rally to a unit follows it, since
     /// the view resolves it every tick.
+    pub point: [f32; 2],
+}
+
+/// How an order path's leg is drawn: 5.0.14 colours a waypoint by its ability's `OrderArray`
+/// (`core` `AbilData`: `CAbilMove` green :534–539, `CAbilAttack` red :121–126, the `CAbil` default
+/// green :25–30).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrderPathKind {
+    /// A move (`CAbilMove`).
+    Move,
+    /// An attack-move or an attack on a unit (`CAbilAttack`).
+    Attack,
+    /// Any other order with a place: follow, load, harvest, build (the `CAbil` default).
+    Other,
+}
+
+/// The place of one of a unit's queued orders (plan `2026-12-02-small-fixes-round` N-4).
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OrderPathView {
+    /// The ordered unit, the viewer's own.
+    pub entity: EntityId,
+    /// The order's position in the unit's queue, 0 for the order it is carrying out. Orders
+    /// without a place, and orders on a unit the viewer is not shown, are left out, so indices
+    /// may skip.
+    pub index: u8,
+    /// How the leg into this place is drawn.
+    pub kind: OrderPathKind,
+    /// The place on the map plane, world units `[x, y]`: presentation output, converted from
+    /// fixed point (charter §3.2). An order on a unit follows it, since the view is written
+    /// every tick.
     pub point: [f32; 2],
 }
 
@@ -570,6 +608,20 @@ mod tests {
                 seen: Tick(70),
                 bubble: still_image(EntityId(40)),
             }],
+            order_paths: vec![
+                OrderPathView {
+                    entity: EntityId(7),
+                    index: 0,
+                    kind: OrderPathKind::Move,
+                    point: [10.5, 4.0],
+                },
+                OrderPathView {
+                    entity: EntityId(7),
+                    index: 2,
+                    kind: OrderPathKind::Attack,
+                    point: [12.0, 6.5],
+                },
+            ],
         }
     }
 
@@ -712,6 +764,20 @@ mod tests {
         let legacy = text.replace(",attack_revealed:[]", "");
         assert_ne!(legacy, text, "the field was removed from the text");
         let back: PlayerView = ron::from_str(&legacy).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-02-small-fixes-round` N-4: a view without order paths serializes without the
+    /// field, and a view written before the field existed reads the list as empty.
+    #[test]
+    fn a_view_without_order_paths_keeps_its_bytes() {
+        let mut view = populated();
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(with.contains("order_paths"), "a non-empty list is written");
+        view.order_paths.clear();
+        let without = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(!without.contains("order_paths"), "an empty list is skipped");
+        let back: PlayerView = ron::from_str(&without).expect("a missing list reads as empty");
         assert_eq!(back, view);
     }
 
