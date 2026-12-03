@@ -36,7 +36,9 @@ pub struct CaptureOptions {
     pub hdr_bloom: bool,
     /// Effect-lab fog take of a line (review round 4): the viewer sees the line's search points
     /// from this index on; the points before it, and the burrowed attacker behind them, lie in
-    /// the fog, drawn as the battle terrain draws it. The sheets are named `<effect>_fog_*`.
+    /// the fog, drawn under the lab's black veil (the ground darkened to a quarter with a hard
+    /// edge, a stand-in for the battle's softer fog of war). The sheets are named
+    /// `<effect>_fog_*`.
     #[arg(long, value_name = "POINT")]
     pub fog_seen_from: Option<u32>,
     /// Effect-lab repeat take (scale-out review 1): `<count>x<seconds>` spawns the effect

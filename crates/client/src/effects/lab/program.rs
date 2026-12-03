@@ -114,8 +114,9 @@ pub struct LabSubject {
     /// `u64::MAX` for all of them (the contact sheets), fewer to show a line that runs out of
     /// the fog (plan Amendment 2, R6).
     pub line_seen: u64,
-    /// World x below which the viewer's fog lies over the ground, drawn as the battle terrain
-    /// draws it (the ground darkened to a quarter, a hard edge); `None` for no fog. Used with
+    /// World x below which the viewer's fog lies over the ground, drawn by the lab's veil (the
+    /// ground darkened to a quarter, a hard edge; the battle's own fog is softer, see
+    /// `scene::FOG_VEIL_OPACITY`); `None` for no fog. Used with
     /// [`Self::line_seen`] to show a line running out of the fog into sight.
     pub fog_below_x: Option<f32>,
     /// Further spawns of the subject after the first, as an attacker's consecutive hits on
