@@ -515,3 +515,114 @@ Branch `b250-wp4b` with `b250-amend4` (`0f1d6175`) merged; `main` `7d773a3f` (sc
     (triangle, entry edge) state, and with near-equal bounds which four survive depends on the triangulation (B-149's
     mechanism, named there for the anytime budget and the visit cap). The bevel only changes the triangulation, as a
     structure in the same place does. Per A4.4 WP4b stops and reports; the fix is its own package.
+
+## 14. Amendment 4, WP4b resumed: R4 to R7
+
+Same branch and base as §13. Material: `~/scratch/b250/` (dumps, scripts, logs; `world-main/`, `world-latent/` the measured sets; `cls-*/` the per-tick traces of the moved harness scenes; `review/` the capture).
+
+- **R4. Route corpora, request by request (A4.3).** Dumps and the classifier: `~/scratch/b250/corpus_*.txt`,
+  `legal_*_on_*.txt`, `prop_*.txt`, `scripts/buckets.py`. A route is clean when it is no fallback and every leg
+  passes `segment_is_passable` on its own mesh (the first leg exempt from a wedged start).
+  - **Contour corpus** (`contour_route_checksum`, 1,000 requests): 14 answers differ. (q1) 4 (requests 45, 180,
+    292, 738), each the same path with one collinear waypoint added or removed, length equal to 10⁻³; (q2) 0; (q3)
+    0; (q4) 9 (109, 364, 392, 431, 452, 488, 757, 965, 997): portal-midpoint fallbacks on **both** trees, which hold
+    every large length change (for example 109: 44.44 → 81.77, 452: 95.41 → 64.55); (q5) 0; request 917 the same
+    path with one collinear waypoint, which the leg check refuses on both trees alike (a wedged-start check
+    difference, not a route change). Sum of (q1) length changes 0.000. **A4.3's premise does not hold:** the ±30
+    changes it read as clean routes switching channel are fallbacks on both trees, so no clean route changed its
+    channel and **no new TA* bug row is registered** from this corpus.
+  - **Route-check property** (`a_fresh_route_passes_the_route_check_under_its_own_knowledge`, 541 routes): 4
+    differ. (q2) 1: R3's request, **pending the visit-cap fix** (its own plan; the one known (q2) member). (q4) 3:
+    B-267's pinned starts (191068478800, …), (177475525724, …), (32671990361, …), fallbacks on both trees, lengths
+    within 0.47. No other (q2): S-10 does not fire.
+  - **T-BW2's pairs:** the guard is green on all three maps (only (q5) changes, by its unseated-sample rule).
+  - **`exact_fit_routes_agree_with_the_oracle`:** worst ratio 1.0443, as on `main` (the gate holds); 5 corner pairs
+    skipped.
+  - **The exit test** moved to the map's left edge with a second assertion for the bevelled corner
+    (`an_exit_cell_at_the_map_edge_admits_the_terrain_disc`, `production/exits.rs`; reason in its doc).
+- **R5. The checksum step** (`31d8bf8c`): schema 72 → **74** (provisional; 73 is the creep plan's WP6), the section
+  `convex-bevels` after `diagonal-cuts` (`encode_convex_bevels`: the count of bevelled cells, then each cell's
+  row-major index and corner bits), and every clearance cap of D-4′ (`ClearanceWorkspace::caps`, `cap_bevel_rays`,
+  `write_cell_clearance`'s `min(16·best, cap)`). T-BC1 runs on the bevel fixture, `showcase_canyon` and
+  `default_arena`; the brute-force clearance oracle walls the four map-corner toes. Re-recorded under A3.7 step 2's
+  header: both golden replays (20 and 60 checkpoints) and `DEFAULT_SANDBOX_CHECKSUM` (`7_361_911_636_887_098_967` →
+  `18_303_579_381_671_582_462`). The scene pins of `horizon_pocket_tests`, `horizon_wp21_tests` and
+  `horizon_wp23_tests` move by the schema step only (their latent form was green), except `enemy-press` 311 (R6).
+- **R6. Census and classification** (A3.7 as restated by A4.3). Release builds of `main` (`7d773a3f`) and of the
+  latent form (`11661fca`: the clip without the section and the caps, schema 72), from `git archive` copies, every
+  output compared byte for byte (`scripts/measure.sh`, `scripts/compare.py`). Run without the gate lock, which was
+  queued for hours; the comparisons are byte-for-byte and do not depend on load.
+
+  | Measured set | Runs | Result |
+  |---|---:|---|
+  | Golden replays, sandbox | 3 | reproduce as recorded at schema 72 (native release; four builds queued, below) |
+  | Matchup matrix (61 battles, seeds of record and 1 to 16), battles 31 (100 seeds) and 33 (64) | all | byte-identical (`matrix.csv`, `matrix.md`, the battles' trace files) |
+  | Harness, 14 families, development seeds 1 to 1,000 | 14,000 | 231 differ: `enemy-press` 227, `gap` 1 (460), `surround-moving` 3 (144, 720, 795); every other family byte-identical |
+  | Canyon route traces (`showcase`, `showcase_effects`, `skirmish`, `default_battle`; default seed and 1 to 8; 6,000 ticks) | 36 | 27 differ (`skirmish` identical); first difference at tick 0 |
+
+  **Classification.** A per-tick trace of each moved world on both trees (`zz_cls`, positions, route hashes and each
+  body's distance to the nearest toe; `scripts/classify.py`, output `classify.txt`):
+  - **(i-g): 0.** In no moved world does a body come within its radius of a `T_V` on `main` at or before the first
+    difference.
+  - **(i-m) by a route or goal answer: 95** harness worlds and the 27 canyon traces. At the first differing tick some
+    differing unit's route or goal differs. Canyon: every unit's position is identical at tick 0 and the routes across
+    the map carry one more waypoint (`route_len` 15 → 16), the rounding of a plateau corner's toe (its `B` and `L`, 135°
+    each, in place of `C`). `enemy-press` 311 (`Solver`, tick 447): unit 1's goal in the bevelled map-corner cell
+    `(47, 0)` answers `(46.5, 0.5)` for `(47.5, 0.5)` (the cell's centre no longer admits its radius).
+  - **(i-m) by `Horizon`'s wall-shadow query: 136** harness worlds. Positions differ with every route unchanged; the
+    first differing units stand 1.48 to 6.09 (median 3.68) from the nearest toe, within the query's reach (the wall
+    lookahead, top speed × 18 ticks or more, plus the terrain radius). `cast_wall_shadows` reads the mesh's blocking
+    edges (`blocking_segments_within`), which now include the toe; traced for `enemy-press` 311 under `Horizon` (tick
+    500: unit 1's route and goal `(46.597, 0.5)` are the same on both trees, its step differs). A4.3's list of
+    navigation answers does not name this query; it is recorded here as a mesh read of the same kind.
+  - **(ii) and (iii): none.** No moved world shows a stall at a corner: harness `enemy-press` (the moved 227) give-ups
+    2,560 → 2,479, deadlocked unit-ticks 5,732 → 5,774 (+0.7 %), done 170 → 169; `gap` 460 and `surround-moving` keep
+    their give-ups and done counts (`surround-moving` 795's moving-friend overlap rises 0.042 → 0.137). No funnel
+    fallback on either tree in any moved harness world or canyon run (`mesh_funnel_fallbacks` 0 throughout).
+    Canyon: player 0 wins every trace on both trees (one `main` trace of 6,000 ticks ends in progress and is won at
+    tick 1,888 on the branch), stall give-ups 0 on both; battle lengths move both ways.
+  - The horizon scene pins of `enemy-press` 311 are re-pinned with this classification (R5).
+  - **Hand-off (A4.5):** these 231 harness worlds and 27 traces are the census list for whichever package later builds
+    Horizon WP16 step 2 or another successor of WP-W2 or WP-W3.
+
+  **Throughput (A3.8)**, callgrind instructions per tick (300 measured ticks less 0, over 300), `main` `7d773a3f`
+  against the branch (`60c0640e`, with every cap):
+
+  | Row | `main` (M instr/tick) | branch | Change |
+  |---|---:|---:|---:|
+  | 64×64, 0 | 2.101 | 2.101 | +0.005 % |
+  | 64×64, 100 | 9.012 | 9.025 | +0.141 % |
+  | **64×64, 400 (B1′)** | 82.522 | 82.612 | +0.109 % |
+  | 128×128, 400 | 38.158 | 38.205 | +0.123 % |
+  | 256×256, 0 | 33.376 | 33.375 | -0.004 % |
+  | **`showcase_canyon`, 400 (B3′)** | 118.249 | 119.266 | +0.860 % |
+  | 64×64, 400, spells | 57.168 | 57.279 | +0.195 % |
+  | 64×64, 200, hangars | 17.345 | 17.368 | +0.132 % |
+  | 64×64, 200, spawners | 16.984 | 17.005 | +0.126 % |
+  | 64×64, 100, razed | 15.960 | 15.947 | -0.078 % |
+  | 64×64, 80, squads | 18.370 | 18.379 | +0.051 % |
+  | B5′ rebuild (`Pathfinder::new`: mesh and clearance), `showcase_canyon` | 22.818 | 27.217 | 1.193× |
+  | B5′ rebuild (`Pathfinder::new`: mesh and clearance), `default_arena` | 18.189 | 19.903 | 1.094× |
+
+  - **B1′** +0.109 % (≤ 0.5 %), **B2′** every flat row ≤ +0.195 %, **B3′** canyon +0.860 % (≤ 2 %), all held.
+  - **B3′'s projection:** at the 400-unit row's native 70 ticks/s (`main`, the least loaded round) the canyon row
+    projects 82.52 M × 70 / 119.27 M = **48.4** ticks/s, below Q0093's 50; `main` itself projects 48.9 (Horizon's
+    cost since the bar was set). Measured natively in the same session the canyon row runs 51 ticks/s on both trees
+    (`cg/native.txt`, load 12 to 94). Reported for the orchestrator; the bevels' own share is +0.86 %.
+  - **B4′:** every row ≥ 51 ticks/s natively on both trees (floor 25).
+  - **B5′:** 1.193× (canyon) and 1.094× (`default_arena`) instructions per rebuild, within 1.2×, after `60c0640e`. The
+    first form (`31d8bf8c`) cost 1.367× and 1.247×: the clip summary now holds each cell's bevel bits and the edge grid
+    packs cut and bevels in one byte, so an unclipped cell is answered in one read. The canyon mesh has 914 triangles
+    (502 before); `default_arena` 34 (14).
+
+- **R7. WP4c.**
+  - **Review capture** `~/scratch/b250/review/` (`README.txt`, `contact_sheet.png`): physical GPU (radv), one offscreen
+    child per tree, the review child replaced for the capture only (`scripts/review_child.py`, never committed).
+    Ground-side bevel `(26, 26)` towards `(−1, −1)` and void-side bevel `(40, 1)` towards `(1, −1)` of
+    `showcase_canyon`, picked by property; a unit at the deepest admitted point of the corner's diagonal. Radius
+    0.3125: `main` 0.0898 behind the toe, branch 0.3135; radius 0.5: `main` 0.3549, branch 0.5013 (A3.3's figures:
+    0.088 → `r`).
+  - **T-BD and T-K″** (client `diagonal_cliff_tests`, 16 green): the simulation bevels exactly where the mesher cuts on
+    all four maps; the deepest drop under an admitted centre in a convex half-cut quadrant of `showcase_canyon` is 0 at
+    radius 0.3125 (0.16 before the clip), the fixture's ramp dual cell still reports 3.0 (A3.10).
+  - Records: `DESIGN.md` B-250, the drawing plan's Amendment 3, this plan's As built and index row; Q0146 closed.

@@ -28,3 +28,15 @@ package has landed; (c) if you prefer to keep movement untouched.
 ## Answer
 
 - **Option (b): Clip convex square plateau corners in the simulation too** (using the same mechanism as diagonal cliffs, in its own follow-up package after the diagonal-cliff package lands), so units stop ~`0.09` cells earlier at a bevelled corner and never float over the drop. Keeps beveled plateau corners and aligns simulation and rendered cliff edges everywhere (updating `default_arena` golden replays as needed).
+
+## Resolution
+
+Built as the owner answered: plan [`2026-12-02-diagonal-cliff-walkability`](../../plans/2026-12-02-diagonal-cliff-walkability.md)
+Amendments 3 and 4 bevel every convex plateau corner in the simulation along the drawn 45° toe (WP4a `e6757e5e`; WP4b
+on branch `b250-wp4b`: `b401a63f`, `11661fca`, `31d8bf8c`, `60c0640e`). The navigation mesh walls the toe and blocks the
+triangle beyond it, the clearance field, the traversal predicate, the swept-body test and placement follow. A unit now
+stands at least its radius behind the drawn toe (radius 0.3125: 0.3135, was 0.0898), so none is drawn over the drop.
+The bevelled look is unchanged, and the `default_arena` golden replays were re-recorded for the checksum only (schema
+74, provisional): no golden replay's behaviour moved. The map's own corners stay bevelled under
+[Q0172](../open/0172-map-corner-bevels.md)'s default. Bug B-250 is fixed. WP4b's merge waits for a separate fix of the
+pathfinder's visit cap (the plan's evidence §13).
