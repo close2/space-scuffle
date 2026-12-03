@@ -6,8 +6,9 @@
 //! the tick before plus its archetype's `acceleration`, capped at its effective top speed; on
 //! the way to a move order's destination it brakes so that its speed falls by at most its
 //! `deceleration` per tick and it still stops on the destination; an order that ends without
-//! arriving (Stop, Hold Position) lets it glide to rest at that rate, and a chase brakes into its
-//! weapon's range (the owner's answer to Q0067). An `acceleration` or
+//! arriving (Stop, Hold Position) lets it glide to rest at that rate, and a chase decelerates at
+//! that rate once it is inside its weapon's range (the owner's answer to Q0067, with the stop's
+//! start moved into the band by plan `2026-12-03-slowing-and-no-deceleration` D-2). An `acceleration` or
 //! `deceleration` at or above the archetype's `max_speed` changes speed within one tick, which
 //! is how the catalog spells `StarCraft` II's `1000` ("instant").
 //!
@@ -369,10 +370,22 @@ fn q0067_a_pushed_unit_at_rest_does_not_glide() -> TestResult {
     assert!(bench.speed()? == 0.0, "at rest after its glide");
     let mover = bench.world.entities.get_mut(&bench.mover).ok_or("mover")?;
     mover.velocity = SimVec2::new(SimScalar::from_num(0.05), SimScalar::ZERO);
+    // Plan `2026-12-03-slowing-and-no-deceleration` P-10: the push is in the achieved velocity,
+    // never in the unit's own motion, and only own motion glides.
+    assert!(
+        mover.own_velocity == SimVec2::ZERO,
+        "a push is not own motion"
+    );
     let x = bench.x()?;
     bench.step(None);
     assert!((bench.x()? - x).abs() < EPSILON, "a push does not carry on");
     assert!(bench.speed()? == 0.0, "{}", bench.speed()?);
+    let mover = bench.world.entities.get(&bench.mover).ok_or("mover")?;
+    assert!(
+        mover.own_velocity == SimVec2::ZERO,
+        "{:?}",
+        mover.own_velocity
+    );
     Ok(())
 }
 
@@ -395,7 +408,7 @@ fn q0067_instant_deceleration_still_stops_within_a_tick() -> TestResult {
 
 /// A world on the shipped catalog with a chaser cloned from the first shipped armed mobile
 /// unit (radius 0.5, top speed 0.1 reached at once, braking at `deceleration`, every weapon's
-/// reach 2) at (8, 24), attacking a passive, holding target at (20, 24). Returns the world and
+/// reach 2, firing on the move without `NoDeceleration`) at (8, 24), attacking a passive, holding target at (20, 24). Returns the world and
 /// both ids.
 fn pursuit_world(
     deceleration: f32,
@@ -432,6 +445,10 @@ fn pursuit_world(
     {
         weapon.max_range = SimScalar::from_num(2);
         weapon.min_range = SimScalar::ZERO;
+        // Fires on the move and decelerates, so neither a wind-up's hold nor `NoDeceleration`
+        // takes part in the stop (plan `2026-12-03-slowing-and-no-deceleration` D-2).
+        weapon.allowed_movement = sim_types::AllowedMovement::Moving;
+        weapon.stops_without_deceleration = false;
     }
     let mut target = base;
     target.unit_type_id = target_type;
@@ -483,24 +500,28 @@ fn pursuit_speeds(deceleration: f32) -> Result<(Vec<f64>, f64), Box<dyn std::err
 }
 
 #[test]
-fn q0067_pursuit_brakes_into_the_weapon_range() -> TestResult {
-    // The owner's answer to Q0067, option 2: braking extends to pursuit. The chaser closes from
-    // 12 to its reach of 2 + 0.5 + 0.5 = 3 and stops there, losing at most 0.01 a tick.
+fn q0067_pursuit_decelerates_inside_the_weapon_range() -> TestResult {
+    // The owner's answer to Q0067, option 2: braking extends to pursuit, at the data's rate. Plan
+    // `2026-12-03-slowing-and-no-deceleration` D-2 moves where it starts (5.0.11 patch note: a
+    // worker had to wait for its full deceleration before it attacked, so it did not arrive at
+    // rest): the chaser closes from 12 at top speed until it is in its reach of
+    // 2 + 0.5 + 0.5 = 3, then glides to rest inside it, losing exactly 0.01 a tick.
     let (speeds, gap) = pursuit_speeds(0.01)?;
-    for pair in speeds.windows(2) {
+    let first_slow = speeds
+        .iter()
+        .position(|s| *s < 0.1 - EPSILON)
+        .ok_or("it slowed")?;
+    assert!(first_slow > 80, "no brake before the band: {speeds:?}");
+    for pair in speeds[first_slow - 1..].windows(2) {
         let drop = pair[0] - pair[1];
         assert!(
             drop <= 0.01 + EPSILON,
             "speed fell by {drop} in one tick: {speeds:?}"
         );
     }
-    assert!(
-        speeds.iter().any(|s| *s > 0.0 && *s < 0.1 - EPSILON),
-        "it braked: {speeds:?}"
-    );
     assert!(*speeds.last().ok_or("speeds")? == 0.0, "{speeds:?}");
     assert!(gap <= 3.0 + 1e-4, "in range: {gap}");
-    assert!(gap >= 2.9, "not past its reach: {gap}");
+    assert!(gap >= 2.4, "glided less than 0.6 into the band: {gap}");
     Ok(())
 }
 
