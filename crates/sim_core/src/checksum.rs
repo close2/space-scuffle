@@ -204,7 +204,11 @@ use std::collections::BTreeMap;
 /// and accumulator) (plan `2026-12-02-creep` §3.2, WP2). Support counts and growth orders are
 /// derived and not hashed. The number is provisional, the next free at merge (70 is the
 /// Horizon movement pipeline's, on `main`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 71;
+/// Schema 72 adds each entity's own motion, `Entity::own_velocity` (a vector), after `velocity`,
+/// and each weapon's `NoDeceleration`, `WeaponSpec::stops_without_deceleration` (a `bool`), after
+/// `allowed_movement` (plan `2026-12-03-slowing-and-no-deceleration` D-1, D-4, §5). The number is
+/// provisional, the next free at merge (71 is the creep field's, on `main`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 72;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

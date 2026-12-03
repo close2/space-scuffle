@@ -46,6 +46,7 @@ fn blades() -> WeaponSpec {
         turret_turn_rate: SimAngle::ZERO,
         turret_idle: sim_types::TurretIdle::Hold,
         allowed_movement: sim_types::AllowedMovement::Stopped,
+        stops_without_deceleration: false,
         fires_outside_attack_order: false,
         fires_at_other_targets: false,
         locks_turret_while_firing: false,

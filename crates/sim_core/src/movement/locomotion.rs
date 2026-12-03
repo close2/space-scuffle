@@ -1094,6 +1094,12 @@ impl SimWorld {
             }
         }
         self.movement.phase_ids = ids;
+        // Own motion is this phase's to write (plan `2026-12-03-slowing-and-no-deceleration`
+        // D-1): every unit starts the phase at rest, and only a committed proposal writes a step.
+        // A unit that takes no part, casts, or fails its preparation therefore reads zero.
+        for entity in self.entities.values_mut() {
+            entity.own_velocity = SimVec2::ZERO;
+        }
         let (width, height) = (self.map.width(), self.map.height());
         for class in 0..classes {
             let positions = self.movement.obstacles[class].iter().map(|o| o.pos);
@@ -1193,14 +1199,23 @@ impl SimWorld {
     }
 
     /// Settles `proposal` on the terrain, records its step as this tick's proposed step of
-    /// `entry` ([`SimWorld::proposed_step`]) and commits it to the actor.
+    /// `entry` ([`SimWorld::proposed_step`]) and commits it to the actor, writing the settled
+    /// displacement as the actor's own motion, [`Entity::own_velocity`] (plan
+    /// `2026-12-03-slowing-and-no-deceleration` D-1). Contact runs later and never writes it.
     fn commit_motion(&mut self, entry: MotionEntry, mut proposal: MotionProposal) {
         self.settle_proposal(entry, &mut proposal);
         if let Some(actor) = self.entities.get_mut(&entry.id) {
             self.movement
                 .proposed_steps
                 .push((entry.id, proposal.velocity));
+            // Both ends lie inside the map, so the difference is representable; a failure is an
+            // arithmetic fault, reported once the actor is committed, its own motion read as rest.
+            let own = checked_vec_sub(proposal.position, actor.position);
+            actor.own_velocity = own.unwrap_or(SimVec2::ZERO);
             proposal.commit(actor, entry.turn_rate);
+            if let Err(source) = own {
+                self.report_movement_invariant(arithmetic(entry.id, source));
+            }
         }
     }
 
