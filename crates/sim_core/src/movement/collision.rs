@@ -57,6 +57,55 @@ pub(super) struct CollisionBody {
     idle: bool,
 }
 
+/// Fast clearance-gated terrain settlement for `MovementPipeline::Horizon` (`WP7`).
+// PERFORMANCE RATIONALE:
+// Why: `solve_horizon` runs up to 56 Jacobi iterations per tick in 400-unit ramp chokes; calling
+//      `wall_contact` on both `body.position` and `target` for every open-ground body move spent
+//      ~4.5 B instructions per 300 ticks.
+// What: When `Pathfinder::is_clear_within` proves `target` has full clearance `terrain_radius` and
+//      `permits_segment` admits the centre move from both `body.position` and `body.start`, return
+//      `Ok(Some(target))` in O(1) without querying `NavMesh` wall contacts.
+// Trade-off: One byte clearance lookup before `terrain_step`, bit-identical because full clearance
+//      at `target` always satisfies `reached >= floor` in `settle_on_terrain`.
+fn horizon_terrain_step(
+    map: &sim_map::SimMap,
+    pathfinder: &mut sim_map::Pathfinder,
+    body: &SolverBody,
+    target: SimVec2,
+) -> Result<Option<SimVec2>, MovementMathError> {
+    if body.policy.layer == super::MovementLayer::Ground && target != body.position {
+        if let (Some(dx_pos), Some(dy_pos), Some(dx_start), Some(dy_start)) = (
+            target.x.checked_sub(body.position.x),
+            target.y.checked_sub(body.position.y),
+            target.x.checked_sub(body.start.x),
+            target.y.checked_sub(body.start.y),
+        ) {
+            let step_l1 = dx_pos.abs().saturating_add(dy_pos.abs());
+            let start_l1 = dx_start.abs().saturating_add(dy_start.abs());
+            let sweep_r = body
+                .policy
+                .terrain_radius()
+                .saturating_add(step_l1.max(start_l1));
+            if pathfinder.is_clear_within(map, target, sweep_r) {
+                return Ok(Some(target));
+            }
+            if pathfinder.is_clear_within(map, target, body.policy.terrain_radius())
+                && body.policy.permits_segment(map, body.position, target)
+                && body.policy.permits_segment(map, body.start, target)
+            {
+                return Ok(Some(target));
+            }
+        }
+    }
+    terrain_step(
+        map,
+        pathfinder,
+        body.policy,
+        (body.start, body.position),
+        target,
+    )
+}
+
 /// Corrections accumulated for one body, kept apart because only friendly ones are speed capped.
 #[derive(Clone, Copy, Default)]
 pub(super) struct BodyPush {
@@ -305,7 +354,8 @@ impl SimWorld {
         // Trade-off: Two retained buffers sized by population, in exchange for O(N) pair work
         // with no allocation and no ordered-map traversal per contact.
         let mut entries = std::mem::take(&mut self.movement.entries);
-        if !std::mem::take(&mut self.movement.entries_are_fresh) {
+        let was_fresh = std::mem::take(&mut self.movement.entries_are_fresh);
+        if !was_fresh {
             entries.clear();
             let ids: Vec<EntityId> = self
                 .entities
@@ -327,7 +377,7 @@ impl SimWorld {
             .pipeline
             .runs_solver()
         {
-            self.solve_contacts(&entries);
+            self.solve_contacts(&entries, was_fresh);
             self.movement.entries = entries;
             return;
         }
@@ -403,6 +453,7 @@ impl SimWorld {
         self.movement.pushes = pushes;
         self.movement.collision_grid = grid;
         self.movement.class_largest = largest;
+        self.movement.fresh_command_ids.clear();
     }
 }
 
@@ -411,18 +462,13 @@ impl SimWorld {
     /// body of `entries` but a registered structure goes into the contact solver from where its
     /// proposal put it, the solver separates them from their tick-start positions with the terrain
     /// step of the legacy phase, and each body's velocity becomes what it achieved this tick.
-    fn solve_contacts(&mut self, entries: &[MotionEntry]) {
+    fn solve_contacts(&mut self, entries: &[MotionEntry], entries_were_fresh: bool) {
         let contact = self.catalog.movement_rules().contact();
+        let horizon = contact.pipeline.runs_horizon();
         let mut solver = std::mem::take(&mut self.movement.solver);
-        solver.bodies.clear();
-        // The determinism probe (`set_movement_order_rotation`): the fill starts `offset` places
-        // in and wraps round; offset 0 fills in entity order, as shipped.
-        for entry in
-            super::rotated(entries, self.movement.order_rotation).filter(|entry| !entry.foundation)
-        {
-            if let Some(actor) = self.entities.get(&entry.id) {
-                solver.bodies.push(self.solver_body(*entry, actor));
-            }
+        self.populate_solver_bodies(&mut solver, entries, horizon);
+        if horizon && entries_were_fresh {
+            self.horizon_bodies(&mut solver);
         }
         let settings = SolverSettings {
             iterations: contact.iterations,
@@ -434,22 +480,33 @@ impl SimWorld {
         let (map, pathfinder) = (&self.map, &mut self.pathfinder);
         let diagnostics = &mut self.tick_diagnostics;
         let tick = Tick(self.current_tick);
-        let solved = solver.solve(
-            (settings, (map.width(), map.height())),
-            |a, b| bodies_touch(map, a, b),
-            |body, target| {
-                terrain_step(
-                    map,
-                    pathfinder,
-                    body.policy,
-                    (body.start, body.position),
-                    target,
-                )
-            },
-            &mut |source| {
-                diagnostics.push(SimulationDiagnostic::MovementInvariant { tick, source });
-            },
-        );
+        let solved = if horizon {
+            solver.solve_horizon(
+                (settings, (map.width(), map.height())),
+                |a, b| bodies_touch(map, a, b),
+                |body, target| horizon_terrain_step(map, pathfinder, body, target),
+                &mut |source| {
+                    diagnostics.push(SimulationDiagnostic::MovementInvariant { tick, source });
+                },
+            )
+        } else {
+            solver.solve(
+                (settings, (map.width(), map.height())),
+                |a, b| bodies_touch(map, a, b),
+                |body, target| {
+                    terrain_step(
+                        map,
+                        pathfinder,
+                        body.policy,
+                        (body.start, body.position),
+                        target,
+                    )
+                },
+                &mut |source| {
+                    diagnostics.push(SimulationDiagnostic::MovementInvariant { tick, source });
+                },
+            )
+        };
         self.movement.contact_iterations = solved.iterations;
         self.movement.contact_rebuilds = solved.rebuilds;
         for body in &solver.bodies {
@@ -461,6 +518,103 @@ impl SimWorld {
             }
         }
         self.movement.solver = solver;
+        self.movement.fresh_command_ids.clear();
+    }
+
+    /// Populates `Horizon`'s per-body walks (for `E-2` unilateral anti-tunneling) and tick-start
+    /// weapon rings (`H-1b` in-band clamping, preserving `D-δ` melee `nudge`).
+    fn horizon_bodies(&self, solver: &mut super::solver::ContactSolver) {
+        solver.walks.clear();
+        solver.rings.clear();
+        let mut slots = std::mem::take(&mut solver.slots);
+        slots.clear();
+        slots.extend(
+            solver
+                .bodies
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, body)| u32::try_from(slot).ok().map(|s| (body.id, s))),
+        );
+        slots.sort_unstable_by_key(|&(id, _)| id);
+        for body in &mut solver.bodies {
+            let from = if self.proposed_step(body.id).is_some() {
+                body.start
+            } else {
+                body.position
+            };
+            solver.walks.push(super::solver::Walk {
+                committed: body.position,
+                from,
+            });
+            let band = self.attack_band_at_tick_start(body.id);
+            body.party.engaged = band.is_some();
+            let ring_and_nudge = band
+                .filter(|band| !body.party.holding && band.min <= band.max)
+                .and_then(|band| {
+                    let slot = slots
+                        .binary_search_by_key(&band.target, |&(entity, _)| entity)
+                        .ok()?;
+                    let ring = super::solver::Ring {
+                        target: slots[slot].1,
+                        min: band.min,
+                        max: band.max,
+                    };
+                    Some((ring, body.party.nudge))
+                });
+            body.party.nudge = ring_and_nudge.and_then(|(_, nudge)| nudge);
+            solver.rings.push(ring_and_nudge.map(|(ring, _)| ring));
+        }
+        solver.slots = slots;
+    }
+
+    /// Fills `solver.bodies` (and `Horizon` parallel slices) from `entries` respecting rotation.
+    fn populate_solver_bodies(
+        &self,
+        solver: &mut super::solver::ContactSolver,
+        entries: &[MotionEntry],
+        horizon: bool,
+    ) {
+        solver.bodies.clear();
+        if horizon {
+            solver.horizon.top_speeds.clear();
+            solver.horizon.follows.clear();
+            solver.horizon.prev_velocities.clear();
+            solver.horizon.order_continuing.clear();
+        }
+        for entry in
+            super::rotated(entries, self.movement.order_rotation).filter(|entry| !entry.foundation)
+        {
+            if let Some(actor) = self.entities.get(&entry.id) {
+                solver.bodies.push(self.solver_body(*entry, actor));
+                if horizon {
+                    solver.horizon.top_speeds.push(entry.speed);
+                    let followed = match actor.order_queue.front() {
+                        Some(sim_types::UnitOrder::Follow { target, .. }) => Some(*target),
+                        _ => None,
+                    };
+                    solver.horizon.follows.push(followed);
+                    solver
+                        .horizon
+                        .prev_velocities
+                        .push(self.tick_start_motion(entry.id).1);
+                    let is_combat = matches!(
+                        actor.order_queue.front(),
+                        Some(
+                            sim_types::UnitOrder::AttackMove { .. }
+                                | sim_types::UnitOrder::AttackTarget { .. }
+                        )
+                    );
+                    solver.horizon.order_continuing.push(
+                        is_combat
+                            && self
+                                .movement
+                                .fresh_command_ids
+                                .binary_search(&entry.id)
+                                .is_err(),
+                    );
+                }
+            }
+        }
     }
 
     /// One body as the contact solver sees it (C-2's parties).
@@ -550,7 +704,11 @@ mod tests {
     fn a_registered_structure_is_no_collision_body() -> Result<(), Box<dyn std::error::Error>> {
         // Both pipelines (plan `2026-11-20-contact-solver` §8.1, restated for the solver's bodies
         // at WP6): the legacy pass's body list and the contact solver's.
-        for pipeline in [MovementPipeline::Legacy, MovementPipeline::Solver] {
+        for pipeline in [
+            MovementPipeline::Legacy,
+            MovementPipeline::Solver,
+            MovementPipeline::Horizon,
+        ] {
             let (mut world, structure, _) = structure_and_units()?;
             let rules = world.catalog.movement_rules();
             world
@@ -568,7 +726,7 @@ mod tests {
                     .iter()
                     .map(|body| body.entry.id)
                     .collect(),
-                MovementPipeline::Solver => world
+                MovementPipeline::Solver | MovementPipeline::Horizon => world
                     .movement
                     .solver
                     .bodies

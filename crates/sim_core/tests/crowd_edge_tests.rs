@@ -736,3 +736,114 @@ fn a_walk_without_retreat_ends_as_before() -> TestResult {
     assert_eq!((blue.reversals, blue.stall_giveups), (0, 0), "{report}");
     Ok(())
 }
+
+/// The stall counts of [`queued_behind_a_walker`] over the ticks the chaser spends within one
+/// step (its speed, 0.126) of the walker's edge while the walker still walks its move: how many
+/// such ticks, the chaser's most stalled ticks on them, and whether it gave its target up.
+#[derive(Debug)]
+struct QueueStall {
+    queued_ticks: u32,
+    most_stalled: u16,
+    abandoned: bool,
+}
+
+/// One case of D-H7g (plan `2026-11-28-unified-crowd-horizon` Amendment 8): in a corridor one
+/// cell wide, a friend on hold at (40.5, 31.5) plugs the way; a friend walking a `Move` to
+/// (60, 31.5) stands pressed against it, so it neither yields (it has an order) nor holds its
+/// ground (it is not anchored); and a chaser ordered onto an enemy beyond them queues behind the
+/// walker. Runs under `pipeline` until the walker gives its move up (the stall rule for moves,
+/// CE-9) or 400 ticks pass.
+fn queued_behind_a_walker(
+    pipeline: sim_core::catalog::MovementPipeline,
+) -> Result<QueueStall, Box<dyn std::error::Error>> {
+    let mut map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+    for y in 0..64 {
+        for x in 0..64 {
+            if y != 31 {
+                map.cell_mut(x, y)?.flags = CellFlags::empty();
+            }
+        }
+    }
+    let mut world = scratch_world(map)?;
+    let rules = world.catalog.movement_rules();
+    world
+        .catalog
+        .set_movement_rules(rules.with_contact(sim_core::catalog::ContactRules {
+            pipeline,
+            ..rules.contact()
+        })?);
+    let enemy = spawn(&mut world, SHORT, RED, at(56.5, 31.5))?;
+    let holder = spawn(&mut world, SHORT, BLUE, at(40.5, 31.5))?;
+    let walker = spawn(&mut world, SHORT, BLUE, at(39.7, 31.5))?;
+    let chaser = spawn(&mut world, SHORT, BLUE, at(36.0, 31.5))?;
+    let mut meter = BlockingMeter::new();
+    let mut commands = order(&[holder], UnitOrder::HoldPosition);
+    commands.extend(order(
+        &[walker],
+        UnitOrder::Move {
+            target: at(60.0, 31.5),
+        },
+    ));
+    commands.extend(order(
+        &[chaser],
+        UnitOrder::AttackTarget {
+            target: enemy,
+            origin: AttackOrigin::Explicit,
+        },
+    ));
+    commands.push(PlayerCommand {
+        player_id: RED,
+        entities: vec![enemy],
+        order: UnitOrder::HoldPosition,
+        queue: false,
+    });
+    step(&mut world, &mut meter, commands);
+    let mut stall = QueueStall {
+        queued_ticks: 0,
+        most_stalled: 0,
+        abandoned: false,
+    };
+    let walking = |world: &SimWorld| {
+        matches!(
+            world.entities[&walker].order_queue.front(),
+            Some(UnitOrder::Move { .. })
+        )
+    };
+    while world.current_tick < 400 && walking(&world) {
+        step(&mut world, &mut meter, Vec::new());
+        assert_eq!(world.diagnostics(), [], "tick {}", world.current_tick);
+        stall.abandoned |= world.route_outcomes().iter().any(|outcome| {
+            outcome.entity == chaser
+                && matches!(outcome.kind, RouteOutcomeKind::PursuitAbandoned { .. })
+        });
+        if walking(&world) && edge_gap(&world, chaser, walker) <= 0.126 {
+            stall.queued_ticks += 1;
+            let stalled = world.entities[&chaser].movement.stalled_ticks;
+            stall.most_stalled = stall.most_stalled.max(stalled);
+        }
+    }
+    Ok(stall)
+}
+
+/// Acceptance (v) of plan `2026-11-28-unified-crowd-horizon` Amendment 8 (D-H7g): under
+/// `Horizon`, a tick a chaser spends queued behind a walking friend that does not yield to it is
+/// not a stalled tick, so over at least 100 such ticks it accrues no stall and keeps its target;
+/// under `Solver` the same queue still accrues one (the stall rule there reads no class of another
+/// body, S-H7): at least 100 stalled ticks, or the target given up.
+#[test]
+fn a_chaser_behind_a_walking_friend_is_queued_under_horizon_only() -> TestResult {
+    use sim_core::catalog::MovementPipeline;
+    let horizon = queued_behind_a_walker(MovementPipeline::Horizon)?;
+    let solver = queued_behind_a_walker(MovementPipeline::Solver)?;
+    assert!(horizon.queued_ticks >= 100, "premise: Horizon {horizon:?}");
+    assert_eq!(
+        (horizon.most_stalled, horizon.abandoned),
+        (0, false),
+        "{horizon:?}"
+    );
+    assert!(
+        solver.most_stalled >= 100 || solver.abandoned,
+        "Solver {solver:?}"
+    );
+    Ok(())
+}

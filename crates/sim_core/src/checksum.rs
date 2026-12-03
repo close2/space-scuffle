@@ -191,7 +191,12 @@ use std::collections::BTreeMap;
 /// radius and its steps), after `strafe`, and each missile's chain, `ActiveProjectile::chain` (a
 /// length prefix, then the ids), after `throw_draw` (plan `2026-11-05-sc2-deviation-fixes` `WP8d`,
 /// B-20). The number is provisional, the next free at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 69;
+/// Schema 70 adds each unit's polar-horizon lateral turn preference, `MovementMemory::side_pref`
+/// (an `i16`), immediately after `side_left` (plan `2026-11-28-unified-crowd-horizon` §3,
+/// Amendment 6, numbered 70 by Amendment 7 `WP13` on merging `main`'s schema 69), and after it
+/// the enemy a horizon chase last left, `MovementMemory::left_target` (an option tag, then
+/// the id; Amendment 7 `WP14`, `D-H7e`). Both are new on this branch, so they share the number.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 70;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

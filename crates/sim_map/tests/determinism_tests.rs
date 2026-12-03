@@ -229,6 +229,14 @@ fn test_performance_quality_gate() {
 /// the 1,000 requests changes, shorter: (61.75, 19.5) -> (2.0, ·), r 0.5, 62.090 -> 61.497 (the
 /// anytime budget cut its better channel before; D-2 alone finds it too). The new value is the
 /// same in native debug and release and in `wasm32-wasip1` release and debug.
+///
+/// Re-recorded for plan `2026-12-03-movement-work-on-solver` Amendment 3 (D-A3, a start inside
+/// the first corner's rounding circle leaves along its own tangent; was `0xec9a_71b8_655a_01c2`,
+/// which `main` before D-A3 reproduces; Amendment 6 item 4; ported to `horizon-fix` by plan
+/// `2026-11-28-unified-crowd-horizon` Amendment 7 `WP16` step 1, same value). Six of the 803 routes the corpus
+/// finds change, each starting inside its first turn's circle, 0.25 to 0.75 from the vertex
+/// against `rho` 0.74 to 1.05; no other route moves. The new value is the same in native debug
+/// and release and in `wasm32-wasip1` release and debug.
 #[test]
 fn contour_route_checksum() {
     let mut map = arena::default_arena();
@@ -291,6 +299,6 @@ fn contour_route_checksum() {
     }
     let checksum = hasher.digest();
     eprintln!("contour route checksum: 0x{checksum:016x}");
-    const CONTOUR_ROUTE_CHECKSUM: u64 = 0xec9a_71b8_655a_01c2;
+    const CONTOUR_ROUTE_CHECKSUM: u64 = 0x7ff7_edac_5c8c_02a0;
     assert_eq!(checksum, CONTOUR_ROUTE_CHECKSUM, "contour routes diverged");
 }
