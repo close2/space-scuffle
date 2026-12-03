@@ -19,7 +19,7 @@ struct ShellUniform {
     tint: vec4<f32>,
     rim: vec4<f32>,
     shape: vec4<f32>,            // sink (world units), veil, soil height, ground y
-    driven: vec4<f32>,           // driven, matte, shadow taken away, padding
+    driven: vec4<f32>,           // driven, matte, shadow taken away, fog darkening (bubble_dome.wgsl only)
 };
 
 @group(2) @binding(4) var<uniform> shell: ShellUniform;

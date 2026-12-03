@@ -26,6 +26,11 @@
     remembered_alpha: 1.0,            // B-252's remembered structure; S15 says only "on minimap" (art, Q0020)
     rally_color: (1.0, 1.0, 1.0),     // :538 DefaultPathColor index="Minimap"
     rally_px: 1.0,
+    // Order paths of the selected own units (B-249): 5.0.14 colours a waypoint line by its ability's OrderArray
+    // (core AbilData CAbilMove :534-539 green, CAbilAttack :121-126 red, CAbil default :25-30 green). Its minimap
+    // DefaultPathLineWidth is 6 (GameUIData:540) on a textured, tiled line; drawn 1 px solid here, as the rally lines.
+    order_path_colors: (move: (0.0, 1.0, 0.0), attack: (1.0, 0.0, 0.0), other: (0.0, 1.0, 0.0)),
+    order_path_px: 1.0,
     alerts: (
         // core AlertData:22-35 Attack: PingTime and Life in Normal seconds, 25 / 1.4 ticks each (plan §2.3):
         // 6 s = 107 ticks, 15 s = 268 ticks; OverlapLocalRadius 15 world units.

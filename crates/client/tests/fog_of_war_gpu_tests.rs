@@ -1,5 +1,6 @@
 //! Fog of war in the world view on a real GPU: three ground states and soft borders (plan
-//! `2026-12-02-fog-of-war-presentation` WP1, F-1, F-2 and the render half of F-4; B-279).
+//! `2026-12-02-fog-of-war-presentation` WP1, F-1, F-2 and the render half of F-4; B-279), and the
+//! map billboards darkened by their cells' levels (WP2, F-7).
 //!
 //! # Responsibility
 //! Proves the terrain's fog-of-war shading all the way to pixels, on the real `terrain.wgsl` and
@@ -31,6 +32,12 @@
 //! Then the clock runs [`STEADY_TICKS`] ticks and the child reads the upload's evidence (F-4,
 //! render half): the field was written in place on new views, into the one texture Bevy created
 //! for it.
+//!
+//! A second child (F-7) frames the mineral node farthest from both start positions and shoots it
+//! fogged (as the battle starts), unexplored (staged on the HUD's view as above) and visible (a
+//! local scout beside it). The parent asserts that the unexplored node keeps the unexplored
+//! level's share of the visible node's mean linear luminance, within [`NODE_LEVEL_TOLERANCE`],
+//! and that the fogged node lies between the two.
 //!
 //! # How it fits
 //! The child re-executes this test binary through `support/gpu_run.rs` (charter §7), as
@@ -838,6 +845,462 @@ fn fog_of_war_child() {
                 .before(client::battle_hud::fog::refresh_battle_fog)
                 .in_set(BattleSet::PreparePresentation),
             stage_shots.in_set(BattleSet::Present),
+        ),
+    );
+    assert!(client::render_compatibility::run_render_app(&mut app).is_success());
+}
+
+// ---------------------------------------------------------------------------------------------
+// F-7 (plan 2026-12-02-fog-of-war-presentation WP2, D-4): a map billboard takes its cell's level.
+// ---------------------------------------------------------------------------------------------
+
+/// Name of the libtest entry of the billboard child.
+const BILLBOARD_CHILD_TEST: &str = "billboard_fog_child";
+/// Environment variable naming the directory the billboard child writes to.
+const BILLBOARD_OUT_VAR: &str = "SPACE_SCUFFLE_FOG_OF_WAR_BILLBOARD_OUT";
+/// File the billboard child writes its [`BillboardReport`] to.
+const BILLBOARD_REPORT_FILE: &str = "billboard.ron";
+/// The billboard child's shots, in order: the node's cell fogged as the battle starts, marked
+/// never seen in the view the HUD holds, and seen by a local scout.
+const BILLBOARD_SHOTS: [&str; 3] = ["node_fogged", "node_unexplored", "node_visible"];
+/// Cells each way from the node's cell staged and checked in one state: a mineral line's
+/// neighbours stand within this reach, so every billboard the patch shows shares the state.
+const NODE_REACH: i32 = 4;
+/// Cells each way from the node's cell the scout must show: the measured square shows no
+/// billboard farther from the node's own.
+const NODE_SEEN_REACH: i32 = 1;
+/// Share of the billboard's side the measured window square spans each way from its centre.
+const NODE_PATCH_HALF: f32 = 0.2;
+/// The scout stands this far from the node, world units: inside its sight, outside the patch.
+const NODE_SCOUT_DISTANCE: f32 = 3.0;
+/// F-7: largest difference between the unexplored node's share of the visible node's mean
+/// linear luminance and the unexplored level.
+const NODE_LEVEL_TOLERANCE: f64 = 0.05;
+
+/// What the billboard child saw.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct BillboardReport {
+    /// The node's window square: `[left, top, right, bottom]`, right and bottom exclusive.
+    patch: [u32; 4],
+    /// The node's index in the map's resources and its cell.
+    node: (usize, [u32; 2]),
+    /// For each shot, whether the node's cells held its state (see [`node_cells_hold`]).
+    states_held: Vec<bool>,
+    /// The shipped look's fogged and unexplored levels, as shares of the visible level.
+    levels: (f64, f64),
+}
+
+/// F-7: a resource node in an unexplored cell is darker than the same node in a visible cell by
+/// the unexplored level, and a fogged node lies between the two.
+#[test]
+fn a_map_billboard_takes_its_cells_fog_level_on_the_real_shader() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let directory = tempfile::tempdir()?;
+    let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
+    command.args(["--ignored", "--exact", "--nocapture", BILLBOARD_CHILD_TEST]);
+    command.env(BILLBOARD_OUT_VAR, directory.path());
+    command.allow_for_hex_tiling_driver_defect();
+    command.assert_passes_validation("billboard fog");
+    let report: BillboardReport = ron::from_str(&std::fs::read_to_string(
+        directory.path().join(BILLBOARD_REPORT_FILE),
+    )?)?;
+    if let Some(keep) = std::env::var_os(KEEP_VAR) {
+        std::fs::create_dir_all(&keep)?;
+        for name in BILLBOARD_SHOTS {
+            let file = format!("{name}.png");
+            std::fs::copy(directory.path().join(&file), Path::new(&keep).join(&file))?;
+        }
+    }
+    assert_eq!(
+        report.states_held,
+        vec![true; BILLBOARD_SHOTS.len()],
+        "{report:?}"
+    );
+    let shot = |name: &str| -> TestResult<image::RgbImage> {
+        Ok(image::open(directory.path().join(format!("{name}.png")))?.to_rgb8())
+    };
+    let [fogged, unexplored, visible] = [
+        shot(BILLBOARD_SHOTS[0])?,
+        shot(BILLBOARD_SHOTS[1])?,
+        shot(BILLBOARD_SHOTS[2])?,
+    ];
+    let pixels = patch_pixels(report.patch, &visible);
+    assert!(pixels > 50, "the node is on screen: {report:?}");
+    let [lum_fogged, lum_unexplored, lum_visible] = [
+        mean_luminance(&fogged, report.patch),
+        mean_luminance(&unexplored, report.patch),
+        mean_luminance(&visible, report.patch),
+    ];
+    let (fogged_level, unexplored_level) = report.levels;
+    let share = lum_unexplored / lum_visible;
+    eprintln!(
+        "driver {}: node {:?}, patch {:?} of {pixels} pixels; mean linear luminance unexplored \
+         {lum_unexplored:.4}, fogged {lum_fogged:.4}, visible {lum_visible:.4}; unexplored keeps \
+         {share:.3} of visible (level {unexplored_level:.3}), fogged {:.3} (level \
+         {fogged_level:.3})",
+        gpu_run::selected_driver().driver.name(),
+        report.node,
+        report.patch,
+        lum_fogged / lum_visible,
+    );
+    assert!(
+        (share - unexplored_level).abs() <= NODE_LEVEL_TOLERANCE,
+        "the unexplored node keeps {share:.3} of the visible node's luminance, not the \
+         unexplored level {unexplored_level:.3} within {NODE_LEVEL_TOLERANCE}"
+    );
+    assert!(
+        lum_unexplored < lum_fogged && lum_fogged < lum_visible,
+        "a fogged node lies between: {lum_unexplored:.4} < {lum_fogged:.4} < {lum_visible:.4}"
+    );
+    Ok(())
+}
+
+/// What the billboard child is waiting for.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum BillboardPhase {
+    /// The battle has not committed or published its second tick.
+    #[default]
+    Boot,
+    /// The clock runs until a tick after `since` is published and the node's cells hold the
+    /// state of shot `shot`.
+    Waiting { shot: usize, since: u32 },
+    /// The clock is stopped; the camera's look height has held for `still` frames.
+    Framing {
+        shot: usize,
+        still: u32,
+        height: f32,
+    },
+    /// Shot `shot` is staged; `frames` rendered since.
+    Settling { shot: usize, frames: u32 },
+    /// Shot `shot` was requested and is being written.
+    Capturing { shot: usize },
+    /// Everything is written.
+    Done,
+}
+
+/// The billboard child's staging.
+#[derive(Resource, Default)]
+struct BillboardStaging {
+    directory: PathBuf,
+    phase: BillboardPhase,
+    /// The node's index and cell.
+    node: Option<(usize, (u32, u32))>,
+    /// Whether the view the HUD holds marks the node's cells unexplored.
+    unexplored: bool,
+    report: BillboardReport,
+}
+
+/// Whether every cell within the reach of `state` round `cell` holds `state`: [`NODE_REACH`]
+/// for the states the staging writes on the view, [`NODE_SEEN_REACH`] for what the scout sees.
+fn node_cells_hold(model: &HudModel, cell: (u32, u32), state: VisibilityState) -> bool {
+    let reach = if state == VisibilityState::Visible {
+        NODE_SEEN_REACH
+    } else {
+        NODE_REACH
+    };
+    (-reach..=reach).all(|dy| {
+        (-reach..=reach).all(|dx| {
+            state_of(
+                model,
+                i64::from(cell.0) + i64::from(dx),
+                i64::from(cell.1) + i64::from(dy),
+            ) == Some(state)
+        })
+    })
+}
+
+/// The mineral node farthest from both start positions whose cells within [`NODE_REACH`] are
+/// fogged: away from both bases, so no worker of either side stands at it.
+fn choose_node(
+    world: &sim_core::SimWorld,
+    model: &HudModel,
+    lab: &LabState,
+) -> (usize, (u32, u32)) {
+    let starts: Vec<Vec2> = lab
+        .battle_start_positions
+        .values()
+        .map(|start| Vec2::new(start.x.to_f32(), start.y.to_f32()))
+        .collect();
+    world
+        .map
+        .resources()
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.kind == sim_map::ResourceKind::Mineral)
+        .filter_map(|(index, node)| {
+            let cell = world.map.world_to_cell(node.pos).ok()?;
+            node_cells_hold(model, cell, VisibilityState::Fogged).then(|| {
+                let at = Vec2::new(node.pos.x.to_f32(), node.pos.y.to_f32());
+                let away = starts
+                    .iter()
+                    .map(|start| start.distance(at))
+                    .fold(f32::INFINITY, f32::min);
+                (index, cell, away)
+            })
+        })
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(index, cell, _)| (index, cell))
+        .expect("a fogged mineral node away from both bases")
+}
+
+/// While staged, marks every cell within [`NODE_REACH`] of the node's cell unexplored in the
+/// view the HUD holds, before the fog copies it (see [`stage_unexplored`]).
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a Bevy system with one declared parameter per dependency"
+)]
+fn stage_node_unexplored(staging: Res<'_, BillboardStaging>, mut model: ResMut<'_, HudModel>) {
+    let (true, Some((_, (cx, cy)))) = (staging.unexplored, staging.node) else {
+        return;
+    };
+    let width = i64::from(model.view.map_width);
+    let reach = i64::from(NODE_REACH);
+    for dy in -reach..=reach {
+        for dx in -reach..=reach {
+            let (x, y) = (i64::from(cx) + dx, i64::from(cy) + dy);
+            let index = usize::try_from(y * width + x).expect("the node's cells are on the map");
+            if model.view.visibility[index] != VisibilityState::Unexplored {
+                model.view.visibility[index] = VisibilityState::Unexplored;
+            }
+        }
+    }
+}
+
+/// The window square round the billboard's centre `centre` of side `size`.
+fn billboard_patch(camera: (&Camera, &GlobalTransform), centre: Vec3, size: f32) -> [u32; 4] {
+    let middle = to_window(camera, centre);
+    let reach =
+        to_window(camera, centre + *camera.1.right() * size * NODE_PATCH_HALF).distance(middle);
+    let low = (middle - Vec2::splat(reach)).max(Vec2::ZERO);
+    let high = middle + Vec2::splat(reach);
+    [
+        low.x as u32,
+        low.y as u32,
+        high.x.ceil() as u32,
+        high.y.ceil() as u32,
+    ]
+}
+
+/// Advances the billboard child by one frame.
+#[allow(
+    clippy::needless_pass_by_value,
+    clippy::too_many_arguments,
+    reason = "a Bevy system with one declared parameter per dependency"
+)]
+fn stage_billboard_shots(
+    mut commands: Commands<'_, '_>,
+    mut staging: ResMut<'_, BillboardStaging>,
+    session: Res<'_, BattleSession>,
+    mut lab: ResMut<'_, LabState>,
+    model: Res<'_, HudModel>,
+    presentation: Option<Res<'_, client::runtime_battle::MapPresentation>>,
+    look: Res<'_, client::fog_of_war::look::FogOfWarLook>,
+    mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
+) {
+    if !session.is_ready() {
+        return;
+    }
+    let (Ok((camera, camera_transform, mut rts)), Some(presentation)) =
+        (cameras.get_single_mut(), presentation)
+    else {
+        return;
+    };
+    let tick = published_tick(&session);
+    staging.phase = match staging.phase {
+        BillboardPhase::Boot if tick < 2 => BillboardPhase::Boot,
+        BillboardPhase::Boot => {
+            let world = session.world().expect("a ready session has a world");
+            let (index, cell) = choose_node(world, &model, &lab);
+            staging.node = Some((index, cell));
+            staging.report.node = (index, [cell.0, cell.1]);
+            let levels = look.levels();
+            staging.report.levels = (
+                f64::from(levels.fogged) / f64::from(levels.visible),
+                f64::from(levels.unexplored) / f64::from(levels.visible),
+            );
+            let position = presentation.objects[index].position;
+            rts.target = Vec2::new(position.x, position.z);
+            rts.distance = CAMERA_DISTANCE;
+            lab.battle_paused = true;
+            BillboardPhase::Waiting {
+                shot: 0,
+                since: tick,
+            }
+        }
+        BillboardPhase::Waiting { shot, since } => {
+            let (_, cell) = staging.node.expect("staged");
+            if (shot == 0 || tick > since + 1)
+                && node_cells_hold(&model, cell, shot_state_of_node(shot))
+            {
+                lab.battle_paused = true;
+                BillboardPhase::Framing {
+                    shot,
+                    still: 0,
+                    height: rts.look_at_y,
+                }
+            } else {
+                BillboardPhase::Waiting { shot, since }
+            }
+        }
+        BillboardPhase::Framing {
+            shot,
+            still,
+            height,
+        } if still < STILL_CAMERA_FRAMES => BillboardPhase::Framing {
+            shot,
+            still: if (rts.look_at_y - height).abs() < 1e-4 {
+                still + 1
+            } else {
+                0
+            },
+            height: rts.look_at_y,
+        },
+        BillboardPhase::Framing { shot, .. } => {
+            let (index, cell) = staging.node.expect("staged");
+            let held = node_cells_hold(&model, cell, shot_state_of_node(shot));
+            staging.report.states_held.push(held);
+            if shot == 0 {
+                let record = &presentation.objects[index];
+                staging.report.patch =
+                    billboard_patch((camera, camera_transform), record.position, record.size);
+            }
+            BillboardPhase::Settling { shot, frames: 0 }
+        }
+        BillboardPhase::Settling { shot, frames } if frames < SETTLE_FRAMES => {
+            BillboardPhase::Settling {
+                shot,
+                frames: frames + 1,
+            }
+        }
+        BillboardPhase::Settling { shot, .. } => {
+            capture_billboard(&mut commands, &staging.directory, shot);
+            BillboardPhase::Capturing { shot }
+        }
+        BillboardPhase::Capturing { shot } => BillboardPhase::Capturing { shot },
+        BillboardPhase::Done => BillboardPhase::Done,
+    };
+}
+
+/// The state the node's cells hold in billboard shot `shot`.
+const fn shot_state_of_node(shot: usize) -> VisibilityState {
+    match shot {
+        0 => VisibilityState::Fogged,
+        1 => VisibilityState::Unexplored,
+        _ => VisibilityState::Visible,
+    }
+}
+
+/// Spawns a local scout [`NODE_SCOUT_DISTANCE`] from the node at `at`, on the open ground whose
+/// window position lies farthest from the node's, so it never covers the measured square.
+fn spawn_node_scout(
+    world: &mut sim_core::SimWorld,
+    camera: (&Camera, &GlobalTransform),
+    at: Vec3,
+) -> EntityId {
+    let kind = world
+        .entities
+        .values()
+        .find(|unit| unit.owner == LOCAL_PLAYER && !unit.is_immobile)
+        .expect("a local unit")
+        .unit_type_id;
+    let middle = to_window(camera, at);
+    let spot = (0..16)
+        .map(|step| {
+            Vec2::new(at.x, at.z)
+                + Vec2::from_angle(step as f32 * std::f32::consts::TAU / 16.0) * NODE_SCOUT_DISTANCE
+        })
+        .filter(|point| {
+            world
+                .map
+                .world_to_cell(sim_at(*point))
+                .is_ok_and(|(x, y)| open_cell(&world.map, i64::from(x), i64::from(y), None))
+        })
+        .max_by(|a, b| {
+            let away = |point: &Vec2| {
+                to_window(camera, Vec3::new(point.x, at.y, point.y)).distance(middle)
+            };
+            away(a).total_cmp(&away(b))
+        })
+        .expect("open ground beside the node");
+    world
+        .spawn_unit(kind, LOCAL_PLAYER, sim_at(spot))
+        .expect("open ground")
+}
+
+/// Requests billboard shot `shot`; the observer writes it and stages the next.
+fn capture_billboard(commands: &mut Commands<'_, '_>, directory: &Path, shot: usize) {
+    let path = directory.join(format!("{}.png", BILLBOARD_SHOTS[shot]));
+    commands.spawn(Screenshot::primary_window()).observe(
+        move |trigger: Trigger<'_, ScreenshotCaptured>,
+              mut staging: ResMut<'_, BillboardStaging>,
+              mut session: ResMut<'_, BattleSession>,
+              mut lab: ResMut<'_, LabState>,
+              presentation: Res<'_, client::runtime_battle::MapPresentation>,
+              cameras: Query<'_, '_, (&Camera, &GlobalTransform), With<RtsCamera>>,
+              mut exit: EventWriter<'_, AppExit>| {
+            trigger
+                .event()
+                .0
+                .clone()
+                .try_into_dynamic()
+                .expect("a screenshot converts to an image")
+                .to_rgb8()
+                .save(&path)
+                .expect("a screenshot must be written");
+            let since = published_tick(&session);
+            staging.phase = match shot {
+                0 => {
+                    staging.unexplored = true;
+                    lab.battle_paused = false;
+                    BillboardPhase::Waiting { shot: 1, since }
+                }
+                1 => {
+                    staging.unexplored = false;
+                    let (index, _) = staging.node.expect("staged");
+                    let at = presentation.objects[index].position;
+                    let camera = cameras.get_single().expect("one battle camera");
+                    let world = session.world_mut().expect("a ready session has a world");
+                    spawn_node_scout(world, camera, at);
+                    lab.battle_paused = false;
+                    BillboardPhase::Waiting { shot: 2, since }
+                }
+                _ => {
+                    let text = ron::to_string(&staging.report).expect("plain data");
+                    std::fs::write(staging.directory.join(BILLBOARD_REPORT_FILE), text)
+                        .expect("the parent's directory is writable");
+                    exit.send(AppExit::Success);
+                    BillboardPhase::Done
+                }
+            };
+        },
+    );
+}
+
+/// The child of [`a_map_billboard_takes_its_cells_fog_level_on_the_real_shader`].
+#[test]
+#[ignore = "launched by the test above on a virtual display"]
+fn billboard_fog_child() {
+    let directory = std::env::var_os(BILLBOARD_OUT_VAR).expect("the parent names a directory");
+    let mut app = client::build_graphical_app_off_main_thread(
+        ClientMode::Skirmish,
+        Some(CHILD_FRAME_LIMIT),
+        SKIRMISH_SCENARIO.as_ref(),
+    )
+    .expect("the shipped assets must start the client");
+    app.insert_resource(BillboardStaging {
+        directory: Path::new(&directory).to_path_buf(),
+        ..BillboardStaging::default()
+    })
+    .add_systems(
+        Update,
+        (
+            stage_node_unexplored
+                .after(client::battle_hud::model::refresh_hud_model)
+                .before(client::battle_hud::fog::refresh_battle_fog)
+                .in_set(BattleSet::PreparePresentation),
+            stage_billboard_shots.in_set(BattleSet::Present),
         ),
     );
     assert!(client::render_compatibility::run_render_app(&mut app).is_success());

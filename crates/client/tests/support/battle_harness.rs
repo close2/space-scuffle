@@ -439,6 +439,57 @@ impl Harness {
         position
     }
 
+    /// Makes `target` take real damage in the simulation (plan `2026-12-02-small-fixes-round`
+    /// N-3): `target` is made tough enough to live, a fresh unit `soldier` (a catalog slug of
+    /// test data) of its opponent (player 1 for a local target, else the local player) is placed
+    /// on open ground beside it and ordered to attack it, and the battle runs until `target`
+    /// loses life or shields. The soldier is then killed, so it strikes no more, and the battle is
+    /// paused, which presents the damage tick. Returns the simulation tick the damage landed on.
+    pub fn damage(&mut self, target: EntityId, soldier: &str) -> u32 {
+        let owner = self.world().entities[&target].owner;
+        let opponent = if owner == LOCAL_PLAYER {
+            PlayerId(1)
+        } else {
+            LOCAL_PLAYER
+        };
+        let at = self.open_ground(self.simulated_position(target), 4.5);
+        let world = self.world_mut();
+        let kind = world
+            .catalog
+            .id_by_slug(soldier)
+            .expect("the catalog ships this unit");
+        let attacker = world
+            .spawn_unit(kind, opponent, sim_position(at))
+            .expect("open ground beside the target");
+        let unit = world.entities.get_mut(&target).expect("the target lives");
+        unit.max_hp = SimScalar::from_i32(100_000);
+        unit.hp = unit.max_hp;
+        let full = unit.hp + unit.shields;
+        world
+            .entities
+            .get_mut(&attacker)
+            .expect("spawned")
+            .issue_order(sim_types::UnitOrder::attack(target), false)
+            .expect("an attack is admitted");
+        self.resume();
+        let mut frames = 0;
+        let tick = loop {
+            let world = self.world();
+            let unit = &world.entities[&target];
+            if unit.hp + unit.shields < full {
+                break world.current_tick - u32::from(unit.ticks_since_last_damage);
+            }
+            frames += 1;
+            assert!(frames < 2_000, "the soldier never damaged its target");
+            self.step(1);
+        };
+        if let Some(unit) = self.world_mut().entities.get_mut(&attacker) {
+            unit.hp = SimScalar::ZERO;
+        }
+        self.pause();
+        tick
+    }
+
     /// A map position `offset` from unit `id`.
     pub fn near(&self, id: EntityId, offset: Vec2) -> Vec2 {
         self.simulated_position(id) + offset

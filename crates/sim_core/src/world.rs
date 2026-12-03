@@ -177,6 +177,11 @@ pub struct SimWorld {
     /// Unhashed provenance for the render snapshot: projectile sources and this
     /// tick's barrier hits (plan `2026-11-09-effect-visualization` D-1).
     pub(crate) presentation: presentation::PresentationWorkspace,
+    /// The creep field, its live sources and receding patches (plan `2026-12-02-creep` §3.2);
+    /// hashed except the support counts and growth orders, which are derived. Boxed: it is
+    /// reached once per tick, and keeping it out of line keeps `SimWorld` (which tests hold in
+    /// arrays on the stack) at its former size.
+    pub(crate) creep: Box<crate::creep::CreepWorld>,
 }
 
 impl SimWorld {
@@ -262,6 +267,7 @@ impl SimWorld {
             // Trade-off: A few hundred bytes per world that may never see a death spawn.
             pending_death_spawns: Vec::with_capacity(death_spawns::RESERVED_PENDING_DEATH_SPAWNS),
             presentation: presentation::PresentationWorkspace::default(),
+            creep: Box::new(crate::creep::CreepWorld::new(width, height)),
         };
 
         world.last_checksum = world.compute_checksum();
@@ -368,6 +374,9 @@ impl SimWorld {
         })?;
         let id = self.commit_spawn(prepared);
         self.apply_auto_rally(id);
+        // A structure present when the match starts has its source's full start creep at once
+        // (plan `2026-12-02-creep` D-3).
+        self.start_creep_source(id);
         self.pathfinder.recompute_clearance(&self.map);
         Ok(id)
     }
@@ -435,6 +444,10 @@ impl SimWorld {
         }
         self.process_commands_prevalidated(input);
         self.update_production_and_buffs();
+        // Creep after production, so a foundation laid or a structure completed this tick
+        // spreads its creep before placement and movement read it (plan `2026-12-02-creep`
+        // §3.2).
+        self.update_creep();
         self.update_unit_tasks();
         self.update_vision();
         // Launched members are directed, docked and launched before acquisition reads them
