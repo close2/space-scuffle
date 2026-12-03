@@ -55,3 +55,8 @@ until it is built: a Lurker spine point acts on walkable terrain of every level 
 nothing, over `Abyss` or off the map. The work belongs to plan `2026-11-23-splash-cliff-levels` §14 F-1, which
 now has its level mapping. The owner's note on the local wiki mirror (`~/scratch/sc2-wiki/`, a secondary reference
 behind the 5.0.14 game data) applies to all agents. Closed 2026-12-03 by the orchestrator.
+
+**Correction (orchestrator, 2026-12-03).** The B-177 builder found that this question's background is incomplete:
+`voidmulti` EffectData:820–823 overrides `LurkerMPSearch`'s validator at index 0 with `WeaponInRange`, replacing
+`swarm`'s `CliffLevelGE1`. In 5.0.14, the Lurker's spines therefore have **no** cliff-level limit, and option (c) is
+the game's behaviour. Nothing was built under (a). The owner is asked again in Q0170.
