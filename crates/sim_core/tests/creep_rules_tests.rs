@@ -5,9 +5,10 @@
 //! a load error naming the file and field at fault, and a renamed source is a data-only change
 //! (charter §3.3, C6).
 //!
-//! Creep is latent: no shipped archetype names a source or sets an off-creep damage yet, which
-//! the census test pins so a later package's data change is visible. The placement flags of WP3
-//! and the speeds of WP4 are pinned by `creep_placement_tests.rs` and `creep_speed_tests.rs`.
+//! Creep is latent: no shipped archetype names a source yet, which the census test pins so a
+//! later package's data change is visible. The placement flags of WP3, the speeds of WP4 and the
+//! off-creep damage of WP5 are pinned by `creep_placement_tests.rs`, `creep_speed_tests.rs` and
+//! `creep_damage_tests.rs`.
 
 use sim_core::catalog::{CatalogLoadError, CreepMask, RuntimeCatalogs};
 use sim_core::SimCoreError;
@@ -242,9 +243,9 @@ fn shipped_masks_are_point_symmetric_about_their_centre() -> TestResult {
 }
 
 /// Creep stays latent (plan §8): no shipped archetype names a creep source or generation
-/// switch, or takes off-creep damage yet. WP3's placement data is pinned by
-/// `creep_placement_tests.rs` (a required flag is only ever `Creep`), WP4's speeds by
-/// `creep_speed_tests.rs`.
+/// switch yet. WP3's placement data is pinned by `creep_placement_tests.rs` (a required flag is
+/// only ever `Creep`), WP4's speeds by `creep_speed_tests.rs`, WP5's damage by
+/// `creep_damage_tests.rs`.
 #[test]
 fn no_shipped_archetype_uses_creep_yet() -> TestResult {
     let catalogs = shipped()?;
@@ -257,11 +258,6 @@ fn no_shipped_archetype_uses_creep_yet() -> TestResult {
         assert!(arch.capabilities.creep_source.is_none(), "{}", arch.slug);
         assert!(
             arch.capabilities.creep_generation.is_none(),
-            "{}",
-            arch.slug
-        );
-        assert!(
-            arch.capabilities.off_creep_damage.is_none(),
             "{}",
             arch.slug
         );
