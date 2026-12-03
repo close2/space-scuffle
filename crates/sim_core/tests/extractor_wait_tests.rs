@@ -988,7 +988,11 @@ fn a_queued_order_behind_the_wait_runs_after_one_trip() -> TestResult {
         if carried && !carrying {
             assert!(gathered, "it gathered once");
             let queue: Vec<_> = entity.order_queue.iter().cloned().collect();
-            assert_eq!(queue, [away.clone()], "it yields at the delivery");
+            assert_eq!(
+                queue,
+                std::slice::from_ref(&away),
+                "it yields at the delivery"
+            );
             break;
         }
         if !carrying {
