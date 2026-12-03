@@ -39,3 +39,4 @@ you prefer StarCraft II's square playable corners.
 
 ## Answer
 
+(a) Keep the bevel at the map's outer corners — agreed. Keeping the 45° bevel everywhere a cliff meets void keeps visual and simulation rules uniform with no special case, and Amendment 4 already handles the open-map triangulation nudges.
