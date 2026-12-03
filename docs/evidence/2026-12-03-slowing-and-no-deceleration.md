@@ -205,3 +205,33 @@ Unchanged (WP1's values reproduce). Not re-recorded.
 | `hangar, 200` | 16.659 | 17.335 | +4.1 % | 5.792 | 334.1 |
 
 Instruction delta WP3 against WP2: −0.012 M/tick and −0.0004 M/tick, within noise. S-8 holds.
+
+## 4. WP4: the held-out sets, played once
+
+Arms: base (`main` `b773eaaf`, `bin-base/`) and candidate (WP3 `bf931502`, `bin-wp3/`), both under Horizon. Played
+once each, exactly as registered in §1.1, after every development measurement above.
+
+### 4.1 SL-M, matrix seeds 312 to 335 (61 battles × 24 seeds, 1,464 runs per arm)
+
+| Measure | Base | Candidate |
+|---|---:|---:|
+| Expectation failures | 11 | 11, the same runs (`16b_muta_vs_2_marines` 322, 328, 332, 335; `32_30_marines_vs_15_banelings` 326; `40_sieged_tanks_above_a_ramp` 317, 320, 327, 331, 332, 333) |
+| Runs moved | — | 71: `22a_reaper_vs_2_workers` 24, `34_20_hydras_vs_12_mutas` 24, `35_12_vikings_vs_6_colossi` 23 |
+| Winner changes | — | 0 |
+| `hold_moved_clean_ticks` (blue + red) | 0 + 432 | 0 + 432 |
+| `attack_left_band_ticks` | 0 | 0 |
+
+Every moved run fields a finite-deceleration attacker; no ground-only battle moved (S-6). `blocked_attacker_ticks` fell
+in all 24 `22a` runs (for example 57 → 48, 46 → 27) and in 18 of 24 `34` runs (for example 609 → 341); `34`'s end
+ticks moved by −19 to +14 and its blue survivors by ±1 or 2, blue winning every run in both arms. `35` moved red
+survivors by one in four runs (both directions) with no winner. The 432 holding unit-ticks are the base's own, in the
+same runs, unchanged by this plan.
+
+### 4.2 SL-H, harness seeds 9,600,001 to 9,601,000 (14 families)
+
+All 14 families byte-identical between the arms, as on the development range.
+
+### 4.3 Verdict
+
+The held-out sets reproduce the development findings: only worlds with a finite-deceleration attacker move, no winner
+changes, the owner's contact checks are unchanged, and no stop rule fires.

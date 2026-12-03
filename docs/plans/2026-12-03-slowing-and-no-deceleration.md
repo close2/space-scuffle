@@ -446,3 +446,57 @@ when it reaches its range (5.0.14, S2 to S5) or before it (today)?", default "wh
   survey are repeated by WP0 with the weapon resolver of plan `2026-11-23-turret-wind-up` §16
   (`~/scratch/turret-wind-up/`), outputs under `~/scratch/slowing-plan/`.
 - Patch notes and community sources of S1, S2, S5, read 2026-12-02.
+
+---
+
+## As built
+
+Branch `slowing` from `main` `b773eaaf`, 2026-12-03. Evidence:
+[`docs/evidence/2026-12-03-slowing-and-no-deceleration.md`](../evidence/2026-12-03-slowing-and-no-deceleration.md).
+
+| WP | Commit | What was built |
+|---|---|---|
+| WP0 | `5a6ad596` | B-178 and B-181 rows point here (B-178 gains the 5.0.11 note and the Carrier finding); B-283 (provisional) registered for ability `Flags NoDeceleration` (F-2); seed sets registered; census repeated (matches S6, S7); base measurements |
+| WP1 | `2e665077` | `Entity::own_velocity` (zeroed for every entity when the phase's snapshot is built, written by `commit_motion`), `WeaponSpec::stops_without_deceleration`, D-7's data; schema 71 → 72 with the latent proof on four builds |
+| WP2 | `b632ace0` | D-2, D-3: the chase brakes only onto a gap point; `Pursuit::stop_to_attack` and `band_cut`; `coast` reads own motion; B-181 fixed |
+| WP3 | `bf931502` | D-5 (`wind_up_motion` → `WindUp::{Free, Glide, Hold}`, `glide_through_wind_up`), D-6 (`combat::at_rest`, `motion_allows_swing`, read through `ResolvedWeapon::motion_allows_swing` in `may_start_swing`, so both mandates gate); B-178 fixed |
+| WP4 | this commit | held-out SL-M and SL-H played once; records |
+
+**Decisions and differences from the blueprint (Q0002).**
+
+- **AB-1, `coast` keeps the walk animation as its momentum condition (WP2).** D-2 said `coast` reads `own_velocity`
+  "instead of the animation proxy". Reading only `own_velocity` glided units that a phase outside movement had stopped:
+  a worker entering the extractor it gathers in (`hidden_harvester_tests` P-7) and workers trained at a hall that
+  glided onto a resource node (`resource_footprint_tests::nothing_spawns_on_a_node`). Those phases (economy, task
+  arrival and end) stop a unit through its animation and live outside §11's files. `coast` therefore glides only a unit
+  whose animation is still `Walk`, along its own motion (so a push still never carries on, P-10); the stop inside the
+  band and the `Slowing` wind-up do not read the animation. The cost: an attacker whose target dies during a swing
+  halts instead of gliding on (its animation is `Attack`), a minor detail.
+- **AB-2, the latent proof also covered the Horizon tests' pinned checksums** (`horizon_pocket_tests`,
+  `horizon_wp21_tests`, `horizon_wp23_tests`, 14 values, tick counts identical) and `movement_contact_tests`.
+- **AB-3, P-12 reads the gate under an acquired order.** A unit told to Stop beside an enemy takes it as an acquired
+  attack order on its first idle tick, so no shipped-order scene reaches the own-initiative branch while gliding. The
+  scene pins the timing; the shared gate's own-initiative branch is pinned by `combat` unit tests
+  (`outside_an_attack_order_a_gliding_unit_fires_only_by_both_rules`).
+- **AB-4, the hangar test restated.** `hangar_tests::the_hangar_is_data_changed_without_recompiling` pinned exactly 4
+  launches in 600 ticks with `max_count: 4`; the Carrier now chases back into its band at speed after its fleeing
+  target and its members relaunch (14 launches, 0 builds). Restated as "nothing built, at least 4 launches", citing D-2.
+- **AB-5, at rest compares fixed-point speeds.** `at_rest` reads `|own_velocity| <= deceleration` in `SimScalar`; a
+  glide from 0.1 at 0.01 a tick leaves 0.0100000035 after nine steps, so one more step of 3.7e-9 runs before the
+  `Stopped` swing starts. This is the glide law itself (S10), not a tolerance.
+- **AB-6, goldens.** Neither golden fixture nor the sandbox moved in WP2 or WP3 (the orders fixture's `flying_saucer`
+  never stops to attack in it); they were re-recorded once, in WP1, for the schema bytes.
+- **AB-7, C-0.** Measured with a scratch copy of the throughput benchmark on the `64x64, 400` and `hangar` rows
+  (projected 70.8 and 334.1 ticks/s, base 70.3 and 347.7).
+
+**Results against the bars.** P-1 to P-14 are tests (`deceleration_attack_tests`, `acceleration_tests`,
+`fire_rules_tests`, `catalog_reference_values_tests`, `checksum_state_tests`, `runtime_catalog_tests`, `combat` and
+`movement::locomotion` unit tests); P-13 runs rotations 0, 1 and 7 on every `deceleration_attack_tests` world. P-15
+and S-1 to S-8: no stop rule fired (evidence §2 to §4).
+
+**Held-out (WP4, played once).** SL-M (matrix seeds 312 to 335): 1,464 runs per arm, the same 11 expectation
+failures in both arms, 71 runs moved (only the worker, Mutalisk and Viking battles), no winner changed, holding and
+band-leaving meters equal to the base's. SL-H (harness 9,600,001 to 9,601,000): all 14 families byte-identical.
+
+**Unresolved.** None blocking. B-283 (ability `NoDeceleration`) stays open, deferred (F-2); F-1, F-3 and F-5 stand as
+written; F-4 is recorded in B-178's fixed row. The checksum schema number 72 is provisional, the next free at merge.
