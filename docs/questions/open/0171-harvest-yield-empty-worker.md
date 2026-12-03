@@ -28,3 +28,4 @@ Recommendation: (a), the default, unless the game shows (b).
 
 ## Answer
 
+(a) It mines once first — agreed. An empty worker walking to or waiting at a mineral field finishes one full gather-and-return cycle (mines, returns, delivers) and then executes the Shift-queued order, matching StarCraft II behaviour.
