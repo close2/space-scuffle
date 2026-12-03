@@ -67,6 +67,28 @@ citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<laye
   tick; first-hit kill listed on its death tick; undamaged frame byte-identical); `minimap_tests.rs` (alert on the
   presented arrival tick; DoT alerts); `sync_steady_state_tests` M-S1 sees the new deque.
 - Goldens: none (`struck` unhashed, derived); prove with `snapshot_serialization`'s recorded frames. Size S–M.
+- **As built** (branch `small-fixes-2`): as written, with these details.
+  - The reaped buffer is `PresentationWorkspace::struck_reaped`, filled in `reap_transport_groups` (the one place a
+    dead entity leaves the map; `reap_dead_and_emit_shatter` calls it) and merged, sorted and deduplicated, by the
+    snapshot writer.
+  - The timeline queues a `PresentedStrike { generation, tick, entity, owner, at, structure }`, not a bare
+    `(generation, tick, id)`: the owner, position and footprint flag are read when the tick is staged, from that
+    tick's bubbles or, for an entity reaped on its damage tick, from the previous tick's. At presentation time the
+    reaped entity is in no presented bubble, so a lookup then could not place a one-hit kill.
+  - An alert and the flash take the strike's own damage tick (equal to the presented tick at normal speed; at high
+    speed each tick keeps its own). `collect_alerts` drains the queue on every frame, also with no viewer or style.
+  - `minimap_tests` M-8 strikes are now real damage (`Harness::damage`: a fresh opposing soldier attacks the target
+    and is killed after its first hit), and its ping and window timers run from the newest alert. New:
+    `m8_a_projectile_alerts_on_its_arrival_tick`, `m8_damage_over_time_alerts_and_refreshes_the_flash_on_each_damaging_tick`,
+    the timeline unit test `struck_entities_wait_for_their_tick_and_a_reaped_one_keeps_its_last_bubble`, four
+    `snapshot_output_tests` and the struck case in `snapshot_serialization`. M-S1's strike is real damage too and
+    asserts `frames.pending_struck` is listed.
+  - Package-gate follow-up: with no reader (the sandbox profile has no minimap) the struck queue grew without
+    bound (`broodlings_cycling…`, `hangar_members_cycling…` saw `frames.pending_struck` grow), so staging now drops
+    the entries of ticks already presented. And a ping's ring starts on the presented tick that first shows it
+    (`record_strike` takes `(damage tick, shown tick)`): a frame presenting a tick past the damage's drew the ring
+    one tick into its fade, which G-5's first-frame colour check missed (a real race, not a flake). The alert and
+    the flash keep the damage tick.
 
 ## N-4. B-249: selected units' queued order paths not drawn (plan `2026-12-01-minimap`, D-12)
 
@@ -87,6 +109,27 @@ citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<laye
   target omitted; other players' units never listed); `minimap_tests` (two queued moves → two segments; unselected →
   none); `sync_steady_state_tests` (pool and list); a `rally_gpu_tests`-style child shows green pixels along a path.
 - Goldens: none (`PlayerView` unhashed); `world_api_surface_tests` field list may grow. Size M.
+- **As built** (branch `small-fixes-2`, two commits): as written, with these details.
+  - `OrderPathView::index` is the order's position in the unit's queue (0 the order being carried out); orders
+    without a place, or on a unit the viewer is not shown, are skipped, so indices may skip, as rally indices do.
+    `waypoint_shown_to` now delegates to `unit_shown_to(viewer, unit)`, which the order paths use. A unit-aimed
+    order's point is the unit's position (`waypoint_point`); a build's is its site's centre (`site_of`). Orders the
+    note does not name (`Construct`, `Load`, `CastAbility`, …) are not listed. `order_paths` is skipped from the
+    RON when empty.
+  - World marker: `battle_input/order_path_marker.rs`, a pool like the rally marker's; green (`CAbilMove`, `CAbil`
+    default) and red (`CAbilAttack`) are constants there with their sources, the line 0.15 wide
+    (`DefaultPathLineWidth World`), the reticle 1.6 as the rally's. `rally_marker::ground_line` takes the width.
+  - Minimap: `order_path_colors: (move, attack, other)` and `order_path_px: 1.0` in `minimap.ron` (5.0.14's minimap
+    width 6 is for a tiled texture; drawn 1 px as the rally lines). `hud.view.order_paths` is listed in the HUD
+    model's retained buffers.
+  - **Verify** (Shift-only): not verified, no source at hand; paths are shown whenever the unit is selected, recorded
+    in B-249's row with the fade and texture differences.
+  - Tests: `player_view_tests::the_viewers_queued_orders_are_published_and_a_fogged_target_is_not`, the
+    `order_paths` RON test in `sim_types`, `minimap_tests` M-15 (two queued moves → two green segments; unselected →
+    none) and M-10's worker case (its only lines are its order path) and M-3's bad `order_path_px`,
+    `sync_steady_state_tests::a_selected_units_order_path_keeps_its_pool_and_list`, and the new
+    `order_path_gpu_tests` (radv 2026-12-02: reticle 131 of 900 pixels changed, 130 green; chain 88 changed, all
+    green; deselected 0 and 0), catalogued in `crates/gate/suites.ron` with an "order path display" rule.
 
 ## N-5. CI-1: the disk-budget step fails on a cold cache
 

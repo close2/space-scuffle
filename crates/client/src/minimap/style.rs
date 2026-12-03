@@ -95,7 +95,19 @@ struct StyleFile {
     remembered_alpha: f32,
     rally_color: SrgbTriple,
     rally_px: f32,
+    order_path_colors: OrderPathFile,
+    order_path_px: f32,
     alerts: AlertsFile,
+}
+
+/// The authored colours of order paths, one per [`OrderPathKind`](sim_types::OrderPathKind).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrderPathFile {
+    #[serde(rename = "move")]
+    move_: SrgbTriple,
+    attack: SrgbTriple,
+    other: SrgbTriple,
 }
 
 /// `alerts` as authored (`core` `AlertData:3–35`).
@@ -195,6 +207,29 @@ struct TeamFile {
     hostile: SrgbTriple,
     neutral: SrgbTriple,
     selected: SrgbTriple,
+}
+
+/// Order-path colours by kind, validated.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrderPathColors {
+    /// A move's leg.
+    pub move_: MinimapColor,
+    /// An attack-move's or an attack's leg.
+    pub attack: MinimapColor,
+    /// Any other order's leg.
+    pub other: MinimapColor,
+}
+
+impl OrderPathColors {
+    /// The colour of a leg into a place of `kind`.
+    #[must_use]
+    pub const fn of(&self, kind: sim_types::OrderPathKind) -> MinimapColor {
+        match kind {
+            sim_types::OrderPathKind::Move => self.move_,
+            sim_types::OrderPathKind::Attack => self.attack,
+            sim_types::OrderPathKind::Other => self.other,
+        }
+    }
 }
 
 /// How far each visibility state darkens the terrain toward the background, in `[0, 1]`
@@ -299,6 +334,11 @@ pub struct MinimapStyle {
     pub rally: MinimapColor,
     /// Width of rally lines, image pixels.
     pub rally_px: f32,
+    /// Colours of order-path legs by kind (plan `2026-12-02-small-fixes-round` N-4: 5.0.14's
+    /// `OrderArray` colours, `CAbilMove` green, `CAbilAttack` red, the `CAbil` default green).
+    pub order_paths: OrderPathColors,
+    /// Width of order-path lines, image pixels.
+    pub order_path_px: f32,
     /// Alerts and pings.
     pub alerts: AlertStyle,
 }
@@ -388,6 +428,8 @@ impl MinimapStyle {
             return Err(("remembered_alpha", "must be finite and in [0, 1]"));
         }
         positive("rally_px", file.rally_px)?;
+        positive("order_path_px", file.order_path_px)?;
+        let paths = file.order_path_colors;
         let alerts = alert_style(&file.alerts)?;
         let team = file.team_colors;
         Ok(Self {
@@ -423,6 +465,12 @@ impl MinimapStyle {
             remembered_alpha: file.remembered_alpha,
             rally: MinimapColor::prepare("rally_color", file.rally_color)?,
             rally_px: file.rally_px,
+            order_paths: OrderPathColors {
+                move_: MinimapColor::prepare("order_path_colors", paths.move_)?,
+                attack: MinimapColor::prepare("order_path_colors", paths.attack)?,
+                other: MinimapColor::prepare("order_path_colors", paths.other)?,
+            },
+            order_path_px: file.order_path_px,
             alerts,
         })
     }
@@ -551,6 +599,8 @@ mod tests {
         remembered_alpha: 1.0,
         rally_color: (1.0, 1.0, 1.0),
         rally_px: 1.0,
+        order_path_colors: (move: (0.0, 1.0, 0.0), attack: (1.0, 0.0, 0.0), other: (0.0, 1.0, 0.0)),
+        order_path_px: 1.0,
         alerts: (
             attack: (ping_ticks: 107, life_ticks: 268, overlap_ticks: 268, overlap_global: 2,
                      overlap_local: 1, overlap_radius: 15.0, color: (1.0, 0.0, 0.0)),

@@ -36,6 +36,7 @@ pub mod context_order;
 pub mod gesture;
 pub mod minimap_orders;
 pub mod order_marker;
+pub mod order_path_marker;
 pub mod rally_marker;
 
 use bevy::ecs::system::SystemParam;
@@ -100,6 +101,7 @@ impl Plugin for BattleInputPlugin {
                 (
                     order_marker::setup_order_markers,
                     rally_marker::setup_rally_markers,
+                    order_path_marker::setup_order_path_markers,
                 )
                     .after(crate::setup_indicator_assets_system),
             )
@@ -117,6 +119,7 @@ impl Plugin for BattleInputPlugin {
                         .in_set(BattleSet::CollectIntent),
                     order_marker::update_order_markers.in_set(BattleSet::Present),
                     rally_marker::update_rally_markers.in_set(BattleSet::Present),
+                    order_path_marker::update_order_path_markers.in_set(BattleSet::Present),
                 ),
             );
     }

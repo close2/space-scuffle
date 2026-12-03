@@ -19,7 +19,8 @@
 //!   unseen (plan `2026-11-24-attacker-snapshot` D-4): its pose at the strike, never the
 //!   attacker's state now. A remembered structure (plan `2026-12-01-minimap` D-16) is created
 //!   only from the viewer's own sight and holds the pose that sight showed, so nothing hidden
-//!   reaches the view through it.
+//!   reaches the view through it. An order path's place on another player's unit is listed
+//!   only while the viewer is shown that unit (plan `2026-12-02-small-fixes-round` N-4).
 //! - A warmed [`PlayerView`] is refilled without allocating unless a list grows.
 //! - A viewer outside the player slots gets an empty view and no panic.
 
@@ -30,10 +31,11 @@ use crate::{Entity, SimWorld};
 use sim_map::PlacementFailureReason;
 use sim_types::{
     AbilityEffectSpec, AbilityLockView, AttackSnapshotView, CarrierView, CastStateView,
-    CommandOptionView, CommandSubject, HangarView, ModeStateView, PlacementFlag, PlayerId,
-    PlayerStatusView, PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView,
-    RememberedStructureView, ResourceNodeId, ShapeKind, SiteRefusal, StructureQueueView, Tick,
-    UnitTypeId, VisibilityState, VisibleNodeView,
+    CommandOptionView, CommandSubject, EntityId, HangarView, ModeStateView, OrderPathKind,
+    OrderPathView, PlacementFlag, PlayerId, PlayerStatusView, PlayerView, QueuedItem,
+    QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId, ShapeKind,
+    SimVec2, SiteRefusal, StructureQueueView, Tick, UnitOrder, UnitTypeId, VisibilityState,
+    VisibleNodeView,
 };
 
 impl SimWorld {
@@ -225,6 +227,7 @@ impl SimWorld {
                 }
             }
         }
+        self.record_order_paths(entity, out);
         if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
             let capacity = arch.capabilities.transport_capacity;
             if capacity > 0 {
@@ -268,11 +271,69 @@ impl SimWorld {
         let RallyTarget::Unit(unit) = waypoint else {
             return true;
         };
+        self.unit_shown_to(viewer, unit)
+    }
+
+    /// Whether `viewer` may see where `unit` stands, as the target of a rally waypoint or an
+    /// order of its own: always for its own unit, another player's only while the viewer is
+    /// shown it ([`SimWorld::shown_to`]) and it is not hidden inside a structure. The rule of
+    /// [`Self::waypoint_shown_to`], generalised for order paths (plan
+    /// `2026-12-02-small-fixes-round` N-4).
+    fn unit_shown_to(&self, viewer: PlayerId, unit: EntityId) -> bool {
         self.entities.get(&unit).is_some_and(|target| {
             target.owner == viewer
                 || (!target.is_hidden()
                     && Self::shown_to(&self.map, &self.vision_maps, viewer, target))
         })
+    }
+
+    /// Adds the place of each queued order of the viewer's unit `entity` to `out.order_paths`,
+    /// front of the queue first (plan `2026-12-02-small-fixes-round` N-4, B-249), so the list
+    /// stays sorted by `(entity, index)`. Orders without a place are left out.
+    fn record_order_paths(&self, entity: &Entity, out: &mut PlayerView) {
+        for (order, index) in entity.order_queue.iter().zip(0_u8..) {
+            let Some((kind, point)) = self.order_place(entity.owner, order) else {
+                continue;
+            };
+            out.order_paths.push(OrderPathView {
+                entity: entity.id,
+                index,
+                kind,
+                point: point.to_f32_array(),
+            });
+        }
+    }
+
+    /// Where `order`, of a unit of `viewer`, leads and how its leg is drawn, if it has a place
+    /// the viewer may see: a move or attack-move its point; an attack, follow or load its unit,
+    /// only while [`Self::unit_shown_to`] passes, so no enemy in fog leaks; a harvest its node;
+    /// a build its site's centre.
+    fn order_place(&self, viewer: PlayerId, order: &UnitOrder) -> Option<(OrderPathKind, SimVec2)> {
+        let on_unit = |kind, unit: EntityId| {
+            self.unit_shown_to(viewer, unit)
+                .then(|| self.waypoint_point(RallyTarget::Unit(unit)))
+                .flatten()
+                .map(|point| (kind, point))
+        };
+        match *order {
+            UnitOrder::Move { target } => Some((OrderPathKind::Move, target)),
+            UnitOrder::AttackMove { target } => Some((OrderPathKind::Attack, target)),
+            UnitOrder::AttackTarget { target, .. } => on_unit(OrderPathKind::Attack, target),
+            UnitOrder::Follow { target, .. } => on_unit(OrderPathKind::Other, target),
+            UnitOrder::LoadUnit { passenger } => on_unit(OrderPathKind::Other, passenger),
+            UnitOrder::Harvest { target } => self
+                .waypoint_point(RallyTarget::Node(target))
+                .map(|point| (OrderPathKind::Other, point)),
+            UnitOrder::Build {
+                structure_type,
+                cell_x,
+                cell_y,
+            } => self
+                .site_of(structure_type, cell_x, cell_y)
+                .ok()
+                .map(|site| (OrderPathKind::Other, site.centre())),
+            _ => None,
+        }
     }
 
     /// Adds the readiness of each effect-tree ability of `entity` to `out.cast_states`, in
@@ -448,7 +509,7 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
 /// `2026-12-01-death-spawns-and-hangar-commands` D-10). A docked count beyond `u8` cannot occur
 /// (it is bounded by `max_count`) and saturates.
 fn hangar_view(
-    entity: sim_types::EntityId,
+    entity: EntityId,
     state: &crate::hangar::HangarState,
     spec: &sim_types::HangarSpec,
 ) -> HangarView {

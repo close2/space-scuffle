@@ -208,7 +208,11 @@ use std::path::PathBuf;
 /// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 7 `WP14` (schema 70 gains
 /// `MovementMemory::left_target`, an option tag per unit): with it unhashed the tree reproduces
 /// `3_473_756_760_037_533_059`. Behaviour: none at tick 0.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 1_467_594_746_845_474_088;
+/// Re-recorded for plan 2026-12-02-creep WP2 (checksum schema 70 -> 71, on merging `main`'s
+/// Horizon schema 70): the world's creep section is encoded; with it left out at schema 70 the
+/// merged tree reproduces `1_467_594_746_845_474_088` (Linux debug). Behaviour: none (no shipped
+/// row names a creep source). (71 is provisional, the next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 5_760_841_943_033_461_472;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
