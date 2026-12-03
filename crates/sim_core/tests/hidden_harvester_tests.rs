@@ -12,6 +12,9 @@
 //! hidden rule alone.
 //! A wind-up against a worker that goes inside ends before the movement phase of the tick it
 //! goes in (plan `2026-11-25-wind-up-and-hold-facing` A-3 (b)).
+//! An order queued behind a housed worker's `Harvest` runs only after the delivery that follows
+//! its take, so it never yields while inside (plan `2026-12-03-harvest-yields-to-queued-orders`
+//! P-8, P-14).
 //!
 //! # How it fits
 //! Worlds come from `sim_fixtures`' shipped catalogs on a flat map. Every archetype is found by
@@ -689,6 +692,96 @@ fn a_queued_order_waits_for_the_delivery() -> TestResult {
         world.entities[&worker].order_queue.front(),
         Some(UnitOrder::Harvest { .. })
     ));
+    Ok(())
+}
+
+/// Plan `2026-12-03-harvest-yields-to-queued-orders` P-8 (D-4, B-284), extending the test above:
+/// the worker with a queued `Move` goes inside, stays inside to its take, comes out where it
+/// went in, delivers, and only then moves. On no tick is it inside with a front order other
+/// than its `Harvest`, and its `Harvest` never ends while it is inside or holds cargo.
+#[test]
+fn a_queued_order_runs_after_the_delivery() -> TestResult {
+    let mut world = world()?;
+    let worker = gatherer(&mut world, point(15.0, 6.0), GEYSER)?;
+    let target = point(10.0, 35.0);
+    let mut order = command(ME, vec![worker], UnitOrder::Move { target });
+    order.queue = true;
+    step(&mut world, vec![order]);
+    let harvest = UnitOrder::Harvest {
+        target: node_at(&world, GEYSER)?,
+    };
+    let both = [harvest, UnitOrder::Move { target }];
+    let queue = |world: &SimWorld| -> Vec<UnitOrder> {
+        world.entities[&worker]
+            .order_queue
+            .iter()
+            .cloned()
+            .collect()
+    };
+    let (mut went_in, mut came_out) = (None, None);
+    let (mut carried, mut delivered) = (false, false);
+    for _ in 0..2_000 {
+        step(&mut world, Vec::new());
+        let entity = &world.entities[&worker];
+        if entity.is_housed() {
+            went_in.get_or_insert(entity.position);
+            assert_eq!(queue(&world), both, "inside, the harvest is the front");
+        }
+        if entity.cargo.is_some() {
+            came_out.get_or_insert(entity.position);
+            assert!(!entity.is_housed());
+            assert_eq!(queue(&world), both, "carrying, the harvest goes on");
+        }
+        if carried && entity.cargo.is_none() {
+            assert!(went_in.is_some(), "it was inside");
+            assert_eq!(went_in, came_out, "out where it went in");
+            assert_eq!(queue(&world), [UnitOrder::Move { target }], "it yields");
+            delivered = true;
+            break;
+        }
+        carried = entity.cargo.is_some();
+    }
+    assert!(delivered, "the worker never delivered");
+    for _ in 0..2_000 {
+        let entity = &world.entities[&worker];
+        assert!(!entity.is_housed());
+        assert_eq!(entity.task.gather_ticks, 0, "it never gathers again");
+        if (entity.position - target).length_sq() < SimScalar::ONE {
+            return Ok(());
+        }
+        step(&mut world, Vec::new());
+    }
+    Err("the worker never reached the point".into())
+}
+
+/// Plan `2026-12-03-harvest-yields-to-queued-orders` P-14 on P-8's world: the checksum after
+/// every tick is the same under movement order rotations 0, 1 and 7.
+#[test]
+fn the_housed_yield_is_the_same_under_every_rotation() -> TestResult {
+    let run = |rotation: u32| -> Result<Vec<u64>, Box<dyn Error>> {
+        let mut world = world()?;
+        world.set_movement_order_rotation(rotation);
+        let worker = gatherer(&mut world, point(15.0, 6.0), GEYSER)?;
+        let mut order = command(
+            ME,
+            vec![worker],
+            UnitOrder::Move {
+                target: point(10.0, 35.0),
+            },
+        );
+        order.queue = true;
+        step(&mut world, vec![order]);
+        let mut sums = Vec::new();
+        for _ in 0..600 {
+            step(&mut world, Vec::new());
+            sums.push(world.compute_checksum());
+        }
+        Ok(sums)
+    };
+    let reference = run(0)?;
+    for rotation in [1, 7] {
+        assert_eq!(run(rotation)?, reference, "rotation {rotation}");
+    }
     Ok(())
 }
 

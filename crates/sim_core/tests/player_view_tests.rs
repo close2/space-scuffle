@@ -1991,3 +1991,78 @@ fn the_viewers_queued_orders_are_published_and_a_fogged_target_is_not() -> TestR
     );
     Ok(())
 }
+
+/// Plan `2026-12-03-harvest-yields-to-queued-orders` P-12 (D-6, B-284): a worker harvesting a
+/// field with a queued `Move` lists the field (index 0) and the point (index 1) while it mines;
+/// in the view written after its delivery's tick only the point is listed, at index 0.
+#[test]
+fn a_yielded_harvest_leaves_the_order_path() -> TestResult {
+    let field = (16_u32, 4_u32);
+    let centre = |v: u32| SimScalar::from_num(v) + SimScalar::HALF;
+    let map = GameMap::from_cells(
+        40,
+        40,
+        vec![MapCell::default_ground(CliffLevel(0)); 1600],
+        vec![ResourceNode {
+            pos: SimVec2::new(centre(field.0), centre(field.1)),
+            kind: ResourceKind::Mineral,
+            remaining: 1_000,
+            cell: field,
+            placed: None,
+        }],
+        Vec::new(),
+    )?;
+    let mut world = sim_fixtures::try_world(map, 0x0284)?;
+    let find = |test: &dyn Fn(&UnitArchetype) -> bool, what: &'static str| {
+        world
+            .catalog
+            .archetypes()
+            .find(|a| test(a))
+            .map(|a| a.unit_type_id)
+            .ok_or(what)
+    };
+    let worker_type = find(&|a| a.capabilities.harvester.is_some(), "a harvester")?;
+    let hall = find(
+        &|a| a.is_resource_dropoff && a.requires_structures.is_empty(),
+        "a depot",
+    )?;
+    world.spawn_structure(hall, HOME, 2, 2)?;
+    let at = |x: i32, y: i32| SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(y));
+    let worker = world.spawn_unit(worker_type, HOME, at(10, 14))?;
+    let target = ResourceNodeId(0);
+    step(
+        &mut world,
+        vec![
+            command(HOME, vec![worker], UnitOrder::Harvest { target }),
+            PlayerCommand {
+                queue: true,
+                ..command(HOME, vec![worker], UnitOrder::Move { target: at(30, 30) })
+            },
+        ],
+    );
+    let listed = |world: &SimWorld| -> Vec<(u8, OrderPathKind, [f32; 2])> {
+        view_of(world, HOME)
+            .order_paths
+            .iter()
+            .filter(|path| path.entity == worker)
+            .map(|path| (path.index, path.kind, path.point))
+            .collect()
+    };
+    let point = [30.0, 30.0];
+    let mut carried = false;
+    for _ in 0..2_000 {
+        let paths = listed(&world);
+        assert_eq!(paths.len(), 2, "tick {}: {paths:?}", world.current_tick);
+        assert_eq!(paths[0].0, 0);
+        assert_eq!(paths[1], (1, OrderPathKind::Move, point));
+        step(&mut world, Vec::new());
+        assert_eq!(world.diagnostics(), []);
+        let carrying = world.entities[&worker].cargo.is_some();
+        if carried && !carrying {
+            assert_eq!(listed(&world), [(0, OrderPathKind::Move, point)]);
+            return Ok(());
+        }
+        carried = carrying;
+    }
+    Err("the worker never delivered".into())
+}

@@ -208,11 +208,12 @@ use std::collections::BTreeMap;
 /// and each weapon's `NoDeceleration`, `WeaponSpec::stops_without_deceleration` (a `bool`), after
 /// `allowed_movement` (plan `2026-12-03-slowing-and-no-deceleration` D-1, D-4, §5). The number is
 /// provisional, the next free at merge (71 is the creep field's, on `main`).
-/// Schema 74 adds the map's convex bevels, a section `convex-bevels` (the count of bevelled cells,
-/// then each one's cell index and corner bits), after the diagonal cuts, and caps the clearance
-/// field beside them (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3, A3.4, A3.5). The
-/// number is the next free at merge (73 is held by the creep plan's WP6).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 74;
+/// Schema 73 adds each entity's creep generation switch, `Entity::generating_creep` (a `bool`),
+/// after `timed_life`; the creep phase tag 3, `CreepPhase::Delay` (a source waiting out its
+/// rule's delay, its accumulator counting towards the delay); and the `UnitOrder` tag 24,
+/// `SetCreepGeneration`, and its `bool` (plan `2026-12-02-creep` WP6). The number is provisional,
+/// the next free at merge (72 is the slowing plan's, on `main`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 73;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
@@ -235,21 +236,6 @@ fn encode_diagonal_cuts(world: &SimWorld, encoder: &mut Encoder) {
         cut.dir.1.encode(encoder);
         cut.lb.encode(encoder);
         cut.t_hi.encode(encoder);
-    }
-}
-
-/// Encodes the map's convex bevels (`sim_map::diagonal`, plan
-/// `2026-12-02-diagonal-cliff-walkability` Amendment 3, A3.5), as the pathfinder holds them in
-/// row-major order: the count of bevelled cells, then each cell's row-major index and its
-/// `BevelCorners` bits. The bevels are a pure function of the hashed cells; encoding them makes
-/// the clip a hashed fact, so a replay recorded under the whole-cell corner fails at its first
-/// checkpoint.
-fn encode_convex_bevels(world: &SimWorld, encoder: &mut Encoder) {
-    let bevels = world.pathfinder.convex_bevels();
-    encoder.length(bevels.len());
-    for &((x, y), corners) in bevels {
-        (y * world.map.width() + x).encode(encoder);
-        corners.bits().encode(encoder);
     }
 }
 
@@ -329,8 +315,6 @@ pub fn compute_simulation_checksum(world: &SimWorld) -> u64 {
     world.map.watchtowers().encode(&mut encoder);
     "diagonal-cuts".encode(&mut encoder);
     encode_diagonal_cuts(world, &mut encoder);
-    "convex-bevels".encode(&mut encoder);
-    encode_convex_bevels(world, &mut encoder);
 
     "vision".encode(&mut encoder);
     encoder.length(world.vision_maps.as_slice().len());

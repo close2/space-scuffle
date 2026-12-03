@@ -409,6 +409,8 @@ fn m3_each_bad_value_names_the_file_and_the_field() {
             "unpathable_color",
         ),
         ("edge_mix: 0.6", "edge_mix: 1.6", "edge_mix"),
+        // Creep plan §5: the creep tint is a colour and a share.
+        ("creep_mix: 0.7", "creep_mix: 1.7", "creep_mix"),
         // M-3′ (Amendment 1): a remembered structure's opacity is a share.
         (
             "remembered_alpha: 1.0",

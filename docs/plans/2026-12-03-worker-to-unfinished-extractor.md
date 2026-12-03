@@ -162,7 +162,7 @@ No new state: the wait is derived each tick from the order and the extractor.
   stands with its remaining queue.
 - **Another player's order** replaces the `Harvest` order as for any task order; nothing re-issues the gather
   afterwards (S9 **verify**; the alternative, a preempting gather on completion, would override a player's command).
-- **A queued order behind the wait** runs only when the `Harvest` ends, as today for any harvest.
+- **A queued order behind the wait** runs only when the `Harvest` ends, as today for any harvest. **Correction (2026-12-03):** a `Harvest` ends at the worker's next delivery when an order is queued behind it, so such an order runs after one trip (B-284, plan [`2026-12-03-harvest-yields-to-queued-orders`](2026-12-03-harvest-yields-to-queued-orders.md) D-5).
 
 ### D-4. Collision: no contact change (SuppressCollision)
 
