@@ -467,6 +467,57 @@ fn right_click_on_terrain_moves_the_unit_there_and_marks_the_spot() {
     );
 }
 
+/// Plan `2026-12-03-harvest-yields-to-queued-orders` P-15 (D-7): two right presses at different
+/// ground points within one rendered frame issue two orders, each at its own point. With Shift
+/// held they are queued in press order; without it the second replaces the first, as two
+/// presses in separate frames would.
+#[test]
+fn two_right_presses_in_one_frame_issue_two_orders() {
+    for shift in [true, false] {
+        let mut harness = Harness::battle();
+        let unit = harness.local_army()[0];
+        harness.select(unit);
+        let origin = harness.simulated_position(unit);
+        let points = [
+            harness.open_ground(origin, 6.0),
+            harness.open_ground(origin, 10.0),
+        ];
+        assert!(points[0].distance(points[1]) > 1.0, "two distinct points");
+        let pixels = points.map(|point| harness.ground_on_screen(point));
+        if shift {
+            harness.with_key_held(KeyCode::ShiftLeft, |harness| {
+                harness.right_clicks_in_one_frame(&pixels);
+            });
+        } else {
+            harness.right_clicks_in_one_frame(&pixels);
+        }
+        assert_eq!(
+            harness.pending_orders(),
+            2,
+            "shift {shift}: one order per press"
+        );
+
+        harness.resume();
+        harness.step(1);
+        let targets: Vec<Vec2> = harness.world().entities[&unit]
+            .order_queue
+            .iter()
+            .filter_map(|order| match order {
+                UnitOrder::Move { target } => Some(Vec2::from_array(target.to_f32_array())),
+                _ => None,
+            })
+            .collect();
+        let expected: &[Vec2] = if shift { &points } else { &points[1..] };
+        assert_eq!(targets.len(), expected.len(), "shift {shift}: {targets:?}");
+        for (target, point) in targets.iter().zip(expected) {
+            assert!(
+                target.distance(*point) < 0.5,
+                "shift {shift}: {target} must sit on {point}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_order_marker_hides_itself() {
     let mut harness = Harness::battle();

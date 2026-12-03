@@ -794,7 +794,10 @@ impl SimWorld {
         });
     }
 
-    /// Replaces the front task order of `id` with `order`, starting it from a clean leg.
+    /// Replaces the front task order of `id` with `order`, starting it from a clean leg. The
+    /// orders queued behind it are kept, and still wait for the replacement to end (plan
+    /// `2026-12-03-harvest-yields-to-queued-orders` D-1: a harvest moving on to another node
+    /// yields only at that trip's delivery).
     pub(crate) fn replace_task_order(&mut self, id: EntityId, order: UnitOrder) {
         if let Some(actor) = self.entities.get_mut(&id) {
             // Task orders only: a route order inserted here would bypass the ordinal count of
