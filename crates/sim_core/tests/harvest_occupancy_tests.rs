@@ -601,3 +601,67 @@ fn moving_on_respects_the_acquire_radius() -> TestResult {
     assert!(waited, "the workers waited in line instead");
     Ok(())
 }
+
+/// Where a worker whose geyser runs dry goes next, with a second geyser within its acquire radius
+/// of the hall's edge (where it stands once it has delivered) under `ME`'s extractor, completed or still under construction as `completed` says. The harvester
+/// acquires gas on this scratch catalog, so only the extractor's state can refuse the second
+/// geyser.
+fn next_after_a_dry_geyser(completed: bool) -> Result<Option<UnitOrder>, Box<dyn Error>> {
+    let gas = harvest_of(&flat_world(Vec::new())?, ResourceKind::Gas)?;
+    let mut world = flat_world(vec![
+        node(ResourceKind::Gas, (11, 4), u32::from(gas.amount)),
+        node(ResourceKind::Gas, (11, 10), 5_000),
+    ])?;
+    let worker = kinds(&world)?.worker;
+    if let Some(spec) = world.catalog.get_mut(worker)?.capabilities.harvester.as_mut() {
+        spec.acquires.insert(ResourceKind::Gas);
+    }
+    let extractor = kinds(&world)?.extractor;
+    world.spawn_structure(extractor, ME, 10, 3)?;
+    let second = world.spawn_structure(extractor, ME, 10, 9)?;
+    if !completed {
+        let site = world.entities.get_mut(&second).ok_or("the second extractor")?;
+        site.is_completed = false;
+        site.construction = Some(sim_core::production::construction::Construction {
+            remaining_ticks: 10_000,
+            total_ticks: 10_000,
+            hp_per_tick: SimScalar::ONE,
+            final_hp_residue: SimScalar::ZERO,
+            paid_minerals: 0,
+            paid_gas: 0,
+            last_worked_tick: None,
+        });
+    }
+    let crew = workers(&mut world, ME, centre((14, 4)), 1)?;
+    harvest(&mut world, crew.clone(), ResourceNodeId(0));
+    for _ in 0..1_500 {
+        step(&mut world, Vec::new());
+        if world.map.resources()[0].remaining == 0 && world.entities[&crew[0]].cargo.is_none() {
+            break;
+        }
+    }
+    assert_eq!(world.map.resources()[0].remaining, 0, "the first geyser ran dry");
+    step(&mut world, Vec::new());
+    Ok(world.entities[&crew[0]].order_queue.front().cloned())
+}
+
+/// Plan `2026-12-03-worker-to-unfinished-extractor` P-10 (D-1): `next_node` never chooses a
+/// geyser under an extractor still under construction, though a worker may be sent to wait at
+/// one; the same geyser under a completed extractor is chosen.
+#[test]
+fn a_dry_geyser_never_sends_its_worker_to_an_unfinished_extractor() -> TestResult {
+    assert_eq!(
+        next_after_a_dry_geyser(true)?,
+        Some(UnitOrder::Harvest {
+            target: ResourceNodeId(1)
+        })
+    );
+    assert!(
+        !matches!(
+            next_after_a_dry_geyser(false)?,
+            Some(UnitOrder::Harvest { .. })
+        ),
+        "an unfinished extractor is not a node to move to"
+    );
+    Ok(())
+}

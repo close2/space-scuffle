@@ -815,6 +815,10 @@ impl SimWorld {
         economy.supply_provided_total = total;
         economy.supply_max = total.min(STANDARD_SUPPLY_CAP);
         self.player_resources[slot] = economy;
+        // A waiter stepped after this builder must not gather before one stepped before it:
+        // the structure stays a pending site to the end of the task phase (plan
+        // `2026-12-03-worker-to-unfinished-extractor` D-2).
+        self.economy.completed_this_phase.push(foundation);
         if let Some(entity) = self.entities.get_mut(&foundation) {
             entity.construction = None;
             entity.is_completed = true;
