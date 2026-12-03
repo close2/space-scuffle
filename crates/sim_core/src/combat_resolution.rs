@@ -62,9 +62,9 @@
 use crate::catalog::UnitCatalog;
 use crate::catalog::{SplashSpec, UnitArchetype, WeaponSpec};
 use crate::combat::{
-    charge_random_delay, fires_without_attack_order, mitigate_weapon_strike, raw_strike_damage,
-    shares_combat_plane, splash_raw_damage, step_resolved_weapon, within_band, Mandate,
-    ResolvedWeapon, TrackingAim, WeaponTarget,
+    charge_random_delay, fires_without_attack_order, mitigate_weapon_strike, motion_allows_swing,
+    raw_strike_damage, shares_combat_plane, splash_raw_damage, step_resolved_weapon, within_band,
+    Mandate, ResolvedWeapon, TrackingAim, WeaponTarget,
 };
 use crate::entity::{
     ActiveProjectile, Entity, PendingLine, PendingLineView, PendingStrikes, WeaponPhase,
@@ -637,7 +637,7 @@ impl SimWorld {
     /// Runs in [`Self::step_into`] after the vision update and before acquisition (plan
     /// `2026-11-25-wind-up-and-hold-facing` D-1, B-207): the dead were reaped at the end of the
     /// last tick and this tick's vision is known, so acquisition, movement (which would hold the
-    /// unit for its swing, `wind_up_holds`) and the weapon phase all read the swing as
+    /// unit for its swing, `wind_up_motion`) and the weapon phase all read the swing as
     /// ended, and the unit may start its next swing this tick. `StarCraft` II 5.0.14 cancels an
     /// attack whose target dies before the damage point. A target lost during this tick's
     /// movement is still the weapon phase's to judge. Only units whose weapon the weapon phase
@@ -1092,6 +1092,7 @@ impl SimWorld {
             spec,
             max_range,
             period_ticks: resolve_attack_period(spec.period_ticks, delta, attack_rate),
+            motion_allows_swing: motion_allows_swing(entity, arch, spec),
         })
     }
 

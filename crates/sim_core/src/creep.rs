@@ -40,6 +40,7 @@
 //! - Retired order and patch buffers return to a pool, so a world in steady state allocates
 //!   nothing here.
 
+mod effects;
 mod order;
 mod phase;
 
