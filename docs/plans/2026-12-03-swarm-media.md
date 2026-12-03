@@ -804,3 +804,42 @@ WP0 may run while another plan builds; WP1 to WP4 and WP-TM are sequential.
 - **Mixed roster in the client.** The Swarm atlases are keyed while every other atlas is opaque until WP-M4; stop
   rule 7 covers a wrong draw.
 - **Prompt length.** The longest composed prompt is 1160 of 1200 characters; a wording fix in review must stay inside.
+
+---
+
+## As built
+
+### WP0 (2026-12-03, branch `swarm-media`)
+
+- `assets/catalog/units.ron` and `structures.ron`: the 29 rows' `veo_prompts` carry the §5.4 look text for exactly
+  the states they publish (the 12 units' short texts replaced; `amber_pollen_dome`'s unpublished Attack text dropped;
+  `nectar_worker` gains Cast). No other field changed.
+- `assets/catalog/media_style.ron`: §5.3's `actions.overrides` for all 29 rows, `negative_overrides` for the 17
+  structures and the 4 air units, `framing.overrides` (letterbox, feather 30 ‰) for the 12 units and `loops.overrides`
+  for the 12 units, each section with a comment citing this plan. The texts were filled from §5.3's templates by
+  script, and every composed length equals §5.4's figure.
+- `validate-prompts` on the 29 rows: "Prompts valid for 68 clip(s) to generate." `generate-veo --dry-run` on the 29
+  rows: `~/scratch/swarm-media/dry-run.txt`, budget line **"$128.45 spent of $230.00, $101.55 remaining."**
+- `crates/asset_baker/tests/fixtures/unit_prompts_golden.txt`: exactly the 34 lines of the 12 units change.
+- `crates/asset_baker/tests/prompt_tests.rs`: `actions_every_structure_uses_the_building_dome_texts` asserted that
+  every structure uses the kind's texts, which D-6 deliberately changes; it is now
+  `actions_every_structure_uses_the_building_dome_texts_or_its_own_override` (a structure's override, when present,
+  is its text and its source; the kind's negative terms and the no-breathing/scanning check still hold for all).
+- `crates/client/tests/runtime_media_tests.rs`: new `every_required_identity_is_presentable` (no equivalent existed):
+  every identity of `assets/media/required_set.ron`, read through `asset_baker::provenance::RequiredSet`, is
+  presentable and `require`s every action the catalog publishes for it.
+
+### WP1 (2026-12-03): stopped at the seeds
+
+Evidence: [`docs/evidence/veo/2026-12-03-batch-swarm-a.md`](../evidence/veo/2026-12-03-batch-swarm-a.md).
+
+- Three seed Idles (`ancient_tree_dome` seeds 1 and 2, `nectar_worker` seed 1), **$1.20; the ledger: $129.65 of
+  $230.00.** All three were rejected: Veo drew a dark dusky mauve backdrop with a gradient and a floor, 0.19 to 0.32
+  OKLab from `#FF00AA`, against matte v2's R-1 tolerance of 0.08. These were the first Veo clips requested on the
+  key backdrop.
+- The defect lies in the shared `style` sentence, not in this plan's texts, so the work stopped under stop rule 1
+  (charter §1.2) and went to the orchestrator; the fix belongs to the matte plan (its K-1, S-3). Nothing was
+  installed, baked, pinned or added to `required_set.ron`, and the GPU capture of §11 was not taken (no keyed atlas
+  exists).
+- Left of the row caps: `ancient_tree_dome` 8 generations ($3.20), `nectar_worker` 9 ($3.60), `amber_pollen_dome`
+  10 ($4.00).
