@@ -43,6 +43,11 @@ pub const FOG_OF_WAR_FORMAT: u32 = 1;
 /// change of sight well after the units that caused it moved on (D-7).
 pub const MAX_FADE_SECONDS: f32 = 2.0;
 
+/// The widest border `edge_width` may ask for, in cells: the shader's four reads, each blending
+/// over one cell, are spread over at most this width, past which a sight radius of a few cells
+/// would be blurred away.
+pub const MAX_EDGE_WIDTH: f32 = 3.0;
+
 /// The level of a visible cell: the ground as lit.
 pub const VISIBLE_LEVEL: u8 = u8::MAX;
 
@@ -155,7 +160,10 @@ pub struct FogOfWarLook {
     pub haze_scale: f32,
     /// World units per second the haze drifts.
     pub haze_speed: f32,
-    /// Cells over which the border between two states blends, in `(0, 1]` (D-3).
+    /// Cells over which the border between two states blends, in `(0, MAX_EDGE_WIDTH]` (D-3).
+    /// Up to one cell the field is read once, its bilinear blend remapped by a smoothstep; above
+    /// it the shader averages four such reads spread over the width, so the stair the cell grid
+    /// of the viewer's sight draws is smoothed too (plan WP4).
     pub edge_width: f32,
     /// Seconds of the presentation clock a cell takes to fade across the whole range, from the
     /// unexplored black to full sight (D-7); a smaller change of state takes its share of it.
@@ -225,8 +233,11 @@ impl FogOfWarLook {
         if !file.haze_speed.is_finite() || file.haze_speed < 0.0 {
             return Err(("haze_speed", "must be finite and not negative"));
         }
-        if !file.edge_width.is_finite() || file.edge_width <= 0.0 || file.edge_width > 1.0 {
-            return Err(("edge_width", "must be finite and in (0, 1]"));
+        if !file.edge_width.is_finite()
+            || file.edge_width <= 0.0
+            || file.edge_width > MAX_EDGE_WIDTH
+        {
+            return Err(("edge_width", "must be finite and in (0, 3] cells"));
         }
         if !file.fade_seconds.is_finite() || !(0.0..=MAX_FADE_SECONDS).contains(&file.fade_seconds)
         {
@@ -419,7 +430,7 @@ mod tests {
             ("haze_scale: 7.0", "haze_scale: inf", "haze_scale"),
             ("haze_speed: 0.12", "haze_speed: -0.12", "haze_speed"),
             ("edge_width: 0.75", "edge_width: 0.0", "edge_width"),
-            ("edge_width: 0.75", "edge_width: 1.25", "edge_width"),
+            ("edge_width: 0.75", "edge_width: 3.25", "edge_width"),
             ("fade_seconds: 0.25", "fade_seconds: -0.1", "fade_seconds"),
             ("fade_seconds: 0.25", "fade_seconds: NaN", "fade_seconds"),
             ("fade_seconds: 0.25", "fade_seconds: 2.5", "fade_seconds"),
@@ -428,6 +439,18 @@ mod tests {
             let text = GOOD.replacen(from, to, 1);
             assert_ne!(text, GOOD, "the case {from} -> {to} edits the file");
             assert_eq!(field_of(&text), field, "{from} -> {to}");
+        }
+    }
+
+    /// A border wider than one cell (the four-read blend of plan WP4) is accepted up to
+    /// [`MAX_EDGE_WIDTH`] and reaches the shader as authored.
+    #[test]
+    fn a_border_wider_than_a_cell_is_accepted_up_to_the_limit() {
+        for width in ["1.5", "2.0", "3.0"] {
+            let text = GOOD.replacen("edge_width: 0.75", &format!("edge_width: {width}"), 1);
+            let look = parse(&text).expect("a border up to three cells wide loads");
+            assert!((look.edge_width - width.parse::<f32>().expect("a number")).abs() < 1e-6);
+            assert!((look.params().shape.z - look.edge_width).abs() < 1e-6);
         }
     }
 

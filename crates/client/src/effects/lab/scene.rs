@@ -279,16 +279,23 @@ pub fn draw_overlay(gizmos: &mut Gizmos<'_, '_>, subject: &LabSubject, radii: [f
     }
 }
 
-/// Opacity of the black fog veil: the ground behind it keeps a quarter of its colour, as the
-/// battle terrain's fog factor (`terrain.wgsl`, `mix(0.25, 1.0, visible)`) leaves it.
+/// Opacity of the black fog veil: the ground behind it keeps a quarter of its colour. This is
+/// the lab's own stand-in for the battle's fog, which the lab does not draw: the battle shades
+/// fogged ground in `fog_of_war.wgsl` (imported by `terrain.wgsl`, under
+/// `OVERLAY_FLAG_FOG_OF_WAR`) to the `fogged` level of `assets/catalog/fog_of_war.ron`,
+/// desaturated, under a faint drifting haze and with borders blended over a cell (plan
+/// `2026-12-02-fog-of-war-presentation`). The veil keeps only what the lab's fog take needs:
+/// fogged ground clearly darker than seen ground, so a line running out of the fog shows where
+/// sight begins.
 const FOG_VEIL_OPACITY: f32 = 0.75;
 /// Height of the fog veil over the ground: above the ground's depth, far below any effect.
 const FOG_VEIL_HEIGHT: f32 = 0.002;
 
 /// Spawns the fog veil over the ground below world x `below_x`: an unlit black plane whose
-/// blend leaves the ground a quarter of its colour with a hard edge, the battle terrain's fog
-/// over cells the viewer does not see. It is blended and writes no depth prepass, so decals
-/// still project onto the ground beneath it.
+/// blend leaves the ground a quarter of its colour with a hard edge, standing in for the
+/// battle's fog over cells the viewer does not see (see [`FOG_VEIL_OPACITY`] for how the battle
+/// draws it). It is blended and writes no depth prepass, so decals still project onto the
+/// ground beneath it.
 pub fn spawn_fog_veil(
     commands: &mut Commands<'_, '_>,
     meshes: &mut Assets<Mesh>,

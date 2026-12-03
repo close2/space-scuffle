@@ -8,8 +8,12 @@
 //! its shimmer, a colourless distortion the effect system holds where it stands,
 //! [`crate::effects::stance`]; plan `2026-11-09-effect-visualization` WP8, Q0076), and an
 //! enemy that was being inspected
-//! stops being inspected once it is no longer [`Presence::Shown`]. Enemies are hidden and not
-//! shrouded, and an enemy structure disappears with sight (decision D-10).
+//! stops being inspected once it is no longer [`Presence::Shown`]. An enemy's own bubble is
+//! hidden, not shrouded, and an enemy structure's bubble is hidden with sight like any other.
+//! What the viewer remembers of a structure is drawn instead, as a still image of it as last
+//! seen, by the snapshot pool ([`crate::battle_hud::attack_snapshots`],
+//! `PlayerView::remembered_structures`, B-252), and is never picked. The ground itself is
+//! shaded by the fog of war ([`crate::fog_of_war`], plan `2026-12-02-fog-of-war-presentation`).
 //!
 //! # How it fits
 //! Both run in `PreparePresentation`, after scene sync, so a bubble spawned this frame is hidden

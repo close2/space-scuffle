@@ -9,7 +9,8 @@
 //! 1. reads the spec ([`FrameBudgetSpec`], `crates/client_diagnostics/data/frame_budget.ron`);
 //! 2. builds the measurement's assets root under `--work-dir` ([`fixture`]);
 //! 3. points `SPACE_SCUFFLE_ASSETS` at that root and builds the production client with
-//!    `client::build_graphical_app(ClientMode::LiveBattle, ..)` on the chosen scenario, with
+//!    `client::build_graphical_app(ClientMode::LiveBattle, ..)` on the chosen scenario (or
+//!    `ClientMode::Skirmish`, the `Player` profile, for a `--fog-of-war` arm, [`FogOfWarRun`]), with
 //!    `PresentMode::AutoNoVsync` so the frame interval reflects work, not the display, at the
 //!    `--resolution` asked for (default 1280×720), and with Bevy's `RenderDiagnosticsPlugin`
 //!    when `--render-diagnostics` asks for per-pass GPU timings (attribution runs only);
@@ -50,7 +51,7 @@ pub mod series;
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
 use clap::Parser;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -78,6 +79,57 @@ impl DecalSource {
             Self::Gpu => client::effects::render::EffectDecalSource::Gpu,
             Self::Cpu => client::effects::render::EffectDecalSource::Cpu,
         }
+    }
+}
+
+/// `--fog-of-war`: a run presented to the local player under the client's `Player` profile, with the
+/// fog of war drawn on the ground or with its ground term switched off (plan
+/// `2026-12-02-fog-of-war-presentation` WP4).
+///
+/// Without the option the tool runs the sandbox (`ClientMode::LiveBattle`), which has no fog of
+/// war, as every figure of record before WP4 did. Both arms of this option run the same
+/// `Player` battle (the HUD, the minimap, the hidden enemies, the fog field and its uploads),
+/// so the GPU time between them is the cost of the ground's fog term.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, Serialize, Deserialize)]
+pub enum FogOfWarRun {
+    /// The `Player` profile as shipped: the terrain shades every ground pixel by its cell's
+    /// fog level (`OVERLAY_FLAG_FOG_OF_WAR`).
+    On,
+    /// The `Player` profile with `OVERLAY_FLAG_FOG_OF_WAR` cleared on the terrain, as the fog's
+    /// GPU test draws its `nofog` frame: the ground is drawn as the sandbox draws it.
+    Off,
+}
+
+impl FogOfWarRun {
+    /// The client mode a run of this arm boots into: always the `Player` profile's.
+    #[must_use]
+    pub const fn client_mode(self) -> client::ClientMode {
+        match self {
+            Self::On | Self::Off => client::ClientMode::Skirmish,
+        }
+    }
+}
+
+/// The client mode of a run: the sandbox without `--fog-of-war`, the `Player` profile with it.
+#[must_use]
+pub const fn client_mode(fog_of_war: Option<FogOfWarRun>) -> client::ClientMode {
+    match fog_of_war {
+        Some(run) => run.client_mode(),
+        None => client::ClientMode::LiveBattle,
+    }
+}
+
+/// Clears `OVERLAY_FLAG_FOG_OF_WAR` from the terrain's parameters whenever the battle's terrain
+/// set it, for the `--fog-of-war off` arm.
+///
+/// It reads the flag without marking the parameters changed and writes only when the flag is
+/// set, so the terrain's material is updated once per spawned terrain, not on every frame.
+pub fn clear_fog_of_war_flag(params: Option<ResMut<'_, client::terrain::TerrainParamsState>>) {
+    let Some(mut params) = params else {
+        return;
+    };
+    if params.overlay_flags & client::terrain::OVERLAY_FLAG_FOG_OF_WAR != 0 {
+        params.overlay_flags &= !client::terrain::OVERLAY_FLAG_FOG_OF_WAR;
     }
 }
 
@@ -176,6 +228,12 @@ pub struct FrameBudgetOptions {
     /// ([`crate::hdr_bloom`]).
     #[arg(long)]
     pub hdr_bloom: bool,
+    /// Plan `2026-12-02-fog-of-war-presentation` WP4: run the battle presented to the local player
+    /// under the `Player` profile, with the fog of war on the ground (`on`) or its ground term
+    /// switched off (`off`), to measure the fog's GPU time with `--render-diagnostics`. Omitted,
+    /// the tool runs the sandbox as before.
+    #[arg(long, value_enum)]
+    pub fog_of_war: Option<FogOfWarRun>,
 }
 
 /// Smallest window side `--resolution` accepts, in physical pixels.
@@ -513,7 +571,7 @@ pub fn run(options: &FrameBudgetOptions) -> Result<report::FrameBudgetReport, Fr
     // (`client::ResolvedAssetsRoot::resolve`). The process is still single-threaded here.
     std::env::set_var(ASSETS_VARIABLE, &root);
     let mut app = client::build_graphical_app(
-        client::ClientMode::LiveBattle,
+        client_mode(options.fog_of_war),
         None,
         &fixture::scenario_path(&scenario.name),
     )?;
@@ -587,6 +645,7 @@ pub fn run(options: &FrameBudgetOptions) -> Result<report::FrameBudgetReport, Fr
             variant: report::RunVariant {
                 hdr_bloom: options.hdr_bloom,
                 effect_stress,
+                fog_of_war: options.fog_of_war,
             },
         },
         recorded.samples,
@@ -604,6 +663,9 @@ fn add_variant(
 ) -> Option<effect_stress::StressHandle> {
     if options.hdr_bloom {
         app.add_plugins(crate::hdr_bloom::HdrBloomPlugin);
+    }
+    if options.fog_of_war == Some(FogOfWarRun::Off) {
+        app.add_systems(Update, clear_fog_of_war_flag);
     }
     if let Some(step) = options.frame_step_ms {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -863,6 +925,105 @@ mod tests {
             base.iter().copied().chain(["--decal-source", "fpga"])
         )
         .is_err());
+        Ok(())
+    }
+
+    /// The common arguments of a parsed command line.
+    const BASE_ARGUMENTS: [&str; 9] = [
+        "frame_budget",
+        "--display-path",
+        "kwin-virtual",
+        "--work-dir",
+        "/tmp/work",
+        "--scenario",
+        "400",
+        "--out",
+        "/tmp/out.ron",
+    ];
+
+    /// Without `--fog-of-war` the tool runs the sandbox, as every figure of record before it
+    /// did; either arm runs the `Player` profile (plan `2026-12-02-fog-of-war-presentation`
+    /// WP4).
+    #[test]
+    fn the_fog_of_war_arms_run_the_player_profile_and_none_the_sandbox() -> Result<(), clap::Error>
+    {
+        let plain = FrameBudgetOptions::try_parse_from(BASE_ARGUMENTS)?;
+        assert_eq!(plain.fog_of_war, None);
+        assert_eq!(
+            client_mode(plain.fog_of_war),
+            client::ClientMode::LiveBattle
+        );
+        for (name, arm) in [("on", FogOfWarRun::On), ("off", FogOfWarRun::Off)] {
+            let options = FrameBudgetOptions::try_parse_from(
+                BASE_ARGUMENTS.iter().copied().chain(["--fog-of-war", name]),
+            )?;
+            assert_eq!(options.fog_of_war, Some(arm));
+            assert_eq!(
+                client_mode(options.fog_of_war),
+                client::ClientMode::Skirmish
+            );
+        }
+        assert!(FrameBudgetOptions::try_parse_from(
+            BASE_ARGUMENTS
+                .iter()
+                .copied()
+                .chain(["--fog-of-war", "dense"])
+        )
+        .is_err());
+        Ok(())
+    }
+
+    /// The `off` arm clears the fog-of-war flag the battle's terrain set, keeps every other
+    /// flag, and leaves the parameters unchanged (no material update) once it is clear.
+    #[test]
+    fn the_off_arm_clears_only_the_fog_of_war_flag_and_only_once() {
+        use client::terrain::{TerrainParams, TerrainParamsState, OVERLAY_FLAG_FOG_OF_WAR};
+        let other = 1_u32;
+        let params = TerrainParams {
+            map_size: Vec2::new(128.0, 128.0),
+            brush_center: Vec2::ZERO,
+            brush_radius: 2.0,
+            brush_shape: 0,
+            overlay_flags: other | OVERLAY_FLAG_FOG_OF_WAR,
+            ground_tiles_per_unit: 1.0,
+            cliff_tiles_per_unit: 1.0,
+            hex_contrast: 1.0,
+            regular_tiling_mask: 0,
+            pad: 0,
+            guardrail_emissive: Vec4::ZERO,
+        };
+        let mut app = App::new();
+        app.add_systems(Update, clear_fog_of_war_flag);
+        // No terrain yet: nothing to clear, nothing fails.
+        app.update();
+        app.insert_resource(TerrainParamsState(params));
+        app.update();
+        let state = app.world().resource_ref::<TerrainParamsState>();
+        assert_eq!(state.overlay_flags, other);
+        let cleared = state.last_changed();
+        app.update();
+        let state = app.world().resource_ref::<TerrainParamsState>();
+        assert_eq!(state.overlay_flags, other);
+        assert_eq!(
+            state.last_changed(),
+            cleared,
+            "a clear flag is not written again"
+        );
+    }
+
+    /// A report written before `--fog-of-war` existed reads as a sandbox run, and the summary
+    /// names each run's profile.
+    #[test]
+    fn the_run_variant_names_its_profile_and_defaults_to_the_sandbox() -> Result<(), ron::Error> {
+        let old: report::RunVariant = ron::from_str("(hdr_bloom: false, effect_stress: None)")?;
+        assert_eq!(old.fog_of_war, None);
+        let on = report::RunVariant {
+            fog_of_war: Some(FogOfWarRun::On),
+            ..report::RunVariant::default()
+        };
+        let text = ron::to_string(&on)?;
+        let back: report::RunVariant = ron::from_str(&text)?;
+        assert_eq!(back, on);
         Ok(())
     }
 }
