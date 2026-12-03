@@ -523,6 +523,16 @@ pub struct WeaponSpec {
     /// `Moving` (plan `2026-11-23-turret-wind-up` D-2, D-6). Independent of the mount.
     #[serde(default)]
     pub allowed_movement: AllowedMovement,
+    /// Whether the weapon stops its unit without deceleration when the unit attacks with it:
+    /// `StarCraft` II's `LegacyOptions NoDeceleration`, `false` by default (the unit then
+    /// decelerates at its archetype's `deceleration`). Set in 5.0.14 on the SCV's, Probe's and
+    /// Drone's weapons (`voidmulti` WeaponData:103, :195, :218), the Mutalisk's (`liberty`
+    /// WeaponData:400) and the Baneling's (`liberty` WeaponData:473). Read by the movement phase
+    /// when a unit stops to attack inside its weapon's band and while its wind-up runs, and by the
+    /// fire gate of [`AllowedMovement::Stopped`] (plan `2026-12-03-slowing-and-no-deceleration`
+    /// D-3 to D-6). Independent of the mount and of [`Self::allowed_movement`].
+    #[serde(default)]
+    pub stops_without_deceleration: bool,
     /// Whether the weapon fires when its unit is in no attack order: the inverse of `StarCraft`
     /// II's `Options OnlyFireWhileInAttackOrder`, which every weapon sets by default (`core`
     /// WeaponData:20), so `false` is the engine default. Such a weapon works against the target
@@ -1360,6 +1370,7 @@ mod tests {
             turret_turn_rate: SimAngle::ZERO,
             turret_idle: TurretIdle::Hold,
             allowed_movement: AllowedMovement::default(),
+            stops_without_deceleration: false,
             fires_outside_attack_order: false,
             fires_at_other_targets: false,
             locks_turret_while_firing: false,

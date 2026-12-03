@@ -118,6 +118,9 @@
                 // 5.0.14 FusionCutter: AllowedMovement Slowing (voidmulti WeaponData:104); plan
                 // 2026-11-23-turret-wind-up D-7.
                 allowed_movement: Slowing,
+                // 5.0.14 FusionCutter: LegacyOptions NoDeceleration 1 (voidmulti WeaponData:103);
+                // plan 2026-12-03-slowing-and-no-deceleration D-7.
+                stops_without_deceleration: true,
                 base_damage: 5.0,
                 attribute_bonuses: [],
                 attacks_count: 1,
@@ -1757,6 +1760,9 @@
                 // 5.0.14 ParticleBeam: AllowedMovement Slowing (voidmulti WeaponData:196); plan
                 // 2026-11-23-turret-wind-up D-7.
                 allowed_movement: Slowing,
+                // 5.0.14 ParticleBeam: LegacyOptions NoDeceleration 1 (voidmulti WeaponData:195);
+                // plan 2026-12-03-slowing-and-no-deceleration D-7.
+                stops_without_deceleration: true,
                 base_damage: 5.0,
                 attribute_bonuses: [],
                 attacks_count: 1,
@@ -2789,6 +2795,9 @@
                 has_turret: false,
                 turret_turn_rate_deg_per_tick: 0.0,
                 turret_idle: Hold,
+                // 5.0.14 InterceptorLaunch: AllowedMovement Slowing (liberty WeaponData:608, not
+                // overridden); plan 2026-12-03-slowing-and-no-deceleration D-7.
+                allowed_movement: Slowing,
                 base_damage: 0.0,
                 attribute_bonuses: [],
                 attacks_count: 1,
@@ -2827,6 +2836,9 @@
                 has_turret: false,
                 turret_turn_rate_deg_per_tick: 0.0,
                 turret_idle: Hold,
+                // 5.0.14 InterceptorLaunch: AllowedMovement Slowing (liberty WeaponData:608, not
+                // overridden); plan 2026-12-03-slowing-and-no-deceleration D-7.
+                allowed_movement: Slowing,
                 base_damage: 0.0,
                 attribute_bonuses: [],
                 attacks_count: 1,
@@ -3097,6 +3109,9 @@
                 // 5.0.14 Spines: AllowedMovement Slowing (voidmulti WeaponData:219); plan
                 // 2026-11-23-turret-wind-up D-7.
                 allowed_movement: Slowing,
+                // 5.0.14 Spines: LegacyOptions NoDeceleration 1 (voidmulti WeaponData:218);
+                // plan 2026-12-03-slowing-and-no-deceleration D-7.
+                stops_without_deceleration: true,
                 base_damage: 5.0,
                 attribute_bonuses: [],
                 attacks_count: 1,
@@ -3282,6 +3297,9 @@
                 // 5.0.14 VolatileBurst: AllowedMovement Moving (liberty WeaponData:470); plan
                 // 2026-11-23-turret-wind-up D-7.
                 allowed_movement: Moving,
+                // 5.0.14 VolatileBurst: LegacyOptions NoDeceleration 1 (liberty WeaponData:473, not
+                // overridden in swarm or voidmulti); plan 2026-12-03-slowing-and-no-deceleration D-7.
+                stops_without_deceleration: true,
                 base_damage: 16.0,
                 attribute_bonuses: [(Light, 19.0)],
                 attacks_count: 1,
@@ -3736,6 +3754,9 @@
                 // 5.0.14 GlaiveWurm: AllowedMovement Slowing (liberty WeaponData:406); plan
                 // 2026-11-23-turret-wind-up D-7.
                 allowed_movement: Slowing,
+                // 5.0.14 GlaiveWurm: LegacyOptions NoDeceleration 1 (liberty WeaponData:400);
+                // plan 2026-12-03-slowing-and-no-deceleration D-7.
+                stops_without_deceleration: true,
                 base_damage: 9.0,
                 attribute_bonuses: [],
                 attacks_count: 1,
@@ -3780,6 +3801,9 @@
                 // 5.0.14 GlaiveWurm: AllowedMovement Slowing (liberty WeaponData:406); plan
                 // 2026-11-23-turret-wind-up D-7.
                 allowed_movement: Slowing,
+                // 5.0.14 GlaiveWurm: LegacyOptions NoDeceleration 1 (liberty WeaponData:400);
+                // plan 2026-12-03-slowing-and-no-deceleration D-7.
+                stops_without_deceleration: true,
                 base_damage: 9.0,
                 attribute_bonuses: [],
                 attacks_count: 1,

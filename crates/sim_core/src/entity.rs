@@ -663,6 +663,14 @@ pub struct Entity {
     /// During the tick, the velocity movement intends; afterward, the displacement this unit
     /// actually achieved. A unit pressing against a wall therefore reads as stationary.
     pub velocity: SimVec2,
+    /// The step this unit's own motion took in the latest movement phase, world units per tick:
+    /// its committed proposal's displacement after the terrain settled it, before contact moved
+    /// it. Zero for a unit that stood, was held, or took no part in the phase. Pushes are never in
+    /// it, unlike [`Self::velocity`] (plan `2026-12-03-slowing-and-no-deceleration` D-1).
+    ///
+    /// Written by the movement phase alone; read on the next tick by the unit's own glide, and on
+    /// this tick by the combat phase's fire gate (D-2, D-5, D-6).
+    pub own_velocity: SimVec2,
     /// Hull facing: a binary angle (65 536 units per turn), counter-clockwise from +x in the
     /// world frame. Set at spawn (`SimWorld::spawn_unit_facing`) and afterwards changed only
     /// through [`Self::turn_hull_towards`], so it turns at most the archetype's `turn_rate` on a
@@ -905,6 +913,7 @@ impl Entity {
             position,
             pos_at_tick_start: position,
             velocity: SimVec2::ZERO,
+            own_velocity: SimVec2::ZERO,
             heading: SimAngle::ZERO,
             turret_angle: SimAngle::ZERO,
             hp: archetype.max_hp,

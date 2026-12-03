@@ -214,6 +214,8 @@ fn every_public_entity_field_changes_the_world_checksum() {
             position => point(4, 3),
             pos_at_tick_start => point(3, 4),
             velocity => point(1, 2),
+            // Plan `2026-12-03-slowing-and-no-deceleration` D-1: the unit's own motion.
+            own_velocity => point(2, 1),
             heading => SimAngle::PI,
             turret_angle => SimAngle::PI,
             hp => SimScalar::from_i32(-1),
@@ -722,6 +724,7 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
     original.base_damage = SimScalar::ONE;
     original.attribute_bonuses = AttributeBonuses::NONE;
     original.allowed_movement = sim_types::AllowedMovement::Stopped;
+    original.stops_without_deceleration = false;
     original.fires_outside_attack_order = false;
     original.fires_at_other_targets = false;
     original.locks_turret_while_firing = false;
@@ -795,6 +798,8 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
                 max_range => SimScalar::from_i32(2), firing_arc => SimAngle::PI, has_turret => true,
                 turret_turn_rate => SimAngle::PI,
                 allowed_movement => sim_types::AllowedMovement::Moving, fires_outside_attack_order => true,
+                // Plan `2026-12-03-slowing-and-no-deceleration` D-4: `NoDeceleration`.
+                stops_without_deceleration => true,
                 fires_at_other_targets => true, locks_turret_while_firing => true,
                 turret_tracks_any_enemy => true,
                 base_damage => SimScalar::from_i32(2),
