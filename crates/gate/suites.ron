@@ -99,6 +99,10 @@ SuiteCatalog(
         "client/battle_context_order_tests": (class: Slow, test_threads: Some(2)),
         "client/battle_flipbook_tests": (class: Slow, test_threads: Some(3)),
         "client/battle_fog_tests": (class: Slow, test_threads: Some(2)),
+        // Creep presentation without a GPU (plan 2026-12-02-creep WP8): four harness clients.
+        "client/creep_presentation_tests": (class: Slow, test_threads: Some(2), triggers: [
+            "crates/sim_core/src/creep/**",
+        ]),
         "client/battle_hud_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
         // The minimap's CPU claims (plan 2026-12-01-minimap §6): several tests each boot the
         // production client on the shipped skirmish, so they are capped like the HUD's.
@@ -165,6 +169,14 @@ SuiteCatalog(
         "client/fog_of_war_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
             "crates/client/src/{fog_of_war/**,battle_pipeline/fog.rs,battle_pipeline/fog_field.rs,battle_hud/fog.rs,terrain/**,runtime_battle/scene.rs}",
             "assets/{shaders/fog_of_war.wgsl,shaders/terrain.wgsl,catalog/fog_of_war.ron}",
+        ]),
+        // Creep on the ground and on the minimap (plan 2026-12-02-creep WP8, CR-13): two parents,
+        // each a whole skirmish client in its window child (the shipped map and the second map),
+        // six shots and three minimap readbacks each. One thread, as for the fog of war.
+        "client/creep_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{creep/**,battle_pipeline/creep_coverage.rs,battle_pipeline/fog.rs,battle_hud/fog.rs,fog_of_war/**,terrain/**,minimap/**,runtime_battle/scene.rs}",
+            "assets/{shaders/creep.wgsl,shaders/terrain.wgsl,shaders/fog_of_war.wgsl,shaders/minimap.wgsl,catalog/creep_look.ron,catalog/minimap.ron}",
+            "crates/sim_core/src/creep/**",
         ]),
         // A selected structure's rally (plan 2026-11-23-production-queue WP5): one child, three
         // shots.
@@ -282,7 +294,7 @@ SuiteCatalog(
         // Evidence: ~/scratch/logs/gate/e98eddc8eb7e3146b797d25045433d754cd18e74/package/lanes.tsv
         // and client__sync_allocation_count_tests.log there (estimate_mib 58293, the hang's row).
         "client/sync_allocation_count_tests": (class: Valgrind, exclusive: true, test_threads: Some(1), shard: Some(2), triggers: [
-            "crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,effects/**,battle_hud/attack_snapshots.rs,minimap/**,fog_of_war/**}",
+            "crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,effects/**,battle_hud/attack_snapshots.rs,minimap/**,fog_of_war/**,creep/**}",
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
         ]),
         // Valgrind: counts the effect engine's steady-state allocations (plan
@@ -326,6 +338,20 @@ SuiteCatalog(
                 "client/attack_snapshot_gpu_tests",
                 "client/minimap_tests",
                 "client/minimap_gpu_tests",
+            ],
+        ),
+        (
+            // Creep's look (plan 2026-12-02-creep WP8): the loader's unit tests read the shipped
+            // file, every battle client loads it at startup, and the GPU tests draw it on the
+            // ground; the running live child blends the coverage it times.
+            name: "creep look",
+            paths: ["assets/catalog/creep_look.ron"],
+            targets: [
+                "client/lib",
+                "client/creep_presentation_tests",
+                "client/sync_steady_state_tests",
+                "client/sync_allocation_count_tests",
+                "client/creep_gpu_tests",
             ],
         ),
         (

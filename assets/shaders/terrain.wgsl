@@ -5,9 +5,10 @@
     mesh_view_bindings::{view, globals},
 }
 #import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_field_uv, fog_of_war_shade}
+#import "shaders/creep.wgsl"::{CreepLook, creep_coverage_uv, creep_surface}
 
 // -----------------------------------------------------------------------------
-// Bindings @group(2) @binding(100..112) exactly matching TerrainExtension
+// Bindings @group(2) @binding(100..115) exactly matching TerrainExtension
 // -----------------------------------------------------------------------------
 
 struct TerrainParams {
@@ -37,6 +38,9 @@ struct TerrainParams {
 @group(2) @binding(110) var<uniform> fog_look: FogOfWarLook;
 @group(2) @binding(111) var fog_field: texture_2d<f32>;
 @group(2) @binding(112) var fog_field_sampler: sampler;
+@group(2) @binding(113) var<uniform> creep_look: CreepLook;
+@group(2) @binding(114) var creep_coverage: texture_2d<f32>;
+@group(2) @binding(115) var creep_coverage_sampler: sampler;
 
 // -----------------------------------------------------------------------------
 // Noise & Pseudo-Random Utilities (Jarzynski & Olano 2020)
@@ -294,8 +298,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let cliff_w = smoothstep(0.55, 0.85, 1.0 - abs(n_geo.y));
 
     let blended_albedo = mix(ground_albedo.rgb, cliff.albedo.rgb, cliff_w);
-    let blended_normal = normalize(mix(ground_world_normal, cliff.world_normal, cliff_w));
-    let blended_orm = mix(ground_orm, cliff.orm, cliff_w);
+    var blended_normal = normalize(mix(ground_world_normal, cliff.world_normal, cliff_w));
+    var blended_orm = mix(ground_orm, cliff.orm, cliff_w);
 
     // 6. Macro variation
     var final_albedo = blended_albedo * mix(0.85, 1.15, macro_variation(wp.xz));
@@ -303,6 +307,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // 7. Abyss void fade
     let abyss_depth = smoothstep(-6.0, 0.0, wp.y);
     final_albedo = final_albedo * abyss_depth;
+    var emissive = params.guardrail_emissive.rgb * emissive_mask;
+
+    // 7b. Creep (bit 7): a ground layer composed BEFORE lighting from the per-cell coverage
+    // (plan docs/plans/2026-12-02-creep.md D-11, §4), so the scene's light and shadows fall on it
+    // and the fog of war (bit 6, after lighting) dims remembered creep like the ground under it.
+    // It lies on the ground only: never on cliff faces, and it fades with the abyss.
+    if ((params.overlay_flags & 128u) != 0u) {
+        let coverage = textureSampleLevel(
+            creep_coverage, creep_coverage_sampler, creep_coverage_uv(wp.xz, params.map_size), 0.0,
+        ).r;
+        if (coverage > 0.0) {
+            let creep = creep_surface(wp.xz, coverage, ground_world_normal, globals.time, creep_look);
+            let weight = creep.mask * (1.0 - cliff_w) * abyss_depth;
+            final_albedo = mix(final_albedo, creep.albedo, weight);
+            blended_normal = normalize(mix(blended_normal, creep.normal, weight));
+            blended_orm = vec3<f32>(
+                mix(blended_orm.r, 1.0, weight),
+                mix(blended_orm.g, creep.roughness, weight),
+                mix(blended_orm.b, 0.0, weight),
+            );
+            emissive = emissive + creep.emissive * weight;
+        }
+    }
 
     // 8. PBR material assignment
     pbr.material.base_color = vec4<f32>(final_albedo, 1.0);
@@ -310,7 +337,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.material.metallic = blended_orm.b;
     pbr.diffuse_occlusion = vec3<f32>(blended_orm.r * ao_vertex);
     pbr.N = blended_normal;
-    pbr.material.emissive = vec4<f32>(params.guardrail_emissive.rgb * emissive_mask, 1.0);
+    pbr.material.emissive = vec4<f32>(emissive, 1.0);
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);

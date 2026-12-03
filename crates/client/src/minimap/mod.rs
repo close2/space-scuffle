@@ -173,6 +173,9 @@ pub struct MinimapFrame {
     map_size: UVec2,
     albedo: Option<Handle<Image>>,
     splat: Option<Handle<Image>>,
+    /// The terrain's creep coverage, which the shader tints creep cells by (plan
+    /// `2026-12-02-creep` §5).
+    creep: Option<Handle<Image>>,
     marks: Vec<MinimapMark>,
     subjects: Vec<marks::MarkSubject>,
     marks_generation: u64,
@@ -580,6 +583,9 @@ pub fn prepare_minimap_frame(
             .and_then(|(handle, materials)| materials.get(&handle.0))
             .map(|material| material.extension.albedo.clone());
         frame.splat = fields.as_deref().map(|fields| fields.splat.clone());
+        frame.creep = fields
+            .as_deref()
+            .map(|fields| fields.creep_coverage.clone());
     }
     #[expect(
         clippy::cast_precision_loss,

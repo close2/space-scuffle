@@ -528,6 +528,30 @@ fn hold_spell_image(simulation: &mut sim_core::SimWorld) -> TestResult {
     Err("the storm ended within 400 ticks".into())
 }
 
+/// Gives the start structures' row the creep source a shipped row names, in memory, so both
+/// start bases spread creep through the warm-up and the counted window: a completed structure
+/// that names a source takes its birth mask on the next tick and then claims one cell per period
+/// for thousands of ticks (plan `2026-12-02-creep` D-3, D-4, WP8). No shipped row of the creep
+/// faction has media to present yet. Both running children grow it, so their simulations match.
+fn grow_start_creep(simulation: &mut sim_core::SimWorld) -> TestResult {
+    let source = simulation
+        .catalog
+        .archetypes()
+        .find_map(|archetype| archetype.capabilities.creep_source.clone())
+        .ok_or("a shipped row names a creep source")?;
+    let hall = simulation
+        .map
+        .structures()
+        .keys()
+        .find_map(|id| {
+            let unit = simulation.entities.get(id)?;
+            (unit.owner == attack_snapshot_stage::LOCAL_PLAYER).then_some(unit.unit_type_id)
+        })
+        .ok_or("the local player starts with a structure")?;
+    simulation.catalog.get_mut(hall)?.capabilities.creep_source = Some(source);
+    Ok(())
+}
+
 /// The local player's view, as the HUD keeps it, for the snapshot pool's fog.
 #[derive(Resource, Default)]
 struct HeldView(sim_types::PlayerView);
@@ -557,22 +581,28 @@ fn refresh_snapshot_fog(
     );
 }
 
-/// Adds the view writer, the fog refill, the fog-of-war field and the attack-snapshot pool after
-/// the live sync. The field is rebuilt from the fog on every refill with the shipped look and
-/// faded on every frame (plan `2026-12-02-fog-of-war-presentation` F-4, F-9).
+/// Adds the view writer, the fog refill, the fog-of-war field, the creep coverage and the
+/// attack-snapshot pool after the live sync. The field is rebuilt from the fog on every refill
+/// with the shipped look and faded on every frame (plan `2026-12-02-fog-of-war-presentation`
+/// F-4, F-9); the coverage is rebuilt from the view's known creep, which grows at the start bases,
+/// and blended (plan `2026-12-02-creep` CR-13).
 fn add_snapshot_presentation(app: &mut App) -> TestResult {
     let root = app.world().resource::<client::ResolvedAssetsRoot>().clone();
     let look = client::fog_of_war::look::FogOfWarLook::load(root.as_path())?;
+    let creep = client::creep::look::CreepLook::load(root.as_path())?;
     app.init_resource::<HeldView>()
         .init_resource::<client::battle_pipeline::fog::BattleFog>()
         .init_resource::<client::battle_pipeline::fog_field::FogField>()
+        .init_resource::<client::battle_pipeline::creep_coverage::CreepCoverage>()
         .insert_resource(look)
+        .insert_resource(creep)
         .init_resource::<client::battle_hud::attack_snapshots::AttackSnapshotPool>()
         .add_systems(
             Update,
             (
                 refresh_snapshot_fog,
                 client::fog_of_war::refresh_fog_field,
+                client::creep::refresh_creep_coverage,
                 client::battle_hud::attack_snapshots::sync_attack_snapshots,
             )
                 .chain()
@@ -587,6 +617,45 @@ fn fog_field_counts(app: &App) -> (u64, u64) {
     app.world()
         .get_resource::<client::battle_pipeline::fog_field::FogField>()
         .map_or((0, 0), |field| (field.rebuilds(), field.fade_steps()))
+}
+
+/// How many times the creep coverage's targets changed and how many blend steps moved its shown
+/// bytes, both 0 in a child without it.
+fn creep_coverage_counts(app: &App) -> (u64, u64) {
+    app.world()
+        .get_resource::<client::battle_pipeline::creep_coverage::CreepCoverage>()
+        .map_or((0, 0), |coverage| {
+            (coverage.rebuilds(), coverage.blend_steps())
+        })
+}
+
+/// The running live child's check of the creep coverage after its window: it covers the map, its
+/// targets changed during the window as the start creep grew, and it blended during it (plan
+/// `2026-12-02-creep` CR-13), so the counted frames include rebuilds and blend steps.
+fn check_creep_coverage(app: &App, (rebuilds_before, blends_before): (u64, u64)) -> TestResult {
+    let coverage = app
+        .world()
+        .resource::<client::battle_pipeline::creep_coverage::CreepCoverage>();
+    let size = coverage.size();
+    if coverage.levels().len() != size.x as usize * size.y as usize || coverage.levels().is_empty()
+    {
+        return Err(format!("the creep coverage does not cover the map: {size}").into());
+    }
+    if coverage.rebuilds() <= rebuilds_before {
+        return Err(format!(
+            "the creep coverage did not change in the window: {rebuilds_before} then {}",
+            coverage.rebuilds()
+        )
+        .into());
+    }
+    if coverage.blend_steps() <= blends_before {
+        return Err(format!(
+            "the creep coverage did not blend in the window: {blends_before} steps then {}",
+            coverage.blend_steps()
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// The running live child's check of the fog-of-war field after its window: it covers the map,
@@ -992,6 +1061,7 @@ fn stage_variant(
         let crew = add_gas_crew(simulation)?;
         hold_attack_snapshot(simulation)?;
         hold_remembered_structure(simulation)?;
+        grow_start_creep(simulation)?;
         Some(crew)
     } else {
         None
@@ -1823,6 +1893,7 @@ fn run_child(variant: Variant) -> TestResult {
     let pool_before = app.world().resource::<client::RenderEntityMap>().stats();
     let marks_before = marks_generation(&app);
     let fog_field_before = fog_field_counts(&app);
+    let creep_before = creep_coverage_counts(&app);
     measured_steady_frames(&mut app, frames);
     if matches!(
         variant,
@@ -1861,6 +1932,7 @@ fn run_child(variant: Variant) -> TestResult {
         check_held_snapshot(&mut app)?;
         check_minimap(&app, marks_before)?;
         check_fog_field(&app, fog_field_before)?;
+        check_creep_coverage(&app, creep_before)?;
     }
     let crew = app
         .world()
