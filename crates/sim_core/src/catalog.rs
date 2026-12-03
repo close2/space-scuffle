@@ -3061,18 +3061,18 @@ impl StructureArchetypeDef {
         })
     }
 
-    /// Converts a structure definition into a unified [`UnitArchetype`], resolving its faction
-    /// and weapon classes against `factions` and its death spawn's unit against `unit_ids`.
-    pub fn into_archetype(
-        mut self,
+    /// Takes and resolves this structure's modes (plan `2026-12-02-creep` D-10: the tumor's
+    /// burrow) as a unit's are resolved; no structure authors a collision class, so the class
+    /// table is empty.
+    ///
+    /// # Errors
+    /// [`SimCoreError`] when a mode's data cannot be converted, as for a unit's mode.
+    fn take_modes(
+        &mut self,
         factions: &FactionCatalog,
         unit_ids: &BTreeMap<String, UnitTypeId>,
-    ) -> SimResult<UnitArchetype> {
-        // Exact: validation admits only multiples of 1/16 (plan `2026-11-18-structure-radius` D-2).
-        let radius = SimScalar::from_num(self.radius);
-        // A structure's modes (plan `2026-12-02-creep` D-10: the tumor's burrow) resolve as a
-        // unit's; no structure authors a collision class, so the table is empty.
-        let modes = std::mem::take(&mut self.modes)
+    ) -> SimResult<Vec<UnitModeSpec>> {
+        std::mem::take(&mut self.modes)
             .into_iter()
             .map(|mode| {
                 mode.into_mode_spec(
@@ -3082,7 +3082,19 @@ impl StructureArchetypeDef {
                     unit_ids,
                 )
             })
-            .collect::<SimResult<Vec<_>>>()?;
+            .collect()
+    }
+
+    /// Converts a structure definition into a unified [`UnitArchetype`], resolving its faction
+    /// and weapon classes against `factions` and its death spawn's unit against `unit_ids`.
+    pub fn into_archetype(
+        mut self,
+        factions: &FactionCatalog,
+        unit_ids: &BTreeMap<String, UnitTypeId>,
+    ) -> SimResult<UnitArchetype> {
+        // Exact: validation admits only multiples of 1/16 (plan `2026-11-18-structure-radius` D-2).
+        let radius = SimScalar::from_num(self.radius);
+        let modes = self.take_modes(factions, unit_ids)?;
         let capabilities = self.capabilities(unit_ids, &modes)?;
         // No rule reads a structure's terrain radius (units meet its shape, B-131, B-134, and it
         // never moves). The shape's smaller half-extent keeps `motion_entry`'s map-edge domain

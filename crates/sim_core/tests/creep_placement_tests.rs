@@ -561,7 +561,7 @@ fn the_town_halls_that_accept_creep_name_the_town_hall_source() -> TestResult {
         .creep_rules()
         .sources()
         .iter()
-        .find(|rule| rule.build.is_none() && rule.delay_ticks == sim_types::SimScalar::ZERO)
+        .find(|rule| rule.build.is_none() && rule.delay_ticks == SimScalar::ZERO)
         .ok_or("no creep rule without a build mask and a delay")?
         .name
         .clone();

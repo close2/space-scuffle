@@ -1395,7 +1395,7 @@ fn scratch_cast(energy_cost: i32) -> sim_types::AbilitySpec {
         single_caster: true,
         target_filter: None,
         origin: None,
-        usage: Default::default(),
+        usage: sim_types::AbilityUsage::default(),
     }
 }
 
