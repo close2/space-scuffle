@@ -510,7 +510,7 @@ Branch `b250-wp4b` with `b250-amend4` (`0f1d6175`) merged; `main` `7d773a3f` (sc
     structure in the map's corner cell `(47, 0)` with the outline `(2, 0), (0, −2), (2, −2)` (quarter cells from the
     cell's centre; it occupies exactly the bevel's triangle, 6.6 cells from the request's nearest point): the request
     is a 57-point portal-midpoint fallback. With all four corners so occupied: 58 points, as on the branch. With the
-    cap at 64, the one-corner layout gives the same legal 51.77 route; at caps 8 and 16 it still falls back.
+    cap at 32 or 64, the one-corner layout gives the same legal 51.77 route; at caps 8 and 16 it still falls back.
   - So the cause is pre-existing: the legal-only retry (and TA* generally) keeps only the first four nodes per
     (triangle, entry edge) state, and with near-equal bounds which four survive depends on the triangulation (B-149's
     mechanism, named there for the anytime budget and the visit cap). The bevel only changes the triangulation, as a
