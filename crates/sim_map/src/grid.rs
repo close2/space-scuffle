@@ -308,23 +308,30 @@ pub struct GameMap {
     /// Counts mutable accesses to cells. Derived state, neither saved nor hashed.
     #[serde(skip)]
     cell_revision: u64,
-    /// Which cells are clipped (`crate::diagonal`): have a diagonal cut or a convex bevel, one bit
-    /// per cell in row-major order (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3,
-    /// D-1′). Established by a scan when the map is constructed, and dropped by every mutable
-    /// access to cells, after which [`Self::diagonal_cut`] and [`Self::convex_bevels`] evaluate
-    /// their rules for every cell. Derived state, neither saved nor hashed; it only ever skips
-    /// work whose answer it knows, so it cannot go stale.
+    /// Which cells are clipped (`crate::diagonal`): per cell in row-major order, its convex
+    /// bevels' corner bits and a bit for a diagonal cut (plan
+    /// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-1′). Established by a scan when the
+    /// map is constructed, and dropped by every mutable access to cells, after which
+    /// [`Self::diagonal_cut`] and [`Self::convex_bevels`] evaluate their rules for every cell.
+    /// Derived state, neither saved nor hashed; it only ever answers what the rules answered on
+    /// the same cells, so it cannot go stale.
     #[serde(skip)]
     clip_summary: Option<ClipSummary>,
 }
 
-/// The cells of a map that have a diagonal cut or a convex bevel, as a bit set (see
-/// [`GameMap::diagonal_cut`] and [`GameMap::convex_bevels`]). Every map has at least the bevels
-/// of its four corner cells, so the set is never empty and only the per-cell bit decides.
+/// The clip of every cell of a map (see [`GameMap::diagonal_cut`] and
+/// [`GameMap::convex_bevels`]): per cell, row-major, the low four bits are its
+/// [`crate::diagonal::BevelCorners`] and [`ClipSummary::CUT`] is set when it has a diagonal cut.
+/// Every map has at least the bevels of its four corner cells, so only the per-cell byte decides.
 #[derive(Debug, Clone, Default)]
 struct ClipSummary {
-    /// Bit `i % 64` of word `i / 64` is set when cell `i` (row-major) is clipped.
-    cells: Vec<u64>,
+    /// One byte per cell, row-major.
+    cells: Vec<u8>,
+}
+
+impl ClipSummary {
+    /// The bit of a cell's byte set when the cell has a diagonal cut.
+    const CUT: u8 = 1 << 4;
 }
 
 impl GameMap {
@@ -410,30 +417,29 @@ impl GameMap {
         &mut self.cells
     }
 
-    /// `self` with its clip summary established: which cells have a diagonal cut or a convex
-    /// bevel.
+    /// `self` with its clip summary established: each cell's convex bevels and whether it has a
+    /// diagonal cut.
     // PERFORMANCE RATIONALE:
-    // Why: The traversal predicate, placement and the swept-body test ask each touched cell for
-    // its cut and bevels, tens of thousands of times a tick, and almost every cell has neither;
-    // evaluating the rules costs up to twenty cell reads per cell.
-    // What: One scan when the map is built sets a bit per clipped cell; the queries read that bit
-    // first and answer an unclipped cell from it alone.
-    // Trade-off: A bit per cell and a scan of the map at construction (one 3x3 block per cell);
-    // the summary is dropped by every mutable access to cells, so it can only skip work whose
-    // answer it knows (`the_clip_summary_never_hides_a_clip`).
+    // Why: The traversal predicate, placement, the swept-body test and every navigation mesh and
+    // clearance rebuild ask cells for their cut and bevels, tens of thousands of times a tick,
+    // and evaluating the rules costs up to twenty cell reads per cell.
+    // What: One scan when the map is built stores a byte per cell, the bevels' corner bits and a
+    // cut bit; the queries answer a cell's bevels from its byte and skip the cut rule for a cell
+    // without the cut bit.
+    // Trade-off: A byte per cell and a scan of the map at construction (one 3x3 block per cell);
+    // the summary is dropped by every mutable access to cells, so it can only answer what the
+    // rules answer (`the_clip_summary_never_hides_a_clip`).
     fn with_clip_summary(mut self) -> Self {
-        let mut summary = ClipSummary {
-            cells: vec![0; self.cells.len().div_ceil(64)],
-        };
+        let mut cells = vec![0_u8; self.cells.len()];
         for y in 0..self.height {
             for x in 0..self.width {
-                if self.diagonal_cut(x, y).is_some() || !self.convex_bevels(x, y).is_empty() {
-                    let index = y as usize * self.width as usize + x as usize;
-                    summary.cells[index / 64] |= 1 << (index % 64);
-                }
+                let index = y as usize * self.width as usize + x as usize;
+                let cut = self.diagonal_cut(x, y).is_some();
+                cells[index] =
+                    self.convex_bevels(x, y).bits() | if cut { ClipSummary::CUT } else { 0 };
             }
         }
-        self.clip_summary = Some(summary);
+        self.clip_summary = Some(ClipSummary { cells });
         self
     }
 
@@ -447,18 +453,38 @@ impl GameMap {
         self.clip_summary.is_some() && !self.may_be_clipped(x, y)
     }
 
+    /// The summary byte of cell `(x, y)`, on the map, if the map holds a summary.
+    #[inline]
+    fn clip_byte(&self, x: u32, y: u32) -> Option<u8> {
+        let summary = self.clip_summary.as_ref()?;
+        summary
+            .cells
+            .get(y as usize * self.width as usize + x as usize)
+            .copied()
+    }
+
     /// Whether cell `(x, y)`, on the map, may have a diagonal cut or a convex bevel: `false` only
     /// when the summary built with the map proves it has neither.
     #[must_use]
     #[inline]
     pub(crate) fn may_be_clipped(&self, x: u32, y: u32) -> bool {
-        self.clip_summary.as_ref().is_none_or(|summary| {
-            let index = y as usize * self.width as usize + x as usize;
-            summary
-                .cells
-                .get(index / 64)
-                .is_some_and(|word| word & (1 << (index % 64)) != 0)
-        })
+        self.clip_byte(x, y).is_none_or(|byte| byte != 0)
+    }
+
+    /// Whether cell `(x, y)`, on the map, may have a diagonal cut: `false` only when the summary
+    /// proves it has none.
+    #[must_use]
+    #[inline]
+    pub(crate) fn may_be_cut(&self, x: u32, y: u32) -> bool {
+        self.clip_byte(x, y)
+            .is_none_or(|byte| byte & ClipSummary::CUT != 0)
+    }
+
+    /// The bevel bits of cell `(x, y)`, on the map, from the summary; `None` without one.
+    #[must_use]
+    #[inline]
+    pub(crate) fn summarised_bevels(&self, x: u32, y: u32) -> Option<u8> {
+        self.clip_byte(x, y).map(|byte| byte & 0b1111)
     }
 
     /// Changes whenever cells may have been edited, so derived data knows to rebuild.
