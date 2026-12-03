@@ -12,6 +12,8 @@
 //! 4. **Add** a source for each structure that names a rule and has none, by entity id: the build
 //!    mask while it is under construction, the birth mask once complete; a source in its build
 //!    stage whose structure completed this tick takes its birth mask.
+//! 5. **Damage** every living structure that carries an `off_creep_damage` and stands off creep
+//!    on a tick that ends its period, by entity id (D-9, [`super::effects`]).
 //!
 //! A source or patch made this tick therefore first grows or recedes on the next tick, so the
 //! k-th step of a period `p` falls exactly `⌈k·p⌉` ticks after it was made.
@@ -24,8 +26,9 @@
 //! # Invariants
 //! - Rules are found through each archetype's `capabilities.creep_source` name, never through
 //!   an identity (charter §3.3).
-//! - A world whose creep rules have no source and that has no live source or patch skips the
-//!   phase: worlds without creep pay one comparison per tick.
+//! - A world whose creep rules have no source and that has no live source or patch skips steps
+//!   1 to 4: worlds without creep pay one comparison per tick there. The damage step always runs,
+//!   since a structure off creep is damaged whether or not creep exists anywhere.
 //! - Every failure is reported as a [`SimulationDiagnostic::CreepInvariant`]; none is silent.
 
 use super::{CreepError, CreepStage};
@@ -73,8 +76,14 @@ impl SimWorld {
         &self.creep
     }
 
-    /// The creep phase: stop, grow, recede, add (see the module docs).
+    /// The creep phase: stop, grow, recede, add, then off-creep damage (see the module docs).
     pub fn update_creep(&mut self) {
+        self.update_creep_field();
+        self.apply_off_creep_damage();
+    }
+
+    /// Steps 1 to 4 of the phase: stop, grow, recede, add.
+    fn update_creep_field(&mut self) {
         if self.creep.is_idle() && self.catalog.creep_rules().sources().is_empty() {
             return;
         }

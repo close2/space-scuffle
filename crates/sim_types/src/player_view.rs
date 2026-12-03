@@ -470,6 +470,10 @@ pub enum SiteRefusal {
     /// A cell of the footprint has creep, which the structure refuses (5.0.14 `Creep` in the
     /// default footprint's `Check` layer; plan `2026-12-02-creep` D-6).
     OnCreep,
+    /// A cell of the footprint has no creep, which the structure requires (5.0.14 `Creep` in the
+    /// Zerg `3x3Creep`, `2x2Creep` and `2x2Creep2` footprints' `Check` layer; plan
+    /// `2026-12-02-creep` D-6).
+    NeedsCreep,
 }
 
 #[cfg(test)]

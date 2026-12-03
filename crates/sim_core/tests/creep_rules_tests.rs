@@ -5,8 +5,10 @@
 //! a load error naming the file and field at fault, and a renamed source is a data-only change
 //! (charter §3.3, C6).
 //!
-//! WP1 is latent: no shipped archetype names a source, requires a flag, or sets a creep speed or
-//! off-creep damage yet, which the census test pins so a later package's data change is visible.
+//! No shipped archetype has a creep generation switch yet (WP6), which the census test pins so
+//! that package's data change is visible. The town halls' sources and placement flags, the speeds
+//! of WP4 and the off-creep damage of WP5 are pinned by `creep_placement_tests.rs`,
+//! `creep_speed_tests.rs` and `creep_damage_tests.rs`.
 
 use sim_core::catalog::{CatalogLoadError, CreepMask, RuntimeCatalogs};
 use sim_core::SimCoreError;
@@ -240,32 +242,21 @@ fn shipped_masks_are_point_symmetric_about_their_centre() -> TestResult {
     Ok(())
 }
 
-/// WP1 is latent (plan §8): no shipped archetype names a creep source or generation switch,
-/// requires a placement flag, takes off-creep damage or moves faster on creep.
+/// No shipped archetype has a creep generation switch yet (WP6), and a required flag is only
+/// ever `Creep`. The town halls' sources and WP3's placement data are pinned by
+/// `creep_placement_tests.rs`, WP4's speeds by `creep_speed_tests.rs`, WP5's damage by
+/// `creep_damage_tests.rs`.
 #[test]
-fn no_shipped_archetype_uses_creep_yet() -> TestResult {
+fn no_shipped_unit_generates_creep_yet() -> TestResult {
     let catalogs = shipped()?;
     for arch in catalogs.units.archetypes() {
-        assert_eq!(
-            arch.placement_requires,
-            PlacementFlags::empty(),
-            "{}",
-            arch.slug
-        );
         assert!(
-            !arch.placement_excludes.has(sim_types::PlacementFlag::Creep),
+            PlacementFlags::CREEP.contains(arch.placement_requires),
             "{}",
             arch.slug
         );
-        assert_eq!(arch.creep_speed_multiplier, SimScalar::ONE, "{}", arch.slug);
-        assert!(arch.capabilities.creep_source.is_none(), "{}", arch.slug);
         assert!(
             arch.capabilities.creep_generation.is_none(),
-            "{}",
-            arch.slug
-        );
-        assert!(
-            arch.capabilities.off_creep_damage.is_none(),
             "{}",
             arch.slug
         );
@@ -282,8 +273,8 @@ fn an_unknown_source_is_a_load_error_in_the_naming_file() -> TestResult {
         replace_after(
             text,
             "slug: \"ancient_tree_dome\"",
-            "placement_requires: [],",
-            "placement_requires: [],\n            creep_source: Some(\"no_such_source\"),",
+            "creep_source: Some(\"make_creep_8x6\"),",
+            "creep_source: Some(\"no_such_source\"),",
         )
     })?;
     match bundle.load() {
@@ -390,12 +381,7 @@ fn a_renamed_source_is_a_data_change() -> TestResult {
         Ok(text.replace("\"make_creep_8x6\"", "\"renamed_town_hall_creep\""))
     })?;
     bundle.edit("structures.ron", |text| {
-        replace_after(
-            text,
-            "slug: \"ancient_tree_dome\"",
-            "placement_requires: [],",
-            "placement_requires: [],\n            creep_source: Some(\"renamed_town_hall_creep\"),",
-        )
+        Ok(text.replace("\"make_creep_8x6\"", "\"renamed_town_hall_creep\""))
     })?;
     let catalogs = bundle.load()?;
     let name = catalogs
@@ -436,8 +422,8 @@ fn bad_creep_data_names_its_file() -> TestResult {
         replace_after(
             text,
             "slug: \"razor_mantis\"",
-            "max_speed:",
-            "creep_speed_multiplier: 0.9,\n            max_speed:",
+            "creep_speed_multiplier: 1.3,",
+            "creep_speed_multiplier: 0.9,",
         )
     })?;
     match bundle.load() {
@@ -461,8 +447,8 @@ fn bad_creep_data_names_its_file() -> TestResult {
         replace_after(
             text,
             "slug: \"razor_mantis\"",
-            "max_speed:",
-            "creep_speed_multiplier: 1.3,\n            max_speed:",
+            "creep_speed_multiplier: 1.3,",
+            "creep_speed_multiplier: 1.5,",
         )
     })?;
     let catalogs = bundle.load()?;
@@ -471,7 +457,7 @@ fn bad_creep_data_names_its_file() -> TestResult {
         .get_by_slug("razor_mantis")
         .map(|arch| arch.creep_speed_multiplier)
         .ok_or("the unit")?;
-    assert_eq!(factor, ticks("1.3")?);
+    assert_eq!(factor, ticks("1.5")?);
     bundle.finish()?;
     Ok(())
 }
