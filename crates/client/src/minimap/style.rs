@@ -80,6 +80,8 @@ struct StyleFile {
     level_brightness: Vec<f32>,
     unpathable_color: SrgbTriple,
     edge_mix: f32,
+    creep_color: SrgbTriple,
+    creep_mix: f32,
     fog_darkening: FogFile,
     min_dot_px: f32,
     border_px: f32,
@@ -332,6 +334,10 @@ pub struct MinimapStyle {
     pub unpathable: MinimapColor,
     /// How far a cliff edge's texel is mixed toward the theme's cliff colour, in `[0, 1]`.
     pub edge_mix: f32,
+    /// The colour creep tints the ground toward (plan `2026-12-02-creep` §5).
+    pub creep: MinimapColor,
+    /// How far a cell fully covered by creep is mixed toward [`Self::creep`], in `[0, 1]`.
+    pub creep_mix: f32,
     /// How far fog darkens the terrain, per visibility state.
     pub fog_darkening: FogDarkening,
     /// Smallest side of a dot, in image pixels (`MinUnitDotSize`, `core` `GameUIData:696`).
@@ -433,6 +439,7 @@ impl MinimapStyle {
         if !unit_interval(file.edge_mix) {
             return Err(("edge_mix", "must be finite and in [0, 1]"));
         }
+        let (creep, creep_mix) = creep_tint(file)?;
         let fog = file.fog_darkening;
         if ![fog.visible, fog.fogged, fog.unexplored]
             .into_iter()
@@ -471,6 +478,8 @@ impl MinimapStyle {
             level_brightness,
             unpathable,
             edge_mix: file.edge_mix,
+            creep,
+            creep_mix,
             fog_darkening: FogDarkening {
                 visible: fog.visible,
                 fogged: fog.fogged,
@@ -507,6 +516,15 @@ impl MinimapStyle {
             alerts,
         })
     }
+}
+
+/// Validates creep's tint: its colour and its share (plan `2026-12-02-creep` §5).
+fn creep_tint(file: &StyleFile) -> Result<(MinimapColor, f32), (&'static str, &'static str)> {
+    let color = MinimapColor::prepare("creep_color", file.creep_color)?;
+    if !unit_interval(file.creep_mix) {
+        return Err(("creep_mix", "must be finite and in [0, 1]"));
+    }
+    Ok((color, file.creep_mix))
 }
 
 /// Validates `alerts`.
@@ -614,6 +632,8 @@ mod tests {
         level_brightness: [0.55, 0.70, 0.85, 1.0],
         unpathable_color: (0.06, 0.06, 0.08),
         edge_mix: 0.6,
+        creep_color: (0.36, 0.12, 0.32),
+        creep_mix: 0.7,
         fog_darkening: (visible: 0.0, fogged: 0.45, unexplored: 0.85),
         min_dot_px: 3.0,
         border_px: 1.0,
@@ -676,6 +696,14 @@ mod tests {
         assert_eq!(
             field_of(&GOOD.replace("edge_mix: 0.6", "edge_mix: -1.0")),
             "edge_mix"
+        );
+        assert_eq!(
+            field_of(&GOOD.replace("creep_color: (0.36,", "creep_color: (1.36,")),
+            "creep_color"
+        );
+        assert_eq!(
+            field_of(&GOOD.replace("creep_mix: 0.7", "creep_mix: NaN")),
+            "creep_mix"
         );
         assert_eq!(field_of(&GOOD.replace("172.0", "0.0")), "side_points");
         assert_eq!(

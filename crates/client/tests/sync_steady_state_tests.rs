@@ -379,6 +379,11 @@ fn retained_buffers(world: &World) -> Vec<Buffer> {
     if let Some(field) = world.get_resource::<FogField>() {
         found.extend(field.retained_buffers());
     }
+    if let Some(coverage) =
+        world.get_resource::<client::battle_pipeline::creep_coverage::CreepCoverage>()
+    {
+        found.extend(coverage.retained_buffers());
+    }
     if let Some(pool) = world.get_resource::<AttackSnapshotPool>() {
         found.extend(pool.retained_buffers());
     }
@@ -1724,6 +1729,89 @@ fn running_frames_rebuild_the_fog_field_in_place() {
         Vec::new(),
         "asset events other than the walking worker's bubble material"
     );
+    assert_eq!(census(&harness), entities, "entities spawned or despawned");
+    assert_eq!(
+        moved(&buffers, &retained_buffers(harness.app.world())),
+        Vec::new(),
+        "retained buffers that moved or grew"
+    );
+}
+
+/// Gives the local start structure's row the creep source a shipped row names, in memory, so
+/// the start bases spread creep from the next tick on: a completed structure that names a source
+/// takes its birth mask and then claims one cell per period for thousands of ticks (plan
+/// `2026-12-02-creep` D-3, D-4). No shipped row of the creep faction has media to present yet.
+fn grow_start_creep(world: &mut sim_core::SimWorld) {
+    let source = world
+        .catalog
+        .archetypes()
+        .find_map(|archetype| archetype.capabilities.creep_source.clone())
+        .expect("a shipped row names a creep source");
+    let hall = world
+        .map
+        .structures()
+        .keys()
+        .find_map(|id| {
+            let unit = world.entities.get(id)?;
+            (unit.owner == LOCAL_PLAYER).then_some(unit.unit_type_id)
+        })
+        .expect("the local player starts with a structure");
+    world
+        .catalog
+        .get_mut(hall)
+        .expect("the structure's row")
+        .capabilities
+        .creep_source = Some(source);
+}
+
+/// CR-13 (plan `2026-12-02-creep` §6): running frames while the start bases' creep grows rebuild
+/// the creep coverage from the view and blend it, in place, and create, modify and remove no
+/// asset (its image lives in the render world and is written there) and spawn nothing.
+#[test]
+fn running_frames_with_growing_creep_rebuild_the_coverage_in_place() {
+    use client::battle_pipeline::creep_coverage::CreepCoverage;
+    let mut harness = skirmish();
+    settle(&mut harness, true);
+    grow_start_creep(harness.world_mut());
+    harness.resume();
+    run_ticks(&mut harness, WARM_TICKS);
+    let coverage = |harness: &Harness| {
+        let coverage = harness.app.world().resource::<CreepCoverage>();
+        (
+            coverage.rebuilds(),
+            coverage.blend_steps(),
+            coverage.levels().len(),
+            coverage.size(),
+            coverage
+                .targets()
+                .iter()
+                .filter(|level| **level > 0)
+                .count(),
+        )
+    };
+    let (rebuilds, blends, cells, size, known) = coverage(&harness);
+    assert_eq!(
+        cells,
+        size.x as usize * size.y as usize,
+        "premise: the coverage covers the map"
+    );
+    assert!(known > 0, "premise: the viewer sees its base's creep");
+    let entities = census(&harness);
+    let buffers = retained_buffers(harness.app.world());
+    reset(&mut harness);
+    run_ticks(&mut harness, MOVING_TICKS);
+    let (rebuilt, blended, _, _, grown) = coverage(&harness);
+    assert!(
+        grown > known,
+        "the creep grew in the window: {known} then {grown}"
+    );
+    assert!(
+        rebuilt >= rebuilds + u64::from(MOVING_TICKS) / 10,
+        "the coverage was rebuilt {} times in {MOVING_TICKS} ticks",
+        rebuilt - rebuilds
+    );
+    assert!(blended > blends, "the window holds a blend");
+    assert_eq!(tallies(&harness).others(&[]), Vec::new(), "asset events");
     assert_eq!(census(&harness), entities, "entities spawned or despawned");
     assert_eq!(
         moved(&buffers, &retained_buffers(harness.app.world())),

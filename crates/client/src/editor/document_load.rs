@@ -108,7 +108,7 @@ impl EditorTerrainSpawner<'_, '_> {
             self.assets_root.as_path(),
             Some(root),
             overlay_flags,
-            None,
+            crate::terrain::TerrainLayers::default(),
         ) {
             self.commands.entity(root).despawn_recursive();
             return Err(error.into());
