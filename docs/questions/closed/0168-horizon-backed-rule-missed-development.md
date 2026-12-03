@@ -57,3 +57,12 @@ For scale, on the same kind of scenes the shipped movement (`Solver`) had 243 of
 (a) Ship now — agreed. Merge Horizon with the corner-slide fix (`D-H7o`) as the shipped movement (keeping `Solver` selectable), keep B-275 registered as an open bug to fix on `main` via Amendment 13, and keep `HZ-C2` unspent to validate that follow-up cleanly.
 
 ## Resolution
+
+Carried out as (a). The merge of `horizon-wp24` brings in:
+- the crates of `horizon-fix` `ebb50cda`: Horizon with `D-H7o`, selected in `movement_rules.ron`, with `Solver` still
+  selectable. Its package gate was green on f51e846b.
+- the docs of Amendment 13 and `WP24`'s As built (§17.11, evidence §10.17).
+
+`WP24`'s latched second form was meanwhile tried on development and XD seeds under the default: 0 scenes over 0.15,
+but 10 give-ups on development `gap` against the bar of 7. It was reverted under S-H22. B-275 stays open, to be fixed
+on `main` per §17.9, and HZ-C2 stays unspent for that fix's final check. Closed 2026-12-02 by the orchestrator.

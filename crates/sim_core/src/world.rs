@@ -178,8 +178,10 @@ pub struct SimWorld {
     /// tick's barrier hits (plan `2026-11-09-effect-visualization` D-1).
     pub(crate) presentation: presentation::PresentationWorkspace,
     /// The creep field, its live sources and receding patches (plan `2026-12-02-creep` §3.2);
-    /// hashed except the support counts and growth orders, which are derived.
-    pub(crate) creep: crate::creep::CreepWorld,
+    /// hashed except the support counts and growth orders, which are derived. Boxed: it is
+    /// reached once per tick, and keeping it out of line keeps `SimWorld` (which tests hold in
+    /// arrays on the stack) at its former size.
+    pub(crate) creep: Box<crate::creep::CreepWorld>,
 }
 
 impl SimWorld {
@@ -265,7 +267,7 @@ impl SimWorld {
             // Trade-off: A few hundred bytes per world that may never see a death spawn.
             pending_death_spawns: Vec::with_capacity(death_spawns::RESERVED_PENDING_DEATH_SPAWNS),
             presentation: presentation::PresentationWorkspace::default(),
-            creep: crate::creep::CreepWorld::new(width, height),
+            creep: Box::new(crate::creep::CreepWorld::new(width, height)),
         };
 
         world.last_checksum = world.compute_checksum();

@@ -303,6 +303,18 @@ pub struct WallContact {
     pub normal: SimVec2,
 }
 
+/// A blocking mesh edge reached within a query radius, carrying both world-space endpoints and
+/// its [`WallContact`] nearest the query centre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WallSegment {
+    /// Canonical first endpoint of the blocking lattice edge, in world units.
+    pub start: SimVec2,
+    /// Canonical second endpoint of the blocking lattice edge, in world units.
+    pub end: SimVec2,
+    /// Nearest point on `[start, end]`, exact squared distance, and inward open-side normal.
+    pub contact: WallContact,
+}
+
 /// The nearest point of the lattice segment `[u, v]` to the world point `p`, and its exact
 /// squared distance from `p` in raw Q32.32 units squared (see [`WallContact`]).
 fn nearest_on_lattice_segment(p: SimVec2, u: LatticePoint, v: LatticePoint) -> (SimVec2, i128) {
@@ -463,6 +475,205 @@ pub(crate) fn nearest_blocking_point_exhaustive(
     best
 }
 
+/// Orders two world points lexicographically by raw `(x, y)` coordinates.
+fn canonical_ends(a: SimVec2, b: SimVec2) -> (SimVec2, SimVec2) {
+    if (a.x.raw(), a.y.raw()) <= (b.x.raw(), b.y.raw()) {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+/// Sorts `out` deterministically and drops duplicate contacts sharing an identical wall point.
+fn finalize_contacts(out: &mut Vec<WallContact>) {
+    out.sort_unstable_by_key(|c| {
+        (
+            c.point.x.raw(),
+            c.point.y.raw(),
+            c.normal.x.raw(),
+            c.normal.y.raw(),
+        )
+    });
+    out.dedup_by_key(|c| (c.point.x.raw(), c.point.y.raw()));
+}
+
+/// Collects every blocking mesh edge within `radius` of `p` reachable through open portals within
+/// `radius`, writing canonical [`WallSegment`] entries into `out` without allocating.
+pub(crate) fn blocking_segments_within(
+    mesh: &NavMesh,
+    access: &Access<'_>,
+    scratch: &mut SegmentScratch,
+    p: SimVec2,
+    radius: SimScalar,
+    out: &mut Vec<WallSegment>,
+) {
+    out.clear();
+    let Some(start) = mesh.locate(p).filter(|&t| access.open(t)) else {
+        return;
+    };
+    let qp = QPoint::from_sim(p);
+    let reach = radius_q(radius).saturating_add(2);
+    let radius_sq = radius_sq_raw(radius);
+    scratch.begin(mesh.triangle_count());
+    scratch.visit(start);
+    while let Some(t) = scratch.stack.pop() {
+        for k in 0..3 {
+            let n = mesh.triangle_neighbors(t)[k];
+            let blocks = mesh.edge_blocks(t, k, |x| access.open(x));
+            if !blocks && scratch.seen(n) {
+                continue;
+            }
+            let (u, v) = (mesh.corner(t, next(k)), mesh.corner(t, prev(k)));
+            if !segments_within(qp, qp, u.to_q(), v.to_q(), reach) {
+                continue;
+            }
+            let (point, distance_sq) = nearest_on_lattice_segment(p, u, v);
+            if distance_sq > radius_sq {
+                continue;
+            }
+            if blocks {
+                let (edge_start, edge_end) = canonical_ends(u.to_sim(), v.to_sim());
+                out.push(WallSegment {
+                    start: edge_start,
+                    end: edge_end,
+                    contact: WallContact {
+                        point,
+                        distance_sq,
+                        normal: inward_normal(mesh, t, k),
+                    },
+                });
+            } else {
+                scratch.visit(n);
+            }
+        }
+    }
+    out.sort_unstable_by_key(|s| {
+        (
+            s.start.x.raw(),
+            s.start.y.raw(),
+            s.end.x.raw(),
+            s.end.y.raw(),
+            s.contact.normal.x.raw(),
+            s.contact.normal.y.raw(),
+        )
+    });
+    out.dedup_by_key(|s| {
+        (
+            s.start.x.raw(),
+            s.start.y.raw(),
+            s.end.x.raw(),
+            s.end.y.raw(),
+            s.contact.normal.x.raw(),
+            s.contact.normal.y.raw(),
+        )
+    });
+}
+
+/// Collects one [`WallContact`] per blocking triangle edge within `radius` of `p` reachable
+/// through open portals within `radius`, sorted and deduplicated by wall point so results are
+/// deterministic and independent of triangulation numbering.
+pub(crate) fn blocking_contacts_within(
+    mesh: &NavMesh,
+    access: &Access<'_>,
+    scratch: &mut SegmentScratch,
+    p: SimVec2,
+    radius: SimScalar,
+    out: &mut Vec<WallContact>,
+) {
+    out.clear();
+    let Some(start) = mesh.locate(p).filter(|&t| access.open(t)) else {
+        return;
+    };
+    let qp = QPoint::from_sim(p);
+    let reach = radius_q(radius).saturating_add(2);
+    let radius_sq = radius_sq_raw(radius);
+    scratch.begin(mesh.triangle_count());
+    scratch.visit(start);
+    while let Some(t) = scratch.stack.pop() {
+        for k in 0..3 {
+            let n = mesh.triangle_neighbors(t)[k];
+            let blocks = mesh.edge_blocks(t, k, |x| access.open(x));
+            if !blocks && scratch.seen(n) {
+                continue;
+            }
+            let (u, v) = (mesh.corner(t, next(k)), mesh.corner(t, prev(k)));
+            if !segments_within(qp, qp, u.to_q(), v.to_q(), reach) {
+                continue;
+            }
+            let (point, distance_sq) = nearest_on_lattice_segment(p, u, v);
+            if distance_sq > radius_sq {
+                continue;
+            }
+            if blocks {
+                out.push(WallContact {
+                    point,
+                    distance_sq,
+                    normal: inward_normal(mesh, t, k),
+                });
+            } else {
+                scratch.visit(n);
+            }
+        }
+    }
+    finalize_contacts(out);
+}
+
+/// Unpruned fixed-point reference of [`blocking_contacts_within`]: closes the open triangle
+/// component of `p` across open portals within exact `radius` without Q16 pruning, then collects,
+/// sorts, and deduplicates every blocking edge within `radius`.
+pub(crate) fn blocking_contacts_within_exhaustive(
+    mesh: &NavMesh,
+    access: &Access<'_>,
+    p: SimVec2,
+    radius: SimScalar,
+) -> Vec<WallContact> {
+    let Some(start) = mesh.locate(p).filter(|&t| access.open(t)) else {
+        return Vec::new();
+    };
+    let radius_sq = radius_sq_raw(radius);
+    let total = mesh.triangle_count();
+    let mut reached = vec![false; total];
+    let mut queue = vec![start];
+    reached[start as usize] = true;
+    let mut head = 0_usize;
+    while let Some(&t) = queue.get(head) {
+        head += 1;
+        for k in 0..3 {
+            if mesh.edge_blocks(t, k, |x| access.open(x)) {
+                continue;
+            }
+            let n = mesh.triangle_neighbors(t)[k];
+            if reached[n as usize] {
+                continue;
+            }
+            let (u, v) = (mesh.corner(t, next(k)), mesh.corner(t, prev(k)));
+            if nearest_on_lattice_segment(p, u, v).1 <= radius_sq {
+                reached[n as usize] = true;
+                queue.push(n);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for &t in &queue {
+        for k in 0..3 {
+            if !mesh.edge_blocks(t, k, |x| access.open(x)) {
+                continue;
+            }
+            let (u, v) = (mesh.corner(t, next(k)), mesh.corner(t, prev(k)));
+            let (point, distance_sq) = nearest_on_lattice_segment(p, u, v);
+            if distance_sq <= radius_sq {
+                out.push(WallContact {
+                    point,
+                    distance_sq,
+                    normal: inward_normal(mesh, t, k),
+                });
+            }
+        }
+    }
+    finalize_contacts(&mut out);
+    out
+}
+
 #[cfg(test)]
 #[allow(
     clippy::expect_used,
@@ -599,6 +810,42 @@ mod tests {
                 });
                 prop_assert!(hidden, "vertex {w} at {:?} within reach is neither listed nor hidden", mesh.vertex(w));
             }
+        }
+
+        #[test]
+        fn blocking_contacts_within_matches_exhaustive_reference(
+            seed in 0_u64..64,
+            coords in (16_u32..24 * 64 - 16, 16_u32..24 * 64 - 16),
+            rho_sixteenths in 2_i64..48,
+            partial in any::<bool>(),
+        ) {
+            let (map, _) = seeded_map(seed);
+            let mesh = NavMesh::build(&map).expect("invariant: 24 × 24 is within the mesh limit");
+            let p = SimVec2::new(
+                SimScalar::from_raw(i64::from(coords.0) << 26),
+                SimScalar::from_raw(i64::from(coords.1) << 26),
+            );
+            let radius = SimScalar::from_raw(rho_sixteenths << 28);
+            let known: Vec<bool> = (0..24 * 24).map(|i| !partial || i % 3 != 0).collect();
+            let request = PathRequestWithVision {
+                start: p,
+                goal: p,
+                radius,
+                vision: None,
+                block_unexplored_ramps: false,
+                known_structures: partial.then_some(known.as_slice()),
+            };
+            let access = Access::new(&mesh, &map, &request);
+            let mut scratch = SegmentScratch::default();
+            let mut found = Vec::new();
+            blocking_contacts_within(&mesh, &access, &mut scratch, p, radius, &mut found);
+            let reference = blocking_contacts_within_exhaustive(&mesh, &access, p, radius);
+            prop_assert_eq!(&found, &reference);
+            let nearest = nearest_blocking_point(&mesh, &access, &mut scratch, p, radius);
+            prop_assert_eq!(
+                found.iter().map(|c| c.distance_sq).min(),
+                nearest.map(|c| c.distance_sq),
+            );
         }
     }
 }

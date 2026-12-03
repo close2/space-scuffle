@@ -191,14 +191,20 @@ use std::collections::BTreeMap;
 /// radius and its steps), after `strafe`, and each missile's chain, `ActiveProjectile::chain` (a
 /// length prefix, then the ids), after `throw_draw` (plan `2026-11-05-sc2-deviation-fixes` `WP8d`,
 /// B-20). The number is provisional, the next free at merge.
-/// Schema 70 adds the world's creep, a section `creep` after `death-spawns`: the field's width
+/// Schema 70 adds each unit's polar-horizon lateral turn preference, `MovementMemory::side_pref`
+/// (an `i16`), immediately after `side_left` (plan `2026-11-28-unified-crowd-horizon` §3,
+/// Amendment 6, numbered 70 by Amendment 7 `WP13` on merging `main`'s schema 69), and after it
+/// the enemy a horizon chase last left, `MovementMemory::left_target` (an option tag, then
+/// the id; Amendment 7 `WP14`, `D-H7e`). Both are new on this branch, so they share the number.
+/// Schema 71 adds the world's creep, a section `creep` after `death-spawns`: the field's width
 /// and height, its cell words (a length, then each `u64`, bit `i % 64` of word `i / 64` for
 /// row-major cell `i`), the live sources sorted by entity (a length, then each source's entity,
 /// rule index, anchor cell, phase tag (0 build, 1 growing, 2 grown), period accumulator and
 /// cursor) and the receding patches in creation order (a length, then each patch's cells, cursor
 /// and accumulator) (plan `2026-12-02-creep` §3.2, WP2). Support counts and growth orders are
-/// derived and not hashed. The number is provisional, the next free at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 70;
+/// derived and not hashed. The number is provisional, the next free at merge (70 is the
+/// Horizon movement pipeline's, on `main`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 71;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

@@ -559,24 +559,30 @@ fn late_collision_pose_failure_preserves_actor_and_keeps_valid_neighbor_work() -
 /// still resolved. No arithmetic fails, so no diagnostic is raised.
 #[test]
 fn an_off_map_tick_start_keeps_the_body_and_the_solver_resolves_its_neighbour() -> TestResult {
-    let mut f = Fixture::new(32, 32)?;
-    on_pipeline(&mut f, sim_core::catalog::MovementPipeline::Solver)?;
-    let a = f.spawn(f.air, point(8, 8))?;
-    let b = f.spawn(
-        f.air,
-        SimVec2::new(SimScalar::from_num(8.5), SimScalar::from_num(8)),
-    )?;
-    f.world
-        .entities
-        .get_mut(&a)
-        .ok_or("actor")?
-        .pos_at_tick_start = SimVec2::new(SimScalar::from_raw(i64::MIN), SimScalar::ZERO);
-    let before = f.world.entities[&a].clone();
-    let neighbor = f.world.entities[&b].position;
-    f.world.resolve_collisions_and_push();
-    assert_eq!(f.world.entities[&a], before);
-    assert_ne!(f.world.entities[&b].position, neighbor);
-    f.world.validate_supply_ledger()?;
+    for pipeline in [
+        sim_core::catalog::MovementPipeline::Solver,
+        sim_core::catalog::MovementPipeline::Horizon,
+    ] {
+        let mut f = Fixture::new(32, 32)?;
+        on_pipeline(&mut f, pipeline)?;
+        let a = f.spawn(f.air, point(8, 8))?;
+        let b = f.spawn(
+            f.air,
+            SimVec2::new(SimScalar::from_num(8.5), SimScalar::from_num(8)),
+        )?;
+        f.world
+            .entities
+            .get_mut(&a)
+            .ok_or("actor")?
+            .pos_at_tick_start = SimVec2::new(SimScalar::from_raw(i64::MIN), SimScalar::ZERO);
+        let before = f.world.entities[&a].clone();
+        let neighbor = f.world.entities[&b].position;
+        f.world.resolve_collisions_and_push();
+        assert_eq!(f.world.entities[&a], before, "{pipeline:?}");
+        assert_ne!(f.world.entities[&b].position, neighbor, "{pipeline:?}");
+        assert!(f.world.diagnostics().is_empty(), "{pipeline:?}");
+        f.world.validate_supply_ledger()?;
+    }
     Ok(())
 }
 

@@ -18,7 +18,7 @@
 //! `iterations ≤ crowd_iterations ≤ 1000` and a crowd depth of at least 1.
 
 use crate::error::{SimCoreError, SimResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sim_types::SimScalar;
 
 /// The largest accepted lane tolerance, in permille (a lane twice as long as the own route).
@@ -45,7 +45,7 @@ pub const REFERENCE_CROWD_DEPTH: u16 = 12;
 
 /// Which local movement pipeline the tick runs (plan `2026-11-20-contact-solver` §3.6, a
 /// migration switch until the legacy pipeline is deleted).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MovementPipeline {
     /// Today's pipeline: steering with its proposal-time velocity limit, the waiting rule, the
     /// surround walk and the separate soft collision pass.
@@ -53,13 +53,25 @@ pub enum MovementPipeline {
     /// The plan's pipeline: intent steering with one time-to-collision side rule, and one
     /// position-based contact solver after every unit moved.
     Solver,
+    /// Plan `2026-11-28-unified-crowd-horizon`: open-arc engagement frontier with spillover
+    /// retargeting, analytical 1D polar horizon steering, immediate choke-shoulder funnel unwrap,
+    /// and hierarchical push-priority Jacobi relaxation with unilateral non-tunneling hard clamp.
+    Horizon,
 }
 
 impl MovementPipeline {
-    /// Whether the tick runs intent steering and the contact solver: [`Self::Solver`].
+    /// Whether the tick runs a snapshot-based local steering pass and the post-move contact
+    /// solver: [`Self::Solver`] and [`Self::Horizon`].
     #[must_use]
     pub const fn runs_solver(self) -> bool {
-        matches!(self, Self::Solver)
+        matches!(self, Self::Solver | Self::Horizon)
+    }
+
+    /// Whether the tick runs the unified polar-horizon frontier and hierarchical contact pipeline
+    /// ([`Self::Horizon`]).
+    #[must_use]
+    pub const fn runs_horizon(self) -> bool {
+        matches!(self, Self::Horizon)
     }
 }
 
@@ -573,11 +585,19 @@ mod tests {
     }
 
     /// Q0150 (a): the `Gated` pipeline and its `gated` section are gone, so a file that still
-    /// names either is refused, not read as another pipeline; only `Solver` runs the solver.
+    /// names either is refused, not read as another pipeline; `Solver` and `Horizon` run the
+    /// solver, and only `Horizon` runs the horizon pipeline.
     #[test]
-    fn a_file_naming_the_deleted_gated_pipeline_is_refused() {
+    fn a_file_naming_the_deleted_gated_pipeline_is_refused() -> SimResult<()> {
         assert!(!MovementPipeline::Legacy.runs_solver());
+        assert!(!MovementPipeline::Legacy.runs_horizon());
         assert!(MovementPipeline::Solver.runs_solver());
+        assert!(!MovementPipeline::Solver.runs_horizon());
+        assert!(MovementPipeline::Horizon.runs_solver());
+        assert!(MovementPipeline::Horizon.runs_horizon());
+        let horizon_cfg = CONTACT.replace("Legacy", "Horizon");
+        let parsed_horizon = MovementRules::from_ron_str(&text(21, &horizon_cfg))?;
+        assert_eq!(parsed_horizon.contact().pipeline, MovementPipeline::Horizon);
         for broken in [
             CONTACT.replace("Legacy", "Gated"),
             CONTACT
@@ -592,5 +612,6 @@ mod tests {
                 "{broken}"
             );
         }
+        Ok(())
     }
 }
