@@ -15,8 +15,8 @@
 //! `validate-prompts` and `generate-veo --dry-run` (free, no credential read), `veo-preflight`
 //! (one free authenticated GET), `generate-veo --max-generations N` (downloads to
 //! `--clips-dir`, every request in `--ledger`), `review` (contact sheets, `--reject`, and for
-//! each looping state the numbers of `loop-check`, the measured loop continuity),
-//! `install-clip`, then `bake-unit-videos` (which writes `<slug>.provenance.ron` beside the
+//! each looping state the numbers of `loop-check`, the measured loop continuity;
+//! `withdraw-rejection` withdraws a rejection that stands), `install-clip`, then `bake-unit-videos` (which writes `<slug>.provenance.ron` beside the
 //! atlas), then `audit-media --strict --ledger <ledger>`. `review` and `bake-unit-videos` fit
 //! each clip into the square game frame as the `framing` section of `media_style.ron` says for
 //! the identity's render shape, and `bake-unit-videos` repairs the loop seam of each state the
@@ -256,35 +256,19 @@ enum Commands {
 
     /// Writes contact sheets of an identity's clips (full 16:9 frames, and the framed squares
     /// that ship as `<slug>_<state>_framed.png`), or records a rejection with `--reject`.
-    Review {
-        /// Exact catalog slug.
-        #[arg(short, long)]
-        unit: String,
-        /// Directory of installed clips.
-        #[arg(long, default_value = "assets/videos")]
-        videos_dir: PathBuf,
-        /// The ledger.
-        #[arg(long)]
-        ledger: PathBuf,
-        /// Full-size sheets (e.g. `~/scratch/veo/review`).
-        #[arg(long)]
-        sheets_dir: Option<PathBuf>,
-        /// Downscaled sheets for the committed evidence (e.g. `docs/evidence/veo/review`).
-        #[arg(long)]
-        evidence_dir: Option<PathBuf>,
-        /// Reject the download of this state awaiting review.
-        #[arg(long, value_parser = parse_state, requires = "reason")]
-        reject: Option<AnimState>,
-        /// Why it is rejected, against the written review criteria.
-        #[arg(long)]
-        reason: Option<String>,
-    },
+    Review(ReviewArgs),
 
     /// Measures the loop continuity of a looping state's clip on the frames its atlas will
     /// hold, raw and after the seam repair (loops plan D-6). Exits 1 when the repaired frames
     /// fail. Free: reads only local files.
     #[command(name = "loop-check")]
     LoopCheck(LoopCheckArgs),
+
+    /// Withdraws a reviewer's earlier rejection of a unit's clip, for example when the matte
+    /// that refused it was corrected and the same bytes now pass; the clip counts as accepted
+    /// again. Costs nothing.
+    #[command(name = "withdraw-rejection")]
+    WithdrawRejection(WithdrawRejectionArgs),
 
     /// Installs a reviewed download as `<videos>/<slug>_<state>.mp4`.
     #[command(name = "install-clip")]
@@ -450,6 +434,52 @@ enum Commands {
     MatteSheet(MatteSheetArgs),
 }
 
+/// Arguments of `review`.
+#[derive(Args, Debug)]
+struct ReviewArgs {
+    /// Exact catalog slug.
+    #[arg(short, long)]
+    unit: String,
+    /// Directory of installed clips.
+    #[arg(long, default_value = "assets/videos")]
+    videos_dir: PathBuf,
+    /// The ledger.
+    #[arg(long)]
+    ledger: PathBuf,
+    /// Full-size sheets (e.g. `~/scratch/veo/review`).
+    #[arg(long)]
+    sheets_dir: Option<PathBuf>,
+    /// Downscaled sheets for the committed evidence (e.g. `docs/evidence/veo/review`).
+    #[arg(long)]
+    evidence_dir: Option<PathBuf>,
+    /// Reject the download of this state awaiting review.
+    #[arg(long, value_parser = parse_state, requires = "reason")]
+    reject: Option<AnimState>,
+    /// Why it is rejected, against the written review criteria.
+    #[arg(long)]
+    reason: Option<String>,
+}
+
+/// Arguments of `withdraw-rejection`.
+#[derive(Args, Debug)]
+struct WithdrawRejectionArgs {
+    /// Exact catalog slug.
+    #[arg(short, long)]
+    unit: String,
+    /// Animation state.
+    #[arg(long, value_parser = parse_state)]
+    state: AnimState,
+    /// The clip whose rejection is withdrawn (the download, or its installed copy).
+    #[arg(long)]
+    clip: PathBuf,
+    /// Why the rejection is withdrawn.
+    #[arg(long)]
+    reason: String,
+    /// The media ledger.
+    #[arg(long)]
+    ledger: PathBuf,
+}
+
 /// Arguments of `matte-sheet`.
 #[derive(Args, Debug)]
 struct MatteSheetArgs {
@@ -531,25 +561,8 @@ fn run(cli: Cli) -> RunResult {
         Commands::KeyframeFromClip { clip, at, output } => {
             run_keyframe_from_clip(&clip, at, &output)
         }
-        Commands::Review {
-            unit,
-            videos_dir,
-            ledger,
-            sheets_dir,
-            evidence_dir,
-            reject,
-            reason,
-        } => {
-            let target = ReviewTarget {
-                unit: &unit,
-                videos_dir,
-                ledger: &ledger,
-            };
-            match (reject, reason) {
-                (Some(state), Some(reason)) => run_reject(assets, &target, state, &reason),
-                _ => run_review(assets, &target, sheets_dir, evidence_dir),
-            }
-        }
+        Commands::Review(args) => run_review_command(assets, args),
+        Commands::WithdrawRejection(args) => run_withdraw_rejection(assets, &args),
         Commands::InstallClip {
             unit,
             state,
@@ -1385,6 +1398,33 @@ fn run_reject(
     println!(
         "Rejected {} {} ({sha256}); the next run may regenerate it with --allow-regeneration.",
         target.unit,
+        state_slug(state)
+    );
+    Ok(())
+}
+
+/// `review`: the contact sheets, or with `--reject` a rejection.
+fn run_review_command(assets: Option<&Path>, args: ReviewArgs) -> RunResult {
+    let target = ReviewTarget {
+        unit: &args.unit,
+        videos_dir: args.videos_dir,
+        ledger: &args.ledger,
+    };
+    match (args.reject, args.reason) {
+        (Some(state), Some(reason)) => run_reject(assets, &target, state, &reason),
+        _ => run_review(assets, &target, args.sheets_dir, args.evidence_dir),
+    }
+}
+
+/// `withdraw-rejection`: records that the standing rejection of a unit's clip is withdrawn.
+fn run_withdraw_rejection(assets: Option<&Path>, args: &WithdrawRejectionArgs) -> RunResult {
+    let (unit, state) = (args.unit.as_str(), args.state);
+    let catalog = load_unit_catalog(assets)?;
+    published_states(&catalog, unit, Some(&[state]))?;
+    let sha256 =
+        clip_review::withdraw_rejection(&args.ledger, (unit, state), &args.clip, &args.reason)?;
+    println!(
+        "Withdrew the rejection of {unit} {} ({sha256}); it counts as accepted again.",
         state_slug(state)
     );
     Ok(())

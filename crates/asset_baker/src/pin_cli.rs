@@ -7,7 +7,8 @@
 //!   `media_style.ron`, with PASS or FAIL ([`asset_baker::key_check`]). Free; writes nothing.
 //! - `generate-pin --unit <slug> --max-images <n> --seed <n>` asks the image model for `n` 16:9
 //!   start pictures of the identity on the current style generation
-//!   ([`asset_baker::unit_pin::run_pin_job`]). Paid.
+//!   ([`asset_baker::unit_pin::run_pin_job`]), at the `global` location unless `--location`
+//!   names another. Paid.
 //!
 //! # How it fits
 //! `install-pin --from-ledger <request>` (`handin_cli`) makes the accepted picture the
@@ -22,7 +23,7 @@
 use asset_baker::budget::{check_spend, BudgetConfig, SpendRequest, BUDGET_FILE};
 use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
 use asset_baker::effects::image_client::{
-    ImageClient, DEFAULT_IMAGE_LOCATION, DEFAULT_IMAGE_SIZE, PIN_ASPECT_RATIO,
+    ImageClient, DEFAULT_IMAGE_SIZE, GLOBAL_LOCATION, PIN_ASPECT_RATIO,
 };
 use asset_baker::key_check::{key_check, KeySubject};
 use asset_baker::ledger::{new_run_id, Ledger, LedgerHistory};
@@ -76,8 +77,10 @@ pub struct GeneratePinArgs {
     /// Image model id; it must have a price in `media/veo_budget.ron`.
     #[arg(long, default_value = DEFAULT_PIN_MODEL)]
     model: String,
-    /// Vertex AI location: `us-central1` or `global`.
-    #[arg(long, default_value = DEFAULT_IMAGE_LOCATION)]
+    /// Vertex AI location: `global` (the default, where the image model is served for this
+    /// project) or `us-central1` (plan `2026-12-03-swarm-media.md`, Amendment 2, A2.2: a request
+    /// there was answered 404 and is still recorded as paid).
+    #[arg(long, default_value = GLOBAL_LOCATION)]
     location: String,
     /// Requested image size (`1K`, `2K` or `4K`).
     #[arg(long, default_value = DEFAULT_IMAGE_SIZE)]

@@ -1173,7 +1173,7 @@ pub enum UnverifiedReason {
         /// What is wrong with it.
         message: String,
     },
-    /// The ledger records a review rejection of these clip bytes.
+    /// The ledger records a review rejection of these clip bytes, not withdrawn since.
     RejectedInReview {
         /// The state.
         state: AnimState,
@@ -1273,7 +1273,7 @@ impl std::fmt::Display for UnverifiedReason {
                 message,
             } => write!(f, "{state:?}: ledger line {line}: {message}"),
             Self::RejectedInReview { state } => {
-                write!(f, "{state:?}: the clip was rejected in review")
+                write!(f, "{state:?}: the clip was rejected in review and not withdrawn")
             }
             Self::ModeClipMismatch { slot, message } => write!(f, "{slot}: {message}"),
             Self::ModeClipRejected { slot } => {
@@ -1684,25 +1684,42 @@ fn check_origin(
                     requested,
                 });
             }
-            if rejected_in_review(ledger, slug, state, &record.clip_sha256) {
+            if rejection_stands(ledger, slug, state, &record.clip_sha256) {
                 reasons.push(UnverifiedReason::RejectedInReview { state });
             }
         }
     }
 }
 
-/// Whether the ledger records a review rejection of the clip bytes `sha256` of `slug`'s `state`.
-fn rejected_in_review(
+/// Whether the ledger's last review word on the clip bytes `sha256` of `slug`'s `state` is a
+/// rejection: a `rejected_in_review` line with no later `rejection_withdrawn` line for the same
+/// bytes (the unit counterpart of [`mode_clip_rejection_stands`]).
+#[must_use]
+pub fn rejection_stands(
     ledger: &[NumberedRecord],
     slug: &str,
     state: AnimState,
     sha256: &str,
 ) -> bool {
-    ledger.iter().any(|numbered| {
-        matches!(&numbered.record.event, LedgerEvent::RejectedInReview {
-            slug: s, state: st, sha256: h, ..
-        } if s == slug && *st == state && h == sha256)
-    })
+    let mut stands = false;
+    for numbered in ledger {
+        match &numbered.record.event {
+            LedgerEvent::RejectedInReview {
+                slug: s,
+                state: st,
+                sha256: h,
+                ..
+            } if s == slug && *st == state && h == sha256 => stands = true,
+            LedgerEvent::RejectionWithdrawn {
+                slug: s,
+                state: st,
+                sha256: h,
+                ..
+            } if s == slug && *st == state && h == sha256 => stands = false,
+            _ => {}
+        }
+    }
+    stands
 }
 
 /// The checks of an [`ClipOrigin::ExternalVeo`] origin: the cited line must be the
@@ -1752,7 +1769,7 @@ fn check_external_origin(
     if let Some(problem) = problem {
         reasons.push(mismatch(problem));
     }
-    if rejected_in_review(ledger, slug, state, &record.clip_sha256) {
+    if rejection_stands(ledger, slug, state, &record.clip_sha256) {
         reasons.push(UnverifiedReason::RejectedInReview { state });
     }
 }
