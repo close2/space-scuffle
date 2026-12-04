@@ -123,14 +123,11 @@ pub(crate) const HORIZON_CLEARANCE_MARGIN: u16 = 522;
 /// Maximum deflection (`~160°`) accepted by local polar-horizon steering: admits wide `90°–155°`
 /// wraps round multi-unit `HoldPosition` barriers and firing ranks while rejecting `~180°`
 /// pure-backward corridor dead-ends (`E2-T5`).
-/// Under the firing-line cap it is taken only when the hard shadows alone (walls, enemies,
-/// ground-holders) close every bearing within [`HORIZON_FIRING_LINE_MAX_TURN`] (`D-H7p`).
 pub(crate) const HORIZON_MAX_TURN: u16 = 29_127;
 /// Maximum lateral deflection (`~60°`) for an unengaged `AttackMove` walker blocked only by a line
 /// of allies that stand firing: wide enough to step round the line's end, narrow enough that the
 /// walker never turns back along the line (a turn beyond `90°`) and so keeps its place behind it.
-/// Example: battle 31's marauders behind their own firing rank (`WP9`). Which shadows close the
-/// cone decides (`D-H7p`): the cap holds when the hard shadows alone leave a bearing within it.
+/// Example: battle 31's marauders behind their own firing rank (`WP9`).
 pub(crate) const HORIZON_FIRING_LINE_MAX_TURN: u16 = 10_923;
 /// Maximum span (`13 / 4 = 3.25` world units) of the bounding box of the targets nearby engaged
 /// allies fire at, below which they count as focusing one point or cluster rather than trading
