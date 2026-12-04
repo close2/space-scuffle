@@ -415,7 +415,13 @@ SuiteCatalog(
                 "crates/sim_core/src/catalog/morphs.rs",
                 "crates/sim_core/src/production/morph.rs",
             ],
-            targets: ["sim_core/morph_tests", "sim_core/runtime_catalog_tests", "client/lib"],
+            // WP2's shipped command-hall morphs are proved by `command_hall_morph_tests`.
+            targets: [
+                "sim_core/morph_tests",
+                "sim_core/command_hall_morph_tests",
+                "sim_core/runtime_catalog_tests",
+                "client/lib",
+            ],
         ),
         (
             name: "live sync",

@@ -51,6 +51,26 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Structure morphs (plan 2026-12-02-morphs-larva-warpin-power WP2, D-6): production-queue
+            // jobs that keep the entity, pay the target's total less this row's (D-2) and refund 75 %
+            // when cancelled running (S1). Times are the Stats delays, Normal s x 25 / 1.4, exact.
+            morphs: [
+                // UpgradeToOrbital: 35 Normal s, HaveBarracks (liberty AbilData:3230-3249).
+                (
+                    into: "orbital_relay_dome",
+                    ticks: 625.0,
+                    requires_structures: ["assembly_bay_dome"],
+                    queue: true,
+                ),
+                // UpgradeToPlanetaryFortress: 50 Normal s = 892.857 ticks, 893 updates,
+                // HaveEngineeringBay (liberty AbilData:3143-3162; B-280).
+                (
+                    into: "planetary_bulwark_dome",
+                    ticks: 892.857142857,
+                    requires_structures: ["mechanics_lab_dome"],
+                    queue: true,
+                ),
+            ],
             showcase_hero: true,
             showcase_order: Some(3),
             veo_prompts: {
@@ -74,7 +94,8 @@
             placement_requires: [],
             // 5.0.14 engine radius 2.75 = max(Radius 2.5, liberty UnitData:10523; Footprint5x5Contour Shape 2.6926, Footprint:2015).
             radius: 2.75,
-            mineral_cost: 150,
+            // Totals (D-2): Orbital Command CostResource 550 (liberty UnitData:10520).
+            mineral_cost: 550,
             gas_cost: 0,
             build_time_ticks: 625,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:10546-10548).
@@ -96,7 +117,10 @@
             auto_rally: Some((radius: 6.5, kinds: [Mineral])),
             is_gas_extractor: false,
             hides_harvesters: false,
-            requires_structures: ["assembly_bay_dome"],
+            // Reached only by morphing the Command Center analogue (D-3): the requirement is the
+            // morph's, on foundry_core_dome, and no builder raises this row.
+            requires_structures: [],
+            morph_only: true,
             trains_units: ["welder_drone"],
             // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
             // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
@@ -126,7 +150,8 @@
             placement_requires: [],
             // 5.0.14 engine radius 2.75 = max(Radius 2.5, liberty UnitData:10661; Footprint5x5Contour Shape 2.6926, Footprint:2015).
             radius: 2.75,
-            mineral_cost: 150,
+            // Totals (D-2): Planetary Fortress CostResource 550/150 (liberty UnitData:10657-10658).
+            mineral_cost: 550,
             gas_cost: 150,
             build_time_ticks: 893,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:10684-10686).
@@ -148,7 +173,10 @@
             auto_rally: Some((radius: 6.5, kinds: [Mineral])),
             is_gas_extractor: false,
             hides_harvesters: false,
-            requires_structures: ["weapons_arsenal_dome"],
+            // Reached only by morphing the Command Center analogue (D-3): the requirement is the
+            // morph's, on foundry_core_dome, and no builder raises this row.
+            requires_structures: [],
+            morph_only: true,
             trains_units: ["welder_drone"],
             // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
             // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).

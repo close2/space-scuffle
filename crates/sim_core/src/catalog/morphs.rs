@@ -359,6 +359,20 @@ mod tests {
         )
     }
 
+    /// The shipped bundle with every authored morph and morph-only flag removed, so a test
+    /// authors exactly the morphs it checks (the shipped command-hall morphs of plan WP2 would
+    /// otherwise leave a morph-only row unreached when a test replaces its source's list).
+    fn without_morphs() -> SimResult<UnitCatalog> {
+        let mut catalog = shipped()?;
+        let ids: Vec<UnitTypeId> = catalog.archetypes().map(|a| a.unit_type_id).collect();
+        for id in ids {
+            let archetype = catalog.get_mut(id)?;
+            archetype.capabilities.morphs.clear();
+            archetype.morph_only = false;
+        }
+        Ok(catalog)
+    }
+
     /// Three distinct mobile units without a hangar and two distinct structures of one shape
     /// plus one of another shape, chosen by capability and catalog order, never by identity.
     struct Cast {
@@ -476,14 +490,29 @@ mod tests {
         Ok(())
     }
 
-    /// The shipped catalog authors no morph (WP1 is latent) and validates.
+    /// The shipped catalog's morphs validate, and each of its morph-only rows is the target of
+    /// one of them (plan WP2 authors the first).
     #[test]
-    fn the_shipped_catalog_authors_no_morph() -> TestResult {
+    fn the_shipped_morphs_validate_and_reach_every_morph_only_row() -> TestResult {
         let catalog = shipped()?;
-        assert!(catalog
-            .archetypes()
-            .all(|a| a.capabilities.morphs.is_empty() && !a.morph_only));
         catalog.validate_morphs()?;
+        let morph_only: Vec<&UnitArchetype> =
+            catalog.archetypes().filter(|a| a.morph_only).collect();
+        assert!(
+            !morph_only.is_empty(),
+            "the shipped catalog has morph-only rows"
+        );
+        for target in morph_only {
+            assert!(
+                catalog.archetypes().any(|source| source
+                    .capabilities
+                    .morphs
+                    .iter()
+                    .any(|spec| spec.into == target.slug)),
+                "{} is reached by a morph",
+                target.slug
+            );
+        }
         Ok(())
     }
 
@@ -491,7 +520,7 @@ mod tests {
     /// find them.
     #[test]
     fn valid_morphs_load_and_resolve() -> TestResult {
-        let mut catalog = shipped()?;
+        let mut catalog = without_morphs()?;
         let cast = cast(&catalog)?;
         let [src, dst, coc] = cast.units;
         let mut unit = spec_into(&catalog, dst)?;
@@ -515,7 +544,7 @@ mod tests {
     /// Every rule of the module docs refuses its case, naming the field.
     #[test]
     fn invalid_morphs_are_refused_naming_the_field() -> TestResult {
-        let base = shipped()?;
+        let base = without_morphs()?;
         let cast = cast(&base)?;
         let [src, dst, coc] = cast.units;
         let [hall, hall_to] = cast.same_shape;
@@ -619,7 +648,7 @@ mod tests {
     /// Forward morphs form no cycle; a declared reverse may close one.
     #[test]
     fn a_cycle_needs_a_declared_reverse() -> TestResult {
-        let base = shipped()?;
+        let base = without_morphs()?;
         let [a, b, _] = cast(&base)?.units;
         let mut catalog = base.clone();
         let spec = spec_into(&catalog, b)?;
@@ -647,7 +676,7 @@ mod tests {
     /// D-3: a morph-only row is reached by a morph and trained by no structure.
     #[test]
     fn a_morph_only_row_is_reached_and_never_trained() -> TestResult {
-        let base = shipped()?;
+        let base = without_morphs()?;
         let trained = base
             .archetypes()
             .flat_map(|trainer| &trainer.trains_units)

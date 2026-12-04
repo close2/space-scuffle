@@ -13,7 +13,9 @@
 //! The synchroniser asks the map, per frame: which entries departed ([`RenderEntityMap::depart`]),
 //! which entity draws a record ([`RenderEntityMap::find_from`]), and where an arrival is drawn
 //! ([`RenderEntityMap::take_parked`], [`RenderEntityMap::arrive`]); it then merges the frame's
-//! arrivals ([`RenderEntityMap::merge_arrivals`]). Restyling the entities is the synchroniser's
+//! arrivals ([`RenderEntityMap::merge_arrivals`]). A presented unit whose archetype changed under
+//! the same id (a morph) stays with its entity and is re-bound in place
+//! ([`RenderEntityMap::rebinds`], plan `2026-12-02-morphs-larva-warpin-power` R-3). Restyling the entities is the synchroniser's
 //! and the indicators' work; this module touches no component but by despawning on retirement.
 //! A parked entity carries [`ParkedBattleBubble`] and no `LiveBattleBubble`, so every consumer
 //! that queries `With<LiveBattleBubble>` never meets it (the plan's §5 audit).
@@ -257,6 +259,9 @@ pub struct RenderPoolStats {
     pub high_water: u32,
     /// Spawns that took the pool beyond its bound.
     pub beyond_bound: u32,
+    /// Live units re-bound in place because their archetype changed under the same id: a morph
+    /// (plan `2026-12-02-morphs-larva-warpin-power` R-3, [`RenderEntityMap::rebinds`]).
+    pub rebound: u32,
 }
 
 /// How an arrival was drawn.
@@ -506,6 +511,23 @@ impl RenderEntityMap {
         }
         let held = u32::try_from(held).unwrap_or(u32::MAX);
         self.stats.high_water = self.stats.high_water.max(held);
+    }
+
+    /// Whether the live entity that draws `drawn` must be re-bound to `record`, the same unit's
+    /// record of this frame, and counts it when it must (plan
+    /// `2026-12-02-morphs-larva-warpin-power` R-3).
+    ///
+    /// A morph keeps a unit's [`EntityId`] and changes its archetype, so the entity keeps drawing
+    /// the unit (membership does not change: no park, no arrival) but everything it drew from the
+    /// old archetype is resolved again from the new one: the flipbook clock starts afresh on the
+    /// target's atlas, and the indicators are restyled as an arrival's are. `drawn` is the record
+    /// the entity drew last.
+    pub fn rebinds(&mut self, drawn: &BubbleRenderInstance, record: &BubbleRenderInstance) -> bool {
+        let rebind = drawn.entity_id == record.entity_id && drawn.unit_type != record.unit_type;
+        if rebind {
+            self.stats.rebound += 1;
+        }
+        rebind
     }
 
     /// Merges the frame's arrivals into `live`, keeping it sorted: appended when every arrival's
@@ -1182,5 +1204,41 @@ mod tests {
         assert_eq!(map.parked().len(), 0);
         assert!(world.get_entity(drawn[0]).is_ok());
         assert!(world.get_entity(drawn[1]).is_err());
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` R-3: a live unit whose archetype changed under
+    /// the same id is re-bound and counted, while one that kept its archetype, or a record of
+    /// another unit, is not; membership, the parked stack and every retained buffer are untouched.
+    #[test]
+    fn a_morphed_unit_is_rebound_in_place_and_counted() {
+        let (mut world, drawn) = entities(3);
+        let mut map = map_with(&mut world, 8, &[1, 2, 3], &drawn);
+        let buffers: Vec<_> = map.retained_buffers().collect();
+        let before = record(2);
+        assert!(!map.rebinds(&before, &record(2)), "an unchanged unit");
+        let morphed = BubbleRenderInstance {
+            unit_type: UnitTypeId(7),
+            ..record(2)
+        };
+        assert!(
+            !map.rebinds(&record(1), &morphed),
+            "another unit's record is never a re-bind"
+        );
+        assert!(map.rebinds(&before, &morphed), "the morphed unit");
+        assert!(
+            !map.rebinds(&morphed, &morphed),
+            "once, on the frame it changed"
+        );
+        assert_eq!(map.stats().rebound, 1);
+        assert_eq!(ids(&map), [1, 2, 3]);
+        assert_eq!(
+            map.get(EntityId(2)),
+            Some(drawn[1]),
+            "the same entity draws it"
+        );
+        assert_eq!(map.parked().len(), 0);
+        assert_eq!(map.stats().spawned, 3);
+        assert_eq!(map.stats().reused, 0);
+        assert_eq!(map.retained_buffers().collect::<Vec<_>>(), buffers);
     }
 }

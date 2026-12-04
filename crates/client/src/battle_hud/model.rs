@@ -20,7 +20,9 @@ use std::fmt::Write;
 
 use bevy::prelude::*;
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
-use sim_types::{AnimState, EntityId, HangarView, PlayerId, PlayerView, Tick, UnitTypeId};
+use sim_types::{
+    AnimState, EntityId, HangarView, PlayerId, PlayerView, QueuedItem, Tick, UnitTypeId,
+};
 
 use super::catalog::CommandCatalog;
 use super::feed::BattleFeed;
@@ -71,6 +73,19 @@ pub struct FocusedUnit {
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10): `PlayerView` holds no other
     /// player's hangar.
     pub hangar: Option<HangarView>,
+    /// The morph its queue ends in, for one of the viewer's own structures only (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP3; Q0177's default (a)): `PlayerView` holds no
+    /// other player's queue.
+    pub morph: Option<MorphFocus>,
+}
+
+/// The morph a focused structure is making: what it becomes and how far it has come.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphFocus {
+    /// The archetype the structure becomes.
+    pub target: UnitTypeId,
+    /// The morph job's share done, from 0.0 to 1.0; 0.0 while a job ahead of it runs.
+    pub progress: f32,
 }
 
 /// What the HUD draws, as of the latest refresh.
@@ -96,6 +111,12 @@ pub struct HudModel {
     pub hangar_line: String,
     /// The focused hangar's type and numbers `hangar_line` was written for.
     shown_hangar: Option<(UnitTypeId, HangarView)>,
+    /// Cached "Morphing into <target>" line of the focused structure's morph (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP3), rewritten only when the target changes;
+    /// empty when the focus is not morphing.
+    pub morph_line: String,
+    /// The target `morph_line` was written for.
+    shown_morph: Option<UnitTypeId>,
     generation: Option<SessionGeneration>,
     /// Viewer and tick `view` was written for.
     written: Option<(PlayerId, u32)>,
@@ -157,6 +178,7 @@ impl HudModel {
             buffer!("hud.resource_line", self.resource_line),
             buffer!("hud.clock_line", self.clock_line),
             buffer!("hud.hangar_line", self.hangar_line),
+            buffer!("hud.morph_line", self.morph_line),
             buffer!("hud.view.visibility", view.visibility),
             buffer!("hud.view.queues", view.queues),
             buffer!("hud.view.jobs", view.jobs),
@@ -304,14 +326,37 @@ impl HudModel {
                         .map(|index| hangars[index])
                 })
                 .flatten();
+            let morph = (!foreign).then(|| morph_of(&self.view, id)).flatten();
             Some(FocusedUnit {
                 unit_type: bubble.unit_type,
                 health: bubble.hp_ratio,
                 shield: (shielded && !foreign).then_some(bubble.shield_ratio),
                 hangar,
+                morph,
             })
         });
         self.rewrite_hangar_line();
+        self.rewrite_morph_line();
+    }
+
+    /// Rewrites `morph_line` when the focused structure's morph target changed: "Morphing into
+    /// <target>", the target named by the catalog. Progress is drawn as a bar, not written.
+    fn rewrite_morph_line(&mut self) {
+        let shown = self
+            .focus
+            .and_then(|focus| focus.morph.map(|morph| morph.target));
+        if shown == self.shown_morph {
+            return;
+        }
+        self.shown_morph = shown;
+        self.morph_line.clear();
+        if let Some(target) = shown {
+            let _ = write!(
+                self.morph_line,
+                "Morphing into {}",
+                self.catalog.label(target)
+            );
+        }
     }
 
     /// Rewrites `hangar_line` when the focused hangar or one of its numbers changed (plan
@@ -350,6 +395,20 @@ impl HudModel {
         }
         let switch = if hangar.auto_build { "on" } else { "off" };
         let _ = write!(self.hangar_line, " · auto-build {switch}");
+    }
+}
+
+/// The morph the viewer's structure `id` is making, from its queue in `view`: the last job, when
+/// it is a morph (plan `2026-12-02-morphs-larva-warpin-power` D-6).
+fn morph_of(view: &PlayerView, id: EntityId) -> Option<MorphFocus> {
+    let queue = view.queue_of(id)?;
+    let job = view.jobs_of(queue).last()?;
+    match job.item {
+        QueuedItem::Morph(target) => Some(MorphFocus {
+            target,
+            progress: super::queue::progress(job),
+        }),
+        QueuedItem::Unit(_) | QueuedItem::Research(_) => None,
     }
 }
 

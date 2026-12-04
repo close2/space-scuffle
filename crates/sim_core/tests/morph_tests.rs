@@ -20,9 +20,9 @@
 //!   walks, and one that may not refuses the move.
 //!
 //! # How it fits
-//! The shipped catalog authors no morph (WP1 is latent), so the test catalog is the shipped one
-//! with a morph authored in memory on rows chosen by their data (a mobile armed ground unit, two
-//! structures of one shape), never by name (charter §3.3). Costs and vitals are set on the
+//! The test catalog is the shipped one less its own morphs, with a morph authored in memory on
+//! rows chosen by their data (a mobile armed ground unit, two structures of one shape), never by
+//! name (charter §3.3). Costs and vitals are set on the
 //! chosen rows so every number is exact.
 //!
 //! # Invariants
@@ -91,8 +91,16 @@ fn load() -> Result<UnitCatalog, Box<dyn Error>> {
     Ok(sim_core::catalog::RuntimeCatalogs::load_from_directory(directory)?.units)
 }
 
-/// Chooses the rows and authors the test's numbers on them.
+/// Chooses the rows and authors the test's numbers on them, on the shipped catalog less its own
+/// morphs: the test authors every morph it runs (the shipped command-hall morphs of plan WP2 are
+/// proved in `command_hall_morph_tests.rs`).
 fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
+    let ids: Vec<UnitTypeId> = catalog.archetypes().map(|a| a.unit_type_id).collect();
+    for id in ids {
+        let archetype = catalog.get_mut(id)?;
+        archetype.capabilities.morphs.clear();
+        archetype.morph_only = false;
+    }
     let units: Vec<UnitTypeId> = catalog
         .archetypes()
         .filter(|a| plain_ground_unit(a))

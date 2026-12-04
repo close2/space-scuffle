@@ -25,6 +25,13 @@
 //! automatic builds, read from [`PlayerView::hangars`] (plan
 //! `2026-12-01-death-spawns-and-hangar-commands` D-9). They too take their position's key.
 //!
+//! A selection holding a structure that can morph shows one entry per authored morph target
+//! after its train and research entries, priced at the morph's increment and locked by the
+//! morph's missing structure, from [`PlayerView::options`]; a structure whose queue ends in a
+//! morph trains, researches and morphs nothing more, so it contributes none of those entries and
+//! shows a cancel entry instead (plan `2026-12-02-morphs-larva-warpin-power` WP3, D-6). Like
+//! every entry they take their position's key (Q0115).
+//!
 //! A selection holding production structures ends its root list with one rally entry per rally
 //! slot of their abilities, named by data, each arming [`CommandMode::Rally`] (plan
 //! `2026-11-25-rallies` D-8). Like every entry they take their position's key (S-rally-keys,
@@ -43,7 +50,7 @@ use std::fmt::Write;
 use bevy::prelude::*;
 use sim_types::{
     AttackCommand, CommandOptionView, CommandSubject, EntityId, HangarView, OptionLock, PlayerView,
-    UnitOrder, UnitTypeId,
+    QueuedItem, UnitOrder, UnitTypeId,
 };
 
 use super::catalog::{ArchetypeCommands, CastCommand, CastId, HangarCommands, ModeCommand, ModeId};
@@ -184,6 +191,9 @@ pub enum CardLabel {
     Unload,
     /// Cancel a foundation.
     CancelBuild,
+    /// Cancel the morph of every selected structure whose queue ends in one (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-6).
+    CancelMorph,
     /// A unit mode's enter or leave command, named by the catalog.
     Mode {
         /// The unit mode.
@@ -199,6 +209,8 @@ pub enum CardLabel {
     Hold,
     /// A catalog identity, trained or raised.
     Unit(UnitTypeId),
+    /// A morph into this catalog identity (plan `2026-12-02-morphs-larva-warpin-power` WP3).
+    Morph(UnitTypeId),
     /// The upgrade with this catalog ID.
     Upgrade(u32),
     /// A rally slot's entry, named by the first selected structure that has the slot (plan
@@ -375,6 +387,28 @@ fn completed<'a>(
         .filter_map(|fact| model.catalog.archetype(fact.unit_type))
 }
 
+/// Whether the viewer's structure `id` is morphing: its queue ends in a morph job, which closes
+/// the queue behind it (plan `2026-12-02-morphs-larva-warpin-power` D-6).
+fn morphing(view: &PlayerView, id: EntityId) -> bool {
+    view.queue_of(id).is_some_and(|queue| {
+        view.jobs_of(queue)
+            .last()
+            .is_some_and(|job| matches!(job.item, QueuedItem::Morph(_)))
+    })
+}
+
+/// A selected unit that can still be given production: completed and not morphing. A
+/// morphing structure admits no train, research or morph behind its morph.
+fn producing<'a>(
+    model: &'a HudModel,
+    facts: &'a [SelectedFact],
+) -> impl Iterator<Item = &'a ArchetypeCommands> {
+    facts
+        .iter()
+        .filter(|fact| !fact.foundation && !morphing(&model.view, fact.id))
+        .filter_map(|fact| model.catalog.archetype(fact.unit_type))
+}
+
 fn sorted_contains(sorted: &[EntityId], id: EntityId) -> bool {
     sorted.binary_search(&id).is_ok()
 }
@@ -506,7 +540,9 @@ fn creep_generation_entry(model: &HudModel, facts: &[SelectedFact]) -> Option<Ca
 /// The lock of `option`, media first: a player cannot do anything about that one.
 fn option_lock(model: &HudModel, option: &CommandOptionView) -> Option<CardLock> {
     let product = match option.subject {
-        CommandSubject::Train(unit_type) | CommandSubject::Raise(unit_type) => Some(unit_type),
+        CommandSubject::Train(unit_type)
+        | CommandSubject::Raise(unit_type)
+        | CommandSubject::Morph(unit_type) => Some(unit_type),
         CommandSubject::Research(_) => None,
     };
     let unpresentable = product
@@ -810,15 +846,30 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
             CardLabel::CancelBuild,
         ));
     }
+    if facts.iter().any(|fact| morphing(view, fact.id)) {
+        emit(CardEntry::free(
+            CardAction::Order(UnitOrder::CancelMorph),
+            CardLabel::CancelMorph,
+        ));
+    }
     hangar_entries(model, facts, &mut emit);
     if let Some(entry) = creep_generation_entry(model, facts) {
         emit(entry);
     }
-    // `options` sorts every train before every research, and each list by catalog identity.
+    production_entries(model, facts, &mut emit);
+    rally_entries(model, facts, emit);
+}
+
+/// Calls `emit` with the train, research and morph entries of the selection's producing
+/// structures, from the view's priced and locked options.
+fn production_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
+    let view = &model.view;
+    // `options` sorts every train before every research and every research before every morph,
+    // and each list by catalog identity.
     for option in &view.options {
         match option.subject {
             CommandSubject::Train(unit_type)
-                if completed(model, facts).any(|a| a.trains.contains(&unit_type)) =>
+                if producing(model, facts).any(|a| a.trains.contains(&unit_type)) =>
             {
                 emit(option_entry(
                     model,
@@ -828,7 +879,7 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
                 ));
             }
             CommandSubject::Research(upgrade)
-                if completed(model, facts).any(|a| a.researches.contains(&upgrade)) =>
+                if producing(model, facts).any(|a| a.researches.contains(&upgrade)) =>
             {
                 emit(option_entry(
                     model,
@@ -837,10 +888,21 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
                     CardLabel::Upgrade(upgrade),
                 ));
             }
+            // One command per press: the simulation morphs one selected source (Q0176's
+            // default (a)); the option's price is the morph's increment.
+            CommandSubject::Morph(target)
+                if producing(model, facts).any(|a| a.morphs.contains(&target)) =>
+            {
+                emit(option_entry(
+                    model,
+                    option,
+                    CardAction::Order(UnitOrder::Morph { into: target }),
+                    CardLabel::Morph(target),
+                ));
+            }
             _ => {}
         }
     }
-    rally_entries(model, facts, emit);
 }
 
 /// Calls `emit` with one rally entry per slot index of the selected completed structures' rally
@@ -910,6 +972,7 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
         CardLabel::Overclock => "Overclock",
         CardLabel::Unload => "Unload",
         CardLabel::CancelBuild => "Cancel build",
+        CardLabel::CancelMorph => "Cancel morph",
         CardLabel::Mode { mode, direction } => {
             model
                 .catalog
@@ -925,7 +988,7 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
             .map_or("", |labels| labels.name.as_str()),
         CardLabel::Stop => "Stop",
         CardLabel::Hold => "Hold",
-        CardLabel::Unit(unit_type) => model.catalog.label(unit_type),
+        CardLabel::Unit(unit_type) | CardLabel::Morph(unit_type) => model.catalog.label(unit_type),
         CardLabel::Upgrade(upgrade) => model
             .catalog
             .upgrade(upgrade)
@@ -986,11 +1049,12 @@ fn write_price(tooltip: &mut String, price: CardPrice) {
 fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
     text.caption.clear();
     text.tooltip.clear();
-    // A hangar build names its member by the catalog: "Build <member>".
-    let verb = if matches!(slot.label, CardLabel::HangarBuild(_)) {
-        "Build "
-    } else {
-        ""
+    // A hangar build names its member by the catalog: "Build <member>"; a morph its target:
+    // "Morph into <target>".
+    let verb = match slot.label {
+        CardLabel::HangarBuild(_) => "Build ",
+        CardLabel::Morph(_) => "Morph into ",
+        _ => "",
     };
     let _ = write!(
         text.caption,
@@ -1411,7 +1475,7 @@ mod tests {
         let (rally, trains) = shown[2..].split_last().ok_or("entries")?;
         assert!(trains
             .iter()
-            .all(|label| matches!(label, CardLabel::Unit(_))));
+            .all(|label| matches!(label, CardLabel::Unit(_) | CardLabel::Morph(_))));
         assert!(
             matches!(rally, CardLabel::Rally { slot: 0, .. }),
             "{rally:?}"
@@ -2680,6 +2744,171 @@ mod tests {
         let card = card_for(&world, &[a, b]);
         let build = slot_with(&card, CardLabel::HangarBuild(member)).ok_or("build")?;
         assert_eq!(build.lock, None, "b still has room");
+        Ok(())
+    }
+
+    // --- Morphs (plan `2026-12-02-morphs-larva-warpin-power` WP3) ------------------------------
+
+    /// A completed structure that authors morphs, of a worker's faction, spawned at `corner`.
+    fn morph_source(world: &mut SimWorld, corner: u32) -> Outcome<EntityId> {
+        let unit_type = type_where(world, |a| is_dome(a) && !a.capabilities.morphs.is_empty())?;
+        Ok(world.spawn_structure(unit_type, ME, corner, corner)?)
+    }
+
+    /// The source's morph targets with each one's increment and first required structure.
+    fn morphs_of(
+        world: &SimWorld,
+        source: EntityId,
+    ) -> Outcome<Vec<(UnitTypeId, CardPrice, Option<UnitTypeId>)>> {
+        let arch = world.catalog.get(world.entities[&source].unit_type_id)?;
+        let mut out = Vec::new();
+        for spec in &arch.capabilities.morphs {
+            let target = world.catalog.get_by_slug(&spec.into).ok_or("a target")?;
+            let increment =
+                sim_core::UnitCatalog::morph_increment(arch, target).ok_or("an increment")?;
+            let required = spec
+                .requires_structures
+                .first()
+                .and_then(|slug| world.catalog.get_by_slug(slug))
+                .map(|a| a.unit_type_id);
+            out.push((
+                target.unit_type_id,
+                CardPrice {
+                    minerals: increment.minerals,
+                    gas: increment.gas,
+                    supply: increment.supply,
+                },
+                required,
+            ));
+        }
+        out.sort_by_key(|(target, ..)| *target);
+        Ok(out)
+    }
+
+    /// WP3: a structure that morphs shows one entry per target after its train entries and
+    /// before its rally entry, each sending one `Morph` order, priced at the increment and
+    /// locked by the morph's missing structure until that stands; positions keep their keys.
+    #[test]
+    fn a_morph_source_offers_each_morph_priced_and_locked_by_its_structure() -> TestResult {
+        let mut world = flat_world()?;
+        let source = morph_source(&mut world, 30)?;
+        let morphs = morphs_of(&world, source)?;
+        assert_ne!(morphs.len(), 0);
+        let card = card_for(&world, &[source]);
+        let shown = labels(&card);
+        let first = shown
+            .iter()
+            .position(|label| matches!(label, CardLabel::Morph(_)))
+            .ok_or("a morph entry")?;
+        assert!(shown[..first]
+            .iter()
+            .all(|label| matches!(label, CardLabel::Unit(_))));
+        assert!(matches!(shown.last(), Some(CardLabel::Rally { .. })));
+        for (offset, (target, price, required)) in morphs.iter().enumerate() {
+            let position = first + offset;
+            let slot = card.slots[position].as_ref().ok_or("a slot")?;
+            assert_eq!(slot.label, CardLabel::Morph(*target));
+            assert_eq!(
+                slot.action,
+                CardAction::Order(UnitOrder::Morph { into: *target })
+            );
+            assert_eq!(slot.key, COMMAND_CARD_KEYS[position]);
+            assert_eq!(slot.price, Some(*price));
+            assert_eq!(
+                slot.lock,
+                required.map(|required| CardLock::Option(OptionLock::MissingStructure(required)))
+            );
+            assert_eq!(slot.enabled, required.is_none());
+            let model = model_of(&world, &[]);
+            let caption = &card.text[position].caption;
+            assert!(
+                caption.ends_with(&format!("Morph into {}", model.catalog.label(*target))),
+                "{caption}"
+            );
+        }
+        // With every required structure standing, every morph entry is enabled.
+        for (index, (_, _, required)) in morphs.iter().enumerate() {
+            if let Some(required) = required {
+                let corner = 50 + 8 * u32::try_from(index)?;
+                world.spawn_structure(*required, ME, corner, corner)?;
+            }
+        }
+        let card = card_for(&world, &[source]);
+        for (target, ..) in &morphs {
+            let slot = slot_with(&card, CardLabel::Morph(*target)).ok_or("a morph entry")?;
+            assert!(slot.enabled && slot.lock.is_none());
+        }
+        Ok(())
+    }
+
+    /// WP3, D-6: a structure whose queue ends in a morph trains, researches and morphs nothing
+    /// more, so its card shows a cancel entry and its rally entry only; a twin that is not
+    /// morphing still contributes its entries.
+    #[test]
+    fn a_morphing_structure_offers_its_cancel_and_rally_only() -> TestResult {
+        let mut world = flat_world()?;
+        let source = morph_source(&mut world, 30)?;
+        let morphs = morphs_of(&world, source)?;
+        let (target, _, required) = morphs.first().copied().ok_or("a morph")?;
+        if let Some(required) = required {
+            world.spawn_structure(required, ME, 60, 60)?;
+        }
+        fund(&mut world, 5000)?;
+        world.player_resources[ME.slot().ok_or("slot")?].gas = 5000;
+        order(
+            &mut world,
+            vec![(vec![source], UnitOrder::Morph { into: target })],
+        );
+        assert!(world.entities[&source]
+            .production_queue
+            .back()
+            .is_some_and(|job| matches!(job.item, sim_core::production::ProductionItem::Morph(_))));
+        let card = card_for(&world, &[source]);
+        let shown = labels(&card);
+        assert!(
+            matches!(shown[..], [CardLabel::CancelMorph, CardLabel::Rally { .. }]),
+            "{shown:?}"
+        );
+        let cancel = slot_with(&card, CardLabel::CancelMorph).ok_or("cancel")?;
+        assert_eq!(cancel.action, CardAction::Order(UnitOrder::CancelMorph));
+        assert!(cancel.enabled);
+        let twin = morph_source(&mut world, 10)?;
+        let card = card_for(&world, &[source, twin]);
+        let shown = labels(&card);
+        assert!(shown.contains(&CardLabel::CancelMorph));
+        assert!(
+            shown.contains(&CardLabel::Morph(target)),
+            "the twin can still morph"
+        );
+        Ok(())
+    }
+
+    /// D-3: a builder's structure list never offers a morph-only row, and still offers the
+    /// morphs' source.
+    #[test]
+    fn a_builder_never_offers_a_morph_only_row() -> TestResult {
+        let mut world = flat_world()?;
+        let unit = worker(&mut world)?;
+        let mut offered = Vec::new();
+        for page in 0..8 {
+            let card = build_page(&world, &[unit], page);
+            offered.extend(labels(&card).into_iter().filter_map(|label| match label {
+                CardLabel::Unit(unit_type) => Some(unit_type),
+                _ => None,
+            }));
+        }
+        assert_ne!(offered.len(), 0);
+        for unit_type in &offered {
+            assert!(!world.catalog.get(*unit_type)?.morph_only);
+        }
+        let faction = world
+            .catalog
+            .get(world.entities[&unit].unit_type_id)?
+            .faction;
+        let source = type_where(&world, |a| {
+            is_dome(a) && a.faction == faction && !a.capabilities.morphs.is_empty()
+        })?;
+        assert!(offered.contains(&source), "the source is raised");
         Ok(())
     }
 }
