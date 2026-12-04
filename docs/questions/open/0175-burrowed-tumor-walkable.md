@@ -27,3 +27,4 @@ Zerg play; (b) until then.
 
 ## Answer
 
+(a) Make burrowed tumors walkable — agreed. Schedule this with or right after Swarm media (WP-S, approved in Q0173) so burrowed Creep Tumors use a build-blocked, walk-allowed footprint (`Footprint1x1Underground` semantics) and do not turn creep into an obstacle course for armies.
