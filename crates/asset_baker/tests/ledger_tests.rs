@@ -318,6 +318,86 @@ fn a_rejection_clears_the_download_and_counts_as_unusable() {
     assert!(idle.rejected_sha256.contains("aa"));
 }
 
+fn rejection(sha: &str) -> LedgerEvent {
+    LedgerEvent::RejectedInReview {
+        slug: SLUG.to_string(),
+        state: AnimState::Idle,
+        sha256: sha.to_string(),
+        reason: "R-4 KeyInUnit: key pockets between the legs".to_string(),
+    }
+}
+
+fn withdrawal(sha: &str) -> LedgerEvent {
+    LedgerEvent::RejectionWithdrawn {
+        slug: SLUG.to_string(),
+        state: AnimState::Idle,
+        sha256: sha.to_string(),
+        reason: "the corrected matte keys the same bytes".to_string(),
+    }
+}
+
+/// Plan `2026-12-03-swarm-media` A2.2 item 1, mirroring the mode clips' test: a
+/// `rejection_withdrawn` line restores exactly the withdrawn bytes, undoes one rejection's
+/// count, awaits no review, costs nothing, is idempotent, and a later rejection of the same
+/// bytes applies again.
+#[test]
+fn a_withdrawn_rejection_restores_the_clip_and_costs_nothing() {
+    let mut events = vec![
+        started("r/1", AnimState::Idle),
+        downloaded(AnimState::Idle, "operations/a", "aa", "/clips/a.mp4"),
+        rejection("aa"),
+        started("r/2", AnimState::Idle),
+        downloaded(AnimState::Idle, "operations/b", "bb", "/clips/b.mp4"),
+        rejection("bb"),
+    ];
+    let (_before_dir, before_path) = ledger_with(events.clone());
+    let before = LedgerHistory::load(&before_path).expect("history");
+    events.push(withdrawal("aa"));
+    let (_dir, path) = ledger_with(events.clone());
+    let text = std::fs::read_to_string(&path).expect("text");
+    let last = text.lines().last().expect("a line");
+    assert!(last.contains(r#""event":"rejection_withdrawn""#), "{last}");
+    assert!(last.contains(r#""state":"idle""#), "{last}");
+    let read: Vec<LedgerEvent> = read_ledger(&path)
+        .expect("read")
+        .into_iter()
+        .map(|r| r.event)
+        .collect();
+    assert_eq!(read, events, "the line round-trips");
+
+    let after = LedgerHistory::load(&path).expect("history");
+    let idle = after.clip(SLUG, AnimState::Idle).expect("idle");
+    assert!(!idle.rejected_sha256.contains("aa"), "withdrawn");
+    assert!(
+        idle.rejected_sha256.contains("bb"),
+        "the other rejection stands"
+    );
+    assert_eq!(idle.paid_attempts, 2);
+    assert_eq!(idle.unusable_results, 1);
+    assert_eq!(idle.downloaded, None, "a withdrawal awaits no review");
+    assert_eq!(
+        after.paid_start_models().count(),
+        before.paid_start_models().count(),
+        "a withdrawal is not a paid start"
+    );
+
+    events.push(withdrawal("aa"));
+    let (_twice_dir, twice_path) = ledger_with(events.clone());
+    let twice = LedgerHistory::load(&twice_path).expect("history");
+    assert_eq!(twice.clip(SLUG, AnimState::Idle), Some(idle), "idempotent");
+    events.push(rejection("aa"));
+    let (_again_dir, again_path) = ledger_with(events);
+    let again = LedgerHistory::load(&again_path).expect("history");
+    assert!(
+        again
+            .clip(SLUG, AnimState::Idle)
+            .expect("idle")
+            .rejected_sha256
+            .contains("aa"),
+        "a later rejection applies again"
+    );
+}
+
 #[test]
 fn only_paid_starts_are_listed_with_their_model() {
     let (_dir, path) = ledger_with(vec![
