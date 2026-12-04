@@ -38,7 +38,8 @@
 //!   byte-equal (checksum-equal).
 //! - A morphing unit's [`MorphProgress::supply_delta`] is counted in its owner's `supply_used`
 //!   exactly once, until finish (moved into `captured_supply_used`), cancel (returned) or reap.
-//! - Archetype changes go through `Entity::rebind_archetype` alone (R-1).
+//! - Archetype changes go through `Entity::rebind_archetype` alone (R-1), and each releases the
+//!   entity's entry in the turret tracking table, which belongs to the old archetype's weapon.
 //! - No code names a unit: every rule reads the spec on the source archetype (charter §3.3).
 
 use super::{ProductionInvariant, ProductionItem, ProductionJob, STANDARD_SUPPLY_CAP};
@@ -325,6 +326,8 @@ impl SimWorld {
         entity.unpushable = !mobile;
         entity.velocity = sim_types::SimVec2::ZERO;
         entity.morph = Some(progress);
+        // The turret's tracked enemy belongs to the old archetype's weapon (R-1).
+        self.tracked_targets.release(id);
         Ok(())
     }
 
@@ -334,6 +337,7 @@ impl SimWorld {
     pub(crate) fn advance_morphs(&mut self) {
         let catalog = &self.catalog;
         let upgrades = &self.player_upgrades;
+        let tracked = &mut self.tracked_targets;
         let mut failure = None;
         for entity in self.entities.values_mut() {
             if !entity.is_alive() {
@@ -347,8 +351,13 @@ impl SimWorld {
                 continue;
             }
             let progress = *progress;
-            if let Err(error) = finish_unit_morph(catalog, upgrades, entity, progress) {
-                failure.get_or_insert(error);
+            match finish_unit_morph(catalog, upgrades, entity, progress) {
+                // A morphing unit acquires nothing, so it tracks no enemy; released all the same,
+                // as every archetype switch does (R-1).
+                Ok(()) => tracked.release(entity.id),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
             }
         }
         if let Some(error) = failure {
@@ -427,6 +436,8 @@ impl SimWorld {
         entity.captured_supply_used = captured_used;
         entity.captured_supply_provided = target.supply_provided;
         self.player_resources[slot] = economy;
+        // The turret's tracked enemy belongs to the old archetype's weapon (R-1).
+        self.tracked_targets.release(producer);
         Ok(())
     }
 
@@ -559,6 +570,7 @@ impl SimWorld {
             entity.rebind_archetype(stage, source, max_hp);
         }
         self.player_resources[slot] = economy;
+        self.tracked_targets.release(id);
         Ok(refund)
     }
 }

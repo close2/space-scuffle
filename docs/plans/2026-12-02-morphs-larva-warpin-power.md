@@ -449,7 +449,9 @@ The latent morph model. No shipped row authors a morph or is `morph_only`; every
   (`steps_weapon`, `acquires_for`, ability casts, the attack dash and `passenger_busy` read `is_morphing`). Commands
   drop it like a housed unit (`GameCommandError::MorphingRecipient` when none is left) except `CancelMorph`, and a
   move, a follow or a stop when its morph lets it walk. Admission clears its orders (through `rebind_archetype`) and
-  sets `is_immobile`/`unpushable` unless `mobile_while_morphing` and the stage archetype moves.
+  sets `is_immobile`/`unpushable` unless `mobile_while_morphing` and the stage archetype moves. Every archetype
+  switch (start, finish, cancel, a structure's finish) also releases the entity's entry in the hashed turret tracking
+  table, which belongs to the old archetype's weapon.
 - **AB-7 Vitals and energy (V1).** Life and shields scale as the same fraction of the new maximum, rounded down in
   Q32.32; a living unit keeps at least the smallest positive life; a vital whose old maximum is zero starts full.
   `heal_on_finish` fills both at the end. Energy is not scaled: a source without an energy pool gets the target's
