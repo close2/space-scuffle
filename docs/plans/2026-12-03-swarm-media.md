@@ -1300,3 +1300,21 @@ A free code package, built on the same branch as matte WP-M7, after it (A2.1's o
   an explicit location. The committed ledger still reads
   (`every_committed_ledger_line_still_parses_and_round_trips_unchanged`); `audit-media --strict` reports 34 of 34.
 - **Not done here:** A2.2 item 3, which belongs to the continuation agent after the re-bake of matte A7.7 passes.
+
+### As built: the free re-bake of `4109f88c` (matte A7.7, 2026-12-04, branch `swarm-media-2`): refused, S-16
+
+Evidence: [the experiment's file, section "The free re-bake under matte v4"](../evidence/veo/2026-12-03-batch-swarm-a-key.md#the-free-re-bake-under-matte-v4-matte-plan-a77-2026-12-04-refused-s-16).
+
+- A2.1 step 3 failed. The C-1 scratch bake of the same bytes (SHA-256 `83e74f09…`) on `main` `db0a8815` (matte v4)
+  was refused under **R-4 at kept frame 5: 85 of 30,551 px, blob 73**. Frame 12 also refuses: 38 of 30,665 px,
+  share 0.00124. The other 30 of the 32 kept frames pass, and their leg pockets are holes. No atlas was written, so
+  no `matte-sheet` was made.
+- Both refused regions are leg-to-thorax pockets of backdrop. They miss t₀ (0.0100) narrowly. Frame 5's 69-px
+  pocket reaches 0.0020, but its one-pixel interior is 0.0102 (H-2). Frame 12's 22-px pocket comes no closer than
+  0.0105 (H-1).
+- **Spending stays stopped** (A2.1, matte S-16). A2.2 item 3 and the rest of WP1 Tier A did not run. No request,
+  install, bake, ledger line or `assets/` change was made, and no GPU capture was taken (no keyed atlas). The ledger
+  stays at **$130.38 of $230.00**. Row caps left: `ancient_tree_dome` $3.20, `nectar_worker` $2.87,
+  `amber_pollen_dome` $4.00. The holds for Q0144 and the tumor are untouched.
+- Next (orchestrator and owner, Q0174): S-16 names a regenerated clip as the next step, which needs spending to
+  resume. The near-t₀ margins above are recorded for that decision. Nothing was tuned here.
