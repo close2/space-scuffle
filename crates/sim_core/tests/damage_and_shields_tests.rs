@@ -108,6 +108,7 @@ fn dummy_target_archetype(
         collision_class: None,
         selectable: true,
         order_targetable: true,
+        morph_only: false,
     }
 }
 

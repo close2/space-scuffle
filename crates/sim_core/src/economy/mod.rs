@@ -176,6 +176,14 @@ pub enum GameCommandError {
     /// A creep generation switch changed nothing; see the reason (plan `2026-12-02-creep` WP6).
     #[error(transparent)]
     CreepGeneration(#[from] crate::creep::CreepGenerationRejection),
+    /// A morph or morph cancel changed nothing (plan `2026-12-02-morphs-larva-warpin-power`
+    /// D-5, D-6).
+    #[error(transparent)]
+    Morph(#[from] crate::production::MorphAdmissionError),
+    /// A command other than a morph cancel (or, for a unit that may walk while morphing, a move
+    /// or a stop) named only morphing units (plan `2026-12-02-morphs-larva-warpin-power` D-5).
+    #[error("selected entity {0:?} is morphing")]
+    MorphingRecipient(EntityId),
     /// The transport lifecycle refused the operation.
     #[error(transparent)]
     Transport(#[from] TransportAdmissionError),
@@ -450,6 +458,8 @@ impl SimWorld {
             UnitOrder::SetCreepGeneration { on } => {
                 self.admit_creep_generation(player, recipients, on)
             }
+            UnitOrder::Morph { into } => self.admit_morph(player, recipients, into),
+            UnitOrder::CancelMorph => self.cancel_morphs(player, recipients),
             _ => Err(GameCommandError::UnsupportedOrder),
         }
     }
@@ -464,15 +474,15 @@ impl SimWorld {
         let &[producer] = recipients else {
             return Err(GameCommandError::SingleRecipientRequired);
         };
-        let job = self.cancel_production_job(producer, job_index)?.ok_or(
+        let cancelled = self.cancel_production_job(producer, job_index)?.ok_or(
             GameCommandError::NoSuchJob {
                 producer,
                 job_index,
             },
         )?;
         Ok(GameCommandReceipt::Refunded {
-            minerals: job.paid_minerals,
-            gas: job.paid_gas,
+            minerals: cancelled.refund_minerals,
+            gas: cancelled.refund_gas,
         })
     }
 

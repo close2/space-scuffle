@@ -195,10 +195,24 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
             CreepGenerationRejection::NoSwitch => 40,
             CreepGenerationRejection::MissingStructure(_) => 41,
         },
+        GameCommandError::MorphingRecipient(_) => 42,
+        GameCommandError::Morph(rejection) => match rejection {
+            MorphAdmissionError::UnknownTarget(_) => 43,
+            MorphAdmissionError::NoEligibleSource => 44,
+            MorphAdmissionError::AlreadyMorphing(_) => 45,
+            MorphAdmissionError::CarriesPassengers(_) => 46,
+            MorphAdmissionError::InMode(_) => 47,
+            MorphAdmissionError::ActionLocked(_) => 48,
+            MorphAdmissionError::MissingPrerequisite(_) => 49,
+            MorphAdmissionError::Minerals { .. } => 50,
+            MorphAdmissionError::Gas { .. } => 51,
+            MorphAdmissionError::Supply { .. } => 52,
+            MorphAdmissionError::NothingToCancel => 53,
+        },
     }
 }
 
-fn game_errors() -> [GameCommandError; 42] {
+fn game_errors() -> [GameCommandError; 54] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -252,6 +266,28 @@ fn game_errors() -> [GameCommandError; 42] {
         GameCommandError::CreepGeneration(CreepGenerationRejection::MissingStructure(UnitTypeId(
             41,
         ))),
+        GameCommandError::MorphingRecipient(ID),
+        GameCommandError::Morph(MorphAdmissionError::UnknownTarget(UnitTypeId(60_000))),
+        GameCommandError::Morph(MorphAdmissionError::NoEligibleSource),
+        GameCommandError::Morph(MorphAdmissionError::AlreadyMorphing(ID)),
+        GameCommandError::Morph(MorphAdmissionError::CarriesPassengers(ID)),
+        GameCommandError::Morph(MorphAdmissionError::InMode(ID)),
+        GameCommandError::Morph(MorphAdmissionError::ActionLocked(ID)),
+        GameCommandError::Morph(MorphAdmissionError::MissingPrerequisite(UnitTypeId(60_000))),
+        GameCommandError::Morph(MorphAdmissionError::Minerals {
+            required: 100,
+            available: 50,
+        }),
+        GameCommandError::Morph(MorphAdmissionError::Gas {
+            required: 100,
+            available: 50,
+        }),
+        GameCommandError::Morph(MorphAdmissionError::Supply {
+            used: 10,
+            required: 2,
+            capacity: 11,
+        }),
+        GameCommandError::Morph(MorphAdmissionError::NothingToCancel),
     ]
 }
 
@@ -271,6 +307,7 @@ fn every_build_rejection_has_a_presentable_message() {
     for rejection in [
         BuildRejection::UnknownStructure(unit),
         BuildRejection::NotAStructure(unit),
+        BuildRejection::MorphOnly(unit),
         BuildRejection::MissingPrerequisite(unit),
         BuildRejection::Minerals {
             required: 100,

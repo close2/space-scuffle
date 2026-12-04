@@ -4816,3 +4816,124 @@ fn an_edited_no_deceleration_option_is_read_without_recompiling() -> TestResult 
     bundle.finish()?;
     Ok(())
 }
+
+/// Plan `2026-12-02-morphs-larva-warpin-power` WP1 (charter §3.3, C6): a morph authored in a
+/// copied `units.ron` loads without recompiling, and a unit of that row morphs into its target
+/// through a player command; a morph naming no row is refused at load, naming the field.
+#[test]
+fn an_authored_morph_loads_and_runs_without_recompiling() -> TestResult {
+    let bundle = Bundle::new("morph")?;
+    let shipped = bundle.load()?;
+    // A plain mobile source and a target that costs at least as much in each of minerals, gas
+    // and supply, chosen by their data.
+    let plain = |a: &&sim_core::UnitArchetype| {
+        !matches!(a.shape, ShapeKind::BuildingDome { .. })
+            && a.capabilities.hangar.is_none()
+            && a.selectable
+    };
+    let (source, target) = shipped
+        .units
+        .archetypes()
+        .filter(plain)
+        .find_map(|source| {
+            shipped
+                .units
+                .archetypes()
+                .filter(plain)
+                .find(|target| {
+                    target.unit_type_id != source.unit_type_id
+                        && UnitCatalog::morph_increment(source, target).is_some()
+                })
+                .map(|target| (source.clone(), target.clone()))
+        })
+        .ok_or("a source and a dearer target")?;
+    assert!(
+        shipped
+            .units
+            .morph_spec(&source, target.unit_type_id)
+            .is_none(),
+        "the shipped catalog authors no morph"
+    );
+    let units_path = bundle.directory.join("units.ron");
+    let units = std::fs::read_to_string(&units_path)?;
+    let row = units
+        .find(&format!("slug: \"{}\"", source.slug))
+        .ok_or("the source row")?;
+    let capabilities = row
+        + units[row..]
+            .find("capabilities: (")
+            .ok_or("the source row's capabilities")?
+        + "capabilities: (".len();
+    let author = |into: &str| {
+        format!(
+            "{}morphs: [(into: \"{into}\", ticks: 12.5)], {}",
+            &units[..capabilities],
+            &units[capabilities..]
+        )
+    };
+    std::fs::write(&units_path, author("no_such_row"))?;
+    assert!(matches!(
+        bundle.load(),
+        Err(CatalogLoadError::Invalid {
+            source: SimCoreError::CatalogInvalidValue { field, .. },
+            ..
+        }) if field == "morphs.into"
+    ));
+    std::fs::write(&units_path, author(&target.slug))?;
+    let edited = bundle.load()?;
+    let authored = edited
+        .units
+        .get(source.unit_type_id)?
+        .capabilities
+        .morphs
+        .first()
+        .cloned()
+        .ok_or("the authored morph")?;
+    assert_eq!(authored.whole_ticks(), 13);
+    assert_eq!(authored.refund_percent, 75, "the default share");
+
+    // Run it: a provider for the supply, the source, and the command.
+    let provider = edited
+        .units
+        .archetypes()
+        .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }) && a.supply_provided >= 10)
+        .ok_or("a supply provider")?
+        .unit_type_id;
+    let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = SimWorld::with_catalogs(map, 5, edited.units, edited.upgrades)?;
+    world.spawn_structure(provider, PlayerId(0), 20, 20)?;
+    let unit = world.spawn_unit(
+        source.unit_type_id,
+        PlayerId(0),
+        SimVec2::new(SimScalar::from_i32(6), SimScalar::from_i32(6)),
+    )?;
+    let command = sim_types::PlayerCommand {
+        player_id: PlayerId(0),
+        entities: vec![unit],
+        order: sim_types::UnitOrder::Morph {
+            into: target.unit_type_id,
+        },
+        queue: false,
+    };
+    for tick in 1..=13_u32 {
+        let commands = if tick == 1 {
+            vec![command.clone()]
+        } else {
+            Vec::new()
+        };
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(tick),
+            commands,
+            state_checksum: None,
+        });
+        let expected = if tick < 13 {
+            source.unit_type_id
+        } else {
+            target.unit_type_id
+        };
+        assert_eq!(world.entities[&unit].unit_type_id, expected, "tick {tick}");
+    }
+    world.validate_supply_ledger()?;
+    bundle.finish()?;
+    Ok(())
+}

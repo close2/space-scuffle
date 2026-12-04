@@ -1,0 +1,165 @@
+//! Morph capability specs: what an archetype authors about turning into another archetype (plan
+//! `2026-12-02-morphs-larva-warpin-power` D-1, D-2, D-3; Amendment 1 D-5, D-9).
+//!
+//! # Responsibility
+//! `StarCraft` II 5.0.14 turns a unit or a structure into another type in place (`CAbilMorph`:
+//! `MorphToRavager`, `UpgradeToOrbital`, …). This module names, as plain capability data on the
+//! source archetype, everything such a morph needs: the target and an optional cocoon to pass
+//! through, the time, the share of the price a cancel returns, the structures it requires, and
+//! how the source behaves while it morphs. The price itself is not authored here: rows carry
+//! totals, and the increment is the target's total less the source's (D-2), derived and checked
+//! by the catalog when it loads.
+//!
+//! # How it fits
+//! `sim_core`'s catalog reads a list of [`MorphSpec`] from `capabilities.morphs` of a unit row in
+//! `units.ron` and from `morphs` of a row in `structures.ron`, checks every reference, increment
+//! and cycle against the complete catalog, and stores the list on the archetype's capabilities.
+//! The simulation's morph admission, countdown and cancel read it. Nothing here is hashed:
+//! archetypes are catalog data. No code names a unit (charter §3.3).
+//!
+//! # Invariants
+//! - A loaded catalog's [`MorphSpec::into`] and [`MorphSpec::via`] name archetypes of the
+//!   complete catalog, distinct from each other and from the source.
+//! - A loaded spec has a positive [`MorphSpec::ticks`] and a [`MorphSpec::refund_percent`] of at
+//!   most 100, and its target's costs and supply are at least the source's.
+
+use crate::math::SimScalar;
+use serde::{Deserialize, Serialize};
+
+/// The share of a morph's price a cancel returns when the row does not say (5.0.14 morph
+/// `RefundFraction` −0.75, `core` AbilData:505–527; plan D-1, S1).
+pub const DEFAULT_MORPH_REFUND_PERCENT: u8 = 75;
+
+/// One morph the source archetype can make into another archetype (5.0.14 `CAbilMorph`; plan
+/// `2026-12-02-morphs-larva-warpin-power` D-1).
+///
+/// A unit morph (`queue: false`) is a state of the source unit: it pays the increment and takes
+/// the supply increment at once, becomes [`Self::via`] (if any) for [`Self::ticks`], then the
+/// target, keeping its entity identity throughout. A structure morph (`queue: true`) is a job of
+/// the structure's production queue, admitted only at its back. Times are simulation ticks (25
+/// per Faster second); costs come from the rows (D-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent authored facts about one morph (queue, movement, heal, cancel and \
+              reversal), each read by a different rule"
+)]
+pub struct MorphSpec {
+    /// The target archetype's slug.
+    pub into: String,
+    /// The slug of the archetype the source becomes while it morphs (a cocoon or an egg);
+    /// `None` keeps the source's own archetype until the morph finishes. Unit morphs only.
+    #[serde(default)]
+    pub via: Option<String>,
+    /// The morph's duration in exact ticks (Normal seconds × 25 ÷ 1.4, not rounded); positive.
+    /// The morph finishes on the update whose countdown reaches zero or below, so it takes
+    /// [`Self::whole_ticks`] updates.
+    pub ticks: SimScalar,
+    /// The percentage of the paid increment a cancel returns, rounded down; at most 100. Omitted,
+    /// [`DEFAULT_MORPH_REFUND_PERCENT`].
+    #[serde(default = "default_refund_percent")]
+    pub refund_percent: u8,
+    /// Structure slugs of which the owner must have a completed one each, for the morph to be
+    /// admitted (5.0.14 `HaveBarracks`-style requirements); empty means none.
+    #[serde(default)]
+    pub requires_structures: Vec<String>,
+    /// Whether the source may walk while it morphs (5.0.14: the Brood Lord cocoon enables move
+    /// and stop); otherwise it stands (`SuppressMovement`). Unit morphs only.
+    #[serde(default)]
+    pub mobile_while_morphing: bool,
+    /// Whether life and shields fill when the morph finishes (5.0.14 `PostMorphHeal`); otherwise
+    /// they carry over as a fraction of the maximum.
+    #[serde(default)]
+    pub heal_on_finish: bool,
+    /// Whether the morph is a job of the source structure's production queue (structure morphs);
+    /// `false` for a unit morph. It must equal "the source is a structure".
+    #[serde(default)]
+    pub queue: bool,
+    /// Whether cancelling the morph kills the morphing entity after the refund (5.0.14
+    /// `LarvaTrain` `KillOnCancel`; plan Amendment 1 D-9: the larva's egg). Unit morphs only.
+    #[serde(default)]
+    pub cancel_kills: bool,
+    /// Whether this morph is the declared reverse of the target's own morph into the source
+    /// (5.0.14 `MorphBackToGateway`): the one kind of edge allowed to close a cycle. The target
+    /// must then have a morph into the source that is not itself a reverse.
+    #[serde(default)]
+    pub back_morph: bool,
+}
+
+/// Serde default of [`MorphSpec::refund_percent`].
+const fn default_refund_percent() -> u8 {
+    DEFAULT_MORPH_REFUND_PERCENT
+}
+
+impl MorphSpec {
+    /// The updates the morph takes: [`Self::ticks`] rounded up, at least 1. A countdown that
+    /// starts at `ticks` and falls by one per update reaches zero or below on exactly this
+    /// update, so a whole-tick queue job of this length finishes on the same update.
+    #[must_use]
+    pub fn whole_ticks(&self) -> u32 {
+        // Q32.32: the integer part is the raw value shifted down (an arithmetic shift floors), and
+        // any fractional bit rounds it up.
+        let raw = self.ticks.raw();
+        let whole = (raw >> 32) + i64::from(raw & 0xFFFF_FFFF != 0);
+        u32::try_from(whole.max(1)).unwrap_or(u32::MAX)
+    }
+
+    /// The share of `paid` a cancel returns: `paid × refund_percent ÷ 100`, rounded down.
+    #[must_use]
+    pub fn refund_of(&self, paid: u32) -> u32 {
+        let scaled = u64::from(paid) * u64::from(self.refund_percent.min(100)) / 100;
+        u32::try_from(scaled).unwrap_or(u32::MAX)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(ticks: SimScalar, refund_percent: u8) -> MorphSpec {
+        MorphSpec {
+            into: "target".to_owned(),
+            via: None,
+            ticks,
+            refund_percent,
+            requires_structures: Vec::new(),
+            mobile_while_morphing: false,
+            heal_on_finish: false,
+            queue: false,
+            cancel_kills: false,
+            back_morph: false,
+        }
+    }
+
+    /// Whole ticks round a fractional duration up and keep a whole one; never below 1.
+    #[test]
+    fn whole_ticks_round_up() {
+        assert_eq!(spec(SimScalar::from_i32(357), 75).whole_ticks(), 357);
+        assert_eq!(spec(SimScalar::from_num(356.25), 75).whole_ticks(), 357);
+        assert_eq!(
+            spec(SimScalar::from_raw(1), 75).whole_ticks(),
+            1,
+            "a tiny positive duration still takes one update"
+        );
+    }
+
+    /// A refund rounds down and never exceeds the payment.
+    #[test]
+    fn refunds_round_down() {
+        assert_eq!(spec(SimScalar::ONE, 75).refund_of(150), 112);
+        assert_eq!(spec(SimScalar::ONE, 75).refund_of(100), 75);
+        assert_eq!(spec(SimScalar::ONE, 100).refund_of(25), 25);
+        assert_eq!(spec(SimScalar::ONE, 0).refund_of(25), 0);
+        assert_eq!(spec(SimScalar::ONE, 200).refund_of(25), 25);
+    }
+
+    /// Omitted fields take their documented defaults, and an unknown field is refused.
+    #[test]
+    fn authored_defaults_and_unknown_fields() -> Result<(), ron::error::SpannedError> {
+        let parsed: MorphSpec = ron::from_str("(into: \"target\", ticks: 625.0)")?;
+        assert_eq!(parsed, spec(SimScalar::from_i32(625), 75));
+        assert!(ron::from_str::<MorphSpec>("(into: \"t\", ticks: 1.0, refund: 3)").is_err());
+        Ok(())
+    }
+}

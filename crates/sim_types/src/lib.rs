@@ -27,6 +27,7 @@ pub mod errors;
 pub mod footprint;
 pub mod ids;
 pub mod math;
+pub mod morph;
 pub mod placement;
 pub mod player_view;
 pub mod presentation;
@@ -65,6 +66,7 @@ pub use ids::{
     PlayerSlotError, ResourceNodeId, TeamId, Tick, UnitTypeId, WeaponClassId, MAX_PLAYERS,
 };
 pub use math::{SimAngle, SimScalar, SimVec2};
+pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
     AbilityLockView, AttackSnapshotView, CarrierView, CastStateView, CommandOptionView,

@@ -619,12 +619,14 @@ impl SimWorld {
     }
 
     /// Whether the weapon phase steps `entity`'s weapon this tick: it is alive, completed, not
-    /// hidden, not channelling a mode change and not locked after a cast. A weapon it does not
-    /// step keeps its phase, cooldown included.
+    /// hidden, not channelling a mode change, not locked after a cast and not morphing (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-5). A weapon it does not step keeps its phase,
+    /// cooldown included.
     fn steps_weapon(entity: &Entity) -> bool {
         entity.is_alive()
             && entity.channeling_remaining_ticks == 0
             && !entity.is_action_locked()
+            && !entity.is_morphing()
             && !entity.is_hidden()
             && entity.is_completed
     }

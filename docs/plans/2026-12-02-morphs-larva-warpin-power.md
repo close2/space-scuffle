@@ -383,3 +383,119 @@ excerpts of the named pages; each one agrees with the data cited beside it. Exce
   several Roach analogues selected, should one Morph command turn (a, default, as 5.0.14's `BestUnit`) one of them
   into a Ravager analogue, the player repeating the command for more, or (b) every selected one (a recorded
   deviation that allows more)?"
+
+---
+
+## As built: WP1 (branch `morphs-wp1`, 2026-12-04)
+
+The latent morph model. No shipped row authors a morph or is `morph_only`; every behaviour is proved on a test catalog
+(the shipped one with a morph authored in memory) and on a copied `units.ron`.
+
+### What was built
+
+- `sim_types::morph::MorphSpec` (D-1): `into`, `via` (slugs, resolved per command as `trains_units` are), `ticks`
+  (exact `SimScalar`), `refund_percent` (omitted: 75, `DEFAULT_MORPH_REFUND_PERCENT`), `requires_structures`,
+  `mobile_while_morphing`, `heal_on_finish`, `queue`, `cancel_kills` (Amendment 1 D-9) and `back_morph`;
+  `whole_ticks()` (⌈ticks⌉, at least 1) and `refund_of(paid)` (rounded down). `ArchetypeCapabilities::morphs`; units
+  author it under `capabilities`, structures at the top level of their row. `UnitArchetype::morph_only` (D-3) on both
+  files.
+- `sim_core::catalog::morphs`: `MorphIncrement` and `UnitCatalog::morph_increment` (D-2: target totals less source
+  totals, `None` when any is negative), `UnitCatalog::morph_spec`, and `validate_morphs`, run from
+  `validate_production_references` once both files are loaded. It refuses, naming `morphs.<field>`: an unresolved or
+  duplicate target, cocoon or required structure (requirements must be structures); a target or cocoon equal to the
+  source, or a cocoon equal to the target; `ticks ≤ 0`; `refund_percent > 100`; `queue` not equal to "the source is a
+  structure"; a structure morph into another shape, or with `via`, `mobile_while_morphing` or `cancel_kills`; a unit
+  morph into a structure or through a structure; a negative increment; a hangar on the source, target or cocoon; a
+  `back_morph` whose target has no forward morph back; a cycle of forward morphs. A `morph_only` row must be some
+  morph's target and in no `trains_units`.
+- `sim_core::production::morph`: `MorphProgress` (on `Entity::morph`: source, target, exact remaining and total
+  ticks, paid minerals and gas, supply increment), `MorphAdmissionError`, `admit_morph`, `cancel_morphs`,
+  `advance_morphs`, `complete_structure_morph`. `ProductionItem::Morph`; `UnitOrder::{Morph { into }, CancelMorph}`
+  routed as instant game commands (`GameCommandError::Morph`); `Entity::rebind_archetype` (R-1), `Entity::morph()`,
+  `Entity::is_morphing()`; `BuildRejection::MorphOnly`; `QueuedItem::Morph` in the player view.
+- Client: only what the new variants require: feed sentences for every `MorphAdmissionError`, `MorphingRecipient`
+  and `MorphOnly`; the queue panel labels a morph job with its target; the command filter sends `Morph` to members
+  with a morph into the target and `CancelMorph` to members that morph. Card entries are WP3.
+- Gate: rule "morph model" in `crates/gate/suites.ron` (the three morph files select `sim_core/morph_tests`,
+  `sim_core/runtime_catalog_tests` and `client/lib`, whose feed tests match every refusal).
+- Q-D filed as [Q0176](../questions/open/0176-unit-morph-on-a-multi-selection.md), default (a), which WP1 builds.
+
+### Decisions (as built)
+
+- **AB-1 One source, selection order (Amendment 1 D-5).** The source is the first recipient, in the command's order,
+  that is completed, has a morph into the target and is free; every recipient must exist, be owned, alive and not
+  carried, or the command is refused as for `Produce`. Not free, in this order: already morphing or its queue ends in
+  a morph (`AlreadyMorphing`), carries passengers (`CarriesPassengers`, 5.0.14 `HasNoCargo`, applied to units too), in
+  a mode, sieged or channelling (`InMode`), stunned, cast-locked or displaced (`ActionLocked`). When an eligible
+  recipient exists but none is free, the first one's reason is returned. Then the requirements, minerals, gas and the
+  supply taken now.
+- **AB-2 Increments are derived on use, not stored.** Admission and cancel read the rows through `morph_increment`;
+  loading checks it is representable. A row edited in memory therefore prices its morph at once.
+- **AB-3 Ledger term (D-7).** A unit morph's supply increment stays in `MorphProgress::supply_delta`, counted by
+  `validate_supply_ledger` as its own term, until it finishes (moved into `captured_supply_used`), is cancelled
+  (returned) or the unit is reaped (released with it). This is D-7's "moves `captured_supply_used` at start" with the
+  same totals, but keeps a cancel exact. A structure's morph job holds it as `reserved_supply`, as a training job does,
+  and takes it when it starts.
+- **AB-4 Timing.** Unit morphs count down in `advance_morphs`, right after the queues advance, in `EntityId` order;
+  the admitting tick counts, and the unit becomes the target on the update the exact remainder reaches zero or below,
+  ⌈ticks⌉ updates after admission. A structure's job counts `whole_ticks()` in the queue's `u32` countdown and
+  finishes on the same update.
+- **AB-5 Cancel.** A unit morph returns `refund_of` its payment and its supply and reverts to the source (vitals by
+  fraction); with `cancel_kills` the unit's life and shields go to zero after the refund and the tick's reap removes
+  it. A structure's morph job returns all while queued and `refund_of` while running, through `CancelProduction` or
+  `CancelMorph`. `CancelMorph` acts on every selected morphing unit and every selected structure whose queue ends in a
+  morph, in id order, and answers `Refunded` with the sum. Death returns nothing.
+- **AB-6 A morphing unit.** Its weapon does not step, it acquires, casts, dashes and boards nothing
+  (`steps_weapon`, `acquires_for`, ability casts, the attack dash and `passenger_busy` read `is_morphing`). Commands
+  drop it like a housed unit (`GameCommandError::MorphingRecipient` when none is left) except `CancelMorph`, and a
+  move, a follow or a stop when its morph lets it walk. Admission clears its orders (through `rebind_archetype`) and
+  sets `is_immobile`/`unpushable` unless `mobile_while_morphing` and the stage archetype moves.
+- **AB-7 Vitals and energy (V1).** Life and shields scale as the same fraction of the new maximum, rounded down in
+  Q32.32; a living unit keeps at least the smallest positive life; a vital whose old maximum is zero starts full.
+  `heal_on_finish` fills both at the end. Energy is not scaled: a source without an energy pool gets the target's
+  start energy at the end (the Orbital's 50); otherwise the energy is kept, capped at the target's maximum. A cocoon
+  without an energy pool clamps energy to zero in upkeep, so a source with energy would lose it; no 5.0.14 morph source
+  has energy (Roach, Hydralisk, Corruptor, Zergling, Command Center, Hatchery, Lair, Spire, Gateway), so this is
+  recorded, not handled.
+- **AB-8 Structures.** A structure morph keeps the footprint and map record (validation requires the same shape),
+  rallies and drop-off; its supply provision becomes the target's at the end (`captured_supply_provided` and the
+  economy move together). Upgrades apply to the new type's life maximum.
+- **AB-9 Out of WP1.** D-11's `autocast` (WP6, with the research gate); D-5's "the new unit takes the source's rally
+  order", which concerns hatching (WP7); the client's `build_entries` skip of `morph_only` rows and card entries (WP3).
+
+### Checksum schema 76 (provisional, the next free at merge)
+
+`Entity::morph` after `generating_creep` (an option tag, then source, target, remaining, total, paid minerals, paid
+gas, supply increment); `ProductionItem` tag 2 (`Morph`, then the target); `UnitOrder` tags 25 (`Morph`, then the
+target) and 26 (`CancelMorph`). 74 and 75 are held by `b250-wp4b` and `creep-wpt`.
+
+**Latency proof.** With `Entity::morph` unhashed and the schema at 73, `golden_replay` and `golden_replay_orders`
+reproduce `main`'s lists at every checkpoint on native debug and release and wasm32-wasip1 debug and release;
+`DEFAULT_SANDBOX_CHECKSUM` reproduces `8_268_859_528_980_207_438` on the same four builds; and the 14 pinned
+checksums of `horizon_pocket_tests`, `horizon_wp21_tests` and `horizon_wp23_tests`, and `movement_contact_tests`,
+reproduce on native debug and release. Then the morph was hashed and both goldens, the sandbox constant
+(`10_920_154_523_215_553_599`) and the 14 Horizon values (tick counts identical) were re-recorded for the schema bytes
+only; the new values reproduce on all four builds. No world moved for any other reason.
+
+### Tests
+
+- `crates/sim_core/tests/morph_tests.rs` (9): refusals leave the checksum unchanged (unknown target, no eligible
+  source, nothing to cancel, missing structure, minerals, gas, supply, a foreign recipient); a unit morph pays 50/75,
+  takes 1 supply, is its cocoon, counts 20.25 ticks down and is the target with the same id on its 21st update;
+  vitals by fraction through the cocoon (40 → 20 of 50 → 80 of 200) and the heal (200); a cancel returns 37/56 and
+  the supply and reverts at the same fraction; a `cancel_kills` cancel returns all and the unit dies, a death while
+  morphing returns nothing but the supply; one command morphs one of three sources, the others' state unchanged, and
+  a second the next; a structure morph is the last job, closes the queue (`Produce` refused, a second morph
+  `AlreadyMorphing`), keeps the supply provided, returns all queued and 75 % (112/112) running, and becomes the target
+  (life 500/1000 → 1000/2000, energy 50, supply provided 22); a cocoon does not attack and an attack order to it is
+  refused while an unmorphing twin hits; only a mobile cocoon walks. `validate_supply_ledger` and an empty diagnostic
+  list are checked after every step.
+- Unit tests: `catalog::morphs` (increment derivation; the shipped catalog authors no morph; valid morphs load;
+  every validation rule refuses naming its field; a cycle needs a declared reverse; `morph_only` reached and not
+  trained); `entity::rebind_tests` (every field kept, scaled or reset; vital scaling edges); `checksum::encoding`
+  (the progress's bytes, tags 2, 25 and 26, an entity hashes its morph: red until the morph was hashed);
+  `sim_types::morph` (whole ticks, refunds, RON defaults and unknown fields) and the morph commands' RON round trip;
+  the order classification tables.
+- `runtime_catalog_tests::an_authored_morph_loads_and_runs_without_recompiling`: a morph written into a copied
+  `units.ron` loads (default refund 75, 13 whole ticks) and morphs the unit through a command on its 13th update; one
+  naming no row is refused at load as `morphs.into`.

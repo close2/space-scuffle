@@ -856,6 +856,13 @@ pub struct Entity {
     /// capability: the creep phase makes the unit a source while the switch is on and the unit
     /// stays still over ground-pathable cells. Off at spawn; hashed.
     pub(crate) generating_creep: bool,
+    /// The unit morph in progress (plan `2026-12-02-morphs-larva-warpin-power` D-5): what the
+    /// unit was and becomes, the exact ticks left, what it paid and the supply increment it
+    /// holds. Set only by morph admission, cleared at finish and on cancel; `None` for every
+    /// entity that is not morphing, including a structure whose morph is a queue job (D-6).
+    /// While it is set the unit does not attack, acquire, cast, dash or board, and only a
+    /// `CancelMorph` (and, for a mobile morph, a move or a stop) reaches it. Hashed.
+    pub(crate) morph: Option<crate::production::MorphProgress>,
 }
 
 impl Entity {
@@ -993,6 +1000,7 @@ impl Entity {
                 .map(StrikeMagazineState::stocked),
             timed_life: None,
             generating_creep: false,
+            morph: None,
         }
     }
 
@@ -1813,6 +1821,85 @@ impl Entity {
         self.movement.side_pref = 0;
     }
 
+    /// Rebinds this entity in place from the archetype `from` to `to` (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-4, R-1): the one function through which a morph
+    /// changes [`Self::unit_type_id`].
+    ///
+    /// Kept, as identity continuity requires: the id, owner, position, heading, rallies,
+    /// statuses, upgrades (the caller passes `max_hp`, `to`'s life maximum for the owner),
+    /// energy (the caller decides it), cargo, timed life, attack reveals, the teleport count, the
+    /// supply ledger fields (the caller moves them) and the production queue.
+    ///
+    /// Scaled: life to `max_hp` and shields to `to`'s maximum, each as the same fraction of the
+    /// maximum it was of `from`'s (V1); a living entity keeps at least the smallest positive life,
+    /// and a vital whose old maximum is zero starts full.
+    ///
+    /// Reset to `to`'s defaults, because each is derived from the archetype: orders, hold, task
+    /// leg and route memory; the targets and the weapon cycle (phase, cooldown, delay carry,
+    /// pending strikes and lines); the stance (mode, siege weapon, cloak, channel, pending
+    /// ability, ability cooldowns, cast lock); mobility and push immunity; the barrier and the
+    /// attack dash; the hangar and the strike magazine (stocked anew); the hull turn budget; the
+    /// animation; and the creep generation switch, which stays on only if `to` has the switch.
+    pub(crate) fn rebind_archetype(
+        &mut self,
+        from: &UnitArchetype,
+        to: &UnitArchetype,
+        max_hp: SimScalar,
+    ) {
+        self.hp = scale_vital(self.hp, self.max_hp, max_hp, self.is_alive());
+        self.shields = scale_vital(self.shields, from.max_shields, to.max_shields, false);
+        self.max_hp = max_hp;
+        self.unit_type_id = to.unit_type_id;
+        self.cancel_orders_for_effect();
+        self.abandon_task_leg();
+        self.weapon_phase = WeaponPhase::Ready;
+        self.weapon_cooldown_remaining = 0;
+        self.weapon_delay_carry = SimScalar::ZERO;
+        self.pending_strikes = None;
+        self.pending_line = None;
+        self.weapon_target = None;
+        self.engaged_target = None;
+        self.previous_target_position = None;
+        self.active_mode = None;
+        self.is_sieged = false;
+        self.siege_weapon = None;
+        self.is_cloaked = false;
+        self.channeling_remaining_ticks = 0;
+        self.pending_ability = None;
+        self.ability_cooldowns = [0; 4];
+        self.cast_lock_ticks = 0;
+        let immobile = to.is_immobile_by_default();
+        self.is_immobile = immobile;
+        self.unpushable = immobile;
+        self.barrier = BarrierState::default();
+        self.attack_dash_cooldown = 0;
+        self.hangar = to
+            .capabilities
+            .hangar
+            .map(|spec| crate::hangar::HangarState::new(&spec));
+        self.strike_magazine = to
+            .capabilities
+            .strike_magazine
+            .map(StrikeMagazineState::stocked);
+        self.hull_turn_budget = to.turn_rate.raw();
+        self.current_anim = AnimState::Idle;
+        self.generating_creep &= to.capabilities.creep_generation.is_some();
+    }
+
+    /// The unit morph in progress (plan `2026-12-02-morphs-larva-warpin-power` D-5); `None` when
+    /// the entity is not morphing.
+    #[must_use]
+    pub const fn morph(&self) -> Option<&crate::production::MorphProgress> {
+        self.morph.as_ref()
+    }
+
+    /// Whether this entity is in a unit morph: it then neither attacks, acquires, casts, dashes
+    /// nor boards (plan `2026-12-02-morphs-larva-warpin-power` D-5).
+    #[must_use]
+    pub const fn is_morphing(&self) -> bool {
+        self.morph.is_some()
+    }
+
     /// Whether this entity is alive (`hp > 0`).
     #[must_use]
     #[inline]
@@ -1841,6 +1928,24 @@ impl Entity {
     pub fn attack_rate_multiplier(&self) -> Result<AttackRate, InvalidBuffAttackRate> {
         combined_attack_rate(&self.active_buffs)
     }
+}
+
+/// `value` as the same fraction of `new_max` as it is of `old_max`, rounded down in Q32.32 (plan
+/// `2026-12-02-morphs-larva-warpin-power` V1). A vital whose old maximum is not positive starts
+/// full; with `keep_alive` a positive result never rounds to zero.
+fn scale_vital(
+    value: SimScalar,
+    old_max: SimScalar,
+    new_max: SimScalar,
+    keep_alive: bool,
+) -> SimScalar {
+    if old_max <= SimScalar::ZERO {
+        return new_max;
+    }
+    let scaled = i128::from(value.raw()) * i128::from(new_max.raw()) / i128::from(old_max.raw());
+    let raw = i64::try_from(scaled).unwrap_or(if scaled < 0 { i64::MIN } else { i64::MAX });
+    let raw = if keep_alive { raw.max(1) } else { raw };
+    SimScalar::from_raw(raw)
 }
 
 /// Whether `order` is a route order: a `Move` or `AttackMove`, the orders route groups bind to.
@@ -1976,7 +2081,9 @@ mod order_walks_tests {
             | UnitOrder::HangarBuild
             | UnitOrder::HangarCancelLast
             | UnitOrder::SetHangarAutoBuild { .. }
-            | UnitOrder::SetCreepGeneration { .. } => false,
+            | UnitOrder::SetCreepGeneration { .. }
+            | UnitOrder::Morph { .. }
+            | UnitOrder::CancelMorph => false,
         }
     }
 
@@ -2184,6 +2291,10 @@ mod weapon_target_tests {
                 passenger: EntityId(99),
             },
             UnitOrder::SetCreepGeneration { on: true },
+            UnitOrder::Morph {
+                into: UnitTypeId(3),
+            },
+            UnitOrder::CancelMorph,
         ];
         for order in &orders {
             match order {
@@ -2211,7 +2322,9 @@ mod weapon_target_tests {
                 | UnitOrder::HangarCancelLast
                 | UnitOrder::SetHangarAutoBuild { .. }
                 | UnitOrder::LoadUnit { .. }
-                | UnitOrder::SetCreepGeneration { .. } => {}
+                | UnitOrder::SetCreepGeneration { .. }
+                | UnitOrder::Morph { .. }
+                | UnitOrder::CancelMorph => {}
             }
         }
         orders
@@ -2632,5 +2745,177 @@ mod strike_magazine_tests {
         assert_eq!(magazine.spend(2), 1);
         assert_eq!(magazine.spend(2), 0);
         assert_eq!(magazine.armed, 0);
+    }
+}
+
+#[cfg(test)]
+mod rebind_tests {
+    //! Plan `2026-12-02-morphs-larva-warpin-power` R-1: `Entity::rebind_archetype` classifies
+    //! every field as kept, scaled or reset to the new archetype's default, field by field.
+    use super::*;
+    use crate::test_support::shipped_catalogs;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// Two distinct mobile archetypes, the second with a strike magazine when one exists.
+    fn pair(
+        catalog: &crate::UnitCatalog,
+    ) -> Result<(UnitArchetype, UnitArchetype), Box<dyn std::error::Error>> {
+        let mobile = || {
+            catalog
+                .archetypes()
+                .filter(|a| !matches!(a.shape, ShapeKind::BuildingDome { .. }))
+        };
+        let to = mobile()
+            .find(|a| a.capabilities.strike_magazine.is_some())
+            .or_else(|| mobile().next())
+            .ok_or("a mobile archetype")?
+            .clone();
+        let from = mobile()
+            .find(|a| a.unit_type_id != to.unit_type_id && a.capabilities.hangar.is_none())
+            .ok_or("another mobile archetype")?
+            .clone();
+        Ok((from, to))
+    }
+
+    #[test]
+    fn rebind_keeps_scales_and_resets_each_field() -> TestResult {
+        let catalogs = shipped_catalogs();
+        let (mut from, mut to) = pair(&catalogs.units)?;
+        from.max_hp = SimScalar::from_i32(100);
+        from.max_shields = SimScalar::from_i32(40);
+        to.max_shields = SimScalar::from_i32(80);
+        let id = EntityId(7);
+        let mut entity = Entity::from_archetype(id, PlayerId(1), SimVec2::ZERO, &from);
+        let position = SimVec2::new(SimScalar::from_i32(5), SimScalar::from_i32(6));
+        entity.position = position;
+        entity.heading = SimAngle::from_raw(1234);
+        entity.hp = SimScalar::from_i32(25);
+        entity.shields = SimScalar::from_i32(10);
+        entity.energy = SimScalar::from_i32(33);
+        entity.rallies = Vec::new();
+        entity.timed_life = Some(99);
+        entity.teleport_count = 4;
+        entity.captured_supply_used = 6;
+        entity.captured_supply_provided = 1;
+        entity.cargo = None;
+        entity.order_queue.push_back(UnitOrder::Stop);
+        entity.current_funnel_waypoints.push(SimVec2::ZERO);
+        entity.is_holding_position = true;
+        entity.current_target = Some(EntityId(9));
+        entity.weapon_target = Some(EntityId(9));
+        entity.engaged_target = Some(EntityId(9));
+        entity.previous_target_position = Some(SimVec2::ZERO);
+        entity.weapon_phase = WeaponPhase::Cooldown;
+        entity.weapon_cooldown_remaining = 12;
+        entity.weapon_delay_carry = SimScalar::from_num(0.5);
+        entity.active_mode = Some("mode".to_owned());
+        entity.is_sieged = true;
+        entity.is_cloaked = true;
+        entity.channeling_remaining_ticks = 3;
+        entity.pending_ability = Some((1, None, None));
+        entity.ability_cooldowns = [1, 2, 3, 4];
+        entity.cast_lock_ticks = 5;
+        entity.is_immobile = true;
+        entity.unpushable = true;
+        entity.barrier.cooldown_ticks = 8;
+        entity.attack_dash_cooldown = 9;
+        entity.hull_turn_budget = 1;
+        entity.current_anim = AnimState::Attack;
+        entity.generating_creep = true;
+        entity.velocity = SimVec2::new(SimScalar::ONE, SimScalar::ZERO);
+
+        let max_hp = SimScalar::from_i32(200);
+        entity.rebind_archetype(&from, &to, max_hp);
+
+        // Kept.
+        assert_eq!(entity.id, id);
+        assert_eq!(entity.owner, PlayerId(1));
+        assert_eq!(entity.position, position);
+        assert_eq!(entity.heading, SimAngle::from_raw(1234));
+        assert_eq!(entity.energy, SimScalar::from_i32(33));
+        assert_eq!(entity.timed_life, Some(99));
+        assert_eq!(entity.teleport_count, 4);
+        assert_eq!(entity.captured_supply_used, 6);
+        assert_eq!(entity.captured_supply_provided, 1);
+        // Scaled: a quarter of the life, a quarter of the shields.
+        assert_eq!(entity.unit_type_id, to.unit_type_id);
+        assert_eq!(entity.max_hp, max_hp);
+        assert_eq!(entity.hp, SimScalar::from_i32(50));
+        assert_eq!(entity.shields, SimScalar::from_i32(20));
+        // Reset.
+        assert_eq!(entity.order_queue.len(), 0);
+        assert_eq!(entity.current_funnel_waypoints.len(), 0);
+        assert!(!entity.is_holding_position);
+        assert_eq!(entity.current_target, None);
+        assert_eq!(entity.weapon_target, None);
+        assert_eq!(entity.engaged_target, None);
+        assert_eq!(entity.previous_target_position, None);
+        assert_eq!(entity.weapon_phase, WeaponPhase::Ready);
+        assert_eq!(entity.weapon_cooldown_remaining, 0);
+        assert_eq!(entity.weapon_delay_carry, SimScalar::ZERO);
+        assert_eq!(entity.pending_strikes, None);
+        assert!(entity.pending_line.is_none());
+        assert_eq!(entity.active_mode, None);
+        assert!(!entity.is_sieged);
+        assert!(entity.siege_weapon.is_none());
+        assert!(!entity.is_cloaked);
+        assert_eq!(entity.channeling_remaining_ticks, 0);
+        assert_eq!(entity.pending_ability, None);
+        assert_eq!(entity.ability_cooldowns, [0; 4]);
+        assert_eq!(entity.cast_lock_ticks, 0);
+        assert_eq!(entity.is_immobile, to.is_immobile_by_default());
+        assert_eq!(entity.unpushable, to.is_immobile_by_default());
+        assert_eq!(entity.barrier, BarrierState::default());
+        assert_eq!(entity.attack_dash_cooldown, 0);
+        assert_eq!(entity.hull_turn_budget, to.turn_rate.raw());
+        assert_eq!(entity.current_anim, AnimState::Idle);
+        assert_eq!(entity.velocity, SimVec2::ZERO);
+        assert_eq!(
+            entity.generating_creep,
+            to.capabilities.creep_generation.is_some()
+        );
+        assert_eq!(
+            entity.strike_magazine,
+            to.capabilities
+                .strike_magazine
+                .map(StrikeMagazineState::stocked)
+        );
+        assert_eq!(entity.hangar.is_some(), to.capabilities.hangar.is_some());
+        Ok(())
+    }
+
+    /// V1: a living entity never rounds to zero life, and a vital with no old maximum starts
+    /// full.
+    #[test]
+    fn scaled_vitals_keep_life_and_fill_new_pools() {
+        let tiny = SimScalar::from_raw(1);
+        assert_eq!(
+            scale_vital(
+                tiny,
+                SimScalar::from_i32(1000),
+                SimScalar::from_i32(1),
+                true
+            ),
+            tiny
+        );
+        assert_eq!(
+            scale_vital(
+                tiny,
+                SimScalar::from_i32(1000),
+                SimScalar::from_i32(1),
+                false
+            ),
+            SimScalar::ZERO
+        );
+        assert_eq!(
+            scale_vital(
+                SimScalar::ZERO,
+                SimScalar::ZERO,
+                SimScalar::from_i32(80),
+                false
+            ),
+            SimScalar::from_i32(80)
+        );
     }
 }
