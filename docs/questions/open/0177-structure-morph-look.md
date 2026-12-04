@@ -33,3 +33,4 @@ Recommendation: (a). It needs no new media, keeps the world view free of product
 
 ## Answer
 
+(a) Keep its own Idle clip with progress in the HUD — agreed. Needs no new media, avoids misreading as a new foundation or leaking enemy upgrade progress in the world view (HUD plan D-11), and can adopt a dedicated morph clip later if the new video pipeline provides one.

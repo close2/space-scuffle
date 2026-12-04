@@ -34,6 +34,10 @@
 )]
 #[path = "support/arena.rs"]
 mod arena;
+#[path = "support/bevel.rs"]
+mod bevel;
+#[path = "support/diagonal.rs"]
+mod diagonal;
 
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -556,8 +560,35 @@ fn centroid_sum(mesh: &NavMesh, t: u32) -> (i64, i64) {
         .fold((0, 0), |(x, y), p| (x + i64::from(p.x), y + i64::from(p.y)))
 }
 
-/// Every structure triangle lies in one footprint cell and inside its structure's shape; every
-/// other triangle's centroid is outside every shape.
+/// Whether the point whose coordinates times three are `(sx, sy)` lattice units (a triangle's
+/// vertex sum, [`centroid_sum`]) lies in the open triangle `T_V` beyond the toe of some convex
+/// bevel, by `support/bevel.rs`'s independent rule (plan
+/// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-1′; B-290). Exact: with `C` the
+/// bevel's corner and `(dx, dy)` its direction, both in grid cells, the point is strictly inside
+/// the corner's cell on each leg (`d·(s − 3·L·C) < 0` per axis, `L` lattice units per cell) and
+/// strictly beyond the toe `dx·x + dy·y = dx·Cx + dy·Cy − ½`.
+fn in_a_bevel_triangle(map: &GameMap, (sx, sy): (i64, i64)) -> bool {
+    let per_cell = 3 * i64::from(LATTICE_PER_CELL);
+    let (Ok(x), Ok(y)) = (
+        u32::try_from(sx.div_euclid(per_cell)),
+        u32::try_from(sy.div_euclid(per_cell)),
+    ) else {
+        return false;
+    };
+    bevel::bevels_near(map, x, y).iter().any(|bevel| {
+        let (cx, cy) = bevel::bevel_corner(bevel);
+        let (dx, dy) = (i64::from(bevel.dir.0), i64::from(bevel.dir.1));
+        let inside = dx * (sx - per_cell * cx) < 0 && dy * (sy - per_cell * cy) < 0;
+        let beyond = 2 * (dx * sx + dy * sy) - per_cell * (2 * (dx * cx + dy * cy) - 1) > 0;
+        inside && beyond
+    })
+}
+
+/// Every structure triangle lies in one footprint cell and inside its structure's shape, and
+/// outside every bevel triangle. A triangle inside a shape and beyond a convex bevel's toe is
+/// `Blocked`: terrain no ground unit enters, known to every player, so it stays closed to a
+/// request that does not know the structure (plan `2026-12-02-diagonal-cliff-walkability`
+/// Amendment 3, D-3′ item 5; B-290). Every other triangle's centroid is outside every shape.
 fn check_contour_labels(map: &GameMap, mesh: &NavMesh) -> Result<(), String> {
     let per_cell = i64::from(LATTICE_PER_CELL);
     for t in 0..mesh.triangle_count() as u32 {
@@ -568,10 +599,16 @@ fn check_contour_labels(map: &GameMap, mesh: &NavMesh) -> Result<(), String> {
             .filter(|placed| placed.contains_open_scaled(sx, sy, 3))
             .map(|placed| placed.id)
             .collect();
+        let beyond_toe = in_a_bevel_triangle(map, (sx, sy));
         match mesh.label(t).kind {
             TriangleKind::Structure(id) => {
                 if inside != [id] {
                     return Err(format!("structure triangle {t} of {id:?} is in {inside:?}"));
+                }
+                if beyond_toe {
+                    return Err(format!(
+                        "structure triangle {t} of {id:?} lies beyond a bevel's toe"
+                    ));
                 }
                 let corners = mesh.triangle_vertices(t).map(|v| mesh.vertex(v));
                 let (cx, cy) = (sx.div_euclid(3 * per_cell), sy.div_euclid(3 * per_cell));
@@ -591,7 +628,15 @@ fn check_contour_labels(map: &GameMap, mesh: &NavMesh) -> Result<(), String> {
                     "triangle {t} is node {node:?}'s, but no node stands"
                 ));
             }
-            TriangleKind::Open | TriangleKind::Blocked => {
+            TriangleKind::Blocked => {
+                if !inside.is_empty() && !beyond_toe {
+                    return Err(format!(
+                        "triangle {t} lies in {inside:?}, beyond no bevel's toe, but is not \
+                         labelled"
+                    ));
+                }
+            }
+            TriangleKind::Open => {
                 if !inside.is_empty() {
                     return Err(format!(
                         "triangle {t} lies in {inside:?} but is not labelled"
@@ -601,6 +646,64 @@ fn check_contour_labels(map: &GameMap, mesh: &NavMesh) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// B-290: the layout `contour_meshes_build_for_seeded_layouts` drew from seed
+/// `15621195361901409399` with five structures, placed explicitly. The 1x1 full-cell structure at
+/// `(63, 29)` covers a cell whose north-east corner `(64, 30)` is a convex plateau corner against
+/// the map's east border, so its bevel triangle `{(256, 120), (256, 118), (254, 120)}` (lattice
+/// units) lies inside the shape. The mesh labels it `Blocked`, beyond the toe (plan
+/// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-3′ item 5), never `Open`, and the rest
+/// of the cell is the structure's.
+#[test]
+fn a_bevel_triangle_under_a_structure_is_blocked() {
+    let mut map = arena::default_arena();
+    let layout = [
+        (30_000, 1, (3, 7)),
+        (30_001, 6, (55, 27)),
+        (30_002, 3, (58, 27)),
+        (30_006, 6, (60, 27)),
+        (30_007, 5, (63, 29)),
+    ];
+    for (id, shape, cell) in layout {
+        map.place_structure(EntityId(id), cell, footprint(shape, false))
+            .expect("invariant: the seeded layout placed this structure here");
+    }
+    let id = EntityId(30_007);
+    assert!(
+        map.convex_bevels(63, 29).contains((1, 1)),
+        "premise: (63, 29) is bevelled towards its north-east corner"
+    );
+    let mesh = mesh_of(&map);
+    check_mesh_laws(&mesh).unwrap_or_else(|e| panic!("{e}"));
+    check_runs(&mesh).unwrap_or_else(|e| panic!("{e}"));
+    check_contour_labels(&map, &mesh).unwrap_or_else(|e| panic!("{e}"));
+    check_run_geometry(&map, &mesh).unwrap_or_else(|e| panic!("{e}"));
+    let (mut blocked, mut structure) = (0, 0);
+    for t in 0..mesh.triangle_count() as u32 {
+        let (sx, sy) = centroid_sum(&mesh, t);
+        let placed = map.structures().get(&id).expect("invariant: placed above");
+        if !placed.contains_open_scaled(sx, sy, 3) {
+            continue;
+        }
+        let corners = mesh.triangle_vertices(t).map(|v| mesh.vertex(v));
+        match mesh.label(t).kind {
+            TriangleKind::Blocked => {
+                blocked += 1;
+                let mut points: Vec<(i32, i32)> = corners.iter().map(|p| (p.x, p.y)).collect();
+                points.sort_unstable();
+                assert_eq!(points, [(254, 120), (256, 118), (256, 120)], "triangle {t}");
+                assert!(in_a_bevel_triangle(&map, (sx, sy)), "triangle {t}");
+            }
+            TriangleKind::Structure(owner) => {
+                assert_eq!(owner, id, "triangle {t}");
+                structure += 1;
+            }
+            other => panic!("triangle {t} inside {id:?} is {other:?}"),
+        }
+    }
+    assert_eq!(blocked, 1, "the one bevel triangle under the structure");
+    assert!(structure > 0, "the rest of the cell is the structure's");
 }
 
 #[test]
