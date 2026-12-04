@@ -56,9 +56,7 @@ use sim_types::{
 };
 use std::collections::BTreeMap;
 
-/// Radius within which a unit under attack calls allies for help, squared, in world units
-/// (centre to centre; [`SimWorld::call_for_help`]). Not in the 5.0.14 data copies the project holds
-/// (plan `2026-11-28-unified-crowd-horizon` §18.3, D10): the project's value, B-13.
+/// Radius within which a unit under attack alerts idle allies, squared, in world units.
 const CALL_FOR_HELP_RADIUS_SQ: i32 = 25;
 
 /// Distance a helpless unit flees from its attacker, in world units.
@@ -375,8 +373,7 @@ impl SimWorld {
         )
     }
 
-    /// Triggers combat retaliation aggro and allied call-for-help ([`Self::call_for_help`]) when a
-    /// unit sustains damage.
+    /// Triggers combat retaliation aggro and allied call-for-help when a unit sustains damage.
     ///
     /// If the victim is idle, mobile, and cannot retaliate against the attacker (e.g. ground vs air,
     /// unarmed, or attacker is untargetable/undetected), the victim automatically flees directly
@@ -430,15 +427,14 @@ impl SimWorld {
         }
         // If attacker is not targetable, nearby allies cannot target it either
         if attacker_targetable {
-            self.call_for_help(victim_id, victim_owner, victim_pos, attacker_id);
+            self.alert_idle_allies(victim_id, victim_owner, victim_pos, attacker_id);
         }
     }
 
     /// The responses of spell damage (plan `2026-11-10-spellcaster-mechanics` D-9): with
     /// `flee`, an idle victim that cannot hit the caster (or has none to hit) and may move
-    /// flees from `source_point`; with `acquire`, the victim and the allies answering its call
-    /// for help ([`Self::call_for_help`]) attack the caster when they see it. Own and allied
-    /// casters raise nothing.
+    /// flees from `source_point`; with `acquire`, the victim and idle allies nearby attack the
+    /// caster when they see it. Own and allied casters raise nothing.
     pub(crate) fn apply_spell_responses(
         &mut self,
         victim_id: EntityId,
@@ -479,7 +475,7 @@ impl SimWorld {
             self.flee_from_attacker(victim_id, source_point);
         }
         if let (true, Some(attacker_id)) = (responses.acquire, visible) {
-            self.call_for_help(victim_id, owner, position, attacker_id);
+            self.alert_idle_allies(victim_id, owner, position, attacker_id);
         }
     }
 
@@ -531,29 +527,8 @@ impl SimWorld {
         }
     }
 
-    /// The call for help of a struck unit (plan `2026-11-28-unified-crowd-horizon` Amendment 14,
-    /// `D-H7r`): the victim answers its attacker when it stands idle, and every ally within
-    /// [`CALL_FOR_HELP_RADIUS_SQ`] of the victim (world units squared, centre to centre) that can
-    /// acquire by itself answers too.
-    ///
-    /// `StarCraft` II 5.0.14 (plan §18.3): weapon damage built on the `DU_WEAP` template, and the
-    /// weapon area search `EA_WEAP`, set the search flag `CallForHelp`, which "causes enemy units hit
-    /// by the attack to recruit nearby units to help kill their attacker" (D1, D2, D7); a unit's
-    /// `Response` defaults to `Acquire` (D4, D6); the recruits answer through weapon acquisition
-    /// (D8), which runs only for a unit that is scanning: stopped, attack-moving or Scan Moving,
-    /// holding or patrolling (D9). So an ally answers when it is alive, not hidden, mobile, not
-    /// holding (a holder never moves, and acquisition already gives it every enemy in weapon
-    /// reach), has no `current_target`, its front order is one acquisition classes as seeking
-    /// (empty, `Idle`, `AttackMove`, or a Scan Move: `Follow` of kind `AcquireMove`), and a weapon
-    /// of it can strike the attacker. It is committed through [`Self::engage_remembering`], so an
-    /// attack-mover keeps its order behind the attack, which resumes when the attack ends, and
-    /// the Horizon pipeline's `left_target` bookkeeping applies.
-    ///
-    /// The victim's own response is the earlier one, unchanged: an idle or empty victim that may
-    /// move and can strike the attacker takes the attack as its only order. A helpless victim's
-    /// flight is decided by the caller. The radius is not in the 5.0.14 data copies the project
-    /// holds (D10) and stays the project's (B-13).
-    fn call_for_help(
+    /// Orders the victim and idle armed allies nearby to attack `attacker_id`.
+    fn alert_idle_allies(
         &mut self,
         victim_id: EntityId,
         owner: PlayerId,
@@ -567,47 +542,32 @@ impl SimWorld {
         else {
             return;
         };
-        let horizon = self
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_horizon();
         let call_radius_sq = SimScalar::from_i32(CALL_FOR_HELP_RADIUS_SQ);
-        let mut answering = std::mem::take(&mut self.scratch_neighbors);
-        answering.clear();
+        let mut alerted = std::mem::take(&mut self.scratch_neighbors);
+        alerted.clear();
         for (&id, entity) in &self.entities {
             if entity.owner != owner
                 || !entity.is_alive()
                 || entity.is_holding_position
                 || entity.is_immobile
                 || entity.is_hidden()
+                || !matches!(entity.order_queue.front(), None | Some(UnitOrder::Idle))
+                || (id != victim_id && entity.position.distance_sq(victim_pos) > call_radius_sq)
             {
                 continue;
             }
             let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
                 continue;
             };
-            let called = if id == victim_id {
-                matches!(entity.order_queue.front(), None | Some(UnitOrder::Idle))
-            } else {
-                entity.current_target.is_none()
-                    && matches!(Self::engagement_of(entity, arch), Engagement::Seek)
-                    && entity.position.distance_sq(victim_pos) <= call_radius_sq
-            };
-            let can_answer = called
-                && arch
-                    .weapon_against(attacker_arch.mover_type, entity.active_siege_weapon())
-                    .is_some_and(|w| w.target_flags.intersects(attacker_arch.attributes));
+            let can_answer = arch
+                .weapon_against(attacker_arch.mover_type, entity.active_siege_weapon())
+                .is_some_and(|w| w.target_flags.intersects(attacker_arch.attributes));
             if can_answer {
-                answering.push(id);
+                alerted.push(id);
             }
         }
-        for &unit_id in &answering {
-            let Some(unit) = self.entities.get_mut(&unit_id) else {
-                continue;
-            };
-            if unit_id == victim_id {
+        for &unit_id in &alerted {
+            if let Some(unit) = self.entities.get_mut(&unit_id) {
                 unit.order_queue.clear();
                 unit.order_queue.push_back(UnitOrder::AttackTarget {
                     target: attacker_id,
@@ -616,11 +576,9 @@ impl SimWorld {
                 unit.current_target = Some(attacker_id);
                 unit.weapon_target = None;
                 unit.current_funnel_waypoints.clear();
-            } else {
-                Self::engage_remembering(unit, attacker_id, horizon);
             }
         }
-        self.scratch_neighbors = answering;
+        self.scratch_neighbors = alerted;
     }
 
     /// Phase 4: Deterministic target acquisition.
@@ -1680,337 +1638,6 @@ mod tracked_target_tests {
             None,
             "a weapon without the flag tracks nothing"
         );
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod call_for_help_tests {
-    //! Plan `2026-11-28-unified-crowd-horizon` Amendment 14, `D-H7r` (§18.5 tests 1–3): a struck
-    //! unit's call for help reaches every ally within the radius that can acquire by itself
-    //! (empty or `Idle` queue, `AttackMove`, Scan Move) and has no target; an attack-mover keeps its
-    //! order behind the attack. Scenes on a flat world with the shipped catalog; the hit is
-    //! [`SimWorld::apply_combat_retaliation`], after one whole tick has given both players vision.
-    use crate::test_support::world;
-    use crate::world::SimWorld;
-    use sim_map::{CliffLevel, GameMap, MapCell};
-    use sim_types::{
-        AttackOrigin, EntityId, FollowKind, MoverType, PlayerId, SimScalar, SimVec2, Tick,
-        TickBundle, UnitOrder, UnitTypeId,
-    };
-    use std::collections::VecDeque;
-
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    /// The victim's position, world units.
-    const VICTIM_AT: (i32, i32) = (10, 10);
-
-    /// The shipped mobile ground archetype of lowest type id with a ranged ground weapon (at least
-    /// 4 of range) that strikes its own kind, and sight of at least 8: the attacker 7 from the
-    /// ally is then seen and outside every scan range of the scene.
-    fn ranged(world: &SimWorld) -> Result<UnitTypeId, String> {
-        world
-            .catalog
-            .archetypes()
-            .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
-            .filter(|arch| arch.capabilities.harvester.is_none())
-            .filter(|arch| arch.sight_radius >= SimScalar::from_i32(8))
-            .filter(|arch| {
-                arch.weapon_against(MoverType::Ground, None)
-                    .is_some_and(|w| {
-                        w.max_range >= SimScalar::from_i32(4)
-                            && w.min_range == SimScalar::ZERO
-                            && w.target_flags.intersects(arch.attributes)
-                    })
-            })
-            .map(|arch| arch.unit_type_id)
-            .min()
-            .ok_or_else(|| "a shipped ranged ground archetype with sight 8".to_owned())
-    }
-
-    /// One whole tick without commands.
-    fn step(world: &mut SimWorld) {
-        world.step(&TickBundle {
-            tick: Tick(world.current_tick),
-            commands: Vec::new(),
-            state_checksum: None,
-        });
-    }
-
-    /// A flat world with an idle victim of `kind` for player 0 at [`VICTIM_AT`], an ally of `kind`
-    /// at `ally_at`, and an attacker of `attacker_kind` for player 1 at `attacker_at`, after one
-    /// tick (vision); then the ally's queue is set to `orders`. Returns (world, victim, ally,
-    /// attacker).
-    fn scene(
-        kind: UnitTypeId,
-        ally_at: SimVec2,
-        attacker_kind: UnitTypeId,
-        attacker_at: SimVec2,
-        orders: &[UnitOrder],
-    ) -> Result<(SimWorld, EntityId, EntityId, EntityId), Box<dyn std::error::Error>> {
-        let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
-        let mut world = world(map, 3);
-        let victim = world.spawn_unit(
-            kind,
-            PlayerId(0),
-            SimVec2::from_i32(VICTIM_AT.0, VICTIM_AT.1),
-        )?;
-        let ally = world.spawn_unit(kind, PlayerId(0), ally_at)?;
-        let attacker = world.spawn_unit(attacker_kind, PlayerId(1), attacker_at)?;
-        world
-            .entities
-            .get_mut(&attacker)
-            .ok_or("attacker")?
-            .order_queue = [UnitOrder::HoldPosition].into_iter().collect();
-        step(&mut world);
-        let unit = world.entities.get_mut(&ally).ok_or("ally")?;
-        unit.order_queue = orders.iter().cloned().collect();
-        let attacker_entity = world.entities.get(&attacker).ok_or("attacker")?;
-        assert!(
-            world.is_attacker_visible_to(PlayerId(0), attacker_entity),
-            "premise: player 0 sees the attacker"
-        );
-        Ok((world, victim, ally, attacker))
-    }
-
-    /// The scene of tests 1–3: the ally 2 east of the victim, the attacker 7 north of the ally.
-    fn standard(
-        orders: &[UnitOrder],
-    ) -> Result<(SimWorld, EntityId, EntityId, EntityId), Box<dyn std::error::Error>> {
-        let probe = world(
-            GameMap::new(8, 8, MapCell::default_ground(CliffLevel(0)))?,
-            3,
-        );
-        let kind = ranged(&probe)?;
-        scene(
-            kind,
-            SimVec2::from_i32(12, 10),
-            kind,
-            SimVec2::from_i32(12, 17),
-            orders,
-        )
-    }
-
-    fn queue(world: &SimWorld, id: EntityId) -> Result<VecDeque<UnitOrder>, String> {
-        world
-            .entities
-            .get(&id)
-            .map(|e| e.order_queue.clone())
-            .ok_or_else(|| format!("entity {id:?}"))
-    }
-
-    fn far_east() -> SimVec2 {
-        SimVec2::from_i32(30, 10)
-    }
-
-    /// Test 1 (red before `D-H7r`): an attack-moving ally answers, the attack in front of its
-    /// attack-move.
-    #[test]
-    fn an_attack_moving_ally_answers_a_call_for_help_and_keeps_its_attack_move() -> TestResult {
-        let attack_move = UnitOrder::AttackMove { target: far_east() };
-        let (mut world, victim, ally, attacker) = standard(std::slice::from_ref(&attack_move))?;
-        world.apply_combat_retaliation(victim, attacker);
-        let expected: VecDeque<UnitOrder> = [
-            UnitOrder::AttackTarget {
-                target: attacker,
-                origin: AttackOrigin::Acquired,
-            },
-            attack_move.clone(),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(queue(&world, ally)?, expected);
-        assert_eq!(world.entities[&ally].current_target, Some(attacker));
-        Ok(())
-    }
-
-    /// Test 2 (red before `D-H7r`): a Scan Move follower answers and keeps following after.
-    #[test]
-    fn a_scan_move_follower_answers_a_call_for_help() -> TestResult {
-        let probe = world(
-            GameMap::new(8, 8, MapCell::default_ground(CliffLevel(0)))?,
-            3,
-        );
-        let kind = ranged(&probe)?;
-        let (mut world, victim, ally, attacker) = scene(
-            kind,
-            SimVec2::from_i32(12, 10),
-            kind,
-            SimVec2::from_i32(12, 17),
-            &[],
-        )?;
-        let follow = UnitOrder::Follow {
-            target: victim,
-            kind: FollowKind::AcquireMove,
-        };
-        world.entities.get_mut(&ally).ok_or("ally")?.order_queue =
-            [follow.clone()].into_iter().collect();
-        world.apply_combat_retaliation(victim, attacker);
-        let first = queue(&world, ally)?;
-        assert_eq!(
-            first.front(),
-            Some(&UnitOrder::AttackTarget {
-                target: attacker,
-                origin: AttackOrigin::Acquired,
-            })
-        );
-        assert_eq!(first.get(1), Some(&follow));
-        assert_eq!(world.entities[&ally].current_target, Some(attacker));
-        Ok(())
-    }
-
-    /// Guard: an ally that already has a target keeps it.
-    #[test]
-    fn an_engaged_ally_keeps_its_target_on_a_call_for_help() -> TestResult {
-        let (mut world, victim, ally, attacker) = standard(&[])?;
-        let kind = world.entities[&ally].unit_type_id;
-        let other = world.spawn_unit(kind, PlayerId(1), SimVec2::from_i32(20, 10))?;
-        let engaged = UnitOrder::AttackTarget {
-            target: other,
-            origin: AttackOrigin::Acquired,
-        };
-        let unit = world.entities.get_mut(&ally).ok_or("ally")?;
-        unit.order_queue = [engaged.clone()].into_iter().collect();
-        unit.current_target = Some(other);
-        world.apply_combat_retaliation(victim, attacker);
-        assert_eq!(
-            queue(&world, ally)?,
-            [engaged].into_iter().collect::<VecDeque<_>>()
-        );
-        assert_eq!(world.entities[&ally].current_target, Some(other));
-        Ok(())
-    }
-
-    /// Guard: an attack-mover with a target already (tracked by acquisition) keeps it.
-    #[test]
-    fn an_attack_mover_with_a_target_does_not_answer() -> TestResult {
-        let attack_move = UnitOrder::AttackMove { target: far_east() };
-        let (mut world, victim, ally, attacker) = standard(std::slice::from_ref(&attack_move))?;
-        let kind = world.entities[&ally].unit_type_id;
-        let other = world.spawn_unit(kind, PlayerId(1), SimVec2::from_i32(20, 10))?;
-        world.entities.get_mut(&ally).ok_or("ally")?.current_target = Some(other);
-        world.apply_combat_retaliation(victim, attacker);
-        assert_eq!(
-            queue(&world, ally)?,
-            [attack_move].into_iter().collect::<VecDeque<_>>()
-        );
-        assert_eq!(world.entities[&ally].current_target, Some(other));
-        Ok(())
-    }
-
-    /// Guard: a plain move acquires nothing, so it is not recruited (D9).
-    #[test]
-    fn a_moving_ally_does_not_answer_a_call_for_help() -> TestResult {
-        let walk = UnitOrder::Move { target: far_east() };
-        let (mut world, victim, ally, attacker) = standard(std::slice::from_ref(&walk))?;
-        world.apply_combat_retaliation(victim, attacker);
-        assert_eq!(
-            queue(&world, ally)?,
-            [walk].into_iter().collect::<VecDeque<_>>()
-        );
-        assert_eq!(world.entities[&ally].current_target, None);
-        Ok(())
-    }
-
-    /// Guard: a holder never moves and is not recruited to a target it cannot reach.
-    #[test]
-    fn a_holding_ally_is_not_recruited() -> TestResult {
-        let (mut world, victim, ally, attacker) = standard(&[UnitOrder::HoldPosition])?;
-        world
-            .entities
-            .get_mut(&ally)
-            .ok_or("ally")?
-            .is_holding_position = true;
-        world.apply_combat_retaliation(victim, attacker);
-        assert_eq!(
-            queue(&world, ally)?,
-            [UnitOrder::HoldPosition]
-                .into_iter()
-                .collect::<VecDeque<_>>()
-        );
-        assert_eq!(world.entities[&ally].current_target, None);
-        Ok(())
-    }
-
-    /// Guard: an attack-mover 6 from the victim (radius 5) does not answer; the idle victim does.
-    #[test]
-    fn an_ally_beyond_the_call_radius_does_not_answer() -> TestResult {
-        let probe = world(
-            GameMap::new(8, 8, MapCell::default_ground(CliffLevel(0)))?,
-            3,
-        );
-        let kind = ranged(&probe)?;
-        let attack_move = UnitOrder::AttackMove { target: far_east() };
-        let (mut world, victim, ally, attacker) = scene(
-            kind,
-            SimVec2::from_i32(16, 10),
-            kind,
-            SimVec2::from_i32(12, 17),
-            std::slice::from_ref(&attack_move),
-        )?;
-        world.apply_combat_retaliation(victim, attacker);
-        assert_eq!(
-            queue(&world, ally)?,
-            [attack_move].into_iter().collect::<VecDeque<_>>()
-        );
-        assert_eq!(
-            queue(&world, victim)?,
-            [UnitOrder::AttackTarget {
-                target: attacker,
-                origin: AttackOrigin::Acquired,
-            }]
-            .into_iter()
-            .collect::<VecDeque<_>>(),
-            "the idle victim's own response is unchanged"
-        );
-        Ok(())
-    }
-
-    /// Guard: an idle harvester struck by an attacker it cannot hit flees (the helpless flight,
-    /// unchanged) and takes no attack; an idle harvester beside it that cannot hit the attacker
-    /// does not answer either.
-    #[test]
-    fn a_harvester_flees_rather_than_answers() -> TestResult {
-        let probe = world(
-            GameMap::new(8, 8, MapCell::default_ground(CliffLevel(0)))?,
-            3,
-        );
-        let harvester = probe
-            .catalog
-            .archetypes()
-            .filter(|arch| arch.capabilities.harvester.is_some())
-            .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
-            .filter(|arch| arch.weapon_against(MoverType::Air, None).is_none())
-            .map(|arch| arch.unit_type_id)
-            .min()
-            .ok_or("a shipped ground harvester that cannot strike air")?;
-        let flyer = probe
-            .catalog
-            .archetypes()
-            .filter(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
-            .filter(|arch| arch.weapon_against(MoverType::Ground, None).is_some())
-            .map(|arch| arch.unit_type_id)
-            .min()
-            .ok_or("a shipped air unit with a ground weapon")?;
-        let (mut world, victim, ally, attacker) = scene(
-            harvester,
-            SimVec2::from_i32(11, 10),
-            flyer,
-            SimVec2::from_i32(10, 13),
-            &[],
-        )?;
-        world.apply_combat_retaliation(victim, attacker);
-        let fled = queue(&world, victim)?;
-        assert!(
-            matches!(fled.front(), Some(UnitOrder::Move { .. })),
-            "the helpless victim flees: {fled:?}"
-        );
-        assert_eq!(world.entities[&victim].current_target, None);
-        assert!(
-            queue(&world, ally)?.is_empty(),
-            "the harvester beside it does not answer"
-        );
-        assert_eq!(world.entities[&ally].current_target, None);
         Ok(())
     }
 }
