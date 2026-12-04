@@ -725,6 +725,13 @@ fn test_cloak_invisibility_and_detector_reveal() {
 
     // Blue player deploys a detector (Tesla Sentinel Dome, which has a detection radius) at (9, 15)
     let _ = world.spawn_structure(turret_id, player_blue, 9, 15);
+    // A Pylon analogue powers it, centre (10, 19) (plan `2026-12-02-morphs-larva-warpin-power`
+    // D-12: an unpowered cannon detects nothing).
+    let pylon_id = world
+        .catalog
+        .id_by_slug("psi_pylon_dome")
+        .expect("psi_pylon_dome");
+    let _ = world.spawn_structure(pylon_id, player_blue, 9, 18);
 
     // Step next tick: detector reveals cloaked unit in detection radius
     world.step(&empty_bundle(2));

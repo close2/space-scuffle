@@ -972,13 +972,8 @@
             // FastEnablerPowerSourceNexus, radius 7, level 2, not onto lower ground, on under
             // construction (void BehaviorData:1116-1176; voidmulti UnitData:1081).
             power_sources: [
-                (
-                    network: "fast_enabler",
-                    radius: 7.0,
-                    level: 2,
-                    reach: NotLower,
-                    while_under_construction: true,
-                ),
+                (network: "fast_enabler", radius: 7.0, level: 2, reach: NotLower,
+                 while_under_construction: true),
             ],
             veo_prompts: {},
         ),
@@ -1030,13 +1025,8 @@
             // fast enabler's field at level 2 (FastEnablerPowerUser, void BehaviorData:1116-1176).
             power_sources: [
                 (network: "power", radius: 6.5, level: 1, reach: NotHigher),
-                (
-                    network: "power",
-                    radius: 6.5,
-                    level: 2,
-                    reach: NotHigher,
-                    requires: Some((network: "fast_enabler", level: 2)),
-                ),
+                (network: "power", radius: 6.5, level: 2, reach: NotHigher,
+                 requires: Some((network: "fast_enabler", level: 2))),
             ],
             veo_prompts: {},
         ),
