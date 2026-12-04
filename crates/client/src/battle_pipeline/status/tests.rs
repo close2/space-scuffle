@@ -338,6 +338,7 @@ fn every_build_rejection_has_a_presentable_message() {
             flag: PlacementFlag::Creep,
             cell: (60_000, 1),
         },
+        BuildRejection::Unpowered,
         BuildRejection::Invariant(INVARIANT),
     ] {
         let mut text = String::new();
@@ -399,6 +400,19 @@ fn every_task_event_has_a_presentable_message() {
         write_task_event(&mut text, &kind);
         assert_presentable(&text, &format!("{kind:?}"));
     }
+}
+
+/// Plan `2026-12-02-morphs-larva-warpin-power` D-12: an unpowered producer and an unpowered site
+/// read as the game's reasons.
+#[test]
+fn unpowered_refusals_say_so() {
+    let mut text = String::new();
+    write_production_reason(&mut text, &ProductionAdmissionError::Unpowered(ID));
+    assert_eq!(text, "the structure is unpowered");
+    assert_eq!(
+        site_reason(SiteRefusal::Unpowered),
+        "must be placed in a power field"
+    );
 }
 
 #[test]
@@ -560,6 +574,7 @@ fn a_refused_site_reads_like_the_same_rejection_on_arrival() {
                 cell: (3, 4),
             },
         ),
+        (SiteRefusal::Unpowered, BuildRejection::Unpowered),
         (
             SiteRefusal::InvalidRequest,
             BuildRejection::UnknownStructure(UnitTypeId(1)),

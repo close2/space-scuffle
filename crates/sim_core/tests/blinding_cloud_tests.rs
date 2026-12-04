@@ -472,6 +472,9 @@ fn a_structure_loses_every_weapon_range_and_its_detection() {
     let caster = viper(&mut world, 8.0, 24.0);
     // A 2 × 2 Photon Cannon analogue on cells 16 and 17, centre (17, 21).
     let cannon = structure(&mut world, "tesla_sentinel_dome", BLUE, 16, 20);
+    // The Pylon analogue powers it, centre (17, 24) (plan `2026-12-02-morphs-larva-warpin-power`
+    // D-12: an unpowered cannon neither fires nor detects).
+    structure(&mut world, "psi_pylon_dome", BLUE, 16, 23);
     let arch = archetype(&world, cannon);
     let weapons = [
         arch.ground_weapon.clone().expect("a ground weapon"),

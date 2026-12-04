@@ -161,6 +161,9 @@ fn bench(
         if !detects {
             arch.detection_radius = None;
         }
+        // Power is `power_tests.rs`' subject: the copy works without a power field (plan
+        // `2026-12-02-morphs-larva-warpin-power` D-12).
+        arch.capabilities.power_user = None;
     });
     let cell_y = SIDE / 2 - u32::from(footprint_h) / 2;
     let detector =

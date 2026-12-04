@@ -288,6 +288,7 @@ impl SimWorld {
             || entity.channeling_remaining_ticks > 0
             || entity.is_action_locked()
             || entity.is_morphing()
+            || self.power.is_unpowered(entity_id)
         {
             return Ok(None);
         }

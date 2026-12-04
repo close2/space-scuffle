@@ -163,7 +163,11 @@ fn creeped_world() -> Result<(SimWorld, EntityId), Box<dyn Error>> {
     let mut world = sim_fixtures::try_world(map, 17)?;
     let ids: Vec<UnitTypeId> = world.catalog.archetypes().map(|a| a.unit_type_id).collect();
     for id in ids {
-        world.catalog.get_mut(id)?.requires_structures.clear();
+        let arch = world.catalog.get_mut(id)?;
+        arch.requires_structures.clear();
+        // Power is `power_tests.rs`' subject: no site here needs a power field (plan
+        // `2026-12-02-morphs-larva-warpin-power` D-12).
+        arch.capabilities.power_user = None;
     }
     world.player_resources[PlayerSlot::ALL[0]].minerals = RICH;
     world.player_resources[PlayerSlot::ALL[0]].gas = RICH;

@@ -555,6 +555,7 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
             SiteRefusal::CoversResource
         }
         BuildRejection::ExtractorNeedsGas => SiteRefusal::ExtractorNeedsGas,
+        BuildRejection::Unpowered => SiteRefusal::Unpowered,
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => SiteRefusal::NearResources,
             PlacementFlag::Fogged => SiteRefusal::NotVisible,

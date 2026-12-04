@@ -137,6 +137,10 @@ fn scratch_structure(
                 // `2026-11-18-contour-footprints` WP6).
                 let half = f64::from(size) / 2.0;
                 format!("{indent}footprint_shape: (half_width: {half}, half_height: {half}, chamfer: 0.0),")
+            } else if trimmed.starts_with("power_user:") {
+                // Power is `power_tests.rs`' subject: the copy works without a power field (plan
+                // `2026-12-02-morphs-larva-warpin-power` D-12).
+                format!("{indent}power_user: None,")
             } else {
                 (*line).to_owned()
             }

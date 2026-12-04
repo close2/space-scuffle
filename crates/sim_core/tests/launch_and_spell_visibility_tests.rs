@@ -278,6 +278,9 @@ fn unarmed_detector(world: &mut SimWorld) -> Option<(UnitTypeId, UnitArchetype)>
     copy.weapon = None;
     copy.ground_weapon = None;
     copy.air_weapon = None;
+    // Power is `power_tests.rs`' subject: the copy detects without a power field (plan
+    // `2026-12-02-morphs-larva-warpin-power` D-12).
+    copy.capabilities.power_user = None;
     world.catalog.register(copy);
     Some((id, arch))
 }

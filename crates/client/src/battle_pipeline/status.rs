@@ -76,6 +76,10 @@ const ON_CREEP_REASON: &str = "can't build on creep";
 /// creep"; plan `2026-12-02-creep` D-6).
 const NEEDS_CREEP_REASON: &str = "must be built on creep";
 
+/// The reason for a site no power field of the player reaches (5.0.14's "Must be placed in a
+/// power field"; plan `2026-12-02-morphs-larva-warpin-power` D-12).
+const UNPOWERED_SITE_REASON: &str = "must be placed in a power field";
+
 /// Says why a site cannot be ordered, in the words of the matching [`BuildRejection`].
 #[must_use]
 pub const fn site_reason(refusal: SiteRefusal) -> &'static str {
@@ -96,6 +100,7 @@ pub const fn site_reason(refusal: SiteRefusal) -> &'static str {
         SiteRefusal::NotVisible => NOT_VISIBLE_REASON,
         SiteRefusal::OnCreep => ON_CREEP_REASON,
         SiteRefusal::NeedsCreep => NEEDS_CREEP_REASON,
+        SiteRefusal::Unpowered => UNPOWERED_SITE_REASON,
     }
 }
 
@@ -135,6 +140,7 @@ fn write_production_reason(output: &mut String, error: &ProductionAdmissionError
             "this product requires a different production method"
         }
         ProductionAdmissionError::MissingPrerequisite(_) => "a required structure is missing",
+        ProductionAdmissionError::Unpowered(_) => "the structure is unpowered",
         ProductionAdmissionError::Minerals {
             required,
             available,
@@ -222,6 +228,7 @@ pub fn write_build_rejection(output: &mut String, rejection: &BuildRejection) {
         BuildRejection::CoversResource => "the site covers a resource node",
         BuildRejection::ExtractorNeedsGas => "an extractor needs a gas node under it",
         BuildRejection::Obstructed => "a unit stands on the site",
+        BuildRejection::Unpowered => UNPOWERED_SITE_REASON,
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => NEAR_RESOURCES_REASON,
             PlacementFlag::Fogged => NOT_VISIBLE_REASON,
