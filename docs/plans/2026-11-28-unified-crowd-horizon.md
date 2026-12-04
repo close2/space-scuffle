@@ -3351,3 +3351,329 @@ The miss: development `gap` give-ups 10 against the registered ≤ 7 (deadlocked
 §16.8 B was not measured on O+M2: S-H22 fires on an A row alone, and a reverted rule moves no B family. No constant
 was tuned, no third form or variant tried; the figures go to the owner in Q0168. `D-H7n` stays unbuilt (§17.7).
 **HZ-C2 is not played** (S-H23: S-H22 fired; S-H19 stands). Goldens are untouched (the kept tree's code).
+
+
+## 18. Amendment 14 (orchestrator, 2026-12-04) — B-292: Rear Attack-Movers Walk Away Behind Their Own Firing Line; Call for Help to Scanning Allies and the Firing-Line Cap by Closure Attribution (`WP25`–`WP29`)
+
+- **Author:** a planning agent for the orchestrator (charter §6, full plan: the change moves battle outcomes,
+  goldens and the showcase storyboard). **Branch:** a package branch from `main` (`914f4072` or later). Horizon is
+  `main`'s shipped movement since `8e541a4a` (Q0168 (a)), so this is a post-merge package as §16.11 and §17.9
+  describe one: arm M is `main`'s Horizon; `Solver` stays selectable, and its movement byte-identical (S-H7 as
+  amended; the call-for-help rule of §18.4 is pipeline-independent and is measured on `Solver` too, §18.6).
+- **Reported by** the owner: in the showcase video, units walk away from the battle although they have a more
+  direct line to it. The owner added (2026-12-04) that the second row should be informed by StarCraft II's call for
+  help: a struck front-row unit recruits nearby allies that are idle or on attack-move to acquire its attacker.
+- **Evidence** (scratch, never committed): `~/scratch/detour/` — `detour_probe.rs` (per tick, per armed mobile unit:
+  position, velocity, order, target, straight-line passability to target, order point and enemy centroid, movement
+  memory, funnel), `instrument.patch` (`DBGW` in `MotionDraft::walk`, `DBGH` in `horizon_step`), `analyze.py` (away
+  runs), `excess.py` (walked against progress), `map.txt` (disc passability at r = 0.375), and the logs `h5816.txt`
+  (Horizon at `5816e99d`), `h5816_dbg.{txt,err}` (the same, instrumented), `s5816.txt` (`Solver` at `5816e99d`),
+  `c6118.txt` (`c6118ea0`, before Horizon shipped; identical to `s5816.txt` in the window) and `hmain.{txt,err}`
+  (`main`). Game data: `~/scratch/combat_wp3_data/` (the 5.0.14 XML used by the combat plans); wiki mirror
+  `~/scratch/sc2-wiki/sc2mapster/` (`INDEX.tsv`).
+- **Not reopened.** §16.1's binding constraints, the owner's movement rules (2026-11-29) and the forbidden sets
+  stand. B-275 is untouched and HZ-C2 stays reserved for its fix (§17.9).
+
+### 18.1 What the trace shows
+
+`scenarios/showcase.ron`, the lane fight. Player 0 stands west of a plateau whose west face is the disc-passability
+column x ≈ 25.5 (y 27–35) and whose north edge runs along y ≈ 35; player 1 is north of that edge at y ≈ 37–38. Player
+0's firing line (pulse bots #9, #10, rhinos #12, #13; `AttackTarget`, `slot=true`) stands at y ≈ 32–33, x 22.7–25.5.
+Behind it, pulse bots #7 and #8 are on `AttackMove (52.5, 52.5)` with no target: the nearest enemy is about 7 away
+and scan range is 5.5. Their next funnel waypoint is the plateau's north-west corner (25.6, 35.1); the route goes on
+to (34.6, 52.2).
+
+| Ticks (`5816e99d`) | Unit | `walk` | Barrier kind | Desired bearing | Chosen bearing | Turn | Motion |
+|---|---|---|---|---:|---:|---:|---|
+| 345–378 | #7 | `Standard` | hard (1 wall segment) | 62°–84° | −41° to −75° | 103°–159° | backs south-east along the wall face, 2.0 units |
+| 345–381 | #8 | `Standard` | hard (1 wall segment) | 66°–84° | −63° … 178° | 136°–180° | backs south, then turns west |
+| 383–401 | #7 | `Standard` | hard | 65°–82° | 142°–159° | 60°–94° | walks west |
+| 404–449 | #7 | `Standard` | allied attackers only | 45°–62° | 115°–172° | 63°–122° | walks west behind the line, 4.3 units |
+| 351–382 | #11 (chase of #18) | `None` (pursuit) | hard | 13°–87° | 165°–177° / −43° to −51° | 90°–160° | chases round the corner, away from the fight |
+| 387–408 | #11 (`AttackMove`) | `Standard` | hard, then allied | 52°–79° | 165° | 86°–113° | walks west |
+
+In every row `max_turn = 29_127` (`HORIZON_MAX_TURN`, ~160°). `DBGW` shows `route_len` 4–13, `open_field=false` and
+`clear5=false` for all three: the plateau face is about 1.2 from them. The motion is the steering's own choice (the
+chosen bearing is the logged velocity's direction), not a contact push. #7 and #8 stand within about 2 of the struck
+front row throughout, and no call for help reaches them: `alert_idle_allies` answers only allies whose front order
+is empty or `Idle` (§18.3).
+
+Figures, ticks 340–450, P0 pulse bots (*d*: distance to the enemy army centroid):
+
+| Unit | H (`5816e99d`): walked / net, *d* start → end | M (`main`) | `Solver` (`5816e99d`) |
+|---|---|---|---|
+| #7 | 9.98 / 4.54, 7.50 → 8.28 | 1.12 / 1.07, 7.42 → 5.80 | 0.66 / 0.30, 7.29 → 5.99 |
+| #8 | 7.51 / 3.79, 7.27 → 7.24 | 3.63 / 3.24, 7.38 → 6.53 | 4.58 / 3.36, 7.99 → 6.93 |
+| #11 | 9.82 / 5.67, 6.80 → 7.62 | 6.39 / 4.24, 6.81 → 7.36 | 0.00 / 0.00 |
+| #4 | 5.61 / 4.71, 8.74 → 6.50 | 6.54 / 5.66, 8.68 → 7.71 | 4.55 / 2.35, 9.45 → 6.59 |
+| #5 | 3.91 / 3.39, 8.05 → 6.31 | 5.63 / 4.56, 8.01 → 6.84 | 3.63 / 2.79, 8.71 → 6.67 |
+
+`analyze.py` (8 ticks, 1.0 away) finds runs for H #7 (t353–379, 1.62 away, straight line passable 27/27) and H #8
+(t347–368, 1.69); none on M, `Solver` or `c6118ea0`. On M the pattern is weaker and moves to other units (#4, #5
+walk 5–6 west for under 1 unit of progress; #11 ends 0.55 farther away). Sum of the away-projections of own steps,
+ticks 330–460: H #7 2.46, #8 1.76, #11 1.52; M #4 1.00, #11 1.07; `Solver`'s largest 0.70 (#13, a rhino). The
+centroid distance itself also jumps when enemies die, so the bars of §18.6 use the away-projection, not *d*. Minor
+and separate: P1 #23 rocks about 0.5 at the plateau corner (§18.8).
+
+### 18.2 Why `WP9` gated the firing-line cap, and what the gates protect
+
+`WP9` item 3 (§10, "Fix Battle 31 Firing-Line Lateral Runaway") specified the cap on three conditions:
+`is_attack_move` (unengaged `AttackMove`, or `AcquireMove` follow), an allied attacker shadow, and **no** hard shadow
+(wall segment, enemy, Hold Position / immobile / structure ally, higher-priority anchored ally). It specified no
+route-length or wall-distance gate. The build (`3cc363b0`) introduced `engaged_ally_assist_goal` and its predicate
+`open_field_attack` (route ≤ 1 leg and no terrain within radius + `HORIZON_ASSIST_CLEAR_MARGIN`), and set
+`AttackWalkMode::LineCap` only under that predicate with no assist goal. The first two gates belong to the
+**assist**, and the cap inherited them:
+
+1. **Route ≤ 1 (last leg).** The assist replaces the walker's goal by a sideways point (an engaged ally's target).
+   On a multi-leg route that would pull the walker off a funnel that rounds terrain, toward a point it may not reach
+   directly. The gate protects the route, not a turn.
+2. **Open field (no terrain within r + 5).** `HORIZON_ASSIST_CLEAR_MARGIN`'s doc: in a corridor or on a ramp
+   (`deep-queue`, battle 40's crest) "its only way in is its own approach axis", so a sideways goal is wrong there. A
+   property of the sideways goal, again.
+3. **No hard shadow (the plan's own condition).** This is the gate that protects genuine wall-rounding: when the way
+   to the waypoint is round a wall, a corner, a Hold Position line or an enemy, a turn beyond 60° may be the only
+   way forward. `HORIZON_MAX_TURN`'s doc names those cases (wide wraps round Hold Position barriers and firing ranks;
+   rejecting the ~180° corridor dead end, `E2-T5`).
+
+No `WP9` evidence row measured the cap with gates 1 and 2 removed. Gate 3 is too coarse: it asks whether a hard
+shadow is **present** anywhere in the scan, not whether the hard shadows are what **close** the way forward. In
+§18.1 a wall segment inside the wall lookahead (the plateau face, parallel to the walker's path) marks the barrier
+hard while the forward cone toward the waypoint is closed only by the firing line, and the walker gets 160° and
+backs off along the wall. Removing gates 1 and 2 alone would fix only the "allied attackers only" rows (#7, ticks
+404–449), not the backing (345–381) or the chase (#11).
+
+### 18.3 StarCraft II 5.0.14: the call for help, from the game data
+
+Read in `~/scratch/combat_wp3_data/` (the 5.0.14 XML the combat plans cite) and the sc2mapster wiki mirror.
+
+| # | Finding | Source |
+|---|---|---|
+| D1 | The template of weapon damage, `DU_WEAP`, sets `ResponseFlags` `Acquire` 1 and `Flee` 1 and `SearchFlags` `CallForHelp` 1; `DU_WEAP_MISSILE` and `DU_WEAP_SPLASH` inherit it, so every weapon damage effect built on it calls for help | `core/EffectData.xml` 121–130 |
+| D2 | The area-search template of weapons, `EA_WEAP`, sets `SearchFlags` `CallForHelp` 1 | `core/EffectData.xml` 81–83 |
+| D3 | Exceptions switch it off explicitly (e.g. the Baneling's friendly-structure and friendly-unit damage) | `liberty/EffectData.xml` 1074, 1775 |
+| D4 | A unit's `Response` (what it does when struck by an effect with response flags) defaults to `Acquire` | `core/UnitData.xml` 32 |
+| D5 | Workers and the Overlord answer `Flee` instead (SCV, Probe, Drone, MULE, Overlord, Overseer); dummies and the Interceptor `Nothing` | `liberty/UnitData.xml` 4727, 3066, 7035, 1960, 7359, 7482, 3548; `core/UnitData.xml` 89 ff. |
+| D6 | `ResponseFlags`: "what response occurs depends on the Behavior – Response field of the target unit; Acquire: the unit will acquire the attacker" | sc2mapster "Data/Effects/Damage", Effect – Response Flags (mirror `Data__Effects__Damage.wikitext` 194–199) |
+| D7 | `CallForHelp` search flag: "causes enemy units hit by the attack to recruit nearby units to help kill their attacker" | sc2mapster "Data/Effects/Search Area" (mirror 109) |
+| D8 | The recruits answer through **weapon acquisition**: the weapon field "Acquire Call For Help Filters: filters for determining what nearby units are alerted to the target for acquisition" | sc2mapster "Data/Weapons/Legacy" (mirror 18–20) |
+| D9 | Acquisition runs only for a unit that is **scanning**: idle (stopped), attack-move / scan-move, hold position and patrol scan; a plain move and directly ordered single-task abilities do not | sc2mapster "Data/Validators/Unit Scan" (mirror 11–21) |
+| D10 | **The radius is not in the data copies.** It is an engine or gameplay-data constant (`GameData.xml`), which this project does not hold; a forum recollection ("default was 4, then changed to about 1"; "only from splash") is secondary, contradicts D1 and is not used | sc2mapster forum thread 155060 "Do StarCraft 2 units call for help?" (now unreachable; search snippet only) |
+
+**Decision (`D-H7r`, §18.4).** A struck unit calls for help (D1, D2); allies that **can acquire by themselves**
+answer (D8, D9): those with an empty or `Idle` queue, on `AttackMove`, or on a Scan Move (`Follow` of kind
+`AcquireMove`) — the states this project's acquisition already classes `Engagement::Seek` — and that have no target
+yet. Hold Position scans too, but a holder never moves and normal acquisition already gives it any enemy in weapon
+reach, so it is not recruited to a target it cannot reach (the project has no Patrol order). An answering
+attack-mover keeps its order: the attack goes in front of it and the attack-move resumes when the attack ends, as
+acquisition does today (`engage`, plan `2026-11-26-follow-order` D-6) — the current code's `order_queue.clear()` is
+right only for an idle unit. Units whose archetype would `Flee` (harvesters, the helpless) keep today's flight.
+**Radius: unchanged at 5** (`CALL_FOR_HELP_RADIUS_SQ`), because D10 leaves no sourced value; **B-13 stays open for the
+radius** and is restated with D1–D10 (the *who answers* half of B-13's call-for-help item is resolved by this
+amendment, the *how far* half is not). The owner's description agrees with D1, D6–D9; its "idle or on Attack-Move"
+is the data's scanning set less Hold Position, which is the decision above.
+
+**Basis flagged (§16.1 item 3).** D8–D9 are the wiki's account of the editor, not engine source; that recruits answer
+only when scanning is inferred from D8 + D9 and the owner's description, not observed in 5.0.14 directly.
+
+### 18.4 Geometry, StarCraft II movement, and the rules
+
+**Detour ratio.** A walker stepping at angle θ off the bearing to its waypoint makes progress cos θ per unit walked,
+so walked ÷ progress = 1 / cos θ: at most 2 for θ ≤ 60°, unbounded at 90°, negative beyond (each step increases the
+distance to the waypoint). A detour is worth its length only round an obstacle that will still be there: terrain, a
+Hold Position line, an enemy body wall. A firing line of allies is **transient**: it advances or opens as soon as its
+targets die or move, and the walker behind it is a few units from scan range. Walking away from a transient blocker
+trades certain distance for a gap that may close; waiting, or stepping round its end on a forward diagonal, does not.
+That is `HORIZON_FIRING_LINE_MAX_TURN`'s stated meaning (wide enough to step round the line's end, narrow enough
+never to turn back along it), so the cap reuses it; no constant is added or retuned (§14.1 item 2).
+
+**Attribution.** Which shadows close the forward cone decides the case. If the hard shadows alone (walls, enemies,
+ground-holders, higher-priority anchored allies) leave a bearing within 60° of the waypoint, terrain does not require
+a wide turn and allies close the cone; if the hard shadows alone close the whole cone, the waypoint lies round an
+obstacle that will stay, and the wide turn is the legitimate wall-rounding turn — toward the waypoint the route
+chose, never away from the fight by the walker's own choice.
+
+**StarCraft II movement.** Pathfinding plans on terrain and structures only; units resolve one another by local
+avoidance and pushing, with push priority deciding who gives way. Not readable from 5.0.14 data, so stated as
+observed behaviour and secondary sources, flagged (§16.1 item 3):
+- Attacking, holding and patrolling units block a pusher; idle ones are pushed aside (sc2mapster data forum, "unit
+  bumps into oncoming unit making it stop", thread 187903; an editor description, secondary).
+- Being stuck behind allied units is treated by Blizzard as a pathing defect fixed by push priority, not by detouring
+  (patch 5.0.15 notes: Thor and Siege Tank allied push priority raised to help them path "when surrounded by many
+  small friendly units"; the Ultralisk "stuck behind allied units"; cited for the 5.0.14 behaviour it describes).
+- Rear ranged units on attack-move press in behind their front rank and slide along it to its ends (why players
+  pre-spread into a concave); they do not walk several units back or sideways out of the fight. Observed play.
+- A recruited unit "still has to route around the front row to get into weapon range" (the owner's description):
+  the call for help gives it a target; how it walks there is the pursuit's steering, which is where `D-H7q` applies.
+
+The owner's contact rules encode the same picture: allies nudge an attacker only within its weapon band, so a rear
+walker cannot push through the firing line (2026-11-29).
+
+#### Rule `D-H7r` (required; fix 1): call for help reaches every ally that can acquire by itself
+
+In `target_acquisition.rs` `alert_idle_allies` (renamed `call_for_help`; its rustdoc cites D1–D10): an ally within
+the radius answers when it is alive, not hidden, mobile, not holding, has no `current_target`, its front order is
+`Engagement::Seek` (empty, `Idle`, `AttackMove`, `Follow { kind: AcquireMove }`), and a weapon of it can strike the
+attacker (as today). It is committed through `engage_remembering` (so an attack-mover keeps its order behind the
+attack and Horizon's `left_target` bookkeeping applies), not by clearing its queue. The victim's own response and the
+helpless flight are unchanged; a same-owner attacker still calls nobody. Radius and the set of calling effects are
+unchanged. Integer only; the loop over entities is the existing one (no new allocation, the scratch vector reused).
+Pipeline-independent: it changes `Solver` battles too, so CS = S is re-established per §18.6 item 3.
+
+#### Rule `D-H7p` (required; fix 2): the firing-line cap by closure attribution, for unengaged attack-movers
+
+In `horizon_step`, for a walker with `attack_walk.is_active()` (unengaged `AttackMove`, `AcquireMove` follow) and at
+least one allied shadow in the scan (a body classed `record_allied`), the turn limit is
+`HORIZON_FIRING_LINE_MAX_TURN` unless **the hard shadows alone** (the wall segments and every body shadow classed
+`record_hard`) leave no bearing within `HORIZON_FIRING_LINE_MAX_TURN` of the desired bearing; then it is
+`HORIZON_MAX_TURN`. Route length and wall distance are not read. Under the cap, `closest_angle_with_margin`
+returning `None` keeps `WP9`'s fallback (zero step when touching an allied front ahead or a heading is active;
+otherwise the boxed throttle along the desired direction).
+- **`locomotion.rs`.** `AttackWalkMode::LineCap` is no longer derived from `open_field_attack`: any unengaged
+  attack-move without an assist goal is `LineCap`; with an assist goal it stays `Standard` (the assist and its gates
+  are unchanged, §18.2 items 1–2). The choice between the two limits moves into `horizon_step`, where the shadows are
+  known.
+- **Equivalent statement.** A walker with no target in scan range whose forward cone is closed only by allied
+  attackers takes no step that increases its distance to its waypoint (every capped bearing has cos ≥ ½) and waits
+  rather than detours.
+- **Queued, not stalled.** A capped walker waiting behind an allied attacker is queued by D-4 (`friend_holds_ahead`
+  counts anchored friends; an engaged friend is anchored). `WP25` asserts this with a test; if it does not hold, the
+  implementer stops (S-H24) and does not widen the exemption.
+- **Cost.** The hard-only test runs only when both an allied and a hard shadow are present and the walker is in
+  scope: one more `FreeArcList::subtract_intervals` over the hard-tagged subset (each `ArcInterval` pushed by
+  `cast_single_body_shadow` gains a `hard` tag in the scratch; wall shadows are hard by construction). No allocation,
+  integer only. **Constants:** none new; the docs of the two constants gain one sentence each naming the attribution.
+
+#### Rule `D-H7q` (fix 2, second part; kept or reverted on its own): the same attribution for a pursuer out of reach
+
+In the pursuit walk (today `attack_walk: AttackWalkMode::None` at the chase's `HorizonContext` in `locomotion.rs`), a
+pursuer whose target is outside its weapon reach applies `D-H7p`'s test with the same constants. A pursuer with a
+frontier gap point steers to that point, so its desired bearing is the frontier's choice and the cap bounds only the
+detour off it. This covers #11's chase and every recruit of `D-H7r`, which becomes a pursuer of an attacker beyond
+its scan range. It is measured against the tree without it (S-H27).
+
+### 18.5 Tests (red first where marked)
+
+`crates/sim_core/src/target_acquisition.rs` test module (`D-H7r`):
+1. `an_attack_moving_ally_answers_a_call_for_help_and_keeps_its_attack_move` (**red** on M): an ally on `AttackMove`
+   2 from a struck unit, the attacker 7 away; after the hit its queue is `[AttackTarget { Acquired }, AttackMove]`
+   and `current_target` is the attacker.
+2. `a_scan_move_follower_answers_a_call_for_help` (**red** on M).
+3. Guards (green before and after): `an_engaged_ally_keeps_its_target_on_a_call_for_help`,
+   `a_moving_ally_does_not_answer_a_call_for_help` (plain `Move`), `a_holding_ally_is_not_recruited`,
+   `an_ally_beyond_the_call_radius_does_not_answer`, `a_harvester_flees_rather_than_answers`, and the existing
+   same-owner and hidden-unit tests.
+
+`crates/sim_core/src/movement/horizon.rs` test module (`D-H7p`, `D-H7q`; scenes built directly, not loaded from the
+showcase):
+4. `a_rear_attack_mover_beside_a_wall_does_not_back_off_from_its_firing_line` (**red** on M): a wall face parallel to
+   the desired bearing within the wall lookahead, three allied attackers across the bearing ahead, the walker behind;
+   the chosen bearing is within 60° of desired, or the step is zero.
+5. `a_rear_attack_mover_on_a_multi_leg_route_is_capped` (**red** on M, through `MotionDraft::walk`): no wall, a route
+   of three legs; `attack_walk` is `LineCap`.
+6. `a_wall_that_closes_the_forward_cone_keeps_the_wide_turn` (green before and after): a wall across the desired
+   bearing spanning ±60°, allies elsewhere; the step turns beyond 60° toward the free side; the ~180° corridor dead
+   end is still rejected.
+7. `a_hold_position_line_keeps_the_wide_wrap` (green before and after).
+8. `a_capped_attack_mover_waiting_behind_an_attacker_is_queued_not_stalled` (green, guard): 200 ticks behind an
+   engaged ally, no `NoProgress` outcome, the order kept.
+9. `D-H7q`: `a_pursuer_out_of_range_behind_its_firing_line_is_capped` (**red** on the tree without it).
+10. Integration (`horizon_battle_checks_tests.rs`): `WP9`'s battle 31 guard and the S03/S09 tests the assist exists
+    for, unchanged.
+
+No test asserts a figure of the showcase scene or of any harness seed.
+
+### 18.6 Arms and acceptance (registered now, before any build; development seeds only)
+
+**Arms.** **M**: `main`'s Horizon at the branch base. **M+R**: `D-H7r` alone (fix 1). **M+C**: the cap alone, `D-H7p`
+with `D-H7q` (fix 2; **M+P** without `D-H7q` is run for `D-H7q`'s attribution). **M+R+C**: both. For information:
+**H** (`5816e99d`'s Horizon), **S** (`Solver` at the base) and **S+R** (`Solver` with `D-H7r`). "Not worse" is
+§16.8's: no harness verdict from holds to fails, point figure no worse than the reference or inside its 95 %
+bootstrap interval. Fix 1 is judged against M, fix 2 against M, both against M.
+
+1. **The showcase detour**, measured with `detour_probe.rs` on every arm (M+R, M+C, M+R+C, and M, H, S beside them),
+   over the lane fight (first shot to the lane fight's last death):
+   - `analyze.py` (8 ticks, 1.0 away) finds **no** run for any armed unit;
+   - for every armed unit, the sum of the away-projections of its own steps taken under attack-move without a target
+     or under pursuit out of weapon reach is **at most its body diameter** (2 × `terrain_radius`; 0.75 for a pulse
+     bot): one neighbour's push-out is the displacement contact may legitimately cause;
+   - reported, not barred: walked / net and *d* start → end for every armed unit (ticks 340–450 and the whole
+     fight), beside §18.1's table, and the ticks at which each rear unit first gets a target. Unit ids may change
+     roles; the bars apply to all units, not to #4, #5, #7, #8, #11.
+   - **Which arm must meet it:** M+R+C (the shipped combination). M+R and M+C are measured and reported against the
+     same bars; neither alone is required to meet them (§18.1: #11 detours with a target, so R alone cannot; C alone
+     may). If M+R+C misses and one single arm meets them, S-H25 decides.
+2. **Harness, development 1–1,000**, all 13 families and the mirror, `--permute 7`: give-ups, deadlocks, stuck-with-
+   room, completions, known answers, in slot, `fo_move_max` not worse than M; T1 M1/M1-hi inside M's interval; H-3
+   0 of 14,000. **Harness XD 7,000,001–7,010,000**, all 13 families: the same rows. Each fix's own arm meets these
+   on its own, and M+R+C meets them. Every moved scene is listed with its family and attributed to `D-H7r`, `D-H7p`
+   or `D-H7q` by the per-rule arms.
+3. **Matrix** (1,464 runs, the 24 development seeds) and **clashes 1–4 and 7**, on each arm: no new time-out where M
+   resolves; battles missing their expected outcome not above M's count; every moved battle traced to a rule. A
+   winner flip is restated as a close-battle shift from movement (charter §8, owner rule 2026-11-24) with a trace
+   showing the units still engage reachable targets; a flip whose trace shows stalling, wandering or a unit not
+   engaging a reachable target is a defect (S-H25). `D-H7r` also moves `Solver`: S+R is run on the matrix and
+   clashes, each moved `Solver` battle traced to `D-H7r`, and CS = S re-established as CS(R) = S+R (S-H7 as amended:
+   the pipelines must differ only by Horizon's movement).
+4. **Battle 31's original runaway stays fixed:** 0 time-outs on the 24 development seeds, `WP9`'s guard green, and in
+   the probe on development seed 2 no rear unit turns beyond 90° off its waypoint while its barrier is allied
+   attackers only.
+5. **Speed:** C-0 callgrind, 11 rows, every row **≥ 54** projected ticks/s (owner ruling 2026-12-01) on M+R+C; release
+   bench ≥ 25 ticks/s.
+6. **Goldens and pins:** re-recorded **once**, after the last kept rule, proved on the four builds; each first
+   differing checkpoint traced to `D-H7r`, `D-H7p` or `D-H7q`. Every pinned expectation that moves
+   (`matchup_matrix.ron` claims, `horizon_battle_checks_tests` known answers, call-for-help and acquisition tests)
+   is restated with its trace, never loosened silently.
+7. **Showcase storyboard:** `showcase take --take battle` completes on radv (GPU lock per command), and each scene
+   (`clash`, `march`, `assault`) still shows what its caption says. If the lane fight's end or winner moved, the take
+   is re-timed under a short note as B-285 did (scene frame counts and follow targets only); the evidence records
+   the new scene ticks.
+8. Clippy, C3, C8, C10–C14 green.
+
+**Forbidden:** HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, and HZ-C2's showcase and
+crowd seeds (3,025–3,048, 3,057–3,064) are not played, traced, replayed or read. HZ-C2 stays reserved for B-275
+(§17.9). This package registers no held-out set; its acceptance is on development seeds and XD, as the owner's
+report concerns a development scene. If the orchestrator wants a fresh check it registers a new set, checked unused
+by `git grep` over every branch, in an orchestrator note **before** `WP26` is built.
+
+### 18.7 Stop rules (fixed in advance)
+
+- **S-H24.** If `WP25` finds that at the registered ticks of §18.1 (#7 345–378, #8 345–381, #11 351–382) the hard
+  shadows alone leave **no** bearing within 60° (the backing would then be a wall-rounding turn and §18.2's diagnosis
+  wrong), or test 8 fails on M, the implementer stops and reports; no other closure test is tried.
+- **S-H25.** A rule whose own arm worsens a §18.6 item 2 family, adds a time-out or a broken behaviour in item 3, or
+  breaks item 4 is reverted and B-292 stays open for its part. If M+R+C misses item 1 while every rule's own arm is
+  clean, the figures go to the orchestrator with the per-arm table; nothing is tuned. No constant is added or tuned,
+  no variant fitted to a scene; a variant needs a new traced mechanism in an orchestrator amendment.
+- **S-H26.** A rule taking a C-0 row below 54 with no bit-identical speed-up restoring it is withheld.
+- **S-H27.** `D-H7q` is kept or reverted on its own (M+C against M+P, then in M+R+C); its revert does not reopen
+  `D-H7p` or `D-H7r`.
+- **S-H28.** If `D-H7r` moves a matrix battle under `Solver` into a time-out or a missed expectation that a trace
+  shows as broken behaviour (a recruit chasing beyond its leash, a harvester recruited), `D-H7r` is reverted; the
+  radius is never changed to pass a figure (it stays B-13's).
+- S-H7 (as amended) and S-H16 apply unchanged.
+
+### 18.8 Out of scope: the corner rocking (B-293)
+
+P1 #23 rocks about 0.5 at the plateau corner (ticks 404–414 and 425–435 at `5816e99d`, `AttackTarget` #13, straight
+line impassable): its chase goal alternates between two funnel waypoints on alternate ticks. It is a goal-selection
+hysteresis defect of the pursuit's funnel, not a steering cap or a call for help; its displacement is below a body
+diameter and it does not leave the fight. It is registered as **B-293** and not fixed here; `WP26`–`WP29` record
+whether it moves.
+
+### 18.9 Work packages
+
+The two fixes are separable and are built and measured in this order: call-for-help scope first, then the cap.
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP25` | Scratch probe and instrumentation on M (from `~/scratch/detour/`, never committed): the hard-only cone test at §18.1's ticks (S-H24); call-for-help events per tick in the lane fight (who is struck, who is in radius, their orders); baselines M, H, S for §18.6 item 1; tests 1–9 written, the red ones red on M | S | this amendment on `main` | baselines in evidence; S-H24 not fired |
+| `WP26` | Fix 1, `D-H7r` (§18.3–§18.4): `call_for_help` with the scanning set and `engage_remembering`; tests 1–3; arm M+R on §18.6 items 1–3 (S+R on the matrix and clashes), keep or revert (S-H25, S-H28) | S | `WP25` | per-arm table recorded; commit kept or reverted |
+| `WP27` | Fix 2, `D-H7p`: `hard` tag on arc intervals, hard-only test in `horizon_step`, `LineCap` decoupled from `open_field_attack`; constant and `AttackWalkMode` docs; tests 4–8; arm M+P | M | `WP25` (independent of `WP26`'s outcome; built on a tree without `D-H7r` so M+P and M+C are measured alone) | per-arm table recorded |
+| `WP28` | Fix 2, `D-H7q` and test 9; arm M+C against M+P (S-H27); then the combined arm M+R+C (or whichever rules are kept) on all of §18.6 | S | `WP26`, `WP27` | combined verdict table; commits kept or reverted |
+| `WP29` | Goldens and pins re-recorded once (§18.6 item 6); storyboard take on radv and re-time if needed (item 7); `DESIGN.md` B-292 (fixed, or open with figures), B-13 restated (who answers resolved, radius open), B-293 restated; evidence §10.18; a verifier's package gate green | S | `WP28` | records on the branch, package gate green |
+
+Evidence §10.18 records: trees and commits; that no held-out set was played, traced, replayed or read; §18.1's table
+re-measured on every arm (M, M+R, M+P, M+C, M+R+C, H, S, S+R); the hard-only cone trace at the registered ticks; the
+call-for-help events of the lane fight; every moved harness scene, battle and clash with its rule; the restated
+winner flips with traces; C-0, bench and the goldens' first differing checkpoints; the storyboard's scene ticks.
