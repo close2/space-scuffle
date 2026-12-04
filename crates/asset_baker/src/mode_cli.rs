@@ -412,8 +412,9 @@ fn prepare_clip(
         .negative_overrides
         .get(id.slug)
         .map(String::as_str);
-    parameters.negative_prompt = compose_negative_prompt(
+    parameters.negative_prompt = MediaStyle::clip_negative_prompt(
         parameters.negative_prompt.as_deref(),
+        style.style.current(),
         compose_negative_prompt(kind_terms, identity_terms).as_deref(),
     );
     parameters.seed = run.seed;
@@ -497,6 +498,7 @@ fn run_veo(assets: Option<&Path>, slice: &SliceArgs, run: &VeoRun) -> RunResult 
         end_frame: pictures.end.as_deref(),
         parameters: &parameters,
         out_dir: &run.out_dir,
+        style_version: Some(style.style.current().id),
     };
     let result = run_paid_clip(&client, &mut ledger, &history, &job)?;
     println!(

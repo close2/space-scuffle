@@ -38,7 +38,7 @@ code, no golden replay and no checksum (§10).
 | Plan [`2026-11-30-unit-matte-v2-and-glass-landing`](2026-11-30-unit-matte-v2-and-glass-landing.md): one flat `#FF00AA` backdrop, matte v2 refusals R-1 to R-5, stop rules S-2 to S-5 | Binding | §5.1, §6, §9, §14 |
 | Plan [`2026-12-02-creep`](2026-12-02-creep.md) D-10, WP-T: the Creep Tumor row is added later | Pointer added there | §3, §5.5, WP-TM |
 | Charter §6, Q0061: implementation agents hand back after `cargo gate quick`; a verifier runs `cargo gate package` | Standing rule | §13 |
-| New owner question | None (§15) | — |
+| New owner question | None (§15); Q0174 drafted, filed only if the key experiment fails (Amendment 1, A1.6) | §15, Amendment 1 |
 
 ---
 
@@ -768,6 +768,8 @@ WP0 may run while another plan builds; WP1 to WP4 and WP-TM are sequential.
 7. **Client draws a keyed atlas wrongly** in the WP1 capture: stop before baking more rows and report to the
    orchestrator; the fix belongs to the matte and glass plan, not to this one.
 8. **Size.** A PNG commit above 300 MB: stop for the owner's approval (matte S-5).
+9. **Key experiment.** Amendment 1, A1.6 (K-S1 to K-S4): if the g2 pin-first experiment fails its fixed bar, stop
+   all Swarm spend and file Q0174.
 
 ---
 
@@ -804,3 +806,339 @@ WP0 may run while another plan builds; WP1 to WP4 and WP-TM are sequential.
 - **Mixed roster in the client.** The Swarm atlases are keyed while every other atlas is opaque until WP-M4; stop
   rule 7 covers a wrong draw.
 - **Prompt length.** The longest composed prompt is 1160 of 1200 characters; a wording fix in review must stay inside.
+
+---
+
+## Amendment 1 (orchestrator, 2026-12-03): the key backdrop — style generations, pins first, one bounded experiment
+
+WP1 stopped at three seed Idles ([evidence](../evidence/veo/2026-12-03-batch-swarm-a.md)): Veo drew the shared `style`
+sentence's "solid flat rose-magenta chroma-key background (#FF00AA), evenly lit …" as a dim mauve product-photo
+sweep (`#732b3f` to `#c48291`) with a gradient, a vignette and a floor shadow or reflection, **0.19 to 0.32 OKLab**
+from the key against R-1's 0.08; the text-to-video seeds pushed in by 8.7 to 9.6 %; and the style's "glowing
+cyan/amber energy cores" put cyan pods on an amber-only design. This amendment decides how the work continues. It is a
+planning decision under Q0173 (a) (the row caps), Q0020 (visual calls are the agent's) and the matte plan's K-1 and
+S-2/S-3 (no threshold or exception changes). Its matte-side record is the matte plan's
+[Amendment 6](2026-11-30-unit-matte-v2-and-glass-landing.md#amendment-6-orchestrator-2026-12-03-k-1-happened-the-key-stays-the-prompt-and-the-method-change).
+
+### A1.1 What the project's Veo evidence says about backdrops
+
+| Backdrop wording | What came back | Source |
+|---|---|---|
+| "radial studio backdrop" | radiating stripes, which the owner refused | [pilot](../evidence/veo/2026-11-04-pilot.md), `media_style.ron` comment |
+| "plain flat uniform dark slate-indigo studio backdrop (#0B101B) … no gradient" | never `#0B101B`: border medians `#1B212A` to `#3E3D59`, 44 of 612 sampled frames pure black; 7 of the 10 clips measured carry vignettes, gradients or floor glows (border p99 0.07 to 0.30); in review a grey studio with a lit floor and horizon, light shafts, spotlight beams, a sunburst, soft shadows | matte plan §1; batches [2](../evidence/veo/2026-11-05-batch-2.md), [3](../evidence/veo/2026-11-05-batch-3.md), [4](../evidence/veo/2026-11-05-batch-4.md), [5](../evidence/veo/2026-11-06-batch-5.md), [5b](../evidence/veo/2026-11-09-batch-5b.md) |
+| Effect clips: "… on a pure black background (#000000). Nothing else in frame: no floor …" | black, accepted (fireball, acid crown, spine eruption); one green-tinted underwater scene | `docs/evidence/effects/review/texture_review.md` |
+| Effect stills from the image model on black | accepted; the on-white *edits* redrew the element and added a soft floor shadow | same |
+| g1 (this plan's WP1): "solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, …" with "crisp rim lighting" | 3 of 3: dim mauve paper sweep, gradient, vignette, floor | WP1 evidence |
+| Image-to-video from a pin | keeps the pin's backdrop (matte plan §3.3 guidance 6); every pinned clip since the loops plan sends the pin as `image` and `lastFrame`; the accepted pinned clips sampled measure growth −0.96 % to +0.40 %, the rejected text-to-video seeds sampled +3.21 % to +12.66 % | batches 1 to 6, carrier, broodlings |
+
+There is no Veo prompting guidance in the repository beyond the API notes
+([2026-11-04-api-notes](../evidence/veo/2026-11-04-api-notes.md)), and no hand-in exists on `veo-media-requests`
+(`fe58874c`) for any Swarm row. Its batch-2 request document (§4.2) already makes **an image model the primary source
+of a pin** and a Veo seed the fallback, and sends the pin as both start and end of every clip.
+
+Reading: a hex value is a hint; Veo matches a colour family loosely and drifts toward its learned "product shot on
+seamless paper" look whenever the text describes a lit physical backdrop ("studio", "backdrop", "evenly lit", "crisp
+rim lighting" — rim light implies a dark set). Black, the natural "nothing" background, is reproduced. Text-to-video
+seeds push in; pinned clips do not.
+
+### A1.2 Decisions
+
+- **K-D1 The key colour stays `#FF00AA`.** The matte plan's search (§3.2) found only `#0000FF` and the
+  rose-magenta family above 0.09 from every measured atlas, and blue sits 0.06 to 0.08 from the Enclave's portals.
+  A shade within the family (`#FF0099`, `#FF00BB`) cannot repair a 0.19 to 0.32 drop in lightness and chroma. A
+  Swarm-only key (blue is 0.50 to 0.68 from every Swarm colour) would be a class of `per_clip` keys, which needs the
+  owner's word (matte S-2); it is option (b) of the drafted Q0174 (A1.6), asked only if the experiment fails.
+- **K-D2 A new style generation, g2.** The backdrop is described as a flat colour fill of the frame, not as a lit
+  surface; the studio, backdrop and rim-light words go; the colour is named in common words with the hex as a hint;
+  the glow colours come from the identity's own look text, which drops "cyan" for the Swarm (§5.1 already says
+  amber) without naming any faction. g2 (403 characters; the longest composed prompt becomes 1181 of 1200, to be
+  confirmed by `validate-prompts`):
+
+  ```text
+  Stylized hand-painted 3D game character, painterly, bold proportions, 3/4 isometric front view, cut out on one solid bright hot-pink magenta colour (#FF00AA) filling the whole frame like a flat digital fill: no shading, no light falloff, no darker corners, no floor, no horizon, no shadow, no reflection. Even neutral white light on the subject from the front; its glows only in the colours named above.
+  ```
+
+  g2's negative terms, appended to the global negative prompt before the kind's and the identity's terms:
+  `photo studio, backdrop paper sweep, floor, ground plane, horizon, cast shadow, floor reflection, dark background,
+  dim muted background`. No negative term names pink, magenta or rose (it would fight the key).
+- **K-D3 Pins first, from the image model.** Every row's pin is made by the project's image model
+  (`gemini-nano-banana-2.1`, priced in `veo_budget.ron`; Q0078 (Option 1) approved an image model "for effect textures and Veo keyframes", image spend under $50, of which at most $9.24 is used: 84 `image_request_started` lines at $0.11) on g2, as the request
+  document's primary method; a text-to-video Veo seed is the fallback. Every clip, Idle included, is then generated
+  from the pin as `image` and `lastFrame` (as §9 step 5 already does for the pinned states). A seed is a picture
+  source: it is judged on its frame 0 only, and its push-in is no reason to reject it (as batches 3 and 4 kept such
+  frames). §7.1 H-5 applies to clips that are installed.
+- **K-D4 Versioned style, per generation, not per faction.** One key means one backdrop wording for every faction,
+  and g2's glow clause is faction-neutral, so a per-faction axis has no use today. It can be added later as an
+  optional `current_by_faction` map without changing any record.
+- **K-D5 The outside generator is untouched.** The request documents on `veo-media-requests` keep g1; `import-handin`
+  accepts a hand-in that matches any registered generation (A1.3). After the experiment passes, the orchestrator
+  offers the owner the g2 wording for those documents through a local branch, as WP-M0 did (`matte-wp-m0-veo-docs`).
+
+### A1.3 Versioning: style generations recorded in provenance
+
+Today an installed clip's audit already ignores the live `style` (WP-M0 verified it: provenance and `audit-media
+--strict` read `prompt_sha256` from the clip's ledger line, which also holds the full prompt). What a style change
+does break is (1) `import-handin` of the owner's hand-ins, which compares with the prompt composed from the live style,
+(2) the ability to say which house text a clip was asked with, short of reading prompts, and (3) nothing guards a
+used text against later edits. So:
+
+- **Data.** `media_style.ron` `style:` becomes
+
+  ```ron
+  style: (
+      current: "g2",
+      versions: {
+          // Plan 2026-11-30-unit-matte-v2-and-glass-landing §12 (WP-M0). The request documents use it.
+          "g1": (since: "2026-11-30", text: "<today's sentence, byte for byte>", negative_terms: None),
+          // Plan 2026-12-03-swarm-media Amendment 1, K-D2.
+          "g2": (since: "<WP-K0 date>", text: "<A1.2's sentence>", negative_terms: Some("<A1.2's terms>")),
+      },
+  ),
+  ```
+
+  Version ids are opaque data keys. `MediaStyle::check` refuses an unknown `current`, an empty text and a text that
+  fails the deny list or placeholder markers (every version is checked, not only `current`).
+- **Composition.** `build_action_prompt`, `mode_media` and `compose_negative_prompt` take a version (default
+  `current`); the global negative prompt is followed by the version's terms, then the kind's and the identity's.
+- **Ledger.** `request_started`, `mode_clip_request_started` and `image_request_started` (for pins) gain
+  `style_version: Option<String>` (`serde(default)`, not written when absent), always written from WP-K0 on.
+  Old lines keep their bytes.
+- **Provenance.** `ClipOrigin::Veo` and `ClipOrigin::ExternalVeo` gain `style_version: Option<String>`, defaulted and
+  written only when present (as WP-M1 added `decode`), so every committed record keeps its bytes and
+  `format_version` stays 3. Bakes copy it from the clip's ledger line.
+- **Audit (`audit-media --strict`).** A record with `style_version: Some(v)`: `v` is registered; the cited ledger line
+  records the same `v`; its prompt ends with `versions[v].text`; its negative prompt contains `versions[v]`'s terms.
+  A record with `None` is checked exactly as today (prompt hash against its ledger line), so the 34 verified
+  identities on `main` keep `34 of 34 verified`, byte-identical report.
+- **Hand-ins.** `requested_texts` composes with the hand-in's `style_version` if its record names one, else tries the
+  registered generations from newest to oldest and takes the first whose prompt and negative prompt match; the
+  `external_downloaded` line records the match. A g1 hand-in made from today's request documents imports unchanged.
+- **Immutability test** (`prompt_tests` or `ledger_tests`): over `docs/evidence/veo/ledger.jsonl`, every line with a
+  `style_version` names a registered version, its prompt ends with that version's text and its negative prompt
+  contains its terms; and no `request_started` line after the first versioned one lacks a version. Editing a used
+  text fails CI; a change of wording is a new generation.
+- **Goldens.** `unit_prompts_golden.txt` is re-taken once (every line moves to g2); the dry run of the 29 rows is
+  re-printed to `~/scratch/swarm-media/dry-run-g2.txt`, every composed prompt ≤ 1200.
+
+### A1.4 WP-K0: the code package (free)
+
+Branch `swarm-media-k0` from `main` after `swarm-media` (WP0 and WP1's evidence) is merged. Implementation agent,
+`cargo gate quick`, verifier `cargo gate package` (charter §4, §6). It spends nothing.
+
+1. **Style generations** as A1.3, with unit tests for the checks and the composition, and integration tests for the
+   audit (a synthetic record with a version, with a mismatched version, with none) and for `import-handin` (a g1 and
+   a g2 hand-in both import; a hand-in matching no generation is refused with `PromptMismatch`).
+2. **`asset_baker key-check --clip <mp4> | --still <png>`**, free: the matte's own measurement (D-3, `matte::measure`,
+   the canonical decode) of the border band: measured key (sRGB and OKLab), R-1 distance to the declared key, border
+   p99 (R-2), the largest per-frame median drift for a clip, each printed with its limit from `media_style.ron` and
+   PASS/FAIL. It writes nothing and takes no threshold from the command line.
+3. **`asset_baker generate-pin --unit <slug> --max-images <n> --seed <n>`**, paid: one image-model request per image,
+   16:9, `1K`, text `{veo_prompts[Idle]} {pin_text} {style g2}` where `pin_text` is a new `media_style.ron` field
+   (`"One still picture in 16:9 landscape format: the whole subject centred in the frame with a clear margin on every
+   side, nothing else in the picture."`, the request document's wording). It uses `ImageClient` with the aspect ratio
+   as a parameter (effects keep `1:1`), the budget check before any credential (`veo_budget.ron`), the ledger lines
+   `image_request_started` (new `ImageRequestKind::UnitPin`, with slug and `style_version`) and `image_downloaded`.
+   `install-pin --from-ledger <request_id>` makes the pin: the untouched image if it is 1280×720, else its uniform
+   scale to cover 1280×720 and centre crop, the only edit permitted (`handin_pin::matches_cover_crop`, the same
+   check as a hand-in); the original is committed as `docs/evidence/veo/pins/<slug>_idle.original.png` and the
+   install is recorded in the ledger (original and pin SHA-256). `check_pin` applies as to every pin.
+4. **Data:** the g2 entry, `pin_text`, the goldens; `validate-prompts` clean on all 29 rows.
+
+### A1.5 The experiment (paid, at most $1.02, charged to `nectar_worker`'s row)
+
+Run by the WP1 continuation agent on a tree that holds WP-K0, after the §8.2 checks (ledger lines, start rule) and
+`veo-preflight`. The subject is `nectar_worker`: the ant drew the worst backdrop (0.20 to 0.32, vignette and floor
+shadow), and a unit with six thin legs is harder to key than a dome. Every number below is fixed now and none is
+tuned afterwards.
+
+| Step | Request | Cost | Proceeds when |
+|---|---|---|---|
+| E1 | `generate-pin --unit nectar_worker --max-images 1`, seeds 1 then 2 (at most 2 images) | ≤ $0.22 | an image passes bar P |
+| E1′ | only if both E1 images fail P: one text-to-video Veo seed Idle on g2 (`generate-veo --states idle --max-generations 1`), its frame 0 judged by bar P | ≤ $0.40 | frame 0 passes P; it becomes the pin (`keyframe-from-clip --at 0`) |
+| E2 | the Idle on the pin, `image` and `lastFrame` = pin, `--max-generations 1` | $0.40 | the clip passes bar C |
+
+At most 2 images and 2 Veo generations: **$1.02 at most**, leaving `nectar_worker` at least $2.58 (six Veo
+generations) for Walk, Attack and Cast. An E2 that passes C and every §7.1 hard criterion is the row's accepted Idle.
+
+**Bar P (a still or a seed's frame 0), all required:**
+- P-1 `key-check`: measured key within **0.08** OKLab of `#FF00AA` (R-1, `declared_tolerance`).
+- P-2 `key-check`: border p99 ≤ **0.035** (R-2, `uniformity_p99`).
+- P-3 on the review sheet, by eye: no floor, ground plane, horizon, cast shadow or reflection under the subject, no
+  gradient or vignette anywhere (H-3).
+- P-4 the whole ant inside the frame with at least 5 % of the frame height free on every side (R-3), no pink, rose or
+  magenta and no cyan on it, every part its look names present (H-2, H-8).
+
+**Bar C (the pinned Idle), all required:**
+- C-1 a scratch bake (`bake-unit-videos --unit nectar_worker --idle <clip> --output-dir ~/scratch/swarm-media/k-exp
+  --videos-dir <scratch copy>`) keys the clip with no refusal R-1 to R-5, over every frame.
+- C-2 `key-check --clip`: measured key ≤ 0.08 from `#FF00AA`, border p99 ≤ 0.035, per-frame drift within the
+  clip's noise (D-3 step 5).
+- C-3 `loop-check`: |growth| ≤ **2 %** over the clip (the accepted pinned clips sampled in A1.1 measure −0.96 % to +0.40 %;
+  the rejected seeds +3.21 % to +12.66 %), and the wrap passes raw or repaired (H-6).
+- C-4 on the review and `matte-sheet` sheets, by eye: no floor, shadow, reflection or light shaft appears in any frame,
+  and no cyan part (H-3, H-8).
+
+C-1 to C-4 judge the method. A clip that passes them but fails a soft criterion, or a hard criterion that is about the
+ant's motion rather than the backdrop or the camera, still passes the experiment; it is then judged under §7 as any
+clip and may be regenerated within the row's cap.
+
+### A1.6 Stop rules of the experiment (added to §14 as rule 9)
+
+- **K-S1 Failure stops all Swarm spend.** If E1 and E1′ all fail bar P, or E2 fails C-1, C-2 or C-3: stop. No further
+  request on any Swarm row; nothing is installed or baked into `assets/`; the evidence file
+  `docs/evidence/veo/<date>-batch-swarm-a-key.md` records every request, its `key-check` and `loop-check` figures
+  and sheets, and the orchestrator files **Q0174** with the text below.
+- **K-S2 One try per wording.** g2 is tried once, as above. A third wording is a new generation and a new amendment;
+  no agent rewords and re-runs inside this experiment.
+- **K-S3 Nothing is tuned or edited** (matte S-2, S-3): no threshold, no `per_clip` key or `Opaque` entry, no edit of
+  a pin beyond A1.4's cover crop, no edit of a clip.
+- **K-S4 Tool failures** follow stop rule 1 (a refused 16:9 request, a model that is not served, a quota refusal
+  that persists).
+
+On a pass, WP1 continues under §9 with K-D3's pin-first method: per row at most 4 pin images (then at most 2 Veo
+seeds as fallback), every clip pinned at both ends, each image charged $0.11 to the row's $4.00 (the 10-generation
+limit counts Veo generations only). Matte stop rule 4 (more than five refusals for one rule in a WP) still applies.
+
+**Draft Q0174** (filed only when K-S1 fires; `Blocking: no`):
+
+```markdown
+# Q0174: Veo does not draw the rose-magenta key backdrop: how should the Swarm media be made?
+
+- **Asked:** <date>
+- **Blocking:** no
+- **Default until answered:** (a) — the Swarm rows stay locked (`NoMedia`, truthful) and no more money is spent
+  on them; the remaining Swarm row caps stay reserved.
+
+## Question
+
+Matte v2 removes one flat backdrop colour, `#FF00AA`, from every unit clip. With our own Veo pipeline, neither the
+original wording (3 clips, 2026-12-03) nor a rewritten one, nor a start picture from the image model (evidence:
+`docs/evidence/veo/<date>-batch-swarm-a-key.md`) produced a backdrop the matte accepts: <one line of figures>.
+<$x.xx> was spent on the attempts; <$y.yy> of the $230 remains.
+
+- **(a) Wait for your outside generator.** Its request documents (branch `veo-media-requests`) cover the Swarm rows;
+  hand-ins import for free. Nothing is spent here.
+- **(b) A Swarm-only key colour, blue `#0000FF`.** Blue is 0.50 to 0.68 OKLab from every Swarm colour, and blue screens
+  are common in footage. It needs your word because it is a per-class key exception (matte plan S-2). We would first
+  test it with one image and one clip (about $0.51) under the same pass bar.
+- **(c) Stop keying the Swarm structures** (`Opaque` as a class, matte plan §13) and key only units.
+
+Recommendation: (b) if you want Swarm play soon, else (a).
+
+## Answer
+```
+
+### A1.7 Work order, budget and records
+
+- Order: merge `swarm-media` (WP0, the WP1 evidence and this amendment) → WP-K0 → the experiment (WP1 continued) →
+  on a pass, the rest of Tier A, then Tiers B to D as §13.
+- Budget: unchanged rules (§8). Before the experiment: $129.65 spent of $230.00; row caps left `ancient_tree_dome`
+  $3.20, `nectar_worker` $3.60, `amber_pollen_dome` $4.00; holds $4.00 each for Q0144 and the tumor. The start rule
+  is applied with the image price included (`generate-pin` charges its `--max-images` before it starts).
+- §7.1 H-5, §9 step 4 and §14 read with K-D3 and A1.6. §16's prompt-length risk: the longest composed prompt is now
+  1181 of 1200 (confirm in WP-K0).
+- **Owner question:** none filed now; the experiment is inside Q0173's caps and Q0020's remit. Q0174 is drafted
+  above and filed only by K-S1.
+
+---
+
+## As built
+
+### WP0 (2026-12-03, branch `swarm-media`)
+
+- `assets/catalog/units.ron` and `structures.ron`: the 29 rows' `veo_prompts` carry the §5.4 look text for exactly
+  the states they publish (the 12 units' short texts replaced; `amber_pollen_dome`'s unpublished Attack text dropped;
+  `nectar_worker` gains Cast). No other field changed.
+- `assets/catalog/media_style.ron`: §5.3's `actions.overrides` for all 29 rows, `negative_overrides` for the 17
+  structures and the 4 air units, `framing.overrides` (letterbox, feather 30 ‰) for the 12 units and `loops.overrides`
+  for the 12 units, each section with a comment citing this plan. The texts were filled from §5.3's templates by
+  script, and every composed length equals §5.4's figure.
+- `validate-prompts` on the 29 rows: "Prompts valid for 68 clip(s) to generate." `generate-veo --dry-run` on the 29
+  rows: `~/scratch/swarm-media/dry-run.txt`, budget line **"$128.45 spent of $230.00, $101.55 remaining."**
+- `crates/asset_baker/tests/fixtures/unit_prompts_golden.txt`: exactly the 34 lines of the 12 units change.
+- `crates/asset_baker/tests/prompt_tests.rs`: `actions_every_structure_uses_the_building_dome_texts` asserted that
+  every structure uses the kind's texts, which D-6 deliberately changes; it is now
+  `actions_every_structure_uses_the_building_dome_texts_or_its_own_override` (a structure's override, when present,
+  is its text and its source; the kind's negative terms and the no-breathing/scanning check still hold for all).
+- `crates/client/tests/runtime_media_tests.rs`: new `every_required_identity_is_presentable` (no equivalent existed):
+  every identity of `assets/media/required_set.ron`, read through `asset_baker::provenance::RequiredSet`, is
+  presentable and `require`s every action the catalog publishes for it.
+
+### WP1 (2026-12-03): stopped at the seeds
+
+Evidence: [`docs/evidence/veo/2026-12-03-batch-swarm-a.md`](../evidence/veo/2026-12-03-batch-swarm-a.md).
+
+- Three seed Idles (`ancient_tree_dome` seeds 1 and 2, `nectar_worker` seed 1), **$1.20; the ledger: $129.65 of
+  $230.00.** All three were rejected: Veo drew a dark dusky mauve backdrop with a gradient and a floor, 0.19 to 0.32
+  OKLab from `#FF00AA`, against matte v2's R-1 tolerance of 0.08. These were the first Veo clips requested on the
+  key backdrop.
+- The defect lies in the shared `style` sentence, not in this plan's texts, so the work stopped under stop rule 1
+  (charter §1.2) and went to the orchestrator; the fix belongs to the matte plan (its K-1, S-3). Nothing was
+  installed, baked, pinned or added to `required_set.ron`, and the GPU capture of §11 was not taken (no keyed atlas
+  exists).
+- Left of the row caps: `ancient_tree_dome` 8 generations ($3.20), `nectar_worker` 9 ($3.60), `amber_pollen_dome`
+  10 ($4.00).
+
+### As built: WP-K0 (2026-12-03, branch `veo-k0` from `veo-key-plan`)
+
+A free code package: no request was made and nothing was generated. Every network test runs against a loopback fake
+server through the curl shim, with recorded `generateContent` reply shapes carrying pictures the tests draw.
+
+- **Style generations (A1.3).** `assets/catalog/media_style.ron` `style:` is `(current: "g2", versions: {g1, g2})`:
+  g1 is the old sentence byte for byte (382 characters, no terms), g2 is A1.2's sentence (403 characters) with
+  A1.2's negative terms. New module `asset_baker::style_generations` (`StyleGenerations`, `StyleVersion`,
+  `check_sent`, `check_ledger_generations`); a loaded set always holds its `current`, and `MediaStyle::load` checks
+  every generation's text and terms, and the new `pin_text`, against the deny list and placeholder markers.
+  `build_action_prompt` composes on the current generation, `build_action_prompt_on` on a given one,
+  `build_mode_prompt` on the current one; every Veo negative prompt is the global text, the generation's terms,
+  then the kind's and the identity's.
+- **Ledger and provenance.** `request_started`, `mode_clip_request_started`, `image_request_started`,
+  `external_downloaded` and `external_pin_downloaded` gain `style_version` (and `image_request_started` gains
+  `seed`), defaulted and written only when present; `ClipOrigin::Veo` and `ExternalVeo` gain `style_version`, also
+  written only when present, so committed records keep their bytes and provenance stays at format 3. Bakes copy it
+  from the request line (`veo_origin_from_ledger`, `veo_origin_of_mode_clip`, `external_origin`).
+- **Audit.** `AuditInputs`, `VerifyContext` and `ModeVerifyContext` take the registered generations;
+  `audit-media` loads them from `media_style.ron`. A record naming a generation is unverified
+  (`StyleGenerationMismatch`) when the generation is unregistered, its request line records another, or the sent
+  texts lack its sentence or terms. **Decision:** the sentence is looked for anywhere in the prompt, not only at
+  its end, because an Omni request appends the picture roles and the folded negative prompt after it; an edited
+  sentence is still caught. A record naming none is checked exactly as before.
+- **Hand-ins.** `ClipAttempt` and `PinAttempt` take an optional `style_version`; `HandinContext::match_generation`
+  uses a named generation, else tries the registered ones newest first and records the first exact match, else
+  compares with the current one (so a mismatch is `PromptMismatch`). A g1 hand-in from today's request documents
+  imports unchanged. An image-model pin records no generation (its prompt is the request list's).
+- **Immutability.** `ledger_tests::the_committed_ledger_carries_every_style_generation_it_names` runs
+  `check_ledger_generations` over `docs/evidence/veo/ledger.jsonl` and checks that every unversioned unit request on
+  the key backdrop ends on a registered sentence (WP1's three seed requests end on g1); editing a used text fails it.
+  `crates/gate/suites.ron`: `ledger_tests`, `handin_tests` and `pin_tests` join the catalog rule, and a new
+  "media ledger" rule runs `ledger_tests`, `provenance_tests` and `bake_integrity_tests` when the ledger changes.
+- **`key-check --clip | --still` (A1.4 item 2).** `matte::measure::border_figures` is the matte's D-3 measurement
+  without refusals; `measure_key` now calls it and refuses in D-3's order (no second implementation).
+  `asset_baker::key_check` decodes every frame (or the still) with the canonical decode at the native size, whole
+  frame, and prints the measured key (sRGB, OKLab), R-1's distance, R-2's p99 and a clip's largest per-frame drift,
+  each with its limit from `media_style.ron` and PASS/FAIL; it exits nonzero on any FAIL and writes nothing.
+  **Decision:** it measures the native frame (D-3 step 1); the bake measures the kept frames at its own scale and
+  framing, so C-1's scratch bake stays the authority.
+- **`generate-pin --unit --max-images --seed` (A1.4 item 3).** `asset_baker::unit_pin::run_pin_job` sends one
+  16:9 `1K` request per picture (`ImageClient::with_aspect_ratio`, effects keep `1:1`; `generationConfig.seed`,
+  picture `k` sends `seed + k`), prompt `{veo_prompts[Idle]} {pin_text} {current sentence}`
+  (`prompts::build_pin_prompt`). The prompt check and the budget (the whole `--max-images` at the model's price,
+  default model `gemini-nano-banana-2.1`) come before any credential; `--dry-run` stops there. Ledger:
+  `image_request_started` of the new kind `unit_pin` (its `set` is `unit_pin`, its `element` the slug, with
+  `seed` and `style_version`), then `image_downloaded`, or `image_quota_refused` (exit status 3) /
+  `image_request_failed`. **Decision:** the slug rides in `element` under the fixed set `unit_pin` rather than in a
+  new field, so every image line keeps one shape and the budget and effect code read it unchanged.
+- **`install-pin --unit --from-ledger <request>`.** `unit_pin::install_pin_from_ledger` installs only the picture
+  the named `generate-pin` request of that identity downloaded, with its recorded bytes: untouched if it is a
+  1280×720 PNG, else its uniform scale to cover 1280×720 and centre crop (Lanczos3, checked with
+  `matches_cover_crop`); `check_pin_format` applies; the original is kept as
+  `<--originals-dir>/<slug>_idle.original.<ext>` (default `docs/evidence/veo/pins`), and a new free ledger event
+  `pin_installed` records both hashes, sizes, the transform and the generation. `--pin` (hand-ins) is unchanged.
+- **Goldens and dry run.** `unit_prompts_golden.txt` re-taken: all 128 lines move to g2; composed on g1 the
+  prompts reproduce the previous list exactly.
+  `validate-prompts` on the 29 present rows: "Prompts valid for 68 clip(s) to generate."; the dry run is
+  `~/scratch/swarm-media/dry-run-g2.txt`, longest composed prompt **1181 of 1200** (as A1.7 expected), budget line
+  "$129.65 spent of $230.00, $100.35 remaining."
+- **Checks.** `cargo test -p asset_baker` green (every target, including `prompt_tests`, `ledger_tests`,
+  `provenance_tests`, `handin_tests`, `bake_integrity_tests`, `matte_v2_tests`, `veo_cli_tests` and the new
+  `pin_tests`); `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: "34 of 34 verified".

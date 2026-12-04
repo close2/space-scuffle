@@ -447,6 +447,11 @@ SuiteCatalog(
                 "asset_baker/effect_texture_tests",
                 "asset_baker/effect_veo_tests",
                 "asset_baker/mode_media_tests",
+                // The style generations of `media_style.ron` against the committed ledger (plan
+                // 2026-12-03-swarm-media A1.3), and the pin text of `generate-pin` (A1.4).
+                "asset_baker/ledger_tests",
+                "asset_baker/handin_tests",
+                "asset_baker/pin_tests",
                 "client/player_presentation_tests",
                 "client/runtime_media_tests",
                 "client/mode_atlas_gpu_tests",
@@ -506,6 +511,17 @@ SuiteCatalog(
                 "client/lab_scene_tests",
                 "client/terrain_tests",
                 "client_diagnostics/showcase_storyboard_tests",
+            ],
+        ),
+        (
+            // The media ledger: every line that names a style generation must carry it, and
+            // the shipped provenance cites its lines (plan 2026-12-03-swarm-media A1.3).
+            name: "media ledger",
+            paths: ["docs/evidence/veo/ledger.jsonl"],
+            targets: [
+                "asset_baker/ledger_tests",
+                "asset_baker/provenance_tests",
+                "asset_baker/bake_integrity_tests",
             ],
         ),
         (

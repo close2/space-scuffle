@@ -237,7 +237,78 @@ fn require_uniform(frames: &[RgbaImage], clip: &str) -> Result<(u32, u32), Matte
     Ok(size)
 }
 
-/// Measures the key of a clip's kept `frames` against the declared `key` (D-3).
+/// The border figures of D-3 for a clip's kept `frames` (or one still), measured without
+/// refusing anything: what [`measure_key`] refuses on, and what `asset_baker key-check` prints
+/// next to its limits (plan `2026-12-03-swarm-media` A1.4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BorderFigures {
+    /// The measured key `K`: the per-component median of the border band of every frame, in
+    /// OKLab `[L, a, b]`.
+    pub key_oklab: [f32; 3],
+    /// R-1's distance from `K` to the declared key, in OKLab.
+    pub declared_distance: f32,
+    /// The noise `n`: the 99th percentile OKLab distance of the border pixels to `K` (R-2).
+    pub noise: f32,
+    /// The largest distance of one frame's border median to `K`, with that frame's index
+    /// (the first such frame on a tie); `None` for no frames.
+    pub largest_drift: Option<(usize, f32)>,
+    /// The first frame whose border median lies farther than `n` from `K` (R-2's per-frame
+    /// rule), with its distance; `None` when every frame lies within `n`.
+    pub first_drift_over_noise: Option<(usize, f32)>,
+}
+
+impl BorderFigures {
+    /// `K` as the nearest sRGB bytes.
+    #[must_use]
+    pub fn key_srgb(&self) -> [u8; 3] {
+        srgb_from_oklab(self.key_oklab)
+    }
+}
+
+/// Measures the border figures of `frames` against the declared `key` (D-3 steps 1, 2, 4 and
+/// 5), refusing nothing.
+///
+/// # Errors
+/// [`MatteError::NoFrames`] and [`MatteError::FrameSizeMismatch`].
+pub fn border_figures(
+    frames: &[RgbaImage],
+    key: &KeySpec,
+    clip: &str,
+) -> Result<BorderFigures, MatteError> {
+    require_uniform(frames, clip)?;
+    let per_frame: Vec<Vec<[f32; 3]>> = frames.iter().map(border_lab).collect();
+    let all: Vec<[f32; 3]> = per_frame.iter().flatten().copied().collect();
+    let mut scratch = Vec::with_capacity(all.len());
+    let measured = median_lab(&all, &mut scratch);
+    let declared_distance = oklab_distance(measured, oklab_from_srgb(key.srgb));
+    scratch.clear();
+    scratch.extend(all.iter().map(|colour| oklab_distance(*colour, measured)));
+    let rank = (NOISE_PERCENTILE * scratch.len())
+        .div_ceil(PERCENT)
+        .saturating_sub(1);
+    let noise = order_statistic(&mut scratch, rank);
+    let mut largest_drift: Option<(usize, f32)> = None;
+    let mut first_drift_over_noise = None;
+    for (frame, colours) in per_frame.iter().enumerate() {
+        let drift = oklab_distance(median_lab(colours, &mut scratch), measured);
+        if largest_drift.is_none_or(|(_, largest)| drift > largest) {
+            largest_drift = Some((frame, drift));
+        }
+        if first_drift_over_noise.is_none() && drift > noise {
+            first_drift_over_noise = Some((frame, drift));
+        }
+    }
+    Ok(BorderFigures {
+        key_oklab: measured,
+        declared_distance,
+        noise,
+        largest_drift,
+        first_drift_over_noise,
+    })
+}
+
+/// Measures the key of a clip's kept `frames` against the declared `key` (D-3): the figures of
+/// [`border_figures`], then the refusals in D-3's order.
 ///
 /// # Errors
 /// [`MatteError::NoFrames`], [`MatteError::FrameSizeMismatch`], R-1
@@ -249,29 +320,19 @@ pub fn measure_key(
     inputs: KeyInputs,
     clip: &str,
 ) -> Result<KeyMeasurement, MatteError> {
-    require_uniform(frames, clip)?;
-    let per_frame: Vec<Vec<[f32; 3]>> = frames.iter().map(border_lab).collect();
-    let all: Vec<[f32; 3]> = per_frame.iter().flatten().copied().collect();
-    let mut scratch = Vec::with_capacity(all.len());
-    let measured = median_lab(&all, &mut scratch);
-    let declared = oklab_from_srgb(key.srgb);
-    let distance = oklab_distance(measured, declared);
-    if distance > key.declared_tolerance {
+    let figures = border_figures(frames, key, clip)?;
+    let measured = figures.key_oklab;
+    if figures.declared_distance > key.declared_tolerance {
         return Err(MatteError::KeyMismatch {
             clip: clip.to_string(),
             measured_srgb: srgb_from_oklab(measured),
             measured_oklab: measured,
             declared_srgb: key.srgb,
-            distance,
+            distance: figures.declared_distance,
             tolerance: key.declared_tolerance,
         });
     }
-    scratch.clear();
-    scratch.extend(all.iter().map(|colour| oklab_distance(*colour, measured)));
-    let rank = (NOISE_PERCENTILE * scratch.len())
-        .div_ceil(PERCENT)
-        .saturating_sub(1);
-    let noise = order_statistic(&mut scratch, rank);
+    let noise = figures.noise;
     if noise > spec.uniformity_p99 {
         return Err(MatteError::BackdropNotUniform {
             clip: clip.to_string(),
@@ -280,16 +341,13 @@ pub fn measure_key(
             limit: spec.uniformity_p99,
         });
     }
-    for (frame, colours) in per_frame.iter().enumerate() {
-        let drift = oklab_distance(median_lab(colours, &mut scratch), measured);
-        if drift > noise {
-            return Err(MatteError::BackdropNotUniform {
-                clip: clip.to_string(),
-                frame: Some(frame),
-                measured: drift,
-                limit: noise,
-            });
-        }
+    if let Some((frame, drift)) = figures.first_drift_over_noise {
+        return Err(MatteError::BackdropNotUniform {
+            clip: clip.to_string(),
+            frame: Some(frame),
+            measured: drift,
+            limit: noise,
+        });
     }
     let luma_noise = luma_noise(frames, srgb_from_oklab(measured), inputs);
     Ok(KeyMeasurement::new(
@@ -399,6 +457,43 @@ mod tests {
         let m = measure_key(&[frame], &spec.key, &spec, test_inputs(), "touch").expect("measures");
         assert_eq!(m.key_srgb(), spec.key.srgb);
         assert!(m.noise < 1e-6);
+    }
+
+    #[test]
+    fn border_figures_report_what_measure_key_refuses_on() {
+        let spec = test_spec();
+        // 120 frames whose whole border is a dim mauve, far from the key, then one frame of
+        // the key itself: under 1 % of the border pixels, so the noise stays 0 while that
+        // frame's median drifts.
+        let mauve = flat([0x73, 0x2b, 0x3f], (64, 36));
+        let mut frames = vec![mauve; 120];
+        frames.push(flat(spec.key.srgb, (64, 36)));
+        let figures = border_figures(&frames, &spec.key, "mauve").expect("measures");
+        assert_eq!(figures.key_srgb(), [0x73, 0x2b, 0x3f]);
+        assert!(figures.declared_distance > spec.key.declared_tolerance);
+        let (frame, drift) = figures.largest_drift.expect("frames");
+        assert_eq!(frame, 120);
+        assert!(drift > figures.noise);
+        assert_eq!(figures.first_drift_over_noise.map(|(f, _)| f), Some(120));
+        assert!(matches!(
+            measure_key(
+                &[flat([0x73, 0x2b, 0x3f], (64, 36))],
+                &spec.key,
+                &spec,
+                test_inputs(),
+                "m"
+            ),
+            Err(MatteError::KeyMismatch { .. })
+        ));
+        let clean = border_figures(&vec![flat(spec.key.srgb, (64, 36)); 2], &spec.key, "k")
+            .expect("measures");
+        assert!(clean.declared_distance < 1e-6);
+        assert_eq!(clean.first_drift_over_noise, None);
+        assert_eq!(clean.largest_drift.map(|(f, _)| f), Some(0));
+        assert!(matches!(
+            border_figures(&[], &spec.key, "none"),
+            Err(MatteError::NoFrames { .. })
+        ));
     }
 
     #[test]

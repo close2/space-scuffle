@@ -1691,7 +1691,10 @@
             death_spawn: Some((unit: "brood_mite", count: 9, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Ancient Tree Dome: a broad, low living hive grown from a wide hollow tree stump of dark ridged bark, its rim ringed with thick brown chitin plates and opaque glowing amber resin nodules, a dark round opening in its front, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Ancient Tree Dome: a broad, low living hive grown from a wide hollow tree stump of dark ridged bark, its rim ringed with thick brown chitin plates and opaque glowing amber resin nodules, a dark round opening in its front, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 130,
@@ -1757,7 +1760,10 @@
             death_spawn: Some((unit: "brood_mite", count: 9, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Canopy Grove Dome: a tall living hive grown from a thick hollow tree trunk of dark ridged bark, a low spreading crown of dark green leathery leaf plates over its top, a band of opaque glowing amber resin nodules, a dark round opening in its front, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Canopy Grove Dome: a tall living hive grown from a thick hollow tree trunk of dark ridged bark, a low spreading crown of dark green leathery leaf plates over its top, a band of opaque glowing amber resin nodules, a dark round opening in its front, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 131,
@@ -1823,7 +1829,10 @@
             death_spawn: Some((unit: "brood_mite", count: 9, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Primal World Tree Dome: a massive gnarled living tree hive on three thick bark buttresses, a broad crown of dark green leathery leaf plates hung with large opaque glowing amber resin nodules, a dark arched opening between the buttresses, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Primal World Tree Dome: a massive gnarled living tree hive on three thick bark buttresses, a broad crown of dark green leathery leaf plates hung with large opaque glowing amber resin nodules, a dark arched opening between the buttresses, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 132,
@@ -1868,7 +1877,10 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Spore Vent Dome: a squat living funnel of dark brown bark and chitin clamped over a gas vent, a wide ribbed mouth on top lined with olive-green flesh, rows of small glowing amber pores around its sides, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Spore Vent Dome: a squat living funnel of dark brown bark and chitin clamped over a gas vent, a wide ribbed mouth on top lined with olive-green flesh, rows of small glowing amber pores around its sides, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 133,
@@ -1923,7 +1935,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Spawning Hollow Dome: a low round basin of curved dark bark ribs and brown chitin holding a pool of thick opaque glowing amber resin, small closed seed pods around its rim, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Spawning Hollow Dome: a low round basin of curved dark bark ribs and brown chitin holding a pool of thick opaque glowing amber resin, small closed seed pods around its rim, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 134,
@@ -1979,7 +1994,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Metamorphic Chamber Dome: a round swollen seed pod of dark green leathery hide held in curved brown chitin ribs, a closed seam along its top glowing amber, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Metamorphic Chamber Dome: a round swollen seed pod of dark green leathery hide held in curved brown chitin ribs, a closed seam along its top glowing amber, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 135,
@@ -2072,7 +2090,10 @@
                 // The tentacle reaches out over its flight, then strikes (plan 2026-11-27-weapon-delivery D-8).
                 weapons: [(weapon: Ground, travel: Some("impaler_tentacle"), impact: Some("impaler_strike"))],
             ),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Thorn Lasher Dome: a low mound of dark root bark with one thick thorned vine coiled on top, ending in a long pale bone thorn, two small glowing amber eyes at its front, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Thorn Lasher Dome: a low mound of dark root bark with one thick thorned vine coiled on top, ending in a long pale bone thorn, two small glowing amber eyes at its front, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 136,
@@ -2146,7 +2167,10 @@
             effects: (
                 weapons: [(weapon: Air, travel: Some("spore_bolt"), impact: Some("acid_hit"))],
             ),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Spore Spire Dome: a short thick olive-green fibrous stalk on a low root base, topped by a closed round fungal cap dotted with glowing amber pores, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Spore Spire Dome: a short thick olive-green fibrous stalk on a low root base, topped by a closed round fungal cap dotted with glowing amber pores, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 137,
@@ -2201,7 +2225,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Carapace Mound Dome: a low mound of overlapping thick brown beetle-shell plates, a dark oval burrow mouth at its front glowing amber inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Carapace Mound Dome: a low mound of overlapping thick brown beetle-shell plates, a dark oval burrow mouth at its front glowing amber inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 138,
@@ -2256,7 +2283,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Caustic Nursery Dome: a cluster of round opaque lime-green acid gourds nested in curved dark bark ribs, thin amber veins over the gourds, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Caustic Nursery Dome: a cluster of round opaque lime-green acid gourds nested in curved dark bark ribs, thin amber veins over the gourds, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 139,
@@ -2311,7 +2341,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Spine Den Dome: a hunched den of dark green scaled hide over a bark frame, a crest of long pale thorns along its back, an arched opening at its front glowing amber inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Spine Den Dome: a hunched den of dark green scaled hide over a bark frame, a crest of long pale thorns along its back, an arched opening at its front glowing amber inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 140,
@@ -2366,7 +2399,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Burrow Spire Dome: a low coiled spiral shell of brown chitin like a giant snail shell, serrated bone ridges along its whorl, a deep opening glowing amber, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Burrow Spire Dome: a low coiled spiral shell of brown chitin like a giant snail shell, serrated bone ridges along its whorl, a deep opening glowing amber, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 141,
@@ -2425,7 +2461,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Chitin Spire Dome: one short, stout spire of twisted dark bark and chitin rising to a curved horn tip, small glowing amber pores along it, on a wide root base, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Chitin Spire Dome: one short, stout spire of twisted dark bark and chitin rising to a curved horn tip, small glowing amber pores along it, on a wide root base, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 142,
@@ -2481,7 +2520,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Apex Spire Dome: a stout twisted spire of dark chitin splitting into three curling horn branches at its top, large opaque glowing amber resin nodules along it, on a wide root base, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Apex Spire Dome: a stout twisted spire of dark chitin splitting into three curling horn branches at its top, large opaque glowing amber resin nodules along it, on a wide root base, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 143,
@@ -2536,7 +2578,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Infestation Nursery Dome: a wide round mound of mottled olive and brown fungal hide, ringed lips of chitin around a dark central hollow glowing green, small round puffball sacs on its sides, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Infestation Nursery Dome: a wide round mound of mottled olive and brown fungal hide, ringed lips of chitin around a dark central hollow glowing green, small round puffball sacs on its sides, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 144,
@@ -2588,7 +2633,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Subterranean Network Dome: a large hunched mound of brown root bark with a wide round tunnel opening at its front framed by gnarled roots, glowing amber deep inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Subterranean Network Dome: a large hunched mound of brown root bark with a wide round tunnel opening at its front framed by gnarled roots, glowing amber deep inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             structure_type_id: 145,
@@ -2643,7 +2691,10 @@
             death_spawn: Some((unit: "brood_mite", count: 6, delay_ticks: 9, search_range: 0.0,
                 timed_life: Some((ticks: 143, random_extra_ticks: 5)),
                 disabled_while_constructing: true)),
-            veo_prompts: {},
+            veo_prompts: {
+                "Idle": "Behemoth Den Dome: a large low cavern mound of massive weathered brown chitin plates, two huge curved bone ribs arching over a dark cave mouth glowing amber inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Behemoth Den Dome: a large low cavern mound of massive weathered brown chitin plates, two huge curved bone ribs arching over a dark cave mouth glowing amber inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
         (
             // The Creep Tumor (plan 2026-12-02-creep D-10, WP-T): CreepTumor, liberty UnitData:8497-8552, with

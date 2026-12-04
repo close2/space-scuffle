@@ -35,6 +35,12 @@
 //!   Veo plan's Amendment 2), on the Veo client's transport.
 //! - [`video_service`]: The trait a paid run uses, implemented by both clients.
 //! - [`prompts`]: Veo prompts composed from data (`media_style.ron`) and validated before spend.
+//! - [`style_generations`]: The versioned house sentence of every prompt; each clip's ledger line
+//!   and provenance name the generation it was asked with, and the audit checks it against it.
+//! - [`key_check`]: `key-check`, the matte's own border measurement of a clip or a still against
+//!   the declared key (R-1, R-2), printed with the limits from `media_style.ron`.
+//! - [`unit_pin`]: In-house start pictures from the image model (`generate-pin`) and their
+//!   installation from the ledger (`install-pin --from-ledger`).
 //! - [`veo_plan`]: Which clips a Veo run reuses, resumes or pays for: exactly the actions the
 //!   simulation publishes, Idle first.
 //! - [`veo_run`]: Executes a plan under the spending rules, writing every event to the ledger.
@@ -68,6 +74,7 @@ pub mod ffmpeg_importer;
 pub mod framing;
 pub mod handin;
 pub mod handin_pin;
+pub mod key_check;
 pub mod ledger;
 pub mod loop_metrics;
 pub mod manifest;
@@ -84,8 +91,10 @@ pub mod procedural_generator;
 pub mod prompts;
 pub mod provenance;
 pub mod rebake;
+pub mod style_generations;
 pub mod terrain_texture;
 pub mod terrain_theme;
+pub mod unit_pin;
 pub mod veo_client;
 pub mod veo_plan;
 pub mod veo_run;
