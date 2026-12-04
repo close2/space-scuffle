@@ -4,23 +4,58 @@
 // `asset_baker` alone reads this file; the simulation and the client never do. A Veo prompt is
 // composed as: the identity's authored `veo_prompts[State]` (units.ron, structures.ron), then
 // the action text below for that state and the identity's drawing kind (`unit_sphere` or
-// `building_dome`, or the identity's override), then the style sentence. A clip's negative
-// prompt is the global one of `media/veo_request.ron` plus its kind's `negative_terms`.
+// `building_dome`, or the identity's override), then the current style generation's sentence.
+// A clip's negative prompt is the global one of `media/veo_request.ron`, then the generation's
+// `negative_terms`, then its kind's and the identity's.
 // Editing this file changes every future prompt and needs no rebuild (charter §3.3). Clips
 // that already exist are not regenerated for a change here.
 //
 // The rules below are checked by `asset_baker validate-prompts`, and by `generate-veo` before it
 // reads any credential, for every clip a run would pay for.
 (
-    // Ends every prompt. It describes the look in plain words and names no game, studio, show
-    // or franchise (see `deny_list`). It avoids "cinematic", "hero framing" and "portrait",
-    // which invited camera moves, and asks for a plain backdrop: "radial studio backdrop" gave
-    // radiating stripes, which the owner rejected (2026-11-04). Since 2026-11-30 the backdrop is
-    // one flat rose-magenta key colour, #FF00AA, which the baker removes (plan
-    // docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md, §3.3 and §12); it replaced the
-    // dark slate-indigo backdrop (#0B101B), which no generator rendered as asked. Action texts
-    // and authored prompts therefore say "plain backdrop", never "dark backdrop".
-    style: "Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, on a solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, with no floor, no shadow, no gradient, no vignette and no reflections; the subject lit by neutral white light from the front, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+    // The house sentence that ends every prompt, in versioned generations (plan
+    // docs/plans/2026-12-03-swarm-media.md, Amendment 1, A1.3; matte plan Amendment 6). New
+    // requests use `current`; the ledger and provenance record the generation each clip was
+    // asked with, and `audit-media --strict` checks a clip against its own. A text a ledger line
+    // used is never edited (a test over docs/evidence/veo/ledger.jsonl fails): a change of
+    // wording is a new generation. Ids are opaque keys; `since` (YYYY-MM-DD) orders them for a
+    // hand-in that names none.
+    // - text: the sentence. It describes the look in plain words and names no game, studio,
+    //   show or franchise (see `deny_list`). It avoids "cinematic", "hero framing" and
+    //   "portrait", which invited camera moves; "radial studio backdrop" gave radiating stripes,
+    //   which the owner rejected (2026-11-04). Action texts and authored prompts say "plain
+    //   backdrop", never "dark backdrop".
+    // - negative_terms: plain nouns appended, after ", ", to the global negative prompt of
+    //   `media/veo_request.ron`, before the drawing kind's and the identity's terms. None adds
+    //   nothing. No term names pink, magenta or rose: it would fight the key.
+    style: (
+        current: "g2",
+        versions: {
+            // The rose-magenta key backdrop (#FF00AA) of plan
+            // 2026-11-30-unit-matte-v2-and-glass-landing (§3.3, §12, WP-M0), which replaced the
+            // dark slate-indigo backdrop (#0B101B) no generator rendered as asked. The outside
+            // generator's request documents use it. Veo drew it as a dim mauve paper sweep with
+            // a gradient, a vignette and a floor (Swarm media plan WP1, 2026-12-03).
+            "g1": (
+                since: "2026-11-30",
+                text: "Stylized hand-painted 3D character, painterly sci-fi aesthetic with crisp rim lighting, on a solid flat rose-magenta chroma-key background (#FF00AA), evenly lit from edge to edge, with no floor, no shadow, no gradient, no vignette and no reflections; the subject lit by neutral white light from the front, 3/4 isometric front view, glowing cyan/amber energy cores, bold proportions.",
+                negative_terms: None,
+            ),
+            // Plan 2026-12-03-swarm-media, Amendment 1, K-D2: the backdrop described as a flat
+            // colour fill of the frame, not a lit surface; no studio, backdrop or rim-light
+            // words; the glow colours come from the identity's own look text.
+            "g2": (
+                since: "2026-12-03",
+                text: "Stylized hand-painted 3D game character, painterly, bold proportions, 3/4 isometric front view, cut out on one solid bright hot-pink magenta colour (#FF00AA) filling the whole frame like a flat digital fill: no shading, no light falloff, no darker corners, no floor, no horizon, no shadow, no reflection. Even neutral white light on the subject from the front; its glows only in the colours named above.",
+                negative_terms: Some("photo studio, backdrop paper sweep, floor, ground plane, horizon, cast shadow, floor reflection, dark background, dim muted background"),
+            ),
+        },
+    ),
+
+    // Placed between an identity's Idle look and the style sentence in the prompt of a start
+    // picture (pin) made by the image model (`asset_baker generate-pin`, Swarm media plan
+    // Amendment 1, A1.4). The wording of the request document's pin requests.
+    pin_text: "One still picture in 16:9 landscape format: the whole subject centred in the frame with a clear margin on every side, nothing else in the picture.",
 
     // Action text per drawing kind, placed between the identity's prompt and the style
     // (docs/plans/2026-11-04-veo-structure-action-text.md, D-1 and D-2). It mirrors `framing`:
@@ -147,7 +182,145 @@
         // spread, a glide in place with rippling wings, and an Attack that flings two larvae
         // toward the lower right. The Broodling follows the scorpion's pattern: a still crouch,
         // a scuttle on a treadmill, and a stab that settles back to the Idle pose.
+        // The Sylvan Swarm rows without media (Swarm media plan 2026-12-03-swarm-media, §5.2 and
+        // §5.3; owner answer Q0173 (a)): 17 structures and 12 units, on templates built from the
+        // batch lessons. Structures get their own texts so that the Directorate's `building_dome`
+        // texts (scaffolding, welding sparks, vapour) and their prompt hashes stay unchanged: a
+        // still living structure whose amber glow alone pulses, and a growth of amber veins that
+        // fades before the end (the last frame is the Idle pin). Ground creatures follow the
+        // scorpion and the Broodling (a still statue, a step on a treadmill, a strike toward the
+        // lower right that settles back to the pose); air creatures follow the Brood Lord
+        // analogue (held still in the air, a glide in place as if in a wind tunnel), with no
+        // sky, floor or lit-from-above wording. The worker's Cast works at a point outside the
+        // frame with its mandibles. Effects stay on the unit and inside the frame, because the
+        // rose-magenta key must reach every edge unbroken (matte v2 R-2).
         overrides: {
+            "ancient_tree_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "nectar_worker": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the ant keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, legs and claws never move, turn or nod; only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The ant scuttles on a treadmill that holds it in place: its six legs clearly lift and step in quick turns at an even pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the ant keeps its place in frame. It snaps its broad mandibles forward twice in a quick bite toward the lower right, the effect staying inside the frame, then it settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
+                Cast: "Cast animation, one static tripod shot: the camera never moves, zooms or pans, and the ant keeps the same size, pose and place in frame. Its body and legs hold still while its mandibles work steadily at a point just outside the frame at the lower right, small amber nectar droplets gathering between them. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+            },
+            "amber_pollen_dome": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the balloon creature keeps the same size, pose and place in frame. It is held still in the air, its gas sac steady and its tendrils hanging still; its body never turns or nods and only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the balloon creature glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its short tendrils sway in slow even waves from the first frame to the last. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+            },
+            "canopy_grove_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "hive_matron": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the guardian keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, legs and claws never move, turn or nod; only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The guardian walks on a treadmill that holds it in place: its six legs clearly lift and step in quick turns at an even pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the guardian keeps its place in frame. It slashes forward with both talon arms, then spits one small glowing amber thorn toward the lower right, the effect staying inside the frame, then it settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
+            },
+            "spawning_hollow_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "spore_vent_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "razor_mantis": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the mantis keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, legs and claws never move, turn or nod; only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The mantis sprints low on a treadmill that holds it in place: its four thin legs clearly lift and step in quick turns at an even pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the mantis keeps its place in frame. It slashes twice with both serrated scythe forelegs toward the lower right, the effect staying inside the frame, then it settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
+            },
+            "carapace_mound_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "metamorphic_chamber_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "thorn_lasher_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "spore_spire_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "caustic_nursery_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "volatile_tick": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the beetle keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, legs and claws never move, turn or nod; only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The beetle scuttles on a treadmill that holds it in place: its six short legs clearly lift and step in quick turns at an even pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the beetle keeps its place in frame. It lunges and sprays one short burst of glowing lime-green acid toward the lower right, the effect staying inside the frame, then it settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
+            },
+            "mortar_stag": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the beetle keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, legs and claws never move, turn or nod; only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The beetle strides on a treadmill that holds it in place: its long legs clearly lift and step in quick turns at an even pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the beetle keeps its place in frame. It braces and lobs one glowing orange glob of bile from the tube on its back toward the lower right, the effect staying inside the frame, then it settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
+            },
+            "spine_den_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "thorn_viper": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the serpent keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, legs and claws never move, turn or nod; only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The serpent slithers on a treadmill that holds it in place: its coiled body ripples in even S-shaped waves at a steady pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the serpent keeps its place in frame. It flares its hood and spits a quick volley of pale thorns toward the lower right, the effect staying inside the frame, then it settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
+            },
+            "burrow_spire_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "chitin_spire_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "sonic_bat": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the wasp keeps the same size, pose and place in frame. It is held still in the air, its four wings spread wide and motionless; its body never turns or nods and only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the wasp glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its four wings beat in quick even strokes from the first frame to the last. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the wasp keeps its place in frame. It flicks its tail and shoots one barbed amber dart toward the lower right, the effect staying inside the frame, then it settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
+            },
+            "sky_leviathan": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps the same size, pose and place in frame. It is held still in the air, its tentacles trailing still; its body never turns or nods and only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the beast glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its trailing tentacles ripple in slow even waves from the first frame to the last. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps its place in frame. It spits one glob of glowing amber resin from its front toward the lower right, the effect staying inside the frame, then it settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
+            },
+            "infestation_nursery_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "mycelium_shaman": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the fungal creature keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, legs and claws never move, turn or nod; only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The fungal creature creeps on a treadmill that holds it in place: its four stubby legs clearly lift and step in slow turns at an even pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+            },
+            "primal_world_tree_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "apex_spire_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "tongue_chameleon": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the serpent keeps the same size, pose and place in frame. It is held still in the air, its wings spread wide and motionless; its body never turns or nods and only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the serpent glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its narrow wings ripple in slow even waves from the first frame to the last. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+            },
+            "behemoth_den_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
+            "stag_behemoth": {
+                Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps the same size, pose and place in frame. It stands as still as a statue: its body, head, legs and claws never move, turn or nod; only its amber glow pulses softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans. The beast charges heavily on a treadmill that holds it in place: its four thick legs clearly lift and stamp in heavy turns at an even pace from the first frame to the last, while its body stays at exactly the same place, size and three-quarter facing in frame; it never moves forward, back or toward the camera. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps its place in frame. It sweeps its two huge antler blades in one wide cleave toward the lower right, the effect staying inside the frame, then it settles smoothly back to its starting pose. The plain backdrop stays unchanged throughout.",
+            },
+            "subterranean_network_dome": {
+                Idle: "Idle animation, one locked-off static shot: the camera never moves, zooms or drifts. A completely still living structure with fixed rigid shape: its bark, shell, ribs and pods keep the same shape, size and place throughout; nothing swells, breathes or sways. Only its amber glow pulses slowly and softly. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
+                Constructing: "Constructing animation, one locked-off static shot: the camera never moves, zooms or drifts. The finished living structure keeps its final shape, size and place in frame while it is grown: a fine net of glowing amber veins and pale growth threads spreads over its surface and seals its seams, then fades away toward the end. The plain backdrop stays unchanged. The last frame matches the first.",
+            },
             "spore_matriarch": {
                 Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the beast keeps the same size and place in frame. It holds still, wings spread: it never turns, tilts or bobs; only its amber spore pods pulse softly. Seamless loop: the last frame matches the first.",
                 Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the beast glides forward in place, as if held in a wind tunnel, keeping the same size, place and three-quarter facing in frame: its broad wings ripple in slow even waves from the first frame to the last. The plain backdrop stays unchanged. Seamless loop: the last frame matches the first.",
@@ -241,7 +414,33 @@
         // wings; brood_mite: its pinned Idles nodded their heads and flushed in colour.
         // mothership_carrier, saucer_interceptor: their first four seeds each drew diagonal light
         // shafts across the backdrop (carrier batch, Q0131 (a)).
+        // The Sylvan Swarm structures (Swarm media plan 2026-12-03-swarm-media, §5.3): the kind's
+        // scaffolding, welding and vapour wording drew machinery and haze on organic buildings in
+        // earlier batches, and vapour breaks the key border (matte v2 R-2). The Swarm air units:
+        // the carrier batch's lesson (Q0131 (a)), applied from the first seed, because on the
+        // rose-magenta key a light shaft is a hard failure, not an exception.
         negative_overrides: {
+            "ancient_tree_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "canopy_grove_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "spawning_hollow_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "spore_vent_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "carapace_mound_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "metamorphic_chamber_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "thorn_lasher_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "spore_spire_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "caustic_nursery_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "spine_den_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "burrow_spire_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "chitin_spire_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "infestation_nursery_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "primal_world_tree_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "apex_spire_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "behemoth_den_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "subterranean_network_dome": "scaffolding, wireframe, welding sparks, machinery, metal plating, vapour, smoke",
+            "amber_pollen_dome": "light shafts, tractor beam, beam of light from above, volumetric light, haze, light streaks",
+            "sonic_bat": "light shafts, tractor beam, beam of light from above, volumetric light, haze, light streaks",
+            "sky_leviathan": "light shafts, tractor beam, beam of light from above, volumetric light, haze, light streaks",
+            "tongue_chameleon": "light shafts, tractor beam, beam of light from above, volumetric light, haze, light streaks",
             "mothership_carrier": "light shafts, tractor beam, beam of light from above, volumetric light, haze, light streaks",
             "saucer_interceptor": "light shafts, tractor beam, beam of light from above, volumetric light, haze, light streaks",
             "spore_matriarch": "light shafts, tractor beam, beam of light from above, volumetric light, haze, flapping wings",
@@ -325,7 +524,23 @@
         //
         // spore_matriarch, brood_mite (broodlings batch, 2026-11-26): a wide winged beast and a
         // small creature with its claws spread, seen at 3/4; letterboxed from the first clip.
+        //
+        // The twelve Sylvan Swarm units without media (Swarm media plan 2026-12-03-swarm-media,
+        // D-5): wide claws, horns, wings and tails, letterboxed from their first clip as every
+        // Swarm creature before them.
         overrides: {
+            "nectar_worker": Letterbox(feather_permille: 30),
+            "amber_pollen_dome": Letterbox(feather_permille: 30),
+            "hive_matron": Letterbox(feather_permille: 30),
+            "razor_mantis": Letterbox(feather_permille: 30),
+            "volatile_tick": Letterbox(feather_permille: 30),
+            "mortar_stag": Letterbox(feather_permille: 30),
+            "thorn_viper": Letterbox(feather_permille: 30),
+            "sonic_bat": Letterbox(feather_permille: 30),
+            "sky_leviathan": Letterbox(feather_permille: 30),
+            "mycelium_shaman": Letterbox(feather_permille: 30),
+            "tongue_chameleon": Letterbox(feather_permille: 30),
+            "stag_behemoth": Letterbox(feather_permille: 30),
             "spore_matriarch": Letterbox(feather_permille: 30),
             "brood_mite": Letterbox(feather_permille: 30),
             "mothership_carrier": Letterbox(feather_permille: 30),
@@ -441,7 +656,62 @@
         // light trails appear after the pinned first frame and vanish before the pinned last one,
         // which reads as an uneven zoom, so the default lock refuses the seam repair; the
         // accepted Walk is a temporary exception under the owner's answer to Q0131.
+        // The Sylvan Swarm units (Swarm media plan 2026-12-03-swarm-media, §5.3): every armed
+        // unit's Attack pinned at its end to the Idle picture, as batch 3's units; ground Walks
+        // with no scale lock and no cross-fade, as the scorpion's and the Broodling's (a stride
+        // reads as an uneven zoom, and a cross-fade doubles the legs); air Idles and Walks with
+        // no scale lock and a cross-fade of 2, as the Brood Lord analogue's (wing and tendril
+        // motion reads as an uneven zoom). Structures and every other state keep the defaults.
         overrides: {
+            "nectar_worker": {
+                Attack: (pin_end: true, seam: None),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "amber_pollen_dome": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "hive_matron": {
+                Attack: (pin_end: true, seam: None),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "razor_mantis": {
+                Attack: (pin_end: true, seam: None),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "volatile_tick": {
+                Attack: (pin_end: true, seam: None),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "mortar_stag": {
+                Attack: (pin_end: true, seam: None),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "thorn_viper": {
+                Attack: (pin_end: true, seam: None),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "sonic_bat": {
+                Attack: (pin_end: true, seam: None),
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "sky_leviathan": {
+                Attack: (pin_end: true, seam: None),
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "mycelium_shaman": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "tongue_chameleon": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "stag_behemoth": {
+                Attack: (pin_end: true, seam: None),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
             "spore_matriarch": {
                 Attack: (pin_end: true, seam: None),
                 Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),

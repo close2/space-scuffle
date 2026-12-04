@@ -53,6 +53,7 @@ use crate::loop_metrics::SeamRepair;
 use crate::manifest::{FlipbookAtlasMeta, Morph, SliceKey};
 pub use crate::matte::{MatteSpec, OpaqueReason, StateMatte};
 use crate::media::{media_paths, LoadedUnitMedia};
+use crate::style_generations::StyleGenerations;
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
 use sim_core::UnitCatalog;
@@ -192,6 +193,12 @@ pub enum ClipOrigin {
         last_frame_sha256: Option<String>,
         /// One-based line of the ledger's `downloaded` record of this clip.
         ledger_line: usize,
+        /// The style generation the request's prompt was composed on (plan
+        /// `2026-12-03-swarm-media` A1.3), copied from the clip's ledger line; the strict audit
+        /// checks the clip against that generation. Absent in records written before
+        /// generations existed, and then not written, so such records keep their exact text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style_version: Option<String>,
     },
     /// A real Veo clip generated outside this pipeline by an outside agent with its own tokens,
     /// handed in and recorded by `import-handin` (ledger event `external_downloaded`). It costs
@@ -213,6 +220,12 @@ pub enum ClipOrigin {
         generator: String,
         /// One-based line of the ledger's `external_downloaded` record of this clip.
         ledger_line: usize,
+        /// The style generation the request's prompt was composed on (plan
+        /// `2026-12-03-swarm-media` A1.3), as its `external_downloaded` line records it; the strict audit
+        /// checks the clip against that generation. Absent in records written before
+        /// generations existed, and then not written, so such records keep their exact text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style_version: Option<String>,
     },
     /// A clip committed by the original Veo work (plan 06), for which no operation was kept.
     LegacyVeo {
@@ -761,6 +774,7 @@ pub fn veo_origin_from_ledger(
             prompt_sha256,
             keyframe_sha256,
             last_frame_sha256,
+            style_version,
             ..
         } => Some(ClipOrigin::Veo {
             model: model.clone(),
@@ -769,6 +783,7 @@ pub fn veo_origin_from_ledger(
             keyframe_sha256: keyframe_sha256.clone(),
             last_frame_sha256: last_frame_sha256.clone(),
             ledger_line: line,
+            style_version: style_version.clone(),
         }),
         _ => None,
     }
@@ -788,6 +803,7 @@ pub fn external_origin(event: &LedgerEvent, line: usize) -> Option<ClipOrigin> {
             last_frame_sha256,
             generator_environment,
             generator_agent,
+            style_version,
             ..
         } => Some(ClipOrigin::ExternalVeo {
             model: model.clone(),
@@ -798,6 +814,7 @@ pub fn external_origin(event: &LedgerEvent, line: usize) -> Option<ClipOrigin> {
             last_frame_sha256: last_frame_sha256.clone(),
             generator: format!("{generator_environment}: {generator_agent}"),
             ledger_line: line,
+            style_version: style_version.clone(),
         }),
         _ => None,
     }
@@ -845,6 +862,7 @@ pub fn veo_origin_by_clip_sha256(
             keyframe_sha256: keyframe_sha256.clone(),
             last_frame_sha256: None,
             ledger_line: line,
+            style_version: None,
         }),
         _ => None,
     }
@@ -885,6 +903,7 @@ pub fn veo_origin_of_mode_clip(
             prompt_sha256,
             keyframe_sha256,
             last_frame_sha256,
+            style_version,
             ..
         } => Some(ClipOrigin::Veo {
             model: model.clone(),
@@ -893,6 +912,7 @@ pub fn veo_origin_of_mode_clip(
             keyframe_sha256: keyframe_sha256.clone(),
             last_frame_sha256: last_frame_sha256.clone(),
             ledger_line: line,
+            style_version: style_version.clone(),
         }),
         _ => None,
     }
@@ -1185,6 +1205,17 @@ pub enum UnverifiedReason {
         /// The ledger's value, `None` also when the request's line was not found.
         requested: Option<String>,
     },
+    /// A clip whose origin names a style generation does not carry it (plan
+    /// `2026-12-03-swarm-media` A1.3): the generation is not registered, the request's ledger
+    /// line records another one, or the texts it sent lack the generation's sentence or terms.
+    StyleGenerationMismatch {
+        /// The state, or the mode atlas slice, as text.
+        slice: String,
+        /// The generation the origin names.
+        style_version: String,
+        /// What differs.
+        message: String,
+    },
 }
 
 impl std::fmt::Display for UnverifiedReason {
@@ -1256,6 +1287,11 @@ impl std::fmt::Display for UnverifiedReason {
                 f,
                 "{state:?}: the recorded end frame {recorded:?} differs from the request's {requested:?}"
             ),
+            Self::StyleGenerationMismatch {
+                slice,
+                style_version,
+                message,
+            } => write!(f, "{slice}: style generation '{style_version}': {message}"),
         }
     }
 }
@@ -1273,6 +1309,9 @@ pub struct VerifyContext<'a> {
     pub ledger: Option<&'a [NumberedRecord]>,
     /// BLAKE3 hashes of the RGBA bytes of every frame of the concept atlas.
     pub concept_frames: &'a BTreeSet<[u8; 32]>,
+    /// The registered style generations (`media_style.ron`), which a clip whose origin names
+    /// one is checked against; without them such a clip is unverified.
+    pub styles: Option<&'a StyleGenerations>,
 }
 
 /// Every reason why `media` of `slug` is not verified; empty when it is. See the module docs.
@@ -1315,8 +1354,96 @@ pub fn verify_provenance(
     for (state, record) in &provenance.states {
         check_clip(*state, record, context.videos_dir, &mut reasons);
         check_origin(slug, *state, record, context.ledger, &mut reasons);
+        if let Some(ledger) = context.ledger {
+            if let Some((style_version, message)) =
+                style_problem(ledger, &record.origin, context.styles)
+            {
+                reasons.push(UnverifiedReason::StyleGenerationMismatch {
+                    slice: format!("{state:?}"),
+                    style_version,
+                    message,
+                });
+            }
+        }
     }
     reasons
+}
+
+/// The texts a clip's request sent and the generation its ledger line records: `(recorded
+/// generation, prompt, negative prompt)`, for the origin's start line (a `Veo` origin) or its
+/// `external_downloaded` line (an `ExternalVeo` origin); `None` when the line is not found.
+fn sent_texts<'a>(
+    ledger: &'a [NumberedRecord],
+    origin: &ClipOrigin,
+) -> Option<(Option<&'a str>, &'a str, Option<&'a str>)> {
+    match origin {
+        ClipOrigin::Veo { operation, .. } => match started_request(ledger, operation)? {
+            LedgerEvent::RequestStarted {
+                style_version,
+                prompt,
+                parameters,
+                ..
+            }
+            | LedgerEvent::ModeClipRequestStarted {
+                style_version,
+                prompt,
+                parameters,
+                ..
+            } => Some((
+                style_version.as_deref(),
+                prompt,
+                parameters.negative_prompt.as_deref(),
+            )),
+            _ => None,
+        },
+        ClipOrigin::ExternalVeo { ledger_line, .. } => ledger
+            .iter()
+            .find(|numbered| numbered.line == *ledger_line)
+            .and_then(|numbered| match &numbered.record.event {
+                LedgerEvent::ExternalDownloaded {
+                    style_version,
+                    prompt,
+                    negative_prompt,
+                    ..
+                } => Some((
+                    style_version.as_deref(),
+                    prompt.as_str(),
+                    negative_prompt.as_deref(),
+                )),
+                _ => None,
+            }),
+        ClipOrigin::LegacyVeo { .. } => None,
+    }
+}
+
+/// Why a clip whose origin names a style generation does not carry it, as `(generation,
+/// message)`; `None` when it does or when the origin names none (such a record is checked
+/// exactly as before generations existed). See [`UnverifiedReason::StyleGenerationMismatch`].
+fn style_problem(
+    ledger: &[NumberedRecord],
+    origin: &ClipOrigin,
+    styles: Option<&StyleGenerations>,
+) -> Option<(String, String)> {
+    let named = match origin {
+        ClipOrigin::Veo { style_version, .. } | ClipOrigin::ExternalVeo { style_version, .. } => {
+            style_version.as_deref()?
+        }
+        ClipOrigin::LegacyVeo { .. } => return None,
+    };
+    let problem = |message: String| Some((named.to_string(), message));
+    let Some(styles) = styles else {
+        return problem("no media style was supplied to check it against".to_string());
+    };
+    let Some((recorded, prompt, negative)) = sent_texts(ledger, origin) else {
+        return problem("the clip's request line was not found in the ledger".to_string());
+    };
+    if recorded != Some(named) {
+        return problem(format!("the ledger line records {recorded:?}"));
+    }
+    styles
+        .check_sent(named, prompt, negative)
+        .err()
+        .and_then(|error| problem(error.to_string()))
 }
 
 fn check_identity(slug: &str, provenance: &MediaProvenance, reasons: &mut Vec<UnverifiedReason>) {
@@ -1673,6 +1800,8 @@ pub struct ModeVerifyContext<'a> {
     pub videos_dir: &'a Path,
     /// The ledger, if supplied.
     pub ledger: Option<&'a [NumberedRecord]>,
+    /// The registered style generations, as [`VerifyContext::styles`].
+    pub styles: Option<&'a StyleGenerations>,
 }
 
 /// Every reason why the mode atlas of `slug` in mode `stance` (`<slug>-<mode>`, plan
@@ -1754,6 +1883,13 @@ fn check_mode_slice(
     if mode_clip_rejection_stands(ledger, slug, stance, slot, &record.clip_sha256) {
         reasons.push(UnverifiedReason::ModeClipRejected { slot });
     }
+    if let Some((style_version, message)) = style_problem(ledger, &record.origin, context.styles) {
+        reasons.push(UnverifiedReason::StyleGenerationMismatch {
+            slice: slot.to_string(),
+            style_version,
+            message,
+        });
+    }
 }
 
 /// Why `record` is not the `downloaded` line of this clip, or `None` if it is.
@@ -1821,6 +1957,7 @@ mod tests {
                         keyframe_sha256: Some("e".repeat(64)),
                         last_frame_sha256: Some("e".repeat(64)),
                         ledger_line: 3,
+                        style_version: Some("g2".into()),
                     },
                     bar_rgb: Some([44, 48, 74]),
                     seam: Some(SeamRecord {

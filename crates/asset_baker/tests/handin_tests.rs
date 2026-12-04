@@ -611,6 +611,108 @@ fn a_prompt_that_is_not_the_catalogs_is_refused() {
     });
 }
 
+/// The texts the catalog sends for the bundle identity's `state` on every registered style
+/// generation, newest first: `(generation id, prompt, negative prompt)`.
+fn requested_on_every_generation(
+    bundle: &Bundle,
+    state: AnimState,
+) -> Vec<(String, String, Option<String>)> {
+    let data = bundle.data();
+    let context = HandinContext {
+        catalog: &data.catalog,
+        style: &data.style,
+        request: &data.request,
+        keyframes_dir: &data.keyframes,
+        ffprobe: Path::new("/usr/bin/ffprobe"),
+        ffmpeg: Path::new(FFMPEG),
+        pin_requests: None,
+    };
+    data.style
+        .style
+        .newest_first()
+        .into_iter()
+        .map(|generation| {
+            let texts = context
+                .requested_texts_on(&bundle.slug, state, generation)
+                .expect("requested texts");
+            (
+                generation.id.to_string(),
+                texts.prompt,
+                texts.negative_prompt,
+            )
+        })
+        .collect()
+}
+
+/// Sets the proposed attempt's texts to `prompt` and `negative`.
+fn send_texts(record: &mut Value, prompt: &str, negative: Option<&str>) {
+    proposed(record)["prompt"] = json!(prompt);
+    proposed(record)["prompt_sha256"] = json!(sha256_hex(prompt.as_bytes()));
+    proposed(record)["negative_prompt"] = json!(negative);
+}
+
+#[test]
+fn a_handin_on_any_registered_style_generation_imports_and_records_it() {
+    // Plan 2026-12-03-swarm-media A1.3: the request documents keep the older generation, so a
+    // hand-in composed on it imports unchanged, as one on the current generation does.
+    let bundle = Bundle::new(true);
+    let generations = requested_on_every_generation(&bundle, AnimState::Idle);
+    assert!(
+        generations.len() >= 2,
+        "the shipped style registers an older generation and the current one"
+    );
+    for (k, (id, prompt, negative)) in generations.iter().enumerate() {
+        let hue = 20 * u32::try_from(k + 1).expect("invariant: few generations");
+        let dir = clip_handin(&bundle, AnimState::Idle, hue, |record| {
+            send_texts(record, prompt, negative.as_deref());
+        });
+        let imported = bundle.import(&dir, None).expect("the hand-in imports");
+        assert_eq!(imported.prompt_variant, None);
+        let line = bundle.ledger_lines().pop().expect("a line");
+        assert_eq!(line["event"], "external_downloaded");
+        assert_eq!(line["style_version"], json!(id), "generation {id}");
+    }
+}
+
+#[test]
+fn a_handin_that_matches_no_style_generation_is_refused() {
+    let bundle = Bundle::new(true);
+    let generations = requested_on_every_generation(&bundle, AnimState::Idle);
+    let (newest, older) = (&generations[0], &generations[1]);
+    // One generation's prompt with another's negative prompt matches none.
+    let dir = clip_handin(&bundle, AnimState::Idle, 0, |record| {
+        send_texts(record, &older.1, newest.2.as_deref());
+    });
+    assert_refused(&bundle, &dir, |error| {
+        matches!(error, HandinError::PromptMismatch { .. })
+    });
+    // A named generation is the only one tried.
+    let dir = clip_handin(&bundle, AnimState::Idle, 0, |record| {
+        send_texts(record, &older.1, older.2.as_deref());
+        proposed(record)["style_version"] = json!(newest.0);
+    });
+    assert_refused(&bundle, &dir, |error| {
+        matches!(error, HandinError::PromptMismatch { what: "prompt", .. })
+    });
+    // An unregistered generation is named as such.
+    let dir = clip_handin(&bundle, AnimState::Idle, 0, |record| {
+        proposed(record)["style_version"] = json!("no-such-generation");
+    });
+    assert_refused(&bundle, &dir, |error| {
+        matches!(error, HandinError::UnknownStyleVersion { .. })
+    });
+    // Naming the generation the texts were composed on imports and records it.
+    let dir = clip_handin(&bundle, AnimState::Idle, 0, |record| {
+        send_texts(record, &older.1, older.2.as_deref());
+        proposed(record)["style_version"] = json!(older.0);
+    });
+    bundle
+        .import(&dir, None)
+        .expect("the named generation matches");
+    let line = bundle.ledger_lines().pop().expect("a line");
+    assert_eq!(line["style_version"], json!(older.0));
+}
+
 #[test]
 fn a_wrong_resolution_or_a_silent_clip_is_refused() {
     let bundle = Bundle::new(true);

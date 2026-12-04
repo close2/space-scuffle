@@ -497,8 +497,26 @@ fn run_preflight(model: &ImageModelArgs) -> RunResult {
 /// The Veo transport for the image model, with credentials from the environment or
 /// `--credentials-dir`.
 fn transport(model: &ImageModelArgs) -> Result<VeoClient, BakerError> {
-    let search_root = match &model.credentials_dir {
-        Some(dir) => dir.clone(),
+    image_transport(
+        &model.model,
+        model.credentials_dir.as_deref(),
+        model.curl_path.as_deref(),
+    )
+}
+
+/// The Veo transport for the image model `model`, with credentials from the environment or
+/// `credentials_dir` (default: the current directory), and `curl_path` when tests give one.
+///
+/// # Errors
+/// [`BakerError::Io`] when the current directory cannot be read, and the credential
+/// resolver's errors.
+pub fn image_transport(
+    model: &str,
+    credentials_dir: Option<&Path>,
+    curl_path: Option<&Path>,
+) -> Result<VeoClient, BakerError> {
+    let search_root = match credentials_dir {
+        Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir().map_err(|source| BakerError::Io {
             path: PathBuf::from("."),
             source,
@@ -506,8 +524,8 @@ fn transport(model: &ImageModelArgs) -> Result<VeoClient, BakerError> {
     };
     let credentials =
         asset_baker::resolve_credentials_from(|name| std::env::var(name).ok(), &search_root)?;
-    let client = VeoClient::with_credentials(credentials).with_model(&model.model);
-    Ok(match &model.curl_path {
+    let client = VeoClient::with_credentials(credentials).with_model(model);
+    Ok(match curl_path {
         Some(path) => client.with_curl_path(path),
         None => client,
     })

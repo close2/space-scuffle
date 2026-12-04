@@ -295,6 +295,10 @@ pub struct AuditInputs<'a> {
     pub required: &'a RequiredSet,
     /// The ledger, needed to verify `Veo` origins; without it they are reported unverified.
     pub ledger: Option<&'a [NumberedRecord]>,
+    /// The registered style generations of `media_style.ron`: a clip whose origin names one is
+    /// checked against it (plan `2026-12-03-swarm-media` A1.3); without them such a clip is
+    /// reported unverified. A clip whose origin names none is checked as before.
+    pub styles: Option<&'a crate::style_generations::StyleGenerations>,
 }
 
 /// Audits `assets_root/textures` (and the clips in `assets_root/videos`) against the catalog.
@@ -330,6 +334,7 @@ pub fn audit_media(
                         published: &published,
                         ledger: inputs.ledger,
                         concept_frames: &concept_frames,
+                        styles: inputs.styles,
                     };
                     let record = MediaAuditRecord::loaded(slug, &media, concept_digest);
                     if record.status == MediaAuditStatus::KnownConceptDuplicate {
@@ -359,7 +364,8 @@ pub fn audit_media(
         .filter(|group| group.len() > 1)
         .collect();
     duplicate_groups.sort();
-    let mode_entries = audit_mode_atlases(catalog, &textures, &videos, inputs.ledger);
+    let mode_entries =
+        audit_mode_atlases(catalog, &textures, &videos, (inputs.ledger, inputs.styles));
     let strict_accepted = !inputs.required.identities.is_empty()
         && mode_entries.iter().all(|entry| entry.unverified.is_empty())
         && inputs.required.identities.iter().all(|identity| {
@@ -386,12 +392,16 @@ fn audit_mode_atlases(
     catalog: &UnitCatalog,
     textures: &Path,
     videos: &Path,
-    ledger: Option<&[NumberedRecord]>,
+    (ledger, styles): (
+        Option<&[NumberedRecord]>,
+        Option<&crate::style_generations::StyleGenerations>,
+    ),
 ) -> Vec<ModeAuditRecord> {
     let context = ModeVerifyContext {
         textures_dir: textures,
         videos_dir: videos,
         ledger,
+        styles,
     };
     let mut records: Vec<ModeAuditRecord> = catalog
         .archetypes()

@@ -1121,12 +1121,14 @@ fn d6_a_negative_prompt_in_data_is_sent_and_the_ledger_records_it() {
     assert!(output.status.success(), "{}", text(&output));
     let sent = sent_parameters(&server);
     assert_eq!(sent.len(), 1);
-    assert_eq!(
-        sent[0]["negativePrompt"],
-        json!("radiating stripes, sunburst"),
-        "{}",
-        sent[0]
-    );
+    // The data's global text, then the current style generation's terms (A1.3).
+    let style = asset_baker::MediaStyle::load(bundle.path()).expect("style");
+    let expected = asset_baker::MediaStyle::house_negative_prompt(
+        Some("radiating stripes, sunburst"),
+        style.style.current(),
+    )
+    .expect("a negative prompt");
+    assert_eq!(sent[0]["negativePrompt"], json!(expected), "{}", sent[0]);
     assert_eq!(recorded_parameters(&dirs), sent);
     assert!(
         stdout(&output).contains("negativePrompt \"radiating stripes, sunburst\""),
@@ -1551,7 +1553,8 @@ fn loops_a_refused_last_frame_is_recorded_ends_the_run_and_is_not_retried() {
 // --- Actions per drawing kind, negative terms and the seed ------------------------------------
 // Plan `2026-11-04-veo-structure-action-text.md`, WP1 (D-2 and D-3).
 
-/// The shipped global negative text and the shipped `building_dome` negative terms.
+/// The shipped house negative text (the global text, then the current style generation's
+/// terms; plan `2026-12-03-swarm-media` A1.3) and the shipped `building_dome` negative terms.
 fn shipped_negatives() -> (String, String) {
     let request = asset_baker::VeoRequestSettings::load(
         &shipped_assets().join(asset_baker::VEO_REQUEST_FILE),
@@ -1559,7 +1562,11 @@ fn shipped_negatives() -> (String, String) {
     .expect("shipped request settings");
     let style = asset_baker::MediaStyle::load(&shipped_assets()).expect("shipped style");
     (
-        request.negative_prompt.expect("a global negative text"),
+        asset_baker::MediaStyle::house_negative_prompt(
+            request.negative_prompt.as_deref(),
+            style.style.current(),
+        )
+        .expect("a global negative text"),
         style
             .actions
             .building_dome
@@ -1569,7 +1576,7 @@ fn shipped_negatives() -> (String, String) {
 }
 
 #[test]
-fn actions_a_structure_sends_its_kinds_negative_terms_and_a_unit_the_global_text_only() {
+fn actions_a_structure_sends_its_kinds_negative_terms_and_a_unit_the_house_text_only() {
     let catalog = shipped_catalog();
     let dome = authored_structure(&catalog);
     let unit = combat_unit(&catalog);
