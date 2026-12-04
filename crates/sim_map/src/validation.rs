@@ -1074,7 +1074,12 @@ impl ValidationContext<'_> {
     /// Check 23: `EntityOnDiagonalCliff`, for every resource node and then every watchtower, in
     /// document order, whose cell has a diagonal cut (plan
     /// `2026-12-02-diagonal-cliff-walkability` D-6 item 3). A start footprint on one is check
-    /// 13's `StartFootprintBlocked`, with the reason `DiagonalCliff`.
+    /// 13's `StartFootprintBlocked`, with the reason `DiagonalCliff`. A convex bevel refuses
+    /// nothing here (the same plan's Amendment 3, A3.10): nodes, towers and starts may cover
+    /// bevelled cells. The one bevel refusal, an outline crossing a toe (D-6′ item 2), needs the
+    /// node's shape, so [`validate_resource_footprints`] reports it as `ResourceFootprintInvalid`
+    /// with the reason `DiagonalCliff`; a start footprint is a box, whose outline never crosses a
+    /// toe.
     fn check_diagonal_cliffs(&mut self) {
         let Some(ref map) = self.game_map else {
             return;

@@ -44,7 +44,9 @@ pub enum PlacementFailureReason {
 
     /// A footprint cell has a diagonal cut: the triangle beyond its foot is terrain no ground
     /// unit enters, and a footprint's outline would cross the foot (plan
-    /// `2026-12-02-diagonal-cliff-walkability` D-6).
+    /// `2026-12-02-diagonal-cliff-walkability` D-6). Or the footprint's outline crosses the toe
+    /// of a convex bevel (the same plan's Amendment 3, D-6′ item 2); a footprint may otherwise
+    /// cover bevelled cells.
     #[error("target cell is cut by a diagonal cliff")]
     DiagonalCliff,
 }
@@ -76,7 +78,9 @@ pub enum ResourceFootprintFailure {
         /// Cell row.
         y: u32,
     },
-    /// A footprint cell has a diagonal cut (plan `2026-12-02-diagonal-cliff-walkability` D-6).
+    /// A footprint cell has a diagonal cut (plan `2026-12-02-diagonal-cliff-walkability` D-6), or
+    /// the footprint's outline crosses the toe of a convex bevel (the same plan's Amendment 3,
+    /// D-6′ item 2; the cell is then the footprint's first cell).
     #[error("cell ({x}, {y}) is cut by a diagonal cliff")]
     DiagonalCliff {
         /// Cell column.

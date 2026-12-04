@@ -262,7 +262,6 @@ fn corner_walk(
 }
 
 #[test]
-#[ignore = "B-250: WP4b"]
 fn a_unit_ordered_into_a_plateau_corner_stops_behind_the_bevel() -> TestResult {
     let mut failures = Vec::new();
     for (name, map, bevel, start) in t_bg2_corners()? {
@@ -379,7 +378,6 @@ fn crowd_cells(map: &GameMap, bevel: &ConvexBevel) -> Option<Vec<(u32, u32)>> {
 }
 
 #[test]
-#[ignore = "B-250: WP4b"]
 fn crowds_pressed_into_a_plateau_corner_stay_behind_the_bevel() -> TestResult {
     let map = shipped("showcase_canyon.scmap.ron")?;
     let bevels = bevels_by_cell(&map);
@@ -537,7 +535,6 @@ fn site_beside(map: &GameMap, bevel: &ConvexBevel, size: (u32, u32)) -> Option<(
 }
 
 #[test]
-#[ignore = "B-250: WP4b"]
 fn spawns_and_blinks_avoid_the_bevel_triangle() -> TestResult {
     let map = bevel_fixture();
     let bevels = bevels_by_cell(&map);
