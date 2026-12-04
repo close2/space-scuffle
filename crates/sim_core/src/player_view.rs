@@ -30,12 +30,12 @@ use crate::upgrades::OVERCLOCK_ABILITY_SLUG;
 use crate::{Entity, SimWorld};
 use sim_map::PlacementFailureReason;
 use sim_types::{
-    AbilityEffectSpec, AbilityLockView, AttackSnapshotView, CarrierView, CastStateView,
-    CommandOptionView, CommandSubject, CreepGenerationView, EntityId, HangarView, ModeStateView,
-    OptionLock, OrderPathKind, OrderPathView, PlacementFlag, PlayerId, PlayerStatusView,
-    PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView,
-    ResourceNodeId, ShapeKind, SimVec2, SiteRefusal, StructureQueueView, Tick, UnitOrder,
-    UnitTypeId, VisibilityState, VisibleNodeView,
+    AbilityLockView, AttackSnapshotView, CarrierView, CastStateView, CommandOptionView,
+    CommandSubject, CreepGenerationView, EntityId, HangarView, ModeStateView, OptionLock,
+    OrderPathKind, OrderPathView, PlacementFlag, PlayerId, PlayerStatusView, PlayerView,
+    QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId,
+    ShapeKind, SimVec2, SiteRefusal, StructureQueueView, Tick, UnitOrder, UnitTypeId,
+    VisibilityState, VisibleNodeView,
 };
 
 impl SimWorld {
@@ -366,23 +366,34 @@ impl SimWorld {
         }
     }
 
-    /// Adds the readiness of each effect-tree ability of `entity` to `out.cast_states`, in
-    /// ability order (plan `2026-11-10-spellcaster-mechanics` D-10). The cooldown is the one
-    /// `would_accept_cast_order` reads, and the energy test is its comparison.
+    /// Adds the readiness of each targeted ability of `entity` (an effect tree or a placed
+    /// structure) to `out.cast_states`, in ability order (plan `2026-11-10-spellcaster-mechanics`
+    /// D-10). The cooldown is the one `would_accept_cast_order` reads, and the energy test is
+    /// its comparison. An ability whose charges are spent, or whose mode the unit is neither in
+    /// nor switching to, is `unavailable` (plan `2026-12-02-creep` D-10).
     fn record_cast_states(entity: &Entity, arch: &crate::UnitArchetype, out: &mut PlayerView) {
         for (ability, index) in arch.abilities.iter().zip(0_u8..) {
-            if !matches!(ability.effect, AbilityEffectSpec::Effect(_)) {
+            if !ability.effect.is_targeted_cast() {
                 continue;
             }
+            let slot = usize::from(index);
+            let spent = ability.usage.charges.is_some_and(|charges| {
+                entity
+                    .ability_uses
+                    .get(slot)
+                    .is_some_and(|&used| used >= charges)
+            });
+            let out_of_mode = ability.usage.in_mode.as_deref().is_some_and(|mode| {
+                entity
+                    .settled_mode(arch)
+                    .is_none_or(|settled| settled.mode_name != mode)
+            });
             out.cast_states.push(CastStateView {
                 entity: entity.id,
                 ability_index: index,
-                cooldown_ticks: entity
-                    .ability_cooldowns
-                    .get(usize::from(index))
-                    .copied()
-                    .unwrap_or(0),
+                cooldown_ticks: entity.ability_cooldowns.get(slot).copied().unwrap_or(0),
                 short_of_energy: entity.energy < ability.energy_cost,
+                unavailable: spent || out_of_mode,
             });
         }
     }
@@ -537,7 +548,10 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
         | BuildRejection::MissingPrerequisite(_)
         | BuildRejection::Minerals { .. }
         | BuildRejection::Gas { .. }
-        | BuildRejection::Invariant(_) => SiteRefusal::InvalidRequest,
+        | BuildRejection::Invariant(_)
+        // Only a cast judged with the truth reports a unit on the site; the preview judges with
+        // the viewer's knowledge and never does (plan `2026-12-02-creep` D-10).
+        | BuildRejection::Obstructed => SiteRefusal::InvalidRequest,
     }
 }
 
