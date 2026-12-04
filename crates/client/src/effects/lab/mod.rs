@@ -42,7 +42,7 @@ use crate::offscreen::{windowless_plugins, CaptureTarget, OffscreenCanvas, Offsc
 use crate::render_compatibility::RenderCompatibilityPlugin;
 use crate::ResolvedAssetsRoot;
 use bevy::prelude::*;
-use bevy::render::{Render, RenderApp};
+use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSet};
 use bevy::time::TimeUpdateStrategy;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -64,9 +64,13 @@ impl Plugin for EffectLabPlugin {
             .add_systems(Startup, setup_stage)
             .add_systems(Update, (driver::drive_lab, draw_overlay).chain());
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            // The count runs after `RenderSet::Render`, where the pipeline cache takes the
+            // pipelines queued this frame (the ground's, once its material is prepared) into
+            // its waiting set, so a frame that only now asks for one never counts as idle.
             render
                 .insert_resource(idle)
-                .add_systems(Render, driver::track_render_idle);
+                .add_systems(ExtractSchedule, driver::extract_lab_ground)
+                .add_systems(Render, driver::track_render_idle.in_set(RenderSet::Cleanup));
         }
     }
 }
