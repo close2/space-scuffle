@@ -133,3 +133,88 @@ made: the bake wrote no atlas.
 - `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: "34 of 34 verified".
 - `cargo test -p asset_baker`: every target green (28 test binaries, 0 failed), including `ledger_tests`'
   `the_committed_ledger_carries_every_style_generation_it_names` over the new lines.
+
+## The free re-bake under matte v4 (matte plan A7.7, 2026-12-04): refused, S-16
+
+Run on branch `swarm-media-2` from `main` `db0a8815`, which holds WP-K0, WP-M7 (`MATTE_ALGORITHM_VERSION` 4) and
+WP-K1. Nothing was spent and no request was made. Q0174 is unanswered, so its default (a) applied: resume only if this
+re-bake passes.
+
+**Result: the re-bake refused the clip under R-4 `KeyInUnit`, so matte stop rule S-16 fires.** Spending stays
+stopped (Swarm plan A2.1). The clip stays `rejected_in_review`, and no `rejection_withdrawn` line was written. The pin
+was not re-installed, and nothing under `assets/` or in the ledger changed. No threshold, limit, `per_clip` entry or
+clip was touched (K-S3).
+
+### Steps
+
+1. The clip `~/scratch/swarm-media/veo-clips/nectar_worker/idle/4109f88c-8e69-46ad-8240-9fc8aa261c1a.mp4` was copied
+   to a fresh `~/scratch/swarm-media/k-exp-a7/videos/nectar_worker_idle.mp4`. Its SHA-256 is `83e74f09…c2eb84`, the
+   same bytes as the experiment's clip.
+2. Bar C-1: `bake-unit-videos --unit nectar_worker --idle <copy> --output-dir ~/scratch/swarm-media/k-exp-a7/textures
+   --videos-dir ~/scratch/swarm-media/k-exp-a7/videos --ledger docs/evidence/veo/ledger.jsonl`, release build of
+   `db0a8815`. `--ledger` is required: without it the bake stops before decoding ("no `downloaded` … line; its
+   provenance is unknown"). It only names the clip's origin and does not affect the matte.
+   - The bake kept 32 frames, evenly sampled from the 59-frame loop at 15 fps (letterbox, feather 30 ‰, seam repair
+     scale lock and 2 cross-fade frames).
+   - **The bake refused the clip:** "R-4 KeyInUnit: frame 5, 85 of 30551 silhouette pixels lie between the ramp
+     start and separation_min away from the background (limit share 0.001), the largest connected blob 73 px (limit
+     64)". Log: `~/scratch/swarm-media/k-exp-a7/bake.log`.
+3. `matte-sheet` was not run because the refused bake wrote no atlas, so there was nothing to key into a sheet. The
+   T-2 to T-7 figures therefore do not exist.
+
+### Figures for every kept frame
+
+The bake stops at its first refusal. To get the figures A7.7 step 4 asks for, a scratch diagnostic (not committed,
+`~/scratch/swarm-media/k-exp-a7/diag/`) ran through every kept frame. It made the same decode call
+(`decode_repaired_source` with the bake's frame spec, budget and seam) and the same `measure_key` and `frame_alpha`
+calls as the bake, and carried on past each refusal.
+- For a refused frame it called `frame_alpha` a second time with R-4's limits lifted, only to read the pixel
+  classes. It then recounted R-4 with the real limits and definition (2 px clearance, 8-connected blobs).
+- On frame 5 the recount equals the bake's refusal exactly (85 of 30,551, blob 73).
+- Output: `~/scratch/swarm-media/k-exp-a7/diag/per_frame_1state.txt` and the marked frames in `out1/`.
+
+Measured key `#FE058C`, noise 0.0062, so t₀ = 0.0100 (the floor) and t₁ = 0.0600.
+
+| Kept frames | R-4 count / silhouette | Share (limit 0.001) | Largest blob (limit 64) | Hole px | Verdict |
+|---|---|---:|---:|---:|---|
+| 0, 1, 9, 24, 30, 31 | 0 | 0 | 0 | 143–154 | pass |
+| 8, 15 | 1 | 0.00003 | 1 | 129–142 | pass |
+| 2, 3, 4, 6, 7, 10, 11, 13, 14, 16–23, 25–29 | 6–24 | 0.00020–0.00079 | 6–24 | 92–151 | pass |
+| **5** | **85 / 30,551** | **0.00278** | **73** | 65 | **refused** |
+| **12** | **38 / 30,665** | **0.00124** | 28 | 103 | **refused** |
+
+Under matte v3, frame 0 was refused with 169 px and a 66-px blob. Under v4, 30 of the 32 kept frames pass R-4:
+their leg pockets become holes (92 to 154 px per frame), and the small slivers that stay forced opaque are within
+the limits. Frames 5 and 12 are refused.
+
+**What refuses, and by how much** (sheet
+[`nectar_worker_idle_4109f88c_a7_rebake_r4.jpg`](review/nectar_worker_idle_4109f88c_a7_rebake_r4.jpg): red marks
+forced-opaque R-4 pixels, yellow marks unit pixels in band, cyan marks holes):
+
+- **Frame 5.** A 69-px pocket of backdrop enclosed between a left leg and the thorax. By eye it is plain
+  backdrop.
+  - H-1 holds: its closest pixel is 0.0020 from the key.
+  - Its interior C° (more than 2 px from the unit) is a single pixel at **0.0102**. The p99 of one pixel is that
+    pixel, and 0.0102 > t₀ 0.0100, so **H-2 fails by 0.0002** and the pocket is forced opaque.
+  - With 4 unit pixels in band beside it, the pocket forms the 73-px blob.
+- **Frame 12.** A 22-px pocket between the same leg and the thorax. Its closest pixel is **0.0105**, so **H-1 fails
+  by 0.0005**. Its interior is empty. The pocket is forced opaque, and 38 px over the silhouette exceeds the share
+  limit.
+
+Both refused pockets are the backdrop seen between the leg and the body, the same kind of region that A7 keys as a
+hole in the other 30 frames. They miss t₀ by 0.0002 and 0.0005 OKLab. A7.3 compares both H-1 and H-2 with t₀, and
+when the interior is a single pixel, the p99 of H-2 is that pixel's value.
+
+These figures are for the orchestrator and Q0174. Under S-16 nothing is adjusted for this clip. In line with the
+owner's standing preference, the next step is a regenerated clip, which needs Swarm spending to resume, so it waits
+for the orchestrator and the owner.
+
+### What did not run
+
+A2.2 item 3 did not run: no `rejection_withdrawn`, no `install-pin --from-ledger 20261203T231956Z-342940/1`, and no
+install or bake into `assets/`. WP1 Tier A (the rest of `nectar_worker`, `ancient_tree_dome` and `amber_pollen_dome`)
+did not run either. No paid request was made. The GPU capture of plan §11 was not taken, because no keyed atlas
+exists.
+
+- Ledger: unchanged, 1,627 lines. `generate-veo --dry-run`: "$130.38 spent of $230.00, $99.62 remaining".
+- `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: "34 of 34 verified".

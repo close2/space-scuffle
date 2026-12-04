@@ -2089,3 +2089,13 @@ No constant, bound, PNG, record or clip changed.
 - **Checks:** `cargo test -p asset_baker` targets `--lib`, `matte_v2_tests`, `ledger_tests`, `provenance_tests`,
   `pin_tests`, `mode_media_tests`, `bake_integrity_tests`, `prompt_tests` and the `veo_cli_tests` named in WP-K1
   green; `cargo clippy -p asset_baker --all-targets` clean; `cargo gate quick` result in the hand-back.
+
+### A7.7 verification (2026-12-04, branch `swarm-media-2`): refused, S-16
+
+- The re-bake of `4109f88c` on `main` `db0a8815` was refused by R-4 at kept frame 5 (85 of 30,551 px, blob 73).
+  Frame 12 also refuses (38 of 30,665 px, share 0.00124), and the other 30 of 32 kept frames pass.
+- Both refusals are backdrop pockets that miss t₀ = 0.0100 narrowly: frame 5 fails H-2 because its one-pixel
+  interior measures 0.0102, and frame 12 fails H-1 because its closest pixel measures 0.0105.
+- No atlas was written, so `matte-sheet` was not run. S-16 applies: nothing was changed.
+- Per-frame figures and the sheet are in
+  [the experiment's evidence](../evidence/veo/2026-12-03-batch-swarm-a-key.md#the-free-re-bake-under-matte-v4-matte-plan-a77-2026-12-04-refused-s-16).
