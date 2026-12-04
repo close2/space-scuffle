@@ -623,11 +623,19 @@
 // entity's creep generation switch (`Entity::generating_creep`) is encoded, so every checkpoint changed. No behaviour
 // did: with the schema left at 72 and the switch unhashed, both fixtures reproduce as recorded for plan
 // 2026-12-03-slowing-and-no-deceleration WP1. Proved on native debug and release and wasm32-wasip1 debug and release.
-// Re-recorded for plan 2026-12-02-morphs-larva-warpin-power WP1 (checksum schema 73 -> 76, provisional, the next free
-// at merge; 74 and 75 are held by branches in flight): each entity's unit morph (`Entity::morph`, an option tag) is
-// encoded, so every checkpoint changed. No behaviour did: with the schema left at 73 and the morph unhashed, both
-// fixtures reproduce as recorded for plan 2026-12-02-creep WP6. Proved on native debug and release and wasm32-wasip1
-// debug and release.
+// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability Amendment 3 WP4b (checksum schema 73 -> 74, provisional,
+// the next free at merge): the checksum also encodes the map's convex bevels and the capped clearance field, so every
+// checkpoint changed. No behaviour did: in the latent form at schema 73 (the bevels' clip in, the section and the caps
+// left out), both fixtures reproduce as recorded for plan 2026-12-02-creep WP6 (Amendment 4, A4.6). Proved on native
+// debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-12-02-creep WP-T (checksum schema 74 -> 75): each entity's spent ability
+// charges (`Entity::ability_uses`) are hashed. With the field unhashed at schema 74 every checkpoint
+// reproduced as recorded for B-250 on native debug and release and wasm32-wasip1 debug and release.
+// Behaviour: none in these worlds (no Swarm unit or structure).
+// Re-recorded for plan 2026-12-02-morphs-larva-warpin-power WP1 (checksum schema 75 -> 76): each entity's unit
+// morph (`Entity::morph`, an option tag) is encoded after its spent charges, so every checkpoint changed. No behaviour
+// did: with the schema left at 75 and the morph unhashed, both fixtures reproduce as recorded for plan 2026-12-02-creep
+// WP-T. Proved on native debug and release and wasm32-wasip1 debug and release.
 (
     checksum_schema: 76,
     seed: 0x5EED_0F_5CAFF1E,
@@ -655,25 +663,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0xd75bc4fbb095835a,
-        0x75b752957320733c,
-        0x5b44c377e669f775,
-        0xf8ebf7cb22f8c2ff,
-        0xbd3ed87ddaa080bf,
-        0x4e14f0caaf87d870,
-        0x9ba71b18b7c21dfc,
-        0xb6e90a1d2395bcdc,
-        0x36c3442c9a63ce95,
-        0xb91249bbc336a9df,
-        0x4d579b07746056c2,
-        0x8da8e3364d13cf90,
-        0x2896f2dd749fc1f9,
-        0x467acfb770df5208,
-        0x70c6af6286009b88,
-        0xa0568370c9b5318e,
-        0x722158d0fcac52b0,
-        0xb3bc8e0a11f1ffe2,
-        0x4ef4469e64118335,
-        0xc523e2d04a42068e,
+        0x2b1d00c5baa06c72,
+        0xc84d8722cd3a46c9,
+        0xb375204985c81b4f,
+        0x0d036689f1015466,
+        0x7d9cfdd129555c1e,
+        0x66a35abc9f7de6f3,
+        0xbd7e84c74429e018,
+        0x9aa3a8a18a2fba22,
+        0xb98646ad60611960,
+        0x0e3d3932e6fd9739,
+        0x633d4ee7483d6bf5,
+        0xa536e15a7f2b6b7d,
+        0xf36989e44ec3ca0f,
+        0x09d3a7f8b6b95466,
+        0x66544e1682e3ce8a,
+        0x1f773fc572a3457c,
+        0x7d81ebfeac3297d4,
+        0xd90da99deb203787,
+        0x300c691ce715e25a,
+        0x51ff7fcbbf345b24,
     ],
 )

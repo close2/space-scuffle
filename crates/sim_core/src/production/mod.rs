@@ -14,6 +14,7 @@ pub mod construction;
 mod exits;
 mod lifecycle;
 mod morph;
+mod placed;
 mod rally;
 mod rally_slots;
 mod research;
@@ -268,6 +269,13 @@ pub(crate) struct ProductionWorkspace {
     pub exit_order: Vec<(i128, u32, i64, i64)>,
     /// Map cells the latest exit search examined; derived, for the bound of D-9 rule 4.
     pub exit_cells_visited: u32,
+    /// The foundations that raise themselves this tick, in entity order (plan
+    /// `2026-12-02-creep` D-10); scratch, refilled by every production phase, never hashed.
+    pub raising: Vec<EntityId>,
+    /// The units that cast an automatic ability this tick, with its index, in entity order
+    /// (plan `2026-12-02-creep` D-10); scratch, refilled by every production phase, never
+    /// hashed.
+    pub automatic: Vec<(EntityId, u8)>,
 }
 
 impl ProductionWorkspace {
@@ -281,6 +289,8 @@ impl ProductionWorkspace {
             max_radius: SimScalar::ZERO,
             exit_order: Vec::new(),
             exit_cells_visited: 0,
+            raising: Vec::new(),
+            automatic: Vec::new(),
         }
     }
 }

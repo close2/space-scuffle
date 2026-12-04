@@ -465,19 +465,22 @@ The latent morph model. No shipped row authors a morph or is `morph_only`; every
 - **AB-9 Out of WP1.** D-11's `autocast` (WP6, with the research gate); D-5's "the new unit takes the source's rally
   order", which concerns hatching (WP7); the client's `build_entries` skip of `morph_only` rows and card entries (WP3).
 
-### Checksum schema 76 (provisional, the next free at merge)
+### Checksum schema 76
 
-`Entity::morph` after `generating_creep` (an option tag, then source, target, remaining, total, paid minerals, paid
-gas, supply increment); `ProductionItem` tag 2 (`Morph`, then the target); `UnitOrder` tags 25 (`Morph`, then the
-target) and 26 (`CancelMorph`). 74 and 75 are held by `b250-wp4b` and `creep-wpt`.
+`Entity::morph` after `ability_uses` (an option tag, then source, target, remaining, total, paid minerals, paid gas,
+supply increment); `ProductionItem` tag 2 (`Morph`, then the target); `UnitOrder` tags 25 (`Morph`, then the target)
+and 26 (`CancelMorph`). Built first at a provisional 76 on `main` `85584a4d` (schema 73), then merged with `main`
+`26019f26` (schema 75: B-250's convex bevels, 74; the creep plan's `ability_uses`, 75), where 76 is the next number.
 
-**Latency proof.** With `Entity::morph` unhashed and the schema at 73, `golden_replay` and `golden_replay_orders`
-reproduce `main`'s lists at every checkpoint on native debug and release and wasm32-wasip1 debug and release;
-`DEFAULT_SANDBOX_CHECKSUM` reproduces `8_268_859_528_980_207_438` on the same four builds; and the 14 pinned
-checksums of `horizon_pocket_tests`, `horizon_wp21_tests` and `horizon_wp23_tests`, and `movement_contact_tests`,
-reproduce on native debug and release. Then the morph was hashed and both goldens, the sandbox constant
-(`10_920_154_523_215_553_599`) and the 14 Horizon values (tick counts identical) were re-recorded for the schema bytes
-only; the new values reproduce on all four builds. No world moved for any other reason.
+**Latency proof (against `26019f26`).** With `Entity::morph` unhashed and the schema at 75, `golden_replay` and
+`golden_replay_orders` reproduce `main`'s lists at every checkpoint and `DEFAULT_SANDBOX_CHECKSUM` reproduces
+`13_210_360_871_475_820_910`, on native debug and release and wasm32-wasip1 debug and release; the 14 pinned checksums of
+`horizon_pocket_tests`, `horizon_wp21_tests` and `horizon_wp23_tests`, and `movement_contact_tests`, reproduce on
+native debug and release. Then the morph was hashed and both goldens, the sandbox constant
+(`14_940_691_786_893_715_989`) and the 14 Horizon values (tick counts identical) were re-recorded for the schema bytes
+only; the new values reproduce on all four builds. No world moved for any other reason. (The same proof was made
+before the merge against `85584a4d`.) `rebind_archetype` also resets `ability_uses`, which is slot-indexed by the
+archetype's abilities.
 
 ### Tests
 

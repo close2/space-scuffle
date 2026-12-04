@@ -591,7 +591,11 @@ fn a_word_of_an_unreachable_or_unknown_obstacle_finds_no_route() {
 
 /// Digest of the restricted routes of [`digest_of_restricted_routes_is_pinned`]. It must be
 /// identical on every target, including `wasm32-wasip1`.
-const RESTRICTED_ROUTES_DIGEST: u64 = 0x971c_de38_d460_d2c2;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (B-250) (before,
+/// `0x971c_de38_d460_d2c2`): every map's convex corners are bevelled, so the mesh round them, and the triangles
+/// fanning from them across open ground, change; the routes restricted to a lane follow the new
+/// channels (evidence §12).
+const RESTRICTED_ROUTES_DIGEST: u64 = 0xf5b8_295b_e307_3a9a;
 
 fn eat_result(hasher: &mut Xxh64, result: &Result<PathResult, MapError>) {
     match result {

@@ -421,7 +421,8 @@ pub struct AbilityLockView {
     pub ability_index: u8,
 }
 
-/// Whether one of the viewer's units could pay for and repeat one of its effect-tree abilities.
+/// Whether one of the viewer's units could pay for and repeat one of its targeted abilities (an
+/// effect tree or a placed structure).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CastStateView {
     /// The unit.
@@ -432,6 +433,12 @@ pub struct CastStateView {
     pub cooldown_ticks: u16,
     /// Whether the unit has less energy than the ability costs.
     pub short_of_energy: bool,
+    /// Whether the ability is not the unit's to use now whatever it waits for: its charges are
+    /// spent, or the unit is neither in nor switching to the ability's mode (plan
+    /// `2026-12-02-creep` D-10: a spent Creep Tumor). Omitted when false, so a view without
+    /// such an ability keeps its bytes.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub unavailable: bool,
 }
 
 /// One resource node in sight of the viewer.
@@ -629,6 +636,7 @@ mod tests {
                 ability_index: 2,
                 cooldown_ticks: 40,
                 short_of_energy: true,
+                unavailable: false,
             }],
             rallies: vec![RallyView {
                 entity: EntityId(3),

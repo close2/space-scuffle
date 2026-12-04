@@ -986,7 +986,14 @@ fn b7_threat_flags_and_acquire_levels_follow_starcraft() -> TestResult {
 /// unburrowed Widow Mines and Interceptors, none of which is modelled). The Bunker's 19 is the
 /// empty Bunker's: the catalog's Bunker carries no passengers, so it is never the filled
 /// Bunker of 20. The Spine Crawler's 20 is the rooted one's: the catalog's cannot uproot.
-const SC2_STRUCTURE_PRIORITY: [(&str, u8, &str); 6] = [
+const SC2_STRUCTURE_PRIORITY: [(&str, u8, &str); 7] = [
+    // The burrowed tumor's priority, the form it holds after its first 16 seconds (plan
+    // 2026-12-02-creep AB-36; the unburrowed CreepTumor's is 11, liberty UnitData:8519).
+    (
+        "Creep Tumor",
+        19,
+        "CreepTumorBurrowed, liberty UnitData:8569",
+    ),
     ("Planetary Fortress", 20, "liberty UnitData:10660"),
     ("Photon Cannon", 20, "liberty UnitData:11051"),
     ("Spine Crawler", 20, "liberty UnitData:8614"),

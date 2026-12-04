@@ -138,7 +138,11 @@ const PATH_SEED: u64 = 0x0009_2a7e_45ee_d500;
 /// in native debug and release and in `wasm32-wasip1` release and debug.
 /// Ported to `horizon-fix` by plan `2026-11-28-unified-crowd-horizon` Amendment 7 `WP16` step 1:
 /// the same value on this tree.
-const CONTOUR_PATH_GOLDEN: u64 = 0xf2b9_70aa_3b0a_5ed7;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (B-250) (before,
+/// `0xf2b9_70aa_3b0a_5ed7`): every map's convex corners are bevelled, so the mesh round them, and the triangles
+/// fanning from them across open ground, change; the corpus still finds 255 cornered paths and
+/// 142 failures, as before (evidence §12).
+const CONTOUR_PATH_GOLDEN: u64 = 0x826e_4103_790a_1b71;
 /// Documents at the head of the validation corpus: both shipped maps, the short grid and the
 /// walled arena.
 const FIXED_DOCUMENTS: usize = 4;
@@ -252,7 +256,11 @@ const DECODE_GOLDEN: u64 = 0x8aa3_3f5e_c0af_266e;
 /// value is the same in native debug and release and in `wasm32-wasip1` release and debug.
 /// Ported to `horizon-fix` by plan `2026-11-28-unified-crowd-horizon` Amendment 7 `WP16` step 1:
 /// the same value on this tree.
-const PATH_GOLDEN: u64 = 0x5bfc_6643_c551_9c1c;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (B-250) (before,
+/// `0x5bfc_6643_c551_9c1c`): every map's convex corners are bevelled, so the mesh round them, and the triangles
+/// fanning from them across open ground, change; the corpus still finds 166 cornered paths and
+/// 200 failures, as before (evidence §12).
+const PATH_GOLDEN: u64 = 0xa22d_2028_ed1d_1295;
 
 /// Builds the validation corpus: both shipped maps, then the seeded mutations.
 fn document_corpus() -> Vec<MapDocument> {

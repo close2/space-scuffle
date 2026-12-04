@@ -40,3 +40,11 @@ you prefer StarCraft II's square playable corners.
 ## Answer
 
 (a) Keep the bevel at the map's outer corners — agreed. Keeping the 45° bevel everywhere a cliff meets void keeps visual and simulation rules uniform with no special case, and Amendment 4 already handles the open-map triangulation nudges.
+
+## Resolution
+
+Followed as answered: the map's outer corners keep their bevel in the drawing and in the simulation, like every other
+convex cliff corner. Plan [`2026-12-02-diagonal-cliff-walkability`](../../plans/2026-12-02-diagonal-cliff-walkability.md)
+Amendments 4 and 5, WP4b on branch `b250-wp4b`, built it that way from the start (A4.1's default), so no change was
+needed. The triangulation changes the corner bevels cause on open maps are bounded by Lemma L-6 and guarded by T-BM3;
+the worlds they move are classified (i-m) in the plan's evidence §14.

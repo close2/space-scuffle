@@ -186,13 +186,27 @@ fn solver_is_unaffected_by_wp21() {
 }
 
 /// `Solver`'s world checksum after `stutter` XD 7,003,623, before `WP21`.
-const SOLVER_STUTTER_CHECKSUM: u64 = 9_517_460_594_096_014_222;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 73 reproduces `8_298_620_721_297_222_069`).
+const SOLVER_STUTTER_CHECKSUM: u64 = 13_755_614_818_676_826_223;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
-const SOLVER_CORNER_CHECKSUM: u64 = 8_753_045_823_904_124_443;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 73 reproduces `1_324_475_380_743_987_783`).
+const SOLVER_CORNER_CHECKSUM: u64 = 9_169_759_110_325_991_893;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 15_752_930_783_813_651_611;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
+/// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
+/// unit 1's goal in the bevelled corner cell (47, 0) answers (46.5, 0.5) for (47.5, 0.5)
+/// (`Solver`), and `Horizon`'s wall-shadow query (`blocking_segments_within`) sees the toe of
+/// (47, 0) (evidence §14, (i-m)); with the schema step 73 -> 74 (was `5_066_423_614_762_366_698`).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 2_523_372_452_411_250_676;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 15_252_747_372_380_609_871;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 73 reproduces `2_469_264_159_903_040_561`).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 13_440_418_370_193_967_582;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -226,10 +240,24 @@ fn the_extension_speed_up_is_bit_identical() {
 
 /// `Horizon`'s world checksum after `deep-queue` XD 7,002,909 with the three kept rules, before
 /// the speed-up.
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 12_804_490_926_727_053_113;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 73 reproduces `9_480_246_539_586_830_320`).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 10_691_621_464_920_310_149;
 /// The same after `stutter` XD 7,003,623.
-const HORIZON_STUTTER_CHECKSUM: u64 = 9_356_545_947_932_385_226;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 73 reproduces `13_414_548_796_357_779_484`).
+const HORIZON_STUTTER_CHECKSUM: u64 = 9_051_292_919_708_085_703;
 /// The same after `corner` XD 7,013,232.
-const HORIZON_CORNER_CHECKSUM: u64 = 3_349_518_635_174_068_894;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
+/// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// hashed; behaviour unchanged (the latent form at schema 73 reproduces `12_647_268_678_162_267_736`).
+const HORIZON_CORNER_CHECKSUM: u64 = 17_048_018_541_265_178_917;
 /// The same after `enemy-press` development seed 311.
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 17_598_123_247_511_373_374;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
+/// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
+/// unit 1's goal in the bevelled corner cell (47, 0) answers (46.5, 0.5) for (47.5, 0.5)
+/// (`Solver`), and `Horizon`'s wall-shadow query (`blocking_segments_within`) sees the toe of
+/// (47, 0) (evidence §14, (i-m)); with the schema step 73 -> 74 (was `4_901_794_895_080_314_248`).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 9_701_610_892_097_778_103;

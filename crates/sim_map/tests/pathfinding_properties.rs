@@ -119,21 +119,62 @@ fn wall_points(blocked: &[bool]) -> Vec<(i64, i64)> {
     points
 }
 
-/// Brute-force clearance of a cell, in eighths of a world unit.
+/// The toes of the four map-corner bevels of a flat map, in half-cell lattice units: each runs
+/// between the two edge midpoints beside its map corner (plan
+/// `2026-12-02-diagonal-cliff-walkability` Amendment 3). A map of one level has no other convex
+/// corner, whatever its walkability flags.
+fn corner_toes() -> [((i64, i64), (i64, i64)); 4] {
+    let s = i64::from(2 * SIDE);
+    [
+        ((0, 1), (1, 0)),
+        ((s - 1, 0), (s, 1)),
+        ((0, s - 1), (1, s)),
+        ((s - 1, s), (s, s - 1)),
+    ]
+}
+
+/// Sixteen times the squared distance, in squared half cells (so squared eighths of a cell),
+/// from lattice point `p` to the unit diagonal segment `toe`, rounded down: exact, since the
+/// squared distance to the segment's interior is `cross² / 2`.
+fn toe_distance_eighths(p: (i64, i64), toe: ((i64, i64), (i64, i64))) -> i64 {
+    let (a, b) = toe;
+    let d = (b.0 - a.0, b.1 - a.1);
+    let (ap, bp) = ((p.0 - a.0, p.1 - a.1), (p.0 - b.0, p.1 - b.1));
+    let along = ap.0 * d.0 + ap.1 * d.1;
+    let length = d.0 * d.0 + d.1 * d.1;
+    if along <= 0 {
+        16 * (ap.0 * ap.0 + ap.1 * ap.1)
+    } else if along >= length {
+        16 * (bp.0 * bp.0 + bp.1 * bp.1)
+    } else {
+        let cross = ap.0 * d.1 - ap.1 * d.0;
+        16 * cross * cross / length
+    }
+}
+
+/// Brute-force clearance of a cell, in eighths of a world unit: the best lattice point of the
+/// cell, by its distance to the nearest wall point or map-corner toe.
 fn oracle_clearance(walls: &[(i64, i64)], x: i64, y: i64) -> u8 {
     let mut best = 0;
     for offset_y in 0..=2 {
         for offset_x in 0..=2 {
             let (point_x, point_y) = (2 * x + offset_x, 2 * y + offset_y);
-            let nearest = walls
+            let nearest_wall = walls
                 .iter()
-                .map(|&(wall_x, wall_y)| (wall_x - point_x).pow(2) + (wall_y - point_y).pow(2))
+                .map(|&(wall_x, wall_y)| {
+                    16 * ((wall_x - point_x).pow(2) + (wall_y - point_y).pow(2))
+                })
                 .min()
                 .unwrap_or(0);
-            best = best.max(nearest);
+            let nearest_toe = corner_toes()
+                .into_iter()
+                .map(|toe| toe_distance_eighths((point_x, point_y), toe))
+                .min()
+                .unwrap_or(i64::MAX);
+            best = best.max(nearest_wall.min(nearest_toe));
         }
     }
-    u8::try_from((16 * best.unsigned_abs()).isqrt()).unwrap_or(u8::MAX)
+    u8::try_from(best.unsigned_abs().isqrt()).unwrap_or(u8::MAX)
 }
 
 /// Fallbacks from a wedged start that `funnel_paths_are_legal_and_no_shorter_than_a_straight_line`
@@ -160,17 +201,22 @@ proptest! {
         }
     }
 
-    /// Blocked cells have zero clearance, and every open cell admits the smallest unit.
+    /// Blocked cells have zero clearance, and every open cell admits the smallest unit, except
+    /// a map-corner cell: its bevel (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3)
+    /// leaves its centre `1/(2√2)` from the toe, two eighths, when its neighbours are blocked.
     #[test]
     fn zero_clearance_means_exactly_blocked(blocked in obstacle_mask(4)) {
         let map = build_map(&blocked)?;
         let pathfinder = Pathfinder::new(&map);
         for (index, &is_blocked) in blocked.iter().enumerate() {
             let index = index as u32;
-            let clearance = pathfinder.clearance_at(index % SIDE, index / SIDE);
+            let (x, y) = (index % SIDE, index / SIDE);
+            let clearance = pathfinder.clearance_at(x, y);
             prop_assert_eq!(clearance == 0, is_blocked);
+            let corner = (x == 0 || x == SIDE - 1) && (y == 0 || y == SIDE - 1);
             if !is_blocked {
-                prop_assert!(clearance >= required_clearance(SMALL_RADIUS));
+                let required = if corner { 2 } else { required_clearance(SMALL_RADIUS) };
+                prop_assert!(clearance >= required, "cell ({}, {}): {}", x, y, clearance);
             }
         }
     }
@@ -592,6 +638,7 @@ fn exact_fit_routes_agree_with_the_oracle() {
     use rand::{Rng, SeedableRng};
     let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0e_8ac7_f175);
     let (mut routes, mut exact, mut within, mut worst) = (0u32, 0u32, 0u32, 1.0f64);
+    let mut at_bevelled_corners = 0_u32;
     for map_index in 0..60_u32 {
         let radius_f = if map_index % 2 == 0 { 0.5 } else { 1.0 };
         let blocked: Vec<bool> = (0..CELLS)
@@ -603,12 +650,23 @@ fn exact_fit_routes_agree_with_the_oracle() {
         let radius = SimScalar::from_num(radius_f);
         let tight = oracle::Oracle::new(oracle::walls_of(&map), radius_f - 1e-5);
         let mut pathfinder = Pathfinder::new(&map);
+        // The population drawn from is the cell centres where the disc fitted before the map's
+        // corner cells were bevelled (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3),
+        // so the sample is the one this test was written on: an open corner cell's centre fitted
+        // a disc of 0.5 (tangent to both borders; the even maps) and never one of 1.0. Such a
+        // centre lies `1/(2√2)` behind its bevel's toe now, so a pair that draws one is skipped
+        // and counted.
         let mut fitting = Vec::new();
         for y in 0..SIDE {
             for x in 0..SIDE {
                 let p = centre(x, y);
                 let request = mesh_request(p, p, radius);
-                if pathfinder.segment_is_passable(&map, &request, p, p) {
+                let corner = (x == 0 || x == SIDE - 1) && (y == 0 || y == SIDE - 1);
+                let fitted_before_the_bevel =
+                    map_index % 2 == 0 && !blocked[(y * SIDE + x) as usize];
+                if pathfinder.segment_is_passable(&map, &request, p, p)
+                    || (corner && fitted_before_the_bevel)
+                {
                     fitting.push(p);
                 }
             }
@@ -622,6 +680,14 @@ fn exact_fit_routes_agree_with_the_oracle() {
                 fitting[draw_index(&mut rng, fitting.len())],
             );
             let request = mesh_request(start, goal, radius);
+            let bevelled = |p: SimVec2| {
+                let (x, y) = (p.x.saturating_to_u32(), p.y.saturating_to_u32());
+                !map.convex_bevels(x, y).is_empty()
+            };
+            if bevelled(start) || bevelled(goal) {
+                at_bevelled_corners += 1;
+                continue;
+            }
             let mesh = pathfinder.find_route_mesh(&map, &request);
             let reference = tight.shortest(to_f64(start), to_f64(goal));
             let (Ok(route), Some(reference)) = (&mesh, reference) else {
@@ -657,7 +723,8 @@ fn exact_fit_routes_agree_with_the_oracle() {
     }
     eprintln!(
         "exact fits against the oracle: {routes} routes (worst ratio {worst:.4}), {within} of \
-         {exact} zero-room routes within 1 %"
+         {exact} zero-room routes within 1 %; {at_bevelled_corners} pairs at a bevelled corner \
+         cell skipped"
     );
     assert!(
         routes >= 200 && exact >= 20,

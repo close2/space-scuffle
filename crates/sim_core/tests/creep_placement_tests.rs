@@ -80,11 +80,13 @@ fn footprint(arch: &UnitArchetype) -> Option<(u32, u32)> {
     }
 }
 
-/// Every structure row, with its footprint.
+/// Every structure row a worker raises, with its footprint. The row only an ability lays (the
+/// Creep Tumor analogue, plan D-10) is `creep_tumor_tests`' subject: no `Build` order reaches it.
 fn structures(world: &SimWorld) -> Vec<(&UnitArchetype, (u32, u32))> {
     world
         .catalog
         .archetypes()
+        .filter(|arch| !arch.placed_by_ability)
         .filter_map(|arch| footprint(arch).map(|size| (arch, size)))
         .collect()
 }
@@ -539,7 +541,9 @@ fn arrival_rechecks_the_creep() -> TestResult {
 
 /// The shipped sources (plan census, `docs/evidence/2026-12-02-creep.md`): exactly the town hall
 /// analogues that accept creep name a source, and each names the town hall rule, the one with a
-/// build mask (`makeCreep8x6`). No other structure and no unit names one.
+/// build mask (`makeCreep8x6`); the one row only an ability lays (the Creep Tumor analogue, plan
+/// D-10) names the rule with neither a build mask nor a delay (`makeCreep4x4`). No other
+/// structure and no unit names one.
 #[test]
 fn the_town_halls_that_accept_creep_name_the_town_hall_source() -> TestResult {
     let catalogs = sim_fixtures::shipped_catalogs();
@@ -552,12 +556,25 @@ fn the_town_halls_that_accept_creep_name_the_town_hall_source() -> TestResult {
         .ok_or("no creep rule with a build mask")?
         .name
         .clone();
+    let tumor_rule = catalogs
+        .units
+        .creep_rules()
+        .sources()
+        .iter()
+        .find(|rule| rule.build.is_none() && rule.delay_ticks == SimScalar::ZERO)
+        .ok_or("no creep rule without a build mask and a delay")?
+        .name
+        .clone();
     let mut named = 0;
     for arch in catalogs.units.archetypes() {
         let hall = footprint(arch).is_some()
             && accepts_either(arch)
             && arch.placement_excludes.has(PlacementFlag::NearResources);
-        let expected = hall.then(|| rule.clone());
+        let expected = if arch.placed_by_ability {
+            Some(tumor_rule.clone())
+        } else {
+            hall.then(|| rule.clone())
+        };
         assert_eq!(arch.capabilities.creep_source, expected, "{}", arch.slug);
         named += usize::from(hall);
     }

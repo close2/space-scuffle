@@ -367,7 +367,7 @@ impl SimWorld {
             self.pick_single_caster(cmd, ability_index, target_pos, target_entity)
         };
         for &ent_id in &cmd.entities {
-            if self.is_effect_ability(ent_id, ability_index) {
+            if self.is_targeted_cast_ability(ent_id, ability_index) {
                 let single = self.is_single_caster_ability(ent_id, ability_index);
                 if cmd.queue || !single || picked == Some(ent_id) {
                     self.order_effect_cast(cmd, ent_id, ability_index, target_pos, target_entity);
@@ -403,11 +403,12 @@ impl SimWorld {
         }
     }
 
-    /// Gives `ent_id` the order to cast an effect-tree ability (plan
-    /// `2026-11-10-spellcaster-mechanics` D-7): nothing happens unless the unit would accept
-    /// the order; a queued command joins a busy unit's queue; otherwise the order replaces the
-    /// unit's orders and the cast runs at once if the unit stands in range and is free to act.
-    /// Else movement walks it into range and casts there (`cast_approach_goal`).
+    /// Gives `ent_id` the order to cast a targeted ability, an effect tree or a placed structure
+    /// (plan `2026-11-10-spellcaster-mechanics` D-7): nothing happens unless the unit would
+    /// accept the order; a caster that cannot walk casts at once and takes no order; a queued
+    /// command joins a busy unit's queue; otherwise the order replaces the unit's orders and
+    /// the cast runs at once if the unit stands in range and is free to act. Else movement
+    /// walks it into range and casts there (`cast_approach_goal`).
     fn order_effect_cast(
         &mut self,
         cmd: &PlayerCommand,
@@ -422,6 +423,12 @@ impl SimWorld {
             .is_some_and(|ent| ent.owner == cmd.player_id);
         if !owned || !self.would_accept_cast_order(ent_id, ability_index, target_pos, target_entity)
         {
+            return;
+        }
+        if self.is_immobile_caster(ent_id) {
+            // A caster that cannot walk takes no order: it casts now, in range by its admission
+            // (plan `2026-12-02-creep` D-10: the Creep Tumor's spawn), or not at all.
+            self.execute_ability_prevalidated(ent_id, ability_index, target_pos, target_entity);
             return;
         }
         let Some(ent) = self.entities.get_mut(&ent_id) else {

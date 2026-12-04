@@ -714,7 +714,7 @@ line)". B-250 is unchanged, with a pointer to Q0146.
 
 ---
 
-## 15. Owner question (filed as [Q0146](../questions/open/0146-convex-cliff-corner-walkability.md))
+## 15. Owner question (filed as [Q0146](../questions/closed/0146-convex-cliff-corner-walkability.md))
 
 ```
 # Q0146: Should units also keep off the cut corners of square cliffs (B-250)?
@@ -785,7 +785,7 @@ From the WP2 evidence (`docs/evidence/2026-12-02-diagonal-cliff-walkability.md` 
 
 ## Amendment 3 (orchestrator, 2026-11-29): WP4, convex corners bevelled in the simulation (Q0146 (b); B-250)
 
-The owner answered [Q0146](../questions/open/0146-convex-cliff-corner-walkability.md) **(b)**: clip the convex
+The owner answered [Q0146](../questions/closed/0146-convex-cliff-corner-walkability.md) **(b)**: clip the convex
 corners of square plateaus in the simulation too, with the same mechanism as diagonal cliffs, in its own package after
 WP2 (merged at `e20a8b30`). Units keep their radius from the drawn 45° bevel line, so none floats over the drop. The
 bevelled look stays. Simulation and drawn cliff edges must agree everywhere, and the `default_arena` goldens are
@@ -1247,7 +1247,7 @@ and large outputs under `~/scratch/convex-bevel/`. The verifier runs `cargo gate
      limited (T-K″), and B-250 is fixed by this amendment.
    - This plan's `## As built`, and its row in `docs/plans/README.md`.
    - **Close Q0146:** add `## Resolution` (what changed, in which commits, pointing to this amendment), then
-     `git mv docs/questions/open/0146-convex-cliff-corner-walkability.md docs/questions/closed/`. Then point the
+     `git mv docs/questions/closed/0146-convex-cliff-corner-walkability.md docs/questions/closed/`. Then point the
      Q0146 links in `DESIGN.md` (B-250) and in this plan to `closed/`.
 
 ### A3.13 Acceptance (WP4)
@@ -1349,7 +1349,7 @@ map's corners.
   would break "simulation and drawn cliff edges agree everywhere". It is a deviation, not a faithful reading.
 - **The faithful alternative to the bevel** changes the drawing: square map corners, walked square, as in 5.0.14. That
   is a change of look, and the answer said "the bevelled look stays". It is the owner's call.
-- **Filed:** [Q0172](../questions/open/0172-map-corner-bevels.md), not blocking, with default (a): keep the map's
+- **Filed:** [Q0172](../questions/closed/0172-map-corner-bevels.md), not blocking, with default (a): keep the map's
   corners bevelled in drawing and simulation. Its option (b) is square map corners, only where both legs are the
   map's edge, since an abyss-band end is a real cliff corner. Its option (c), exclusion in the simulation only, is
   listed as not recommended.
@@ -1646,6 +1646,26 @@ A3.13 stands with these changes:
   confirms it.
 - **New item 10:** the exit test and the horizon pins edited with reason lines, as A4.4 says.
 
+## Amendment 5 (orchestrator, 2026-12-03): WP4b merges with R3's request as a known B-286 case
+
+A4.4 made WP4b's merge wait for a fix of the request R3 traced (the 58-point portal-midpoint fallback of WP-K's
+route-check property). R3 found its cause pre-existing (R3-b): the legal-only retry of TA* keeps only the first
+`NAV_TA_STAR_TRIANGLE_VISITS` arrivals per state and drops the only channel whose pull is legal, and `main` at
+`7d773a3f` fails the same request the same way with a known structure in the map's corner cell `(47, 0)` instead of the
+bevel (evidence §13). The defect is registered as **B-286**; its fix needs a redesign of the retry, which its own plan
+surveys.
+
+- **A4.4's merge condition is replaced.** WP4b may merge with R3's request recorded as a known B-286 case in
+  `a_fresh_route_passes_the_route_check_under_its_own_knowledge` (`movement/locomotion.rs`,
+  `known_refused_routes`), beside B-267's four, with a comment citing B-286, evidence §13 and the `main`-only
+  reproduction. The property stays strict for every other request: any other refused route fails it.
+- **B-286's plan removes that entry**: its work package adds the check that the request is no longer refused and
+  deletes it from the list. The entry is a record of a defect the bevels expose, not an accepted behaviour.
+- A4.3's route-quality rule otherwise stands: (q2) stays empty on every corpus apart from this one request.
+- The orchestrator's other two decisions on WP4b's R6 report: `Horizon`'s wall-shadow query
+  (`blocking_segments_within`) counts as a navigation read for (i-m); B3′'s projected 48.4 ticks/s is Horizon's
+  existing cost (`main` projects 48.9; the canyon row measures 51 natively on both trees), recorded, not a stop.
+
 ## As built (WP0 to WP3)
 
 Built on branches `diagonal-walk` (WP0, WP1), `diagonal-walk-wp2` and `closing-wp` (WP3). Figures are in the evidence
@@ -1662,3 +1682,24 @@ Records: B-251 fixed and B-246's status pointing here (`DESIGN.md` §4); the dra
 throughput figure of `DESIGN.md` §5 was restated (WP2's bars held, evidence §7). The review capture's brink poses
 needed the review child staged at legal points; that edit was made for the capture only and not committed (evidence
 §11). Amendment 3's WP4 (B-250): WP4a merged (`e6757e5e`); WP4b and WP4c are open, so this plan stays `Partly done`.
+
+**WP4b (branch `b250-wp4b`, base `5ddfd66b`): stopped on S-2.** The clip is built in its latent form (no
+`convex-bevels` section, no clearance caps, schema 72): every A3.6 test is green, the goldens and the sandbox reproduce
+unchanged (native release), and the `sim_map` mesh and route pins are re-pinned with reasons. The `enemy-press` seed
+311 harness world moves at tick 447 (`Solver`) and 500 (`Horizon`), before any body comes within its radius of a
+`T_V` (first at 463 and 698): the toe ends change the corner triangles, which fan across open maps, and TA* and the
+funnel read the triangulation. A partial-knowledge route in `locomotion.rs`'s property now falls back (B-267's class),
+and the map-corner exit test is refused, as designed. Deviations recorded: the endpoint test refuses the open `T_V`
+(not the closed half-plane: T-BT1's guard), node crossings are reported by `validate_resource_footprints`. The checksum
+step (next free schema; 73 is creep WP6's, so 74), the census, throughput and WP4c wait for the orchestrator's decision
+(evidence §12).
+
+**WP4b resumed under Amendment 4 (R0 to R7; branch `b250-wp4b`, base `7d773a3f`).** R1, R2 `11661fca` (Lemma L-6 in
+the mesh's invariants; T-BM3 green on five maps); R3 the 58-point fallback traced to the legal-only TA*'s visit cap,
+reproduced on `main` with a structure in the map's corner cell (R3-b; its own plan); R4 `f47713ca` (contour
+corpus: no (q2), the large length changes are fallbacks on both trees, so no TA* channel-choice row; the property's one
+(q2) is R3's request, pending; the exit test moved to the map's edge); R5 `31d8bf8c` (schema 74, section
+`convex-bevels`, every cap, goldens, sandbox and scene pins re-recorded); R6 (231 harness worlds and 27 canyon traces
+moved, every one (i-m), none (ii) or (iii); matrix and battles 31, 33 byte-identical; `60c0640e` brought the rebuild to
+1.193× `main`'s instructions); R7 review capture and records, Q0146 closed. Evidence §13, §14. Open: the four-build
+proofs (queued on the gate lock) and the visit-cap fix, which WP4b's merge waits for.

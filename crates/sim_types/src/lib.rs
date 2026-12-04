@@ -40,10 +40,11 @@ pub mod weapon;
 
 // Flat convenient re-exports
 pub use commands::{
-    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, ArchetypeCapabilities, AttackCommand,
-    AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, DeathSpawnSpec, FollowKind,
-    HangarDeath, HangarSpec, HarvesterSpec, OverclockSpec, PlayerCommand, StanceOrders,
-    StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
+    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
+    AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, DeathSpawnSpec,
+    FollowKind, HangarDeath, HangarSpec, HarvesterSpec, OverclockSpec, PlaceStructureSpec,
+    PlayerCommand, StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec,
+    UnitOrder,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
