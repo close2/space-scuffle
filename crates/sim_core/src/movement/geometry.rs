@@ -12,6 +12,11 @@
 //! `2026-12-02-diagonal-cliff-walkability` D-2, D-6). The square envelope meets `T(X)` exactly
 //! when the segment meets the open hexagon `T(X) ⊕ (−r, r)²`, the cell's expanded box cut by the
 //! foot moved `2r` along its normal towards the plateau; tangency is not overlap.
+//!
+//! A convex bevel (the same plan's Amendment 3, D-2′, D-6′ item 1) is clipped the same way: its
+//! open triangle `T_V = {C, B, L}` beyond the toe is a wall for every ground body. `T_V`'s legs
+//! are axis-aligned, so `T_V ⊕ (−r, r)²` is the open half-cell box at the corner `C` widened by
+//! `r`, cut by the toe moved `2r` along its normal towards the plateau.
 
 use sim_map::{CellFlags, FootprintOccupant, GameMap};
 use sim_types::{EntityId, SimScalar, SimVec2};
@@ -49,8 +54,9 @@ pub(crate) fn ground_footprint_connected(
     // Trade-off: Against terrain cells a conservative square envelope covers the circular
     // collider, and its integer cell coverage is independent of step length or origin;
     // structures are tested by the exact disc against their shape after the loop. A touched
-    // cell's diagonal cut costs five cell reads on flat ground (`GameMap::diagonal_cut`'s
-    // early-out) and the hexagon test only on a cut cell.
+    // cell's diagonal cut and convex bevels cost one bit of the map's clip summary on almost
+    // every cell (`GameMap::diagonal_cut`, `GameMap::convex_bevels`), and the hexagon tests run
+    // only on a clipped cell: bevels are read only on clip-summary cells.
     let touches = |x: u32, y: u32| {
         let x0 = i128::from(x) << 32;
         let y0 = i128::from(y) << 32;
@@ -91,6 +97,10 @@ pub(crate) fn ground_footprint_connected(
             if map
                 .diagonal_cut(cell.0, cell.1)
                 .is_some_and(|cut| segment_meets_outer_triangle(&cut, (sx, sy), (ex, ey), r))
+                || map
+                    .convex_bevels(cell.0, cell.1)
+                    .bevels(cell)
+                    .any(|bevel| segment_meets_a_bevel(&bevel, (sx, sy), (ex, ey), r))
             {
                 return false;
             }
@@ -134,6 +144,41 @@ fn segment_meets_outer_triangle(
         start,
         end,
         (x0 - r, y0 - r, x0 + unit + r, y0 + unit + r),
+        normal,
+        threshold,
+    )
+}
+
+/// Whether the segment from `start` to `end` (raw Q32.32 world coordinates) meets the open hexagon
+/// `T_V ⊕ (−r, r)²` of convex bevel `bevel`, with `r` the raw half-side of the square envelope
+/// (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-6′ item 1): the open half-cell box
+/// at the bevel's corner `C`, between `C` and the bevelled cell's centre on each axis, widened by
+/// `r` on every side, intersected with the open half-plane `dx·x + dy·y > κ − 2r` (raw units,
+/// `κ·2³² = 2κ·2³¹`). Tangency is not overlap.
+///
+/// The caller bounds both full-radius endpoints inside the map, so raw endpoints lie in
+/// `[r, M]` with `M = i64::MAX`, as for [`segment_overlaps_open_box`]; the half-cell box lies in
+/// the bevelled cell, so the bounds of [`segment_overlaps_open_cut_box`] hold.
+fn segment_meets_a_bevel(
+    bevel: &sim_map::ConvexBevel,
+    start: (i128, i128),
+    end: (i128, i128),
+    r: i128,
+) -> bool {
+    let unit = 1_i128 << 32;
+    let half = unit / 2;
+    let (cx, cy) = bevel.corner();
+    let (cx, cy) = (i128::from(cx) * unit, i128::from(cy) * unit);
+    let normal = (i128::from(bevel.dir.0), i128::from(bevel.dir.1));
+    // The half-cell box between `C` and the cell's centre: `[C − half, C]` towards a positive
+    // direction, `[C, C + half]` towards a negative one.
+    let span = |c: i128, d: i128| if d > 0 { (c - half, c) } else { (c, c + half) };
+    let ((x_lo, x_hi), (y_lo, y_hi)) = (span(cx, normal.0), span(cy, normal.1));
+    let threshold = i128::from(bevel.foot_constant_doubled()) * half - 2 * r;
+    segment_overlaps_open_cut_box(
+        start,
+        end,
+        (x_lo - r, y_lo - r, x_hi + r, y_hi + r),
         normal,
         threshold,
     )
@@ -483,7 +528,6 @@ mod tests {
     /// against a brute-force reference in all four directions, including tangency on the shifted
     /// toe.
     #[test]
-    #[ignore = "B-250: WP4b"]
     fn swept_bodies_refuse_the_bevel_triangle() -> Result<(), sim_map::MapError> {
         let radii = [4_i64, 5, 6, 8, 9, 12, 14, 16];
         let sixteenth = 1_i64 << 28;

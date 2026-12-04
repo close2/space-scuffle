@@ -1450,9 +1450,9 @@ mod tests {
         assert_eq!(digest(&vec![first, route]), xxh64(&bytes, 0));
     }
 
-    /// Plan `2026-12-02-creep` WP-T: the schema each unit's spent charges are hashed under,
-    /// after WP6's creep generation switch (73); 74 is held by branch `b250-wp4b`. The number is
-    /// provisional, the next free at merge.
+    /// Plan `2026-12-02-creep` WP-T: the schema each unit's spent charges are hashed under, after
+    /// the convex bevels and capped clearance of plan `2026-12-02-diagonal-cliff-walkability`
+    /// (74).
     #[test]
     fn the_schema_is_75() {
         assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 75);

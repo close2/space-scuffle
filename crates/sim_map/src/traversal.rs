@@ -5,13 +5,19 @@
 //! uses integer coordinates and fixed-point positions, and allocates no memory.
 //! Occupancy, clearance and player knowledge remain policy supplied by the caller.
 //!
-//! # Diagonal cuts
+//! # Diagonal cuts and convex bevels
 //! The walkable set excludes the outer triangle `T(X)` of every diagonal cut (plan
-//! `2026-12-02-diagonal-cliff-walkability` D-2, D-5), as the navigation mesh does. A segment
-//! between two points outside every outer triangle meets one only by crossing one of the cut
-//! cell's two cliff edges (the plan's Lemma L-1), which the cell-edge rule already refuses, so
-//! [`GameMap::ground_segment_is_connected`] tests only its endpoints against the cut of their
-//! cells. [`GameMap::terrain_step_is_connected`] stays a predicate on whole cells.
+//! `2026-12-02-diagonal-cliff-walkability` D-2, D-5) and the triangle `T_V` beyond the toe of
+//! every convex bevel (the same plan's Amendment 3, D-2′, D-5′), as the navigation mesh does. A
+//! segment between two points outside every outer triangle meets one only by crossing one of the
+//! cut cell's two cliff edges (the plan's Lemma L-1), which the cell-edge rule already refuses.
+//! A segment between two points outside every `T_V` meets one only by crossing one of the
+//! bevelled cell's two cliff edges between its toe and its corner `C`, or by passing through `C`
+//! (Lemma L-1′); the grid walk takes `C` as one diagonal step, which needs all four cardinal
+//! edges round it connected, and the bevelled cell's edge towards each lower neighbour is not.
+//! So [`GameMap::ground_segment_is_connected`] tests only its endpoints against the cut and the
+//! bevels of their cells. [`GameMap::terrain_step_is_connected`] stays a predicate on whole
+//! cells.
 
 use crate::grid::{CellFlags, GameMap, RampDir, RampProfile, MAX_RAMP_RUN_CELLS};
 use sim_types::SimVec2;
@@ -51,8 +57,9 @@ impl GameMap {
     /// crossing is one diagonal step; cells merely touched at that point are checked
     /// for terrain continuity, while their occupancy follows the supplied policy.
     /// Out-of-bounds endpoints fail. Grid-boundary endpoints use floor/half-open cells.
-    /// An endpoint in the outer triangle of its cell's diagonal cut, beyond the foot, fails
-    /// (module docs, "Diagonal cuts").
+    /// An endpoint in the outer triangle of its cell's diagonal cut, beyond the foot, or in the
+    /// triangle beyond the toe of one of its cell's convex bevels, fails (module docs,
+    /// "Diagonal cuts and convex bevels").
     /// The query is allocation-free and examines every crossed cell, even for long moves.
     #[must_use]
     pub fn ground_segment_is_connected(
@@ -70,13 +77,14 @@ impl GameMap {
         }
         // PERFORMANCE RATIONALE:
         // Why: Body pairs, steering and locomotion ask this tens of thousands of times a tick,
-        // mostly on ground without a diagonal cut; the endpoint test cost 1.2 % of the 64x64,
-        // 400-unit throughput row inlined here, and 5.5 % of the canyon row out of line.
-        // What: The map's summary of cut cells clears both endpoint cells from one bit each;
+        // mostly on ground without a diagonal cut or a bevel; the endpoint test cost 1.2 % of the
+        // 64x64, 400-unit throughput row inlined here, and 5.5 % of the canyon row out of line.
+        // What: The map's summary of clipped cells clears both endpoint cells from one bit each;
         // otherwise the out-of-line `endpoint_beyond_a_foot` asks each endpoint's cell once, a
         // shared cell once.
-        // Trade-off: A call on maps with cuts, against code in this hot body.
-        if (self.may_be_cut(current.0, current.1) || self.may_be_cut(goal.0, goal.1))
+        // Trade-off: A call when an endpoint lies in a clipped cell, against code in this hot
+        // body.
+        if (self.may_be_clipped(current.0, current.1) || self.may_be_clipped(goal.0, goal.1))
             && self.endpoint_beyond_a_foot((current, start), (goal, end))
         {
             return false;
@@ -121,18 +129,30 @@ impl GameMap {
     }
 
     /// Whether either endpoint of a segment lies beyond the foot of its cell's diagonal cut, in
-    /// the cut cell's outer triangle (module docs, "Diagonal cuts"). Each endpoint is given with
-    /// its cell; an end in the start's cell reuses the start cell's cut.
+    /// the cut cell's outer triangle, or in the open triangle beyond the toe of one of its cell's
+    /// convex bevels (module docs, "Diagonal cuts and convex bevels"; a point on a bevel's leg,
+    /// the cliff edge from its corner, is no endpoint beyond it). Each endpoint is given with its
+    /// cell; an end in the start's cell reuses the start cell's clip.
     #[inline(never)]
     fn endpoint_beyond_a_foot(&self, start: (Cell, SimVec2), end: (Cell, SimVec2)) -> bool {
-        let start_cut = self.diagonal_cut(start.0 .0, start.0 .1);
-        let end_cut = if end.0 == start.0 {
-            start_cut
-        } else {
-            self.diagonal_cut(end.0 .0, end.0 .1)
+        let clip = |cell: Cell| {
+            (
+                self.diagonal_cut(cell.0, cell.1),
+                self.convex_bevels(cell.0, cell.1),
+            )
         };
-        start_cut.is_some_and(|cut| cut.beyond(start.1))
-            || end_cut.is_some_and(|cut| cut.beyond(end.1))
+        let beyond = |(cut, bevels): (Option<crate::DiagonalCut>, crate::BevelCorners),
+                      cell: Cell,
+                      p: SimVec2| {
+            cut.is_some_and(|cut| cut.beyond(p)) || bevels.bevels(cell).any(|v| v.contains(p))
+        };
+        let start_clip = clip(start.0);
+        let end_clip = if end.0 == start.0 {
+            start_clip
+        } else {
+            clip(end.0)
+        };
+        beyond(start_clip, start.0, start.1) || beyond(end_clip, end.0, end.1)
     }
 
     fn cardinal_edge_is_connected(&self, from: Cell, to: Cell) -> bool {

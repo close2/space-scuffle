@@ -299,6 +299,12 @@ fn contour_route_checksum() {
     }
     let checksum = hasher.digest();
     eprintln!("contour route checksum: 0x{checksum:016x}");
-    const CONTOUR_ROUTE_CHECKSUM: u64 = 0x7ff7_edac_5c8c_02a0;
+    // Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 WP4b (B-250)
+    // (before, `0x7ff7_edac_5c8c_02a0`): every map's convex corners are bevelled, so the mesh
+    // round them, and the triangles fanning from them across open ground, change. 14 of the 1,000
+    // requests answer differently; the corpus still finds 803 routes with 9 portal-midpoint
+    // fallbacks (among other requests) and is 0.17 % longer in total (evidence §12). The new
+    // value is the same in native debug and release and in `wasm32-wasip1` release and debug.
+    const CONTOUR_ROUTE_CHECKSUM: u64 = 0x189b_ff04_8cea_09b9;
     assert_eq!(checksum, CONTOUR_ROUTE_CHECKSUM, "contour routes diverged");
 }
