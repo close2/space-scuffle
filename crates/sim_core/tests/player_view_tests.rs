@@ -1183,6 +1183,19 @@ fn geyser(x: u32, y: u32) -> ResourceNode {
     }
 }
 
+/// Lifts, on every row of `ids`, the rules that are another test's business: prerequisites,
+/// required placement flags (creep, plan `2026-12-02-creep` D-6) and power (plan
+/// `2026-12-02-morphs-larva-warpin-power` D-12), so only the builder and structure pair decides.
+fn lift_other_rules(world: &mut SimWorld, ids: &[UnitTypeId]) -> TestResult {
+    for &id in ids {
+        let arch = world.catalog.get_mut(id)?;
+        arch.requires_structures.clear();
+        arch.placement_requires = sim_types::PlacementFlags::empty();
+        arch.capabilities.power_user = None;
+    }
+    Ok(())
+}
+
 #[test]
 fn can_raise_matches_admission_for_every_catalog_pair() -> TestResult {
     const SIDE: u32 = 160;
@@ -1205,13 +1218,7 @@ fn can_raise_matches_admission_for_every_catalog_pair() -> TestResult {
     world.player_resources[PlayerSlot::ALL[0]].gas = RICH;
     let ids: Vec<UnitTypeId> = world.catalog.archetypes().map(|a| a.unit_type_id).collect();
 
-    // Prerequisites and required placement flags (creep, plan `2026-12-02-creep` D-6) are
-    // another rule's business: lift them so only the pair decides.
-    for &id in &ids {
-        let arch = world.catalog.get_mut(id)?;
-        arch.requires_structures.clear();
-        arch.placement_requires = sim_types::PlacementFlags::empty();
-    }
+    lift_other_rules(&mut world, &ids)?;
     let mut members = Vec::with_capacity(ids.len());
     let mut next_site = 0;
     let mut next_geyser = 0;
@@ -1653,6 +1660,13 @@ fn revealed_lists_an_attack_revealed_detected_attacker() -> TestResult {
         .find(|arch| arch.is_detector() && matches!(arch.shape, ShapeKind::BuildingDome { .. }))
         .cloned()
         .ok_or("a shipped detector structure")?;
+    // Power is `power_tests.rs`' subject: the detector works without a power field (plan
+    // `2026-12-02-morphs-larva-warpin-power` D-12).
+    world
+        .catalog
+        .get_mut(detector_arch.unit_type_id)?
+        .capabilities
+        .power_user = None;
     let ShapeKind::BuildingDome { footprint_w, .. } = detector_arch.shape else {
         return Err("a structure has a dome".into());
     };

@@ -31,6 +31,7 @@ pub mod hangar;
 pub mod match_state;
 pub mod movement;
 pub mod player_view;
+pub mod power;
 pub mod production;
 pub mod published_actions;
 pub mod scenario;

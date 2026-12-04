@@ -106,7 +106,7 @@ use super::{attack_target, in_band, in_band_at, to_f64};
 use crate::harness::metrics::{reverses, Point};
 use crate::harness::room::{classify_room, RingQuery, RoomClass};
 use sim_core::movement::{CollisionClass, MovementLayer};
-use sim_core::{is_threat_to, Entity, SimWorld, UnitArchetype, WeaponPhase};
+use sim_core::{Entity, SimWorld, UnitArchetype, WeaponPhase};
 use sim_types::{AttackOrigin, EntityId, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder};
 use std::collections::BTreeMap;
 
@@ -864,7 +864,7 @@ fn returns_with_reason(
         let candidate = world.entities.get(&id)?;
         let candidate_arch = world.catalog.get(candidate.unit_type_id).ok()?;
         Some((
-            is_threat_to(candidate_arch, candidate, arch),
+            world.threatens(candidate_arch, candidate, arch),
             candidate_arch.attack_target_priority,
             arch.primary_weapon_reaches(candidate_arch.mover_type),
         ))

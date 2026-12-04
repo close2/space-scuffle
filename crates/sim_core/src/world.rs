@@ -3,7 +3,8 @@
 //! Encapsulates all authoritative simulation components in [`SimWorld`], driving
 //! the deterministic lockstep loop through an invariant 10-phase execution pipeline at 25 Hz.
 //! Phase 2 includes unit tasks ([`crate::economy`]); phase 8 settles the match
-//! ([`crate::match_state`]).
+//! ([`crate::match_state`]). Before phase 1 the power phase ([`crate::power`]) derives every
+//! power field and user level from the state the previous tick left; it writes nothing hashed.
 //!
 //! ## Invariants Maintained
 //! 1. All calculations use deterministic fixed-point math (`SimScalar`, `SimVec2`, `SimAngle`).
@@ -134,8 +135,10 @@ pub struct SimWorld {
     pub(crate) movement: crate::movement::MovementWorkspace,
     pub(crate) transport: crate::transport::TransportWorkspace,
     /// The hangar phase's reusable id lists (plan `2026-11-28-carrier-interceptors` D-5); not
-    /// hashed, rebuilt before every read.
-    pub(crate) hangar_scratch: crate::hangar::HangarScratch,
+    /// hashed, rebuilt before every read. Boxed with `power` (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP5) so `SimWorld`, which tests hold in arrays on
+    /// the stack, does not grow; the phases take its contents, never the box.
+    pub(crate) hangar_scratch: Box<crate::hangar::HangarScratch>,
     #[cfg(test)]
     pub(crate) transport_validation_count: std::cell::Cell<usize>,
     pub(crate) production: crate::production::ProductionWorkspace,
@@ -182,6 +185,11 @@ pub struct SimWorld {
     /// reached once per tick, and keeping it out of line keeps `SimWorld` (which tests hold in
     /// arrays on the stack) at its former size.
     pub(crate) creep: Box<crate::creep::CreepWorld>,
+    /// The power phase's derived fields and user levels (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-12); not hashed, rebuilt first in every tick.
+    /// Boxed, as `creep` is, so `SimWorld` (which tests hold in arrays on the stack) keeps its
+    /// former size.
+    pub(crate) power: Box<crate::power::PowerWorkspace>,
 }
 
 impl SimWorld {
@@ -240,7 +248,7 @@ impl SimWorld {
             tick_diagnostics: Vec::new(),
             movement: crate::movement::MovementWorkspace::default(),
             transport: crate::transport::TransportWorkspace::default(),
-            hangar_scratch: crate::hangar::HangarScratch::default(),
+            hangar_scratch: Box::default(),
             #[cfg(test)]
             transport_validation_count: std::cell::Cell::new(0),
             production: crate::production::ProductionWorkspace::new(width, height),
@@ -268,6 +276,7 @@ impl SimWorld {
             pending_death_spawns: Vec::with_capacity(death_spawns::RESERVED_PENDING_DEATH_SPAWNS),
             presentation: presentation::PresentationWorkspace::default(),
             creep: Box::new(crate::creep::CreepWorld::new(width, height)),
+            power: Box::default(),
         };
 
         world.last_checksum = world.compute_checksum();
@@ -442,6 +451,10 @@ impl SimWorld {
             self.write_render_snapshot(output);
             return;
         }
+        // Power first: commands, production, acquisition, vision and weapons all read the power
+        // of the state the previous tick left (plan `2026-12-02-morphs-larva-warpin-power`
+        // D-12).
+        self.update_power();
         self.process_commands_prevalidated(input);
         self.update_production_and_buffs();
         // Creep after production, so a foundation laid or a structure completed this tick

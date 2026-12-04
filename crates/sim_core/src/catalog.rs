@@ -46,6 +46,7 @@ mod hangar_validation;
 mod morphs;
 mod movement_rules;
 mod placement_rules;
+mod power;
 mod raised_body;
 mod runtime;
 mod spells;
@@ -641,6 +642,9 @@ pub struct UnitCatalog {
     attack_snapshot_cap: Option<NonZeroU32>,
     /// The authored collision class names, sorted; see [`Self::collision_classes`].
     collision_classes: Vec<String>,
+    /// The power network names the structures author, in order of first appearance; see
+    /// [`Self::power_networks`] (plan `2026-12-02-morphs-larva-warpin-power` D-12).
+    power_networks: Vec<String>,
 }
 
 impl UnitCatalog {
@@ -676,6 +680,7 @@ impl UnitCatalog {
             spells: Arc::new(SpellCatalog::default()),
             attack_snapshot_cap,
             collision_classes: Vec::new(),
+            power_networks: Vec::new(),
         };
         catalog.register_authored_batch(catalog_file.units.into_iter().map(|def| {
             def.validate()?;
@@ -896,10 +901,17 @@ impl UnitCatalog {
             .archetypes()
             .map(|archetype| (archetype.slug.clone(), archetype.unit_type_id))
             .collect();
+        // A power field names its network by string (plan `2026-12-02-morphs-larva-warpin-power`
+        // D-12); the batch's new names join the table before any row is converted.
+        let mut networks = std::mem::take(&mut staged.power_networks);
+        for def in &catalog_file.structures {
+            power::extend_networks(&mut networks, &def.slug, def.power_network_names())?;
+        }
         staged.register_authored_batch(catalog_file.structures.into_iter().map(|def| {
             def.validate()?;
-            def.into_archetype(factions, &unit_ids)
+            def.into_archetype(factions, &unit_ids, &networks)
         }))?;
+        staged.power_networks = networks;
         staged.slug_index();
         *self = staged;
         Ok(())
@@ -1111,6 +1123,7 @@ impl UnitCatalog {
         self.validate_bounces()?;
         self.validate_death_spawns()?;
         self.validate_morphs()?;
+        self.validate_power()?;
         self.validate_placed_structures()
     }
 
@@ -2664,6 +2677,8 @@ impl UnitArchetypeDef {
             creep_generation: authored.creep_generation,
             off_creep_damage: None,
             morphs: authored.morphs,
+            power_sources: Vec::new(),
+            power_user: None,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3020,6 +3035,13 @@ struct StructureArchetypeDef {
     /// Whether the structure comes into being only by a morph (D-3); omitted, `false`.
     #[serde(default)]
     pub morph_only: bool,
+    /// The power fields the structure provides (plan `2026-12-02-morphs-larva-warpin-power`
+    /// D-12); omitted, none.
+    #[serde(default)]
+    pub(crate) power_sources: Vec<power::PowerSourceDef>,
+    /// The structure's need for power (D-12); omitted, it works without.
+    #[serde(default)]
+    pub(crate) power_user: Option<power::PowerUserDef>,
     /// Whether this structure is featured in the Visual Lab hero showcase.
     #[serde(default)]
     pub showcase_hero: bool,
@@ -3054,11 +3076,23 @@ impl StructureArchetypeDef {
         &self,
         unit_ids: &BTreeMap<String, UnitTypeId>,
         modes: &[UnitModeSpec],
+        networks: &[String],
     ) -> SimResult<ArchetypeCapabilities> {
         let death_spawn = self
             .death_spawn
             .as_ref()
             .map(|spawn| spawn.resolve(&self.slug, unit_ids))
+            .transpose()?;
+        let power_sources = self
+            .power_sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| source.resolve(networks, &self.slug, index))
+            .collect::<SimResult<Vec<_>>>()?;
+        let power_user = self
+            .power_user
+            .as_ref()
+            .map(|user| user.resolve(networks, &self.slug))
             .transpose()?;
         Ok(ArchetypeCapabilities {
             overclock: None,
@@ -3084,6 +3118,8 @@ impl StructureArchetypeDef {
             creep_generation: None,
             off_creep_damage: self.off_creep_damage,
             morphs: self.morphs.clone(),
+            power_sources,
+            power_user,
         })
     }
 
@@ -3111,17 +3147,37 @@ impl StructureArchetypeDef {
             .collect()
     }
 
+    /// Every power network name the row mentions, in authored order (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-12).
+    fn power_network_names(&self) -> impl Iterator<Item = &str> {
+        self.power_sources
+            .iter()
+            .flat_map(power::PowerSourceDef::network_names)
+            .chain(
+                self.power_user
+                    .iter()
+                    .map(power::PowerUserDef::network_name),
+            )
+    }
+
     /// Converts a structure definition into a unified [`UnitArchetype`], resolving its faction
-    /// and weapon classes against `factions` and its death spawn's unit against `unit_ids`.
+    /// and weapon classes against `factions`, its death spawn's unit against `unit_ids` and its
+    /// power networks against `networks` (the catalog's network table, plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-12).
+    ///
+    /// # Errors
+    /// Any conversion failure of the row, and [`SimCoreError::CatalogInvalidValue`] for a power
+    /// field or user naming a network outside `networks`.
     pub fn into_archetype(
         mut self,
         factions: &FactionCatalog,
         unit_ids: &BTreeMap<String, UnitTypeId>,
+        networks: &[String],
     ) -> SimResult<UnitArchetype> {
         // Exact: validation admits only multiples of 1/16 (plan `2026-11-18-structure-radius` D-2).
         let radius = SimScalar::from_num(self.radius);
         let modes = self.take_modes(factions, unit_ids)?;
-        let capabilities = self.capabilities(unit_ids, &modes)?;
+        let capabilities = self.capabilities(unit_ids, &modes, networks)?;
         // No rule reads a structure's terrain radius (units meet its shape, B-131, B-134, and it
         // never moves). The shape's smaller half-extent keeps `motion_entry`'s map-edge domain
         // check true for a footprint flush with the border (it is at most half the footprint's

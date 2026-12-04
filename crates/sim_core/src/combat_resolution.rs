@@ -664,7 +664,7 @@ impl SimWorld {
                     Self::target_snapshot(&self.catalog, target),
                 )
             });
-            if !live && Self::steps_weapon(entity) {
+            if !live && Self::steps_weapon(entity) && !self.power.is_unpowered(id) {
                 lost.push(id);
             }
         }
@@ -680,6 +680,7 @@ impl SimWorld {
     fn advance_weapon_cycles(&mut self) {
         let combat = &mut self.combat;
         let rng = &mut self.rng;
+        let power = &self.power;
         let context = StrikeContext {
             catalog: &self.catalog,
             upgrades: &self.player_upgrades,
@@ -700,7 +701,10 @@ impl SimWorld {
                 }
             };
             Self::advance_pending_strikes(&context, combat, *id, entity, attack_mult);
-            if !Self::steps_weapon(entity) {
+            // An unpowered structure's weapon stands, its phase kept (plan
+            // `2026-12-02-morphs-larva-warpin-power` D-12; 5.0.14 `PowerUserQueue`
+            // `DisableAbils`).
+            if !Self::steps_weapon(entity) || power.is_unpowered(*id) {
                 continue;
             }
             let Ok(arch) = self.catalog.get(entity.unit_type_id) else {

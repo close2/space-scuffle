@@ -158,7 +158,7 @@ impl SimWorld {
         if !self.catalog.has_hangars() {
             return;
         }
-        let mut scratch = std::mem::take(&mut self.hangar_scratch);
+        let mut scratch = std::mem::take(&mut *self.hangar_scratch);
         scratch.members.clear();
         scratch.members.extend(
             self.entities
@@ -186,7 +186,7 @@ impl SimWorld {
                 self.kill_orphaned_member(hangar, member);
             }
         }
-        self.hangar_scratch = scratch;
+        *self.hangar_scratch = scratch;
     }
 
     /// Applies the dead hangar's `on_death` rule to its living member `member`.
