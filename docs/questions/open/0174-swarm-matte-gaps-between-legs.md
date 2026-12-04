@@ -33,5 +33,28 @@ clip is regenerated, not worked around.
 
 The earlier idea of a blue key only for the Swarm is dropped, because a blue backdrop would leave the same gaps.
 
+## Update (2026-12-04): the free re-bake after the fix
+
+The matte fix is built and merged (matte algorithm version 4). The free re-bake of the ant's Idle clip came close but
+was still refused, so under default (a) Swarm spending stays stopped. Nothing was spent: $130.38 of $230 is used.
+
+- 30 of 32 frames now key cleanly. The pockets between the legs are cut out (92–154 pixels per frame), and under 25
+  pixels per frame are left for the safety rule to count.
+- Two frames are refused, both on one pocket between a left leg and the thorax that is plain backdrop by eye:
+  - **Frame 5:** the pocket's inside is a single pixel, at 0.0102 from the key colour against a limit of 0.0100.
+  - **Frame 12:** a 22-pixel pocket whose closest pixel is 0.0105 against 0.0100.
+- Evidence: `docs/evidence/veo/2026-12-03-batch-swarm-a-key.md` ("The free re-bake under matte v4") and
+  `docs/evidence/veo/review/nectar_worker_idle_4109f88c_a7_rebake_r4.jpg`.
+
+We did not loosen the limits or touch the clip, because those choices are yours. The options now are:
+
+- **(a′) Regenerate the ant clip** (about $0.40 to $0.80). A new pose may avoid the pocket, or it may land on the same
+  boundary.
+- **(d) A second matte refinement, free.** Judge a pocket's flatness only when its inside has enough pixels to measure,
+  instead of on a single pixel. This needs another plan amendment, and then a free re-bake.
+- **(b)** Stop Swarm spending; your outside generator makes the clips.
+
+Until you answer, nothing more is spent on Swarm rows and no further matte change is made.
+
 ## Answer
 
