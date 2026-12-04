@@ -614,6 +614,64 @@ fn a_clip_rejected_in_review_is_named() {
     });
 }
 
+/// Plan `2026-12-03-swarm-media` A2.2 item 1, mirroring the mode atlases' audit: a shipped
+/// clip whose rejection was withdrawn verifies again, and a later rejection of the same bytes
+/// stands again.
+#[test]
+fn a_withdrawn_rejection_verifies_again_until_the_bytes_are_rejected_again() {
+    let mut fixture = Fixture::new(&combat_identity(&catalog()));
+    fixture.origins.insert(AnimState::Walk, veo_origin(1));
+    fixture.seal();
+    let line = downloaded(&fixture, AnimState::Walk, "operations/fixture-1");
+    let LedgerEvent::Downloaded { sha256, .. } = &line.event else {
+        panic!("built as a download")
+    };
+    let review = |event| LedgerRecord {
+        event,
+        ..line.clone()
+    };
+    let rejected = review(LedgerEvent::RejectedInReview {
+        slug: fixture.slug.clone(),
+        state: AnimState::Walk,
+        sha256: sha256.clone(),
+        reason: "R-4 refused it".into(),
+    });
+    let withdrawn = review(LedgerEvent::RejectionWithdrawn {
+        slug: fixture.slug.clone(),
+        state: AnimState::Walk,
+        sha256: sha256.clone(),
+        reason: "the corrected matte keys it".into(),
+    });
+    let audited = |records: &[LedgerRecord]| {
+        let ledger = write_ledger(fixture.root.path(), records);
+        fixture.entry(&fixture.audit(&fixture.required(), Some(&ledger)))
+    };
+    let other_bytes = review(LedgerEvent::RejectionWithdrawn {
+        slug: fixture.slug.clone(),
+        state: AnimState::Walk,
+        sha256: "0".repeat(64),
+        reason: "other bytes".into(),
+    });
+    let rejection_named = |reason: &UnverifiedReason| {
+        matches!(
+            reason,
+            UnverifiedReason::RejectedInReview {
+                state: AnimState::Walk
+            }
+        )
+    };
+    assert_unverified(
+        &audited(&[line.clone(), rejected.clone(), other_bytes]),
+        rejection_named,
+    );
+    let entry = audited(&[line.clone(), rejected.clone(), withdrawn.clone()]);
+    assert_eq!(entry.status, MediaAuditStatus::Verified, "{entry:?}");
+    assert_unverified(
+        &audited(&[line, rejected.clone(), withdrawn, rejected]),
+        rejection_named,
+    );
+}
+
 /// The `request_started` and `operation_named` records of the request that produced
 /// `operation`, with the end frame it sent.
 fn started_request(
