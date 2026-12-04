@@ -645,6 +645,7 @@ fn register_storm_caster(world: &mut SimWorld) -> UnitTypeId {
         single_caster: true,
         target_filter: None,
         origin: None,
+        usage: sim_types::AbilityUsage::default(),
     }];
     world.catalog.register(arch);
     free

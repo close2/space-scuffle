@@ -165,6 +165,9 @@ fn regenerating_structures(world: &SimWorld) -> Vec<UnitTypeId> {
         .archetypes()
         .filter(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }))
         .filter(|a| a.hp_regen_per_tick > SimScalar::ZERO)
+        // A structure only an ability lays raises itself with no builder (plan
+        // `2026-12-02-creep` D-10); `creep_tumor_tests` times it.
+        .filter(|a| !a.placed_by_ability)
         .map(|a| a.unit_type_id)
         .collect()
 }

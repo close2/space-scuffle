@@ -90,6 +90,7 @@ fn scratch(name: &str, kind: AbilityTargetKind, root: &str) -> AbilitySpec {
         single_caster: true,
         target_filter: None,
         origin: None,
+        usage: sim_types::AbilityUsage::default(),
     }
 }
 
