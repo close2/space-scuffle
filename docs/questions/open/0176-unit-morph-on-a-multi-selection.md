@@ -30,3 +30,4 @@ to add later as an option.
 
 ## Answer
 
+(a) One unit — agreed. One Morph command morphs a single selected unit (the first free unit), matching StarCraft II 5.0.14 (`Flags BestUnit 1`) and avoiding accidentally spending resources across an entire selection on one press.
