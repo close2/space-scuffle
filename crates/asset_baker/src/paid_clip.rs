@@ -110,6 +110,7 @@ impl ClipSubject<'_> {
                 prompt: request.prompt,
                 keyframe_sha256: request.keyframe_sha256,
                 last_frame_sha256: request.last_frame_sha256,
+                style_version: request.style_version,
                 parameters: request.parameters,
             },
         }
@@ -255,6 +256,7 @@ struct StartRecord {
     prompt: String,
     keyframe_sha256: Option<String>,
     last_frame_sha256: Option<String>,
+    style_version: Option<String>,
     parameters: VeoParameters,
 }
 
@@ -285,6 +287,10 @@ pub struct PaidClipJob<'a> {
     pub parameters: &'a VeoParameters,
     /// Directory clips are written to ([`ClipSubject::directory`] inside it).
     pub out_dir: &'a Path,
+    /// The style generation the prompt was composed on, recorded on a mode clip's start line
+    /// (plan `2026-12-03-swarm-media` A1.3); `None` for an effect clip, whose prompt class
+    /// has no generations.
+    pub style_version: Option<&'a str>,
 }
 
 /// What [`run_paid_clip`] did.
@@ -340,6 +346,7 @@ pub fn run_paid_clip(
         prompt: job.prompt.text.clone(),
         keyframe_sha256: job.keyframe.map(sha256_file).transpose()?,
         last_frame_sha256: job.end_frame.map(sha256_file).transpose()?,
+        style_version: job.style_version.map(str::to_string),
         parameters: job.parameters.clone(),
     }))?;
     let operation = start(client, ledger, job, &request_id)?;

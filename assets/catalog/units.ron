@@ -3145,9 +3145,10 @@
                 weapons: [(weapon: Primary, impact: Some("claw_rake"))],
             ),
             veo_prompts: {
-                Idle: "Forager Ant: Iridescent forest insect worker with large grasping mandibles and bioluminescent antennae.",
-                Walk: "Forager Ant: Rapid hexapod scuttling over terrain with twitching antennae.",
-                Attack: "Forager Ant: Sharp snapping bite with jagged serrated chitinous mandibles.",
+                Idle: "Forager Ant: one large worker ant of dark iridescent green chitin, a big head with broad curved mandibles, two short antennae with amber tips, an opaque amber nectar sac on its back, six legs, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Walk: "Forager Ant: one large worker ant of dark iridescent green chitin, a big head with broad curved mandibles, two short antennae with amber tips, an opaque amber nectar sac on its back, six legs, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Attack: "Forager Ant: one large worker ant of dark iridescent green chitin, a big head with broad curved mandibles, two short antennae with amber tips, an opaque amber nectar sac on its back, six legs, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Cast: "Forager Ant: one large worker ant of dark iridescent green chitin, a big head with broad curved mandibles, two short antennae with amber tips, an opaque amber nectar sac on its back, six legs, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
             },
         ),
         (
@@ -3230,9 +3231,9 @@
                 weapons: [(weapon: Primary, impact: Some("claw_rake"))],
             ),
             veo_prompts: {
-                Idle: "Razor Mantis: Sleek predatory green praying mantis with serrated foreleg scythes poised to strike.",
-                Walk: "Razor Mantis: Blistering sprint leaping across terrain with predatory agility.",
-                Attack: "Razor Mantis: Lightning-fast cross-scythe slash rending through target armor.",
+                Idle: "Razor Mantis: one small lean predatory mantis of emerald green chitin, two serrated scythe forelegs folded in front, four thin legs, a narrow head with amber eyes, crouched low, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Walk: "Razor Mantis: one small lean predatory mantis of emerald green chitin, two serrated scythe forelegs folded in front, four thin legs, a narrow head with amber eyes, crouched low, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Attack: "Razor Mantis: one small lean predatory mantis of emerald green chitin, two serrated scythe forelegs folded in front, four thin legs, a narrow head with amber eyes, crouched low, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
             },
         ),
         (
@@ -3349,9 +3350,9 @@
                 weapons: [(weapon: Primary, splash: Some("acid_burst"))],
             ),
             veo_prompts: {
-                Idle: "Acid-Burst Beetle: Swollen rounded insect with translucent glowing chartreuse bio-acid sac pulsating.",
-                Walk: "Acid-Burst Beetle: Rapid rolling tumbling motion propelled by frantic legs.",
-                Attack: "Acid-Burst Beetle: Violent explosive rupture splashing green corrosive acid in wide radius.",
+                Idle: "Acid-Burst Beetle: one small round tick-like beetle with a swollen opaque lime-green acid sac on its back, dark brown chitin plates, six short legs, crouched low, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Walk: "Acid-Burst Beetle: one small round tick-like beetle with a swollen opaque lime-green acid sac on its back, dark brown chitin plates, six short legs, crouched low, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Attack: "Acid-Burst Beetle: one small round tick-like beetle with a swollen opaque lime-green acid sac on its back, dark brown chitin plates, six short legs, crouched low, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
             },
         ),
         (
@@ -3439,9 +3440,9 @@
                 weapons: [(weapon: Primary, travel: Some("acid_spit"), impact: Some("acid_hit"))],
             ),
             veo_prompts: {
-                Idle: "Bile-Artillery Beetle: Long-legged horned stag beetle with upward-curving dorsal bio-cannon.",
-                Walk: "Bile-Artillery Beetle: Nimble scuttling stride keeping artillery horn raised.",
-                Attack: "Bile-Artillery Beetle: High-angle mortar launch of sizzling orange corrosive bile.",
+                Idle: "Bile-Artillery Beetle: one large stag beetle of dark brown chitin on long legs, two curved horns at its front, a short thick bark-ringed tube on its back glowing orange at its mouth, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Walk: "Bile-Artillery Beetle: one large stag beetle of dark brown chitin on long legs, two curved horns at its front, a short thick bark-ringed tube on its back glowing orange at its mouth, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Attack: "Bile-Artillery Beetle: one large stag beetle of dark brown chitin on long legs, two curved horns at its front, a short thick bark-ringed tube on its back glowing orange at its mouth, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
             },
         ),
         (
@@ -3551,9 +3552,9 @@
                 ],
             ),
             veo_prompts: {
-                Idle: "Spine-Spitter Cobra: Rearing serpent warrior with wide cobra hood packed with needle-sharp spines.",
-                Walk: "Spine-Spitter Cobra: Undulating high-speed slither surging across the battlefield.",
-                Attack: "Spine-Spitter Cobra: Rapid volley of pressurized bone spines firing from hood ridges.",
+                Idle: "Spine-Spitter Cobra: one serpent creature rearing upright, a coiled body of dark green scales and brown chitin plates, a wide hood ringed with pale thorns, two small clawed arms, amber eyes, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Walk: "Spine-Spitter Cobra: one serpent creature rearing upright, a coiled body of dark green scales and brown chitin plates, a wide hood ringed with pale thorns, two small clawed arms, amber eyes, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Attack: "Spine-Spitter Cobra: one serpent creature rearing upright, a coiled body of dark green scales and brown chitin plates, a wide hood ringed with pale thorns, two small clawed arms, amber eyes, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
             },
         ),
         (
@@ -3849,9 +3850,9 @@
                 ],
             ),
             veo_prompts: {
-                Idle: "Glaive Wasp: Winged predatory insectoid flyer with undulating tail and translucent fluttering wings.",
-                Walk: "Glaive Wasp: Agile aerial banking weaving through airspace at extreme speed.",
-                Attack: "Glaive Wasp: Tail flick launching spinning segmented bio-glaive worm projectile.",
+                Idle: "Glaive Wasp: one winged predator wasp of dark green chitin, two pairs of long opaque amber-veined wings spread wide, a long segmented tail ending in a hooked stinger, amber eyes, seen from above at a three-quarter angle looking down on its top, head toward the lower right, whole and centred.",
+                Walk: "Glaive Wasp: one winged predator wasp of dark green chitin, two pairs of long opaque amber-veined wings spread wide, a long segmented tail ending in a hooked stinger, amber eyes, seen from above at a three-quarter angle looking down on its top, head toward the lower right, whole and centred.",
+                Attack: "Glaive Wasp: one winged predator wasp of dark green chitin, two pairs of long opaque amber-veined wings spread wide, a long segmented tail ending in a hooked stinger, amber eyes, seen from above at a three-quarter angle looking down on its top, head toward the lower right, whole and centred.",
             },
         ),
         (
@@ -3938,9 +3939,9 @@
                 weapons: [(weapon: Air, travel: Some("spore_bolt"), impact: Some("acid_hit"))],
             ),
             veo_prompts: {
-                Idle: "Sky Leviathan: Heavily plated bio-mechanical squid beast hovering with undulating tentacles.",
-                Walk: "Sky Leviathan: Jet-propulsion pulse gliding through atmosphere with rhythmic contractions.",
-                Attack: "Sky Leviathan: Spewing dense stream of parasitic spores latching onto enemy hulls.",
+                Idle: "Armoured Leviathan: one heavy armoured flying beast shaped like a squid, a bulky body of dark green and brown chitin plates, a crown of short thick tentacles trailing behind, glowing amber vents along its sides, seen from above at a three-quarter angle looking down on its top, whole and centred.",
+                Walk: "Armoured Leviathan: one heavy armoured flying beast shaped like a squid, a bulky body of dark green and brown chitin plates, a crown of short thick tentacles trailing behind, glowing amber vents along its sides, seen from above at a three-quarter angle looking down on its top, whole and centred.",
+                Attack: "Armoured Leviathan: one heavy armoured flying beast shaped like a squid, a bulky body of dark green and brown chitin plates, a crown of short thick tentacles trailing behind, glowing amber vents along its sides, seen from above at a three-quarter angle looking down on its top, whole and centred.",
             },
         ),
         (
@@ -4224,9 +4225,9 @@
                 weapons: [(weapon: Primary, impact: Some("claw_rake"), splash: Some("cleave_impact"))],
             ),
             veo_prompts: {
-                Idle: "Armored Stag Behemoth: Enormous quadrupedal juggernaut with towering multi-tined kaiser scythe horns.",
-                Walk: "Armored Stag Behemoth: Rampaging charge shoving smaller allies aside with unstoppable momentum.",
-                Attack: "Armored Stag Behemoth: Devastating horizontal horn cleave sweeping through entire squads.",
+                Idle: "Armored Stag Behemoth: one enormous four-legged beast of thick dark brown chitin plates with amber glow between them, a low head with two huge curved antler blades, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Walk: "Armored Stag Behemoth: one enormous four-legged beast of thick dark brown chitin plates with amber glow between them, a low head with two huge curved antler blades, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
+                Attack: "Armored Stag Behemoth: one enormous four-legged beast of thick dark brown chitin plates with amber glow between them, a low head with two huge curved antler blades, seen from above at a three-quarter angle, head toward the lower right, whole and centred.",
             },
         ),
         (
@@ -4365,9 +4366,9 @@
                 ],
             ),
             veo_prompts: {
-                Idle: "Hive Matron: Regal multi-legged bio-matron standing vigilant with defensive talons.",
-                Walk: "Hive Matron: Measured scuttling gait maintaining balance across uneven terrain.",
-                Attack: "Hive Matron: Slashing ground talons followed by spitting anti-air bio-acid spines.",
+                Idle: "Hive Matron: one tall six-legged guardian creature of dark green chitin, an upright body, a fan-shaped head crest of amber-veined leaf plates, two long talon arms folded in front, a row of opaque amber resin sacs on its back, seen from above at a three-quarter angle, front toward the lower right, whole and centred.",
+                Walk: "Hive Matron: one tall six-legged guardian creature of dark green chitin, an upright body, a fan-shaped head crest of amber-veined leaf plates, two long talon arms folded in front, a row of opaque amber resin sacs on its back, seen from above at a three-quarter angle, front toward the lower right, whole and centred.",
+                Attack: "Hive Matron: one tall six-legged guardian creature of dark green chitin, an upright body, a fan-shaped head crest of amber-veined leaf plates, two long talon arms folded in front, a row of opaque amber resin sacs on its back, seen from above at a three-quarter angle, front toward the lower right, whole and centred.",
             },
         ),
         (
@@ -4440,9 +4441,8 @@
                 abilities: { "Fungal Growth": "fungal_missile" },
             ),
             veo_prompts: {
-                Idle: "Mycelium Shaman: Bulbous multi-eyed fungal insect with pulsating bioluminescent spore sacs.",
-                Walk: "Mycelium Shaman: Low scuttling creep leaving subtle bioluminescent spore traces.",
-                Attack: "Mycelium Shaman: Projecting thick emerald fungal root tendrils entangling enemy squads.",
+                Idle: "Mycelium Shaman: one bulbous fungal creature, a round swollen body of mottled brown and olive skin dotted with opaque amber spore caps, small dark eyes at its front, four stubby legs, crouched low, seen from above at a three-quarter angle, front toward the lower right, whole and centred.",
+                Walk: "Mycelium Shaman: one bulbous fungal creature, a round swollen body of mottled brown and olive skin dotted with opaque amber spore caps, small dark eyes at its front, four stubby legs, crouched low, seen from above at a three-quarter angle, front toward the lower right, whole and centred.",
             },
         ),
         (
@@ -4542,9 +4542,8 @@
                 abilities: { "Abduct": "abduct_tether", "Blinding Cloud": "blinding_cloud" },
             ),
             veo_prompts: {
-                Idle: "Tongue Chameleon: Winged serpentine flyer with iridescent scales and coiled elastic bio-tongue.",
-                Walk: "Tongue Chameleon: Sinister aerial gliding banking through cloud cover.",
-                Attack: "Tongue Chameleon: Whipping long prehensile tongue forward to snatch enemy heavy units.",
+                Idle: "Tongue Chameleon: one flying serpent creature of iridescent green scales, two narrow leathery wings spread wide, a long curled tail, a chameleon-like head with bulging amber eyes and its long tongue rolled in its mouth, seen from above at a three-quarter angle looking down on its top, whole and centred.",
+                Walk: "Tongue Chameleon: one flying serpent creature of iridescent green scales, two narrow leathery wings spread wide, a long curled tail, a chameleon-like head with bulging amber eyes and its long tongue rolled in its mouth, seen from above at a three-quarter angle looking down on its top, whole and centred.",
             },
         ),
         (
@@ -4603,9 +4602,8 @@
                 )),
             ),
             veo_prompts: {
-                Idle: "Amber Spore Balloon: Huge buoyant jellyfish-like biological gas sac drifting lazily with trailing tentacles.",
-                Walk: "Amber Spore Balloon: Slow rhythmic gaseous pulsation gently wafting forward.",
-                Attack: "Amber Spore Balloon: Venting harmless glowing spores into the surrounding breeze.",
+                Idle: "Amber Spore Balloon: one huge round seed-pod creature, an opaque leathery amber-orange gas sac with dark brown ribbing, a small brown chitin head plate at its front, a fringe of short root-like tendrils below, seen from above at a three-quarter angle looking down on its top, whole and centred.",
+                Walk: "Amber Spore Balloon: one huge round seed-pod creature, an opaque leathery amber-orange gas sac with dark brown ribbing, a small brown chitin head plate at its front, a fringe of short root-like tendrils below, seen from above at a three-quarter angle looking down on its top, whole and centred.",
             },
         ),
         // The Brood Lord's Broodling (plan 2026-11-28-broodlings D-6, B-21): 5.0.14 Broodling, liberty

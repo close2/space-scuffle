@@ -50,8 +50,16 @@ pub const DEFAULT_IMAGE_LOCATION: &str = "us-central1";
 /// The location Google documents for the global endpoint.
 pub const GLOBAL_LOCATION: &str = "global";
 
-/// Aspect ratio requested: effect cells are square.
+/// Aspect ratio requested by default: effect cells are square.
 pub const IMAGE_ASPECT_RATIO: &str = "1:1";
+
+/// Aspect ratio of a unit's start picture (`generate-pin`): the 16:9 of a Veo clip.
+pub const PIN_ASPECT_RATIO: &str = "16:9";
+
+/// Aspect ratios the image models accept (`imageConfig.aspectRatio`).
+pub const IMAGE_ASPECT_RATIOS: [&str; 10] = [
+    "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
+];
 
 /// Default image size requested (`1K`, `2K` or `4K`, upper-case K).
 pub const DEFAULT_IMAGE_SIZE: &str = "1K";
@@ -100,6 +108,7 @@ pub struct ImageClient {
     transport: VeoClient,
     location: String,
     image_size: String,
+    aspect_ratio: String,
 }
 
 /// Whether `text` is a plain identifier: 1 to 128 characters of `a-z`, `0-9`, `.`, `-`, `_`.
@@ -147,7 +156,26 @@ impl ImageClient {
             transport,
             location: location.to_string(),
             image_size: image_size.to_string(),
+            aspect_ratio: IMAGE_ASPECT_RATIO.to_string(),
         })
+    }
+
+    /// This client requesting `aspect_ratio` instead of [`IMAGE_ASPECT_RATIO`] (a unit's start
+    /// picture asks for [`PIN_ASPECT_RATIO`]; effects keep squares).
+    ///
+    /// # Errors
+    /// [`EffectError::InvalidRecipe`] for a ratio not in [`IMAGE_ASPECT_RATIOS`].
+    pub fn with_aspect_ratio(mut self, aspect_ratio: &str) -> Result<Self, EffectError> {
+        if !IMAGE_ASPECT_RATIOS.contains(&aspect_ratio) {
+            return Err(EffectError::InvalidRecipe {
+                path: PathBuf::from("--aspect-ratio"),
+                reason: format!(
+                    "aspect ratio '{aspect_ratio}' is not one of {IMAGE_ASPECT_RATIOS:?}"
+                ),
+            });
+        }
+        self.aspect_ratio = aspect_ratio.to_string();
+        Ok(self)
     }
 
     /// The model id.
@@ -195,23 +223,33 @@ impl ImageClient {
         ))
     }
 
-    /// The `generationConfig` of every image request.
-    fn generation_config(&self) -> Value {
-        json!({
+    /// The `generationConfig` of every image request, with `seed` when one is given.
+    fn generation_config(&self, seed: Option<u32>) -> Value {
+        let mut config = json!({
             "responseModalities": ["IMAGE"],
             "imageConfig": {
-                "aspectRatio": IMAGE_ASPECT_RATIO,
+                "aspectRatio": self.aspect_ratio,
                 "imageSize": self.image_size,
             },
-        })
+        });
+        if let (Some(seed), Some(object)) = (seed, config.as_object_mut()) {
+            object.insert("seed".to_string(), json!(seed));
+        }
+        config
     }
 
     /// The body of a text-to-image request.
     #[must_use]
     pub fn generate_body(&self, prompt: &str) -> Value {
+        self.seeded_body(prompt, None)
+    }
+
+    /// The body of a text-to-image request that sends `seed` as `generationConfig.seed`.
+    #[must_use]
+    pub fn seeded_body(&self, prompt: &str, seed: Option<u32>) -> Value {
         json!({
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": self.generation_config(),
+            "generationConfig": self.generation_config(seed),
         })
     }
 
@@ -230,7 +268,7 @@ impl ImageClient {
                 {"inlineData": {"mimeType": format.mime_type(), "data": BASE64_STANDARD.encode(image)}},
                 {"text": prompt},
             ]}],
-            "generationConfig": self.generation_config(),
+            "generationConfig": self.generation_config(None),
         }))
     }
 
@@ -240,8 +278,20 @@ impl ImageClient {
     /// Transport failures as [`EffectError::Baker`] (a quota refusal is
     /// [`BakerError::VeoQuotaExhausted`]), and [`EffectError::ImageNotReturned`].
     pub fn generate(&self, prompt: &str) -> Result<ReturnedImage, EffectError> {
+        self.generate_seeded(prompt, None)
+    }
+
+    /// Generates an image from `prompt` with the sample seed `seed`, if given. Paid.
+    ///
+    /// # Errors
+    /// As [`Self::generate`].
+    pub fn generate_seeded(
+        &self,
+        prompt: &str,
+        seed: Option<u32>,
+    ) -> Result<ReturnedImage, EffectError> {
         let url = self.method_url("generateContent")?;
-        let body = self.generate_body(prompt).to_string();
+        let body = self.seeded_body(prompt, seed).to_string();
         let response = self.transport.post_paid_json(&url, &body)?;
         parse_image_response(&response, &|text| self.redact(text))
     }
@@ -444,6 +494,8 @@ fn one_request(
         prompt_sha256: sha256_hex(prompt.text.as_bytes()),
         prompt: prompt.text.clone(),
         source_sha256: edit.map(|(_, bytes)| sha256_hex(bytes)),
+        seed: None,
+        style_version: None,
     })?;
     let result = match edit {
         Some((prompt, bytes)) => client.edit(&prompt.text, bytes),
@@ -485,39 +537,56 @@ fn record_failure(
     request_id: &str,
     error: &EffectError,
 ) -> Result<(), EffectError> {
-    let event = match error {
-        EffectError::Baker(baker) => match baker.as_ref() {
-            BakerError::VeoQuotaExhausted {
-                http_status,
-                status,
-                reason,
-            } => LedgerEvent::ImageQuotaRefused {
+    ledger.append(image_failure_event(
+        client,
+        (job.set, job.element),
+        request_id,
+        error,
+    ))?;
+    Ok(())
+}
+
+/// The ledger line of a failed image request of `(set, element)`: `image_quota_refused`
+/// (free) for a quota refusal, else `image_request_failed` (counted as paid) with the redacted
+/// error.
+#[must_use]
+pub fn image_failure_event(
+    client: &ImageClient,
+    (set, element): (&str, &str),
+    request_id: &str,
+    error: &EffectError,
+) -> LedgerEvent {
+    if let EffectError::Baker(baker) = error {
+        if let BakerError::VeoQuotaExhausted {
+            http_status,
+            status,
+            reason,
+        } = baker.as_ref()
+        {
+            return LedgerEvent::ImageQuotaRefused {
                 request_id: request_id.to_string(),
-                set: job.set.to_string(),
-                element: job.element.to_string(),
+                set: set.to_string(),
+                element: element.to_string(),
                 http_status: *http_status,
                 status: status.clone(),
                 reason: reason.clone(),
-            },
-            other => failed_event(client, job, request_id, &other.to_string()),
-        },
-        other => failed_event(client, job, request_id, &other.to_string()),
-    };
-    ledger.append(event)?;
-    Ok(())
+            };
+        }
+    }
+    failed_event(client, (set, element), request_id, &error.to_string())
 }
 
 /// An `image_request_failed` event with the redacted error.
 fn failed_event(
     client: &ImageClient,
-    job: &ImageJob<'_>,
+    (set, element): (&str, &str),
     request_id: &str,
     error: &str,
 ) -> LedgerEvent {
     LedgerEvent::ImageRequestFailed {
         request_id: request_id.to_string(),
-        set: job.set.to_string(),
-        element: job.element.to_string(),
+        set: set.to_string(),
+        element: element.to_string(),
         error: client.redact(error),
     }
 }

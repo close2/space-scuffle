@@ -755,7 +755,7 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
 
 | # | Risk | Mitigation |
 |---|---|---|
-| K-1 | The generator does not render a flat `#FF00AA` (gradient, vignette, wrong shade) | R-1 and R-2 refuse loudly; the owner re-creates. The tolerance admits normal drift. If most clips fail, S-3 applies |
+| K-1 | The generator does not render a flat `#FF00AA` (gradient, vignette, wrong shade) | R-1 and R-2 refuse loudly; the owner re-creates. The tolerance admits normal drift. If most clips fail, S-3 applies. **Happened 2026-12-03** for in-house Veo text-to-video: Amendment 6 |
 | K-2 | Magenta spill on silver and gold units reads pink in the glass | Prompt rule 3; band-limited despill (D-7); the contact sheet on sand shows it before commit |
 | K-3 | A coming unit has pink or magenta parts | R-4 refuses; a `per_clip` key with the owner's word |
 | K-4 | Rust scaling looks softer or sharper than swscale | WP-M1 records the RGB difference and shows a sheet; the kernel is a design choice, fixed once |
@@ -1408,6 +1408,30 @@ restated as **reported measurements**: each still runs and prints its figure and
 evidence records the values, but it does not fail the build. Every other test of Amendments 2 and 3 stays asserted.
 S-14 (WP-M4 measures the owner clips' chroma reach first) stands. On the WP-M4 sheet of the real clips the owner judges
 the edges; a defect seen there becomes a bug with the next free number. No constant or bound changes (S-10).
+
+## Amendment 6 (orchestrator, 2026-12-03): K-1 happened; the key stays, the prompt and the method change
+
+Risk K-1 happened on the first Veo clips requested on the key: three seed Idles of the Swarm media plan (WP1,
+[evidence](../evidence/veo/2026-12-03-batch-swarm-a.md)) drew a dim mauve paper sweep with a gradient, a vignette and
+a floor, 0.19 to 0.32 OKLab from `#FF00AA`. R-1 refused them as designed. The decisions, recorded in full in the Swarm
+media plan's [Amendment 1](2026-12-03-swarm-media.md#amendment-1-orchestrator-2026-12-03-the-key-backdrop--style-generations-pins-first-one-bounded-experiment):
+
+- **The key stays `#FF00AA`** (K-D1 there): §3.2's search leaves no other global key, a shade within the family
+  cannot repair the drop, and a class-wide second key needs the owner's word (S-2); it is option (b) of the drafted
+  Q0174, asked only if the experiment fails.
+- **No threshold, tolerance or `per_clip` entry changes** (S-2, S-3). Three in-house seed refusals do not reach S-3's
+  count, which concerns the owner's clips.
+- **D-2's note on the style sentence is superseded:** the house sentence becomes a versioned set of style generations
+  (`g1` is §12's wording, `g2` the new one), each clip's generation is recorded in its ledger line and in provenance,
+  and `audit-media --strict` checks a versioned clip against its own generation and an unversioned one exactly as
+  today.
+- **§3.3 guidance 6 becomes the method:** in-house clips start and end on a pin made by the image model on the key
+  (the request document's primary method), so the backdrop is fixed by a still and no text-to-video clip is installed.
+- **§12's wording for the outside generator is unchanged** (`g1`); hand-ins on either generation import. After the
+  experiment passes, the orchestrator offers `g2` for the request documents through a local branch, as WP-M0 did.
+- **K-1's mitigation now reads:** R-1 and R-2 refuse loudly; in-house work follows the Swarm plan's Amendment 1
+  (one wording try, a fixed pass bar, then Q0174); the owner's clips follow S-3.
+
 
 ## As built
 
