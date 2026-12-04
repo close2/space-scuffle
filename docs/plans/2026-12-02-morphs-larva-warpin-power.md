@@ -581,7 +581,7 @@ The client for morphs. Directorate structure morphs are the only shipped morphs;
   name. The focused structure's card (the selection column) adds `FocusedUnit::morph` (`MorphFocus { target,
   progress }`, own structures only) with a cached `HudModel::morph_line`, "Morphing into <target>", rewritten only when
   the target changes, and a progress bar; `HudGeometry::morph_line` records where it was drawn.
-- **Look (Q-B, filed as [Q0177](../questions/open/0177-structure-morph-look.md), default (a)).** The morphing
+- **Look (Q-B, filed as [Q0177](../questions/closed/0177-structure-morph-look.md), default (a)).** The morphing
   structure keeps its own Idle clip; progress is shown only in the HUD (the world view shows no production progress,
   the HUD plan's D-11); the bubble switches to the target's clips on the update the morph finishes. No media was made
   or requested (§1.2).

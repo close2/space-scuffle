@@ -34,3 +34,9 @@ Recommendation: (a). It needs no new media, keeps the world view free of product
 ## Answer
 
 (a) Keep its own Idle clip with progress in the HUD — agreed. Needs no new media, avoids misreading as a new foundation or leaking enemy upgrade progress in the world view (HUD plan D-11), and can adopt a dedicated morph clip later if the new video pipeline provides one.
+
+## Resolution
+
+Answered (a) by the owner on 2026-12-04 (`2617d82b`). This was built as the default in morphs plan WP3: a morphing
+structure keeps its own Idle clip, its progress shows in the HUD, and it switches to the target's clips when it
+finishes. Closed 2026-12-04 by the orchestrator.
