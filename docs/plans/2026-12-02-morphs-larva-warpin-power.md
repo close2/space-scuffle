@@ -555,3 +555,65 @@ No shipped scenario, loadout or golden has a builder raising either row (Amendme
 so §3's rule needed no scenario edit. The catalog is not hashed and no world builds either row, so no checksum
 moved: `golden_replay_tests` pass unchanged (native debug; release and `wasm32-wasip1` are the package gate's). The
 only behaviour that moved is admission of a `Build` of either target, now `MorphOnly`.
+
+---
+
+## As built: WP3 (branch `morphs-wp2`, 2026-12-04)
+
+The client for morphs. Directorate structure morphs are the only shipped morphs; everything is driven by
+`MorphSpec` data and the viewer's `PlayerView`, so WP4's Swarm morphs need no client change for their card entries.
+
+### What was built
+
+- **View.** `CommandSubject::Morph(target)` (declared last, so it sorts after every train, raise and research):
+  `SimWorld::record_options` offers each authored morph of a completed type once, priced at the increment
+  (`UnitCatalog::morph_increment`, supply included) and locked by the morph's own `requires_structures`
+  (`OptionLock::MissingStructure`). Not hashed; the view is derived output.
+- **Card.** `ArchetypeCommands::morphs` lists each archetype's targets in authored order, and `raises` leaves out
+  `morph_only` rows, so the build list never offers them (D-3). The root list gains one `CardLabel::Morph(target)`
+  entry per offered morph after the train and research entries and before the rally entries; it sends
+  `UnitOrder::Morph { into }` to the selection, one command per press (Q0176 default (a)), is captioned "Morph into
+  <target>", priced at the increment, locked by the missing structure, and `NoMedia`-locked when the target has no
+  presentable media (the client's existing rule for a product without media). Keys follow positions (Q0115).
+  A structure whose queue ends in a morph is busy (D-6): it contributes no train, research or morph entry, and the
+  card shows `CardLabel::CancelMorph` ("Cancel morph", `UnitOrder::CancelMorph`) instead; rally entries stay.
+- **Progress.** The queue panel already lists a structure's morph job (WP1) with its progress bar and the target's
+  name. The focused structure's card (the selection column) adds `FocusedUnit::morph` (`MorphFocus { target,
+  progress }`, own structures only) with a cached `HudModel::morph_line`, "Morphing into <target>", rewritten only when
+  the target changes, and a progress bar; `HudGeometry::morph_line` records where it was drawn.
+- **Look (Q-B, filed as [Q0177](../questions/open/0177-structure-morph-look.md), default (a)).** The morphing
+  structure keeps its own Idle clip; progress is shown only in the HUD (the world view shows no production progress,
+  the HUD plan's D-11); the bubble switches to the target's clips on the update the morph finishes. No media was made
+  or requested (§1.2).
+- **Re-bind (R-3).** `RenderEntityMap::rebinds(drawn, record)` says whether a live entity's record names another
+  archetype than the one it drew, and counts it in `RenderPoolStats::rebound`. The live synchroniser then rebuilds the
+  bubble's frame with no previous flipbook phase (the target's clips start on that frame), updates it in place (atlas,
+  uniform, mesh, record) and restyles its indicator children from the new record as an arrival's are. Membership does
+  not change (no park, no spawn, no reuse), and the unit's looks, stance track and foot ripple are kept: it is the same
+  unit.
+
+### Decisions (as built)
+
+- **AB3-1 Unit morph presentation waits for WP8.** No Directorate unit morphs, and no Swarm start is playable (Q-C),
+  so a morphing *unit*'s progress (a cocoon or an egg) has no card or queue row yet: `PlayerView` carries no unit morph
+  progress. WP8's "egg and cocoon cards" adds it; the card's cancel entry already reads structures only.
+- **AB3-2 A busy structure hides its production entries** rather than showing them locked: admission refuses every
+  job behind a morph, and 5.0.14's card shows only the cancel while a structure upgrades.
+
+### Tests
+
+- `client::battle_hud::card` unit tests: a morph source offers each morph after its trains and before its rally,
+  with its position's key, the increment as price, the missing structure as lock and "Morph into <target>" as caption,
+  all enabled once the structures stand; a morphing structure offers its cancel and its rally only, and a twin that is
+  not morphing still offers the morph; a builder's list never offers a morph-only row and still offers the source.
+- `client::battle_hud::catalog`: targets in authored order; no morph-only row raised.
+- `client::render_pool`: `a_morphed_unit_is_rebound_in_place_and_counted` (the pool re-bind unit test).
+- `sim_core/player_view_tests`: `the_view_offers_each_morph_at_its_increment`; the view/admission agreement issues each
+  morph option alone (cancelling an accepted one) so a source's second morph is judged by its own lock.
+- `client/battle_card_tests` (headless, real input): the morph key sends one `Morph`, the increment is paid, the queue
+  row and the card's line and bar show the progress, the card offers only cancel and rally, the cancel entry returns
+  75 % and clears the row, line and bar; the build list offers no morph-only row.
+- `client/render_pool_tests::a_morphed_structure_keeps_its_bubble_and_draws_its_target` (headless): the same entity,
+  one re-bind, no spawn or reuse, the target's atlas, the clock started on the re-bind frame and kept after.
+- Steady state: `client/sync_steady_state_tests` and `client/sync_allocation_count_tests` unchanged and green (a frame
+  without a type change takes the old update path; the comparison of two ids is the only new per-record work).

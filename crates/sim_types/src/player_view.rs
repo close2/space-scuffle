@@ -459,6 +459,11 @@ pub enum CommandSubject {
     Raise(UnitTypeId),
     /// Research the upgrade with this catalog ID.
     Research(u32),
+    /// Morph a completed unit or structure into this type (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP3): priced at the morph's increment, the target's
+    /// totals less the source's, and locked by the morph's own required structures. Declared
+    /// last, so every other subject sorts before it.
+    Morph(UnitTypeId),
 }
 
 /// Why a [`CommandSubject`] cannot be ordered at all right now.
@@ -488,7 +493,8 @@ pub struct CommandOptionView {
     pub minerals: u32,
     /// Gas cost.
     pub gas: u32,
-    /// Supply the job reserves; zero for structures and research.
+    /// Supply the job reserves; zero for structures and research, and a morph's supply
+    /// increment for a morph.
     pub supply: u32,
 }
 

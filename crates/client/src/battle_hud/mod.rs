@@ -99,6 +99,9 @@ pub struct HudGeometry {
     /// The focused hangar unit's members line in the selection column (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10).
     pub hangar_line: Option<egui::Rect>,
+    /// The focused structure's "Morphing into" line in the selection column (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP3).
+    pub morph_line: Option<egui::Rect>,
     /// The window showing how the match ended.
     pub result: Option<egui::Rect>,
     /// The button of the result window that starts a new match.

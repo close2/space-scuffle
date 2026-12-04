@@ -18,7 +18,7 @@
 
 use sim_core::economy::{GameCommandError, GameCommandReceipt, TaskEventKind};
 use sim_core::production::construction::BuildRejection;
-use sim_core::production::ProductionAdmissionError;
+use sim_core::production::{MorphAdmissionError, ProductionAdmissionError};
 use sim_core::scenario::{build_world_with_catalogs, ScenarioManifest, StartLoadoutCatalog};
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell, MapFile, PlacementFailureReason, ResourceNode};
@@ -334,6 +334,7 @@ fn recipients_of(world: &SimWorld, option: &CommandOptionView) -> Vec<EntityId> 
             .catalog
             .get(structure)
             .is_ok_and(|structure| arch.can_raise(structure)),
+        CommandSubject::Morph(target) => world.catalog.morph_spec(arch, target).is_some(),
     };
     world
         .entities
@@ -349,15 +350,72 @@ fn order_for(world: &SimWorld, subject: CommandSubject) -> Result<UnitOrder, Box
         CommandSubject::Train(unit_type) => UnitOrder::Produce { unit_type },
         CommandSubject::Research(upgrade) => UnitOrder::Research { upgrade },
         CommandSubject::Raise(structure) => build_at(structure, open_site(world, structure)?),
+        CommandSubject::Morph(into) => UnitOrder::Morph { into },
     })
+}
+
+/// What a game command's outcome says, in the view's terms.
+fn game_verdict(
+    option: &CommandOptionView,
+    result: &Result<GameCommandReceipt, GameCommandError>,
+) -> Result<Verdict, String> {
+    match result {
+        Ok(_) => Ok(Verdict::Accepted),
+        Err(
+            GameCommandError::Build(BuildRejection::MissingPrerequisite(missing))
+            | GameCommandError::Morph(MorphAdmissionError::MissingPrerequisite(missing)),
+        ) => Ok(Verdict::Locked(OptionLock::MissingStructure(*missing))),
+        Err(other) => Err(format!("{option:?} refused: {other:?}")),
+    }
+}
+
+/// Issues the view's morph `option` alone on one tick and returns its verdict; an accepted
+/// morph is cancelled on the next tick, so each morph of one source is judged by its own lock
+/// and not refused because another morph of the same source started (plan
+/// `2026-12-02-morphs-larva-warpin-power` WP3).
+fn morph_agreement(
+    world: &mut SimWorld,
+    option: &CommandOptionView,
+) -> Result<Verdict, Box<dyn Error>> {
+    let recipients = recipients_of(world, option);
+    let order = order_for(world, option.subject)?;
+    step(world, vec![command(HOME, recipients.clone(), order)]);
+    let outcome = world
+        .game_command_outcomes()
+        .first()
+        .ok_or_else(|| format!("{option:?} left no outcome"))?;
+    let verdict = game_verdict(option, &outcome.result)?;
+    if verdict == Verdict::Accepted {
+        step(
+            world,
+            vec![command(HOME, recipients, UnitOrder::CancelMorph)],
+        );
+    }
+    Ok(verdict)
 }
 
 /// Issues every option of the view as its real command and compares the results. Returns what
 /// was seen, so the caller can prove the test was not vacuous.
 fn check_agreement(mut world: SimWorld) -> Result<Vec<Verdict>, Box<dyn Error>> {
     let view = view_of(&world, HOME);
-    let mut commands = Vec::with_capacity(view.options.len());
-    for option in &view.options {
+    let mut verdicts = Vec::with_capacity(view.options.len());
+    // Morphs first, one at a time (see `morph_agreement`); every other option together.
+    let morph = |option: &&CommandOptionView| matches!(option.subject, CommandSubject::Morph(_));
+    for option in view.options.iter().filter(morph) {
+        let verdict = morph_agreement(&mut world, option)?;
+        match option.lock {
+            Some(lock) => assert_eq!(verdict, Verdict::Locked(lock), "{option:?}"),
+            None => assert_eq!(verdict, Verdict::Accepted, "{option:?}"),
+        }
+        verdicts.push(verdict);
+    }
+    let options: Vec<&CommandOptionView> = view
+        .options
+        .iter()
+        .filter(|option| !morph(option))
+        .collect();
+    let mut commands = Vec::with_capacity(options.len());
+    for option in &options {
         commands.push(command(
             HOME,
             recipients_of(&world, option),
@@ -365,8 +423,7 @@ fn check_agreement(mut world: SimWorld) -> Result<Vec<Verdict>, Box<dyn Error>> 
         ));
     }
     step(&mut world, commands);
-    let mut verdicts = Vec::with_capacity(view.options.len());
-    for (index, option) in view.options.iter().enumerate() {
+    for (index, option) in options.into_iter().enumerate() {
         let production = world
             .production_outcomes()
             .iter()
@@ -380,13 +437,7 @@ fn check_agreement(mut world: SimWorld) -> Result<Vec<Verdict>, Box<dyn Error>> 
                 Ok(_) => Verdict::Accepted,
                 Err(error) => production_verdict(error)?,
             },
-            (None, Some(outcome)) => match &outcome.result {
-                Ok(_) => Verdict::Accepted,
-                Err(GameCommandError::Build(BuildRejection::MissingPrerequisite(missing))) => {
-                    Verdict::Locked(OptionLock::MissingStructure(*missing))
-                }
-                Err(other) => return Err(format!("{option:?} refused: {other:?}").into()),
-            },
+            (None, Some(outcome)) => game_verdict(option, &outcome.result)?,
             (None, None) => return Err(format!("{option:?} left no outcome").into()),
         };
         match option.lock {
@@ -669,6 +720,57 @@ fn the_view_and_admission_agree() -> TestResult {
     assert!(saw(|v| *v == Verdict::Locked(OptionLock::TierLocked)));
     assert!(saw(|v| *v == Verdict::Locked(OptionLock::Researching)));
     assert!(saw(|v| *v == Verdict::Locked(OptionLock::Researched)));
+    Ok(())
+}
+
+/// Plan `2026-12-02-morphs-larva-warpin-power` WP3: the view offers each authored morph of a
+/// completed source once, priced at the increment (the target's totals less the source's) and
+/// locked by the morph's own missing structure; it offers no morph-only row to raise (D-3).
+#[test]
+fn the_view_offers_each_morph_at_its_increment() -> TestResult {
+    let world = world_at(Stage::TrainingDone)?;
+    let view = view_of(&world, HOME);
+    let completed = &view.completed_types;
+    let mut offered = 0;
+    for source in world.catalog.archetypes() {
+        if completed.binary_search(&source.unit_type_id).is_err() {
+            continue;
+        }
+        for spec in &source.capabilities.morphs {
+            let target = world.catalog.get_by_slug(&spec.into).ok_or("a target")?;
+            let increment = UnitCatalog::morph_increment(source, target).ok_or("an increment")?;
+            let missing = spec
+                .requires_structures
+                .iter()
+                .filter_map(|slug| world.catalog.get_by_slug(slug))
+                .map(|a| a.unit_type_id)
+                .find(|required| completed.binary_search(required).is_err());
+            let option = view
+                .options
+                .iter()
+                .find(|o| o.subject == CommandSubject::Morph(target.unit_type_id))
+                .ok_or("the morph is offered")?;
+            assert_eq!(
+                (option.minerals, option.gas, option.supply),
+                (increment.minerals, increment.gas, increment.supply)
+            );
+            assert_eq!(option.lock, missing.map(OptionLock::MissingStructure));
+            offered += 1;
+        }
+    }
+    assert!(offered >= 2, "the command hall's two morphs");
+    let locks: Vec<bool> = view
+        .options
+        .iter()
+        .filter(|o| matches!(o.subject, CommandSubject::Morph(_)))
+        .map(|o| o.lock.is_none())
+        .collect();
+    assert!(locks.contains(&true) && locks.contains(&false), "{locks:?}");
+    for option in &view.options {
+        if let CommandSubject::Raise(structure) = option.subject {
+            assert!(!world.catalog.get(structure)?.morph_only);
+        }
+    }
     Ok(())
 }
 

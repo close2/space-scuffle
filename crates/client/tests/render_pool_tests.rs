@@ -1055,3 +1055,124 @@ fn a_tab_change_retires_every_bubble() {
     assert!(map(&harness).bound().is_some(), "bound again");
     assert!(!map(&harness).is_empty(), "drawn again");
 }
+
+// --- A morph re-binds a live bubble (plan `2026-12-02-morphs-larva-warpin-power` R-3) -----------
+
+/// R-3 of the morphs plan: a structure that morphs keeps its render entity (no park, no spawn,
+/// no reuse) and is re-bound once, on the frame its record first names the target: it then
+/// draws the target's atlas, its flipbook clock starts on that frame, and every later frame
+/// updates it in place.
+#[test]
+fn a_morphed_structure_keeps_its_bubble_and_draws_its_target() {
+    let mut harness = Harness::battle();
+    ready(&mut harness);
+    // The local structure that morphs, into a target with media, found by data.
+    let (source, source_type, target, index) = {
+        let world = harness.world();
+        let registry = harness.app.world().resource::<client::FlipbookRegistry>();
+        world
+            .entities
+            .values()
+            .filter(|unit| unit.owner == LOCAL_PLAYER && unit.is_completed)
+            .find_map(|unit| {
+                let arch = world.catalog.get(unit.unit_type_id).ok()?;
+                arch.capabilities
+                    .morphs
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, spec)| {
+                        let target = world.catalog.get_by_slug(&spec.into)?.unit_type_id;
+                        registry
+                            .get_texture(target)
+                            .map(|_| (unit.id, unit.unit_type_id, target, index))
+                    })
+            })
+            .expect("the battle starts with a structure that morphs into a presented target")
+    };
+    // Setup: money, the morph's requirements lifted and its time cut to five ticks, so the test
+    // reaches the end quickly; the archetype switch is what is under test.
+    {
+        let world = harness.world_mut();
+        let resources = world
+            .player_resources
+            .get_mut(LOCAL_PLAYER)
+            .expect("invariant: LOCAL_PLAYER has a player slot");
+        resources.minerals = 10_000;
+        resources.gas = 10_000;
+        let spec = &mut world
+            .catalog
+            .get_mut(source_type)
+            .expect("invariant: the source row is in the catalog")
+            .capabilities
+            .morphs[index];
+        spec.requires_structures.clear();
+        spec.ticks = sim_types::SimScalar::from_i32(5);
+    }
+    let entity = entity_of(&harness, source);
+    let before = map(&harness).stats();
+    {
+        let mut session = harness.app.world_mut().resource_mut::<BattleSession>();
+        let (world, queue) = session.world_and_commands();
+        queue
+            .submit(
+                world.expect("a committed battle"),
+                PlayerCommand {
+                    player_id: LOCAL_PLAYER,
+                    entities: vec![source],
+                    order: UnitOrder::Morph { into: target },
+                    queue: false,
+                },
+            )
+            .expect("the morph is admitted for submission");
+    }
+    let mut frames = 0;
+    loop {
+        tick(&mut harness);
+        frames += 1;
+        assert!(
+            frames < 30,
+            "the morph never reached the presented snapshot"
+        );
+        let presented = drawn(&harness, entity_of(&harness, source));
+        if presented.instance.unit_type == target {
+            break;
+        }
+        assert_eq!(presented.instance.unit_type, source_type);
+    }
+    assert_eq!(
+        entity_of(&harness, source),
+        entity,
+        "the same entity draws the unit"
+    );
+    let after = map(&harness).stats();
+    assert_eq!(after.rebound - before.rebound, 1, "one re-bind");
+    assert_eq!(
+        (after.spawned, after.reused, after.parked_now),
+        (before.spawned, before.reused, before.parked_now),
+        "membership did not change"
+    );
+    let shown = drawn(&harness, entity);
+    let presented_tick = harness
+        .app
+        .world()
+        .resource::<BattleSession>()
+        .frames
+        .presented()
+        .tick;
+    assert_eq!(
+        shown.phase.since, presented_tick,
+        "the clock starts on the re-bind"
+    );
+    let texture = harness
+        .app
+        .world()
+        .resource::<client::FlipbookRegistry>()
+        .get_texture(target)
+        .map(|handle| handle.id());
+    assert_eq!(shown.texture, texture, "the target's atlas");
+    assert!(shown.live.is_some() && !shown.parked);
+    // Later frames update it in place: no further re-bind.
+    run_ticks(&mut harness, 5);
+    assert_eq!(map(&harness).stats().rebound - before.rebound, 1);
+    assert_eq!(drawn(&harness, entity).phase.since, presented_tick);
+}
