@@ -523,6 +523,7 @@ mod tests {
             single_caster: true,
             target_filter: None,
             origin: None,
+            usage: sim_types::AbilityUsage::default(),
         }
     }
 

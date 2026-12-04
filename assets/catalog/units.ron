@@ -4353,6 +4353,22 @@
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            abilities: [
+                (
+                    // QueenBuild Build1 (liberty AbilData:3650-3664): CreepTumorQueen for Vital Energy 25, Time
+                    // 15 Normal s (the row's build time); PeonMaintained 0, so the tumor raises itself. No Range
+                    // (the CAbilBuild default 0, core AbilData:166-200) with RangeIncludesBuilding 0: the queen
+                    // walks to the spot; here range is measured to the site's edge (plan 2026-12-02-creep AB-38).
+                    // The footprint CreepTumorQueen does not refuse Fogged (Footprint:1133-1155). Delay 2 not
+                    // modelled (plan AB-38, verify).
+                    name: "Spawn Creep Tumor",
+                    target_kind: TargetPosition,
+                    energy_cost: 25.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: PlaceStructure((structure: "moss_seedpod_dome")),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,

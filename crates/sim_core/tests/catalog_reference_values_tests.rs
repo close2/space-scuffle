@@ -84,7 +84,7 @@ fn f(value: SimScalar) -> f32 {
 
 /// Structure life, shields and life armour (`CUnit` `LifeMax`, `ShieldsMax`, `LifeArmor`).
 /// "default 0" marks a field no layer sets.
-const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 49] = [
+const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 50] = [
     (
         "Command Center",
         [1500.0, 0.0, 1.0],
@@ -330,6 +330,11 @@ const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 49] = [
         [850.0, 0.0, 1.0],
         "swarm UnitData:2019; default 0; liberty UnitData:9209",
     ),
+    (
+        "Creep Tumor",
+        [50.0, 0.0, 0.0],
+        "liberty UnitData:8505; default 0; default 0",
+    ),
 ];
 
 #[test]
@@ -344,7 +349,7 @@ fn b47_structure_vitals_follow_starcraft() -> TestResult {
 }
 
 /// Structure sight (`CUnit` `Sight`). The Sensor Tower's radar is not modelled (B-69).
-const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 49] = [
+const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 50] = [
     ("Command Center", [11.0], "liberty UnitData:10410"),
     ("Orbital Command", [11.0], "liberty UnitData:10556"),
     ("Planetary Fortress", [11.0], "liberty UnitData:10694"),
@@ -394,6 +399,7 @@ const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 49] = [
     ("Infestation Pit", [9.0], "liberty UnitData:2063"),
     ("Nydus Network", [9.0], "liberty UnitData:9928"),
     ("Ultralisk Cavern", [9.0], "liberty UnitData:9243"),
+    ("Creep Tumor", [10.0], "voidmulti UnitData:279, :288"),
 ];
 
 #[test]
@@ -407,7 +413,7 @@ fn b47_structure_sight_follows_starcraft() -> TestResult {
 /// structure's `Attributes` lines in `liberty` `UnitData`, which no later layer changes; plan
 /// `2026-11-23-structure-attributes` §2.3, B-88). Every structure is Armored and Structure;
 /// Terran ones add Mechanical, Zerg ones Biological, Protoss ones nothing.
-const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 49] = [
+const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 50] = [
     (
         "Command Center",
         [74.0],
@@ -653,6 +659,11 @@ const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 49] = [
         [70.0],
         "Armored+Biological+Structure, liberty UnitData:9233-9235",
     ),
+    (
+        "Creep Tumor",
+        [69.0],
+        "Light+Biological+Structure, liberty UnitData:8532-8534, voidmulti UnitData:277-278",
+    ),
 ];
 
 /// B-88 (P-1): every structure authors its analogue's 5.0.14 attributes, not a set derived
@@ -672,7 +683,7 @@ fn b88_structure_attributes_follow_starcraft() -> TestResult {
 /// `Flags HideHarvesters` on a behaviour of the structure's `BehaviorArray`; plan
 /// `2026-11-24-hidden-harvesters` S1, S2, D-1). Only the three gas extractors carry such a
 /// behaviour; no later layer clears the flag.
-const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 49] = [
+const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 50] = [
     ("Command Center", [0.0], "no resource behaviour with HideHarvesters"),
     ("Orbital Command", [0.0], "no resource behaviour with HideHarvesters"),
     ("Planetary Fortress", [0.0], "no resource behaviour with HideHarvesters"),
@@ -722,6 +733,7 @@ const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 49] = [
     ("Infestation Pit", [0.0], "no resource behaviour with HideHarvesters"),
     ("Nydus Network", [0.0], "no resource behaviour with HideHarvesters"),
     ("Ultralisk Cavern", [0.0], "no resource behaviour with HideHarvesters"),
+    ("Creep Tumor", [0.0], "no resource behaviour with HideHarvesters"),
 ];
 
 /// B-161 (plan `2026-11-24-hidden-harvesters` P-1): every structure authors whether it hides
@@ -3595,14 +3607,16 @@ fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
             }
             None => assert_eq!(arch.stance_orders(None).attack, derived, "{}", arch.slug),
         }
+        // An armed mode attacks; an unarmed one is anchored and has no A command (the burrowed
+        // Creep Tumor, plan `2026-12-02-creep` D-10).
         for mode in &arch.modes {
-            assert!(arch.stance_armed(Some(mode)), "{}", mode.mode_name);
-            assert_eq!(
-                mode.orders.attack,
-                AttackCommand::Attack,
-                "{}",
-                mode.mode_name
-            );
+            let expected = if arch.stance_armed(Some(mode)) {
+                AttackCommand::Attack
+            } else {
+                assert!(mode.is_immobile, "{}", mode.mode_name);
+                AttackCommand::None
+            };
+            assert_eq!(mode.orders.attack, expected, "{}", mode.mode_name);
         }
     }
     assert_eq!(authored, ["Lurker"]);
@@ -4423,7 +4437,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
 /// `5444e12f13`; the live value of BurnySc2/sc2-techtree `data.json`, `c2c90e9b56`; plan
 /// `2026-11-18-structure-radius` §2.3). The floor of that plan's D-4 is gone with B-138 (plan
 /// `2026-11-18-contour-footprints` D-10). Rows name analogues (charter §3.3).
-const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 49] = [
+const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 50] = [
     (
         "Command Center",
         [2.75],
@@ -4669,6 +4683,11 @@ const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 49] = [
         [1.125],
         "liberty UnitData:9082 Radius 1.0; Footprint2x2IgnoreCreepContour Shape 1.1181, Footprint:1238; engine 1.125 (sc2-techtree c2c90e9b56)",
     ),
+    (
+        "Creep Tumor",
+        [1.0],
+        "liberty UnitData:8521 Radius 1; Footprint:1106 Shape 0.7072; engine rule max(1, 0.75) = 1",
+    ),
 ];
 
 #[test]
@@ -4680,7 +4699,7 @@ fn b135_structure_radii_follow_starcraft() -> TestResult {
 
 /// B-135: each analogue's `[Radius, Shape.Radius, E]` (liberty `UnitData` `Radius`, its
 /// footprint's `FootprintData.xml` `<Shape><Radius>`, the live engine radius of sc2-techtree).
-const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 49] = [
+const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 50] = [
     (
         "Command Center",
         [2.5, 2.6926, 2.75],
@@ -4926,6 +4945,11 @@ const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 49] = [
         [1.0, 1.1181, 1.125],
         "liberty UnitData:9082, Footprint:1238; sc2-techtree c2c90e9b56",
     ),
+    (
+        "Creep Tumor",
+        [1.0, 0.7072, 1.0],
+        "liberty UnitData:8521, Footprint:1106; the engine rule (sc2-techtree not consulted, verify)",
+    ),
 ];
 
 /// The engine rule pins the data (plan `2026-11-18-structure-radius` §2.2, plan
@@ -4981,7 +5005,7 @@ fn structure_radii_follow_the_engine_rule() -> TestResult {
 /// `UnitData` and its `Shape` `Offsets` in `FootprintData.xml` at `5444e12f13` (plan
 /// `2026-11-18-contour-footprints` §2.3). The Greater Spire's footprint inherits its 2×2 cells from
 /// `Footprint2x2` (Footprint:1226). Rows name analogues (charter §3.3).
-const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 49] = [
+const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 50] = [
     (
         "Command Center",
         [5.0, 5.0, 2.5, 2.5, 1.5],
@@ -5227,6 +5251,11 @@ const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 49] = [
         [2.0, 2.0, 1.0, 1.0, 0.5],
         "liberty UnitData:9084 Footprint2x2IgnoreCreepContour; Footprint:1239 Offsets",
     ),
+    (
+        "Creep Tumor",
+        [1.0, 1.0, 0.5, 0.5, 0.0],
+        "liberty UnitData:8550 Footprint CreepTumor (parent Footprint1x1); Footprint:1128 Offsets",
+    ),
 ];
 
 #[test]
@@ -5310,8 +5339,9 @@ const SC2_PLACEMENT_EXCLUDES: [(&str, sim_types::PlacementFlag, &str); 9] = [
 /// The structures whose 5.0.14 placement footprint requires `Creep` (plan `2026-12-02-creep`
 /// §2.1 S7, D-6): `Footprint3x3Creep` (liberty Footprint:2146-2150), `Footprint2x2Creep` and
 /// `Footprint2x2Creep2` (Footprint:1199-1216), carried by the 13 rows of S8 (liberty `UnitData`
-/// 8918, 8476, 8655, 8788, 11797, 9998, 8981, 667, 9044, 9115, 2068, 9934, 9247).
-const SC2_CREEP_REQUIRED: [&str; 13] = [
+/// 8918, 8476, 8655, 8788, 11797, 9998, 8981, 667, 9044, 9115, 2068, 9934, 9247), and the
+/// Creep Tumor's `CreepTumor` and `CreepTumorQueen` (Footprint:1111-1155; plan D-10).
+const SC2_CREEP_REQUIRED: [&str; 14] = [
     "Spawning Pool",
     "Evolution Chamber",
     "Spine Crawler",
@@ -5325,6 +5355,7 @@ const SC2_CREEP_REQUIRED: [&str; 13] = [
     "Infestation Pit",
     "Nydus Network",
     "Ultralisk Cavern",
+    "Creep Tumor",
 ];
 
 /// The structures whose 5.0.14 placement footprint clears the default `Creep` refusal without
@@ -5382,7 +5413,7 @@ fn the_shipped_flag_sets() {
         assert_eq!(archetype.placement_excludes, expected_excludes, "{name}");
         assert_eq!(archetype.placement_requires, expected_requires, "{name}");
     }
-    assert_eq!(structures, 49, "every structure row is checked");
+    assert_eq!(structures, 50, "every structure row is checked");
     assert_eq!(flagged.len(), SC2_PLACEMENT_EXCLUDES.len(), "{flagged:?}");
 }
 

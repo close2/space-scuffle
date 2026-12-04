@@ -81,6 +81,7 @@ impl Fixture {
             single_caster: true,
             target_filter: None,
             origin: None,
+            usage: sim_types::AbilityUsage::default(),
         }];
         Ok(())
     }
@@ -488,6 +489,7 @@ fn widened_blink_and_flee_queries_preserve_exact_admission_and_payments() -> Tes
         single_caster: true,
         target_filter: None,
         origin: None,
+        usage: sim_types::AbilityUsage::default(),
     }];
     let id = f.spawn(f.air, point(2, 2))?;
     f.world.entities.get_mut(&id).ok_or("actor")?.energy = SimScalar::from_num(10);
@@ -680,6 +682,7 @@ fn queued_blink_commits_pre_cast_origin_with_exact_destination_and_payment() -> 
         single_caster: true,
         target_filter: None,
         origin: None,
+        usage: sim_types::AbilityUsage::default(),
     }];
     let origin = point(8, 8);
     let destination = point(18, 8);
