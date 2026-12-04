@@ -287,6 +287,7 @@ impl SimWorld {
             || entity.is_hidden()
             || entity.channeling_remaining_ticks > 0
             || entity.is_action_locked()
+            || entity.is_morphing()
         {
             return Ok(None);
         }

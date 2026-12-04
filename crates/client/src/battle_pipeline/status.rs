@@ -13,7 +13,7 @@ use sim_core::{
     economy::{GameCommandError, GameCommandReceipt, TaskEventKind},
     hangar::HangarRejection,
     movement::{DisplacementAdmissionError, MovementAdmissionError},
-    production::{construction::BuildRejection, ProductionAdmissionError},
+    production::{construction::BuildRejection, MorphAdmissionError, ProductionAdmissionError},
     transport::TransportAdmissionError,
 };
 use sim_map::PlacementFailureReason;
@@ -197,6 +197,7 @@ pub fn write_build_rejection(output: &mut String, rejection: &BuildRejection) {
     let reason = match rejection {
         BuildRejection::UnknownStructure(_) => "this structure is unavailable",
         BuildRejection::NotAStructure(_) => "this is not a structure",
+        BuildRejection::MorphOnly(_) => "this structure is made only by morphing another",
         BuildRejection::MissingPrerequisite(_) => "a required structure is missing",
         BuildRejection::Minerals {
             required,
@@ -291,8 +292,29 @@ const fn creep_generation_reason(rejection: CreepGenerationRejection) -> &'stati
     }
 }
 
-/// Appends why the simulation refused an economy, construction, transport, hangar or creep
-/// generation command.
+/// Why the simulation refused a morph or a morph cancel (plan
+/// `2026-12-02-morphs-larva-warpin-power` D-5, D-6), in the feed's style. The feed names no
+/// unit or structure.
+const fn morph_reason(rejection: MorphAdmissionError) -> &'static str {
+    match rejection {
+        MorphAdmissionError::UnknownTarget(_) => "the requested morph is unavailable",
+        MorphAdmissionError::NoEligibleSource => {
+            "no selected unit or structure can morph into that"
+        }
+        MorphAdmissionError::AlreadyMorphing(_) => "the selection is already morphing",
+        MorphAdmissionError::CarriesPassengers(_) => "unload the passengers before morphing",
+        MorphAdmissionError::InMode(_) => "leave the current mode before morphing",
+        MorphAdmissionError::ActionLocked(_) => "the selection cannot act right now",
+        MorphAdmissionError::MissingPrerequisite(_) => "a required structure is missing",
+        MorphAdmissionError::Minerals { .. } => "not enough minerals",
+        MorphAdmissionError::Gas { .. } => "not enough gas",
+        MorphAdmissionError::Supply { .. } => "not enough supply",
+        MorphAdmissionError::NothingToCancel => "nothing selected is morphing",
+    }
+}
+
+/// Appends why the simulation refused an economy, construction, transport, hangar, creep
+/// generation or morph command.
 pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
     let reason = match error {
         GameCommandError::MatchOver => "the match is over",
@@ -341,6 +363,8 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::Transport(error) => transport_reason(error),
         GameCommandError::Hangar(rejection) => hangar_reason(*rejection),
         GameCommandError::CreepGeneration(rejection) => creep_generation_reason(*rejection),
+        GameCommandError::Morph(rejection) => morph_reason(*rejection),
+        GameCommandError::MorphingRecipient(_) => "a selected unit is morphing",
         GameCommandError::Production(error) => {
             write_production_reason(output, error);
             return;
