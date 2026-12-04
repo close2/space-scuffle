@@ -447,7 +447,12 @@ impl SimWorld {
                     supply: 0,
                 });
             }
-            for structure in self.catalog.archetypes().filter(|s| arch.can_raise(s)) {
+            // A morph-only row is never raised (plan `2026-12-02-morphs-larva-warpin-power` D-3).
+            for structure in self
+                .catalog
+                .archetypes()
+                .filter(|s| arch.can_raise(s) && !s.morph_only)
+            {
                 options.push(CommandOptionView {
                     subject: CommandSubject::Raise(structure.unit_type_id),
                     lock: self.prerequisite_lock(&structure.requires_structures, completed_types),

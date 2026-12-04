@@ -520,6 +520,9 @@ fn a_foundation_can_be_destroyed_for_no_refund_and_does_not_fight() -> TestResul
             matches!(a.shape, ShapeKind::BuildingDome { .. })
                 && a.ground_weapon.is_some()
                 && a.requires_structures.is_empty()
+                // A morph-only row is never raised (plan `2026-12-02-morphs-larva-warpin-power`
+                // D-3): the Planetary Fortress analogue is armed but reached only by morph.
+                && !a.morph_only
                 && Some(a.faction) == world_faction(&world)
         })
         .map(|a| a.unit_type_id);
