@@ -78,7 +78,7 @@ const STRUCTURES: [Reference; 3] = [
         increment: [150, 100, 0],
         cocoon: None,
         mobile: false,
-        lines: "UpgradeToLair liberty AbilData:2293-2316 (HaveSpawningPool); UnitData:9062-9063",
+        lines: "UpgradeToLair liberty AbilData:2293-2316 (HaveSpawningPool); voidmulti UnitData:650, :936",
     },
     Reference {
         source: "Lair",
@@ -89,7 +89,7 @@ const STRUCTURES: [Reference; 3] = [
         increment: [200, 150, 0],
         cocoon: None,
         mobile: false,
-        lines: "UpgradeToHive liberty AbilData:2319-2342 (HaveInfestationPit); UnitData:9131-9132",
+        lines: "UpgradeToHive liberty AbilData:2319-2342 (HaveInfestationPit); voidmulti UnitData:936, :697",
     },
     Reference {
         source: "Spire",
@@ -100,7 +100,7 @@ const STRUCTURES: [Reference; 3] = [
         increment: [100, 150, 0],
         cocoon: None,
         mobile: false,
-        lines: "UpgradeToGreaterSpire liberty AbilData:2345-2370 (HaveHive); UnitData:7231-7232",
+        lines: "UpgradeToGreaterSpire liberty AbilData:2345-2370 (HaveHive); UnitData:9062-9063, :9131-9132",
     },
 ];
 
@@ -115,7 +115,7 @@ const UNITS: [Reference; 3] = [
         cocoon: Some("Ravager Cocoon"),
         mobile: false,
         lines: "MorphToRavager void AbilData:216-240 (HaveBanelingNest2, the Roach's own \
-                requirement), voidmulti :732-746; UnitData:1002-1003",
+                requirement), voidmulti :732-746; liberty UnitData:7231-7232, :1002-1003",
     },
     Reference {
         source: "Hydralisk",
@@ -127,7 +127,7 @@ const UNITS: [Reference; 3] = [
         cocoon: Some("Lurker Egg"),
         mobile: false,
         lines: "MorphToLurker void AbilData:245-269 (HaveLurkerDen), voidmulti :712-726; \
-                UnitData:719-722",
+                liberty UnitData:7719-7720, :721-722",
     },
     Reference {
         source: "Corruptor",
@@ -477,7 +477,11 @@ fn each_unit_morph_runs_through_its_cocoon() -> TestResult {
         f.idle(reference.whole_ticks - 2)?;
         assert_eq!(f.kind(unit), cocoon, "{name}: still a cocoon");
         f.idle(1)?;
-        assert_eq!(f.kind(unit), target, "{name}: the same entity is the target");
+        assert_eq!(
+            f.kind(unit),
+            target,
+            "{name}: the same entity is the target"
+        );
         let entity = &f.world.entities[&unit];
         assert_eq!(entity.hp, entity.max_hp, "{name}: healed at the end");
         assert_eq!(f.bank()[2], before[2] + supply, "{name}: the supply stays");
@@ -511,7 +515,11 @@ fn each_structure_morph_runs_as_a_queue_job() -> TestResult {
         f.idle(reference.whole_ticks - 2)?;
         assert_eq!(f.kind(source), source_type, "{name}: still the source");
         f.idle(1)?;
-        assert_eq!(f.kind(source), target, "{name}: the same entity is the target");
+        assert_eq!(
+            f.kind(source),
+            target,
+            "{name}: the same entity is the target"
+        );
         assert!(f.world.entities[&source].production_queue.is_empty());
     }
     Ok(())
@@ -530,17 +538,23 @@ fn only_the_brood_lord_cocoon_walks() -> TestResult {
         f.order(unit, UnitOrder::Morph { into: target })?
             .map_err(|error| format!("{error}"))?;
         let start = f.world.entities[&unit].position;
-        let outcome = f.order(
-            unit,
-            UnitOrder::Move {
+        // A move is no game command: only its refusal is reported as an outcome.
+        let outcome = f.step(vec![PlayerCommand {
+            player_id: ME,
+            entities: vec![unit],
+            order: UnitOrder::Move {
                 target: point(32.0, 60.0),
             },
-        )?;
+            queue: false,
+        }])?;
         f.idle(40)?;
         let moved = f.world.entities[&unit].position != start;
         assert_eq!(moved, reference.mobile, "{}", reference.target);
         if !reference.mobile {
-            assert_eq!(outcome, Err(GameCommandError::MorphingRecipient(unit)));
+            assert_eq!(
+                outcome,
+                Some(Err(GameCommandError::MorphingRecipient(unit)))
+            );
         }
     }
     Ok(())
@@ -596,7 +610,9 @@ fn a_hive_meets_a_lair_requirement() -> TestResult {
                 && f.world
                     .catalog
                     .get_by_slug(&upgrade.researched_at)
-                    .is_some_and(|lab| !lab.morph_only && lab.researches_upgrades.contains(&upgrade.slug))
+                    .is_some_and(|lab| {
+                        !lab.morph_only && lab.researches_upgrades.contains(&upgrade.slug)
+                    })
         })
         .ok_or("a first-level upgrade requiring only the Lair analogue")?;
     let (upgrade_id, lab_slug) = (upgrade.upgrade_id, upgrade.researched_at.clone());
@@ -606,9 +622,7 @@ fn a_hive_meets_a_lair_requirement() -> TestResult {
         .get_by_slug(&lab_slug)
         .ok_or("the upgrade's lab")?
         .unit_type_id;
-    let lab = f
-        .world
-        .spawn_structure(lab_type, ME, 40, 40)?;
+    let lab = f.world.spawn_structure(lab_type, ME, 40, 40)?;
     f.idle(1)?;
     let lair = f.id("Lair")?;
     assert_eq!(

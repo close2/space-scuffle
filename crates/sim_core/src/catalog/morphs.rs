@@ -87,6 +87,44 @@ impl UnitCatalog {
         })
     }
 
+    /// Whether an owned, completed structure of type `owned` meets a requirement for a structure
+    /// of type `required` (5.0.14 `TechAliasArray`: the Lair and the Hive alias the Hatchery, the
+    /// Hive the Lair, the Greater Spire the Spire, the Orbital Command and the Planetary Fortress
+    /// the Command Center, the Warp Gate the Gateway; `liberty` UnitData:8275–8276, :8355–8356,
+    /// :9068, :10448, :10503, :4454).
+    ///
+    /// Derived from the morphs rather than authored: `owned` meets the requirement when it is
+    /// `required` itself or a type that `required` reaches by forward morphs (every morph but a
+    /// declared reverse, [`MorphSpec::back_morph`]). So a structure that morphs keeps unlocking
+    /// what it unlocked, and a reverse morph (the Warp Gate back to the Gateway) adds no alias
+    /// the other way. Every 5.0.14 tech alias of a morphable structure has this form.
+    #[must_use]
+    pub fn meets_requirement(&self, owned: UnitTypeId, required: UnitTypeId) -> bool {
+        // Forward morphs are acyclic on a validated catalog; the depth bound (a chain cannot be
+        // longer than the catalog) keeps a catalog mutated after validation from recursing
+        // without end.
+        self.reaches_by_forward_morphs(required, owned, self.archetypes.len())
+    }
+
+    /// Whether `from` is `to` or reaches it by forward morphs within `depth` steps.
+    fn reaches_by_forward_morphs(&self, from: UnitTypeId, to: UnitTypeId, depth: usize) -> bool {
+        if from == to {
+            return true;
+        }
+        let Some(depth) = depth.checked_sub(1) else {
+            return false;
+        };
+        self.get(from).is_ok_and(|source| {
+            source
+                .capabilities
+                .morphs
+                .iter()
+                .filter(|spec| !spec.back_morph)
+                .filter_map(|spec| self.get_by_slug(&spec.into))
+                .any(|target| self.reaches_by_forward_morphs(target.unit_type_id, to, depth))
+        })
+    }
+
     /// Checks every authored morph against the complete catalog (see the module docs).
     ///
     /// # Errors
@@ -511,6 +549,91 @@ mod tests {
                     .any(|spec| spec.into == target.slug)),
                 "{} is reached by a morph",
                 target.slug
+            );
+        }
+        Ok(())
+    }
+
+    /// 5.0.14 `TechAliasArray`: a structure meets the requirements of every type that reaches it
+    /// by forward morphs, transitively, and of itself; never the other way, and never through a
+    /// declared reverse.
+    #[test]
+    fn a_morph_target_meets_its_sources_requirements() -> TestResult {
+        let mut catalog = without_morphs()?;
+        let cast = cast(&catalog)?;
+        let [first, second] = cast.same_shape;
+        let shape = catalog.get(first)?.shape;
+        let third = catalog
+            .archetypes()
+            .find(|a| a.shape == shape && a.unit_type_id != first && a.unit_type_id != second)
+            .ok_or("a third structure of the shape")?
+            .unit_type_id;
+        let mut forward = spec_into(&catalog, second)?;
+        forward.queue = true;
+        author(&mut catalog, first, forward)?;
+        let mut onward = spec_into(&catalog, third)?;
+        onward.queue = true;
+        author(&mut catalog, second, onward)?;
+        catalog.validate_morphs()?;
+        for (owned, required, meets) in [
+            (first, first, true),
+            (second, first, true),
+            (third, first, true),
+            (third, second, true),
+            (first, second, false),
+            (second, third, false),
+            (cast.other_shape, first, false),
+        ] {
+            assert_eq!(
+                catalog.meets_requirement(owned, required),
+                meets,
+                "{owned:?} meets {required:?}"
+            );
+        }
+        // A declared reverse from the third back to the second aliases nothing (`author` raises
+        // the second's totals to the third's, so both increments stay nonnegative).
+        let mut back = spec_into(&catalog, second)?;
+        back.queue = true;
+        back.back_morph = true;
+        author(&mut catalog, third, back)?;
+        catalog.validate_morphs()?;
+        assert!(!catalog.meets_requirement(second, third));
+        assert!(catalog.meets_requirement(third, second));
+        Ok(())
+    }
+
+    /// The shipped aliases: the Lair and Hive analogues meet the Hatchery analogue's
+    /// requirement, the Hive the Lair's, the Greater Spire the Spire's, and the Orbital and
+    /// Planetary Fortress analogues the Command Center's; found by analogue, never by slug.
+    #[test]
+    fn the_shipped_morph_targets_meet_their_sources_requirements() -> TestResult {
+        let catalog = shipped()?;
+        let id = |name: &str| -> Result<UnitTypeId, Box<dyn std::error::Error>> {
+            Ok(catalog
+                .archetypes()
+                .find(|a| {
+                    a.sc2_analogue()
+                        .and_then(|analogue| analogue.split(" (").next())
+                        == Some(name)
+                })
+                .ok_or_else(|| format!("the {name} analogue"))?
+                .unit_type_id)
+        };
+        for (owned, required) in [
+            ("Lair", "Hatchery"),
+            ("Hive", "Hatchery"),
+            ("Hive", "Lair"),
+            ("Greater Spire", "Spire"),
+            ("Orbital Command", "Command Center"),
+            ("Planetary Fortress", "Command Center"),
+        ] {
+            assert!(
+                catalog.meets_requirement(id(owned)?, id(required)?),
+                "{owned} meets {required}"
+            );
+            assert!(
+                !catalog.meets_requirement(id(required)?, id(owned)?),
+                "{required} does not meet {owned}"
             );
         }
         Ok(())
