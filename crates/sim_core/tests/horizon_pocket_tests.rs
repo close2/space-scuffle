@@ -50,7 +50,7 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
 /// hashed; behaviour unchanged (the latent form at schema 73 reproduces `2_023_076_820_431_114_303`).
-const SOLVER_CHECKSUM: u64 = 16_205_642_449_690_220_902;
+const SOLVER_CHECKSUM: u64 = 14_677_494_252_319_048_958;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

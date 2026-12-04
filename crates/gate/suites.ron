@@ -405,6 +405,19 @@ SuiteCatalog(
             targets: ["client/order_path_gpu_tests"],
         ),
         (
+            // The morph model (plan 2026-12-02-morphs-larva-warpin-power WP1): the spec, the catalog
+            // checks and the admission, countdown and cancel. Its integration tests run on a test
+            // catalog and a copied one, and the client's feed has a sentence for every refusal
+            // (`battle_pipeline/status.rs`, tested in the client's unit tests).
+            name: "morph model",
+            paths: [
+                "crates/sim_types/src/morph.rs",
+                "crates/sim_core/src/catalog/morphs.rs",
+                "crates/sim_core/src/production/morph.rs",
+            ],
+            targets: ["sim_core/morph_tests", "sim_core/runtime_catalog_tests", "client/lib"],
+        ),
+        (
             name: "live sync",
             paths: ["crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,minimap/**}"],
             targets: [

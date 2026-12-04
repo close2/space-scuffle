@@ -62,6 +62,9 @@ impl SimWorld {
     /// normal `step_into` establishes this precondition once for its phase sequence.
     pub fn update_production_and_buffs(&mut self) {
         self.advance_production();
+        // Unit morphs count down inside production, in `EntityId` order (plan
+        // `2026-12-02-morphs-larva-warpin-power` §5).
+        self.advance_morphs();
         let catalog = &self.catalog;
 
         // PERFORMANCE RATIONALE:

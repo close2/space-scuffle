@@ -328,6 +328,8 @@ pub enum QueuedItem {
     Unit(UnitTypeId),
     /// The upgrade with this catalog ID.
     Research(u32),
+    /// The structure's morph into this type (plan `2026-12-02-morphs-larva-warpin-power` D-6).
+    Morph(UnitTypeId),
 }
 
 /// One of the viewer's carriers.

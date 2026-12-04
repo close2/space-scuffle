@@ -937,6 +937,12 @@ fn capable(
         // The creep generation switch goes to every selected unit that has one (plan
         // `2026-12-02-creep` WP6); whether it may be turned on is the simulation's typed answer.
         UnitOrder::SetCreepGeneration { .. } => archetype.capabilities.creep_generation.is_some(),
+        // A morph goes to every selected unit or structure with a morph into the target, of
+        // which the simulation morphs one (plan `2026-12-02-morphs-larva-warpin-power` D-5,
+        // Amendment 1); a cancel to every one that can morph. Whether one is free, and whether a
+        // cancel finds a morph, is the simulation's typed answer.
+        UnitOrder::Morph { into } => world.catalog.morph_spec(archetype, *into).is_some(),
+        UnitOrder::CancelMorph => entity.is_morphing() || !archetype.capabilities.morphs.is_empty(),
         // The simulation's rule (plan `2026-11-23-production-queue` D-3): a completed structure
         // that trains units has a rally; completion is `can_receive_order`'s check.
         // A structure that trains units has a rally (plan `2026-11-23-production-queue` D-3); a
@@ -1066,6 +1072,8 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::HangarCancelLast
         | UnitOrder::SetHangarAutoBuild { .. }
         | UnitOrder::SetCreepGeneration { .. }
+        | UnitOrder::Morph { .. }
+        | UnitOrder::CancelMorph
         | UnitOrder::LoadUnit { .. } => return Ok(None),
     };
     let entity = entity.ok_or(SubmissionError::InvalidTarget(aimed_at))?;

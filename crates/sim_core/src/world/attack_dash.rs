@@ -95,6 +95,7 @@ impl SimWorld {
             || entity.is_hidden()
             || entity.channeling_remaining_ticks > 0
             || entity.is_action_locked()
+            || entity.is_morphing()
             || entity.attack_dash_cooldown > 0
             || entity.is_on_hold()
         {

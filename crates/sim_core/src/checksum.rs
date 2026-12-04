@@ -219,7 +219,12 @@ use std::collections::BTreeMap;
 /// number is provisional, the next free at merge (73 is the creep plan's WP6, on `main`).
 /// Schema 75 adds each entity's spent charges, `Entity::ability_uses` (four `u8`), after
 /// `generating_creep` (plan `2026-12-02-creep` WP-T, D-10: the Creep Tumor's one spawn).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 75;
+/// Schema 76 adds each entity's unit morph, `Entity::morph` (an option tag, then the source and
+/// target types, the exact remaining and total ticks, the minerals and gas paid and the supply
+/// increment), after `ability_uses`; the `ProductionItem` tag 2, `Morph`, and its target; and the
+/// `UnitOrder` tags 25, `Morph`, with its target, and 26, `CancelMorph` (plan
+/// `2026-12-02-morphs-larva-warpin-power` WP1).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 76;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

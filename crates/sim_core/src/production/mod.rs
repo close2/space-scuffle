@@ -13,6 +13,7 @@
 pub mod construction;
 mod exits;
 mod lifecycle;
+mod morph;
 mod placed;
 mod rally;
 mod rally_slots;
@@ -26,6 +27,8 @@ use sim_types::{
 };
 use thiserror::Error;
 
+pub use morph::{MorphAdmissionError, MorphProgress};
+
 /// Standard effective supply limit; provider totals retain values above this cap.
 pub const STANDARD_SUPPLY_CAP: u32 = 200;
 
@@ -36,6 +39,23 @@ pub enum ProductionItem {
     Unit(UnitTypeId),
     /// This catalog upgrade, applied to the owner.
     Research(UpgradeId),
+    /// The producing structure itself becomes this archetype (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-6): admitted only at the back of the queue,
+    /// with nothing admitted behind it.
+    Morph(UnitTypeId),
+}
+
+/// A job a cancel removed from a queue, and what the cancel returned: all of the payment, except
+/// a running morph's, of which its spec's share (plan `2026-12-02-morphs-larva-warpin-power`
+/// D-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CancelledJob {
+    /// The removed job.
+    pub job: ProductionJob,
+    /// Minerals returned.
+    pub refund_minerals: u32,
+    /// Gas returned.
+    pub refund_gas: u32,
 }
 
 /// Accepted FIFO job with a lossless 25 Hz countdown.
@@ -327,6 +347,15 @@ impl SimWorld {
                         operation: "queued supply total",
                     })?;
             }
+            // A unit morph's supply increment, held until the morph ends (plan
+            // `2026-12-02-morphs-larva-warpin-power` D-7).
+            if let Some(morph) = &entity.morph {
+                used[index] = used[index]
+                    .checked_add(u64::from(morph.supply_delta))
+                    .ok_or(ProductionInvariant::Arithmetic {
+                        operation: "morph supply total",
+                    })?;
+            }
         }
         for (slot, resources) in self.player_resources.enumerate() {
             if used[slot] != u64::from(resources.supply_used)
@@ -588,7 +617,16 @@ impl SimWorld {
                 }
             })?;
             let permitted = permits(source)?;
-            if chosen.is_none() && entity.is_completed && permitted {
+            // A queue whose last job is a morph admits nothing behind it (plan
+            // `2026-12-02-morphs-larva-warpin-power` D-6).
+            let open = !matches!(
+                entity.production_queue.back(),
+                Some(ProductionJob {
+                    item: ProductionItem::Morph(_),
+                    ..
+                })
+            );
+            if chosen.is_none() && entity.is_completed && permitted && open {
                 chosen = Some(*id);
             }
         }

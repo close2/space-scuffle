@@ -191,6 +191,7 @@ impl SimWorld {
                     item: match job.item {
                         ProductionItem::Unit(unit_type) => QueuedItem::Unit(unit_type),
                         ProductionItem::Research(upgrade) => QueuedItem::Research(upgrade),
+                        ProductionItem::Morph(target) => QueuedItem::Morph(target),
                     },
                     remaining_ticks: job.remaining_ticks,
                     total_ticks: job.total_ticks,
@@ -545,6 +546,7 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
         // Site checks raise none of these except the identity pair, which is the caller's error.
         BuildRejection::UnknownStructure(_)
         | BuildRejection::NotAStructure(_)
+        | BuildRejection::MorphOnly(_)
         | BuildRejection::MissingPrerequisite(_)
         | BuildRejection::Minerals { .. }
         | BuildRejection::Gas { .. }

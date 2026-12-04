@@ -415,8 +415,11 @@ impl SimWorld {
     }
 }
 
+/// Whether `entity` is busy and cannot board: it has production jobs, is changing stance or
+/// casting, or is morphing (plan `2026-12-02-morphs-larva-warpin-power` D-5).
 fn passenger_busy(entity: &Entity) -> bool {
-    !entity.production_queue.is_empty()
+    entity.is_morphing()
+        || !entity.production_queue.is_empty()
         || entity.channeling_remaining_ticks != 0
         || entity.pending_ability.is_some()
 }

@@ -632,8 +632,12 @@
 // charges (`Entity::ability_uses`) are hashed. With the field unhashed at schema 74 every checkpoint
 // reproduced as recorded for B-250 on native debug and release and wasm32-wasip1 debug and release.
 // Behaviour: none in these worlds (no Swarm unit or structure).
+// Re-recorded for plan 2026-12-02-morphs-larva-warpin-power WP1 (checksum schema 75 -> 76): each entity's unit
+// morph (`Entity::morph`, an option tag) is encoded after its spent charges, so every checkpoint changed. No behaviour
+// did: with the schema left at 75 and the morph unhashed, both fixtures reproduce as recorded for plan 2026-12-02-creep
+// WP-T. Proved on native debug and release and wasm32-wasip1 debug and release.
 (
-    checksum_schema: 75,
+    checksum_schema: 76,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -659,25 +663,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x72ccff4317270712,
-        0x4dc72525a4b5b29b,
-        0xfdae19f2a2fccdd8,
-        0x78a240e294c15777,
-        0xe19cf0cc6acfed26,
-        0xee91168c2c638885,
-        0xfb3750b66ba35a95,
-        0xccb6e754811571cc,
-        0x246e53c148d964f5,
-        0x2be3f5a421272819,
-        0x06fae21edfb7a055,
-        0x15770f0811dfd906,
-        0x0cbf22dc18f435c5,
-        0xd7fe545de4026764,
-        0xecf592448a2da895,
-        0x7ed13f815bd29356,
-        0x9ca01845262394aa,
-        0xc5dac95cc97d29f4,
-        0x179da04c4cf1f259,
-        0x8ba6505a7c650574,
+        0x2b1d00c5baa06c72,
+        0xc84d8722cd3a46c9,
+        0xb375204985c81b4f,
+        0x0d036689f1015466,
+        0x7d9cfdd129555c1e,
+        0x66a35abc9f7de6f3,
+        0xbd7e84c74429e018,
+        0x9aa3a8a18a2fba22,
+        0xb98646ad60611960,
+        0x0e3d3932e6fd9739,
+        0x633d4ee7483d6bf5,
+        0xa536e15a7f2b6b7d,
+        0xf36989e44ec3ca0f,
+        0x09d3a7f8b6b95466,
+        0x66544e1682e3ce8a,
+        0x1f773fc572a3457c,
+        0x7d81ebfeac3297d4,
+        0xd90da99deb203787,
+        0x300c691ce715e25a,
+        0x51ff7fcbbf345b24,
     ],
 )

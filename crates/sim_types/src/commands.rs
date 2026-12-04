@@ -174,6 +174,21 @@ pub enum UnitOrder {
         /// On or off.
         on: bool,
     },
+    /// Morph one selected unit or structure into `into` (`StarCraft` II 5.0.14 `CAbilMorph`,
+    /// `Flags BestUnit`; plan `2026-12-02-morphs-larva-warpin-power` D-5, D-6 and Amendment 1):
+    /// the first selected recipient, in selection order, whose archetype has a
+    /// [`crate::MorphSpec`] into `into` and that is free to morph. A unit morphs in place; a
+    /// structure queues the morph as its last production job. An instant command: it never
+    /// enters an order queue, and Shift is ignored.
+    Morph {
+        /// The target archetype.
+        into: UnitTypeId,
+    },
+    /// Cancel the morph of every selected unit that is morphing and the queued morph of every
+    /// selected structure (plan `2026-12-02-morphs-larva-warpin-power` D-5, D-6), returning the
+    /// spec's `refund_percent` of a running morph's payment and all of a queued one's. An instant
+    /// command.
+    CancelMorph,
 }
 
 impl UnitOrder {
@@ -661,6 +676,11 @@ pub struct ArchetypeCapabilities {
     /// creep does not concern.
     #[serde(default)]
     pub off_creep_damage: Option<crate::creep::OffCreepDamageSpec>,
+    /// The morphs this archetype can make into other archetypes (5.0.14 `CAbilMorph`; plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-1), at most one per target. Empty for every
+    /// archetype that morphs into nothing.
+    #[serde(default)]
+    pub morphs: Vec<crate::morph::MorphSpec>,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):
@@ -901,6 +921,28 @@ mod tests {
         assert_eq!(
             ron::from_str::<UnitOrder>("SetCreepGeneration(on: true)")?,
             UnitOrder::SetCreepGeneration { on: true }
+        );
+        Ok(())
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` WP1: the morph commands read and write as RON
+    /// in a tick bundle, in their authored form.
+    #[test]
+    fn the_morph_commands_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+        for order in [
+            UnitOrder::Morph {
+                into: UnitTypeId(7),
+            },
+            UnitOrder::CancelMorph,
+        ] {
+            let text = ron::to_string(&order)?;
+            assert_eq!(ron::from_str::<UnitOrder>(&text)?, order, "{text}");
+        }
+        assert_eq!(
+            ron::from_str::<UnitOrder>("Morph(into: (7))")?,
+            UnitOrder::Morph {
+                into: UnitTypeId(7)
+            }
         );
         Ok(())
     }

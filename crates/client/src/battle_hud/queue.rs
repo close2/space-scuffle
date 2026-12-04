@@ -183,7 +183,11 @@ pub fn progress(job: &QueuedJobView) -> f32 {
 #[must_use]
 pub fn item_label(model: &HudModel, item: QueuedItem) -> &str {
     match item {
-        QueuedItem::Unit(unit_type) => model.catalog.label(unit_type),
+        // A structure's morph shows the structure it becomes (plan
+        // `2026-12-02-morphs-larva-warpin-power` D-6).
+        QueuedItem::Unit(unit_type) | QueuedItem::Morph(unit_type) => {
+            model.catalog.label(unit_type)
+        }
         QueuedItem::Research(upgrade) => model
             .catalog
             .upgrade(upgrade)
