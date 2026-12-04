@@ -2,8 +2,9 @@
 //!
 //! # Responsibility
 //! Owns [`LabDriver`], the state machine that walks a [`LabProgram`]: it waits until the
-//! stage's textures are loaded and the render world has no pipeline left to compile (the
-//! subject drawn meanwhile so every effect pipeline is specialized), then for each take resets
+//! stage's textures are loaded, the render world has prepared every ground material, and it then
+//! has no pipeline left to compile (the subject drawn meanwhile so every effect pipeline is
+//! specialized), then for each take resets
 //! the effect runtime, poses the battle camera, lays the take's ground, spawns the subject and
 //! steps `Time<Virtual>` in steps of at most the take's step until each shot's exact age, where
 //! it draws one settling frame, then requests a screenshot of the lab's [`CaptureTarget`] (the
@@ -17,8 +18,23 @@
 //! # Invariants
 //! - No step crosses a shot's age; while a capture is pending the step is zero.
 //! - A failed capture, a missing effect or a failed texture ends the app with an error.
+//! - No take starts before the ground can be drawn. A texture counts as loaded in the main world
+//!   frames before its material is prepared in the render world, and the ground's pipelines are
+//!   asked for only once it is; so the render world reports which of the ground materials the
+//!   program's takes lay are not prepared yet ([`LabGroundPending`]), its idle frames
+//!   ([`LabRenderIdle`]) count only frames in which none is pending, after that frame's
+//!   pipelines were queued, and the warm-up waits for both (B-287: a ground albedo loading late
+//!   let the first take capture the empty background without its ground).
+//! - The wait for the ground is bounded: a ground material still not prepared
+//!   [`GROUND_WAIT_FRAMES`] frames after its textures loaded ends the app with an error naming
+//!   it; the lab never captures without its ground.
+//! - An app that uses [`track_render_idle`] without the lab's stage (a GPU test's own battle
+//!   stage) has no [`LabGroundMaterials`]: there is no lab ground to wait for, and its idle
+//!   frames count pipelines alone.
 
-use super::program::{next_step, LabCrowd, LabCrowdMember, LabProgram, LabSubject, LabTake};
+use super::program::{
+    next_step, LabCrowd, LabCrowdMember, LabGround, LabProgram, LabSubject, LabTake,
+};
 use super::scene::{material_of, LabScene};
 use crate::effects::catalog::schema::EventKind;
 use crate::effects::catalog::EffectCatalog;
@@ -27,9 +43,12 @@ use crate::effects::pool::EffectHandle;
 use crate::effects::runtime::{EffectRuntime, SpawnRequest};
 use crate::offscreen::CaptureTarget;
 use bevy::asset::LoadState;
+use bevy::pbr::PreparedMaterial;
 use bevy::prelude::*;
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::view::screenshot::ScreenshotCaptured;
+use bevy::render::Extract;
 use bevy::time::TimeUpdateStrategy;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -37,25 +56,112 @@ use std::time::Duration;
 
 /// Frames the warm-up lasts at least.
 const WARM_FRAMES: u32 = 12;
-/// Consecutive render frames with no pipeline waiting before the first take.
+/// Consecutive render frames with every ground material prepared and no pipeline waiting before
+/// the first take.
 const IDLE_FRAMES: u32 = 8;
 /// Warm-up frames after which a lab that never settles fails.
 const MAX_WARM_FRAMES: u32 = 3000;
+/// Warm-up frames, counted from the frame the stage's textures are loaded, within which the
+/// render world must have prepared every ground material the program lays. Preparing a material
+/// whose textures are uploaded takes a frame or two; a material still pending after this many
+/// is broken, and the lab fails naming it rather than wait or capture without its ground.
+pub const GROUND_WAIT_FRAMES: u32 = 600;
+/// [`LabGroundPending`]'s value before the render world first reports: every ground pending.
+const GROUND_UNREPORTED: u32 = u32::MAX;
 /// Age at which the subject is shown during the warm-up, seconds (most layers are on).
 const WARM_AGE: f32 = 0.25;
 
-/// Consecutive render frames in which no pipeline was waiting to compile, shared with the
-/// render world.
+/// Consecutive render frames in which every ground material was prepared and no pipeline was
+/// waiting to compile, shared with the render world.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct LabRenderIdle(pub Arc<AtomicU32>);
 
-/// Render-world system: counts frames without a waiting pipeline.
+/// Which of the ground materials the program lays the render world has not prepared yet, as a
+/// bit mask over [`LabGround::ALL`] (bit `i` for `LabGround::ALL[i]`), shared between the main
+/// and the render world. It reads [`u32::MAX`] until the render world first reports.
+#[derive(Resource, Debug, Clone)]
+pub struct LabGroundPending(pub Arc<AtomicU32>);
+
+impl Default for LabGroundPending {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU32::new(GROUND_UNREPORTED)))
+    }
+}
+
+/// Render-world list of the ground materials the lab waits for: those of the swatches the
+/// program's takes lay ([`LabTake::ground`]), each with its swatch, extracted from [`LabScene`]
+/// every frame; absent until the stage exists, and never present in an app without the lab's
+/// stage.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct LabGroundMaterials(pub Vec<(LabGround, AssetId<StandardMaterial>)>);
+
+/// Extract system: copies the ground materials the program's takes lay into the render world.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
-pub fn track_render_idle(cache: Res<'_, PipelineCache>, idle: Res<'_, LabRenderIdle>) {
-    if cache.waiting_pipelines().next().is_none() {
+pub fn extract_lab_ground(
+    mut commands: Commands<'_, '_>,
+    scene: Extract<'_, '_, Option<Res<'_, LabScene>>>,
+    program: Extract<'_, '_, Option<Res<'_, LabProgram>>>,
+) {
+    let (Some(scene), Some(program)) = (scene.as_deref(), program.as_deref()) else {
+        return;
+    };
+    let used = LabGround::ALL
+        .into_iter()
+        .filter(|ground| program.takes.iter().any(|take| take.ground == *ground))
+        .map(|ground| (ground, material_of(scene, ground).id()))
+        .collect();
+    commands.insert_resource(LabGroundMaterials(used));
+}
+
+/// The bit of `ground` in [`LabGroundPending`].
+fn ground_bit(ground: LabGround) -> u32 {
+    LabGround::ALL
+        .iter()
+        .position(|candidate| *candidate == ground)
+        .map_or(0, |index| 1 << index)
+}
+
+/// The swatches whose bits are set in a [`LabGroundPending`] mask, for an error message.
+fn pending_grounds(mask: u32) -> String {
+    let names: Vec<&str> = LabGround::ALL
+        .into_iter()
+        .filter(|ground| mask & ground_bit(*ground) != 0)
+        .map(LabGround::label)
+        .collect();
+    names.join(", ")
+}
+
+/// Render-world system, after the frame's pipelines were queued: reports which of the lab's
+/// ground materials are not prepared ([`LabGroundPending`], when the app shares one) and counts
+/// frames in which none is and no pipeline is waiting, restarting the count otherwise. Without
+/// [`LabGroundMaterials`] (no lab stage) only the pipelines count.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn track_render_idle(
+    cache: Res<'_, PipelineCache>,
+    idle: Res<'_, LabRenderIdle>,
+    (ground, pending): (
+        Option<Res<'_, LabGroundMaterials>>,
+        Option<Res<'_, LabGroundPending>>,
+    ),
+    prepared: Res<'_, RenderAssets<PreparedMaterial<StandardMaterial>>>,
+) {
+    let mask = ground.map_or(0, |ground| {
+        ground
+            .0
+            .iter()
+            .filter(|(_, material)| prepared.get(*material).is_none())
+            .fold(0, |mask, (swatch, _)| mask | ground_bit(*swatch))
+    });
+    if let Some(pending) = pending {
+        pending.0.store(mask, Ordering::Release);
+    }
+    if mask == 0 && cache.waiting_pipelines().next().is_none() {
         idle.0.fetch_add(1, Ordering::AcqRel);
     } else {
         idle.0.store(0, Ordering::Release);
@@ -71,6 +177,8 @@ pub enum LabPhase {
     Warming {
         /// Frames so far.
         frames: u32,
+        /// Frames since the stage's textures loaded with a ground material still pending.
+        ground_frames: u32,
     },
     /// Take `0` starts this frame.
     Start(usize),
@@ -146,6 +254,8 @@ pub struct LabWorld<'w, 's> {
     server: Res<'w, AssetServer>,
     /// Render readiness.
     idle: Res<'w, LabRenderIdle>,
+    /// The ground materials the render world has not prepared.
+    ground: Res<'w, LabGroundPending>,
     /// Camera and ground poses and materials.
     transforms: Query<'w, 's, &'static mut Transform>,
     /// The ground's material.
@@ -181,7 +291,10 @@ pub fn drive_lab(
     }
     let result = match driver.phase {
         LabPhase::Loading => load(&mut driver, &program, &mut world),
-        LabPhase::Warming { frames } => warm(&mut driver, frames, &mut world),
+        LabPhase::Warming {
+            frames,
+            ground_frames,
+        } => warm(&mut driver, (frames, ground_frames), &mut world),
         LabPhase::Start(take) => start(&mut driver, &program, take, &mut world),
         LabPhase::Running {
             take,
@@ -222,12 +335,21 @@ fn load(
         -WARM_AGE,
     )?;
     driver.overlay = true;
-    driver.phase = LabPhase::Warming { frames: 0 };
+    driver.phase = LabPhase::Warming {
+        frames: 0,
+        ground_frames: 0,
+    };
     Ok(())
 }
 
-/// Waits for textures and pipelines.
-fn warm(driver: &mut LabDriver, frames: u32, world: &mut LabWorld<'_, '_>) -> Result<(), String> {
+/// Waits for textures, the ground's materials and pipelines; fails when a ground material is
+/// not prepared within [`GROUND_WAIT_FRAMES`] of its textures loading, or the renderer does
+/// not settle within [`MAX_WARM_FRAMES`].
+fn warm(
+    driver: &mut LabDriver,
+    (frames, ground_frames): (u32, u32),
+    world: &mut LabWorld<'_, '_>,
+) -> Result<(), String> {
     driver.overlay = true;
     let Some(scene) = world.scene.as_deref() else {
         return Err("the lab stage disappeared".into());
@@ -241,16 +363,37 @@ fn warm(driver: &mut LabDriver, frames: u32, world: &mut LabWorld<'_, '_>) -> Re
         }
     }
     let idle = world.idle.0.load(Ordering::Acquire);
-    if loaded && frames >= WARM_FRAMES && idle >= IDLE_FRAMES {
+    let pending = world.ground.0.load(Ordering::Acquire);
+    if loaded && pending == 0 && frames >= WARM_FRAMES && idle >= IDLE_FRAMES {
         driver.phase = LabPhase::Start(0);
         return Ok(());
     }
-    if frames >= MAX_WARM_FRAMES {
+    let ground_frames = if loaded && pending != 0 {
+        ground_frames + 1
+    } else {
+        0
+    };
+    if ground_frames > GROUND_WAIT_FRAMES {
+        let grounds = if pending == GROUND_UNREPORTED {
+            "every ground (the render world never reported)".to_owned()
+        } else {
+            pending_grounds(pending)
+        };
         return Err(format!(
-            "the renderer never settled (textures loaded: {loaded}, idle frames: {idle})"
+            "the ground material of {grounds} was not prepared in the render world within \
+             {GROUND_WAIT_FRAMES} frames of its textures loading"
         ));
     }
-    driver.phase = LabPhase::Warming { frames: frames + 1 };
+    if frames >= MAX_WARM_FRAMES {
+        return Err(format!(
+            "the renderer never settled (textures loaded: {loaded}, ground pending: \
+             {pending:#x}, idle frames: {idle})"
+        ));
+    }
+    driver.phase = LabPhase::Warming {
+        frames: frames + 1,
+        ground_frames,
+    };
     Ok(())
 }
 
@@ -595,4 +738,28 @@ fn write_png(image: &image::RgbImage, path: &std::path::Path) -> Result<(), Stri
             image::ExtendedColorType::Rgb8,
         )
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_ground_has_its_own_bit_and_a_mask_names_its_grounds() {
+        let bright = ground_bit(LabGround::Bright);
+        let dark = ground_bit(LabGround::Dark);
+        assert_ne!(bright, dark);
+        assert_eq!(bright & dark, 0);
+        assert_eq!(pending_grounds(bright), "bright");
+        assert_eq!(pending_grounds(dark), "dark");
+        assert_eq!(pending_grounds(bright | dark), "bright, dark");
+        assert_eq!(pending_grounds(0), "");
+    }
+
+    #[test]
+    fn the_pending_mask_starts_with_every_ground_unreported() {
+        let pending = LabGroundPending::default();
+        assert_eq!(pending.0.load(Ordering::Acquire), GROUND_UNREPORTED);
+        assert_eq!(pending_grounds(GROUND_UNREPORTED), "bright, dark");
+    }
 }

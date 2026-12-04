@@ -324,7 +324,8 @@ matte: (
     edge_margin_permille: 50,   // required free border, per mille of frame height (R-3)
     despill_band_px: 3,         // despill acts only this close to α < 1 (D-7)
     pad_px: 4,                  // edge-colour padding into α = 0 (D-7)
-    hole_min_px: 64,            // an enclosed key region smaller than this stays opaque (D-6)
+    key_in_unit_max_blob_px: 64, // largest blob of near-key pixels inside the unit (R-4; was
+                                 // hole_min_px, renamed by Amendment 7, which removed its D-6 role)
     // Atlas or clip stem -> a declared key of its own, or Opaque for media that is not a studio clip
     // (the burrowed dirt clips). Every entry is listed in provenance and in the contact sheet.
     per_clip: {
@@ -376,10 +377,13 @@ The rule that replaces the branch's flood fill:
 - The **background** is the set of pixels with `d < t₁` that are 8-connected to the frame border **through pixels
   with `d < t₁`**. Only key-coloured pixels conduct, so a dark plate or a shadowed joint can never carry background
   into the unit.
-- An enclosed region of key-coloured pixels (not connected to the border) is a real hole the backdrop shows through,
-  such as between legs. It keeps its colour alpha if it holds at least `hole_min_px` pixels **and** its median
-  distance is at most `t₀`, so it is truly backdrop. Otherwise it becomes opaque: a few key-like pixels inside the
-  unit are taken as unit colour. If such opaque-forced pixels exceed R-4's limits, the clip is refused.
+- *(As Amendment 7, A7.3, restates it.)* An enclosed region `C` of key-coloured pixels (not connected to the border)
+  is a real hole the backdrop shows through, such as between legs, if and only if **H-1** at least one of its pixels
+  lies within `t₀` of the measured key, and **H-2** its interior `C°` (the pixels farther than
+  `key_in_unit_clearance_px`, Chebyshev, from every pixel outside `C`) is empty or has a 99th percentile distance
+  (`NOISE_PERCENTILE`) of at most `t₀`. A hole keeps its colour alpha. Otherwise the region becomes opaque: a
+  key-near unit part is taken as unit colour. If such opaque-forced pixels exceed R-4's limits, the clip is refused.
+  No size enters the rule.
 - No morphological opening or closing changes a pixel with `d ≥ t₁`.
 
 ### D-7. Unmixing, despill and edge padding
@@ -417,7 +421,7 @@ and that is listed).
 | R-1 `KeyMismatch` | `|K − declared| > declared_tolerance` | Old dark backdrop; wrong colour |
 | R-2 `BackdropNotUniform` | border p99 `n > uniformity_p99`, or a frame's border median is more than `n` from `K` | Vignette, gradient, floor glow, flicker |
 | R-3 `UnitAtEdge` | any pixel with `d ≥ t₁` within `edge_margin_permille` of the frame edge, in any frame | Unit or effect leaves the frame |
-| R-4 `KeyInUnit` | inside the silhouette (the filled opaque region), pixels with `t₀ < d < separation_min` that are not within 2 px of the background exceed 0.1 % of the silhouette, or form a connected blob of more than `hole_min_px` | Pink parts, magenta spill, a shadow of the key colour |
+| R-4 `KeyInUnit` | inside the silhouette (the filled opaque region), pixels with `t₀ < d < separation_min` that are not within 2 px of the background exceed 0.1 % of the silhouette, or form a connected blob of more than `key_in_unit_max_blob_px` | Pink parts, magenta spill, a shadow of the key colour |
 | R-5 `CoverageOutOfRange` | opaque share of a frame below 0.5 % or above 80 % | Empty frame; backdrop missing |
 
 The four fixed limits (2 px, 0.1 %, 0.5 %, 80 %) are part of the rule's definition and live in `MatteSpec` with the
@@ -469,8 +473,9 @@ marked as synthetic, which use temporary in-memory fixtures (never under `assets
   4-connected to the frame border through other dark pixels. On a `#FF00AA` backdrop every plate pixel is α = 255.
   The same frame through the branch's rule (grow through `d < 0.14` of a dark backdrop) is the documented failure;
   only the v2 assertion is kept.
-- **U-5 holes:** an enclosed backdrop region of `hole_min_px` + 1 pixels is transparent, one of `hole_min_px` − 1 is
-  opaque, and an enclosed near-key region at median distance > `t₀` is opaque.
+- **U-5 holes** *(as Amendment 7, A7.4, restates it)***:** pure-key enclosed regions of 1, 4, 9, 63 and 65 px are
+  holes with α 0 at their core; a flat enclosed region 0.035 from the key with no pixel within `t₀` is forced
+  opaque; the background is unchanged.
 - **U-6 every refusal:** one synthetic case per R-1 to R-5 returns its variant with the measured numbers.
 - **U-7 despill:** a rim pixel tinted toward the key loses the tint, a red pixel 0.2 from the key keeps its colour
   within 1/255, and a pixel 4 px inside the unit is unchanged.
@@ -763,6 +768,7 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
 | K-6 | T-2's reference is itself wrong on smoke or translucent effects | S-7; the reference is shown on the contact sheet next to the matte |
 | K-7 | Bake time grows (Rust scaling, full-frame OKLab) | Measured in WP-M1 and WP-M2; bake time only, no runtime cost |
 | K-8 | The owner's videos arrive piecemeal | `--changed-only` re-bakes; glass waits for the whole roster (S-6) |
+| K-9 | *(Amendment 7.)* A unit part no more than 5 px across whose colour reaches the key within noise somewhere is keyed through, where version 3 kept it opaque, or refused it if large | Prompt rule P-4 and C-4 by eye on the review and `matte-sheet` sheets; the contact sheet before any PNG commit (S-4). The blind spot every keyer has, fixed the same way, by reviewing the shot |
 
 ---
 
@@ -1432,6 +1438,285 @@ media plan's [Amendment 1](2026-12-03-swarm-media.md#amendment-1-orchestrator-20
 - **K-1's mitigation now reads:** R-1 and R-2 refuse loudly; in-house work follows the Swarm plan's Amendment 1
   (one wording try, a fixed pass bar, then Q0174); the owner's clips follow S-3.
 
+## Amendment 7 (orchestrator, 2026-12-04): enclosed key pockets are keyed by evidence, not by size (WP-M7)
+
+The Swarm media experiment's pinned Idle of `nectar_worker` (operation `4109f88c`,
+[evidence](../evidence/veo/2026-12-03-batch-swarm-a-key.md)) has the backdrop this plan asks for: measured key
+`#FE058C`, 0.0455 from `#FF00AA` (R-1 limit 0.08), border p99 0.0077 (R-2 limit 0.035), drift 0.0022. The scratch bake
+still refused it under **R-4 `KeyInUnit`** at frame 0: 169 of 30,644 silhouette pixels, largest blob 66 px (limits
+0.001 and 64). The pixels are small pockets of backdrop enclosed between the ant's thin legs, the thorax and the sac
+([sheet](../evidence/veo/review/nectar_worker_idle_4109f88c_r4_pockets_frame0.jpg)). D-6 forces every enclosed key
+region below `hole_min_px` opaque, and R-4 then refuses the forced pixels, so the matte refuses a clean clip because
+of the subject's pose. The clip is not at fault. D-6's hole clause is: it uses a size where it needs a colour test.
+This amendment replaces that clause with a rule a keyed matte can justify. Nothing here is fitted to this clip: no
+threshold, limit or `per_clip` entry changes (S-2, S-3), and the clip is used only to verify the rule afterwards.
+
+### A7.1 What the hole clause is for, and why its size test is wrong
+
+- **R-4's purpose** (D-9): to refuse a unit whose **own** colours sit near the key (pink parts, magenta spill, a
+  shadow of the key colour). A distance key cannot tell those colours from the backdrop, so they would be keyed
+  through, which compositors call print-through. R-4 catches them in two ways. Silhouette pixels with
+  `t₀ < d < separation_min` are counted directly. Enclosed key-coloured regions that D-6 forces opaque are counted
+  too.
+- **What D-6's `hole_min_px` assumed:** a small enclosed key-coloured region is more likely to be unit than
+  backdrop, so it was kept opaque. Size carries no colour information, though. A 30-pixel pocket of pure backdrop
+  between two legs is as much backdrop as a 3,000-pixel one. When it is kept opaque it becomes a pink speck in the
+  unit, the defect D-6 exists to prevent, and R-4 then correctly refuses the clip. The rule therefore turns every
+  thin-limbed subject (legs, antennae, mandibles, struts, rigging) into a refusal by design. Owner regeneration cannot
+  repair that, because the pockets come from the pose. They measure 140 to 175 pixels in every sampled frame
+  (A7.5).
+- **The median test was the right instinct but the wrong statistic.** "Median distance ≤ `t₀`" asks whether most of
+  the region is backdrop within noise. In a pocket a few pixels wide almost every pixel is an edge mix, because the
+  area filter (D-1) and 4:2:0 chroma (A3.3) blend the backdrop with the legs around it. So the median lands just
+  above `t₀`, at 0.011 to 0.018 here, even though the pocket's core is pure key at 0.002 to 0.009 (A7.5). The median
+  measures how much of the pocket is edge, not whether the pocket is backdrop.
+- **R-1's distance is not the test either.** The brief suggested classing a region as backdrop when it matches the
+  measured key within R-1's distance. `declared_tolerance` (0.08) bounds how far the measured key may lie from the
+  declared one. It is not a pixel classifier. Using it would admit every unit colour up to 0.08 from the key, inside
+  `separation_min` (0.09), and would remove R-4's protection. The pixel classifier is the clip's own noise floor
+  `t₀ = max(n, noise_floor_min)`, as everywhere else in D-4 to D-6.
+
+### A7.2 Survey: what production keyers do with inner holes
+
+- **Keying is per pixel.** Colour-difference keyers (Vlahos's patents, Ultimatte), Keylight and Primatte compute a
+  pixel's matte from its colour against the screen colour. Position and connectivity play no part, so a gap between
+  an actor's arm and body is keyed like any other screen pixel, whatever its size. The "screen matte" in Keylight's
+  terms is exactly that per-pixel matte
+  ([Foundry, Keylight: Mattes](https://learn.foundry.com/nuke/11.3/content/comp_environment/keying_with_keylight/mattes.html)).
+  Smith and Blinn (1996, "Blue Screen Matting", SIGGRAPH) state the underlying model, which D-7 already uses: with a
+  known flat backdrop, a pixel at the backdrop colour is backdrop.
+- **Print-through is fixed by a holdout, not by a size rule.** Where the subject's own colours key through, the
+  compositor supplies an **inside mask** (holdout matte), drawn by hand per shot, that forces those areas opaque
+  ([Foundry, Keylight: Inside and Outside Masks](https://learn.foundry.com/nuke/11.3/content/comp_environment/keying_with_keylight/inside_outside_masks.html):
+  "The Inside Mask is the hold out matte … used to firm up the foreground matte to stop print through"; reference
+  [Keylight node](https://learn.foundry.com/nuke/content/reference_guide/keyer_nodes/keylight.html)). Wright
+  (*Digital Compositing for Film and Video*, Focal Press, keying chapters) and Brinkmann (*The Art and Science of
+  Digital Compositing*, Morgan Kaufmann) describe the same practice: core matte and holdout inside, garbage matte
+  outside, edge matte and despill at the boundary.
+- **Despill acts at edges.** Spill suppression targets the boundary pixels where screen light wraps onto the subject.
+  Our D-7 and Amendments 2 and 3 already do this, and they apply to a hole's rim exactly as to the outer rim.
+- **What this project can and cannot copy.** A hand-drawn holdout is per-clip authored data, which S-2 forbids. The
+  project's substitute for a holdout is a refusal: R-4 sends a clip with print-through back for regeneration. So the
+  hole rule must do what a keyer's screen matte does, keying every enclosed region that is backdrop. R-4 must keep
+  refusing what a compositor would have needed a holdout for.
+- **The project's own witness already agrees.** The independent reference matte (D-11, `matte_reference.rs`) calls
+  every enclosed pixel below one half a hole, "with no hole size". On small pockets the production matte was
+  stricter than its own reference. T-2 to T-6 did not notice because pockets lie within the reference's 2 px
+  erosion and T-6's 8 px distance.
+
+### A7.3 The rule (replaces D-6's third bullet)
+
+Let `C` be an enclosed component: a maximal 8-connected set of pixels with `d < t₁` that does not touch the frame
+border (unchanged from D-6). Let `∂C` be the pixels outside `C`; for an enclosed component these are all unit pixels
+(`d ≥ t₁`). Let the **interior** `C° = { p ∈ C : Chebyshev distance from p to ∂C > key_in_unit_clearance_px }`, the
+part of `C` beyond the edge-mixing band R-4 already uses (2 px).
+
+**`C` is a hole if and only if both hold:**
+
+- **H-1 Backdrop is seen.** `min_{p ∈ C} d(p) ≤ t₀`: at least one pixel of `C` is the backdrop within the clip's
+  noise. Under the compositing model a pixel within `t₀` of the measured key has ramp alpha 0 wherever it lies (D-5).
+  The rule only adds connectivity: such a pixel shows that the region is open to the backdrop.
+- **H-2 No unit texture beyond the mixing band.** If `C°` is not empty, the 99th-percentile distance over `C°` is
+  at most `t₀`. It is the same order statistic as the border noise `n` (`NOISE_PERCENTILE`, rank
+  `⌈99·|C°|/100⌉ − 1`, as `measure::border_figures`). In words: beyond the band where the area filter and chroma mix
+  the region with its neighbours, the region must pass the uniformity test (R-2) that the border band passed. A
+  backdrop pocket does, because edge mixes lie only near `∂C`. A key-near unit part with shading, pattern or texture
+  does not. If `C°` is empty (a pocket no more than about 2·2 + 1 px across), H-2 holds trivially, and H-1 together
+  with R-4 decide.
+
+Otherwise `C` is **forced opaque**, as before, and R-4 counts it exactly as before.
+
+- **No size condition.** `hole_min_px` no longer classifies. It survives only as R-4's blob limit, where it was
+  already used, and is **renamed `key_in_unit_max_blob_px`** with its value unchanged (64) and its comment saying
+  what it bounds. The rename makes data match meaning. It is no threshold change (S-3).
+- **No new constant.** H-1 and H-2 reuse `t₀`, `key_in_unit_clearance_px` and `NOISE_PERCENTILE`. A builder who finds
+  a new number necessary stops (S-19).
+- **Alpha of a hole is unchanged:** every hole pixel keeps its ramp alpha (D-5), and the rim refinement (Amendments
+  2, 3 and 5) treats a hole's rim like the outer rim, with unmixing, despill and padding.
+- **R-4 is unchanged in definition and limits:** the ambiguous pixels are forced-opaque pixels and unit pixels with
+  `t₀ < d < separation_min`, farther than `key_in_unit_clearance_px` from every background or hole pixel. Share
+  0.001, blob 64. Because a backdrop pocket is now a hole, its rim of mixed pixels is cleared from R-4 by the
+  existing 2 px clearance, as the outer rim always was.
+- **D-6's invariants still hold:** a pixel with `d ≥ t₁` is opaque always. Only key-coloured pixels conduct. No
+  morphology runs.
+- **`MATTE_ALGORITHM_VERSION` 3 → 4**, so every `spec_sha256` changes and `rebake --changed-only` re-bakes every
+  keyed state (D-10).
+
+**What R-4 still refuses** (the protection, kept):
+
+| Unit colour inside the silhouette | Class under A7 | Outcome |
+|---|---|---|
+| `t₁ ≤ d < separation_min` (pink part, 0.06 to 0.09) | unit | counted by R-4, as before |
+| `t₀ < d < t₁`, enclosed, no pixel within `t₀` (pink part, magenta spill, key-coloured shadow) | forced opaque (H-1 fails) | counted, as before |
+| enclosed, touches `t₀` somewhere, but textured or shaded beyond 2 px of its edge | forced opaque (H-2 fails) | counted. **This is stricter than before**: such a region of 64 px or more with median ≤ `t₀` used to be cut as a hole |
+| `t₀ < d < t₁`, connected to the border | background, ramp alpha | unchanged (D-6) |
+| enclosed and **the key colour within the clip's noise**, flat beyond 2 px | hole | keyed. Every keyer does the same; no colour test can tell it from backdrop, and the prompt forbids such colours (Swarm P-4, §3.3) |
+
+**Residual risk, recorded (§14):** a unit part no more than 5 px across whose colour reaches the key within noise
+somewhere is now keyed through, where before it was kept opaque, or refused if large. Two measures cover this case:
+P-4 and C-4 by eye on the review and `matte-sheet` sheets, and the contact sheet before any PNG commit (S-4). It is
+the same blind spot every keyer has, and production fixes it the same way, by reviewing the shot.
+
+### A7.4 Tests (red first against version 3)
+
+The new tests are written first, and the commit before the rule change shows them failing on version 3: U-5's
+63-px case, U-13, U-14 (c) (the tightening of A7.3), U-15 (b) and E-6. U-14 (a), (b) and (d) and U-15 (a) pass on
+both versions; they pin what A7 keeps.
+
+- **U-5 restated.** Pure-key enclosed regions of 1, 4, 9, 63 and 65 px are holes with α 0 at their core (the 63-px
+  case was opaque under version 3). A flat enclosed region at 0.035 from the key with no pixel within `t₀` is forced
+  opaque. Background is unchanged.
+- **U-13 (new) the ring fixture (synthetic, in memory).** A frame on the house key with a dark unit body (`#1E3A2A`,
+  far from the key) drawn as rings and leg pairs that enclose key pockets. The frame is drawn at 4× and reduced by
+  D-1's area filter, so every pocket carries real edge mixes. The pockets are discs of 2, 3, 5 and 8 px diameter and
+  a 2 px slit between two legs, all below 64 px. Assert:
+  - every pocket that holds a pixel within `t₀` is `Hole`, with α 0 at that pixel;
+  - every pocket pixel's α equals its ramp alpha;
+  - every pixel with `d ≥ t₁` is 255;
+  - `frame_alpha` returns `Ok`, so R-4 passes;
+  - after `refine`, no stored opaque pixel lies within `t₁` of the key (no pink speck).
+  The same frame keyed by version 3 is refused by R-4. That is the red-first evidence, and only the version 4
+  assertion is kept.
+- **U-14 (new) a unit that really holds key-near colour is still refused.** On the U-13 body, one case per row of the
+  A7.3 table:
+  - (a) an enclosed flat part of 100 px at 0.07: `KeyInUnit` (unit pixels in band);
+  - (b) the same at 0.03 with no pixel within `t₀`: `ForcedOpaque`, `KeyInUnit` with blob > 64;
+  - (c) a textured part, an enclosed 20 × 20 px key region crossed inside by a 1-px grid of lines at 0.03, every
+    line pixel more than 2 px from the dark body: `ForcedOpaque` (H-2), `KeyInUnit`;
+  - (d) a 2-px stripe at 0.03 no pixel of which is within `t₀`: forced opaque, counted by R-4 with the numbers named.
+  Each refusal names its numbers (U-6's form).
+- **U-15 (new) H-2 against the backdrop's own noise.** An enclosed 30 × 30 px key region has an interior `C°` of
+  26 × 26 = 676 px, and the p99 rank is `⌈0.99 · 676⌉ − 1 = 669`. (a) With 6 interior pixels placed just above `t₀`
+  (at `t₀ + 0.005`) and the rest at the key, the region is a hole: rank 669 falls on a key pixel. (b) With 7 such
+  pixels it is forced opaque. The boundary is the definition of the statistic and not a fit, and the test states
+  the arithmetic.
+- **E-6 (new, `matte_v2_tests.rs`) the ring fixture through the bake.** A 1280 × 720, 16-frame lossless 4:2:0 H.264
+  clip on the house key. A dark six-legged body sways in a closed loop, and its leg joints enclose pockets of 10 to
+  60 px at the bake's 512 px. It is baked by `bake-unit-videos`. Assert:
+  - the bake succeeds;
+  - T-2 to T-8 hold (T-7 and T-11 reported, Amendment 5);
+  - no atlas pixel with α = 255 lies within `t₁` of the key;
+  - `matte-sheet` exits zero.
+  Version 3 refuses it with R-4, which is the red first.
+- **T-13 (new) the reference masks are unchanged.** `matte_reference.rs` is not in WP-M7's diff (acceptance below).
+  A test hashes the `ReferenceFrame` class planes (outside, hole, inside, interior) of every frame of WP-M3's
+  synthetic fixture and of the edge fixture. The SHA-256s are taken in the red-first commit, on version 3, and
+  asserted after the change.
+- **Unchanged outputs, asserted.**
+  - WP-M3's synthetic atlas and the edge fixture's bakes are **byte-identical** PNGs to version 3. Their only hole
+    is a pure-key disc of 45 px radius, a hole under both rules. Their records differ only in `spec_sha256`.
+  - T-1: all 23 clips of the eight review hard units are refused by the **same rule** as today under both
+    declarations (R-1; R-2, R-3 or R-4 on their own dark keys). Numbers that move, possibly `brood_mite`'s R-4
+    count, are recorded before and after in the evidence. They are not asserted.
+  - U-3, U-4 and U-6 to U-12, and E-1 to E-5, unchanged.
+
+### A7.5 Feasibility evidence (prototype, not tuned)
+
+`~/scratch/matte-a7-plan/pockets_prototype.py` (pure Python; output in `pockets_prototype.txt` beside it) is a
+reconstruction, not the matte's code:
+- it takes the five sampled native frames of `4109f88c` (`~/scratch/swarm-media/k-exp/f{0,24,48,72,95}.png`);
+- it applies FFmpeg's area scale to 512 × 288;
+- it applies OKLab to the measured key `#FE058C`, with `t₀ = 0.01` (the floor, since `n` = 0.0077) and `t₁ = 0.06`;
+- it applies D-6's classes and R-4 as built.
+
+It reproduces the bake's frame 0 refusal: 170 against 169 ambiguous pixels, the same 66-px blob, and a silhouette of
+30,596 against 30,644.
+
+| Frame | Enclosed pockets (px) | Pocket medians | Pocket minima | `C°` | R-4 v3: count, share, blob | R-4 under A7: count, share, blob |
+|---|---|---|---|---|---|---|
+| 0 | 62, 51, 34, 10 | 0.013–0.018 | 0.002–0.004 | empty | 170, 0.0056, 66 — refused | 0, 0, 0 — passes |
+| 24 | 59, 46, 32, 9 | 0.013–0.017 | 0.002–0.006 | empty | 158, 0.0052, 64 — refused | 0, 0, 0 — passes |
+| 48 | 53, 24, 32, 5, 7 | 0.011–0.028 | 0.002–0.022 | empty | 143, 0.0047, 57 — refused | 9, 0.0003, 9 — passes |
+| 72 | 65, 48, 32, 10 | 0.012–0.018 | 0.002–0.009 | empty | 165, 0.0054, 65 — refused | 0, 0, 0 — passes |
+| 95 | 67, 51, 4, 2, 10, 10 | 0.011–0.038 | 0.002–0.038 | empty | 162, 0.0053, 70 — refused | 22, 0.00072, 22 — passes |
+
+Every pocket that holds the backdrop (minimum ≤ `t₀`) becomes a hole. The slivers with no backdrop pixel (frame 48's
+7 px; frame 95's 4, 2 and 10 px, minima 0.012 to 0.038) stay forced opaque and are counted. Frame 95 passes with
+0.00072 against 0.001. The real bake keeps every frame of the clip at 15 fps, and the canonical decode differs from
+FFmpeg's scaler. **Whether the clip passes is therefore decided only by the free re-bake (A7.7), never by this
+table.** If a frame refuses there, the clip is regenerated (S-16). Nothing is adjusted to pass.
+
+### A7.6 Effect on the shipped atlases
+
+- **No shipped state is keyed.** WP-M3's survey lists all 95 states (92 recorded states of 36 records, and three
+  atlases without a record) as not keyed. The ledger audit verifies **34 of 34** identities. Every committed record
+  is format 1 with no matte. The matte runs on none of them: a production re-bake of a dark-backdrop clip is refused
+  by R-1 before any hole is classed.
+- **So all 34 identities are byte-identical by construction**, and WP-M7 proves it:
+  - `git diff` of `assets/textures/` and `assets/videos/` is empty;
+  - `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl` prints the same report ("34 of 34 verified");
+  - the survey of `t2_to_t8_hold_on_every_keyed_shipped_state_and_every_other_state_is_listed_and_opaque` prints
+    the same 95 lines;
+  - `rebake --changed-only --dry-run` over the shipped textures prints the same reasons before and after. Today it
+    already reports `MatteChanged` for every format-1 record, because those records hold no `Keyed` entry, and A7
+    changes nothing there.
+- The spec hash change (version 4) touches only keyed records, of which there are none on `main`, and the scratch
+  bakes, which are re-made.
+
+### A7.7 The free verification: re-bake `4109f88c`
+
+After WP-M7 is merged to `main` (package gate green), the orchestrator or a verifier, at no cost:
+
+1. Copies the clip (`~/scratch/swarm-media/veo-clips/nectar_worker/idle/4109f88c-8e69-46ad-8240-9fc8aa261c1a.mp4`,
+   SHA-256 `83e74f09…`, checked) to a fresh `~/scratch/swarm-media/k-exp-a7/videos/`.
+2. Runs bar C-1 exactly as A1.5 wrote it: `bake-unit-videos --unit nectar_worker --idle <clip> --output-dir
+   ~/scratch/swarm-media/k-exp-a7/textures --videos-dir ~/scratch/swarm-media/k-exp-a7/videos`. It passes only if
+   there is no refusal R-1 to R-5 in any kept frame.
+3. Runs `matte-sheet --out ~/scratch/swarm-media/k-exp-a7/sheet/`. It must exit zero (T-2 to T-8 on the atlas;
+   T-7 and T-11 reported), and the sheet is judged by eye for C-4: no pink speck in the unit, no hole through the
+   unit, pockets open to the ground colour, rims of the pockets despilled.
+4. Records the following in a section of the experiment's evidence file:
+   - per frame, the R-4 count, share and largest blob;
+   - the holes created;
+   - the T-2 to T-7 figures;
+   - the sheet.
+   C-2, C-3 and H-7 are already measured on the same bytes and are not repeated.
+
+A pass of steps 2 and 3 means the experiment's bar C passes on the same clip. A1.5's bar is unchanged; only the
+matte that applies it is. The Swarm plan's Amendment 2 says what follows.
+
+### A7.8 Work package WP-M7
+
+| WP | Content | Size | Files | Depends on | Acceptance |
+|---|---|---|---|---|---|
+| **WP-M7** | A7.3 in `alpha::classify`, with the interior computed by `grid::reach` from `∂C` within `key_in_unit_clearance_px` and reused scratch buffers; the rename `hole_min_px` → `key_in_unit_max_blob_px` (spec, validation, error field, data, docs); `MATTE_ALGORITHM_VERSION` 4; the module docs of `alpha.rs` and `matte.rs`; A7.4's tests, red first | S to M (about 120 + 450 test lines) | `crates/asset_baker/src/matte/{alpha.rs, spec.rs}`, `matte.rs`, `assets/catalog/media_style.ron`, `tests/matte_v2_tests.rs`, `docs/evidence/2026-11-30-unit-matte-v2.md` | `main` with `veo-exp`'s evidence merged | A7.4 green; red-first commit shows U-5 (63 px), U-13, U-14 (c), U-15 (b) and E-6 failing on version 3; T-13's hashes equal; WP-M3 and edge fixture PNGs byte-identical; T-1's 23 refusal rules unchanged; A7.6's four checks identical; no file under `assets/textures/`, `assets/videos/`, `crates/sim_*` or `matte_reference.rs` in the diff; `cargo gate package` green |
+
+The package is planned at this amendment's level: it is a single-cause algorithm change with its tests, and it moves
+no battle outcome (charter §6). The builder hands back after `cargo gate quick` and A7.4's tests. The verifier runs
+`cargo gate package`. Builds go in `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree>`, and bakes in
+`~/scratch/`.
+
+`PERFORMANCE RATIONALE` for the interior: the reach is computed once per enclosed component, bounded by the
+component's bounding box plus the clearance, in the existing `FrameScratch` buffers, so no frame allocates in steady
+state. The builder writes the block in the code with its `Why:`, `What:` and `Trade-off:` lines if the bounded form
+departs from the plain one.
+
+### A7.9 Stop rules (added to §10)
+
+- **S-15 Unchanged outputs.** If WP-M3's synthetic atlas or the edge fixture's PNG changes by one byte, if T-13's
+  reference hashes change, or if any of A7.6's checks prints differently: stop and report the diff. A7 is not meant
+  to touch them.
+- **S-16 The verification refuses.** If the re-bake of `4109f88c` is refused by any rule in any frame, or
+  `matte-sheet` fails or shows a defect by eye: stop. The clip stays `rejected_in_review`. Its figures go into the
+  evidence, and the row follows the owner's standing preference: the video is regenerated, under Q0174's answer.
+  No further matte change is made for this clip, and no threshold, limit, `per_clip` entry or edit of the clip is
+  allowed (S-2, S-3).
+- **S-17 T-1 moves.** If any of T-1's 23 clips is refused by a different rule than today, or now passes: stop and
+  bring the frame to the orchestrator.
+- **S-18 The protection weakens.** If any case of U-14 passes, or a version-3 test outside A7.4's restated list
+  changes outcome: stop.
+- **S-19 No new number.** If the rule cannot be built with `t₀`, `key_in_unit_clearance_px` and `NOISE_PERCENTILE`
+  alone: stop. A new constant needs its own amendment and a physical measurement (S-3).
+
+### A7.10 Records
+
+- §5 D-6's third bullet reads as A7.3. D-2's `hole_min_px` line reads as the renamed field. D-9's R-4 row gets "blob
+  of more than `key_in_unit_max_blob_px`". §6 U-5 reads as A7.4. §14 gains A7.3's residual risk.
+- Swarm media plan: [Amendment 2](2026-12-03-swarm-media.md#amendment-2-orchestrator-2026-12-04-the-r-4-stop-is-a-matte-defect-spending-resumes-only-after-wp-m7-and-the-free-re-bake)
+  corrects the stop note.
+- Owner question: **Q0174** is filed with the text in the Swarm plan's Amendment 2, which replaces A1.6's draft.
+  It is `Blocking: no`, default (a).
+
 
 ## As built
 
@@ -1774,3 +2059,33 @@ U-8's failing clauses are reported measurements, and nothing else changed:
 Final figures are in the
 [evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m2b-final-full-refinement-on-four-tests-reported-q0158-a-amendment-5).
 No constant, bound, PNG, record or clip changed.
+
+### WP-M7 (Amendment 7), branch `matte-m7` from `matte-a7`
+
+- **Red first** (`cc04ea53`): U-5 restated, U-13, U-14 (a) to (d), U-15, E-6 and T-13 on version 3. U-5, U-13,
+  U-14 (c), U-15 (b) and E-6 failed there as A7.4 says (U-13: R-4, 104 of 836 px, blob 45; E-6: R-4, 179 of 6,966
+  px, blob 52); U-14 (a), (b), (d), U-15 (a) and T-13 passed.
+- **The rule** (`229606aa`): H-1 and H-2 in `alpha::classify` as A7.3 writes them. No size condition and no new
+  constant: `t₀`, `key_in_unit_clearance_px` and `NOISE_PERCENTILE`, whose rank is now `measure::noise_rank`,
+  shared with the border and luma noise. `hole_min_px` is `key_in_unit_max_blob_px` (64) in the spec, its hash,
+  validation, the error docs and `media_style.ron`, where it moved to the D-9 limits. `MATTE_ALGORITHM_VERSION` is 4.
+  A7.10's records are applied to D-2, D-6, D-9, U-5 and §14 (K-9).
+- **Decision: the interior comes from one search per frame, not one per component.** A single `grid::reach` from
+  the unit pixels (`d ≥ t₁`), limited to the clearance, in the existing `FrameScratch` buffers. For a pixel of an
+  enclosed component this equals the distance to the component's complement: the nearest pixel outside `C` is
+  next to a ring of `C` pixels, so it cannot be key-coloured. That is the plain form, cheaper than a bounded search
+  per component, so no `PERFORMANCE RATIONALE` block was needed.
+- **Decision: T-13 hashes frames reduced by the decode's own area scaler** (the library path of the edge fixture),
+  not the frames of an x264 encode, so the asserted hashes depend on this repository's code only. The baked PNGs'
+  byte identity was checked by hand through `MATTE_V2_KEEP_DIR` and is recorded in the evidence.
+- **E-6** also asserts that every reference-hole pixel 2 px or more from the reference's inside is α 0 in the
+  atlas, because T-6 does not look within 8 px of the unit, where the pockets lie (A7.2).
+- **Unchanged outputs:** the WP-M3 and edge fixture PNGs and manifests are byte-identical, and their records differ
+  only in `spec_sha256`. T-13's hashes are equal. T-1's 23 clips keep their rules; only `brood_mite`'s R-4 numbers
+  move. A7.6's four checks print the same. **Note on check 4:** `rebake` has no `--dry-run`, so the reasons were
+  taken per atlas with `--output-dir` in scratch, each run ending at its R-1 refusal; both transcripts are
+  identical. Figures: [evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m7-enclosed-key-pockets-keyed-by-evidence-not-by-size-amendment-7-2026-12-04-branch-matte-m7).
+- **Not done here (after merge, A7.7):** the free re-bake of `4109f88c`.
+- **Checks:** `cargo test -p asset_baker` targets `--lib`, `matte_v2_tests`, `ledger_tests`, `provenance_tests`,
+  `pin_tests`, `mode_media_tests`, `bake_integrity_tests`, `prompt_tests` and the `veo_cli_tests` named in WP-K1
+  green; `cargo clippy -p asset_baker --all-targets` clean; `cargo gate quick` result in the hand-back.
