@@ -698,3 +698,44 @@ power user, so the power phase derives nothing in any of them and no checksum or
 unhashed in any case). The only behaviour that moved is that of Protoss-analogue power users wherever a test or a
 player places them.
 
+### Tests
+
+- `crates/sim_core/tests/power_tests.rs` (12): the shipped rows (S9, S10); the field's edge at exactly 6.5 in four
+  directions and one 1/1024 beyond, and a user's centre at 6 (powered) and 7 (unpowered), then powered by a second
+  Pylon and unpowered again when it dies; higher ground unpowered, lower ground powered; an unpowered production
+  countdown stands for 41 updates, admission is refused `Unpowered`, and under a new Pylon it resumes and the unit
+  arrives after exactly its remaining time; the same for a Forge research; a Pylon dying mid-job pauses it on the next
+  update; an unpowered cannon neither fires nor detects for 100 updates, and does both once powered; construction
+  continues after the Pylon dies and the completed Gateway is unpowered; placement refused at admission and on
+  arrival (the Pylon dies while the builder walks: `BuildAbandoned(Unpowered)`, no foundation); the Nexus, Pylon and
+  Assimilator need no power (raised and training unpowered); fast level 2 within 7 of the Nexus, level 1 beyond, a
+  Nexus foundation under construction enables, a Nexus on higher ground does not; a level-1 enabler is ignored.
+  **Red first:** with the gates disabled (`is_unpowered` false, placement always powered) 8 of the 12 fail; the 4
+  that pass read only data and derived levels.
+- Unit tests: `sim_types::power` (reach table, RON default); `catalog::power` (shipped networks and 12 users;
+  network table; every row and catalog refusal names its field); `power` (bucket keys; highest covering level across
+  buckets, inclusive edge, cliff reach, owner and network separation; empty workspace).
+- Client: `unpowered_refusals_say_so`; `Unpowered` added to the build-rejection sentence list and the preview /
+  arrival agreement table.
+
+### Tests changed because a power user now needs power (no world moved)
+
+Each of these placed a shipped power user (the Photon Cannon analogue, the only detector structure that hits air,
+or picked by data) with no Pylon, to test another rule. Each change keeps the row and geometry the test used:
+
+- A Pylon analogue now powers the named cannon: `blinding_cloud_tests::a_structure_loses_every_weapon_range_and_its_detection`
+  and `spells_and_abilities_tests::test_cloak_invisibility_and_detector_reveal`.
+- The test's scratch copy of the structure carries no `power_user` (power is `power_tests`' subject):
+  `attack_reveal_tests`, `attack_snapshot_tests`, `launch_and_spell_visibility_tests`, `detection_circle_tests`
+  (the detector copies), `missile_mover_tests::shipped_duel` (so the recorded flight digests stand unchanged),
+  `structure_radius_tests::scratch_structure`.
+- The test lifts power with the other rules it lifts: `player_view_tests::can_raise_matches_admission_for_every_catalog_pair`
+  and `creep_placement_tests::creeped_world` (next to prerequisites and required flags), and
+  `player_view_tests::revealed_lists_an_attack_revealed_detected_attacker` (its detector).
+- The Pylon's fast field and the Nexus's field are each authored on one RON line, so
+  `catalog::validation::structure_radius_tests` (which drops every line starting `radius:` to edit a row's own
+  radius) still sees one radius line per row.
+
+The whole `sim_core`, `sim_types`, `sim_map` and `sim_fixtures` suites pass, the golden replays included (native
+debug; release and `wasm32-wasip1` are the package gate's).
+

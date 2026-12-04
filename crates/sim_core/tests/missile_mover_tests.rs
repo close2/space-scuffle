@@ -843,7 +843,13 @@ fn shipped_duel(
 ) -> Result<Bench, Box<dyn std::error::Error>> {
     let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = sim_fixtures::world(map, seed);
-    let shooter_type = register(&mut world, attacker, edit);
+    // Power is `power_tests.rs`' subject: a shooting structure works without a power field
+    // here, so the recorded flights (and their digests) stand (plan
+    // `2026-12-02-morphs-larva-warpin-power` D-12).
+    let shooter_type = register(&mut world, attacker, |copy| {
+        edit(copy);
+        copy.capabilities.power_user = None;
+    });
     let target_type = register(&mut world, victim, unarmed(sight));
     let shooter = if matches!(attacker.shape, ShapeKind::BuildingDome { .. }) {
         world.spawn_structure(shooter_type, PlayerId(0), 6, 15)?
