@@ -1185,6 +1185,12 @@ fn can_raise_matches_admission_for_every_catalog_pair() -> TestResult {
                 GameCommandError::NoCapableBuilder
                 | GameCommandError::Build(BuildRejection::NotAStructure(_)),
             ) => assert!(!expected, "{} refused {}", member.slug, structure.slug),
+            // A morph-only row (plan `2026-12-02-morphs-larva-warpin-power` D-3) is refused as
+            // such before any builder is looked for, whoever is ordered to raise it.
+            Err(GameCommandError::Build(BuildRejection::MorphOnly(refused))) => {
+                assert!(structure.morph_only, "{} {}", member.slug, structure.slug);
+                assert_eq!(*refused, structure.unit_type_id);
+            }
             Err(other) => return Err(format!("{member:?} {other:?}").into()),
         }
     }
