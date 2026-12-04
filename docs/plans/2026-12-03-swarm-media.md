@@ -1273,3 +1273,30 @@ Evidence: [`docs/evidence/veo/2026-12-03-batch-swarm-a-key.md`](../evidence/veo/
 - **Follow-up for WP-K0's tool (not done here):** `generate-pin`'s default `--location` is `us-central1`, where the
   image model is not served for this project; it should default to `global` or preflight first, so a 404 is not
   charged in the ledger.
+  *Done in WP-K1 (A2.2 item 2), below.*
+
+### As built: WP-K1 items 1 and 2 (2026-12-04, branch `matte-m7`, with WP-M7)
+
+A free code package, built on the same branch as matte WP-M7, after it (A2.1's order). No request was made.
+
+- **`rejection_withdrawn`** (`LedgerEvent::RejectionWithdrawn`: slug, state, clip SHA-256, reason), the unit
+  counterpart of `mode_clip_rejection_withdrawn`. It folds through the same `ClipStep::RejectionWithdrawn`: it removes
+  the bytes from `rejected_sha256`, undoes one rejection's unusable count, leaves no download awaiting review, is
+  idempotent, costs nothing, and a later `rejected_in_review` of the same bytes applies again.
+  **Decision:** the audit's unit check, before any rejection line, named the clip forever. It now uses
+  `provenance::rejection_stands`, where the last review word decides, as `mode_clip_rejection_stands` does, so the
+  withdrawn clip of A2.2 item 3 can verify.
+- **`withdraw-rejection --unit --state --clip --reason --ledger`** (`clip_review::withdraw_rejection`): the state must
+  be one the identity publishes, the reason must not be blank, and the clip's bytes must have a standing rejection.
+  Otherwise the command fails and writes nothing (the ledger is opened only after the check). `install-clip` then
+  takes the clip. `review` and `withdraw-rejection` take `Args` structs, so `main`'s dispatcher stays within 100
+  lines; `review`'s flags are unchanged.
+- **`generate-pin --location`** defaults to `global`; `--location us-central1` still works. The effect image commands
+  keep their default.
+- **Tests** mirror the mode tests: `ledger_tests::a_withdrawn_rejection_restores_the_clip_and_costs_nothing`,
+  `veo_cli_tests::withdraw_rejection_accepts_the_clip_again_only_where_a_rejection_stands`,
+  `provenance_tests::a_withdrawn_rejection_verifies_again_until_the_bytes_are_rejected_again`, and
+  `pin_tests::generate_pin_asks_the_global_location_by_default`, which checks the request path of the default and of
+  an explicit location. The committed ledger still reads
+  (`every_committed_ledger_line_still_parses_and_round_trips_unchanged`); `audit-media --strict` reports 34 of 34.
+- **Not done here:** A2.2 item 3, which belongs to the continuation agent after the re-bake of matte A7.7 passes.
