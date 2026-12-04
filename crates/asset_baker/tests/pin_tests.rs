@@ -4,8 +4,8 @@
 //! # Responsibility
 //! Proves that `key-check` passes a backdrop on the key and fails a dim mauve or fading one
 //! with the limits of `media_style.ron`; that `generate-pin` checks its prompt and the budget
-//! before any credential, sends 16:9 seeded requests on the current style generation and
-//! records each in the ledger; and that `install-pin --from-ledger` installs only the recorded
+//! before any credential, sends 16:9 seeded requests on the current style generation to the
+//! `global` location by default and records each in the ledger; and that `install-pin --from-ledger` installs only the recorded
 //! picture, untouched or scaled to cover and centre-cropped, keeps the original and records the
 //! installation.
 //!
@@ -418,6 +418,61 @@ fn paid_pins_are_seeded_sixteen_by_nine_and_recorded_at_the_image_price() {
     .expect("budget");
     let price = budget.price_cents(MODEL).expect("priced");
     assert_eq!(budget.spent_cents(&history).expect("spent"), 2 * price);
+}
+
+/// Plan `2026-12-03-swarm-media` Amendment 2, A2.2 item 2: `generate-pin` asks the `global`
+/// location unless `--location` names another, because the image model is not served at
+/// `us-central1` for this project and the tool records a failed request there as paid.
+#[test]
+fn generate_pin_asks_the_global_location_by_default() {
+    let picture = subject_on(style().matte.key.srgb, (1376, 768));
+    let reply = image_reply(&picture);
+    let server = FakeServer::start(move |_, _| Reply::json(&reply));
+    let shim = CurlShim::new(&server);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let credentials = fake_vertex_credentials(dir.path());
+    let unit = authored_unit();
+    let default = generate_pin(
+        dir.path(),
+        &unit,
+        &credentials,
+        &shim,
+        &["--max-images", "1", "--seed", "1"],
+    );
+    assert!(default.status.success(), "{}", text(&default));
+    let explicit = generate_pin(
+        dir.path(),
+        &unit,
+        &credentials,
+        &shim,
+        &[
+            "--max-images",
+            "1",
+            "--seed",
+            "2",
+            "--location",
+            "us-central1",
+        ],
+    );
+    assert!(explicit.status.success(), "{}", text(&explicit));
+    let paths: Vec<String> = server
+        .requests()
+        .into_iter()
+        .map(|request| request.path)
+        .collect();
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    assert!(
+        paths[0].starts_with("/aiplatform.googleapis.com/")
+            && paths[0].contains("/locations/global/"),
+        "the default is global: {}",
+        paths[0]
+    );
+    assert!(
+        paths[1].starts_with("/us-central1-aiplatform.googleapis.com/")
+            && paths[1].contains("/locations/us-central1/"),
+        "--location still chooses: {}",
+        paths[1]
+    );
 }
 
 #[test]

@@ -79,9 +79,6 @@ pub struct MatteSpec {
     pub despill_band_px: u32,
     /// Transparent pixels this close to a visible one take its colour, in pixels (D-7).
     pub pad_px: u32,
-    /// An enclosed key-coloured region smaller than this stays opaque (D-6); a blob of
-    /// near-key pixels inside the unit larger than this is refused (R-4).
-    pub hole_min_px: u32,
     /// Radius, in pixels (Chebyshev), of the window searched for donors around a rim pixel
     /// (Amendment 2, A2.3 and A2.7): above `despill_band_px`, at most
     /// [`MAX_FOREGROUND_RADIUS_PX`].
@@ -93,6 +90,10 @@ pub struct MatteSpec {
     pub key_in_unit_clearance_px: u32,
     /// Largest share of the silhouette that may be near-key pixels away from its edge (R-4).
     pub key_in_unit_max_share: f32,
+    /// Largest 8-connected blob, in pixels, of near-key pixels away from the unit's edge
+    /// (R-4); a larger blob is refused. It bounds R-4 only: whether an enclosed key region is a
+    /// hole depends on its colours, not its size (Amendment 7, A7.3; formerly `hole_min_px`).
+    pub key_in_unit_max_blob_px: u32,
     /// Smallest opaque share of a frame (R-5).
     pub coverage_min: f32,
     /// Largest opaque share of a frame (R-5).
@@ -117,11 +118,11 @@ struct HashedSpec<'a> {
     edge_margin_permille: u32,
     despill_band_px: u32,
     pad_px: u32,
-    hole_min_px: u32,
     foreground_radius_px: u32,
     rim_fit_margin: f32,
     key_in_unit_clearance_px: u32,
     key_in_unit_max_share: f32,
+    key_in_unit_max_blob_px: u32,
     coverage_min: f32,
     coverage_max: f32,
 }
@@ -158,11 +159,11 @@ impl MatteSpec {
             edge_margin_permille: self.edge_margin_permille,
             despill_band_px: self.despill_band_px,
             pad_px: self.pad_px,
-            hole_min_px: self.hole_min_px,
             foreground_radius_px: self.foreground_radius_px,
             rim_fit_margin: self.rim_fit_margin,
             key_in_unit_clearance_px: self.key_in_unit_clearance_px,
             key_in_unit_max_share: self.key_in_unit_max_share,
+            key_in_unit_max_blob_px: self.key_in_unit_max_blob_px,
             coverage_min: self.coverage_min,
             coverage_max: self.coverage_max,
         };
@@ -185,7 +186,7 @@ impl MatteSpec {
     /// [`MatteError::SpecNotFinite`] for a NaN or infinite number,
     /// [`MatteError::SpecOutOfRange`] for a number outside its range (every distance in
     /// `0` to [`MAX_OKLAB_LIMIT`], positive where it divides or bounds, shares in `0` to `1`,
-    /// the edge margin at most [`MAX_EDGE_MARGIN_PERMILLE`], `hole_min_px` at least 1,
+    /// the edge margin at most [`MAX_EDGE_MARGIN_PERMILLE`], `key_in_unit_max_blob_px` at least 1,
     /// `foreground_radius_px` above `despill_band_px` and at most
     /// [`MAX_FOREGROUND_RADIUS_PX`], `rim_fit_margin` above 0 and below `separation_min`),
     /// [`MatteError::SpecRampReachesSeparation`], [`MatteError::SpecCoverageOrder`] and
@@ -213,9 +214,9 @@ impl MatteSpec {
                 max: f64::from(MAX_EDGE_MARGIN_PERMILLE),
             });
         }
-        if self.hole_min_px == 0 {
+        if self.key_in_unit_max_blob_px == 0 {
             return Err(MatteError::SpecOutOfRange {
-                field: "hole_min_px".into(),
+                field: "key_in_unit_max_blob_px".into(),
                 value: 0.0,
                 min: 1.0,
                 max: f64::from(u32::MAX),
@@ -379,9 +380,9 @@ mod tests {
         );
 
         let mut spec = plan_spec();
-        spec.hole_min_px = 0;
+        spec.key_in_unit_max_blob_px = 0;
         assert!(
-            matches!(spec.validate(), Err(MatteError::SpecOutOfRange { field, .. }) if field == "hole_min_px")
+            matches!(spec.validate(), Err(MatteError::SpecOutOfRange { field, .. }) if field == "key_in_unit_max_blob_px")
         );
 
         for radius in [3, 17] {
@@ -488,13 +489,17 @@ mod tests {
             key: (srgb: (255, 0, 170), declared_tolerance: 0.08),
             uniformity_p99: 0.035, separation_min: 0.09, soft_width: 0.05,
             noise_floor_min: 0.01, edge_margin_permille: 50, despill_band_px: 3, pad_px: 4,
-            hole_min_px: 64, foreground_radius_px: 6, rim_fit_margin: 0.02, key_in_unit_clearance_px: 2, key_in_unit_max_share: 0.001,
-            coverage_min: 0.005, coverage_max: 0.8,
+            foreground_radius_px: 6, rim_fit_margin: 0.02, key_in_unit_clearance_px: 2, key_in_unit_max_share: 0.001,
+            key_in_unit_max_blob_px: 64, coverage_min: 0.005, coverage_max: 0.8,
             per_clip: { "dirt": Opaque, "pink_idle": Key((srgb: (0, 0, 255), declared_tolerance: 0.05)) },
         )"#;
         let spec: MatteSpec = ron::from_str(text).expect("the block parses");
         spec.validate().expect("and validates");
         assert_eq!(spec.per_clip.len(), 2);
         assert_eq!(spec.key.srgb, [255, 0, 170]);
+        assert_eq!(spec.key_in_unit_max_blob_px, 64);
+        // Amendment 7 renamed `hole_min_px`: the old name is an unknown field now.
+        let old_name = text.replace("key_in_unit_max_blob_px", "hole_min_px");
+        assert!(ron::from_str::<MatteSpec>(&old_name).is_err());
     }
 }

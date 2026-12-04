@@ -769,7 +769,7 @@ WP0 may run while another plan builds; WP1 to WP4 and WP-TM are sequential.
    orchestrator; the fix belongs to the matte and glass plan, not to this one.
 8. **Size.** A PNG commit above 300 MB: stop for the owner's approval (matte S-5).
 9. **Key experiment.** Amendment 1, A1.6 (K-S1 to K-S4): if the g2 pin-first experiment fails its fixed bar, stop
-   all Swarm spend and file Q0174.
+   all Swarm spend and file Q0174. Amendment 2 (A2.1) states when that stop ends.
 
 ---
 
@@ -1040,7 +1040,110 @@ Recommendation: (b) if you want Swarm play soon, else (a).
 - **Owner question:** none filed now; the experiment is inside Q0173's caps and Q0020's remit. Q0174 is drafted
   above and filed only by K-S1.
 
+## Amendment 2 (orchestrator, 2026-12-04): the R-4 stop is a matte defect; spending resumes only after WP-M7 and the free re-bake
+
+The experiment A1.5 failed bar C on C-1 alone ([evidence](../evidence/veo/2026-12-03-batch-swarm-a-key.md)). The
+backdrop passed with margin: key 0.0455 from `#FF00AA`, border p99 0.0077, drift 0.0022, growth −0.50 %. R-4
+refused clip `4109f88c` because the matte forces every enclosed backdrop pocket below 64 px opaque, and R-4 then
+counts those pockets. The pockets come from the pose of any thin-legged subject, so regenerating would not remove
+them, and a blue key would not either. The matte plan's
+[Amendment 7](2026-11-30-unit-matte-v2-and-glass-landing.md#amendment-7-orchestrator-2026-12-04-enclosed-key-pockets-are-keyed-by-evidence-not-by-size-wp-m7)
+replaces the size test with a colour test:
+- an enclosed region is a hole when it holds a pixel within the clip's noise of the key;
+- and when it is flat beyond the 2-px mixing band.
+R-4's protection against unit colours near the key is kept, and no threshold changes. This amendment corrects what
+K-S1's stop means for this plan.
+
+### A2.1 Decisions
+
+- **K-S1's stop stands, and its note is corrected.** As built, the experiment's entry reads "all Swarm spending is
+  stopped". The stop now has an end. **Swarm spending resumes only when all of the following hold:**
+  1. WP-M7 (matte Amendment 7) is merged to `main` with `cargo gate package` green;
+  2. WP-K1 (A2.2) is merged to `main`;
+  3. the free re-bake of `4109f88c` (matte A7.7) passes, which means no refusal R-1 to R-5 in any kept frame, a
+     `matte-sheet` exit status of zero, and C-4 by eye on that sheet; its figures are recorded in the experiment's
+     evidence file;
+  4. Q0174 is unanswered, or answered (a), or answered (c) with the owner's approval of the sheet recorded.
+  Until then no request is made on any Swarm row. The order is: WP-M7, then WP-K1, then the re-bake, then the
+  first new request.
+- **The experiment is re-judged on the same bytes.** A1.5's bars are unchanged. A pass of step 3 makes bar C pass
+  for `4109f88c`, since C-2, C-3, C-4 (backdrop) and H-7 were measured on the same clip. The experiment then counts
+  as passed, and WP1 continues under A1.6's "On a pass" with K-D3's pin-first method. No new money is spent on the
+  verification.
+- **If the re-bake refuses (matte S-16)**, spending stays stopped. The clip stays `rejected_in_review`, and its
+  per-frame figures go into the evidence. The orchestrator adds them to Q0174 and waits for the owner. Following the
+  owner's standing preference, the next step is a regenerated clip, not another matte change. No threshold,
+  `per_clip` entry or clip edit is allowed (K-S3).
+- **Matte stop rule 4 (§14)** does not count this refusal toward "more than five refusals for one rule". The rule
+  that produced it is replaced.
+- **A1.6's draft of Q0174 is superseded** by A2.3. Its option (b), a Swarm-only blue key, is dropped because it
+  would leave the same pockets.
+
+### A2.2 WP-K1: what accepting the clip needs (free, code)
+
+Branch from `main` after WP-M7. Implementation agent, `cargo gate quick`, verifier `cargo gate package`.
+
+1. **Withdrawing a unit clip's rejection.** The ledger can withdraw a rejection only for mode clips
+   (`ModeClipRejectionWithdrawn`, `mode-withdraw-rejection`). Add the counterpart for unit action clips:
+   - a ledger event `rejection_withdrawn` (slug, state, clip SHA-256, reason), with the same fold rule (a later
+     rejection of the same bytes applies again) and the same cost (none);
+   - a CLI `withdraw-rejection --unit <slug> --state <state> --clip <path> --reason <text>`.
+   Tests mirror the mode tests: the fold, a withdrawn clip is accepted, a re-rejection applies, and the committed
+   ledger still reads.
+2. **`generate-pin` defaults to `--location global`.** This is the experiment's follow-up: the image model is not
+   served at `us-central1` for this project, and the tool records a 404 there as paid. Add a test that the default
+   is `global`.
+3. **On a pass of A2.1 step 3** (the continuation agent, not WP-K1):
+   - append `rejection_withdrawn` for `4109f88c`, citing matte A7.7 and the evidence section;
+   - re-install the pin from its ledger line (`install-pin --from-ledger 20261203T231956Z-342940/1`; **verify**
+     that a second install of the same image is accepted, or install it with `--replace`, as the experiment did);
+   - accept the Idle under §7 and §9.
+   `audit-media --strict` must then still verify every identity.
+
+### A2.3 Q0174 (replaces A1.6's draft; filed by the orchestrator when this amendment lands)
+
+```markdown
+# Q0174: The Swarm backdrop is fixed; the matte needs one fix for gaps between thin legs. Build it, then resume?
+
+- **Asked:** 2026-12-04
+- **Blocking:** no
+- **Default until answered:** (a). We build the matte fix (free) and re-bake the existing ant clip (free). Swarm
+  spending resumes only if that re-bake passes. Until then nothing is spent on the Swarm rows.
+
+## Question
+
+The rose-magenta key backdrop now works with our own Veo pipeline. A new prompt wording and a start picture from the
+image model gave a clean, flat key for the Swarm worker ant (`nectar_worker`): measured `#FE058C`, 0.046 from
+`#FF00AA` (limit 0.08), edge noise 0.008 (limit 0.035), no floor, shadow or vignette, and no camera push-in. The
+experiment cost $0.73; $130.38 of the $230 is spent and $99.62 remains.
+
+The clip was still refused, and the refusal is about how the matte handles small gaps, not about the backdrop.
+Between the ant's thin legs and its body the backdrop shows through small enclosed pockets of about 10 to 65
+pixels, roughly 150 pixels in every frame. The matte keeps any enclosed backdrop region under 64 pixels opaque,
+so those pockets would be drawn as pink specks, and a safety rule then refuses the clip. Every thin-legged unit
+would hit the same refusal, whoever makes its video and whatever the key colour, so regenerating would not help.
+
+The fix (matte plan Amendment 7) changes the test. An enclosed region is cut out as backdrop when it actually holds
+backdrop-coloured pixels and is flat beyond its edges, whatever its size. This is how professional keyers treat
+gaps. Unit parts coloured near the key are still refused as before, and no threshold changes. A rough
+reconstruction suggests the ant clip would then pass, but only the real re-bake decides. If it still fails, the
+clip is regenerated, not worked around.
+
+- **(a) Build the fix, re-bake the ant for free, and resume Swarm spending if it passes** (default, recommended).
+  If it fails, we stop again and report the figures here.
+- **(b) Stop Swarm spending; your outside generator makes the Swarm clips.** The fix is built either way, because
+  hand-in clips of thin-legged units have the same gaps. The remaining $99.62 stays unspent.
+- **(c) As (a), but resume only after you have looked at the re-keyed ant's contact sheet** (the composite on the
+  ground, on black and on a checkerboard, with the alpha). This costs a round-trip with you but nothing else.
+
+The earlier idea of a blue key only for the Swarm is dropped, because a blue backdrop would leave the same gaps.
+
+## Answer
+
+```
+
 ---
+
 
 ## As built
 
@@ -1142,3 +1245,58 @@ server through the curl shim, with recorded `generateContent` reply shapes carry
 - **Checks.** `cargo test -p asset_baker` green (every target, including `prompt_tests`, `ledger_tests`,
   `provenance_tests`, `handin_tests`, `bake_integrity_tests`, `matte_v2_tests`, `veo_cli_tests` and the new
   `pin_tests`); `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: "34 of 34 verified".
+
+### As built: the key-backdrop experiment A1.5 (2026-12-03, branch `veo-exp` from `veo-k0`): failed bar C, K-S1
+
+Evidence: [`docs/evidence/veo/2026-12-03-batch-swarm-a-key.md`](../evidence/veo/2026-12-03-batch-swarm-a-key.md).
+
+- **E1.** Three `generate-pin` requests on g2 (ledger $0.33). The first went to the tool's default location
+  `us-central1`, where the image model is not served (HTTP 404, no image; the tool counts a non-quota failure as
+  paid, Google does not bill it); the free `effect-image-preflight` showed the model callable at `global`, where every
+  earlier request of this model ran, and the two images were requested there. Seed 1 passed P-1 to P-3 (0.0375,
+  p99 0.0127) but left 4.95 % free below a leg tip (4.86 % after the cover crop), so it failed P-4; seed 2 passed
+  bar P (0.0433, p99 0.0119, margins ≥ 7.1 %) and was installed as the pin. E1′ was not run.
+- **E2.** One Idle pinned at both ends ($0.40), operation `4109f88c`: `key-check --clip` PASS (0.0455, p99 0.0077,
+  drift 0.0022), `loop-check` growth −0.50 % and repaired wrap 0.9923 (the worst inner step fails, soft S-a), no
+  floor, shadow or cyan by eye, audio present. **The scratch bake refused it, R-4 `KeyInUnit`** at frame 0 (169 of
+  30,644 silhouette pixels near the key, largest blob 66 px against 64): key-coloured pockets enclosed between the
+  legs and the body. C-1 failed, so **K-S1 fired: all Swarm spending is stopped** and Q0174 goes to the owner.
+  *Corrected by Amendment 2:* the refusal is a matte defect (matte plan Amendment 7). Spending stays stopped until
+  WP-M7 and WP-K1 are merged and the free re-bake of `4109f88c` passes (A2.1), and Q0174 is filed with A2.3's text.
+- **Records.** Ledger $129.65 → **$130.38** of $230.00 ($0.73); `nectar_worker`'s row has $2.87 left; the holds for
+  Q0144 and the tumor are untouched. The pin was removed from `assets/ai_keyframes/` (nothing in `assets/` changed);
+  the clip is `rejected_in_review` with the figures; seed 2's original is kept under `docs/evidence/veo/pins/`.
+  `audit-media --strict`: 34 of 34 verified; `cargo test -p asset_baker` green.
+- **Finding for Q0174's text.** g2 and the image-model pin fixed the backdrop's colour, uniformity and the camera;
+  the refusal is about enclosed backdrop pockets of a thin-legged subject, which a different key colour (option (b))
+  would not remove.
+- **Follow-up for WP-K0's tool (not done here):** `generate-pin`'s default `--location` is `us-central1`, where the
+  image model is not served for this project; it should default to `global` or preflight first, so a 404 is not
+  charged in the ledger.
+  *Done in WP-K1 (A2.2 item 2), below.*
+
+### As built: WP-K1 items 1 and 2 (2026-12-04, branch `matte-m7`, with WP-M7)
+
+A free code package, built on the same branch as matte WP-M7, after it (A2.1's order). No request was made.
+
+- **`rejection_withdrawn`** (`LedgerEvent::RejectionWithdrawn`: slug, state, clip SHA-256, reason), the unit
+  counterpart of `mode_clip_rejection_withdrawn`. It folds through the same `ClipStep::RejectionWithdrawn`: it removes
+  the bytes from `rejected_sha256`, undoes one rejection's unusable count, leaves no download awaiting review, is
+  idempotent, costs nothing, and a later `rejected_in_review` of the same bytes applies again.
+  **Decision:** the audit's unit check, before any rejection line, named the clip forever. It now uses
+  `provenance::rejection_stands`, where the last review word decides, as `mode_clip_rejection_stands` does, so the
+  withdrawn clip of A2.2 item 3 can verify.
+- **`withdraw-rejection --unit --state --clip --reason --ledger`** (`clip_review::withdraw_rejection`): the state must
+  be one the identity publishes, the reason must not be blank, and the clip's bytes must have a standing rejection.
+  Otherwise the command fails and writes nothing (the ledger is opened only after the check). `install-clip` then
+  takes the clip. `review` and `withdraw-rejection` take `Args` structs, so `main`'s dispatcher stays within 100
+  lines; `review`'s flags are unchanged.
+- **`generate-pin --location`** defaults to `global`; `--location us-central1` still works. The effect image commands
+  keep their default.
+- **Tests** mirror the mode tests: `ledger_tests::a_withdrawn_rejection_restores_the_clip_and_costs_nothing`,
+  `veo_cli_tests::withdraw_rejection_accepts_the_clip_again_only_where_a_rejection_stands`,
+  `provenance_tests::a_withdrawn_rejection_verifies_again_until_the_bytes_are_rejected_again`, and
+  `pin_tests::generate_pin_asks_the_global_location_by_default`, which checks the request path of the default and of
+  an explicit location. The committed ledger still reads
+  (`every_committed_ledger_line_still_parses_and_round_trips_unchanged`); `audit-media --strict` reports 34 of 34.
+- **Not done here:** A2.2 item 3, which belongs to the continuation agent after the re-bake of matte A7.7 passes.

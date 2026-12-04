@@ -2020,6 +2020,81 @@ fn d7_review_writes_contact_sheets_and_records_a_rejection() {
     );
 }
 
+/// Plan `2026-12-03-swarm-media` A2.2 item 1, mirroring `mode-withdraw-rejection`: a unit
+/// clip's rejection is withdrawn only where one stands and only with a reason; the withdrawal
+/// is a free `rejection_withdrawn` line, and the withdrawn clip installs.
+#[test]
+fn withdraw_rejection_accepts_the_clip_again_only_where_a_rejection_stands() {
+    let catalog = shipped_catalog();
+    let unit = combat_unit(&catalog);
+    let (dirs, server, _shim, output) = generated(&unit, "idle");
+    assert!(output.status.success(), "{}", text(&output));
+    let clip = downloaded_clip(&dirs, "idle");
+    let withdraw = |reason: &str| {
+        baker()
+            .args(["withdraw-rejection", "--unit", &unit, "--state", "idle"])
+            .arg("--clip")
+            .arg(&clip)
+            .args(["--reason", reason])
+            .arg("--ledger")
+            .arg(&dirs.ledger)
+            .output()
+            .expect("run baker")
+    };
+    let lines = dirs.ledger_lines().len();
+    let nothing = withdraw("the corrected matte keys it");
+    assert!(!nothing.status.success(), "{}", text(&nothing));
+    assert!(
+        text(&nothing).contains("no standing rejection"),
+        "{}",
+        text(&nothing)
+    );
+    assert_eq!(dirs.ledger_lines().len(), lines, "a refusal writes nothing");
+
+    let rejected = baker()
+        .args(["review", "--unit", &unit, "--reject", "idle"])
+        .args(["--reason", "R-4 refused it"])
+        .arg("--videos-dir")
+        .arg(&dirs.videos)
+        .arg("--ledger")
+        .arg(&dirs.ledger)
+        .output()
+        .expect("run baker");
+    assert!(rejected.status.success(), "{}", text(&rejected));
+    assert!(!install(&dirs, &unit, "idle", &clip).status.success());
+
+    let unexplained = withdraw("  ");
+    assert!(!unexplained.status.success(), "{}", text(&unexplained));
+    assert!(text(&unexplained).contains("needs a reason"));
+
+    let starts_before = starts(&server);
+    let withdrawn = withdraw("the corrected matte keys it");
+    assert!(withdrawn.status.success(), "{}", text(&withdrawn));
+    let last = dirs.ledger_lines().pop().expect("line");
+    assert_eq!(last["event"], "rejection_withdrawn");
+    assert_eq!(last["slug"], unit.as_str());
+    assert_eq!(last["state"], "idle");
+    assert_eq!(last["reason"], "the corrected matte keys it");
+    assert_eq!(
+        last["sha256"],
+        json!(asset_baker::ledger::sha256_file(&clip).expect("hash"))
+    );
+    assert_eq!(starts(&server), starts_before, "a withdrawal sends nothing");
+    let history = asset_baker::ledger::LedgerHistory::load(&dirs.ledger).expect("history");
+    assert_eq!(
+        history.paid_start_models().count(),
+        1,
+        "a withdrawal is not a paid start"
+    );
+
+    let installed = install(&dirs, &unit, "idle", &clip);
+    assert!(installed.status.success(), "{}", text(&installed));
+    assert!(
+        !withdraw("again").status.success(),
+        "nothing left to withdraw"
+    );
+}
+
 #[test]
 fn d7_a_clip_awaiting_review_is_not_paid_for_again() {
     let catalog = shipped_catalog();

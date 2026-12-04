@@ -544,3 +544,326 @@ No new test target, so `crates/gate/suites.ron` is unchanged. No other crate is 
 | Lane-restricted retries multiply the bound by the word count | The bound is stated with the factor (D-2); a lane retry that reaches `c_max` is counted like any other |
 | The 32.99-against-51.77 gap is admissibility, not the cap | §3's check at WP0; a separate row; A-1 only asks for a legal route |
 | B-250's corpora show (c3) residuals | Reported by request. B-250 A4.4 asks only for the repro (§2.2's request on its tree); a (c3) request on B-250's tree is B-250's S-10 to judge with this row's figures |
+
+---
+
+## Amendment 3 (planning agent for the orchestrator, 2026-12-04): the defect is the radius funnel's refinement at a wedged start, not the visit cap
+
+**Status.** Stage 1 amendment under charter §6, written on branch `tastar-a3` from `main` at `ded1c612` (checksum
+schema 76). It supersedes Amendments 1 and 2, which exist only on branches (A3.1), and replaces §5's design. §2.2's
+reproduction, §3's classification of the ±30 swings, §4's survey and §7's corpora stand as records. The diagnosis is
+scratch material in `~/scratch/pull-diag/` (read only): `prototype-instrumented.diff` (the prototype, with trace
+switches), `zz_pull_diag.rs` (A-1's driver and the wedged-wall sweep), `batch*.sh`, `out*/`, `corner.log`,
+`trace1.log`. **Its figures were measured on a base before B-250's bevels merged** (the pins it reports are not
+`main`'s at `ded1c612`), so every figure below is a planning figure, re-measured on `main` at WP-B0 and WP-B2.
+
+### A3.1 Amendments 1 and 2: not adopted
+
+| Amendment | What it decided | Where | Why it is not adopted |
+|---|---|---|---|
+| **1** (orchestrator, 2026-12-03) | The legal-only retry widens its cap (4, 8, …, 128) only until a pass finds a legal route, within `NAV_TA_STAR_RETRY_EXPANSIONS` = 261 expansions per request, derived from 5 ms of a 25 ticks/s tick | branch `tastar-cap`, head `65cdc261` (`b014b88b`, `86e19ac4`); worktree `~/scratch/tastar-wt` | It failed: A-1 stayed red, since every K1 request needs widening passes of thousands of expansions (the branch's evidence §12) |
+| **2** (planning agent, 2026-12-03) | The widening becomes a background job sliced over ticks (5 ms for all jobs, deterministic work units, a 250-tick deadline); immediate answers stay `main`'s; an owner question on what a unit does meanwhile | branch `tastar-amend2`, head `0b313cce`; worktree `~/scratch/tastar-amend2-wt` | Its premise is gone. It treated the refused arrivals as channels whose pulls are illegal and paid for searching past them. The diagnosis (A3.2) shows the pulls are wrong: the legal channel is the first channel, and its pull is refused because the refinement does not converge. Its question file was never filed on `main`. The number it used, Q0175, belongs to `main`'s burrowed-tumor question and is not reused |
+
+Both amendments rest on WP0 to WP4 of `tastar-cap` (`2cefbbc3` to `3ad25726`), which built D-1 to D-3. Their fate:
+
+| Item on `tastar-cap` | Fate | Reason |
+|---|---|---|
+| D-1's certificate (`Pass`, `f_cut`, `certified`, `MeshSearch::uncertified`, `Pathfinder::mesh_uncertified_passes`) | **Not kept** | As built finding 1: case (a) never fires, so the certificate is nearly vacuous. B-154's later plan can rebuild it from the branch if it wants it |
+| D-2's widening loop, `NAV_TA_STAR_RETRY_VISITS_MAX`, `uncertified_retries`, the private `route`'s ceiling parameter, `MeshSearch::arrive` | **Not kept** | `main`'s single legal-only pass at cap 4 stays as it is (D-4 of §5 holds for the whole search) |
+| A-2 `a_certified_retry_equals_the_uncapped_retry`, A-3 `the_widening_retry_never_lengthens_a_route` | **Not kept** | They test the code that is not kept |
+| A-7 (i) `widened_retries_do_not_depend_on_request_order`, A-7 (ii) the rotation world | **Not kept** | The retry is unchanged, and the funnel change is a pure function of its inputs. A-7 (ii)'s units never reached the retry (As built 5). A3.4's A3-9 guards determinism instead |
+| WP3's restatement of B-267's pins to an empty list (`5c2ac6f3`) | **Not kept** | Superseded by A3.5 |
+| `crates/sim_map/tests/support/retry_map.rs` (A-1's map and request, as constants) | **Ported** at WP-B1, with its module doc restated (A3.4 A3-1) | Still valid: the property's map and the B-286 request, independent of `sim_core` |
+| The A-1 test `a_legal_channel_beyond_the_visit_cap_is_found` and its helper `route_legally` | **Ported and restated** at WP-B1 as A3-1 | The assertion (a legal, non-fallback route) is still the right one. The name and doc change, because the cap was not the cause |
+| `docs/evidence/2026-12-03-tastar-legal-retry-cap.md` as at `0b313cce` (§1 to §13) | **Ported as a record** at WP-B0, under a note that Amendments 1 and 2 were not adopted and that its "Q0175" is the branch's unfiled question. Amendment 3's measurements append from §14 | §1 (`s` = 0 in every throughput scenario), §2 (the corpora on `main`, request by request), §3 (the nine contour fallbacks are (c2)) and §13 (the profile, and the wrap beside the start that this amendment explains) remain true records |
+| WP4's `DESIGN.md` texts and the diagonal-cliff note (`3ad25726`) | **Not kept**; rewritten at WP-B4 | They describe the widening |
+
+Neither branch is merged. Both stay as they are, for reference, until WP-B4 merges. Then the orchestrator may delete
+them and their worktrees (charter §7).
+
+### A3.2 The diagnosis
+
+**Mechanism** (`corner.log`, `trace1.log`; A-1's corner map; start S = (41.388, 11.598), r 0.7327, ρ = r +
+margin = 0.7827; S is wedged).
+1. The point funnel's first turns are S → V49 (41, 12.25) Left → …. The refinement inserts V47 (41, 12), whose circle
+   contains S (|S − V47| = 0.559 < ρ).
+2. **The degenerate tangent.** `tangent_between` (`funnel.rs`, `fn tangent_between`) from a point (σ = 0) to a circle
+   that contains it has `L = 0`. Its direction is then the point's own tangent about the centre, and that part is
+   right. But its `to` is `b + normal · ρσ_b`, the **radial projection** of S onto the circle. D-A3's emission
+   (`depart_from_inside`) never walks that leg. It leaves along the direction to `P₁ = S + T · sqrt(ρ² − d²)`, where
+   the tangent line meets the circle.
+3. **The phantom violation.** `deepest_violation` tests the radial leg S → (41.54, 11.44). That leg comes within ρ of
+   V32 (41, 11), an obstacle vertex in the middle of the straight wall that wedges S. S itself lies inside V32's
+   circle (0.713 < ρ). V32 is inserted after S.
+4. **The oscillation.** `turns_with_side` finds that the route does not turn round V32 on its side, and drops it.
+   The next round inserts it again. `refine` runs to its bound, `4 · (items + outside) + 8` rounds. On A-1, 34 of the
+   36 legal-only pulls hit the bound, at about 200 rounds each.
+5. **The outcome is the stop state.** Whichever anchor list the bound cuts off is emitted. On most channels it wraps
+   V32 by about 200° (the branch's evidence §13: 815 of the 1,145 refused arrivals fail within 2 units of S, on the
+   loop round (41.05, 10.95)). On the corner map no channel within the cap stops in a legal state, so the request
+   falls back. The cap was never the cause: the first channel is legal once its pull converges.
+
+So §13's 8.6 M instructions per pull is inflated by the oscillation, and so is Amendment 1's 136 k "per expansion".
+
+**What else the diagnosis found.** The 32.99 channel of the bare map is the same channel (§3's undetermined
+32.99-against-48.06 question). The same oscillation explains B-267's one wedged pin. The ±30 swings of §3 are
+unaffected: they are (c2) fallbacks with no legal channel.
+
+### A3.3 Design: two corrections to the funnel, with no new constant
+
+Both corrections change `crates/sim_map/src/navmesh/funnel.rs` (and one helper in `navmesh/mod.rs`) and nothing else.
+The search, the retries, the visit cap (4), the margin (`CORNER_SAFETY_MARGIN` 0.05) and every constant stay as they
+are.
+
+#### D-3.1 (F1): the tangent from a point inside a circle ends where the point's tangent line meets the circle
+
+**Rule.** In `tangent_between((a, sa), (b, sb), ρ)`, when `sa == 0`, `sb != 0` and `|d|² < k²` (`d = b − a`,
+`k = ρ (sb − sa)`, so `|d| < ρ` strictly: the point lies strictly inside the circle), the tangent keeps its
+`direction` and `from = a`, and sets:
+
+> `to = a + direction · sqrt(ρ² − |d|²)`
+
+(`SimScalar::sqrt`; when the radicand's root fails, `to` is `main`'s value, as the prototype does). Every other case
+is unchanged: two circles, point to point, a point on or outside the circle, and **the circle-to-point end** (a goal
+or point inside the circle it leaves). `main`'s radial `to` is kept there. Applying F1 at that end as well (prototype
+switch `PD_F1BOTH`) regressed `free_vertices_beside_a_wall_stay_points` (`out5/funnel_f1both.log`). D-A3 defines a
+departure and no arrival, so an arrival rule is out of scope (A3.7).
+
+**Where it acts.** On every caller of `tangent` whose first anchor has σ = 0 (the start, an `Anchor::Pass`, or a free
+vertex) and whose second is a circle containing it:
+- the refinement's leg (`deepest_violation` and the `obstacle_vertices_near` flood along it);
+- `emit_waypoints`' `enter` point, where D-A3's departure does not apply (a start more than a half turn behind the
+  leave point; a σ = 0 anchor after the first);
+- `emit_zero_room`'s `n_in` and its `enter` point.
+
+`turns_with_side` reads only `direction`, which is unchanged.
+
+**Invariants** (added to the module doc's D-A3 bullet):
+- For a σ = 0 anchor strictly inside the circle it turns round, the tangent's `to` lies on the line through the
+  anchor perpendicular to the radius, and on the circle up to `SimScalar::sqrt`'s rounding.
+- At the start it is D-A3's `P₁` up to rounding. **The leg the refinement tests is the leg the emission walks.**
+- The leg never comes nearer the circle's centre than the anchor: its distance from the centre grows from `|d|` to ρ.
+
+#### D-3.2 (F2): a wedged start's first leg is not refined against a straight wall it already stands in
+
+**Rule.** In `deepest_violation`, candidate `v` (centre `p`, after the existing `rounded` and `free` skips) is skipped
+when **all** of these hold:
+1. **The start is wedged:** `!start_fits`, the request's `Query::start_fits` (the disc of radius `r` does not fit at
+   S, `segment_clear(S, S, r)` false);
+2. **The leg is the first leg:** `j == 0`, and `anchors[0]` is `Anchor::Point(S)`, the start;
+3. **S lies strictly inside v's circle:** `|S − p|² < ρ²`;
+4. **The leg's nearest point to `p` is not under v's arc:** with `N` the clamped projection of `p` onto
+   `[leg.from, leg.to]`, `NavMesh::arc_covers_point(v, N, open)` is false.
+
+The skip sits before the `approached_at_an_end` test. It applies to channel and outside candidates alike, in every
+emission and strategy.
+
+**Derivation** (plan `2026-11-19-funnel-fallbacks` D-2.2; B-255's rule, plan `2026-11-19-partial-knowledge-funnel`
+Amendment 2).
+- Where N is not under v's arc, v is not N's nearest point of v's blocking edges. The clearance boundary there is a
+  blocking edge's straight offset line, not v's circle. v's circle is no wall of the map at N (B-255's phantom
+  corner, at the start instead of at a free vertex).
+- S already stands inside that band (condition 3 and 1). The search's legality check (`is_legal`, pathfinding D-3)
+  holds legs from a wedged start to the unit's centre until the first waypoint where the disc fits. So the segment
+  predicate, not the refinement, is the judge of this leg, as D-2.2 already rules for approaches at an end.
+- A vertex whose arc does cover N is a true corner of the clearance, and is still refined against.
+
+**Why each condition, and none more.**
+- *(1)* A fitting start inside ρ of a wall vertex is still at least `r` from the wall. Its margin is the refinement's
+  to keep. The prototype without the gate (`out4/props_fix.log`) regressed `free_vertices_beside_a_wall_stay_points`
+  (symmetries 0 and 4 at r 1.0 fell back): it dropped the margin from fitting starts.
+- *(2)* D-A3's departure is the first leg only. Later legs of a wedged route are out of scope (A3.7).
+- *(3)* and *(4)* are B-255's test, exact.
+
+**`start_fits` reaches the pull through `Obstacles`.** `Obstacles` (the request context the refinement already reads:
+`access`, `segment`, `scratch`) gains `pub start_fits: bool`, with a `///` doc: "whether the disc of the request's
+radius fits at the start (`Query::start_fits`); `false` enables D-3.2's skip on the first leg".
+- Every construction in `search.rs` passes `query.start_fits`: the TA* arrival pull, `pinned_retry`, `fitted_retry`,
+  `zero_room_retry` and the audit helpers in its tests.
+- The funnel's own unit tests pass `true`, so their pulls are unchanged.
+- The flag is not a global (the prototype's atomics are scratch only), and it is not part of the hashed state.
+
+**`NavMesh::arc_covers_point(o, p: SimVec2, open)`.** This is `arc_covers` for a point that is not on the lattice.
+- `p − o` makes a strictly obtuse angle with every blocking edge at `o`. It is exact: the dot product is taken on raw
+  Q32.32 values in `i128` (a vertex's lattice coordinates converted exactly), with no tolerance.
+- The fan walk is shared with `arc_covers` through one private helper that takes the sign test as a closure. The walk
+  is not duplicated.
+- A unit test checks that the two agree on every lattice point of a seeded mesh.
+- The prototype used a `SimScalar` dot product. If the exact form changes any figure of A3.4 against the prototype,
+  that request is traced and listed, not tuned.
+
+#### D-3.3 The convergence guard in `refine`: not added; the oscillation is made visible and registered
+
+**Decision.** No general guard is added to `refine` in this amendment. Finding (b), a similar oscillation at a
+clamped `Anchor::Pass` near (37, 25), is registered as its own row (A3.5).
+
+**Why.**
+- *A guard decides a stop state, and the stop state decides the route.* A3.2 item 5 shows this. A cycle detector that
+  ends the loop early, or a rule that bars re-inserting a dropped vertex, would emit a different anchor list on every
+  oscillating pull. Its effect on routes has not been measured, and it is not derived from the geometry of any one
+  cause.
+- *A guard would have hidden this defect.* The oscillation is the symptom that led to F1 and F2. Each cause should be
+  removed where it arises. A guard would make the routes of an unknown cause depend on where it cuts.
+- *The bound is a termination proof, not a convergence rule.* It stays as it is.
+
+**What is added instead (diagnostic, not hashed).**
+- `FunnelScratch` counts the pulls whose `refine` ends at the bound (`bound_hits`), and records the most rounds any
+  pull used (`max_rounds`).
+- `MeshSearch` accumulates them, and `Pathfinder::mesh_refine_bound_hits()` exposes the count, as
+  `mesh_funnel_fallbacks()` exposes `fallbacks`.
+- A3-2 and A3-10 read them. The (b) row gets its census from them.
+
+**A candidate rule for that row's own plan** (recorded, not built). A repeated anchor list, the same list as two
+rounds earlier, is an exact cycle test with no constant. What the funnel should emit on a detected cycle is the
+question that row's plan must answer.
+
+### A3.4 Acceptance properties (fixed before implementation)
+
+Base: `main` at the commit WP-B0 records (`ded1c612` or later). Tree: the branch's final tree after merging `main`.
+**Buckets**, request by request:
+- **K0:** unchanged.
+- **K1:** a fallback on `main` becomes legal.
+- **K2:** a legal route on both that changes, is not longer, and is in the fix's reach.
+- **K4:** a legal route on both that changes, is longer, and is in reach. Each one is listed and traced. It is
+  admitted only if `main`'s route for it ended a pull at `refine`'s bound, or has a wedged leg deeper than its start.
+- **K3:** anything else. A changed route out of reach, a new fallback, a changed error, or an untraced K4.
+
+**In reach** means that, on `main` or on the tree, a pull of the request met F1's condition, met F2's condition, or hit
+`refine`'s bound (scratch counters). The prototype's planning figures are given for orientation only; none of them is
+a gate.
+
+| # | Property | Where | Gate |
+|---|---|---|---|
+| A3-1 | **A-1 legal under today's rule.** On `retry_map`'s map with the corner structure, and on the bare map (on `main` the bare map carries B-250's bevel at (48, 0), so it is R3's request; WP-B0 confirms both, **verify**, and that the corner structure still places beside the bevel), §2.2's request returns `fallback` false. Every leg from the first waypoint where the disc fits passes `segment_is_passable` under the request's knowledge, and the wedged legs pass it for the centre. `main`'s single cap-4 retry, no widening. Planning: 13 points, 32.948 (corner); 10 points, 32.852 (bare, before the bevels) | `navmesh_tests.rs`, `a_wedged_start_beside_a_wall_pulls_its_legal_channel` (A-1 restated) | red on `main`; S-B1 |
+| A3-2 | **`refine` converges on A-1's channels.** Routing A3-1's two requests leaves `Pathfinder::mesh_refine_bound_hits()` unchanged: no pull of any stage (TA*, its second pass, pinned, fitted, zero-room, legal-only retry) ends at the bound. Planning: 34 of 36 legal-only pulls hit it on the prototype's base | same file, `a_wedged_start_pull_converges_below_its_round_bound` | red on `main`; S-B1 |
+| A3-3 | **Wedged-wall sweep.** The sweep of `zz_pull_diag.rs`, committed: a 24 × 24 map with three chamfered boxes, all known; starts 0.05 to 0.7 inside each face's clearance band of the 3 × 3 box, 9 along each face; six goals; r 0.7327; 1,080 routes. No fallback, and no leg from the start up to the first waypoint where the disc fits has less clearance than the start. Clearance is found by `SimScalar` bisection of the radius in 24 halvings, and "less" means by more than r · 2⁻²⁴. Also: no pull hits `refine`'s bound (recorded on `main` at WP-B1; asserted on the tree) | `pathfinding_properties.rs`, `wedged_starts_beside_a_wall_never_go_deeper` | green on `main` (guard; planning: 0 and 0 there too); S-B2 |
+| A3-4 | **Corpora, request by request, K3 empty.** Every corpus of §7.1, the property's 541 routes with and without the corner structure, and A3-3's sweep. Each request is logged with bucket, lengths, point counts, fallback flags, `start_fits`, and whether F1, F2 or the bound acted on either tree. Planning (contour corpus): the same 9 fallbacks (§3's (c2)), and 2 wedged-start routes shorter | scratch dumps as the branch's evidence §2 (the prototype's `PD_DUMP` line format), figures in the evidence | S-B3 |
+| A3-5 | **Oracle gates unchanged.** `exact_fit_routes_agree_with_the_oracle` worst 1.0443, 293 routes, 153 of 159; `partial_knowledge_routes_agree_with_the_oracle` 489 of 489, worst 1.0054; `mesh_route_lengths_are_within_one_percent_of_the_oracle` 522 of 523, worst 1.0220, 0 fallbacks. The per-cell oracle test, not a gate, is reported (planning: 457 routes, 1.0169, fallback (8, 2) as on `main`) | `pathfinding_properties.rs`, release, `--nocapture`, base and tree | S-B4 |
+| A3-6 | **Funnel properties unchanged.** `free_vertices_beside_a_wall_stay_points` fails exactly `B258_CASES`, as on `main`. Every other funnel test is green. New unit tests in `funnel.rs`: F1's `to` is on the circle and on the anchor's tangent line, and at the start equals D-A3's `P₁` within 2⁻²⁰. F1 leaves every non-degenerate tangent bit-identical. F2 skips only under its four conditions (one case per condition false). `arc_covers_point` agrees with `arc_covers` on lattice points | `funnel_tests.rs`, `funnel.rs` tests, `navmesh/mod.rs` tests | S-B5 |
+| A3-7 | **Golden replays and the sandbox byte-identical or traced.** `golden_replay`, `golden_replay_orders`, `DEFAULT_SANDBOX_CHECKSUM`. A move is traced by §7.2's method (first divergent tick, entity and request), and the request must be K1, K2 or an admitted K4 | `crates/sim_core/tests/` | S-B6 |
+| A3-8 | **Measured worlds byte-identical or traced.** Development seeds only: the matrix on the 24 development seeds; battles 31 and 33 on the same seeds; both showcases, the default seed and seeds 1 to 8, to tick 3,000; `movement_harness --aggregate`, every family and the mirror, seeds 1 to 1,000. Same trace rule. A traced winner flip is judged by §8 S-6 (the owner's 2026-11-24 rule) | scratch runs, figures in the evidence | S-B6 |
+| A3-9 | **Determinism.** Every re-recorded pin is identical on native debug and release and on `wasm32-wasip1` debug and release. `movement_order_rotation_is_bit_for_bit_identical_with_mixed_priorities` is green | `validation_golden_tests.rs`, `determinism_tests.rs`, the four builds | S-B7 |
+| A3-10 | **No new oscillation.** In every corpus of A3-4, no request has a pull at `refine`'s bound on the tree unless it had one on `main`. The total of bound hits per corpus is reported before and after | scratch, from the counter | S-B8 |
+| A3-11 | **Throughput.** Every scenario of `cargo bench -p sim_core --bench throughput` is within +1 % of `main`'s instructions (`perf stat -e instructions:u`, three runs each, interleaved, under `flock ~/scratch/gate.lock`), and projects at least 54 ticks/s (`DESIGN.md` §5's method). Recorded, not gated: the exact instructions per goal-arrival pull on A-1 (callgrind), base and tree, which restates the branch's §13 figure of 8.6 M | evidence | S-B9 |
+| A3-12 | **Suites.** `cargo gate quick` per WP and `cargo gate package` on the final tree, which runs the whole `sim_core` suite on the final variant (not yet measured). Exception: the persisted proptest case of B-288 (A3.5), if WP-B0 finds it red on `main`. It must then fail identically on base and tree (same request, same fallback), and it is reported by name, not fixed or skipped here | gate | S-B10 |
+
+### A3.5 Pins and records
+
+**Pins** (re-recorded only at WP-B3, each with a proof header listing every changed request with its bucket and its
+two lengths, and the old value reproduced on `main`; the cornered and failure counts must be unchanged):
+
+| Pin | Expected | Planning |
+|---|---|---|
+| `CONTOUR_ROUTE_CHECKSUM` | moves | moved on the prototype's base; same 9 fallbacks |
+| `PATH_GOLDEN` | moves | moved; 166 cornered, 200 failures unchanged |
+| `CONTOUR_PATH_GOLDEN` | moves | moved; 255 cornered, 142 failures unchanged |
+| `VALIDATION_GOLDEN`, `DECODE_GOLDEN`, `SHOWCASE_MESH_DIGEST`, `EXPECTED_CHECKSUM`, mesh digests | must not move (mesh untouched) | unchanged |
+| golden replays, sandbox | A3-7 | not measured |
+
+**`known_refused_routes()`** (`crates/sim_core/src/movement/locomotion.rs`, tests module):
+- **R3's B-286 entry** (raw start `(177_760_017_545, 49_812_353_398)`, the fifth entry, added by B-250 under the
+  diagonal-cliff plan's Amendment 5) is removed when the request is legal and the route check accepts it. That is
+  A3-1's bare case on `main`'s mesh, and it is expected. If it is still refused, that is S-B1.
+- **B-267's fourth pin** (raw start `(32_671_990_361, 121_935_450_270)`, ≈ (7.607, 28.390) → (9.020, 1.721), the one
+  that starts wedged) became legal on the prototype (29.87) and the route check accepted it. If it does so on the
+  tree, it is removed. The test's doc and the array's length are restated test-only (`[_; 3]`), and B-267's row notes
+  that its wedged case was B-286's funnel defect. B-267 stays open for its other three.
+- Any other change to the list (a pin that stays refused but changes, or a new refused route) is S-B3.
+
+**New rows in `DESIGN.md` §4** (numbers provisional: the next free on `main` and the open branches at commit time.
+B-287 is taken by branch `effect-slice-flake`, so B-288 and B-289 at planning):
+- **B-288** (finding (a); open). `funnel_paths_are_legal_and_no_shorter_than_a_straight_line` fails on its persisted
+  proptest case on `main`: a fallback from a **fitting** start under partial knowledge, (8.5, 14.5) → (6.5, 3.5),
+  r 1.0 (`out3/props_base.log`, `out4/props_base.log`). F1 and F2 do not touch it, since its start fits. WP-B0 checks
+  it on `main` at the base commit. If it is red there, the orchestrator is told at once (charter §4.3: fix forward or
+  revert within an hour). Its fix is not this plan's.
+- **B-289** (finding (b); open). `refine` oscillates to its round bound at a clamped `Anchor::Pass` near (37, 25) (A-1's
+  map, the first channel's shrunk pull; `trace1.log`). The cause is not traced. A3.3 says why no general guard is
+  added and gives the candidate rule. WP-B2's census (A3-10) gives the row its count. If WP-B2 finds that F1 or F2
+  removes it, the row is registered as fixed with the trace, not left open.
+
+**B-286's row.** On WP-B0: still open, now "plan Amendment 3: the radius funnel's degenerate tangent at a wedged start
+(F1, F2)", with the diagnosis in one sentence. On WP-B4: fixed, with A3.4's figures. **B-154** gains a pointer only:
+"B-286 was not the cap: plan `2026-12-03-tastar-legal-retry-cap` Amendment 3". The certificate is not claimed.
+
+### A3.6 Work packages and stop rules
+
+Implementation branch `tastar-pull` from `main` after this amendment merges, and its own worktree with
+`CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/tastar-pull`. Implementation agents hand back after `cargo gate quick`
+and the tests their change needs; a verifier runs `cargo gate package` on the final tree (Q0061). Measurement patches
+(the prototype's switches and `PD_DUMP`) stay in `~/scratch/tastar-pull/`, never on the branch. Measurements run one at
+a time under `flock ~/scratch/gate.lock`.
+
+- **WP-B0: base and records (S; docs and scratch).**
+  - Port the evidence file (A3.1).
+  - On `main` at the base commit:
+    - run the prototype's base variant (`PD_NOF1=1 PD_NOF2=1`, rebased onto `main`) for A3-1's two requests;
+    - take the census of `refine`'s bound hits per corpus;
+    - dump every A3-4 corpus request by request;
+    - check B-288's case.
+  - Record F1 and F2 exactly as A3.3 states them in the evidence **before** WP-B2 runs any corpus.
+  - Commit the B-286, B-288 and B-289 rows (A3.5).
+  - Gate: docs only.
+- **WP-B1: the counter and the failing tests (S; `sim_map`).**
+  - `bound_hits`, `max_rounds`, `Pathfinder::mesh_refine_bound_hits()`. These are diagnostic: no route changes, and
+    every pin is unchanged.
+  - `retry_map.rs` ported.
+  - A3-1 and A3-2 (`#[ignore = "B-286, WP-B2"]`).
+  - A3-3 (green).
+  - F1's and F2's unit tests, ignored until WP-B2.
+  - Gate: `quick`.
+- **WP-B2: F1, F2, `arc_covers_point`, `Obstacles::start_fits` (M; `sim_map`).**
+  - A3.3 as written, with the module-doc invariants (F1's three, F2's rule and derivation, the counter) and `///` docs.
+  - Un-ignore the tests.
+  - Measure A3-4, A3-5, A3-6 and A3-10 (scratch; evidence).
+  - Gate: `quick`; `package` by the verifier.
+- **WP-B3: pins, worlds, throughput (S to M; tests and records).**
+  - A3.5's pins and `known_refused_routes()`.
+  - A3-7, A3-8, A3-9, A3-11.
+  - Gate: `quick`; `package` by the verifier.
+- **WP-B4: bookkeeping (S; docs).**
+  - `DESIGN.md` §4: B-286 fixed; B-154 pointer; B-267 note; B-289's census.
+  - §5 throughput, if a figure moved.
+  - `docs/plans/README.md`: this plan's row `Done`, with Amendment 3.
+  - One line in `2026-12-02-diagonal-cliff-walkability.md` (an amendment at its end): R3's pin is removed, with the
+    commit.
+  - Gate: docs only.
+
+**Stop rules.** A breach stops the WP. Nothing beyond it is committed, and the trace names the request (or the first
+divergent tick, entity and request) and the rule that changed it. §8's S-1 to S-9 are replaced by these:
+- **S-B1.** A3-1 or A3-2 fails on the tree: A-1 or R3 is not legal, or a pull hits the bound. Report the anchors of
+  the pull's last rounds.
+- **S-B2.** A3-3 fails: a fallback, or a wedged leg deeper than its start.
+- **S-B3.** A K3 request in any corpus, an untraced K4, or a change to `known_refused_routes()` other than A3.5's two.
+- **S-B4.** An oracle figure of A3-5 worse than its gate.
+- **S-B5.** A3-6 fails. `B258_CASES` changes, or F1 changes a non-degenerate tangent.
+- **S-B6.** A moved world whose first divergent route is not K1, K2 or an admitted K4. A traced flip is judged by §8
+  S-6, not stopped on.
+- **S-B7.** Any difference across the four builds or the rotations.
+- **S-B8.** A new bound hit (A3-10).
+- **S-B9.** Throughput above +1 % instructions in any scenario, or below 54 ticks/s projected.
+- **S-B10.** Any gate target red other than B-288's case as A3-12 describes.
+
+**No test-set fitting** (the owner's 2026-11-20 rule):
+- F1 and F2 carry no number. Their conditions are fixed by A3.3 and committed at WP-B0 before WP-B2 measures any
+  corpus.
+- After that, a failing acceptance never changes them in place. It is a stop, and a new amendment must derive any
+  change from the geometry, not from a corpus.
+- The two variant choices already made (F1 at the point end only, F2 gated on `start_fits`) were each forced by a
+  regression of a constructed property. A3.3 gives the principle behind each, and both regressions stay guarded
+  (A3-6).
+
+**Held-out sets are never run:** HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, seeds 500,001 to 500,016, and every held-out set
+of §7.2's list.
+
+### A3.7 Out of scope (Q0002)
+
+- **An arrival rule** for a goal (or a circle-to-point end) inside a circle: F1 at that end regressed a property
+  (D-3.1), and D-A3 has no arrival. Recorded, not registered, since no movement defect is traced to it.
+- **Later wedged legs.** F2 acts on the first leg only. A wedged route whose second leg still lies inside a wall's band
+  is judged by the segment predicate as today.
+- **A general convergence rule for `refine`:** B-289's own plan (D-3.3).
+- **B-288**, the fitting-start fallback of the persisted proptest case.
+- **The visit cap** in the normal search (B-154) and in the retry. If a cap-driven fallback with a legal channel is
+  ever found after this fix, it is a new row with its own trace. Amendments 1 and 2 remain the surveyed options.
+- **B-267's other three pins.**

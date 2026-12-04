@@ -39,6 +39,17 @@ pub const NOISE_PERCENTILE: usize = 99;
 /// The whole of a percentile scale.
 const PERCENT: usize = 100;
 
+/// The 0-based rank of the [`NOISE_PERCENTILE`]th percentile among `count` values sorted in
+/// ascending order: `⌈99 · count / 100⌉ − 1`, or 0 for no values. The border noise `n` (D-3), the
+/// luma noise (A3.3) and a hole's interior test H-2 (Amendment 7, A7.3) all take this order
+/// statistic.
+#[must_use]
+pub fn noise_rank(count: usize) -> usize {
+    (NOISE_PERCENTILE * count)
+        .div_ceil(PERCENT)
+        .saturating_sub(1)
+}
+
 /// The least luma noise, in levels (A3.3): a pure key pixel's luma recomputed from bytes each
 /// rounded by ½ is off by at most ½ (the weights sum to 1), and the area scaler's rounding adds
 /// ½.
@@ -283,9 +294,7 @@ pub fn border_figures(
     let declared_distance = oklab_distance(measured, oklab_from_srgb(key.srgb));
     scratch.clear();
     scratch.extend(all.iter().map(|colour| oklab_distance(*colour, measured)));
-    let rank = (NOISE_PERCENTILE * scratch.len())
-        .div_ceil(PERCENT)
-        .saturating_sub(1);
+    let rank = noise_rank(scratch.len());
     let noise = order_statistic(&mut scratch, rank);
     let mut largest_drift: Option<(usize, f32)> = None;
     let mut first_drift_over_noise = None;
@@ -373,9 +382,7 @@ fn luma_noise(frames: &[RgbaImage], key: [u8; 3], inputs: KeyInputs) -> u32 {
                 .map(|(_, _, p)| inputs.luma([p[0], p[1], p[2]]).abs_diff(key_luma)),
         );
     }
-    let rank = (NOISE_PERCENTILE * values.len())
-        .div_ceil(PERCENT)
-        .saturating_sub(1);
+    let rank = noise_rank(values.len());
     let p99 = if values.is_empty() {
         0
     } else {
