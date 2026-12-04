@@ -27,7 +27,7 @@
 use crate::production::construction::{BuildRejection, Knowledge};
 use crate::production::{ProductionBlock, ProductionItem};
 use crate::upgrades::OVERCLOCK_ABILITY_SLUG;
-use crate::{Entity, SimWorld};
+use crate::{Entity, SimWorld, UnitCatalog};
 use sim_map::PlacementFailureReason;
 use sim_types::{
     AbilityLockView, AttackSnapshotView, CarrierView, CastStateView, CommandOptionView,
@@ -447,13 +447,36 @@ impl SimWorld {
                     supply: 0,
                 });
             }
-            for structure in self.catalog.archetypes().filter(|s| arch.can_raise(s)) {
+            // A morph-only row is never raised (plan `2026-12-02-morphs-larva-warpin-power` D-3):
+            // it is offered as its source's morph below, not here.
+            for structure in self
+                .catalog
+                .archetypes()
+                .filter(|s| arch.can_raise(s) && !s.morph_only)
+            {
                 options.push(CommandOptionView {
                     subject: CommandSubject::Raise(structure.unit_type_id),
                     lock: self.prerequisite_lock(&structure.requires_structures, completed_types),
                     minerals: structure.mineral_cost,
                     gas: structure.gas_cost,
                     supply: 0,
+                });
+            }
+            // Each authored morph, priced at its increment and locked by the morph's own
+            // required structures (plan `2026-12-02-morphs-larva-warpin-power` WP3).
+            for spec in &arch.capabilities.morphs {
+                let Some(target) = self.catalog.get_by_slug(&spec.into) else {
+                    continue;
+                };
+                let Some(increment) = UnitCatalog::morph_increment(arch, target) else {
+                    continue;
+                };
+                options.push(CommandOptionView {
+                    subject: CommandSubject::Morph(target.unit_type_id),
+                    lock: self.prerequisite_lock(&spec.requires_structures, completed_types),
+                    minerals: increment.minerals,
+                    gas: increment.gas,
+                    supply: increment.supply,
                 });
             }
             if arch.overclock.is_some()

@@ -213,10 +213,13 @@ fn watch(world: &mut SimWorld, structure: UnitTypeId, corners: &[(u32, u32)]) ->
 /// Whether some unit row can raise `structure` by a `Build` order.
 fn raisable(world: &SimWorld, structure: UnitTypeId) -> Result<bool, Box<dyn Error>> {
     let target = world.catalog.get(structure)?;
-    Ok(world
-        .catalog
-        .archetypes()
-        .any(|arch| arch.can_raise(target)))
+    // A morph-only row is reached only by morphing and refused to every builder (plan
+    // `2026-12-02-morphs-larva-warpin-power` D-3, `BuildRejection::MorphOnly`).
+    Ok(!target.morph_only
+        && world
+            .catalog
+            .archetypes()
+            .any(|arch| arch.can_raise(target)))
 }
 
 /// Orders `builder` to raise `structure` at `site` and returns what admission said.
