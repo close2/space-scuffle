@@ -220,7 +220,11 @@ use std::path::PathBuf;
 /// generation switch is encoded; with it unhashed at schema 72 the tree reproduces
 /// `7_361_911_636_887_098_967` (native debug and release, wasm32-wasip1 debug and release).
 /// Behaviour: none. (73 is provisional, the next free at merge.)
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 10_782_376_636_321_699_103;
+/// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability Amendment 3 `WP4b` (checksum schema
+/// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
+/// encoded; in the latent form at schema 73 the tree reproduces `8_268_859_528_980_207_438`.
+/// Behaviour: none. (74 is provisional, the next free at merge.)
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 13_210_360_871_475_820_910;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
