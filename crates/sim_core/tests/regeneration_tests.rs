@@ -168,6 +168,9 @@ fn regenerating_structures(world: &SimWorld) -> Vec<UnitTypeId> {
         // A structure only an ability lays raises itself with no builder (plan
         // `2026-12-02-creep` D-10); `creep_tumor_tests` times it.
         .filter(|a| !a.placed_by_ability)
+        // A morph-only row is never laid as a foundation (plan
+        // `2026-12-02-morphs-larva-warpin-power` D-3); it is reached completed, by a morph.
+        .filter(|a| !a.morph_only)
         .map(|a| a.unit_type_id)
         .collect()
 }
