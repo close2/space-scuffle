@@ -407,6 +407,11 @@ fn a_row_requiring_creep_is_refused_off_creep() -> TestResult {
             Err(SiteRefusal::NeedsCreep),
             "{structure:?}"
         );
+        // A morph-only row keeps its flag (its preview is checked above) but no builder raises
+        // it (plan `2026-12-02-morphs-larva-warpin-power` D-3; WP4's Greater Spire analogue).
+        if world.catalog.get(structure)?.morph_only {
+            continue;
+        }
         let builder = builder_for(&mut world, structure, (4, 4))?;
         for corner in [OFF_CREEP, edge] {
             let cell = first_cell(&world, corner, size, false).ok_or("no bare cell")?;

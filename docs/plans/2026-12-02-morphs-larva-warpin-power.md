@@ -617,3 +617,101 @@ The client for morphs. Directorate structure morphs are the only shipped morphs;
   one re-bind, no spawn or reuse, the target's atlas, the clock started on the re-bind frame and kept after.
 - Steady state: `client/sync_steady_state_tests` and `client/sync_allocation_count_tests` unchanged and green (a frame
   without a type change takes the old update path; the comparison of two ids is the only new per-record work).
+
+---
+
+## As built: WP4 (branch `morphs-wp4`, 2026-12-04)
+
+The Swarm's morphs, as shipped data on WP1's model, and one rule WP2 already needed: a morphed structure meets
+its source's requirements. No code names a unit (C5). The Swarm is not playable in the client (Q-C), so these rows
+stay latent in shipped play; no media was made, requested or faked (Q0174 (b)).
+
+### What was built
+
+- **Structure morphs** (`queue: true`, refund omitted so 75 %, no heal), exact ticks:
+  - `ancient_tree_dome` → `canopy_grove_dome` (Lair), 1428.571 (1429 updates), requires `spawning_hollow_dome`;
+  - `canopy_grove_dome` → `primal_world_tree_dome` (Hive), 1785.714 (1786), requires `infestation_nursery_dome`;
+  - `chitin_spire_dome` → `apex_spire_dome` (Greater Spire), 1785.714 (1786), requires `primal_world_tree_dome`.
+  The three targets are `morph_only` at D-2's totals (425/100, 625/250, 300/350; increments 150/100, 200/150,
+  100/150) with their own `requires_structures` emptied (the requirement is the morph's, as in WP2).
+- **Unit morphs** (`capabilities.morphs`, `heal_on_finish` per `PostMorphHeal`):
+  - `rhino_beetle` → `mortar_stag` (Ravager) via `ravager_cocoon`, 303.571 (304), requires `carapace_mound_dome`
+    (5.0.14 `HaveBanelingNest2`, the Roach's own requirement, i.e. the Roach Warren); increment 25/75, 1 supply;
+  - `thorn_viper` → `burrow_scorpion` (Lurker) via `lurker_egg`, 450.893 (451), requires `burrow_spire_dome`;
+    50/100, 1 supply;
+  - `sky_leviathan` → `spore_matriarch` (Brood Lord) via `brood_lord_cocoon`, 604.164 (**605** updates),
+    `mobile_while_morphing`, requires `apex_spire_dome`; 150/150, 2 supply.
+  The three targets are `morph_only`; their totals were already 5.0.14's (B-239). Lurker and Brood Lord left
+  `trains_units` (`burrow_spire_dome` now trains nothing and, like `LurkerDenMP`, has no rally).
+- **Cocoon rows (S3)**, unit ids 49–51, `sylvan_swarm`, not showcase, no weapon, no cost, no prompts or media:
+  `ravager_cocoon` (100 life, armour 5, radius 0.75, inner radius 0.5, ground, immobile), `lurker_egg` (100,
+  armour 1, radius 0.5, ground, immobile), `brood_lord_cocoon` (200, armour 2, radius 0.625, air, 0.0787 per tick,
+  Biological + Massive, `swarm_flyer_carapace` per `ZergFlyerArmors`); all sight 5, `AttackTargetPriority` 10.
+- **Tech aliases** (`UnitCatalog::meets_requirement`, `catalog/morphs.rs`): a completed structure meets a
+  requirement of its own type and of every type that reaches it by forward morphs (never through a `back_morph`).
+  This is 5.0.14's `TechAliasArray` for every morphable structure (Lair and Hive alias the Hatchery, Hive the
+  Lair, Greater Spire the Spire, Orbital and Planetary Fortress the Command Center, Warp Gate the Gateway).
+  Admission (`missing_prerequisite`), the player view's locks (`prerequisite_lock`) and `TechTreeValidator` use it.
+- **Kept cards.** The Lair and Hive analogues research the Hatchery analogue's `pneumatized_carapace`; the Greater
+  Spire analogue trains (`sonic_bat`, `sky_leviathan`) and researches (flyer attacks and carapace 1–3) what the
+  Spire analogue does.
+- **Q-A filed** as [Q0178](../questions/open/0178-zergling-pair-and-half-supply.md), default (a): the Baneling
+  stays trained whole (Q0135 (a)); no Baneling morph or cocoon.
+- Gate: rule "morph model" selects `sim_core/swarm_morph_tests`.
+
+### Decisions (as built)
+
+- **AB4-1 Brood Lord 605 updates, not 604.** Times are stored exact, as WP2's: 33.8332 × 25 / 1.4 = 604.164
+  ticks, which WP1's countdown (AB-4) finishes on update 605. The plan's "604" is the rounded value.
+- **AB4-2 Requirements follow morphs (a WP2 gap).** Without the alias rule, morphing a Lair into a Hive (or a
+  Command Center into an Orbital) would relock everything that requires the source. The rule is derived from the
+  morphs rather than authored as a new `tech_aliases` field: every 5.0.14 alias of a morphable structure has this
+  form, and it needs no data duplicated.
+- **AB4-3 A morphed structure keeps its source's card** until WP7 moves Zerg production to larva: the Greater
+  Spire analogue trains the Spire analogue's units (5.0.14's larva are gated by `HaveSpire`, which the Greater Spire
+  meets), and the Lair and Hive analogues research the Hatchery analogue's upgrade (the same card in 5.0.14).
+- **AB4-4 Cocoon details not in the data.** No `Acceleration` is authored on any cocoon: authored instant (3.136,
+  as the game's 1000). Immobile cocoons have speed 0 (no `Speed`, or the move ability removed); their immobility is
+  the morph's in any case (WP1 AB-6). The Lurker egg's radius and inner radius are the core defaults, 0.5.
+
+### Tests
+
+- `crates/sim_core/tests/swarm_morph_tests.rs` (9, written red first): reference values of the six morphs
+  (time, whole updates, requirement, refund, queue, heal, movement, cocoon, increments, totals, morph-only, no
+  trainer); the S3 cocoon rows; every unit morph pays, takes its supply, is its cocoon and becomes its target with
+  the same id at full life on its last update; every structure morph runs as a queue job to its target; only the
+  Brood Lord cocoon walks; the Lurker morph refused `MissingPrerequisite(Lurker Den)` with the world equal to one
+  that never asked, then admitted with the den; a Hive analogue meets a Lair requirement (a first-level upgrade
+  researched with a Hive and no Lair); the morphed structures keep their sources' cards; each cocoon keeps its
+  source's layer.
+- `catalog::morphs` unit tests: `a_morph_target_meets_its_sources_requirements` (transitive, one way, not through a
+  reverse) and `the_shipped_morph_targets_meet_their_sources_requirements`.
+
+### Tests restated (rows picked by data; no world moved)
+
+- `catalog_reference_values_tests`: the three cocoons gain rows in the unit attribute, vitals, sight, radius,
+  terrain-radius and acceleration tables (the tables cover every unit row); the count of units with a smaller inner
+  radius goes 17 → 18 (the Ravager cocoon).
+- `weapon_catalog_rules_tests::b8_…`: the cocoons' `AttackTargetPriority` 10 is listed (S3); every other unit
+  stays 20.
+- `creep_placement_tests::a_row_requiring_creep_is_refused_off_creep`: a morph-only row (the Greater Spire
+  analogue) keeps its preview checks and is skipped for builder admission, as WP2 did elsewhere.
+- `creep_rules_tests::one_shipped_unit_generates_creep`: the creep generation switch's upgraded town halls are the
+  morph-only creep sources (their requirements moved to the morphs).
+- `footprint_flag_tests::a_town_hall_is_refused_within_reach_of_minerals`: three raised rows of the seven (Lair and
+  Hive are morph-only now).
+- `regeneration_tests`: foundations are laid only of rows a builder raises (morph-only rows skipped).
+- `asset_baker/prompt_tests::actions_every_unit_prompt_matches_the_golden_list` lists every mobile row's composed
+  prompt hash: the cocoons' four lines (their fallback prompts from name and lore) were added to
+  `unit_prompts_golden.txt`; no other line moved. These are prompt texts only, never sent; no media was requested.
+- `client::battle_hud::catalog::…morph_only_rows_are_never_raised`: "the source itself is still raised" now picks
+  the first built structure-morph source (the first morph source by catalog order is now a unit, which is trained).
+
+### Measured worlds
+
+No golden, scenario or loadout builds, trains or morphs a Swarm row (Amendment 1 A1.4); the loadout and matrix rows
+that spawn `burrow_scorpion`, `spore_matriarch` or `mortar_stag` spawn them directly, which `morph_only` does not
+affect, and their stats are unchanged. `golden_replay_tests`, the matchup tests and the determinism test pass
+unchanged (native debug); no checksum moved. The behaviour that moved: a builder can no longer raise the Lair, Hive
+or Greater Spire analogues (`MorphOnly`), no structure trains the Lurker or Brood Lord analogues, and a morphed
+structure now meets its source's requirements.
