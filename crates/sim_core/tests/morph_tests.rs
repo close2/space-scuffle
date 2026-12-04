@@ -407,8 +407,12 @@ fn a_unit_morph_pays_counts_down_and_keeps_its_id() -> TestResult {
         f.world.entities[&unit].morph().map(|m| m.remaining),
         Some(SimScalar::from_num(MORPH_TICKS) - SimScalar::from_i32(20))
     );
+    // A turret entry would belong to the old archetype's weapon: the switch releases it (R-1).
+    let enemy = f.world.spawn_unit(rows.source, FOE, point(30, 30))?;
+    f.world.tracked_targets.set(unit, enemy);
     f.idle(1)?;
     assert_eq!(f.kind(unit), rows.target, "the same id is now the target");
+    assert_eq!(f.world.tracked_targets.get(unit), None);
     assert!(!f.world.entities[&unit].is_morphing());
     assert_eq!(f.world.entities[&unit].captured_supply_used, 3);
     assert_eq!(f.resources().supply_used, paid.supply_used);
