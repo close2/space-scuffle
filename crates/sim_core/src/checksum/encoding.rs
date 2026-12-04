@@ -419,6 +419,8 @@ fields!(Entity {
     timed_life,
     // Plan `2026-12-02-creep` WP6 (schema 73): the unit's creep generation switch.
     generating_creep,
+    // Plan `2026-12-02-creep` WP-T (schema 75): each ability slot's spent charges.
+    ability_uses,
     // Plan `2026-12-02-morphs-larva-warpin-power` WP1 (schema 76): the unit morph in progress,
     // an option tag then its fields.
     morph,
@@ -1552,8 +1554,7 @@ mod tests {
 
     /// Plan `2026-12-02-morphs-larva-warpin-power` WP1: the schema each entity's unit morph, a
     /// structure's morph job and the morph commands are hashed under, after the creep plan's
-    /// generation switch (73). The number is provisional, the next free at merge (74 and 75 are
-    /// held by branches in flight).
+    /// spent charges (75).
     #[test]
     fn the_schema_is_76() {
         assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 76);

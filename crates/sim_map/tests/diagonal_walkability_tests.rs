@@ -53,6 +53,8 @@
 
 #[path = "support/arena.rs"]
 mod arena;
+#[path = "support/bevel.rs"]
+mod bevel;
 #[path = "support/diagonal.rs"]
 mod diagonal;
 
@@ -411,19 +413,27 @@ fn reachability(
     )
 }
 
-/// Whether the open disc of radius `r` round `p` meets some cut's open outer triangle `T(X)`:
-/// `p` lies in it, or nearer than `r` to one of its three sides.
+/// Whether the open disc of radius `r` round `p` meets some cut's open outer triangle `T(X)`,
+/// or some convex bevel's open triangle `T_V` (plan Amendment 3, which clips those too): `p`
+/// lies in it, or nearer than `r` to one of its three sides.
 fn disc_meets_an_outer_triangle(map: &GameMap, p: SimVec2, r: SimScalar) -> bool {
     let (q, r) = (to_f64(p), f64::from(r.to_f32()));
-    independent_cuts(map).iter().any(|cut| {
-        let c = to_f64(diagonal::low_corner(cut));
-        let (dx, dy) = (f64::from(cut.dir.0), f64::from(cut.dir.1));
-        let (p1, p2) = ((c.0, c.1 - dy), (c.0 - dx, c.1));
-        in_outer_triangle(cut, p)
-            || [(p1, p2), (p2, c), (c, p1)]
+    let meets_a_bevel = bevel::independent_bevels(map).iter().any(|bevel| {
+        bevel::in_bevel_triangle(bevel, p)
+            || bevel::bevel_triangle_sides(bevel)
                 .into_iter()
                 .any(|side| segment_distance(q, side) < r)
-    })
+    });
+    meets_a_bevel
+        || independent_cuts(map).iter().any(|cut| {
+            let c = to_f64(diagonal::low_corner(cut));
+            let (dx, dy) = (f64::from(cut.dir.0), f64::from(cut.dir.1));
+            let (p1, p2) = ((c.0, c.1 - dy), (c.0 - dx, c.1));
+            in_outer_triangle(cut, p)
+                || [(p1, p2), (p2, c), (c, p1)]
+                    .into_iter()
+                    .any(|side| segment_distance(q, side) < r)
+        })
 }
 
 /// Whether a disc of radius `r` fits at `p`: no wall within `r`, and the segment predicate lets
@@ -671,9 +681,11 @@ fn foot_in_lattice(cut: &DiagonalCut) -> [(i32, i32); 2] {
     ]
 }
 
-/// T-M1 on the fixture: diagonal wall runs are exactly the feet, triangles beyond a foot are
-/// blocked, and every other triangle carries the label of `main`'s rule for its centroid cell
-/// (pathfinding plan D-2: open where the cell's terrain is usable, its level and ramp).
+/// T-M1 on the fixture: diagonal wall runs are exactly the feet and the convex bevels' toes,
+/// triangles beyond a foot or a toe are blocked, and every other triangle carries the label of
+/// `main`'s rule for its centroid cell (pathfinding plan D-2: open where the cell's terrain is
+/// usable, its level and ramp). The toes and their triangles are the plan's Amendment 3 (T-BM1
+/// checks them in full); here they are only told apart from the feet.
 #[test]
 fn the_foot_is_a_wall_and_beyond_is_blocked() {
     let map = diagonal_fixture();
@@ -691,6 +703,16 @@ fn the_foot_is_a_wall_and_beyond_is_blocked() {
             feet.insert((p.min(q), p.max(q)));
         }
     }
+    // Every toe, as its two unit lattice edges B -> Q -> L (Amendment 3, D-3′ item 2).
+    let mut toes = std::collections::BTreeSet::new();
+    for bevel in bevel::independent_bevels(&map) {
+        let (cx, cy) = bevel.corner();
+        let (cx, cy) = (4 * cx as i32, 4 * cy as i32);
+        let (dx, dy) = (i32::from(bevel.dir.0), i32::from(bevel.dir.1));
+        let (b, q, l) = ((cx, cy - 2 * dy), (cx - dx, cy - dy), (cx - 2 * dx, cy));
+        toes.insert((b.min(q), b.max(q)));
+        toes.insert((q.min(l), q.max(l)));
+    }
     let mut covered = std::collections::BTreeSet::new();
     for run in mesh.constraint_runs() {
         let (from, to) = ((run.from.x, run.from.y), (run.to.x, run.to.y));
@@ -705,8 +727,10 @@ fn the_foot_is_a_wall_and_beyond_is_blocked() {
             let edge = (p.min(q), p.max(q));
             if feet.contains(&edge) {
                 covered.insert(edge);
-            } else {
-                failures.push(format!("diagonal wall edge {edge:?} lies on no foot"));
+            } else if !toes.contains(&edge) {
+                failures.push(format!(
+                    "diagonal wall edge {edge:?} lies on no foot or toe"
+                ));
             }
             p = q;
         }
@@ -734,7 +758,7 @@ fn the_foot_is_a_wall_and_beyond_is_blocked() {
                 > 3 * (i128::from(diagonal::foot_k(cut)) << 32)
         });
         let cell = map.cell(cx, cy).expect("the centroid lies on the map");
-        let kind = if beyond {
+        let kind = if beyond || bevel::in_some_bevel_triangle(&map, centroid) {
             TriangleKind::Blocked
         } else if usable(&map, i64::from(cx), i64::from(cy)) {
             TriangleKind::Open

@@ -74,5 +74,12 @@
                 (unit_slug: "vector_interceptor", player: 1, count: 60),
             ],
         ),
+        // Creep (plan 2026-12-02-creep §6, WP9): the 64x64 battle of 400 units of the creep
+        // faction (its first armed ground unit that creep speeds up, found by property), with
+        // three creep-spreading town halls beside each army's corner, their creep fully grown at
+        // setup and covering most of the map; 250 warm ticks bring the armies across the creep
+        // edges to each other, and the measured ticks include the creep speed factor of every
+        // ground body, the players' creep knowledge in fog and the fight.
+        (map_cells: 64, units: 400, warm_ticks: 250, creep_sources: 6),
     ],
 )

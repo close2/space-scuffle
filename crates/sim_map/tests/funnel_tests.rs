@@ -708,7 +708,10 @@ fn a_goal_in_a_pinch_is_reached_along_the_pinch() {
 
 /// E3 (plan §3.2): seeded layout 23 of `navmesh_tests::fallback_counts`, full squares. The
 /// corridor `x` in `[27, 28]` between the structures at cells (25, 44) and (28, 43) is exactly
-/// one cell wide, and the route walks down its middle `x = 27.5`.
+/// one cell wide, and the route walks down its middle `x = 27.5`. The goal is the centre of cell
+/// (1, 1): the map's corner cell (0, 0) is bevelled since plan
+/// `2026-12-02-diagonal-cliff-walkability` Amendment 3 (its centre lies `1/(2√2)` behind the toe,
+/// so the disc of radius 0.5 no longer fits there; the goal was (0.5, 0.5)).
 #[test]
 fn a_one_wide_zigzag_is_walked_down_its_middle() {
     let map = b141_map(&[
@@ -725,7 +728,7 @@ fn a_one_wide_zigzag_is_walked_down_its_middle() {
         ((39, 26), (2, 2), None),
         ((25, 44), (2, 2), None),
     ]);
-    let route = b141_route(&map, at(25.5, 60.5), at(0.5, 0.5), 0.5);
+    let route = b141_route(&map, at(25.5, 60.5), at(1.5, 1.5), 0.5);
     let corridor: Vec<SimVec2> = route
         .waypoints
         .iter()

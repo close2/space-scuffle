@@ -359,6 +359,60 @@ pub enum AbilityEffectSpec {
     /// (plan `2026-11-10-spellcaster-mechanics` D-1). Only for `TargetPosition` and
     /// `TargetEntity` abilities.
     Effect(String),
+    /// Lays a foundation of a structure at the target point, which then raises itself (5.0.14
+    /// `CAbilBuild` with `PeonMaintained 0`: the Queen's and the Creep Tumor's Spawn Creep Tumor;
+    /// plan `2026-12-02-creep` D-10). Only for `TargetPosition` abilities.
+    PlaceStructure(PlaceStructureSpec),
+}
+
+/// The structure an [`AbilityEffectSpec::PlaceStructure`] ability lays and the extra placement
+/// flags its site refuses (plan `2026-12-02-creep` D-10).
+///
+/// The site is the structure's footprint centred on the cell under the target point (for an
+/// even side, on the cell corner nearest the point); it is judged by the structure's own
+/// `placement_excludes` and `placement_requires` plus [`Self::site_excludes`], against what the
+/// caster's owner knows when the order is given and against the truth when the cast runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceStructureSpec {
+    /// Slug of the structure laid; catalog validation requires a structure row of the caster's
+    /// faction whose `placed_by_ability` is set.
+    pub structure: String,
+    /// Placement flags this ability's site refuses beyond the structure's own: 5.0.14 gives the
+    /// Creep Tumor's own spawn the footprint `CreepTumor`, whose `Check` refuses `Fogged`, and the
+    /// Queen's the footprint `CreepTumorQueen`, which does not (`liberty` Footprint:1111–1155).
+    #[serde(default)]
+    pub site_excludes: Vec<crate::placement::PlacementFlag>,
+}
+
+/// When and how often an ability may be used, beyond its energy and cooldown (plan
+/// `2026-12-02-creep` D-10). The default is a player's ability usable in every stance without
+/// limit, ready at creation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbilityUsage {
+    /// Whether the unit casts it by itself, never a player (5.0.14 `CAbilMorph` `Flags
+    /// Automatic`: the Creep Tumor burrows itself, `liberty` AbilData:3505–3525). Catalog
+    /// validation allows it only on a `ToggleMode` ability that enters a mode: the unit casts it
+    /// on the first tick it is completed, free to act and in its default stance, so the mode is
+    /// entered once and never left. Such an ability needs no `leave_name` and has no command.
+    #[serde(default)]
+    pub automatic: bool,
+    /// Uses each unit has, ever (5.0.14 `Charge` with `CountMax`, `CountStart` and `CountUse` 1
+    /// and no recharge: the Creep Tumor spawns once, `liberty` AbilData:3755–3760); `None` for no
+    /// limit. A unit's uses are counted in the hashed `Entity::ability_uses`.
+    #[serde(default)]
+    pub charges: Option<u8>,
+    /// The cooldown, ticks, the ability starts with when it becomes available: when the unit is
+    /// created or, for an ability with [`Self::in_mode`], when the unit enters that mode (5.0.14
+    /// `Cooldown TimeStart`: 19 Normal s for the burrowed Creep Tumor's spawn, `voidmulti`
+    /// AbilData:289–292).
+    #[serde(default)]
+    pub start_cooldown_ticks: u16,
+    /// The mode the unit must be in to use it (5.0.14: an ability on a morphed unit type only, as
+    /// `CreepTumorBuild` on `CreepTumorBurrowed`); `None` for every stance.
+    #[serde(default)]
+    pub in_mode: Option<String>,
 }
 
 /// What the A key does for a unit in one stance: `StarCraft` II's Attack slot, row 0 column 4
@@ -532,6 +586,20 @@ pub struct AbilitySpec {
     /// absent.
     #[serde(default)]
     pub origin: Option<crate::effects::OriginPlacement>,
+    /// When and how often the ability may be used (plan `2026-12-02-creep` D-10); the default
+    /// when omitted.
+    #[serde(default)]
+    pub usage: AbilityUsage,
+}
+
+impl AbilityEffectSpec {
+    /// Whether a cast of this effect goes through the targeted cast pipeline (edge range, the
+    /// approach walk, target admission and the single caster of a group command; plan
+    /// `2026-11-10-spellcaster-mechanics` D-7): an effect tree or a placed structure.
+    #[must_use]
+    pub const fn is_targeted_cast(&self) -> bool {
+        matches!(self, Self::Effect(_) | Self::PlaceStructure(_))
+    }
 }
 
 /// Bundle of optional mechanical capabilities possessed by an archetype.

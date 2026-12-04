@@ -104,6 +104,7 @@ fn dummy_target_archetype(
         placement_excludes: sim_types::PlacementFlags::empty(),
         placement_requires: sim_types::PlacementFlags::empty(),
         creep_speed_multiplier: SimScalar::ONE,
+        placed_by_ability: false,
         default_stance_orders: None,
         collision_class: None,
         selectable: true,

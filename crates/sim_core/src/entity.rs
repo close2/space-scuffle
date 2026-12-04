@@ -790,6 +790,10 @@ pub struct Entity {
     pub pending_ability: Option<(u8, Option<SimVec2>, Option<EntityId>)>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
+    /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
+    /// (`AbilityUsage::charges`; plan `2026-12-02-creep` D-10: the Creep Tumor's one spawn),
+    /// saturating; slots of abilities without a limit stay 0. Zero at spawn; hashed.
+    pub ability_uses: [u8; 4],
     /// Cloaking / subterranean invisibility flag.
     pub is_cloaked: bool,
     /// Maximum hull hit points including upgrades.
@@ -865,7 +869,44 @@ pub struct Entity {
     pub(crate) morph: Option<crate::production::MorphProgress>,
 }
 
+/// The cooldowns, ticks, of `archetype`'s first 4 ability slots that become available in `mode`
+/// (`None`: at creation, for abilities usable in every stance): each such ability's
+/// `start_cooldown_ticks`, every other slot 0 (plan `2026-12-02-creep` D-10).
+fn start_cooldowns(archetype: &UnitArchetype, mode: Option<&str>) -> [u16; 4] {
+    let mut cooldowns = [0; 4];
+    for (slot, ability) in cooldowns.iter_mut().zip(&archetype.abilities) {
+        if ability.usage.in_mode.as_deref() == mode {
+            *slot = ability.usage.start_cooldown_ticks;
+        }
+    }
+    cooldowns
+}
+
 impl Entity {
+    /// Whether this unit's ability at `index` of `archetype` (this unit's) is ready to use, by
+    /// its own state alone: off cooldown, a use left under its charge limit, and the unit in
+    /// the ability's mode when it names one (plan `2026-12-02-creep` D-10). Energy, research
+    /// and the target are judged elsewhere.
+    #[must_use]
+    pub fn ability_ready(&self, archetype: &UnitArchetype, index: u8) -> bool {
+        let slot = usize::from(index);
+        let Some(ability) = archetype.abilities.get(slot) else {
+            return false;
+        };
+        let cooled = self.ability_cooldowns.get(slot).is_none_or(|&cd| cd == 0);
+        let charged = ability.usage.charges.is_none_or(|charges| {
+            self.ability_uses
+                .get(slot)
+                .is_some_and(|&used| used < charges)
+        });
+        let in_mode = ability
+            .usage
+            .in_mode
+            .as_deref()
+            .is_none_or(|mode| self.active_mode.as_deref() == Some(mode));
+        cooled && charged && in_mode
+    }
+
     /// Turns the hull towards `desired` by at most this tick's remaining budget, spends the
     /// rotation used, and returns the new heading.
     ///
@@ -974,7 +1015,8 @@ impl Entity {
             active_mode: None,
             channeling_remaining_ticks: 0,
             pending_ability: None,
-            ability_cooldowns: [0; 4],
+            ability_cooldowns: start_cooldowns(archetype, None),
+            ability_uses: [0; 4],
             is_cloaked: false,
             max_hp: archetype.max_hp,
             is_completed: true,
@@ -1597,6 +1639,17 @@ impl Entity {
                 if self.active_mode.as_deref() == Some(mode_name.as_str()) {
                     self.leave_mode(arch);
                 } else {
+                    // The mode's own abilities start their cooldown now (plan
+                    // `2026-12-02-creep` D-10: 5.0.14's `TimeStart` on the morphed unit type).
+                    for (slot, start) in self
+                        .ability_cooldowns
+                        .iter_mut()
+                        .zip(start_cooldowns(arch, Some(mode_name)))
+                    {
+                        if start > 0 {
+                            *slot = start;
+                        }
+                    }
                     self.active_mode = Some(mode_name.clone());
                     self.is_immobile = spec.is_immobile;
                     self.unpushable = spec.unpushable;
@@ -1837,7 +1890,7 @@ impl Entity {
     /// Reset to `to`'s defaults, because each is derived from the archetype: orders, hold, task
     /// leg and route memory; the targets and the weapon cycle (phase, cooldown, delay carry,
     /// pending strikes and lines); the stance (mode, siege weapon, cloak, channel, pending
-    /// ability, ability cooldowns, cast lock); mobility and push immunity; the barrier and the
+    /// ability, ability cooldowns and spent charges, cast lock); mobility and push immunity; the barrier and the
     /// attack dash; the hangar and the strike magazine (stocked anew); the hull turn budget; the
     /// animation; and the creep generation switch, which stays on only if `to` has the switch.
     pub(crate) fn rebind_archetype(
@@ -1867,6 +1920,7 @@ impl Entity {
         self.channeling_remaining_ticks = 0;
         self.pending_ability = None;
         self.ability_cooldowns = [0; 4];
+        self.ability_uses = [0; 4];
         self.cast_lock_ticks = 0;
         let immobile = to.is_immobile_by_default();
         self.is_immobile = immobile;
@@ -2815,6 +2869,7 @@ mod rebind_tests {
         entity.channeling_remaining_ticks = 3;
         entity.pending_ability = Some((1, None, None));
         entity.ability_cooldowns = [1, 2, 3, 4];
+        entity.ability_uses = [1, 1, 1, 1];
         entity.cast_lock_ticks = 5;
         entity.is_immobile = true;
         entity.unpushable = true;
@@ -2863,6 +2918,7 @@ mod rebind_tests {
         assert_eq!(entity.channeling_remaining_ticks, 0);
         assert_eq!(entity.pending_ability, None);
         assert_eq!(entity.ability_cooldowns, [0; 4]);
+        assert_eq!(entity.ability_uses, [0; 4]);
         assert_eq!(entity.cast_lock_ticks, 0);
         assert_eq!(entity.is_immobile, to.is_immobile_by_default());
         assert_eq!(entity.unpushable, to.is_immobile_by_default());

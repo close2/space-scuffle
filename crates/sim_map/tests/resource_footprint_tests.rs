@@ -672,7 +672,11 @@ fn validate_resource_footprints_reports_each_error() {
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0xca1f_ad4b_b3af_339a`): the showcase's 24 diagonal
 /// cut cells carry their feet as diagonal `Wall` constraints and label the triangles beyond them
 /// `Blocked`; no node stands on a cut cell.
-const SHOWCASE_RESOURCE_MESH_DIGEST: u64 = 0x0019_8005_929d_4b20;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (B-250) (before,
+/// `0x0019_8005_929d_4b20`): every convex plateau corner, the map's four corners included, carries its
+/// bevel's toe as two diagonal `Wall` edges between the edge midpoints beside it and labels the
+/// triangle beyond it `Blocked`; the toe ends are inserted after every other vertex.
+const SHOWCASE_RESOURCE_MESH_DIGEST: u64 = 0x7921_3329_e5a6_202f;
 
 #[test]
 fn digest_of_the_showcase_mesh_with_its_nodes_is_pinned() {

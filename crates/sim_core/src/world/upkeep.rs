@@ -40,11 +40,17 @@
 //!   unit's life and shields are set to 0 with no damage source, after regeneration, so the reap
 //!   of the same tick removes it with its ordinary death. A unit created on tick T with `n` ticks
 //!   dies on tick T + n.
+//! - A foundation laid by an ability (its archetype `placed_by_ability`; plan `2026-12-02-creep`
+//!   D-10) gains one worked tick per tick after the per-entity upkeep, with no builder, so a
+//!   foundation laid on tick T with `n` build ticks completes on tick T + n. A completed unit
+//!   in its default stance whose archetype has an automatic ability casts it next, by itself,
+//!   in entity order: a structure completed on tick T casts on tick T + 1.
 
+use super::abilities::Caster;
 use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
 use crate::SimWorld;
-use sim_types::SimScalar;
+use sim_types::{EntityId, SimScalar};
 
 impl SimWorld {
     /// Phase 2: Update production timers, buffs, passive regeneration, and shield delays.
@@ -61,9 +67,31 @@ impl SimWorld {
         self.advance_morphs();
         let catalog = &self.catalog;
 
+        // PERFORMANCE RATIONALE:
+        // Why: Foundations that raise themselves and units due to cast an automatic ability are
+        // rare, and a second walk of every entity each tick to find them would cost as much as
+        // the upkeep itself.
+        // What: The upkeep walk notes them, in entity order, into two retained scratch lists.
+        // Trade-off: The walk reads each living entity's archetype once more; the lists grow to
+        // their high-water mark and then allocate nothing.
+        let mut raising = std::mem::take(&mut self.production.raising);
+        let mut automatic = std::mem::take(&mut self.production.automatic);
+        raising.clear();
+        automatic.clear();
         for entity in self.entities.values_mut() {
             upkeep_entity(entity, catalog);
+            note_self_driven(entity, catalog, &mut raising, &mut automatic);
         }
+        // Plan `2026-12-02-creep` D-10: a foundation laid by an ability raises itself, and a
+        // unit casts its automatic ability by itself, both after the per-entity upkeep.
+        self.raise_placed_foundations(&raising);
+        for &(id, index) in &automatic {
+            if let Err(source) = self.try_cast_as(Caster::Itself, id, index, None, None) {
+                self.report_movement_invariant(source);
+            }
+        }
+        self.production.raising = raising;
+        self.production.automatic = automatic;
 
         // Death spawns whose delay runs out are created after the per-entity upkeep, so their
         // clocks first count on the next tick (plan `2026-12-01-death-spawns-and-hangar-commands`
@@ -74,6 +102,42 @@ impl SimWorld {
 
         // Effects may have killed a ready producer; completion rechecks its life.
         self.complete_production();
+    }
+}
+
+/// Notes `entity` in `raising` when it is a living foundation that raises itself (its archetype
+/// is `placed_by_ability`), and in `automatic`, with the index, when it is a completed living
+/// unit in its default stance, free of any channel, whose archetype has an automatic ability
+/// (plan `2026-12-02-creep` D-10). A unit leaves its default stance by that cast, so it is noted
+/// once.
+fn note_self_driven(
+    entity: &Entity,
+    catalog: &UnitCatalog,
+    raising: &mut Vec<EntityId>,
+    automatic: &mut Vec<(EntityId, u8)>,
+) {
+    if !entity.is_alive() {
+        return;
+    }
+    let Ok(arch) = catalog.get(entity.unit_type_id) else {
+        return;
+    };
+    if entity.construction.is_some() {
+        if arch.placed_by_ability {
+            raising.push(entity.id);
+        }
+        return;
+    }
+    if entity.active_mode.is_some() || entity.channeling_remaining_ticks > 0 {
+        return;
+    }
+    let found = arch
+        .abilities
+        .iter()
+        .position(|ability| ability.usage.automatic)
+        .and_then(|index| u8::try_from(index).ok());
+    if let Some(index) = found {
+        automatic.push((entity.id, index));
     }
 }
 

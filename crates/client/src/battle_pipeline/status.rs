@@ -221,6 +221,7 @@ pub fn write_build_rejection(output: &mut String, rejection: &BuildRejection) {
         BuildRejection::RememberedStructure => "a structure was last seen on this site",
         BuildRejection::CoversResource => "the site covers a resource node",
         BuildRejection::ExtractorNeedsGas => "an extractor needs a gas node under it",
+        BuildRejection::Obstructed => "a unit stands on the site",
         BuildRejection::FlaggedSite { flag, .. } => match flag {
             PlacementFlag::NearResources => NEAR_RESOURCES_REASON,
             PlacementFlag::Fogged => NOT_VISIBLE_REASON,
