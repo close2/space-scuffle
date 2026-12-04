@@ -2059,3 +2059,33 @@ U-8's failing clauses are reported measurements, and nothing else changed:
 Final figures are in the
 [evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m2b-final-full-refinement-on-four-tests-reported-q0158-a-amendment-5).
 No constant, bound, PNG, record or clip changed.
+
+### WP-M7 (Amendment 7), branch `matte-m7` from `matte-a7`
+
+- **Red first** (`cc04ea53`): U-5 restated, U-13, U-14 (a) to (d), U-15, E-6 and T-13 on version 3. U-5, U-13,
+  U-14 (c), U-15 (b) and E-6 failed there as A7.4 says (U-13: R-4, 104 of 836 px, blob 45; E-6: R-4, 179 of 6,966
+  px, blob 52); U-14 (a), (b), (d), U-15 (a) and T-13 passed.
+- **The rule** (`229606aa`): H-1 and H-2 in `alpha::classify` as A7.3 writes them. No size condition and no new
+  constant: `t₀`, `key_in_unit_clearance_px` and `NOISE_PERCENTILE`, whose rank is now `measure::noise_rank`,
+  shared with the border and luma noise. `hole_min_px` is `key_in_unit_max_blob_px` (64) in the spec, its hash,
+  validation, the error docs and `media_style.ron`, where it moved to the D-9 limits. `MATTE_ALGORITHM_VERSION` is 4.
+  A7.10's records are applied to D-2, D-6, D-9, U-5 and §14 (K-9).
+- **Decision: the interior comes from one search per frame, not one per component.** A single `grid::reach` from
+  the unit pixels (`d ≥ t₁`), limited to the clearance, in the existing `FrameScratch` buffers. For a pixel of an
+  enclosed component this equals the distance to the component's complement: the nearest pixel outside `C` is
+  next to a ring of `C` pixels, so it cannot be key-coloured. That is the plain form, cheaper than a bounded search
+  per component, so no `PERFORMANCE RATIONALE` block was needed.
+- **Decision: T-13 hashes frames reduced by the decode's own area scaler** (the library path of the edge fixture),
+  not the frames of an x264 encode, so the asserted hashes depend on this repository's code only. The baked PNGs'
+  byte identity was checked by hand through `MATTE_V2_KEEP_DIR` and is recorded in the evidence.
+- **E-6** also asserts that every reference-hole pixel 2 px or more from the reference's inside is α 0 in the
+  atlas, because T-6 does not look within 8 px of the unit, where the pockets lie (A7.2).
+- **Unchanged outputs:** the WP-M3 and edge fixture PNGs and manifests are byte-identical, and their records differ
+  only in `spec_sha256`. T-13's hashes are equal. T-1's 23 clips keep their rules; only `brood_mite`'s R-4 numbers
+  move. A7.6's four checks print the same. **Note on check 4:** `rebake` has no `--dry-run`, so the reasons were
+  taken per atlas with `--output-dir` in scratch, each run ending at its R-1 refusal; both transcripts are
+  identical. Figures: [evidence](../evidence/2026-11-30-unit-matte-v2.md#wp-m7-enclosed-key-pockets-keyed-by-evidence-not-by-size-amendment-7-2026-12-04-branch-matte-m7).
+- **Not done here (after merge, A7.7):** the free re-bake of `4109f88c`.
+- **Checks:** `cargo test -p asset_baker` targets `--lib`, `matte_v2_tests`, `ledger_tests`, `provenance_tests`,
+  `pin_tests`, `mode_media_tests`, `bake_integrity_tests`, `prompt_tests` and the `veo_cli_tests` named in WP-K1
+  green; `cargo clippy -p asset_baker --all-targets` clean; `cargo gate quick` result in the hand-back.
