@@ -2,8 +2,9 @@
 //!
 //! # Responsibility
 //! Owns [`LabDriver`], the state machine that walks a [`LabProgram`]: it waits until the
-//! stage's textures are loaded and the render world has no pipeline left to compile (the
-//! subject drawn meanwhile so every effect pipeline is specialized), then for each take resets
+//! stage's textures are loaded, the render world has prepared every ground material, and it then
+//! has no pipeline left to compile (the subject drawn meanwhile so every effect pipeline is
+//! specialized), then for each take resets
 //! the effect runtime, poses the battle camera, lays the take's ground, spawns the subject and
 //! steps `Time<Virtual>` in steps of at most the take's step until each shot's exact age, where
 //! it draws one settling frame, then requests a screenshot of the lab's [`CaptureTarget`] (the
@@ -17,6 +18,12 @@
 //! # Invariants
 //! - No step crosses a shot's age; while a capture is pending the step is zero.
 //! - A failed capture, a missing effect or a failed texture ends the app with an error.
+//! - No take starts before the ground can be drawn. A texture counts as loaded in the main world
+//!   frames before its material is prepared in the render world, and the ground's pipelines are
+//!   asked for only once it is; so the idle frames ([`LabRenderIdle`]) count only frames in
+//!   which every ground material is prepared, after that frame's pipelines were queued (B-287:
+//!   a ground albedo loading late let the first take capture the empty background without its
+//!   ground).
 
 use super::program::{next_step, LabCrowd, LabCrowdMember, LabProgram, LabSubject, LabTake};
 use super::scene::{material_of, LabScene};
@@ -27,9 +34,12 @@ use crate::effects::pool::EffectHandle;
 use crate::effects::runtime::{EffectRuntime, SpawnRequest};
 use crate::offscreen::CaptureTarget;
 use bevy::asset::LoadState;
+use bevy::pbr::PreparedMaterial;
 use bevy::prelude::*;
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::view::screenshot::ScreenshotCaptured;
+use bevy::render::Extract;
 use bevy::time::TimeUpdateStrategy;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -37,25 +47,58 @@ use std::time::Duration;
 
 /// Frames the warm-up lasts at least.
 const WARM_FRAMES: u32 = 12;
-/// Consecutive render frames with no pipeline waiting before the first take.
+/// Consecutive render frames with every ground material prepared and no pipeline waiting before
+/// the first take.
 const IDLE_FRAMES: u32 = 8;
 /// Warm-up frames after which a lab that never settles fails.
 const MAX_WARM_FRAMES: u32 = 3000;
 /// Age at which the subject is shown during the warm-up, seconds (most layers are on).
 const WARM_AGE: f32 = 0.25;
 
-/// Consecutive render frames in which no pipeline was waiting to compile, shared with the
-/// render world.
+/// Consecutive render frames in which every ground material was prepared and no pipeline was
+/// waiting to compile, shared with the render world.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct LabRenderIdle(pub Arc<AtomicU32>);
 
-/// Render-world system: counts frames without a waiting pipeline.
+/// Render-world copy of the stage's ground materials, extracted from [`LabScene`] each frame;
+/// absent until the stage exists.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct LabGroundMaterials(pub [AssetId<StandardMaterial>; 2]);
+
+/// Extract system: copies the stage's ground material ids into the render world.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
-pub fn track_render_idle(cache: Res<'_, PipelineCache>, idle: Res<'_, LabRenderIdle>) {
-    if cache.waiting_pipelines().next().is_none() {
+pub fn extract_lab_ground(
+    mut commands: Commands<'_, '_>,
+    scene: Extract<'_, '_, Option<Res<'_, LabScene>>>,
+) {
+    if let Some(scene) = scene.as_deref() {
+        let ids = scene.materials.each_ref().map(Handle::id);
+        commands.insert_resource(LabGroundMaterials(ids));
+    }
+}
+
+/// Render-world system, after the frame's pipelines were queued: counts frames in which every
+/// ground material is prepared and no pipeline is waiting, and restarts the count otherwise.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn track_render_idle(
+    cache: Res<'_, PipelineCache>,
+    idle: Res<'_, LabRenderIdle>,
+    ground: Option<Res<'_, LabGroundMaterials>>,
+    prepared: Res<'_, RenderAssets<PreparedMaterial<StandardMaterial>>>,
+) {
+    let ground_ready = ground.is_some_and(|ground| {
+        ground
+            .0
+            .iter()
+            .all(|material| prepared.get(*material).is_some())
+    });
+    if ground_ready && cache.waiting_pipelines().next().is_none() {
         idle.0.fetch_add(1, Ordering::AcqRel);
     } else {
         idle.0.store(0, Ordering::Release);
@@ -247,7 +290,8 @@ fn warm(driver: &mut LabDriver, frames: u32, world: &mut LabWorld<'_, '_>) -> Re
     }
     if frames >= MAX_WARM_FRAMES {
         return Err(format!(
-            "the renderer never settled (textures loaded: {loaded}, idle frames: {idle})"
+            "the renderer never settled (textures loaded: {loaded}, idle frames with the ground \
+             prepared: {idle})"
         ));
     }
     driver.phase = LabPhase::Warming { frames: frames + 1 };
