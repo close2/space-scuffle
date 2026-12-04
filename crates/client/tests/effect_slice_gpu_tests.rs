@@ -35,7 +35,10 @@
 //!   and the mean absolute difference is ≤ 1.5/255. `SPACE_SCUFFLE_EFFECT_GOLDEN_UPDATE=1`
 //!   writes them (re-baselining needs the contact sheet in the same commit);
 //! - **a line out of the fog** (plan Amendment 2, R6): the line subject seen only from its
-//!   fifth search point on draws no pixel at the points before it and its look after it.
+//!   fifth search point on draws no pixel at the points before it and its look after it;
+//! - **a ground texture loading late** (B-287): with the bright ground's albedo held back from
+//!   the render world until after the lab would otherwise have started, the masked line's
+//!   empty-ground capture still shows the ground, so the same pixel check holds.
 //!
 //! Plan WP11 (Amendment 24) adds the weapons' own shots: every `Shot` look a shipped unit names
 //! as a weapon's travel, on a line half a unit above the ground, its `Critical` layers drawn
@@ -66,15 +69,23 @@ mod gpu_run;
 #[path = "support/effect_subjects.rs"]
 mod effect_subjects;
 
+use bevy::asset::{Assets, Handle};
+use bevy::ecs::schedule::IntoSystemConfigs;
+use bevy::ecs::system::{Local, Res, ResMut};
+use bevy::image::Image;
 use bevy::math::{UVec2, Vec2, Vec3};
+use bevy::pbr::StandardMaterial;
+use bevy::prelude::Update;
 use bevy::render::camera::CameraProjection;
 use client::effects::binding::resolve_value;
 use client::effects::catalog::schema::{Binding, PlacementDef, Priority};
 use client::effects::catalog::{Block, Effect, EffectCatalog, EFFECTS_CATALOG_PATH};
+use client::effects::lab::driver::drive_lab;
 use client::effects::lab::program::{sequence_frames, sequence_take};
+use client::effects::lab::scene::material_of;
 use client::effects::lab::{
-    lab_app, LabGround, LabProgram, LabShot, LabSubject, LabSurface, LabTake, LabZoom,
-    SEQUENCE_STEP,
+    lab_app, LabDriver, LabGround, LabProgram, LabScene, LabShot, LabSubject, LabSurface, LabTake,
+    LabZoom, SEQUENCE_STEP,
 };
 use client::effects::sector::Sector;
 use client::ResolvedAssetsRoot;
@@ -1217,6 +1228,78 @@ const MASKED_AGE: f32 = 1.0;
 const MASKED_REACH_BACK: f32 = 1.0;
 /// Fewest lit pixels the seen part of the line must draw.
 const MASKED_MIN_LIT: usize = 200;
+/// Environment variable that makes the masked child hold the bright ground's albedo back
+/// (B-287): [`LATE_GROUND_NEVER`] for good, any other value until [`LATE_GROUND_FRAMES`].
+const LATE_GROUND_VAR: &str = "SPACE_SCUFFLE_EFFECT_SLICE_LATE_GROUND";
+/// [`LATE_GROUND_VAR`]'s value that never gives the albedo back.
+const LATE_GROUND_NEVER: &str = "never";
+/// Main-world frames the late-ground child holds the albedo back unless the lab captures first.
+/// The lab's warm-up is otherwise over after its 12 frames and 8 idle frames once the textures
+/// load, well before this; the lab fails only after 3000 frames of warm-up.
+const LATE_GROUND_FRAMES: u32 = 120;
+
+/// The late-ground child's hold on the bright ground's albedo.
+#[derive(Default)]
+struct LateGround {
+    /// Whether the albedo is held for good.
+    never: bool,
+    /// The albedo the stage loaded and the stand-in handle the material shows meanwhile.
+    held: Option<(Handle<Image>, Handle<Image>)>,
+    /// Frames since the albedo was held back.
+    frames: u32,
+    /// Whether the albedo was given back.
+    released: bool,
+}
+
+/// Holds the bright ground's albedo back from the render world, as a texture still loading
+/// would: its material shows a stand-in handle with no image, so the render world cannot
+/// prepare the material (and draw the ground) until the stand-in gets the loaded albedo. The
+/// albedo is given back after [`LATE_GROUND_FRAMES`] frames, or as soon as the lab has written
+/// a capture (a lab that does not wait for the ground has then captured the empty background
+/// without it).
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn hold_ground_back(
+    mut state: Local<'_, LateGround>,
+    scene: Option<Res<'_, LabScene>>,
+    driver: Res<'_, LabDriver>,
+    mut materials: ResMut<'_, Assets<StandardMaterial>>,
+    mut images: ResMut<'_, Assets<Image>>,
+) {
+    if state.released {
+        return;
+    }
+    let Some(scene) = scene else {
+        return;
+    };
+    if state.held.is_none() {
+        state.never = std::env::var(LATE_GROUND_VAR).is_ok_and(|value| value == LATE_GROUND_NEVER);
+    }
+    let Some((albedo, stand_in)) = state.held.clone() else {
+        let bright = material_of(&scene, LabGround::Bright);
+        let Some(material) = materials.get_mut(&bright) else {
+            return;
+        };
+        let Some(albedo) = material.base_color_texture.clone() else {
+            return;
+        };
+        let stand_in = images.reserve_handle();
+        material.base_color_texture = Some(stand_in.clone());
+        state.held = Some((albedo, stand_in));
+        return;
+    };
+    state.frames += 1;
+    if state.never || (driver.written == 0 && state.frames < LATE_GROUND_FRAMES) {
+        return;
+    }
+    let Some(image) = images.get(&albedo).cloned() else {
+        return;
+    };
+    images.insert(stand_in.id(), image);
+    state.released = true;
+}
 /// The indices of the line subjects.
 fn line_subjects() -> Vec<usize> {
     effect_subjects::splash_subjects()
@@ -1253,7 +1336,16 @@ fn effect_slice_masked_line_child() {
     let root = ResolvedAssetsRoot::resolve().expect("the assets root resolves");
     let mut app =
         lab_app(root, program, None, SIZE, LabSurface::Offscreen).expect("the lab app builds");
-    assert!(client::render_compatibility::run_render_app(&mut app).is_success());
+    if std::env::var_os(LATE_GROUND_VAR).is_some() {
+        app.add_systems(Update, hold_ground_back.after(drive_lab));
+    }
+    let succeeded = client::render_compatibility::run_render_app(&mut app).is_success();
+    if std::env::var(LATE_GROUND_VAR).is_ok_and(|value| value == LATE_GROUND_NEVER) {
+        // The lab must end with its error (logged, read by the parent), not capture.
+        assert!(!succeeded, "a lab whose ground is never prepared fails");
+    } else {
+        assert!(succeeded);
+    }
 }
 
 /// Plan Amendment 2, R6, in pixels: a line whose first search points the viewer does not see
@@ -1265,13 +1357,66 @@ fn a_line_seen_only_in_part_draws_only_where_it_is_seen() -> TestResult {
         return Ok(());
     }
     for index in line_subjects() {
-        check_masked_line(index)?;
+        check_masked_line(index, false)?;
     }
     Ok(())
 }
 
-/// Runs the masked child for line subject `index` and checks its pixels.
-fn check_masked_line(index: usize) -> TestResult {
+/// B-287: a ground texture that reaches the render world late (the bright albedo held back past
+/// the point where the lab used to start) is waited for, so the empty-ground capture shows the
+/// ground and the masked line's check holds. Before the fix the lab started once the textures
+/// had loaded in the main world, and captured the background with the ground not yet drawn:
+/// every pixel then differed from the masked shot.
+#[test]
+fn a_ground_texture_loading_late_is_waited_for() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let first = *line_subjects()
+        .first()
+        .ok_or("the shipped vocabulary has a line subject")?;
+    check_masked_line(first, true)
+}
+
+/// The lab's wait for its ground is bounded (B-287): with the bright albedo held back for good,
+/// the lab fails within the bounded warm-up, naming the bright ground's material, and writes
+/// no capture.
+#[test]
+fn a_ground_that_is_never_prepared_fails_the_lab_naming_it() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let first = *line_subjects()
+        .first()
+        .ok_or("the shipped vocabulary has a line subject")?;
+    let directory = tempfile::tempdir()?;
+    let mut command = gpu_run::offscreen_gpu_command(&std::env::current_exe()?);
+    command.args([
+        "--ignored",
+        "--exact",
+        "--nocapture",
+        "effect_slice_masked_line_child",
+    ]);
+    command.env(OUT_VAR, directory.path());
+    command.env(INDEX_VAR, first.to_string());
+    command.env(LATE_GROUND_VAR, LATE_GROUND_NEVER);
+    // The child succeeds only when its lab failed (it asserts so); the parent reads why.
+    let run = command.run("slice masked line, ground never prepared");
+    let log = run.log();
+    assert!(
+        log.contains("the ground material of bright was not prepared in the render world"),
+        "the failure names the bright ground's material:\n{log}"
+    );
+    assert!(
+        !directory.path().join("bg.png").exists(),
+        "nothing is captured without the ground"
+    );
+    Ok(())
+}
+
+/// Runs the masked child for line subject `index` (its ground albedo held back when `late`)
+/// and checks its pixels.
+fn check_masked_line(index: usize, late: bool) -> TestResult {
     let subjects = effect_subjects::splash_subjects();
     let subject = &subjects[index];
     let directory = tempfile::tempdir()?;
@@ -1284,7 +1429,14 @@ fn check_masked_line(index: usize) -> TestResult {
     ]);
     command.env(OUT_VAR, directory.path());
     command.env(INDEX_VAR, index.to_string());
-    command.assert_passes_validation("slice masked line");
+    if late {
+        command.env(LATE_GROUND_VAR, "1");
+    }
+    command.assert_passes_validation(if late {
+        "slice masked line, late ground"
+    } else {
+        "slice masked line"
+    });
     let lab = lab_subject(subject);
     let view = View::new(lab.focus());
     let ground = Ground::of(&lab);

@@ -29,7 +29,7 @@ pub mod driver;
 pub mod program;
 pub mod scene;
 
-pub use driver::{LabDriver, LabPhase, LabRenderIdle};
+pub use driver::{LabDriver, LabGroundPending, LabPhase, LabRenderIdle};
 pub use program::{
     LabCrowd, LabCrowdMember, LabFogSweep, LabGround, LabProgram, LabProgramError, LabRepeat,
     LabShot, LabSubject, LabTake, LabZoom, CONTACT_AGES, SEQUENCE_STEP,
@@ -42,7 +42,7 @@ use crate::offscreen::{windowless_plugins, CaptureTarget, OffscreenCanvas, Offsc
 use crate::render_compatibility::RenderCompatibilityPlugin;
 use crate::ResolvedAssetsRoot;
 use bevy::prelude::*;
-use bevy::render::{Render, RenderApp};
+use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSet};
 use bevy::time::TimeUpdateStrategy;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -56,17 +56,24 @@ pub struct EffectLabPlugin {
 impl Plugin for EffectLabPlugin {
     fn build(&self, app: &mut App) {
         let idle = LabRenderIdle::default();
+        let ground = LabGroundPending::default();
         app.insert_resource(self.program.clone())
             .insert_resource(LabDriver::default())
             .init_resource::<driver::LabCrowdState>()
             .insert_resource(idle.clone())
+            .insert_resource(ground.clone())
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
             .add_systems(Startup, setup_stage)
             .add_systems(Update, (driver::drive_lab, draw_overlay).chain());
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            // The count runs after `RenderSet::Render`, where the pipeline cache takes the
+            // pipelines queued this frame (the ground's, once its material is prepared) into
+            // its waiting set, so a frame that only now asks for one never counts as idle.
             render
                 .insert_resource(idle)
-                .add_systems(Render, driver::track_render_idle);
+                .insert_resource(ground)
+                .add_systems(ExtractSchedule, driver::extract_lab_ground)
+                .add_systems(Render, driver::track_render_idle.in_set(RenderSet::Cleanup));
         }
     }
 }
