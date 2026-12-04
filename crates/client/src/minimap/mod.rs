@@ -216,6 +216,13 @@ impl MinimapFrame {
         self.layout
     }
 
+    /// The presented simulation tick (ticks, not seconds) this frame is drawn at: the uniform's
+    /// `tick`, from which the shader ages each ring (D-13).
+    #[must_use]
+    pub const fn tick(&self) -> u32 {
+        self.tick
+    }
+
     /// The image the renderer draws into, once created.
     #[must_use]
     pub const fn image(&self) -> Option<&Handle<Image>> {
