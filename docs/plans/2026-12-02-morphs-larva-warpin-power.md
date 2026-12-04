@@ -418,7 +418,7 @@ The latent morph model. No shipped row authors a morph or is `morph_only`; every
   with a morph into the target and `CancelMorph` to members that morph. Card entries are WP3.
 - Gate: rule "morph model" in `crates/gate/suites.ron` (the three morph files select `sim_core/morph_tests`,
   `sim_core/runtime_catalog_tests` and `client/lib`, whose feed tests match every refusal).
-- Q-D filed as [Q0176](../questions/open/0176-unit-morph-on-a-multi-selection.md), default (a), which WP1 builds.
+- Q-D filed as [Q0176](../questions/closed/0176-unit-morph-on-a-multi-selection.md), default (a), which WP1 builds.
 
 ### Decisions (as built)
 

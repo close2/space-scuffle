@@ -31,3 +31,9 @@ to add later as an option.
 ## Answer
 
 (a) One unit — agreed. One Morph command morphs a single selected unit (the first free unit), matching StarCraft II 5.0.14 (`Flags BestUnit 1`) and avoiding accidentally spending resources across an entire selection on one press.
+
+## Resolution
+
+Answered (a) by the owner on 2026-12-04 (`e79df2a0`). This was built as the default in morphs plan WP1
+(`UnitOrder::Morph` reaches the first free source of the selection). The client sends one order per press (WP3).
+Closed 2026-12-04 by the orchestrator.

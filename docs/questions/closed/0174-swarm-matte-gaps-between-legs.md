@@ -59,3 +59,12 @@ Until you answer, nothing more is spent on Swarm rows and no further matte chang
 ## Answer
 
 (b) Stop Swarm spending and wait — the owner is working on other videos and a new branch. Wait for the owner's new videos and branch, and assume you will receive a complete pipeline that prepares the generated videos. Keep the remaining $99.62 unspent and do not spend on Swarm video generation in the meantime.
+
+## Resolution
+
+Answered (b) by the owner on 2026-12-04 (`e79df2a0`). Swarm video spending is stopped; the ledger stays at $130.38 of
+$230, and the remaining $99.62 is unspent. The matte fix of Amendment 7 (algorithm version 4) stays on `main`. The
+free re-bake's figures (30 of 32 frames keyed; two near-miss pockets) are recorded in
+`docs/evidence/veo/2026-12-03-batch-swarm-a-key.md`. No further matte change is made. Swarm media waits for the
+owner's new videos and the branch with the complete preparation pipeline. Swarm media plan WP1 onwards is on hold
+until then. Closed 2026-12-04 by the orchestrator.
