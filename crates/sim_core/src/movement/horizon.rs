@@ -89,15 +89,22 @@ pub(crate) enum AttackWalkMode {
     /// hard shadows alone (walls, enemies, ground-holders, higher-priority anchored allies)
     /// close every bearing within it (`D-H7p`).
     LineCap,
+    /// A pursuit whose target is beyond its weapon's reach (`D-H7q`): the firing-line cap's
+    /// attribution test applies with the same constants, bounding the detour off the chase's
+    /// goal (its target, or the frontier's gap point); no other attack-walk rule applies.
+    Pursuit,
 }
 
 impl AttackWalkMode {
+    /// Whether this is an unengaged `AttackMove` / `AcquireMove` walk (the idle-ally and
+    /// firing-line wait rules of `WP9`).
     const fn is_active(self) -> bool {
-        !matches!(self, Self::None)
+        matches!(self, Self::Standard | Self::LineCap)
     }
 
+    /// Whether the firing-line cap's attribution test applies (`D-H7p`, `D-H7q`).
     const fn caps_line_turn(self) -> bool {
-        matches!(self, Self::LineCap)
+        matches!(self, Self::LineCap | Self::Pursuit)
     }
 }
 
@@ -1766,6 +1773,60 @@ mod tests {
             unit.position.x < front,
             "premise: the walker waited behind the line: {:?}",
             unit.position
+        );
+        Ok(())
+    }
+
+    /// Plan Amendment 14 test 9 (`D-H7q`, red on the tree without it): a pursuer whose target is
+    /// beyond its weapon's reach, behind three allied attackers across its bearing, steps under
+    /// the regime the chase gives it ([`super::super::locomotion::chase_walk_mode`]): at most 60°
+    /// off its goal, or not at all. Without the cap (the chase's earlier regime, no attack walk)
+    /// the same scene turns it beyond 60° round the line (the showcase's #11, B-292).
+    #[test]
+    fn a_pursuer_out_of_range_behind_its_firing_line_is_capped() -> Result<(), MovementMathError> {
+        let map = sim_map::GameMap::new(
+            24,
+            24,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )
+        .map_err(|_| MovementMathError::Unrepresentable)?;
+        let mut pathfinder = Pathfinder::new(&map);
+        let mut scratch = HorizonScratch::default();
+        let from = pt(10, 1, 8, 1);
+        let goal = pt(10, 1, 16, 1);
+        let line = [
+            friend(2, pt(37, 4, 177, 20)),
+            friend(3, pt(10, 1, 177, 20)),
+            friend(4, pt(43, 4, 177, 20)),
+        ];
+        let attacking = firing(&line);
+        let chase = |attack_walk| -> Result<HorizonInput<'_>, MovementMathError> {
+            Ok(HorizonInput {
+                ignored: Some(EntityId(99)),
+                ignore_far: true,
+                ..walker(&map, from, goal, attack_walk, &line, &attacking)?
+            })
+        };
+        let mode = super::super::locomotion::chase_walk_mode(true);
+        assert_eq!(mode, AttackWalkMode::Pursuit);
+        let (capped, _) = horizon_step(&chase(mode)?, &mut pathfinder, &mut scratch, |_| true)?;
+        assert!(
+            turn_of(capped, from, goal) <= HORIZON_FIRING_LINE_MAX_TURN,
+            "the pursuer detours round its firing line: {capped:?}"
+        );
+        let (free, _) = horizon_step(
+            &chase(AttackWalkMode::None)?,
+            &mut pathfinder,
+            &mut scratch,
+            |_| true,
+        )?;
+        assert!(
+            turn_of(free, from, goal) > HORIZON_FIRING_LINE_MAX_TURN,
+            "premise: uncapped, the scene turns the pursuer beyond 60°: {free:?}"
+        );
+        assert_eq!(
+            super::super::locomotion::chase_walk_mode(false),
+            AttackWalkMode::None
         );
         Ok(())
     }

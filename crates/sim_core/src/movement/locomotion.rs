@@ -2354,6 +2354,20 @@ pub(super) const fn attack_walk_mode(attack_moving: bool, assisted: bool) -> Att
     }
 }
 
+/// The steering regime of a chase (plan `2026-11-28-unified-crowd-horizon` Amendment 14,
+/// `D-H7q`): a pursuer whose target lies beyond its weapon's reach (`beyond_reach`, centre to
+/// centre against the band's outer edge) steps under the firing-line cap's attribution test
+/// ([`AttackWalkMode::Pursuit`]), so that a closed forward cone made only by allied attackers
+/// bounds its detour to [`super::tuning::HORIZON_FIRING_LINE_MAX_TURN`]; any other chase step is
+/// no attack walk.
+pub(super) const fn chase_walk_mode(beyond_reach: bool) -> AttackWalkMode {
+    if beyond_reach {
+        AttackWalkMode::Pursuit
+    } else {
+        AttackWalkMode::None
+    }
+}
+
 impl MotionDraft<'_> {
     fn fault(&self) -> impl Fn(MovementMathError) -> MovementInvariant {
         let id = self.entry.id;
@@ -2955,7 +2969,11 @@ impl MotionDraft<'_> {
                 && max_reach
                     <= self.entry.policy.radius * HORIZON_MELEE_NUDGE_RADIUS_FACTOR
                         + HORIZON_MELEE_NUDGE_MAX_SLACK,
-            attack_walk: AttackWalkMode::None,
+            attack_walk: chase_walk_mode(!within_distance(
+                self.actor.position,
+                pursuit.target_pos,
+                pursuit.max,
+            )),
             order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
         });
         let intent = scene.intent().or_else(|| {
@@ -3395,7 +3413,7 @@ fn compute_step_velocity(
                 ignored,
                 ignore_far: hctx.ignore_far,
                 melee_nudge: hctx.melee_nudge,
-                attack_walk: if ignored.is_none() {
+                attack_walk: if ignored.is_none() || hctx.attack_walk == AttackWalkMode::Pursuit {
                     hctx.attack_walk
                 } else {
                     AttackWalkMode::None
