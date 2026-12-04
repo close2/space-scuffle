@@ -1,14 +1,18 @@
 //! One frame's alpha (plan `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-4 to
-//! D-6) and the refusals R-3 to R-5.
+//! D-6, with D-6's hole rule as Amendment 7, A7.3, restates it) and the refusals R-3 to R-5.
 //!
 //! # Responsibility
 //! [`frame_alpha`] measures each pixel's OKLab distance `d` to the clip's measured key and:
 //! 1. refuses a pixel with `d ≥ t₁` inside the edge margin (R-3, `UnitAtEdge`);
 //! 2. classes the pixels (D-6): a pixel with `d ≥ t₁` is **opaque, always**; the pixels with
 //!    `d < t₁` that are 8-connected to the frame border through pixels with `d < t₁` are the
-//!    **background**; an enclosed region of such pixels is a **hole** that keeps its colour
-//!    alpha when it holds at least `hole_min_px` pixels and its median distance is at most
-//!    `t₀`, and is **forced opaque** otherwise;
+//!    **background**; an enclosed region `C` of such pixels is a **hole** that keeps its colour
+//!    alpha when (H-1) at least one of its pixels lies within `t₀` of the key, the backdrop
+//!    seen through the unit, and (H-2) its interior `C°`, the pixels farther than
+//!    `key_in_unit_clearance_px` (Chebyshev) from every pixel outside `C`, is empty or has a
+//!    99th percentile distance (`measure::NOISE_PERCENTILE`) of at most `t₀`, so no unit
+//!    texture lies beyond the band where the area filter and 4:2:0 chroma mix it with its
+//!    neighbours; it is **forced opaque** otherwise. No size enters the rule (A7.1);
 //! 3. gives background and hole pixels the linear ramp `α = clamp((d − t₀) / (t₁ − t₀), 0, 1)`
 //!    (D-5) and every other pixel α = 1;
 //! 4. refuses a frame whose silhouette holds too many near-key pixels away from its edge (R-4,
@@ -25,9 +29,12 @@
 //! - **Only key-coloured pixels conduct background**, so a dark plate or a shadowed joint can
 //!   never carry background into the unit (the fix of review finding F-1, pinned by U-4).
 //! - No morphological operation exists here: nothing lowers the alpha of a pixel with `d ≥ t₁`.
+//! - **The hole rule uses only the clip's own numbers**: `t₀`, `key_in_unit_clearance_px` and
+//!   the noise percentile. A key-near unit part (no pixel within `t₀`, or texture beyond the
+//!   mixing band) stays forced opaque, and R-4 refuses it as before (A7.3's table).
 
 use super::grid::{self, UNREACHED};
-use super::measure::KeyMeasurement;
+use super::measure::{self, KeyMeasurement};
 use super::spec::MatteSpec;
 use super::MatteError;
 use crate::canonical_decode::colour::{oklab_distance, oklab_from_srgb};
@@ -41,9 +48,11 @@ pub enum PixelClass {
     Unit,
     /// Below `t₁`, connected to the border through such pixels: keyed by the ramp.
     Background,
-    /// Below `t₁`, enclosed, large and truly backdrop: keyed by the ramp.
+    /// Below `t₁`, enclosed, holding the backdrop within `t₀` and flat beyond the mixing band
+    /// (H-1 and H-2): keyed by the ramp.
     Hole,
-    /// Below `t₁`, enclosed, but too small or not backdrop-like: opaque.
+    /// Below `t₁`, enclosed, but without a pixel within `t₀` or textured beyond the mixing
+    /// band: opaque, and counted by R-4.
     ForcedOpaque,
 }
 
@@ -152,7 +161,7 @@ fn check_edge(
     let size = (width, height);
     let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
     for ((x, y), d) in pixels.zip(distance) {
-        if *d >= measurement.ramp_end && super::measure::in_band(x, y, size, margin) {
+        if *d >= measurement.ramp_end && measure::in_band(x, y, size, margin) {
             return Err(MatteError::UnitAtEdge {
                 clip: clip.to_string(),
                 frame,
@@ -166,7 +175,13 @@ fn check_edge(
     Ok(())
 }
 
-/// D-6: classes every pixel by its distance and its connectivity through key-coloured pixels.
+/// D-6: classes every pixel by its distance and its connectivity through key-coloured pixels,
+/// with Amendment 7's hole rule (H-1 and H-2, see the module docs).
+///
+/// The interior of every enclosed component comes from one search per frame: the Chebyshev
+/// distance to the nearest unit pixel (`d ≥ t₁`) up to `key_in_unit_clearance_px`. For a pixel
+/// of an enclosed component `C` that is its distance to `∂C`: the nearest pixel outside `C` is
+/// a unit pixel, because a key-coloured pixel next to `C`'s nearest ring would belong to `C`.
 fn classify(
     distance: &[f32],
     (width, height): (usize, usize),
@@ -180,8 +195,16 @@ fn classify(
         let (x, y) = (index % width, index / width);
         x == 0 || y == 0 || x + 1 == width || y + 1 == height
     };
+    grid::reach(
+        (width, height),
+        |index| !keyish(index),
+        spec.key_in_unit_clearance_px,
+        (&mut scratch.distance, &mut scratch.source),
+        &mut scratch.queue,
+    );
+    let to_unit = &scratch.distance;
     let values = &mut scratch.values;
-    let hole_min = spec.hole_min_px as usize;
+    let t0 = measurement.ramp_start;
     grid::components(
         (width, height),
         keyish,
@@ -191,16 +214,8 @@ fn classify(
         |_, pixels| {
             let verdict = if pixels.iter().any(|index| on_border(*index)) {
                 PixelClass::Background
-            } else if pixels.len() >= hole_min {
-                values.clear();
-                values.extend(pixels.iter().map(|index| distance[*index]));
-                let rank = (values.len() - 1) / 2;
-                let median = *values.select_nth_unstable_by(rank, f32::total_cmp).1;
-                if median <= measurement.ramp_start {
-                    PixelClass::Hole
-                } else {
-                    PixelClass::ForcedOpaque
-                }
+            } else if is_hole(pixels, distance, to_unit, t0, values) {
+                PixelClass::Hole
             } else {
                 PixelClass::ForcedOpaque
             };
@@ -210,6 +225,34 @@ fn classify(
         },
     );
     class
+}
+
+/// Amendment 7's hole test of the enclosed component `pixels`: H-1, a pixel within `t0` of the
+/// key; and H-2, the 99th percentile distance of its interior (the pixels `to_unit` leaves
+/// [`UNREACHED`]) at most `t0`, or an empty interior. `values` is scratch space.
+fn is_hole(
+    pixels: &[usize],
+    distance: &[f32],
+    to_unit: &[u32],
+    t0: f32,
+    values: &mut Vec<f32>,
+) -> bool {
+    if !pixels.iter().any(|index| distance[*index] <= t0) {
+        return false;
+    }
+    values.clear();
+    values.extend(
+        pixels
+            .iter()
+            .filter(|index| to_unit[**index] == UNREACHED)
+            .map(|index| distance[*index]),
+    );
+    if values.is_empty() {
+        return true;
+    }
+    let rank = measure::noise_rank(values.len());
+    let p99 = *values.select_nth_unstable_by(rank, f32::total_cmp).1;
+    p99 <= t0
 }
 
 /// R-4: near-key pixels inside the filled silhouette, away from every transparent pixel.
@@ -264,7 +307,7 @@ fn check_key_in_unit(
         .count() as u64;
     #[allow(clippy::cast_precision_loss)]
     let share = count as f32 / silhouette.max(1) as f32;
-    if share > spec.key_in_unit_max_share || largest > u64::from(spec.hole_min_px) {
+    if share > spec.key_in_unit_max_share || largest > u64::from(spec.key_in_unit_max_blob_px) {
         return Err(MatteError::KeyInUnit {
             clip: clip.to_string(),
             frame,
@@ -272,7 +315,7 @@ fn check_key_in_unit(
             silhouette_px: silhouette,
             largest_blob_px: largest,
             max_share: spec.key_in_unit_max_share,
-            max_blob_px: spec.hole_min_px,
+            max_blob_px: spec.key_in_unit_max_blob_px,
         });
     }
     Ok(())

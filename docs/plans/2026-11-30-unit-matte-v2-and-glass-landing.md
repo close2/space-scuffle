@@ -324,7 +324,8 @@ matte: (
     edge_margin_permille: 50,   // required free border, per mille of frame height (R-3)
     despill_band_px: 3,         // despill acts only this close to α < 1 (D-7)
     pad_px: 4,                  // edge-colour padding into α = 0 (D-7)
-    hole_min_px: 64,            // an enclosed key region smaller than this stays opaque (D-6)
+    key_in_unit_max_blob_px: 64, // largest blob of near-key pixels inside the unit (R-4; was
+                                 // hole_min_px, renamed by Amendment 7, which removed its D-6 role)
     // Atlas or clip stem -> a declared key of its own, or Opaque for media that is not a studio clip
     // (the burrowed dirt clips). Every entry is listed in provenance and in the contact sheet.
     per_clip: {
@@ -376,10 +377,13 @@ The rule that replaces the branch's flood fill:
 - The **background** is the set of pixels with `d < t₁` that are 8-connected to the frame border **through pixels
   with `d < t₁`**. Only key-coloured pixels conduct, so a dark plate or a shadowed joint can never carry background
   into the unit.
-- An enclosed region of key-coloured pixels (not connected to the border) is a real hole the backdrop shows through,
-  such as between legs. It keeps its colour alpha if it holds at least `hole_min_px` pixels **and** its median
-  distance is at most `t₀`, so it is truly backdrop. Otherwise it becomes opaque: a few key-like pixels inside the
-  unit are taken as unit colour. If such opaque-forced pixels exceed R-4's limits, the clip is refused.
+- *(As Amendment 7, A7.3, restates it.)* An enclosed region `C` of key-coloured pixels (not connected to the border)
+  is a real hole the backdrop shows through, such as between legs, if and only if **H-1** at least one of its pixels
+  lies within `t₀` of the measured key, and **H-2** its interior `C°` (the pixels farther than
+  `key_in_unit_clearance_px`, Chebyshev, from every pixel outside `C`) is empty or has a 99th percentile distance
+  (`NOISE_PERCENTILE`) of at most `t₀`. A hole keeps its colour alpha. Otherwise the region becomes opaque: a
+  key-near unit part is taken as unit colour. If such opaque-forced pixels exceed R-4's limits, the clip is refused.
+  No size enters the rule.
 - No morphological opening or closing changes a pixel with `d ≥ t₁`.
 
 ### D-7. Unmixing, despill and edge padding
@@ -417,7 +421,7 @@ and that is listed).
 | R-1 `KeyMismatch` | `|K − declared| > declared_tolerance` | Old dark backdrop; wrong colour |
 | R-2 `BackdropNotUniform` | border p99 `n > uniformity_p99`, or a frame's border median is more than `n` from `K` | Vignette, gradient, floor glow, flicker |
 | R-3 `UnitAtEdge` | any pixel with `d ≥ t₁` within `edge_margin_permille` of the frame edge, in any frame | Unit or effect leaves the frame |
-| R-4 `KeyInUnit` | inside the silhouette (the filled opaque region), pixels with `t₀ < d < separation_min` that are not within 2 px of the background exceed 0.1 % of the silhouette, or form a connected blob of more than `hole_min_px` | Pink parts, magenta spill, a shadow of the key colour |
+| R-4 `KeyInUnit` | inside the silhouette (the filled opaque region), pixels with `t₀ < d < separation_min` that are not within 2 px of the background exceed 0.1 % of the silhouette, or form a connected blob of more than `key_in_unit_max_blob_px` | Pink parts, magenta spill, a shadow of the key colour |
 | R-5 `CoverageOutOfRange` | opaque share of a frame below 0.5 % or above 80 % | Empty frame; backdrop missing |
 
 The four fixed limits (2 px, 0.1 %, 0.5 %, 80 %) are part of the rule's definition and live in `MatteSpec` with the
@@ -469,8 +473,9 @@ marked as synthetic, which use temporary in-memory fixtures (never under `assets
   4-connected to the frame border through other dark pixels. On a `#FF00AA` backdrop every plate pixel is α = 255.
   The same frame through the branch's rule (grow through `d < 0.14` of a dark backdrop) is the documented failure;
   only the v2 assertion is kept.
-- **U-5 holes:** an enclosed backdrop region of `hole_min_px` + 1 pixels is transparent, one of `hole_min_px` − 1 is
-  opaque, and an enclosed near-key region at median distance > `t₀` is opaque.
+- **U-5 holes** *(as Amendment 7, A7.4, restates it)***:** pure-key enclosed regions of 1, 4, 9, 63 and 65 px are
+  holes with α 0 at their core; a flat enclosed region 0.035 from the key with no pixel within `t₀` is forced
+  opaque; the background is unchanged.
 - **U-6 every refusal:** one synthetic case per R-1 to R-5 returns its variant with the measured numbers.
 - **U-7 despill:** a rim pixel tinted toward the key loses the tint, a red pixel 0.2 from the key keeps its colour
   within 1/255, and a pixel 4 px inside the unit is unchanged.
@@ -763,6 +768,7 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
 | K-6 | T-2's reference is itself wrong on smoke or translucent effects | S-7; the reference is shown on the contact sheet next to the matte |
 | K-7 | Bake time grows (Rust scaling, full-frame OKLab) | Measured in WP-M1 and WP-M2; bake time only, no runtime cost |
 | K-8 | The owner's videos arrive piecemeal | `--changed-only` re-bakes; glass waits for the whole roster (S-6) |
+| K-9 | *(Amendment 7.)* A unit part no more than 5 px across whose colour reaches the key within noise somewhere is keyed through, where version 3 kept it opaque, or refused it if large | Prompt rule P-4 and C-4 by eye on the review and `matte-sheet` sheets; the contact sheet before any PNG commit (S-4). The blind spot every keyer has, fixed the same way, by reviewing the shot |
 
 ---
 

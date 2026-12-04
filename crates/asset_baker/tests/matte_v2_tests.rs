@@ -1918,6 +1918,34 @@ fn e6_pockets_between_legs_bake_as_holes() {
         }
     }
     assert!(opaque > 10_000, "the unit is opaque: {opaque} px");
+    // T-6 looks only beyond 8 px of the unit, where no pocket lies, so the pockets are checked
+    // here: every pixel the reference calls hole at least 2 px from its inside is transparent.
+    let key = asset_baker::matte_check::reference_key(&state).expect("key");
+    let mut pocket_core = Vec::new();
+    for (index, observed) in state.observed.iter().enumerate() {
+        let reference = ReferenceFrame::of(observed, &key);
+        let width = reference.width as usize;
+        let mut core = 0_usize;
+        for (pixel, region) in reference.region.iter().enumerate() {
+            if *region == asset_baker::matte_reference::ReferenceRegion::Hole
+                && reference.to_inside[pixel] >= 2
+            {
+                core += 1;
+                let (x, y) = ((pixel % width) as u32, (pixel / width) as u32);
+                let alpha = state.matted[index].get_pixel(x, y)[3];
+                assert_eq!(
+                    alpha, 0,
+                    "frame {index} pocket core ({x}, {y}) has alpha {alpha}"
+                );
+            }
+        }
+        pocket_core.push(core);
+    }
+    println!("E-6 pocket core pixels per frame: {pocket_core:?}");
+    assert!(
+        pocket_core.iter().all(|core| *core >= 6),
+        "every frame has its six pockets: {pocket_core:?}"
+    );
     sheet_on(&root, &slug);
 }
 

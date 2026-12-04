@@ -8,7 +8,9 @@
 //! - [`measure`]: the clip's **measured** key and noise from the border band of every kept frame
 //!   (D-3), with the refusals R-1 (`KeyMismatch`) and R-2 (`BackdropNotUniform`).
 //! - [`alpha`]: each frame's alpha: the linear ramp above the noise floor (D-4, D-5), the
-//!   topology that may only add opacity (D-6), and the refusals R-3 to R-5.
+//!   topology that may only add opacity (D-6; an enclosed key region is a hole when it holds
+//!   the backdrop within the noise and is flat beyond the edge-mixing band, Amendment 7), and
+//!   the refusals R-3 to R-5.
 //! - [`refine`] and [`rim`]: the edge refinement of Amendment 2 (rim pixels fitted as mixes of
 //!   a nearby donor and the key, alpha lowered where the fit is accepted, colour unmixed in
 //!   encoded sRGB values, key-ward chroma limited to the donor's) and the edge padding (D-7).
@@ -56,8 +58,9 @@ use image::RgbaImage;
 /// Version of the matte algorithm. It is part of every keyed state's
 /// [`MatteSpec::clip_sha256`], so a change of the algorithm changes the recorded hash and
 /// `rebake --changed-only` re-bakes the atlas (D-10). Version 1 was the branch's matte,
-/// version 2 WP-M2's, version 3 adds the edge refinement of Amendment 2 (WP-M2b).
-pub const MATTE_ALGORITHM_VERSION: u32 = 3;
+/// version 2 WP-M2's, version 3 adds the edge refinement of Amendment 2 (WP-M2b), version 4
+/// classes enclosed key regions by colour, not size (Amendment 7, WP-M7).
+pub const MATTE_ALGORITHM_VERSION: u32 = 4;
 
 /// Thousandths in a whole: the unit of every `_permille` value.
 pub const PER_MILLE: u32 = 1000;
@@ -211,7 +214,7 @@ pub enum MatteError {
         largest_blob_px: u64,
         /// `key_in_unit_max_share`.
         max_share: f32,
-        /// `hole_min_px`.
+        /// `key_in_unit_max_blob_px`.
         max_blob_px: u32,
     },
     /// R-5: the opaque share of a frame lies outside `coverage_min` to `coverage_max`.
@@ -337,11 +340,11 @@ pub(crate) fn test_spec() -> MatteSpec {
         edge_margin_permille: 50,
         despill_band_px: 3,
         pad_px: 4,
-        hole_min_px: 64,
         foreground_radius_px: 6,
         rim_fit_margin: 0.02,
         key_in_unit_clearance_px: 2,
         key_in_unit_max_share: 0.001,
+        key_in_unit_max_blob_px: 64,
         coverage_min: 0.005,
         coverage_max: 0.8,
         per_clip: std::collections::BTreeMap::new(),
