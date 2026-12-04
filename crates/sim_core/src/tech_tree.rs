@@ -9,7 +9,7 @@
 
 use crate::error::{SimCoreError, SimResult};
 use crate::world::SimWorld;
-use sim_types::PlayerId;
+use sim_types::{PlayerId, UnitTypeId};
 use std::collections::BTreeSet;
 
 /// Authoritative validator for building placement, unit production, and upgrade research.
@@ -31,28 +31,13 @@ impl TechTreeValidator {
             .get_by_slug(structure_slug)
             .ok_or_else(|| SimCoreError::InvalidUnitType(structure_slug.to_string()))?;
 
-        let existing_completed_structures: BTreeSet<&str> = world
-            .entities
-            .values()
-            .filter(|e| e.owner == player_id && e.is_completed && !e.is_loaded_in_transport())
-            .filter_map(|e| {
-                world
-                    .catalog
-                    .get(e.unit_type_id)
-                    .ok()
-                    .map(|a| a.slug.as_str())
-            })
-            .collect();
-
-        for req in &structure_arch.requires_structures {
-            if !existing_completed_structures.contains(req.as_str()) {
-                return Err(SimCoreError::MissingPrerequisiteStructure {
-                    target: structure_slug.to_string(),
-                    required: req.clone(),
-                });
-            }
+        match Self::first_unmet(world, player_id, &structure_arch.requires_structures) {
+            Some(required) => Err(SimCoreError::MissingPrerequisiteStructure {
+                target: structure_slug.to_string(),
+                required: required.clone(),
+            }),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// Validates whether a player possesses prerequisites to research an upgrade.
@@ -78,27 +63,38 @@ impl TechTreeValidator {
             ));
         }
 
-        let existing_completed_structures: BTreeSet<&str> = world
+        match Self::first_unmet(world, player_id, &upgrade.requires_structures) {
+            Some(required) => Err(SimCoreError::MissingPrerequisiteStructure {
+                target: upgrade_slug.to_string(),
+                required: required.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// The first of `requirements` that no completed, unloaded entity of `player_id` meets. An
+    /// entity meets a requirement of its own type and of every type that morphs into it
+    /// ([`crate::UnitCatalog::meets_requirement`], 5.0.14 tech aliases); a slug the catalog
+    /// does not know is unmet.
+    fn first_unmet<'a>(
+        world: &SimWorld,
+        player_id: PlayerId,
+        requirements: &'a [String],
+    ) -> Option<&'a String> {
+        let completed: BTreeSet<UnitTypeId> = world
             .entities
             .values()
             .filter(|e| e.owner == player_id && e.is_completed && !e.is_loaded_in_transport())
-            .filter_map(|e| {
-                world
-                    .catalog
-                    .get(e.unit_type_id)
-                    .ok()
-                    .map(|a| a.slug.as_str())
-            })
+            .map(|e| e.unit_type_id)
             .collect();
-
-        for req in &upgrade.requires_structures {
-            if !existing_completed_structures.contains(req.as_str()) {
-                return Err(SimCoreError::MissingPrerequisiteStructure {
-                    target: upgrade_slug.to_string(),
-                    required: req.clone(),
-                });
-            }
-        }
-        Ok(())
+        requirements.iter().find(|slug| {
+            world.catalog.get_by_slug(slug).is_none_or(|required| {
+                !completed.iter().any(|&owned| {
+                    world
+                        .catalog
+                        .meets_requirement(owned, required.unit_type_id)
+                })
+            })
+        })
     }
 }

@@ -415,10 +415,12 @@ SuiteCatalog(
                 "crates/sim_core/src/catalog/morphs.rs",
                 "crates/sim_core/src/production/morph.rs",
             ],
-            // WP2's shipped command-hall morphs are proved by `command_hall_morph_tests`.
+            // WP2's shipped command-hall morphs are proved by `command_hall_morph_tests`, WP4's
+            // Swarm morphs and the morph-derived tech aliases by `swarm_morph_tests`.
             targets: [
                 "sim_core/morph_tests",
                 "sim_core/command_hall_morph_tests",
+                "sim_core/swarm_morph_tests",
                 "sim_core/runtime_catalog_tests",
                 "client/lib",
             ],
