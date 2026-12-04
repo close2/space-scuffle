@@ -352,6 +352,7 @@ pub(crate) fn test_spec() -> MatteSpec {
 #[allow(
     clippy::unwrap_used,
     clippy::expect_used,
+    clippy::panic,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss,
@@ -795,44 +796,296 @@ mod tests {
         );
     }
 
-    /// U-5: an enclosed backdrop region of `hole_min_px + 1` pixels is a hole, one of
-    /// `hole_min_px − 1` is opaque, and an enclosed near-key region whose median distance
-    /// exceeds `t₀` is opaque. R-4's share is relaxed here; U-6 tests it.
+    /// The measured key of the single frame `frame` under `spec`.
+    fn measured(frame: &RgbaImage, spec: &MatteSpec, clip: &str) -> KeyMeasurement {
+        measure::measure_key(
+            std::slice::from_ref(frame),
+            &spec.key,
+            spec,
+            test_inputs(),
+            clip,
+        )
+        .expect("measures")
+    }
+
+    /// The D-6 matte of the single frame `frame`, keyed on its own measured key.
+    fn frame_matte(
+        frame: &RgbaImage,
+        spec: &MatteSpec,
+        clip: &str,
+    ) -> Result<(KeyMeasurement, alpha::FrameMatte), MatteError> {
+        let m = measured(frame, spec, clip);
+        let matte = alpha::frame_alpha(
+            frame,
+            &m,
+            spec,
+            &mut alpha::FrameScratch::default(),
+            (clip, 0),
+        )?;
+        Ok((m, matte))
+    }
+
+    /// U-5 as Amendment 7 (A7.4) restates it: pure-key enclosed regions of 1, 4, 9, 63 and 65
+    /// pixels are holes with alpha 0 at their core, whatever their size (the 63-pixel case and
+    /// the smaller ones were forced opaque by version 3's size test); a flat enclosed region
+    /// 0.035 from the key, with no pixel within `t₀`, is forced opaque (H-1 fails); the
+    /// background is unchanged. R-4's share is relaxed here; U-6 and U-14 test it.
     #[test]
-    fn u5_holes_large_and_backdrop_like_stay_transparent_the_rest_opaque() {
+    fn u5_enclosed_backdrop_is_a_hole_at_any_size_and_flat_near_key_colour_is_opaque() {
         let mut spec = test_spec();
         spec.key_in_unit_max_share = 1.0;
         let key = spec.key.srgb;
         let near_key = colour_at(key, [128, 128, 128], 0.035);
         let mut frame = canvas(128, 128, key);
         fill(&mut frame, (20, 20), (88, 88), [128, 128, 128]);
-        fill(&mut frame, (30, 30), (13, 5), key); // 65 = hole_min_px + 1
-        fill(&mut frame, (60, 30), (9, 7), key); // 63 = hole_min_px − 1
-        fill(&mut frame, (30, 70), (8, 8), near_key); // 64, median above t₀
-        let m = measure::measure_key(
-            std::slice::from_ref(&frame),
-            &spec.key,
-            &spec,
-            test_inputs(),
-            "u5",
-        )
-        .expect("measures");
-        let matte = alpha::frame_alpha(
-            &frame,
-            &m,
-            &spec,
-            &mut alpha::FrameScratch::default(),
-            ("u5", 0),
-        )
-        .expect("keys");
+        // (corner, size, a core pixel) of each pure-key region.
+        let holes = [
+            ((30, 30), (1, 1), (30, 30)),
+            ((40, 30), (2, 2), (40, 30)),
+            ((50, 30), (3, 3), (51, 31)),
+            ((60, 30), (9, 7), (64, 33)),  // 63 px
+            ((30, 50), (13, 5), (36, 52)), // 65 px
+        ];
+        for (corner, size, _) in holes {
+            fill(&mut frame, corner, size, key);
+        }
+        fill(&mut frame, (30, 70), (8, 8), near_key); // 64 px, no pixel within t₀
+        let (m, matte) = frame_matte(&frame, &spec, "u5").expect("keys");
+        assert!(distance(near_key, key) > m.ramp_start);
         let at = |x: u32, y: u32| (y * 128 + x) as usize;
-        assert_eq!(matte.class[at(35, 32)], PixelClass::Hole);
-        assert_eq!(matte.alpha[at(35, 32)], 0);
-        assert_eq!(matte.class[at(64, 33)], PixelClass::ForcedOpaque);
-        assert_eq!(matte.alpha[at(64, 33)], 255);
+        for (_, (w, h), (x, y)) in holes {
+            assert_eq!(matte.class[at(x, y)], PixelClass::Hole, "{w}x{h} region");
+            assert_eq!(matte.alpha[at(x, y)], 0, "{w}x{h} region");
+        }
         assert_eq!(matte.class[at(34, 74)], PixelClass::ForcedOpaque);
         assert_eq!(matte.alpha[at(34, 74)], 255);
         assert_eq!(matte.class[at(5, 5)], PixelClass::Background);
+        assert_eq!(matte.alpha[at(5, 5)], 0);
+    }
+
+    /// The dark unit body of U-13 to U-15, far from the key.
+    const RING_BODY: [u8; 3] = [0x1E, 0x3A, 0x2A];
+
+    /// Width and height of U-13's ring fixture after the area filter.
+    const RING_FRAME: (u32, u32) = (160, 120);
+
+    /// How many source pixels make one fixture pixel along each axis.
+    const RING_SUPERSAMPLE: u32 = 4;
+
+    /// The pockets of the ring fixture: rings around discs of key of 2, 3, 5 and 8 px
+    /// diameter, centred on pixel centres so each disc's core pixel is pure key after the area
+    /// filter, as (centre pixel, diameter).
+    const RING_POCKETS: [((u32, u32), f64); 4] = [
+        ((30, 40), 2.0),
+        ((55, 40), 3.0),
+        ((80, 40), 5.0),
+        ((110, 40), 8.0),
+    ];
+
+    /// The pixels of the 2 px slit between U-13's leg pair: `x` in `64..66`, `y` in `70..90`.
+    const RING_SLIT: ((u32, u32), (u32, u32)) = ((64, 70), (2, 20));
+
+    /// Whether the point `(u, v)`, in fixture pixels, lies on U-13's body.
+    fn ring_body_at(u: f64, v: f64) -> bool {
+        let on_ring = RING_POCKETS.iter().any(|((cx, cy), diameter)| {
+            let (dx, dy) = (u - (f64::from(*cx) + 0.5), v - (f64::from(*cy) + 0.5));
+            let r = (dx * dx + dy * dy).sqrt();
+            r > diameter / 2.0 && r <= diameter / 2.0 + 4.0
+        });
+        // Two legs, x 60..64 and 66..70, joined above and below the slit between them.
+        let legs = (60.0..70.0).contains(&u)
+            && (66.0..94.0).contains(&v)
+            && !((64.0..66.0).contains(&u) && (70.0..90.0).contains(&v));
+        on_ring || legs
+    }
+
+    /// U-13's ring fixture: the body drawn at [`RING_SUPERSAMPLE`] times the size and reduced
+    /// by D-1's area filter, so every pocket's rim carries real edge mixes.
+    fn ring_fixture(key: [u8; 3]) -> RgbaImage {
+        let (width, height) = RING_FRAME;
+        let (big_w, big_h) = (width * RING_SUPERSAMPLE, height * RING_SUPERSAMPLE);
+        let scale = f64::from(RING_SUPERSAMPLE);
+        let mut rgb = Vec::with_capacity((big_w * big_h * 3) as usize);
+        for y in 0..big_h {
+            for x in 0..big_w {
+                let (u, v) = ((f64::from(x) + 0.5) / scale, (f64::from(y) + 0.5) / scale);
+                let colour = if ring_body_at(u, v) { RING_BODY } else { key };
+                rgb.extend_from_slice(&colour);
+            }
+        }
+        crate::canonical_decode::area_scale::AreaScaler::new((big_w, big_h), RING_FRAME)
+            .expect("scaler")
+            .scale(&rgb)
+            .expect("scales")
+    }
+
+    /// U-13 (Amendment 7, A7.4): key pockets enclosed by a dark body's rings and between its
+    /// legs, all below 64 px, are holes. Every pocket holding a pixel within `t₀` is `Hole`
+    /// with alpha 0 there; every hole pixel keeps its ramp alpha; every pixel at least `t₁`
+    /// from the key is opaque; R-4 passes; and after the rim refinement no stored opaque pixel
+    /// lies within `t₁` of the key (no pink speck). Version 3 forced every pocket opaque and
+    /// R-4 refused the frame.
+    #[test]
+    fn u13_key_pockets_between_rings_and_legs_are_holes_and_the_frame_keys() {
+        let spec = test_spec();
+        let key = spec.key.srgb;
+        let frame = ring_fixture(key);
+        let (m, matte) = frame_matte(&frame, &spec, "u13").expect("R-4 passes");
+        let width = RING_FRAME.0;
+        let at = |x: u32, y: u32| (y * width + x) as usize;
+        let mut cores = RING_POCKETS.map(|(centre, _)| centre).to_vec();
+        let ((sx, sy), (sw, sh)) = RING_SLIT;
+        cores.extend((sy..sy + sh).flat_map(|y| (sx..sx + sw).map(move |x| (x, y))));
+        for (x, y) in cores {
+            assert!(
+                matte.distance[at(x, y)] <= m.ramp_start,
+                "({x}, {y}) is pure key"
+            );
+            assert_eq!(matte.class[at(x, y)], PixelClass::Hole, "({x}, {y})");
+            assert_eq!(matte.alpha[at(x, y)], 0, "({x}, {y})");
+        }
+        for (index, class) in matte.class.iter().enumerate() {
+            let d = matte.distance[index];
+            if *class != PixelClass::Background && d <= m.ramp_start {
+                assert_eq!(*class, PixelClass::Hole, "pixel {index} holds the backdrop");
+            }
+            if *class == PixelClass::Hole {
+                assert_eq!(
+                    matte.alpha[index],
+                    quantise(ramp_alpha(d, &m)),
+                    "pixel {index}"
+                );
+            }
+            if d >= m.ramp_end {
+                assert_eq!(matte.alpha[index], u8::MAX, "pixel {index} is unit colour");
+            }
+        }
+        let (out, _) = key_frame_with_cases(&frame, &m, &spec, ("u13", 0)).expect("keys");
+        for (index, pixel) in out.pixels().enumerate() {
+            if pixel[3] == u8::MAX {
+                let d =
+                    oklab_distance(oklab_from_srgb([pixel[0], pixel[1], pixel[2]]), m.key_oklab);
+                assert!(
+                    d >= m.ramp_end,
+                    "stored opaque pixel {index} is {d} from the key"
+                );
+            }
+        }
+    }
+
+    /// U-13's body as a solid 120×80 rectangle on the key, in a 160×120 frame, with `paint`
+    /// drawn inside it.
+    fn solid_body(key: [u8; 3], paint: impl FnOnce(&mut RgbaImage)) -> RgbaImage {
+        let mut frame = canvas(RING_FRAME.0, RING_FRAME.1, key);
+        fill(&mut frame, (20, 20), (120, 80), RING_BODY);
+        paint(&mut frame);
+        frame
+    }
+
+    /// The body's silhouette: every pixel of the solid rectangle.
+    const SOLID_SILHOUETTE: u64 = 120 * 80;
+
+    /// The R-4 refusal of `frame` under the plan's spec, as (ambiguous, largest blob).
+    fn key_in_unit(frame: &RgbaImage, clip: &str) -> (u64, u64) {
+        match frame_matte(frame, &test_spec(), clip) {
+            Err(MatteError::KeyInUnit {
+                ambiguous_px,
+                silhouette_px,
+                largest_blob_px,
+                max_blob_px,
+                ..
+            }) => {
+                assert_eq!(silhouette_px, SOLID_SILHOUETTE, "{clip}");
+                assert_eq!(max_blob_px, 64, "{clip}");
+                (ambiguous_px, largest_blob_px)
+            }
+            Err(other) => panic!("{clip}: refused by another rule: {other}"),
+            Ok(_) => panic!("{clip}: keyed, but R-4 must refuse it"),
+        }
+    }
+
+    /// U-14 (Amendment 7, A7.4): a unit that really holds key-near colour is still refused, one
+    /// case per row of A7.3's table, each refusal with its numbers. Only a forced-opaque pixel
+    /// below `t₁` can be an ambiguous pixel at 0.03 or at the key itself, so a count equal to
+    /// the region's size shows the whole region was forced opaque. (a) A flat part at 0.07 is
+    /// unit colour in R-4's band; (b) the same at 0.03, with no pixel within `t₀`, fails H-1;
+    /// (c) a 20×20 key region crossed by a 1 px grid at 0.03 more than 2 px from the body fails
+    /// H-2 (version 3 cut it as a hole: its median is the key); (d) a 2×30 stripe at 0.03 fails
+    /// H-1 and is refused by R-4's share.
+    #[test]
+    fn u14_a_unit_holding_key_near_colour_is_still_refused() {
+        let key = test_spec().key.srgb;
+        let at_007 = colour_at(key, RING_BODY, 0.07);
+        let at_003 = colour_at(key, RING_BODY, 0.03);
+
+        let a = solid_body(key, |f| fill(f, (60, 50), (10, 10), at_007));
+        assert_eq!(key_in_unit(&a, "u14a"), (100, 100), "(a)");
+
+        let b = solid_body(key, |f| fill(f, (60, 50), (10, 10), at_003));
+        assert_eq!(key_in_unit(&b, "u14b"), (100, 100), "(b)");
+
+        // Grid lines at offsets 4, 8, 12 and 16 of the region, each spanning offsets 2 to 17:
+        // every line pixel is at least 3 px from the body, inside the interior C°.
+        let c = solid_body(key, |f| {
+            fill(f, (60, 40), (20, 20), key);
+            for offset in [4, 8, 12, 16] {
+                fill(f, (62, 40 + offset), (16, 1), at_003);
+                fill(f, (60 + offset, 42), (1, 16), at_003);
+            }
+        });
+        assert_eq!(key_in_unit(&c, "u14c"), (400, 400), "(c)");
+
+        let d = solid_body(key, |f| fill(f, (60, 40), (2, 30), at_003));
+        assert_eq!(
+            key_in_unit(&d, "u14d"),
+            (60, 60),
+            "(d): 60 px, share 60/9600"
+        );
+        let mut relaxed = test_spec();
+        relaxed.key_in_unit_max_share = 1.0;
+        let (_, matte) = frame_matte(&d, &relaxed, "u14d").expect("keys with the share relaxed");
+        let width = RING_FRAME.0 as usize;
+        for y in 40..70 {
+            for x in 60..62 {
+                assert_eq!(
+                    matte.class[y * width + x],
+                    PixelClass::ForcedOpaque,
+                    "({x}, {y})"
+                );
+            }
+        }
+    }
+
+    /// U-15 (Amendment 7, A7.4): H-2 against the backdrop's own noise. An enclosed 30×30 key
+    /// region has the interior `C°` of the pixels more than 2 px from the body, 26×26 = 676
+    /// px; the 99th percentile is the value of 0-based rank ⌈0.99·676⌉ − 1 = 669 in ascending
+    /// order. With `k` interior pixels at `t₀ + 0.005` and the rest at the key, rank 669 falls
+    /// on a key pixel exactly when 676 − k > 669, so (a) `k = 6` is a hole and (b) `k = 7` is
+    /// forced opaque (refused by R-4: all 900 px, one blob). The boundary is the statistic's
+    /// definition, not a fit.
+    #[test]
+    fn u15_h2_holds_at_six_noisy_interior_pixels_and_fails_at_seven() {
+        let spec = test_spec();
+        let key = spec.key.srgb;
+        let probe = solid_body(key, |f| fill(f, (60, 40), (30, 30), key));
+        let t0 = measured(&probe, &spec, "u15").ramp_start;
+        let noisy = colour_at(key, RING_BODY, t0 + 0.005);
+        let with = |k: u32| {
+            solid_body(key, |f| {
+                fill(f, (60, 40), (30, 30), key);
+                for i in 0..k {
+                    // Offsets (2 + 3i, 12): inside the interior, not touching one another.
+                    fill(f, (62 + 3 * i, 52), (1, 1), noisy);
+                }
+            })
+        };
+        let six = with(6);
+        let (m, matte) = frame_matte(&six, &spec, "u15a").expect("(a) keys");
+        assert!(distance(noisy, key) > m.ramp_start && distance(noisy, key) < m.ramp_end);
+        let width = RING_FRAME.0 as usize;
+        assert_eq!(matte.class[45 * width + 75], PixelClass::Hole, "(a)");
+        assert_eq!(matte.class[52 * width + 62], PixelClass::Hole, "(a)");
+        assert_eq!(key_in_unit(&with(7), "u15b"), (900, 900), "(b)");
     }
 
     fn refusal(frames: &[RgbaImage], spec: &MatteSpec) -> MatteError {

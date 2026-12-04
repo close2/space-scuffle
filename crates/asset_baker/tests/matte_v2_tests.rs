@@ -1787,3 +1787,226 @@ fn t12_the_cross_faded_frames_are_the_keyed_source_frames_blended() {
     println!("T-12: frames that differ from the keyed source (index, px): {mismatched:?}");
     assert!(mismatched.is_empty(), "T-12: {mismatched:?}");
 }
+
+// --- Amendment 7 (WP-M7): enclosed key pockets keyed by evidence, not by size ----------------
+
+/// The dark body of the E-6 ring fixture, far from the key.
+const POCKET_BODY: [u8; 3] = [0x1E, 0x3A, 0x2A];
+
+/// Inner radii, in source pixels, of the six knee joints of the E-6 fixture: at the
+/// letterboxed 512 px bake (scale 0.4) their pockets hold about 18 to 61 px.
+const KNEE_POCKET_RADII: [f64; 6] = [6.0, 7.0, 8.0, 9.0, 10.0, 11.0];
+
+/// Thickness of the E-6 fixture's legs and knee rings, in source pixels (4 px at the bake).
+const LEG_WIDTH: f64 = 10.0;
+
+/// Whether the point `p` lies within `half` of the segment from `a` to `b`.
+fn near_segment(p: (f64, f64), a: (f64, f64), b: (f64, f64), half: f64) -> bool {
+    let (ab_x, ab_y) = (b.0 - a.0, b.1 - a.1);
+    let length2 = ab_x * ab_x + ab_y * ab_y;
+    let t = (((p.0 - a.0) * ab_x + (p.1 - a.1) * ab_y) / length2).clamp(0.0, 1.0);
+    let (dx, dy) = (p.0 - (a.0 + t * ab_x), p.1 - (a.1 + t * ab_y));
+    dx * dx + dy * dy <= half * half
+}
+
+/// The point `distance` from `from` toward `to`.
+fn toward(from: (f64, f64), to: (f64, f64), distance: f64) -> (f64, f64) {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let length = (dx * dx + dy * dy).sqrt();
+    (
+        from.0 + dx / length * distance,
+        from.1 + dy / length * distance,
+    )
+}
+
+/// E-6's fixture, 1280×720: a dark six-legged body on the house key that sways in a closed
+/// loop over [`SYNTHETIC_FRAMES`] frames. Each leg runs from the body to a knee ring whose
+/// inside is a pocket of backdrop ([`KNEE_POCKET_RADII`]), and on to its foot; the leg
+/// segments stop at the ring, so every pocket is enclosed only by the ring. The body stays in
+/// the centre square with R-3's margin, as the WP-M3 fixture does.
+fn pocket_unit_frame(frame: u32, key: [u8; 3]) -> image::RgbaImage {
+    let phase = std::f64::consts::TAU * f64::from(frame) / f64::from(SYNTHETIC_FRAMES);
+    let (cx, cy) = (640.0 + 6.0 * phase.sin(), 360.0 - 4.0 * phase.cos());
+    let half = LEG_WIDTH / 2.0;
+    let mut legs = Vec::with_capacity(6);
+    for (index, radius) in KNEE_POCKET_RADII.iter().enumerate() {
+        let side = if index % 2 == 0 { -1.0 } else { 1.0 };
+        let row = (index / 2) as f64 - 1.0;
+        let hip = (cx + side * 80.0, cy + row * 40.0);
+        let knee = (cx + side * 190.0, cy + row * 70.0);
+        let foot = (cx + side * 250.0, cy + row * 90.0 + 60.0);
+        legs.push((hip, knee, foot, *radius));
+    }
+    image::RgbaImage::from_fn(1280, 720, |x, y| {
+        let p = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+        let body = ((p.0 - cx) / 110.0).powi(2) + ((p.1 - cy) / 70.0).powi(2) <= 1.0;
+        let on_leg = legs.iter().any(|(hip, knee, foot, radius)| {
+            let r = ((p.0 - knee.0).powi(2) + (p.1 - knee.1).powi(2)).sqrt();
+            let ring = r > *radius && r <= radius + LEG_WIDTH;
+            let upper = near_segment(p, *hip, toward(*knee, *hip, radius + half), half);
+            let lower = near_segment(p, toward(*knee, *foot, radius + half), *foot, half);
+            (ring || upper || lower) && r > *radius
+        });
+        let [r, g, b] = if body || on_leg { POCKET_BODY } else { key };
+        image::Rgba([r, g, b, 255])
+    })
+}
+
+/// E-6 (Amendment 7, A7.4): the ring fixture through the bake. The production bake of a dark
+/// six-legged body whose knee rings enclose pockets of backdrop below 64 px succeeds, T-2 to
+/// T-8 hold against the reference (T-7 and T-11 reported), no atlas pixel of alpha 255 lies
+/// within `t₁` of the measured key (no pink speck), and `matte-sheet` exits zero. Version 3
+/// forced every pocket opaque and R-4 refused the clip.
+#[test]
+fn e6_pockets_between_legs_bake_as_holes() {
+    use asset_baker::canonical_decode::colour::{oklab_distance, oklab_from_srgb};
+    let style = shipped_style();
+    let slug = letterboxed_identity(&style);
+    let (_guard, root) = kept_root(Some("e6"));
+    let key = house_key();
+    let frames: Vec<image::RgbaImage> = (0..SYNTHETIC_FRAMES)
+        .map(|f| pocket_unit_frame(f, key))
+        .collect();
+    let clip =
+        common::loop_clip::encode_clip(&root.join("videos"), &format!("{slug}_idle.mp4"), &frames);
+    let output = common::cli::baker()
+        .args(["bake-unit-videos", "--unit", &slug, "--idle"])
+        .arg(&clip)
+        .arg("--videos-dir")
+        .arg(root.join("videos"))
+        .arg("--output-dir")
+        .arg(root.join("textures"))
+        .args(["--legacy-veo", &format!("idle={LEGACY_COMMIT}")])
+        .args(["--size", "512", "--fps", "15"])
+        .output()
+        .expect("run baker");
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    let textures = root.join("textures");
+    let videos = root.join("videos");
+    let survey = survey(&textures, &style.matte).expect("survey");
+    assert_eq!(survey.keyed().count(), 1, "{:#?}", survey.entries);
+    let failing = check_every_keyed_state(&survey, &textures, &videos, &style);
+    assert!(failing.is_empty(), "T-2 to T-8: {failing:#?}");
+
+    let record = record(&root, &slug);
+    let png = load_atlas(&textures, &slug).expect("atlas");
+    let state = load_keyed_state(StateSource {
+        record: &record,
+        slot: SliceKey::Action(AnimState::Idle),
+        atlas: &png,
+        videos_dir: &videos,
+        style: &style,
+    })
+    .expect("loads");
+    let measurement = &state.measurement;
+    let mut opaque = 0_usize;
+    for (index, frame) in state.matted.iter().enumerate() {
+        for (x, y, pixel) in frame.enumerate_pixels() {
+            if pixel[3] != u8::MAX {
+                continue;
+            }
+            opaque += 1;
+            let d = oklab_distance(
+                oklab_from_srgb([pixel[0], pixel[1], pixel[2]]),
+                measurement.key_oklab,
+            );
+            assert!(
+                d >= measurement.ramp_end,
+                "frame {index} ({x}, {y}): opaque {pixel:?} is {d} from the key, within t1 {}",
+                measurement.ramp_end
+            );
+        }
+    }
+    assert!(opaque > 10_000, "the unit is opaque: {opaque} px");
+    sheet_on(&root, &slug);
+}
+
+/// The SHA-256 of the reference's class planes (region and interior, every frame in order)
+/// of `frames` under the house key.
+fn reference_planes_sha256(frames: &[image::RgbaImage]) -> String {
+    let key =
+        asset_baker::matte_reference::ReferenceKey::measure(frames, house_key()).expect("key");
+    let mut planes = Vec::new();
+    for frame in frames {
+        let reference = ReferenceFrame::of(frame, &key);
+        planes.extend(reference.region.iter().map(|region| match region {
+            asset_baker::matte_reference::ReferenceRegion::Outside => 0_u8,
+            asset_baker::matte_reference::ReferenceRegion::Hole => 1,
+            asset_baker::matte_reference::ReferenceRegion::Inside => 2,
+        }));
+        planes.extend(
+            reference
+                .interior
+                .iter()
+                .map(|interior| u8::from(*interior)),
+        );
+    }
+    asset_baker::ledger::sha256_hex(&planes)
+}
+
+/// `frames` scaled by the decode's own area scaler (D-1) to the 512 px letterbox geometry of a
+/// 1280×720 clip (512×288), as the library path of the edge fixture does.
+fn letterbox_scaled(frames: &[image::RgbaImage]) -> Vec<image::RgbaImage> {
+    let geometry = asset_baker::BakeFraming::Letterbox {
+        feather_permille: 0,
+    }
+    .decode_geometry(EDGE_SOURCE.0, EDGE_SOURCE.1, 512);
+    let mut scaler = asset_baker::canonical_decode::area_scale::AreaScaler::new(
+        EDGE_SOURCE,
+        (geometry.width, geometry.height),
+    )
+    .expect("scaler");
+    frames
+        .iter()
+        .map(|frame| {
+            let rgb: Vec<u8> = frame.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+            scaler.scale(&rgb).expect("scales")
+        })
+        .collect()
+}
+
+/// T-13's hashes of WP-M3's synthetic fixture (all [`SYNTHETIC_FRAMES`] frames) and of the
+/// edge fixture, taken on matte version 3 before Amendment 7's rule change.
+const T13_REFERENCE_SHA256: [(&str, &str); 2] = [
+    (
+        "synthetic",
+        "7101b11f1a8aa4bf783962c0d6b0607194d92612fb9c01734356246a6965e346",
+    ),
+    (
+        "edge",
+        "bc3e4d39842ada35d207cd0bd7dcc0114c62a066456b2155e39000988f9aae04",
+    ),
+];
+
+/// T-13 (Amendment 7, A7.4): the independent reference matte (D-11) is not part of WP-M7, so
+/// its class planes (outside, hole, inside, interior) on every frame of WP-M3's synthetic
+/// fixture and of the edge fixture hash as they did on version 3. The frames are reduced by the
+/// decode's own area scaler rather than taken from an H.264 encode, so the hashes depend only
+/// on this repository's code, not on the host's FFmpeg.
+#[test]
+fn t13_the_reference_masks_are_unchanged() {
+    let key = house_key();
+    let synthetic: Vec<image::RgbaImage> = (0..SYNTHETIC_FRAMES)
+        .map(|f| synthetic_unit_frame(f, key))
+        .collect();
+    let measured = [
+        (
+            "synthetic",
+            reference_planes_sha256(&letterbox_scaled(&synthetic)),
+        ),
+        (
+            "edge",
+            reference_planes_sha256(&letterbox_scaled(&[edge_frame(key)])),
+        ),
+    ];
+    for (name, sha256) in &measured {
+        println!("T-13 {name}: {sha256}");
+    }
+    for ((name, sha256), (expected_name, expected)) in measured.iter().zip(T13_REFERENCE_SHA256) {
+        assert_eq!(*name, expected_name);
+        assert_eq!(
+            sha256, expected,
+            "T-13: the reference planes of the {name} fixture moved"
+        );
+    }
+}
