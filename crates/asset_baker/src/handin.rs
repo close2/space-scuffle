@@ -35,7 +35,8 @@
 use crate::error::BakerError;
 use crate::ffmpeg_importer::{probe_video, VideoProbe};
 use crate::ledger::{sha256_hex, Ledger, LedgerError, LedgerEvent, LedgerHistory, LedgerRecord};
-use crate::prompts::{build_action_prompt, compose_negative_prompt, KeyframeSource, MediaStyle};
+use crate::prompts::{build_action_prompt_on, KeyframeSource, MediaStyle};
+use crate::style_generations::StyleRef;
 use crate::veo_client::VeoRequestSettings;
 use crate::veo_plan::{parse_state, published_states, resolve_keyframe, state_slug};
 use serde::Deserialize;
@@ -178,6 +179,14 @@ pub enum HandinError {
         recorded: String,
         /// The hash of the recorded text.
         actual: String,
+    },
+    /// The hand-in names a style generation `media_style.ron` does not register.
+    #[error("attempt '{attempt}' names style generation '{style_version}', which media_style.ron does not register")]
+    UnknownStyleVersion {
+        /// The attempt.
+        attempt: String,
+        /// The generation it names.
+        style_version: String,
     },
     /// The text sent differs from the requested one and the hand-in documents no variant.
     #[error("attempt '{attempt}': the {what} sent (SHA-256 {recorded}) is not the requested one ({expected}); a deliberate variant must say why in prompt_variant")]
@@ -349,6 +358,11 @@ pub struct ClipAttempt {
     /// when the requested texts were sent.
     #[serde(default)]
     pub prompt_variant: Option<String>,
+    /// The style generation (`media_style.ron` `style.versions`) the texts were composed on;
+    /// absent when the hand-in does not say, and then the registered generations are tried
+    /// ([`HandinContext::match_generation`]).
+    #[serde(default)]
+    pub style_version: Option<String>,
 }
 
 /// One start-picture attempt of a pin folder's `handin.json` (batch 2 §7).
@@ -394,6 +408,12 @@ pub struct PinAttempt {
     /// Why the prompt deliberately differs from the requested one; absent otherwise.
     #[serde(default)]
     pub prompt_variant: Option<String>,
+    /// The style generation a Veo seed's texts were composed on; absent when the hand-in does
+    /// not say, and then the registered generations are tried
+    /// ([`HandinContext::match_generation`]). An image-model pin's prompt is the request
+    /// list's, so it names none.
+    #[serde(default)]
+    pub style_version: Option<String>,
 }
 
 /// One hand-in folder's `handin.json`, with attempts of type `A`.
@@ -555,24 +575,80 @@ pub struct RequestedTexts {
 }
 
 impl HandinContext<'_> {
-    /// The prompt and negative prompt `generate-veo` would send for `slug`'s `state`.
+    /// The prompt and negative prompt `generate-veo` would send today for `slug`'s `state`,
+    /// on the current style generation.
     ///
     /// # Errors
-    /// Catalog and media-style errors, as [`build_action_prompt`].
+    /// Catalog and media-style errors, as [`crate::prompts::build_action_prompt`].
     pub fn requested_texts(
         &self,
         slug: &str,
         state: AnimState,
     ) -> Result<RequestedTexts, HandinError> {
+        self.requested_texts_on(slug, state, self.style.style.current())
+    }
+
+    /// The prompt and negative prompt `generate-veo` sends for `slug`'s `state` on style
+    /// generation `generation` (plan `2026-12-03-swarm-media` A1.3).
+    ///
+    /// # Errors
+    /// Catalog and media-style errors, as [`crate::prompts::build_action_prompt`].
+    pub fn requested_texts_on(
+        &self,
+        slug: &str,
+        state: AnimState,
+        generation: StyleRef<'_>,
+    ) -> Result<RequestedTexts, HandinError> {
         let archetype = crate::veo_client::exact_catalog_archetype(slug, self.catalog)?;
         let action = self.style.actions.require(slug, &archetype.shape, state)?;
         Ok(RequestedTexts {
-            prompt: build_action_prompt(self.catalog, self.style, slug, state)?.text,
-            negative_prompt: compose_negative_prompt(
+            prompt: build_action_prompt_on(self.catalog, self.style, slug, state, generation)?.text,
+            negative_prompt: MediaStyle::clip_negative_prompt(
                 self.request.negative_prompt.as_deref(),
+                generation,
                 action.clip_negative_terms().as_deref(),
             ),
         })
+    }
+
+    /// The requested texts an attempt is checked against, and the style generation the
+    /// ledger records for it (A1.3):
+    /// - an attempt that names a generation (`style_version`) is checked against that one,
+    ///   which must be registered, and records it;
+    /// - otherwise the registered generations are tried from newest to oldest, and the first
+    ///   whose prompt and negative prompt are exactly the ones sent is taken and recorded;
+    /// - when none matches, the current generation's texts are returned with no generation,
+    ///   so [`check_texts`] refuses the attempt ([`HandinError::PromptMismatch`]) unless it
+    ///   documents a prompt variant.
+    ///
+    /// # Errors
+    /// [`HandinError::UnknownStyleVersion`], and catalog and media-style errors.
+    pub fn match_generation(
+        &self,
+        (slug, state): (&str, AnimState),
+        attempt: &str,
+        (prompt, negative_prompt): (&str, Option<&str>),
+        named: Option<&str>,
+    ) -> Result<(RequestedTexts, Option<String>), HandinError> {
+        if let Some(named) = named {
+            let generation =
+                self.style
+                    .style
+                    .get(named)
+                    .ok_or_else(|| HandinError::UnknownStyleVersion {
+                        attempt: attempt.to_string(),
+                        style_version: named.to_string(),
+                    })?;
+            let texts = self.requested_texts_on(slug, state, generation)?;
+            return Ok((texts, Some(generation.id.to_string())));
+        }
+        for generation in self.style.style.newest_first() {
+            let texts = self.requested_texts_on(slug, state, generation)?;
+            if texts.prompt == prompt && texts.negative_prompt.as_deref() == negative_prompt {
+                return Ok((texts, Some(generation.id.to_string())));
+            }
+        }
+        Ok((self.requested_texts(slug, state)?, None))
     }
 }
 
@@ -904,7 +980,12 @@ fn import_clip(
     }
     let (sha256, bytes) = check_hash(&path, chosen.file_sha256.as_deref())?;
     let probe = check_clip_format(context.ffprobe, &path, context.request.duration_seconds)?;
-    let requested = context.requested_texts(slug, state)?;
+    let (requested, style_version) = context.match_generation(
+        (slug, state),
+        id,
+        (&chosen.prompt, chosen.negative_prompt.as_deref()),
+        chosen.style_version.as_deref(),
+    )?;
     let prompt_variant = check_texts(
         id,
         (
@@ -941,6 +1022,7 @@ fn import_clip(
         request_id: handin.request_id.clone(),
         keyframe_sha256: chosen.start_image_sha256.clone(),
         last_frame_sha256: chosen.last_frame_sha256.clone(),
+        style_version,
         handin: source.path.display().to_string(),
         handin_sha256: source.sha256.clone(),
         cost_usd_cents: 0,

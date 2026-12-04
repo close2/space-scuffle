@@ -23,6 +23,7 @@ use asset_baker::provenance::{
     BakeParameters, ClipOrigin, FrameSampling, MediaProvenance, ProvenanceError, RequiredIdentity,
     RequiredSet, SeamRecord, StateProvenance, Tier, UnverifiedReason, PROVENANCE_FORMAT_VERSION,
 };
+use asset_baker::style_generations::{StyleGenerations, StyleVersion};
 use asset_baker::BakerError;
 use asset_baker::{ActionSlice, BakeFraming, FlipbookAtlasMeta, FlipbookLayout, FrameSpec};
 use common::cli::{baker, identity_with_actions, shipped_assets, text};
@@ -209,10 +210,23 @@ impl Fixture {
     }
 
     fn audit(&self, required: &RequiredSet, ledger: Option<&[NumberedRecord]>) -> MediaAuditReport {
+        self.audit_with_styles(required, ledger, None)
+    }
+
+    fn audit_with_styles(
+        &self,
+        required: &RequiredSet,
+        ledger: Option<&[NumberedRecord]>,
+        styles: Option<&StyleGenerations>,
+    ) -> MediaAuditReport {
         audit_media(
             self.root.path(),
             &catalog(),
-            &AuditInputs { required, ledger },
+            &AuditInputs {
+                required,
+                ledger,
+                styles,
+            },
         )
     }
 
@@ -468,6 +482,7 @@ fn veo_origin(line: usize) -> ClipOrigin {
         keyframe_sha256: None,
         last_frame_sha256: None,
         ledger_line: line,
+        style_version: None,
     }
 }
 
@@ -624,6 +639,7 @@ fn started_request(
             prompt: "prompt".into(),
             keyframe_sha256: last_frame_sha256.clone(),
             last_frame_sha256,
+            style_version: None,
             parameters: asset_baker::VeoParameters::default(),
         }),
         stamp(LedgerEvent::OperationNamed {
@@ -665,6 +681,7 @@ fn an_end_frame_that_differs_from_its_request_is_named() {
                 keyframe_sha256: recorded.clone(),
                 last_frame_sha256: recorded.clone(),
                 ledger_line,
+                style_version: None,
             },
         );
         fixture.seal();
@@ -687,6 +704,164 @@ fn an_end_frame_that_differs_from_its_request_is_named() {
             });
         }
     }
+}
+
+// --- Style generations (plan 2026-12-03-swarm-media A1.3) -------------------------------------
+
+/// Two generations: `old` without terms, `new` (current) with terms.
+fn generations() -> StyleGenerations {
+    StyleGenerations::new(
+        "new",
+        BTreeMap::from([
+            (
+                "old".to_string(),
+                StyleVersion {
+                    since: "2026-11-30".into(),
+                    text: "Old house sentence.".into(),
+                    negative_terms: None,
+                },
+            ),
+            (
+                "new".to_string(),
+                StyleVersion {
+                    since: "2026-12-03".into(),
+                    text: "New house sentence.".into(),
+                    negative_terms: Some("floor, cast shadow".into()),
+                },
+            ),
+        ]),
+    )
+    .expect("valid generations")
+}
+
+/// The audit entry of a fixture whose Walk clip has a `Veo` origin naming `origin_version`,
+/// requested with `started_version`, `prompt` and `negative`, under `styles`.
+fn audited_on_generation(
+    origin_version: Option<&str>,
+    started_version: Option<&str>,
+    (prompt, negative): (&str, Option<&str>),
+    styles: Option<&StyleGenerations>,
+) -> MediaAuditRecord {
+    let mut fixture = Fixture::new(&combat_identity(&catalog()));
+    let mut origin = veo_origin(3);
+    if let ClipOrigin::Veo { style_version, .. } = &mut origin {
+        *style_version = origin_version.map(str::to_string);
+    }
+    fixture.origins.insert(AnimState::Walk, origin);
+    fixture.seal();
+    let [mut started, named] =
+        started_request(&fixture, AnimState::Walk, "operations/fixture-1", None);
+    if let LedgerEvent::RequestStarted {
+        style_version,
+        prompt: sent,
+        prompt_sha256,
+        parameters,
+        ..
+    } = &mut started.event
+    {
+        *style_version = started_version.map(str::to_string);
+        *sent = prompt.to_string();
+        *prompt_sha256 = sha256_hex(prompt.as_bytes());
+        parameters.negative_prompt = negative.map(str::to_string);
+    }
+    let line = downloaded(&fixture, AnimState::Walk, "operations/fixture-1");
+    let ledger = write_ledger(fixture.root.path(), &[started, named, line]);
+    fixture.entry(&fixture.audit_with_styles(&fixture.required(), Some(&ledger), styles))
+}
+
+fn is_style_mismatch(reason: &UnverifiedReason) -> bool {
+    matches!(reason, UnverifiedReason::StyleGenerationMismatch { slice, .. } if slice == "Walk")
+}
+
+#[test]
+fn a_clip_is_verified_against_its_own_style_generation() {
+    let styles = generations();
+    let current = audited_on_generation(
+        Some("new"),
+        Some("new"),
+        (
+            "A beetle. New house sentence.",
+            Some("text, floor, cast shadow"),
+        ),
+        Some(&styles),
+    );
+    assert_eq!(current.status, MediaAuditStatus::Verified, "{current:?}");
+    // A clip asked on an older generation is judged by that one, not by today's.
+    let older = audited_on_generation(
+        Some("old"),
+        Some("old"),
+        ("A beetle. Old house sentence.", Some("text")),
+        Some(&styles),
+    );
+    assert_eq!(older.status, MediaAuditStatus::Verified, "{older:?}");
+}
+
+#[test]
+fn a_mismatched_style_generation_is_named() {
+    let styles = generations();
+    // The origin names a generation the request did not record.
+    let other_line = audited_on_generation(
+        Some("new"),
+        Some("old"),
+        ("A beetle. New house sentence.", Some("floor, cast shadow")),
+        Some(&styles),
+    );
+    assert_unverified(&other_line, is_style_mismatch);
+    // The request's text lacks the generation's sentence (a used text was edited).
+    let edited = audited_on_generation(
+        Some("new"),
+        Some("new"),
+        (
+            "A beetle. New house sentence, edited.",
+            Some("floor, cast shadow"),
+        ),
+        Some(&styles),
+    );
+    assert_unverified(&edited, is_style_mismatch);
+    // The request's negative prompt lacks the generation's terms.
+    let terms = audited_on_generation(
+        Some("new"),
+        Some("new"),
+        ("A beetle. New house sentence.", Some("text")),
+        Some(&styles),
+    );
+    assert_unverified(&terms, is_style_mismatch);
+    // An unregistered generation, and no style supplied at all.
+    let unknown = audited_on_generation(
+        Some("gone"),
+        Some("gone"),
+        ("A beetle. New house sentence.", None),
+        Some(&styles),
+    );
+    assert_unverified(&unknown, is_style_mismatch);
+    let unsupplied = audited_on_generation(
+        Some("new"),
+        Some("new"),
+        ("A beetle. New house sentence.", Some("floor, cast shadow")),
+        None,
+    );
+    assert_unverified(&unsupplied, is_style_mismatch);
+}
+
+#[test]
+fn a_clip_without_a_style_generation_is_checked_as_before() {
+    let styles = generations();
+    // A record and request from before generations: any prompt, no generation check.
+    let entry = audited_on_generation(None, None, ("prompt", None), Some(&styles));
+    assert_eq!(entry.status, MediaAuditStatus::Verified, "{entry:?}");
+    let without_styles = audited_on_generation(None, None, ("prompt", None), None);
+    assert_eq!(without_styles.status, MediaAuditStatus::Verified);
+}
+
+#[test]
+fn a_style_version_is_written_only_when_present() {
+    let text = |origin: ClipOrigin| ron::to_string(&origin).expect("serializes");
+    let mut origin = veo_origin(3);
+    assert!(!text(origin.clone()).contains("style_version"));
+    if let ClipOrigin::Veo { style_version, .. } = &mut origin {
+        *style_version = Some("g2".into());
+    }
+    assert!(text(origin).contains("style_version:Some(\"g2\")"));
 }
 
 // --- Strict audit over the required set -------------------------------------------------------
@@ -841,6 +1016,7 @@ fn a_bake_writes_provenance_that_the_audit_verifies() {
         &AuditInputs {
             required: &required,
             ledger: None,
+            styles: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -944,6 +1120,7 @@ fn a_repaired_state_records_its_seam_and_the_audit_still_verifies() {
         &AuditInputs {
             required: &required,
             ledger: None,
+            styles: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -1160,12 +1337,15 @@ fn every_shipped_provenance_file_verifies() {
     )
     .expect("the committed ledger parses");
     assert!(!ledger.is_empty(), "the committed ledger was found");
+    let shipped_style =
+        asset_baker::MediaStyle::load(&shipped_assets()).expect("the shipped style loads");
     let report = audit_media(
         &shipped_assets(),
         &catalog,
         &AuditInputs {
             required: &required,
             ledger: Some(&ledger),
+            styles: Some(&shipped_style.style),
         },
     );
     let textures = shipped_assets().join("textures");

@@ -15,12 +15,15 @@
 //! # Invariants
 //! - The catalog, the media style and the request settings are read at run time.
 //! - No credential is read and no network request is made.
+//! - `install-pin --from-ledger` installs only a picture whose bytes the ledger recorded for
+//!   the identity (plan `docs/plans/2026-12-03-swarm-media.md` A1.4).
 
 use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
 use asset_baker::ffmpeg_importer::DEFAULT_FFPROBE_PATH;
 use asset_baker::handin::{import_handin, HandinContext, HandinKind};
 use asset_baker::handin_pin::{install_pin, PinRequests};
 use asset_baker::ledger::{new_run_id, read_ledger, Ledger};
+use asset_baker::unit_pin::{install_pin_from_ledger, PinInstall};
 use asset_baker::veo_client::{VeoRequestSettings, VEO_REQUEST_FILE};
 use asset_baker::veo_plan::state_slug;
 use asset_baker::MediaStyle;
@@ -54,14 +57,28 @@ pub enum HandinCommand {
         #[arg(long)]
         keyframes_dir: Option<PathBuf>,
     },
-    /// Installs a start picture that `import-handin` recorded as `<keyframes>/<slug>_idle.png`.
+    /// Installs a start picture as `<keyframes>/<slug>_idle.png`: a hand-in's that
+    /// `import-handin` recorded (`--pin`), or one that `generate-pin` downloaded
+    /// (`--from-ledger <request>`), whose original is kept under `--originals-dir` and whose
+    /// installation is recorded in the ledger.
     InstallPin {
         /// Exact catalog slug.
         #[arg(short, long)]
         unit: String,
         /// The recorded picture (the hand-in's `<slug>_idle.png`).
+        #[arg(
+            long,
+            required_unless_present = "from_ledger",
+            conflicts_with = "from_ledger"
+        )]
+        pin: Option<PathBuf>,
+        /// The `generate-pin` request (`<run>/<n>`, as it printed) whose picture becomes the
+        /// pin: untouched if it is a 1280x720 PNG, else scaled to cover and centre-cropped.
         #[arg(long)]
-        pin: PathBuf,
+        from_ledger: Option<String>,
+        /// Where a `--from-ledger` picture's original is kept as evidence.
+        #[arg(long, default_value = "docs/evidence/veo/pins")]
+        originals_dir: PathBuf,
         /// The ledger that recorded it.
         #[arg(long)]
         ledger: PathBuf,
@@ -93,6 +110,8 @@ pub fn run(assets: Option<&Path>, command: HandinCommand) -> RunResult {
         HandinCommand::InstallPin {
             unit,
             pin,
+            from_ledger,
+            originals_dir,
             ledger,
             keyframes_dir,
             replace,
@@ -101,11 +120,49 @@ pub fn run(assets: Option<&Path>, command: HandinCommand) -> RunResult {
             let catalog = asset_baker::load_catalogs(&root)?.units;
             let keyframes = keyframes_dir.unwrap_or_else(|| root.join("ai_keyframes"));
             let records = read_ledger(&ledger)?;
-            let target = install_pin(&catalog, &records, &keyframes, (&unit, &pin), replace)?;
-            println!("Installed {}", target.display());
-            Ok(())
+            match (pin, from_ledger) {
+                (Some(pin), None) => {
+                    let target =
+                        install_pin(&catalog, &records, &keyframes, (&unit, &pin), replace)?;
+                    println!("Installed {}", target.display());
+                    Ok(())
+                }
+                (None, Some(request_id)) => {
+                    let install = PinInstall {
+                        request_id: &request_id,
+                        slug: &unit,
+                        keyframes_dir: &keyframes,
+                        originals_dir: &originals_dir,
+                        replace,
+                    };
+                    install_generated_pin(&catalog, &records, &ledger, &install)
+                }
+                _ => Err("install-pin needs exactly one of --pin and --from-ledger".into()),
+            }
         }
     }
+}
+
+/// `install-pin --from-ledger`: installs a `generate-pin` picture and records it.
+fn install_generated_pin(
+    catalog: &sim_core::UnitCatalog,
+    records: &[asset_baker::ledger::LedgerRecord],
+    ledger_path: &Path,
+    install: &PinInstall<'_>,
+) -> RunResult {
+    let mut ledger = Ledger::open(ledger_path, new_run_id())?;
+    let installed = install_pin_from_ledger(catalog, records, &mut ledger, install)?;
+    println!(
+        "Installed {} (SHA-256 {}); original kept as {}; {}.",
+        installed.path.display(),
+        installed.sha256,
+        installed.original_path.display(),
+        installed
+            .transform
+            .as_deref()
+            .unwrap_or("the picture untouched")
+    );
+    Ok(())
 }
 
 /// `import-handin`.

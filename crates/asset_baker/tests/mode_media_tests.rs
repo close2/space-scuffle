@@ -128,7 +128,7 @@ fn every_shipped_mode_prompt_passes_the_prompt_rules() {
                 .expect("every required slice has a text");
             assert!(prompt.authored, "{} {slot}", id.atlas_name());
             assert!(
-                prompt.text.ends_with(&style.style),
+                prompt.text.ends_with(style.style.current().text()),
                 "{} {slot}: the style sentence ends the prompt",
                 id.atlas_name()
             );
@@ -554,6 +554,7 @@ fn mode_started(request_id: &str, slot: SliceKey) -> LedgerEvent {
         prompt: "prompt".into(),
         keyframe_sha256: Some("k".into()),
         last_frame_sha256: Some("e".into()),
+        style_version: None,
         parameters: parameters(),
     }
 }
@@ -946,6 +947,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
                 textures_dir: &fixture.textures,
                 videos_dir: &fixture.videos,
                 ledger: Some(&ledger),
+                styles: None,
             },
         )
     };
@@ -979,6 +981,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
             textures_dir: &fixture.textures,
             videos_dir: &fixture.videos,
             ledger: None,
+            styles: None,
         },
     );
     assert_eq!(unsupplied.len(), 4, "{unsupplied:?}");

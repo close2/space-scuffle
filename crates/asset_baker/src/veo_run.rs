@@ -269,6 +269,7 @@ impl Run<'_> {
             prompt: text.clone(),
             keyframe_sha256,
             last_frame_sha256,
+            style_version: Some(clip.style_version.clone()),
             parameters: sent.clone(),
         })?;
         self.summary.started += 1;

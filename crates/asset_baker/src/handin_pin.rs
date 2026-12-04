@@ -410,8 +410,13 @@ pub fn import_pin(
     let path = source.dir.join(format!("{slug}_idle.png"));
     let (sha256, bytes) = check_hash(&path, chosen.pin_sha256.as_deref())?;
     let picture = check_pin_format(&path)?;
-    let idle = context.requested_texts(slug, AnimState::Idle)?;
-    let (original, expected_prompt, negative_optional) = match chosen.method {
+    let (idle, style_version) = context.match_generation(
+        (slug, AnimState::Idle),
+        &chosen.attempt_id,
+        (&chosen.prompt, chosen.negative_prompt.as_deref()),
+        chosen.style_version.as_deref(),
+    )?;
+    let (original, expected_prompt, negative_optional, style_version) = match chosen.method {
         PinMethod::ImageModel => {
             let prompt = context
                 .pin_requests
@@ -420,12 +425,16 @@ pub fn import_pin(
                     slug: slug.to_string(),
                 })?;
             let original = check_image_original(source, slug, chosen, (&path, &sha256, &picture))?;
-            (original, prompt.to_string(), true)
+            // The request list's prompt is not composed from a generation, so none is
+            // recorded; a negative prompt, if one was sent, is compared with the Idle clip's
+            // on the current generation.
+            (original, prompt.to_string(), true, None)
         }
         PinMethod::VeoSeed => (
             check_seed_original(context, source, chosen, (&path, &picture))?,
             idle.prompt.clone(),
             false,
+            style_version,
         ),
     };
     let prompt_variant = check_texts(
@@ -455,6 +464,7 @@ pub fn import_pin(
             sha256: &sha256,
             bytes,
             prompt_variant: prompt_variant.clone(),
+            style_version,
         },
     ))?;
     Ok(HandinImport {
@@ -474,6 +484,7 @@ struct PinFile<'a> {
     sha256: &'a str,
     bytes: u64,
     prompt_variant: Option<String>,
+    style_version: Option<String>,
 }
 
 /// The `external_pin_downloaded` event of a checked pin attempt.
@@ -500,6 +511,7 @@ fn pin_event(
         generator_agent: handin.generator.agent.clone(),
         generated_utc: attempt.date_utc.clone(),
         request_id: handin.request_id.clone(),
+        style_version: pin.style_version,
         handin: source.path.display().to_string(),
         handin_sha256: source.sha256.clone(),
         cost_usd_cents: 0,

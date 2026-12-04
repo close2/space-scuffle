@@ -312,6 +312,8 @@ fn record_image(ledger: &mut Ledger, element: &str, file: &Path, kind: ImageRequ
             prompt_sha256: "a".repeat(64),
             prompt: "prompt".to_string(),
             source_sha256: None,
+            seed: None,
+            style_version: None,
         })
         .expect("started");
     let (width, height) = image::image_dimensions(file).expect("dims");
@@ -606,6 +608,7 @@ fn a_clip_flipbook_keeps_frames_over_its_effect_span() {
         prompt: "p".to_string(),
         keyframe_sha256: None,
         last_frame_sha256: None,
+        style_version: None,
         parameters: VeoParameters::default(),
     };
     ledger.append(started("run/1")).expect("line");
