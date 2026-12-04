@@ -213,7 +213,13 @@ use std::collections::BTreeMap;
 /// rule's delay, its accumulator counting towards the delay); and the `UnitOrder` tag 24,
 /// `SetCreepGeneration`, and its `bool` (plan `2026-12-02-creep` WP6). The number is provisional,
 /// the next free at merge (72 is the slowing plan's, on `main`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 73;
+/// Schema 76 adds each entity's unit morph, `Entity::morph` (an option tag, then the source and
+/// target types, the exact remaining and total ticks, the minerals and gas paid and the supply
+/// increment), after `generating_creep`; the `ProductionItem` tag 2, `Morph`, and its target; and
+/// the `UnitOrder` tags 25, `Morph`, with its target, and 26, `CancelMorph` (plan
+/// `2026-12-02-morphs-larva-warpin-power` WP1). The number is provisional, the next free at merge
+/// (73 is the creep plan's, on `main`; 74 and 75 are held by branches in flight).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 76;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

@@ -121,6 +121,10 @@ pub enum BuildRejection {
     /// The identity is a mobile unit, which `Produce` trains.
     #[error("{0:?} is not a structure")]
     NotAStructure(UnitTypeId),
+    /// The structure comes into being only by a morph (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-3).
+    #[error("{0:?} is reached only by a morph")]
+    MorphOnly(UnitTypeId),
     /// A completed prerequisite structure is absent.
     #[error("missing prerequisite structure {0:?}")]
     MissingPrerequisite(UnitTypeId),
@@ -235,6 +239,9 @@ impl SimWorld {
             .catalog
             .get(structure_type)
             .map_err(|_| BuildRejection::UnknownStructure(structure_type))?;
+        if arch.morph_only {
+            return Err(BuildRejection::MorphOnly(structure_type));
+        }
         if let Some(missing) =
             self.missing_prerequisite(player, structure_type, &arch.requires_structures)?
         {

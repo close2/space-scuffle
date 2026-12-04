@@ -20,6 +20,9 @@
 //!   whose archetype is not `order_targetable` (plan `2026-11-28-carrier-interceptors` D-8): the
 //!   first is dropped like a housed unit (`GameCommandError::UnselectableRecipient` when none is
 //!   left), the second refused with `GameCommandError::UntargetableTarget`.
+//! - A morphing unit takes only `CancelMorph`, and, while its morph lets it walk, a move, a
+//!   follow or a stop (plan `2026-12-02-morphs-larva-warpin-power` D-5); it is dropped from any
+//!   other command like a housed unit (`GameCommandError::MorphingRecipient` when none is left).
 
 use crate::economy::{GameCommandError, GameCommandOutcome};
 use crate::movement::{MovementInvariant, MovementOutcome};
@@ -68,7 +71,11 @@ impl SimWorld {
             return;
         }
         self.release_tracking_for(cmd);
-        if cmd.entities.iter().any(|id| self.is_dropped_recipient(*id)) {
+        if cmd
+            .entities
+            .iter()
+            .any(|id| self.is_dropped_recipient(*id, &cmd.order))
+        {
             self.dispatch_without_housed(command_index, cmd);
             return;
         }
@@ -96,17 +103,36 @@ impl SimWorld {
         (!arch.order_targetable).then_some(GameCommandError::UntargetableTarget(target))
     }
 
-    /// Whether `id` is dropped from every command that names it: a unit inside a structure
-    /// (plan `2026-11-24-hidden-harvesters` D-8) or a unit whose archetype is not `selectable`
-    /// (plan `2026-11-28-carrier-interceptors` D-8).
-    fn is_dropped_recipient(&self, id: EntityId) -> bool {
+    /// Whether `id` is dropped from a command of `order` that names it: a unit inside a
+    /// structure (plan `2026-11-24-hidden-harvesters` D-8), a unit whose archetype is not
+    /// `selectable` (plan `2026-11-28-carrier-interceptors` D-8), or a morphing unit the order
+    /// does not reach ([`Self::morph_refuses`]).
+    fn is_dropped_recipient(&self, id: EntityId, order: &UnitOrder) -> bool {
         self.entities.get(&id).is_some_and(|entity| {
             entity.is_housed()
+                || Self::morph_refuses(entity, order)
                 || self
                     .catalog
                     .get(entity.unit_type_id)
                     .is_ok_and(|arch| !arch.selectable)
         })
+    }
+
+    /// Whether `entity` is morphing and `order` does not reach it (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-5): only a `CancelMorph` reaches a morphing unit,
+    /// and a move, a follow or a stop one whose morph lets it walk (5.0.14: the Brood Lord's
+    /// cocoon enables move and stop). Morph admission leaves exactly such a unit mobile.
+    fn morph_refuses(entity: &crate::entity::Entity, order: &UnitOrder) -> bool {
+        if !entity.is_morphing() {
+            return false;
+        }
+        match order {
+            UnitOrder::CancelMorph => false,
+            UnitOrder::Move { .. } | UnitOrder::Follow { .. } | UnitOrder::Stop => {
+                entity.is_immobile
+            }
+            _ => true,
+        }
     }
 
     /// Forgets the tracked enemy of every recipient of `cmd` whose orders it replaces: a unit of
@@ -155,12 +181,18 @@ impl SimWorld {
             .entities
             .iter()
             .copied()
-            .filter(|id| !self.is_dropped_recipient(*id))
+            .filter(|id| !self.is_dropped_recipient(*id, &cmd.order))
             .collect();
         if entities.is_empty() {
             if let Some(&first) = cmd.entities.first() {
+                let morphing = self
+                    .entities
+                    .get(&first)
+                    .is_some_and(|entity| Self::morph_refuses(entity, &cmd.order));
                 let error = if self.is_housed_unit(first) {
                     GameCommandError::HousedRecipient(first)
+                } else if morphing {
+                    GameCommandError::MorphingRecipient(first)
                 } else {
                     GameCommandError::UnselectableRecipient(first)
                 };
@@ -201,6 +233,8 @@ impl SimWorld {
                 | UnitOrder::HangarCancelLast
                 | UnitOrder::SetHangarAutoBuild { .. }
                 | UnitOrder::SetCreepGeneration { .. }
+                | UnitOrder::Morph { .. }
+                | UnitOrder::CancelMorph
         ) {
             self.dispatch_game_command(command_index, cmd);
             return;

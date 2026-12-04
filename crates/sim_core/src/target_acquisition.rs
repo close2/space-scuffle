@@ -1069,10 +1069,12 @@ impl SimWorld {
     }
 
     /// Whether acquisition decides for `entity` this tick: it is not channelling, locked after a
-    /// cast, hidden or under construction.
+    /// cast, morphing (plan `2026-12-02-morphs-larva-warpin-power` D-5), hidden or under
+    /// construction.
     fn acquires_for(entity: &Entity) -> bool {
         entity.channeling_remaining_ticks == 0
             && !entity.is_action_locked()
+            && !entity.is_morphing()
             && !entity.is_hidden()
             && entity.is_completed
     }

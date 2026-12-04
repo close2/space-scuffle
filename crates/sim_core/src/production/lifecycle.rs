@@ -11,7 +11,8 @@
 //! decides who takes the last supply.
 
 use super::{
-    ProductionBlock, ProductionInvariant, ProductionItem, ProductionJob, STANDARD_SUPPLY_CAP,
+    CancelledJob, ProductionBlock, ProductionInvariant, ProductionItem, ProductionJob,
+    STANDARD_SUPPLY_CAP,
 };
 use crate::{PlayerResources, SimWorld, SimulationDiagnostic};
 use sim_types::{EntityId, ShapeKind, Tick, UnitTypeId};
@@ -113,6 +114,10 @@ impl SimWorld {
                     self.complete_research(producer, owner, upgrade, &job);
                     continue;
                 }
+                ProductionItem::Morph(_) => {
+                    self.complete_structure_morph(producer, &job);
+                    continue;
+                }
             };
             let result = self
                 .production_exit(producer, product)
@@ -159,18 +164,20 @@ impl SimWorld {
     }
 
     /// Removes the queued job at `job_index` and returns its payment and the supply it holds
-    /// (none for a job that has not started).
+    /// (none for a job that has not started); a running morph returns its spec's share of the
+    /// payment instead (plan `2026-12-02-morphs-larva-warpin-power` D-6).
     ///
     /// The job's progress is lost. A job already ready and waiting for an exit can still be
     /// cancelled. Rejection leaves queue and economy unchanged; `Ok(None)` means no such job.
     ///
     /// # Errors
-    /// Returns [`ProductionInvariant`] if the refund or release cannot be represented.
+    /// Returns [`ProductionInvariant`] if the refund or release cannot be represented, or a
+    /// running morph's spec is gone.
     pub(crate) fn cancel_production_job(
         &mut self,
         producer: EntityId,
         job_index: u32,
-    ) -> Result<Option<ProductionJob>, ProductionInvariant> {
+    ) -> Result<Option<CancelledJob>, ProductionInvariant> {
         let Some(entity) = self.entities.get(&producer) else {
             return Ok(None);
         };
@@ -186,6 +193,27 @@ impl SimWorld {
             .ok_or(ProductionInvariant::InvalidPlayer {
                 player: entity.owner,
             })?;
+        let (refund_minerals, refund_gas) = match job.item {
+            ProductionItem::Morph(target) if job.in_production => {
+                let source = self.catalog.get(entity.unit_type_id).map_err(|_| {
+                    ProductionInvariant::MissingArchetype {
+                        entity: producer,
+                        unit_type: entity.unit_type_id,
+                    }
+                })?;
+                let spec = self.catalog.morph_spec(source, target).ok_or(
+                    ProductionInvariant::InvalidDefinition {
+                        unit_type: source.unit_type_id,
+                        field: "morphs",
+                    },
+                )?;
+                (
+                    spec.refund_of(job.paid_minerals),
+                    spec.refund_of(job.paid_gas),
+                )
+            }
+            _ => (job.paid_minerals, job.paid_gas),
+        };
         let resources = &self.player_resources[slot];
         let overflow = ProductionInvariant::Arithmetic {
             operation: "cancelled job refund",
@@ -193,11 +221,11 @@ impl SimWorld {
         let mut economy = *resources;
         economy.minerals = economy
             .minerals
-            .checked_add(job.paid_minerals)
+            .checked_add(refund_minerals)
             .ok_or_else(|| overflow.clone())?;
         economy.gas = economy
             .gas
-            .checked_add(job.paid_gas)
+            .checked_add(refund_gas)
             .ok_or_else(|| overflow.clone())?;
         economy.supply_used = economy
             .supply_used
@@ -207,7 +235,11 @@ impl SimWorld {
             entity.production_queue.remove(job_index as usize);
         }
         self.player_resources[slot] = economy;
-        Ok(Some(job))
+        Ok(Some(CancelledJob {
+            job,
+            refund_minerals,
+            refund_gas,
+        }))
     }
 
     /// Prepares one lifecycle release against the caller's cumulative group balance.
@@ -232,7 +264,14 @@ impl SimWorld {
                 unit_type: entity.unit_type_id,
             }
         })?;
-        let mut released = entity.captured_supply_used;
+        // A unit morph's supply increment is released with the unit; death refunds nothing else
+        // (plan `2026-12-02-morphs-larva-warpin-power` D-5, D-7).
+        let mut released = entity
+            .captured_supply_used
+            .checked_add(entity.morph.map_or(0, |morph| morph.supply_delta))
+            .ok_or(ProductionInvariant::Arithmetic {
+                operation: "destroyed morph supply",
+            })?;
         for job in &entity.production_queue {
             released = released.checked_add(job.reserved_supply).ok_or(
                 ProductionInvariant::Arithmetic {
@@ -318,6 +357,7 @@ fn start_front_job<'e>(
     entity: &'e mut crate::Entity,
 ) -> Result<Option<&'e mut ProductionJob>, ProductionInvariant> {
     let id = entity.id;
+    let source_type = entity.unit_type_id;
     let job = entity
         .production_queue
         .front_mut()
@@ -339,6 +379,9 @@ fn start_front_job<'e>(
                 .supply_cost
         }
         ProductionItem::Research(_) => 0,
+        ProductionItem::Morph(product) => {
+            super::morph::structure_morph_supply(catalog, id, source_type, product)?
+        }
     };
     let used =
         resources
@@ -411,6 +454,9 @@ pub(super) fn validate_job_source(
     }
     match job.item {
         ProductionItem::Unit(product) => validate_unit_job(catalog, entity, source, job, product)?,
+        ProductionItem::Morph(product) => {
+            super::morph::validate_morph_job(catalog, entity, source, job, product)?;
+        }
         ProductionItem::Research(upgrade) => {
             let researched = upgrades.get_by_id(upgrade).is_some_and(|def| {
                 source.researches_upgrades.contains(&def.slug) && job.reserved_supply == 0

@@ -1,0 +1,684 @@
+//! Morph lookups, derived increments and complete-catalog validation (plan
+//! `2026-12-02-morphs-larva-warpin-power` D-1, D-2, D-3; WP1).
+//!
+//! # Responsibility
+//! Rows carry totals: a morph's price is derived, never authored (D-2). This module derives the
+//! increment a morph costs ([`MorphIncrement`]: the target's minerals, gas and supply less the
+//! source's), finds the [`MorphSpec`] a source has into a target, and refuses, with a typed
+//! [`SimCoreError::CatalogInvalidValue`] naming the source row and the field, every authored
+//! morph the simulation cannot run:
+//! - a target, cocoon or required structure that does not resolve, or a target named twice;
+//! - a target or cocoon equal to the source, or a cocoon equal to the target;
+//! - a duration that is not positive, or a refund above 100 %;
+//! - a structure morph that is not a queue job, changes footprint, passes a cocoon, walks or
+//!   dies on cancel, and a unit morph that is a queue job or ends in a structure;
+//! - a negative increment (a target cheaper than its source in minerals, gas or supply);
+//! - a hangar on either side (its launched members are linked to the morphing entity);
+//! - a declared reverse whose target has no forward morph back;
+//! - a cycle of forward morphs; and a `morph_only` row that no morph reaches or that a
+//!   structure trains.
+//!
+//! # How it fits
+//! [`UnitCatalog::validate_production_references`] runs [`UnitCatalog::validate_morphs`] once the
+//! units and structures files are both loaded, since a unit's cocoon or a structure's
+//! requirement may live in the other file. Morph admission and completion in
+//! `crate::production::morph` read [`UnitCatalog::morph_spec`] and
+//! [`UnitCatalog::morph_increment`].
+//!
+//! # Invariants
+//! On a loaded complete catalog every morph's increment is representable and nonnegative, so
+//! admission's [`UnitCatalog::morph_increment`] fails only after a direct catalog mutation.
+
+use super::{UnitArchetype, UnitCatalog};
+use crate::error::{SimCoreError, SimResult};
+use sim_types::{MorphSpec, ShapeKind, SimScalar, UnitTypeId};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What one morph costs on top of the source: the target's totals less the source's (plan D-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MorphIncrement {
+    /// Minerals paid when the morph is admitted.
+    pub minerals: u32,
+    /// Gas paid when the morph is admitted.
+    pub gas: u32,
+    /// Supply the morph takes: at once for a unit morph, when its job starts for a structure's.
+    pub supply: u32,
+}
+
+/// A refusal of `source`'s morph field `field`.
+fn invalid(source: &str, field: &str, reason: &'static str) -> SimCoreError {
+    SimCoreError::CatalogInvalidValue {
+        definition: source.to_owned(),
+        field: format!("morphs.{field}"),
+        reason,
+    }
+}
+
+/// Whether `archetype` is a structure.
+const fn is_structure(archetype: &UnitArchetype) -> bool {
+    matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+}
+
+impl UnitCatalog {
+    /// The morph `source` has into `target`, if any.
+    #[must_use]
+    pub fn morph_spec<'a>(
+        &self,
+        source: &'a UnitArchetype,
+        target: UnitTypeId,
+    ) -> Option<&'a MorphSpec> {
+        source.capabilities.morphs.iter().find(|spec| {
+            self.get_by_slug(&spec.into)
+                .is_some_and(|into| into.unit_type_id == target)
+        })
+    }
+
+    /// The increment a morph from `source` to `target` costs (plan D-2): each of minerals, gas
+    /// and supply cost of `target` less that of `source`; `None` when any would be negative.
+    #[must_use]
+    pub fn morph_increment(
+        source: &UnitArchetype,
+        target: &UnitArchetype,
+    ) -> Option<MorphIncrement> {
+        Some(MorphIncrement {
+            minerals: target.mineral_cost.checked_sub(source.mineral_cost)?,
+            gas: target.gas_cost.checked_sub(source.gas_cost)?,
+            supply: target.supply_cost.checked_sub(source.supply_cost)?,
+        })
+    }
+
+    /// Checks every authored morph against the complete catalog (see the module docs).
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] naming the first source row and field that breaks a
+    /// rule, in catalog order.
+    pub(super) fn validate_morphs(&self) -> SimResult<()> {
+        for source in self.archetypes() {
+            let mut targets = BTreeSet::new();
+            for spec in &source.capabilities.morphs {
+                let target = self.validate_morph(source, spec)?;
+                if !targets.insert(target) {
+                    return Err(invalid(
+                        &source.slug,
+                        "into",
+                        "a source has at most one morph into each target",
+                    ));
+                }
+            }
+        }
+        self.validate_morph_only()?;
+        self.validate_morph_cycles()
+    }
+
+    /// Checks one morph of `source` and returns its target.
+    fn validate_morph(&self, source: &UnitArchetype, spec: &MorphSpec) -> SimResult<UnitTypeId> {
+        let slug = source.slug.as_str();
+        let target = self.get_by_slug(&spec.into).ok_or_else(|| {
+            invalid(
+                slug,
+                "into",
+                "must name an archetype of the complete catalog",
+            )
+        })?;
+        if target.unit_type_id == source.unit_type_id {
+            return Err(invalid(slug, "into", "a morph must change the archetype"));
+        }
+        if spec.ticks <= SimScalar::ZERO {
+            return Err(invalid(slug, "ticks", "must be positive"));
+        }
+        if spec.refund_percent > 100 {
+            return Err(invalid(slug, "refund_percent", "must be at most 100"));
+        }
+        self.validate_morph_requirements(slug, spec)?;
+        if spec.queue == is_structure(source) {
+            self.validate_morph_shape(source, target, spec)?;
+        } else {
+            return Err(invalid(
+                slug,
+                "queue",
+                "must be true exactly for a structure's morph",
+            ));
+        }
+        if Self::morph_increment(source, target).is_none() {
+            return Err(invalid(
+                slug,
+                "into",
+                "the target's minerals, gas and supply must each be at least the source's",
+            ));
+        }
+        let via_hangar = spec
+            .via
+            .as_deref()
+            .and_then(|via| self.get_by_slug(via))
+            .is_some_and(|via| via.capabilities.hangar.is_some());
+        if source.capabilities.hangar.is_some()
+            || target.capabilities.hangar.is_some()
+            || via_hangar
+        {
+            return Err(invalid(
+                slug,
+                "into",
+                "a hangar unit neither morphs nor is morphed into: its members are linked to it",
+            ));
+        }
+        if spec.back_morph
+            && !target.capabilities.morphs.iter().any(|back| {
+                !back.back_morph
+                    && self
+                        .get_by_slug(&back.into)
+                        .is_some_and(|into| into.unit_type_id == source.unit_type_id)
+            })
+        {
+            return Err(invalid(
+                slug,
+                "back_morph",
+                "a reverse needs the target's own forward morph into the source",
+            ));
+        }
+        Ok(target.unit_type_id)
+    }
+
+    /// The morph's required structures resolve to structures, each once.
+    fn validate_morph_requirements(&self, slug: &str, spec: &MorphSpec) -> SimResult<()> {
+        let mut seen = BTreeSet::new();
+        for required in &spec.requires_structures {
+            let structure = self
+                .get_by_slug(required)
+                .filter(|archetype| is_structure(archetype))
+                .ok_or_else(|| {
+                    invalid(
+                        slug,
+                        "requires_structures",
+                        "must name structures of the complete catalog",
+                    )
+                })?;
+            if !seen.insert(structure.unit_type_id) {
+                return Err(invalid(
+                    slug,
+                    "requires_structures",
+                    "duplicate reference under catalog lookup semantics",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The rules that depend on whether the morph is a structure's queue job or a unit's state.
+    fn validate_morph_shape(
+        &self,
+        source: &UnitArchetype,
+        target: &UnitArchetype,
+        spec: &MorphSpec,
+    ) -> SimResult<()> {
+        let slug = source.slug.as_str();
+        if spec.queue {
+            // The morphing structure keeps its foundation and its map record (D-4, D-6).
+            if target.shape != source.shape {
+                return Err(invalid(
+                    slug,
+                    "into",
+                    "a structure morphs into a structure of the same footprint and shape",
+                ));
+            }
+            let unit_only = [
+                ("via", spec.via.is_some()),
+                ("mobile_while_morphing", spec.mobile_while_morphing),
+                ("cancel_kills", spec.cancel_kills),
+            ];
+            if let Some((field, _)) = unit_only.into_iter().find(|(_, set)| *set) {
+                return Err(invalid(slug, field, "a structure's morph cannot carry it"));
+            }
+            return Ok(());
+        }
+        if is_structure(target) {
+            return Err(invalid(slug, "into", "a unit morphs into a unit"));
+        }
+        if let Some(via) = &spec.via {
+            let cocoon = self.get_by_slug(via).ok_or_else(|| {
+                invalid(
+                    slug,
+                    "via",
+                    "must name an archetype of the complete catalog",
+                )
+            })?;
+            if is_structure(cocoon) {
+                return Err(invalid(slug, "via", "a unit morphs through a unit"));
+            }
+            if cocoon.unit_type_id == source.unit_type_id
+                || cocoon.unit_type_id == target.unit_type_id
+            {
+                return Err(invalid(
+                    slug,
+                    "via",
+                    "the cocoon differs from the source and the target",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every `morph_only` row is the target of some morph, and no archetype trains it (D-3).
+    fn validate_morph_only(&self) -> SimResult<()> {
+        let reached: BTreeSet<UnitTypeId> = self
+            .archetypes()
+            .flat_map(|source| &source.capabilities.morphs)
+            .filter_map(|spec| self.get_by_slug(&spec.into))
+            .map(|target| target.unit_type_id)
+            .collect();
+        for archetype in self.archetypes().filter(|a| a.morph_only) {
+            if !reached.contains(&archetype.unit_type_id) {
+                return Err(SimCoreError::CatalogInvalidValue {
+                    definition: archetype.slug.clone(),
+                    field: "morph_only".to_owned(),
+                    reason: "a morph-only row must be the target of some morph",
+                });
+            }
+        }
+        for trainer in self.archetypes() {
+            let trains_morph_only = trainer.trains_units.iter().any(|slug| {
+                self.get_by_slug(slug)
+                    .is_some_and(|product| product.morph_only)
+            });
+            if trains_morph_only {
+                return Err(SimCoreError::CatalogInvalidValue {
+                    definition: trainer.slug.clone(),
+                    field: "trains_units".to_owned(),
+                    reason: "a morph-only row cannot be trained",
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The forward morphs (every morph but a declared reverse) form no cycle.
+    fn validate_morph_cycles(&self) -> SimResult<()> {
+        let mut edges: BTreeMap<UnitTypeId, Vec<UnitTypeId>> = BTreeMap::new();
+        for source in self.archetypes() {
+            for spec in source.capabilities.morphs.iter().filter(|s| !s.back_morph) {
+                if let Some(target) = self.get_by_slug(&spec.into) {
+                    edges
+                        .entry(source.unit_type_id)
+                        .or_default()
+                        .push(target.unit_type_id);
+                }
+            }
+        }
+        // Iterative depth-first search with three colours: absent (unvisited), `false` (on the
+        // current path) and `true` (finished). An edge into the current path closes a cycle.
+        let mut state: BTreeMap<UnitTypeId, bool> = BTreeMap::new();
+        for &start in edges.keys() {
+            if state.contains_key(&start) {
+                continue;
+            }
+            let mut stack = vec![(start, 0_usize)];
+            state.insert(start, false);
+            while let Some(&mut (node, ref mut next)) = stack.last_mut() {
+                let successors = edges.get(&node).map_or(&[][..], Vec::as_slice);
+                if let Some(&successor) = successors.get(*next) {
+                    *next += 1;
+                    match state.get(&successor) {
+                        Some(false) => {
+                            let slug = self.get(node).map(|a| a.slug.clone())?;
+                            return Err(invalid(
+                                &slug,
+                                "into",
+                                "forward morphs form a cycle; mark the reverse with back_morph",
+                            ));
+                        }
+                        Some(true) => {}
+                        None => {
+                            state.insert(successor, false);
+                            stack.push((successor, 0));
+                        }
+                    }
+                } else {
+                    state.insert(node, true);
+                    stack.pop();
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim_types::SimScalar;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    /// An edit of a morph spec, one refusal case.
+    type Edit = Box<dyn Fn(&mut MorphSpec)>;
+
+    /// The shipped bundle: units, structures and factions as the game loads them.
+    fn shipped() -> SimResult<UnitCatalog> {
+        UnitCatalog::from_ron_str_bundle(
+            &crate::test_support::shipped_factions(),
+            include_str!("../../../../assets/catalog/units.ron"),
+            include_str!("../../../../assets/catalog/structures.ron"),
+        )
+    }
+
+    /// Three distinct mobile units without a hangar and two distinct structures of one shape
+    /// plus one of another shape, chosen by capability and catalog order, never by identity.
+    struct Cast {
+        units: [UnitTypeId; 3],
+        same_shape: [UnitTypeId; 2],
+        other_shape: UnitTypeId,
+    }
+
+    fn cast(catalog: &UnitCatalog) -> Result<Cast, Box<dyn std::error::Error>> {
+        let units: Vec<UnitTypeId> = catalog
+            .archetypes()
+            .filter(|a| !is_structure(a) && a.capabilities.hangar.is_none())
+            .map(|a| a.unit_type_id)
+            .take(3)
+            .collect();
+        let structures: Vec<&UnitArchetype> =
+            catalog.archetypes().filter(|a| is_structure(a)).collect();
+        let (first, second) = structures
+            .iter()
+            .enumerate()
+            .find_map(|(index, a)| {
+                structures[index + 1..]
+                    .iter()
+                    .find(|b| b.shape == a.shape)
+                    .map(|b| (a.unit_type_id, b.unit_type_id))
+            })
+            .ok_or("two structures of one shape")?;
+        let first_shape = catalog.get(first)?.shape;
+        let other_shape = structures
+            .iter()
+            .find(|a| a.shape != first_shape)
+            .ok_or("a structure of another shape")?
+            .unit_type_id;
+        Ok(Cast {
+            units: units.try_into().map_err(|_| "three mobile units")?,
+            same_shape: [first, second],
+            other_shape,
+        })
+    }
+
+    /// A unit morph into `into`, with every option off.
+    fn spec_into(catalog: &UnitCatalog, into: UnitTypeId) -> SimResult<MorphSpec> {
+        Ok(MorphSpec {
+            into: catalog.get(into)?.slug.clone(),
+            via: None,
+            ticks: SimScalar::from_i32(10),
+            refund_percent: 75,
+            requires_structures: Vec::new(),
+            mobile_while_morphing: false,
+            heal_on_finish: false,
+            queue: false,
+            cancel_kills: false,
+            back_morph: false,
+        })
+    }
+
+    /// Gives `source` the single morph `spec`, with the target's totals raised to the source's so
+    /// the increment is never negative unless a case lowers it.
+    fn author(
+        catalog: &mut UnitCatalog,
+        source: UnitTypeId,
+        spec: MorphSpec,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (minerals, gas, supply) = {
+            let a = catalog.get(source)?;
+            (a.mineral_cost, a.gas_cost, a.supply_cost)
+        };
+        if let Some(target) = catalog.get_by_slug(&spec.into).map(|a| a.unit_type_id) {
+            let target = catalog.get_mut(target)?;
+            target.mineral_cost = target.mineral_cost.max(minerals);
+            target.gas_cost = target.gas_cost.max(gas);
+            target.supply_cost = target.supply_cost.max(supply);
+        }
+        catalog.get_mut(source)?.capabilities.morphs = vec![spec];
+        Ok(())
+    }
+
+    /// The field a validation refused, or the outcome as text.
+    fn refused(catalog: &UnitCatalog) -> String {
+        match catalog.validate_morphs() {
+            Err(SimCoreError::CatalogInvalidValue { field, .. }) => field,
+            Err(other) => format!("other error: {other}"),
+            Ok(()) => "loaded".to_owned(),
+        }
+    }
+
+    /// D-2: the increment is the difference of totals, and a cheaper target in any of the three
+    /// has none.
+    #[test]
+    fn the_increment_is_the_difference_of_totals() -> TestResult {
+        let catalog = shipped()?;
+        let mut source = catalog.archetypes().next().ok_or("a row")?.clone();
+        source.mineral_cost = 75;
+        source.gas_cost = 25;
+        source.supply_cost = 2;
+        let mut target = source.clone();
+        target.mineral_cost = 100;
+        target.gas_cost = 100;
+        target.supply_cost = 3;
+        assert_eq!(
+            UnitCatalog::morph_increment(&source, &target),
+            Some(MorphIncrement {
+                minerals: 25,
+                gas: 75,
+                supply: 1
+            })
+        );
+        for (minerals, gas, supply) in [(74, 25, 2), (75, 24, 2), (75, 25, 1)] {
+            let mut cheaper = source.clone();
+            cheaper.mineral_cost = minerals;
+            cheaper.gas_cost = gas;
+            cheaper.supply_cost = supply;
+            assert_eq!(UnitCatalog::morph_increment(&source, &cheaper), None);
+        }
+        Ok(())
+    }
+
+    /// The shipped catalog authors no morph (WP1 is latent) and validates.
+    #[test]
+    fn the_shipped_catalog_authors_no_morph() -> TestResult {
+        let catalog = shipped()?;
+        assert!(catalog
+            .archetypes()
+            .all(|a| a.capabilities.morphs.is_empty() && !a.morph_only));
+        catalog.validate_morphs()?;
+        Ok(())
+    }
+
+    /// A valid unit morph through a cocoon and a valid structure morph load, and the lookups
+    /// find them.
+    #[test]
+    fn valid_morphs_load_and_resolve() -> TestResult {
+        let mut catalog = shipped()?;
+        let cast = cast(&catalog)?;
+        let [src, dst, coc] = cast.units;
+        let mut unit = spec_into(&catalog, dst)?;
+        unit.via = Some(catalog.get(coc)?.slug.clone());
+        author(&mut catalog, src, unit)?;
+        let [hall, hall_to] = cast.same_shape;
+        let mut structure = spec_into(&catalog, hall_to)?;
+        structure.queue = true;
+        author(&mut catalog, hall, structure)?;
+        catalog.get_mut(hall_to)?.morph_only = true;
+        catalog.validate_morphs()?;
+        let source = catalog.get(src)?;
+        assert_eq!(
+            catalog.morph_spec(source, dst).map(|spec| spec.via.clone()),
+            Some(Some(catalog.get(coc)?.slug.clone()))
+        );
+        assert!(catalog.morph_spec(source, coc).is_none());
+        Ok(())
+    }
+
+    /// Every rule of the module docs refuses its case, naming the field.
+    #[test]
+    fn invalid_morphs_are_refused_naming_the_field() -> TestResult {
+        let base = shipped()?;
+        let cast = cast(&base)?;
+        let [src, dst, coc] = cast.units;
+        let [hall, hall_to] = cast.same_shape;
+        let structure_slug = base.get(hall)?.slug.clone();
+        let unit_slug = base.get(coc)?.slug.clone();
+        let unit_cases: Vec<(Edit, &str)> = vec![
+            (
+                Box::new(|m| m.into = "no_such_row".to_owned()),
+                "morphs.into",
+            ),
+            (Box::new(|m| m.ticks = SimScalar::ZERO), "morphs.ticks"),
+            (
+                Box::new(|m| m.refund_percent = 101),
+                "morphs.refund_percent",
+            ),
+            (
+                Box::new(move |m| m.requires_structures = vec![unit_slug.clone()]),
+                "morphs.requires_structures",
+            ),
+            (
+                Box::new({
+                    let slug = structure_slug.clone();
+                    move |m| m.requires_structures = vec![slug.clone(), slug.clone()]
+                }),
+                "morphs.requires_structures",
+            ),
+            (Box::new(|m| m.queue = true), "morphs.queue"),
+            (
+                Box::new(|m| m.via = Some("no_such_row".to_owned())),
+                "morphs.via",
+            ),
+            (
+                Box::new({
+                    let slug = structure_slug.clone();
+                    move |m| m.via = Some(slug.clone())
+                }),
+                "morphs.via",
+            ),
+            (Box::new(|m| m.back_morph = true), "morphs.back_morph"),
+        ];
+        for (edit, field) in unit_cases {
+            let mut catalog = base.clone();
+            let mut spec = spec_into(&catalog, dst)?;
+            edit(&mut spec);
+            author(&mut catalog, src, spec)?;
+            assert_eq!(refused(&catalog), field);
+        }
+        // The cocoon is the target; the target is the source.
+        let mut catalog = base.clone();
+        let mut spec = spec_into(&catalog, dst)?;
+        spec.via = Some(catalog.get(dst)?.slug.clone());
+        author(&mut catalog, src, spec)?;
+        assert_eq!(refused(&catalog), "morphs.via");
+        let mut catalog = base.clone();
+        let spec = spec_into(&catalog, src)?;
+        author(&mut catalog, src, spec)?;
+        assert_eq!(refused(&catalog), "morphs.into");
+        // A unit into a structure; a cheaper target.
+        let mut catalog = base.clone();
+        let spec = spec_into(&catalog, hall)?;
+        author(&mut catalog, src, spec)?;
+        assert_eq!(refused(&catalog), "morphs.into");
+        let mut catalog = base.clone();
+        let spec = spec_into(&catalog, dst)?;
+        author(&mut catalog, src, spec)?;
+        catalog.get_mut(dst)?.mineral_cost = catalog.get(src)?.mineral_cost;
+        catalog.get_mut(src)?.mineral_cost = catalog.get(dst)?.mineral_cost + 1;
+        assert_eq!(refused(&catalog), "morphs.into");
+        // The same target twice.
+        let mut catalog = base.clone();
+        let spec = spec_into(&catalog, dst)?;
+        author(&mut catalog, src, spec.clone())?;
+        catalog.get_mut(src)?.capabilities.morphs.push(spec);
+        assert_eq!(refused(&catalog), "morphs.into");
+        // Structure morphs: a queue job, same shape, no unit-only option.
+        let structure_cases: Vec<(Edit, UnitTypeId, &str)> = vec![
+            (Box::new(|m| m.queue = false), hall_to, "morphs.queue"),
+            (Box::new(|_| {}), cast.other_shape, "morphs.into"),
+            (
+                Box::new(|m| m.mobile_while_morphing = true),
+                hall_to,
+                "morphs.mobile_while_morphing",
+            ),
+            (
+                Box::new(|m| m.cancel_kills = true),
+                hall_to,
+                "morphs.cancel_kills",
+            ),
+        ];
+        for (edit, target, field) in structure_cases {
+            let mut catalog = base.clone();
+            let mut spec = spec_into(&catalog, target)?;
+            spec.queue = true;
+            edit(&mut spec);
+            author(&mut catalog, hall, spec)?;
+            assert_eq!(refused(&catalog), field);
+        }
+        Ok(())
+    }
+
+    /// Forward morphs form no cycle; a declared reverse may close one.
+    #[test]
+    fn a_cycle_needs_a_declared_reverse() -> TestResult {
+        let base = shipped()?;
+        let [a, b, _] = cast(&base)?.units;
+        let mut catalog = base.clone();
+        let spec = spec_into(&catalog, b)?;
+        author(&mut catalog, a, spec)?;
+        // Equal totals both ways, so both increments are zero.
+        let (minerals, gas, supply) = {
+            let x = catalog.get(b)?;
+            (x.mineral_cost, x.gas_cost, x.supply_cost)
+        };
+        let source = catalog.get_mut(a)?;
+        source.mineral_cost = minerals;
+        source.gas_cost = gas;
+        source.supply_cost = supply;
+        let back = spec_into(&catalog, a)?;
+        catalog.get_mut(b)?.capabilities.morphs = vec![back.clone()];
+        assert_eq!(refused(&catalog), "morphs.into");
+        catalog.get_mut(b)?.capabilities.morphs = vec![MorphSpec {
+            back_morph: true,
+            ..back
+        }];
+        catalog.validate_morphs()?;
+        Ok(())
+    }
+
+    /// D-3: a morph-only row is reached by a morph and trained by no structure.
+    #[test]
+    fn a_morph_only_row_is_reached_and_never_trained() -> TestResult {
+        let base = shipped()?;
+        let trained = base
+            .archetypes()
+            .flat_map(|trainer| &trainer.trains_units)
+            .filter_map(|slug| base.get_by_slug(slug))
+            .find(|a| !is_structure(a) && a.capabilities.hangar.is_none())
+            .ok_or("a trained mobile unit")?
+            .unit_type_id;
+        let source = cast(&base)?
+            .units
+            .into_iter()
+            .find(|&id| id != trained)
+            .ok_or("another unit")?;
+        let mut catalog = base.clone();
+        catalog.get_mut(trained)?.morph_only = true;
+        assert_eq!(refused(&catalog), "morph_only");
+        let spec = spec_into(&catalog, trained)?;
+        author(&mut catalog, source, spec)?;
+        assert_eq!(refused(&catalog), "trains_units");
+        let slug = catalog.get(trained)?.slug.clone();
+        let trainers: Vec<UnitTypeId> = catalog
+            .archetypes()
+            .filter(|a| a.trains_units.contains(&slug))
+            .map(|a| a.unit_type_id)
+            .collect();
+        for trainer in trainers {
+            catalog
+                .get_mut(trainer)?
+                .trains_units
+                .retain(|s| *s != slug);
+        }
+        catalog.validate_morphs()?;
+        Ok(())
+    }
+}

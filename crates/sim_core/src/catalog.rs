@@ -29,12 +29,12 @@ use sim_types::{
     Attribute, AttributeBonuses, AttributeFlags, AutoRallySpec, BarrierSpec, BounceSpec,
     BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec, FactionId, FootprintShape,
     HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, MagazineLaunch, MissileMover,
-    MissilePhase, MissileValidation, MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd,
-    PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet,
-    ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff,
-    SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, StanceOrders,
-    StrafeSpec, StrikeMagazineSpec, StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle,
-    UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    MissilePhase, MissileValidation, MorphSpec, MoverType, OffCreepDamageSpec, OverclockSpec,
+    PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior, ResourceKind,
+    ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder,
+    SplashArc, SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin,
+    SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, ThrowSpec,
+    TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod bounce_validation;
@@ -43,6 +43,7 @@ mod creep_rules;
 mod effects;
 mod factions;
 mod hangar_validation;
+mod morphs;
 mod movement_rules;
 mod placement_rules;
 mod raised_body;
@@ -55,6 +56,7 @@ mod validation;
 pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CREEP_MASK_SIDE};
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
 pub use factions::{ArmorClassDef, FactionCatalog, FactionDef, WeaponClassDef};
+pub use morphs::MorphIncrement;
 pub use movement_rules::{
     ContactRules, MovementPipeline, MovementRules, MAX_CROWD_ITERATIONS,
     MAX_LANE_TOLERANCE_PERMILLE, REFERENCE_CROWD_DEPTH,
@@ -359,6 +361,12 @@ pub struct UnitArchetype {
     /// read it. Catalog data, not hashed.
     #[serde(default = "player_facing_default")]
     pub order_targetable: bool,
+    /// Whether this archetype comes into being only by a morph (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-3): no structure trains it and no builder raises
+    /// it (`BuildRejection::MorphOnly`), though a scenario may place it. Loading checks that some
+    /// archetype's [`sim_types::MorphSpec`] names it. Catalog data, not hashed.
+    #[serde(default)]
+    pub morph_only: bool,
 }
 
 impl UnitArchetype {
@@ -1094,7 +1102,8 @@ impl UnitCatalog {
         self.validate_impact_spawns()?;
         self.validate_strafes()?;
         self.validate_bounces()?;
-        self.validate_death_spawns()
+        self.validate_death_spawns()?;
+        self.validate_morphs()
     }
 
     /// Checks that every unit a rally slot of `archetype` excludes (plan `2026-11-25-rallies`
@@ -1488,6 +1497,9 @@ struct CapabilitiesDef {
     death_spawn: Option<DeathSpawnSpecDef>,
     #[serde(default)]
     creep_generation: Option<CreepGenerationSpec>,
+    /// The unit's morphs (plan `2026-12-02-morphs-larva-warpin-power` D-1); omitted, none.
+    #[serde(default)]
+    morphs: Vec<MorphSpec>,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -2387,6 +2399,10 @@ struct UnitArchetypeDef {
     /// omitted, 1. Validation requires at least 1.
     #[serde(default = "creep_speed_default")]
     creep_speed_multiplier: SimScalar,
+    /// Whether the unit comes into being only by a morph (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-3); omitted, `false`.
+    #[serde(default)]
+    morph_only: bool,
 }
 
 /// Converts authored degrees in `0..=180` to binary angle units (65 536 per turn).
@@ -2609,6 +2625,7 @@ impl UnitArchetypeDef {
             creep_source: None,
             creep_generation: authored.creep_generation,
             off_creep_damage: None,
+            morphs: authored.morphs,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -2734,6 +2751,7 @@ impl UnitArchetypeDef {
             default_stance_orders: self.default_stance_orders,
             collision_class,
             selectable: self.selectable,
+            morph_only: self.morph_only,
             order_targetable: self.order_targetable,
         })
     }
@@ -2947,6 +2965,13 @@ struct StructureArchetypeDef {
     /// `None` when omitted.
     #[serde(default)]
     pub off_creep_damage: Option<OffCreepDamageSpec>,
+    /// The structure's morphs, each a job of its production queue (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-1, D-6); omitted, none.
+    #[serde(default)]
+    pub morphs: Vec<MorphSpec>,
+    /// Whether the structure comes into being only by a morph (D-3); omitted, `false`.
+    #[serde(default)]
+    pub morph_only: bool,
     /// Whether this structure is featured in the Visual Lab hero showcase.
     #[serde(default)]
     pub showcase_hero: bool,
@@ -3009,6 +3034,7 @@ impl StructureArchetypeDef {
             creep_source: self.creep_source.clone(),
             creep_generation: None,
             off_creep_damage: self.off_creep_damage,
+            morphs: self.morphs.clone(),
         })
     }
 
@@ -3128,6 +3154,7 @@ impl StructureArchetypeDef {
             collision_class: None,
             selectable: true,
             order_targetable: true,
+            morph_only: self.morph_only,
         })
     }
 }

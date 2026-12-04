@@ -623,8 +623,13 @@
 // entity's creep generation switch (`Entity::generating_creep`) is encoded, so every checkpoint changed. No behaviour
 // did: with the schema left at 72 and the switch unhashed, both fixtures reproduce as recorded for plan
 // 2026-12-03-slowing-and-no-deceleration WP1. Proved on native debug and release and wasm32-wasip1 debug and release.
+// Re-recorded for plan 2026-12-02-morphs-larva-warpin-power WP1 (checksum schema 73 -> 76, provisional, the next free
+// at merge; 74 and 75 are held by branches in flight): each entity's unit morph (`Entity::morph`, an option tag) is
+// encoded, so every checkpoint changed. No behaviour did: with the schema left at 73 and the morph unhashed, both
+// fixtures reproduce as recorded for plan 2026-12-02-creep WP6. Proved on native debug and release and wasm32-wasip1
+// debug and release.
 (
-    checksum_schema: 73,
+    checksum_schema: 76,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -650,25 +655,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x993faa2ca2421f7b,
-        0x9ca657acf917a400,
-        0x629d6b65236f6c75,
-        0x11955aa2197c8883,
-        0xd7efe5f4ee6d44be,
-        0x32d284008e158f47,
-        0x32d914665333e41d,
-        0x77783dd5546ca4ee,
-        0x2ea7f5ab37c516ae,
-        0xc37d37d9ad36448f,
-        0x30ba86a100bcb74f,
-        0x62a2eb9de89d54ad,
-        0x480aa4b6b3cb6cb7,
-        0x8f0883819473b9da,
-        0x1d9492afc03e3748,
-        0xb6b2706d410425c3,
-        0x35043163daa6faa3,
-        0x459e74a7099f3d8a,
-        0xd7646228c81d95b2,
-        0x434af1a4418f0ecc,
+        0xd75bc4fbb095835a,
+        0x75b752957320733c,
+        0x5b44c377e669f775,
+        0xf8ebf7cb22f8c2ff,
+        0xbd3ed87ddaa080bf,
+        0x4e14f0caaf87d870,
+        0x9ba71b18b7c21dfc,
+        0xb6e90a1d2395bcdc,
+        0x36c3442c9a63ce95,
+        0xb91249bbc336a9df,
+        0x4d579b07746056c2,
+        0x8da8e3364d13cf90,
+        0x2896f2dd749fc1f9,
+        0x467acfb770df5208,
+        0x70c6af6286009b88,
+        0xa0568370c9b5318e,
+        0x722158d0fcac52b0,
+        0xb3bc8e0a11f1ffe2,
+        0x4ef4469e64118335,
+        0xc523e2d04a42068e,
     ],
 )
