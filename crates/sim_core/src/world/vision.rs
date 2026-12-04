@@ -144,10 +144,15 @@ impl SimWorld {
                         // suppress detection (plan `2026-11-10-spellcaster-mechanics` §6.4).
                         // Sight upgrades leave the detection radius as authored (plan
                         // `2026-11-23-vision-and-detection` D-2).
+                        // An unpowered structure detects nothing (plan
+                        // `2026-12-02-morphs-larva-warpin-power` D-12; 5.0.14 `PowerUserQueue`
+                        // `SuppressDetection`); the change recasts the source as completion does.
                         detection_radius: arch
                             .detection_radius
                             .filter(|_| {
-                                entity.is_completed && !entity.status_modifiers().suppress_detection
+                                entity.is_completed
+                                    && !entity.status_modifiers().suppress_detection
+                                    && !self.power.is_unpowered(entity.id)
                             })
                             .unwrap_or(SimScalar::ZERO),
                     },

@@ -166,6 +166,10 @@ pub enum ProductionAdmissionError {
     /// None of the valid selections is completed and permits this product.
     #[error("no selected completed producer permits this product")]
     NoEligibleProducer,
+    /// Every selected producer that permits this product is a power user standing unpowered
+    /// (plan `2026-12-02-morphs-larva-warpin-power` D-12); the first such producer.
+    #[error("producer {0:?} is unpowered")]
+    Unpowered(EntityId),
     /// Dome morph/construction is not mobile training.
     #[error("product {0:?} requires a different production workflow")]
     UnsupportedProductionWorkflow(UnitTypeId),
@@ -582,10 +586,13 @@ impl SimWorld {
         Ok((ProductionReceipt { producer, job }, slot, economy))
     }
 
-    /// Validates every selected recipient and returns the first completed one `permits` accepts.
+    /// Validates every selected recipient and returns the first completed, powered one `permits`
+    /// accepts.
     ///
     /// All selections must exist, be alive, owned and in the world, so one bad identity refuses
-    /// the whole command whichever position it holds in the selection.
+    /// the whole command whichever position it holds in the selection. When every completed
+    /// recipient `permits` accepts is unpowered (plan `2026-12-02-morphs-larva-warpin-power`
+    /// D-12), the command is refused naming the first of them.
     fn select_producer(
         &self,
         player: PlayerId,
@@ -596,6 +603,7 @@ impl SimWorld {
             return Err(ProductionAdmissionError::EmptySelection);
         }
         let mut chosen = None;
+        let mut unpowered = None;
         for id in recipients {
             let entity = self
                 .entities
@@ -627,10 +635,17 @@ impl SimWorld {
                 })
             );
             if chosen.is_none() && entity.is_completed && permitted && open {
-                chosen = Some(*id);
+                if self.is_unpowered(*id) {
+                    unpowered = unpowered.or(Some(*id));
+                } else {
+                    chosen = Some(*id);
+                }
             }
         }
-        Ok(chosen)
+        match (chosen, unpowered) {
+            (None, Some(first)) => Err(ProductionAdmissionError::Unpowered(first)),
+            _ => Ok(chosen),
+        }
     }
 
     /// The first of `slugs` for which `player` has no completed structure, if any.

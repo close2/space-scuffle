@@ -30,6 +30,7 @@ pub mod math;
 pub mod morph;
 pub mod placement;
 pub mod player_view;
+pub mod power;
 pub mod presentation;
 pub mod rally;
 pub mod resource_kind_set;
@@ -75,6 +76,7 @@ pub use player_view::{
     OrderPathView, PlayerView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView,
     SiteRefusal, StructureQueueView, VisibleNodeView,
 };
+pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{
     AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,
     ModeTransitionView, SpellMissileView, StanceView, StatusFlags, StatusKind, StatusView,

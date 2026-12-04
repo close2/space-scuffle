@@ -126,6 +126,18 @@ struct Scenario {
     /// other structure.
     #[serde(default)]
     creep_sources: u32,
+    /// Power fields of the second player on a flat map (plan
+    /// `2026-12-02-morphs-larva-warpin-power` §8, the `enclave_grid` row): this many structures
+    /// of the lowest id providing an unconditional power field, on a grid in the first army's
+    /// diagonal path, with up to [`POWER_USERS_PER_SOURCE`] armed power users of the lowest id
+    /// beside each (all of them powered at setup), [`Self::power_users`] in all. The first army
+    /// kills fields and users on its way, so the measured ticks include the power phase over a
+    /// changing grid, users losing power and their stalled weapons.
+    #[serde(default)]
+    power_sources: u32,
+    /// Armed power users beside the power fields (see [`Self::power_sources`]).
+    #[serde(default)]
+    power_users: u32,
 }
 
 /// One squad of a squad scenario: `count` units of `unit_slug` for player `player` (0 or 1),
@@ -181,6 +193,11 @@ impl Scenario {
             format!("{map}, {units} squad units")
         } else if self.creep_sources > 0 {
             format!("{map}, {} creep sources", self.creep_sources)
+        } else if self.power_sources > 0 {
+            format!(
+                "{map}, {} power fields and {} users",
+                self.power_sources, self.power_users
+            )
         } else if self.spells.is_empty() {
             map
         } else {
@@ -256,6 +273,7 @@ fn build_world(
     };
     // Before the armies, so no unit stands where a structure is placed.
     spawn_razed_structures(&mut world, scenario)?;
+    spawn_power_grid(&mut world, scenario)?;
     let far_edge = scenario.map_cells - 1 - FORMATION_MARGIN;
     let (mut blue, mut red) = (Vec::new(), Vec::new());
     for index in 0..scenario.units {
@@ -489,6 +507,72 @@ fn spawn_creep_sources(
         world.spawn_structure(kind, PlayerId(1), mirror - x, mirror - y)?;
     }
     Ok(army)
+}
+
+/// Columns of the power grid (see [`Scenario::power_sources`]).
+const POWER_COLUMNS: u32 = 5;
+/// Cells between neighbouring power fields of the grid, in both directions.
+const POWER_STEP: u32 = 8;
+/// The power grid's minimum corner, below and right of the first army's formation.
+const POWER_ORIGIN: (u32, u32) = (12, 18);
+/// Users placed beside each field at most: one 3 cells right of it, one 3 cells above it.
+const POWER_USERS_PER_SOURCE: u32 = 2;
+
+/// Places the power grid of `scenario` for the second player (see [`Scenario::power_sources`]);
+/// nothing when it has no power field.
+fn spawn_power_grid(world: &mut SimWorld, scenario: &Scenario) -> Result<(), Box<dyn Error>> {
+    let sources = scenario.power_sources;
+    if sources == 0 {
+        return Ok(());
+    }
+    if scenario.power_users > sources * POWER_USERS_PER_SOURCE {
+        return Err("a power grid places at most two users per field".into());
+    }
+    let user = world
+        .catalog
+        .archetypes()
+        .filter(|arch| arch.capabilities.power_user.is_some() && arch.ground_weapon.is_some())
+        .min_by_key(|arch| arch.unit_type_id)
+        .ok_or("a power grid needs an armed power user")?;
+    let network = user
+        .capabilities
+        .power_user
+        .map(|spec| spec.network)
+        .ok_or("the user's power need")?;
+    let user = user.unit_type_id;
+    let source = world
+        .catalog
+        .archetypes()
+        .filter(|arch| {
+            arch.capabilities
+                .power_sources
+                .iter()
+                .any(|field| field.network == network && field.requires.is_none())
+        })
+        .min_by_key(|arch| arch.unit_type_id)
+        .ok_or("a power grid needs a structure powering its users")?
+        .unit_type_id;
+    for index in 0..sources {
+        let x = POWER_ORIGIN.0 + (index % POWER_COLUMNS) * POWER_STEP;
+        let y = POWER_ORIGIN.1 + (index / POWER_COLUMNS) * POWER_STEP;
+        world.spawn_structure(source, PlayerId(1), x, y)?;
+        if index < scenario.power_users {
+            world.spawn_structure(user, PlayerId(1), x + 3, y)?;
+        }
+        if index + sources < scenario.power_users {
+            world.spawn_structure(user, PlayerId(1), x, y + 3)?;
+        }
+    }
+    Ok(())
+}
+
+/// The power users of `world` standing unpowered at the latest power phase.
+fn unpowered_users(world: &SimWorld) -> usize {
+    world
+        .entities
+        .keys()
+        .filter(|id| world.is_unpowered(**id))
+        .count()
 }
 
 /// The units alive in `world` that a clock will kill (spawned units with a timed life).
@@ -783,12 +867,16 @@ fn measure(
             if !scenario.squads.is_empty() {
                 members += missiles_in_flight(&world);
             }
+            if scenario.power_sources > 0 {
+                members += unpowered_users(&world);
+            }
         }
         let rate = f64::from(config.ticks) / started.elapsed().as_secs_f64();
         let counted = scenario.hangar_units > 0
             || scenario.spawner_units > 0
             || scenario.razed_structures > 0
-            || !scenario.squads.is_empty();
+            || !scenario.squads.is_empty()
+            || scenario.power_sources > 0;
         return Ok((rate, counted.then(|| (mean(members, config.ticks), 0.0))));
     }
     if scenario.map_file.is_some() {
@@ -861,6 +949,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 } else if !scenario.squads.is_empty() {
                     format!(
                         "{}: {first:.1} missiles in flight per measured tick (the clock includes counting them)",
+                        scenario.label()
+                    )
+                } else if scenario.power_sources > 0 {
+                    format!(
+                        "{}: {first:.1} unpowered users per measured tick (the clock includes counting them)",
                         scenario.label()
                     )
                 } else {

@@ -968,6 +968,18 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Fast enabler (plan 2026-12-02-morphs-larva-warpin-power D-12):
+            // FastEnablerPowerSourceNexus, radius 7, level 2, not onto lower ground, on under
+            // construction (void BehaviorData:1116-1176; voidmulti UnitData:1081).
+            power_sources: [
+                (
+                    network: "fast_enabler",
+                    radius: 7.0,
+                    level: 2,
+                    reach: NotLower,
+                    while_under_construction: true,
+                ),
+            ],
             veo_prompts: {},
         ),
         (
@@ -1011,6 +1023,21 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power fields (plan 2026-12-02-morphs-larva-warpin-power D-12; liberty UnitData:4364,
+            // voidmulti UnitData:1295-1296). PowerSource: radius 6.5 (libertymulti
+            // BehaviorData:18-20), not onto higher ground (swarm BehaviorData:740-743).
+            // PowerSourceFast: level 2, same radius and reach, on while the Pylon stands in a
+            // fast enabler's field at level 2 (FastEnablerPowerUser, void BehaviorData:1116-1176).
+            power_sources: [
+                (network: "power", radius: 6.5, level: 1, reach: NotHigher),
+                (
+                    network: "power",
+                    radius: 6.5,
+                    level: 2,
+                    reach: NotHigher,
+                    requires: Some((network: "fast_enabler", level: 2)),
+                ),
+            ],
             veo_prompts: {},
         ),
         (
@@ -1103,6 +1130,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Gateway's PowerUserQueue
+            // (liberty UnitData:4427; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1150,6 +1182,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Forge's PowerUserQueue
+            // (liberty UnitData:4567; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1244,6 +1281,11 @@
                 bonus_upgrade_per_level: 0.0,
             )),
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Photon Cannon's PowerUserBaseDefenseSmall
+            // (liberty UnitData:11086; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [
@@ -1295,6 +1337,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Shield Battery's PowerUserQueueSmall
+            // (liberty UnitData:1606; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1342,6 +1389,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Cybernetics Core's PowerUserQueue
+            // (liberty UnitData:10848; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1385,6 +1437,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Twilight Council's PowerUserQueue
+            // (liberty UnitData:4635; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1431,6 +1488,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Stargate's PowerUserQueue
+            // (liberty UnitData:9672; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1477,6 +1539,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Robotics Facility's PowerUserQueue
+            // (liberty UnitData:9599; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1520,6 +1587,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Templar Archives's PowerUserQueue
+            // (liberty UnitData:4698; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1563,6 +1635,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Dark Shrine's PowerUserQueue
+            // (liberty UnitData:9539; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1606,6 +1683,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Robotics Bay's PowerUserQueue
+            // (liberty UnitData:9868; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
         (
@@ -1649,6 +1731,11 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Power user (plan 2026-12-02-morphs-larva-warpin-power D-12): the Fleet Beacon's PowerUserQueue
+            // (liberty UnitData:9739; liberty BehaviorData:890-966): placed only where power reaches its centre
+            // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
+            // and detects nothing and is no threat, keeping construction and rally.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
             veo_prompts: {},
         ),
 

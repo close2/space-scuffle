@@ -45,7 +45,7 @@
 //!    (plan `2026-11-24-weapon-validation` Amendment 2, B-195, Q0106 part 1 (a)).
 
 use crate::catalog::{AcquireLevel, AcquireTieBreak, UnitArchetype, WeaponSpec};
-use crate::combat::{fires_without_attack_order, is_threat_to, weapon_aim, TargetPriorityKey};
+use crate::combat::{fires_without_attack_order, weapon_aim, TargetPriorityKey};
 use crate::entity::Entity;
 use crate::weapon_timing::SimulationDiagnostic;
 use crate::world::SimWorld;
@@ -609,7 +609,10 @@ impl SimWorld {
         );
         for (&id, entity) in &self.entities {
             let arch = self.catalog.get(entity.unit_type_id);
-            let (Ok(arch), true) = (arch, Self::acquires_for(entity)) else {
+            // An unpowered structure acquires nothing (plan
+            // `2026-12-02-morphs-larva-warpin-power` D-12).
+            let acquires = Self::acquires_for(entity) && !self.power.is_unpowered(id);
+            let (Ok(arch), true) = (arch, acquires) else {
                 // The tracked enemy never outlives the tick it was chosen in (plan
                 // `2026-11-26-turret-tracking-weapon` D-2).
                 if self.tracked_targets.get(id).is_some() {
@@ -897,7 +900,7 @@ impl SimWorld {
                 .is_ok_and(|target_arch| {
                     target_arch.attack_target_priority >= bounds.top_priority
                         && arch.primary_weapon_reaches(target_arch.mover_type)
-                        && is_threat_to(target_arch, target, arch)
+                        && self.threatens(target_arch, target, arch)
                 })
         });
         if top_threat {
@@ -1249,7 +1252,7 @@ impl SimWorld {
             }
 
             let key = TargetPriorityKey {
-                threat: is_threat_to(target_arch, neighbor, arch),
+                threat: self.threatens(target_arch, neighbor, arch),
                 attack_target_priority: target_arch.attack_target_priority,
                 primary: arch.primary_weapon_reaches(target_arch.mover_type),
                 tie_break: Self::tie_break(

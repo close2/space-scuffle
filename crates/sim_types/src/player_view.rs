@@ -534,6 +534,10 @@ pub enum SiteRefusal {
     /// Zerg `3x3Creep`, `2x2Creep` and `2x2Creep2` footprints' `Check` layer; plan
     /// `2026-12-02-creep` D-6).
     NeedsCreep,
+    /// The structure needs power and none of the viewer's power fields reaches the footprint's
+    /// centre at its place level (5.0.14 `PlacementMinPowerLevel`; plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-12).
+    Unpowered,
 }
 
 #[cfg(test)]
