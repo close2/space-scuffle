@@ -35,3 +35,4 @@ The earlier idea of a blue key only for the Swarm is dropped, because a blue bac
 
 ## Answer
 
+(b) Stop Swarm spending and wait — the owner is working on other videos and a new branch. Wait for the owner's new videos and branch, and assume you will receive a complete pipeline that prepares the generated videos. Keep the remaining $99.62 unspent and do not spend on Swarm video generation in the meantime.
