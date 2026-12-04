@@ -384,3 +384,53 @@ Contact sheets (scratch, not committed):
 - Before: `~/scratch/matte-wp-m2b/before/` (version 2) and `~/scratch/matte-wp-m2b/after/` (Amendment 2 as built).
 
 The summaries mark the reported findings as "pass; reported (Amendment 5)".
+
+## WP-M7: enclosed key pockets keyed by evidence, not by size (Amendment 7, 2026-12-04, branch `matte-m7`)
+
+### Red first against version 3 (commit `cc04ea53`)
+
+| Test | Version 3 |
+|---|---|
+| U-5 restated | the 1×1 pure-key region (and every region below 64 px) is `ForcedOpaque` |
+| U-13 ring fixture | refused: R-4, 104 of 836 silhouette pixels, largest blob 45 px |
+| U-14 (c) textured key region | keyed (a 400 px region with the key as its median was a hole) |
+| U-15 (b) seven noisy interior pixels | keyed (hole by its median) |
+| E-6 six-legged fixture through the bake | refused: R-4 at frame 0, 179 of 6,966 silhouette pixels, largest blob 52 px |
+
+U-14 (a), (b) and (d), U-15 (a) and T-13 passed on version 3, as A7.4 expects.
+
+### Version 4 (after)
+
+- Every A7.4 test passes. E-6: T-2 1.0000, T-3 to T-6 0 px, T-7 84 of 2,007,749 steady px reported, T-11
+  reported; every reference-hole pixel 2 px or more from the unit is α 0 in the atlas, about 70 such pixels per
+  frame; `matte-sheet` exits zero.
+- **Unchanged outputs (S-15 did not fire).** With `MATTE_V2_KEEP_DIR`, the WP-M3 synthetic atlas
+  (`pulse_bot.png`, SHA-256 `b46310c1…3567`) and the edge fixture's bake (`welder_drone.png`, `7c276dff…0726`)
+  are byte-identical on versions 3 and 4, as are their manifests. Their records differ only in `spec_sha256`
+  (`dd7c58bd…5e4e` on version 3, `0ecd0354…3c5e` on version 4).
+- **T-13.** The reference class planes hash to `7101b11f…e346` (WP-M3's 16 synthetic frames) and `bc3e4d39…ae04`
+  (the edge fixture) on both versions. The frames are reduced by the decode's own area scaler, not taken from the
+  H.264 encode, so the hashes do not depend on the host's FFmpeg.
+- **T-1 (S-17 did not fire).** All 23 clips are refused by the same rule on both versions: R-1 under the house key,
+  and R-2 or R-4 under their own dark keys. Only `brood_mite`'s R-4 numbers move (recorded, not asserted):
+
+  | Clip | Version 3: ambiguous / silhouette, largest blob | Version 4 |
+  |---|---|---|
+  | `brood_mite_idle` | 6,202 / 37,911, 2,568 px | 6,039 / 37,911, 2,563 px |
+  | `brood_mite_walk` | 6,498 / 38,800, 3,329 px | 6,156 / 38,800, 3,213 px |
+  | `brood_mite_attack` | 7,652 / 39,827, 2,553 px | 6,942 / 39,827, 1,661 px |
+
+### A7.6's four checks (identical before and after)
+
+1. `git diff` of `assets/textures/` and `assets/videos/` against `matte-a7`: empty.
+2. `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: "34 of 34 verified" on both versions; the
+   printed report and the JSON report are byte-identical.
+3. The survey of `t2_to_t8_hold_on_every_keyed_shipped_state_and_every_other_state_is_listed_and_opaque`: the same
+   95 lines ("skipped by data for 95 of 95 states", "run on 0 keyed states").
+4. `rebake --changed-only`: the command has no `--dry-run`, so it was run per atlas
+   (`--atlas <name> --output-dir ~/scratch/matte-m7-out/<version>/rebake-out`), keeping each reason line and the
+   refusal that ends it. The two transcripts are byte-identical (SHA-256 `c3663ae1…6b02`): 92 "matte changed"
+   reasons and `pulse_bot`'s two "seam repair changed" reasons, then R-1 `KeyMismatch` for 35 atlases. The one
+   per-clip `Opaque` atlas, `burrow_scorpion-burrowed`, re-bakes into the scratch directory.
+
+Transcripts: `~/scratch/matte-m7-out/v3/` and `~/scratch/matte-m7-out/v4/` (scratch, not committed).

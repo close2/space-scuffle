@@ -17,7 +17,8 @@
 //!   plus a pinned clip's start fidelity; [`LoopCheck::failures`] applies the thresholds
 //!   ([`LOOP_STEP_MARGIN`], [`LOOP_MAX_GROWTH`], [`START_FIDELITY_MIN`]) to the repaired frames,
 //!   and [`loop_sheets`] writes the repaired and seam sheets for the visual check.
-//! - [`reject_clip`]: records a reviewer's rejection in the ledger.
+//! - [`reject_clip`]: records a reviewer's rejection in the ledger, and [`withdraw_rejection`]
+//!   withdraws one that stands (the unit counterpart of `mode-withdraw-rejection`).
 //! - [`install_clip`]: copies an accepted clip into `assets/videos`, refusing any clip the
 //!   ledger did not record as downloaded or that was rejected.
 //! - [`import_clip`]: records a clip fetched by hand (a Cloud Storage result) against the
@@ -300,6 +301,48 @@ pub fn reject_clip(
         reason: reason.to_string(),
     })?;
     Ok(download.sha256.clone())
+}
+
+/// Records that the standing rejection of the clip bytes of `clip` for `slug`'s `state` is
+/// withdrawn, for `reason`: the clip counts as accepted again, so `install-clip` takes it and
+/// the audit verifies a shipped copy. Costs nothing; a later rejection of the same bytes applies
+/// again. The ledger at `ledger_path` is read, and appended to only once the rejection is
+/// found to stand. Returns the clip's SHA-256.
+///
+/// # Errors
+/// [`BakerError::InvalidArgument`] for an empty reason, [`BakerError::NoStandingRejection`] when
+/// the ledger holds no rejection of these bytes that still stands, and I/O or ledger errors.
+pub fn withdraw_rejection(
+    ledger_path: &Path,
+    (slug, state): (&str, AnimState),
+    clip: &Path,
+    reason: &str,
+) -> Result<String, BakerError> {
+    if reason.trim().is_empty() {
+        return Err(BakerError::InvalidArgument {
+            reason: "a withdrawal needs a reason".to_string(),
+        });
+    }
+    let sha256 = sha256_file(clip)?;
+    let history = LedgerHistory::load(ledger_path)?;
+    let stands = history
+        .clip(slug, state)
+        .is_some_and(|known| known.rejected_sha256.contains(&sha256));
+    if !stands {
+        return Err(BakerError::NoStandingRejection {
+            path: clip.to_path_buf(),
+            slug: slug.to_string(),
+            state: state_slug(state).to_string(),
+        });
+    }
+    let mut ledger = Ledger::open(ledger_path, crate::ledger::new_run_id())?;
+    ledger.append(LedgerEvent::RejectionWithdrawn {
+        slug: slug.to_string(),
+        state,
+        sha256: sha256.clone(),
+        reason: reason.to_string(),
+    })?;
+    Ok(sha256)
 }
 
 /// Copies `src` to `dst` through a temporary file and an atomic rename.

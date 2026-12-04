@@ -7,7 +7,10 @@
 //! `2026-11-09-effect-visualization.md` WP13). It also records the clips and start pictures an
 //! outside generator made with its own tokens and handed in (`external_downloaded` and
 //! `external_pin_downloaded`, written by `import-handin`, module `handin`); those cost this
-//! project nothing and are never counted against the budget.
+//! project nothing and are never counted against the budget. Reviewers' verdicts are free
+//! lines too: a rejection (`rejected_in_review`, `mode_clip_rejected`) and its withdrawal
+//! (`rejection_withdrawn`, `mode_clip_rejection_withdrawn`), the later line for the same clip
+//! bytes deciding.
 //!
 //! # Responsibility
 //! Records each event of a generation run as one JSON object per line, and reads a ledger back
@@ -789,6 +792,22 @@ pub enum LedgerEvent {
         /// Why it was rejected.
         reason: String,
     },
+    /// A reviewer withdrew an earlier [`Self::RejectedInReview`] of the same clip bytes of the
+    /// unit's state: the clip counts as accepted again (it may be installed, and a shipped copy
+    /// verifies). It is not a request and costs nothing. A later rejection of the same bytes
+    /// applies again. The unit counterpart of [`Self::ModeClipRejectionWithdrawn`] (plan
+    /// `2026-12-03-swarm-media.md`, Amendment 2, A2.2).
+    RejectionWithdrawn {
+        /// Catalog slug.
+        slug: String,
+        /// Animation state.
+        #[serde(with = "state_name")]
+        state: AnimState,
+        /// SHA-256 of the clip whose rejection is withdrawn.
+        sha256: String,
+        /// Why the rejection is withdrawn.
+        reason: String,
+    },
 }
 
 /// How an outside generator made a start picture (batch 2 of the Veo requests, §4.2).
@@ -833,7 +852,8 @@ impl LedgerEvent {
             | Self::QuotaRefused { slug, state, .. }
             | Self::StartFailed { slug, state, .. }
             | Self::ExternalDownloaded { slug, state, .. }
-            | Self::RejectedInReview { slug, state, .. } => Some((slug, *state)),
+            | Self::RejectedInReview { slug, state, .. }
+            | Self::RejectionWithdrawn { slug, state, .. } => Some((slug, *state)),
             Self::ImageRequestStarted { .. }
             | Self::ImageDownloaded { .. }
             | Self::ImageQuotaRefused { .. }
@@ -974,7 +994,8 @@ impl LedgerEvent {
             Self::RejectedInReview { sha256, .. } | Self::ModeClipRejected { sha256, .. } => {
                 ClipStep::Rejected { sha256 }
             }
-            Self::ModeClipRejectionWithdrawn { sha256, .. } => {
+            Self::RejectionWithdrawn { sha256, .. }
+            | Self::ModeClipRejectionWithdrawn { sha256, .. } => {
                 ClipStep::RejectionWithdrawn { sha256 }
             }
             Self::ImageRequestStarted { .. }

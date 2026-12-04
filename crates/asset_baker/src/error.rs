@@ -442,6 +442,18 @@ pub enum BakerError {
         state: String,
     },
 
+    /// A rejection to withdraw does not stand: the ledger records no rejection of these clip
+    /// bytes for the unit's state, or a later line already withdrew it.
+    #[error("'{path}' has no standing rejection for {slug} {state} in the ledger")]
+    NoStandingRejection {
+        /// The clip.
+        path: PathBuf,
+        /// Catalog slug.
+        slug: String,
+        /// Animation state.
+        state: String,
+    },
+
     /// A command-line value is not acceptable.
     #[error("invalid argument: {reason}")]
     InvalidArgument {
