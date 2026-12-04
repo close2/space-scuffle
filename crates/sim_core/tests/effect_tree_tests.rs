@@ -490,6 +490,7 @@ fn an_effect_ability_cast_pays_and_starts_its_walk() {
         single_caster: true,
         target_filter: None,
         origin: None,
+        usage: sim_types::AbilityUsage::default(),
     });
     let index = u8::try_from(arch.abilities.len() - 1).expect("few abilities");
     // The caster's owner must see the enemy target (plan D-7.7): one tick computes vision.

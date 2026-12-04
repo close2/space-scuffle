@@ -628,8 +628,12 @@
 // checkpoint changed. No behaviour did: in the latent form at schema 73 (the bevels' clip in, the section and the caps
 // left out), both fixtures reproduce as recorded for plan 2026-12-02-creep WP6 (Amendment 4, A4.6). Proved on native
 // debug and release and wasm32-wasip1 release and debug.
+// Re-recorded for plan 2026-12-02-creep WP-T (checksum schema 74 -> 75): each entity's spent ability
+// charges (`Entity::ability_uses`) are hashed. With the field unhashed at schema 74 every checkpoint
+// reproduced as recorded for B-250 on native debug and release and wasm32-wasip1 debug and release.
+// Behaviour: none in these worlds (no Swarm unit or structure).
 (
-    checksum_schema: 74,
+    checksum_schema: 75,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -655,25 +659,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x0ff22d77942dfdaf,
-        0x1329f6d213082171,
-        0x5575c35d6447eb7c,
-        0x635cb741878c85e8,
-        0x2df4b3779aeb2e6b,
-        0xa756bc7ea21b3a8c,
-        0x7c4ad66f46b41102,
-        0x5fce6eefbef5f89b,
-        0x537655f267b916f7,
-        0xc6dd529949f0d0ce,
-        0x684debfc0393df3f,
-        0x26090466ba412e22,
-        0x7c12e7c762d08a57,
-        0x43181de871433453,
-        0xe8aec66385e00183,
-        0x9361665f9dc08a2a,
-        0x7c646762b2fcf9b7,
-        0x7465d7c8bf11b314,
-        0x93943a33c1896604,
-        0x6d10fc4f339ed385,
+        0x72ccff4317270712,
+        0x4dc72525a4b5b29b,
+        0xfdae19f2a2fccdd8,
+        0x78a240e294c15777,
+        0xe19cf0cc6acfed26,
+        0xee91168c2c638885,
+        0xfb3750b66ba35a95,
+        0xccb6e754811571cc,
+        0x246e53c148d964f5,
+        0x2be3f5a421272819,
+        0x06fae21edfb7a055,
+        0x15770f0811dfd906,
+        0x0cbf22dc18f435c5,
+        0xd7fe545de4026764,
+        0xecf592448a2da895,
+        0x7ed13f815bd29356,
+        0x9ca01845262394aa,
+        0xc5dac95cc97d29f4,
+        0x179da04c4cf1f259,
+        0x8ba6505a7c650574,
     ],
 )

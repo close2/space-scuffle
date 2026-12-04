@@ -26,6 +26,7 @@
 use crate::catalog::UnitArchetype;
 use crate::effects::filter::{passes_filter, unit_target};
 use crate::entity::Entity;
+use crate::production::construction::Knowledge;
 use crate::SimWorld;
 use sim_types::{
     AbilityEffectSpec, AbilitySource, AbilitySpec, AbilityTargetKind, EffectContext, EffectTarget,
@@ -54,26 +55,46 @@ impl SimWorld {
         let Some((entity, arch, ability)) = self.cast_parts(entity_id, ability_index) else {
             return false;
         };
-        let AbilityEffectSpec::Effect(key) = &ability.effect else {
+        if !ability.effect.is_targeted_cast() {
             return self.would_admit_cast(entity_id, ability_index, target_pos, target_entity);
-        };
+        }
+        let targets = (target_pos, target_entity);
         entity.is_alive()
             && entity.is_completed
             && !entity.is_hidden()
+            && !ability.usage.automatic
             && self.is_ability_unlocked(arch, entity.owner, &ability.name)
-            && entity
-                .ability_cooldowns
-                .get(usize::from(ability_index))
-                .is_none_or(|&cooldown| cooldown == 0)
+            && entity.ability_ready(arch, ability_index)
             && ability.energy_cost >= SimScalar::ZERO
             && entity.energy >= ability.energy_cost
-            && self.catalog.spells().effect_id(key).is_some()
-            && self.cast_target_admitted(
-                entity,
-                ability,
-                ability_index,
-                (target_pos, target_entity),
-            )
+            && self.effect_target_admitted(entity, &ability.effect, target_pos)
+            && self.cast_target_admitted(entity, ability, ability_index, targets)
+            // A caster that cannot walk casts from where it stands or not at all.
+            && (!arch.is_immobile_by_default()
+                || self.cast_in_range(entity, ability, targets) == Some(true))
+    }
+
+    /// The effect's own part of an order's admission: an effect tree's root exists; a placed
+    /// structure's site suits it as far as the caster's owner knows (plan `2026-12-02-creep`
+    /// D-10). `false` for every effect outside the targeted cast pipeline.
+    fn effect_target_admitted(
+        &self,
+        caster: &Entity,
+        effect: &AbilityEffectSpec,
+        target_pos: Option<SimVec2>,
+    ) -> bool {
+        match effect {
+            AbilityEffectSpec::Effect(key) => self.catalog.spells().effect_id(key).is_some(),
+            AbilityEffectSpec::PlaceStructure(spec) => {
+                match (self.placed_structure(spec), target_pos) {
+                    (Some(structure), Some(point)) => self
+                        .check_placed_site(caster.owner, structure, spec, point, Knowledge::Player)
+                        .is_ok(),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
     }
 
     /// The caster, its archetype and the ability at `ability_index`, if all exist.
@@ -88,11 +109,20 @@ impl SimWorld {
         Some((entity, arch, ability))
     }
 
-    /// Whether the ability at `ability_index` of `entity_id`'s archetype is an effect tree, the
-    /// abilities this pipeline governs.
-    pub(super) fn is_effect_ability(&self, entity_id: EntityId, ability_index: u8) -> bool {
+    /// Whether the ability at `ability_index` of `entity_id`'s archetype is a targeted cast (an
+    /// effect tree or a placed structure), the abilities this pipeline governs.
+    pub(super) fn is_targeted_cast_ability(&self, entity_id: EntityId, ability_index: u8) -> bool {
         self.cast_parts(entity_id, ability_index)
-            .is_some_and(|(_, _, ability)| matches!(ability.effect, AbilityEffectSpec::Effect(_)))
+            .is_some_and(|(_, _, ability)| ability.effect.is_targeted_cast())
+    }
+
+    /// Whether `entity_id`'s archetype cannot walk (a structure, or a unit without speed), so a
+    /// targeted cast of it is cast at once or not at all.
+    pub(super) fn is_immobile_caster(&self, entity_id: EntityId) -> bool {
+        self.entities
+            .get(&entity_id)
+            .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
+            .is_some_and(UnitArchetype::is_immobile_by_default)
     }
 
     /// Whether the cast's target suits the ability (plan D-7.7): a point for a point ability;
@@ -137,14 +167,16 @@ impl SimWorld {
 
     /// Whether `caster` stands in range of the cast's target (plan D-7.1, `StarCraft` II
     /// `RangeUseCasterRadius`): a point within `cast_range` of the caster's edge, a unit's edge
-    /// within `cast_range` of the caster's edge. `None` when the target is missing or gone.
+    /// within `cast_range` of the caster's edge, a placed structure's site within `cast_range`
+    /// of the caster's edge, the site measured as a disc of its shape's inscribed half extent
+    /// (plan `2026-12-02-creep` D-10). `None` when the target is missing or gone.
     pub(super) fn cast_in_range(
         &self,
         caster: &Entity,
         ability: &AbilitySpec,
         (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
     ) -> Option<bool> {
-        let (point, target_radius) = self.cast_target_body(target_pos, target_entity)?;
+        let (point, target_radius) = self.cast_target_body(ability, target_pos, target_entity)?;
         let reach = ability
             .cast_range
             .saturating_add(self.radius_of(caster))
@@ -156,12 +188,21 @@ impl SimWorld {
         ))
     }
 
-    /// The target's centre and radius in world units: a unit's if one is given, else the point.
+    /// The target's centre and radius in world units: a unit's if one is given; for a placed
+    /// structure, its site's centre and its shape's inscribed half extent; else the point.
     fn cast_target_body(
         &self,
+        ability: &AbilitySpec,
         target_pos: Option<SimVec2>,
         target_entity: Option<EntityId>,
     ) -> Option<(SimVec2, SimScalar)> {
+        if let (AbilityEffectSpec::PlaceStructure(spec), Some(point)) =
+            (&ability.effect, target_pos)
+        {
+            let structure = self.placed_structure(spec)?;
+            let site = self.placed_site(structure, point).ok()?;
+            return Some((site.centre(), structure.drawn_radius()));
+        }
         match target_entity {
             Some(id) => {
                 let target = unit_target(&self.entities, id)?;
@@ -190,14 +231,14 @@ impl SimWorld {
         target_entity: Option<EntityId>,
     ) -> Option<SimVec2> {
         let (_, _, ability) = self.cast_parts(caster.id, ability_index)?;
-        if !matches!(ability.effect, AbilityEffectSpec::Effect(_)) {
+        if !ability.effect.is_targeted_cast() {
             return None;
         }
         let targets = (target_pos, target_entity);
         if self.cast_in_range(caster, ability, targets)? {
             return None;
         }
-        self.cast_target_body(target_pos, target_entity)
+        self.cast_target_body(ability, target_pos, target_entity)
             .map(|(point, _)| point)
     }
 
@@ -232,14 +273,15 @@ impl SimWorld {
         target_pos: Option<SimVec2>,
         target_entity: Option<EntityId>,
     ) -> Option<EntityId> {
-        let (point, target_radius) = self.cast_target_body(target_pos, target_entity)?;
         cmd.entities
             .iter()
             .filter_map(|&id| {
                 let (entity, _, ability) = self.cast_parts(id, ability_index)?;
+                let (point, target_radius) =
+                    self.cast_target_body(ability, target_pos, target_entity)?;
                 let single = entity.owner == cmd.player_id
                     && ability.single_caster
-                    && matches!(ability.effect, AbilityEffectSpec::Effect(_))
+                    && ability.effect.is_targeted_cast()
                     && self.would_accept_cast_order(id, ability_index, target_pos, target_entity);
                 single.then(|| {
                     let edge = entity

@@ -217,7 +217,9 @@ use std::collections::BTreeMap;
 /// then each one's cell index and corner bits), after the diagonal cuts, and caps the clearance
 /// field beside them (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3, A3.4, A3.5). The
 /// number is provisional, the next free at merge (73 is the creep plan's WP6, on `main`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 74;
+/// Schema 75 adds each entity's spent charges, `Entity::ability_uses` (four `u8`), after
+/// `generating_creep` (plan `2026-12-02-creep` WP-T, D-10: the Creep Tumor's one spawn).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 75;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

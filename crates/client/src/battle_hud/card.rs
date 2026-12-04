@@ -682,10 +682,23 @@ fn cast_block(model: &HudModel, fact: &SelectedFact, command: CastCommand) -> Op
     }
 }
 
-/// The entry of `cast`, if a selected unit holds it.
+/// Whether the view marks `fact`'s ability at `index` unavailable: its charges spent, or the
+/// unit outside the ability's mode (plan `2026-12-02-creep` D-10).
+fn cast_unavailable(model: &HudModel, fact: &SelectedFact, index: u8) -> bool {
+    let states = &model.view.cast_states;
+    states
+        .binary_search_by_key(&(fact.id, index), |state| {
+            (state.entity, state.ability_index)
+        })
+        .is_ok_and(|found| states[found].unavailable)
+}
+
+/// The entry of `cast`, if a selected unit holds it and may still use it.
 ///
 /// Enabled when any holder could cast now; otherwise locked by the reason of the holder nearest
-/// to casting ([`CastBlock`]). Shown, not hidden (D-8 of the mode plan).
+/// to casting ([`CastBlock`]). Shown, not hidden (D-8 of the mode plan), except that a holder
+/// for which the ability is unavailable (a spent Creep Tumor analogue, plan `2026-12-02-creep`
+/// D-10) holds no entry: its one charge never returns, so the entry could never be used.
 fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<CardEntry> {
     let labels = model.catalog.cast(cast)?;
     let contributors = || {
@@ -698,7 +711,7 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
                     .casts
                     .iter()
                     .find(|command| command.cast == cast)?;
-                Some((fact, *command))
+                (!cast_unavailable(model, fact, command.ability_index)).then_some((fact, *command))
             })
     };
     let (_, first) = contributors().next()?;
@@ -2524,6 +2537,71 @@ mod tests {
             .position(|label| *label == CardLabel::CreepGeneration { on: true })
             .ok_or("position")?;
         assert!(card.text[index].caption.ends_with("Stop Generating Creep"));
+        Ok(())
+    }
+
+    /// Plan `2026-12-02-creep` WP-T: the Queen analogue shows its Spawn Creep Tumor as a point
+    /// cast; the tumor never shows its automatic burrow, shows its own spawn only once burrowed,
+    /// and none once its one charge is spent.
+    #[test]
+    fn spawn_creep_tumor_shows_on_the_queen_and_on_a_burrowed_unspent_tumor() -> TestResult {
+        let mut world = flat_world()?;
+        let places = |ability: &sim_types::AbilitySpec| {
+            matches!(
+                ability.effect,
+                sim_types::AbilityEffectSpec::PlaceStructure(_)
+            )
+        };
+        let queen = unit_where(&mut world, |a| a.abilities.iter().any(places))?;
+        let tumor_type = type_where(&world, |a| a.placed_by_ability)?;
+        let tumor = world.spawn_structure(tumor_type, ME, 40, 40)?;
+        let casts = |card: &CommandCard| {
+            card.slots
+                .iter()
+                .flatten()
+                .filter(|slot| matches!(slot.label, CardLabel::Cast(_)))
+                .map(|slot| (slot.action.clone(), slot.lock))
+                .collect::<Vec<_>>()
+        };
+        let modes = |card: &CommandCard| {
+            labels(card)
+                .into_iter()
+                .filter(|label| matches!(label, CardLabel::Mode { .. }))
+                .count()
+        };
+
+        let card = card_for(&world, &[queen]);
+        let [(CardAction::Mode(CommandMode::CastAtPoint(_)), None)] = casts(&card).as_slice()
+        else {
+            return Err(format!("the Queen analogue's point cast: {:?}", casts(&card)).into());
+        };
+
+        let card = card_for(&world, &[tumor]);
+        assert_eq!(modes(&card), 0, "the automatic burrow has no command");
+        assert!(casts(&card).is_empty(), "not burrowed yet");
+
+        let arch = world.catalog.get(tumor_type)?;
+        let mode = arch.modes.first().ok_or("the burrow")?.mode_name.clone();
+        let index = arch.abilities.iter().position(places).ok_or("the spawn")?;
+        let entity = world.entities.get_mut(&tumor).ok_or("the tumor")?;
+        entity.active_mode = Some(mode);
+        entity.ability_cooldowns[index] = 0;
+        let card = card_for(&world, &[tumor]);
+        assert_eq!(
+            casts(&card).len(),
+            1,
+            "burrowed and unspent: {:?}",
+            casts(&card)
+        );
+        assert_eq!(modes(&card), 0);
+
+        world
+            .entities
+            .get_mut(&tumor)
+            .ok_or("the tumor")?
+            .ability_uses[index] = 1;
+        let card = card_for(&world, &[tumor]);
+        assert!(casts(&card).is_empty(), "spent");
         Ok(())
     }
 

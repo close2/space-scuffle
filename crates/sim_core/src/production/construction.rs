@@ -176,6 +176,11 @@ pub enum BuildRejection {
         /// The cell, in grid cells.
         cell: (u32, u32),
     },
+    /// A ground unit stands on the site of a structure an ability lays (plan `2026-12-02-creep`
+    /// D-10): the cast is refused rather than lay a foundation on the unit. A worker's `Build`
+    /// waits for the site to clear instead and never reports it.
+    #[error("a unit stands on the site")]
+    Obstructed,
     /// Authoritative state is malformed.
     #[error(transparent)]
     Invariant(#[from] ProductionInvariant),
@@ -266,6 +271,20 @@ impl SimWorld {
         site: Footprint,
         knowledge: Knowledge,
     ) -> Result<(), BuildRejection> {
+        self.check_site_excluding(player, arch, site, knowledge, PlacementFlags::empty())
+    }
+
+    /// [`Self::check_site`] with the placement flags in `extra_excludes` refused besides the
+    /// structure's own (a `PlaceStructure` ability's `site_excludes`, plan `2026-12-02-creep`
+    /// D-10).
+    pub(crate) fn check_site_excluding(
+        &self,
+        player: PlayerId,
+        arch: &UnitArchetype,
+        site: Footprint,
+        knowledge: Knowledge,
+        extra_excludes: PlacementFlags,
+    ) -> Result<(), BuildRejection> {
         let width = self.map.width() as usize;
         let memory = self.known_blocked_cells.get(player);
         let remembered = |cell_x: u32, cell_y: u32| {
@@ -315,7 +334,12 @@ impl SimWorld {
                 return Err(BuildRejection::RememberedStructure);
             }
         }
-        self.check_flags(player, arch, site)
+        self.check_flags(
+            player,
+            arch.placement_excludes | extra_excludes,
+            arch.placement_requires,
+            site,
+        )
     }
 
     /// The node rule of a site (plan `2026-11-20-resource-footprints` D-5 P2): a site may not
@@ -383,8 +407,8 @@ impl SimWorld {
         Ok(())
     }
 
-    /// Whether any cell of `site` carries a placement flag `arch` refuses, or lacks one it
-    /// requires, for `player`.
+    /// Whether any cell of `site` carries a placement flag in `refused`, or lacks one in
+    /// `required`, for `player`.
     ///
     /// A cell carries the flags every standing resource node's ring applies on it (nodes are
     /// public; a mined-out field that has left the map applies nothing, plan
@@ -401,11 +425,10 @@ impl SimWorld {
     fn check_flags(
         &self,
         player: PlayerId,
-        arch: &UnitArchetype,
+        refused: PlacementFlags,
+        required: PlacementFlags,
         site: Footprint,
     ) -> Result<(), BuildRejection> {
-        let refused = arch.placement_excludes;
-        let required = arch.placement_requires;
         let judged = refused | required;
         if judged.is_empty() {
             return Ok(());
@@ -632,7 +655,7 @@ impl SimWorld {
     }
 
     /// Lays the foundation and takes its payment in one transaction.
-    fn place_foundation(
+    pub(crate) fn place_foundation(
         &mut self,
         structure_type: UnitTypeId,
         owner: PlayerId,
@@ -675,7 +698,7 @@ impl SimWorld {
 
     /// Whether `entity` is a living ground body whose terrain disc overlaps `site`: a structure
     /// meets a unit at its terrain radius (plan `2026-11-18-inner-radius` T8).
-    fn stands_on(&self, entity: &crate::Entity, site: Footprint) -> bool {
+    pub(crate) fn stands_on(&self, entity: &crate::Entity, site: Footprint) -> bool {
         if !entity.is_alive() || entity.is_hidden() {
             return false;
         }
@@ -826,7 +849,7 @@ impl SimWorld {
     }
 
     /// Advances `foundation` by one worked tick at most once per tick; true when it completes.
-    fn work_on_foundation(&mut self, foundation: EntityId) -> bool {
+    pub(crate) fn work_on_foundation(&mut self, foundation: EntityId) -> bool {
         let tick = Tick(self.current_tick);
         let Some(entity) = self.entities.get_mut(&foundation) else {
             return false;
