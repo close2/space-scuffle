@@ -78,8 +78,13 @@ pub struct ArchetypeCommands {
     /// with the default ability, which has no name in data: it still rallies by a right click
     /// but has no card entry.
     pub rally_labels: Vec<String>,
-    /// Structures this unit can raise, in catalog order. Empty for all but builders.
+    /// Structures this unit can raise, in catalog order. Empty for all but builders. A row that
+    /// is reached only by morphing (`morph_only`) is never raised, so it is not listed (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-3).
     pub raises: Vec<UnitTypeId>,
+    /// The archetypes it can morph into, one per authored `MorphSpec`, in authored order (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP3). Empty for one that morphs into nothing.
+    pub morphs: Vec<UnitTypeId>,
     /// Why this identity cannot be shown, if it cannot.
     pub unpresentable: Option<String>,
     /// Its hangar's card facts, if it has a hangar (plan
@@ -304,8 +309,15 @@ fn commands_of(
             .collect(),
         raises: units
             .archetypes()
-            .filter(|structure| archetype.can_raise(structure))
+            .filter(|structure| archetype.can_raise(structure) && !structure.morph_only)
             .map(|structure| structure.unit_type_id)
+            .collect(),
+        morphs: archetype
+            .capabilities
+            .morphs
+            .iter()
+            .filter_map(|spec| units.get_by_slug(&spec.into))
+            .map(|target| target.unit_type_id)
             .collect(),
         unpresentable,
         hangar: archetype.capabilities.hangar.and_then(|spec| {
@@ -630,6 +642,49 @@ mod tests {
             names.dedup();
             names.len()
         });
+        Ok(())
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` WP3 (D-3): an archetype lists its morph
+    /// targets in authored order, and no builder lists a morph-only row among what it raises,
+    /// while it still lists the morphs' source.
+    #[test]
+    fn morph_targets_are_listed_and_morph_only_rows_are_never_raised() -> TestResult {
+        let (units, upgrades) = shipped();
+        let catalog = CommandCatalog::build(&units, &upgrades, |_| None);
+        let mut sources = 0;
+        for archetype in units.archetypes() {
+            let commands = catalog
+                .archetype(archetype.unit_type_id)
+                .ok_or("archetype")?;
+            let authored: Vec<UnitTypeId> = archetype
+                .capabilities
+                .morphs
+                .iter()
+                .filter_map(|spec| units.get_by_slug(&spec.into))
+                .map(|target| target.unit_type_id)
+                .collect();
+            assert_eq!(commands.morphs, authored, "{}", archetype.slug);
+            sources += usize::from(!authored.is_empty());
+            for &raised in &commands.raises {
+                assert!(
+                    !units.get(raised)?.morph_only,
+                    "{} raises a morph-only row",
+                    archetype.slug
+                );
+            }
+        }
+        assert!(sources > 0, "the shipped catalog authors a morph");
+        let source = units
+            .archetypes()
+            .find(|a| !a.capabilities.morphs.is_empty())
+            .ok_or("a morph source")?;
+        assert!(
+            units.archetypes().any(|builder| catalog
+                .archetype(builder.unit_type_id)
+                .is_some_and(|commands| commands.raises.contains(&source.unit_type_id))),
+            "the source itself is still raised"
+        );
         Ok(())
     }
 }

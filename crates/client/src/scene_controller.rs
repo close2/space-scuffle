@@ -932,6 +932,35 @@ fn update_live_instance(
     bubble.0.selected = frame.selected;
 }
 
+/// Re-binds a live bubble whose unit changed archetype under the same id (a morph; plan
+/// `2026-12-02-morphs-larva-warpin-power` R-3) to `frame`, which was built with no previous
+/// phase: the in-place update writes the new atlas, uniform, mesh and record, and the indicator
+/// children are restyled from the new record as an arrival's are ([`IndicatorPose::of`]). The
+/// unit's looks, foot ripple and stance track stay: it is the same unit.
+fn rebind_live_instance(
+    item: LiveBattleItem<'_>,
+    frame: LiveBubbleFrame<'_>,
+    assets: &mut BubbleSceneAssets<'_>,
+    children: &BattleChildrenQuery<'_, '_>,
+    indicators: &mut IndicatorWriter<'_, '_>,
+    style: crate::player_presentation::PlayerStyle,
+) {
+    let entity = item.0;
+    let instance = BubbleRenderInstance {
+        selected: frame.selected,
+        ..frame.instance.clone()
+    };
+    update_live_instance(item, frame, assets);
+    if let Ok(children) = children.get(entity) {
+        indicators.restyle(
+            children,
+            &IndicatorPose::of(&instance, style, assets.raised_looks.as_deref()),
+            &mut assets.materials,
+            &mut assets.ring_materials,
+        );
+    }
+}
+
 /// Spawns the render entity of a record that entered the snapshot, and returns it.
 fn spawn_live_instance(
     commands: &mut Commands<'_, '_>,
@@ -1128,10 +1157,23 @@ fn present_records(
             continue;
         }
         if let Some(item) = existing {
-            let phase = Some(*item.5);
+            // A morph changed the unit's archetype under its id (plan
+            // `2026-12-02-morphs-larva-warpin-power` R-3): its clock starts afresh on the new
+            // atlas and its indicators are restyled, on the entity that already draws it.
+            let rebind = render_entities.rebinds(&item.2 .0, instance);
+            let phase = (!rebind).then_some(*item.5);
             let live =
                 LiveBubbleFrame::new(instance, frame.registry, style, selected, presented, phase)?;
-            update_live_instance(item, live, assets);
+            if rebind {
+                let ReuseAccess {
+                    children,
+                    indicators,
+                    ..
+                } = &mut *reuse;
+                rebind_live_instance(item, live, assets, children, indicators, style);
+            } else {
+                update_live_instance(item, live, assets);
+            }
             continue;
         }
         // An arrival starts its own clock: the frame is built with no previous phase.

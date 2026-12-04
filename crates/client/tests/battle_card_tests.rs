@@ -1860,3 +1860,144 @@ fn hc12_hangar_keys_and_clicks_reach_the_simulation() {
     assert_eq!(orders[0].order, UnitOrder::HangarCancelLast);
     assert_eq!(orders[0].entities, [b], "the one with the most queued");
 }
+
+// --- Morphs (plan `2026-12-02-morphs-larva-warpin-power` WP3) -----------------------------------
+
+/// The local structure that can morph, its first morph's target, and that morph's increment in
+/// minerals, all by data.
+fn morph_source(harness: &Harness) -> (EntityId, UnitTypeId, u32) {
+    let world = harness.world();
+    let source = world
+        .entities
+        .values()
+        .filter(|unit| unit.owner == LOCAL_PLAYER && unit.is_completed)
+        .find(|unit| {
+            world
+                .catalog
+                .get(unit.unit_type_id)
+                .is_ok_and(|arch| !arch.capabilities.morphs.is_empty())
+        })
+        .expect("the skirmish starts with a structure that morphs");
+    let arch = world.catalog.get(source.unit_type_id).unwrap();
+    let target = world
+        .catalog
+        .get_by_slug(&arch.capabilities.morphs[0].into)
+        .expect("the morph's target");
+    let increment = sim_core::UnitCatalog::morph_increment(arch, target).unwrap();
+    (source.id, target.unit_type_id, increment.minerals)
+}
+
+/// Spawns, for the local player, every structure the source's first morph requires.
+fn meet_morph_requirements(harness: &mut Harness, source: EntityId) {
+    let world = harness.world();
+    let arch = world
+        .catalog
+        .get(world.entities[&source].unit_type_id)
+        .unwrap();
+    let required: Vec<UnitTypeId> = arch.capabilities.morphs[0]
+        .requires_structures
+        .iter()
+        .map(|slug| world.catalog.id_by_slug(slug).unwrap())
+        .collect();
+    for (index, structure) in required.into_iter().enumerate() {
+        let x = SITE_CORNER.0 + 6 * u32::try_from(index).unwrap();
+        harness
+            .world_mut()
+            .spawn_structure(structure, LOCAL_PLAYER, x, SITE_CORNER.1)
+            .expect("open plateau for the required structure");
+    }
+    run_ticks(harness, 1);
+}
+
+/// WP3: the structure's morph entry is pressed by its key and sends one `Morph`; the queue panel
+/// lists the morph with its progress, the structure's card says what it becomes with a bar, its
+/// command card offers only the cancel and its rally, and the cancel entry returns 75 % of the
+/// increment (5.0.14 `RefundFraction` -0.75) and clears the panel, the line and the bar.
+#[test]
+fn a_morph_is_started_from_its_card_shown_in_progress_and_cancelled() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let (source, target, increment) = morph_source(&harness);
+    let source_type = harness.world().entities[&source].unit_type_id;
+    meet_morph_requirements(&mut harness, source);
+    harness.look_at_unit(source);
+    harness.select(source);
+    assert_eq!(harness.selection().ids(), [source]);
+    let position = position_of_label(&harness, CardLabel::Morph(target));
+    assert!(card(&harness).slots[position].as_ref().unwrap().enabled);
+
+    harness.tap_key(key_at(&harness, position));
+    let orders = pending(&harness);
+    assert_eq!(orders.len(), 1, "status: {}", harness.status());
+    assert_eq!(orders[0].entities, [source]);
+    assert_eq!(orders[0].order, UnitOrder::Morph { into: target });
+    run_ticks(&mut harness, 1);
+    assert_eq!(
+        minerals(&harness),
+        RICH - increment,
+        "the increment is paid"
+    );
+
+    run_ticks(&mut harness, 20);
+    harness.step(1);
+    let row = panel(&harness).rows[0].expect("the morph has a row");
+    assert_eq!(panel(&harness).structure, Some(source));
+    assert_eq!(row.item, sim_types::QueuedItem::Morph(target));
+    assert!(row.progress > 0.0 && row.progress < 1.0, "{}", row.progress);
+    let model = harness.app.world().resource::<HudModel>();
+    let morph = model
+        .focus
+        .and_then(|focus| focus.morph)
+        .expect("the card shows the morph");
+    assert_eq!(morph.target, target);
+    assert!((morph.progress - row.progress).abs() < f32::EPSILON);
+    assert_eq!(
+        model.morph_line,
+        format!("Morphing into {}", model.catalog.label(target))
+    );
+    assert!(geometry(&harness).morph_line.is_some(), "the line is drawn");
+    let shown = labels_on_card(&harness);
+    assert!(
+        matches!(shown[..], [CardLabel::CancelMorph, CardLabel::Rally { .. }]),
+        "{shown:?}"
+    );
+
+    tap_label(&mut harness, CardLabel::CancelMorph);
+    assert_eq!(pending(&harness)[0].order, UnitOrder::CancelMorph);
+    run_ticks(&mut harness, 1);
+    harness.step(1);
+    assert_eq!(
+        minerals(&harness),
+        RICH - increment + increment * 75 / 100,
+        "a running morph returns 75 %"
+    );
+    assert_eq!(
+        harness.world().entities[&source].unit_type_id,
+        source_type,
+        "a cancelled morph leaves the structure as it was"
+    );
+    assert_eq!(panel(&harness).structure, None);
+    let model = harness.app.world().resource::<HudModel>();
+    assert_eq!(model.focus.and_then(|focus| focus.morph), None);
+    assert_eq!(model.morph_line, "");
+    assert_eq!(geometry(&harness).morph_line, None);
+    assert!(labels_on_card(&harness).contains(&CardLabel::Morph(target)));
+}
+
+/// D-3: the worker's structure list offers no morph-only row.
+#[test]
+fn the_build_list_offers_no_morph_only_row() {
+    let mut harness = skirmish();
+    let (worker, _) = worker_and_site(&mut harness);
+    let raised = raised_by(&harness, worker);
+    assert_ne!(raised.len(), 0);
+    for structure in raised {
+        assert!(
+            !harness.world().catalog.get(structure).unwrap().morph_only,
+            "{structure:?} is offered"
+        );
+    }
+    let (source, ..) = morph_source(&harness);
+    let source = harness.world().entities[&source].unit_type_id;
+    assert!(raised_by(&harness, worker).contains(&source));
+}

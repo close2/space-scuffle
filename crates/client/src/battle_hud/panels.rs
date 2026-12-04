@@ -522,6 +522,17 @@ fn draw_focused_unit(
         let line = ui.small(model.hangar_line.as_str());
         geometry.hangar_line = visible(&line, ui.clip_rect());
     }
+    // Plan `2026-12-02-morphs-larva-warpin-power` WP3 (Q0177's default (a)): the structure's
+    // morph, its line cached and its progress as a bar.
+    if let Some(morph) = focus.morph {
+        let line = ui.small(model.morph_line.as_str());
+        geometry.morph_line = visible(&line, ui.clip_rect());
+        ui.add(
+            egui::ProgressBar::new(morph.progress)
+                .desired_height(BAR_HEIGHT)
+                .show_percentage(),
+        );
+    }
 }
 
 const fn tone_color(tone: FeedTone) -> egui::Color32 {
