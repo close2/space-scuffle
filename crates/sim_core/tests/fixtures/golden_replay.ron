@@ -623,8 +623,13 @@
 // entity's creep generation switch (`Entity::generating_creep`) is encoded, so every checkpoint changed. No behaviour
 // did: with the schema left at 72 and the switch unhashed, both fixtures reproduce as recorded for plan
 // 2026-12-03-slowing-and-no-deceleration WP1. Proved on native debug and release and wasm32-wasip1 debug and release.
+// Re-recorded for plan 2026-12-02-diagonal-cliff-walkability Amendment 3 WP4b (checksum schema 73 -> 74, provisional,
+// the next free at merge): the checksum also encodes the map's convex bevels and the capped clearance field, so every
+// checkpoint changed. No behaviour did: in the latent form at schema 73 (the bevels' clip in, the section and the caps
+// left out), both fixtures reproduce as recorded for plan 2026-12-02-creep WP6 (Amendment 4, A4.6). Proved on native
+// debug and release and wasm32-wasip1 release and debug.
 (
-    checksum_schema: 73,
+    checksum_schema: 74,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -650,25 +655,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x993faa2ca2421f7b,
-        0x9ca657acf917a400,
-        0x629d6b65236f6c75,
-        0x11955aa2197c8883,
-        0xd7efe5f4ee6d44be,
-        0x32d284008e158f47,
-        0x32d914665333e41d,
-        0x77783dd5546ca4ee,
-        0x2ea7f5ab37c516ae,
-        0xc37d37d9ad36448f,
-        0x30ba86a100bcb74f,
-        0x62a2eb9de89d54ad,
-        0x480aa4b6b3cb6cb7,
-        0x8f0883819473b9da,
-        0x1d9492afc03e3748,
-        0xb6b2706d410425c3,
-        0x35043163daa6faa3,
-        0x459e74a7099f3d8a,
-        0xd7646228c81d95b2,
-        0x434af1a4418f0ecc,
+        0x0ff22d77942dfdaf,
+        0x1329f6d213082171,
+        0x5575c35d6447eb7c,
+        0x635cb741878c85e8,
+        0x2df4b3779aeb2e6b,
+        0xa756bc7ea21b3a8c,
+        0x7c4ad66f46b41102,
+        0x5fce6eefbef5f89b,
+        0x537655f267b916f7,
+        0xc6dd529949f0d0ce,
+        0x684debfc0393df3f,
+        0x26090466ba412e22,
+        0x7c12e7c762d08a57,
+        0x43181de871433453,
+        0xe8aec66385e00183,
+        0x9361665f9dc08a2a,
+        0x7c646762b2fcf9b7,
+        0x7465d7c8bf11b314,
+        0x93943a33c1896604,
+        0x6d10fc4f339ed385,
     ],
 )

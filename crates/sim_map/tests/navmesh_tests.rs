@@ -206,12 +206,21 @@ fn shipped_maps_satisfy_every_mesh_law() {
     }
 }
 
+/// An open map is its rectangle with its four corners bevelled (plan
+/// `2026-12-02-diagonal-cliff-walkability` Amendment 3): the four corners and the two ends of
+/// each corner's toe are the only vertices, each corner's triangle beyond its toe is `Blocked`,
+/// and the rest is open. Before the bevels the mesh was the rectangle's two triangles.
 #[test]
-fn an_open_map_is_two_triangles() {
+fn an_open_map_is_its_rectangle_with_bevelled_corners() {
     let map = masked_map(8, &[false; 64]);
     let mesh = mesh_of(&map);
-    assert_eq!(mesh.vertex_count(), 4);
-    assert_eq!(mesh.triangle_count(), 2);
+    assert_eq!(mesh.vertex_count(), 12);
+    let blocked = (0..mesh.triangle_count() as u32)
+        .filter(|&t| mesh.label(t).kind == TriangleKind::Blocked)
+        .count();
+    assert_eq!(blocked, 4, "one triangle beyond each corner's toe");
+    // An octagon of eight vertices triangulates into six triangles.
+    assert_eq!(mesh.triangle_count(), 4 + 6);
 }
 
 #[test]
@@ -278,7 +287,11 @@ fn pathfinder_rebuilds_its_mesh_on_structure_change() {
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0x4a14_9269_337f_3464`): the showcase's 24 diagonal
 /// cut cells carry their feet as diagonal `Wall` constraints and label the triangles beyond them
 /// `Blocked`. A map with no cut builds the mesh it built before (`default_arena`'s pins hold).
-const SHOWCASE_MESH_DIGEST: u64 = 0x0bc3_0260_c964_b99f;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (B-250) (before,
+/// `0x0bc3_0260_c964_b99f`): every convex plateau corner, the map's four corners included, carries its
+/// bevel's toe as two diagonal `Wall` edges between the edge midpoints beside it and labels the
+/// triangle beyond it `Blocked`; the toe ends are inserted after every other vertex.
+const SHOWCASE_MESH_DIGEST: u64 = 0x8464_cb61_34f4_24ab;
 
 #[test]
 fn digest_of_the_showcase_mesh_is_pinned() {
@@ -512,7 +525,11 @@ fn showcase_map() -> GameMap {
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0xb220_7731_a3e3_10c8`): the showcase's diagonal
 /// cuts wall their feet and block their outer triangles, and placement refuses a footprint on a
 /// cut cell.
-const SQUARE_STRUCTURES_MESH_DIGEST: u64 = 0x156a_ef01_20fc_a372;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (B-250) (before,
+/// `0x156a_ef01_20fc_a372`): every convex plateau corner, the map's four corners included, carries its
+/// bevel's toe as two diagonal `Wall` edges between the edge midpoints beside it and labels the
+/// triangle beyond it `Blocked`; the toe ends are inserted after every other vertex.
+const SQUARE_STRUCTURES_MESH_DIGEST: u64 = 0x1d4e_0974_17a3_5150;
 
 /// D-4's equivalence: a structure whose shape is the full box of its cells cuts exactly the mesh
 /// the cell cut made.
@@ -662,6 +679,23 @@ fn check_run_geometry(map: &GameMap, mesh: &NavMesh) -> Result<(), String> {
         let on_cell_line =
             (a.x == b.x && a.x % per_cell == 0) || (a.y == b.y && a.y % per_cell == 0);
         if axis && on_cell_line {
+            continue;
+        }
+        // A convex bevel's toe runs from the edge midpoint `B` to the edge midpoint `L` beside
+        // its corner (plan `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-3′).
+        let on_toe = (0..map.height()).any(|y| {
+            (0..map.width()).any(|x| {
+                map.convex_bevels(x, y).bevels((x, y)).any(|bevel| {
+                    let (cx, cy) = bevel.corner();
+                    let (cx, cy) = (cx as i32 * per_cell, cy as i32 * per_cell);
+                    let half = per_cell / 2;
+                    let (dx, dy) = (i32::from(bevel.dir.0), i32::from(bevel.dir.1));
+                    let ends = [(cx, cy - half * dy), (cx - half * dx, cy)];
+                    ends.contains(&(a.x, a.y)) && ends.contains(&(b.x, b.y)) && a != b
+                })
+            })
+        });
+        if on_toe {
             continue;
         }
         // Otherwise it must lie on some structure's contour.
@@ -912,7 +946,11 @@ fn an_outline_shape_cuts_the_mesh() {
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` WP2 (B-251) (before, `0x5e8c_93b7_2c28_94f5`): the showcase's diagonal
 /// cuts wall their feet and block their outer triangles, and placement refuses a footprint on a
 /// cut cell.
-const CONTOUR_STRUCTURES_MESH_DIGEST: u64 = 0xdc60_01ee_8e08_2bd7;
+/// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (B-250) (before,
+/// `0xdc60_01ee_8e08_2bd7`): every convex plateau corner, the map's four corners included, carries its
+/// bevel's toe as two diagonal `Wall` edges between the edge midpoints beside it and labels the
+/// triangle beyond it `Blocked`; the toe ends are inserted after every other vertex.
+const CONTOUR_STRUCTURES_MESH_DIGEST: u64 = 0xa302_f5da_3afb_b521;
 
 /// Guard of WP1 (§7 rule 1): box shapes cut exactly the mesh they cut before the general
 /// outline, as `SHOWCASE_MESH_DIGEST`, `SQUARE_STRUCTURES_MESH_DIGEST` and the contour corpus
