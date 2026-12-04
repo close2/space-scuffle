@@ -1229,8 +1229,10 @@ const MASKED_REACH_BACK: f32 = 1.0;
 /// Fewest lit pixels the seen part of the line must draw.
 const MASKED_MIN_LIT: usize = 200;
 /// Environment variable that makes the masked child hold the bright ground's albedo back
-/// (B-287): any value.
+/// (B-287): [`LATE_GROUND_NEVER`] for good, any other value until [`LATE_GROUND_FRAMES`].
 const LATE_GROUND_VAR: &str = "SPACE_SCUFFLE_EFFECT_SLICE_LATE_GROUND";
+/// [`LATE_GROUND_VAR`]'s value that never gives the albedo back.
+const LATE_GROUND_NEVER: &str = "never";
 /// Main-world frames the late-ground child holds the albedo back unless the lab captures first.
 /// The lab's warm-up is otherwise over after its 12 frames and 8 idle frames once the textures
 /// load, well before this; the lab fails only after 3000 frames of warm-up.
@@ -1239,6 +1241,8 @@ const LATE_GROUND_FRAMES: u32 = 120;
 /// The late-ground child's hold on the bright ground's albedo.
 #[derive(Default)]
 struct LateGround {
+    /// Whether the albedo is held for good.
+    never: bool,
     /// The albedo the stage loaded and the stand-in handle the material shows meanwhile.
     held: Option<(Handle<Image>, Handle<Image>)>,
     /// Frames since the albedo was held back.
@@ -1270,6 +1274,9 @@ fn hold_ground_back(
     let Some(scene) = scene else {
         return;
     };
+    if state.held.is_none() {
+        state.never = std::env::var(LATE_GROUND_VAR).is_ok_and(|value| value == LATE_GROUND_NEVER);
+    }
     let Some((albedo, stand_in)) = state.held.clone() else {
         let bright = material_of(&scene, LabGround::Bright);
         let Some(material) = materials.get_mut(&bright) else {
@@ -1284,7 +1291,7 @@ fn hold_ground_back(
         return;
     };
     state.frames += 1;
-    if driver.written == 0 && state.frames < LATE_GROUND_FRAMES {
+    if state.never || (driver.written == 0 && state.frames < LATE_GROUND_FRAMES) {
         return;
     }
     let Some(image) = images.get(&albedo).cloned() else {
@@ -1332,7 +1339,13 @@ fn effect_slice_masked_line_child() {
     if std::env::var_os(LATE_GROUND_VAR).is_some() {
         app.add_systems(Update, hold_ground_back.after(drive_lab));
     }
-    assert!(client::render_compatibility::run_render_app(&mut app).is_success());
+    let succeeded = client::render_compatibility::run_render_app(&mut app).is_success();
+    if std::env::var(LATE_GROUND_VAR).is_ok_and(|value| value == LATE_GROUND_NEVER) {
+        // The lab must end with its error (logged, read by the parent), not capture.
+        assert!(!succeeded, "a lab whose ground is never prepared fails");
+    } else {
+        assert!(succeeded);
+    }
 }
 
 /// Plan Amendment 2, R6, in pixels: a line whose first search points the viewer does not see
@@ -1363,6 +1376,42 @@ fn a_ground_texture_loading_late_is_waited_for() -> TestResult {
         .first()
         .ok_or("the shipped vocabulary has a line subject")?;
     check_masked_line(first, true)
+}
+
+/// The lab's wait for its ground is bounded (B-287): with the bright albedo held back for good,
+/// the lab fails within the bounded warm-up, naming the bright ground's material, and writes
+/// no capture.
+#[test]
+fn a_ground_that_is_never_prepared_fails_the_lab_naming_it() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let first = *line_subjects()
+        .first()
+        .ok_or("the shipped vocabulary has a line subject")?;
+    let directory = tempfile::tempdir()?;
+    let mut command = gpu_run::offscreen_gpu_command(&std::env::current_exe()?);
+    command.args([
+        "--ignored",
+        "--exact",
+        "--nocapture",
+        "effect_slice_masked_line_child",
+    ]);
+    command.env(OUT_VAR, directory.path());
+    command.env(INDEX_VAR, first.to_string());
+    command.env(LATE_GROUND_VAR, LATE_GROUND_NEVER);
+    // The child succeeds only when its lab failed (it asserts so); the parent reads why.
+    let run = command.run("slice masked line, ground never prepared");
+    let log = run.log();
+    assert!(
+        log.contains("the ground material of bright was not prepared in the render world"),
+        "the failure names the bright ground's material:\n{log}"
+    );
+    assert!(
+        !directory.path().join("bg.png").exists(),
+        "nothing is captured without the ground"
+    );
+    Ok(())
 }
 
 /// Runs the masked child for line subject `index` (its ground albedo held back when `late`)

@@ -29,7 +29,7 @@ pub mod driver;
 pub mod program;
 pub mod scene;
 
-pub use driver::{LabDriver, LabPhase, LabRenderIdle};
+pub use driver::{LabDriver, LabGroundPending, LabPhase, LabRenderIdle};
 pub use program::{
     LabCrowd, LabCrowdMember, LabFogSweep, LabGround, LabProgram, LabProgramError, LabRepeat,
     LabShot, LabSubject, LabTake, LabZoom, CONTACT_AGES, SEQUENCE_STEP,
@@ -56,10 +56,12 @@ pub struct EffectLabPlugin {
 impl Plugin for EffectLabPlugin {
     fn build(&self, app: &mut App) {
         let idle = LabRenderIdle::default();
+        let ground = LabGroundPending::default();
         app.insert_resource(self.program.clone())
             .insert_resource(LabDriver::default())
             .init_resource::<driver::LabCrowdState>()
             .insert_resource(idle.clone())
+            .insert_resource(ground.clone())
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
             .add_systems(Startup, setup_stage)
             .add_systems(Update, (driver::drive_lab, draw_overlay).chain());
@@ -69,6 +71,7 @@ impl Plugin for EffectLabPlugin {
             // its waiting set, so a frame that only now asks for one never counts as idle.
             render
                 .insert_resource(idle)
+                .insert_resource(ground)
                 .add_systems(ExtractSchedule, driver::extract_lab_ground)
                 .add_systems(Render, driver::track_render_idle.in_set(RenderSet::Cleanup));
         }
