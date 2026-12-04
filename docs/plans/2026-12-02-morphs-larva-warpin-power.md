@@ -617,3 +617,84 @@ The client for morphs. Directorate structure morphs are the only shipped morphs;
   one re-bind, no spawn or reuse, the target's atlas, the clock started on the re-bind frame and kept after.
 - Steady state: `client/sync_steady_state_tests` and `client/sync_allocation_count_tests` unchanged and green (a frame
   without a type change takes the old update path; the comparison of two ids is the only new per-record work).
+
+---
+
+## As built: WP5 (branch `morphs-wp5`, 2026-12-04)
+
+Power fields and power users (D-12), as shipped data on a derived, unhashed power phase. No checksum schema change:
+nothing new is hashed. No code names a unit (C5).
+
+### What was built
+
+- `sim_types::power`: `PowerNetworkId`, `CliffReach` (`Any`, `NotHigher`, `NotLower`: 5.0.14 `CliffLevelFlags`),
+  `PowerSourceSpec` (`network`, `radius`, `level`, `reach`, `while_under_construction`, `requires:
+  Option<PowerRequirement { network, level }>`, `only_while_morphing`) and `PowerUserSpec` (`network`, `place_level`,
+  `min_level`). `ArchetypeCapabilities::{power_sources, power_user}`.
+- `sim_core::catalog::power`: structure rows author `power_sources` and `power_user` with network names; the loader
+  extends `UnitCatalog::power_networks` with each batch's new names (ids in order of first appearance) before
+  converting rows, and `validate_power` (run from `validate_production_references`) refuses, naming row and field: a
+  radius not finite and positive, a level below 1, an unknown or blank network, power on a unit, a user or a
+  requirement on a network nobody provides, a requirement on a network that has conditional fields (so one second
+  pass settles every requirement), and `only_while_morphing` on a structure with no structure morph.
+- `sim_core::power`: the power phase `SimWorld::update_power`, run **first in every tick, before commands**, so
+  admission, production, construction, acquisition, vision and weapons all read the power of the state the
+  previous tick left. Active fields go into a retained vector sorted by (owner, network, bucket row, bucket column),
+  buckets as wide as the largest active radius (so a point's fields lie in the 3 × 3 buckets around it, found by
+  binary search; `// PERFORMANCE RATIONALE`); conditional fields are switched on in a second pass; each power user's
+  level at its centre is recorded in `EntityId` order. Queries: `is_unpowered`, `user_power`, `power_level_at`,
+  `threatens`. A field covers a point at distance ≤ radius (inclusive), on a cliff level its reach admits, judged
+  by the cliff level of the cell under each centre.
+- Gating (D-12, 5.0.14 `PowerUserQueue`): a completed user below `min_level`
+  - does not start or count down its front job (production, research, a structure morph job): `advance_production`;
+  - admits nothing: `select_producer` returns `ProductionAdmissionError::Unpowered(first)` when every permitting
+    completed recipient is unpowered (a powered one in the selection is chosen instead);
+  - neither acquires nor steps its weapon (its weapon phase is kept) nor casts;
+  - detects nothing (`SuppressDetection`; the vision source is recast when its detection radius changes);
+  - is no threat to enemies' target ranking (`SuppressThreat`: `SimWorld::threatens` replaces `is_threat_to` in
+    acquisition, the frontier's pursuit ranking and `sim_fixtures`' contact checks);
+  - keeps construction (foundations are never unpowered) and rally.
+- Placement: `check_site_excluding` refuses a power user whose site centre lacks `place_level`
+  (`BuildRejection::Unpowered`, `SiteRefusal::Unpowered`), so the preview, admission and the builder's arrival all
+  judge power; a player always knows its own fields.
+- Data (`structures.ron`, cited per row): the Pylon analogue's `PowerSource` (6.5, level 1, `NotHigher`) and
+  `PowerSourceFast` (6.5, level 2, `NotHigher`, requires `fast_enabler` level 2); the Nexus analogue's
+  `FastEnablerPowerSourceNexus` (7, level 2, `NotLower`, on under construction); `power_user` (network `power`, place
+  and min level 1) on the 12 users of S9 that exist: Gateway, Forge, Photon Cannon, Shield Battery, Cybernetics
+  Core, Twilight Council, Stargate, Robotics Facility, Templar Archives, Dark Shrine, Robotics Bay, Fleet Beacon
+  analogues. The Nexus, Pylon and Assimilator analogues author no user.
+- Client: feed sentences for `ProductionAdmissionError::Unpowered` ("the structure is unpowered") and
+  `BuildRejection::Unpowered` / `SiteRefusal::Unpowered` ("must be placed in a power field", 5.0.14's wording).
+- Benchmark: the `enclave_grid` row of plan §8 (`power_sources: 20, power_users: 30`, 100 units, 250 warm ticks;
+  the lowest-id field provider and armed user, found by property) and its mean of unpowered users per tick.
+- Gate: rule "power" in `crates/gate/suites.ron`.
+- `SimWorld` keeps its size: the power workspace and the hangar scratch are boxed (the hangar phases take the box's
+  contents, never the box, so no allocation was added); `hull_turning_tests` holds two worlds in a stack array.
+
+### Decisions (as built)
+
+- **AB5-1 Power runs before commands, not just before production.** D-12 places the phase before production; running
+  it first also gives command admission the current power. A field that comes into being during a tick's production
+  (a Pylon completing) powers from the next tick; a Pylon reaped at the end of tick N leaves its users unpowered on
+  tick N + 1's first production update ("pauses at once").
+- **AB5-2 No `unpowered` field on `PowerUserSpec`.** The structures' only 5.0.14 behaviour is `PowerUserQueue`'s,
+  which the code applies; the warping unit's `KillIfUnpowered` (`PowerUserWarpable`) is WP6's rule on the warp
+  state, not a structure user. `min_level` stands for the stage array's `MinPowerLevel 1`.
+- **AB5-3 The Gateway's morphing enabler and the Warp Gate's enabler wait for WP6**, with the Warp Gate row and the
+  Gateway's morph: validation refuses `only_while_morphing` on a structure without a structure morph.
+- **AB5-4 Morph admission is not yet gated on power.** No shipped power user authors a morph until WP6; an unpowered
+  structure's morph job already stands in the queue. WP6 adds `MorphAdmissionError::Unpowered` with the Warp Gate
+  morph.
+- **AB5-5 The unpowered Shield Battery** has no authored ability, so the cast gate has nothing to stop on it yet.
+- **AB5-6 Cliff levels** are the cell's plateau under each centre; a ramp cell counts as its lower level (warp-in
+  onto ramps is WP6's).
+
+### Measured worlds (no world moved)
+
+Census on `4d2f7033`: every shipped loadout's town hall is `foundry_core_dome` and no loadout names a structure
+otherwise; the scenarios name only loadouts; the goldens place only `foundry_core_dome`; the matchup matrix spawns
+units only; the benchmark's razed and creep rows place Swarm structures. No shipped world holds a power source or a
+power user, so the power phase derives nothing in any of them and no checksum or outcome can change (power state is
+unhashed in any case). The only behaviour that moved is that of Protoss-analogue power users wherever a test or a
+player places them.
+

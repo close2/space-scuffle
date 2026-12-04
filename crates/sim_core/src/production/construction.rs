@@ -180,6 +180,11 @@ pub enum BuildRejection {
         /// The cell, in grid cells.
         cell: (u32, u32),
     },
+    /// The structure is a power user and the site's centre lacks its `place_level` of the
+    /// player's power (plan `2026-12-02-morphs-larva-warpin-power` D-12; 5.0.14
+    /// `PlacementMinPowerLevel`).
+    #[error("site is not powered")]
+    Unpowered,
     /// A ground unit stands on the site of a structure an ability lays (plan `2026-12-02-creep`
     /// D-10): the cast is refused rather than lay a foundation on the unit. A worker's `Build`
     /// waits for the site to clear instead and never reports it.
@@ -346,7 +351,16 @@ impl SimWorld {
             arch.placement_excludes | extra_excludes,
             arch.placement_requires,
             site,
-        )
+        )?;
+        // A power user needs its place level at the site's centre (plan
+        // `2026-12-02-morphs-larva-warpin-power` D-12). A player always knows its own fields, so
+        // every knowledge judges power alike: the preview, admission and arrival.
+        match arch.capabilities.power_user {
+            Some(user) if !self.placement_powered(player, user, site.centre()) => {
+                Err(BuildRejection::Unpowered)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The node rule of a site (plan `2026-11-20-resource-footprints` D-5 P2): a site may not

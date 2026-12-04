@@ -424,6 +424,22 @@ SuiteCatalog(
             ],
         ),
         (
+            // Power (plan 2026-12-02-morphs-larva-warpin-power WP5, D-12): the specs, the catalog
+            // resolution and checks, and the derived power phase. `power_tests` proves the shipped
+            // rows' behaviour; the client's feed has a sentence for every unpowered refusal.
+            name: "power",
+            paths: [
+                "crates/sim_types/src/power.rs",
+                "crates/sim_core/src/catalog/power.rs",
+                "crates/sim_core/src/power.rs",
+            ],
+            targets: [
+                "sim_core/power_tests",
+                "sim_core/runtime_catalog_tests",
+                "client/lib",
+            ],
+        ),
+        (
             name: "live sync",
             paths: ["crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,minimap/**}"],
             targets: [

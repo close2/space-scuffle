@@ -32,6 +32,13 @@ impl SimWorld {
             if entity.production_queue.is_empty() {
                 continue;
             }
+            // An unpowered producer's front job stands: it neither starts nor counts down, and
+            // resumes where it stood once power returns (plan
+            // `2026-12-02-morphs-larva-warpin-power` D-12; 5.0.14 `PowerUserQueue`
+            // `DisableAbils`).
+            if self.power.is_unpowered(entity.id) {
+                continue;
+            }
             if let Err(source) = entity
                 .production_queue
                 .front()

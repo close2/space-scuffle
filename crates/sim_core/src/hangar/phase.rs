@@ -55,7 +55,7 @@ impl SimWorld {
         if !self.catalog.has_hangars() {
             return;
         }
-        let mut scratch = std::mem::take(&mut self.hangar_scratch);
+        let mut scratch = std::mem::take(&mut *self.hangar_scratch);
         scratch.members.clear();
         // Every linked member, dead ones too: a member killed earlier this tick still counts
         // until the reap takes it out of its hangar's `launched`.
@@ -90,7 +90,7 @@ impl SimWorld {
                 .count();
             self.step_hangar_unit(hangar, counted);
         }
-        self.hangar_scratch = scratch;
+        *self.hangar_scratch = scratch;
     }
 
     /// Records a hangar invariant failure for this tick.

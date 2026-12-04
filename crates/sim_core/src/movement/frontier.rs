@@ -74,7 +74,6 @@ use super::tuning::{
     HORIZON_ARC_MARGIN_NUM,
 };
 use super::{AttackBand, MotionPolicy, MovementInvariant, MovementLayer, MovementMathError};
-use crate::combat::is_threat_to;
 use crate::steering::SteeringObstacle;
 use crate::SimWorld;
 use sim_map::{Pathfinder, SimMap};
@@ -1737,7 +1736,7 @@ impl SimWorld {
             .get(target.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(target_id))?;
         let rank = (
-            is_threat_to(target_arch, target, actor_arch),
+            self.threatens(target_arch, target, actor_arch),
             target_arch.attack_target_priority,
             actor_arch.primary_weapon_reaches(target_arch.mover_type),
         );

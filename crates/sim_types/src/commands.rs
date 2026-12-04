@@ -681,6 +681,15 @@ pub struct ArchetypeCapabilities {
     /// archetype that morphs into nothing.
     #[serde(default)]
     pub morphs: Vec<crate::morph::MorphSpec>,
+    /// The power fields this structure provides (5.0.14 `CBehaviorPowerSource`; plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-12). Empty for every archetype that powers
+    /// nothing.
+    #[serde(default)]
+    pub power_sources: Vec<crate::power::PowerSourceSpec>,
+    /// This structure's need for power (5.0.14 `CBehaviorPowerUser`; plan D-12). `None` for
+    /// every archetype that works without power.
+    #[serde(default)]
+    pub power_user: Option<crate::power::PowerUserSpec>,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):
