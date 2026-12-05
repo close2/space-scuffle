@@ -36,5 +36,29 @@ Evidence: plan §18.10, `docs/evidence/2026-11-28-unified-crowd-horizon.md` §10
 
 **Recommendation: (a).**
 
+## Update (2026-12-05): what the trace found
+
+The trace (plan §19, Amendment 15) supports (a), with one rule and one test-battle fix:
+
+- **Call-for-help time-outs are a test set-up artefact.** In Battle 31 each side attack-moves to a point behind the
+  enemy. After the fight splits up, survivors walk on to their points out of sight and stop there, as StarCraft II
+  units would. With both sides attack-moving to the middle, every time-out goes away.
+- **The 60° cap was wrong.** One ally standing close blocks a whole ±60° cone, so a rear unit could never step
+  sideways round it. StarCraft II units slide round along the tangent.
+- **New rule, D-H7s.** An attack-moving unit blocked by allies may turn up to about 93° from its waypoint; more only
+  if walls or enemies leave nothing within that. The 93° comes from two existing constants: it is the smallest turn
+  that always leaves a way past any single ally.
+- **Probe on development seeds:**
+  - The demo's detour is gone.
+  - Battle 41 is fixed: all six hydras survive.
+  - Harness scenes are no worse.
+  - In the demo's close lane fight, two of your rear pulse bots now wait at the edge of scan range instead of walking
+    away, and the lane fight flips to the enemy (1 unit left).
+- **Call for help reaching attack-movers is deferred.** With it, rear units become pursuers, and a separate pursuit
+  defect (B-294) brings the detour back. It returns together with that fix.
+
+What we do meanwhile, under (a): build D-H7s, ship it only if it passes every bar, and re-time the demo if its lane
+fight flips. If you would rather hold B-292 until call for help and B-294 land together, say so here.
+
 ## Answer
 
