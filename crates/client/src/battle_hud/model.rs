@@ -21,7 +21,8 @@ use std::fmt::Write;
 use bevy::prelude::*;
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
-    AnimState, EntityId, HangarView, PlayerId, PlayerView, QueuedItem, Tick, UnitTypeId,
+    AnimState, EntityId, HangarView, LarvaSpawnerView, PlayerId, PlayerView, QueuedItem, Tick,
+    UnitMorphView, UnitTypeId,
 };
 
 use super::catalog::CommandCatalog;
@@ -73,19 +74,27 @@ pub struct FocusedUnit {
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10): `PlayerView` holds no other
     /// player's hangar.
     pub hangar: Option<HangarView>,
-    /// The morph its queue ends in, for one of the viewer's own structures only (plan
-    /// `2026-12-02-morphs-larva-warpin-power` WP3; Q0177's default (a)): `PlayerView` holds no
-    /// other player's queue.
+    /// The morph it is making, for one of the viewer's own entities only: a structure's morph
+    /// job its queue ends in (plan `2026-12-02-morphs-larva-warpin-power` WP3; Q0177's default
+    /// (a)), or a unit's morph as a cocoon or an egg (WP8). `PlayerView` holds no other
+    /// player's queue or morph.
     pub morph: Option<MorphFocus>,
+    /// Its larva and injects, for one of the viewer's own larva spawners only (plan WP8).
+    pub larva: Option<LarvaSpawnerView>,
 }
 
-/// The morph a focused structure is making: what it becomes and how far it has come.
+/// The morph a focused structure or unit is making: what it becomes and how far it has come.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MorphFocus {
-    /// The archetype the structure becomes.
+    /// The archetype it becomes, or that an egg hatches.
     pub target: UnitTypeId,
-    /// The morph job's share done, from 0.0 to 1.0; 0.0 while a job ahead of it runs.
+    /// The morph's share done, from 0.0 to 1.0; for a structure 0.0 while a job ahead of it
+    /// runs.
     pub progress: f32,
+    /// The units it becomes: 1, or the hatch count of an egg that makes several.
+    pub count: u8,
+    /// Whether it hatches new units at the end (an egg) rather than becoming the target.
+    pub hatches: bool,
 }
 
 /// What the HUD draws, as of the latest refresh.
@@ -115,8 +124,14 @@ pub struct HudModel {
     /// `2026-12-02-morphs-larva-warpin-power` WP3), rewritten only when the target changes;
     /// empty when the focus is not morphing.
     pub morph_line: String,
-    /// The target `morph_line` was written for.
-    shown_morph: Option<UnitTypeId>,
+    /// The target, count and hatching `morph_line` was written for.
+    shown_morph: Option<(UnitTypeId, u8, bool)>,
+    /// Cached larva line of the focused spawner (plan `2026-12-02-morphs-larva-warpin-power`
+    /// WP8): "Larva 2 · inject +3 in 12 s", rewritten only when one of its numbers changes; empty
+    /// when the focus is no spawner of the viewer's.
+    pub larva_line: String,
+    /// The numbers `larva_line` was written for.
+    shown_larva: Option<LarvaLineFacts>,
     generation: Option<SessionGeneration>,
     /// Viewer and tick `view` was written for.
     written: Option<(PlayerId, u32)>,
@@ -179,6 +194,7 @@ impl HudModel {
             buffer!("hud.clock_line", self.clock_line),
             buffer!("hud.hangar_line", self.hangar_line),
             buffer!("hud.morph_line", self.morph_line),
+            buffer!("hud.larva_line", self.larva_line),
             buffer!("hud.view.visibility", view.visibility),
             buffer!("hud.view.queues", view.queues),
             buffer!("hud.view.jobs", view.jobs),
@@ -192,6 +208,10 @@ impl HudModel {
             buffer!("hud.view.order_paths", view.order_paths),
             buffer!("hud.view.creep_generation", view.creep_generation),
             buffer!("hud.view.creep", view.creep),
+            buffer!("hud.view.power_fields", view.power_fields),
+            buffer!("hud.view.larva_spawners", view.larva_spawners),
+            buffer!("hud.view.unit_morphs", view.unit_morphs),
+            buffer!("hud.view.warp_gates", view.warp_gates),
             buffer!("hud.last_selection", self.last_selection),
             buffer!("hud.groups", self.groups),
             buffer!("hud.selected_types", self.selected_types),
@@ -327,35 +347,78 @@ impl HudModel {
                 })
                 .flatten();
             let morph = (!foreign).then(|| morph_of(&self.view, id)).flatten();
+            let larva = (!foreign)
+                .then(|| self.view.larva_spawner(id).copied())
+                .flatten();
             Some(FocusedUnit {
                 unit_type: bubble.unit_type,
                 health: bubble.hp_ratio,
                 shield: (shielded && !foreign).then_some(bubble.shield_ratio),
                 hangar,
                 morph,
+                larva,
             })
         });
         self.rewrite_hangar_line();
         self.rewrite_morph_line();
+        self.rewrite_larva_line();
     }
 
-    /// Rewrites `morph_line` when the focused structure's morph target changed: "Morphing into
-    /// <target>", the target named by the catalog. Progress is drawn as a bar, not written.
+    /// Rewrites `morph_line` when the focused morph's target, count or kind changed: "Morphing
+    /// into <target>", or for an egg "Hatching <product>" ("Hatching 2 × <product>" when it makes
+    /// several), named by the catalog. Progress is drawn as a bar, not written.
     fn rewrite_morph_line(&mut self) {
-        let shown = self
-            .focus
-            .and_then(|focus| focus.morph.map(|morph| morph.target));
+        let shown = self.focus.and_then(|focus| {
+            focus
+                .morph
+                .map(|morph| (morph.target, morph.count, morph.hatches))
+        });
         if shown == self.shown_morph {
             return;
         }
         self.shown_morph = shown;
         self.morph_line.clear();
-        if let Some(target) = shown {
+        let Some((target, count, hatches)) = shown else {
+            return;
+        };
+        let label = self.catalog.label(target);
+        let _ = match (hatches, count) {
+            (false, _) => write!(self.morph_line, "Morphing into {label}"),
+            (true, 0 | 1) => write!(self.morph_line, "Hatching {label}"),
+            (true, _) => write!(self.morph_line, "Hatching {count} × {label}"),
+        };
+    }
+
+    /// Rewrites `larva_line` when the focused spawner's larva or inject numbers changed (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP8): "Larva 2", then " · inject +3 in 12 s" while
+    /// an inject runs, " (+1 queued)" for injects behind it, and " · releasing 2" while released
+    /// larva wait. Seconds are match seconds, rounded up.
+    fn rewrite_larva_line(&mut self) {
+        let shown = self
+            .focus
+            .and_then(|focus| focus.larva)
+            .map(LarvaLineFacts::of);
+        if shown == self.shown_larva {
+            return;
+        }
+        self.shown_larva = shown;
+        self.larva_line.clear();
+        let Some(facts) = shown else {
+            return;
+        };
+        let _ = write!(self.larva_line, "Larva {}", facts.larva);
+        if facts.injects > 0 {
             let _ = write!(
-                self.morph_line,
-                "Morphing into {}",
-                self.catalog.label(target)
+                self.larva_line,
+                " · inject +{} in {} s",
+                facts.inject_larva, facts.inject_seconds
             );
+            if facts.injects > 1 {
+                let _ = write!(self.larva_line, " (+{} queued)", facts.injects - 1);
+            }
+        }
+        if facts.releasing > 0 {
+            let _ = write!(self.larva_line, " · releasing {}", facts.releasing);
         }
     }
 
@@ -398,18 +461,74 @@ impl HudModel {
     }
 }
 
-/// The morph the viewer's structure `id` is making, from its queue in `view`: the last job, when
-/// it is a morph (plan `2026-12-02-morphs-larva-warpin-power` D-6).
+/// The numbers of one larva line, so it is rewritten only when one changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LarvaLineFacts {
+    larva: u8,
+    injects: u8,
+    inject_larva: u8,
+    inject_seconds: u64,
+    releasing: u8,
+}
+
+impl LarvaLineFacts {
+    fn of(spawner: LarvaSpawnerView) -> Self {
+        Self {
+            larva: spawner.larva,
+            injects: spawner.injects,
+            inject_larva: spawner.inject_larva,
+            inject_seconds: seconds_up(spawner.inject_remaining_ticks),
+            releasing: spawner.releasing,
+        }
+    }
+}
+
+/// Whole match seconds of `ticks` simulation ticks, rounded up.
+fn seconds_up(ticks: u32) -> u64 {
+    let millis = SIM_TICK_PERIOD.as_millis() * u128::from(ticks);
+    u64::try_from(millis.div_ceil(1000)).unwrap_or(u64::MAX)
+}
+
+/// The morph the viewer's `id` is making: a structure's morph job, the last job of its queue in
+/// `view` (plan `2026-12-02-morphs-larva-warpin-power` D-6), or a unit's morph as a cocoon or an
+/// egg (D-5, WP8).
 fn morph_of(view: &PlayerView, id: EntityId) -> Option<MorphFocus> {
+    if let Some(morph) = view.unit_morph(id) {
+        return Some(MorphFocus {
+            target: morph.target,
+            progress: unit_morph_progress(morph),
+            count: morph.count,
+            hatches: morph.hatches,
+        });
+    }
     let queue = view.queue_of(id)?;
     let job = view.jobs_of(queue).last()?;
     match job.item {
         QueuedItem::Morph(target) => Some(MorphFocus {
             target,
             progress: super::queue::progress(job),
+            count: 1,
+            hatches: false,
         }),
         QueuedItem::Unit(_) | QueuedItem::Research(_) => None,
     }
+}
+
+/// A unit morph's share done, from 0.0 to 1.0, counted in whole ticks.
+#[must_use]
+pub fn unit_morph_progress(morph: &UnitMorphView) -> f32 {
+    if morph.total_ticks == 0 {
+        return 1.0;
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "tick counts of a morph are far below f32's exact range"
+    )]
+    let (done, total) = (
+        morph.total_ticks.saturating_sub(morph.remaining_ticks) as f32,
+        morph.total_ticks as f32,
+    );
+    (done / total).clamp(0.0, 1.0)
 }
 
 /// Whole seconds of match time at `tick`.
@@ -518,8 +637,102 @@ pub fn refresh_hud_focus(
 
 #[cfg(test)]
 mod tests {
-    use super::HudModel;
-    use sim_types::Supply;
+    use super::{seconds_up, unit_morph_progress, FocusedUnit, HudModel, MorphFocus};
+    use sim_types::{EntityId, LarvaSpawnerView, Supply, UnitMorphView, UnitTypeId};
+
+    fn focused(morph: Option<MorphFocus>, larva: Option<LarvaSpawnerView>) -> FocusedUnit {
+        FocusedUnit {
+            unit_type: UnitTypeId(1),
+            health: 1.0,
+            shield: None,
+            hangar: None,
+            morph,
+            larva,
+        }
+    }
+
+    fn spawner(larva: u8, injects: u8, inject_remaining_ticks: u32) -> LarvaSpawnerView {
+        LarvaSpawnerView {
+            entity: EntityId(4),
+            larva,
+            natural_cap: 3,
+            injects,
+            inject_larva: if injects > 0 { 3 } else { 0 },
+            inject_remaining_ticks,
+            releasing: 0,
+        }
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` WP8: the spawner's line counts its larva and
+    /// times its inject in match seconds, rounded up, and is rewritten only on a change.
+    #[test]
+    fn the_larva_line_counts_larva_and_times_the_inject() {
+        let mut model = HudModel {
+            focus: Some(focused(None, Some(spawner(2, 0, 0)))),
+            ..HudModel::default()
+        };
+        model.rewrite_larva_line();
+        assert_eq!(model.larva_line, "Larva 2");
+        model.larva_line.push_str(" kept");
+        model.rewrite_larva_line();
+        assert_eq!(model.larva_line, "Larva 2 kept", "nothing changed");
+        model.focus = Some(focused(None, Some(spawner(1, 2, 301))));
+        model.rewrite_larva_line();
+        assert_eq!(model.larva_line, "Larva 1 · inject +3 in 13 s (+1 queued)");
+        let mut releasing = spawner(19, 0, 0);
+        releasing.releasing = 2;
+        model.focus = Some(focused(None, Some(releasing)));
+        model.rewrite_larva_line();
+        assert_eq!(model.larva_line, "Larva 19 · releasing 2");
+        model.focus = Some(focused(None, None));
+        model.rewrite_larva_line();
+        assert!(model.larva_line.is_empty(), "no spawner, no line");
+    }
+
+    /// Plan WP8: a cocoon morphs into its target; an egg hatches its product, with the count
+    /// when it makes several.
+    #[test]
+    fn the_morph_line_tells_a_cocoon_from_an_egg() {
+        let mut model = HudModel::default();
+        let morph = |count, hatches| MorphFocus {
+            target: UnitTypeId(1),
+            progress: 0.5,
+            count,
+            hatches,
+        };
+        for (focus, line) in [
+            (morph(1, false), "Morphing into "),
+            (morph(1, true), "Hatching "),
+            (morph(2, true), "Hatching 2 × "),
+        ] {
+            model.focus = Some(focused(Some(focus), None));
+            model.rewrite_morph_line();
+            assert_eq!(model.morph_line, line, "the catalog is empty here");
+        }
+    }
+
+    #[test]
+    fn seconds_round_up_and_progress_counts_whole_ticks() {
+        assert_eq!(seconds_up(0), 0);
+        assert_eq!(seconds_up(25), 1);
+        assert_eq!(seconds_up(26), 2);
+        assert_eq!(seconds_up(715), 29);
+        let morph = UnitMorphView {
+            entity: EntityId(1),
+            target: UnitTypeId(2),
+            remaining_ticks: 300,
+            total_ticks: 400,
+            count: 1,
+            hatches: false,
+        };
+        assert!((unit_morph_progress(&morph) - 0.25).abs() < f32::EPSILON);
+        let done = UnitMorphView {
+            remaining_ticks: 0,
+            total_ticks: 0,
+            ..morph
+        };
+        assert!((unit_morph_progress(&done) - 1.0).abs() < f32::EPSILON);
+    }
 
     /// Plan `2026-12-05-half-unit-supply` D-9: the resource line shows half supply exactly, and
     /// is rewritten only when one of its numbers changes.
