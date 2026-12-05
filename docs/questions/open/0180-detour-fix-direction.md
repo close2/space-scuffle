@@ -130,3 +130,75 @@ D-H7s′ and call for help after it. Default meanwhile: (a), unchanged.
 - So the owner's intuition holds for the backward detour (boxed/rear units should never walk backwards away from the fight, which D-H7s′ addresses), while flanking around a narrow line toward an out-of-range target is expected when a reasonable forward/flank slot exists (B-294 bounds where those chasing slots are chosen so units don't detour far west/away).
 
 **Additional owner note (wall bumping / corner push resistance, 2026-12-05):** Units still bump into walls in the demo video. Consider giving units a soft directional constraint / block ("do not push toward that side") when they know they are pathing around a corner and being pushed laterally would drive them against the wall.
+
+## After the answer (orchestrator, 2026-12-05)
+
+Your answer reached `main` while Amendment 17 was being traced and built, so the two updates below were written
+before we saw it. Our reading of your answer and research note, which we now follow:
+
+- **B-294 is fixed now, and D-H7s′ and call for help come back after it**, as you said.
+- **A unit really hemmed in by firing friends waits or jitters in place; it never turns round to walk behind its
+  army.** With a forward or flank gap open, it routes round the flank. So the step rule `D-H7u` ("a chasing unit never
+  steps away from its enemy") is built, and a pursuer whose every forward and sideways bearing is closed by its firing
+  friends is allowed to wait. Our stall check will count such a wait as boxed, not stalled, only when that closure is
+  shown tick by tick. Any other wait still fails it.
+- **Q0164 (a) stays.** Firing friends are not pressed forward (option (b) is not taken), and backing out of a box
+  (option (c)) is not taken.
+- **Wall bumping:** your note is registered as its own bug and planned separately, as a soft "don't push me towards
+  that wall" side for units rounding a corner.
+- **If the demo's lane fight flips** to the enemy under these rules, we will tell you here before re-timing the video.
+
+If that reading is wrong, say so here. This question stays open until B-294's fix and the returns are settled.
+
+### Update (2026-12-05): why chasing units walk away (B-294), and a decision we need
+
+We traced the chasing units' detour (plan §21, Amendment 17). Three things combine:
+
+- **Who to chase.** A unit chasing an enemy it cannot reach yet switches every tick to whichever enemy is closest. In
+  StarCraft II it keeps the enemy it picked until that enemy dies, disappears, or something comes into its range (the
+  5.0.14 weapons do not re-scan continuously). The fix (`D-H7w`) does not depend on you.
+- **Where to stand.** When the spot in front of it is taken by its own firing line, the unit is sent to the nearest
+  free spot, even if that is round the far end of its own line.
+- **How it steps.** Its steering only looks at that spot, not at the enemy, so it may turn up to about 160° and walk
+  backwards behind its line. P0 #10 in the demo does exactly this.
+
+The obvious rule is "a chasing unit never steps away from its enemy" (`D-H7u`). In a trial it cured the demo: with it
+and the attack-move rule, no unit in the demo walked away, with or without call for help. But it broke 35 to 43 test
+battles. A rear unit boxed in by two firing friends has no way forward. Under the rule it waits; on the test battles
+it stood out of range for 100 to 206 ticks, which our stall check counts as a failure. Letting a boxed unit back out
+fixes the test battles but brings the walking away back into the demo. No steering rule can do both while firing
+friends never move aside, which is your Q0164 answer (a) for queued units.
+
+Your 2026-11-29 rule allows a unit to push a firing friend forward, as long as the friend stays within its own range.
+That removes the box, the way StarCraft II's back rank pushes the front. We would use it only for a unit that is
+chasing out of range and has no other way to go. Your Q0164 queues stay as they are.
+
+#### Options
+
+- **(a) Default until answered.** Keep Q0164 (a). Build only the "keep the chosen enemy" fix. Hold the step rule, the
+  attack-move rule and call for help. The demo stays as it is.
+- **(b) Recommended.** Allow a boxed unit that is chasing out of range to press its firing friends forward, within
+  their range. Then we build the step rule with that, the attack-move rule, and call for help, in that order. Each
+  ships only if it passes every bar.
+- **(c)** Count a step backwards out of a box with no way forward as not walking away, for chasing units only. The
+  trial shows no stalled test battle, but in the demo one unit (#10) still backs about 1.5–1.7 units.
+
+**In every trial with the attack-move rule, the demo's close lane fight went to the enemy** (2 to 5 left). That result
+comes to you, not to us. B-293 (the corner rocking) and B-295 (a stale target name) are not part of this plan.
+
+### Update (2026-12-05, later): the "keep the chosen enemy" fix was tried and taken out
+
+Under the default (a) we built only `D-H7w`: a unit chasing an enemy it cannot reach yet keeps that enemy instead of
+switching to whichever is closest each tick (plan §21.12, evidence §10.21).
+
+- **It failed the test battles' bar, so it was taken out again.** No test battle stalled, but three more battles
+  missed their expected result (7 instead of 4). In one, a hundred zergling analogues lost to six colossi on one seed
+  (on average 20 lings survive instead of 31): the lings kept running round to the colossus they first picked instead
+  of hitting the nearest one. The plan forbids trying variants of it, so the chase switching stays as it is (B-294).
+- **The demo is unchanged** (the code is back to what is on `main`): your side wins the lane fight with 3 left, and the
+  video needs nothing new. With the fix the lane fight went to the enemy (1 left), which no longer applies.
+- **Nothing else was started.** The step rule with the press (option (b)) or the back-out (option (c)) is independent
+  of this fix and can still be built after your answer.
+
+Default meanwhile: (a), unchanged.
+
