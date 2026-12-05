@@ -156,5 +156,21 @@ chasing out of range and has no other way to go. Your Q0164 queues stay as they 
 **In every trial with the attack-move rule, the demo's close lane fight went to the enemy** (2 to 5 left). That result
 comes to you, not to us. B-293 (the corner rocking) and B-295 (a stale target name) are not part of this plan.
 
+## Update (2026-12-05, later): the "keep the chosen enemy" fix was tried and taken out
+
+Under the default (a) we built only `D-H7w`: a unit chasing an enemy it cannot reach yet keeps that enemy instead of
+switching to whichever is closest each tick (plan §21.12, evidence §10.21).
+
+- **It failed the test battles' bar, so it was taken out again.** No test battle stalled, but three more battles
+  missed their expected result (7 instead of 4). In one, a hundred zergling analogues lost to six colossi on one seed
+  (on average 20 lings survive instead of 31): the lings kept running round to the colossus they first picked instead
+  of hitting the nearest one. The plan forbids trying variants of it, so the chase switching stays as it is (B-294).
+- **The demo is unchanged** (the code is back to what is on `main`): your side wins the lane fight with 3 left, and the
+  video needs nothing new. With the fix the lane fight went to the enemy (1 left), which no longer applies.
+- **Nothing else was started.** The step rule with the press (option (b)) or the back-out (option (c)) is independent
+  of this fix and can still be built after your answer.
+
+Default meanwhile: (a), unchanged.
+
 ## Answer
 
