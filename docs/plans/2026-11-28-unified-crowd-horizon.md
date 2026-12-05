@@ -4113,3 +4113,319 @@ S-H30 fired on §19.9 item 3 first.
   battle 41 that exposes B-296 past the classifier's 100 ticks, and the showcase's lane fight flips. B-296 (a boxed
   front pursuer standing just out of reach) is a pursuit defect of the family of B-294; a successor rule would need it
   fixed, or an orchestrator ruling on whether a pre-existing stall that `D-H7s` only lengthens counts against it.
+
+## 20. Amendment 16 (planning agent, 2026-12-05) — B-296: the Frontier Reads a Cliff-Top Target's Ring as Empty; Rule `D-H7t`, Ring Shadows Measured From the Slot a Body Occupies, Then `D-H7s′` (`WP34`–`WP37`)
+
+- **Author:** a planning agent for the orchestrator, under open question Q0180's default (a) and Amendment 15's handback
+  (S-H30: "a variant needs a new traced mechanism in an orchestrator amendment"; §19.12, last item). Charter §6, full
+  plan: the change moves battle outcomes and the rule it unblocks moves goldens and the showcase. **Branch:** a package
+  branch from `main` once `hz-a15` (Amendment 15's records, F31) is merged; Horizon is `main`'s movement, `Solver` stays
+  selectable and its movement byte-identical (S-H7 as amended).
+- **Inputs:** §19 and its as-built record §19.12, evidence §10.19, B-296's row in `DESIGN.md` §4; `D-H7s` as built
+  (`a4295b7d`, reverted by `54f511b4`, still in git).
+- **Evidence** (scratch, never committed): `~/scratch/hz-a16/`: `logs/PREREG.md` (the probe of §20.4, written before
+  any arm was measured), `dbg.patch` (the trace instrumentation: frontier decision, ring free arcs, horizon intervals,
+  free arcs, chosen bearing, chase and step of the units named in `HZDBG`), `B.patch` (the candidate rule as probed),
+  `tr/` (battle 41 traces: `M-s<seed>.dbg`, `B-s<seed>.dbg` and per-unit CSVs for arms M, B, MS, SB),
+  `o2/<arm>/` (stall classifier, matrix, clashes, harness, showcase probe), `bin/`, `scripts/measure.sh`. Amendment 15's
+  tools are reused from `~/scratch/hz-a15/` (`stall_probe.rs`, `stallsum.py`, `o2/M`, `o2/MS`). Every trace is on
+  development seeds: the 24 matrix seeds on the F31 fixture, clashes 1–4 and 7, the showcase's own seed, harness
+  development 1–1,000. No held-out set was played, traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+  Amendment 6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played.
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules (2026-11-24, 2026-11-29); Q0164's answer
+  (a) (queued ranged units wait rather than nudge a settled friend within its band); the forbidden sets; B-275's
+  reservation of HZ-C2 (§17.9); §18.3's reading of the 5.0.14 data; F31.
+
+### 20.1 The trace: why #4 neither steps round nor is let through
+
+**Scene** (battle 41, seed 4, tree `980e7321` with `dbg.patch`; seeds 7, 16 and 20 the same unless stated). The Void Ray
+analogue (#7, air, radius 1.0) holds at (50.04, 43.99) **above the plateau** (level 1 for x ≥ 47, no ramp). The front
+Hydralisk analogues engage at the edge of their reach (5 + 0.625 + 1.0 = 6.625; engagement ring `r_eng` = 6.625 − 0.02 =
+6.605): #2 at (43.45, 44.03) from tick 33, 6.59 from the target, and #6 at (43.90, 46.38) from tick 37, 6.57. Front
+analogue #4 acquires #7 at tick 31 and pursues. From tick 38 it stands at (43.32, 45.27), 6.84 from #7, touching both
+partners (1.241 to #2, 1.250 to #6; radius sum 1.25). The two partners are 2.39 apart; #4's disc needs 2.5. Its largest
+displacement from that point over ticks 38–129 is 0.030; the fight ends at tick 129 with #4 never in reach (91 of its
+ticks `blocked` in the trace's classes; seeds 7, 16, 20: 87, 90, 89).
+
+**Tick by tick, three layers.**
+
+| Layer | What it does for #4 (ticks 38–129) | Code |
+|---|---|---|
+| Frontier | Evaluates #7's ring and finds it **wholly free**: `open_units` 65,536, free arc 0°–360° on every tick (seed 7: one terrain arc only, 240.4°–247.6°). So the pursuer's own bearing point is open and it is aimed `Straight` at it: ring point (43.554, 45.222), bearing 169.2° from #7, 0.23 ahead of #4 and **between #2 and #6**. Seed 4: `Straight` on 95 of 95 pursuit ticks (seed 16: 94/94, seed 20: 96/96; seed 7: 83 `Straight`, 13 `Gap` whose aim point is the same bearing point) | `frontier.rs` `evaluate_target_frontier`, `push_cached_ring_body` |
+| Steering | Goal: #7's centre (`Straight` leaves `pursuit.gap` empty), desired bearing −10.8°. #2 and #6 are anchored, attacking, of equal push priority: `is_unpushable_by_obstacle` is true, so each casts a hard body shadow, half 90° (touching), centres −84.1° and +62.7°. The free arc left is 152.7°–185.9°, behind #4; both its edges lie about 163° off the desired bearing (about 166° with the clearance margin), beyond `HORIZON_MAX_TURN` (~160°). No admissible bearing: tick 38 a zero step (a previous heading is active), then from tick 39 the boxed throttle, 0.0223 per tick straight into the gap | `horizon.rs` `cast_unpushable_body_shadow`, `horizon_step`'s fallback |
+| Contact | #2 and #6 are engaged ranged attackers without a `nudge` (D-δ is melee only); against a non-engaged friend `horizon_pair_action` gives them a 0 share. #4 takes the whole separation back each tick | `solver/horizon_pass.rs` |
+| Stall rule | `friend_unyielding_ahead` is true (D-H7g: a chase behind a friend that will not yield is queued, not stalled), so `check_pursuit_progress` never counts a stalled tick, the chase is never given up or re-planned, and the frontier's verdict is re-read unchanged every tick | `locomotion.rs` `chase` |
+
+**Why #4 is not let through.** The owner's rule *permits* allies to nudge an attacking unit within its weapon band; it
+does not require it, and Q0164 (a) keeps Horizon's queued ranged units waiting behind a settled, in-band friend rather
+than nudging it (a recorded minor deviation). Horizon implements that consistently: the steering shadow is hard and the
+contact share is 0. Nothing here is a defect, and this amendment does not change it.
+
+**Why #4 does not step round: the frontier tells it the slot ahead is free.** `push_cached_ring_body` (and its uncached
+twin `push_body_ring_shadow`) keeps a body's ring shadow only when the pursuer is not a ground unit or
+
+    on_connected_ground(map, spec.pred, body.pos)
+
+holds, that is, when the body stands on ground connected to the **target's centre** (for a structure's foundation, to
+the pursuer). #7's centre lies over the plateau; no low-ground body is connected to it, so every body shadow on its ring,
+ally and enemy alike, is dropped, and the frontier sees an empty ring. Had it seen #2's and #6's shadows (each about
+±11° on the ring, overlapping, closing 147.7°–190.7°), #4's bearing 169.2° would be blocked and the frontier would aim it
+`Gap` at the nearest open slot past either partner; and the tangent off a touching partner (90°) lies well within
+`HORIZON_MAX_TURN` of that aim, so steering could follow it. The probe confirms both halves (§20.4: under the rule,
+`Gap` on 88–92 of #4's pursuit ticks, no tick without an admissible bearing).
+
+**The predicate disagrees with the ring's own terrain test.** The ring's terrain arcs (`RingTerrain::fits`) require
+ground connectivity to the target's centre **only for a melee pursuer of a ground target**, the one case where the ring
+point must be on the target's ground; a ranged pursuer may stand at any ring point its disc fits. The body filter applies
+the melee premise to every ground pursuer. Its purpose, stated in D-5 item 2 (the cliff-separation invariant: "units across a
+cliff edge … never shadow or push each other"), is about two bodies that could touch; the pair that matters on the ring
+is the body and the pursuer standing at the slot the body occupies, not the body and the target.
+
+**Which rings are affected.** Every ring whose centre is not ground-connected to the ground where the bodies round it
+stand: an air unit over high ground, over a chasm or over any cell no ground path reaches; a ground unit on high ground
+attacked by ranged units from below. For a target on the pursuers' own ground every body near a connected slot is
+connected to the centre as well, so nothing changes there (on the matrix the probe moves battle 41 only; in the
+harness `enemy-press` alone; the showcase from tick 299, §20.4).
+
+**Why only on four seeds, and why longer under `D-H7s`.** On M the front three stop 6.57–6.59 from #7, at the very edge
+of the 6.625 reach. Whether #4 lands inside its reach before #2 and #6 close the gap depends on its jitter: on seeds 4,
+7, 16 and 20 it arrives 0.19 short; on the other 20 seeds it is in reach (seed 8: three pursuit ticks). Under `D-H7s` the
+rear analogues wait behind the line rather than walking round, the Void Ray analogue dies later (ends 138–149 against
+128–129), and #4's same standing crosses the classifier's 100 ticks.
+
+**StarCraft II.** There is no engagement ring in StarCraft II. A unit ordered to attack, or acquiring a target, moves
+until the target is in range; its path is planned on terrain and structures, and local avoidance slides it round units
+that will not move (§19.2). A unit with two firing friends shoulder to shoulder across its straight line therefore
+slides along one of them to an opening; it does not press into a gap narrower than its body for seconds. The 5.0.14
+data has no field for this (push priority, `PushPriority` on `CUnit`, orders who moves whom, which Horizon already
+models); the behaviour is observed play and is marked so (charter §8).
+
+**Classification.** (ii), a defect: the frontier's ring model contradicts the steering and contact layers it feeds
+(the ring reads the slot free; the steering and contact rules, by the owner's rule as Q0164 applies it, keep it shut).
+Not a set-up artefact: the plateau and the Void Ray analogue's position are what the battle tests.
+
+### 20.2 Candidates weighed
+
+1. **Measure ring occupancy from the slot each body occupies (`D-H7t`).** Removes the contradiction at its source,
+   for every ring of the affected kind, with no constant. **Taken.**
+2. **Use the owner's in-band nudge** (the queued pursuer presses #2 and #6 apart along their rings, within their
+   bands). The geometry allows it (each partner has 0.035 of band left, about 0.68 of tangential room), but Q0164 (a)
+   chose waiting over nudging for queued ranged units, for reasons that hold here (overlap and zig-zag in dense ranged
+   columns). **Not taken; not reopened.** Should `D-H7t` fail, this is the owner's call (§20.10), not a variant.
+3. **Count a boxed chase as stalled**, so the stall rule gives the target up. It hides the defect (the frontier keeps
+   the slot free), drops a target StarCraft II would keep, and undoes D-H7g's reason. **Not taken.**
+4. **A turn or progress rule in the pursuit's steering.** §19.3 showed the pursuit must not be capped; and the steering
+   is not at fault: given a `Gap` aim it already slides round. **Not taken.**
+5. **A special case for air targets.** Narrower than the defect (ground targets on high ground share it) and a test-set
+   fit in spirit. **Not taken.**
+
+### 20.3 Rule `D-H7t` (required): a body's ring shadow is kept when it stands on ground connected to the ring slot nearest it
+
+In `frontier.rs`, for a ground pursuer, a body (ally or enemy) within the ring's radial band casts its ring shadow when
+
+    on_connected_ground(map, slot_point(spec.pred, spec.r_eng, angle_from(spec.pred, body.pos)), body.pos)
+
+instead of `on_connected_ground(map, spec.pred, body.pos)` (target's centre) or, for a foundation's ring,
+`on_connected_ground(map, query.position, body.pos)` (the pursuer). One private helper, `occupies_ring_ground(map, spec,
+body)`, is called at the four sites (enemy and ally branches of `push_cached_ring_body` and of `push_body_ring_shadow`);
+the uncached path's `ref_pt` binding goes for the body filter (the terrain test keeps its own `ref_pt`). Air pursuers,
+the terrain arcs (`RingTerrain`), `D-H7f`, `D-H7h`'s pocket tags, the radial band, the shadow geometry and every other
+filter are unchanged.
+
+- **Why it is right in general.** A ring shadow says "a pursuer cannot stand at these ring points, because a body is
+  there". Whether that is true depends on the body and those points: if the body stands on ground connected to the
+  slot it overlaps, a pursuer arriving at that slot would touch it, whatever level the target's centre is on; if a cliff
+  separates them (a body on high ground above a low-ground slot), the pursuer at the slot and the body never touch, and
+  the shadow stays out, which is the cliff-separation invariant the old predicate approximated. The ring slot nearest the
+  body is the centre of its shadow, so one point decides the whole interval. For a target on the pursuers' ground the
+  two predicates agree, which is why the probe moves so little (§20.4).
+- **Foundations.** The pursuer-position reference made the same approximation from the other side (bodies the pursuer
+  can reach); the slot is again the right reference: a body standing at a structure's ring slot occupies it whether or
+  not this pursuer could walk to the body. In the probe only `enemy-press` moves among the harness
+  families (§20.4); `WP35` traces whether its moved scenes are foundation rings or cliff rings.
+- **Constants.** None added, none changed.
+- **Mechanics.** Integer only; `slot_point` and `angle_from` are the ring's own primitives; no allocation. The ring
+  cache key is unchanged: the predicate depends only on the target spec and the body, both already in the key.
+  `PermDiff == 0` holds (tick-start snapshot only). `Solver` is untouched (the frontier is Horizon's).
+- **What it does not do.** It does not get #4 into reach on every seed. Under the rule #4 is aimed round the line's
+  north end and walks there, but the rear analogues reach the north slots first, the slot it is aimed at recedes to the
+  cliff corner, and on seeds 4, 7 and 16 it is still walking when the fight ends (under B it engages at tick 123 on
+  seed 20; under SB on none of the four).
+  The south side of #2 stays open meanwhile. That is the pursuit's slot choice among moving competitors, B-294's
+  family (§19.7), and is recorded there (`WP37`), not fixed here; the classifier does not flag it (the unit moves).
+  The same exposure shows on the showcase: rings that now read occupied send more pursuers to slots past a line's
+  end (§20.4, SB's #10). `D-H7t` makes the frontier's picture true; what the pursuit does with a true picture of a
+  crowded ring is B-294.
+
+### 20.4 Feasibility probe (information; pre-registered in `logs/PREREG.md`; one run per arm, nothing iterated)
+
+Arms on `980e7321` (`main`'s crates with the F31 fixture): **M**; **B** = M + `D-H7t` (`B.patch`); **MS** = M + `D-H7s`
+(`a4295b7d`, Amendment 15's tools); **SB** = M + `D-H7s` + `D-H7t`. `D-H7s` here is as built, with 16,906 (§20.7).
+
+| Measure | M | B | MS | SB |
+|---|---|---|---|---|
+| Matrix: flagged runs (`T`/`R`) | 0 | **0** | 4 (battle 41 s4, s7, s16, s20: `R#4` 101–112 ticks) | **0** |
+| Matrix: verdicts other than decisive | 144 `stall`, 26 `clock`, 19 `set-up` (as §10.19's M) | identical to M | battle 35 moves between set-up and stall (§10.19, its clock by design) | identical to MS |
+| Matrix: expectation misses (24 seeds) | 4 | 4 | 6 | 6 |
+| Matrix: battles whose rows move | — | battle 41 only (14 seeds) | (§19.12) | against MS: battle 41 only (16 seeds) |
+| Battle 41, seeds 4 / 7 / 16 / 20: end tick | 129 / 129 / 128 / 129 | 129 / 129 / 128 / 128 | 149 / 142 / 147 / 138 | **129 / 129 / 128 / 129** |
+| Battle 41, #4 on those seeds: `blocked` ticks; walk; first tick in reach | 87–91; 4.5–4.7; none | 3–4; 11.8–12.4; s20 at 123, else none | 95–107; 4.7–5.0; none | 1–2; 12.7–12.9; none |
+| Battle 41: survivors | 6 on every seed | 6 on every seed | 6 on every seed | 6 on every seed |
+| Clashes 1–4 and 7 | 10 clock ends, no flag | identical verdicts | — | identical to MS |
+| Harness dev 1–1,000 (13 families + mirror) | — | 13 byte-identical; `enemy-press` moves 78 scenes: done 251 → 254, deadlocked 32,842 → 32,893, give-ups 3,105 → 3,079, `fo_move_max` 39.30 → 38.92, M1 sum 3,956 → 3,515 | (§19.12) | against MS: 13 byte-identical; `enemy-press` moves 78 (deadlocked 32,828 → 32,859, give-ups 3,090 → 3,059, M1 4,004 → 3,577); `mirror` as MS |
+| Showcase (§18.6 item 1): run; units over their diameter | none; #4 1.00, #11 1.19, #23 1.00 | **#6, 18 ticks, 1.39 away (targetless attack-mover)**; #4 1.23, #6 2.77, #10 2.00, #23 1.01 | none; none | none; **#10 2.06** (a pursuer walking to a ring slot, ticks 372–390) |
+| Showcase lane fight | 296–601, P0 (5 left) | 296–681, P0 (3 left) | 296–761, P1 (1 left) | 296–660, **P1 (3 left)** |
+
+**Reading.** `D-H7t` does what §20.1 predicts and nothing else on the matrix, the clashes and twelve harness families:
+battle 41's boxed stand is gone with and without `D-H7s`, and with `D-H7s` no matrix run is flagged and the four slow
+seeds end as on M. Two costs show, both through mechanisms already registered:
+
+- **The showcase, through B-294.** The showcase contains rings `D-H7t` changes (its first difference is P1 pursuer
+  #18's step at tick 299, chasing rhino #12; `WP35` names the ring). With rings that now read occupied, pursuers are sent to slots
+  past a line's end more often, which is B-294's slot detour: under SB, P0 #10 pursues #18 from a slot west of its line
+  and walks 1.5 west (ticks 372–390), 2.06 away in all. Under B alone the divergence also lets B-292's own walk-away
+  appear (#6, targetless, a run of 18 ticks), which `D-H7t` does not steer and `D-H7s` removes. The lane fight still
+  flips to P1 under SB, as under MS.
+- **`enemy-press`, mixed:** fewer give-ups and reversals, a few more deadlocked unit-ticks; judged in `WP35` against
+  M's intervals (§16.8), not here.
+
+The probe therefore predicts that `D-H7t` meets its own bars except the showcase, and that `D-H7s′` on top of it fails
+§19.9 item 1 by one pursuer's slot detour (B-294). §20.6 and §20.8 are written so that this outcome is decided by the
+registered rules, not by reading the probe.
+
+### 20.5 Tests (red first where marked)
+
+`crates/sim_core/src/movement/frontier.rs` test module (scenes built directly on a small map with a plateau, as the
+module's other tests build theirs; no matrix battle is loaded):
+1. `a_ring_over_high_ground_keeps_the_shadows_of_bodies_at_its_foot` (**red** on M): an air target hovering over a
+   plateau (level 1, no ramp) 3 from its edge; two allied ranged attackers engaged on the low ground at the edge of their
+   band, 2.39 apart; a ground pursuer behind the gap between them, its bearing point on the ring between their discs.
+   The offered free arcs do not contain the pursuer's bearing, and `frontier_aim` is not `Straight` at it (on M: the
+   ring reads 0°–360° and the aim is `Straight`).
+2. `a_ground_target_on_high_ground_keeps_the_shadows_of_ranged_attackers_below` (**red** on M): the same with a ground
+   target standing on the plateau; the same assertions.
+3. `a_body_across_a_cliff_from_its_nearest_ring_slot_casts_no_ring_shadow` (green before and after): a low-ground
+   target, an ally standing on a plateau above the ring, the ring slot nearest it on the low ground; no shadow (the
+   cliff-separation invariant is kept).
+4. `a_body_at_a_high_ground_slot_of_a_low_ground_target_shadows_that_slot` (**red** on M): a ranged ring of a low-ground
+   target reaching up onto an adjacent plateau; an ally standing on the plateau at the ring; its shadow is kept, since
+   a pursuer at that slot would touch it.
+5. `frontier_ring_cache_is_bit_identical_to_uncached_evaluation` gains test 1's scene and a foundation ring with a
+   cliff (green before and after).
+
+`crates/sim_core/tests/horizon_cliff_ring_tests.rs` (new; integration through `SimWorld`; archetypes chosen from the
+shipped catalog by capability, as `sim_fixtures` scenes do: a ranged ground unit with an anti-air weapon and an air
+unit; no slug in the test):
+6. `a_ranged_pursuer_boxed_below_a_cliff_top_target_does_not_stand` (**red** on M): test 1's scene in a world, the
+   target holding position with enough health to outlive the window, the two partners on attack orders, the pursuer on
+   an attack order; over 150 ticks the pursuer never spends 100 contiguous ticks with its target out of reach and
+   within 0.1 of one point (the registered classifier's `R` rule, §19.9), and it is never aimed `Straight` at a point
+   inside a partner's disc plus its own radius.
+7. `the_slot_and_centre_predicates_agree_on_a_target_on_its_pursuers_ground` (green before and after): in test 6's
+   scene with the target moved onto the low ground, for every body in the ring's radial band `occupies_ring_ground`
+   equals `on_connected_ground(map, spec.pred, body.pos)` on each of 50 ticks (the two predicates agree wherever the
+   target's centre is connected, which is why `D-H7t` moves nothing else).
+
+No test asserts a figure of battle 41, of the showcase or of any harness seed.
+
+### 20.6 Arms and acceptance for `D-H7t` (registered now, before any build; development seeds and XD only)
+
+**Arms.** **M**: `main` at the branch base. **M+T**: `D-H7t`. For information: **S** (`Solver`). "Not worse" is
+§16.8's. The stall classifier is §19.9's, unchanged (scratch `stall_probe.rs`, `stallsum.py`).
+
+1. **Matrix** (1,464 runs, the 24 development seeds, F31) and **clashes 1–4 and 7**: no run of M+T shows a stall
+   (`T` or `R` flag); no stall end where M resolves; expectation misses not above M's, except a restatement under
+   §19.9 item 3's terms (no flag, the claim's winner unchanged, restated in `matchup_matrix.ron` with its trace); every
+   moved battle attributed to `D-H7t` by a trace naming a ring whose centre is not ground-connected to the bodies it
+   dropped on M. **Battle 41**: all six survive on every seed; no `R` flag; for seeds 4, 7, 16 and 20 report #4's
+   longest standing run, its first tick in reach (or none) and its walk.
+2. **Harness**, development 1–1,000, all 13 families and the mirror, `--permute 7`; **XD** 7,000,001–7,010,000, all 13
+   families: §19.9 item 2's measures and bars; H-3 0 of 14,000; every moved scene listed with its family.
+3. **Showcase** (§18.6 item 1's tools), **reported and attributed, not a bar for `D-H7t`:** runs, units over their
+   diameter, first differing tick and the unit and ring that cause it, the lane fight's end and winner. Each new
+   run or over-the-bar unit is traced to its mechanism: a targetless attack-mover's walk (B-292, which `D-H7t` does not
+   steer), a pursuer's slot or target choice (B-294), or a step `D-H7t` produced otherwise. **Only the last is a
+   failure of `D-H7t`** (S-H34). Why the showcase is not a bar here: §18.6 item 1 is B-292's bar, the showcase is
+   chaotic downstream of any change to a ring it contains (§20.4), and `D-H7t` fixes a different defect; B-292's bar
+   is applied, unchanged and absolute, to `D-H7s′` (§20.7).
+4. **Speed:** C-0 callgrind, every row ≥ 54 projected ticks/s; release bench ≥ 25 ticks/s (S-H32).
+5. **Determinism and `Solver`:** goldens on the four builds (re-recorded once if they move, each first differing
+   checkpoint traced to `D-H7t`); CS = S byte for byte.
+6. Clippy, C3, C8, C10–C14 green.
+
+### 20.7 `D-H7s′`: the return of the forward half-plane (conditional on `D-H7t` kept)
+
+`D-H7s` returns as §19.4 wrote it (scope, attribution, fallback, mechanics of `a4295b7d`, `HORIZON_FIRING_LINE_MAX_TURN`
+removed), with one correction, decided here:
+
+    HORIZON_HALF_PLANE_TURN = HORIZON_BODY_MAX_HALF + 1 + HORIZON_CLEARANCE_MARGIN = 16_384 + 1 + 522 = 16_907 (≈ 92.87°)
+
+- **The off-by-one (§19.12, recorded deviations).** `ArcInterval` blocks its ends (`blocks`: `diff <= half`), and
+  `FreeArcList::subtract_intervals` turns `centre ± half` into the closed segment `[lo, hi]`, so the first free angle
+  beside a shadow lies **one** binary unit past its edge, and `closest_angle_with_margin` offers it `margin` units further
+  on. A single touching ally centred exactly on the bearing therefore leaves its nearest admissible bearing at
+  16,384 + 1 + 522 = 16,907, one unit beyond the reverted 16,906, and §19.4's stated property ("any one ally, however
+  close, leaves its tangent free") failed for that one offset, which is the commonest one: a rear unit straight behind
+  its front partner in a column.
+- **Decision: 16,907.** The `+ 1` is not a tuning: it is the inclusive edge of the interval convention, named in the
+  constant's doc beside the two existing addends. The alternative (keep 16,906 and restate the property "for every
+  offset but zero") keeps a rule whose own derivation it fails in the case it was written for. The difference is one
+  binary unit (0.0055°); no probe is re-run for it (the probe's SB used 16,906; S-H35 measures the built constant).
+- **Test.** §19.8 test 3 gains a twin, `a_rear_attack_mover_touching_a_partner_exactly_on_its_bearing_slides_round_it`
+  (**red** with 16,906, green with 16,907): the partner centred on the bearing at distance 1.24 (radius sum 1.25); the
+  step is non-zero and turns at most `HORIZON_HALF_PLANE_TURN`. `tuning.rs` gains a unit test that a shadow of half
+  `HORIZON_BODY_MAX_HALF` centred on the desired bearing leaves `closest_angle_with_margin` an answer within
+  `HORIZON_HALF_PLANE_TURN` and none within one unit less.
+- **Acceptance.** §19.9 items 1–8 unchanged, with **M+T** (the branch with `D-H7t` kept) as the base in place of M, and
+  **M+T+S′** as the arm. §19.8's tests 1–7 return with it. Battle 41: all six survive on every seed and no `R` or `T`
+  flag (S-H30's bar, now measured with B-296's cause removed).
+- **The showcase's lane fight (S-H31 unchanged).** The probe of §19.6 flipped the close lane fight to P1 (one
+  survivor) under `D-H7s`; §20.4 reports SB's. If the take's scenes no longer show what their captions say, or the
+  owner's B-292 report is judged not cured, the take and figures go to the orchestrator as an owner question (Q0180),
+  not decided by the implementer; nothing is tuned to restore the earlier winner (charter §8).
+
+### 20.8 Stop rules (fixed in advance)
+
+- **S-H33.** If `WP34` finds the premise false (on M, tests 1, 2, 4 or 6 are not red; or battle 41's #4 is not aimed
+  `Straight` at a bearing point inside the gap on seeds 4, 7, 16 and 20 with the ring read free), the implementer stops
+  and reports; no other reference point is tried.
+- **S-H34.** If M+T shows a stall in any matrix run or clash, adds a stall end where M resolves, worsens a §20.6 item 2
+  family, or shows a showcase detour traced to a step `D-H7t` itself produced (§20.6 item 3), `D-H7t` is reverted,
+  B-296 stays open, and `WP36` does not start. No variant is fitted: in particular no other reference point (the pursuer, the target's footprint edge, a radius) is tried without a new
+  traced mechanism in an orchestrator amendment.
+- **S-H35.** `D-H7s′` is measured on M+T. If M+T+S′ fails §19.9 item 1 (a run, or any armed unit's away-projection
+  over its diameter) or meets S-H30's condition (a stall in any matrix run or clash, a §19.9 item 2 family worse, item
+  4 broken), `D-H7s′` is reverted and B-292 stays open; `D-H7t` stays. No limit is tuned or widened past
+  `HORIZON_HALF_PLANE_TURN`. If item 1 fails by a pursuer's slot or target choice (B-294, as the probe predicts for
+  #10), the handback says so with the trace: the next amendment is B-294's, and `D-H7s′` returns after it, unchanged.
+- **S-H36.** As S-H31: the showcase's lane fight and the owner's B-292 report go to the owner, not the implementer.
+- S-H32 (speed), S-H7 (as amended) and S-H16 apply unchanged.
+
+### 20.9 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP34` | Scratch baselines at the branch base (tools of `~/scratch/hz-a16/` and `~/scratch/hz-a15/`, never committed): M on §20.6 items 1–3; battle 41's trace of §20.1 reproduced with `dbg.patch`; tests 1–7 written, the red ones red on M; S-H33 | S | this amendment and `hz-a15` on `main` | baselines in evidence; S-H33 not fired |
+| `WP35` | `D-H7t` (§20.3): `occupies_ring_ground` at the four sites, the uncached `ref_pt` removed from the body filter, rustdoc on both functions naming the rule and the invariant; tests 1–7; arm M+T on §20.6 items 1–6; keep or revert (S-H34, S-H32) | S | `WP34` | per-arm table recorded; commit kept or reverted |
+| `WP36` | Only if `WP35` is kept: `D-H7s′` (§20.7): `a4295b7d` re-applied with `HORIZON_HALF_PLANE_TURN` = 16,907 and its doc, §19.8's tests 1–7 and §20.7's two tests; **first** §19.9 item 1 (the showcase probe, minutes) on M+T+S′, and only if it passes, items 2–5; keep or revert (S-H35, S-H32) | M | `WP35` kept | per-arm table recorded; commit kept or reverted |
+| `WP37` | Goldens and pins once, after the last kept rule (§19.9 item 6); storyboard take on radv and re-time under a short note if the lane fight moved (§19.9 item 7, S-H36); `DESIGN.md`: **B-296** fixed (or open with figures), **B-292** fixed (or open with figures), **B-294** restated with §20.3's receding-slot figures; evidence §10.20; Q0180 updated; a verifier's package gate green | S | `WP35` (and `WP36` if run) | records on the branch, package gate green |
+
+Evidence §10.20 records: trees and commits; that no held-out set was played, traced, replayed or read; §20.1's trace
+and §20.4's probe as information; M, M+T (and M+T+S′) on every item; the classifier's verdict on every both-alive end
+and every flagged run; each restated expectation with its trace; C-0, bench and the goldens' first differing
+checkpoints; the storyboard's scene ticks.
+
+### 20.10 For the owner (Q0180, an update, not a new question)
+
+This amendment follows Q0180's default (a). It needs no new decision to proceed: B-296 is a defect of the frontier's
+ring model, and its fix uses no new freedom. Three points are put to the owner as information with defaults:
+
+- The boxed unit could also be let through by the in-band nudge the owner's 2026-11-29 rule permits (Q0164 (b)). The
+  default keeps Q0164 (a); it is raised only if `D-H7t` fails (S-H34).
+- Under `D-H7t` the boxed unit walks round its line to a free slot rather than standing; in battle 41 the slots on its
+  chosen side fill first, and it can spend the rest of a short fight walking (B-294's slot choice). The default records
+  it under B-294 and fixes it with B-294's amendment.
+- The probe predicts that `D-H7s′` will still not ship after `D-H7t`: on the showcase one pursuer (P0 #10) walks 2.06
+  to a slot past its line's end (B-294), over B-292's bar, and the lane fight still flips to P1 (3 left). If `WP36`
+  confirms it, B-292's fix needs B-294's first; the default is then to plan B-294 next (one amendment), with `D-H7s′`
+  and the call for help (`D-H7r′`, §19.7) returning after it.
