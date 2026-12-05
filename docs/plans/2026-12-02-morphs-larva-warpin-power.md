@@ -1035,7 +1035,9 @@ Swarm is not playable in the client (Q-C), so no media was made, requested or fa
   ability with `MorphUnit Egg`; authoring the products once as the larva's morphs (with `hatch_range`) gives the
   egg WP1's admission, countdown, supply ledger and Amendment 1's cancel (`refund_percent` 100, `cancel_kills`) with
   no second machinery, and a larva takes `Morph` directly as D-9 asks. D-8's `count` is not authored: under Q0178
-  (a) every egg makes one unit; Q0178 (b) or (c) would add it with the supply rule they choose.
+  (a) every egg makes one unit; Q0178 (b) or (c) would add it with the supply rule they choose. Superseded by plan
+  [`2026-12-05-half-unit-supply`](2026-12-05-half-unit-supply.md) D-5 (Q0178 (b)): `MorphSpec::count` is authored, 2 on
+  the Zergling egg.
 - **AB7-2 Requirements are the morph's** (5.0.14 puts them on `LarvaTrain`'s buttons), as WP2 and WP4 did for
   morph targets; the unit rows' own `requires_structures` stay empty. The Greater Spire meets the Spire's through
   WP4's tech aliases.

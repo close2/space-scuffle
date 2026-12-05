@@ -33,3 +33,5 @@ at :9315, rounded up as our Zergling's), and trains in 786 ticks: the Zergling's
 (`liberty` AbilData:2485) plus `MorphToBaneling`'s 20 (`voidmulti` AbilData:1720), 44 x 25 / 1.4 = 785.7. Tested by
 `b86_the_baneling_carries_its_whole_cost_supply_and_time` (`catalog_reference_values_tests.rs`); B-86 in `DESIGN.md`
 lists it among the analogues that carry their totals. No measured world trains a Baneling, so no outcome moves.
+
+Superseded for the Baneling by [Q0178](../open/0178-zergling-pair-and-half-supply.md) (b): the Baneling analogue is a 25/25, 0-supply morph of one Zergling analogue (plan [`2026-12-05-half-unit-supply`](../../plans/2026-12-05-half-unit-supply.md) WP3).

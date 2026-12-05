@@ -374,3 +374,136 @@ detail defaults the agent records (charter §8).
 
 `DESIGN.md`: B-86 fixed (WP4), B-64 note (Baneling slots stay 1, now from a 0.5 supply), the Production row. The
 morphs plan's AB7-1 ("D-8's `count` is not authored") is superseded by D-5; WP4 adds a one-line pointer there.
+
+---
+
+## As built: WP1 (branch `half-supply`, 2026-12-05)
+
+Commits `58bfea55` (proof tree P) and `1816a134` (switch R), on `morphs-wp7` `11a46576` (`main` `83d540bc` has only
+documents since WP7's base `6081c7e1`).
+
+### What was built
+
+- **`sim_types::supply`**: `Supply` (half units in a private `u32`; `ZERO`, `HALF`, `ONE`, `MAX`; `whole`
+  (saturating), `checked_whole`, `from_halves`, `halves`, `is_zero`, `is_whole`, `ceil_whole`, `checked_add`,
+  `checked_sub`, `checked_mul`, `saturating_sub`; no `Add` or `Sub`); `Display` `12` / `12.5` without allocating, and
+  `Debug` `Supply(12.5)`. Human-readable serde writes a whole value as an integer and a half as a decimal, and reads
+  an integer as whole units and a decimal exactly; binary formats carry the half count. `AuthoredSupply` and
+  `SupplyRefusal` (AB1-1). C7 allowlist entry: 4 float tokens.
+- **Ledger and readers** (§3): every writer and reader retyped; `validate_supply_ledger` sums halves in `u64`;
+  `STANDARD_SUPPLY_CAP = Supply::whole(200)`; `SimCoreError::SupplyCapExceeded` and the three `Supply` admission
+  errors carry `Supply`. `CommandOptionView::count` (1 for every option in WP1). `PlayerStatusView` (view and
+  snapshot) carries `Supply`. Transport slots `passenger_slots_of` = `ceil_whole().max(1)`; the mirror harness on
+  `ceil_whole()`; the render pool's terms and the beams' bound divide in half units (a free unit counts as two
+  halves). Client HUD, card tooltip and feed write `Supply` through `Display`; the diagnostics capture holds
+  `[Supply; 3]`.
+- **Checksum**: `impl Canonical for Supply` writes `halves()` as a `u32`. Schema 78's doc comment names the supply
+  fields.
+- **Gate**: rule "supply" (paths and targets as §6 WP1).
+
+### Decisions (as built)
+
+- **AB1-1 The loader names the row and field through `AuthoredSupply`.** A RON parse error names only a position, so
+  catalog rows deserialize their supply fields into `AuthoredSupply`, which never fails on a refused value but keeps
+  the `SupplyRefusal`; the row's conversion turns it into `CatalogInvalidValue { definition: <slug>, field:
+  "supply_cost" | "supply_provided", reason }`. `Supply`'s own `Deserialize` is the same visitor, failing with the
+  refusal's sentence ("a supply amount is a nonnegative whole or half number of units …").
+- **AB1-2 Tests do supply arithmetic in half units.** With no `Add` or `Sub` on `Supply`, test helpers that sum or
+  subtract supply read `halves()` (documented where they do) or compare `Some(a)` with `b.checked_add(c)`.
+- **AB1-3 The proof tree fails `half_supply_tests` by design.** `world.step` computes the checksum, so a world holding
+  an odd half count meets P's even-value assertion (R-2); those tests pass from R on.
+- **AB1-4 Throughput is measured once, in WP4,** on the final tree against the base (§8); WP1 adds no per-tick work
+  (a `u32` newtype).
+
+### Checksum schema 78 and the proof
+
+**Proof P (against `main` `83d540bc`'s lists, schema 77).** With `Supply` encoded as `halves() / 2` (asserted even),
+WP7's `Entity::larva` and `Entity::larva_of` unhashed and `CHECKSUM_SCHEMA_VERSION` 77, carrying `main`'s two
+fixtures, `DEFAULT_SANDBOX_CHECKSUM` (`5_914_798_419_035_761_667`) and its 14 pins: `golden_replay` and
+`golden_replay_orders` reproduce at every checkpoint on native debug and release and `wasm32-wasip1` debug and
+release; the sandbox constant and the 14 pins (`horizon_pocket_tests` 1, `horizon_wp21_tests` 8, `horizon_wp23_tests`
+5; `movement_contact_tests` passes unchanged) reproduce on native debug and release.
+
+**Re-record R.** Supply encoded as `halves()`, the larva fields hashed, schema 78. Both fixtures,
+`DEFAULT_SANDBOX_CHECKSUM` (**`13_433_711_088_756_242_653`**) and the 14 pins re-recorded for the schema bytes only
+(seeds, tick counts and checkpoints identical); they reproduce on all four builds (pins native). These replace WP7's
+schema-78 values (`8_535_968_635_344_829_272` and its pins), which never reached `main`.
+
+### Tests
+
+- `sim_types::supply` (7): RON `1`, `0.5`, `2.0`, `0`, `12.5`; `0.25`, `0.3`, `-1`, `-0.5`, `1e12`, `inf`, `NaN`,
+  `"1"`, `4294967295` refused with the rule; human-readable writes `1` and `0.5` and round-trips the `u32` edges;
+  binary carries the half count; `Display`/`Debug`; checked arithmetic at the edges; `ceil_whole`.
+- `checksum::encoding`: a supply encodes its half count; an entity's captured supply and `PlayerResources` hash in
+  halves; the job and morph byte tests now use odd half counts (red on P: 4 failures, green on R).
+- `half_supply_tests.rs` (4, a copied `units.ron` with the product at `0.5`, loaded at run time): two half jobs fill
+  199 → 199.5 → 200 and a third is refused `Supply { used: 200, required: 0.5, capacity: 200 }` with the checksum
+  unchanged; a whole unit at 199.5 is refused naming 199.5 (and the error's sentence); a cancel returns the half, the
+  unit captures it and its death releases it, the view shows `12.5`; a morph with a 0 increment is admitted at 200 /
+  200. The plan's "199.5 admits, 200.5 refuses with used 199.5" read inconsistently (199.5 + 0.5 fits); the tests
+  cover both readings as above.
+- `runtime_catalog_tests::supply_is_read_in_half_units_at_run_time`: `0.5` loads and trains at half a supply, a
+  structure's `7.5` loads, `2.0` is exact, `0.25`, `0.3` and `-1` are refused naming the row and `supply_cost`.
+- `transport::orders` unit test: slots 0 → 1, 0.5 → 1, 1 → 1, 1.5 → 2.
+- `sim_fixtures/harness_tests::the_mirror_armies_are_those_recorded_before_half_supply`: the eligible ids and each
+  army (type, count) of seeds 0–23, recorded on `c694ba4e` before the change.
+- Client: the resource line reads "Minerals 50    Gas 0    Supply 12.5 / 200" and is not rewritten while no number
+  changes; the card tooltip "25 minerals, 0.5 supply"; the feed "not enough supply (199.5 used, 0.5 needed, 200
+  capacity)".
+- Restated (no world moved): about 40 test files' archetype literals and supply comparisons.
+
+## As built: WP2 (2026-12-05)
+
+Commit `6ad8b375`.
+
+- **`MorphSpec::count`** (serde default 1). Validation: `count ≥ 1`, above 1 only with `hatch_range`, `count` targets'
+  costs representable (`morphs.count`). `UnitCatalog::morph_increment(source, target, count)`; admission,
+  `structure_morph_supply`, the view and the client card pass the spec's count.
+- **Atomic hatch** (`production/larva.rs`): the first product releases the egg's reservation and drops its provider
+  contribution, each later one is prepared with `prepare_spawn_after` against the economy the one before leaves;
+  every place comes from one `SpawnOccupancy`, which now also holds the places found for uncommitted products
+  (`reserve_place`), so the second avoids the first; then the egg leaves and all products commit in id order, each
+  taking the spawner's rally. A missing place commits nothing.
+- **Data**: `razor_mantis` 25 minerals and 0.5 supply; the larva's Zergling morph `count: 2` (comments cite `liberty`
+  UnitData:7600, :7558 and AbilData:2485-2489).
+- **Bounds (D-8)**: the render pool's army term reads the cheapest product among trained units, unit-morph targets
+  and warp-in products: `A` is 400 on the shipped catalog. A free unit counts as one whole supply, a half-supply unit
+  as half (AB2-1).
+- **AB2-1** D-8's formula `cap.halves() / max(cost.halves(), 2)` would count a half-supply unit as one; the plan's
+  own result (`A` = 400) needs a free unit as 2 halves and any other at its halves, which is built.
+- **AB2-2** The plan's `player_view_tests` larva option check is in `zergling_pair_tests`
+  (`the_larva_offers_the_pair_at_the_eggs_price`), whose world has the larva; `player_view_tests` checks `count`
+  for every shipped morph option.
+- **No pin moved**: both goldens on all four builds, the sandbox constant and the 14 pins on native debug and
+  release reproduce R's values.
+- **Tests**: `zergling_pair_tests.rs` (6; red with `count: 1`: 5 fail; red without `reserve_place`: the crowded egg
+  fails), `determinism_lockstep_tests::zergling_pairs_hatch_in_lockstep_under_two_command_orders`,
+  `catalog::morphs` (count rules, increment of a pair, overflow), `sim_types::morph` (count default and round trip),
+  `runtime_catalog_tests::an_edited_morph_count_hatches_that_many` (3), render pool `A` = 400 and a free unit's
+  `A` = 200, beams 400 per half-supply unit. Restated: `larva_tests` (count per product, Train2 comment),
+  `SC2_CORRECTED_COSTS` gains the Zergling's 25.
+
+## As built: WP3 (2026-12-05)
+
+- **Data** (`units.ron`, `structures.ron`, cited per row): `razor_mantis` gains the morph into `volatile_tick`
+  through `baneling_cocoon` (357.142857143 ticks, 358 updates; the Baneling Nest analogue required; healed at the
+  end; immobile; 75 %); `volatile_tick` is `morph_only` at 50/25 and 0.5 supply (build time 786 kept, unread);
+  `baneling_cocoon` (unit 54: life 50, armour 2, regeneration 0.01531, radius and separation 0.375 with no
+  `terrain_radius` as the inner radius equals the radius, ground, speed 0, sight and scan 5, priority 10,
+  Biological, `swarm_ground_carapace`, no cost, no weapon, no media); `caustic_nursery_dome` trains nothing and has
+  no rally (keeps `centrifugal_hooks`). No code changed.
+- **AB3-1** The cocoon's turning rate is the core default 720 × 0.056 = 40.32, as the Ravager cocoon's; its row
+  cites `liberty` UnitData:7313-7353 for the values the plan lists (H6).
+- **No pin moved** (§5 step 3): see the WP4 census below.
+- **Tests (red first: with WP2's data 16 fail across the three files)**: `swarm_morph_tests` gains the Baneling in
+  its unit-morph and total tables and the cocoon in its cocoon table (so the shared morph, walk, layer and reference
+  tests run it), and three tests: a Zergling analogue at 200 / 200 pays 25/25 and no supply, is the cocoon with the
+  same id, never walks, has no weapon, and on its 358th update is the Baneling analogue at full life with 200 / 200
+  and a captured half; without the nest the morph is refused with the world equal to one that never asked, a cancel
+  after 100 updates returns 18/18 and reverts at the same life fraction (within one update's regeneration), and one
+  command to three Zergling analogues morphs one (Q0176 (a)); the nest trains nothing, has no rally and refuses
+  `Produce` of the Baneling analogue. `catalog_reference_values_tests::b86_the_baneling_is_a_morph_of_one_zergling`
+  replaces `…_carries_its_whole_cost_supply_and_time`; the cocoon joins the attribute, vitals, sight, radius,
+  terrain-radius and acceleration tables; `weapon_catalog_rules_tests::b8_…` lists its priority 10.
+- **Restated**: `asset_baker/prompt_tests`'s golden gains the line `baneling_cocoon idle …` (a composed fallback
+  prompt; never sent, no media requested, Q0174 (b)).
