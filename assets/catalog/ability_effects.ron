@@ -226,5 +226,21 @@
                 require: Some((structures: Exclude, without_attributes: [Massive])),
             )),
         ),
+        // ---- Inject Larva (plan 2026-12-02-morphs-larva-warpin-power WP7, D-10) ----
+        (
+            // SpawnLarvaSet (voidmulti EffectData:1412-1418): on a Hatchery, Lair or Hive
+            // analogue (IsHatcheryLairOrHive, here the target's larva capability) it starts the
+            // QueenSpawnLarvaTimer (SpawnMutantLarvaApplyTimerBehavior) or, while one runs, adds a
+            // QueenSpawnLarvaHiddenStack whose removal at the timer's expiry starts the next timer
+            // after SpawnLarvaDelay. At expiry, QueenSpawnLarva releases the larva (liberty
+            // BehaviorData:584-599; voidmulti BehaviorData:379-381, :610-615).
+            name: "inject_larva",
+            node: QueueLarvaInject((
+                count: 3,                                       // SpawnMutantLarvaApplySpawnBehavior Count 3, voidmulti :866-868
+                delay_ticks: 714.285714286,                     // QueenSpawnLarvaTimer Duration 40 Normal s, liberty BehaviorData:597
+                stack_gap_ticks: 1.116071429,                   // SpawnLarvaDelay PeriodicPeriodArray 0.0625, voidmulti :1424-1430
+                require: Some((alliance: Friendly, structures: Only, spawns_larva: true)),
+            )),
+        ),
     ],
 )

@@ -116,6 +116,13 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  `2026-12-02-morphs-larva-warpin-power` D-12)",
     },
     FloatAllowance {
+        path: "crates/sim_core/src/catalog/larva.rs",
+        count: 8,
+        reason: "authoring: a larva spawner's period, release time, spawn centre, range and slop \
+                 in `structures.ron` are decimals, range-checked and converted to fixed-point at \
+                 load (plan `2026-12-02-morphs-larva-warpin-power` D-8)",
+    },
+    FloatAllowance {
         path: "crates/sim_core/src/catalog/warp.rs",
         count: 5,
         reason: "authoring: a warp ability's duration, fast rate, start fraction and charge times \

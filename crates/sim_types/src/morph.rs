@@ -95,6 +95,14 @@ pub struct MorphSpec {
     /// declared reverse has switched its autocast off. Structure morphs only.
     #[serde(default)]
     pub autocast: bool,
+    /// Whether the morph ends by hatching, and where (5.0.14 `LarvaTrain`, a `CAbilTrain` with
+    /// `MorphUnit Egg`, `KillOnFinish` and `Range 4`; plan D-9): `Some(range)` removes the
+    /// morphing unit at the finish, without a death, and creates the target as a new unit at
+    /// the first free place within `range` world units of it, which takes the rally of the
+    /// structure that spawned the larva; `None` keeps the unit and its identity (D-4). Unit
+    /// morphs through a cocoon only; the range is positive.
+    #[serde(default)]
+    pub hatch_range: Option<SimScalar>,
 }
 
 /// Serde default of [`MorphSpec::refund_percent`].
@@ -141,6 +149,7 @@ mod tests {
             back_morph: false,
             requires_upgrades: Vec::new(),
             autocast: false,
+            hatch_range: None,
         }
     }
 

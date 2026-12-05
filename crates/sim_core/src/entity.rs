@@ -884,6 +884,16 @@ pub struct Entity {
     /// kept across archetype switches; never cleared (the autocast toggle is out of scope). False
     /// at spawn. Hashed.
     pub(crate) auto_morph_disabled: bool,
+    /// The larva spawner's state (plan `2026-12-02-morphs-larva-warpin-power` D-8, D-10): its
+    /// natural and release accumulators, queued injects and standing larva. `Some` exactly on
+    /// entities whose archetype spawns larva, kept across a morph between two such archetypes
+    /// (a Lair keeps spawning while it morphs, V6). Hashed.
+    pub(crate) larva: Option<crate::larva::LarvaState>,
+    /// On a larva, and on the egg a larva became, its spawner, its leash centre and its wander
+    /// accumulator (plan D-8, D-14). Set only when a spawner spawns it; kept by the larva's morph
+    /// into an egg (the hatched unit takes the spawner's rally). `None` on every other entity.
+    /// Hashed.
+    pub(crate) larva_of: Option<crate::larva::LarvaLink>,
 }
 
 /// The cooldowns, ticks, of `archetype`'s first 4 ability slots that become available in `mode`
@@ -1063,6 +1073,12 @@ impl Entity {
             warp: None,
             warp_charge: crate::production::WarpCharge::READY,
             auto_morph_disabled: false,
+            larva: archetype
+                .capabilities
+                .larva
+                .as_ref()
+                .map(|_| crate::larva::LarvaState::default()),
+            larva_of: None,
         }
     }
 
@@ -1962,6 +1978,27 @@ impl Entity {
         self.generating_creep &= to.capabilities.creep_generation.is_some();
         // A gate holds a ready charge when its morph finishes (plan Amendment 1, D-13).
         self.warp_charge = crate::production::WarpCharge::READY;
+        // A spawner keeps its larva and timers into another spawner (V6); a row without the
+        // capability holds no state.
+        if to.capabilities.larva.is_none() {
+            self.larva = None;
+        } else if self.larva.is_none() {
+            self.larva = Some(crate::larva::LarvaState::default());
+        }
+    }
+
+    /// The larva spawner's state (plan `2026-12-02-morphs-larva-warpin-power` D-8); `None` on an
+    /// entity whose archetype spawns no larva.
+    #[must_use]
+    pub const fn larva(&self) -> Option<&crate::larva::LarvaState> {
+        self.larva.as_ref()
+    }
+
+    /// On a larva or its egg, its spawner, leash centre and wander accumulator (plan D-8,
+    /// D-14); `None` on every other entity.
+    #[must_use]
+    pub const fn larva_of(&self) -> Option<&crate::larva::LarvaLink> {
+        self.larva_of.as_ref()
     }
 
     /// The unit morph in progress (plan `2026-12-02-morphs-larva-warpin-power` D-5); `None` when
@@ -3011,6 +3048,51 @@ mod rebind_tests {
         entity.rebind_archetype(&from, &to, to.max_hp);
         assert_eq!(entity.warp_charge, crate::production::WarpCharge::READY);
         assert!(entity.auto_morph_disabled);
+        Ok(())
+    }
+
+    /// Plan WP7, V6: a spawner keeps its larva state into another spawner, a row without the
+    /// capability holds none, and a larva's link survives its morph into an egg.
+    #[test]
+    fn rebind_keeps_larva_state_between_spawners_and_the_larva_link() -> TestResult {
+        let catalogs = shipped_catalogs();
+        let spawners: Vec<&UnitArchetype> = catalogs
+            .units
+            .archetypes()
+            .filter(|a| a.capabilities.larva.is_some())
+            .take(2)
+            .collect();
+        let [from, to] = spawners[..] else {
+            return Err("two spawners".into());
+        };
+        let plain = catalogs
+            .units
+            .archetypes()
+            .find(|a| {
+                matches!(a.shape, ShapeKind::BuildingDome { .. }) && a.capabilities.larva.is_none()
+            })
+            .ok_or("a structure that spawns nothing")?;
+        let mut entity = Entity::from_archetype(EntityId(7), PlayerId(1), SimVec2::ZERO, from);
+        let state = entity.larva.as_mut().ok_or("a spawner's state")?;
+        state.larva.push(EntityId(9));
+        state.spawn_progress = SimScalar::from_i32(12);
+        let kept = state.clone();
+        entity.rebind_archetype(from, to, to.max_hp);
+        assert_eq!(entity.larva.as_ref(), Some(&kept));
+        entity.rebind_archetype(to, plain, plain.max_hp);
+        assert_eq!(entity.larva, None);
+        entity.rebind_archetype(plain, to, to.max_hp);
+        assert_eq!(entity.larva, Some(crate::larva::LarvaState::default()));
+        let (larva, egg) = pair(&catalogs.units)?;
+        let mut unit = Entity::from_archetype(EntityId(8), PlayerId(1), SimVec2::ZERO, &larva);
+        let link = crate::larva::LarvaLink {
+            spawner: EntityId(7),
+            anchor: SimVec2::ZERO,
+            wander_remaining: SimScalar::ONE,
+        };
+        unit.larva_of = Some(link);
+        unit.rebind_archetype(&larva, &egg, egg.max_hp);
+        assert_eq!(unit.larva_of, Some(link));
         Ok(())
     }
 

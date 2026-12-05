@@ -12,6 +12,7 @@
 
 pub mod construction;
 mod exits;
+mod larva;
 mod lifecycle;
 mod morph;
 mod placed;
@@ -220,12 +221,24 @@ pub enum ProductionAdmissionError {
     /// A tiered upgrade needs its preceding tier first.
     #[error("upgrade {0} requires its preceding tier")]
     UpgradeTierLocked(UpgradeId),
+    /// The selection holds a spawner whose larva hatch into the product, but no completed,
+    /// living one has a standing larva (plan `2026-12-02-morphs-larva-warpin-power` D-9); the
+    /// first such spawner.
+    #[error("spawner {0:?} has no larva")]
+    NoLarva(EntityId),
+    /// The larva's morph into the product was refused (plan D-9: the egg is the larva's morph).
+    #[error(transparent)]
+    Larva(MorphAdmissionError),
     /// Corrupt authoritative state; consumers must stop/report the diagnostic.
     #[error(transparent)]
     Invariant(#[from] ProductionInvariant),
 }
 
 /// Evidence of exactly one committed training admission.
+///
+/// For a larva product (plan `2026-12-02-morphs-larva-warpin-power` D-9) no queue holds a job:
+/// `producer` is the larva that became the egg, and `job` describes the egg's morph (its whole
+/// ticks, the supply it holds and what it paid).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProductionReceipt {
     /// Deterministically selected producer.
@@ -305,6 +318,9 @@ pub(crate) struct SelfDriven {
     /// The warping units whose field was lost this tick, in entity order (plan D-13); scratch,
     /// refilled by every production phase, never hashed.
     pub lost_warps: Vec<EntityId>,
+    /// The eggs whose morph ended this tick, in entity order (plan D-9); scratch, refilled by
+    /// every production phase, never hashed.
+    pub hatching: Vec<EntityId>,
 }
 
 impl ProductionWorkspace {
@@ -532,6 +548,11 @@ impl SimWorld {
         recipients: &[EntityId],
         product: UnitTypeId,
     ) -> Result<ProductionReceipt, ProductionAdmissionError> {
+        // A larva product is a spawner's larva's morph, never a queue job (plan
+        // `2026-12-02-morphs-larva-warpin-power` D-9).
+        if let Some(result) = self.admit_larva_product(player, recipients, product) {
+            return result;
+        }
         let admitted = self.prepare_admission(player, recipients, product);
         self.commit_job(admitted)
     }

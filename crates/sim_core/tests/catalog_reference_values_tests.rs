@@ -1613,7 +1613,7 @@ fn b87_advanced_ballistics_leaves_the_anti_air_range() -> TestResult {
 
 /// Unit attributes as `AttributeFlags` bits (`CUnit` `Attributes`, every layer; the citation is the
 /// unit's element). Attributes the catalog does not model (Robotic, Hover, Summoned) are not listed.
-const SC2_UNIT_ATTRIBUTES: [(&str, [f32; 1], &str); 46] = [
+const SC2_UNIT_ATTRIBUTES: [(&str, [f32; 1], &str); 48] = [
     (
         "SCV",
         [13.0],
@@ -1768,6 +1768,12 @@ const SC2_UNIT_ATTRIBUTES: [(&str, [f32; 1], &str); 46] = [
         [36.0],
         "Biological+Massive, liberty UnitData:7994; libertymulti UnitData:669",
     ),
+    (
+        "Larva",
+        [5.0],
+        "Light+Biological, liberty UnitData:6977-6978",
+    ),
+    ("Egg", [4.0], "Biological, liberty UnitData:7024"),
 ];
 
 #[test]
@@ -2224,7 +2230,7 @@ fn b47_bonus_damage_per_level_follows_starcraft() -> TestResult {
 /// Unit life, shields and life armour (`CUnit` `LifeMax`, `ShieldsMax`, `LifeArmor`). The
 /// saucer without one analogue is class E (evidence §10.1); the Carrier takes the Carrier's
 /// (Q0129 (a); plan `2026-11-28-carrier-interceptors` D-1, B-228).
-const SC2_UNIT_VITALS: [(&str, [f32; 3], &str); 46] = [
+const SC2_UNIT_VITALS: [(&str, [f32; 3], &str); 48] = [
     ("SCV", [45.0, 0.0, 0.0], "liberty UnitData:4729; default 0"),
     (
         "Thor",
@@ -2443,6 +2449,8 @@ const SC2_UNIT_VITALS: [(&str, [f32; 3], &str); 46] = [
         [200.0, 0.0, 2.0],
         "liberty UnitData:7962, :7998",
     ),
+    ("Larva", [25.0, 0.0, 10.0], "liberty UnitData:6935-6936"),
+    ("Egg", [200.0, 0.0, 10.0], "liberty UnitData:6998-6999"),
 ];
 
 #[test]
@@ -2457,7 +2465,7 @@ fn b47_unit_vitals_follow_starcraft() -> TestResult {
 }
 
 /// Unit sight (`CUnit` `Sight`).
-const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 46] = [
+const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 48] = [
     ("SCV", [8.0], "liberty UnitData:4759"),
     ("Marine", [9.0], "liberty UnitData:4850"),
     ("Roach", [9.0], "liberty UnitData:7210"),
@@ -2504,6 +2512,8 @@ const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 46] = [
     ("Ravager Cocoon", [5.0], "liberty UnitData:1103"),
     ("Lurker Egg", [5.0], "liberty UnitData:839"),
     ("Brood Lord Cocoon", [5.0], "liberty UnitData:7983"),
+    ("Larva", [5.0], "liberty UnitData:6959"),
+    ("Egg", [5.0], "liberty UnitData:7016"),
 ];
 
 #[test]
@@ -2609,7 +2619,7 @@ fn b47_unit_weapon_ranges_follow_starcraft() -> TestResult {
 }
 
 /// Unit collision radius (`CUnit` `Radius`; `core` UnitData:41 is the class default 0.5).
-const SC2_UNIT_RADIUS: [(&str, [f32; 1], &str); 46] = [
+const SC2_UNIT_RADIUS: [(&str, [f32; 1], &str); 48] = [
     ("SCV", [0.375], "liberty UnitData:4743"),
     ("Marine", [0.375], "liberty UnitData:4837"),
     ("Roach", [0.5], "class default, core UnitData:41"),
@@ -2660,6 +2670,8 @@ const SC2_UNIT_RADIUS: [(&str, [f32; 1], &str); 46] = [
     ("Ravager Cocoon", [0.75], "liberty UnitData:1114"),
     ("Lurker Egg", [0.5], "unset: core CUnit default Radius 0.5"),
     ("Brood Lord Cocoon", [0.625], "liberty UnitData:7973"),
+    ("Larva", [0.125], "liberty UnitData:6946"),
+    ("Egg", [0.125], "voidmulti UnitData:528"),
 ];
 
 #[test]
@@ -2672,7 +2684,7 @@ fn b47_unit_radii_follow_starcraft() -> TestResult {
 /// B-116: the radius of every ground unit's disc against terrain and structures, `StarCraft` II's
 /// `min(InnerRadius, Radius)` (plan `2026-11-18-inner-radius` §2.2; 5.0.14, `5444e12f13`). Rows
 /// name analogues, never archetypes (charter §3.3).
-const SC2_UNIT_TERRAIN_RADIUS: [(&str, [f32; 1], &str); 30] = [
+const SC2_UNIT_TERRAIN_RADIUS: [(&str, [f32; 1], &str); 32] = [
     ("SCV", [0.3125], "voidmulti UnitData:1528; 5.0.13 notes"),
     ("Probe", [0.3125], "voidmulti UnitData:1287; 5.0.13 notes"),
     ("Drone", [0.3125], "voidmulti UnitData:523; 5.0.13 notes"),
@@ -2750,6 +2762,16 @@ const SC2_UNIT_TERRAIN_RADIUS: [(&str, [f32; 1], &str); 30] = [
         "Lurker Egg",
         [0.5],
         "InnerRadius unset: read as Radius, plan D-4, Q0087",
+    ),
+    (
+        "Larva",
+        [0.125],
+        "InnerRadius unset (liberty UnitData:6931-6993): read as Radius, plan D-4, Q0087",
+    ),
+    (
+        "Egg",
+        [0.125],
+        "InnerRadius unset (liberty UnitData:6994-7025): read as Radius, plan D-4, Q0087",
     ),
 ];
 
@@ -3669,7 +3691,7 @@ fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
 
 /// Unit `Acceleration` (`CUnit`, Normal units per second squared) at 5.0.14, plan
 /// `2026-11-05-sc2-deviation-fixes` WP12 (B-39). `1000` is instant.
-const SC2_ACCELERATION: [(&str, f32, &str); 47] = [
+const SC2_ACCELERATION: [(&str, f32, &str); 49] = [
     ("SCV", 2.5, "liberty UnitData:4732"),
     ("Marine", 1000.0, "liberty UnitData:4822"),
     ("Roach", 1000.0, "liberty UnitData:7188"),
@@ -3736,6 +3758,16 @@ const SC2_ACCELERATION: [(&str, f32, &str); 47] = [
         "Brood Lord Cocoon",
         1000.0,
         "unset (liberty UnitData:7958-8003): instant",
+    ),
+    (
+        "Larva",
+        1000.0,
+        "liberty UnitData:6941 (Acceleration 1000, instant)",
+    ),
+    (
+        "Egg",
+        1000.0,
+        "unset (liberty UnitData:6994-7025): instant; it never walks",
     ),
 ];
 

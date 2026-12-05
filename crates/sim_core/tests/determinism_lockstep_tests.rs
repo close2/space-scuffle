@@ -212,3 +212,113 @@ fn test_2000_tick_multi_instance_lockstep_determinism() {
         );
     }
 }
+
+/// Plan `2026-12-02-morphs-larva-warpin-power` WP7: a larva world (two Hatchery analogues
+/// filled with larva, a Queen analogue injecting each, eggs ordered and hatching, larva
+/// wandering on the world's generator) runs in lockstep in two independent worlds, under each of
+/// two command orders within the first tick's bundle: eggs first then injects, and injects first
+/// then eggs. Within an order the two worlds agree on every tick's checksum and every entity's
+/// larva state; and the two orders end in the same state, as an egg and an inject given in one
+/// tick touch different entities and commute.
+#[test]
+fn a_larva_world_runs_in_lockstep_under_two_command_orders() {
+    let analogue = |world: &sim_core::SimWorld, name: &str| {
+        world
+            .catalog
+            .archetypes()
+            .find(|arch| {
+                arch.sc2_analogue()
+                    .and_then(|a| a.split(" (").next())
+                    .is_some_and(|a| a == name)
+            })
+            .map(|arch| arch.unit_type_id)
+            .expect("invariant: the shipped catalog has the analogue")
+    };
+    let create_world = || {
+        let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid map");
+        let mut world = sim_fixtures::world(map, 0x1A2B_3C4D);
+        world.player_resources[sim_types::PlayerSlot::ALL[0]].minerals = 5_000;
+        let hatchery = analogue(&world, "Hatchery");
+        let queen = analogue(&world, "Queen");
+        let overlord = analogue(&world, "Overlord");
+        let mut spawners = Vec::new();
+        let mut queens = Vec::new();
+        for x in [10_u32, 40] {
+            let id = world
+                .spawn_structure(hatchery, PlayerId(0), x, 30)
+                .expect("a spawner");
+            for _ in 0..8 {
+                world.spawn_larva(id).expect("no corruption");
+            }
+            let at = SimVec2::new(SimScalar::from_num(x + 2), SimScalar::from_num(37));
+            let q = world.spawn_unit(queen, PlayerId(0), at).expect("a queen");
+            world.entities.get_mut(&q).expect("the queen").energy = SimScalar::from_num(50);
+            world
+                .spawn_unit(overlord, PlayerId(0), at + SimVec2::from_i32(0, 3))
+                .expect("supply");
+            spawners.push(id);
+            queens.push(q);
+        }
+        (world, spawners, queens)
+    };
+    let run = |eggs_first: bool| {
+        let (mut a, spawners, queens) = create_world();
+        let (mut b, _, _) = create_world();
+        let drone = analogue(&a, "Drone");
+        let inject = a
+            .catalog
+            .get(analogue(&a, "Queen"))
+            .expect("the queen row")
+            .abilities
+            .iter()
+            .position(|ability| ability.name == "Inject Larva")
+            .and_then(|i| u8::try_from(i).ok())
+            .expect("the inject");
+        let mut eggs = Vec::new();
+        let mut injects = Vec::new();
+        for (index, (&spawner, &queen)) in spawners.iter().zip(&queens).enumerate() {
+            for _ in 0..=index {
+                eggs.push(PlayerCommand {
+                    player_id: PlayerId(0),
+                    entities: vec![spawner],
+                    order: UnitOrder::Produce { unit_type: drone },
+                    queue: false,
+                });
+            }
+            injects.push(PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![queen],
+                order: UnitOrder::CastAbility {
+                    ability_index: inject,
+                    target_pos: None,
+                    target_entity: Some(spawner),
+                },
+                queue: false,
+            });
+        }
+        let mut commands = if eggs_first {
+            [eggs, injects].concat()
+        } else {
+            [injects, eggs].concat()
+        };
+        for tick in 1..=1_200_u32 {
+            let bundle = TickBundle {
+                tick: Tick(tick),
+                commands: std::mem::take(&mut commands),
+                state_checksum: None,
+            };
+            a.step(&bundle);
+            b.step(&bundle);
+            assert_eq!(a.compute_checksum(), b.compute_checksum(), "tick {tick}");
+        }
+        assert_eq!(a.diagnostics(), []);
+        for (id, entity) in &a.entities {
+            let other = &b.entities[id];
+            assert_eq!(entity.larva(), other.larva(), "{id:?}");
+            assert_eq!(entity.larva_of(), other.larva_of(), "{id:?}");
+            assert_eq!(entity.position, other.position, "{id:?}");
+        }
+        a.compute_checksum()
+    };
+    assert_eq!(run(true), run(false), "the two orders commute");
+}

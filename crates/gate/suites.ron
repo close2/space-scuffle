@@ -462,6 +462,28 @@ SuiteCatalog(
             ],
         ),
         (
+            // Larva (plan 2026-12-02-morphs-larva-warpin-power WP7, D-8 to D-10, D-14): the spawner
+            // and larva specs, their catalog resolution and checks, the larva phase and wander, the
+            // eggs' admission and hatching, and the inject effect. `larva_tests` proves the shipped
+            // rows' behaviour, `determinism_lockstep_tests` a larva world in lockstep; the client's
+            // feed has a sentence for every larva refusal.
+            name: "larva",
+            paths: [
+                "crates/sim_types/src/larva.rs",
+                "crates/sim_core/src/catalog/larva.rs",
+                "crates/sim_core/src/larva.rs",
+                "crates/sim_core/src/larva/**",
+                "crates/sim_core/src/production/larva.rs",
+            ],
+            targets: [
+                "sim_core/larva_tests",
+                "sim_core/determinism_lockstep_tests",
+                "sim_core/morph_tests",
+                "sim_core/swarm_morph_tests",
+                "client/lib",
+            ],
+        ),
+        (
             name: "live sync",
             paths: ["crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,minimap/**}"],
             targets: [

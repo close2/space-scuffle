@@ -781,6 +781,43 @@ fn corrupt_routes_are_invariant_failures() -> TestResult {
     Ok(())
 }
 
+/// The units `arch`'s larva hatch into, by slug; none for a structure that spawns no larva (plan
+/// `2026-12-02-morphs-larva-warpin-power` D-9).
+fn hatch_products(catalog: &sim_core::UnitCatalog, arch: &sim_core::UnitArchetype) -> Vec<String> {
+    arch.capabilities
+        .larva
+        .as_ref()
+        .and_then(|spec| catalog.get(spec.larva).ok())
+        .map_or_else(Vec::new, |larva| {
+            larva
+                .capabilities
+                .morphs
+                .iter()
+                .filter(|morph| morph.hatch_range.is_some())
+                .map(|morph| morph.into.clone())
+                .collect()
+        })
+}
+
+/// The structures `product` needs from `arch`: its own, and its larva morph's when `arch`'s
+/// larva hatch into it (plan `2026-12-02-morphs-larva-warpin-power` D-9).
+fn requirements_of(
+    catalog: &sim_core::UnitCatalog,
+    arch: &sim_core::UnitArchetype,
+    product: UnitTypeId,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut required = catalog.get(product)?.requires_structures.clone();
+    let larva = arch
+        .capabilities
+        .larva
+        .as_ref()
+        .and_then(|spec| catalog.get(spec.larva).ok());
+    if let Some(morph) = larva.and_then(|larva| catalog.morph_spec(larva, product)) {
+        required.extend(morph.requires_structures.iter().cloned());
+    }
+    Ok(required)
+}
+
 /// The rally slots of a Hatchery analogue: the catalog's structure whose rally ability has a slot
 /// for workers and one for non-workers (5.0.14 `RallyHatchery`), read by capability, with its
 /// products sorted by which slot uses them.
@@ -836,9 +873,14 @@ impl TwoSlotBase {
                 .iter()
                 .all(|slot| slot.excludes.iter().any(|s| s == slug))
         };
+        // Its products: what it queues, and what its larva hatch into (plan
+        // `2026-12-02-morphs-larva-warpin-power` WP7: the worker and the army unit come from
+        // larva, the excluded one from the queue).
+        let larva_products = hatch_products(&base.world.catalog, &arch);
         let mut products = arch
             .trains_units
             .iter()
+            .chain(&larva_products)
             .filter_map(|slug| base.world.catalog.get_by_slug(slug))
             .filter(|p| !matches!(p.shape, ShapeKind::BuildingDome { .. }));
         let worker = products
@@ -859,7 +901,7 @@ impl TwoSlotBase {
         // stands with the field (anchored at `FIELD`) in its auto-rally's reach.
         let mut cell = 2;
         for product in [worker, army, excluded] {
-            let required = base.world.catalog.get(product)?.requires_structures.clone();
+            let required = requirements_of(&base.world.catalog, &arch, product)?;
             for slug in required {
                 let id = base.world.catalog.id_by_slug(&slug).ok_or("prerequisite")?;
                 base.world.spawn_structure(id, PlayerId(0), 24, cell)?;
@@ -869,6 +911,13 @@ impl TwoSlotBase {
         let hatch = base
             .world
             .spawn_structure(arch.unit_type_id, PlayerId(0), 14, 9)?;
+        // Larva to make the worker and the army unit from, more than the natural cap, so no
+        // natural larva appears while a test waits for its product.
+        for _ in 0..6 {
+            base.world
+                .spawn_larva(hatch)?
+                .ok_or("a place for a larva")?;
+        }
         Ok(Self {
             base,
             hatch,
@@ -1025,29 +1074,30 @@ fn the_queen_analogue_uses_no_rally() -> TestResult {
     Ok(())
 }
 
-/// P-2 (D-4): the exit is chosen nearest the first waypoint of the slot the product uses: a
-/// worker leaves on the side of its field, a non-worker on the side of the army rally.
+/// P-2 (D-4) with plan `2026-12-02-morphs-larva-warpin-power` D-9: the Hatchery analogue's
+/// worker and army unit come from larva and hatch where their eggs stand, whatever their slots
+/// (5.0.14 `LarvaTrain` creates them at the egg); each still takes its own slot's rally. The
+/// exit facing a slot's first waypoint is the queue's (`a_one_slot_producer_is_unchanged` and the
+/// production queue's tests).
 #[test]
-fn the_exit_faces_the_products_slot() -> TestResult {
+fn larva_products_hatch_at_their_eggs_and_take_their_slots() -> TestResult {
     let mut h = TwoSlotBase::new()?;
-    let field = h.base.world.map.resources()[0].pos;
     let south = at(6.5, 30.5);
     h.set(RallyTarget::Point(south), None)?;
-    let gap = |a: SimVec2, b: SimVec2| (a - b).length_sq();
-    let (worker, _) = h.base.train(h.hatch, h.worker)?;
-    let (army, _) = h.base.train(h.hatch, h.army)?;
-    let (worker_at, army_at) = (
-        h.base.world.entities[&worker].position,
-        h.base.world.entities[&army].position,
-    );
-    assert!(
-        gap(worker_at, field) < gap(army_at, field),
-        "{worker_at:?} {army_at:?}"
-    );
-    assert!(
-        gap(army_at, south) < gap(worker_at, south),
-        "{worker_at:?} {army_at:?}"
-    );
+    for product in [h.worker, h.army] {
+        let egg = h
+            .base
+            .world
+            .try_queue_production(PlayerId(0), &[h.hatch], product)?
+            .producer;
+        let egg_at = h.base.world.entities[&egg].position;
+        let (child, _) = h.base.finish(product)?;
+        let child_at = h.base.world.entities[&child].position;
+        assert!(
+            (child_at - egg_at).length() <= SimScalar::from_i32(4),
+            "{child_at:?} hatched within the range of its egg at {egg_at:?}"
+        );
+    }
     Ok(())
 }
 
