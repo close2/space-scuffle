@@ -26,3 +26,5 @@ Options:
 so that playable Swarm, walkable burrowed tumors and the live card tests land as one integration.
 
 ## Answer
+
+(a) Keep both unplayable now, then (b) make playable once media exists — agreed. Keep both factions non-selectable in match setup while media is absent (respecting charter §1.2), and integrate playable Swarm start loadouts, walkable burrowed tumors (Q0175 (a)), and live WP8 card tests together once the owner's Swarm media pipeline (Q0174) provides the media.
