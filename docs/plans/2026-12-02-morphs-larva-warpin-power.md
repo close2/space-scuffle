@@ -1359,4 +1359,6 @@ order.
 - **Tests restated** (rows picked by data; no world moved): `stance_orders_tests::the_default_stance_takes_stop_…`
   and `catalog_reference_values_tests::the_a_command_is_derived_…` add the capability to the derived rule;
   `player_view_tests::can_raise_matches_admission_for_every_catalog_pair` accepts the larva's
-  `MorphOrdersOnlyRecipient` for a build (it raises nothing either way).
+  `MorphOrdersOnlyRecipient` for a build (it raises nothing either way); client
+  `card::tests::every_unarmed_mobile_unit_has_its_a_slot_first` leaves such a unit out, and the new
+  `a_unit_that_takes_only_its_morphs_shows_no_a_slot_stop_or_hold` proves its card.
