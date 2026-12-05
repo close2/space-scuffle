@@ -69,6 +69,12 @@ pub enum CommandMode {
         /// The rally slot, in the structures' `InfoArray` order.
         slot: u8,
     },
+    /// The next left click on the ground warps this unit in there, at one of the selected gates
+    /// with a warp ability (plan `2026-12-02-morphs-larva-warpin-power` D-13, WP8). The viewer's
+    /// power fields on the gates' network show as rings meanwhile. Shift keeps the mode for the
+    /// next unit, as Shift keeps a targeting mode in 5.0.14. The minimap takes no warp-in
+    /// (5.0.14 `CAbilWarpTrain` buttons `AllowMinimap 0`, `core` AbilData:1231-1245).
+    WarpIn(UnitTypeId),
 }
 
 impl CommandMode {
@@ -107,8 +113,19 @@ impl CommandMode {
     pub const fn cast_key(self) -> Option<CastKey> {
         match self {
             Self::CastAtPoint(key) | Self::CastOnUnit(key) => Some(key),
-            Self::Normal | Self::AttackMove | Self::Place(_) | Self::Rally { .. } => None,
+            Self::Normal
+            | Self::AttackMove
+            | Self::Place(_)
+            | Self::Rally { .. }
+            | Self::WarpIn(_) => None,
         }
+    }
+
+    /// Whether a left press on the minimap carries this mode out. A warp-in does not (5.0.14
+    /// `CAbilWarpTrain` buttons `AllowMinimap 0`): the player must aim it in the world.
+    #[must_use]
+    pub const fn allows_minimap(self) -> bool {
+        !matches!(self, Self::WarpIn(_))
     }
 
     /// The radius, in world units, of the area the armed cast affects around its target: the
@@ -141,6 +158,10 @@ impl CommandMode {
             Self::Rally { slot } => Some(UnitOrder::SetRally {
                 target: RallyTarget::Point(SimVec2::new(SimScalar::ZERO, SimScalar::ZERO)),
                 slot: Some(slot),
+            }),
+            Self::WarpIn(product) => Some(UnitOrder::WarpIn {
+                product,
+                point: SimVec2::new(SimScalar::ZERO, SimScalar::ZERO),
             }),
         }
     }
@@ -183,6 +204,16 @@ impl CommandMode {
                     slot: Some(slot),
                 },
                 OrderMarkerKind::Rally,
+                ground,
+            )),
+            // Whether the point is powered, seen and free is the simulation's typed answer
+            // (`WarpInAdmissionError`), which the feed reports.
+            Self::WarpIn(product) => Ok((
+                UnitOrder::WarpIn {
+                    product,
+                    point: sim_point(ground),
+                },
+                OrderMarkerKind::Move,
                 ground,
             )),
             Self::Place(structure_type) => {
@@ -678,5 +709,61 @@ mod tests {
         let mut mode = CommandMode::Normal;
         mode.reconcile(None, None, &[]);
         assert_eq!(mode, CommandMode::Normal);
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` WP8: a warp-in click orders the product at
+    /// the ground point; the mode lives while a selected gate warps the product in, and the
+    /// minimap never carries it out (5.0.14 `AllowMinimap 0`).
+    #[test]
+    fn a_warp_in_aims_at_the_ground_and_needs_a_gate_that_warps_it() -> TestResult {
+        let mut world = flat_world()?;
+        let gate_arch = dome_where(&world, |a| a.capabilities.warp_train.is_some())?;
+        let product = gate_arch
+            .capabilities
+            .warp_train
+            .as_ref()
+            .and_then(|spec| spec.products.first())
+            .ok_or("a warp product")?
+            .unit;
+        let gate = world.spawn_structure(gate_arch.unit_type_id, ME, 20, 20)?;
+        let mode = CommandMode::WarpIn(product);
+        assert!(!mode.allows_minimap());
+        assert!(CommandMode::AttackMove.allows_minimap());
+        let (order, kind, at) = mode.order_at(&world, ME, Vec3::new(12.5, 0.0, 9.25))?;
+        assert_eq!(
+            order,
+            UnitOrder::WarpIn {
+                product,
+                point: SimVec2::new(SimScalar::from_num(12.5), SimScalar::from_num(9.25)),
+            }
+        );
+        assert_eq!(kind, OrderMarkerKind::Move);
+        assert_eq!(at, Vec3::new(12.5, 0.0, 9.25));
+
+        let mut kept = mode;
+        kept.reconcile(Some(&world), Some(ME), &[gate]);
+        assert_eq!(kept, mode, "a gate that warps the product keeps the mode");
+        let dome = plain_dome(&world)?;
+        let worker = builder_for(&mut world, &dome)?;
+        let mut ended = mode;
+        ended.reconcile(Some(&world), Some(ME), &[worker]);
+        assert_eq!(ended, CommandMode::Normal, "no gate in the selection");
+        let other = world
+            .catalog
+            .archetypes()
+            .find(|a| {
+                !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                    && gate_arch
+                        .capabilities
+                        .warp_train
+                        .as_ref()
+                        .is_some_and(|spec| spec.product(a.unit_type_id).is_none())
+            })
+            .ok_or("a unit the gate does not warp")?
+            .unit_type_id;
+        let mut foreign = CommandMode::WarpIn(other);
+        foreign.reconcile(Some(&world), Some(ME), &[gate]);
+        assert_eq!(foreign, CommandMode::Normal, "the gate does not warp it");
+        Ok(())
     }
 }

@@ -32,11 +32,11 @@ use sim_map::PlacementFailureReason;
 use sim_types::Supply;
 use sim_types::{
     AbilityLockView, AttackSnapshotView, CarrierView, CastStateView, CommandOptionView,
-    CommandSubject, CreepGenerationView, EntityId, HangarView, ModeStateView, OptionLock,
-    OrderPathKind, OrderPathView, PlacementFlag, PlayerId, PlayerStatusView, PlayerView,
-    QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId,
-    ShapeKind, SimVec2, SiteRefusal, StructureQueueView, Tick, UnitOrder, UnitTypeId,
-    VisibilityState, VisibleNodeView,
+    CommandSubject, CreepGenerationView, EntityId, HangarView, LarvaSpawnerView, ModeStateView,
+    OptionLock, OrderPathKind, OrderPathView, PlacementFlag, PlayerId, PlayerStatusView,
+    PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView,
+    ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal, StructureQueueView, Tick,
+    UnitMorphView, UnitOrder, UnitTypeId, VisibilityState, VisibleNodeView, WarpGateView,
 };
 
 impl SimWorld {
@@ -71,6 +71,7 @@ impl SimWorld {
         out.completed_types.dedup();
         self.record_options(out);
         self.record_creep_generation(viewer, out);
+        self.record_power_fields(viewer, &mut out.power_fields);
         // Entity-ID order, so the list is sorted (plan `2026-11-09-effect-visualization` D-5).
         out.revealed.extend(
             self.entities
@@ -260,9 +261,55 @@ impl SimWorld {
             if entity.is_completed {
                 Self::record_cast_states(entity, arch, out);
             }
+            self.record_morph_larva_and_warp(entity, arch, out);
         }
         if entity.is_completed {
             out.completed_types.push(entity.unit_type_id);
+        }
+    }
+
+    /// Adds `entity`'s unit morph, larva spawner and warp gate records to `out` (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP8), each list in entity order because
+    /// `record_entity` is called in that order.
+    fn record_morph_larva_and_warp(
+        &self,
+        entity: &Entity,
+        arch: &crate::UnitArchetype,
+        out: &mut PlayerView,
+    ) {
+        if let Some(morph) = entity.morph() {
+            let spec = self
+                .catalog
+                .get(morph.source)
+                .ok()
+                .and_then(|source| self.catalog.morph_spec(source, morph.target));
+            out.unit_morphs.push(UnitMorphView {
+                entity: entity.id,
+                target: morph.target,
+                remaining_ticks: whole_ticks(morph.remaining),
+                total_ticks: whole_ticks(morph.total),
+                count: spec.map_or(1, |spec| spec.count),
+                hatches: spec.is_some_and(|spec| spec.hatch_range.is_some()),
+            });
+        }
+        if let (Some(state), Some(spec)) = (entity.larva(), arch.capabilities.larva.as_ref()) {
+            let front = state.injects.first();
+            out.larva_spawners.push(LarvaSpawnerView {
+                entity: entity.id,
+                larva: u8::try_from(self.standing_count(entity.id)).unwrap_or(u8::MAX),
+                natural_cap: spec.natural_cap,
+                injects: u8::try_from(state.injects.len()).unwrap_or(u8::MAX),
+                inject_larva: front.map_or(0, |inject| inject.count),
+                inject_remaining_ticks: front.map_or(0, |inject| whole_ticks(inject.remaining)),
+                releasing: u8::try_from(state.pending_release).unwrap_or(u8::MAX),
+            });
+        }
+        if entity.is_completed && arch.capabilities.warp_train.is_some() {
+            out.warp_gates.push(WarpGateView {
+                entity: entity.id,
+                charge_ticks: whole_ticks(entity.warp_charge.remaining),
+                unpowered: self.is_unpowered(entity.id),
+            });
         }
     }
 
@@ -466,24 +513,34 @@ impl SimWorld {
                     count: 1,
                 });
             }
-            // Each authored morph, priced at its increment and locked by the morph's own
-            // required structures (plan `2026-12-02-morphs-larva-warpin-power` WP3).
-            for spec in &arch.capabilities.morphs {
-                let Some(target) = self.catalog.get_by_slug(&spec.into) else {
-                    continue;
-                };
-                let Some(increment) = UnitCatalog::morph_increment(arch, target, spec.count) else {
-                    continue;
-                };
-                // A hatching morph may make several units (plan `2026-12-05-half-unit-supply`
-                // D-4): the price is the order's, and `count` says how many it makes.
+            self.record_morph_options(arch, completed_types, options);
+            // A spawner offers its larva's products whether or not a larva stands now, so its
+            // card can show them locked (plan WP8; the hatchery command stands in for larva's
+            // conjoined selection, B-281). Equal subjects of a standing larva merge below.
+            if let Some(larva) = arch
+                .capabilities
+                .larva
+                .as_ref()
+                .and_then(|spec| self.catalog.get(spec.larva).ok())
+            {
+                self.record_morph_options(larva, completed_types, options);
+            }
+            // A gate's warp-in products, at the unit's own cost and locked by its required
+            // structures, which warp-in admission checks (plan D-13, WP8).
+            let warps = arch
+                .capabilities
+                .warp_train
+                .iter()
+                .flat_map(|spec| spec.products.iter())
+                .filter_map(|product| self.catalog.get(product.unit).ok());
+            for product in warps {
                 options.push(CommandOptionView {
-                    subject: CommandSubject::Morph(target.unit_type_id),
-                    lock: self.prerequisite_lock(&spec.requires_structures, completed_types),
-                    minerals: increment.minerals,
-                    gas: increment.gas,
-                    supply: increment.supply,
-                    count: spec.count,
+                    subject: CommandSubject::Warp(product.unit_type_id),
+                    lock: self.prerequisite_lock(&product.requires_structures, completed_types),
+                    minerals: product.mineral_cost,
+                    gas: product.gas_cost,
+                    supply: product.supply_cost,
+                    count: 1,
                 });
             }
             if arch.overclock.is_some()
@@ -502,6 +559,34 @@ impl SimWorld {
         }
         options.sort_unstable_by_key(|option| option.subject);
         options.dedup_by_key(|option| option.subject);
+    }
+
+    /// Pushes one option per authored morph of `arch`, priced at its increment and locked by
+    /// the morph's own required structures (plan `2026-12-02-morphs-larva-warpin-power` WP3).
+    fn record_morph_options(
+        &self,
+        arch: &crate::UnitArchetype,
+        completed_types: &[UnitTypeId],
+        options: &mut Vec<CommandOptionView>,
+    ) {
+        for spec in &arch.capabilities.morphs {
+            let Some(target) = self.catalog.get_by_slug(&spec.into) else {
+                continue;
+            };
+            let Some(increment) = UnitCatalog::morph_increment(arch, target, spec.count) else {
+                continue;
+            };
+            // A hatching morph may make several units (plan `2026-12-05-half-unit-supply`
+            // D-4): the price is the order's, and `count` says how many it makes.
+            options.push(CommandOptionView {
+                subject: CommandSubject::Morph(target.unit_type_id),
+                lock: self.prerequisite_lock(&spec.requires_structures, completed_types),
+                minerals: increment.minerals,
+                gas: increment.gas,
+                supply: increment.supply,
+                count: spec.count,
+            });
+        }
     }
 
     /// Whether `viewer` may order `structure` at this minimum corner, by what `viewer` knows.
@@ -586,6 +671,11 @@ fn site_refusal(rejection: &BuildRejection) -> SiteRefusal {
         // the viewer's knowledge and never does (plan `2026-12-02-creep` D-10).
         | BuildRejection::Obstructed => SiteRefusal::InvalidRequest,
     }
+}
+
+/// Whole ticks of an exact tick counter, rounded up; 0 for a counter at or below zero.
+fn whole_ticks(ticks: SimScalar) -> u32 {
+    ticks.saturating_ceil().saturating_to_u32()
 }
 
 /// The view of one hangar unit `entity` with state `state` and hangar `spec` (plan
