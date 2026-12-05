@@ -18,8 +18,8 @@
 //! - The copied bundle lives in a fresh temporary directory removed at the end.
 
 use sim_core::catalog::{RuntimeCatalogs, UnitCatalog};
-use sim_core::production::{ProductionAdmissionError, STANDARD_SUPPLY_CAP};
 use sim_core::economy::{GameCommandError, GameCommandReceipt};
+use sim_core::production::{ProductionAdmissionError, STANDARD_SUPPLY_CAP};
 use sim_core::{SimWorld, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{

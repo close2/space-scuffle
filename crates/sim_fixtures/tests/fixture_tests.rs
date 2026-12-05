@@ -232,7 +232,11 @@ use std::path::PathBuf;
 /// entity's warp-in, warp charge and automatic-morph switch are encoded; with them unhashed at
 /// schema 76 the tree reproduces `14_940_691_786_893_715_989` (native debug and release).
 /// Behaviour: none.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 5_914_798_419_035_761_667;
+/// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
+/// `2026-12-05-half-unit-supply` WP1, 77 -> 78): the larva state is hashed and supply is encoded
+/// in half units; behaviour unchanged (with both switched off at schema 77 the tree reproduces
+/// `main` `83d540bc`'s `5_914_798_419_035_761_667`).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 13_433_711_088_756_242_653;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
