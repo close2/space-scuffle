@@ -1289,6 +1289,7 @@ proves the charges in the shipped row, an 804-update recharge for each, and that
 the Gateway and the Warp Gate (checksum unchanged) until its own structure stands, the other Templar's structure not
 sufficing, and then trains and warps. No golden or pinned number moved. Found meanwhile: the Stalker, Sentry and
 Adept analogues lack 5.0.14's `HaveCyberneticsCore` (B-301).
+
 ## As built: B-301 fix (branch `b301-wp9`, 2026-12-05)
 
 A data-only fix (decision note of the orchestrator, charter §6). 5.0.14 requires `HaveCyberneticsCore` for the
@@ -1306,3 +1307,19 @@ Stalker analogue (`vitals_rise_with_progress_and_damage_stays_taken`,
 `Produce` or `WarpIn`; the matchup matrix, `sim_fixtures`' traces and the battle benchmarks spawn the three directly;
 client tests choose a product by data and use one without a requirement. No golden or pinned number moved.
 
+## As built: WP9 Records (branch `b301-wp9`, 2026-12-05)
+
+- `DESIGN.md` §4: B-63b (larva, WP7 and WP8), B-63c (warp-in, WP6 and WP8) and B-63d (power, WP5 and WP8) **fixed**,
+  each pointing to its tests and to the differences kept as their own rows (B-281, B-282, B-298) and to Q0182 (no
+  Swarm or Enclave start is playable, default (a)); B-86 was already closed by plan `2026-12-05-half-unit-supply`;
+  B-68 narrowed to 11 upgrades (Warp Gate Technology has its effect since WP6); N-1 is B-280, closed by WP2; B-239
+  cross-references the unit morphs of WP3; B-301 closed (above). The Production and research row names morphs,
+  larva, power and warp-in and their test files, with the Q0182 gap.
+- `DESIGN.md` §5: one paragraph for the two new benchmark rows, `enclave_grid` (WP5) and `swarm_macro` (WP7), with
+  WP7's native figures (177 and 184, 1202 and 1241 ticks/s). No new measurement: WP8, B-297, B-301 and WP9 change no
+  simulation work the benchmark runs.
+- Evidence: [`docs/evidence/2026-12-02-morphs-larva-warpin-power.md`](../evidence/2026-12-02-morphs-larva-warpin-power.md)
+  (register entries and their tests, measured worlds, throughput).
+- Plan README row: `Done`.
+- **Left open:** B-281, B-282 (partly fixed) and B-298, recorded as their own rows; playable Swarm and Enclave
+  starts (Q0182) and the warp-in shimmer (§7, only with a playable Enclave); everything of §10.
