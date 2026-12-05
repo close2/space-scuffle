@@ -636,12 +636,15 @@
 // morph (`Entity::morph`, an option tag) is encoded after its spent charges, so every checkpoint changed. No behaviour
 // did: with the schema left at 75 and the morph unhashed, both fixtures reproduce as recorded for plan 2026-12-02-creep
 // WP-T. Proved on native debug and release and wasm32-wasip1 debug and release.
-// Re-recorded for plan 2026-12-02-morphs-larva-warpin-power WP7 (checksum schema 77 -> 78): each entity's larva state
-// and larva link (`Entity::larva`, `Entity::larva_of`, option tags) are encoded after its warp state, so every
-// checkpoint changed. No behaviour did: with the schema left at 77 and both unhashed, both fixtures reproduce as
-// recorded for WP6. Proved on native debug and release and wasm32-wasip1 debug and release.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 16 WP37 (D-H7t: a body's shadow on a ground
+// pursuer's engagement ring is kept when the body stands on ground connected to the ring slot nearest it, not to the
+// ring's centre), on schema 77. Checkpoints 1 to 3 are unchanged; the first ring the two tests read differently is at
+// tick 148, the ring (radius 8.23) of `blue_armor` entity 15 that `red_siege` pursues, whose centre is not
+// ground-connected to `red_psi` entities 23 and 24 although each stands connected to its own slot: their shadows are
+// now kept, and the first difference is checkpoint 4 (ticks 151 to 200). Behaviour change, schema unchanged. Proved on
+// native debug and release and wasm32-wasip1 debug and release.
 (
-    checksum_schema: 78,
+    checksum_schema: 77,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -667,25 +670,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0xa73ace779fb01ac4,
-        0x7598c8d7b51d00a3,
-        0x8f65a15a52082cfd,
-        0x16d7aa662deba92d,
-        0xed3ebc04edcc8f2d,
-        0x71434e8595ae0f72,
-        0xf46263da7d12efb3,
-        0x53ff74cad17298de,
-        0x948ee38fb6d93ca0,
-        0xb8325a2c3db1c7c1,
-        0x3b235df6c4c85b5a,
-        0x920b9fb207eaec42,
-        0x30566987c64ae718,
-        0xd39a2b9e41b1f075,
-        0x5ba5a4d8d153d12e,
-        0x55fd10723e3ee6aa,
-        0x41cc52810d9abc19,
-        0x9f0446a28daf6929,
-        0xd8c981353bdd59ae,
-        0x709c0eb9bef39a16,
+        0xdac3dd8c0bb02253,
+        0xa5e424b30ffb8d0e,
+        0x0c44b476a65f8946,
+        0x29f5a21097d023b4,
+        0xb1a698bdca3dea13,
+        0xe303e42e48637440,
+        0x9423378efcae6189,
+        0x38eea90929d93b72,
+        0xc83eaf4b0f97e57e,
+        0xbbd1ec2c1d3b3b4f,
+        0xde0897b88e7401b0,
+        0xc81accfc87570d58,
+        0x8b69e9f3a365baa9,
+        0xfe9cb9a5f0a87452,
+        0x91b41f3cbcdf15b6,
+        0xae4d9d2012739d9f,
+        0xf41fb73aac1aced5,
+        0x985b50156f6503a9,
+        0x7ce0df15e3aa683b,
+        0x3f450e2ae265878f,
     ],
 )
