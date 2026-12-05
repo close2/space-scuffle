@@ -76,9 +76,10 @@ pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
     AbilityLockView, AttackSnapshotView, CarrierView, CastStateView, CommandOptionView,
-    CommandSubject, CreepGenerationView, HangarView, ModeStateView, OptionLock, OrderPathKind,
-    OrderPathView, PlayerView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView,
-    SiteRefusal, StructureQueueView, VisibleNodeView,
+    CommandSubject, CreepGenerationView, HangarView, LarvaSpawnerView, ModeStateView, OptionLock,
+    OrderPathKind, OrderPathView, PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView,
+    RememberedStructureView, SiteRefusal, StructureQueueView, UnitMorphView, VisibleNodeView,
+    WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{

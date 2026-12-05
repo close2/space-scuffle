@@ -522,8 +522,8 @@ fn draw_focused_unit(
         let line = ui.small(model.hangar_line.as_str());
         geometry.hangar_line = visible(&line, ui.clip_rect());
     }
-    // Plan `2026-12-02-morphs-larva-warpin-power` WP3 (Q0177's default (a)): the structure's
-    // morph, its line cached and its progress as a bar.
+    // Plan `2026-12-02-morphs-larva-warpin-power` WP3 (Q0177's default (a)) and WP8: the
+    // structure's or the cocoon's or egg's morph, its line cached and its progress as a bar.
     if let Some(morph) = focus.morph {
         let line = ui.small(model.morph_line.as_str());
         geometry.morph_line = visible(&line, ui.clip_rect());
@@ -532,6 +532,11 @@ fn draw_focused_unit(
                 .desired_height(BAR_HEIGHT)
                 .show_percentage(),
         );
+    }
+    // Plan `2026-12-02-morphs-larva-warpin-power` WP8: a spawner's larva and inject, cached.
+    if focus.larva.is_some() && !model.larva_line.is_empty() {
+        let line = ui.small(model.larva_line.as_str());
+        geometry.larva_line = visible(&line, ui.clip_rect());
     }
 }
 

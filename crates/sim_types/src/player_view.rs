@@ -23,6 +23,7 @@
 
 use crate::enums::VisibilityState;
 use crate::ids::{EntityId, PlayerId, ResourceNodeId, Tick, UnitTypeId};
+use crate::power::PowerNetworkId;
 use crate::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use crate::supply::Supply;
 use serde::{Deserialize, Serialize};
@@ -149,6 +150,25 @@ pub struct PlayerView {
     /// [`Self::creep`]; 0 before the viewer first knew of creep, and skipped then.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub creep_revision: u64,
+    /// The viewer's active power fields (plan `2026-12-02-morphs-larva-warpin-power` D-12, WP8),
+    /// sorted by source, network and level: the client draws them as rings while the player
+    /// places a power user or warps a unit in. Never holds another player's. Skipped when empty,
+    /// so a record without power fields keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub power_fields: Vec<PowerFieldView>,
+    /// The viewer's living, uncarried larva spawners, by entity ID (plan D-8, D-10, WP8): the
+    /// focused spawner's larva and inject line read them. Skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub larva_spawners: Vec<LarvaSpawnerView>,
+    /// The viewer's living, uncarried units in a unit morph (a cocoon or an egg), by entity ID
+    /// (plan D-5, D-9, WP8; WP3 AB3-1): their card's cancel entry and progress read them. A
+    /// structure's morph is a queue job, listed in `queues`. Skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unit_morphs: Vec<UnitMorphView>,
+    /// The viewer's living, completed, uncarried gates with a warp ability, by entity ID (plan
+    /// D-13, WP8): the card's warp-in entries read whether one is free. Skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warp_gates: Vec<WarpGateView>,
 }
 
 /// Whether a revision is the initial 0, for `skip_serializing_if`.
@@ -190,6 +210,37 @@ impl PlayerView {
         self.creep_generation.clear();
         self.creep.clear();
         self.creep_revision = 0;
+        self.power_fields.clear();
+        self.larva_spawners.clear();
+        self.unit_morphs.clear();
+        self.warp_gates.clear();
+    }
+
+    /// The viewer's larva spawner `entity`, if the view lists it.
+    #[must_use]
+    pub fn larva_spawner(&self, entity: EntityId) -> Option<&LarvaSpawnerView> {
+        self.larva_spawners
+            .binary_search_by_key(&entity, |spawner| spawner.entity)
+            .ok()
+            .and_then(|index| self.larva_spawners.get(index))
+    }
+
+    /// The unit morph of the viewer's unit `entity`, if it is morphing.
+    #[must_use]
+    pub fn unit_morph(&self, entity: EntityId) -> Option<&UnitMorphView> {
+        self.unit_morphs
+            .binary_search_by_key(&entity, |morph| morph.entity)
+            .ok()
+            .and_then(|index| self.unit_morphs.get(index))
+    }
+
+    /// The viewer's warp gate `entity`, if the view lists it.
+    #[must_use]
+    pub fn warp_gate(&self, entity: EntityId) -> Option<&WarpGateView> {
+        self.warp_gates
+            .binary_search_by_key(&entity, |gate| gate.entity)
+            .ok()
+            .and_then(|index| self.warp_gates.get(index))
     }
 
     /// The jobs of `queue`, front of the queue first.
@@ -400,6 +451,87 @@ impl HangarView {
     }
 }
 
+/// One of the viewer's active power fields (plan `2026-12-02-morphs-larva-warpin-power` D-12;
+/// 5.0.14 `CBehaviorPowerSource`), as the power phase of this tick derived it. Presentation
+/// output: the centre and radius are converted from fixed point on their way out (charter
+/// §3.2), and nothing here flows back into the simulation.
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PowerFieldView {
+    /// The structure that provides the field.
+    pub source: EntityId,
+    /// The network the field powers.
+    pub network: PowerNetworkId,
+    /// The level it provides: 1 powers, 2 and above is a fast field.
+    pub level: u8,
+    /// The source's centre, world units `[x, y]`.
+    pub centre: [f32; 2],
+    /// The field's radius, world units. A point at most this far from the centre is covered
+    /// when its cliff level is one the field reaches (the client does not judge cliffs).
+    pub radius: f32,
+}
+
+/// One of the viewer's larva spawners (plan `2026-12-02-morphs-larva-warpin-power` D-8, D-10;
+/// 5.0.14 `SpawnLarva`, `QueenSpawnLarvaTimer`). Ticks are simulation ticks (25 per second).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LarvaSpawnerView {
+    /// The spawner.
+    pub entity: EntityId,
+    /// Larva standing now, saturating at 255.
+    pub larva: u8,
+    /// The count below which larva spawn by themselves (the spec's natural cap).
+    pub natural_cap: u8,
+    /// Injects queued, the running one included, saturating at 255.
+    pub injects: u8,
+    /// Larva the running inject releases when it expires; 0 when no inject is queued.
+    pub inject_larva: u8,
+    /// Whole ticks until the running inject expires, rounded up; 0 when none is queued.
+    pub inject_remaining_ticks: u32,
+    /// Larva waiting to be released after an expired inject, saturating at 255.
+    pub releasing: u8,
+}
+
+/// One of the viewer's units in a unit morph (plan `2026-12-02-morphs-larva-warpin-power` D-5,
+/// D-9): a cocoon or an egg, with what it becomes. Ticks are simulation ticks (25 per second),
+/// rounded up from the exact counters.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitMorphView {
+    /// The morphing unit.
+    pub entity: EntityId,
+    /// The archetype it becomes.
+    pub target: UnitTypeId,
+    /// Whole ticks left, rounded up.
+    pub remaining_ticks: u32,
+    /// The morph's whole duration, rounded up.
+    pub total_ticks: u32,
+    /// The units it becomes: 1, or the hatch count of an egg that makes several (plan
+    /// `2026-12-05-half-unit-supply` D-4).
+    pub count: u8,
+    /// Whether it hatches new units at the end (an egg: a morph with a hatch range, plan D-9)
+    /// rather than becoming the target itself (a cocoon).
+    pub hatches: bool,
+}
+
+/// One of the viewer's gates with a warp ability (plan `2026-12-02-morphs-larva-warpin-power`
+/// D-13; 5.0.14 `WarpGateTrain` `Charge`). Ticks are simulation ticks (25 per second).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WarpGateView {
+    /// The gate.
+    pub entity: EntityId,
+    /// Whole ticks until its charge is ready, rounded up; 0 when it may warp now.
+    pub charge_ticks: u32,
+    /// Whether it is a power user standing unpowered, which refuses every warp-in.
+    pub unpowered: bool,
+}
+
+impl WarpGateView {
+    /// Whether the gate's charge is ready and it is powered. A gate running a morph job is
+    /// refused too; that is read from its queue.
+    #[must_use]
+    pub const fn is_ready(&self) -> bool {
+        self.charge_ticks == 0 && !self.unpowered
+    }
+}
+
 /// The stance of one of the viewer's units whose archetype declares modes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModeStateView {
@@ -463,8 +595,12 @@ pub enum CommandSubject {
     /// Morph a completed unit or structure into this type (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP3): priced at the morph's increment, the target's
     /// totals less the source's, and locked by the morph's own required structures. Declared
-    /// last, so every other subject sorts before it.
+    /// after every train, raise and research.
     Morph(UnitTypeId),
+    /// Warp this unit in at a gate with a warp ability (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-13, WP8): priced at the unit's cost and locked by
+    /// its required structures. Declared last, so every other subject sorts before it.
+    Warp(UnitTypeId),
 }
 
 /// Why a [`CommandSubject`] cannot be ordered at all right now.
@@ -705,6 +841,35 @@ mod tests {
             }],
             creep: vec![0b10],
             creep_revision: 3,
+            power_fields: vec![PowerFieldView {
+                source: EntityId(50),
+                network: PowerNetworkId(0),
+                level: 2,
+                centre: [12.5, 8.0],
+                radius: 6.5,
+            }],
+            larva_spawners: vec![LarvaSpawnerView {
+                entity: EntityId(51),
+                larva: 2,
+                natural_cap: 3,
+                injects: 1,
+                inject_larva: 3,
+                inject_remaining_ticks: 400,
+                releasing: 0,
+            }],
+            unit_morphs: vec![UnitMorphView {
+                entity: EntityId(52),
+                target: UnitTypeId(9),
+                remaining_ticks: 100,
+                total_ticks: 400,
+                count: 2,
+                hatches: true,
+            }],
+            warp_gates: vec![WarpGateView {
+                entity: EntityId(53),
+                charge_ticks: 0,
+                unpowered: false,
+            }],
         }
     }
 
@@ -805,6 +970,53 @@ mod tests {
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
         assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` WP8: a view without power fields, larva
+    /// spawners, unit morphs or warp gates serializes without those fields, so its bytes are
+    /// those of a view written before them; non-empty lists round-trip.
+    #[test]
+    fn a_view_without_power_larva_morphs_or_gates_keeps_its_bytes() {
+        let mut view = populated();
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        for field in [
+            "power_fields",
+            "larva_spawners",
+            "unit_morphs",
+            "warp_gates",
+        ] {
+            assert!(with.contains(field), "a non-empty {field} is written");
+        }
+        let back: PlayerView = ron::from_str(&with).expect("its own output parses");
+        assert_eq!(back, view);
+        view.power_fields.clear();
+        view.larva_spawners.clear();
+        view.unit_morphs.clear();
+        view.warp_gates.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        for field in [
+            "power_fields",
+            "larva_spawners",
+            "unit_morphs",
+            "warp_gates",
+        ] {
+            assert!(!text.contains(field), "an empty {field} is skipped: {text}");
+        }
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan WP8: a gate may warp when its charge is ready and it is powered.
+    #[test]
+    fn a_warp_gate_is_ready_only_charged_and_powered() {
+        let gate = |charge_ticks, unpowered| WarpGateView {
+            entity: EntityId(1),
+            charge_ticks,
+            unpowered,
+        };
+        assert!(gate(0, false).is_ready());
+        assert!(!gate(1, false).is_ready());
+        assert!(!gate(0, true).is_ready());
     }
 
     /// Plan `2026-12-02-creep` WP6: a view without creep generation units serializes without

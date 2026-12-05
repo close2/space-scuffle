@@ -39,8 +39,8 @@ use crate::production::{ProductionItem, ProductionJob};
 use crate::{SimWorld, UnitCatalog};
 use sim_map::SimMap;
 use sim_types::{
-    CliffReach, EntityId, PlayerId, PowerNetworkId, PowerSourceSpec, PowerUserSpec, SimScalar,
-    SimVec2,
+    CliffReach, EntityId, PlayerId, PowerFieldView, PowerNetworkId, PowerSourceSpec, PowerUserSpec,
+    SimScalar, SimVec2,
 };
 use std::collections::BTreeMap;
 
@@ -59,11 +59,18 @@ struct PlacedField {
     cliff: u8,
     /// The ground the field reaches.
     reach: CliffReach,
+    /// The structure providing the field, for the player view.
+    source: EntityId,
+    /// The field's network, for the player view (the key holds it too, packed).
+    network: PowerNetworkId,
+    /// The field's radius, world units, for the player view.
+    radius: SimScalar,
 }
 
 /// A field waiting for the second pass: its structure's owner and centre, and its spec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ConditionalField {
+    source: EntityId,
     owner: PlayerId,
     centre: SimVec2,
     cliff: u8,
@@ -177,7 +184,7 @@ impl PowerWorkspace {
     fn place(
         out: &mut Vec<PlacedField>,
         bucket: SimScalar,
-        owner: PlayerId,
+        (source, owner): (EntityId, PlayerId),
         (centre, cliff): (SimVec2, u8),
         spec: &PowerSourceSpec,
     ) {
@@ -193,7 +200,19 @@ impl PowerWorkspace {
             centre,
             cliff,
             reach: spec.reach,
+            source,
+            network: spec.network,
+            radius: spec.radius,
         });
+    }
+
+    /// Every active field of `owner`, in key order (network, then bucket row and column).
+    fn fields_of(&self, owner: PlayerId) -> &[PlacedField] {
+        let first = u64::from(owner.0) << 48;
+        let last = first | ((1_u64 << 48) - 1);
+        let start = self.fields.partition_point(|field| field.key < first);
+        let end = self.fields.partition_point(|field| field.key <= last);
+        self.fields.get(start..end).unwrap_or_default()
     }
 
     /// Rebuilds every field and user from `entities` (the whole tick's work, see the module).
@@ -232,6 +251,7 @@ impl PowerWorkspace {
                 }
                 if spec.requires.is_some() {
                     self.conditional.push(ConditionalField {
+                        source: entity.id,
                         owner: entity.owner,
                         centre: entity.position,
                         cliff,
@@ -241,7 +261,7 @@ impl PowerWorkspace {
                     Self::place(
                         &mut self.fields,
                         self.bucket,
-                        entity.owner,
+                        (entity.id, entity.owner),
                         (entity.position, cliff),
                         spec,
                     );
@@ -262,7 +282,7 @@ impl PowerWorkspace {
                 Self::place(
                     &mut self.promoted,
                     self.bucket,
-                    field.owner,
+                    (field.source, field.owner),
                     (field.centre, field.cliff),
                     &field.spec,
                 );
@@ -350,6 +370,27 @@ impl SimWorld {
         self.power.level_at(&self.map, owner, network, point)
     }
 
+    /// Appends `owner`'s active power fields at the latest power phase to `out` as player-view
+    /// records (plan WP8), sorted by source, network and level. Allocates only when `out` grows.
+    pub(crate) fn record_power_fields(&self, owner: PlayerId, out: &mut Vec<PowerFieldView>) {
+        let first = out.len();
+        out.extend(
+            self.power
+                .fields_of(owner)
+                .iter()
+                .map(|field| PowerFieldView {
+                    source: field.source,
+                    network: field.network,
+                    level: field.level,
+                    centre: field.centre.to_f32_array(),
+                    radius: field.radius.to_f32(),
+                }),
+        );
+        if let Some(added) = out.get_mut(first..) {
+            added.sort_unstable_by_key(|field| (field.source, field.network, field.level));
+        }
+    }
+
     /// Whether `user` may be placed by `owner` with its centre at `centre`: its `place_level`
     /// is met there (plan D-12, 5.0.14 `PlacementMinPowerLevel`).
     pub(crate) fn placement_powered(
@@ -379,7 +420,7 @@ impl SimWorld {
 #[cfg(test)]
 mod tests {
     use super::{bucket_key, bucket_of, PlacedField, PowerWorkspace};
-    use sim_types::{CliffReach, PlayerId, PowerNetworkId, SimScalar, SimVec2};
+    use sim_types::{CliffReach, EntityId, PlayerId, PowerNetworkId, SimScalar, SimVec2};
 
     fn field(owner: u8, network: u8, at: (i32, i32), radius: i32, level: u8) -> PlacedField {
         let centre = SimVec2::from_i32(at.0, at.1);
@@ -396,6 +437,9 @@ mod tests {
             centre,
             cliff: 1,
             reach: CliffReach::NotHigher,
+            source: EntityId(u32::from(owner) * 100 + u32::from(level)),
+            network: PowerNetworkId(network),
+            radius: SimScalar::from_num(radius),
         }
     }
 
@@ -449,6 +493,25 @@ mod tests {
         );
     }
 
+    /// Plan WP8: the player view lists exactly one owner's fields, every network of them.
+    #[test]
+    fn fields_of_an_owner_are_exactly_that_owners() {
+        let power = workspace(vec![
+            field(0, 0, (20, 20), 6, 1),
+            field(1, 0, (20, 20), 6, 3),
+            field(0, 1, (90, 90), 7, 2),
+            field(2, 0, (5, 5), 6, 1),
+        ]);
+        let mine: Vec<(u8, u8)> = power
+            .fields_of(PlayerId(0))
+            .iter()
+            .map(|field| (field.network.0, field.level))
+            .collect();
+        assert_eq!(mine, vec![(0, 1), (1, 2)]);
+        assert_eq!(power.fields_of(PlayerId(1)).len(), 1);
+        assert_eq!(power.fields_of(PlayerId(3)), []);
+    }
+
     #[test]
     fn an_empty_workspace_has_no_power_anywhere() {
         let power = PowerWorkspace::default();
@@ -456,6 +519,6 @@ mod tests {
             power.level(PlayerId(0), PowerNetworkId(0), SimVec2::from_i32(1, 1), 0),
             0
         );
-        assert!(power.user(sim_types::EntityId(1)).is_none());
+        assert!(power.user(EntityId(1)).is_none());
     }
 }
