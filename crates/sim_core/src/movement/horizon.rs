@@ -34,8 +34,8 @@ use super::tuning::{
     HORIZON_BODY_MAX_HALF, HORIZON_BODY_MIN_LOOKAHEAD, HORIZON_BODY_SHADOW_PAD,
     HORIZON_BOXED_THROTTLE, HORIZON_BUMPER_CONE, HORIZON_BUMPER_MAX_HALF,
     HORIZON_BUMPER_RADIUS_FACTOR, HORIZON_CLEARANCE_MARGIN, HORIZON_CLOSE_TARGET_SHELL,
-    HORIZON_COMOVING_COS, HORIZON_FIRING_LINE_WAIT_SHELL, HORIZON_GAP_OVERSHOOT,
-    HORIZON_HALF_PLANE_TURN, HORIZON_HEAVY_SHELL_FACTOR, HORIZON_IDLE_BACKSTOP_REACH,
+    HORIZON_COMOVING_COS, HORIZON_FIRING_LINE_MAX_TURN, HORIZON_FIRING_LINE_WAIT_SHELL,
+    HORIZON_GAP_OVERSHOOT, HORIZON_HEAVY_SHELL_FACTOR, HORIZON_IDLE_BACKSTOP_REACH,
     HORIZON_IDLE_CLEAR_MARGIN, HORIZON_IDLE_CLUSTER_GAP, HORIZON_IDLE_OCCLUDER_CONE,
     HORIZON_IDLE_PART_MAX_HALF, HORIZON_IDLE_PART_SHELL, HORIZON_MARCH_RECOVERY_MAX_DIFF,
     HORIZON_MARCH_RECOVERY_RATE, HORIZON_MAX_TURN, HORIZON_MOVING_PEER_SPEED_FRAC,
@@ -69,25 +69,17 @@ pub(crate) struct HorizonScratch {
     pub intervals: Vec<ArcInterval>,
     /// Overflow linear-segment buffer for [`FreeArcList::subtract_intervals`].
     pub arc_scratch: Vec<(u32, u32)>,
-    /// The hard-tagged subset of `intervals` (body shadows classed hard, then the wall shadows),
-    /// gathered only for a walker under the half-plane limit's attribution test (`D-H7s`).
-    pub hard_intervals: Vec<ArcInterval>,
 }
 
-/// Unengaged `AttackMove` / `AcquireMove` steering regime (`WP9`; plan
-/// `2026-11-28-unified-crowd-horizon` Amendment 15, `D-H7s`).
+/// Unengaged `AttackMove` / `AcquireMove` steering regime (`WP9`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum AttackWalkMode {
     /// Not an unengaged `AttackMove` / `AcquireMove` walk (`Move`, pursuit, etc.).
     #[default]
     None,
-    /// Unengaged `AttackMove` walk converging onto a nearby engaged squadmate's focused target
-    /// cluster (the assist goal, `WP9`): the turn limit stays [`HORIZON_MAX_TURN`].
+    /// Unengaged `AttackMove` walk converging onto a focused target cluster or near terrain.
     Standard,
-    /// Unengaged `AttackMove` / `AcquireMove` walk under the forward half-plane (`D-H7s`): when
-    /// allies cast shadows, the turn is limited to [`HORIZON_HALF_PLANE_TURN`] unless the hard
-    /// shadows alone (walls, enemies, ground-holders, higher-priority anchored allies) close every
-    /// bearing within it.
+    /// Open-field unengaged `AttackMove` walk capped at `~60°` behind a wide battle line.
     LineCap,
 }
 
@@ -152,23 +144,23 @@ fn active_prev_heading(input: &HorizonInput<'_>) -> Result<Option<SimAngle>, Mov
     Ok(Some(angle_from(SimVec2::ZERO, input.prev_velocity)))
 }
 
-/// Which kinds of blocking shadow one scan cast (`D-H7s`): `allied`, the shadow of an allied
-/// body that will move once its fight moves (an attacking or anchored friend of no higher push
-/// priority that does not hold its ground); `hard`, a wall segment or a body that stays (an enemy,
-/// a ground-holder, a higher-priority ally).
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct ShadowAttribution {
-    allied: bool,
-    hard: bool,
+enum ShadowBarrierKind {
+    #[default]
+    None,
+    AlliedAttackersOnly,
+    HardBarrier,
 }
 
-impl ShadowAttribution {
+impl ShadowBarrierKind {
     fn record_allied(&mut self) {
-        self.allied = true;
+        if *self == Self::None {
+            *self = Self::AlliedAttackersOnly;
+        }
     }
 
     fn record_hard(&mut self) {
-        self.hard = true;
+        *self = Self::HardBarrier;
     }
 }
 
@@ -177,7 +169,7 @@ struct BodyScanModifiers {
     parting_throttle: bool,
     right_bias: i32,
     front_idle_ally: Option<(SimAngle, SimScalar)>,
-    shadows: ShadowAttribution,
+    barrier_kind: ShadowBarrierKind,
     touching_allied_front_ahead: bool,
 }
 
@@ -306,8 +298,7 @@ fn cast_wall_shadows(
     Ok(())
 }
 
-/// Casts angular shadow (or rotary counterflow / parting modifier) for one neighbour `other`, and
-/// returns whether the shadow cast is hard ([`cast_unpushable_body_shadow`], `D-H7s`).
+/// Casts angular shadow (or rotary counterflow / parting modifier) for one neighbour `other`.
 // PERFORMANCE RATIONALE:
 // Why: In 400-unit marches each unit gathers ~70 deferred horizon neighbours; calling
 //      `admits` (`on_connected_ground` Bresenham walk), `distance` (`isqrt`), and `atan2` on
@@ -331,16 +322,16 @@ fn cast_single_body_shadow(
     admits: &mut impl FnMut(&SteeringObstacle) -> bool,
     modifiers: &mut BodyScanModifiers,
     intervals: &mut Vec<ArcInterval>,
-) -> Result<bool, MovementMathError> {
+) -> Result<(), MovementMathError> {
     let body = input.body;
     let origin = body.pos;
     let max_reach = lookahead.saturating_add(other.radius);
     if !within_distance(other.pos, origin, i128::from(max_reach.raw()) + 1) {
-        return Ok(false);
+        return Ok(());
     }
     let r_base = body.radius.saturating_add(other.radius);
     if input.ignored == Some(other.id) && input.ignore_far {
-        return Ok(false);
+        return Ok(());
     }
     if other.owner == body.owner
         && body.push_priority > other.push_priority
@@ -359,7 +350,7 @@ fn cast_single_body_shadow(
                 }
             }
         }
-        return Ok(false);
+        return Ok(());
     }
 
     let comb_r = r_base.saturating_add(HORIZON_BODY_SHADOW_PAD);
@@ -377,8 +368,9 @@ fn cast_single_body_shadow(
                 comb_r,
                 desired_dir,
             };
-            cast_lone_idle_ally_shadow(input, pathfinder, other, geometry, admits, intervals)?;
-            return Ok(false);
+            return cast_lone_idle_ally_shadow(
+                input, pathfinder, other, geometry, admits, intervals,
+            );
         }
         if input.attack_walk.is_active() && other.owner == body.owner && other.is_standing() {
             let wait_shell = r_base.saturating_add(HORIZON_FIRING_LINE_WAIT_SHELL);
@@ -392,7 +384,7 @@ fn cast_single_body_shadow(
                 }
             }
         }
-        cast_moving_ally_shadow(
+        return cast_moving_ally_shadow(
             input,
             other,
             max_reach,
@@ -403,12 +395,11 @@ fn cast_single_body_shadow(
             admits,
             modifiers,
             intervals,
-        )?;
-        return Ok(false);
+        );
     }
 
     if !admits(other) {
-        return Ok(false);
+        return Ok(());
     }
     let geometry = ShadowGeometry {
         max_reach,
@@ -520,16 +511,14 @@ fn cast_lone_idle_ally_shadow(
     Ok(())
 }
 
-/// Appends the horizon shadow cast by an admitted unpushable neighbour `other`, and returns whether
-/// it is hard: cast by an enemy, a ground-holder or a higher-priority ally, rather than by an
-/// allied attacker (`D-H7s`).
+/// Appends the hard horizon shadow cast by an admitted unpushable neighbour `other`.
 fn cast_unpushable_body_shadow(
     input: &HorizonInput<'_>,
     other: &SteeringObstacle,
     geometry: ShadowGeometry,
     modifiers: &mut BodyScanModifiers,
     intervals: &mut Vec<ArcInterval>,
-) -> Result<bool, MovementMathError> {
+) -> Result<(), MovementMathError> {
     let ShadowGeometry {
         max_reach,
         r_base,
@@ -540,10 +529,10 @@ fn cast_unpushable_body_shadow(
     let origin = body.pos;
     let d = distance(other.pos, origin)?;
     if d <= SimScalar::EPSILON || d > max_reach {
-        return Ok(false);
+        return Ok(());
     }
     if input.ignored == Some(other.id) && d <= r_base.saturating_add(HORIZON_CLOSE_TARGET_SHELL) {
-        return Ok(false);
+        return Ok(());
     }
     let phi = angle_from(origin, other.pos);
     if let Some((idle_phi, idle_d)) = modifiers.front_idle_ally {
@@ -551,7 +540,7 @@ fn cast_unpushable_body_shadow(
             && idle_phi.diff(phi).unsigned_abs() <= HORIZON_IDLE_OCCLUDER_CONE
             && d > idle_d.saturating_add(other.radius)
         {
-            return Ok(false);
+            return Ok(());
         }
     }
     let holds_ground = obstacle_holds_ground(other, input.attacking_at_start);
@@ -585,16 +574,16 @@ fn cast_unpushable_body_shadow(
         half: half.min(HORIZON_BODY_MAX_HALF),
     });
     if other.owner != body.owner || holds_ground || other.push_priority > body.push_priority {
-        modifiers.shadows.record_hard();
-        return Ok(true);
+        modifiers.barrier_kind.record_hard();
+    } else {
+        modifiers.barrier_kind.record_allied();
+        if d <= r_base.saturating_add(HORIZON_FIRING_LINE_WAIT_SHELL)
+            && checked_dot(checked_vec_sub(other.pos, origin)?, desired_dir)? > SimScalar::ZERO
+        {
+            modifiers.touching_allied_front_ahead = true;
+        }
     }
-    modifiers.shadows.record_allied();
-    if d <= r_base.saturating_add(HORIZON_FIRING_LINE_WAIT_SHELL)
-        && checked_dot(checked_vec_sub(other.pos, origin)?, desired_dir)? > SimScalar::ZERO
-    {
-        modifiers.touching_allied_front_ahead = true;
-    }
-    Ok(false)
+    Ok(())
 }
 
 /// Emits a clockwise-biased rotary shadow when an oncoming peer approaches within [`HORIZON_ONCOMING_CONE`].
@@ -848,38 +837,6 @@ fn apply_heading_continuity(
     Some(chosen_angle)
 }
 
-/// Whether the hard shadows of this scan alone (the hard body shadows gathered in
-/// `scratch.hard_intervals`, then the wall shadows, `scratch.intervals[wall_start..]`) leave a
-/// bearing within [`HORIZON_HALF_PLANE_TURN`] of `desired`, with the clearance margin the step
-/// itself keeps (`D-H7s`). When they do, terrain and bodies that stay do not require a turn away
-/// from the goal and allies close the forward half-plane, so the limit applies; when they do not,
-/// the way to the waypoint is round an obstacle that will still be there, and the wide turn
-/// ([`HORIZON_MAX_TURN`]) is the legitimate wall-rounding turn.
-// PERFORMANCE RATIONALE:
-// Why: One more arc subtraction per limited step would cost every unengaged attack-mover.
-// What: Called only when the walker is in scope and both an allied and a hard shadow are present;
-//      the wall shadows are appended to the retained `hard_intervals`, never allocated afresh.
-// Trade-off: One `FreeArcList::subtract_intervals` in those steps; no allocation in steady state.
-fn hard_shadows_leave_a_line_bearing(
-    scratch: &mut HorizonScratch,
-    wall_start: usize,
-    desired: SimAngle,
-) -> bool {
-    scratch
-        .hard_intervals
-        .extend_from_slice(&scratch.intervals[wall_start..]);
-    FreeArcList::subtract_intervals(&scratch.hard_intervals, &mut scratch.arc_scratch)
-        .closest_angle_with_margin(
-            desired,
-            HORIZON_CLEARANCE_MARGIN,
-            HORIZON_HALF_PLANE_TURN,
-            0,
-            0,
-            None,
-        )
-        .is_some()
-}
-
 /// Computes `(velocity, updated_side_pref)` for one mover using the 1D polar horizon.
 pub(crate) fn horizon_step(
     input: &HorizonInput<'_>,
@@ -905,16 +862,13 @@ pub(crate) fn horizon_step(
 
     scratch.intervals.clear();
     scratch.wall_segments.clear();
-    scratch.hard_intervals.clear();
-    let line_cap = input.attack_walk.caps_line_turn();
     let mut modifiers = BodyScanModifiers {
         front_idle_ally: find_front_idle_ally(input, desired_angle)?,
         ..BodyScanModifiers::default()
     };
     for other in input.neighbours {
         if other.id != input.body.id {
-            let start = scratch.intervals.len();
-            let hard = cast_single_body_shadow(
+            cast_single_body_shadow(
                 input,
                 pathfinder,
                 other,
@@ -925,23 +879,11 @@ pub(crate) fn horizon_step(
                 &mut modifiers,
                 &mut scratch.intervals,
             )?;
-            // PERFORMANCE RATIONALE:
-            // Why: The attribution test (`D-H7s`) needs the hard shadows alone, but only for a
-            //      walker under the half-plane limit; tagging every scan would copy enemy shadows
-            //      for every unit of a 400-unit clash.
-            // What: Copy a hard body's shadow into the retained `hard_intervals` only in scope.
-            // Trade-off: One retained `Vec` of 4-byte intervals; bit-identical steps.
-            if hard && line_cap {
-                scratch
-                    .hard_intervals
-                    .extend_from_slice(&scratch.intervals[start..]);
-            }
         }
     }
-    let wall_start = scratch.intervals.len();
     maybe_cast_wall_shadows(input, pathfinder, desired_dir, wall_lookahead, scratch)?;
     if !scratch.wall_segments.is_empty() {
-        modifiers.shadows.record_hard();
+        modifiers.barrier_kind.record_hard();
     }
 
     let free_arcs = FreeArcList::subtract_intervals(&scratch.intervals, &mut scratch.arc_scratch);
@@ -950,12 +892,10 @@ pub(crate) fn horizon_step(
         budget *= SimScalar::HALF;
     }
     let prev_heading = active_prev_heading(input)?;
-    let firing_line_wrap = line_cap
-        && modifiers.shadows.allied
-        && (!modifiers.shadows.hard
-            || hard_shadows_leave_a_line_bearing(scratch, wall_start, desired_angle));
+    let firing_line_wrap = input.attack_walk.caps_line_turn()
+        && modifiers.barrier_kind == ShadowBarrierKind::AlliedAttackersOnly;
     let max_turn = if firing_line_wrap {
-        HORIZON_HALF_PLANE_TURN
+        HORIZON_FIRING_LINE_MAX_TURN
     } else {
         HORIZON_MAX_TURN
     };
@@ -1385,13 +1325,8 @@ mod tests {
             order_continuing: true,
             side_pref: 0,
         };
-        // `D-H7s′` (Amendment 16 §20.7): one touching ally centred on the bearing leaves the
-        // tangent beside it inside [`HORIZON_HALF_PLANE_TURN`], so the capped walker slides round
-        // it rather than waiting (under `WP9`'s 60° cap and the reverted 16_906 it waited); it
-        // still never turns back along the line.
         let (vel_capped, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
-        assert_ne!(vel_capped, SimVec2::ZERO);
-        assert!(turn_of(vel_capped, input.body.pos, input.goal) <= HORIZON_HALF_PLANE_TURN);
+        assert_eq!(vel_capped, SimVec2::ZERO);
 
         let free_arcs = FreeArcList::subtract_intervals(&[], &mut scratch.arc_scratch);
         let rejected = apply_heading_continuity(
@@ -1425,550 +1360,6 @@ mod tests {
             &mut bumper_ivs,
         )?;
         assert_eq!(bumper_ivs.len(), 1);
-        Ok(())
-    }
-
-    /// A level-1 `size` × `size` map whose cells for which `wall` holds are cliffs, with the
-    /// pathfinder's navigation mesh built (so `horizon_step` casts wall shadows).
-    fn walled(
-        size: u32,
-        wall: impl Fn(u32, u32) -> bool,
-    ) -> Result<(sim_map::GameMap, Pathfinder), MovementMathError> {
-        let mut map = sim_map::GameMap::new(
-            size,
-            size,
-            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
-        )
-        .map_err(|_| MovementMathError::Unrepresentable)?;
-        for y in 0..size {
-            for x in 0..size {
-                if wall(x, y) {
-                    map.cell_mut(x, y)
-                        .map_err(|_| MovementMathError::Unrepresentable)?
-                        .flags = sim_map::CellFlags::UNPASSABLE_CLIFF;
-                }
-            }
-        }
-        let mut pathfinder = Pathfinder::new(&map);
-        pathfinder.recompute_clearance(&map);
-        Ok((map, pathfinder))
-    }
-
-    /// An allied body of radius 3/8 at `pos`, anchored: it stands firing when it is in the
-    /// attacking list [`firing`] builds, and holds its ground otherwise.
-    fn friend(id: u32, pos: SimVec2) -> SteeringObstacle {
-        friend_sized(id, pos, s(3, 8))
-    }
-
-    /// [`friend`] with collision radius `radius` (world units).
-    fn friend_sized(id: u32, pos: SimVec2, radius: SimScalar) -> SteeringObstacle {
-        SteeringObstacle {
-            id: EntityId(id),
-            pos,
-            radius,
-            velocity: SimVec2::ZERO,
-            owner: PlayerId(0),
-            push_priority: 10,
-            anchored: true,
-            idle: false,
-            settled_on: None,
-            resting_on: None,
-        }
-    }
-
-    /// The attacking list of `friends`, sorted by id, each firing at entity 99 from up to 6 away.
-    fn firing(friends: &[SteeringObstacle]) -> Vec<(EntityId, AttackBand)> {
-        let mut list: Vec<_> = friends
-            .iter()
-            .map(|f| {
-                (
-                    f.id,
-                    AttackBand {
-                        target: EntityId(99),
-                        min: SimScalar::ZERO,
-                        max: s(6, 1),
-                    },
-                )
-            })
-            .collect();
-        list.sort_by_key(|&(id, _)| id);
-        list
-    }
-
-    /// A walker of radius 3/8 at `pos` for player 0 heading for `goal` under `attack_walk`, at a
-    /// pulse bot's top speed (0.126 world units per tick), with no previous heading.
-    fn walker<'a>(
-        map: &'a sim_map::GameMap,
-        pos: SimVec2,
-        goal: SimVec2,
-        attack_walk: AttackWalkMode,
-        neighbours: &'a [SteeringObstacle],
-        attacking: &'a [(EntityId, AttackBand)],
-    ) -> Result<HorizonInput<'a>, MovementMathError> {
-        walker_sized(map, pos, goal, attack_walk, neighbours, attacking, s(3, 8))
-    }
-
-    /// [`walker`] with collision radius `r` (world units).
-    fn walker_sized<'a>(
-        map: &'a sim_map::GameMap,
-        pos: SimVec2,
-        goal: SimVec2,
-        attack_walk: AttackWalkMode,
-        neighbours: &'a [SteeringObstacle],
-        attacking: &'a [(EntityId, AttackBand)],
-        r: SimScalar,
-    ) -> Result<HorizonInput<'a>, MovementMathError> {
-        let spd = s(126, 1000);
-        Ok(HorizonInput {
-            map,
-            policy: test_policy(r),
-            body: ContactBody {
-                id: EntityId(1),
-                owner: PlayerId(0),
-                push_priority: 10,
-                pos,
-                radius: r,
-            },
-            top_speed: spd,
-            step_budget: spd,
-            goal,
-            gap: distance(goal, pos)?,
-            ignored: None,
-            ignore_far: false,
-            melee_nudge: false,
-            attack_walk,
-            neighbours,
-            attacking_at_start: attacking,
-            fresh_command_ids: &[],
-            prev_velocity: SimVec2::ZERO,
-            order_continuing: false,
-            side_pref: 0,
-        })
-    }
-
-    /// The turn of `step` off the bearing from `from` to `goal`, binary angle units (0 for a zero
-    /// step).
-    fn turn_of(step: SimVec2, from: SimVec2, goal: SimVec2) -> u16 {
-        if step == SimVec2::ZERO {
-            return 0;
-        }
-        angle_from(from, goal)
-            .diff(angle_from(SimVec2::ZERO, step))
-            .unsigned_abs()
-    }
-
-    /// The 60° limit `HORIZON_FIRING_LINE_MAX_TURN` that `D-H7s` replaced (`~60°`, binary angle
-    /// units), kept here only to state what the tests show it forbade.
-    const REMOVED_SIXTY_DEGREE_CAP: u16 = 10_923;
-
-    /// Plan Amendment 15 test 1 (§18.5 test 4; red before `D-H7s`): a wall face parallel to the
-    /// desired bearing within the wall lookahead marks a hard shadow, yet the hard shadows alone
-    /// leave the bearing free; allied attackers across it and one beside the walker on the open
-    /// side close the forward half-plane: the rear walker turns at most
-    /// [`HORIZON_HALF_PLANE_TURN`] off its bearing or waits, and never backs off along the wall
-    /// (B-292, the showcase's #7, #8), as the uncapped limit does here (a step about 154° off).
-    #[test]
-    fn a_rear_attack_mover_beside_a_wall_does_not_back_off_from_its_firing_line(
-    ) -> Result<(), MovementMathError> {
-        let (map, mut pathfinder) = walled(24, |x, _| x >= 11)?;
-        let mut scratch = HorizonScratch::default();
-        let (from, goal, line) = beside_a_wall_scene();
-        let attacking = firing(&line);
-        let input = walker(&map, from, goal, AttackWalkMode::LineCap, &line, &attacking)?;
-        let (step, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
-        assert!(
-            !scratch.wall_segments.is_empty(),
-            "premise: the wall is within the lookahead"
-        );
-        assert!(
-            turn_of(step, from, goal) <= HORIZON_HALF_PLANE_TURN,
-            "the rear walker backs off: {step:?}"
-        );
-        Ok(())
-    }
-
-    /// Test 1's scene: a walker of radius 3/8 at (9.5, 8) bound north for (9.5, 20) beside a wall
-    /// face at x = 11, three allies of radius 3/8 across its bearing 0.85 ahead (§18.5 test 4's
-    /// line) and a fourth 0.8 beside it on the open side, at (8.7, 8). With the line alone the
-    /// uncapped step turns about 86° and stays within the half-plane, so the fourth ally makes
-    /// the scene the showcase's boxed rear walker.
-    fn beside_a_wall_scene() -> (SimVec2, SimVec2, [SteeringObstacle; 4]) {
-        (
-            pt(19, 2, 8, 1),
-            pt(19, 2, 20, 1),
-            [
-                friend(2, pt(35, 4, 177, 20)),
-                friend(3, pt(19, 2, 177, 20)),
-                friend(4, pt(41, 4, 177, 20)),
-                friend(5, pt(87, 10, 8, 1)),
-            ],
-        )
-    }
-
-    /// Plan Amendment 15 test 2 (§18.5 test 5; red before `D-H7p`/`D-H7s` by construction): an
-    /// unengaged attack-move on a route of three legs (no wall nearby, no assist goal) walks under
-    /// the half-plane limit; before, `MotionDraft::walk` gave it the limit only on the last leg in
-    /// open terrain. The helper `MotionDraft::walk` calls is read, as in Amendment 14.
-    #[test]
-    fn a_rear_attack_mover_on_a_multi_leg_route_is_capped() {
-        assert_eq!(
-            super::super::locomotion::attack_walk_mode(true, false),
-            AttackWalkMode::LineCap
-        );
-        assert_eq!(
-            super::super::locomotion::attack_walk_mode(true, true),
-            AttackWalkMode::Standard,
-            "converging on an engaged squadmate's fight keeps the assist's own gates"
-        );
-        assert_eq!(
-            super::super::locomotion::attack_walk_mode(false, false),
-            AttackWalkMode::None
-        );
-    }
-
-    /// Plan Amendment 15 test 3 (red under the 60° limit, green under `D-H7s`): battle 41's rear
-    /// Hydralisk analogue #1 in isolation (§19.2, seed 4): a walker of radius 5/8 at
-    /// (42.21, 44.09) bound for the cliff's foot (46, 45), 1.24 behind its front partner #2 of the
-    /// same radius at (43.45, 44.03), which stands firing; nothing else. The partner's shadow is
-    /// the full ±90° of a touching body; the walker steps round it on the tangent side more than
-    /// 60° and at most [`HORIZON_HALF_PLANE_TURN`] off its bearing, where the 60° limit made it
-    /// wait.
-    #[test]
-    fn a_rear_attack_mover_touching_its_front_partner_slides_round_it(
-    ) -> Result<(), MovementMathError> {
-        let map = sim_map::GameMap::new(
-            64,
-            64,
-            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
-        )
-        .map_err(|_| MovementMathError::Unrepresentable)?;
-        let mut pathfinder = Pathfinder::new(&map);
-        let mut scratch = HorizonScratch::default();
-        let radius = s(5, 8);
-        let from = pt(4221, 100, 4409, 100);
-        let goal = pt(46, 1, 45, 1);
-        let partner = [friend_sized(2, pt(4345, 100, 4403, 100), radius)];
-        assert!(
-            distance(partner[0].pos, from)? < radius * 2,
-            "premise: the partner touches the walker"
-        );
-        let attacking = firing(&partner);
-        let input = walker_sized(
-            &map,
-            from,
-            goal,
-            AttackWalkMode::LineCap,
-            &partner,
-            &attacking,
-            radius,
-        )?;
-        let (step, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
-        assert_ne!(step, SimVec2::ZERO, "the walker slides round its partner");
-        let turn = turn_of(step, from, goal);
-        assert!(
-            turn > REMOVED_SIXTY_DEGREE_CAP && turn <= HORIZON_HALF_PLANE_TURN,
-            "the slide is the tangent, beyond 60° and within the half-plane: turn {turn}, {step:?}"
-        );
-        Ok(())
-    }
-
-    /// Plan Amendment 16 §20.7 (`D-H7s′`; red with the reverted `16_906`, green with `16_907`):
-    /// test 3's walker with its touching partner (distance 1.24, radius sum 1.25) centred exactly
-    /// on its bearing, the commonest offset (a rear unit straight behind its front partner in a
-    /// column); the step is non-zero and turns at most [`HORIZON_HALF_PLANE_TURN`].
-    #[test]
-    fn a_rear_attack_mover_touching_a_partner_exactly_on_its_bearing_slides_round_it(
-    ) -> Result<(), MovementMathError> {
-        let map = sim_map::GameMap::new(
-            64,
-            64,
-            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
-        )
-        .map_err(|_| MovementMathError::Unrepresentable)?;
-        let mut pathfinder = Pathfinder::new(&map);
-        let mut scratch = HorizonScratch::default();
-        let radius = s(5, 8);
-        let from = pt(20, 1, 32, 1);
-        let goal = pt(30, 1, 32, 1);
-        let partner = [friend_sized(2, pt(2124, 100, 32, 1), radius)];
-        let attacking = firing(&partner);
-        let input = walker_sized(
-            &map,
-            from,
-            goal,
-            AttackWalkMode::LineCap,
-            &partner,
-            &attacking,
-            radius,
-        )?;
-        let (step, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
-        assert_ne!(step, SimVec2::ZERO, "the walker slides round its partner");
-        let turn = turn_of(step, from, goal);
-        assert!(
-            turn <= HORIZON_HALF_PLANE_TURN,
-            "the slide stays within the half-plane: turn {turn}, {step:?}"
-        );
-        Ok(())
-    }
-
-    /// Plan Amendment 15 test 4 (`D-H7s`): three allied attackers 0.8 ahead and one 1.0 to each
-    /// side close every bearing within the half-plane, leaving free only bearings about 140° off
-    /// (which the uncapped limit would take); the walker, touching its front, waits: the step is
-    /// zero. Its order is the movement system's, which a zero step leaves as it is.
-    #[test]
-    fn a_pocket_of_allies_closing_the_half_plane_makes_the_walker_wait(
-    ) -> Result<(), MovementMathError> {
-        let map = sim_map::GameMap::new(
-            24,
-            24,
-            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
-        )
-        .map_err(|_| MovementMathError::Unrepresentable)?;
-        let mut pathfinder = Pathfinder::new(&map);
-        let mut scratch = HorizonScratch::default();
-        let from = pt(8, 1, 8, 1);
-        let goal = pt(8, 1, 20, 1);
-        let pocket = [
-            friend(2, pt(73, 10, 88, 10)),
-            friend(3, pt(8, 1, 88, 10)),
-            friend(4, pt(87, 10, 88, 10)),
-            friend(5, pt(7, 1, 8, 1)),
-            friend(6, pt(9, 1, 8, 1)),
-        ];
-        let attacking = firing(&pocket);
-        let uncapped = walker(
-            &map,
-            from,
-            goal,
-            AttackWalkMode::Standard,
-            &pocket,
-            &attacking,
-        )?;
-        let (wide, _) = horizon_step(&uncapped, &mut pathfinder, &mut scratch, |_| true)?;
-        assert!(
-            turn_of(wide, from, goal) > HORIZON_HALF_PLANE_TURN,
-            "premise: only bearings beyond the half-plane are free: {wide:?}"
-        );
-        let input = walker(
-            &map,
-            from,
-            goal,
-            AttackWalkMode::LineCap,
-            &pocket,
-            &attacking,
-        )?;
-        let (step, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
-        assert_eq!(
-            step,
-            SimVec2::ZERO,
-            "the boxed walker waits behind its allies"
-        );
-        Ok(())
-    }
-
-    /// Plan Amendment 15 test 5 (§18.5 test 6 with the new limit; green before and after): walls
-    /// north, east and north-west of the walker close its forward half-plane by themselves, so it
-    /// keeps the wide turn ([`HORIZON_MAX_TURN`]) beyond [`HORIZON_HALF_PLANE_TURN`] and steps out
-    /// round them, an ally elsewhere notwithstanding; the ~180° dead end of a corridor is still
-    /// rejected.
-    #[test]
-    fn a_wall_that_closes_the_half_plane_keeps_the_wide_turn() -> Result<(), MovementMathError> {
-        let (map, mut pathfinder) = walled(24, |x, y| y >= 11 || x >= 11 || (x <= 8 && y >= 10))?;
-        let mut scratch = HorizonScratch::default();
-        let from = pt(10, 1, 104, 10);
-        let goal = pt(10, 1, 20, 1);
-        let side = [friend(2, pt(75, 10, 79, 10))];
-        let attacking = firing(&side);
-        let input = walker(&map, from, goal, AttackWalkMode::LineCap, &side, &attacking)?;
-        let (step, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
-        assert!(
-            turn_of(step, from, goal) > HORIZON_HALF_PLANE_TURN,
-            "the wall-rounding turn is kept: {step:?}"
-        );
-        assert!(step.y < SimScalar::ZERO, "out of the pocket: {step:?}");
-
-        let (pocket, mut pocket_paths) = walled(24, |x, y| x <= 8 || x >= 10 || y >= 11)?;
-        let from = pt(19, 2, 19, 2);
-        let goal = pt(19, 2, 20, 1);
-        let input = walker(&pocket, from, goal, AttackWalkMode::LineCap, &[], &[])?;
-        let (step, _) = horizon_step(&input, &mut pocket_paths, &mut scratch, |_| true)?;
-        assert!(
-            step.y >= SimScalar::ZERO,
-            "no pure-backward step out of the dead end: {step:?}"
-        );
-        Ok(())
-    }
-
-    /// Plan Amendment 15 item 6 (§18.5 test 7, unchanged; green before and after): a line of
-    /// allies holding their ground casts hard shadows only, so the walker keeps the wide wrap
-    /// round it.
-    #[test]
-    fn a_hold_position_line_keeps_the_wide_wrap() -> Result<(), MovementMathError> {
-        let map = sim_map::GameMap::new(
-            24,
-            24,
-            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
-        )
-        .map_err(|_| MovementMathError::Unrepresentable)?;
-        let mut pathfinder = Pathfinder::new(&map);
-        let mut scratch = HorizonScratch::default();
-        let from = pt(10, 1, 8, 1);
-        let goal = pt(10, 1, 20, 1);
-        let holders = [
-            friend(2, pt(37, 4, 177, 20)),
-            friend(3, pt(10, 1, 177, 20)),
-            friend(4, pt(43, 4, 177, 20)),
-        ];
-        let input = walker(&map, from, goal, AttackWalkMode::LineCap, &holders, &[])?;
-        let (step, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
-        assert_ne!(step, SimVec2::ZERO, "the walker wraps round the holders");
-        assert!(
-            turn_of(step, from, goal) > REMOVED_SIXTY_DEGREE_CAP,
-            "the wide wrap round a Hold Position line is kept: {step:?}"
-        );
-        Ok(())
-    }
-
-    /// Plan Amendment 15 test 7 (green before and after): test 1's scene walked as a chase (the
-    /// target set as `ignored`, no attack walk) is not limited by `D-H7s`: the pursuit may turn
-    /// beyond [`HORIZON_HALF_PLANE_TURN`], as it does there (its own detours are B-294's).
-    #[test]
-    fn a_pursuer_is_not_capped() -> Result<(), MovementMathError> {
-        let (map, mut pathfinder) = walled(24, |x, _| x >= 11)?;
-        let mut scratch = HorizonScratch::default();
-        let (from, goal, line) = beside_a_wall_scene();
-        let attacking = firing(&line);
-        let mut input = walker(&map, from, goal, AttackWalkMode::None, &line, &attacking)?;
-        input.ignored = Some(EntityId(99));
-        let (step, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
-        assert!(
-            turn_of(step, from, goal) > HORIZON_HALF_PLANE_TURN,
-            "the pursuit keeps the uncapped limit: {step:?}"
-        );
-        Ok(())
-    }
-
-    /// Plan Amendment 15 item 6 (§18.5 test 8, unchanged; green before and after): an attack-mover
-    /// limited behind a line of five allies firing (each at an unarmed enemy holding its ground,
-    /// spread wider than a focused cluster so that no assist goal is taken) waits queued, not stalled:
-    /// over 200 ticks no `NoProgress` outcome is reported and its attack-move is kept. The walker
-    /// stands beyond its scan range of the enemies, so it acquires none.
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one world scene built from the shipped catalog, then 200 ticks"
-    )]
-    fn a_capped_attack_mover_waiting_behind_an_attacker_is_queued_not_stalled(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        use crate::movement::RouteOutcomeKind;
-        use sim_types::{MoverType, PlayerCommand, Tick, TickBundle, UnitOrder};
-        let map = sim_map::GameMap::new(
-            48,
-            48,
-            sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
-        )?;
-        let mut world = crate::test_support::world(map, 21);
-        let gap = s(4, 5);
-        // The shooters: a ranged ground archetype that, standing `gap` behind a friend at its
-        // weapon's reach, is beyond its scan range of the enemy.
-        let (kind, range, radius) = world
-            .catalog
-            .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
-            .filter(|a| a.capabilities.harvester.is_none())
-            .filter_map(|a| {
-                let w = a.weapon_against(MoverType::Ground, None)?;
-                (w.min_range == SimScalar::ZERO && w.max_range + gap > a.scan_range + s(1, 5))
-                    .then_some((a.unit_type_id, w.max_range, a.collision_radius))
-            })
-            .min_by_key(|&(id, _, _)| id)
-            .ok_or("a ranged ground archetype whose reach plus 0.8 passes its scan range")?;
-        let flags = world
-            .catalog
-            .get(kind)?
-            .weapon_against(MoverType::Ground, None)
-            .map(|w| w.target_flags)
-            .ok_or("the shooter's ground weapon")?;
-        // The targets: the unarmed mobile ground archetype with the most health and shields.
-        let (target, target_radius) = world
-            .catalog
-            .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
-            .filter(|a| a.ground_weapon.is_none() && a.air_weapon.is_none() && a.weapon.is_none())
-            .filter(|a| a.capabilities.harvester.is_none() && flags.intersects(a.attributes))
-            .max_by_key(|a| (a.max_hp + a.max_shields, std::cmp::Reverse(a.unit_type_id)))
-            .map(|a| (a.unit_type_id, a.collision_radius))
-            .ok_or("an unarmed mobile ground archetype the shooters can strike")?;
-        let reach = range + radius + target_radius - s(1, 20);
-        let (wx, y) = (s(12, 1), s(24, 1));
-        let front = wx + gap + s(1, 20);
-        let walker = world.spawn_unit(kind, PlayerId(0), SimVec2::new(wx, y))?;
-        let mut commands = vec![PlayerCommand {
-            player_id: PlayerId(0),
-            entities: vec![walker],
-            order: UnitOrder::AttackMove {
-                target: SimVec2::from_i32(44, 24),
-            },
-            queue: false,
-        }];
-        let mut line = Vec::new();
-        for k in -2_i32..=2 {
-            let ally_at = SimVec2::new(front, y + (radius * 2 + s(1, 20)) * SimScalar::from_i32(k));
-            let enemy_at = SimVec2::new(front + reach, y + SimScalar::from_i32(k));
-            let ally = world.spawn_unit(kind, PlayerId(0), ally_at)?;
-            let enemy = world.spawn_unit(target, PlayerId(1), enemy_at)?;
-            line.push(ally);
-            commands.push(PlayerCommand {
-                player_id: PlayerId(0),
-                entities: vec![ally],
-                order: UnitOrder::attack(enemy),
-                queue: false,
-            });
-            commands.push(PlayerCommand {
-                player_id: PlayerId(1),
-                entities: vec![enemy],
-                order: UnitOrder::HoldPosition,
-                queue: false,
-            });
-        }
-        let mut stalled = false;
-        for t in 0..200_u32 {
-            world.step(&TickBundle {
-                tick: Tick(t),
-                commands: if t == 0 {
-                    std::mem::take(&mut commands)
-                } else {
-                    Vec::new()
-                },
-                state_checksum: None,
-            });
-            stalled |= world
-                .route_outcomes()
-                .iter()
-                .any(|o| o.entity == walker && o.kind == RouteOutcomeKind::NoProgress);
-        }
-        let unit = world.entities.get(&walker).ok_or("walker")?;
-        assert!(!stalled, "the waiting walker is queued, not stalled");
-        assert!(
-            unit.order_queue
-                .iter()
-                .any(|o| matches!(o, UnitOrder::AttackMove { .. })),
-            "the attack-move is kept: {:?}",
-            unit.order_queue
-        );
-        assert!(
-            line.iter()
-                .all(|id| world.entities.get(id).is_some_and(|a| matches!(
-                    a.order_queue.front(),
-                    Some(UnitOrder::AttackTarget { .. })
-                ))),
-            "premise: the line still fires after 200 ticks"
-        );
-        assert!(
-            unit.position.x < front,
-            "premise: the walker waited behind the line: {:?}",
-            unit.position
-        );
         Ok(())
     }
 }
