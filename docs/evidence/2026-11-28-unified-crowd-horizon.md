@@ -1303,3 +1303,16 @@ reverted (`90bb0a06`). `D-H7p`: its own arm makes 3 battles miss their expectati
 C-0, the bench and the goldens were not re-measured: the branch's crates are `e7c9ac6b`'s (partial C-0 rows of M+R+C,
 `c0/RC.raw`, information only). Nothing re-recorded.
 
+**§18.6 item 7, storyboard.** `showcase take --take battle` on radv (`with-gpu-lock`, `xvfb-run`, `WGPU_BACKEND=vulkan`,
+`VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`) at the reverted tree (crates = `main`): complete, 1,230 frames in
+153.8 s, no re-time (`~/scratch/hz-detour/showcase/battle.mkv`, `battle.manifest.ron`; contact sheet
+`sheet_battle.png`, frames 300, 600, 800, 990, 1,010, 1,030, 1,120, 1,225). The lane fight is won by the viewer and
+ends at tick 601 (the probe), inside `clash`.
+
+| Scene | First frame | Frames | Start tick |
+|---|---:|---:|---:|
+| `advance` | 525 | 48 | 251 |
+| `clash` | 573 | 420 | 299 |
+| `march` | 993 | 37 | 722 |
+| `assault` | 1,030 | 200 | 868 |
+
