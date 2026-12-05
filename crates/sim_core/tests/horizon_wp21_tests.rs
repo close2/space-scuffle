@@ -260,4 +260,9 @@ const HORIZON_CORNER_CHECKSUM: u64 = 17_048_018_541_265_178_917;
 /// unit 1's goal in the bevelled corner cell (47, 0) answers (46.5, 0.5) for (47.5, 0.5)
 /// (`Solver`), and `Horizon`'s wall-shadow query (`blocking_segments_within`) sees the toe of
 /// (47, 0) (evidence §14, (i-m)); with the schema step 73 -> 74 (was `4_901_794_895_080_314_248`).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 9_701_610_892_097_778_103;
+/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 16 `WP37` (`D-H7t`, a ring body's
+/// shadow measured from the ring slot nearest it; behaviour, schema unchanged; was
+/// `9_701_610_892_097_778_103`): the pursuers' ring (radius 1.855) of unit 4 leaves out the shadow of
+/// unit 7, which stands inside the ring connected to its centre but across the wall from its own
+/// ring slot (evidence §10.20; `enemy-press` 311 is one of the 78 development scenes `D-H7t` moves).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 11_547_690_628_819_275_514;
