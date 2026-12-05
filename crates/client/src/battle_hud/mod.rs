@@ -17,7 +17,7 @@
 //!                      apply_battle_fog, refresh_hud_focus, collect_battle_feed,
 //!                      refresh_command_card, refresh_queue_panel, refresh_result_screen;
 //!                      sync_attack_snapshots after refresh_battle_fog
-//! Present              update_placement_preview
+//! Present              update_placement_preview, update_power_rings
 //! ```
 //! The bars are egui panels drawn before [`lab_ui_system`](crate::lab_ui_system) measures what is
 //! left, so that rectangle is both the camera viewport and the hit test
@@ -43,6 +43,7 @@ pub mod fog;
 pub mod model;
 pub mod panels;
 pub mod placement;
+pub mod power_rings;
 pub mod queue;
 pub mod result;
 
@@ -99,9 +100,12 @@ pub struct HudGeometry {
     /// The focused hangar unit's members line in the selection column (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10).
     pub hangar_line: Option<egui::Rect>,
-    /// The focused structure's "Morphing into" line in the selection column (plan
-    /// `2026-12-02-morphs-larva-warpin-power` WP3).
+    /// The focused structure's, cocoon's or egg's morph line in the selection column (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP3, WP8).
     pub morph_line: Option<egui::Rect>,
+    /// The focused larva spawner's larva and inject line in the selection column (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP8).
+    pub larva_line: Option<egui::Rect>,
     /// The window showing how the match ended.
     pub result: Option<egui::Rect>,
     /// The button of the result window that starts a new match.
@@ -157,6 +161,7 @@ impl Plugin for BattleHudPlugin {
             .init_resource::<queue::QueuePanel>()
             .init_resource::<actions::HudIntent>()
             .init_resource::<placement::PlacementPreview>()
+            .init_resource::<power_rings::PowerRingPool>()
             .add_systems(
                 Startup,
                 placement::setup_placement_ghost.run_if(resource_equals(BattleProfile::Player)),
@@ -192,6 +197,7 @@ impl Plugin for BattleHudPlugin {
                         .after(crate::fog_of_war::refresh_fog_field)
                         .in_set(BattleSet::PreparePresentation),
                     placement::update_placement_preview.in_set(BattleSet::Present),
+                    power_rings::update_power_rings.in_set(BattleSet::Present),
                 )
                     .run_if(resource_equals(BattleProfile::Player)),
             )

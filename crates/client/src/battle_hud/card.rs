@@ -32,6 +32,15 @@
 //! shows a cancel entry instead (plan `2026-12-02-morphs-larva-warpin-power` WP3, D-6). Like
 //! every entry they take their position's key (Q0115).
 //!
+//! A selection holding a larva spawner shows one entry per product its larva hatch into, which
+//! sends `UnitOrder::Produce` to the selected spawner with the most larva standing (the spawner
+//! stands in for larva's conjoined selection, B-281), locked while no selected spawner has a
+//! larva; a selected larva shows the same products as its own morphs. A selection holding a gate
+//! with a warp ability shows one entry per unit it warps in, which arms
+//! [`CommandMode::WarpIn`], locked while no selected gate is free. A unit in a morph (a cocoon
+//! or an egg) shows the cancel entry, as a morphing structure does (plan
+//! `2026-12-02-morphs-larva-warpin-power` WP8).
+//!
 //! A selection holding production structures ends its root list with one rally entry per rally
 //! slot of their abilities, named by data, each arming [`CommandMode::Rally`] (plan
 //! `2026-11-25-rallies` D-8). Like every entry they take their position's key (S-rally-keys,
@@ -51,7 +60,7 @@ use bevy::prelude::*;
 use sim_types::Supply;
 use sim_types::{
     AttackCommand, CommandOptionView, CommandSubject, EntityId, HangarView, OptionLock, PlayerView,
-    QueuedItem, UnitOrder, UnitTypeId,
+    QueuedItem, UnitOrder, UnitTypeId, WarpGateView,
 };
 
 use super::catalog::{ArchetypeCommands, CastCommand, CastId, HangarCommands, ModeCommand, ModeId};
@@ -107,6 +116,9 @@ pub enum CardAction {
     /// queued, lowest ID first ([`hangar_cancel_recipient`]; plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-9).
     CancelHangarBuild,
+    /// Make this product from a larva of the selected larva spawner with the most larva standing,
+    /// lowest ID first (plan `2026-12-02-morphs-larva-warpin-power` D-9, WP8).
+    Hatch(UnitTypeId),
 }
 
 /// Which list the card is showing, and how far through it.
@@ -212,6 +224,16 @@ pub enum CardLabel {
     Unit(UnitTypeId),
     /// A morph into this catalog identity (plan `2026-12-02-morphs-larva-warpin-power` WP3).
     Morph(UnitTypeId),
+    /// A larva product, named by the catalog, with the units one egg makes (plan
+    /// `2026-12-02-morphs-larva-warpin-power` WP8; plan `2026-12-05-half-unit-supply` D-4).
+    Hatch {
+        /// The unit the egg hatches.
+        product: UnitTypeId,
+        /// How many it hatches.
+        count: u8,
+    },
+    /// A warp-in of this catalog identity (plan `2026-12-02-morphs-larva-warpin-power` WP8).
+    WarpIn(UnitTypeId),
     /// The upgrade with this catalog ID.
     Upgrade(u32),
     /// A rally slot's entry, named by the first selected structure that has the slot (plan
@@ -267,6 +289,13 @@ pub enum CardLock {
     HangarFull,
     /// No selected hangar unit has a build queued.
     NothingQueued,
+    /// No selected larva spawner has a larva standing (plan `2026-12-02-morphs-larva-warpin-power`
+    /// WP8).
+    NoLarva,
+    /// Every selected gate that warps the unit in is waiting for its charge or morphing (plan WP8).
+    Recharging,
+    /// Every selected gate that warps the unit in is unpowered (plan WP8).
+    Unpowered,
 }
 
 /// Tooltip of a hangar build entry with no room in any selected hangar.
@@ -277,6 +306,15 @@ pub const NOTHING_QUEUED_TEXT: &str = "No build queued";
 
 /// Tooltip of a hangar cancel entry whose hangar builds by itself (Q0138's default (a)).
 pub const REQUEUE_TEXT: &str = "Auto-build will queue again";
+
+/// Tooltip of a larva product entry while no selected spawner has a larva.
+pub const NO_LARVA_TEXT: &str = "No larva";
+
+/// Tooltip of a warp-in entry while every selected gate recharges.
+pub const RECHARGING_TEXT: &str = "Recharging";
+
+/// Tooltip of a warp-in entry while every selected gate is unpowered.
+pub const UNPOWERED_TEXT: &str = "Unpowered";
 
 /// Tooltip of a mode entry whose units are all switching.
 pub const TRANSFORMING_TEXT: &str = "Transforming";
@@ -388,13 +426,96 @@ fn completed<'a>(
         .filter_map(|fact| model.catalog.archetype(fact.unit_type))
 }
 
-/// Whether the viewer's structure `id` is morphing: its queue ends in a morph job, which closes
-/// the queue behind it (plan `2026-12-02-morphs-larva-warpin-power` D-6).
+/// Whether the viewer's `id` is morphing: a structure whose queue ends in a morph job, which
+/// closes the queue behind it (plan `2026-12-02-morphs-larva-warpin-power` D-6), or a unit in a
+/// unit morph, a cocoon or an egg (D-5, WP8).
 fn morphing(view: &PlayerView, id: EntityId) -> bool {
-    view.queue_of(id).is_some_and(|queue| {
-        view.jobs_of(queue)
-            .last()
-            .is_some_and(|job| matches!(job.item, QueuedItem::Morph(_)))
+    view.unit_morph(id).is_some()
+        || view.queue_of(id).is_some_and(|queue| {
+            view.jobs_of(queue)
+                .last()
+                .is_some_and(|job| matches!(job.item, QueuedItem::Morph(_)))
+        })
+}
+
+/// Larva standing at the viewer's spawner `id`; 0 for anything else.
+fn standing_larva(view: &PlayerView, id: EntityId) -> u8 {
+    view.larva_spawner(id).map_or(0, |spawner| spawner.larva)
+}
+
+/// The selected finished spawner whose larva hatch `product` with the most larva left, lowest ID
+/// first, as UI policy (plan `2026-12-02-morphs-larva-warpin-power` WP8): the spawner stands in
+/// for larva's conjoined selection (B-281), which draws on every selected hatchery's larva.
+/// `ordered(id)` counts the products ordered from `id` and not yet delivered, which spend its
+/// larva, so two presses in one frame spread out. `None` when no selected spawner makes it.
+#[must_use]
+pub fn hatch_recipient(
+    model: &HudModel,
+    facts: &[SelectedFact],
+    product: UnitTypeId,
+    ordered: impl Fn(EntityId) -> usize,
+) -> Option<EntityId> {
+    facts
+        .iter()
+        .filter(|fact| !fact.foundation)
+        .filter(|fact| {
+            model
+                .catalog
+                .archetype(fact.unit_type)
+                .is_some_and(|spawner| spawner.larva_products.contains(&product))
+        })
+        .map(|fact| {
+            let left =
+                usize::from(standing_larva(&model.view, fact.id)).saturating_sub(ordered(fact.id));
+            (left, std::cmp::Reverse(fact.id))
+        })
+        .max()
+        .map(|(_, std::cmp::Reverse(id))| id)
+}
+
+/// The lock of a larva product made through the selected spawners: none while one has a larva.
+fn larva_lock(model: &HudModel, facts: &[SelectedFact], product: UnitTypeId) -> Option<CardLock> {
+    let standing = facts
+        .iter()
+        .filter(|fact| !fact.foundation)
+        .filter(|fact| {
+            model
+                .catalog
+                .archetype(fact.unit_type)
+                .is_some_and(|archetype| archetype.larva_products.contains(&product))
+        })
+        .any(|fact| standing_larva(&model.view, fact.id) > 0);
+    (!standing).then_some(CardLock::NoLarva)
+}
+
+/// The lock of a warp-in of `product` from the selected gates that warp it in: none while one is
+/// free (charged, powered, not morphing), [`CardLock::Unpowered`] when every one is unpowered,
+/// otherwise [`CardLock::Recharging`].
+fn warp_lock(model: &HudModel, facts: &[SelectedFact], product: UnitTypeId) -> Option<CardLock> {
+    let view = &model.view;
+    let mut gates = facts
+        .iter()
+        .filter(|fact| !fact.foundation)
+        .filter(|fact| {
+            model
+                .catalog
+                .archetype(fact.unit_type)
+                .is_some_and(|archetype| archetype.warps.contains(&product))
+        })
+        .map(|fact| (view.warp_gate(fact.id), morphing(view, fact.id)))
+        .peekable();
+    gates.peek()?;
+    let mut all_unpowered = true;
+    for (gate, morphs) in gates {
+        if gate.is_some_and(WarpGateView::is_ready) && !morphs {
+            return None;
+        }
+        all_unpowered &= gate.is_some_and(|gate| gate.unpowered);
+    }
+    Some(if all_unpowered {
+        CardLock::Unpowered
+    } else {
+        CardLock::Recharging
     })
 }
 
@@ -543,7 +664,8 @@ fn option_lock(model: &HudModel, option: &CommandOptionView) -> Option<CardLock>
     let product = match option.subject {
         CommandSubject::Train(unit_type)
         | CommandSubject::Raise(unit_type)
-        | CommandSubject::Morph(unit_type) => Some(unit_type),
+        | CommandSubject::Morph(unit_type)
+        | CommandSubject::Warp(unit_type) => Some(unit_type),
         CommandSubject::Research(_) => None,
     };
     let unpresentable = product
@@ -889,20 +1011,62 @@ fn production_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl F
                     CardLabel::Upgrade(upgrade),
                 ));
             }
-            // One command per press: the simulation morphs one selected source (Q0176's
-            // default (a)); the option's price is the morph's increment.
-            CommandSubject::Morph(target)
-                if producing(model, facts).any(|a| a.morphs.contains(&target)) =>
+            CommandSubject::Morph(target) => morph_entry(model, facts, option, target, &mut emit),
+            // A warp-in arms its targeting mode; the gate is chosen by the simulation (plan
+            // D-13). Locked while no selected gate is free.
+            CommandSubject::Warp(product)
+                if producing(model, facts).any(|a| a.warps.contains(&product)) =>
             {
-                emit(option_entry(
+                let mut entry = option_entry(
                     model,
                     option,
-                    CardAction::Order(UnitOrder::Morph { into: target }),
-                    CardLabel::Morph(target),
-                ));
+                    CardAction::Mode(CommandMode::WarpIn(product)),
+                    CardLabel::WarpIn(product),
+                );
+                if entry.lock.is_none() {
+                    entry.lock = warp_lock(model, facts, product);
+                }
+                emit(entry);
             }
             _ => {}
         }
+    }
+}
+
+/// Calls `emit` with the entry of the morph option `option` into `target`, if the selection can
+/// make it: a larva product through a selected spawner (which keeps making them while it morphs
+/// itself, V6), otherwise a selected source's own morph. One command per press: the simulation
+/// morphs one selected source (Q0176's default (a)); the option's price is the morph's increment,
+/// for a larva product the egg's, and `count` the units it hatches.
+fn morph_entry(
+    model: &HudModel,
+    facts: &[SelectedFact],
+    option: &CommandOptionView,
+    target: UnitTypeId,
+    emit: &mut impl FnMut(CardEntry),
+) {
+    let hatch = CardLabel::Hatch {
+        product: target,
+        count: option.count,
+    };
+    if completed(model, facts).any(|a| a.larva_products.contains(&target)) {
+        let mut entry = option_entry(model, option, CardAction::Hatch(target), hatch);
+        if entry.lock.is_none() {
+            entry.lock = larva_lock(model, facts, target);
+        }
+        emit(entry);
+    } else if producing(model, facts).any(|a| a.morphs.contains(&target)) {
+        let label = if producing(model, facts).any(|a| a.hatching.contains(&target)) {
+            hatch
+        } else {
+            CardLabel::Morph(target)
+        };
+        emit(option_entry(
+            model,
+            option,
+            CardAction::Order(UnitOrder::Morph { into: target }),
+            label,
+        ));
     }
 }
 
@@ -989,7 +1153,12 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
             .map_or("", |labels| labels.name.as_str()),
         CardLabel::Stop => "Stop",
         CardLabel::Hold => "Hold",
-        CardLabel::Unit(unit_type) | CardLabel::Morph(unit_type) => model.catalog.label(unit_type),
+        CardLabel::Unit(unit_type)
+        | CardLabel::Morph(unit_type)
+        | CardLabel::WarpIn(unit_type)
+        | CardLabel::Hatch {
+            product: unit_type, ..
+        } => model.catalog.label(unit_type),
         CardLabel::Upgrade(upgrade) => model
             .catalog
             .upgrade(upgrade)
@@ -1018,6 +1187,9 @@ fn write_lock(tooltip: &mut String, lock: CardLock, model: &HudModel) {
         CardLock::NeedsEnergy => tooltip.write_str(NEEDS_ENERGY_TEXT),
         CardLock::HangarFull => tooltip.write_str(HANGAR_FULL_TEXT),
         CardLock::NothingQueued => tooltip.write_str(NOTHING_QUEUED_TEXT),
+        CardLock::NoLarva => tooltip.write_str(NO_LARVA_TEXT),
+        CardLock::Recharging => tooltip.write_str(RECHARGING_TEXT),
+        CardLock::Unpowered => tooltip.write_str(UNPOWERED_TEXT),
         CardLock::Option(OptionLock::MissingStructure(unit_type)) => {
             write!(tooltip, "Requires {}", model.catalog.label(unit_type))
         }
@@ -1051,10 +1223,12 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
     text.caption.clear();
     text.tooltip.clear();
     // A hangar build names its member by the catalog: "Build <member>"; a morph its target:
-    // "Morph into <target>".
+    // "Morph into <target>"; a warp-in its unit: "Warp in <unit>". A larva product is named
+    // alone, with the count when an egg makes several: "<product> ×2".
     let verb = match slot.label {
         CardLabel::HangarBuild(_) => "Build ",
         CardLabel::Morph(_) => "Morph into ",
+        CardLabel::WarpIn(_) => "Warp in ",
         _ => "",
     };
     let _ = write!(
@@ -1063,6 +1237,11 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
         key_caption(slot.key),
         label_text(slot.label, model)
     );
+    if let CardLabel::Hatch { count, .. } = slot.label {
+        if count > 1 {
+            let _ = write!(text.caption, " ×{count}");
+        }
+    }
     if let Some(lock) = slot.lock {
         write_lock(&mut text.tooltip, lock, model);
     } else if let Some(price) = slot.price {
@@ -2942,6 +3121,333 @@ mod tests {
             is_dome(a) && a.faction == faction && !a.capabilities.morphs.is_empty()
         })?;
         assert!(offered.contains(&source), "the source is raised");
+        Ok(())
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` WP8: a completed larva spawner with the
+    /// shipped rows, found by capability.
+    fn spawner(world: &mut SimWorld, corner: u32) -> Outcome<EntityId> {
+        let unit_type = type_where(world, |a| a.capabilities.larva.is_some() && !a.morph_only)?;
+        Ok(world.spawn_structure(unit_type, ME, corner, corner)?)
+    }
+
+    /// A larva product: its unit, its egg's price, its count and its first required structure.
+    type LarvaProduct = (UnitTypeId, CardPrice, u8, Option<UnitTypeId>);
+
+    /// The products of `spawner`'s larva, each with its egg's price, count and first required
+    /// structure, in subject order.
+    fn larva_products(world: &SimWorld, spawner: EntityId) -> Outcome<Vec<LarvaProduct>> {
+        let arch = world.catalog.get(world.entities[&spawner].unit_type_id)?;
+        let larva = world
+            .catalog
+            .get(arch.capabilities.larva.as_ref().ok_or("a spawner")?.larva)?;
+        let mut out = Vec::new();
+        for spec in &larva.capabilities.morphs {
+            let target = world.catalog.get_by_slug(&spec.into).ok_or("a target")?;
+            let increment = sim_core::UnitCatalog::morph_increment(larva, target, spec.count)
+                .ok_or("an increment")?;
+            let required = spec
+                .requires_structures
+                .first()
+                .and_then(|slug| world.catalog.get_by_slug(slug))
+                .map(|a| a.unit_type_id);
+            out.push((
+                target.unit_type_id,
+                CardPrice {
+                    minerals: increment.minerals,
+                    gas: increment.gas,
+                    supply: increment.supply,
+                },
+                spec.count,
+                required,
+            ));
+        }
+        out.sort_by_key(|(target, ..)| *target);
+        Ok(out)
+    }
+
+    /// WP8: a spawner offers every product of its larva, priced at the egg, captioned with the
+    /// count an egg hatches and sending `Produce` through the spawner; locked by a missing
+    /// structure first, then while no larva stands; a larva standing unlocks the rest.
+    #[test]
+    fn a_spawner_offers_its_larva_products_locked_until_a_larva_stands() -> TestResult {
+        let mut world = flat_world()?;
+        let hatchery = spawner(&mut world, 30)?;
+        let products = larva_products(&world, hatchery)?;
+        assert_ne!(products.len(), 0);
+        assert!(products.iter().any(|(.., count, _)| *count > 1), "a pair");
+        let model = model_of(&world, &[]);
+        let card = card_for(&world, &[hatchery]);
+        for (product, price, count, required) in &products {
+            let label = CardLabel::Hatch {
+                product: *product,
+                count: *count,
+            };
+            let slot = slot_with(&card, label).ok_or("a larva product entry")?;
+            assert_eq!(slot.action, CardAction::Hatch(*product));
+            assert_eq!(slot.price, Some(*price));
+            let lock = required.map_or(CardLock::NoLarva, |required| {
+                CardLock::Option(OptionLock::MissingStructure(required))
+            });
+            assert_eq!(slot.lock, Some(lock), "{product:?}");
+            let position = card
+                .slots
+                .iter()
+                .position(|candidate| candidate.as_ref() == Some(slot))
+                .ok_or("its position")?;
+            let caption = &card.text[position].caption;
+            let name = model.catalog.label(*product);
+            let expected = if *count > 1 {
+                format!("{name} ×{count}")
+            } else {
+                name.to_owned()
+            };
+            assert!(caption.ends_with(&expected), "{caption}");
+            if required.is_none() {
+                assert_eq!(card.text[position].tooltip, NO_LARVA_TEXT);
+            }
+        }
+        world.spawn_larva(hatchery)?.ok_or("a place for a larva")?;
+        let card = card_for(&world, &[hatchery]);
+        for (product, _, count, required) in &products {
+            let label = CardLabel::Hatch {
+                product: *product,
+                count: *count,
+            };
+            let slot = slot_with(&card, label).ok_or("a larva product entry")?;
+            assert_eq!(slot.enabled, required.is_none(), "{product:?}");
+        }
+        Ok(())
+    }
+
+    /// WP8: a selected larva offers the same products as its own morphs, named as products.
+    #[test]
+    fn a_selected_larva_morphs_into_its_products() -> TestResult {
+        let mut world = flat_world()?;
+        let hatchery = spawner(&mut world, 30)?;
+        let larva = world.spawn_larva(hatchery)?.ok_or("a place for a larva")?;
+        let products = larva_products(&world, hatchery)?;
+        let card = card_for(&world, &[larva]);
+        for (product, price, count, _) in &products {
+            let slot = slot_with(
+                &card,
+                CardLabel::Hatch {
+                    product: *product,
+                    count: *count,
+                },
+            )
+            .ok_or("a larva product entry")?;
+            assert_eq!(
+                slot.action,
+                CardAction::Order(UnitOrder::Morph { into: *product })
+            );
+            assert_eq!(slot.price, Some(*price));
+        }
+        assert!(!labels(&card)
+            .iter()
+            .any(|label| matches!(label, CardLabel::Morph(_))));
+        Ok(())
+    }
+
+    /// WP8: a product goes to the selected spawner with the most larva left after the orders
+    /// still on their way, lowest ID first; none when no spawner makes it.
+    #[test]
+    fn a_product_goes_to_the_spawner_with_the_most_larva_left() -> TestResult {
+        let mut world = flat_world()?;
+        let first = spawner(&mut world, 20)?;
+        let second = spawner(&mut world, 50)?;
+        world.spawn_larva(first)?.ok_or("a larva")?;
+        for _ in 0..2 {
+            world.spawn_larva(second)?.ok_or("a larva")?;
+        }
+        let (product, ..) = larva_products(&world, first)?
+            .first()
+            .copied()
+            .ok_or("a product")?;
+        let model = model_of(&world, &[]);
+        let facts = [fact(&world, first), fact(&world, second)];
+        assert_eq!(
+            hatch_recipient(&model, &facts, product, |_| 0),
+            Some(second)
+        );
+        let one_on_its_way = |id| usize::from(id == second);
+        assert_eq!(
+            hatch_recipient(&model, &facts, product, one_on_its_way),
+            Some(first),
+            "a tie goes to the lowest ID"
+        );
+        let worker = worker(&mut world)?;
+        assert_eq!(
+            hatch_recipient(&model, &[fact(&world, worker)], product, |_| 0),
+            None
+        );
+        Ok(())
+    }
+
+    /// WP8 (AB3-1): an egg and a cocoon offer the cancel of their morph and nothing it made
+    /// them able to do before.
+    #[test]
+    fn an_egg_and_a_cocoon_offer_their_cancel() -> TestResult {
+        let mut world = flat_world()?;
+        fund(&mut world, 5000)?;
+        world.player_resources[ME.slot().ok_or("slot")?].gas = 5000;
+        let hatchery = spawner(&mut world, 30)?;
+        let larva = world.spawn_larva(hatchery)?.ok_or("a place for a larva")?;
+        let (product, ..) = larva_products(&world, hatchery)?
+            .into_iter()
+            .find(|(.., required)| required.is_none())
+            .ok_or("a product without a requirement")?;
+        order(
+            &mut world,
+            vec![(vec![hatchery], UnitOrder::Produce { unit_type: product })],
+        );
+        assert!(world.entities[&larva].is_morphing(), "the larva is an egg");
+        let card = card_for(&world, &[larva]);
+        assert_eq!(labels(&card), vec![CardLabel::CancelMorph]);
+        let cancel = slot_with(&card, CardLabel::CancelMorph).ok_or("cancel")?;
+        assert_eq!(cancel.action, CardAction::Order(UnitOrder::CancelMorph));
+
+        let source = type_where(&world, |a| {
+            a.capabilities
+                .morphs
+                .iter()
+                .any(|spec| spec.via.is_some() && spec.hatch_range.is_none())
+        })?;
+        let spec = world
+            .catalog
+            .get(source)?
+            .capabilities
+            .morphs
+            .iter()
+            .find(|spec| spec.via.is_some())
+            .cloned()
+            .ok_or("its morph")?;
+        for (index, slug) in spec.requires_structures.iter().enumerate() {
+            let required = world.catalog.get_by_slug(slug).ok_or("a structure")?;
+            let corner = 60 + 6 * u32::try_from(index)?;
+            world.spawn_structure(required.unit_type_id, ME, corner, 10)?;
+        }
+        let unit = world.spawn_unit(source, ME, SimVec2::from_i32(12, 70))?;
+        let target = world
+            .catalog
+            .get_by_slug(&spec.into)
+            .ok_or("a target")?
+            .unit_type_id;
+        order(
+            &mut world,
+            vec![(vec![unit], UnitOrder::Morph { into: target })],
+        );
+        assert!(world.entities[&unit].is_morphing(), "the unit is a cocoon");
+        let shown = labels(&card_for(&world, &[unit]));
+        assert!(shown.contains(&CardLabel::CancelMorph), "{shown:?}");
+        assert!(!shown
+            .iter()
+            .any(|label| matches!(label, CardLabel::Morph(_) | CardLabel::Hatch { .. })));
+        Ok(())
+    }
+
+    /// A gate with a warp ability and a structure whose plain field powers its network, both
+    /// completed: the gate at `(20, 20)`, the source beside it unless `powered` is false.
+    fn warp_gate(world: &mut SimWorld, powered: bool) -> Outcome<(EntityId, Vec<UnitTypeId>)> {
+        let gate_type = type_where(world, |a| a.capabilities.warp_train.is_some())?;
+        let gate_arch = world.catalog.get(gate_type)?;
+        let network = gate_arch
+            .capabilities
+            .warp_train
+            .as_ref()
+            .ok_or("a warp ability")?
+            .network;
+        let products: Vec<UnitTypeId> = gate_arch
+            .capabilities
+            .warp_train
+            .iter()
+            .flat_map(|spec| spec.products.iter().map(|product| product.unit))
+            .collect();
+        let source = type_where(world, |a| {
+            is_dome(a)
+                && a.capabilities
+                    .power_sources
+                    .iter()
+                    .any(|spec| spec.network == network && spec.requires.is_none())
+        })?;
+        let gate = world.spawn_structure(gate_type, ME, 20, 20)?;
+        if powered {
+            world.spawn_structure(source, ME, 26, 20)?;
+        }
+        // One tick derives the power and the gate's sight.
+        order(world, Vec::new());
+        Ok((gate, products))
+    }
+
+    /// WP8: a gate offers one warp-in per product, arming the warp-in mode, captioned "Warp in",
+    /// priced at the unit and locked by its missing structure; after a warp the entries are
+    /// locked while it recharges, and an unpowered gate's are locked as unpowered.
+    #[test]
+    fn a_gate_offers_its_warp_ins_locked_while_recharging_or_unpowered() -> TestResult {
+        let mut world = flat_world()?;
+        fund(&mut world, 5000)?;
+        world.player_resources[ME.slot().ok_or("slot")?].gas = 5000;
+        let (gate, products) = warp_gate(&mut world, true)?;
+        assert_ne!(products.len(), 0);
+        let model = model_of(&world, &[]);
+        let card = card_for(&world, &[gate]);
+        let mut free = None;
+        for product in &products {
+            let slot = slot_with(&card, CardLabel::WarpIn(*product)).ok_or("a warp-in")?;
+            assert_eq!(slot.action, CardAction::Mode(CommandMode::WarpIn(*product)));
+            let arch = world.catalog.get(*product)?;
+            assert_eq!(
+                slot.price,
+                Some(CardPrice {
+                    minerals: arch.mineral_cost,
+                    gas: arch.gas_cost,
+                    supply: arch.supply_cost,
+                })
+            );
+            let required = arch
+                .requires_structures
+                .first()
+                .and_then(|slug| world.catalog.get_by_slug(slug))
+                .map(|a| a.unit_type_id);
+            assert_eq!(
+                slot.lock,
+                required.map(|r| CardLock::Option(OptionLock::MissingStructure(r)))
+            );
+            if required.is_none() {
+                free = Some(*product);
+            }
+            let position = card
+                .slots
+                .iter()
+                .position(|candidate| candidate.as_ref() == Some(slot))
+                .ok_or("its position")?;
+            let caption = &card.text[position].caption;
+            let expected = format!("Warp in {}", model.catalog.label(*product));
+            assert!(caption.ends_with(&expected), "{caption}");
+        }
+        let free = free.ok_or("a product without a requirement")?;
+        order(
+            &mut world,
+            vec![(
+                vec![gate],
+                UnitOrder::WarpIn {
+                    product: free,
+                    point: SimVec2::from_i32(28, 26),
+                },
+            )],
+        );
+        let view = model_of(&world, &[]).view;
+        let charge = view.warp_gate(gate).ok_or("the gate's view")?;
+        assert!(charge.charge_ticks > 0 && !charge.unpowered, "{charge:?}");
+        let card = card_for(&world, &[gate]);
+        let slot = slot_with(&card, CardLabel::WarpIn(free)).ok_or("a warp-in")?;
+        assert_eq!(slot.lock, Some(CardLock::Recharging));
+
+        let mut bare = flat_world()?;
+        let (gate, _) = warp_gate(&mut bare, false)?;
+        let card = card_for(&bare, &[gate]);
+        let slot = slot_with(&card, CardLabel::WarpIn(free)).ok_or("a warp-in")?;
+        assert_eq!(slot.lock, Some(CardLock::Unpowered));
         Ok(())
     }
 }
