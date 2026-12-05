@@ -753,7 +753,7 @@ fn cancel_production_needs_a_queued_job() -> TestResult {
             item: ProductionItem::Unit(UnitTypeId(0)),
             remaining_ticks: 10,
             total_ticks: 10,
-            reserved_supply: 0,
+            reserved_supply: sim_types::Supply::ZERO,
             in_production: true,
             paid_minerals: 0,
             paid_gas: 0,

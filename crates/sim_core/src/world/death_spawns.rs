@@ -141,7 +141,12 @@ impl SimWorld {
         };
         let tick = Tick(self.current_tick);
         for _ in 0..spec.count {
-            let mut prepared = match self.prepare_spawn(spec.unit, entry.owner, entry.point, 0) {
+            let mut prepared = match self.prepare_spawn(
+                spec.unit,
+                entry.owner,
+                entry.point,
+                sim_types::Supply::ZERO,
+            ) {
                 Ok(prepared) => prepared,
                 Err(source) => {
                     self.tick_diagnostics
@@ -212,7 +217,7 @@ mod tests {
             .collect();
         domes.sort();
         let (unit, host) = (ground[0], domes[0]);
-        world.catalog.get_mut(unit).expect("unit").supply_cost = 0;
+        world.catalog.get_mut(unit).expect("unit").supply_cost = sim_types::Supply::ZERO;
         world
             .catalog
             .get_mut(host)

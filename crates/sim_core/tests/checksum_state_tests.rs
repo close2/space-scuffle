@@ -8,6 +8,7 @@
 
 use rand::{RngCore, SeedableRng};
 use rand_chacha::ChaCha8Rng;
+use sim_types::Supply;
 #[path = "support/scratch_storm.rs"]
 mod scratch_storm;
 
@@ -133,7 +134,7 @@ fn every_production_job_field_changes_the_world_checksum() {
         item: sim_core::production::ProductionItem::Unit(sim_types::UnitTypeId(0)),
         remaining_ticks: 7,
         total_ticks: 9,
-        reserved_supply: 3,
+        reserved_supply: Supply::whole(3),
         in_production: false,
         paid_minerals: 5,
         paid_gas: 6,
@@ -144,7 +145,7 @@ fn every_production_job_field_changes_the_world_checksum() {
             item => sim_core::production::ProductionItem::Research(4),
             remaining_ticks => 8,
             total_ticks => 10,
-            reserved_supply => 2,
+            reserved_supply => Supply::whole(2),
             in_production => true,
             paid_minerals => 4,
             paid_gas => 5,
@@ -229,7 +230,7 @@ fn every_public_entity_field_changes_the_world_checksum() {
             pending_strikes => Some(sim_core::PendingStrikes { target_id: EntityId(2), plane: MoverType::Ground, remaining: 1, ticks_until_next: 5, channeled: false }),
             pending_line => Some(sim_core::PendingLine { points: vec![point(1, 2)], ticks_until_next: 2, plane: MoverType::Ground, angle: SimAngle::PI, primary: EntityId(2), struck: vec![EntityId(3)], view: sim_core::PendingLineView { effect: sim_types::EffectSource::default(), line: None, count: 2 } }),
             active_buffs => vec![ActiveBuff { buff_id: 1, remaining_ticks: 2, speed_multiplier: SimScalar::ONE, attack_rate_multiplier: SimScalar::ONE }],
-            production_queue => [sim_core::production::ProductionJob { item: sim_core::production::ProductionItem::Unit(sim_types::UnitTypeId(0)), remaining_ticks: 7, total_ticks: 9, reserved_supply: 3, in_production: true, paid_minerals: 5, paid_gas: 6 }].into(),
+            production_queue => [sim_core::production::ProductionJob { item: sim_core::production::ProductionItem::Unit(sim_types::UnitTypeId(0)), remaining_ticks: 7, total_ticks: 9, reserved_supply: Supply::whole(3), in_production: true, paid_minerals: 5, paid_gas: 6 }].into(),
             task => sim_core::UnitTask { legs: 2, ..Default::default() },
             // Plan `2026-11-22-harvest-timing` D-5: the return-delay countdown.
             task => sim_core::UnitTask { return_ticks: 3, ..Default::default() },
@@ -245,8 +246,8 @@ fn every_public_entity_field_changes_the_world_checksum() {
                 paid_gas: 0,
                 last_worked_tick: None,
             }),
-            captured_supply_used => 99,
-            captured_supply_provided => 99,
+            captured_supply_used => Supply::whole(99),
+            captured_supply_provided => Supply::whole(99),
             // Plan `2026-11-23-production-queue` D-3, D-6: each rally variant is hashed.
             rallies => vec![sim_types::RallyRoute::single(0, sim_types::RallyTarget::Point(point(3, 5)))],
             rallies => vec![sim_types::RallyRoute::single(0, sim_types::RallyTarget::Unit(EntityId(2)))],
@@ -1116,10 +1117,26 @@ fn player_world_map_and_rng_state_are_observable() {
         ("vision pathfinding", |w| w.vision_aware_pathfinding = false),
         ("minerals", |w| w.player_resources[P0].minerals += 1),
         ("gas", |w| w.player_resources[P0].gas += 1),
-        ("supply used", |w| w.player_resources[P0].supply_used += 1),
-        ("supply max", |w| w.player_resources[P0].supply_max += 1),
+        ("supply used", |w| {
+            let bank = &mut w.player_resources[P0];
+            bank.supply_used = bank
+                .supply_used
+                .checked_add(Supply::ONE)
+                .unwrap_or(Supply::ZERO);
+        }),
+        ("supply max", |w| {
+            let bank = &mut w.player_resources[P0];
+            bank.supply_max = bank
+                .supply_max
+                .checked_add(Supply::ONE)
+                .unwrap_or(Supply::ZERO);
+        }),
         ("uncapped supply", |w| {
-            w.player_resources[P0].supply_provided_total += 1;
+            let bank = &mut w.player_resources[P0];
+            bank.supply_provided_total = bank
+                .supply_provided_total
+                .checked_add(Supply::ONE)
+                .unwrap_or(Supply::ZERO);
         }),
         ("weapon level", |w| {
             w.player_upgrades[P0]

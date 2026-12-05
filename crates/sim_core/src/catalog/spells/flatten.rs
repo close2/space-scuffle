@@ -264,6 +264,7 @@ impl Builder {
                 .map(|name| self.status(name, label))
                 .transpose()?,
             without_attributes: super::attribute_flags(&filter.without_attributes),
+            spawns_larva: filter.spawns_larva,
         })
     }
 
@@ -337,6 +338,22 @@ impl Builder {
                 },
                 require: self.require(cancel.require.as_ref(), &label)?,
             },
+            EffectNodeDef::QueueLarvaInject(inject) => {
+                if inject.count == 0
+                    || inject.delay_ticks <= SimScalar::ZERO
+                    || inject.stack_gap_ticks < SimScalar::ZERO
+                {
+                    return Err(CatalogError::InvalidLarvaInject { effect: label });
+                }
+                FlatNode {
+                    kind: EffectNode::QueueLarvaInject {
+                        count: inject.count,
+                        delay_ticks: inject.delay_ticks,
+                        stack_gap_ticks: inject.stack_gap_ticks,
+                    },
+                    require: self.require(inject.require.as_ref(), &label)?,
+                }
+            }
             EffectNodeDef::Displace(displace) => {
                 if displace.flight_ticks == 0 || displace.flight_ticks > MAX_FLIGHT_TICKS {
                     return Err(CatalogError::InvalidDisplacement { effect: label });

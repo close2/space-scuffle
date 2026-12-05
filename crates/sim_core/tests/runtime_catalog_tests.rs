@@ -10,6 +10,7 @@ use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs, UnitCatalog};
 use sim_core::scenario::{build_world_with_catalogs, PlayerSetup, StartLoadoutCatalog};
 use sim_core::{SimCoreError, SimWorld, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell, MapFile};
+use sim_types::Supply;
 use sim_types::{PlayerId, ShapeKind, SimScalar, SimVec2, UnitTypeId};
 use std::path::{Path, PathBuf};
 
@@ -3897,18 +3898,32 @@ fn rally_slots_are_read_at_run_time() -> TestResult {
         )?;
         let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, UpgradeCatalog::default())?;
         let hall = world.catalog.get_by_slug(&hall_slug).ok_or("hall")?.clone();
-        let product = hall
-            .trains_units
+        // The hall's non-workers come from its larva (plan
+        // `2026-12-02-morphs-larva-warpin-power` WP7): one without a requirement.
+        let larva = world
+            .catalog
+            .get(
+                hall.capabilities
+                    .larva
+                    .as_ref()
+                    .ok_or("a larva spawner")?
+                    .larva,
+            )?
+            .clone();
+        let product = larva
+            .capabilities
+            .morphs
             .iter()
-            .filter_map(|slug| world.catalog.get_by_slug(slug))
-            .find(|p| {
-                p.capabilities.harvester.is_none()
-                    && p.requires_structures.is_empty()
-                    && !matches!(p.shape, ShapeKind::BuildingDome { .. })
-            })
+            .filter(|morph| morph.hatch_range.is_some() && morph.requires_structures.is_empty())
+            .filter_map(|morph| world.catalog.get_by_slug(&morph.into))
+            .find(|p| p.capabilities.harvester.is_none())
             .ok_or("a non-worker without prerequisites")?
             .unit_type_id;
         let id = world.spawn_structure(hall.unit_type_id, PlayerId(0), 4, 10)?;
+        // More larva than the natural cap, so no natural larva appears while the test waits.
+        for _ in 0..4 {
+            world.spawn_larva(id)?.ok_or("a place for a larva")?;
+        }
         assert!(!world.entities[&id].rallies.is_empty(), "auto-rallied");
         let bank = &mut world.player_resources[sim_types::PlayerSlot::ALL[0]];
         bank.minerals = 10_000;
@@ -4843,7 +4858,7 @@ fn an_authored_morph_loads_and_runs_without_recompiling() -> TestResult {
                 .filter(plain)
                 .find(|target| {
                     target.unit_type_id != source.unit_type_id
-                        && UnitCatalog::morph_increment(source, target).is_some()
+                        && UnitCatalog::morph_increment(source, target, 1).is_some()
                 })
                 .map(|target| (source.clone(), target.clone()))
         })
@@ -4897,7 +4912,10 @@ fn an_authored_morph_loads_and_runs_without_recompiling() -> TestResult {
     let provider = edited
         .units
         .archetypes()
-        .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }) && a.supply_provided >= 10)
+        .find(|a| {
+            matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.supply_provided >= Supply::whole(10)
+        })
         .ok_or("a supply provider")?
         .unit_type_id;
     let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
@@ -4934,6 +4952,164 @@ fn an_authored_morph_loads_and_runs_without_recompiling() -> TestResult {
         };
         assert_eq!(world.entities[&unit].unit_type_id, expected, "tick {tick}");
     }
+    world.validate_supply_ledger()?;
+    bundle.finish()?;
+    Ok(())
+}
+
+/// The slug of the first row of an authored catalog file.
+fn first_slug(source: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let start = source.find("slug: \"").ok_or("a slug")? + "slug: \"".len();
+    let end = start + source[start..].find('"').ok_or("its closing quote")?;
+    Ok(source[start..end].to_owned())
+}
+
+/// Plan `2026-12-05-half-unit-supply` D-2: a unit row's supply authored as `0.5` loads as half a
+/// supply and trains at that price with no recompilation; a structure's `7.5` loads; a quarter
+/// is refused at load naming the row and the field.
+#[test]
+fn supply_is_read_in_half_units_at_run_time() -> TestResult {
+    let bundle = Bundle::new("half-supply")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let structures = std::fs::read_to_string(bundle.directory.join(FILES[1]))?;
+    let (unit, structure) = (first_slug(&units)?, first_slug(&structures)?);
+    std::fs::write(
+        bundle.directory.join(FILES[0]),
+        replace_first_field(&units, "supply_cost", "0.5"),
+    )?;
+    std::fs::write(
+        bundle.directory.join(FILES[1]),
+        replace_first_field(&structures, "supply_provided", "7.5"),
+    )?;
+    let catalogs = bundle.load()?;
+    let product = catalogs.units.get_by_slug(&unit).ok_or("the edited unit")?;
+    assert_eq!(product.supply_cost, Supply::HALF);
+    let provider = catalogs
+        .units
+        .get_by_slug(&structure)
+        .ok_or("the edited structure")?;
+    assert_eq!(provider.supply_provided, Supply::from_halves(15));
+    let (product, provider) = (product.unit_type_id, provider.unit_type_id);
+    let producer_type = catalogs
+        .units
+        .archetypes()
+        .find(|a| a.trains_units.contains(&unit))
+        .map(|a| a.unit_type_id)
+        .ok_or("a producer of the edited unit")?;
+    let mut world = SimWorld::with_catalogs(
+        GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?,
+        7,
+        catalogs.units,
+        catalogs.upgrades,
+    )?;
+    world.spawn_structure(provider, PlayerId(0), 4, 4)?;
+    let producer = world.spawn_structure(producer_type, PlayerId(0), 16, 16)?;
+    let before = world.player_resources[sim_types::PlayerSlot::ALL[0]].supply_used;
+    world.try_queue_production(PlayerId(0), &[producer], product)?;
+    assert_eq!(
+        Some(world.player_resources[sim_types::PlayerSlot::ALL[0]].supply_used),
+        before.checked_add(Supply::HALF),
+        "the job takes half a supply"
+    );
+    world.validate_supply_ledger()?;
+    for (value, refused) in [("0.25", true), ("0.3", true), ("-1", true), ("2.0", false)] {
+        std::fs::write(
+            bundle.directory.join(FILES[0]),
+            replace_first_field(&units, "supply_cost", value),
+        )?;
+        match bundle.load() {
+            Err(CatalogLoadError::Invalid {
+                path,
+                source:
+                    SimCoreError::CatalogInvalidValue {
+                        definition,
+                        field,
+                        reason,
+                    },
+            }) if refused => {
+                assert_eq!(path, bundle.directory.join(FILES[0]));
+                assert_eq!(
+                    (definition.as_str(), field.as_str()),
+                    (unit.as_str(), "supply_cost")
+                );
+                assert!(reason.contains("whole or half number of units"), "{reason}");
+            }
+            Ok(loaded) if !refused => {
+                let row = loaded.units.get_by_slug(&unit).ok_or("the edited unit")?;
+                assert_eq!(row.supply_cost, Supply::whole(2), "2.0 is exact");
+            }
+            other => return Err(format!("{value}: unexpected {other:?}").into()),
+        }
+    }
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan `2026-12-05-half-unit-supply` D-5, D-10: the units one egg hatches are data. A copied
+/// `units.ron` whose larva morph makes three instead of two hatches three, each of half a
+/// supply, with no recompilation.
+#[test]
+fn an_edited_morph_count_hatches_that_many() -> TestResult {
+    let bundle = Bundle::new("morph-count")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let pair = "hatch_range: Some(4.0),\n                        count: 2,";
+    assert_eq!(units.matches(pair).count(), 1, "one authored pair");
+    std::fs::write(
+        bundle.directory.join(FILES[0]),
+        units.replace(pair, &pair.replace("count: 2", "count: 3")),
+    )?;
+    let catalogs = bundle.load()?;
+    let by_analogue = |name: &str| {
+        catalogs
+            .units
+            .archetypes()
+            .find(|a| {
+                a.sc2_analogue()
+                    .and_then(|a| a.split(" (").next())
+                    .is_some_and(|a| a == name)
+            })
+            .map(|a| a.unit_type_id)
+            .ok_or_else(|| format!("the {name} analogue"))
+    };
+    let (hatchery, pool, overlord, zergling) = (
+        by_analogue("Hatchery")?,
+        by_analogue("Spawning Pool")?,
+        by_analogue("Overlord")?,
+        by_analogue("Zergling")?,
+    );
+    let mut world = SimWorld::with_catalogs(
+        GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?,
+        7,
+        catalogs.units,
+        catalogs.upgrades,
+    )?;
+    let spawner = world.spawn_structure(hatchery, PlayerId(0), 28, 38)?;
+    world.spawn_structure(pool, PlayerId(0), 10, 10)?;
+    world.spawn_unit(overlord, PlayerId(0), SimVec2::from_i32(8, 56))?;
+    world.spawn_larva(spawner)?.ok_or("a larva")?;
+    world.try_queue_production(PlayerId(0), &[spawner], zergling)?;
+    let slot = sim_types::PlayerSlot::ALL[0];
+    assert_eq!(
+        world.player_resources[slot].supply_used,
+        Supply::from_halves(3)
+    );
+    for tick in 1..=440 {
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+    }
+    let made = world
+        .entities
+        .values()
+        .filter(|e| e.unit_type_id == zergling)
+        .count();
+    assert_eq!(made, 3, "count 3 hatches three");
+    assert_eq!(
+        world.player_resources[slot].supply_used,
+        Supply::from_halves(3)
+    );
     world.validate_supply_ledger()?;
     bundle.finish()?;
     Ok(())

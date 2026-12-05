@@ -234,6 +234,9 @@ fn kind(world: &SimWorld) -> Result<sim_types::UnitTypeId, Box<dyn std::error::E
             a.mover_type == sim_types::MoverType::Ground
                 && !a.is_immobile_by_default()
                 && a.harvester.is_none()
+                // A larva walks only on creep and touches only larva (plan
+                // `2026-12-02-morphs-larva-warpin-power` WP7): no subject of contact.
+                && a.capabilities.larva_body.is_none()
         })
         .min_by_key(|a| (a.collision_radius, a.unit_type_id))
         .map(|a| a.unit_type_id)

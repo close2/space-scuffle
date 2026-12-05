@@ -17,6 +17,7 @@ use sim_core::catalog::{AcquireLevel, AcquireTieBreak, PrimaryWeapon};
 use sim_core::UnitArchetype;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::AttributeBonuses;
+use sim_types::Supply;
 use sim_types::{
     AnimState, ArchetypeCapabilities, AttributeFlags, EntityId, FactionId, MoverType,
     PlayerCommand, PlayerId, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, Tick,
@@ -409,8 +410,8 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         acquire_tie_break: AcquireTieBreak::Closest,
         mineral_cost: 150,
         gas_cost: 50,
-        supply_cost: 2,
-        supply_provided: 0,
+        supply_cost: Supply::whole(2),
+        supply_provided: Supply::ZERO,
         build_time_ticks: 500,
         weapon: None,
         ground_weapon: Some(ground_weapon.clone()),

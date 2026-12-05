@@ -57,7 +57,8 @@ fn edges(catalog: &SpellCatalog, id: EffectId) -> Vec<Edge> {
         EffectNode::Damage { .. }
         | EffectNode::RemoveStatus { .. }
         | EffectNode::ModifyVitals { .. }
-        | EffectNode::CancelOrders { .. } => {}
+        | EffectNode::CancelOrders { .. }
+        | EffectNode::QueueLarvaInject { .. } => {}
     }
     out
 }
@@ -224,6 +225,7 @@ fn needs_unit(catalog: &SpellCatalog, node: usize) -> bool {
             | EffectNode::RemoveStatus { .. }
             | EffectNode::ModifyVitals { .. }
             | EffectNode::CancelOrders { .. }
+            | EffectNode::QueueLarvaInject { .. }
             | EffectNode::Displace { .. } => true,
             EffectNode::Set { .. } | EffectNode::Search { .. } => false,
         }
@@ -316,7 +318,8 @@ fn fact(
         | EffectNode::ApplyStatus { .. }
         | EffectNode::RemoveStatus { .. }
         | EffectNode::ModifyVitals { .. }
-        | EffectNode::CancelOrders { .. } => None,
+        | EffectNode::CancelOrders { .. }
+        | EffectNode::QueueLarvaInject { .. } => None,
     };
     sync_radius[node] = radius;
     facts[node] = EffectFacts {
@@ -395,7 +398,8 @@ pub(super) fn check_target_kinds(
             | EffectNode::ApplyStatus { .. }
             | EffectNode::RemoveStatus { .. }
             | EffectNode::ModifyVitals { .. }
-            | EffectNode::CancelOrders { .. } => {}
+            | EffectNode::CancelOrders { .. }
+            | EffectNode::QueueLarvaInject { .. } => {}
         }
     }
     Ok(())

@@ -324,8 +324,8 @@ mod tests {
         let mut others = [PlayerStatusView {
             minerals: 999,
             gas: 999,
-            supply_used: 9,
-            supply_max: 9,
+            supply_used: sim_types::Supply::whole(9),
+            supply_max: sim_types::Supply::whole(9),
             defeated: true,
         }; 8];
         others[usize::from(VIEWER.0)] = PlayerStatusView::default();

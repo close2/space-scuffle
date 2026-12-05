@@ -738,7 +738,8 @@ fn the_view_offers_each_morph_at_its_increment() -> TestResult {
         }
         for spec in &source.capabilities.morphs {
             let target = world.catalog.get_by_slug(&spec.into).ok_or("a target")?;
-            let increment = UnitCatalog::morph_increment(source, target).ok_or("an increment")?;
+            let increment =
+                UnitCatalog::morph_increment(source, target, spec.count).ok_or("an increment")?;
             let missing = spec
                 .requires_structures
                 .iter()
@@ -751,8 +752,13 @@ fn the_view_offers_each_morph_at_its_increment() -> TestResult {
                 .find(|o| o.subject == CommandSubject::Morph(target.unit_type_id))
                 .ok_or("the morph is offered")?;
             assert_eq!(
-                (option.minerals, option.gas, option.supply),
-                (increment.minerals, increment.gas, increment.supply)
+                (option.minerals, option.gas, option.supply, option.count),
+                (
+                    increment.minerals,
+                    increment.gas,
+                    increment.supply,
+                    spec.count
+                )
             );
             assert_eq!(option.lock, missing.map(OptionLock::MissingStructure));
             offered += 1;
@@ -1561,14 +1567,15 @@ fn only_the_structure_waiting_for_supply_is_marked() -> TestResult {
     let (hall, product) = world
         .catalog
         .archetypes()
-        .filter(|arch| arch.supply_provided > 0)
+        .filter(|arch| !arch.supply_provided.is_zero())
         .find_map(|arch| {
             arch.trains_units.iter().find_map(|slug| {
                 world
                     .catalog
                     .get_by_slug(slug)
                     .filter(|p| {
-                        !matches!(p.shape, ShapeKind::BuildingDome { .. }) && p.supply_cost > 0
+                        !matches!(p.shape, ShapeKind::BuildingDome { .. })
+                            && !p.supply_cost.is_zero()
                     })
                     .map(|p| (arch.unit_type_id, p.unit_type_id))
             })
@@ -1580,11 +1587,13 @@ fn only_the_structure_waiting_for_supply_is_marked() -> TestResult {
     let slot = PlayerSlot::ALL[0];
     world.player_resources[slot].minerals = RICH;
     world.player_resources[slot].gas = RICH;
+    // In half units.
     let room = |world: &SimWorld| {
-        world.player_resources[slot].supply_max - world.player_resources[slot].supply_used
+        world.player_resources[slot].supply_max.halves()
+            - world.player_resources[slot].supply_used.halves()
     };
     let mut x = 1;
-    while room(&world) >= 4 * supply {
+    while room(&world) >= 4 * supply.halves() {
         let at = SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(26));
         world.spawn_unit(product, HOME, at)?;
         x += 1;

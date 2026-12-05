@@ -26,6 +26,7 @@ pub mod enums;
 pub mod errors;
 pub mod footprint;
 pub mod ids;
+pub mod larva;
 pub mod math;
 pub mod morph;
 pub mod placement;
@@ -36,6 +37,7 @@ pub mod rally;
 pub mod resource_kind_set;
 mod sin_table;
 pub mod snapshot;
+pub mod supply;
 pub mod upgrades;
 pub mod warp;
 pub mod weapon;
@@ -52,9 +54,9 @@ pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
     CancelOrdersDef, DamageDef, DamageResponses, DisplaceDef, DisplaceDestination, EffectAnchor,
     EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, FilterAlliance,
-    LaunchMissileDef, MissileView, ModifyVitalsDef, OriginPlacement, PersistentDef, SearchDef,
-    SetDef, StatusId, StatusRefDef, StatusSpec, StructureRule, TargetFilter, TargetPlane,
-    VitalChange,
+    LaunchMissileDef, MissileView, ModifyVitalsDef, OriginPlacement, PersistentDef,
+    QueueLarvaInjectDef, SearchDef, SetDef, StatusId, StatusRefDef, StatusSpec, StructureRule,
+    TargetFilter, TargetPlane, VitalChange,
 };
 pub use enums::{
     AnimState, AttributeFlags, MoverType, ResourceKind, ShapeKind, SilhouetteClass,
@@ -68,6 +70,7 @@ pub use ids::{
     ArmorClassId, CollisionClass, EntityId, FactionId, PerPlayer, PlayerId, PlayerSlot,
     PlayerSlotError, ResourceNodeId, TeamId, Tick, UnitTypeId, WeaponClassId, MAX_PLAYERS,
 };
+pub use larva::{LarvaBodySpec, LarvaSpec};
 pub use math::{SimAngle, SimScalar, SimVec2};
 pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};
@@ -89,6 +92,7 @@ pub use snapshot::{
     AttackSwing, BubbleRenderInstance, CombatEventVisual, MatchResult, PlayerStatusView,
     RenderSnapshot, ResourceNodeView,
 };
+pub use supply::{AuthoredSupply, Supply, SupplyRefusal};
 pub use upgrades::{
     PlayerUpgradeState, UnitStatDeltas, UpgradeApplicationError, UpgradeEffect, UpgradeStat,
 };

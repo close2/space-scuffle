@@ -5194,3 +5194,254 @@ walking away (B-292); a chasing unit's flank walk round the end of its own firin
 - **The lane fight (S-H36 as answered).** A change of the lane fight's winner is recorded and reported in Q0180 with
   the take; the re-time is approved and is made under a short note as B-285 did (scene frame counts and follow
   targets only). A caption that no longer holds is still reported (S-H31), not rewritten.
+
+## 23. Amendment 19 (planning agent, 2026-12-05) — B-300 Traced: Friendly Pushes Press Walking Units Against the Wall Their Route Rounds; Rule `D-H7x` (the Near Wall One-Sided to a Friend's Push) Tried and Rejected; the Corner-Scoped Probe Next (`WP51`–`WP54`)
+
+- **Author:** a planning agent for the orchestrator, from the owner's wall-bumping note in Q0180 (2026-12-05) and
+  Amendment 18's outline (§22.11). Charter §6, full plan: a rule of this line moves battle outcomes (battle 40), goldens
+  and the showcase. **Branch:** a package branch from `main` (`18815c4d` or later); Horizon is `main`'s movement, `Solver`
+  stays selectable and its movement byte-identical (S-H7 as amended).
+- **Inputs:** §22.11, B-300's row in `DESIGN.md` §4, the owner's movement rules (2026-11-24, 2026-11-29), Q0164 (a),
+  `contact.rs` (the non-deepening wall rule, B-113), `solver/horizon_pass.rs`, `solver/horizon_band.rs`, the funnel
+  (`sim_map/navmesh/funnel.rs`, `CORNER_SAFETY_MARGIN`).
+- **Evidence** (scratch, never committed): `~/scratch/hz-a19/`: `logs/PREREG.md` (written before the arm was built),
+  `logs/RESULTS.md`; `scripts/` (`mkdbg.py`, the trace instrumentation; `mkW.py`, the prototype; `wall_probe.rs`;
+  `wallattr.py`, `episodes.py`, `innerside.py`; `build19.sh`, `measure19.sh`); `bin/`; `o/M/`, `o/MW/`, `o/MS/`
+  (per arm: `show.tr`, `attr.txt`, `ep.txt`, `b40.tr`, `attr40.all`, `b41.tr`, `stall.txt`, `cstall.txt`,
+  `b41_<seed>.rs`, `smatrix/`, `harness/`); `tr/` (harness traces); `c0/`; `showcase/M/`, `showcase/MW/` (takes on radv, frames
+  `fr/`). Every run is on development seeds (the showcase's own seed, the 24 matrix seeds on F31, clashes 1–4 and 7,
+  harness development 1–1,000); no held-out set was played, traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC,
+  HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played.
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules (allies nudge an attacker only within its
+  weapon band; Hold Position never moves; enemies never push); Q0164 (a); F31; `D-H7t`; §19.9's stall classifier;
+  Amendment 18's ruling and its open items (B-294, `D-H7s′`, `D-H7r′`, S-H36). Its rule touches the contact pass only;
+  its order with Amendment 18's packages is in §23.11.
+
+### 23.1 What the owner sees
+
+The take `showcase take --take battle` at `main` `18815c4d` on radv (`showcase/M/battle.mkv`; scene ticks: `units`
+1–150, `smog` 151–250, `advance` 251–298, `clash` 299–718, `march` from 722) shows P0's column leaving its base:
+in `units` and `smog` (ticks 113–188, frames 387–462) the column walks down along the south face of the plateau
+whose corner (29, 12) its route rounds, and the bubbles on the wall side ride along the cliff's foot, the Roach
+analogue #13 for 45 ticks; in `advance` (ticks 256–323, frames 530–597) the column rounds the central plateau's corner
+(26, 26) and walks north along its west face (x = 26) with its wall-side bubbles on the wall (frames `fr/f419.png`,
+`fr/f434.png`, `fr/f554.png`). P1's column does the same at the mirror corner (35, 52), off camera. No contact occurs in
+`clash`, `march` or `assault`: every contact of the showcase is a column on the march, on attack-move with no target.
+
+### 23.2 The trace: every wall contact and the push behind it
+
+**Instrument** (`mkdbg.py`, prints only; byte-identical simulation): per tick and ground body, Phase 5's proposed and
+settled step (`settle_proposal`), the contact pass's start (where Phase 5 left the body) and end, the sum over its
+iterations of the planned friend part and enemy part (`plan_horizon_steps`), and the part the terrain refused
+(`move_body`); `horizon_step`'s goal, its turn off the goal and its shadow counts. `wall_probe.rs` adds, per armed
+ground unit and tick, the nearest wall (`Pathfinder::wall_contact`, physical request, terrain radius + 0.5) and the
+funnel waypoints. **Contact:** clearance − terrain radius < 0.01 at a tick's end (the disc within a hundredth of a cell
+of the wall; an exact touch, < 10⁻⁶, is reported beside it). **Attribution** (`wallattr.py`), projecting each part on
+the inward normal (unit to nearest wall point): the first tick of an episode is caused by the stage that moved the unit
+toward the wall (own step: `goal-into-wall` when `horizon_step` took its goal's bearing, `steer` when it turned off
+it; or the pass, split friend/enemy); a later tick is *pressed* by the part pushing into the wall (own, friend, enemy)
+or *rest* (in contact, nothing pushing in: sliding off).
+
+| Showcase, `main` (M) | Unit-ticks | Episodes | Units |
+|---|---:|---:|---:|
+| Contacts (exact touches) | **188** (85) | 31 | 20 (all armed movers on attack-move, no target) |
+| Onset by own step: aiming at the goal / steered off it | 14 / 6 | | |
+| Onset by the pass: friend's push / enemy's | 11 / **0** | | |
+| Pressed by a friend's push / own step / enemy | **115** / 0 / **0** | | |
+| Rest (in contact, sliding off) / drift | 40 / 2 | | |
+
+| Site (M) | Unit-ticks | Pressed by friend | Route |
+|---|---:|---:|---|
+| A: P0, plateau south face y = 12, x 25.5–29.4, t113–188 | 80 | 70 | the leg to (29.03, 11.45) rounds corner (29, 12) |
+| A′: P1, mirror face y = 52, x 35–38, t154–211 | 43 | 25 | rounds (35, 52) |
+| B: P0, central plateau west face x = 26, t256–323 | 52 | 18 | rounds (26, 26), then walks x = 25.575 |
+| C: P1 base exit, t13–36 | 13 | 2 | base ramp |
+
+- **The wall is the inner side of the turn the route makes**: on 176 of the 188 ticks the touched wall lies on the side
+  toward which the unit's route turns at its next waypoint (`innerside.py`). The funnel keeps its route
+  `terrain_radius + CORNER_SAFETY_MARGIN` (0.05) off the corner; a body pushed 0.05 toward the wall touches it.
+- **What presses them:** a friend's push, 115 of the 148 ticks after an onset. Example: #13 (Roach analogue, radius
+  0.5) touches the vertex (26, 12) at tick 113 by its own step, then its own step points away from the wall every tick
+  (−0.002 to −0.019 per tick) while the friend part pushes it in (+0.002 to +0.07), so it rides the wall for 45 ticks
+  to the corner (29, 12); the terrain rule (B-113) removes the part into the wall and slides it along, which is the
+  rub the owner sees.
+- **No enemy push and no contact pass rule of the enemy kind** is involved (enemy part zero on every contact tick): the
+  owner's "enemies never push" already holds here. **No attacker, no holder, no pursuer** touches a wall in the
+  showcase; B-293's corner rocking (a pursuer, lane fight) produces no wall contact and is a separate mechanism.
+- **Battle 40** (`40_sieged_tanks_above_a_ramp`, 24 seeds; the Roach analogues attack-move round the ramp's corner):
+  548 contact unit-ticks, **479 pressed by a friend**, onsets 25 by a friend's push, 36 by own step, 2 drift; 286 on
+  the inner side of a turn and 261 on the leg after the ramp's corner (no turn left), along the ramp's north wall.
+  **Battle 41**: no contact on any seed. **Clashes**: open ground, no wall.
+- **`Solver`** (`o/MS/`, the same showcase with the pipeline switched): 680 contact unit-ticks (451 exact touches),
+  3.6 times Horizon's, so B-300 is not a regression of Horizon against `Solver`.
+- **The own-step onsets** (20 in the showcase, 36 in battle 40) are a second, smaller mechanism: a body already off its
+  route aims straight at the next arc waypoint of the funnel, and that chord from where it stands passes within its
+  radius of the corner; the step settles by sliding (one tick, then *rest*). It is not a push, so it is outside the
+  owner's suggestion and this rule; §23.7 item 2 keeps it open in B-300's row.
+
+### 23.3 StarCraft II basis
+
+5.0.14 data: a ground unit's mover is `CMoverAvoid` (`core MoverData:7`, with no field but placement); a unit collides
+with terrain by `InnerRadius` and with units by `Radius` (Marine: `Radius`, `SeparationRadius`, `InnerRadius` 0.375,
+`liberty UnitData:4837–4839`); who yields to whom is `PushPriority` (10 for every unit, `core UnitData:59`). Nothing
+in the data states which way a push goes once a unit stands against a wall: that is engine behaviour. Observed play
+(marked so, charter §8): units in a moving group slide along cliffs and round corners without visibly grinding into
+them, and a group squeezed against a wall compresses on its open side. The wiki mirror (`~/scratch/sc2-wiki/`,
+secondary) lists the same `CUnit` fields with no behaviour. So the rule below is Horizon's own model of an unstated
+engine behaviour, the owner's suggestion; it changes no sourced value (no radius, priority or who pushes whom), only
+where a friend's push may move a walking body that stands next to a wall. Whether 5.0.14 refuses such a push is not
+known; the rule is recorded as a minor deviation-free model choice, to be revisited if a source says otherwise.
+
+### 23.4 Rule `D-H7x`: the near wall is one-sided to a friend's push (tried; rejected, §23.6)
+
+Under Horizon, in the contact pass, for a **walking** body: ground layer, moving this tick (`ContactParty::moving`), not
+engaged, not holding, not fixed. At the pass's start, where Phase 5 left it, find its nearest wall within
+**`terrain_radius + radius × SOLVER_STEP_RADIUS_CAP`** (its disc plus one iteration's largest step, `9/20` of its
+radius; the contact pass's largest total displacement measured on the showcase and battle 40 is 0.167, inside it). If
+there is one, keep the unit normal `n` from the wall point to the body's centre (the contact's own normal when the
+centre lies on it). In every iteration, `plan_horizon_steps` removes from the body's **friend part** (the accumulated
+step minus the enemy step, lateral parting included) its component against `n`: `f ← f − min(0, f·n) n`, before
+`bound_friendly_horizon_step`. Enemy part, Phase 5's step, engaged bodies (the owner's band rule), holders, Sub-Pass B,
+`restore_bands` and `Solver` unchanged. No new constant; integer only; the normal is fixed per body per tick, so the
+pass stays order-independent.
+
+**Why the general form, not the outline's corner-only form.** The walking condition plus the wall's nearness is what
+"knows it is pathing round a corner" reduces to in the trace: a walking body comes within one step of a wall beside a
+corner its route rounds (inner side, 176 of 188 showcase ticks) or on the leg just after it along the same wall (261 of
+battle 40's 548). The corner-only form misses the second and needs the route's turn as extra state, so the general form
+was registered (`logs/PREREG.md`) as the one rule to try.
+
+### 23.5 Considered and not run
+
+1. **A soft constraint in steering** (`horizon_step` shadowing the wall side). The presses come from the contact pass
+   (115 of 148 pressed ticks; own step pressing 0), which steering does not reach.
+2. **A wider funnel margin round corners.** Moves every route, golden and known answer for a cause that is a push.
+   (It returns as an owner question, §23.8.)
+3. **Moving the refused share to the pusher (as `A-2`'s `held`).** A second source of `held` changes `D-H7j`'s crowd
+   convergence; the pusher's own share already resolves the pair over the iterations.
+
+### 23.6 The trial (pre-registered in `logs/PREREG.md` before MW was built; one run, no variant)
+
+Arms: **M** = `main` `18815c4d`; **MW** = M + `D-H7x` (`mkW.py`); for information **MS** = M with the pipeline set to
+`Solver`. Release tools; development seeds only; one run each.
+
+| Measure | M | MW | Bar | Verdict |
+|---|---|---|---|---|
+| Showcase contact unit-ticks, eps 0.01 (exact touches) | 188 (85) | **72 (0)** | total lower | pass |
+| — pressed by a friend / onset by a friend's push | 115 / 11 | **0 / 0** | — | — |
+| — per unit | — | #8 5 → 13, #9 4 → 10, every other unit ≤ M | no unit above M | **fail as registered** (the added ticks are all *rest*: clearance r + 0.004 to 0.01 on the leg after corner (26, 26), no touch, no push) |
+| — sites A / A′ / B / C | 80 / 43 / 52 / 13 | 14 / 15 / 34 / 9 | — | — |
+| Battle 40 contact unit-ticks (pressed by a friend) | 548 (479) | **176 (0)**, lower on all 24 seeds | lower | pass |
+| Matrix: flagged runs; verdicts (decisive / stall / set-up / clock) | 0; 1,275 / 144 / 19 / 26 | 0; 1,275 / 144 / 19 / 26 | no stall, no stall end | pass |
+| Matrix: moved runs | — | battle 40 only, 22 of 24 seeds | attributed | battle 40's Roach analogues round the ramp corner (548 → 176 contacts) |
+| Battle 40 result (expect tanks 2–3) | Roaches win s7, s13 (2 left) | tanks win all 24; s7, s19 with 1 tank | misses not above M | equal count; both MW misses one-survivor restatable |
+| Battle 41 #4 longest out-of-reach stand s4/7/16/20; all six alive | 4 / 5 / 5 / 11; yes | 4 / 5 / 5 / 11; yes | ≤ 25 | pass |
+| 39a, 31; clashes 1–4, 7 | — | unmoved; byte-identical | — | pass |
+| CS = S (`Solver` catalog, matrix) | — | byte-identical | — | pass |
+| **Harness dev 1–1,000** | — | see below | not worse | **fail** |
+| Lane fight (S-H36) | P0, 3 left, t681 | P0, 3 left, t653 | reported | no flip |
+| Take on radv | 1,252 frames | 1,244 frames (`march` 59 → 51) | completes | completes |
+
+**Harness (MW against M):** `hallway` (two single files meeting head-on in a corridor two diameters wide) completions
+6,947 → 5,554, deadlocks 0 → 1,251, give-ups 0 → 1,350 (472 scenes worse, none better); `lanes` deadlocks and
+give-ups 4 → 107; `gap` 6 → 22, completions −16; `corridor` completions 1,597 → 1,568, give-ups 4 → 5; `deep-queue`
+completions 3,658 → 3,570; `enemy-press` completions 254 → 247, give-ups 3,079 → 3,187; `corner` reversal amplitude
+965 → 3,156 (no completion change); `arc`, `cross`, `hold-line`, `stutter`, `wedge`, `mirror` unmoved. **The stop
+fired here** (`PREREG.md`); `--permute 7`, C-0 on MW, the bench and the goldens were not run. C-0 on M reproduces
+§10.20 (rows 1–11; `showcase_canyon` 55.4).
+
+**The failures traced** (`tr/`, dbg builds, development seeds):
+
+- **`hallway` seed 2** (six walkers against one, radius 0.5, corridor y 7–9). On M the lone walker #7 is pushed to the
+  wall (y 8.50, touching) and the file squeezes past at y 7.56; under MW the file's walkers, inside their wall band,
+  may not be pushed toward their wall, so no gap opens; #7 is carried back east by the file's friend parts (+0.22 to
+  +0.29 per tick) and gives up. Passing head-on in a two-diameter corridor **needs** a friend's push toward the wall.
+- **`gap` seed 70** (twenty walkers, radius 0.75, through a 2-cell gap). On M #11 and #16 are pressed against the wall
+  face beside the gap (x 23.25, touching) and the terrain rule turns the crowd's push into a slide along the face into
+  the opening (ticks 165–270); under MW that slide is gone, they jostle 0.35 off the face for 250 ticks and give up.
+  **The wall's conversion of a push into a slide is how a crowd funnels into a choke.**
+
+So the friend's push toward a wall is load-bearing in every tight space the harness measures; on the showcase and
+battle 40 it is the visible rub. `D-H7x` cannot tell the two apart. **Rejected; B-300 stays open.**
+
+### 23.7 What the frames show, and what is left
+
+1. **The look barely changes.** The MW take (`showcase/MW/fr/f434.png` against `showcase/M/fr/f434.png`) shows the same
+   column riding the same cliff foot round (29, 12): the funnel keeps the route `CORNER_SAFETY_MARGIN` (0.05) off the
+   wall, so a unit on its route already sits a twentieth of a cell from the cliff; the rule removes the touch (85 → 0)
+   and the press (115 → 0), not the hug. What the owner reads as bumping may be the route's hug itself, which no push
+   rule changes. That is the owner's to say (§23.8).
+2. **The own-step corner chord** (20 showcase and 36 battle-40 onsets; the only cause left under MW): a body off its
+   route aims straight at the next funnel arc waypoint and the chord from where it stands passes within its radius of
+   the corner; the step slides for a tick. Not a push; stays in B-300's row.
+3. **The corner-scoped form** (§22.11's outline): the same projection, applied only while the body's route turns at its
+   next waypoint and the wall lies on the turn's inner side. It would leave `hallway` (straight legs) and the leg after
+   a corner alone; whether it leaves `gap`'s jambs and `lanes` alone is not known, since a gap's jamb is the inner corner
+   of the walkers' turn into it. It is a different rule, not a tuning of `D-H7x`, and is registered below as a probe
+   (`WP52`); it is not built unless the probe passes.
+
+### 23.8 For the owner (filed as Q0181 by the orchestrator)
+
+Two facts the owner can weigh: (a) the units' discs are pressed onto the cliff by their friends on the march (115 of
+188 contact ticks on the showcase; never by an enemy, never in combat), and a rule that stops it costs crowds their way
+through tight gaps and corridors (`hallway` deadlocks 0 → 1,251), so a general "never push a walker into a wall" is
+not available; (b) even without any press, the column hugs the cliff a twentieth of a cell off it, by the route. The
+question: is the hug itself the bumping he sees (then the lever is the funnel's margin round open corners, a route
+change measured by its own amendment), or only the grinding contact (then the corner-scoped probe, `WP52`)? Default
+meanwhile: `WP51` and `WP52` run; nothing is built.
+
+### 23.9 Tests (for a rule that passes `WP52`; written in `WP53`)
+
+Red on M where marked; every test names its scene in `crates/sim_core/src/movement/solver/horizon_band.rs` (unit) or
+`crates/sim_core/tests/` (integration):
+
+1. **Red on M:** a walker on a route that turns left round a corner, its wall on the inner side, with a friend overlapping
+   it from the open side and pushing it toward the wall: its pass displacement has no component into the wall (dot with
+   the wall normal ≥ −`WALL_CONTACT_TOLERANCE`), with the projection applied after `bound_friendly_horizon_step`.
+2. **Green before and after:** the same with the route straight (no turn): bit-identical to M (the scope).
+3. **Green before and after:** an **enemy** in the friend's place; an **engaged** body against the wall; a **holder**
+   against the wall: bit-identical to M (the owner's rules).
+4. **Green before and after, must stay green (§23.6's failures):** `hallway` seed 2's scene (a lone walker meets a file
+   of six in a two-diameter corridor: every walker arrives); `gap` seed 70's scene (walkers beside the gap's wall face
+   reach the opening: every walker arrives).
+5. **Red on M:** the projection's unit cases (a step into the wall loses exactly its normal component; along or away,
+   unchanged; no wall, unchanged; integer only).
+6. **Green:** `solve_horizon_is_bit_identical_across_body_permutations` extended with a wall beside two bodies.
+7. **Red on M (integration):** a column of eight pulse-bot analogues (from the catalog) on attack-move round a plateau
+   corner on a test map: on no tick does a walker's contact-phase displacement (end position − tick-start position −
+   `Entity::own_velocity`) point into a wall on its route's inner side while it touches that wall.
+
+### 23.10 Bars and stop rules (registered now; development seeds and XD only)
+
+**Common bars** as §22.9 (i)–(vi), each against M at the base, plus: (vii) showcase **exact touches** (clearance − terrain
+radius < `WALL_CONTACT_TOLERANCE`) lower in total and on no unit above M, the eps-0.01 count reported beside it (§23.6
+shows eps 0.01 counting units walking off the wall at r + 0.004 as contacts); battle 40's contact ticks lower on every
+seed; (viii) **harness dev 1–1,000, every family not worse** (completions, deadlocks, give-ups, `fo_move_max`, §19.9 item
+2), `hallway`, `gap`, `lanes`, `corridor` named; `--permute 7` H-3 0 of 14,000; (ix) XD 7,000,001–7,010,000 on a built
+arm only.
+
+- **S-H48 (premise).** If `WP51` finds §23.2's and §23.6's M figures do not reproduce on the base (showcase 188 / 85 /
+  115; battle 40 548 / 479; harness M sums as `o/M/harness`), the implementer stops and reports.
+- **S-H49 (`WP52` probe).** The corner-scoped form is pre-registered in `WP52`'s log before it is built (exactly §23.7
+  item 3: `D-H7x`'s projection, applied after the bound, for a walking body whose funnel route has a next waypoint
+  `w0` and a following one `w1` with `cross(w0 − p, w1 − w0) ≠ 0`, and whose band wall point `c` satisfies
+  `sign(cross(w0 − p, c − p)) = sign(cross(w0 − p, w1 − w0))`; `p` where Phase 5 left it) and run once against M. If it
+  fails a common bar, (vii) or (viii), the traces go to the orchestrator; nothing is tuned; B-300 waits for the owner
+  (§23.8).
+- **S-H50 (build).** A built rule that fails any bar is reverted; B-300 stays open.
+- **S-H51 (S-H36).** A change of the showcase lane fight's winner goes to the owner with the take before any re-time.
+- **S-H52 (owner's rules).** A WP that needs to project an enemy's or an attacker's share, or to move a holder, stops.
+
+### 23.11 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP51` | Records: evidence §10.23 (§23.2's trace and §23.6's trial, from `~/scratch/hz-a19/`); `DESIGN.md` B-300 restated with §23.2's figures (done in this amendment's commit); S-H48 | S | this amendment on `main` | evidence written; S-H48 not fired |
+| `WP52` | Scratch probe of the corner-scoped form (S-H49): pre-registration, arm M+C, the bars of §23.10 (vii), (viii) and §22.9 (i), (v); traces of any harness scene it moves | M | `WP51` | per-arm table recorded; probe passed or S-H49 reported |
+| `WP53` | Only after `WP52` passes (or the owner's answer to §23.8 chooses it): tests 1–7, the rule (`HorizonSolverScratch` wall normals; the wall query at the pass's start in `collision.rs` with typed errors reported as `MovementInvariant`, no `unwrap_or`; the projection last in `plan_horizon_steps`; docs), arm on every bar; S-H50 | M | `WP52` passed | kept or reverted |
+| `WP54` | Goldens and pins once (battle 40's moved seeds restated under §19.9 item 3 with their trace; its Amendment 7 comment updated); storyboard take on radv (S-H51); `DESIGN.md` B-300; Q0180; a verifier's package gate green | S | `WP53` kept | records on the branch, gate green |
+
+**Order with Amendment 18.** Independent in code (the contact pass's friend part against the frontier, `horizon_step`
+and recruitment) and in the trace (no pursuer or attacker touches a wall), but not in the showcase: `D-H7x` moved the
+lane fight's end (t681 → t653), so the two packages never share a branch or an arm, and whichever lands second
+re-measures the other's showcase bars on its base. New bugs take numbers from **B-301** (none registered here).

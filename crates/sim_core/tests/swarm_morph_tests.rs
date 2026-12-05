@@ -34,6 +34,7 @@ use sim_core::economy::{GameCommandError, GameCommandReceipt};
 use sim_core::production::{MorphAdmissionError, ProductionAdmissionError};
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_types::Supply;
 use sim_types::{
     EntityId, MoverType, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick,
     TickBundle, UnitOrder, UnitTypeId,
@@ -104,7 +105,7 @@ const STRUCTURES: [Reference; 3] = [
     },
 ];
 
-const UNITS: [Reference; 3] = [
+const UNITS: [Reference; 4] = [
     Reference {
         source: "Roach",
         target: "Ravager",
@@ -141,6 +142,20 @@ const UNITS: [Reference; 3] = [
         lines: "MorphToBroodLord liberty AbilData:2524-2550 (HaveGreaterSpire; move and stop \
                 enabled); UnitData:11155-11156, :11266-11267",
     },
+    // Plan `2026-12-05-half-unit-supply` WP3 (Q0178 (b)): the increment is the Baneling's 50/25 and
+    // half a supply less the Zergling's 25 and half a supply.
+    Reference {
+        source: "Zergling",
+        target: "Baneling",
+        normal_seconds: 20.0,
+        whole_ticks: 358,
+        requires: "Baneling Nest",
+        increment: [25, 25, 0],
+        cocoon: Some("Baneling Cocoon"),
+        mobile: false,
+        lines: "MorphToBaneling voidmulti AbilData:1695-1722 (HaveBanelingNest; SuppressMovement; \
+                PostMorphHeal); liberty UnitData:7600, :7558, :9365-9366, :9315",
+    },
 ];
 
 /// One S3 cocoon row: life, armour, radius, whether it flies, and its speed per tick.
@@ -153,7 +168,7 @@ struct Cocoon {
     speed: f32,
 }
 
-const COCOONS: [Cocoon; 3] = [
+const COCOONS: [Cocoon; 4] = [
     // RavagerCocoon: liberty UnitData:1086-1118 (LifeMax 100, LifeArmor 5, Radius 0.75, no Speed).
     Cocoon {
         name: "Ravager Cocoon",
@@ -181,6 +196,16 @@ const COCOONS: [Cocoon; 3] = [
         radius: 0.625,
         flying: true,
         speed: 0.0787,
+    },
+    // BanelingCocoon: liberty UnitData:7313-7353 (LifeMax 50, LifeArmor 2, Radius 0.375, Speed 2.5
+    // suppressed by the morph: it never walks).
+    Cocoon {
+        name: "Baneling Cocoon",
+        life: 50.0,
+        armour: 2.0,
+        radius: 0.375,
+        flying: false,
+        speed: 0.0,
     },
 ];
 
@@ -258,9 +283,14 @@ impl Field {
         Ok(self.world.spawn_unit(kind, ME, point(32.0, 40.0))?)
     }
 
+    /// Minerals, gas and supply used, the supply in half units.
     fn bank(&self) -> [u32; 3] {
         let resources = self.world.player_resources[PlayerSlot::ALL[0]];
-        [resources.minerals, resources.gas, resources.supply_used]
+        [
+            resources.minerals,
+            resources.gas,
+            resources.supply_used.halves(),
+        ]
     }
 
     /// Steps one tick with `commands`, checks the ledger and the diagnostics, and returns the
@@ -363,11 +393,12 @@ fn check_reference(catalog: &UnitCatalog, reference: &Reference) -> TestResult {
     };
     assert_eq!(spec.via, cocoon, "{name}: the cocoon (S3)");
     assert!(target.morph_only, "{name} is reached only by morph");
-    let increment = UnitCatalog::morph_increment(source, target)
+    let increment = UnitCatalog::morph_increment(source, target, spec.count)
         .ok_or_else(|| format!("an increment into {name}"))?;
+    let [minerals, gas, supply] = reference.increment;
     assert_eq!(
-        [increment.minerals, increment.gas, increment.supply],
-        reference.increment,
+        (increment.minerals, increment.gas, increment.supply),
+        (minerals, gas, Supply::whole(supply)),
         "{name}: the morph's price ({})",
         reference.lines
     );
@@ -398,6 +429,7 @@ fn the_swarm_morphs_follow_starcraft() -> TestResult {
         ("Ravager", [100, 100]),
         ("Lurker", [150, 150]),
         ("Brood Lord", [300, 250]),
+        ("Baneling", [50, 25]),
     ];
     for (name, total) in totals {
         let row = catalog.get(by_analogue(&catalog, name)?)?;
@@ -429,8 +461,8 @@ fn the_cocoons_follow_starcraft() -> TestResult {
         assert_eq!(row.attack_target_priority, 10, "{name}: priority 10 (S3)");
         assert!(row.ground_weapon.is_none() && row.air_weapon.is_none());
         assert_eq!(
-            [row.mineral_cost, row.gas_cost, row.supply_cost],
-            [0, 0, 0],
+            (row.mineral_cost, row.gas_cost, row.supply_cost),
+            (0, 0, Supply::ZERO),
             "{name}: the morph pays, not the cocoon"
         );
         assert!(!row.showcase_hero, "{name}: not a showcase subject");
@@ -470,7 +502,11 @@ fn each_unit_morph_runs_through_its_cocoon() -> TestResult {
         let [minerals, gas, supply] = reference.increment;
         assert_eq!(
             f.bank(),
-            [before[0] - minerals, before[1] - gas, before[2] + supply],
+            [
+                before[0] - minerals,
+                before[1] - gas,
+                before[2] + 2 * supply
+            ],
             "{name}: the increment is paid and its supply taken at once (V3)"
         );
         assert_eq!(f.kind(unit), cocoon, "{name}: the source is its cocoon");
@@ -484,7 +520,11 @@ fn each_unit_morph_runs_through_its_cocoon() -> TestResult {
         );
         let entity = &f.world.entities[&unit];
         assert_eq!(entity.hp, entity.max_hp, "{name}: healed at the end");
-        assert_eq!(f.bank()[2], before[2] + supply, "{name}: the supply stays");
+        assert_eq!(
+            f.bank()[2],
+            before[2] + 2 * supply,
+            "{name}: the supply stays"
+        );
     }
     Ok(())
 }
@@ -673,5 +713,173 @@ fn each_cocoon_keeps_its_sources_layer() -> TestResult {
         let source = catalog.get(by_analogue(&catalog, reference.source)?)?;
         assert_eq!(cocoon.mover_type, source.mover_type, "{}", reference.target);
     }
+    Ok(())
+}
+
+/// Plan `2026-12-05-half-unit-supply` WP3, H5, H8: a Zergling analogue at 200 / 200 morphs into
+/// the Baneling analogue, since the increment takes no supply: it pays 25/25, is the cocoon
+/// with the same id, neither walks nor attacks, and on its 358th update is the Baneling analogue
+/// at full life with the supply still 200 / 200.
+#[test]
+fn a_zergling_at_the_cap_morphs_into_a_baneling() -> TestResult {
+    let mut f = Field::new()?;
+    f.structure("Baneling Nest")?;
+    for _ in 0..25 {
+        let overlord = f.id("Overlord")?;
+        f.world.spawn_unit(overlord, ME, point(4.0, 60.0))?;
+    }
+    let zergling = f.unit("Zergling")?;
+    // Fill to the cap with Drone analogues (one supply each) and a last Zergling analogue's half.
+    let drone = f.id("Drone")?;
+    let mut spot = 0_u16;
+    while f.world.player_resources[PlayerSlot::ALL[0]].supply_used < Supply::from_halves(399) {
+        let (x, y) = (2 + spot % 60, 52 + 2 * (spot / 60));
+        f.world
+            .spawn_unit(drone, ME, point(f32::from(x), f32::from(y)))?;
+        spot += 1;
+    }
+    f.world
+        .spawn_unit(f.id("Zergling")?, ME, point(10.0, 30.0))?;
+    let used = f.world.player_resources[PlayerSlot::ALL[0]].supply_used;
+    assert_eq!(used, Supply::whole(200));
+    f.idle(1)?;
+    let baneling = f.id("Baneling")?;
+    let cocoon = f.id("Baneling Cocoon")?;
+    let before = f.bank();
+    assert_eq!(
+        f.order(zergling, UnitOrder::Morph { into: baneling })?,
+        Ok(GameCommandReceipt::Accepted { recipients: 1 })
+    );
+    assert_eq!(f.bank(), [before[0] - 25, before[1] - 25, before[2]]);
+    assert_eq!(f.kind(zergling), cocoon, "the same id is the cocoon");
+    let start = f.world.entities[&zergling].position;
+    let row = f.world.catalog.get(cocoon)?;
+    assert!(
+        row.weapon.is_none() && row.ground_weapon.is_none() && row.air_weapon.is_none(),
+        "the cocoon cannot attack"
+    );
+    f.idle(356)?;
+    assert_eq!(
+        f.kind(zergling),
+        cocoon,
+        "still a cocoon on its 357th update"
+    );
+    assert_eq!(
+        f.world.entities[&zergling].position, start,
+        "it never walks"
+    );
+    f.idle(1)?;
+    assert_eq!(f.kind(zergling), baneling);
+    let entity = &f.world.entities[&zergling];
+    assert_eq!(entity.hp, entity.max_hp, "PostMorphHeal");
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
+        Supply::whole(200)
+    );
+    assert_eq!(entity.captured_supply_used, Supply::HALF);
+    Ok(())
+}
+
+/// WP3: without the Baneling Nest analogue the morph is refused, changing nothing; a cancel
+/// returns 75 % rounded down (18 minerals, 18 gas) and reverts at the same life fraction; one
+/// command to three Zergling analogues morphs one (Q0176 (a)).
+#[test]
+fn the_baneling_morph_is_refused_cancelled_and_given_to_one() -> TestResult {
+    let mut f = Field::new()?;
+    let baneling = f.id("Baneling")?;
+    let nest = f.id("Baneling Nest")?;
+    let zergling = f.unit("Zergling")?;
+    f.idle(1)?;
+    let before = f.bank();
+    assert_eq!(
+        f.order(zergling, UnitOrder::Morph { into: baneling })?,
+        Err(MorphAdmissionError::MissingPrerequisite(nest).into())
+    );
+    assert_eq!(f.bank(), before, "nothing is charged");
+    let mut twin = Field::new()?;
+    let twin_unit = twin.unit("Zergling")?;
+    twin.idle(2)?;
+    assert_eq!(twin_unit, zergling);
+    assert_eq!(
+        f.world.compute_checksum(),
+        twin.world.compute_checksum(),
+        "the refusal leaves the world as a world that never asked"
+    );
+    f.structure("Baneling Nest")?;
+    {
+        let entity = f.world.entities.get_mut(&zergling).ok_or("the zergling")?;
+        entity.hp = entity.max_hp / SimScalar::from_i32(2);
+    }
+    let before = f.bank();
+    f.order(zergling, UnitOrder::Morph { into: baneling })?
+        .map_err(|error| format!("{error}"))?;
+    f.idle(100)?;
+    let fraction = {
+        let entity = &f.world.entities[&zergling];
+        entity.hp / entity.max_hp
+    };
+    assert_eq!(
+        f.order(zergling, UnitOrder::CancelMorph)?,
+        Ok(GameCommandReceipt::Refunded {
+            minerals: 18,
+            gas: 18
+        })
+    );
+    assert_eq!(f.bank(), [before[0] - 7, before[1] - 7, before[2]]);
+    let entity = &f.world.entities[&zergling];
+    assert_eq!(entity.unit_type_id, f.id("Zergling")?, "reverted");
+    // The same fraction, give or take the one update of regeneration since it was read.
+    let drift = (entity.hp / entity.max_hp - fraction).abs();
+    assert!(
+        drift < SimScalar::from_num(0.001),
+        "at the same life fraction ({drift:?})"
+    );
+    let three = [
+        f.unit("Zergling")?,
+        f.unit("Zergling")?,
+        f.unit("Zergling")?,
+    ];
+    f.idle(1)?;
+    f.step(vec![PlayerCommand {
+        player_id: ME,
+        entities: three.to_vec(),
+        order: UnitOrder::Morph { into: baneling },
+        queue: false,
+    }])?;
+    let cocoon = f.id("Baneling Cocoon")?;
+    let morphing = three.iter().filter(|id| f.kind(**id) == cocoon).count();
+    assert_eq!(morphing, 1, "one command morphs one");
+    Ok(())
+}
+
+/// WP3, H7: the Baneling Nest analogue trains nothing and has no rally; `Produce` of the
+/// Baneling analogue to it is refused, and the Baneling analogue is reached only by morph.
+#[test]
+fn the_baneling_nest_trains_nothing() -> TestResult {
+    let mut f = Field::new()?;
+    let nest = f.structure("Baneling Nest")?;
+    let baneling = f.id("Baneling")?;
+    let row = f.world.catalog.get(f.id("Baneling Nest")?)?;
+    assert_eq!(row.trains_units, Vec::<String>::new());
+    assert!(row.rally.is_none(), "no Rally");
+    assert!(f.world.catalog.get(baneling)?.morph_only);
+    f.idle(1)?;
+    f.step(vec![PlayerCommand {
+        player_id: ME,
+        entities: vec![nest],
+        order: UnitOrder::Produce {
+            unit_type: baneling,
+        },
+        queue: false,
+    }])?;
+    let outcome = f
+        .world
+        .production_outcomes()
+        .last()
+        .ok_or("a production outcome")?
+        .result
+        .clone();
+    assert!(outcome.is_err(), "{outcome:?}");
+    assert!(f.world.entities[&nest].production_queue.is_empty());
     Ok(())
 }

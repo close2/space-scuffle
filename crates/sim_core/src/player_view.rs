@@ -29,6 +29,7 @@ use crate::production::{ProductionBlock, ProductionItem};
 use crate::upgrades::OVERCLOCK_ABILITY_SLUG;
 use crate::{Entity, SimWorld, UnitCatalog};
 use sim_map::PlacementFailureReason;
+use sim_types::Supply;
 use sim_types::{
     AbilityLockView, AttackSnapshotView, CarrierView, CastStateView, CommandOptionView,
     CommandSubject, CreepGenerationView, EntityId, HangarView, ModeStateView, OptionLock,
@@ -432,6 +433,7 @@ impl SimWorld {
                     minerals: product.mineral_cost,
                     gas: product.gas_cost,
                     supply: product.supply_cost,
+                    count: 1,
                 });
             }
             for def in arch
@@ -444,7 +446,8 @@ impl SimWorld {
                     lock: self.upgrade_lock(*viewer, def, completed_types),
                     minerals: def.mineral_cost,
                     gas: def.gas_cost,
-                    supply: 0,
+                    supply: Supply::ZERO,
+                    count: 1,
                 });
             }
             // A morph-only row is never raised (plan `2026-12-02-morphs-larva-warpin-power` D-3):
@@ -459,7 +462,8 @@ impl SimWorld {
                     lock: self.prerequisite_lock(&structure.requires_structures, completed_types),
                     minerals: structure.mineral_cost,
                     gas: structure.gas_cost,
-                    supply: 0,
+                    supply: Supply::ZERO,
+                    count: 1,
                 });
             }
             // Each authored morph, priced at its increment and locked by the morph's own
@@ -468,15 +472,18 @@ impl SimWorld {
                 let Some(target) = self.catalog.get_by_slug(&spec.into) else {
                     continue;
                 };
-                let Some(increment) = UnitCatalog::morph_increment(arch, target) else {
+                let Some(increment) = UnitCatalog::morph_increment(arch, target, spec.count) else {
                     continue;
                 };
+                // A hatching morph may make several units (plan `2026-12-05-half-unit-supply`
+                // D-4): the price is the order's, and `count` says how many it makes.
                 options.push(CommandOptionView {
                     subject: CommandSubject::Morph(target.unit_type_id),
                     lock: self.prerequisite_lock(&spec.requires_structures, completed_types),
                     minerals: increment.minerals,
                     gas: increment.gas,
                     supply: increment.supply,
+                    count: spec.count,
                 });
             }
             if arch.overclock.is_some()

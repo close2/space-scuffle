@@ -106,6 +106,12 @@ pub struct TargetFilter {
     /// exclusions); empty admits every unit.
     #[serde(default)]
     pub without_attributes: Vec<Attribute>,
+    /// Whether only a completed unit whose archetype spawns larva passes (5.0.14 validator
+    /// `IsHatcheryLairOrHive` with the `UnderConstruction` exclusion of the Queen's
+    /// `SpawnLarva` target filters; plan `2026-12-02-morphs-larva-warpin-power` D-10). Read by
+    /// capability, never by name; omitted, `false`.
+    #[serde(default)]
+    pub spawns_larva: bool,
 }
 
 impl Default for TargetFilter {
@@ -116,6 +122,7 @@ impl Default for TargetFilter {
             structures: StructureRule::Include,
             without_status: None,
             without_attributes: Vec::new(),
+            spawns_larva: false,
         }
     }
 }
@@ -315,6 +322,29 @@ pub struct CancelOrdersDef {
     pub require: Option<TargetFilter>,
 }
 
+/// `QueueLarvaInject`: queues an inject on the target, a completed larva spawner (5.0.14
+/// `SpawnMutantLarvaApplyTimerBehavior` with the stacking `QueenSpawnLarvaHiddenStack`; plan
+/// `2026-12-02-morphs-larva-warpin-power` D-10). The first inject of an empty queue runs at once;
+/// each later one waits for the injects before it and then for `stack_gap_ticks` more. When an
+/// inject's `delay_ticks` have passed, `count` larva are released by the target's spawn rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueueLarvaInjectDef {
+    /// Larva released when the inject expires (`QueenSpawnLarva` `Count 3`, `voidmulti`
+    /// EffectData:866–868); at least 1.
+    pub count: u8,
+    /// Exact ticks from the start of the inject to its release (`QueenSpawnLarvaTimer`
+    /// `Duration 40`: 714.286); positive.
+    pub delay_ticks: SimScalar,
+    /// Exact ticks between the end of one queued inject and the start of the next
+    /// (`SpawnLarvaDelay` `PeriodicPeriodArray 0.0625`: 1.116); at least zero.
+    #[serde(default)]
+    pub stack_gap_ticks: SimScalar,
+    /// Unit validator checked before the node runs.
+    #[serde(default)]
+    pub require: Option<TargetFilter>,
+}
+
 /// `Displace`: flies the target unit in a straight line to `to` over `flight_ticks`, then runs
 /// `on_land` on it (a missile that launches the target unit).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -359,6 +389,8 @@ pub enum EffectNodeDef {
     CancelOrders(CancelOrdersDef),
     /// Moves the target unit.
     Displace(DisplaceDef),
+    /// Queues a larva inject on the target.
+    QueueLarvaInject(QueueLarvaInjectDef),
     /// A reference to a named node, resolved and erased at load.
     Use(String),
 }

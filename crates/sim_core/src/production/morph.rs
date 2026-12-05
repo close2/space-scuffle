@@ -46,6 +46,7 @@ use super::{ProductionInvariant, ProductionItem, ProductionJob, STANDARD_SUPPLY_
 use crate::catalog::{MorphIncrement, UnitArchetype, UnitCatalog};
 use crate::economy::{GameCommandError, GameCommandReceipt};
 use crate::{PlayerResources, SimWorld};
+use sim_types::Supply;
 use sim_types::{EntityId, MorphSpec, PlayerId, ShapeKind, SimScalar, UnitTypeId};
 use thiserror::Error;
 
@@ -66,7 +67,7 @@ pub struct MorphProgress {
     /// Gas paid at admission, of which a cancel returns the spec's share.
     pub paid_gas: u32,
     /// Supply taken at admission (target less source), held here until the morph ends (D-7).
-    pub supply_delta: u32,
+    pub supply_delta: Supply,
 }
 
 /// Why a morph command changed nothing (plan `2026-12-02-morphs-larva-warpin-power` D-5, D-6),
@@ -127,11 +128,11 @@ pub enum MorphAdmissionError {
     #[error("insufficient supply: used {used}, requested {required}, capacity {capacity}")]
     Supply {
         /// Supply in use.
-        used: u32,
+        used: Supply,
         /// The increment.
-        required: u32,
+        required: Supply,
         /// Effective capacity.
-        capacity: u32,
+        capacity: Supply,
     },
     /// No selected entity has a morph to cancel.
     #[error("no selected unit or structure is morphing")]
@@ -172,12 +173,13 @@ impl SimWorld {
         if let Some(missing) = self.missing_upgrade(player, into, &chosen.spec.requires_upgrades)? {
             return Err(MorphAdmissionError::MissingUpgrade(missing).into());
         }
-        let increment = UnitCatalog::morph_increment(chosen.source, chosen.target).ok_or(
-            ProductionInvariant::InvalidDefinition {
-                unit_type: chosen.source.unit_type_id,
-                field: "morphs.into increment",
-            },
-        )?;
+        let increment =
+            UnitCatalog::morph_increment(chosen.source, chosen.target, chosen.spec.count).ok_or(
+                ProductionInvariant::InvalidDefinition {
+                    unit_type: chosen.source.unit_type_id,
+                    field: "morphs.into increment",
+                },
+            )?;
         self.validate_supply_ledger()?;
         let id = chosen.id;
         let queue = chosen.spec.queue;
@@ -186,7 +188,11 @@ impl SimWorld {
                 .entities
                 .get(&id)
                 .is_some_and(|entity| entity.production_queue.is_empty());
-        let supply_now = if starts_now { increment.supply } else { 0 };
+        let supply_now = if starts_now {
+            increment.supply
+        } else {
+            Supply::ZERO
+        };
         let economy = charge_morph(&self.player_resources[slot], increment, supply_now)?;
         if queue {
             let ticks = chosen.spec.whole_ticks();
@@ -411,6 +417,8 @@ impl SimWorld {
         let (power, map) = (&*self.power, &self.map);
         let mut lost = std::mem::take(&mut self.production.self_driven.lost_warps);
         lost.clear();
+        let mut hatching = std::mem::take(&mut self.production.self_driven.hatching);
+        hatching.clear();
         let mut failure = None;
         for entity in self.entities.values_mut() {
             if !entity.is_alive() {
@@ -432,6 +440,11 @@ impl SimWorld {
                 continue;
             }
             let progress = *progress;
+            // An egg hatches after the walk, which needs the whole world (plan D-9).
+            if Self::hatches(catalog, &progress) {
+                hatching.push(entity.id);
+                continue;
+            }
             match finish_unit_morph(catalog, upgrades, entity, progress) {
                 // A morphing unit acquires nothing, so it tracks no enemy; released all the same,
                 // as every archetype switch does (R-1).
@@ -446,6 +459,8 @@ impl SimWorld {
         }
         self.lose_warps(&lost);
         self.production.self_driven.lost_warps = lost;
+        self.hatch_eggs(&hatching);
+        self.production.self_driven.hatching = hatching;
     }
 
     /// Completes the structure morph job at the front of `producer`'s queue (D-6): the job
@@ -732,7 +747,7 @@ fn morph_energy(energy: SimScalar, source: &UnitArchetype, target: &UnitArchetyp
 fn charge_morph(
     resources: &PlayerResources,
     increment: MorphIncrement,
-    supply: u32,
+    supply: Supply,
 ) -> Result<PlayerResources, GameCommandError> {
     if resources.minerals < increment.minerals {
         return Err(MorphAdmissionError::Minerals {
@@ -755,7 +770,7 @@ fn charge_morph(
             .ok_or(ProductionInvariant::Arithmetic {
                 operation: "morph supply",
             })?;
-    if supply > 0 && used > resources.supply_max {
+    if !supply.is_zero() && used > resources.supply_max {
         return Err(MorphAdmissionError::Supply {
             used: resources.supply_used,
             required: supply,
@@ -777,11 +792,14 @@ pub(super) fn structure_morph_supply(
     entity: EntityId,
     source_type: UnitTypeId,
     product: UnitTypeId,
-) -> Result<u32, ProductionInvariant> {
+) -> Result<Supply, ProductionInvariant> {
     let missing = |unit_type| ProductionInvariant::MissingArchetype { entity, unit_type };
     let source = catalog.get(source_type).map_err(|_| missing(source_type))?;
     let target = catalog.get(product).map_err(|_| missing(product))?;
-    UnitCatalog::morph_increment(source, target)
+    let count = catalog
+        .morph_spec(source, product)
+        .map_or(1, |spec| spec.count);
+    UnitCatalog::morph_increment(source, target, count)
         .map(|increment| increment.supply)
         .ok_or(ProductionInvariant::InvalidDefinition {
             unit_type: source.unit_type_id,
@@ -816,7 +834,7 @@ pub(super) fn validate_morph_job(
     let held = if job.in_production {
         structure_morph_supply(catalog, entity.id, entity.unit_type_id, product)?
     } else {
-        0
+        Supply::ZERO
     };
     if held != job.reserved_supply {
         return Err(state("queued morph differs from reserved supply"));

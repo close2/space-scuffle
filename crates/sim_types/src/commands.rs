@@ -708,6 +708,15 @@ pub struct ArchetypeCapabilities {
     /// how fast and at what charge. `None` for every archetype that warps nothing in.
     #[serde(default)]
     pub warp_train: Option<crate::warp::WarpTrainSpec>,
+    /// This structure's larva spawning (5.0.14 `SpawnLarva`; plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-8): which larva it spawns, how often, how many and
+    /// where. `None` for every archetype that spawns no larva.
+    #[serde(default)]
+    pub larva: Option<crate::larva::LarvaSpec>,
+    /// This unit's own larva rules (5.0.14 `LarvaWander`, `DeathOffCreep`; plan D-14, §11): its
+    /// wander and its need for creep. `None` for every unit that is no larva.
+    #[serde(default)]
+    pub larva_body: Option<crate::larva::LarvaBodySpec>,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):
