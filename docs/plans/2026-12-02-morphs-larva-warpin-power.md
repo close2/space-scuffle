@@ -1289,3 +1289,20 @@ proves the charges in the shipped row, an 804-update recharge for each, and that
 the Gateway and the Warp Gate (checksum unchanged) until its own structure stands, the other Templar's structure not
 sufficing, and then trains and warps. No golden or pinned number moved. Found meanwhile: the Stalker, Sentry and
 Adept analogues lack 5.0.14's `HaveCyberneticsCore` (B-301).
+## As built: B-301 fix (branch `b301-wp9`, 2026-12-05)
+
+A data-only fix (decision note of the orchestrator, charter §6). 5.0.14 requires `HaveCyberneticsCore` for the
+Stalker, Sentry and Adept at the Gateway (`GatewayTrain` `Train2` liberty AbilData:1996–1999, `Train6` :2008–2011;
+`Train7` void AbilData:1806–1809) and at the Warp Gate (`WarpGateTrain` `Train2` liberty AbilData:2958–2961, `Train6`
+:2970–2973; `Train7` void AbilData:975–986); no later layer (libertymulti, swarm, voidmulti, balancemulti) touches
+these `Requirements`. The three unit rows (`warp_strider`, `prism_weaver`, `astral_vagrant`) now carry
+`requires_structures: ["cybernetics_conduit_dome"]`, which queue admission and warp admission both read, as B-297 did
+for the Templar analogues. The B-297 comments' `WarpGateTrain` lines were off by one and now read 2962–2965 and
+2966–2969. `warp_in_tests.rs` proves each of the three refused with `MissingPrerequisite` and the checksum unchanged
+at the Gateway and the Warp Gate without the core, then trained and warped with it; the three tests that warp a
+Stalker analogue (`vitals_rise_with_progress_and_damage_stays_taken`,
+`losing_the_field_kills_refunds_and_readies_the_charge`, `charges_recharge_per_product`) now place the core first.
+**Census:** every shipped start loadout is the Directorate's; scenarios name only loadouts; the goldens hold no
+`Produce` or `WarpIn`; the matchup matrix, `sim_fixtures`' traces and the battle benchmarks spawn the three directly;
+client tests choose a product by data and use one without a requirement. No golden or pinned number moved.
+
