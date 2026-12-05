@@ -1125,6 +1125,109 @@
             // (PlacementMinPowerLevel 1); unpowered below level 1, it trains, researches, attacks
             // and detects nothing and is no threat, keeping construction and rally.
             power_user: Some((network: "power", place_level: 1, min_level: 1)),
+            // Morph into the Warp Gate (plan 2026-12-02-morphs-larva-warpin-power D-11, WP6):
+            // UpgradeToWarpGate (liberty AbilData:3255-3279), 10 Normal s = 178.571 ticks, a queue
+            // job (Flags Produce), refund the 75 % default (core AbilData:505-527), button
+            // Requirements UseWarpGate (the Warp Gate Technology upgrade); AutoCast and AutoCastOn
+            // (balancemulti AbilData:975-981): an idle Gateway of an owner with the upgrade morphs
+            // by itself until a morph back switches it off. The totals are equal (both 150), so it
+            // costs nothing.
+            morphs: [
+                (into: "phase_gate_dome", ticks: 178.571428571, queue: true,
+                 requires_upgrades: ["warp_gate_tech"], autocast: true),
+            ],
+            // FastEnablerGatewayMorphingPowerSource (balancemulti BehaviorData:559-568,
+            // UnitData:334): radius 6.5, level 2 on the fast enabler network, not onto lower ground,
+            // only while the Gateway morphs into a Warp Gate (Requirements IsGatewayMorphing).
+            power_sources: [
+                (network: "fast_enabler", radius: 6.5, level: 2, reach: NotLower,
+                 only_while_morphing: true),
+            ],
+            veo_prompts: {},
+        ),
+        (
+            structure_type_id: 147,
+            slug: "phase_gate_dome",
+            name: "phase_gate_dome",
+            faction: "cosmic_enclave",
+            display_name: "Phase Gate Dome",
+            lore_description: "Attuned spatial portal projecting Enclave ground forces into any psionic power field.",
+            sc2_inspiration: Some("Warp Gate"),
+            footprint: (3, 3),
+            // 5.0.14 Shape: Footprint3x3Contour (liberty UnitData:4453 WarpGate), Footprint:1936 Offsets.
+            footprint_shape: (half_width: 1.5, half_height: 1.5, chamfer: 0.5),
+            // 5.0.14 PlacementFootprint Footprint3x3: no modelled flag beyond the shared defaults
+            // (kept for the preview checks; the row is morph-only and never raised).
+            placement_excludes: [Creep],
+            placement_requires: [],
+            // 5.0.14 engine radius 1.8125 = max(Radius 1.75; Footprint3x3Contour Shape 1.803, Footprint:1935).
+            radius: 1.8125,
+            // Total 150, as the Gateway's (CostResource Minerals 150, liberty UnitData:4453): the
+            // morph costs nothing (plan D-2). Never raised (morph-only); the build time is unread.
+            mineral_cost: 150,
+            gas_cost: 0,
+            build_time_ticks: 1161,
+            // 5.0.14 Attributes: Armored, Structure; LifeMax 500, LifeArmor 1, ShieldsMax 500,
+            // ShieldRegenRate 2, ShieldRegenDelay 10, Sight 9 (liberty UnitData:4453-4475).
+            attributes: [Armored, Structure],
+            max_hp: 500.0,
+            max_shields: 500.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            shield_regen_per_tick: 0.112,
+            shield_regen_delay_ticks: Some(179),
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            sight_radius: 9.0,
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            // Morph-only (plan D-3): reached only by the Gateway's morph; the requirement is the
+            // morph's (the Warp Gate Technology upgrade), as WP2 does for the command halls.
+            morph_only: true,
+            requires_structures: [],
+            // Trains nothing in a queue: WarpGateTrain warps units in instead (warp_train below).
+            trains_units: [],
+            researches_upgrades: [],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // PowerUserQueue (liberty UnitData:4453 BehaviorArray), as the Gateway's.
+            power_user: Some((network: "power", place_level: 1, min_level: 1)),
+            // MorphBackToGateway (liberty AbilData:3280-3300): 10 Normal s, a queue job, the declared
+            // reverse of the Gateway's morph. Its Finish applies UpgradeToWarpGateAutoCastDisabler
+            // (balancemulti AbilData:595-599, BehaviorData:490-495), which switches the Gateway's
+            // autocast off; its Cost Cooldown Link WarpGateTrain refuses it while the charge recharges.
+            morphs: [
+                (into: "warp_gate_dome", ticks: 178.571428571, queue: true, back_morph: true),
+            ],
+            // FastEnablerPowerSource (void BehaviorData:1143-1149; balancemulti UnitData:1899-1902):
+            // radius 6.5, level 2 on the fast enabler network, not onto lower ground.
+            power_sources: [
+                (network: "fast_enabler", radius: 6.5, level: 2, reach: NotLower),
+            ],
+            // WarpGateTrain (plan D-13): Time 16 Normal s = 285.714 ticks (balancemulti
+            // AbilData:999-1006); progress ×3.2 at power level 2 (PowerUserWarpable,
+            // balancemulti BehaviorData:282-288); life and shields start at 0.1 (CAbilWarpable
+            // VitalStartFactor, core AbilData:1213-1219). Charges (Charge TimeUse, void
+            // AbilData:917-984): Zealot 28 Normal s = 500 ticks, Stalker 32 = 571.429, Sentry
+            // 32 = 571.429, Adept 28 = 500. The High and Dark Templar (45 = 803.571) are not
+            // listed: no structure of the catalog trains them (B-294).
+            warp_train: Some((
+                network: "power",
+                ticks: 285.714285714,
+                fast_level: 2,
+                fast_rate: 3.2,
+                vital_start: 0.1,
+                products: [
+                    (unit: "psi_grey", charge_ticks: 500.0),
+                    (unit: "warp_strider", charge_ticks: 571.428571429),
+                    (unit: "prism_weaver", charge_ticks: 571.428571429),
+                    (unit: "astral_vagrant", charge_ticks: 500.0),
+                ],
+            )),
             veo_prompts: {},
         ),
         (

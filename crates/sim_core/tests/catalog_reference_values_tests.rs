@@ -84,7 +84,7 @@ fn f(value: SimScalar) -> f32 {
 
 /// Structure life, shields and life armour (`CUnit` `LifeMax`, `ShieldsMax`, `LifeArmor`).
 /// "default 0" marks a field no layer sets.
-const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 50] = [
+const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 51] = [
     (
         "Command Center",
         [1500.0, 0.0, 1.0],
@@ -189,6 +189,11 @@ const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 50] = [
         "Gateway",
         [500.0, 500.0, 1.0],
         "liberty UnitData:4384; liberty UnitData:4388; liberty UnitData:4385",
+    ),
+    (
+        "Warp Gate",
+        [500.0, 500.0, 1.0],
+        "liberty UnitData:4453 WarpGate LifeMax 500, ShieldsMax 500, LifeArmor 1",
     ),
     (
         "Forge",
@@ -349,7 +354,7 @@ fn b47_structure_vitals_follow_starcraft() -> TestResult {
 }
 
 /// Structure sight (`CUnit` `Sight`). The Sensor Tower's radar is not modelled (B-69).
-const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 50] = [
+const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 51] = [
     ("Command Center", [11.0], "liberty UnitData:10410"),
     ("Orbital Command", [11.0], "liberty UnitData:10556"),
     ("Planetary Fortress", [11.0], "liberty UnitData:10694"),
@@ -371,6 +376,7 @@ const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 50] = [
     ("Pylon", [10.0], "voidmulti UnitData:1300"),
     ("Assimilator", [9.0], "liberty UnitData:4149"),
     ("Gateway", [9.0], "liberty UnitData:4421"),
+    ("Warp Gate", [9.0], "liberty UnitData:4453 WarpGate Sight 9"),
     ("Forge", [9.0], "liberty UnitData:4563"),
     ("Photon Cannon", [11.0], "liberty UnitData:11081"),
     ("Shield Battery", [9.0], "liberty UnitData:1599"),
@@ -413,7 +419,7 @@ fn b47_structure_sight_follows_starcraft() -> TestResult {
 /// structure's `Attributes` lines in `liberty` `UnitData`, which no later layer changes; plan
 /// `2026-11-23-structure-attributes` §2.3, B-88). Every structure is Armored and Structure;
 /// Terran ones add Mechanical, Zerg ones Biological, Protoss ones nothing.
-const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 50] = [
+const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 51] = [
     (
         "Command Center",
         [74.0],
@@ -518,6 +524,11 @@ const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 50] = [
         "Gateway",
         [66.0],
         "Armored+Structure, liberty UnitData:4412-4413",
+    ),
+    (
+        "Warp Gate",
+        [66.0],
+        "Armored+Structure, liberty UnitData:4453 WarpGate Attributes",
     ),
     (
         "Forge",
@@ -683,7 +694,7 @@ fn b88_structure_attributes_follow_starcraft() -> TestResult {
 /// `Flags HideHarvesters` on a behaviour of the structure's `BehaviorArray`; plan
 /// `2026-11-24-hidden-harvesters` S1, S2, D-1). Only the three gas extractors carry such a
 /// behaviour; no later layer clears the flag.
-const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 50] = [
+const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 51] = [
     ("Command Center", [0.0], "no resource behaviour with HideHarvesters"),
     ("Orbital Command", [0.0], "no resource behaviour with HideHarvesters"),
     ("Planetary Fortress", [0.0], "no resource behaviour with HideHarvesters"),
@@ -705,6 +716,7 @@ const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 50] = [
     ("Pylon", [0.0], "no resource behaviour with HideHarvesters"),
     ("Assimilator", [1.0], "HarvestableVespeneGeyserGasProtoss Flags HideHarvesters 1, liberty BehaviorData:836; Assimilator BehaviorArray, liberty UnitData:4151"),
     ("Gateway", [0.0], "no resource behaviour with HideHarvesters"),
+    ("Warp Gate", [0.0], "no resource behaviour with HideHarvesters"),
     ("Forge", [0.0], "no resource behaviour with HideHarvesters"),
     ("Photon Cannon", [0.0], "no resource behaviour with HideHarvesters"),
     ("Shield Battery", [0.0], "no resource behaviour with HideHarvesters"),
@@ -4485,7 +4497,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
 /// `5444e12f13`; the live value of BurnySc2/sc2-techtree `data.json`, `c2c90e9b56`; plan
 /// `2026-11-18-structure-radius` §2.3). The floor of that plan's D-4 is gone with B-138 (plan
 /// `2026-11-18-contour-footprints` D-10). Rows name analogues (charter §3.3).
-const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 50] = [
+const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 51] = [
     (
         "Command Center",
         [2.75],
@@ -4565,6 +4577,11 @@ const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 50] = [
         "Gateway",
         [1.8125],
         "liberty UnitData:4394 Radius 1.75; Footprint:1935 Shape 1.803; engine 1.8125 (sc2-techtree c2c90e9b56)",
+    ),
+    (
+        "Warp Gate",
+        [1.8125],
+        "liberty UnitData:4453 WarpGate Radius 1.75; Footprint:1935 Shape 1.803; engine 1.8125",
     ),
     (
         "Forge",
@@ -4747,7 +4764,7 @@ fn b135_structure_radii_follow_starcraft() -> TestResult {
 
 /// B-135: each analogue's `[Radius, Shape.Radius, E]` (liberty `UnitData` `Radius`, its
 /// footprint's `FootprintData.xml` `<Shape><Radius>`, the live engine radius of sc2-techtree).
-const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 50] = [
+const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 51] = [
     (
         "Command Center",
         [2.5, 2.6926, 2.75],
@@ -4827,6 +4844,11 @@ const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 50] = [
         "Gateway",
         [1.75, 1.803, 1.8125],
         "liberty UnitData:4394, Footprint:1935; sc2-techtree c2c90e9b56",
+    ),
+    (
+        "Warp Gate",
+        [1.75, 1.803, 1.8125],
+        "liberty UnitData:4453 WarpGate Radius 1.75, Footprint:1935",
     ),
     (
         "Forge",
@@ -5053,7 +5075,7 @@ fn structure_radii_follow_the_engine_rule() -> TestResult {
 /// `UnitData` and its `Shape` `Offsets` in `FootprintData.xml` at `5444e12f13` (plan
 /// `2026-11-18-contour-footprints` §2.3). The Greater Spire's footprint inherits its 2×2 cells from
 /// `Footprint2x2` (Footprint:1226). Rows name analogues (charter §3.3).
-const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 50] = [
+const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 51] = [
     (
         "Command Center",
         [5.0, 5.0, 2.5, 2.5, 1.5],
@@ -5133,6 +5155,11 @@ const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 50] = [
         "Gateway",
         [3.0, 3.0, 1.5, 1.5, 0.5],
         "liberty UnitData:4396 Footprint3x3Contour; Footprint:1936 Offsets",
+    ),
+    (
+        "Warp Gate",
+        [3.0, 3.0, 1.5, 1.5, 0.5],
+        "liberty UnitData:4453 WarpGate Footprint3x3Contour; Footprint:1936 Offsets",
     ),
     (
         "Forge",
@@ -5461,7 +5488,7 @@ fn the_shipped_flag_sets() {
         assert_eq!(archetype.placement_excludes, expected_excludes, "{name}");
         assert_eq!(archetype.placement_requires, expected_requires, "{name}");
     }
-    assert_eq!(structures, 50, "every structure row is checked");
+    assert_eq!(structures, 51, "every structure row is checked");
     assert_eq!(flagged.len(), SC2_PLACEMENT_EXCLUDES.len(), "{flagged:?}");
 }
 

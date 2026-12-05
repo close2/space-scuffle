@@ -6,7 +6,7 @@
 //! - Reference values (S9, S10): the Pylon analogue's field of radius 6.5 that does not reach
 //!   higher ground, its fast field at level 2 behind a fast enabler, the Nexus analogue's enabler
 //!   of radius 7 that works under construction and does not reach lower ground, and the 12 power
-//!   users of `PowerUserQueue` (the 13th, the Warp Gate, arrives with WP6). The Nexus, Pylon and
+//!   users of `PowerUserQueue` (the Warp Gate's from WP6). The Nexus, Pylon and
 //!   Assimilator analogues need no power.
 //! - The field's edge: a point at exactly 6.5 is powered, one just beyond is not, in every
 //!   direction; a user's centre decides, both ways across the edge.
@@ -45,8 +45,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 const ME: PlayerId = PlayerId(0);
 const FOE: PlayerId = PlayerId(1);
 const SIDE: u32 = 64;
-/// The analogues of the 12 shipped power users (plan S9; the Warp Gate is WP6's row).
-const USERS: [&str; 12] = [
+/// The analogues of the 13 shipped power users (plan S9; the Warp Gate is WP6's row).
+const USERS: [&str; 13] = [
     "Gateway",
     "Forge",
     "Photon Cannon",
@@ -59,6 +59,7 @@ const USERS: [&str; 12] = [
     "Dark Shrine",
     "Robotics Bay",
     "Fleet Beacon",
+    "Warp Gate",
 ];
 
 /// The analogue of a row: the text of its `sc2_analogue` before any parenthesis.
