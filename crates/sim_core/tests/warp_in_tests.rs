@@ -18,7 +18,8 @@
 //!   makes the gate's charge ready.
 //! - A warping unit takes no order.
 //! - Each product recharges the gate for its own time.
-//! - The High and Dark Templar analogues are trained and warped only with their structure (B-297).
+//! - The High and Dark Templar analogues are trained and warped only with their structure (B-297),
+//!   the Stalker, Sentry and Adept analogues only with the Cybernetics Core analogue (B-301).
 //! - Refusals (no power, not seen, occupied, recharging, supply, minerals, unpowered gate, no
 //!   gate, a missing structure) leave the world's checksum unchanged.
 //! - A ramp takes a warp.
@@ -172,6 +173,13 @@ impl Field {
     fn templar_structures(&mut self) -> TestResult {
         self.structure("Templar Archives", ME, (52, 2))?;
         self.structure("Dark Shrine", ME, (57, 2))?;
+        Ok(())
+    }
+
+    /// Spawns the Cybernetics Core analogue for `ME`, far from both Pylons (B-301): what the
+    /// Stalker, Sentry and Adept analogues require.
+    fn cybernetics_core(&mut self) -> TestResult {
+        self.structure("Cybernetics Core", ME, (47, 2))?;
         Ok(())
     }
 
@@ -701,6 +709,7 @@ fn a_level_change_mid_warp_changes_the_rate() -> TestResult {
 #[test]
 fn vitals_rise_with_progress_and_damage_stays_taken() -> TestResult {
     let (mut f, gate) = Field::with_gate()?;
+    f.cybernetics_core()?;
     let stalker = f.id("Stalker")?;
     let (max_hp, max_shields) = {
         let arch = f.arch("Stalker")?;
@@ -782,6 +791,7 @@ fn an_enemy_can_kill_a_warping_unit_for_no_refund() -> TestResult {
 #[test]
 fn losing_the_field_kills_refunds_and_readies_the_charge() -> TestResult {
     let (mut f, gate) = Field::with_gate()?;
+    f.cybernetics_core()?;
     let stalker = f.id("Stalker")?;
     let (minerals, gas, supply) = (f.minerals(), f.gas(), f.supply_used());
     let unit = f.warp(&[gate], stalker, slow_point())?;
@@ -843,6 +853,7 @@ fn charges_recharge_per_product() -> TestResult {
     ] {
         let (mut f, gate) = Field::with_gate()?;
         f.templar_structures()?;
+        f.cybernetics_core()?;
         let product = f.id(name)?;
         f.warp(&[gate], product, fast_point())?;
         let mut taken = 1;
@@ -866,7 +877,7 @@ fn charges_recharge_per_product() -> TestResult {
 
 /// B-297: the Gateway analogue trains the High and Dark Templar analogues and the Warp Gate
 /// analogue warps them in (liberty AbilData:2000-2007 `GatewayTrain` Train4 and Train5;
-/// AbilData:2961-2968 `WarpGateTrain`), each only once its owner has a completed Templar Archives
+/// AbilData:2962-2969 `WarpGateTrain`), each only once its owner has a completed Templar Archives
 /// or Dark Shrine analogue (`HaveTemplarArchives`, `HaveDarkShrine`); a refusal changes nothing.
 #[test]
 fn templar_analogues_need_their_structure_at_the_gateway_and_the_warp_gate() -> TestResult {
@@ -927,6 +938,56 @@ fn templar_analogues_need_their_structure_at_the_gateway_and_the_warp_gate() -> 
             "{name}"
         );
         f.structure(required, ME, (57, 2))?;
+        f.idle(1)?;
+        assert_eq!(f.produce(gateway, product)?.0, Ok(()), "{name}");
+        let queue = &f.world.entities[&gateway].production_queue;
+        assert!(
+            matches!(
+                queue.front().map(|job| &job.item),
+                Some(ProductionItem::Unit(unit)) if *unit == product
+            ),
+            "the Gateway analogue trains the {name} analogue"
+        );
+        f.warp(&[warp_gate], product, slow_point())?;
+        assert!(!f.world.entities[&warp_gate].warp_charge().is_ready());
+    }
+    Ok(())
+}
+
+/// B-301: the Gateway analogue trains and the Warp Gate analogue warps the Stalker, Sentry and
+/// Adept analogues only once their owner has a completed Cybernetics Core analogue
+/// (`HaveCyberneticsCore`: `GatewayTrain` Train2 and Train6, liberty AbilData:1996-1999 and
+/// 2008-2011, Train7, void AbilData:1806-1809; `WarpGateTrain` Train2 and Train6, liberty
+/// AbilData:2958-2961 and 2970-2973, Train7, void AbilData:975-986); a refusal changes nothing.
+#[test]
+fn gateway_units_need_the_cybernetics_core_at_the_gateway_and_the_warp_gate() -> TestResult {
+    for name in ["Stalker", "Sentry", "Adept"] {
+        let mut f = Field::bare(GameMap::new(
+            SIDE,
+            SIDE,
+            MapCell::default_ground(CliffLevel(0)),
+        )?)?;
+        let gateway = f.structure("Gateway", ME, (23, 19))?;
+        let warp_gate = f.structure("Warp Gate", ME, (40, 47))?;
+        f.idle(1)?;
+        let (product, core) = (f.id(name)?, f.id("Cybernetics Core")?);
+        assert_eq!(
+            f.produce(gateway, product)?,
+            (
+                Err(ProductionAdmissionError::MissingPrerequisite(core)),
+                true
+            ),
+            "{name}"
+        );
+        f.refused(
+            &[warp_gate],
+            UnitOrder::WarpIn {
+                product,
+                point: slow_point(),
+            },
+            WarpInAdmissionError::MissingPrerequisite(core).into(),
+        );
+        f.cybernetics_core()?;
         f.idle(1)?;
         assert_eq!(f.produce(gateway, product)?.0, Ok(()), "{name}");
         let queue = &f.world.entities[&gateway].production_queue;
