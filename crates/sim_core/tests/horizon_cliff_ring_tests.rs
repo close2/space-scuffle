@@ -82,7 +82,7 @@ fn register_sturdy(world: &mut SimWorld, arch: &UnitArchetype) -> UnitTypeId {
     let mut copy = arch.clone();
     copy.unit_type_id = UnitTypeId(next);
     copy.slug = format!("scratch_cliff_ring_{next}");
-    copy.max_hp = copy.max_hp * SimScalar::from_i32(100);
+    copy.max_hp *= SimScalar::from_i32(100);
     world.catalog.register(copy);
     UnitTypeId(next)
 }

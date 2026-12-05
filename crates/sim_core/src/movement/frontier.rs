@@ -2351,7 +2351,7 @@ mod tests {
     /// plateau's cliff, with the ring cache on or off.
     fn cliff_foundation_checksum(cache_on: bool) -> Result<u64, Box<dyn std::error::Error>> {
         use sim_types::{PlayerCommand, ShapeKind, Tick, TickBundle, UnitOrder};
-        let mut world = crate::test_support::world(plateau_map(CLIFF_RING_PLATEAU)?, 0xA16_F0);
+        let mut world = crate::test_support::world(plateau_map(CLIFF_RING_PLATEAU)?, 0x000A_16F0);
         world.set_ring_interval_cache(cache_on);
         let (hydra, _) = cliff_ring_kinds(&mut world)?;
         let structure_type = world
@@ -2651,7 +2651,7 @@ mod tests {
         let mut copy = world.catalog.get(kind)?.clone();
         copy.unit_type_id = sim_types::UnitTypeId(next);
         copy.slug = format!("scratch_cliff_ring_{next}");
-        copy.max_hp = copy.max_hp * SimScalar::from_i32(100);
+        copy.max_hp *= SimScalar::from_i32(100);
         world.catalog.register(copy);
         Ok(sim_types::UnitTypeId(next))
     }
@@ -2798,12 +2798,15 @@ mod tests {
         build_cliff_ring(kind, Some(spec.r_eng))
     }
 
+    /// What [`cliff_ring_reading`] reads off a scene: the offered free arcs, the pursuer's
+    /// bearing from the ring's centre, the ring's body shadows and the frontier's aim.
+    type CliffRingReading = (FreeArcList, SimAngle, Vec<ArcInterval>, FrontierAim);
+
     /// The offered free arcs of the pursuer's ring in `scene`, its bearing from the ring's
     /// centre, the ring's body shadows, and the frontier's aim.
     fn cliff_ring_reading(
         scene: &mut CliffRing,
-    ) -> Result<(FreeArcList, SimAngle, Vec<ArcInterval>, FrontierAim), Box<dyn std::error::Error>>
-    {
+    ) -> Result<CliffRingReading, Box<dyn std::error::Error>> {
         let query = cliff_ring_query(&scene.world, scene.pursuer, scene.target)?;
         let (spec, _) = scene
             .world
@@ -2838,19 +2841,15 @@ mod tests {
             !free.contains_angle(bearing),
             "the offered free arcs leave the pursuer's bearing point between its partners open"
         );
-        match aim {
-            FrontierAim::Straight { ring_point, .. } => {
-                for partner in scene.partners {
-                    let at = scene.world.entities[&partner].position;
-                    assert!(
-                        distance(ring_point, at)? >= SimScalar::from_i32(1),
-                        "aimed Straight at {ring_point:?}, inside partner {partner:?}'s disc"
-                    );
-                }
-                panic!("the pursuer is aimed Straight at its bearing point {ring_point:?}");
-            }
-            FrontierAim::Gap { .. } | FrontierAim::Stand { .. } => {}
-        }
+        let straight_at = match aim {
+            FrontierAim::Straight { ring_point, .. } => Some(ring_point),
+            FrontierAim::Gap { .. } | FrontierAim::Stand { .. } => None,
+        };
+        assert_eq!(
+            straight_at, None,
+            "the pursuer is aimed Straight at its bearing point between partners {:?}",
+            scene.partners
+        );
         Ok(())
     }
 
