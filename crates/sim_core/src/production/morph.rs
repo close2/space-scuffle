@@ -95,6 +95,18 @@ pub enum MorphAdmissionError {
     /// A structure the morph requires is missing: the first of them.
     #[error("missing prerequisite structure {0:?}")]
     MissingPrerequisite(UnitTypeId),
+    /// An upgrade the morph requires is not researched: the first of them (5.0.14
+    /// `UpgradeToWarpGate` `Requirements UseWarpGate`; plan WP6).
+    #[error("missing upgrade {0}")]
+    MissingUpgrade(crate::upgrades::UpgradeId),
+    /// The first eligible source is a power user standing unpowered (5.0.14 `PowerUserQueue`
+    /// `DisableAbils`; plan D-12, WP5's AB5-4).
+    #[error("{0:?} is unpowered")]
+    Unpowered(EntityId),
+    /// The first eligible source is a gate whose warp charge is not ready (5.0.14
+    /// `MorphBackToGateway` `Cost Cooldown Link WarpGateTrain`; plan D-13).
+    #[error("{0:?} is recharging")]
+    Recharging(EntityId),
     /// Minerals are insufficient; nothing is charged.
     #[error("insufficient minerals: need {required}, have {available}")]
     Minerals {
@@ -156,6 +168,9 @@ impl SimWorld {
             self.missing_prerequisite(player, into, &chosen.spec.requires_structures)?
         {
             return Err(MorphAdmissionError::MissingPrerequisite(missing).into());
+        }
+        if let Some(missing) = self.missing_upgrade(player, into, &chosen.spec.requires_upgrades)? {
+            return Err(MorphAdmissionError::MissingUpgrade(missing).into());
         }
         let increment = UnitCatalog::morph_increment(chosen.source, chosen.target).ok_or(
             ProductionInvariant::InvalidDefinition {
@@ -262,9 +277,40 @@ impl SimWorld {
             Some(MorphAdmissionError::InMode(id))
         } else if entity.is_action_locked() {
             Some(MorphAdmissionError::ActionLocked(id))
+        } else if self.is_unpowered(id) {
+            Some(MorphAdmissionError::Unpowered(id))
+        } else if !entity.warp_charge().is_ready() {
+            Some(MorphAdmissionError::Recharging(id))
         } else {
             None
         }
+    }
+
+    /// The first of `slugs` (the requirements of a morph into `subject`) that `player` has not
+    /// researched, as its upgrade id, if any.
+    ///
+    /// # Errors
+    /// [`ProductionInvariant::InvalidDefinition`] for a slug the upgrade catalog lacks (the
+    /// catalog's load refuses one, so this is corrupt state).
+    pub(crate) fn missing_upgrade(
+        &self,
+        player: PlayerId,
+        subject: UnitTypeId,
+        slugs: &[String],
+    ) -> Result<Option<crate::upgrades::UpgradeId>, ProductionInvariant> {
+        let researched = &Self::upgrades_of(&self.player_upgrades, player).completed_upgrade_slugs;
+        for slug in slugs {
+            let upgrade = self.upgrade_catalog.get_by_slug(slug).ok_or(
+                ProductionInvariant::InvalidDefinition {
+                    unit_type: subject,
+                    field: "morphs.requires_upgrades reference",
+                },
+            )?;
+            if !researched.contains(slug) {
+                return Ok(Some(upgrade.upgrade_id));
+            }
+        }
+        Ok(None)
     }
 
     /// Starts the unit morph of `id` into `into` after admission (D-5): the unit becomes the
@@ -331,17 +377,52 @@ impl SimWorld {
         Ok(())
     }
 
+    /// Starts each automatic morph of `candidates` (structure and target, in entity order; plan
+    /// D-11), admitted exactly as the owner's `UnitOrder::Morph` for that structure alone would
+    /// be. A morph admission refuses (requirements, resources, a busy source) is not started:
+    /// the autocast tries again on a later tick, as 5.0.14's autocast fires only when its
+    /// ability can be used. Corrupt state is reported.
+    pub(crate) fn start_auto_morphs(&mut self, candidates: &[(EntityId, UnitTypeId)]) {
+        for &(id, into) in candidates {
+            let Some(owner) = self.entities.get(&id).map(|entity| entity.owner) else {
+                continue;
+            };
+            if let Err(GameCommandError::Invariant(error)) = self.admit_morph(owner, &[id], into) {
+                self.report_production_failure(error);
+            }
+        }
+    }
+
     /// Counts every unit morph down by one tick, in `EntityId` order, and finishes each that
     /// reaches zero or below (D-5). Dead entities keep their morph for the reap; carried ones do
-    /// not exist (a morphing unit never boards).
+    /// not exist (a morphing unit never boards). The same walk counts every gate charge down
+    /// and steps every warp-in, and then settles the warps whose field was lost (D-13).
+    // PERFORMANCE RATIONALE:
+    // Why: Unit morphs, warps and gate charges each need a pass over every entity per tick, and a
+    //      pass per mechanic would walk the entity map three times for a handful of entities.
+    // What: One walk steps all three, in `EntityId` order; the lost warps it finds go into a
+    //       retained scratch list and are settled after the walk, which needs the whole world.
+    // Trade-off: The walk mixes three mechanics, each kept in its own function; the scratch list
+    //            grows to its high-water mark and then allocates nothing.
     pub(crate) fn advance_morphs(&mut self) {
         let catalog = &self.catalog;
         let upgrades = &self.player_upgrades;
         let tracked = &mut self.tracked_targets;
+        let (power, map) = (&*self.power, &self.map);
+        let mut lost = std::mem::take(&mut self.production.self_driven.lost_warps);
+        lost.clear();
         let mut failure = None;
         for entity in self.entities.values_mut() {
             if !entity.is_alive() {
                 continue;
+            }
+            // Gate charges and warps count in the same walk (plan D-13).
+            match super::step_warp(entity, catalog, power, map) {
+                Ok(super::WarpStep::Lost) => lost.push(entity.id),
+                Ok(super::WarpStep::Continues) => {}
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
             }
             let Some(progress) = entity.morph.as_mut() else {
                 continue;
@@ -363,6 +444,8 @@ impl SimWorld {
         if let Some(error) = failure {
             self.report_production_failure(error);
         }
+        self.lose_warps(&lost);
+        self.production.self_driven.lost_warps = lost;
     }
 
     /// Completes the structure morph job at the front of `producer`'s queue (D-6): the job
@@ -420,6 +503,12 @@ impl SimWorld {
             .ok_or_else(|| overflow("morph provider total"))?;
         economy.supply_max = economy.supply_provided_total.min(STANDARD_SUPPLY_CAP);
         let energy = morph_energy(entity.energy, source, target);
+        // A finished declared reverse switches the structure's automatic morphs off (D-11;
+        // 5.0.14 `MorphBackToGateway` `Finish` `UpgradeToWarpGateAutoCastDisabler`).
+        let disables_autocast = self
+            .catalog
+            .morph_spec(source, into)
+            .is_some_and(|spec| spec.back_morph);
         let Some(entity) = self.entities.get_mut(&producer) else {
             return Ok(());
         };
@@ -435,6 +524,7 @@ impl SimWorld {
         entity.energy = energy;
         entity.captured_supply_used = captured_used;
         entity.captured_supply_provided = target.supply_provided;
+        entity.auto_morph_disabled |= disables_autocast;
         self.player_resources[slot] = economy;
         // The turret's tracked enemy belongs to the old archetype's weapon (R-1).
         self.tracked_targets.release(producer);

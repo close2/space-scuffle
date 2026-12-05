@@ -37,6 +37,7 @@ pub mod resource_kind_set;
 mod sin_table;
 pub mod snapshot;
 pub mod upgrades;
+pub mod warp;
 pub mod weapon;
 
 // Flat convenient re-exports
@@ -91,6 +92,7 @@ pub use snapshot::{
 pub use upgrades::{
     PlayerUpgradeState, UnitStatDeltas, UpgradeApplicationError, UpgradeEffect, UpgradeStat,
 };
+pub use warp::{WarpProduct, WarpTrainSpec};
 pub use weapon::{
     default_projectile_lifetime_ticks, AllowedMovement, AngleBand, AttackVisibility, Attribute,
     AttributeBonuses, BounceSpec, BounceStep, ImpactSpawn, MagazineLaunch, MissileMover,

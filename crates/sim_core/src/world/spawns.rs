@@ -30,6 +30,8 @@
 //! - The rings are tried in a fixed order (the centre, then 0.5, 1.0, … world units, eight
 //!   directions each, counter-clockwise from +x), so the chosen point is deterministic; a point is
 //!   tested against terrain before units, and the units only decide among terrain-valid points.
+//! - A warp-in's point (plan `2026-12-02-morphs-larva-warpin-power` D-13) is tested alone, with
+//!   placement enabled, against an occupancy rebuilt for that test.
 //! - A timed life draws exactly one integer from the world's generator when its random extra is
 //!   positive, and none otherwise, so the generator's position is a function of the spawns made.
 
@@ -113,6 +115,37 @@ impl SimWorld {
             distance = distance.saturating_add(RING_STEP);
         }
         Ok(None)
+    }
+
+    /// Whether the not yet committed `unit` may appear with its centre exactly at `point` (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-13, a warp-in): the test [`Self::spawn_place`]
+    /// makes of each point with placement enabled (inside the layer's walkable area, a connected
+    /// footprint on the ground, no overlap with a unit it collides with), at `point` alone. The
+    /// occupancy is rebuilt from the live units first.
+    ///
+    /// # Errors
+    /// A [`ProductionInvariant`] when the occupancy cannot be rebuilt or the unit's archetype is
+    /// missing.
+    pub(crate) fn point_takes_unit(
+        &mut self,
+        unit: &Entity,
+        point: SimVec2,
+    ) -> Result<bool, ProductionInvariant> {
+        let Ok(policy) = MotionPolicy::resolve(&self.catalog, &self.map, unit) else {
+            return Ok(false);
+        };
+        self.rebuild_production_occupancy()?;
+        let arch = self.catalog.get(unit.unit_type_id).map_err(|_| {
+            ProductionInvariant::MissingArchetype {
+                entity: unit.id,
+                unit_type: unit.unit_type_id,
+            }
+        })?;
+        let body = (
+            arch.collision_radius,
+            collision_class_of(unit, arch, policy.layer),
+        );
+        self.spawn_point_free(&policy, Some(body), point)
     }
 
     /// Whether `point` takes a created unit of motion `policy`: inside the layer's walkable area,

@@ -13,7 +13,10 @@ use sim_core::{
     economy::{GameCommandError, GameCommandReceipt, TaskEventKind},
     hangar::HangarRejection,
     movement::{DisplacementAdmissionError, MovementAdmissionError},
-    production::{construction::BuildRejection, MorphAdmissionError, ProductionAdmissionError},
+    production::{
+        construction::BuildRejection, MorphAdmissionError, ProductionAdmissionError,
+        WarpInAdmissionError,
+    },
     transport::TransportAdmissionError,
 };
 use sim_map::PlacementFailureReason;
@@ -317,6 +320,28 @@ const fn morph_reason(rejection: MorphAdmissionError) -> &'static str {
         MorphAdmissionError::Gas { .. } => "not enough gas",
         MorphAdmissionError::Supply { .. } => "not enough supply",
         MorphAdmissionError::NothingToCancel => "nothing selected is morphing",
+        MorphAdmissionError::MissingUpgrade(_) => "a required upgrade is not researched",
+        MorphAdmissionError::Unpowered(_) => "the structure is unpowered",
+        MorphAdmissionError::Recharging(_) => "the gate is still recharging",
+    }
+}
+
+/// Why the simulation refused a warp-in (plan `2026-12-02-morphs-larva-warpin-power` D-13), in
+/// the feed's style. The feed names no unit or structure.
+const fn warp_in_reason(rejection: WarpInAdmissionError) -> &'static str {
+    match rejection {
+        WarpInAdmissionError::UnknownProduct(_) => "the requested unit is unavailable",
+        WarpInAdmissionError::NoEligibleGate => "no selected gate can warp that in",
+        WarpInAdmissionError::Unpowered(_) => "the gate is unpowered",
+        WarpInAdmissionError::Morphing(_) => "the gate is morphing",
+        WarpInAdmissionError::Recharging(_) => "the gate is still recharging",
+        WarpInAdmissionError::MissingPrerequisite(_) => "a required structure is missing",
+        WarpInAdmissionError::NoPower => "must be warped into a power field",
+        WarpInAdmissionError::NotVisible => "must be warped in where you can see",
+        WarpInAdmissionError::Occupied => "there is no room to warp in there",
+        WarpInAdmissionError::Minerals { .. } => "not enough minerals",
+        WarpInAdmissionError::Gas { .. } => "not enough gas",
+        WarpInAdmissionError::Supply { .. } => "not enough supply",
     }
 }
 
@@ -372,6 +397,8 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::CreepGeneration(rejection) => creep_generation_reason(*rejection),
         GameCommandError::Morph(rejection) => morph_reason(*rejection),
         GameCommandError::MorphingRecipient(_) => "a selected unit is morphing",
+        GameCommandError::WarpIn(rejection) => warp_in_reason(*rejection),
+        GameCommandError::WarpingRecipient(_) => "a selected unit is warping in",
         GameCommandError::Production(error) => {
             write_production_reason(output, error);
             return;

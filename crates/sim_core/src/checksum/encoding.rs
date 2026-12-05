@@ -427,6 +427,9 @@ fields!(Entity {
 } unhashed {
     hull_turn_budget,
     status_modifiers,
+    warp,
+    warp_charge,
+    auto_morph_disabled,
 });
 fields!(HangarState {
     docked,
@@ -1279,6 +1282,12 @@ impl Canonical for UnitOrder {
                 into.encode(encoder);
             }
             Self::CancelMorph => 26_u8.encode(encoder),
+            // Plan `2026-12-02-morphs-larva-warpin-power` D-13: the warp-in command, instant.
+            Self::WarpIn { product, point } => {
+                27_u8.encode(encoder);
+                product.encode(encoder);
+                point.encode(encoder);
+            }
         }
     }
 }
