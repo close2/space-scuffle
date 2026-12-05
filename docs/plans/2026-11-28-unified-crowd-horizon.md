@@ -3677,3 +3677,48 @@ Evidence §10.18 records: trees and commits; that no held-out set was played, tr
 re-measured on every arm (M, M+R, M+P, M+C, M+R+C, H, S, S+R); the hard-only cone trace at the registered ticks; the
 call-for-help events of the lane fight; every moved harness scene, battle and clash with its rule; the restated
 winner flips with traces; C-0, bench and the goldens' first differing checkpoints; the storyboard's scene ticks.
+
+### 18.10 As built (Amendment 14)
+
+Implementation agent, 2026-12-04; evidence §10.18. Development seeds only; no held-out set played, traced, replayed or
+read; XD not played (every rule's arm fired S-H25 on item 3 before it).
+
+- **`WP25`.** S-H24 not fired: at all 103 horizon steps of the registered ticks (#7 345–378, #8 345–381, #11
+  351–382, instrumented `5816e99d`) the hard shadows alone leave a bearing within 60°; test 8 passes on M. Baselines
+  M, H, S and the lane fight's call-for-help events on M recorded (no ally answers on M; the scanning set would have
+  answered 186 times).
+- **`WP26` (`D-H7r`), built `a2180baf`, reverted `01a8ffcd` (S-H25).** As written: `alert_idle_allies` became
+  `call_for_help`; an ally answers when alive, not hidden, mobile, not holding, with no `current_target`, its front
+  order `Engagement::Seek` and a weapon that strikes the attacker; committed through `engage_remembering`; the victim's
+  own response, the flight, the radius and the calling effects unchanged. Arm M+R: harness byte-identical but the
+  mirror; matrix adds seven time-outs where M resolves (battle 31 seeds 4, 5, 10, 14, 17, 20; 33 seed 7), breaking
+  item 4. Trace: units freed by a recruit's kill finish their attack-moves out of each other's scan range and idle to
+  the clock. Showcase: M+R alone misses item 1 (#8 2.72, #11 1.96, #26 1.87), as §18.6 foresaw. Under `Solver`, S+R
+  adds one time-out (31 seed 33, the same separation; S-H28 not fired); CS(R) = S+R byte for byte. A finding for a
+  successor: attack-movers carry a `current_target` naming a dead unit (showcase #9 at tick 341), which "no
+  `current_target`" excludes.
+- **`WP27` (`D-H7p`), built `ec22252e`, reverted `834fc0a3` (S-H25).** As written: `ShadowAttribution { allied, hard }`
+  replaces `ShadowBarrierKind`, body scans report hard shadows, the hard subset is kept in `HorizonScratch` in scope
+  only, the hard-only test is one more `subtract_intervals`; `LineCap` = any unengaged attack-move without an assist
+  goal (`attack_walk_mode`). Arm M+P: showcase only #26 over (1.11 > 1.00), no time-out, but battle 41 misses its
+  expectation on four seeds (3 battles miss against M's 2): rear hydralisk analogues capped behind their firing line
+  stand idle about 135 ticks while the Void Ray analogue kills one of the line, where M walks them round. A unit not
+  engaging a reachable target is broken behaviour (charter §8, owner 2026-11-24), so this is no close-battle shift.
+- **`WP28` (`D-H7q`), built `c818f9b3`, reverted `90bb0a06` (S-H25, S-H27).** As written: `AttackWalkMode::Pursuit`
+  for a chase step whose target lies beyond the weapon's reach (`chase_walk_mode`). M+C against M+P: six new
+  time-outs (33 seeds 18, 22; 36a seed 21; 39a seeds 13, 16, 17), and harness `arc` worse on every row, `corridor`
+  `fo_move_max` 0.029 → 0.064, `enemy-press` deadlocks above M's interval. M+C met item 1 (no run, no unit over its
+  diameter), as did M+R+C.
+- **`WP29`.** No rule kept: the branch's crates equal `e7c9ac6b`'s, so nothing is re-recorded and C-0 and the bench
+  are `main`'s. `showcase take --take battle` re-rendered on radv at the branch head (scene ticks in §10.18); no
+  re-time. `DESIGN.md`: B-292 open with the per-arm figures, B-13 restated (who answers and how far both open; the
+  scanning set was built and reverted), B-293 restated (unchanged on `main`; gone under the reverted M+P and M+C).
+- **Recorded deviations from the plan's text.** Test 5 reads `attack_walk_mode`, the helper `MotionDraft::walk` calls,
+  not a walk-level probe; its red state on M is by construction. The tests went with their rules' reverts. The
+  bench table now has 13 rows (creep and power added on `main`); C-0 was begun on M+R+C only and stopped when the
+  rules were reverted.
+- **For the orchestrator (S-H25: "a variant needs a new traced mechanism in an orchestrator amendment").** Both fixes
+  cure the showcase but stall or disperse matrix fights: the cap waits where walking round a transient line was what
+  kept a fight alive (battle 41), and the recruits and capped pursuers leave survivors out of scan range at the end of
+  their attack-moves (battles 31, 33, 39a). B-292 stays open.
+
