@@ -1435,7 +1435,11 @@ the mirror, and `--permute 7`), XD 7,000,001–7,010,000 (13 families, §20.6 it
 - **Trees and commits.** Branch `hz-a16` from `4da0e813` (crates = `main` `0ef2ecff`'s, F31 included). `d472a6af`
   `D-H7t` with §20.5's tests (`WP35`), `1626c76e` its test lints; `b7963066` `D-H7s′` (`WP36`), `d79142b3` reverts it
   (S-H35); `403832ea` golden re-record, `2cf4ed6f` `horizon_wp21_tests` re-pin (`WP37`); `c847c5cd` merges
-  `origin/main` (`0ef2ecff`, no crate change).
+  `origin/main` (`0ef2ecff`, no crate change); `8334874c` merges `origin/main` `3c361f48` (morphs `WP6`, checksum
+  schema 77) and makes the golden re-record and the re-pin again against main's schema-77 values (the golden's first
+  difference again checkpoint 4, proved on native debug and release and `wasm32-wasip1` debug and release;
+  `enemy-press` 311 `2_547_311_565_115_122_606` → `2_842_752_961_964_456_926`). The arms were measured on the
+  pre-WP6 crates; WP6 adds no movement change.
 - **Arms** (release tools of the worktree at each commit, `scripts/build16.sh`). M = `4da0e813`; M+T = `d472a6af`
   (`d79142b3`'s crates are the same); M+T+S′ = `b7963066`; S and CS = the M and M+T tools with `contact.pipeline:
   Solver`; Ta = M+T with a scratch print of every ring body the slot and centre predicates read differently
@@ -1463,7 +1467,7 @@ with the ring read free 0°–360° (seed 7: one terrain arc). Tests 1, 2, 4 and
 | 1 clashes 1–4, 7 | as the matrix | 10 clock ends, no flag | byte-identical | pass |
 | 2 harness dev | §19.9 item 2 measures not worse | — | 13 families byte-identical; `enemy-press` 78 scenes moved: done 251 → 254, give-ups 3,105 → 3,079, deadlocked 32,842 → 32,893 (M's interval 32,000–33,725), M1 3,956 → 3,515, M1-hi 1,101 → 973, `fo_move_max` 0.529 → 0.363 | pass |
 | 2 H-3 | 0 of 14,000 | — | 0 of 14,000 | pass |
-| 2 XD 7,000,001–7,010,000 | not worse | @@XD-M@@ | @@XD-T@@ | @@XD-V@@ |
+| 2 XD 7,000,001–7,010,000 | not worse | `enemy-press` done 2,341 [2,043–2,680], give-ups 29,633 [28,503–30,809], deadlocked 323,863 [321,187–326,508], M1 34,722 [31,803–37,624], M1-hi 8,207 [7,113–9,356], `fo_move_max` 0.598 | 12 families byte-identical; `enemy-press` 819 of 10,000 scenes moved: done 2,325, give-ups 29,533, deadlocked 324,044, M1 36,474, M1-hi 8,531 (all inside M's intervals), `fo_move_max` 0.507 | pass |
 | 3 showcase | reported and attributed | lane fight 296–601, P0 (5 left); no run; #4 1.00, #11 1.19, #23 1.00 over the bar | lane fight 296–681, P0 (3 left); run #6 (t367–384, 18 ticks, 1.39); #4 1.23, #6 2.77, #10 2.00, #23 1.01 | reported (below) |
 | 4 C-0 | every row ≥ 54 | lowest 55.3 (`showcase_canyon`) | lowest 55.4 (`showcase_canyon`) | pass |
 | 4 bench | ≥ 25 ticks/s | — | lowest `showcase_canyon` 46, 13 rows (1-minute load 32–35) | pass |

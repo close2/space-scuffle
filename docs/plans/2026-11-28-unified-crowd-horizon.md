@@ -4446,7 +4446,8 @@ held-out set played, traced, replayed or read.
   `Result` (a math fault in `slot_point` is a fault, as at every other ring site). M+T on §20.6: item 1 met (no flag,
   verdicts identical to M, misses 4 = 4, battle 41 alone moves and every ring the two predicates read differently in
   the matrix is battle 41's); item 2 met (dev: 13 families byte-identical, `enemy-press` 78 scenes moved inside M's
-  intervals; H-3 and XD in evidence §10.20); item 3 reported (below); items 4–6 met. Battle 41 on seeds 4 / 7 / 16 /
+  intervals; H-3 0 of 14,000; XD: 12 families byte-identical, `enemy-press` 819 of 10,000 scenes moved, every measure
+  inside M's interval); item 3 reported (below); items 4–6 met. Battle 41 on seeds 4 / 7 / 16 /
   20: #4's longest standing out of reach 4 / 5 / 5 / 11 ticks (M 92 / 93 / 90 / 92), walk 12.35 / 12.33 / 11.95 /
   11.77 (M 4.46–4.70), first in reach only on seed 20 (tick 123); all six survive on all 24 seeds.
 - **`WP36` (`D-H7s′`), built `b7963066`, reverted `d79142b3` (S-H35).** §19.4's rule with `HORIZON_HALF_PLANE_TURN`
@@ -4456,7 +4457,8 @@ held-out set played, traced, replayed or read.
   under M+T+S′ ends at tick 660, P1 the winner (3 left).
 - **`WP37`.** Goldens: `golden_replay` re-recorded once for `D-H7t` (first difference checkpoint 4, ticks 151–200; the
   first ring read differently at tick 148), proved on native debug and release and `wasm32-wasip1` debug and release;
-  `golden_replay_orders` unchanged; schema unchanged. Pins: `horizon_wp21_tests`' `Horizon` `enemy-press` 311 checksum
+  `golden_replay_orders` unchanged; schema unchanged (made again on schema 77 after merging `main` `3c361f48`).
+  Pins: `horizon_wp21_tests`' `Horizon` `enemy-press` 311 checksum
   (one of the 78 moved development scenes) re-pinned; every other matrix-reading and pinned test unchanged and green.
   Storyboard: `showcase take --take battle` on radv at `d79142b3` complete (1,252 frames); the lane fight is the
   viewer's (P0, 3 left, tick 681, inside `clash` 299–719), so no re-time; `march` (event-driven) now runs 59 frames
