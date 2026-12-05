@@ -184,6 +184,12 @@ pub enum GameCommandError {
     /// or a stop) named only morphing units (plan `2026-12-02-morphs-larva-warpin-power` D-5).
     #[error("selected entity {0:?} is morphing")]
     MorphingRecipient(EntityId),
+    /// A warp-in changed nothing (plan `2026-12-02-morphs-larva-warpin-power` D-13).
+    #[error(transparent)]
+    WarpIn(#[from] crate::production::WarpInAdmissionError),
+    /// A command named only units warping in, which take no order (plan D-13).
+    #[error("selected entity {0:?} is warping in")]
+    WarpingRecipient(EntityId),
     /// The transport lifecycle refused the operation.
     #[error(transparent)]
     Transport(#[from] TransportAdmissionError),
@@ -460,6 +466,9 @@ impl SimWorld {
             }
             UnitOrder::Morph { into } => self.admit_morph(player, recipients, into),
             UnitOrder::CancelMorph => self.cancel_morphs(player, recipients),
+            UnitOrder::WarpIn { product, point } => {
+                self.admit_warp_in(player, recipients, product, point)
+            }
             _ => Err(GameCommandError::UnsupportedOrder),
         }
     }

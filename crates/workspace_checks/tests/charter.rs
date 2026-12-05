@@ -116,6 +116,13 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  `2026-12-02-morphs-larva-warpin-power` D-12)",
     },
     FloatAllowance {
+        path: "crates/sim_core/src/catalog/warp.rs",
+        count: 5,
+        reason: "authoring: a warp ability's duration, fast rate, start fraction and charge times \
+                 in `structures.ron` are decimals, range-checked and converted to fixed-point at \
+                 load (plan `2026-12-02-morphs-larva-warpin-power` D-13)",
+    },
+    FloatAllowance {
         path: "crates/sim_core/src/catalog/placement_rules.rs",
         count: 9,
         reason: "authoring: resource footprint shapes in `placement_rules.ron` are decimal world \

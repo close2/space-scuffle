@@ -835,3 +835,131 @@ or picked by data) with no Pylon, to test another rule. Each change keeps the ro
 The whole `sim_core`, `sim_types`, `sim_map` and `sim_fixtures` suites pass, the golden replays included (native
 debug; release and `wasm32-wasip1` are the package gate's).
 
+
+## As built: WP6 (branch `morphs-wp6`, 2026-12-05)
+
+The Warp Gate and warp-in (D-11, D-13 and Amendment 1), with WP5's two deferred items (AB5-3, AB5-4).
+No code names a unit (C5); the Enclave is not playable in the client (Q-C), so no media was made or requested.
+
+### What was built
+
+- **`sim_types::warp`**: `WarpTrainSpec { network, ticks, fast_level, fast_rate, vital_start, products }` and
+  `WarpProduct { unit, charge_ticks }` on `ArchetypeCapabilities::warp_train`; `UnitOrder::WarpIn { product,
+  point }`. `MorphSpec` gains `requires_upgrades` (5.0.14's button `Requirements UseWarpGate`) and `autocast`.
+- **Catalog** (`catalog/warp.rs`): a structure row authors `warp_train` with its network by name and its
+  products by slug, resolved at load; refused, naming the field: a duration or charge time not finite and
+  positive, a fast rate below 1, a fast level below 1, a start fraction outside (0, 1], no product, an unknown
+  or repeated product; on the complete catalog, a warp ability on a unit, on a network nobody provides, or a
+  product that is a structure or provides supply (a warping unit is not completed). A morph's
+  `requires_upgrades` must resolve in the upgrade catalog; `autocast` only on a structure's forward morph.
+- **Data** (`structures.ron`, cited per row):
+  - the Gateway analogue (`warp_gate_dome`) morphs into the new row `phase_gate_dome` (structure 147, the Warp
+    Gate analogue): 178.571 ticks (179 updates), a queue job, requires `warp_gate_tech`, `autocast`; and gains
+    `FastEnablerGatewayMorphingPowerSource` (6.5, level 2, `NotLower`, only while morphing): **AB5-3 done**;
+  - `phase_gate_dome`: `morph_only`, the Gateway's totals (150; the morph is free) and stats (500/500, armour 1,
+    sight 9, the same footprint), a power user, the declared reverse `MorphBackToGateway` (179 updates),
+    `FastEnablerPowerSource` (6.5, level 2, `NotLower`), and `warp_train`: network `power`, 285.714 ticks, ×3.2
+    from level 2, vitals from 0.1, the Gateway's four products with charges Zealot 500, Stalker 571.429, Sentry
+    571.429, Adept 500. The High and Dark Templar analogues are trained by nothing in the catalog, so the Warp
+    Gate does not list them: **B-297** registered.
+- **Warp-in** (`production/warp.rs`): admission picks the lowest-id selected gate that warps the product and is
+  free (powered, not morphing, charge ready); then the product's structures, the point (level ≥ 1 on the
+  gate's network, seen by the owner, free for the unit's body through `SimWorld::point_takes_unit`, ramps
+  allowed), minerals, gas and supply (refused, never waiting). It pays, spends the charge, and spawns the unit
+  at the point, not completed, immobile and unpushable, at a tenth of its life and shields, with
+  `Entity::warp: Some(WarpProgress { gate, gate_type, progress, total, paid_minerals, paid_gas })`.
+- **Countdown** (in `advance_morphs`' walk, `EntityId` order, after the queues): every gate charge falls by
+  one tick; a warping unit reads its owner's level at its centre: 0 loses the warp (after the walk: full refund,
+  the unit's life and shields to zero for this tick's reap, its supply released there, the gate's charge
+  ready), 1 adds 1, the fast level 3.2. Life and shields rise as the start fraction plus the rest in proportion
+  to progress (the differences telescope, so an undamaged unit completes at its maxima; damage stays taken). At
+  the total the unit is completed and mobile.
+- **Autocast** (upkeep walk, then `start_auto_morphs`): a living, completed, powered structure with an empty
+  queue, not stunned or in a mode, its switch not off, whose archetype has an `autocast` morph whose upgrades
+  its owner has researched, is admitted exactly as `UnitOrder::Morph` for it alone; a refusal waits for a later
+  tick. This gives `warp_gate_tech` its effect (B-68's Warp Gate part).
+- **Morph admission** (**AB5-4 done**): `MorphAdmissionError::{MissingUpgrade, Unpowered, Recharging}`; a gate
+  whose charge recharges cannot morph back (5.0.14 `MorphBackToGateway` `Cost Cooldown Link WarpGateTrain`).
+  A finished declared reverse sets `Entity::auto_morph_disabled` (5.0.14 `UpgradeToWarpGateAutoCastDisabler`
+  on `MorphBackToGateway`'s finish). `rebind_archetype` readies the warp charge and keeps the switch.
+- **Commands**: a warping unit is dropped from every command like a housed unit
+  (`GameCommandError::WarpingRecipient` when none is left); `GameCommandError::WarpIn` wraps
+  `WarpInAdmissionError`.
+- **Client**: feed sentences for every new refusal and the command filter's `WarpIn` arm only (targeting is
+  WP8).
+- **Scratch**: the production phase's self-driven lists (`raising`, `automatic` and the new `auto_morphs`,
+  `lost_warps`) moved into one boxed `SelfDriven`, so `SimWorld` shrinks (the inline lists pushed it past the
+  stack-array bound of `hull_turning_tests`).
+- Gate: rule "warp-in" in `crates/gate/suites.ron`; "morph model" and "power" also select `warp_in_tests`.
+
+### Decisions (as built)
+
+- **AB6-1 The upgrade requirement belongs to the morph**, `MorphSpec::requires_upgrades`, and `autocast` is a
+  switch, instead of D-11's `AutoMorphSpec { requires_upgrade }`: 5.0.14 puts `UseWarpGate` on the morph's
+  button, so a manual morph needs it too (refused `MissingUpgrade`).
+- **AB6-2 Timing.** A warp counts from the admitting tick: 286 updates slow (285.714), **90** fast (285.714 ÷ 3.2
+  = 89.29; the plan's "89" is the rounded value), the rate read each update from that update's power phase. A
+  charge of c ticks lets the gate warp again on update ⌈c⌉ counting the admitting one (Zealot 500, Stalker 572).
+  An automatic morph starts in the upkeep of the tick after the research completes and finishes 179 updates
+  later; a manual one counts from its command's tick as WP1's do.
+- **AB6-3 Vision** is the owner's vision of the previous tick (the vision phase runs after commands): a Pylon
+  placed between two ticks powers at once (power runs first) but its point is refused `NotVisible` for that tick.
+- **AB6-4 Charges count while the gate is unpowered** (the cooldown is not an ability `PowerUserQueue`
+  disables); an unpowered gate refuses warp-in (`Unpowered`).
+- **AB6-5 The Warp Gate authors no rally**: warped units appear at their point and take no rally order
+  (5.0.14's Warp Gate has a rally button; whether warped units follow it is not settled here: **verify**, WP8).
+- **AB6-6 The autocast switch is never turned back on**: 5.0.14's autocast toggle command is out of scope; a
+  manual morph still works.
+- **AB6-7 An enemy may attack a warping unit**; it is not completed, so it neither attacks, acquires, casts,
+  dashes nor boards (the existing `is_completed` gates). One killed by damage refunds nothing and leaves the
+  gate recharging.
+
+### Checksum schema 77
+
+`Entity::warp` (an option tag, then gate, gate type, exact progress and total, minerals and gas paid),
+`Entity::warp_charge` (exact remaining ticks) and `Entity::auto_morph_disabled` (a `bool`), after `morph`;
+`UnitOrder` tag 27 (`WarpIn`, product and point).
+
+**Latency proof (against `main` `d5a831bc`; `db0403fe`, merged, changes docs only).** Built with the three
+fields unhashed and the schema at 76 (commit `18792109`): `golden_replay` and `golden_replay_orders` reproduce
+`main`'s lists at every checkpoint on native debug and release and `wasm32-wasip1` debug and release;
+`DEFAULT_SANDBOX_CHECKSUM` (`14_940_691_786_893_715_989`) and the 14 pinned checksums of `horizon_pocket_tests`,
+`horizon_wp21_tests` and `horizon_wp23_tests`, and `movement_contact_tests`, reproduce on native debug and
+release. Then the fields were hashed and both goldens, the sandbox constant (`5_914_798_419_035_761_667`) and
+the 14 values (seeds and tick counts identical) re-recorded for the schema bytes only; the new values reproduce
+on all four builds. No world moved for any other reason. **Census:** no shipped scenario, loadout, golden,
+matchup-matrix row or benchmark row places a Gateway, Warp Gate, Cybernetics Core or Pylon analogue or
+researches `warp_gate_tech` (the benchmark's power grid picks a `power`-network source and an armed user, which
+the new fast-enabler fields do not match), so no shipped behaviour changed.
+
+### Tests
+
+- `crates/sim_core/tests/warp_in_tests.rs` (15): the shipped Gateway and Warp Gate rows (S10–S12); research
+  makes an idle Gateway morph at once (free, 179 updates) and a busy one after its five queued units, and
+  without the upgrade the morph is refused `MissingUpgrade`; a morph back is refused `Recharging`, then
+  switches the autocast off (a Gateway for 400 more updates), a manual morph still works with a ready charge;
+  an unpowered Gateway neither morphs nor autocasts until powered (AB5-4); slow 286 / fast 90; a Nexus
+  analogue arriving at progress 50 finishes in 74 more updates; vitals from a tenth, rising with progress, 20
+  damage stays taken; three enemies kill a warping unit for no refund, the gate still recharging; a Pylon dying
+  kills the warp, refunds 125/50 and the supply, readies the charge; a warping unit refuses a move
+  (`WarpingRecipient`); charges per product (500, 572); refusals (no power, a footprint, a unit, not a product,
+  not a gate, minerals, supply, recharging, an unpowered gate) leave the checksum unchanged and the lowest-id
+  free gate is used; an unseen point is refused with the world equal to one that never asked; a ramp takes a
+  warp. **Red first:** with the rules disabled (no field loss, rate 1, no power or vision check, full vitals,
+  no charge, no autocast, no unpowered refusal, no autocast switch, warping units ordered) 12 of the 15 fail;
+  the reference-value test and the ramp test pass.
+- Unit tests: `sim_types::warp` (rate, product lookup) and the `WarpIn` RON round trip; `catalog::warp` (every
+  row rule names its field); `catalog::morphs::an_automatic_morph_is_a_structures_forward_morph`;
+  `production::warp` (vitals telescope to the maximum, share, charge readiness);
+  `entity::rebind_tests::rebind_readies_the_warp_charge_and_keeps_the_autocast_switch`;
+  `checksum::encoding` (the warp's, the charge's and tag 27's bytes; an entity hashes all three; schema 77).
+- Client: `every_game_command_error_has_a_presentable_message` covers the 16 new refusals.
+
+### Tests restated (rows picked by data; no world moved)
+
+- `catalog_reference_values_tests`: the Warp Gate analogue joins the seven structure tables (vitals, sight,
+  attributes, harvesters, radius, engine radius, footprint) and the flag-set count (51 structures).
+- `creep_placement_tests::the_rows_follow_the_5_0_14_footprints`: 31 rows refuse creep (the Warp Gate's).
+- `power_tests::the_shipped_power_rows_follow_starcraft` and `catalog::power`: 13 power users.
+- `morph_tests::rows` and `catalog::morphs::without_morphs` strip morph-switched power fields with the morphs
+  (a field switched on by a morph needs one).

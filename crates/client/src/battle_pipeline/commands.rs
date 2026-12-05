@@ -943,6 +943,14 @@ fn capable(
         // cancel finds a morph, is the simulation's typed answer.
         UnitOrder::Morph { into } => world.catalog.morph_spec(archetype, *into).is_some(),
         UnitOrder::CancelMorph => entity.is_morphing() || !archetype.capabilities.morphs.is_empty(),
+        // A warp-in goes to every selected gate that warps the product in, of which the
+        // simulation uses one (plan `2026-12-02-morphs-larva-warpin-power` D-13); which gate is
+        // ready, and whether the point takes the unit, is the simulation's typed answer.
+        UnitOrder::WarpIn { product, .. } => archetype
+            .capabilities
+            .warp_train
+            .as_ref()
+            .is_some_and(|spec| spec.product(*product).is_some()),
         // The simulation's rule (plan `2026-11-23-production-queue` D-3): a completed structure
         // that trains units has a rally; completion is `can_receive_order`'s check.
         // A structure that trains units has a rally (plan `2026-11-23-production-queue` D-3); a
@@ -1074,6 +1082,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::SetCreepGeneration { .. }
         | UnitOrder::Morph { .. }
         | UnitOrder::CancelMorph
+        | UnitOrder::WarpIn { .. }
         | UnitOrder::LoadUnit { .. } => return Ok(None),
     };
     let entity = entity.ok_or(SubmissionError::InvalidTarget(aimed_at))?;

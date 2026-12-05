@@ -322,7 +322,8 @@ fn the_rows_follow_the_5_0_14_footprints() -> TestResult {
         }
     }
     assert_eq!(requiring(&world).len(), 13);
-    assert_eq!(refusing(&world).len(), 30);
+    // 31 with the Warp Gate analogue (plan 2026-12-02-morphs-larva-warpin-power WP6).
+    assert_eq!(refusing(&world).len(), 31);
     Ok(())
 }
 
