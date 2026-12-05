@@ -1858,6 +1858,8 @@
             supply_cost: 2,
             supply_provided: 0,
             build_time_ticks: 679,
+            // GatewayTrain Train2 Stalker Requirements HaveCyberneticsCore (liberty AbilData:1996-1999), as WarpGateTrain Train2 (liberty AbilData:2958-2961): the Cybernetics Core analogue (B-301).
+            requires_structures: ["cybernetics_conduit_dome"],
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
                 name: "Particle Disruptor",
@@ -1970,6 +1972,8 @@
             supply_cost: 2,
             supply_provided: 0,
             build_time_ticks: 571,
+            // GatewayTrain Train6 Sentry Requirements HaveCyberneticsCore (liberty AbilData:2008-2011), as WarpGateTrain Train6 (liberty AbilData:2970-2973): the Cybernetics Core analogue (B-301).
+            requires_structures: ["cybernetics_conduit_dome"],
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
                 name: "Disruption Beam",
@@ -2054,6 +2058,8 @@
             supply_cost: 2,
             supply_provided: 0,
             build_time_ticks: 750,
+            // GatewayTrain Train7 Adept Requirements HaveCyberneticsCore (void AbilData:1806-1809), as WarpGateTrain Train7 (void AbilData:975-986): the Cybernetics Core analogue (B-301).
+            requires_structures: ["cybernetics_conduit_dome"],
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
                 name: "Glaive Cannon",
@@ -2138,7 +2144,7 @@
             supply_cost: 2,
             supply_provided: 0,
             build_time_ticks: 982,
-            // GatewayTrain Train4 HighTemplar Requirements HaveTemplarArchives (liberty AbilData:2000-2003), as WarpGateTrain Train4 (liberty AbilData:2961-2964): the Templar Archives analogue (B-297).
+            // GatewayTrain Train4 HighTemplar Requirements HaveTemplarArchives (liberty AbilData:2000-2003), as WarpGateTrain Train4 (liberty AbilData:2962-2965): the Templar Archives analogue (B-297).
             requires_structures: ["psionic_archives_dome"],
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
@@ -2244,7 +2250,7 @@
             supply_cost: 2,
             supply_provided: 0,
             build_time_ticks: 982,
-            // GatewayTrain Train5 DarkTemplar Requirements HaveDarkShrine (liberty AbilData:2004-2007), as WarpGateTrain Train5 (liberty AbilData:2965-2968): the Dark Shrine analogue (B-297).
+            // GatewayTrain Train5 DarkTemplar Requirements HaveDarkShrine (liberty AbilData:2004-2007), as WarpGateTrain Train5 (liberty AbilData:2966-2969): the Dark Shrine analogue (B-297).
             requires_structures: ["void_sanctuary_dome"],
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
