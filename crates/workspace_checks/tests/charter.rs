@@ -50,6 +50,13 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  outputs for snapshots and the renderer",
     },
     FloatAllowance {
+        path: "crates/sim_types/src/supply.rs",
+        count: 4,
+        reason: "authoring: a supply amount authored as a decimal (`0.5`) is read exactly into \
+                 half units, and a half value is written back as one (plan \
+                 `2026-12-05-half-unit-supply` D-2)",
+    },
+    FloatAllowance {
         path: "crates/sim_types/src/snapshot.rs",
         count: 34,
         reason: "presentation: `RenderSnapshot` is the documented fixed-point to GPU boundary, \
@@ -114,6 +121,13 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
         reason: "authoring: a power field's radius in `structures.ron` is decimal world units, \
                  checked finite and positive and converted to fixed-point at load (plan \
                  `2026-12-02-morphs-larva-warpin-power` D-12)",
+    },
+    FloatAllowance {
+        path: "crates/sim_core/src/catalog/larva.rs",
+        count: 8,
+        reason: "authoring: a larva spawner's period, release time, spawn centre, range and slop \
+                 in `structures.ron` are decimals, range-checked and converted to fixed-point at \
+                 load (plan `2026-12-02-morphs-larva-warpin-power` D-8)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/warp.rs",

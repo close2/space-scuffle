@@ -48,6 +48,7 @@
 use std::fmt::Write;
 
 use bevy::prelude::*;
+use sim_types::Supply;
 use sim_types::{
     AttackCommand, CommandOptionView, CommandSubject, EntityId, HangarView, OptionLock, PlayerView,
     QueuedItem, UnitOrder, UnitTypeId,
@@ -293,8 +294,8 @@ pub struct CardPrice {
     pub minerals: u32,
     /// Gas cost.
     pub gas: u32,
-    /// Supply the job reserves.
-    pub supply: u32,
+    /// Supply the job reserves, exact in half units (plan `2026-12-05-half-unit-supply` D-9).
+    pub supply: Supply,
 }
 
 /// One filled position.
@@ -473,7 +474,7 @@ fn hangar_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut
         price: Some(CardPrice {
             minerals: first.minerals,
             gas: first.gas,
-            supply: 0,
+            supply: Supply::ZERO,
         }),
     });
     let recipient = hangar_cancel_recipient(model, facts);
@@ -1040,7 +1041,7 @@ fn write_price(tooltip: &mut String, price: CardPrice) {
     if price.gas > 0 {
         let _ = write!(tooltip, ", {} gas", price.gas);
     }
-    if price.supply > 0 {
+    if !price.supply.is_zero() {
         let _ = write!(tooltip, ", {} supply", price.supply);
     }
 }
@@ -1269,6 +1270,32 @@ pub fn refresh_command_card(
 
 #[cfg(test)]
 mod tests {
+    /// Plan `2026-12-05-half-unit-supply` D-9: a price's supply is shown exactly, a half as
+    /// `0.5`, and no supply is not mentioned.
+    #[test]
+    fn a_price_shows_half_supply_exactly() {
+        let mut tooltip = String::new();
+        write_price(
+            &mut tooltip,
+            CardPrice {
+                minerals: 25,
+                gas: 0,
+                supply: Supply::HALF,
+            },
+        );
+        assert_eq!(tooltip, "25 minerals, 0.5 supply");
+        tooltip.clear();
+        write_price(
+            &mut tooltip,
+            CardPrice {
+                minerals: 25,
+                gas: 25,
+                supply: Supply::ZERO,
+            },
+        );
+        assert_eq!(tooltip, "25 minerals, 25 gas");
+    }
+
     use super::super::catalog::CommandCatalog;
     use super::*;
     use crate::battle_pipeline::commands::ModeDirection;
@@ -1767,7 +1794,8 @@ mod tests {
                 lock: None,
                 minerals: 1,
                 gas: 1,
-                supply: 0,
+                supply: Supply::ZERO,
+                count: 1,
             })
             .collect();
         let structure = SelectedFact {
@@ -2489,7 +2517,7 @@ mod tests {
             Some(CardPrice {
                 minerals: cost,
                 gas: 0,
-                supply: 0
+                supply: Supply::ZERO
             })
         );
         assert_eq!(build.lock, None);
@@ -2634,9 +2662,14 @@ mod tests {
                 .count()
         };
 
+        // The Queen analogue's one point cast; its other casts (the inject on a unit, plan
+        // `2026-12-02-morphs-larva-warpin-power` WP7) target units.
         let card = card_for(&world, &[queen]);
-        let [(CardAction::Mode(CommandMode::CastAtPoint(_)), None)] = casts(&card).as_slice()
-        else {
+        let point_casts: Vec<_> = casts(&card)
+            .into_iter()
+            .filter(|(action, _)| matches!(action, CardAction::Mode(CommandMode::CastAtPoint(_))))
+            .collect();
+        let [(CardAction::Mode(CommandMode::CastAtPoint(_)), None)] = point_casts.as_slice() else {
             return Err(format!("the Queen analogue's point cast: {:?}", casts(&card)).into());
         };
 
@@ -2764,8 +2797,8 @@ mod tests {
         let mut out = Vec::new();
         for spec in &arch.capabilities.morphs {
             let target = world.catalog.get_by_slug(&spec.into).ok_or("a target")?;
-            let increment =
-                sim_core::UnitCatalog::morph_increment(arch, target).ok_or("an increment")?;
+            let increment = sim_core::UnitCatalog::morph_increment(arch, target, spec.count)
+                .ok_or("an increment")?;
             let required = spec
                 .requires_structures
                 .first()

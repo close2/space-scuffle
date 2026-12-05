@@ -651,27 +651,33 @@ pub fn keep_beams(
 }
 
 /// The most units of `archetype` one player fields at the standard supply cap
-/// ([`sim_core::production::STANDARD_SUPPLY_CAP`]): `cap / its supply cost` (a free unit counts
-/// as costing 1), or, for a hangar's member, which is fielded only through its hangar units
+/// ([`sim_core::production::STANDARD_SUPPLY_CAP`]): `cap / its supply cost`, divided in half
+/// units (a free unit counts as costing 1; plan `2026-12-05-half-unit-supply` D-8), or, for a hangar's member, which is fielded only through its hangar units
 /// (plan `2026-11-28-carrier-interceptors` D-11), `cap / the hangar unit's supply cost ×
 /// max_count`, the largest over the hangars that launch it. Runs once at load over the catalog.
 fn units_per_player(
     units: &sim_core::catalog::UnitCatalog,
     archetype: &sim_core::catalog::UnitArchetype,
 ) -> u32 {
-    let cap = sim_core::production::STANDARD_SUPPLY_CAP;
+    let cap = sim_core::production::STANDARD_SUPPLY_CAP.halves();
+    // A free unit counts as costing one whole supply, two halves.
+    let cost = |unit: &sim_core::catalog::UnitArchetype| {
+        if unit.supply_cost.is_zero() {
+            2
+        } else {
+            unit.supply_cost.halves()
+        }
+    };
     let launched = units
         .archetypes()
         .filter_map(|host| {
             host.capabilities
                 .hangar
                 .filter(|hangar| hangar.member == archetype.unit_type_id)
-                .map(|hangar| {
-                    (cap / host.supply_cost.max(1)).saturating_mul(u32::from(hangar.max_count))
-                })
+                .map(|hangar| (cap / cost(host)).saturating_mul(u32::from(hangar.max_count)))
         })
         .max();
-    launched.unwrap_or(cap / archetype.supply_cost.max(1))
+    launched.unwrap_or(cap / cost(archetype))
 }
 
 #[cfg(test)]
@@ -834,17 +840,18 @@ mod bound_tests {
                     .map(|hangar| (arch.unit_type_id, hangar))
             })
             .expect("the shipped catalog has a hangar unit");
-        let host_supply = units.get(host).expect("the host").supply_cost;
+        // Whole in the shipped catalog: the bound divides in half units, which equals this.
+        let host_supply = units.get(host).expect("the host").supply_cost.ceil_whole();
         let member = units.get(hangar.member).expect("the member");
         assert_eq!(
             units_per_player(&units, member),
-            STANDARD_SUPPLY_CAP / host_supply * u32::from(hangar.max_count),
+            STANDARD_SUPPLY_CAP.ceil_whole() / host_supply * u32::from(hangar.max_count),
             "a member is fielded only through its hangar units"
         );
         let trained = units.get(host).expect("the host");
         assert_eq!(
             units_per_player(&units, trained),
-            STANDARD_SUPPLY_CAP / host_supply
+            STANDARD_SUPPLY_CAP.ceil_whole() / host_supply
         );
         // A bigger magazine raises the member's bound in the same binary (data, not code).
         units
@@ -858,7 +865,25 @@ mod bound_tests {
         let member = units.get(hangar.member).expect("the member");
         assert_eq!(
             units_per_player(&units, member),
-            STANDARD_SUPPLY_CAP / host_supply * 16
+            STANDARD_SUPPLY_CAP.ceil_whole() / host_supply * 16
         );
+    }
+
+    /// Plan `2026-12-05-half-unit-supply` D-8: the bound divides in half units, so a unit of
+    /// half a supply is fielded 400 times at the cap, and a free one 200 times.
+    #[test]
+    fn a_half_supply_unit_is_fielded_four_hundred_times() {
+        let mut units = sim_fixtures::shipped_catalogs().units;
+        let id = units
+            .archetypes()
+            .find(|a| a.capabilities.hangar.is_none() && !a.supply_cost.is_zero())
+            .map(|a| a.unit_type_id)
+            .expect("a unit with supply");
+        units.get_mut(id).expect("the unit").supply_cost = sim_types::Supply::HALF;
+        let half = units.get(id).expect("the unit");
+        assert_eq!(units_per_player(&units, half), 400);
+        units.get_mut(id).expect("the unit").supply_cost = sim_types::Supply::ZERO;
+        let free = units.get(id).expect("the unit");
+        assert_eq!(units_per_player(&units, free), 200);
     }
 }

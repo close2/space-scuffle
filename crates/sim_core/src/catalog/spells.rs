@@ -265,6 +265,13 @@ pub enum CatalogError {
         /// The displacement.
         effect: String,
     },
+    /// A larva inject releases no larva, has no positive delay, or a negative stack gap (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-10).
+    #[error("larva inject '{effect}' must release at least one larva after a positive delay")]
+    InvalidLarvaInject {
+        /// The inject.
+        effect: String,
+    },
     /// A spell damage or missile is `Visible` for no tick: it would reveal its caster to no one
     /// (plan `2026-11-27-launch-and-spell-visibility` D-1).
     #[error("'{effect}' {field}: a visible effect reveals its caster for at least one tick")]
@@ -335,6 +342,8 @@ pub struct ResolvedFilter {
     pub without_status: Option<StatusId>,
     /// Attributes none of which the unit's archetype may have.
     pub without_attributes: AttributeFlags,
+    /// Whether only a completed unit whose archetype spawns larva passes.
+    pub spawns_larva: bool,
 }
 
 /// One flattened node kind (D-1, D-18). Children are ids into the same arena.
@@ -418,6 +427,16 @@ pub enum EffectNode {
     CancelOrders {
         /// Leave a burrowed mode at once.
         force_unburrow: bool,
+    },
+    /// Queues a larva inject on the target spawner (plan `2026-12-02-morphs-larva-warpin-power`
+    /// D-10).
+    QueueLarvaInject {
+        /// Larva released at expiry.
+        count: u8,
+        /// Exact ticks from the inject's start to its release.
+        delay_ticks: SimScalar,
+        /// Exact ticks a queued inject waits after the one before it.
+        stack_gap_ticks: SimScalar,
     },
     /// Moves the target unit to the context's origin.
     Displace {
@@ -610,6 +629,7 @@ impl SpellCatalog {
             structures: filter.structures,
             without_status,
             without_attributes: attribute_flags(&filter.without_attributes),
+            spawns_larva: filter.spawns_larva,
         })
     }
 

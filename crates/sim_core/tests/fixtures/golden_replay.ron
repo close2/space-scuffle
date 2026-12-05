@@ -643,8 +643,14 @@
 // ground-connected to `red_psi` entities 23 and 24 although each stands connected to its own slot: their shadows are
 // now kept, and the first difference is checkpoint 4 (ticks 151 to 200). Behaviour change, schema unchanged. Proved on
 // native debug and release and wasm32-wasip1 debug and release.
+// Re-recorded for checksum schema 78 (77 -> 78 on main, one step for two plans): plan
+// 2026-12-02-morphs-larva-warpin-power WP7 encodes each entity's larva state and larva link (`Entity::larva`,
+// `Entity::larva_of`, option tags) after its warp state, and plan 2026-12-05-half-unit-supply WP1 encodes every
+// supply amount as its count of half units, so every checkpoint changed. No behaviour did: with the schema left at
+// 77, both larva fields unhashed and supply encoded as whole units (asserted even), both fixtures reproduce as
+// recorded on main 83d540bc. Proved on native debug and release and wasm32-wasip1 debug and release.
 (
-    checksum_schema: 77,
+    checksum_schema: 78,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -670,25 +676,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0xdac3dd8c0bb02253,
-        0xa5e424b30ffb8d0e,
-        0x0c44b476a65f8946,
-        0x29f5a21097d023b4,
-        0xb1a698bdca3dea13,
-        0xe303e42e48637440,
-        0x9423378efcae6189,
-        0x38eea90929d93b72,
-        0xc83eaf4b0f97e57e,
-        0xbbd1ec2c1d3b3b4f,
-        0xde0897b88e7401b0,
-        0xc81accfc87570d58,
-        0x8b69e9f3a365baa9,
-        0xfe9cb9a5f0a87452,
-        0x91b41f3cbcdf15b6,
-        0xae4d9d2012739d9f,
-        0xf41fb73aac1aced5,
-        0x985b50156f6503a9,
-        0x7ce0df15e3aa683b,
-        0x3f450e2ae265878f,
+        0x655d1b5b08195fa3,
+        0x12605feee96abb3b,
+        0x36261b6bc80a5fd1,
+        0xe759fac899accc41,
+        0xdc22356049168173,
+        0xff21948820609254,
+        0xcfaef00684c4fd5f,
+        0xe9ea6710d5aad133,
+        0x60f451906c08ee36,
+        0xed741f1697ad31da,
+        0xc68a300d704891a1,
+        0x71a64b03ddec953d,
+        0x25bbb2751e6309c8,
+        0xa4941ff0f03cf4e7,
+        0x8c81dc9f22061da3,
+        0x280d9423d945c014,
+        0x4b6ecc88b38a92bc,
+        0x0f77ea746954d950,
+        0xbc74535500411add,
+        0xb8b33929e494b057,
     ],
 )

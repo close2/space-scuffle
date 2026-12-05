@@ -18,7 +18,9 @@ use super::{
 };
 use crate::upgrades::{UpgradeDef, UpgradeId};
 use crate::SimWorld;
-use sim_types::{EntityId, OptionLock, PlayerId, PlayerUpgradeState, UnitTypeId, UpgradeEffect};
+use sim_types::{
+    EntityId, OptionLock, PlayerId, PlayerUpgradeState, Supply, UnitTypeId, UpgradeEffect,
+};
 
 /// Whether `def` is a tier whose preceding tier `state` has not finished.
 fn tier_locked(def: &UpgradeDef, state: &PlayerUpgradeState) -> bool {
@@ -147,7 +149,7 @@ impl SimWorld {
             item: ProductionItem::Research(upgrade),
             remaining_ticks: def.research_ticks,
             total_ticks: def.research_ticks,
-            reserved_supply: 0,
+            reserved_supply: Supply::ZERO,
             in_production: source.production_queue.is_empty(),
             paid_minerals: def.mineral_cost,
             paid_gas: def.gas_cost,

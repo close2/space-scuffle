@@ -6,6 +6,7 @@ use crate::presentation::{
     AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,
     SpellMissileView, StanceView, StatusFlags, StatusView, StrikeEnds,
 };
+use crate::supply::Supply;
 use serde::{Deserialize, Serialize};
 
 /// Comprehensive visual parameters for a single bubble or building dome.
@@ -367,10 +368,10 @@ pub struct PlayerStatusView {
     pub minerals: u32,
     /// Vespene gas reserve.
     pub gas: u32,
-    /// Supply in use, including queued reservations.
-    pub supply_used: u32,
-    /// Effective supply capacity.
-    pub supply_max: u32,
+    /// Supply in use, including queued reservations, in exact half units.
+    pub supply_used: Supply,
+    /// Effective supply capacity, in exact half units.
+    pub supply_max: Supply,
     /// Whether this player has lost every structure.
     pub defeated: bool,
 }

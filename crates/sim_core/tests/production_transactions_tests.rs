@@ -6,6 +6,7 @@
 use sim_core::production::{ProductionAdmissionError as Rejection, ProductionInvariant};
 use sim_core::{SimWorld, UnitCatalog, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_types::Supply;
 use sim_types::{
     AbilitySource, EffectContext, EffectTarget, EntityId, PlayerId, PlayerSlot, ShapeKind,
     SimScalar, SimVec2, Tick, TickBundle, UnitTypeId,
@@ -25,7 +26,7 @@ impl Fixture {
         let mut catalog = sim_core::catalog::RuntimeCatalogs::load_from_directory(directory)?.units;
         let (producer_type, product) = catalog
             .archetypes()
-            .filter(|a| a.supply_provided > 0)
+            .filter(|a| !a.supply_provided.is_zero())
             .find_map(|a| {
                 a.trains_units.iter().find_map(|slug| {
                     catalog
@@ -38,8 +39,8 @@ impl Fixture {
         let a = catalog.get_mut(product)?;
         a.mineral_cost = 7;
         a.gas_cost = 3;
-        a.supply_cost = 2;
-        a.supply_provided = 0;
+        a.supply_cost = Supply::whole(2);
+        a.supply_provided = Supply::ZERO;
         a.build_time_ticks = 1;
         a.collision_radius = SimScalar::from_num(0.375);
         a.terrain_radius = SimScalar::from_num(0.375);
@@ -47,7 +48,7 @@ impl Fixture {
         a.ground_weapon = None;
         a.air_weapon = None;
         let a = catalog.get_mut(producer_type)?;
-        a.supply_provided = 20;
+        a.supply_provided = Supply::whole(20);
         let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
         let mut world = SimWorld::with_catalogs(map, 4321, catalog, UpgradeCatalog::default())?;
         let producer = world.spawn_structure(producer_type, PlayerId(0), 10, 10)?;
@@ -96,7 +97,7 @@ fn rejected_admissions_preserve_authoritative_state() -> TestResult {
         match field {
             0 => f.world.player_resources[PlayerSlot::ALL[0]].minerals = 0,
             1 => f.world.player_resources[PlayerSlot::ALL[0]].gas = 0,
-            _ => f.world.catalog.get_mut(f.product)?.supply_cost = 21,
+            _ => f.world.catalog.get_mut(f.product)?.supply_cost = Supply::whole(21),
         }
         let before = f.world.compute_checksum();
         assert!(f.admit().is_err());
@@ -136,14 +137,20 @@ fn selection_order_and_reservations_are_exact() -> TestResult {
     assert!(f.world.entities[&f.producer].production_queue.is_empty());
     assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].minerals, 993);
     assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].gas, 497);
-    assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_used, 2);
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
+        Supply::whole(2)
+    );
     // Plan `2026-11-23-production-queue` D-2: the first job admitted to the idle `f.producer`
     // starts and holds its supply; the 19 behind it hold none and are not checked against
     // supply, so the queue is bounded by money alone.
     for _ in 0..20 {
         f.admit()?;
     }
-    assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_used, 4);
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
+        Supply::whole(4)
+    );
     assert_eq!(f.world.entities[&f.producer].production_queue.len(), 20);
     // A job admitted to an idle producer starts at once, so it is refused at the cap: fill the
     // cap with placed units and add an idle producer that provides nothing (captured supply
@@ -154,7 +161,7 @@ fn selection_order_and_reservations_are_exact() -> TestResult {
         f.world.spawn_unit(f.product, PlayerId(0), point(x, 30))?;
         x += 1;
     }
-    f.world.catalog.get_mut(f.producer_type)?.supply_provided = 0;
+    f.world.catalog.get_mut(f.producer_type)?.supply_provided = Supply::ZERO;
     let idle = f
         .world
         .spawn_structure(f.producer_type, PlayerId(0), 20, 2)?;
@@ -204,19 +211,22 @@ fn setup_failure_does_not_consume_ids_or_supply() -> TestResult {
 #[test]
 fn captured_supply_survives_catalog_edits_and_provider_loss() -> TestResult {
     let mut f = Fixture::new()?;
-    f.world.catalog.get_mut(f.producer_type)?.supply_provided = 190;
+    f.world.catalog.get_mut(f.producer_type)?.supply_provided = Supply::whole(190);
     let second = f
         .world
         .spawn_structure(f.producer_type, PlayerId(0), 20, 20)?;
     assert_eq!(
         f.world.player_resources[PlayerSlot::ALL[0]].supply_provided_total,
-        210
+        Supply::whole(210)
     );
-    assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_max, 200);
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_max,
+        Supply::whole(200)
+    );
     f.admit()?;
     f.admit()?;
     let unit = f.world.spawn_unit(f.product, PlayerId(0), point(2, 2))?;
-    f.world.catalog.get_mut(f.product)?.supply_cost = 99;
+    f.world.catalog.get_mut(f.product)?.supply_cost = Supply::whole(99);
     f.world.entities.get_mut(&unit).ok_or("unit absent")?.hp = SimScalar::ZERO;
     f.world
         .entities
@@ -225,12 +235,18 @@ fn captured_supply_survives_catalog_edits_and_provider_loss() -> TestResult {
         .hp = SimScalar::ZERO;
     f.world.reap_dead_and_emit_shatter();
     assert_eq!(f.world.diagnostics(), []);
-    assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_used, 0);
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
+        Supply::ZERO
+    );
     assert_eq!(
         f.world.player_resources[PlayerSlot::ALL[0]].supply_provided_total,
-        190
+        Supply::whole(190)
     );
-    assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_max, 190);
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_max,
+        Supply::whole(190)
+    );
     assert!(f.world.entities.contains_key(&second));
     f.world.validate_supply_ledger()?;
     Ok(())
@@ -292,10 +308,13 @@ fn dead_and_spell_killed_producers_never_finish_or_leak_supply() -> TestResult {
         f.tick();
         assert!(f.world.entities.is_empty());
         assert_eq!(f.world.next_entity_id, next);
-        assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_used, 0);
+        assert_eq!(
+            f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
+            Supply::ZERO
+        );
         assert_eq!(
             f.world.player_resources[PlayerSlot::ALL[0]].supply_provided_total,
-            0
+            Supply::ZERO
         );
         assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].minerals, 993);
         assert_eq!(f.world.diagnostics(), []);
@@ -342,7 +361,10 @@ fn clear_but_disconnected_plateau_is_not_a_production_exit() -> TestResult {
     f.world.update_production_and_buffs();
     assert_eq!(f.world.entities.len(), 2);
     assert!(f.world.entities[&f.producer].production_queue.is_empty());
-    assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_used, 2);
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
+        Supply::whole(2)
+    );
     f.world.validate_supply_ledger()?;
     Ok(())
 }
@@ -364,7 +386,10 @@ fn corrupt_ready_job_and_allocator_emit_evidence_without_losing_job() -> TestRes
                     .item = sim_core::production::ProductionItem::Unit(UnitTypeId(u16::MAX));
             }
             1 => f.world.next_entity_id = u32::MAX,
-            _ => f.world.player_resources[PlayerSlot::ALL[0]].supply_used += 1,
+            _ => {
+                let bank = &mut f.world.player_resources[PlayerSlot::ALL[0]];
+                bank.supply_used = bank.supply_used.checked_add(Supply::ONE).ok_or("supply")?;
+            }
         }
         let economy = f.world.player_resources[PlayerSlot::ALL[0]];
         let next = f.world.next_entity_id;
@@ -471,7 +496,10 @@ fn mutated_producer_definition_fails_before_countdown_changes() -> TestResult {
                 .remaining_ticks,
             10
         );
-        assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_used, 2);
+        assert_eq!(
+            f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
+            Supply::whole(2)
+        );
         assert_ne!(f.world.diagnostics(), []);
         assert_eq!(f.world.production_blocks(), []);
     }
@@ -492,8 +520,8 @@ fn two_mobile_producers_take_exits_in_stable_id_order() -> TestResult {
     let source = f.world.catalog.get_mut(source_type)?;
     source.collision_radius = SimScalar::from_num(0.1);
     source.terrain_radius = SimScalar::from_num(0.1);
-    source.supply_provided = 20;
-    source.supply_cost = 0;
+    source.supply_provided = Supply::whole(20);
+    source.supply_cost = Supply::ZERO;
     source.trains_units = vec![slug];
     let center = SimVec2::new(SimScalar::from_num(3.5), SimScalar::from_num(3.5));
     let first = f.world.spawn_unit(source_type, PlayerId(0), center)?;
@@ -736,14 +764,14 @@ fn command_outcomes_preserve_input_indices_and_are_derived() -> TestResult {
 #[test]
 fn checked_supply_and_vitals_overflow_reject_before_spawn() -> TestResult {
     let mut f = Fixture::new()?;
-    f.world.catalog.get_mut(f.product)?.supply_provided = u32::MAX;
+    f.world.catalog.get_mut(f.product)?.supply_provided = Supply::MAX;
     let before = f.world.compute_checksum();
     assert!(f
         .world
         .spawn_unit(f.product, PlayerId(0), point(2, 2))
         .is_err());
     assert_eq!(f.world.compute_checksum(), before);
-    f.world.catalog.get_mut(f.product)?.supply_provided = 0;
+    f.world.catalog.get_mut(f.product)?.supply_provided = Supply::ZERO;
     f.world.catalog.get_mut(f.product)?.max_hp = SimScalar::from_raw(i64::MAX);
     let slug = f.world.catalog.get(f.product)?.slug.clone();
     let modifier = f.world.player_upgrades[PlayerSlot::ALL[0]]
@@ -783,8 +811,8 @@ fn fractional_mobile_producer_walled_at_ring_zero_places_on_ring_one() -> TestRe
     let source = f.world.catalog.get_mut(source_type)?;
     source.collision_radius = SimScalar::from_num(0.1);
     source.terrain_radius = SimScalar::from_num(0.1);
-    source.supply_cost = 0;
-    source.supply_provided = 10;
+    source.supply_cost = Supply::ZERO;
+    source.supply_provided = Supply::whole(10);
     source.trains_units = vec![slug];
     let wall = f.world.catalog.get_mut(wall_type)?;
     wall.shape = ShapeKind::BuildingDome {
@@ -792,7 +820,7 @@ fn fractional_mobile_producer_walled_at_ring_zero_places_on_ring_one() -> TestRe
         footprint_h: 1,
         shape: sim_types::FootprintShape::full(1, 1),
     };
-    wall.supply_provided = 0;
+    wall.supply_provided = Supply::ZERO;
     wall.collision_radius = SimScalar::from_num(0.4);
     wall.terrain_radius = SimScalar::from_num(0.4);
     let blocker = f.world.spawn_structure(wall_type, PlayerId(0), 2, 2)?;
@@ -837,8 +865,8 @@ fn extreme_mobile_source_radius_rejects_before_perimeter_enumeration() -> TestRe
     let source = f.world.catalog.get_mut(source_type)?;
     source.collision_radius = SimScalar::from_num(0.1);
     source.terrain_radius = SimScalar::from_num(0.1);
-    source.supply_cost = 0;
-    source.supply_provided = 10;
+    source.supply_cost = Supply::ZERO;
+    source.supply_provided = Supply::whole(10);
     source.trains_units = vec![slug];
     let producer = f.world.spawn_unit(source_type, PlayerId(0), point(3, 3))?;
     {
@@ -963,7 +991,7 @@ fn a_ringed_producer_places_its_unit_on_the_next_ring() -> TestResult {
             footprint_h: 1,
             shape: sim_types::FootprintShape::full(1, 1),
         };
-        arch.supply_provided = 0;
+        arch.supply_provided = Supply::ZERO;
         arch.collision_radius = SimScalar::from_num(0.4);
         arch.terrain_radius = SimScalar::from_num(0.4);
         let placed = f.world.map.structures()[&f.producer].clone();

@@ -12,6 +12,7 @@
 
 pub mod construction;
 mod exits;
+mod larva;
 mod lifecycle;
 mod morph;
 mod placed;
@@ -22,6 +23,7 @@ mod warp;
 
 use crate::upgrades::UpgradeId;
 use crate::{Entity, PlayerResources, SimWorld, SpatialHashGrid, UnitArchetype, SPATIAL_CELL_SIZE};
+use sim_types::Supply;
 use sim_types::{
     EntityId, OptionLock, PerPlayer, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick,
     UnitTypeId,
@@ -33,7 +35,7 @@ pub(crate) use warp::{step_warp, WarpStep};
 pub use warp::{WarpCharge, WarpInAdmissionError, WarpProgress};
 
 /// Standard effective supply limit; provider totals retain values above this cap.
-pub const STANDARD_SUPPLY_CAP: u32 = 200;
+pub const STANDARD_SUPPLY_CAP: Supply = Supply::whole(200);
 
 /// What a queued job delivers when its countdown ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +74,7 @@ pub struct ProductionJob {
     pub total_ticks: u32,
     /// Supply this job holds now: the product's supply cost while it is in production, 0 while
     /// it waits; research jobs hold 0 always (plan `2026-11-23-production-queue` D-1).
-    pub reserved_supply: u32,
+    pub reserved_supply: Supply,
     /// Whether this job has started: true for at most the front job of a queue, from the update
     /// in which it starts (at admission to an empty queue, or when it reaches the front and
     /// counts down) until it leaves the queue (plan `2026-11-23-production-queue` D-1).
@@ -199,11 +201,11 @@ pub enum ProductionAdmissionError {
     #[error("insufficient supply: used {used}, requested {required}, capacity {capacity}")]
     Supply {
         /// Registered usage and reservations.
-        used: u32,
+        used: Supply,
         /// New reservation.
-        required: u32,
+        required: Supply,
         /// Effective capacity.
-        capacity: u32,
+        capacity: Supply,
     },
     /// Requested upgrade is not present in the selected catalog.
     #[error("unknown upgrade {0}")]
@@ -220,12 +222,24 @@ pub enum ProductionAdmissionError {
     /// A tiered upgrade needs its preceding tier first.
     #[error("upgrade {0} requires its preceding tier")]
     UpgradeTierLocked(UpgradeId),
+    /// The selection holds a spawner whose larva hatch into the product, but no completed,
+    /// living one has a standing larva (plan `2026-12-02-morphs-larva-warpin-power` D-9); the
+    /// first such spawner.
+    #[error("spawner {0:?} has no larva")]
+    NoLarva(EntityId),
+    /// The larva's morph into the product was refused (plan D-9: the egg is the larva's morph).
+    #[error(transparent)]
+    Larva(MorphAdmissionError),
     /// Corrupt authoritative state; consumers must stop/report the diagnostic.
     #[error(transparent)]
     Invariant(#[from] ProductionInvariant),
 }
 
 /// Evidence of exactly one committed training admission.
+///
+/// For a larva product (plan `2026-12-02-morphs-larva-warpin-power` D-9) no queue holds a job:
+/// `producer` is the larva that became the egg, and `job` describes the egg's morph (its whole
+/// ticks, the supply it holds and what it paid).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProductionReceipt {
     /// Deterministically selected producer.
@@ -305,6 +319,9 @@ pub(crate) struct SelfDriven {
     /// The warping units whose field was lost this tick, in entity order (plan D-13); scratch,
     /// refilled by every production phase, never hashed.
     pub lost_warps: Vec<EntityId>,
+    /// The eggs whose morph ended this tick, in entity order (plan D-9); scratch, refilled by
+    /// every production phase, never hashed.
+    pub hatching: Vec<EntityId>,
 }
 
 impl ProductionWorkspace {
@@ -353,16 +370,16 @@ impl SimWorld {
                 });
             };
             used[index] = used[index]
-                .checked_add(u64::from(entity.captured_supply_used))
+                .checked_add(u64::from(entity.captured_supply_used.halves()))
                 .ok_or(ProductionInvariant::Arithmetic {
                     operation: "registered supply total",
                 })?;
             provided[index] = provided[index]
-                .checked_add(u64::from(entity.captured_supply_provided))
+                .checked_add(u64::from(entity.captured_supply_provided.halves()))
                 .ok_or(ProductionInvariant::Arithmetic {
                     operation: "provider total",
                 })?;
-            if !entity.is_completed && entity.captured_supply_provided != 0 {
+            if !entity.is_completed && !entity.captured_supply_provided.is_zero() {
                 return Err(ProductionInvariant::EntityState {
                     entity: entity.id,
                     reason: "incomplete entity retains completed provider contribution",
@@ -370,7 +387,7 @@ impl SimWorld {
             }
             for job in &entity.production_queue {
                 used[index] = used[index]
-                    .checked_add(u64::from(job.reserved_supply))
+                    .checked_add(u64::from(job.reserved_supply.halves()))
                     .ok_or(ProductionInvariant::Arithmetic {
                         operation: "queued supply total",
                     })?;
@@ -379,15 +396,15 @@ impl SimWorld {
             // `2026-12-02-morphs-larva-warpin-power` D-7).
             if let Some(morph) = &entity.morph {
                 used[index] = used[index]
-                    .checked_add(u64::from(morph.supply_delta))
+                    .checked_add(u64::from(morph.supply_delta.halves()))
                     .ok_or(ProductionInvariant::Arithmetic {
                         operation: "morph supply total",
                     })?;
             }
         }
         for (slot, resources) in self.player_resources.enumerate() {
-            if used[slot] != u64::from(resources.supply_used)
-                || provided[slot] != u64::from(resources.supply_provided_total)
+            if used[slot] != u64::from(resources.supply_used.halves())
+                || provided[slot] != u64::from(resources.supply_provided_total.halves())
                 || resources.supply_max != resources.supply_provided_total.min(STANDARD_SUPPLY_CAP)
             {
                 return Err(ProductionInvariant::LedgerMismatch { player: slot.id() });
@@ -401,13 +418,32 @@ impl SimWorld {
         unit_type: UnitTypeId,
         owner: PlayerId,
         pos: SimVec2,
-        reserved: u32,
+        reserved: Supply,
+    ) -> Result<PreparedSpawn, ProductionInvariant> {
+        self.prepare_spawn_after(None, unit_type, owner, pos, reserved)
+    }
+
+    /// [`Self::prepare_spawn`] of a unit that follows `previous` in one atomic batch (a hatching
+    /// pair, plan `2026-12-05-half-unit-supply` D-6): it takes the id after `previous` and is
+    /// prepared against the economy `previous` leaves, so committing both in order is exact.
+    /// `previous` must be the same owner's.
+    pub(crate) fn prepare_spawn_after(
+        &self,
+        previous: Option<&PreparedSpawn>,
+        unit_type: UnitTypeId,
+        owner: PlayerId,
+        pos: SimVec2,
+        reserved: Supply,
     ) -> Result<PreparedSpawn, ProductionInvariant> {
         let Some(slot) = owner.slot() else {
             return Err(ProductionInvariant::InvalidPlayer { player: owner });
         };
-        let resources = &self.player_resources[slot];
-        let id = EntityId(self.next_entity_id);
+        if previous.is_some_and(|previous| previous.slot != slot) {
+            return Err(ProductionInvariant::InvalidPlayer { player: owner });
+        }
+        let resources = previous.map_or(&self.player_resources[slot], |p| &p.economy);
+        let next_entity_id = previous.map_or(self.next_entity_id, |p| p.next_id);
+        let id = EntityId(next_entity_id);
         let arch =
             self.catalog
                 .get(unit_type)
@@ -415,8 +451,7 @@ impl SimWorld {
                     entity: id,
                     unit_type,
                 })?;
-        let next_id = self
-            .next_entity_id
+        let next_id = next_entity_id
             .checked_add(1)
             .ok_or(ProductionInvariant::IdExhausted)?;
         if self.entities.contains_key(&id) || self.map.structures().contains_key(&id) {
@@ -532,6 +567,11 @@ impl SimWorld {
         recipients: &[EntityId],
         product: UnitTypeId,
     ) -> Result<ProductionReceipt, ProductionAdmissionError> {
+        // A larva product is a spawner's larva's morph, never a queue job (plan
+        // `2026-12-02-morphs-larva-warpin-power` D-9).
+        if let Some(result) = self.admit_larva_product(player, recipients, product) {
+            return result;
+        }
         let admitted = self.prepare_admission(player, recipients, product);
         self.commit_job(admitted)
     }
@@ -588,7 +628,7 @@ impl SimWorld {
             reserved_supply: if source.production_queue.is_empty() {
                 arch.supply_cost
             } else {
-                0
+                Supply::ZERO
             },
             in_production: source.production_queue.is_empty(),
             paid_minerals: arch.mineral_cost,
@@ -772,7 +812,7 @@ impl SimWorld {
             .ok_or(ProductionInvariant::Arithmetic {
                 operation: "enqueue supply",
             })?;
-        if job.reserved_supply > 0 && used > resources.supply_max {
+        if !job.reserved_supply.is_zero() && used > resources.supply_max {
             return Err(ProductionAdmissionError::Supply {
                 used: resources.supply_used,
                 required: job.reserved_supply,

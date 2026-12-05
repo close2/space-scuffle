@@ -183,6 +183,8 @@ fn write_production_reason(output: &mut String, error: &ProductionAdmissionError
         ProductionAdmissionError::UpgradeTierLocked(_) => {
             "the previous tier must be researched first"
         }
+        ProductionAdmissionError::NoLarva(_) => "no larva is waiting",
+        ProductionAdmissionError::Larva(refusal) => morph_reason(*refusal),
         ProductionAdmissionError::Invariant(_) => "the battle cannot process this order",
     };
     output.push_str(reason);

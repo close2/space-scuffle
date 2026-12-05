@@ -7,6 +7,7 @@
 //! Carrier's (plan §2.2): 8 members, 4 at the start, 214 ticks and 15 minerals each, a queue of 5,
 //! leash 12, 8 tries 7 ticks apart; the beam strikes twice for 5 from range 2 every 54 ticks.
 
+use sim_types::Supply;
 use std::error::Error;
 
 use sim_core::catalog::UnitArchetype;
@@ -135,7 +136,7 @@ fn bay_with(spec: impl Fn(UnitTypeId) -> HangarSpec) -> Result<Bay, Box<dyn Erro
     arm(member_arch, beam.clone());
     member_arch.selectable = false;
     member_arch.order_targetable = false;
-    member_arch.supply_cost = 0;
+    member_arch.supply_cost = Supply::ZERO;
     member_arch.mineral_cost = 15;
     member_arch.gas_cost = 0;
     let dummy_arch = world.catalog.get_mut(dummy)?;

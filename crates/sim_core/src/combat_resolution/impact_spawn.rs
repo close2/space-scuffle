@@ -101,15 +101,19 @@ impl SimWorld {
     /// its timed life, committed, then ordered.
     fn commit_one_spawn(&mut self, occupancy: &mut SpawnOccupancy, pending: &PendingSpawn) {
         let tick = Tick(self.current_tick);
-        let mut prepared =
-            match self.prepare_spawn(pending.spawn.unit, pending.owner, pending.point, 0) {
-                Ok(prepared) => prepared,
-                Err(source) => {
-                    self.tick_diagnostics
-                        .push(SimulationDiagnostic::ProductionInvariant { tick, source });
-                    return;
-                }
-            };
+        let mut prepared = match self.prepare_spawn(
+            pending.spawn.unit,
+            pending.owner,
+            pending.point,
+            sim_types::Supply::ZERO,
+        ) {
+            Ok(prepared) => prepared,
+            Err(source) => {
+                self.tick_diagnostics
+                    .push(SimulationDiagnostic::ProductionInvariant { tick, source });
+                return;
+            }
+        };
         let place = match self.spawn_place(
             occupancy,
             &prepared.entity,

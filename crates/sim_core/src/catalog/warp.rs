@@ -203,7 +203,7 @@ impl UnitCatalog {
                         "a structure is never warped in",
                     ));
                 }
-                if unit.supply_provided > 0 {
+                if !unit.supply_provided.is_zero() {
                     return Err(invalid(
                         &archetype.slug,
                         field,
