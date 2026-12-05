@@ -1060,7 +1060,8 @@ Swarm is not playable in the client (Q-C), so no media was made, requested or fa
   admitting tick).
 - **AB7-9 Slugs `grove_larva` and `grove_larva_egg`**, so no catalog slug equals a Rust identifier (`larva` names
   the module, the capability and the fields; C5).
-- **AB7-10 Not done:** larva cannot be refused player orders (B-298); larva's conjoined selection and
+- **AB7-10 Not done:** larva cannot be refused player orders (B-298); the client's brink bound for a 0.125 body
+  (B-299); larva's conjoined selection and
   `LarvaPauseWander` (out of scope, §10); the High and Dark Templar analogues remain untrained (B-297).
 
 ### Checksum schema 78
@@ -1125,6 +1126,11 @@ name); class tables are indexed, never iterated in order, and every pinned world
 - `runtime_catalog_tests::rally_slots_are_read_at_run_time`: the non-worker is the larva product without a
   requirement.
 - `launch_and_spell_visibility_tests`: the node walk covers `QueueLarvaInject`.
+- `asset_baker/prompt_tests::actions_every_unit_prompt_matches_the_golden_list`: the larva's and the egg's three
+  composed prompt lines (fallbacks from name and lore) were added to `unit_prompts_golden.txt`; no other line moved.
+  Prompt texts only, never sent; no media was requested.
+- `client/diagonal_cliff_tests` (T-K′): its ground radii leave out the larva and the egg (radius 0.125), whose
+  brink drop near cliff edges exceeds the bound: **B-299** registered (no client match shows them, Q-C).
 
 ### Throughput
 
