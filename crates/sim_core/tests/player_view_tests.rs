@@ -335,6 +335,11 @@ fn recipients_of(world: &SimWorld, option: &CommandOptionView) -> Vec<EntityId> 
             .get(structure)
             .is_ok_and(|structure| arch.can_raise(structure)),
         CommandSubject::Morph(target) => world.catalog.morph_spec(arch, target).is_some(),
+        CommandSubject::Warp(product) => arch
+            .capabilities
+            .warp_train
+            .as_ref()
+            .is_some_and(|spec| spec.product(product).is_some()),
     };
     world
         .entities
@@ -351,6 +356,11 @@ fn order_for(world: &SimWorld, subject: CommandSubject) -> Result<UnitOrder, Box
         CommandSubject::Research(upgrade) => UnitOrder::Research { upgrade },
         CommandSubject::Raise(structure) => build_at(structure, open_site(world, structure)?),
         CommandSubject::Morph(into) => UnitOrder::Morph { into },
+        // A warp-in needs a powered point; no gate stands in these worlds (plan
+        // `2026-12-02-morphs-larva-warpin-power` WP8: `morph_view_tests` checks warp options).
+        CommandSubject::Warp(product) => {
+            return Err(format!("no warp-in point in this world for {product:?}").into())
+        }
     })
 }
 

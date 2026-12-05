@@ -336,8 +336,7 @@ fn commands_of(
             .larva
             .as_ref()
             .and_then(|spec| units.get(spec.larva).ok())
-            .map(|larva| hatching_of(larva, units))
-            .unwrap_or_default(),
+            .map_or_else(Vec::new, |larva| hatching_of(larva, units)),
         warps: archetype
             .capabilities
             .warp_train
@@ -773,7 +772,7 @@ mod tests {
             .iter()
             .flat_map(|spec| spec.products.iter().map(|product| product.unit))
             .collect();
-        assert!(!authored.is_empty());
+        assert_ne!(authored, Vec::<UnitTypeId>::new());
         assert_eq!(
             catalog.archetype(gate.unit_type_id).ok_or("gate")?.warps,
             authored

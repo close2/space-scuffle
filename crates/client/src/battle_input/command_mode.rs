@@ -19,6 +19,11 @@
 //! rather than [`CommandMode::order_at`]. [`CommandMode::targeting_radius`] gives the radius the
 //! targeting ring will show; drawing that ring waits on Q0080 (D-11).
 //!
+//! The warp-in mode (plan `2026-12-02-morphs-larva-warpin-power` WP8) aims a gate's warp-in at a
+//! ground point; the HUD rings the viewer's power fields meanwhile
+//! ([`power_rings`](crate::battle_hud::power_rings)), and the minimap does not carry it out
+//! ([`CommandMode::allows_minimap`]).
+//!
 //! # Invariants
 //! - `Normal` is the only mode that lets a left click select.
 //! - A mode survives only while the match accepts orders and a selected unit can carry it out.
