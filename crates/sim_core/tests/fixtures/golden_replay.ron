@@ -638,13 +638,13 @@
 // WP-T. Proved on native debug and release and wasm32-wasip1 debug and release.
 // Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 16 WP37 (D-H7t: a body's shadow on a ground
 // pursuer's engagement ring is kept when the body stands on ground connected to the ring slot nearest it, not to the
-// ring's centre). Checkpoints 1 to 3 are unchanged; the first ring the two tests read differently is at tick 148, the
-// ring (radius 8.23) of `blue_armor` entity 15 that `red_siege` pursues, whose centre is not ground-connected to
-// `red_psi` entities 23 and 24 although each stands connected to its own slot: their shadows are now kept, and the
-// first difference is checkpoint 4 (ticks 151 to 200). Behaviour change, schema unchanged. Proved on native debug and
-// release and wasm32-wasip1 debug and release.
+// ring's centre), on schema 77. Checkpoints 1 to 3 are unchanged; the first ring the two tests read differently is at
+// tick 148, the ring (radius 8.23) of `blue_armor` entity 15 that `red_siege` pursues, whose centre is not
+// ground-connected to `red_psi` entities 23 and 24 although each stands connected to its own slot: their shadows are
+// now kept, and the first difference is checkpoint 4 (ticks 151 to 200). Behaviour change, schema unchanged. Proved on
+// native debug and release and wasm32-wasip1 debug and release.
 (
-    checksum_schema: 76,
+    checksum_schema: 77,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -670,25 +670,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x2b1d00c5baa06c72,
-        0xc84d8722cd3a46c9,
-        0xb375204985c81b4f,
-        0x45acf992bf288cf1,
-        0x56dd6e5796fe32a1,
-        0x5850d570d738580a,
-        0x6093350791e0a369,
-        0x121deef4896a7b64,
-        0xd2b2b7e3d3d19e1d,
-        0xbb3a56183eff27cc,
-        0xd0041b228988cca5,
-        0xe2c99acbf6c56cec,
-        0x45a6e0aa4159da59,
-        0xfb02aa3501d94a23,
-        0x42a168b6f6517796,
-        0x46f94e6a33d9ba3d,
-        0x5e3d3f1087ee74a8,
-        0x07a791f3dbeea4c8,
-        0x6f647ae866eaf3d2,
-        0x0cfd99767599f47b,
+        0xdac3dd8c0bb02253,
+        0xa5e424b30ffb8d0e,
+        0x0c44b476a65f8946,
+        0x29f5a21097d023b4,
+        0xb1a698bdca3dea13,
+        0xe303e42e48637440,
+        0x9423378efcae6189,
+        0x38eea90929d93b72,
+        0xc83eaf4b0f97e57e,
+        0xbbd1ec2c1d3b3b4f,
+        0xde0897b88e7401b0,
+        0xc81accfc87570d58,
+        0x8b69e9f3a365baa9,
+        0xfe9cb9a5f0a87452,
+        0x91b41f3cbcdf15b6,
+        0xae4d9d2012739d9f,
+        0xf41fb73aac1aced5,
+        0x985b50156f6503a9,
+        0x7ce0df15e3aa683b,
+        0x3f450e2ae265878f,
     ],
 )

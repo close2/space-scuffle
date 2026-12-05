@@ -74,13 +74,17 @@ impl SimWorld {
         // What: The upkeep walk notes them, in entity order, into two retained scratch lists.
         // Trade-off: The walk reads each living entity's archetype once more; the lists grow to
         // their high-water mark and then allocate nothing.
-        let mut raising = std::mem::take(&mut self.production.raising);
-        let mut automatic = std::mem::take(&mut self.production.automatic);
+        let mut raising = std::mem::take(&mut self.production.self_driven.raising);
+        let mut automatic = std::mem::take(&mut self.production.self_driven.automatic);
+        let mut auto_morphs = std::mem::take(&mut self.production.self_driven.auto_morphs);
         raising.clear();
         automatic.clear();
+        auto_morphs.clear();
+        let (upgrades, power) = (&self.player_upgrades, &*self.power);
         for entity in self.entities.values_mut() {
             upkeep_entity(entity, catalog);
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
+            note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
         }
         // Plan `2026-12-02-creep` D-10: a foundation laid by an ability raises itself, and a
         // unit casts its automatic ability by itself, both after the per-entity upkeep.
@@ -90,8 +94,12 @@ impl SimWorld {
                 self.report_movement_invariant(source);
             }
         }
-        self.production.raising = raising;
-        self.production.automatic = automatic;
+        self.production.self_driven.raising = raising;
+        self.production.self_driven.automatic = automatic;
+        // Plan `2026-12-02-morphs-larva-warpin-power` D-11: an idle structure whose owner meets
+        // an automatic morph's requirements starts it by itself, admitted as the command is.
+        self.start_auto_morphs(&auto_morphs);
+        self.production.self_driven.auto_morphs = auto_morphs;
 
         // Death spawns whose delay runs out are created after the per-entity upkeep, so their
         // clocks first count on the next tick (plan `2026-12-01-death-spawns-and-hangar-commands`
@@ -103,6 +111,53 @@ impl SimWorld {
         // Effects may have killed a ready producer; completion rechecks its life.
         self.complete_production();
     }
+}
+
+/// Notes `entity` in `auto_morphs`, with the target, when it may start an automatic morph now
+/// (plan `2026-12-02-morphs-larva-warpin-power` D-11; 5.0.14 `UpgradeToWarpGate` `AutoCastOn`):
+/// it is a living, completed, powered structure with an empty queue, not stunned, not in a mode,
+/// its automatic morphs not switched off, and its archetype has an automatic morph whose
+/// researched requirements its owner meets (the first such morph). Admission decides the rest.
+fn note_auto_morph(
+    entity: &Entity,
+    catalog: &UnitCatalog,
+    upgrades: &sim_types::PerPlayer<sim_types::PlayerUpgradeState>,
+    power: &crate::power::PowerWorkspace,
+    auto_morphs: &mut Vec<(EntityId, sim_types::UnitTypeId)>,
+) {
+    if !entity.is_alive()
+        || !entity.is_completed
+        || !entity.production_queue.is_empty()
+        || entity.auto_morph_disabled()
+        || entity.is_morphing()
+        || entity.active_mode.is_some()
+        || entity.is_action_locked()
+    {
+        return;
+    }
+    let Ok(arch) = catalog.get(entity.unit_type_id) else {
+        return;
+    };
+    let researched = &SimWorld::upgrades_of(upgrades, entity.owner).completed_upgrade_slugs;
+    let Some(target) = arch
+        .capabilities
+        .morphs
+        .iter()
+        .filter(|morph| morph.autocast && morph.queue)
+        .find(|morph| {
+            morph
+                .requires_upgrades
+                .iter()
+                .all(|slug| researched.contains(slug))
+        })
+        .and_then(|morph| catalog.get_by_slug(&morph.into))
+    else {
+        return;
+    };
+    if power.is_unpowered(entity.id) {
+        return;
+    }
+    auto_morphs.push((entity.id, target.unit_type_id));
 }
 
 /// Notes `entity` in `raising` when it is a living foundation that raises itself (its archetype

@@ -53,6 +53,7 @@ mod spells;
 mod strike_validation;
 mod targeting;
 mod validation;
+mod warp;
 
 pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CREEP_MASK_SIDE};
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
@@ -1124,6 +1125,7 @@ impl UnitCatalog {
         self.validate_death_spawns()?;
         self.validate_morphs()?;
         self.validate_power()?;
+        self.validate_warp_trains()?;
         self.validate_placed_structures()
     }
 
@@ -1198,6 +1200,20 @@ impl UnitCatalog {
                     return Err(unresolved(
                         &archetype.slug,
                         "researches_upgrades",
+                        "reference does not resolve in the upgrade catalog",
+                    ));
+                }
+            }
+            // A morph's researched requirements (plan `2026-12-02-morphs-larva-warpin-power` WP6).
+            for morph in &archetype.capabilities.morphs {
+                if morph
+                    .requires_upgrades
+                    .iter()
+                    .any(|reference| upgrades.get_by_slug(reference).is_none())
+                {
+                    return Err(unresolved(
+                        &archetype.slug,
+                        "morphs.requires_upgrades",
                         "reference does not resolve in the upgrade catalog",
                     ));
                 }
@@ -2679,6 +2695,7 @@ impl UnitArchetypeDef {
             morphs: authored.morphs,
             power_sources: Vec::new(),
             power_user: None,
+            warp_train: None,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3042,6 +3059,10 @@ struct StructureArchetypeDef {
     /// The structure's need for power (D-12); omitted, it works without.
     #[serde(default)]
     pub(crate) power_user: Option<power::PowerUserDef>,
+    /// The structure's warp ability (plan `2026-12-02-morphs-larva-warpin-power` D-13); omitted,
+    /// it warps nothing in.
+    #[serde(default)]
+    pub(crate) warp_train: Option<warp::WarpTrainDef>,
     /// Whether this structure is featured in the Visual Lab hero showcase.
     #[serde(default)]
     pub showcase_hero: bool,
@@ -3094,6 +3115,11 @@ impl StructureArchetypeDef {
             .as_ref()
             .map(|user| user.resolve(networks, &self.slug))
             .transpose()?;
+        let warp_train = self
+            .warp_train
+            .as_ref()
+            .map(|warp| warp.resolve(networks, unit_ids, &self.slug))
+            .transpose()?;
         Ok(ArchetypeCapabilities {
             overclock: None,
             harvester: None,
@@ -3120,6 +3146,7 @@ impl StructureArchetypeDef {
             morphs: self.morphs.clone(),
             power_sources,
             power_user,
+            warp_train,
         })
     }
 
@@ -3158,6 +3185,7 @@ impl StructureArchetypeDef {
                     .iter()
                     .map(power::PowerUserDef::network_name),
             )
+            .chain(self.warp_train.iter().map(warp::WarpTrainDef::network_name))
     }
 
     /// Converts a structure definition into a unified [`UnitArchetype`], resolving its faction

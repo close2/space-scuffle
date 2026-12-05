@@ -42,8 +42,8 @@ pub const DEFAULT_MORPH_REFUND_PERCENT: u8 = 75;
 #[serde(deny_unknown_fields)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent authored facts about one morph (queue, movement, heal, cancel and \
-              reversal), each read by a different rule"
+    reason = "independent authored facts about one morph (queue, movement, heal, cancel, \
+              reversal and autocast), each read by a different rule"
 )]
 pub struct MorphSpec {
     /// The target archetype's slug.
@@ -85,6 +85,16 @@ pub struct MorphSpec {
     /// must then have a morph into the source that is not itself a reverse.
     #[serde(default)]
     pub back_morph: bool,
+    /// Upgrade slugs the owner must have researched, each, for the morph to be admitted (5.0.14
+    /// `UpgradeToWarpGate`'s button `Requirements UseWarpGate`; plan WP6); empty means none.
+    #[serde(default)]
+    pub requires_upgrades: Vec<String>,
+    /// Whether the source starts this morph by itself (5.0.14 `Flags AutoCast` and `AutoCastOn`:
+    /// `UpgradeToWarpGate`; plan D-11): each tick, a completed, powered, idle source whose queue
+    /// is empty and whose owner meets the morph's requirements morphs, unless a finished
+    /// declared reverse has switched its autocast off. Structure morphs only.
+    #[serde(default)]
+    pub autocast: bool,
 }
 
 /// Serde default of [`MorphSpec::refund_percent`].
@@ -129,6 +139,8 @@ mod tests {
             queue: false,
             cancel_kills: false,
             back_morph: false,
+            requires_upgrades: Vec::new(),
+            autocast: false,
         }
     }
 

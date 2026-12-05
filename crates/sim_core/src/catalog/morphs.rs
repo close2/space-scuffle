@@ -11,7 +11,8 @@
 //! - a target or cocoon equal to the source, or a cocoon equal to the target;
 //! - a duration that is not positive, or a refund above 100 %;
 //! - a structure morph that is not a queue job, changes footprint, passes a cocoon, walks or
-//!   dies on cancel, and a unit morph that is a queue job or ends in a structure;
+//!   dies on cancel, or is a declared reverse that starts by itself, and a unit morph that is a
+//!   queue job, ends in a structure or starts by itself (plan WP6: `autocast` is a structure's);
 //! - a negative increment (a target cheaper than its source in minerals, gas or supply);
 //! - a hangar on either side (its launched members are linked to the morphing entity);
 //! - a declared reverse whose target has no forward morph back;
@@ -266,10 +267,24 @@ impl UnitCatalog {
             if let Some((field, _)) = unit_only.into_iter().find(|(_, set)| *set) {
                 return Err(invalid(slug, field, "a structure's morph cannot carry it"));
             }
+            if spec.autocast && spec.back_morph {
+                return Err(invalid(
+                    slug,
+                    "autocast",
+                    "a declared reverse never starts by itself: it switches the autocast off",
+                ));
+            }
             return Ok(());
         }
         if is_structure(target) {
             return Err(invalid(slug, "into", "a unit morphs into a unit"));
+        }
+        if spec.autocast {
+            return Err(invalid(
+                slug,
+                "autocast",
+                "only a structure's morph starts by itself",
+            ));
         }
         if let Some(via) = &spec.via {
             let cocoon = self.get_by_slug(via).ok_or_else(|| {
@@ -397,7 +412,8 @@ mod tests {
         )
     }
 
-    /// The shipped bundle with every authored morph and morph-only flag removed, so a test
+    /// The shipped bundle with every authored morph, morph-only flag and morph-switched power
+    /// field removed, so a test
     /// authors exactly the morphs it checks (the shipped command-hall morphs of plan WP2 would
     /// otherwise leave a morph-only row unreached when a test replaces its source's list).
     fn without_morphs() -> SimResult<UnitCatalog> {
@@ -406,6 +422,11 @@ mod tests {
         for id in ids {
             let archetype = catalog.get_mut(id)?;
             archetype.capabilities.morphs.clear();
+            // A field switched on by a morph needs a structure morph (plan WP6's Gateway).
+            archetype
+                .capabilities
+                .power_sources
+                .retain(|source| !source.only_while_morphing);
             archetype.morph_only = false;
         }
         Ok(catalog)
@@ -464,6 +485,8 @@ mod tests {
             queue: false,
             cancel_kills: false,
             back_morph: false,
+            requires_upgrades: Vec::new(),
+            autocast: false,
         })
     }
 
@@ -765,6 +788,34 @@ mod tests {
             author(&mut catalog, hall, spec)?;
             assert_eq!(refused(&catalog), field);
         }
+        Ok(())
+    }
+
+    /// Plan WP6: only a structure's morph starts by itself, and never a declared reverse.
+    #[test]
+    fn an_automatic_morph_is_a_structures_forward_morph() -> TestResult {
+        let base = without_morphs()?;
+        let cast = cast(&base)?;
+        let [src, dst, _] = cast.units;
+        let [hall, hall_to] = cast.same_shape;
+        let mut catalog = base.clone();
+        let mut spec = spec_into(&catalog, dst)?;
+        spec.autocast = true;
+        author(&mut catalog, src, spec)?;
+        assert_eq!(refused(&catalog), "morphs.autocast");
+        let mut catalog = base.clone();
+        let mut spec = spec_into(&catalog, hall_to)?;
+        spec.queue = true;
+        spec.autocast = true;
+        spec.back_morph = true;
+        author(&mut catalog, hall, spec)?;
+        assert_eq!(refused(&catalog), "morphs.autocast");
+        let mut catalog = base;
+        let mut spec = spec_into(&catalog, hall_to)?;
+        spec.queue = true;
+        spec.autocast = true;
+        author(&mut catalog, hall, spec)?;
+        catalog.validate_morphs()?;
         Ok(())
     }
 

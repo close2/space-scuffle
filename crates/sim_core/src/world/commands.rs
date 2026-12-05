@@ -23,6 +23,8 @@
 //! - A morphing unit takes only `CancelMorph`, and, while its morph lets it walk, a move, a
 //!   follow or a stop (plan `2026-12-02-morphs-larva-warpin-power` D-5); it is dropped from any
 //!   other command like a housed unit (`GameCommandError::MorphingRecipient` when none is left).
+//! - A unit warping in takes no command (plan `2026-12-02-morphs-larva-warpin-power` D-13): it is
+//!   dropped like a housed unit (`GameCommandError::WarpingRecipient` when none is left).
 
 use crate::economy::{GameCommandError, GameCommandOutcome};
 use crate::movement::{MovementInvariant, MovementOutcome};
@@ -105,12 +107,14 @@ impl SimWorld {
 
     /// Whether `id` is dropped from a command of `order` that names it: a unit inside a
     /// structure (plan `2026-11-24-hidden-harvesters` D-8), a unit whose archetype is not
-    /// `selectable` (plan `2026-11-28-carrier-interceptors` D-8), or a morphing unit the order
-    /// does not reach ([`Self::morph_refuses`]).
+    /// `selectable` (plan `2026-11-28-carrier-interceptors` D-8), a morphing unit the order
+    /// does not reach ([`Self::morph_refuses`]), or a unit warping in, which no order reaches
+    /// (plan `2026-12-02-morphs-larva-warpin-power` D-13).
     fn is_dropped_recipient(&self, id: EntityId, order: &UnitOrder) -> bool {
         self.entities.get(&id).is_some_and(|entity| {
             entity.is_housed()
                 || Self::morph_refuses(entity, order)
+                || entity.is_warping()
                 || self
                     .catalog
                     .get(entity.unit_type_id)
@@ -189,8 +193,14 @@ impl SimWorld {
                     .entities
                     .get(&first)
                     .is_some_and(|entity| Self::morph_refuses(entity, &cmd.order));
+                let warping = self
+                    .entities
+                    .get(&first)
+                    .is_some_and(crate::entity::Entity::is_warping);
                 let error = if self.is_housed_unit(first) {
                     GameCommandError::HousedRecipient(first)
+                } else if warping {
+                    GameCommandError::WarpingRecipient(first)
                 } else if morphing {
                     GameCommandError::MorphingRecipient(first)
                 } else {
@@ -235,6 +245,7 @@ impl SimWorld {
                 | UnitOrder::SetCreepGeneration { .. }
                 | UnitOrder::Morph { .. }
                 | UnitOrder::CancelMorph
+                | UnitOrder::WarpIn { .. }
         ) {
             self.dispatch_game_command(command_index, cmd);
             return;
