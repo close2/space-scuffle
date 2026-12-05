@@ -3722,3 +3722,394 @@ read; XD not played (every rule's arm fired S-H25 on item 3 before it).
   kept a fight alive (battle 41), and the recruits and capped pursuers leave survivors out of scan range at the end of
   their attack-moves (battles 31, 33, 39a). B-292 stays open.
 
+
+## 19. Amendment 15 (planning agent, 2026-12-05) — Q0180 (a): the Three Failures Traced; Rule `D-H7s`, the Forward Half-Plane for Unengaged Attack-Movers, and Battle 31's Attack-Move Point (`WP30`–`WP33`)
+
+- **Author:** a planning agent for the orchestrator, under open question Q0180's default (a) ("trace why the fixed
+  versions stall, then propose one new rule; nothing ships until it passes every bar"). Charter §6, full plan: the
+  change moves battle outcomes, goldens and the showcase storyboard. **Branch:** a package branch from `main`
+  (`db0403fe` or later); Horizon is `main`'s movement, `Solver` stays selectable and its movement byte-identical
+  (S-H7 as amended).
+- **Inputs:** §18 (Amendment 14), its as-built record §18.10 and evidence §10.18; the three reverted commits, still in
+  git: `a2180baf` (`D-H7r`), `ec22252e` (`D-H7p`), `c818f9b3` (`D-H7q`).
+- **Evidence** (scratch, never committed): `~/scratch/hz-a15/`: `logs/PREREG.md` (the feasibility probe of §19.6,
+  written before any candidate was built), `scripts/` (`build.sh`, `matrix.sh`, `harness.sh`, `endstate.py` (the end
+  state of a trace: survivors, positions, distance to the nearest enemy, minimum opposing distance after the last
+  death), `idlenear.py` (targetless units within a given centre distance of an enemy, with the longest contiguous run),
+  `unitsum.py` (per-unit activity, walk and nearest-enemy distance)), `tr/`, `tr2/` (battle traces), `out/<arm>-<F|F31>/`
+  (matrices), `out/<arm>-show/` (showcase probes), `out/<arm>-harness/`, `F31.ron` (§19.5's fixture), `Q.patch`,
+  `Rp.patch`. Earlier scratch: `~/scratch/hz-detour/` (§10.18's arms and traces). Every trace is on development seeds
+  (the 24 matrix seeds, the showcase's own seed, harness development 1–1,000). No held-out set was played, traced,
+  replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's showcase and
+  crowd seeds).
+- **Not reopened.** §16.1's binding constraints, the owner's movement rules (2026-11-24, 2026-11-29), the forbidden
+  sets, B-275's reservation of HZ-C2 (§17.9), §18.3's reading of the 5.0.14 data (D1–D10).
+
+### 19.1 Trace 1: the call-for-help time-outs (`D-H7r`, arm M+R)
+
+**The battles.** Battle 31 (`31_15_marauders_vs_15_stalkers`, 1,000 ticks): blue's 15 marauder analogues spawn round
+(21.2, 46.4) with `AttackMove(45, 48)`; red's 15 stalker analogues round (46.3, 46.6) with `AttackMove(20, 48)`. Each
+side's attack-move point is the other side's spawn, so it lies **behind** the enemy army. Both scan 6.5 edge to edge
+(centre to centre about 7.7) with weapon range 6. Battle 33 (`33_24_marines_vs_12_zealots`, 500 ticks) has the same
+shape (points (45, 48) and (20, 48)).
+
+**End states** (`a2180baf`'s tools, re-traced; `endstate.py`, `idlenear.py` at the scan's centre distance):
+
+| Battle, seed | End | Survivors at the end | Last death | Nearest opposing pair after it | Longest targetless run within scan |
+|---|---:|---|---:|---:|---:|
+| 31 s4 | 1,000 | blue #8 idle at (45.0, 48.0); red #19, #23, #24 idle round (20.9, 47.4) | 579 | 13.8 | 2 ticks |
+| 31 s5 | 1,000 | blue 5 idle round (44.9, 48.1); red 2 idle round (20.5, 47.6) | 492 | 13.1 | 2 |
+| 31 s10 | 1,000 | blue 4 idle round (43.4, 47.9); red 3 idle round (20.9, 48.6) | 451 | 10.8 | 1 |
+| 31 s14 | 1,000 | blue 3 idle round (44.1, 48.4); red 4 idle round (21.5, 47.7) | 427 | 9.6 | 1 |
+| 31 s17 | 1,000 | blue 2 idle round (44.6, 48.2); red 2 idle round (20.6, 47.8) | 608 | 12.3 | 1 |
+| 31 s20 | 1,000 | blue 5 idle round (43.5, 48.3); red 2 idle round (20.5, 47.7) | 532 | 12.1 | 1 |
+| 33 s7 | 500 (its clock) | blue #12, #16 and red #29 **engaged**, 0.9 apart | 474 | 0.9 | 1 |
+
+**Mechanism (battle 31).** The call for help gives the rear rank a target at first contact (mean first-target tick,
+blue, seed 4: 58 under M+R against 135 under M; under M six blue rear units stand `idle` behind their line at ticks
+100–150, 8–10 from the nearest enemy, exactly B-292's picture). The fight then runs as several sub-fights along a front
+about 20 long (y 37 to 56). When one sub-fight ends, its survivors resume their attack-move, as they must, and their
+point lies behind the enemy, away from the sub-fights still running. Seed 5: at tick 352 red #22 and #23 kill blue #12
+at (29.4, 40.1); the struck allies still fighting (#18, #20) are 5.9 and 7.2 away (beyond the call radius 5) and the
+nearest blue is 10.4 away (beyond scan); the two walk on to (20, 48). Seed 4: blue #8 kills red #25 at tick 371 and
+walks to (45, 48) by tick 519; the three red survivors finish their own fight and walk to (20, 48) by about tick 729.
+After the last death no opposing pair is ever within scan (9.6 to 13.8 apart), and every survivor stands idle **at its
+own attack-move point**, 20–25 from the enemy. No unit stalls: the longest run of a targetless unit within scan of an
+enemy is 2 ticks (a target dying and the next being taken).
+
+**Classification.** All six battle-31 time-outs are **(i), a test-battle set-up artefact**: in StarCraft II a unit on
+attack-move whose acquired target dies continues to its point (acquisition is a sub-task of the "attack up to a point"
+order, sc2mapster "Data/Validators/Unit Scan", mirror lines 11–21, §18.3 D9; this project's `engage` already models it,
+plan `2026-11-26-follow-order` D-6), and units at their point beyond each other's scan do not meet. Two armies
+attack-moved to each other's spawn end this way whenever the fight fragments. **Proof by the data fix** (§19.5, F31:
+both sides of battle 31 attack-move to the midpoint (33, 46)): under the same call-for-help rule all six time-outs
+resolve (battle 31: blue 11, red 13, ends 393–671; `out/Rp-F31`). Battle 33 seed 7 is **(i), its clock**: the fight
+is in progress at tick 500 (units engaged 0.9 apart, last death 474, M ends the seed at 453); its expectation (blue 0
+to 16, red 0 to 6) holds.
+
+**Defect (ii) found on the way: the dead `current_target` of attack-movers.** `MotionProposal::end_attack`
+(`locomotion.rs`) pops an attack whose target is gone or unavailable but never clears `current_target`, so an
+attack-mover resumes its walk naming a dead unit (showcase #9 from tick 341, target #17 dead at 336). Every movement
+reader filters it by `is_alive` (`engaged_target`'s callers, the fire-on-the-move check in `combat_resolution.rs`), so
+on `main` it moves nothing; but `D-H7r`'s predicate "no `current_target`" excluded these attack-movers from the call
+for help. The predicate is redundant: an `Engagement::Seek` front order already means no attack is in progress. A probe
+predicate without the clause (R′, §19.6) behaves as M+R on the matrix's time-outs: six in battle 31 (seeds 4, 5, 14,
+15, 19, 22; every one the same set-up end, opposing survivors 9.4–13.9 apart after the last death, longest targetless
+run within scan 2 ticks; all gone on F31) and 33 s7. It is not a cause of any time-out. The stale field itself is a latent bookkeeping defect: an
+attack-mover whose ended target is alive but unavailable (cloaked, loaded) counts as anchored in combat while it stands
+(`is_anchored_in_combat` reads `engaged_target`). It is registered for `WP33` (B-295 below), not fixed here.
+
+**After a recruited attack ends**, StarCraft II resumes the attack-move (above); a recruit that was idle goes idle where
+it stands. `D-H7r`'s `engage_remembering` did both; that part of `D-H7r` was right.
+
+### 19.2 Trace 2: battle 41 under `D-H7p`
+
+**The battle.** Battle 41: a plateau at level 1 for x ≥ 47, no ramp; red's Void Ray analogue (radius 1.0) holds at
+(50.04, 43.99); blue's six Hydralisk analogues (radius 0.625, range 5, scan 5.5) in two columns attack-move to (46, 45),
+the cliff's foot. The front three (#2, #4, #6) stop at x ≈ 43.4–43.9, 6.59 from the Void Ray: inside their reach
+(5 + 0.625 + 1.0 = 6.625) by 0.03, at the very edge. The rear three (#1, #3, #5) stand about 7.8 away: beyond reach,
+and beyond scan (7.8 − 1.625 = 6.2 > 5.5), so they have no target and stay unengaged attack-movers.
+
+**Geometry** (seed 4, M+P, ticks 45–175; `tr/b41s4-P/`, §10.18). Each rear unit stands directly behind one front
+partner. A body shadow's half-angle is asin((r_a + r_b + 0.005) / d), and 90° when d ≤ r_a + r_b + 0.005 = 1.255:
+
+| Rear unit | Front partner | Distance *d* | Partner's shadow half-angle |
+|---|---|---:|---:|
+| #1 (42.21, 44.09) | #2 (43.45, 44.03) | 1.24 | 90° (touching) |
+| #3 (41.95, 45.31) | #4 (43.33, 45.28) | 1.38 | 65.4° |
+| #5 (42.63, 46.35) | #6 (43.90, 46.38) | 1.27 | 81.2° |
+
+So **one** ally standing within 1.255 / sin 60° = 1.449 of the walker shuts the whole ±60° cone on its own; the cap
+can never start the sideways step that rounding a line begins with, and `D-H7p`'s fallback (zero step when touching an
+allied front ahead) holds the unit. The blocking line is not wider than any 60° bearing allows; a single neighbour is.
+§18.4's premise that the line is **transient** is also false here: the front fires from the edge of its reach at a
+target it kills slowly (the Void Ray is revealed only for 54 ticks after each strike), so the line does not open until
+a front unit dies (#2 at about tick 170). Under M the rear walk round the line's north end (#3 to (45.3, 48.6), 6.6
+from the Void Ray, in reach), engage, and all six survive (end tick 129).
+
+**StarCraft II.** Pathing plans on terrain only; a unit blocked by an ally that attacks (which it may not push, the
+owner's rule of 2026-11-29 and §18.4) slides round it by local avoidance: the tangent of a touching body, 90° off the
+goal, then forward. The cap forbade exactly that tangent.
+
+**Classification.** (ii), a defect of the 60° limit: it is narrower than one body's shadow. Not a set-up artefact.
+
+### 19.3 Trace 3: `D-H7q`'s time-outs and the `arc` family
+
+| Battle, seed (M+C) | End | Trace | Class |
+|---|---|---|---|
+| 33 s18, s22 | 500 (clock) | engaged 1.0 apart at the clock, last deaths 497, 479; M+P ends them at 470, 449 | slower fights: rear zealot analogues, capped pursuers, wrap later onto open marines |
+| 36a s21 | 600 (clock) | the zealots all die; the templar and one marine are left, the marine shooting the templar from 5.7 | outcome flip (claim: zealot win), from the same slower wrap |
+| 39a s13, s16, s17 | 600 | seed 16: roach analogue #7 `blocked` with a target for 204 ticks until it dies; #4, #6, #8 targetless and idle 185–205 ticks behind it (M+P: #4, #6 idle 126–132, then flanking); every roach dies and only the air caster and two tanks are left, 8.9 apart | (ii): units not engaging reachable targets (S-H25) |
+| harness `arc` | — | stuck-with-room 10,114 → 332,745 | (ii): explicit attackers of a pillar cannot wrap round the ring their own front forms |
+
+The mechanism is §19.2's, in the pursuit: a pursuer behind an ally standing within 1.449 has no bearing within 60°, so
+it waits; a melee swarm or a ring of attackers needs exactly those turns to wrap. **A wider pursuit cap does not cure
+it.** The probe Q of §19.6 (the attribution with the half-plane limit of §19.4 for both attack-movers and pursuers)
+loses battle 26's seed of record (100 zergling analogues against six colossi: M 33 lings left at tick 298, Q 0 left,
+colossi win at 458) and adds a miss in battle 32 seed 13. So a pursuer's steering is **not capped** by this amendment.
+The pursuit's own detours (frontier slot choice, below) are a different mechanism.
+
+### 19.4 The rule
+
+**Candidates weighed** (from the traces and StarCraft II, not from failing seeds):
+
+1. *A cap tied to progress toward the waypoint, rather than a fixed angle.* A step at angle θ off the bearing to the
+   goal gains cos θ: no step with θ ≤ 90° moves the walker away from its goal, every step beyond 90° does. That is the
+   property B-292 violates (the backing at 103°–180°, §18.1) and that 60° over-constrains (§19.2: a touching body
+   needs the 90° tangent). **Taken**, with the limit derived below.
+2. *Letting a blocked rear unit path round the line's end via the route.* StarCraft II does not plan round units (its
+   pathfinder sees terrain and structures); the slide round an ally is local avoidance. A route round a cluster of
+   allies would be a new planner input refreshed as the line moves, a larger change than the defect, and §18.1's
+   backing is a steering choice, not a route. **Not taken.**
+3. *Fixing the stale `current_target`.* A bookkeeping defect with no movement effect on `main` (§19.1); it does not cure
+   B-292. **Registered** (B-295), not in this rule.
+4. *Resuming correctly after the recruited fight.* `D-H7r` already resumed as StarCraft II does (§19.1). Nothing to fix.
+   The call for help itself is **deferred**, for the reason in §19.7.
+
+#### Rule `D-H7s` (required): the forward half-plane for an unengaged attack-mover blocked by allies
+
+In `horizon_step`, for a walker with `attack_walk.is_active()` and no assist goal (an unengaged `AttackMove`, or a Scan
+Move, `Follow` of kind `AcquireMove`; the scope of `D-H7p`: any route length, any wall distance) and at least one
+allied shadow in the scan (a body classed `record_allied`), the turn limit is
+
+    HORIZON_HALF_PLANE_TURN = HORIZON_BODY_MAX_HALF + HORIZON_CLEARANCE_MARGIN = 16_384 + 522 = 16_906 (≈ 92.87°)
+
+unless the hard shadows alone (wall segments and every body shadow classed `record_hard`) leave no bearing within
+`HORIZON_HALF_PLANE_TURN` of the desired bearing; then it is `HORIZON_MAX_TURN`. Pursuits, moves and every other walk
+are unchanged.
+
+- **Why this limit, and why it is not tuned.** A single body's shadow is at most ±90° (`HORIZON_BODY_MAX_HALF`: a
+  touching body), and `closest_angle_with_margin` keeps `HORIZON_CLEARANCE_MARGIN` from every shadow edge. So
+  `HORIZON_BODY_MAX_HALF + HORIZON_CLEARANCE_MARGIN` is the smallest limit under which **any one** ally, however
+  close, leaves its tangent free (battle 41's #1 at 1.24), and the largest under which no step loses more than
+  sin(2.87°) ≈ 5 % of its length to the goal. Only a pocket of several allies can close the half-plane; then the walker
+  is boxed by allies and waits (the fallback below), which is what StarCraft II's units do behind a solid rank. Both
+  addends are existing constants; nothing is fitted.
+- **What it forbids.** §18.1's backing (turns 103°–180°) and every step that walks a targetless attack-mover away from
+  its goal round allies. What it allows: the slide along a line to its end while the slide is no more than a tangent
+  off the goal, and the wall-rounding wide turn when terrain, enemies or ground-holders alone close the half-plane.
+- **Fallback unchanged** (`WP9`): with no admissible bearing, a zero step when touching an allied front ahead or when a
+  heading is active, else the boxed throttle along the desired direction. A waiting walker is queued, not stalled (D-4;
+  §18.5 test 8).
+- **Constants.** `HORIZON_HALF_PLANE_TURN` is added in `tuning.rs` as that sum, with a doc naming the derivation and
+  `D-H7s`. `HORIZON_FIRING_LINE_MAX_TURN` (~60°) loses its only use (the `LineCap` limit) and is removed; its doc's
+  claim ("wide enough to step round the line's end") is what §19.2 falsifies. `HORIZON_MAX_TURN`'s doc gains the
+  attribution sentence. `HORIZON_FIRING_LINE_WAIT_SHELL` stays.
+- **Mechanics** are `ec22252e`'s (`ShadowAttribution { allied, hard }`, the hard subset kept in `HorizonScratch` in
+  scope only, one more `subtract_intervals` when both kinds are present, `attack_walk_mode` deriving `LineCap` from
+  "unengaged attack-move without an assist goal"); the implementer may cherry-pick it and replace the limit. Integer
+  only, no allocation, `Solver` untouched.
+
+### 19.5 The data fix: battle 31's attack-move point (F31)
+
+Battle 31's two orders become `AttackMove(33, 46)` for both sides (the midpoint of the spawns), with a comment citing
+this section. Justification, from §19.1 only: the time-outs of both `D-H7r` and `D-H7s` (§19.6) are survivors standing
+at attack-move points behind the enemy, out of each other's scan, after the fight fragments, which StarCraft II shows
+too; with a shared point the survivors of every sub-fight converge and meet, so a time-out in this battle again means a
+defect, and `WP9`'s guard (`battle_31_resolves_decisively_across_all_24_development_seeds`) keeps its force. The claim
+("equal supply is close; formation swings the winner") does not depend on the points. On M, F31 moves battle 31 from
+16 blue / 8 red wins to 13 / 11 (ends 411–793), every run decisive; the expectation (blue 0–15, red 0–15) is unchanged;
+the comment's restated counts are updated in `WP31` from the measured figures. No other battle changes: battle 33's
+seed 7 is a clock end (§19.1) and its expectation holds; battles with the same orders but no fragmentation are not
+touched.
+
+### 19.6 Feasibility probe (information; pre-registered in `logs/PREREG.md`; one run per arm, nothing iterated)
+
+Tools of `db0403fe` (M) and of scratch trees on it: **P** = `D-H7s` (`ec22252e` with `HORIZON_HALF_PLANE_TURN`);
+**Q** = P plus `c818f9b3`'s pursuit scope with the same limit; **R′** = `a2180baf` with the predicate "front order
+`Engagement::Seek`" (the `current_target` clause dropped); R′P, R′Q the combinations. F = the shipped matrix, F31 =
+§19.5's.
+
+| Arm | Showcase (§18.6 item 1) | Lane fight | Matrix F: misses / stall time-outs / other both-alive ends | Matrix F31 |
+|---|---|---|---|---|
+| M | no run; over the bar #4 1.00, #11 1.19, #23 1.00 | 296–601, P0 wins (5 left) | 4 (16b ×2, 40 ×2) / 0 / 33 s1 (clock) | 4 / 0 / 33 s1 |
+| P | **no run, no unit over the bar** | 296–761, **P1 wins (1 left)** | 6 (+39b s20, 40 s18) / 0 / 31 s3, s9, s13 (set-up, §19.1 shape; longest targetless run within scan 3 ticks) | 6 (the same) / 0 / 33 s1 only: battle 31 decisive on all 24 seeds |
+| Q | no run; #8 1.45, #9 0.79, #10 1.16 | 296–645 | 6 (+26 **of record**, 32 s13) / — / 31 s3, 33 ×3 | 6 |
+| R′ | no run; #5 1.30, #11 1.32, #26 1.91 | 296–576, P0 wins | 6 (+39b s12, 40 s18) / 0 / 31 ×6 (set-up), 33 s7 (clock) | 6 / 0 / 33 s7 only |
+| R′P | = R′ (every rear unit is a recruit, so the attack-walk limit never binds) | = R′ | — | 6 / 0 / 33 s7 only |
+| R′Q | — | 296–602 | 9 | 9 |
+
+Battle 41 under P: all six survive on seeds 4, 7, 16 and 20 (ends 138–149; M 128–129; `D-H7p` 189 with #2 killed).
+#1 waits 40 ticks behind #2, #5 walks round and never reaches reach (as M's #1 does). The new 39b/40 misses (P and
+R′) are one more tank killed (red 1 left against the range 2–3), the roaches engaging throughout (no targetless run in
+scan, `tr2/`): close shifts in the roaches' favour, the claim's winner unchanged. Harness development 1–1,000, P
+against M: 12 families byte-identical; `enemy-press` moves 45 scenes, every row inside M's interval (deadlocked 32,842
+→ 32,828, give-ups 3,105 → 3,090, M1 3,956 → 4,004 [2,951, 5,137]), `fo_move_max` equal; `mirror` winners 30/37/933 →
+32/35/933. Not worse anywhere (permutation and XD not run). Clashes 1–4 and 7: `razor_mantis` byte-identical;
+`pulse_bot` survivors at tick 302 (blue + red) 337/336/337/336/340 → 333/329/328/329/337, blocked unit-ticks about
+halved (blue 588 → 222 on the seed of record).
+
+**Reading.** P meets §18.6 item 1 and resolves battle 41; its battle-31 time-outs are the set-up artefact F31 removes.
+Its cost is the showcase: P0's rear pulse bots #8 and #10, with no target, wait at the edge of scan (centre distance
+6.31–6.33, scan reaches 6.25) for 156 and 157 targetless ticks (M: 75 and 18), first acquiring at ticks 452–453, and
+the close lane fight (one survivor) flips to P1. That is StarCraft II's behaviour **without** a call for help, and why
+the call for help belongs with it eventually (§19.7). Q's pursuit cap fails as `D-H7q` did (§19.3).
+
+### 19.7 Deferred: the call for help (`D-H7r′`) and the pursuit's slot detour (B-294)
+
+The traces support Q0180's option (b)'s premise: every time-out of the call for help is the battle set-up (battle 31,
+removed by F31) or a clock end (33 s7), and no unit stalls under it. It is still **not** in this package, because with
+it every rear unit becomes a pursuer, `D-H7s` no longer applies to them, and the pursuit's own steering then produces
+the visible detour: on R′ (and R′P, identical), P0 #11, recruited at tick 297 and out of reach behind its line
+(targets #18, then #21, 6.0–7.6 away against a reach of 5.75), zig-zags in place in ticks 344–384 and then walks west
+along the line at about 75° off its target (ticks 392–416; walked 10.99 for 5.65 net in ticks 340–450); P1 rhino #26
+swings east and west three times (x 26.6 ↔ 28.6, ticks 342–420) while its target switches between #13 and #12 (walked
+8.32 for 0.84 net). With the pursuit capped as well (R′Q) #11 is sent by the frontier to a ring slot past the line's west
+end and walks 4.9 west (ticks 340–410) inside the cap, since the cap bounds the turn off the slot, not off the target.
+That is a pursuit defect: slot choice and target switching among near-equal out-of-reach targets, of the family of
+B-293's goal alternation, and capping the pursuit's turn cannot cure it (§19.3). It is registered as **B-294** in
+`WP33`, with these figures. `D-H7r′` (the scanning set, the `Seek`-only predicate, `engage_remembering`, F31 already
+landed) returns in the amendment that fixes B-294, measured on §18.6 as `D-H7r` was.
+
+### 19.8 Tests (red first where marked)
+
+`crates/sim_core/src/movement/horizon.rs` test module (scenes built directly):
+1. `a_rear_attack_mover_beside_a_wall_does_not_back_off_from_its_firing_line` (§18.5 test 4; **red** on M): the step
+   turns at most `HORIZON_HALF_PLANE_TURN` off the desired bearing, or is zero.
+2. `a_rear_attack_mover_on_a_multi_leg_route_is_capped` (§18.5 test 5; **red** on M): `attack_walk_mode` gives
+   `LineCap` for an unengaged attack-move without an assist goal on a route of three legs.
+3. `a_rear_attack_mover_touching_its_front_partner_slides_round_it` (**red** under the 60° limit, that is `LineCap` on
+   M or `ec22252e`; green after): a walker at distance 1.24 (radius sum 1.25) behind one allied attacker on its
+   bearing, nothing else, under `AttackWalkMode::LineCap`; the step is non-zero and turns more than 60° and at most
+   `HORIZON_HALF_PLANE_TURN` (the tangent with the margin). The scene is battle 41's #1 in isolation (§19.2), not
+   loaded from the battle.
+4. `a_pocket_of_allies_closing_the_half_plane_makes_the_walker_wait` (green after): three allied attackers ahead and
+   one on each side close every bearing within the limit; the step is zero (touching front ahead) and the order kept.
+5. `a_wall_that_closes_the_half_plane_keeps_the_wide_turn` (§18.5 test 6 with the new limit; green before and after):
+   the step may turn beyond `HORIZON_HALF_PLANE_TURN`; the ~180° corridor dead end is still rejected.
+6. §18.5 tests 7 (Hold Position line keeps the wide wrap) and 8 (a capped walker waiting behind an engaged ally is
+   queued, not stalled, 200 ticks), unchanged.
+7. `a_pursuer_is_not_capped` (green before and after): the same scene as test 1 with a chase (`ignored` set, attack
+   walk `None`); the pursuit's turn is not limited by `D-H7s`.
+
+`crates/sim_core/tests/horizon_battle_checks_tests.rs`: `WP9`'s battle 31 guard unchanged in code, on the F31
+fixture; the S03/S09 assist tests unchanged. `sim_fixtures`'s matchup tests read the fixture as shipped. No test
+asserts a figure of the showcase or of any harness seed.
+
+### 19.9 Arms and acceptance (registered now, before any build; development seeds and XD only)
+
+**Arms.** **M**: `main` at the branch base with F31 landed (`WP31`), so every arm is measured on one fixture. **M+S**:
+`D-H7s`. For information: **M(F)** (the base before F31), **H** (`5816e99d`), **S** (`Solver` at the base). "Not worse"
+is §16.8's. **Stall classifier** (registered here; scripts `endstate.py`, `idlenear.py`): a run that ends with both
+sides alive is a **clock end** when a weapon was released in its last 25 ticks; a **set-up end** when every survivor
+stands idle at its own order's end point and no opposing pair came within either side's scan range after the last
+death; otherwise a **stall**. Independently of how it ends, a run **shows a stall** when an armed mobile unit spends a
+contiguous 25 ticks (1 s) targetless within its own scan of a visible enemy, or 100 ticks with a target out of reach and
+no displacement. (25 ticks is far above the 1–3-tick acquisition gaps every trace of §19.1 shows and far below the
+135–205-tick waits of §19.2–§19.3.)
+
+1. **Showcase detour** (§18.6 item 1 unchanged): on M+S, `analyze.py` (8 ticks, 1.0 away) finds no run for any armed
+   unit, and every armed unit's away-projection sum under attack-move without a target is at most its body diameter.
+   Reported: §18.1's figures, first-target ticks, targetless ticks at the edge of scan for every rear unit, and the
+   lane fight's end and winner.
+2. **Harness**, development 1–1,000, all 13 families and the mirror, `--permute 7`; **XD** 7,000,001–7,010,000, all 13
+   families: give-ups, deadlocks, stuck-with-room, completions, known answers, in slot, `fo_move_max` not worse than
+   M; T1 M1/M1-hi inside M's interval; H-3 0 of 14,000. Every moved scene listed with its family.
+3. **Matrix** (1,464 runs, the 24 development seeds, F31) and **clashes 1–4 and 7**: no run of M+S shows a stall; no
+   stall end where M resolves; set-up and clock ends listed with their traces; expectation misses not above M's count,
+   **except** a miss whose trace shows no stall and the claim's winner unchanged (one more or one fewer survivor, such
+   as §19.6's 39b and 40 tanks), which is restated in `matchup_matrix.ron` with its trace (charter §8, owner rule
+   2026-11-24); every moved battle attributed to `D-H7s` by a trace naming the unengaged attack-movers it limited.
+   **Battle 41**: all six survive on every development seed. `Solver` byte-identical (CS = S).
+4. **Battle 31** on F31: 0 time-outs on the 24 seeds, `WP9`'s guard green; instrumented seed 2: no targetless
+   attack-mover's step turns beyond `HORIZON_HALF_PLANE_TURN` off its waypoint while only allies close its half-plane.
+5. **Speed:** C-0 callgrind, every row ≥ 54 projected ticks/s (owner ruling 2026-12-01); release bench ≥ 25 ticks/s.
+6. **Goldens and pins** re-recorded once, after the rule is kept, proved on the four builds; each first differing
+   checkpoint traced to `D-H7s`; every pinned expectation that moves restated with its trace.
+7. **Showcase storyboard:** `showcase take --take battle` completes on radv (GPU lock per command). The probe (§19.6)
+   predicts that P1 wins the lane fight; the take is then re-timed under a short note as B-285 did (scene frame counts
+   and follow targets only; `march` follows the side the capture file's comment names), each scene still shows what its
+   caption says, or a caption that no longer holds is reported to the orchestrator (S-H31), not rewritten.
+8. Clippy, C3, C8, C10–C14 green.
+
+**Forbidden:** as §18.6 (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's showcase
+and crowd seeds). HZ-C2 stays reserved for B-275. No held-out set is registered.
+
+### 19.10 Stop rules (fixed in advance)
+
+- **S-H29.** If `WP30` finds that test 3's premise is false (under the 60° limit the touching walker of test 3 does
+  step, or §19.2's waits do not reproduce on `ec22252e`), or §18.5 test 8 fails on M, the implementer stops and
+  reports; no other limit is tried.
+- **S-H30.** If M+S shows a stall in any matrix run or clash, worsens a §19.9 item 2 family, or breaks item 4, `D-H7s`
+  is reverted and B-292 stays open. No constant is added or tuned (in particular, 60° does not return and the limit is
+  not widened past the half-plane), no variant fitted to a scene; a variant needs a new traced mechanism in an
+  orchestrator amendment.
+- **S-H31.** If the storyboard's lane-fight scenes no longer show what their captions say after a re-time, or the
+  owner's B-292 report is judged not cured on the take, the take and figures go to the orchestrator (an owner
+  question); nothing is tuned to restore the earlier winner (charter §8: a close fight's winner yields to movement).
+- **S-H32.** A rule taking a C-0 row below 54 with no bit-identical speed-up restoring it is withheld.
+- S-H7 (as amended) and S-H16 apply unchanged. F31 (`WP31`) stays even if `D-H7s` is reverted: it is justified by
+  §19.1 alone, and `D-H7r′` will need it.
+
+### 19.11 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP30` | Scratch baselines at the branch base (from `~/scratch/hz-a15/` and `~/scratch/hz-detour/`, never committed): the stall classifier as one script; M(F) and M on F31 for §19.9 items 1–4; tests 1–7 written, the red ones red (test 3 on `ec22252e`), S-H29 | S | this amendment on `main` | baselines in evidence; S-H29 not fired |
+| `WP31` | F31 (§19.5): battle 31's two orders and its comment, with M's measured counts on the 24 seeds; data only, its own commit before the rule | S | `WP30` | `WP9`'s guard green on M with F31 |
+| `WP32` | `D-H7s` (§19.4): `HORIZON_HALF_PLANE_TURN`, the attribution in `horizon_step`, `LineCap` from `attack_walk_mode`, `HORIZON_FIRING_LINE_MAX_TURN` removed, constant docs; tests 1–7; arm M+S on §19.9 items 1–5; keep or revert (S-H30, S-H32) | M | `WP31` | per-arm table recorded; commit kept or reverted |
+| `WP33` | Goldens and pins once (item 6); storyboard take and re-time (item 7, S-H31); `DESIGN.md`: B-292 fixed (or open with figures), **B-294** registered (the pursuit's slot detour and out-of-reach target switching, §19.7's figures), **B-295** registered (`end_attack` leaves `current_target` naming the ended target, §19.1), B-13 restated (who answers: the scanning set built twice and deferred, its time-outs set-up artefacts, §19.1); evidence §10.19; a verifier's package gate green | S | `WP32` | records on the branch, package gate green |
+
+Evidence §10.19 records: trees and commits; that no held-out set was played, traced, replayed or read; §19.1–§19.3's
+traces and §19.6's probe as information; M, M+S, H and S on items 1–4; the classifier's verdict on every both-alive end
+and every flagged run; each restated expectation with its trace; C-0, bench and the goldens' first differing
+checkpoints; the storyboard's scene ticks.
+
+**Q0180.** This amendment follows the default (a). Its traces also bear on (b): the call for help's time-outs are the
+battle set-up, as (b) supposed, and F31 is the data fix (b) asked for; but (b) cannot ship before B-294, because the
+recruits it creates walk the pursuit's detour (§19.7). Shipping `D-H7s` alone trades walking away for waiting, and on
+the probe the showcase's close lane fight flips to P1; whether that is acceptable for the video, or whether the owner
+prefers to hold B-292 until the call for help and B-294 land together, is a decision for the owner (S-H31).
+
+### 19.12 As built (Amendment 15)
+
+Implementation agent, 2026-12-05; evidence §10.19. Development seeds only (the 24 matrix seeds, clashes 1–4 and 7, the
+showcase's own seed, harness development 1–1,000); no held-out set played, traced, replayed or read. XD was not played:
+S-H30 fired on §19.9 item 3 first.
+
+- **`WP30`.** S-H29 not fired. Tests 1–7 written: on M, test 1 and test 3 are red and test 2 does not compile (by
+  construction, as in §18.10); tests 4–7 and §18.5's tests 7 and 8 are green. Under the 60° limit (`ec22252e`'s
+  mechanics on the base) test 3 is red (zero step) and every other test green. §19.2's waits reproduce on that build
+  (battle 41 seed 4: rear analogues #1, #3, #5 idle 139–152 ticks, #2 killed, end tick 189). The stall classifier is
+  one scratch example, `stall_probe.rs`, with `stallsum.py`. Baselines M(F) and M recorded: M has no flagged run and
+  one both-alive end outside the battles that end on their clock by design (33 seed 1, a clock end); M(F) flags battle
+  31 seeds 17, 19 and 22 (units with a target out of reach standing 106–114 ticks), gone on F31.
+- **`WP31` (F31), `bbfbeae3`, kept.** Battle 31's orders `AttackMove(33, 46)`; on M the marauders win 13 and the
+  stalkers 11 (`Solver` 21 / 3), every run decisive, ends 411–793; `WP9`'s guard green.
+- **`WP32` (`D-H7s`), built `a4295b7d`, reverted `54f511b4` (S-H30).** As written, with `ec22252e`'s mechanics and
+  `HORIZON_HALF_PLANE_TURN`; `HORIZON_FIRING_LINE_MAX_TURN` removed. Arm M+S met §19.9 item 1 (no run, no unit over
+  its diameter; the lane fight ends at tick 761 and flips to P1, one survivor, #23), item 4 (battle 31: 0 time-outs;
+  seed 2 instrumented: no `LineCap` step beyond 92.87°) and battle 41's bar (all six survive on all 24 seeds). It
+  failed item 3: the registered classifier flags battle 41 on seeds 4, 7, 16 and 20, where front analogue #4, boxed
+  between its engaged partners #2 and #6, stands 0.19 beyond its reach of the Void Ray analogue for 101–112 ticks. #4
+  is a pursuer, outside `D-H7s`; on M it stands the same way for 90–93 ticks, below the bar, because the fight ends
+  sooner; under `D-H7s` the rear analogues wait behind the line and the fight lasts 10–20 ticks longer. The rule binds
+  the classifier's verdict, not the attribution, so S-H30 fires: `D-H7s` is reverted with its tests, no limit is tuned
+  or widened, and B-292 stays open. #4's standing is registered as **B-296**. Other figures, for the record:
+  expectation misses 6 against M's 4 (39b seed 20 and 40 seed 18, one tank fewer, no flag); battle 31's winner moves
+  on 7 seeds, every run decisive and unflagged; `pulse_bot` clashes move, `razor_mantis` byte-identical, no flag.
+  Harness development 1–1,000: 12 families byte-identical, `enemy-press` moves 45 scenes inside M's intervals,
+  `mirror` winners 30/37/933 → 32/35/933; not worse. The M+S tools under `Solver` reproduce S's matrix and both clash
+  files byte for byte (CS = S).
+- **`WP33`.** Goldens unchanged (`golden_replay_tests` pass on the branch); the matrix-reading tests
+  (`horizon_battle_checks_tests`, `sc2_who_wins_matchup_matrix_tests`, `horizon_guard_tests`, `contact_solver_tests`,
+  `footprint_flag_tests`, `sim_fixtures`) pass on F31; nothing re-recorded. `showcase take --take battle` completed on
+  radv at the branch head (1,230 frames); the scene ticks equal §10.18's and the lane fight is the viewer's, so no
+  re-time (contact sheet in §10.19). `DESIGN.md`: B-292 open with Amendment 15's figures, B-13 restated (who answers:
+  the scanning set built twice and deferred, its time-outs set-up artefacts), **B-294** (the pursuit's slot detour and
+  out-of-reach target switching, §19.7), **B-295** (`end_attack` leaves `current_target` naming the ended target,
+  §19.1) and **B-296** registered.
+- **Recorded deviations from the plan's text.** Test 1's scene adds a fourth ally 0.8 beside the walker on the open
+  side: with §18.5's three-ally line alone the uncapped step turns about 86°, inside the half-plane, so the test would
+  not be red on M. Test 3 uses battle 41's #1 and #2 at their seed-4 positions; the partner stands 16° off the
+  walker's bearing. A single touching ally centred exactly on the bearing needs 16,907, one binary-angle unit beyond
+  `HORIZON_HALF_PLANE_TURN` (the free arc starts one unit past the shadow's edge), so §19.4's "any one ally, however
+  close" holds for every offset but zero; the reverted constant's doc said so, and nothing was changed for it. The
+  classifier reads "stands idle at its own order's end point" as "its order queue is empty or `Idle` and it has no
+  live target", with the distance to its last order point reported. C-0 was begun on M+S and stopped at the revert
+  (rows 1–5, information only); the bench was not re-run (the branch's crates are `main`'s).
+- **For the orchestrator (S-H30: "a variant needs a new traced mechanism in an orchestrator amendment").** `D-H7s`
+  cures the showcase's walking away and battle 41's idle rear analogues, but its waiting lengthens close fights: in
+  battle 41 that exposes B-296 past the classifier's 100 ticks, and the showcase's lane fight flips. B-296 (a boxed
+  front pursuer standing just out of reach) is a pursuit defect of the family of B-294; a successor rule would need it
+  fixed, or an orchestrator ruling on whether a pre-existing stall that `D-H7s` only lengthens counts against it.
