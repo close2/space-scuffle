@@ -636,6 +636,13 @@
 // morph (`Entity::morph`, an option tag) is encoded after its spent charges, so every checkpoint changed. No behaviour
 // did: with the schema left at 75 and the morph unhashed, both fixtures reproduce as recorded for plan 2026-12-02-creep
 // WP-T. Proved on native debug and release and wasm32-wasip1 debug and release.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 16 WP37 (D-H7t: a body's shadow on a ground
+// pursuer's engagement ring is kept when the body stands on ground connected to the ring slot nearest it, not to the
+// ring's centre). Checkpoints 1 to 3 are unchanged; the first ring the two tests read differently is at tick 148, the
+// ring (radius 8.23) of `blue_armor` entity 15 that `red_siege` pursues, whose centre is not ground-connected to
+// `red_psi` entities 23 and 24 although each stands connected to its own slot: their shadows are now kept, and the
+// first difference is checkpoint 4 (ticks 151 to 200). Behaviour change, schema unchanged. Proved on native debug and
+// release and wasm32-wasip1 debug and release.
 (
     checksum_schema: 76,
     seed: 0x5EED_0F_5CAFF1E,
@@ -666,22 +673,22 @@
         0x2b1d00c5baa06c72,
         0xc84d8722cd3a46c9,
         0xb375204985c81b4f,
-        0x0d036689f1015466,
-        0x7d9cfdd129555c1e,
-        0x66a35abc9f7de6f3,
-        0xbd7e84c74429e018,
-        0x9aa3a8a18a2fba22,
-        0xb98646ad60611960,
-        0x0e3d3932e6fd9739,
-        0x633d4ee7483d6bf5,
-        0xa536e15a7f2b6b7d,
-        0xf36989e44ec3ca0f,
-        0x09d3a7f8b6b95466,
-        0x66544e1682e3ce8a,
-        0x1f773fc572a3457c,
-        0x7d81ebfeac3297d4,
-        0xd90da99deb203787,
-        0x300c691ce715e25a,
-        0x51ff7fcbbf345b24,
+        0x45acf992bf288cf1,
+        0x56dd6e5796fe32a1,
+        0x5850d570d738580a,
+        0x6093350791e0a369,
+        0x121deef4896a7b64,
+        0xd2b2b7e3d3d19e1d,
+        0xbb3a56183eff27cc,
+        0xd0041b228988cca5,
+        0xe2c99acbf6c56cec,
+        0x45a6e0aa4159da59,
+        0xfb02aa3501d94a23,
+        0x42a168b6f6517796,
+        0x46f94e6a33d9ba3d,
+        0x5e3d3f1087ee74a8,
+        0x07a791f3dbeea4c8,
+        0x6f647ae866eaf3d2,
+        0x0cfd99767599f47b,
     ],
 )
