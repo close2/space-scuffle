@@ -1,0 +1,40 @@
+# Q0180: Units walking away from the fight in the demo (B-292). Both fixes cured the video but broke other battles. How should we proceed?
+
+- **Asked:** 2026-12-05 (follows your report on the demo video; plan `2026-11-28-unified-crowd-horizon` §18, Amendment 14)
+- **Blocking:** no
+- **Default until answered:** (a). Trace why the fixed versions stall the test battles, then propose one new rule. Nothing
+  ships until it passes every bar.
+
+## Background
+
+You saw units in the demo video walk away from the battle. The cause is confirmed (B-292). Rear units on attack-move
+have no target yet, because the enemy is about 7 away and their scan range is 5.5. Their own firing line blocks them,
+and Horizon then lets them turn up to about 160° off their path. So they back away and walk round behind the line.
+The old Solver pipeline did not do this.
+
+We built three fixes from Amendment 14, each measured on its own. Each one cured the video but failed the battle matrix,
+so all three were reverted. Nothing on `main` changed.
+
+| Fix | Video | Problem elsewhere |
+|---|---|---|
+| Call for help also reaches attack-move units (as you described SC2) | not cured alone | 7 fights time out: after answering a call and killing its target, a unit resumes its old attack-move to a point out of sight of the last enemies, and both sides then wait until the clock runs out |
+| Turn cap of about 60° for units blocked only by allies | nearly cured | Battle 41: rear Hydralisk analogues stand idle behind their line while the Void Ray analogue kills a friend (without the cap they walk round and survive) |
+| The same cap for units chasing a target out of range | cured | 6 more time-outs; one harness family much worse |
+
+Evidence: plan §18.10, `docs/evidence/2026-11-28-unified-crowd-horizon.md` §10.18, and the contact sheet in
+`~/scratch/hz-detour/showcase/`.
+
+## Options
+
+- **(a) Trace and retry (default).** First trace why the fixed versions stall. Some time-outs may be our test battles'
+  own set-up: units whose attack-move ends out of sight of each other also stop in StarCraft II. Then propose one rule,
+  measured the same way.
+- **(b) Ship call for help as StarCraft II does it**, and treat those time-outs as test-battle set-up to fix in the
+  battle data (for example, attack-move targets that end in sight of the enemy). The detour itself would then need
+  (a) as well.
+- **(c) Leave it.** B-292 stays recorded as a known Horizon difference for now.
+
+**Recommendation: (a).**
+
+## Answer
+
