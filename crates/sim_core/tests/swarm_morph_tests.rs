@@ -860,7 +860,7 @@ fn the_baneling_nest_trains_nothing() -> TestResult {
     let nest = f.structure("Baneling Nest")?;
     let baneling = f.id("Baneling")?;
     let row = f.world.catalog.get(f.id("Baneling Nest")?)?;
-    assert!(row.trains_units.is_empty());
+    assert_eq!(row.trains_units, Vec::<String>::new());
     assert!(row.rally.is_none(), "no Rally");
     assert!(f.world.catalog.get(baneling)?.morph_only);
     f.idle(1)?;
