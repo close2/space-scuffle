@@ -861,7 +861,7 @@ No code names a unit (C5); the Enclave is not playable in the client (Q-C), so n
     `FastEnablerPowerSource` (6.5, level 2, `NotLower`), and `warp_train`: network `power`, 285.714 ticks, ×3.2
     from level 2, vitals from 0.1, the Gateway's four products with charges Zealot 500, Stalker 571.429, Sentry
     571.429, Adept 500. The High and Dark Templar analogues are trained by nothing in the catalog, so the Warp
-    Gate does not list them: **B-294** registered.
+    Gate does not list them: **B-297** registered.
 - **Warp-in** (`production/warp.rs`): admission picks the lowest-id selected gate that warps the product and is
   free (powered, not morphing, charge ready); then the product's structures, the point (level ≥ 1 on the
   gate's network, seen by the owner, free for the unit's body through `SimWorld::point_takes_unit`, ramps
