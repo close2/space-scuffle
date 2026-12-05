@@ -1191,3 +1191,115 @@ sum 1.25); seed 228's T7 0.038 (H 0.069, OM 0.108).
 §16.8 B, C-0, the bench and the goldens were not measured on O+M2 (S-H22 fires on the A row; the reverted tree's code
 is the kept tree's, measured in §10.16). The XD `w=1` worst recorded for a kept tree stays O's 0.216. HZ-C2 not
 played.
+
+### 10.18 Amendment 14 (`WP25`–`WP29`; B-292; all three rules reverted; plan §18, §18.10)
+
+Implementation agent, 2026-12-04. Development seeds only: the showcase skirmish (`scenarios/showcase.ron`, its own
+seed), harness development 1–1,000 (13 families and the mirror), the 24-seed matrix (`--seeds 20` plus the four of
+record), clashes 1–4 and 7, battle traces on those seeds. **No held-out set was played, traced, replayed or read**
+(HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds). XD
+7,000,001–7,010,000 was not played: every rule's own arm fired S-H25 on §18.6 item 3 first (below).
+
+- **Trees and commits.** Branch `hz-detour` from `hz-detour-plan` `e7c9ac6b` (crates = `main` `914f4072`). `a2180baf`
+  `D-H7r`; `ec22252e` `D-H7p`; `c818f9b3` `D-H7q`; `01a8ffcd` reverts `D-H7r`, `90bb0a06` reverts `D-H7q`, `834fc0a3`
+  reverts `D-H7p` (S-H25, S-H27). The branch's crates equal `e7c9ac6b`'s.
+- **Arms** (release tools of each tree; scratch builds for the single-rule arms). M = `e7c9ac6b`; M+R = `a2180baf`;
+  M+P = `e7c9ac6b` + `ec22252e` (scratch `42050c17`); M+C = `e7c9ac6b` + `ec22252e` + `c818f9b3` (scratch `a875c71a`);
+  M+R+C = `c818f9b3`; H = `5816e99d` with its own assets; S, S+R, CS(R) = the M, M+R and M+R+C tools with
+  `contact.pipeline: Solver`.
+- **Scratch:** `~/scratch/hz-detour/`: `scripts/` (`build.sh`, `measure.sh`, `detour_probe.rs` (adds weapon reach to
+  the investigation's probe), `detour.py` (§18.6 item 1), `analyze.py`, `excess.py`, `instrument.py` (`DBGH` with the
+  hard-only test, `CFH` events), `instrument_turn.py` (`DBGT`), `hardok.py`, `cfh.py`, `turns.py`, `mcmp.py`,
+  `rows.py`, `c0.sh`), `out/<arm>/`, `tr/`, `logs/` (`detour-tables.md`, `hardok-H.txt`, `cfh-M.txt`, `rows-*.txt`).
+
+**`WP25`, S-H24 not fired.** Instrumented H (`tr/Hi.err`): at every horizon step of the registered ticks the hard
+shadows alone leave a bearing within 60° of the desired one, and all shadows together leave none for #7.
+
+| Unit, ticks (`5816e99d`) | Steps | Hard-only leaves a bearing ≤ 60° | Hard-only closes it | All shadows leave one ≤ 60° | Walk |
+|---|---:|---:|---:|---:|---|
+| #7, 345–378 | 34 | 34 | 0 | 0 | `Standard` |
+| #8, 345–381 | 37 | 37 | 0 | 11 | `Standard` |
+| #11, 351–382 | 32 | 32 | 0 | 10 | pursuit |
+
+Test 8 (`a_capped_attack_mover_waiting_behind_an_attacker_is_queued_not_stalled`) passes on M. Red on M as planned:
+tests 1, 2 (`call_for_help_tests`) and 4; test 5 by construction (M gave `Standard` to any route of more than one
+leg; the test reads the helper `MotionDraft::walk` calls, `attack_walk_mode`, recorded deviation from "through
+`MotionDraft::walk`"); test 9 by its own premise (the uncapped regime turns the pursuer beyond 60° in the same scene).
+Green on M: the guards of test 3, tests 6, 7, 8 (`logs/red-R.log`, `logs/red-P.log`).
+
+**Call-for-help events of the lane fight on M** (`logs/cfh-M.txt`, ticks 296–601): 197 events; no ally answers under
+M (none is idle); under `D-H7r` the scanning allies would have answered 186 times (P0 #4 28, #5 23, #8 23, #6 19, #7
+15, #9 10, #13 9, #10 3, #11 1; P1 #25 19, #24 13, #21 6, #26 6, #23 5, #22 4, #20 2). Attack-movers whose
+`current_target` names a dead unit (#9 at tick 341, target #17 dead at 336) are outside "no `current_target`".
+
+**§18.6 item 1, the showcase detour** (`logs/detour-tables.md`; lane fight = first shot to the tick one side has no
+armed mobile unit; away = sum of the away-projections of own steps under attack-move or a pursuit out of reach; bar
+= body diameter, 0.75 pulse bot, 1.00 rhino).
+
+| Arm | Lane fight | `analyze.py` runs (8 ticks, 1.0) | Units over the bar (away) | Winner, survivors |
+|---|---|---|---|---|
+| M | 296–601 | none | #4 1.00, #11 1.19, #23 1.00 | P0: #4, #5, #7, #8, #11 |
+| M+R | 296–614 | #8 t349–374, 2.06 | #8 2.72, #11 1.96, #26 1.87 | P0: #4, #5, #6, #8, #11 |
+| M+P | 296–668 | none | #26 1.11 | P0: #5, #8, #10 |
+| M+C | 296–698 | none | none | P0: #4, #6, #7, #8, #10 |
+| M+R+C | 296–683 | none | none | P0: #4, #5, #6, #8, #9, #10 |
+| H | 296–707 | #7 t353–379 1.62; #8 t347–368 1.69 | #7 2.46, #8 2.28, #11 1.52, #23 1.39 | P0 |
+| S | 294–833 | none | none | P0 |
+| S+R | 294–705 | none | #23 1.15 | P0 |
+
+§18.1's rows re-measured (walked / net, *d* start → end, ticks 340–450): #7 M 1.12/1.07 7.42→5.80, M+R 1.49/1.34,
+M+P 1.28/1.14, M+C 1.15/1.11, M+R+C 1.24/1.07; #8 M 3.63/3.24, M+R 10.84/5.55, M+P 0.66/0.50, M+C 0.76/0.70, M+R+C
+1.07/0.85; #11 M 6.39/4.24, M+R 7.80/5.92, M+P 0.52/0.50, M+C 0.75/0.72, M+R+C 1.13/1.06; #4 M 6.54/5.66, M+C
+1.92/1.60. First target (rear units): M+R and M+R+C recruit #4, #5, #7, #8 at ticks 297–317 (M 345–401). B-293: P1
+#23 away 1.00 on M (the corner rocking), 0.00 on M+P, M+C and M+R+C.
+
+**§18.6 item 3, matrix (1,464 runs) and clashes** (`scripts/mcmp.py`; a time-out = both sides alive at the end, in
+a battle that does not end on its clock by design: 21, 22a, 35, 37a, 37b, 38b, 39b and 42 do).
+
+| Arm | Expectation misses (battles) | Time-outs | New time-outs where M resolves | Moved runs (battles) | Outcome changes |
+|---|---|---|---|---:|---:|
+| M | 4 (16b, 40) | 33 s1 | — | — | — |
+| M+R | 6 (16b, 39b, 40) | 7 | **31 s4, s5, s10, s14, s17, s20; 33 s7** | 378 (19) | 28 (31 ×16, 33 ×12) |
+| M+P | 7 (16b, 40, **41** s4, s7, s16, s20) | 33 s1 | none | 48 (40, 41) | 1 (40 s13) |
+| M+C | 17 (16b, 26, 32, 36a, 39a, 41) | 6 | **33 s18, s22; 36a s21; 39a s13, s16, s17** | 492 (22) | 29 |
+| M+R+C | 22 (8 battles) | 7 | 33 s5, s11, s13; 36a s21; 39a s16, s17, s20 | 543 (26) | 37 |
+| S | 30 (6) | 0 | — | — | — |
+| S+R | 23 (5) | 31 s33 | 31 s33 | 365 (18) | 14 |
+
+CS(R) = S+R: the M+R+C tools under `Solver` reproduce S+R's matrix and both clash files byte for byte. Clashes move
+on M+R and M+R+C (pulse bot alive at tick 302 on seeds 7, 1–4: M 168/169, 167/169, 172/165, 167/169, 172/168; M+R
+163/164, 160/163, 162/162, 164/167, 161/162).
+
+Traces (development seeds):
+- *M+R, battle 31 seed 4* (`tr/r31s4/`): blue #8 engages #25 from tick 148 until it dies at 371, resumes its
+  attack-move and walks to its point (45, 48) by tick 519, out of scan range of the three red survivors, which finish
+  their attack-move at (20, 48) by about tick 729; both sides stand idle to the clock (1,000).
+- *S+R, battle 31 seed 33* (`tr/sr31s33/`): the last deaths at 641 and 714 leave blue #1, #4 and red #27 more than
+  scan range apart; each finishes its attack-move and idles to tick 1,000. No recruit beyond its leash, no harvester
+  recruited (S-H28 not fired; `D-H7r` is reverted under S-H25 on its Horizon arm).
+- *M+P, battle 41 seed 4* (`tr/b41s4-{M,P}/`): hydralisk analogues #1, #3 and #5 attack-move behind #2, #4 and #6,
+  which fire at the revealed Void Ray analogue from the cliff foot. Under M they walk round the line, engage, and all
+  six survive (end tick 129). Under M+P they are capped and stand idle from about tick 40 to 175 while #2 is killed
+  (end tick 189, 5 left): units not engaging a reachable target.
+- *M+C, battle 39a seed 16* (`tr/b39as16-C/`): after the last death at tick 407 the blue survivor stands idle at
+  (47.07, 45.75), 8.9 from the two red survivors, to the clock at 600 (M: blue wins).
+
+**§18.6 item 2, harness development** (`logs/rows-*.txt`, against M's 95 % intervals). M+R: every family's file
+byte-identical to M's but `mirror` (winners 0/1/2: M 30/37/933, M+R 41/36/923). M+P: `arc` and `corridor`
+byte-identical to M's (the families M+C worsens). M+C (gap, arc, cross, corridor, corner, hold-line, enemy-press run):
+`arc` worse on every row (done 12,161 → 11,364 [11,813, 12,508], give-ups 0 → 4, stuck-with-room 10,114 → 332,745
+[6,609, 13,935], known answers 652 → 473), `corridor` `fo_move_max` 0.0288 → 0.0639, `enemy-press` deadlocked
+32,842 → 35,946 [32,000, 33,725]; these are `D-H7q`'s (M+P leaves `arc` and `corridor` as M). Permutation and XD not
+run.
+
+**§18.6 item 4, battle 31.** Time-outs on the 24 development seeds: M 0, M+R 6, M+P 0, M+C 0, M+R+C 0. Seed 2,
+instrumented (`tr/b31s2-*.err`, `DBGT`): steps that turn beyond 90° off the desired bearing while only allied
+attackers block: M `Standard` (assist goal) 96, chase 36, `LineCap` 0; M+R+C `Standard` 57, pursuit 0, `LineCap` 0.
+
+**Verdicts.** `D-H7r`: its own arm adds seven time-outs (item 3) and breaks item 4 — S-H25, reverted (`01a8ffcd`).
+`D-H7q`: M+C against M+P adds six time-outs and worsens `arc`, `corridor` and `enemy-press` — S-H25 and S-H27,
+reverted (`90bb0a06`). `D-H7p`: its own arm makes 3 battles miss their expectation against M's 2, by stalling (battle
+41) — S-H25, reverted (`834fc0a3`). M+C met item 1 (and M+R+C); with no rule kept, nothing ships and B-292 stays open.
+C-0, the bench and the goldens were not re-measured: the branch's crates are `e7c9ac6b`'s (partial C-0 rows of M+R+C,
+`c0/RC.raw`, information only). Nothing re-recorded.
+
