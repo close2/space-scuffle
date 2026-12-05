@@ -718,7 +718,7 @@ pub struct ArchetypeCapabilities {
     #[serde(default)]
     pub larva_body: Option<crate::larva::LarvaBodySpec>,
     /// Whether a player's orders reach this unit only to morph it (B-298; 5.0.14's larva, whose
-    /// one command is `LarvaTrain`: Liquipedia *Larva (LotV)*, "Larvae cannot be directly
+    /// one command is `LarvaTrain`: Liquipedia *Larva (`LotV`)*, "Larvae cannot be directly
     /// controlled"). Command admission drops such a unit from every order other than
     /// `UnitOrder::Morph` and `UnitOrder::CancelMorph`, refusing a command it leaves with no
     /// recipient; its default stance has no Stop, Hold Position or A command. Movement the

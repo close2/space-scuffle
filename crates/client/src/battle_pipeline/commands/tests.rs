@@ -2113,7 +2113,7 @@ fn a_larva_takes_only_its_morphs() -> TestResult {
         UnitOrder::AttackMove { target },
         UnitOrder::Follow {
             target: soldier,
-            kind: sim_types::FollowKind::Move,
+            kind: FollowKind::Move,
         },
     ] {
         let refusal = queue.submit(&world, command(larva, ME, order.clone(), false));
