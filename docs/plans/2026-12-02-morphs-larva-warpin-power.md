@@ -963,3 +963,191 @@ the new fast-enabler fields do not match), so no shipped behaviour changed.
 - `power_tests::the_shipped_power_rows_follow_starcraft` and `catalog::power`: 13 power users.
 - `morph_tests::rows` and `catalog::morphs::without_morphs` strip morph-switched power fields with the morphs
   (a field switched on by a morph needs one).
+
+## As built: WP7 (branch `morphs-wp7`, 2026-12-05)
+
+Larva, eggs and the Queen's inject (D-8 to D-10, D-14, §11, Amendment 1 D-9), on `main` `3c361f48` (schema 77).
+Owner defaults followed: Q0178 (a) (one Zergling analogue per egg at 50 minerals and 1 supply; the Baneling analogue
+stays trained whole at its nest; the pair part of B-86 open), Q0176 (a), Q0177 (a). No code names a unit (C5). The
+Swarm is not playable in the client (Q-C), so no media was made, requested or faked (Q0174 (b)). Creep had landed
+(R-4), so WP7 uses its `CreepField::has_creep_near` (§11) directly.
+
+### What was built
+
+- **`sim_types::larva`**: `LarvaSpec` (the spawner's rule: larva type, natural cap, period, limit, release time,
+  spawn points, slop) on `ArchetypeCapabilities::larva`, and `LarvaBodySpec` (the larva's own rule: wander leash,
+  range and delay, `requires_creep`, creep radius bonus) on `ArchetypeCapabilities::larva_body`.
+  `MorphSpec::hatch_range`; the effect node `QueueLarvaInject { count, delay_ticks, stack_gap_ticks }`; the target
+  filter `spawns_larva` (a completed archetype with the larva capability, 5.0.14 `IsHatcheryLairOrHive` without
+  `UnderConstruction`).
+- **Catalog** (`catalog/larva.rs`): a structure row's `larva` with the larva's slug, centre, offsets (in the game's
+  whole units), range and slop; each offset is scaled so the ring's Chebyshev radius is the range (multiplied before
+  the division, so whole ratios are exact) and added to the centre. Refused, naming the field: a cap of 0 or above
+  the limit, a period, release, range or slop not finite and positive, no or a zero offset, an unknown larva; on the
+  complete catalog a spawner that is no structure, a larva that is a structure or has no body, a body on a structure
+  or with a non-positive leash, range or delay or a negative bonus. Morph validation: a `hatch_range` is positive,
+  only on a unit morph through a cocoon. Flatten refuses an inject with no larva, no positive delay or a negative gap
+  (`CatalogError::InvalidLarvaInject`).
+- **Data** (cited per row): the larva (`grove_larva`, unit 52: 25 life, armour 10, speed 0.0315, radius 0.125,
+  sight 5, priority 10, collision class `larva`) and the egg (`grove_larva_egg`, unit 53: 200 life, armour 10,
+  immobile, radius 0.125, the larva's class, as `LarvaTrain`'s `DisableCollision` lets nothing touch it); the
+  larva's body (leash 1, range 0.6, delay 35.714, creep required, bonus 0.365); `larva` on the Hatchery, Lair and
+  Hive analogues (cap 3, 267.857 ticks, limit 19, 4.464 ticks, centre (0, -3), the 24 offsets, range 1, slop 1);
+  the larva's ten morphs through the egg, each `refund_percent: 100`, `cancel_kills`, `hatch_range: 4.0`
+  (`LarvaTrain` `Range 4`) with its `LarvaTrain` time and button requirement: Drone 17, Overlord 25, Zergling 24
+  (Spawning Pool), Roach 27 (Roach Warren), Hydralisk 33 (Hydralisk Den), Mutalisk 33 and Corruptor 40 (Spire),
+  Infestor 50 (Infestation Pit), Ultralisk 55 (Ultralisk Cavern), Viper 40 (Hive). The town halls queue only the
+  Queen analogue; the Spawning Pool, Roach Warren, Hydralisk Den, Spire, Greater Spire, Infestation Pit and Ultralisk
+  Cavern analogues train nothing and lose their rally (5.0.14 gives them none). The Queen analogue gains "Inject
+  Larva" (25 energy, range 0.1, backswing 41, filter own completed spawner) running `inject_larva` (3 larva, 714.286
+  ticks, stack gap 1.116).
+- **State** (`crate::larva`): `Entity::larva: Option<LarvaState>` on every spawner (natural accumulator, queued
+  injects, waiting larva, release accumulator, standing larva in spawn order), kept by `rebind_archetype` between two
+  spawners (V6) and dropped into a row without the capability; `Entity::larva_of: Option<LarvaLink>` (spawner,
+  anchor, wander accumulator) on every larva and the egg it becomes. Both hashed (schema 78).
+- **Larva phase** (`SimWorld::update_larva`, after creep, before unit tasks; §5): each completed spawner, in id
+  order, prunes its list, runs the natural accumulator while fewer than the cap stand (standing still at the cap),
+  counts its front inject down (the excess carried into the next, which starts after the gap), and releases one
+  waiting larva per release period while fewer than the limit stand (one that would pass it is lost). Then each
+  larva body (`larva/wander.rs`, its own module; no steering change): off creep (no creep within radius + bonus) it
+  dies; its wander accumulator draws, when idle, a point (a direction uniform over the binary angle, a distance
+  uniform in 0..=range, two draws from the world's generator) pulled onto the leash's circle when beyond it, skipped
+  when it has no creep, and walks there under an ordinary `Move` admitted by movement admission.
+  `SimWorld::spawn_larva` is the setup spawn (tests, the benchmark, a future Swarm start); `larva_phase_stats` the
+  derived counts.
+- **Eggs** (`production/larva.rs`): `UnitOrder::Produce` to a selection holding a spawner whose larva hatch into the
+  product consumes the lowest-id standing larva of the first completed living such spawner, admitted exactly as
+  `UnitOrder::Morph` to that larva (which a player may also send directly); refusals `ProductionAdmissionError::
+  NoLarva` and `Larva(MorphAdmissionError)`. The receipt's producer is the egg, its job the egg's morph. At the end of
+  the egg's morph (`advance_morphs` notes it, `hatch_eggs` runs after the walk) the egg leaves the world without a
+  death, the product is created at the first free place within the hatch range (the production spawn transaction;
+  the egg's captured supply and increment move into it, its provider contribution leaves) and takes the spawner's
+  rally when the spawner stands; with no free place the egg waits for the next update. Cancel is WP1's: 100 %
+  refund, supply returned, the egg dies.
+- **Client**: feed sentences for the two refusals; the effect catalog's node match. Card entries for larva are WP8.
+- **Benchmark**: the `swarm_macro` row of §8 (`larva_spawners: 4, larva_eggs: 30`, no armies, 500 warm ticks; the
+  spawner, Queen, supply unit and egg product found by property); it prints the mean larva bodies per measured tick.
+- **Gate**: rule "larva" in `crates/gate/suites.ron`.
+
+### Decisions (as built)
+
+- **AB7-1 Products are the larva's morphs, not a `LarvaSpec::trains` list.** 5.0.14's `LarvaTrain` is the larva's
+  ability with `MorphUnit Egg`; authoring the products once as the larva's morphs (with `hatch_range`) gives the
+  egg WP1's admission, countdown, supply ledger and Amendment 1's cancel (`refund_percent` 100, `cancel_kills`) with
+  no second machinery, and a larva takes `Morph` directly as D-9 asks. D-8's `count` is not authored: under Q0178
+  (a) every egg makes one unit; Q0178 (b) or (c) would add it with the supply rule they choose.
+- **AB7-2 Requirements are the morph's** (5.0.14 puts them on `LarvaTrain`'s buttons), as WP2 and WP4 did for
+  morph targets; the unit rows' own `requires_structures` stay empty. The Greater Spire meets the Spire's through
+  WP4's tech aliases.
+- **AB7-3 Hatching creates a new unit** (D-4: new id, the egg removed without a death event) at the first free
+  place within 4 of the egg, not through the structure's exit search: 5.0.14 creates the product at the egg
+  (`KillOnFinish`), and an orphan egg has no structure to exit from. The exit search stays the queue's.
+- **AB7-4 The spawner's and the larva's rules sit where 5.0.14 puts them**: `SpawnLarva` on the town halls,
+  `LarvaWander` and `DeathOffCreep` on the larva (D-8's `requires_creep` is `LarvaBodySpec::requires_creep`), so an
+  orphan larva keeps its rules (Amendment 1 D-8).
+- **AB7-5 Creep is on** (§11, R-4): creep landed before WP7, so the shipped larva require it; a completed town hall
+  applies its creep mask at once and larva spawn inside it. The mover itself is not confined to creep (B-282, partly
+  fixed).
+- **AB7-6 Spawn points.** The 24 `Offset`s at Chebyshev distance 3 are scaled to `Range 1` around `Center 0,-3`
+  (taken literally, offsets of ±3 would place larva at the structure's centre); the `n`-th standing larva takes point
+  `n` modulo 24, then the first free place within `Slop 1` (the shared placement search; larva block only larva).
+- **AB7-7 Inject stacking** follows `voidmulti`'s `QueenSpawnLarvaHiddenStack`: a queued inject starts 1.116 ticks
+  (`SpawnLarvaDelay` 0.0625 Normal s) after the one before it expires, the plan's "back to back". A release that
+  would pass 19 is lost at once (5.0.14 lets the `QueenSpawnLarva` stack lapse after 1.5 s).
+- **AB7-8 Timing.** The natural spawn counts from the spawner's completion: larva on updates 268, 536 and 804. An
+  inject queued by a cast expires on its 715th update and releases on the 4th, 8th and 13th updates after. A larva
+  product hatches on update ⌈ticks⌉ counting the admitting one (Overlord analogue 446.429: 446 updates after the
+  admitting tick).
+- **AB7-9 Slugs `grove_larva` and `grove_larva_egg`**, so no catalog slug equals a Rust identifier (`larva` names
+  the module, the capability and the fields; C5).
+- **AB7-10 Not done:** larva cannot be refused player orders (B-298); larva's conjoined selection and
+  `LarvaPauseWander` (out of scope, §10); the High and Dark Templar analogues remain untrained (B-297).
+
+### Checksum schema 78
+
+`Entity::larva` (an option tag, then the natural accumulator, the injects as a count and each inject's larva and
+exact remainder, the waiting larva `u16`, the release accumulator, the standing larva as a count and their ids) and
+`Entity::larva_of` (an option tag, then spawner, anchor and wander accumulator), after `auto_morph_disabled`.
+
+**Latency proof (against `main` `3c361f48`).** Built with both fields unhashed and the schema at 77 (commit
+`df7b9fc9`): `golden_replay` and `golden_replay_orders` reproduce `main`'s lists at every checkpoint on native debug
+and release and `wasm32-wasip1` debug and release; `DEFAULT_SANDBOX_CHECKSUM` (`5_914_798_419_035_761_667`) and the 14
+pinned checksums of `horizon_pocket_tests`, `horizon_wp21_tests` and `horizon_wp23_tests`, and `movement_contact_tests`,
+reproduce on native debug and release. Then the fields were hashed (`a349ef14`) and both goldens, the sandbox constant
+(`8_535_968_635_344_829_272`) and the 14 values (seeds and tick counts identical) re-recorded for the schema bytes
+only; the new values reproduce on all four builds. **Census:** no shipped scenario, loadout, golden or matchup row
+places a town hall of the Swarm or a Queen analogue; the benchmark's `creep` row places six town halls, which now
+spawn larva (see Throughput). Adding the collision class `larva` renumbers `tall_walker` (classes are sorted by
+name); class tables are indexed, never iterated in order, and every pinned world reproduced.
+
+### Tests
+
+- `crates/sim_core/tests/larva_tests.rs` (14): the shipped spawner, larva and egg rows; the ten products and the
+  inject (S6–S8); three larva on updates 268, 536, 804 and the timer standing at the cap, then running on from where
+  it stood (the 268th update after an egg); an inject's three larva 719, 723 and 728 updates after it was queued;
+  stacked injects expiring 715 and 1430 updates after the first was queued; the limit of 19 (setup stops there; one
+  release of three spawns and two are lost); only an own completed spawner takes an inject (a Spawning Pool
+  analogue and an enemy's Hatchery analogue: no energy spent, no inject queued); an egg takes the lowest-id larva
+  and charges 50 and 1 supply at once, is refused `Larva(Supply)` with nothing charged or consumed, a larva takes
+  `Morph` directly (refused without the pool, admitted with it), and an empty spawner refuses `NoLarva`; an egg
+  hatches on time on the rally, the egg gone, the Overlord analogue's 8 supply arriving; a cancel refunds 75/25 and
+  2 supply, the egg dies and no larva returns; six larva wander within the leash (plus a fellow larva's nudge, at
+  most its radius) for 1000 updates, more than 60 walks, identically in two worlds; a unit on a larva's spot is not
+  pushed; a larva carried off creep dies, and after its spawner dies the other keeps its leash; a Hatchery analogue
+  morphing into a Lair analogue spawns its three larva meanwhile and keeps them.
+- `determinism_lockstep_tests::a_larva_world_runs_in_lockstep_under_two_command_orders`: two worlds per order (eggs
+  then injects, injects then eggs) agree on every tick's checksum and every larva state for 1200 ticks, and the two
+  orders end equal (the commands commute).
+- **Red first:** with the rules disabled (no larva phase, no larva path for `Produce`, no hatch, the
+  `spawns_larva` filter passing everything) 11 of the 14 fail; the two reference-value tests and the contact test
+  (which reads the authored collision class) pass. The first run against the built code also failed three tests on
+  my own wrong expectations (release updates 720/724/729 for 719/723/728, a leash bound without the nudge, exact
+  equality of authored decimals), corrected from the arithmetic in AB7-8.
+- Unit tests: `sim_types::larva` (spawn point cycling; body RON defaults and unknown fields); `catalog::larva`
+  (resolution and exact scaling; every row rule names its field); `larva` (natural timer carry and stand; injects
+  back to back, releases per period); `larva::wander` (the leash pull); `entity::rebind_tests` (larva state kept,
+  dropped, recreated; the link kept by the egg); `checksum::encoding` (the state's and link's bytes; an entity
+  hashes both; schema 78); client `larva_refusals_say_so`.
+
+### Tests restated (rows picked by data; no world moved)
+
+- `catalog_reference_values_tests`: the larva and egg join the unit attribute, vitals, sight, radius, terrain
+  radius and acceleration tables; `weapon_catalog_rules_tests::b8_…`: both have priority 10.
+- `solver_pipeline_tests`: its smallest mobile ground body is now chosen among non-larva (the larva, radius 0.125,
+  touches only larva).
+- `rally_tests`: the Hatchery analogue's worker and army unit are its larva's products (larva given by the setup
+  spawn, requirements read from the morph); `the_exit_faces_the_products_slot` became
+  `larva_products_hatch_at_their_eggs_and_take_their_slots` (AB7-3: larva products hatch at the egg).
+- `runtime_catalog_tests::rally_slots_are_read_at_run_time`: the non-worker is the larva product without a
+  requirement.
+- `launch_and_spell_visibility_tests`: the node walk covers `QueueLarvaInject`.
+
+### Throughput
+
+`cargo bench -p sim_core --bench throughput` (release, medians of three), two runs of this tree alternated with two
+of `main` `3c361f48`, each run under the gate lock on the shared server at load average 15 to 25 (noisy: `main`'s own
+two runs differ by up to 2.9x on the 64x64/100 row). Ticks per second, WP7 runs then `main` runs:
+
+| Scenario | WP7 | `main` |
+|---|---:|---:|
+| 64x64, 0 | 3046, 2784 | 2442, 3037 |
+| 64x64, 100 | 662, 558 | 224, 647 |
+| 64x64, 400 | 67, 65 | 65, 36 |
+| 128x128, 400 | 156, 162 | 158, 152 |
+| 256x256, 0 | 187, 190 | 183, 189 |
+| showcase_canyon, 400 | 51, 48 | 49, 52 |
+| 67 casters | 95, 89 | 82, 96 |
+| 12 hangar units | 309, 319 | 273, 296 |
+| 12 spawner units | 319, 322 | 337, 319 |
+| 12 razed structures | 347, 359 | 323, 311 |
+| 160 squad units | 283, 279 | 268, 235 |
+| 6 creep sources | 65, 64 | 62, 63 |
+| 20 power fields, 30 users | 177, 184 | 165, 187 |
+| **swarm_macro**: 4 spawners, 30 eggs | **1202, 1241** | – |
+
+No row moved beyond the noise; the slowest scenario runs at about twice real time on this loaded host. The new
+`swarm_macro` row steps 48.7 larva bodies per measured tick at about 1200 ticks per second, far above the floor of
+25; it is its own baseline. Two rows now hold larva: the `creep` row's six town halls spawn three each from tick 268,
+and the `razed` row's structures (Swarm town halls, found by property) spawn larva before they die, which moves its
+printed mean of spawned units alive from 0.9 to 1.0 (larva are not counted, but they take part in the fight around
+the structures). Neither is a golden or a measured outcome.
