@@ -130,7 +130,7 @@ impl SimWorld {
 
     /// Whether `entity`'s archetype takes only morph orders
     /// (`ArchetypeCapabilities::morph_orders_only`, B-298) and `order` is neither a `Morph` nor
-    /// a `CancelMorph`. 5.0.14's larva has `LarvaTrain` alone (Liquipedia *Larva (LotV)*:
+    /// a `CancelMorph`. 5.0.14's larva has `LarvaTrain` alone (Liquipedia *Larva (`LotV`)*:
     /// "Larvae cannot be directly controlled"); its wander is the larva phase's, not an order.
     fn morph_orders_refuse(&self, entity: &crate::entity::Entity, order: &UnitOrder) -> bool {
         !matches!(order, UnitOrder::Morph { .. } | UnitOrder::CancelMorph)

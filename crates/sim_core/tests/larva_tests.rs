@@ -852,12 +852,16 @@ fn non_morph_orders(friend: EntityId, at: SimVec2, product: UnitTypeId) -> Vec<U
 }
 
 /// B-298: a larva takes no player order but its morphs (5.0.14: its one command is
-/// `LarvaTrain`; Liquipedia *Larva (LotV)*, "Larvae cannot be directly controlled"). Every other
+/// `LarvaTrain`; Liquipedia *Larva (`LotV`)*, "Larvae cannot be directly controlled"). Every other
 /// order, immediate or queued, is refused `MorphOrdersOnlyRecipient` and changes nothing: a twin
 /// world given no command keeps the same checksum on every tick. In a mixed selection only the
 /// larva is dropped. The larva keeps wandering within its leash, and its morph and the egg's
 /// cancel are still admitted.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario: the refusals, the mixed selection, the wander and the morph in turn"
+)]
 fn a_larva_refuses_every_order_but_its_morphs() -> TestResult {
     let mut commanded = Field::new(14)?;
     let mut twin = Field::new(14)?;
