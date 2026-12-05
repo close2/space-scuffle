@@ -515,7 +515,7 @@
 // Re-recorded for plan 2026-12-02-morphs-larva-warpin-power WP7 (checksum schema 77 -> 78): each entity's larva state
 // and larva link (`Entity::larva`, `Entity::larva_of`, option tags) are encoded after its warp state, so every
 // checkpoint changed. No behaviour did: with the schema left at 77 and both unhashed, both fixtures reproduce as
-// recorded for WP6. Proved on native debug and release and wasm32-wasip1 debug and release.
+// recorded on main 6081c7e1. Proved on native debug and release and wasm32-wasip1 debug and release.
 (
     checksum_schema: 78,
     seed: 0x0DE5_0F_0D3125,
