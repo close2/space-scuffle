@@ -21,6 +21,7 @@ use sim_core::economy::{GameCommandError, GameCommandReceipt, TaskEventKind};
 use sim_core::transport::TransportAdmissionError;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_types::Supply;
 use sim_types::{
     EntityId, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
     UnitTypeId,
@@ -62,7 +63,7 @@ fn soldier_kind(world: &SimWorld, mover: MoverType) -> Result<UnitTypeId, Box<dy
             && arch.capabilities.transport_capacity == 0
             && arch.capabilities.harvester.is_none()
             && arch.capabilities.hangar.is_none()
-            && arch.supply_cost == 1
+            && arch.supply_cost == Supply::whole(1)
             && arch.selectable
             && arch.order_targetable
     })
@@ -517,7 +518,7 @@ fn a_ground_carrier_walks_to_its_passenger() -> TestResult {
             && arch.max_speed > SimScalar::ZERO
             && arch.capabilities.transport_capacity == 0
             && arch.capabilities.harvester.is_none()
-            && arch.supply_cost >= 2
+            && arch.supply_cost >= Supply::whole(2)
     })?;
     f.world
         .catalog

@@ -237,7 +237,7 @@ pub fn generate_procedural_dome_atlas(
         states.push(AnimState::Attack);
     } else if arch.capabilities.is_resource_dropoff
         || arch.capabilities.harvester.is_some()
-        || arch.supply_provided == 0
+        || arch.supply_provided.is_zero()
     {
         states.push(AnimState::Cast);
     }
@@ -848,7 +848,7 @@ fn render_dome_frame(arch: &UnitArchetype, state: AnimState, t: f32, size: u32) 
         render_defensive_spire_dome(&mut img, state, t, c, dome_center_y, dome_radius);
     } else if arch.capabilities.is_resource_dropoff {
         render_command_hub_dome(&mut img, state, t, c, dome_center_y, dome_radius);
-    } else if arch.supply_provided > 0 {
+    } else if !arch.supply_provided.is_zero() {
         render_energy_storage_dome(&mut img, state, t, c, dome_center_y, dome_radius);
     } else {
         render_production_hangar_dome(&mut img, state, t, c, dome_center_y, dome_radius);

@@ -356,7 +356,7 @@ fn r4_a_producing_structure_shows_no_queue() -> TestResult {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.supply_provided > 0
+            !arch.supply_provided.is_zero()
                 && matches!(arch.shape, ShapeKind::BuildingDome { .. })
                 && !arch.capabilities.is_gas_extractor
         })

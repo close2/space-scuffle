@@ -733,7 +733,10 @@ fn the_skirmish_scenario_is_a_playable_start_from_real_files() {
             PlayerSlot::new(slot).expect("invariant: scenario start slots are player slots");
         let bank = world.player_resources[player];
         assert_eq!((bank.minerals, bank.gas), (50, 0));
-        assert_eq!((bank.supply_used, bank.supply_max), (6, 15));
+        assert_eq!(
+            (bank.supply_used, bank.supply_max),
+            (sim_types::Supply::whole(6), sim_types::Supply::whole(15))
+        );
 
         let home = owned
             .iter()

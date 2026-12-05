@@ -12,6 +12,7 @@ use sim_core::economy::{GameCommandError, GameCommandReceipt, TaskEventKind};
 use sim_core::production::construction::{BuildRejection, CONSTRUCTION_CANCEL_REFUND_PERCENT};
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
+use sim_types::Supply;
 use sim_types::{
     AnimState, EntityId, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick,
     TickBundle, UnitOrder, UnitTypeId,
@@ -167,7 +168,7 @@ fn build_is_neither_free_nor_instant() -> TestResult {
 
     let entity = &world.entities[&site];
     assert!(!entity.is_completed);
-    assert_eq!(entity.captured_supply_provided, 0);
+    assert_eq!(entity.captured_supply_provided, Supply::ZERO);
     assert_eq!(entity.hp, entity.max_hp / SimScalar::from_num(10));
     assert_eq!(entity.current_anim, AnimState::Constructing);
     let supply = world.player_resources[PlayerSlot::ALL[0]].supply_max;
@@ -181,8 +182,8 @@ fn build_is_neither_free_nor_instant() -> TestResult {
     assert_eq!(entity.hp, entity.max_hp);
     assert_eq!(entity.current_anim, AnimState::Idle);
     assert_eq!(
-        world.player_resources[PlayerSlot::ALL[0]].supply_max,
-        supply + price.supply_provided
+        Some(world.player_resources[PlayerSlot::ALL[0]].supply_max),
+        supply.checked_add(price.supply_provided)
     );
     assert!(world.entities[&worker].order_queue.is_empty());
     world.validate_supply_ledger()?;

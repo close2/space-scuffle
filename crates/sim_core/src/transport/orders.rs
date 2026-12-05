@@ -25,7 +25,7 @@ use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventK
 use crate::movement::{checked_distance, MovementLayer};
 use crate::scenario::ring_perimeter;
 use crate::{Entity, SimWorld};
-use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, UnitOrder};
+use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, Supply, UnitOrder};
 
 /// How far from a carrier's edge a passenger can board, in world units.
 const BOARDING_REACH: SimScalar = SimScalar::from_raw(1 << 32);
@@ -44,12 +44,13 @@ impl SimWorld {
         (arch.capabilities.transport_capacity > 0).then_some(arch.capabilities.transport_capacity)
     }
 
-    /// Slots `passenger` fills.
+    /// Slots `passenger` fills: its supply cost rounded up to whole units, and at least one
+    /// (B-64; plan `2026-12-05-half-unit-supply` D-8).
     fn passenger_slots(&self, passenger: EntityId) -> u32 {
         self.entities
             .get(&passenger)
             .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
-            .map_or(1, |arch| arch.supply_cost.max(1))
+            .map_or(1, |arch| passenger_slots_of(arch.supply_cost))
     }
 
     /// Slots of `carrier` already taken.
@@ -500,6 +501,18 @@ impl SimWorld {
     }
 }
 
+/// The cargo slots a passenger of supply cost `supply` fills: the cost rounded up to whole
+/// units, and at least one (B-64; plan `2026-12-05-half-unit-supply` D-8). A half-supply unit
+/// fills one slot.
+const fn passenger_slots_of(supply: Supply) -> u32 {
+    let slots = supply.ceil_whole();
+    if slots == 0 {
+        1
+    } else {
+        slots
+    }
+}
+
 impl From<TransportInvariant> for GameCommandError {
     fn from(source: TransportInvariant) -> Self {
         Self::Transport(source.into())
@@ -512,6 +525,18 @@ mod tests {
     use sim_types::{MoverType, PlayerId, SimScalar, SimVec2};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// Plan `2026-12-05-half-unit-supply` D-8: a passenger's slots are its supply rounded up,
+    /// and at least one.
+    #[test]
+    fn passenger_slots_round_half_supply_up() {
+        use sim_types::Supply;
+        assert_eq!(super::passenger_slots_of(Supply::ZERO), 1);
+        assert_eq!(super::passenger_slots_of(Supply::HALF), 1);
+        assert_eq!(super::passenger_slots_of(Supply::ONE), 1);
+        assert_eq!(super::passenger_slots_of(Supply::from_halves(3)), 2);
+        assert_eq!(super::passenger_slots_of(Supply::whole(8)), 8);
+    }
 
     fn v(x: f32, y: f32) -> SimVec2 {
         SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y))

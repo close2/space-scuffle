@@ -6,6 +6,7 @@ use sim_core::catalog::RuntimeCatalogs;
 use sim_core::movement::{DisplacementAdmissionError, MovementAdmissionError};
 use sim_core::production::ProductionAdmissionError;
 use sim_core::transport::{TransportAction, TransportAdmissionError};
+use sim_types::Supply;
 #[path = "support/scratch_storm.rs"]
 mod scratch_storm;
 
@@ -53,8 +54,8 @@ impl Fixture {
         arch.sight_radius = SimScalar::from_num(3);
         arch.detection_radius = Some(arch.sight_radius);
         arch.scan_range = SimScalar::ZERO;
-        arch.supply_cost = 2;
-        arch.supply_provided = 80;
+        arch.supply_cost = Supply::whole(2);
+        arch.supply_provided = Supply::whole(80);
         arch.mineral_cost = 7;
         arch.gas_cost = 3;
         arch.build_time_ticks = 100;
@@ -388,7 +389,7 @@ fn carrier_death_releases_cumulative_supply_and_jobs_once_in_id_order() -> TestR
     f.world.try_load_unit_into_transport(high, carrier)?;
     assert_eq!(
         f.world.player_resources[PlayerSlot::ALL[0]].supply_provided_total,
-        320
+        Supply::whole(320)
     );
     f.world.entities.get_mut(&carrier).ok_or("carrier")?.hp = SimScalar::ZERO;
     f.world.entities.get_mut(&low).ok_or("passenger")?.hp = SimScalar::ZERO;
@@ -400,12 +401,18 @@ fn carrier_death_releases_cumulative_supply_and_jobs_once_in_id_order() -> TestR
         f.world.entities.keys().copied().collect::<Vec<_>>(),
         [survivor]
     );
-    assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_used, 2);
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
+        Supply::whole(2)
+    );
     assert_eq!(
         f.world.player_resources[PlayerSlot::ALL[0]].supply_provided_total,
-        80
+        Supply::whole(80)
     );
-    assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_max, 80);
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_max,
+        Supply::whole(80)
+    );
     f.world.validate_supply_ledger()?;
     assert_eq!(f.world.pending_events.len(), 1);
     assert!(
@@ -682,10 +689,13 @@ fn local_foundation_failure_keeps_live_cargo_and_allows_unrelated_group_reap() -
     *f.world.map.cell_mut(20, 20)? = original_cell;
     f.world.reap_dead_and_emit_shatter();
     assert_eq!(f.world.entities, std::collections::BTreeMap::new());
-    assert_eq!(f.world.player_resources[PlayerSlot::ALL[0]].supply_used, 0);
+    assert_eq!(
+        f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
+        Supply::ZERO
+    );
     assert_eq!(
         f.world.player_resources[PlayerSlot::ALL[0]].supply_provided_total,
-        0
+        Supply::ZERO
     );
     assert_eq!(f.world.pending_events.len(), 2);
     f.world.validate_supply_ledger()?;

@@ -44,6 +44,7 @@ use crate::entity::Entity;
 use crate::power::PowerWorkspace;
 use crate::{SimWorld, UnitCatalog};
 use sim_map::SimMap;
+use sim_types::Supply;
 use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, UnitTypeId, WarpTrainSpec};
 use thiserror::Error;
 
@@ -136,11 +137,11 @@ pub enum WarpInAdmissionError {
     #[error("insufficient supply: used {used}, requested {required}, capacity {capacity}")]
     Supply {
         /// Supply in use.
-        used: u32,
+        used: Supply,
         /// The product's supply.
-        required: u32,
+        required: Supply,
         /// Effective capacity.
-        capacity: u32,
+        capacity: Supply,
     },
 }
 
@@ -218,7 +219,7 @@ impl SimWorld {
                 .ok_or(ProductionInvariant::Arithmetic {
                     operation: "warp-in supply",
                 })?;
-        if supply > 0 && used > resources.supply_max {
+        if !supply.is_zero() && used > resources.supply_max {
             return Err(WarpInAdmissionError::Supply {
                 used: resources.supply_used,
                 required: supply,
@@ -226,7 +227,7 @@ impl SimWorld {
             }
             .into());
         }
-        let mut prepared = self.prepare_spawn(product, player, point, 0)?;
+        let mut prepared = self.prepare_spawn(product, player, point, Supply::ZERO)?;
         if !self.point_takes_unit(&prepared.entity, point)? {
             return Err(WarpInAdmissionError::Occupied.into());
         }

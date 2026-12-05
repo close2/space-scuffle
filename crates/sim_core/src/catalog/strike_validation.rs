@@ -315,7 +315,10 @@ impl UnitCatalog {
                 striking || !armed,
                 "the spawned unit has a weapon of its own",
             ),
-            (unit.supply_cost == 0, "the spawned unit takes no supply"),
+            (
+                unit.supply_cost.is_zero(),
+                "the spawned unit takes no supply",
+            ),
             (
                 unit.capabilities.hangar.is_none(),
                 "the spawned unit has no hangar",
@@ -365,6 +368,7 @@ mod tests {
     //! it names; the shipped catalog validates.
     use super::super::{CatalogFile, DeathSpawnSpecDef, ImpactSpawnDef, UnitArchetypeDef};
     use crate::error::{SimCoreError, SimResult};
+    use sim_types::Supply;
     use sim_types::{MagazineLaunch, MoverType, SpawnOrder, StrikeMagazineSpec, TimedLifeSpec};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -578,7 +582,7 @@ mod tests {
                 .trains_units
                 .retain(|slug| *slug != spawned_slug);
         }
-        units.get_mut(spawned)?.supply_cost = 0;
+        units.get_mut(spawned)?.supply_cost = Supply::ZERO;
         let weapon_name = {
             let arch = units.get_mut(spawner)?;
             let weapon = arch.weapon.as_mut().ok_or("armed")?;
@@ -594,7 +598,7 @@ mod tests {
         let expected = format!("{weapon_name}.impact_spawn.unit");
         assert_eq!(field(units.validate_impact_spawns()), "accepted");
         let cases: [Edit; 5] = [
-            |a| a.supply_cost = 2,
+            |a| a.supply_cost = Supply::whole(2),
             |a| a.max_speed = sim_types::SimScalar::ZERO,
             |a| {
                 a.weapon = None;
@@ -762,7 +766,7 @@ mod tests {
                 .trains_units
                 .retain(|slug| *slug != spawned_slug);
         }
-        units.get_mut(spawned)?.supply_cost = 0;
+        units.get_mut(spawned)?.supply_cost = Supply::ZERO;
         let mut domes: Vec<_> = units
             .archetypes()
             .filter(|a| matches!(a.shape, sim_types::ShapeKind::BuildingDome { .. }))
@@ -789,7 +793,7 @@ mod tests {
                 },
                 "accepted",
             ),
-            (|a| a.supply_cost = 2, "rejected"),
+            (|a| a.supply_cost = Supply::whole(2), "rejected"),
             (|a| a.max_speed = sim_types::SimScalar::ZERO, "rejected"),
             (
                 |a| {

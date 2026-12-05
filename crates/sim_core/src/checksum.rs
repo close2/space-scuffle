@@ -229,7 +229,16 @@ use std::collections::BTreeMap;
 /// `Entity::warp_charge` (the exact remaining ticks), and its automatic-morph switch,
 /// `Entity::auto_morph_disabled` (a `bool`), after `morph`; and the `UnitOrder` tag 27, `WarpIn`,
 /// with its product and point (plan `2026-12-02-morphs-larva-warpin-power` WP6).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 77;
+/// Schema 78 adds each entity's larva spawner state, `Entity::larva` (an option tag, then the
+/// natural accumulator, the queued injects as a count and each inject's larva and exact
+/// remainder, the larva waiting for release, the release accumulator, and the standing larva as
+/// a count and their ids), and its larva link, `Entity::larva_of` (an option tag, then the
+/// spawner, the anchor and the wander accumulator), after `auto_morph_disabled` (plan
+/// `2026-12-02-morphs-larva-warpin-power` WP7), and every supply amount (`PlayerResources`,
+/// `Entity::captured_supply_used` and `captured_supply_provided`, `ProductionJob::reserved_supply`,
+/// `MorphProgress::supply_delta`) is encoded as its count of half units (plan
+/// `2026-12-05-half-unit-supply`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 78;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

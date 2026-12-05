@@ -1876,7 +1876,8 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: [],
-            trains_units: ["nectar_worker", "hive_matron", "amber_pollen_dome"],
+            // The Drone and Overlord analogues come from larva (WP7, D-8); the Queen analogue stays a queue job.
+            trains_units: ["hive_matron"],
             // RallyHatchery (liberty AbilData:885-897): InfoArray 0 for non-workers, refusing resources
             // (NotResourcesOrEnemyTargetType, liberty ValidatorData:667-669); InfoArray 1 for workers,
             // SetOnGround 0; NotQueen on both (liberty ValidatorData:1598-1601). InfoArray 2
@@ -1886,6 +1887,26 @@
                 (label: "Set Rally Point", used_by: NonWorkers, excludes: ["hive_matron"], on_resources: false),
                 (label: "Set Worker Rally Point", used_by: Workers, excludes: ["hive_matron"], smart_on_ground: false),
             ])),
+            // SpawnLarva (liberty BehaviorData:996-1036; plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): one larva
+            // every Delay 15 Normal s = 267.857 ticks while fewer than MaxCount 3 stand; after an inject, one per
+            // Delay 0.25 = 4.464 ticks up to MaxCount 19 (Limit 19). Center 0,-3 and the 24 Offsets, each scaled so
+            // the ring's Chebyshev radius is Range 1; Slop 1 searched around a point. The larva's products are its
+            // morphs (units.ron, larva); this row keeps the Queen analogue, a queue job.
+            larva: Some((
+                larva: "grove_larva",
+                natural_cap: 3,
+                period_ticks: 267.857142857,
+                limit: 19,
+                release_ticks: 4.464285714,
+                spawn_centre: (0.0, -3.0),
+                spawn_offsets: [
+                    (0, -3), (1, -3), (2, -3), (3, -3), (3, -2), (3, -1), (3, 0), (3, 1), (3, 2), (3, 3), (2, 3), (1, 3),
+                    (0, 3), (-1, 3), (-2, 3), (-3, 3), (-3, 2), (-3, 1), (-3, 0), (-3, -1), (-3, -2), (-3, -3), (-2, -3),
+                    (-1, -3),
+                ],
+                spawn_range: 1.0,
+                spawn_slop: 1.0,
+            )),
             researches_upgrades: ["pneumatized_carapace"],
             ground_weapon: None,
             air_weapon: None,
@@ -1965,7 +1986,8 @@
             // researches (5.0.14 TechAliasArray; plan WP4 As built).
             requires_structures: [],
             morph_only: true,
-            trains_units: ["nectar_worker", "hive_matron", "amber_pollen_dome"],
+            // The Drone and Overlord analogues come from larva (WP7, D-8); the Queen analogue stays a queue job.
+            trains_units: ["hive_matron"],
             // RallyHatchery (liberty AbilData:885-897): InfoArray 0 for non-workers, refusing resources
             // (NotResourcesOrEnemyTargetType, liberty ValidatorData:667-669); InfoArray 1 for workers,
             // SetOnGround 0; NotQueen on both (liberty ValidatorData:1598-1601). InfoArray 2
@@ -1975,6 +1997,26 @@
                 (label: "Set Rally Point", used_by: NonWorkers, excludes: ["hive_matron"], on_resources: false),
                 (label: "Set Worker Rally Point", used_by: Workers, excludes: ["hive_matron"], smart_on_ground: false),
             ])),
+            // SpawnLarva (liberty BehaviorData:996-1036; plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): one larva
+            // every Delay 15 Normal s = 267.857 ticks while fewer than MaxCount 3 stand; after an inject, one per
+            // Delay 0.25 = 4.464 ticks up to MaxCount 19 (Limit 19). Center 0,-3 and the 24 Offsets, each scaled so
+            // the ring's Chebyshev radius is Range 1; Slop 1 searched around a point. The larva's products are its
+            // morphs (units.ron, larva); this row keeps the Queen analogue, a queue job.
+            larva: Some((
+                larva: "grove_larva",
+                natural_cap: 3,
+                period_ticks: 267.857142857,
+                limit: 19,
+                release_ticks: 4.464285714,
+                spawn_centre: (0.0, -3.0),
+                spawn_offsets: [
+                    (0, -3), (1, -3), (2, -3), (3, -3), (3, -2), (3, -1), (3, 0), (3, 1), (3, 2), (3, 3), (2, 3), (1, 3),
+                    (0, 3), (-1, 3), (-2, 3), (-3, 3), (-3, 2), (-3, 1), (-3, 0), (-3, -1), (-3, -2), (-3, -3), (-2, -3),
+                    (-1, -3),
+                ],
+                spawn_range: 1.0,
+                spawn_slop: 1.0,
+            )),
             researches_upgrades: ["pneumatized_carapace"],
             ground_weapon: None,
             air_weapon: None,
@@ -2053,7 +2095,8 @@
             // researches (5.0.14 TechAliasArray; plan WP4 As built).
             requires_structures: [],
             morph_only: true,
-            trains_units: ["nectar_worker", "hive_matron", "amber_pollen_dome"],
+            // The Drone and Overlord analogues come from larva (WP7, D-8); the Queen analogue stays a queue job.
+            trains_units: ["hive_matron"],
             // RallyHatchery (liberty AbilData:885-897): InfoArray 0 for non-workers, refusing resources
             // (NotResourcesOrEnemyTargetType, liberty ValidatorData:667-669); InfoArray 1 for workers,
             // SetOnGround 0; NotQueen on both (liberty ValidatorData:1598-1601). InfoArray 2
@@ -2063,6 +2106,26 @@
                 (label: "Set Rally Point", used_by: NonWorkers, excludes: ["hive_matron"], on_resources: false),
                 (label: "Set Worker Rally Point", used_by: Workers, excludes: ["hive_matron"], smart_on_ground: false),
             ])),
+            // SpawnLarva (liberty BehaviorData:996-1036; plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): one larva
+            // every Delay 15 Normal s = 267.857 ticks while fewer than MaxCount 3 stand; after an inject, one per
+            // Delay 0.25 = 4.464 ticks up to MaxCount 19 (Limit 19). Center 0,-3 and the 24 Offsets, each scaled so
+            // the ring's Chebyshev radius is Range 1; Slop 1 searched around a point. The larva's products are its
+            // morphs (units.ron, larva); this row keeps the Queen analogue, a queue job.
+            larva: Some((
+                larva: "grove_larva",
+                natural_cap: 3,
+                period_ticks: 267.857142857,
+                limit: 19,
+                release_ticks: 4.464285714,
+                spawn_centre: (0.0, -3.0),
+                spawn_offsets: [
+                    (0, -3), (1, -3), (2, -3), (3, -3), (3, -2), (3, -1), (3, 0), (3, 1), (3, 2), (3, 3), (2, 3), (1, 3),
+                    (0, 3), (-1, 3), (-2, 3), (-3, 3), (-3, 2), (-3, 1), (-3, 0), (-3, -1), (-3, -2), (-3, -3), (-2, -3),
+                    (-1, -3),
+                ],
+                spawn_range: 1.0,
+                spawn_slop: 1.0,
+            )),
             researches_upgrades: ["pneumatized_carapace"],
             ground_weapon: None,
             air_weapon: None,
@@ -2165,10 +2228,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["ancient_tree_dome"],
-            trains_units: ["razor_mantis"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // Its unit comes from larva (plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): the Zergling analogue is a
+            // morph of the larva analogue that requires this row, as 5.0.14's LarvaTrain button does. Training
+            // nothing, it has no rally, as in 5.0.14.
+            trains_units: [],
             researches_upgrades: ["metabolic_boost", "adrenal_glands"],
             ground_weapon: None,
             air_weapon: None,
@@ -2455,10 +2518,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["spawning_hollow_dome"],
-            trains_units: ["rhino_beetle"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // Its unit comes from larva (plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): the Roach analogue is a
+            // morph of the larva analogue that requires this row, as 5.0.14's LarvaTrain button does. Training
+            // nothing, it has no rally, as in 5.0.14.
+            trains_units: [],
             researches_upgrades: ["glial_reconstitution", "tunneling_claws"],
             ground_weapon: None,
             air_weapon: None,
@@ -2513,10 +2576,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["spawning_hollow_dome"],
-            trains_units: ["volatile_tick"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // 5.0.14 BanelingNest has no train ability and no Rally (liberty UnitData:12975-12977): the
+            // Baneling analogue is a morph of the Zergling analogue that requires this row (plan
+            // 2026-12-05-half-unit-supply WP3, D-7). Training nothing, it has no rally.
+            trains_units: [],
             researches_upgrades: ["centrifugal_hooks"],
             ground_weapon: None,
             air_weapon: None,
@@ -2571,10 +2634,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["canopy_grove_dome"],
-            trains_units: ["thorn_viper"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // Its unit comes from larva (plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): the Hydralisk analogue is a
+            // morph of the larva analogue that requires this row, as 5.0.14's LarvaTrain button does. Training
+            // nothing, it has no rally, as in 5.0.14.
+            trains_units: [],
             researches_upgrades: ["muscular_augments", "grooved_spines", "nanomuscular_swell"],
             ground_weapon: None,
             air_weapon: None,
@@ -2688,10 +2751,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["canopy_grove_dome"],
-            trains_units: ["sonic_bat", "sky_leviathan"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // Its unit comes from larva (plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): the Mutalisk and Corruptor analogues is a
+            // morph of the larva analogue that requires this row, as 5.0.14's LarvaTrain button does. Training
+            // nothing, it has no rally, as in 5.0.14.
+            trains_units: [],
             researches_upgrades: [
                 "flyer_attacks_1", "flyer_attacks_2", "flyer_attacks_3",
                 "flyer_carapace_1", "flyer_carapace_2", "flyer_carapace_3",
@@ -2770,10 +2833,10 @@
             // researches (5.0.14 TechAliasArray; plan WP4 As built).
             requires_structures: [],
             morph_only: true,
-            trains_units: ["sonic_bat", "sky_leviathan"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // Its unit comes from larva (plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): the Mutalisk and Corruptor analogues is a
+            // morph of the larva analogue that requires this row, as 5.0.14's LarvaTrain button does. Training
+            // nothing, it has no rally, as in 5.0.14.
+            trains_units: [],
             researches_upgrades: [
                 "flyer_attacks_1", "flyer_attacks_2", "flyer_attacks_3",
                 "flyer_carapace_1", "flyer_carapace_2", "flyer_carapace_3",
@@ -2831,10 +2894,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["canopy_grove_dome"],
-            trains_units: ["mycelium_shaman"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // Its unit comes from larva (plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): the Infestor analogue is a
+            // morph of the larva analogue that requires this row, as 5.0.14's LarvaTrain button does. Training
+            // nothing, it has no rally, as in 5.0.14.
+            trains_units: [],
             researches_upgrades: ["microbial_shroud", "neural_parasite"],
             ground_weapon: None,
             air_weapon: None,
@@ -2944,10 +3007,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["primal_world_tree_dome"],
-            trains_units: ["stag_behemoth"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // Its unit comes from larva (plan 2026-12-02-morphs-larva-warpin-power WP7, D-8): the Ultralisk analogue is a
+            // morph of the larva analogue that requires this row, as 5.0.14's LarvaTrain button does. Training
+            // nothing, it has no rally, as in 5.0.14.
+            trains_units: [],
             researches_upgrades: ["chitinous_plating", "anabolic_synthesis"],
             ground_weapon: None,
             air_weapon: None,
