@@ -79,8 +79,16 @@ pub(crate) fn passes_filter(
         || catalog
             .get(entity.unit_type_id)
             .is_ok_and(|arch| !arch.attributes.intersects(filter.without_attributes));
+    // A larva spawner must be one by capability and completed (plan
+    // `2026-12-02-morphs-larva-warpin-power` D-10).
+    let spawner = !filter.spawns_larva
+        || (entity.is_completed
+            && catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(|arch| arch.capabilities.larva.is_some()));
     structures
         && attributes
+        && spawner
         && filter
             .without_status
             .is_none_or(|status| !effects.has_status(entity.id, status))

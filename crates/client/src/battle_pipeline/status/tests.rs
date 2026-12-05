@@ -465,6 +465,25 @@ fn unpowered_refusals_say_so() {
     );
 }
 
+/// Plan `2026-12-02-morphs-larva-warpin-power` D-9: a spawner without larva says so, and a
+/// larva's refused morph reads as the morph's own refusal.
+#[test]
+fn larva_refusals_say_so() {
+    let mut text = String::new();
+    write_production_reason(&mut text, &ProductionAdmissionError::NoLarva(ID));
+    assert_eq!(text, "no larva is waiting");
+    text.clear();
+    write_production_reason(
+        &mut text,
+        &ProductionAdmissionError::Larva(MorphAdmissionError::Supply {
+            used: 6,
+            required: 1,
+            capacity: 6,
+        }),
+    );
+    assert_eq!(text, "not enough supply");
+}
+
 #[test]
 fn each_research_refusal_has_its_own_sentence() {
     let refusals = [

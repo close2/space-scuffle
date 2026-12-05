@@ -138,6 +138,20 @@ struct Scenario {
     /// Armed power users beside the power fields (see [`Self::power_sources`]).
     #[serde(default)]
     power_users: u32,
+    /// Larva spawners of the first player on a flat map (plan
+    /// `2026-12-02-morphs-larva-warpin-power` §8, the `swarm_macro` row): this many structures
+    /// of the lowest id that spawn larva, in a row across the map's middle, each filled to its
+    /// limit of larva at setup, with a Queen analogue beside each (the lowest-id unit with an
+    /// ability whose target filter takes larva spawners, found by property) that injects its
+    /// spawner twice on the first tick. Half-way through the warm ticks [`Self::larva_eggs`]
+    /// larva are ordered into eggs of the lowest-id larva product without a requirement, so
+    /// the measured ticks include the wandering larva, the eggs hatching, the injects expiring
+    /// and their releases.
+    #[serde(default)]
+    larva_spawners: u32,
+    /// Eggs ordered in a `swarm_macro` row (see [`Self::larva_spawners`]).
+    #[serde(default)]
+    larva_eggs: u32,
 }
 
 /// One squad of a squad scenario: `count` units of `unit_slug` for player `player` (0 or 1),
@@ -197,6 +211,11 @@ impl Scenario {
             format!(
                 "{map}, {} power fields and {} users",
                 self.power_sources, self.power_users
+            )
+        } else if self.larva_spawners > 0 {
+            format!(
+                "{map}, {} larva spawners and {} eggs",
+                self.larva_spawners, self.larva_eggs
             )
         } else if self.spells.is_empty() {
             map
@@ -566,6 +585,178 @@ fn spawn_power_grid(world: &mut SimWorld, scenario: &Scenario) -> Result<(), Box
     Ok(())
 }
 
+/// Cells between the minimum cells of two neighbouring larva spawners (see
+/// [`Scenario::larva_spawners`]).
+const LARVA_SPAWNER_STEP: u32 = 12;
+/// The first larva spawner's minimum cell.
+const LARVA_SPAWNER_ORIGIN: (u32, u32) = (6, 30);
+/// Energy each Queen analogue of a `swarm_macro` row starts with: two injects.
+const LARVA_QUEEN_ENERGY: i32 = 50;
+/// Resources of the first player of a `swarm_macro` row: every egg is paid for.
+const LARVA_BANK: u32 = 100_000;
+
+/// The world of a `swarm_macro` row: its spawners, their Queens and the egg product.
+struct LarvaMacro {
+    /// The spawners, in placement order.
+    spawners: Vec<EntityId>,
+    /// One Queen analogue per spawner, beside it.
+    queens: Vec<EntityId>,
+    /// The inject's ability index on the Queen analogue.
+    inject: u8,
+    /// The larva product the eggs make.
+    product: sim_types::UnitTypeId,
+}
+
+/// Places the spawners, larva and Queens of a `swarm_macro` row (see
+/// [`Scenario::larva_spawners`]); `None` when the row has no spawner.
+fn spawn_larva_macro(
+    world: &mut SimWorld,
+    scenario: &Scenario,
+) -> Result<Option<LarvaMacro>, Box<dyn Error>> {
+    if scenario.larva_spawners == 0 {
+        return Ok(None);
+    }
+    let spawner = world
+        .catalog
+        .archetypes()
+        .filter(|arch| arch.capabilities.larva.is_some() && !arch.morph_only)
+        .min_by_key(|arch| arch.unit_type_id)
+        .ok_or("a swarm_macro row needs a larva spawner")?;
+    let (kind, larva) = (
+        spawner.unit_type_id,
+        spawner
+            .capabilities
+            .larva
+            .as_ref()
+            .ok_or("a spawner's rule")?
+            .larva,
+    );
+    let product = world
+        .catalog
+        .get(larva)?
+        .capabilities
+        .morphs
+        .iter()
+        .filter(|morph| morph.hatch_range.is_some() && morph.requires_structures.is_empty())
+        .filter_map(|morph| world.catalog.get_by_slug(&morph.into))
+        .map(|arch| arch.unit_type_id)
+        .min()
+        .ok_or("a larva product without a requirement")?;
+    let (queen, inject) = world
+        .catalog
+        .archetypes()
+        .filter_map(|arch| {
+            let index = arch.abilities.iter().position(|ability| {
+                ability
+                    .target_filter
+                    .as_ref()
+                    .is_some_and(|filter| filter.spawns_larva)
+            })?;
+            Some((arch.unit_type_id, u8::try_from(index).ok()?))
+        })
+        .min()
+        .ok_or("a unit that injects larva spawners")?;
+    let supplier = world
+        .catalog
+        .archetypes()
+        .filter(|arch| matches!(arch.shape, sim_types::ShapeKind::UnitSphere))
+        .max_by_key(|arch| (arch.supply_provided, std::cmp::Reverse(arch.unit_type_id)))
+        .ok_or("a unit providing supply")?
+        .unit_type_id;
+    let mut load = LarvaMacro {
+        spawners: Vec::new(),
+        queens: Vec::new(),
+        inject,
+        product,
+    };
+    for index in 0..scenario.larva_spawners {
+        let (x, y) = (
+            LARVA_SPAWNER_ORIGIN.0 + index * LARVA_SPAWNER_STEP,
+            LARVA_SPAWNER_ORIGIN.1,
+        );
+        let id = world.spawn_structure(kind, PlayerId(0), x, y)?;
+        while world.spawn_larva(id)?.is_some() {}
+        let queen = world.spawn_unit(queen, PlayerId(0), position(x + 2, y + 7)?)?;
+        if let Some(entity) = world.entities.get_mut(&queen) {
+            entity.energy = SimScalar::from_i32(LARVA_QUEEN_ENERGY);
+        }
+        world.spawn_unit(supplier, PlayerId(0), position(x + 2, y + 10)?)?;
+        load.spawners.push(id);
+        load.queens.push(queen);
+    }
+    let bank = &mut world.player_resources[sim_types::PlayerSlot::ALL[0]];
+    bank.minerals = LARVA_BANK;
+    bank.gas = LARVA_BANK;
+    Ok(Some(load))
+}
+
+impl LarvaMacro {
+    /// The commands of tick `tick` of a row with `scenario`: each Queen injects its spawner
+    /// twice (the second queued) on the first tick; half-way through the warm ticks the eggs
+    /// are ordered, spread over the spawners.
+    fn commands(&self, scenario: &Scenario, tick: u32) -> Vec<PlayerCommand> {
+        let mut commands = Vec::new();
+        if tick == 0 {
+            for (queen, spawner) in self.queens.iter().zip(&self.spawners) {
+                for queue in [false, true] {
+                    commands.push(PlayerCommand {
+                        player_id: PlayerId(0),
+                        entities: vec![*queen],
+                        order: UnitOrder::CastAbility {
+                            ability_index: self.inject,
+                            target_pos: None,
+                            target_entity: Some(*spawner),
+                        },
+                        queue,
+                    });
+                }
+            }
+        }
+        if tick == scenario.warm_ticks / 2 {
+            for egg in 0..scenario.larva_eggs {
+                let spawner =
+                    self.spawners[usize::try_from(egg).unwrap_or(0) % self.spawners.len()];
+                commands.push(PlayerCommand {
+                    player_id: PlayerId(0),
+                    entities: vec![spawner],
+                    order: UnitOrder::Produce {
+                        unit_type: self.product,
+                    },
+                    queue: false,
+                });
+            }
+        }
+        commands
+    }
+}
+
+/// Measures one repeat of a `swarm_macro` row, returning ticks per second and the mean larva
+/// bodies stepped per measured tick.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the benchmark times the simulation from outside; the clock never enters simulation state"
+)]
+fn measure_larva(
+    config: &BenchmarkConfig,
+    catalogs: &RuntimeCatalogs,
+    scenario: &Scenario,
+) -> Result<(f64, Option<SpellLoadMeans>), Box<dyn Error>> {
+    let (mut world, _, _) = build_world(config, catalogs, scenario)?;
+    let load = spawn_larva_macro(&mut world, scenario)?.ok_or("a swarm_macro row")?;
+    let mut tick = world.current_tick + 1;
+    for step in 0..scenario.warm_ticks {
+        step_with(&mut world, &mut tick, load.commands(scenario, step));
+    }
+    let mut bodies = 0;
+    let started = Instant::now();
+    for _ in 0..config.ticks {
+        step_with(&mut world, &mut tick, Vec::new());
+        bodies += usize::try_from(world.larva_phase_stats().bodies)?;
+    }
+    let rate = f64::from(config.ticks) / started.elapsed().as_secs_f64();
+    Ok((rate, Some((mean(bodies, config.ticks), 0.0))))
+}
+
 /// The power users of `world` standing unpowered at the latest power phase.
 fn unpowered_users(world: &SimWorld) -> usize {
     world
@@ -849,6 +1040,9 @@ fn measure(
     catalogs: &RuntimeCatalogs,
     scenario: &Scenario,
 ) -> Result<(f64, Option<SpellLoadMeans>), Box<dyn Error>> {
+    if scenario.larva_spawners > 0 {
+        return measure_larva(config, catalogs, scenario);
+    }
     let (mut world, mut tick, red) = build_world(config, catalogs, scenario)?;
     if scenario.spells.is_empty() {
         for _ in 0..scenario.warm_ticks {
@@ -954,6 +1148,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 } else if scenario.power_sources > 0 {
                     format!(
                         "{}: {first:.1} unpowered users per measured tick (the clock includes counting them)",
+                        scenario.label()
+                    )
+                } else if scenario.larva_spawners > 0 {
+                    format!(
+                        "{}: {first:.1} larva bodies stepped per measured tick",
                         scenario.label()
                     )
                 } else {

@@ -43,6 +43,7 @@ mod creep_rules;
 mod effects;
 mod factions;
 mod hangar_validation;
+mod larva;
 mod morphs;
 mod movement_rules;
 mod placement_rules;
@@ -1126,6 +1127,7 @@ impl UnitCatalog {
         self.validate_morphs()?;
         self.validate_power()?;
         self.validate_warp_trains()?;
+        self.validate_larva()?;
         self.validate_placed_structures()
     }
 
@@ -1403,6 +1405,19 @@ impl UnitCatalog {
         self.archetypes()
             .any(|archetype| archetype.capabilities.hangar.is_some())
     }
+
+    /// Whether any archetype spawns larva (plan `2026-12-02-morphs-larva-warpin-power` D-8): the
+    /// larva phase is skipped when none does. Catalog data, not world state.
+    // PERFORMANCE RATIONALE:
+    // Why: The larva phase asks this every tick, and tests edit archetypes after loading.
+    // What: A scan of the fixed archetype table, no allocation, instead of a cached flag that
+    //       an edited archetype could leave stale.
+    // Trade-off: A few hundred instructions per tick, against one stale-cache bug class.
+    #[must_use]
+    pub fn has_larva(&self) -> bool {
+        self.archetypes()
+            .any(|archetype| archetype.capabilities.larva.is_some())
+    }
 }
 
 fn compare_slugs(left: &str, right: &str) -> std::cmp::Ordering {
@@ -1567,6 +1582,10 @@ struct CapabilitiesDef {
     /// The unit's morphs (plan `2026-12-02-morphs-larva-warpin-power` D-1); omitted, none.
     #[serde(default)]
     morphs: Vec<MorphSpec>,
+    /// The unit's own larva rules (plan `2026-12-02-morphs-larva-warpin-power` D-14); omitted,
+    /// it is no larva.
+    #[serde(default)]
+    larva_body: Option<sim_types::LarvaBodySpec>,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -2696,6 +2715,8 @@ impl UnitArchetypeDef {
             power_sources: Vec::new(),
             power_user: None,
             warp_train: None,
+            larva: None,
+            larva_body: authored.larva_body,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3063,6 +3084,10 @@ struct StructureArchetypeDef {
     /// it warps nothing in.
     #[serde(default)]
     pub(crate) warp_train: Option<warp::WarpTrainDef>,
+    /// The structure's larva spawning (plan `2026-12-02-morphs-larva-warpin-power` D-8);
+    /// omitted, it spawns no larva.
+    #[serde(default)]
+    pub(crate) larva: Option<larva::LarvaSpecDef>,
     /// Whether this structure is featured in the Visual Lab hero showcase.
     #[serde(default)]
     pub showcase_hero: bool,
@@ -3120,6 +3145,11 @@ impl StructureArchetypeDef {
             .as_ref()
             .map(|warp| warp.resolve(networks, unit_ids, &self.slug))
             .transpose()?;
+        let larva = self
+            .larva
+            .as_ref()
+            .map(|larva| larva.resolve(unit_ids, &self.slug))
+            .transpose()?;
         Ok(ArchetypeCapabilities {
             overclock: None,
             harvester: None,
@@ -3147,6 +3177,8 @@ impl StructureArchetypeDef {
             power_sources,
             power_user,
             warp_train,
+            larva,
+            larva_body: None,
         })
     }
 

@@ -263,6 +263,7 @@ impl UnitCatalog {
                 ("via", spec.via.is_some()),
                 ("mobile_while_morphing", spec.mobile_while_morphing),
                 ("cancel_kills", spec.cancel_kills),
+                ("hatch_range", spec.hatch_range.is_some()),
             ];
             if let Some((field, _)) = unit_only.into_iter().find(|(_, set)| *set) {
                 return Err(invalid(slug, field, "a structure's morph cannot carry it"));
@@ -285,6 +286,20 @@ impl UnitCatalog {
                 "autocast",
                 "only a structure's morph starts by itself",
             ));
+        }
+        // A hatch removes the egg and creates the target (plan D-9): it needs an egg to remove
+        // and a place to search.
+        if let Some(range) = spec.hatch_range {
+            if range <= SimScalar::ZERO {
+                return Err(invalid(slug, "hatch_range", "must be positive"));
+            }
+            if spec.via.is_none() {
+                return Err(invalid(
+                    slug,
+                    "hatch_range",
+                    "a hatch needs a cocoon (`via`) to hatch from",
+                ));
+            }
         }
         if let Some(via) = &spec.via {
             let cocoon = self.get_by_slug(via).ok_or_else(|| {
@@ -487,6 +502,7 @@ mod tests {
             back_morph: false,
             requires_upgrades: Vec::new(),
             autocast: false,
+            hatch_range: None,
         })
     }
 

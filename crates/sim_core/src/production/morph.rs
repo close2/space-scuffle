@@ -411,6 +411,8 @@ impl SimWorld {
         let (power, map) = (&*self.power, &self.map);
         let mut lost = std::mem::take(&mut self.production.self_driven.lost_warps);
         lost.clear();
+        let mut hatching = std::mem::take(&mut self.production.self_driven.hatching);
+        hatching.clear();
         let mut failure = None;
         for entity in self.entities.values_mut() {
             if !entity.is_alive() {
@@ -432,6 +434,11 @@ impl SimWorld {
                 continue;
             }
             let progress = *progress;
+            // An egg hatches after the walk, which needs the whole world (plan D-9).
+            if Self::hatches(catalog, &progress) {
+                hatching.push(entity.id);
+                continue;
+            }
             match finish_unit_morph(catalog, upgrades, entity, progress) {
                 // A morphing unit acquires nothing, so it tracks no enemy; released all the same,
                 // as every archetype switch does (R-1).
@@ -446,6 +453,8 @@ impl SimWorld {
         }
         self.lose_warps(&lost);
         self.production.self_driven.lost_warps = lost;
+        self.hatch_eggs(&hatching);
+        self.production.self_driven.hatching = hatching;
     }
 
     /// Completes the structure morph job at the front of `producer`'s queue (D-6): the job

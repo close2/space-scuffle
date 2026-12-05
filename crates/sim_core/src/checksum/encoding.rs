@@ -14,6 +14,7 @@ use crate::entity::{
 };
 use crate::entity::{Cargo, UnitTask};
 use crate::hangar::{DockedMember, HangarLink, HangarState, LaunchChannel};
+use crate::larva::{LarvaLink, LarvaState, QueuedInject};
 use crate::match_state::MatchState;
 use crate::movement::groups::{GroupLane, LaneState, RouteGroup, RouteGroupId, RouteGroupKind};
 use crate::production::construction::Construction;
@@ -354,6 +355,19 @@ fields!(WarpProgress {
     paid_gas
 });
 fields!(WarpCharge { remaining });
+fields!(QueuedInject { count, remaining });
+fields!(LarvaState {
+    spawn_progress,
+    injects,
+    pending_release,
+    release_progress,
+    larva,
+});
+fields!(LarvaLink {
+    spawner,
+    anchor,
+    wander_remaining,
+});
 fields!(Entity {
     id,
     unit_type_id,
@@ -441,6 +455,8 @@ fields!(Entity {
 } unhashed {
     hull_turn_budget,
     status_modifiers,
+    larva,
+    larva_of,
 });
 fields!(HangarState {
     docked,
@@ -1570,6 +1586,47 @@ mod tests {
         });
         assert_ne!(digest(&still), digest(&morphing));
         Ok(())
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` WP7: a spawner's state encodes its natural
+    /// accumulator, its injects (a count, then each inject's larva and exact remainder), its
+    /// waiting larva and release accumulator, and its larva (a count, then each id); a larva's
+    /// link its spawner, anchor and wander accumulator.
+    #[test]
+    fn a_spawner_state_and_a_larva_link_encode_their_fields_in_order() {
+        use crate::larva::{LarvaLink, LarvaState, QueuedInject};
+        use sim_types::{EntityId, SimScalar, SimVec2};
+        let state = LarvaState {
+            spawn_progress: SimScalar::from_raw(1),
+            injects: vec![QueuedInject {
+                count: 3,
+                remaining: SimScalar::from_raw(-2),
+            }],
+            pending_release: 0x0405,
+            release_progress: SimScalar::from_raw(6),
+            larva: vec![EntityId(0x0708), EntityId(9)],
+        };
+        let mut bytes = header();
+        bytes.extend(1_i64.to_le_bytes());
+        bytes.extend(1_u64.to_le_bytes());
+        bytes.push(3);
+        bytes.extend((-2_i64).to_le_bytes());
+        bytes.extend([0x05, 0x04]);
+        bytes.extend(6_i64.to_le_bytes());
+        bytes.extend(2_u64.to_le_bytes());
+        bytes.extend([0x08, 0x07, 0, 0, 9, 0, 0, 0]);
+        assert_eq!(digest(&state), xxh64(&bytes, 0));
+        let link = LarvaLink {
+            spawner: EntityId(0x0A0B),
+            anchor: SimVec2::new(SimScalar::from_raw(12), SimScalar::from_raw(13)),
+            wander_remaining: SimScalar::from_raw(14),
+        };
+        let mut bytes = header();
+        bytes.extend([0x0B, 0x0A, 0, 0]);
+        bytes.extend(12_i64.to_le_bytes());
+        bytes.extend(13_i64.to_le_bytes());
+        bytes.extend(14_i64.to_le_bytes());
+        assert_eq!(digest(&link), xxh64(&bytes, 0));
     }
 
     /// Plan `2026-12-02-morphs-larva-warpin-power` WP1: the schema each entity's unit morph, a

@@ -190,6 +190,9 @@ pub struct SimWorld {
     /// Boxed, as `creep` is, so `SimWorld` (which tests hold in arrays on the stack) keeps its
     /// former size.
     pub(crate) power: Box<crate::power::PowerWorkspace>,
+    /// The larva phase's retained scratch lists and its statistics (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-8); never hashed. Boxed, as `power` is.
+    pub(crate) larva_scratch: Box<crate::larva::LarvaScratch>,
 }
 
 impl SimWorld {
@@ -277,6 +280,7 @@ impl SimWorld {
             presentation: presentation::PresentationWorkspace::default(),
             creep: Box::new(crate::creep::CreepWorld::new(width, height)),
             power: Box::default(),
+            larva_scratch: Box::default(),
         };
 
         world.last_checksum = world.compute_checksum();
@@ -461,6 +465,10 @@ impl SimWorld {
         // spreads its creep before placement and movement read it (plan `2026-12-02-creep`
         // §3.2).
         self.update_creep();
+        // Larva after creep, before the unit tasks and movement: a larva spawned or sent to
+        // wander walks this tick, and the off-creep test reads this tick's creep (plan
+        // `2026-12-02-morphs-larva-warpin-power` §5).
+        self.update_larva();
         self.update_unit_tasks();
         self.update_vision();
         // Launched members are directed, docked and launched before acquisition reads them

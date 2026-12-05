@@ -807,7 +807,8 @@ fn tree(spells: &SpellCatalog, root: EffectId) -> Vec<EffectNode> {
             EffectNode::Damage { .. }
             | EffectNode::RemoveStatus { .. }
             | EffectNode::ModifyVitals { .. }
-            | EffectNode::CancelOrders { .. } => {}
+            | EffectNode::CancelOrders { .. }
+            | EffectNode::QueueLarvaInject { .. } => {}
         }
     }
     out

@@ -88,5 +88,13 @@
         // first army to the grid, and the measured ticks include the power phase over fields
         // dying, users losing power and their stalled weapons.
         (map_cells: 64, units: 100, warm_ticks: 250, power_sources: 20, power_users: 30),
+        // Larva (plan 2026-12-02-morphs-larva-warpin-power §8, WP7, the swarm_macro row): the 64x64
+        // map with no armies, 4 larva spawners of the first player (the lowest id, found by
+        // property) in a row across its middle, each filled with its 19 larva at setup, a Queen
+        // analogue beside each injecting it twice on the first tick, and 30 eggs of the lowest-id
+        // larva product without a requirement ordered after 250 ticks; 500 warm ticks, so the
+        // measured ticks include about 50 wandering larva, the eggs hatching, the first injects
+        // expiring and their releases.
+        (map_cells: 64, units: 0, warm_ticks: 500, larva_spawners: 4, larva_eggs: 30),
     ],
 )

@@ -983,11 +983,12 @@ fn b7_threat_flags_and_acquire_levels_follow_starcraft() -> TestResult {
 /// "units 20, structures 11", and where the data set it (`SC2GameData` `5444e12f13`,
 /// `UnitData`; plan `2026-11-05-sc2-deviation-fixes` WP4, B-8). Every unit analogue this
 /// catalog models has 20 (Liquipedia "Automatic Targeting": all units but cocoons, larvae,
-/// unburrowed Widow Mines and Interceptors) except the three cocoons of the Swarm's unit morphs,
+/// unburrowed Widow Mines and Interceptors) except the three cocoons of the Swarm's unit morphs, the
+/// larva and the egg (plan WP7),
 /// 10 (plan `2026-12-02-morphs-larva-warpin-power` S3, WP4). The Bunker's 19 is the
 /// empty Bunker's: the catalog's Bunker carries no passengers, so it is never the filled
 /// Bunker of 20. The Spine Crawler's 20 is the rooted one's: the catalog's cannot uproot.
-const SC2_STRUCTURE_PRIORITY: [(&str, u8, &str); 10] = [
+const SC2_STRUCTURE_PRIORITY: [(&str, u8, &str); 12] = [
     // The burrowed tumor's priority, the form it holds after its first 16 seconds (plan
     // 2026-12-02-creep AB-36; the unburrowed CreepTumor's is 11, liberty UnitData:8519).
     (
@@ -1004,6 +1005,8 @@ const SC2_STRUCTURE_PRIORITY: [(&str, u8, &str); 10] = [
     ("Ravager Cocoon", 10, "liberty UnitData:1106"),
     ("Lurker Egg", 10, "liberty UnitData:842"),
     ("Brood Lord Cocoon", 10, "liberty UnitData:7969"),
+    ("Larva", 10, "liberty UnitData:6942"),
+    ("Egg", 10, "liberty UnitData:7003"),
 ];
 
 #[test]

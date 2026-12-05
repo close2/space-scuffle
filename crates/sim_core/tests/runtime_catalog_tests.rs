@@ -3897,18 +3897,32 @@ fn rally_slots_are_read_at_run_time() -> TestResult {
         )?;
         let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, UpgradeCatalog::default())?;
         let hall = world.catalog.get_by_slug(&hall_slug).ok_or("hall")?.clone();
-        let product = hall
-            .trains_units
+        // The hall's non-workers come from its larva (plan
+        // `2026-12-02-morphs-larva-warpin-power` WP7): one without a requirement.
+        let larva = world
+            .catalog
+            .get(
+                hall.capabilities
+                    .larva
+                    .as_ref()
+                    .ok_or("a larva spawner")?
+                    .larva,
+            )?
+            .clone();
+        let product = larva
+            .capabilities
+            .morphs
             .iter()
-            .filter_map(|slug| world.catalog.get_by_slug(slug))
-            .find(|p| {
-                p.capabilities.harvester.is_none()
-                    && p.requires_structures.is_empty()
-                    && !matches!(p.shape, ShapeKind::BuildingDome { .. })
-            })
+            .filter(|morph| morph.hatch_range.is_some() && morph.requires_structures.is_empty())
+            .filter_map(|morph| world.catalog.get_by_slug(&morph.into))
+            .find(|p| p.capabilities.harvester.is_none())
             .ok_or("a non-worker without prerequisites")?
             .unit_type_id;
         let id = world.spawn_structure(hall.unit_type_id, PlayerId(0), 4, 10)?;
+        // More larva than the natural cap, so no natural larva appears while the test waits.
+        for _ in 0..4 {
+            world.spawn_larva(id)?.ok_or("a place for a larva")?;
+        }
         assert!(!world.entities[&id].rallies.is_empty(), "auto-rallied");
         let bank = &mut world.player_resources[sim_types::PlayerSlot::ALL[0]];
         bank.minerals = 10_000;
