@@ -494,7 +494,8 @@ Commit `6ad8b375`.
   no rally (keeps `centrifugal_hooks`). No code changed.
 - **AB3-1** The cocoon's turning rate is the core default 720 × 0.056 = 40.32, as the Ravager cocoon's; its row
   cites `liberty` UnitData:7313-7353 for the values the plan lists (H6).
-- **No pin moved** (§5 step 3): see the WP4 census below.
+- **No pin moved** (§5 step 3): both goldens on native debug and release and `wasm32-wasip1` debug and release,
+  the sandbox constant and the 14 pins on native debug and release reproduce R's values (commit `f016a50c`).
 - **Tests (red first: with WP2's data 16 fail across the three files)**: `swarm_morph_tests` gains the Baneling in
   its unit-morph and total tables and the cocoon in its cocoon table (so the shared morph, walk, layer and reference
   tests run it), and three tests: a Zergling analogue at 200 / 200 pays 25/25 and no supply, is the cocoon with the
@@ -507,3 +508,51 @@ Commit `6ad8b375`.
   terrain-radius and acceleration tables; `weapon_catalog_rules_tests::b8_…` lists its priority 10.
 - **Restated**: `asset_baker/prompt_tests`'s golden gains the line `baneling_cocoon idle …` (a composed fallback
   prompt; never sent, no media requested, Q0174 (b)).
+
+## As built: WP4 (2026-12-05)
+
+- **Merges.** `morphs-wp7` `3c64e59a` (its package-gate fixes: the Queen card test's point cast and the larva
+  radius in the reachability corpora; no simulation change) and `origin/main` `83d540bc` (documents only; conflicts
+  in `DESIGN.md`, both sides kept, and Q0178, whose Resolution is completed). `main` has not moved since WP1's proof,
+  which was made against `83d540bc`'s values, so §5 step 4 needs no new proof.
+- **Records.** `DESIGN.md`: B-86 **fixed**, the B-64 note, the Production row; Q0135's closed file points to Q0178
+  (b); Q0178's Resolution lists the commits (the orchestrator moves it to `closed/`); the morphs plan's AB7-1 points
+  here; the plan index marks this plan Done.
+- **V-a, V-b** (written findings in `~/scratch/half-supply-plan/findings.md`, with `LarvaTrain` saved beside it):
+  the local 5.0.14 data holds no UI layout and the wiki mirror does not say how the counter shows a half, so D-9's
+  exact "12.5 / 200" stands (presentation only); `LarvaTrain` gives both Zerglings one placement rule (Range 4) and
+  nothing else, so D-6's atomic hatch stands.
+- **Census.** No golden script, sandbox role, Horizon pin or benchmark row spawns `razor_mantis`, `volatile_tick`
+  or a larva product other than the benchmark's Drone-analogue eggs: every pin reproduced after WP2 and WP3. The
+  matchup matrix (`sc2_who_wins_matchup_matrix_tests`, release; battles 11a/b and 32 spawn `volatile_tick` by
+  setup, which a `morph_only` row allows) passes, and the mirror harness's armies are pinned unchanged. A
+  byte-for-byte comparison of the matrix's, battles 31 and 33's and the showcase's outcome traces against the base
+  was not run (scoped out, AB4-1); setup reads no supply and no measured world produces, so no outcome can read the
+  change.
+- **AB4-1 Scoped out:** the trace-level outcome comparison above, and the separate WP1 throughput run (one run on
+  the final tree instead, below). Either can be brought back.
+- **Throughput** (`cargo bench -p sim_core --bench throughput`, release, medians of three; four runs of this tree
+  alternated with four of `morphs-wp7` `3c64e59a`, each under the gate lock, load average 19 to 32). Ticks per
+  second, this tree then the base:
+
+| Scenario | half-supply | `morphs-wp7` |
+|---|---:|---:|
+| 64x64, 0 | 2969, 2825, 1504, 3034 | 3024, 3061, 3068, 3039 |
+| 64x64, 100 | 673, 626, 253, 670 | 668, 684, 679, 685 |
+| 64x64, 400 | 64, 62, 48, 70 | 60, 70, 71, 72 |
+| 128x128, 400 | 167, 149, 163, 161 | 142, 155, 162, 166 |
+| 256x256, 0 | 134, 110, 189, 187 | 152, 191, 191, 192 |
+| showcase_canyon, 400 | 48, 52, 52, 53 | 31, 51, 52, 53 |
+| 67 casters | 90, 97, 92, 97 | 79, 95, 96, 96 |
+| 12 hangar units | 306, 321, 318, 325 | 305, 313, 323, 323 |
+| 12 spawner units | 308, 325, 331, 326 | 307, 324, 331, 330 |
+| 12 razed structures | 341, 375, 375, 360 | 358, 362, 369, 375 |
+| 160 squad units | 245, 304, 304, 303 | 292, 289, 294, 304 |
+| 6 creep sources | 67, 68, 68, 67 | 65, 65, 68, 68 |
+| 20 power fields, 30 users | 189, 197, 201, 202 | 184, 196, 197, 201 |
+| swarm_macro: 4 spawners, 30 eggs | 1233, 1217, 1255, 1256 | 1157, 1231, 1249, 1246 |
+
+  The first two rounds put the 256x256 row 15–40 % low, and round 3 of this tree was slow on every 64x64 row (the
+  host's load); rounds 3 and 4 put the 256x256 row level with the base (189, 187 against 191, 192). No row moves
+  beyond the noise.
+- **Gate.** `cargo gate quick` on the final tree (after one clippy fix, `assert_is_empty` in a WP3 test).
