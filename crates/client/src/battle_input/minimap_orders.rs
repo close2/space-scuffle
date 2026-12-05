@@ -5,7 +5,9 @@
 //! world press uses: a right press runs [`issue_pointer_order`](super::issue_pointer_order), the
 //! world's right click; a left press with a command mode armed runs
 //! [`targeting_press`](super::targeting_press), the world's mode click; a right press with a
-//! mode armed cancels the mode. Only where the pointer aims differs: the aim is built by
+//! mode armed cancels the mode. A mode the minimap may not carry out
+//! ([`CommandMode::allows_minimap`]: a warp-in, 5.0.14 `AllowMinimap 0`) ignores a left press
+//! there and stays armed. Only where the pointer aims differs: the aim is built by
 //! [`minimap::pick::aim_at`](crate::minimap::pick::aim_at) from the minimap's retained marks
 //! instead of along a world ray.
 //!
@@ -111,7 +113,9 @@ pub fn collect_minimap_orders(
         if !selection.ids().is_empty() && session.world().is_none_or(orders_open) {
             issue_pointer_order(aim, frame, &selection, &mut session, &mut markers);
         }
-    } else if *mode != CommandMode::Normal {
+    } else if *mode != CommandMode::Normal && mode.allows_minimap() {
+        // A warp-in is aimed in the world only (5.0.14 `AllowMinimap 0`); the press does nothing
+        // and the mode stays armed.
         targeting_press(
             aim,
             frame,

@@ -22,15 +22,18 @@
 //!   this one opened.
 //! - A disabled slot issues nothing, by mouse or by key. A key says why through the feed, and the
 //!   mouse through the tooltip, and both use the same sentence.
-//! - Which structure trains, and which hangar unit cancels a build, is decided here, as UI
-//!   policy: the simulation would take every selected one.
+//! - Which structure trains, which spawner gives the larva of a product, and which hangar unit
+//!   cancels a build, is decided here, as UI policy: the simulation would take every selected
+//!   one.
 //! - Nothing here allocates on a frame without a press.
 
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use sim_types::{EntityId, PlayerCommand, PlayerId, UnitOrder};
 
-use super::card::{derive_card, hangar_cancel_recipient, CardAction, CardPage, CommandCard};
+use super::card::{
+    derive_card, hangar_cancel_recipient, hatch_recipient, CardAction, CardPage, CommandCard,
+};
 use super::catalog::ArchetypeCommands;
 use super::model::HudModel;
 use crate::battle_input::command_mode::CommandMode;
@@ -114,6 +117,18 @@ impl CardContext<'_> {
         running + waiting
     }
 
+    /// Products ordered from `spawner` and not yet delivered.
+    fn larva_ordered(&self, spawner: EntityId) -> usize {
+        self.session
+            .commands
+            .pending_commands()
+            .filter(|(_, command)| {
+                matches!(command.order, UnitOrder::Produce { .. })
+                    && command.entities.contains(&spawner)
+            })
+            .count()
+    }
+
     /// Submits `order` to `structure`, or reports why not.
     fn submit_to(&mut self, structure: Option<EntityId>, order: UnitOrder) {
         let viewer = self.viewer;
@@ -182,6 +197,14 @@ pub fn apply_card_action(action: &CardAction, queued: bool, ctx: &mut CardContex
             let upgrade = *upgrade;
             let structure = ctx.shortest_queue(|structure| structure.researches.contains(&upgrade));
             ctx.submit_to(structure, UnitOrder::Research { upgrade });
+        }
+        CardAction::Hatch(product) => {
+            let unit_type = *product;
+            let model = ctx.model;
+            let spawner = hatch_recipient(model, model.selected_facts(), unit_type, |id| {
+                ctx.larva_ordered(id)
+            });
+            ctx.submit_to(spawner, UnitOrder::Produce { unit_type });
         }
         CardAction::CancelHangarBuild => {
             let model = ctx.model;
