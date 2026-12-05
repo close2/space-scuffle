@@ -284,4 +284,9 @@ const HORIZON_CORNER_CHECKSUM: u64 = 15_323_089_960_932_360_636;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 2_547_311_565_115_122_606;
+/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 16 `WP37` (`D-H7t`, a ring body's
+/// shadow measured from the ring slot nearest it; behaviour, schema 77 unchanged; was
+/// `2_547_311_565_115_122_606`): the pursuers' ring (radius 1.855) of unit 4 leaves out the shadow of
+/// unit 7, which stands inside the ring connected to its centre but across the wall from its own
+/// ring slot (evidence §10.20; `enemy-press` 311 is one of the 78 development scenes `D-H7t` moves).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 2_842_752_961_964_456_926;
