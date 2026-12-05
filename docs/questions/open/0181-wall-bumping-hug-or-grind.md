@@ -37,3 +37,5 @@ What do you see as the bumping?
 Recommendation: (c), because the hug is most of what the frames show and the press is most of the contacts.
 
 ## Answer
+
+(c) Both — agreed: build (b) first (corner-only directional push resistance on the inner side of a turn, avoiding narrow-corridor deadlocks), then (a) (a wider route margin around open corners so columns do not visibly hug the cliff at 0.05 cells).
