@@ -649,6 +649,13 @@
 // supply amount as its count of half units, so every checkpoint changed. No behaviour did: with the schema left at
 // 77, both larva fields unhashed and supply encoded as whole units (asserted even), both fixtures reproduce as
 // recorded on main 83d540bc. Proved on native debug and release and wasm32-wasip1 debug and release.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 18 WP50 (D-H7s′, the forward half-plane for an
+// unengaged attack-mover blocked by allies, and D-H7r′, the call for help reaching every ally that can acquire by
+// itself), on schema 78. Checkpoints 1 to 3 are unchanged. D-H7s′ first differs at checkpoint 4 (ticks 151 to 200):
+// from world tick 152 the half-plane limit withholds `red_psi` entity 23's 124° wide turn round its allies. D-H7r′,
+// on top of it, also first differs at checkpoint 4: at world tick 154 the call of `blue_armor` entity 15, struck by
+// entity 35, recruits blue entities 2 to 7, which are attack-moving. Behaviour change, schema unchanged. Proved on
+// native debug and release and wasm32-wasip1 debug and release.
 (
     checksum_schema: 78,
     seed: 0x5EED_0F_5CAFF1E,
@@ -679,22 +686,22 @@
         0x655d1b5b08195fa3,
         0x12605feee96abb3b,
         0x36261b6bc80a5fd1,
-        0xe759fac899accc41,
-        0xdc22356049168173,
-        0xff21948820609254,
-        0xcfaef00684c4fd5f,
-        0xe9ea6710d5aad133,
-        0x60f451906c08ee36,
-        0xed741f1697ad31da,
-        0xc68a300d704891a1,
-        0x71a64b03ddec953d,
-        0x25bbb2751e6309c8,
-        0xa4941ff0f03cf4e7,
-        0x8c81dc9f22061da3,
-        0x280d9423d945c014,
-        0x4b6ecc88b38a92bc,
-        0x0f77ea746954d950,
-        0xbc74535500411add,
-        0xb8b33929e494b057,
+        0xe4a0d279ba7137ae,
+        0x6d75d011908ab9f2,
+        0x041129d01e1c27c4,
+        0xdcf6bfd13fb401a1,
+        0xbed5c6871b65abc8,
+        0x073cde44bc534fe1,
+        0xe8c0f2bebe569f68,
+        0x6dec15b134c0ce0d,
+        0x221d77281fc0b506,
+        0x929b0e801cf50f9f,
+        0x08c41e7c390bfc9c,
+        0xfc9ec470d2b6c1e5,
+        0x45eac345dc208390,
+        0xaff18cf7d4b383ae,
+        0x14673677b34f6d45,
+        0x328f8f6b501d5da7,
+        0x49cc7f22f7461dbc,
     ],
 )

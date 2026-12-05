@@ -5162,6 +5162,123 @@ evidence §10.22. `WP46`:
   other bar, and the lane-fight flip (KVS: P1 3; every `D-H7s′` arm of §21.4 went to P1) goes to the owner before any
   re-time (S-H36).
 
+
+### 22.13 Pre-registration under Q0180 (b): the restated pursuit clause (implementation agent, 2026-12-05, before any measurement of `WP48`–`WP50`)
+
+The owner's answer to the demo-check update (Q0180, 2026-12-05): **(b)**, the demo check counts only targetless units
+walking away (B-292); a chasing unit's flank walk round the end of its own firing line is normal StarCraft II behaviour
+(battle 41) and does not count; re-timing the demo video is approved if the lane fight flips. Written here before
+`WP48`'s first run; nothing below is changed after a figure is seen.
+
+- **The one restated clause.** §18.6 item 1's second bullet (and §19.9 item 1, §22.9's "per rule" lines that cite it)
+  reads: *for every armed unit, the sum of the away-projections of its own steps taken under attack-move, **except
+  steps under a pursuit of a live target beyond weapon reach**, is at most its body diameter*. Measured from the
+  showcase `detour_probe` log over the lane fight exactly as `detour.py` measures its "capped" column, with one class
+  removed: a step whose front order is `AttackMove` or `AttackTarget` and whose live target's position is known and
+  farther than the unit's weapon reach (`awaysplit.py`'s `…-pursuit` class) is **reported, not barred**. Every other
+  capped step is barred: `AttackMove` with no target (B-292's walk) and `AttackMove` naming a target that is not a
+  pursuit out of reach (`awaysplit.py`'s `AM-other`, e.g. B-295's stale name of a target lost to fog). The scratch
+  script is `~/scratch/hz-a18b/scripts/detour18.py` (`detour.py` with that class split out; both columns printed).
+- **Unchanged.** Every other bar: §18.6 item 1's first bullet (`analyze.py`, 8 ticks, 1.0 away: no run for any armed
+  unit, pursuing or not) and its reported figures; §19.9 items 2–8 with the stall classifier as registered; §18.6 items
+  2–4 for `D-H7r′`; §22.9's common bars (i)–(vi), battle 41's stand (≤ 25 ticks per seed), battle 39a no roach wipe,
+  battle 31 0 time-outs; C-0 ≥ 54, bench ≥ 25; CS = S (for `D-H7r′`, CS(R′) = S+R′ as §18.6 item 3); the forbidden
+  sets. Stop rules S-H46 (as S-H41/S-H35) and S-H47 (as S-H42/S-H25) apply with the restated clause in place of the
+  old; Q0164 (a) and S-H38 stand (`D-H7v`, U2 and `D-H7w` are not built).
+- **Arms.** **K** = `main` `18815c4d` (crates = §22's K; its matrix, clash, showcase and stall files are
+  `~/scratch/hz-a18/o/K`, its harness, `--permute 7` and XD files §10.21's, `~/scratch/hz-a16/o3/T`). **K+S′** =
+  `b7963066`'s `D-H7s′` re-applied unchanged (`HORIZON_HALF_PLANE_TURN` = 16,907), measured against K. **K+S′+R′** =
+  `a2180baf` with the R′ predicate (front order `Engagement::Seek`; the `current_target` clause dropped, §19.6),
+  measured against the kept tree (K+S′ if kept, else K). For CS: **S** (K's tools on `Solver`) and **S+R′** (K+R′'s
+  tools on `Solver`).
+- **The lane fight (S-H36 as answered).** A change of the lane fight's winner is recorded and reported in Q0180 with
+  the take; the re-time is approved and is made under a short note as B-285 did (scene frame counts and follow
+  targets only). A caption that no longer holds is still reported (S-H31), not rewritten.
+
+### 22.14 As built: `WP48`–`WP50` under Q0180 (b) (implementation agent, 2026-12-05)
+
+Evidence §10.23. Development seeds and XD only (the showcase's own seed, the 24 matrix seeds on F31, clashes 1–4 and
+7, harness development 1–1,000 with `--permute 7`, XD 7,000,001–7,010,000); no held-out set played, traced, replayed
+or read. The restated clause was written before any measurement (§22.13, `620c0205`). Branch `hz-a18-build` from
+`main` `18815c4d`.
+
+- **`WP48` (`D-H7s′`), `3a18b2ba`, kept.** `b7963066` re-applied unchanged (`HORIZON_HALF_PLANE_TURN` = 16,907, its
+  tests). Arm K+S′ against K:
+
+| Bar | K | K+S′ | Verdict |
+|---|---|---|---|
+| §19.9 item 1, run clause (`analyze.py`, every armed unit) | one run (#6, targetless, 1.39) | no run | pass |
+| item 1, restated clause (targetless and non-pursuit capped steps ≤ diameter) | #4 1.23, #6 2.77 over | none over (largest #7 0.34); pursuits out of reach, reported: #10 1.87, #26 0.77, #22 0.74 | pass |
+| item 1, lane fight (reported) | P0, 3 left, tick 681 | **P1, 3 left, tick 660** | reported (S-H36) |
+| item 2, harness dev 1–1,000 | — | 12 families byte-identical; `enemy-press` 46 scenes moved (deadlocked 32,893 → 32,859, give-ups 3,079 → 3,059, M1 0.24 → 0.25 inside [0.19, 0.30], known answers 51.3 % = 51.3 %); `mirror` 30/37/933 → 32/35/933 (T9 holds) | pass |
+| item 2, H-3 | 0 of 14,000 | 0 of 14,000 | pass |
+| item 2, XD 7,000,001–7,010,000 | — | 12 families byte-identical; `enemy-press` 405 of 10,000 scenes moved: done 2,325 → 2,324, deadlocked 324,044 → 324,043, give-ups 29,533 → 29,571, M1 0.25 → 0.25 (inside [0.23, 0.27]) | pass |
+| item 3, matrix flags (`R`/`T`) | 0 | 0 | pass |
+| item 3, verdicts (decisive / stall / set-up / clock) | 1,275 / 144 / 19 / 26 | 1,275 / 148 / 15 / 26 (battle 35, 12 vikings against 6 colossi: six set-up ends become stall ends and one the reverse, none decisive in K) | pass |
+| item 3, expectation misses | 4 | 6: + 39b s20, 40 s18 (one more tank killed, no flag, winner unchanged; restated in `WP50`) | pass by restatement |
+| item 3, moved battles | — | 11, each with a half-plane binding (`LIM`) or a removed 60° cap binding (`LIM60`) on its first moved seed (`tr/KS/attr2.txt`) | pass |
+| battle 41 | all six alive; #4 stand 4 / 5 / 5 / 11 | all six alive; 4 / 3 / 3 / 3 | pass |
+| battle 39a / 31 | no wipe / 0 time-outs | no wipe (mean 8.04) / 0 time-outs (13 / 11, six seeds swap) | pass |
+| clashes 1–4, 7 | 10 clock ends, no flag | 10 clock ends, no flag (`pulse_bot` moved, `razor_mantis` byte-identical) | pass |
+| item 4, battle 31 seed 2 | — | 2,683 `LineCap` steps, 1,109 under the half-plane, largest 92.80° | pass |
+| item 5, C-0 | lowest `showcase_canyon` 55.4 | lowest `showcase_canyon` 55.0 | pass |
+| CS = S | — | matrix and both clash files byte-identical | pass |
+
+- **`WP49` (`D-H7r′`), `0978e9b0`, kept.** `a2180baf` with the R′ predicate (front order `Engagement::Seek`;
+  `current_target` not read); its guard for an attack-mover with a target builds the real state (the acquired attack
+  in front), and a new test `an_attack_mover_with_a_stale_target_name_answers` (red under `D-H7r`'s predicate, green
+  under R′). Arm K+S′+R′ against K+S′ (§18.6 items 1–4, restated clause):
+
+| Bar | K+S′ | K+S′+R′ | Verdict |
+|---|---|---|---|
+| item 1, run clause | no run | no run | pass |
+| item 1, restated clause | none over | none over (largest #19 0.04); pursuits, reported: P1 #21 2.46, P0 #11 1.74, #9 1.70, P1 #26 1.22 | pass |
+| item 1, lane fight; first targets | P1, 3 left, tick 660; rear units 328–446 | **P0, 4 left, tick 604**; every unit by tick 321 | reported |
+| item 2, harness dev | — | 13 families byte-identical; `mirror` 577 scenes moved, 32/35/933 → 46/36/918 (blue share 0.561 [0.453, 0.663], T9 holds) | pass |
+| item 2, H-3 / XD | — | 0 of 14,000 / all 13 families byte-identical to K+S′ | pass |
+| item 3, flags; verdicts | 0; 1,275 / 148 / 15 / 26 | 0; 1,276 / 147 / 15 / 26 (battle 33 seed 7 decisive → clock end: 2 marines and 1 zealot fighting at tick 500, last shot 495) | pass |
+| item 3, misses | 6 | 6 (39b s12 replaces s20; 40 s18 stays) | pass |
+| item 3, moved battles | — | 16, each with call-for-help recruits of attack-movers (`REC`) on its first moved seed (`tr/KSR/attr.txt`); winner shifts in battles 31 (13/11 → 10/14) and 33 (15/8/1 → 12/11/1), close battles, no flag, restated in `matchup_matrix.ron` comments | pass |
+| battle 41 / 39a / 31 | — | all six alive, #4 stand 5 / 2 / 3 / 3 / no wipe / 0 time-outs | pass |
+| clashes | no flag | no flag | pass |
+| CS(R′) = S+R′ | — | matrix and both clash files byte-identical | pass |
+| `Solver` with R′ (S-H28) | S: 28 misses, 62 flagged | S+R′: 20 misses, 70 flagged; 38b's Infestor analogue survives its flight on five seeds (stall ends, the marines hold position by order); no recruit leaves its leash, no harvester recruited | not fired |
+| item 5, C-0 | — | lowest `showcase_canyon` 54.8; bench ≥ 25: lowest `showcase_canyon` 49 ticks/s (1-minute load about 60) | pass |
+
+- **`WP50`.** Goldens: `golden_replay` re-recorded once for the two rules (`525bef1c`, schema 77; checkpoints 1–3
+  unchanged, first difference checkpoint 4 for each rule, traced in the fixture), then made again on schema 78 after
+  merging `main` `228572b4` (larva and half-unit supply; `0dd942c9`, the same first difference); `golden_replay_orders`
+  and the sandbox unchanged; proved on native debug and release and `wasm32-wasip1` debug and release at `0dd942c9` (golden replays and the sandbox). The arms were measured on the pre-merge crates (`main` `18815c4d`); the
+  merge adds no movement change. Pins restated with traces: `matchup_matrix.ron` 39b and 40 red lower bound 2 → 1 (one tank fewer on
+  one seed each), 31 and 33 counts recorded; `horizon_guard_tests`' zergling switch caps (26 126.71 → 173.13, 27
+  190.5 → 198.67, 28 1,012.55 → 1,099.42, 29 1,220.25 → 1,288.5) and battle 27's strike floor (17.62 → 17.54), all
+  from call-for-help recruits of attack-moving zerglings (29 also from `D-H7s′`, 1,266.04 alone); the switch
+  classification still passes; `horizon_guard_tests`' known time-outs gain battle 33 seed 7 (`D-H7r′`'s clock end) and
+  38b seeds 2 and 20 (`Solver` with `D-H7r′` now resolves them). Storyboard: `showcase take --take battle` on radv at `525bef1c`, complete, 1,230
+  frames; the lane fight is the viewer's (P0, 4 left, tick 604, inside `clash` 299–719); `march` 37 frames from tick
+  722, `assault` from tick 868; every caption holds; **no re-time** (the `D-H7s′`-alone flip to P1 does not survive
+  `D-H7r′`). Contact sheet `~/scratch/hz-a18b/showcase/sheet_battle.png`. `DESIGN.md`: B-292 fixed, B-294 restated
+  (open as an improvement), B-13's "who answers" resolved. Q0180 updated.
+
+### 22.15 Orchestrator rulings on §22.14 (orchestrator, 2026-12-05)
+
+The implementation agent left three calls to the orchestrator. All three are accepted; `D-H7s′` and `D-H7r′` stay in.
+
+1. **`horizon_guard_tests` restatements (zergling switch caps for battles 26–29, battle 27's strike floor).** These
+   §11.13 bars were registered by the orchestrator. They are restated to the measured values because every move is
+   traced to call-for-help recruits of attack-moving zerglings, the behaviour the owner asked for under Q0180, and the
+   switch classification (spill or re-pick) still passes. A restated cap pins today's behaviour; it is not a new target.
+2. **Battle 33 seed 7 becomes a clock end under `D-H7r′`.** §18.6 item 3 ("no new time-out") is read through the
+   registered stall classifier (§19.9), as §21.8 and S-H42 did: units are still fighting at tick 495 and no stall
+   flag is raised, so this is not a stall (charter §8: a matchup shift from better movement is restated, and a bug
+   only when units stall instead of engaging reachable targets). It joins the known time-outs. `D-H7r′` is not reverted.
+3. **C-0 `razed` row: per-tick cost roughly doubles under `D-H7s′`** (346.7 → 187.9 projected ticks per second). It
+   stays far above the owner's 54 floor, and the lowest C-0 row (54.8) and the release bench (49 ticks per second,
+   above the real-time 25) pass. Recorded here as a performance observation, not a bug; a later profiling pass may
+   trace it if a C-0 row comes near the floor.
+
+Q0180 is closed when this branch merges.
+
 ## 23. Amendment 19 (planning agent, 2026-12-05) — B-300 Traced: Friendly Pushes Press Walking Units Against the Wall Their Route Rounds; Rule `D-H7x` (the Near Wall One-Sided to a Friend's Push) Tried and Rejected; the Corner-Scoped Probe Next (`WP51`–`WP54`)
 
 - **Author:** a planning agent for the orchestrator, from the owner's wall-bumping note in Q0180 (2026-12-05) and
