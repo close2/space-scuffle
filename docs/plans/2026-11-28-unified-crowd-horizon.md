@@ -5529,3 +5529,67 @@ arm only.
 and recruitment) and in the trace (no pursuer or attacker touches a wall), but not in the showcase: `D-H7x` moved the
 lane fight's end (t681 → t653), so the two packages never share a branch or an arm, and whichever lands second
 re-measures the other's showcase bars on its base. New bugs take numbers from **B-301** (none registered here).
+
+### 23.12 As run: `WP51` (records, S-H48) and `WP52` (the corner-scoped probe) under Q0181 (c) (implementation agent, 2026-12-05)
+
+The owner answered Q0181 with (c): (b) first, the corner-only push resistance on the inner side of a turn, then (a),
+a wider route margin round open corners, as its own plan. Under (b) `WP53` is built only if `WP52`'s probe passes its
+bars. Amendment 18 (`D-H7s′`, `D-H7r′`) landed on `main` at `93045ccf` after this amendment was written, so (§23.11,
+"Order with Amendment 18") the base figures were re-measured on `93045ccf` before any probe figure, and every bar below
+compares against that base. Evidence §10.24 (§10.23 is Amendment 18's). Development seeds only (the showcase's own
+seed, the 24 matrix seeds on F31, clashes 1–4 and 7, harness development 1–1,000 with `--permute 7`); no held-out set
+was played, traced, replayed or read; XD was not played (no arm was built). Branch `hz-a19-build` from `main`
+`49b9a3e4` (the crates and assets of `93045ccf`).
+
+- **Pre-registration** (`~/scratch/hz-a19b/logs/PREREG.md`, written 21:54:48, before arm MC's tools were built at
+  21:56:52): the probe exactly as S-H49 words it (`D-H7x`'s projection after `bound_friendly_horizon_step`, for a
+  walking body whose funnel route turns at its next waypoint `w0` toward `w1` with its near wall point on the turn's
+  inner side, `p` where Phase 5 left it; prototype `scripts/mkC.py`, derived from `mkW.py` by those two changes); one
+  run, no variant. Bar (vii)'s battle-40 clause was read as "lower than M on every seed where M has a contact, above M
+  on none" (M has contacts on all 24 seeds).
+- **`WP51`, S-H48 not fired.** M0 = `18815c4d` rebuilt from scratch: showcase 188 contact unit-ticks (eps 0.01), 85
+  exact touches, 115 pressed by a friend; battle 40 548 / 479 pressed by a friend (traces byte-identical to
+  `~/scratch/hz-a19/o/M/`); harness development 1–1,000, all 14 files byte-identical to `o/M/harness`.
+- **Base M = `93045ccf`** (recorded before MC was measured): showcase 186 contacts (94 exact touches), 118 pressed by a
+  friend, inner side of the turn 167; battle 40 566 (403 exact), 490 pressed by a friend; battle 41 none; lane fight
+  t296–604, P0 with 4 left (Amendment 18's figure); its harness files are byte-identical to Amendment 18's K+S′+R′.
+  Amendment 18's showcase bars hold on M: no run for any armed unit; no targetless or non-pursuit away walk over the
+  body diameter (largest #19 0.04).
+
+| Bar (MC against M) | M (`93045ccf`) | MC (M + probe C) | Verdict |
+|---|---|---|---|
+| (vii) showcase exact touches, total; per unit | 94 (12 units) | **1** (#26, an `AttackTarget` Roach analogue in the lane fight, no funnel turn); no unit above M | pass |
+| — eps 0.01 (reported): total; pressed by a friend; inner-side presses | 186; 118; 110 | 61; 2 (outer side); **0** | — |
+| (vii) battle 40 contacts (eps 0.01), every seed lower | 566 (490 pressed by a friend) | 414 (209), but **above M on 5 seeds**: s10 30 → 32, s17 19 → 20, s18 14 → 26, s20 11 → 28, s21 27 → 29 | **fail** |
+| — by side, 24 seeds: inner-side presses / leg after the corner (no turn left) | 245 / 243 | **0** / 209 | — |
+| (viii) harness dev 1–1,000 (`rows.py`) | — | `hallway`, `corridor`, `arc`, `cross`, `hold-line`, `enemy-press`, `deep-queue`, `wedge`, `stutter`, `surround-moving`, `mirror` byte-identical; **`gap`** deadlocks and give-ups 6 → 24 (14 scenes worse, 3 better), M1 2,145 → 3,459; **`lanes`** 4 → 95 (51 worse, 2 better), known answers 996 → 949, M1 8,218 → 13,261; **`corner`** M1 965 → 3,243, M1-hi 186 → 638 (completions equal) | **fail** |
+| (viii) `--permute 7`, H-3 | 0 of 14,000 | 0 of 14,000 | pass |
+| §22.9 (i) matrix flags; verdicts (decisive / stall / set-up / clock) | 0; 1,276 / 147 / 15 / 26 | 0; 1,276 / 147 / 15 / 26 | pass |
+| — moved battles; expectation misses | — ; 6 | battle 40 only; 9 (+ 40 s17, s19, s33: the tanks win with 1 left where 2 are expected; the winner unchanged, no stall: restatable) | pass by restatement |
+| — battle 41 (#4 stand s4/7/16/20); 39a; 31 | all six alive (5 / 2 / 3 / 3); no wipe; 0 time-outs | byte-identical | pass |
+| — clashes 1–4, 7 | 10 clock ends, no flag | byte-identical | pass |
+| (v) CS = S | — | `Solver` matrix and both clash files byte-identical | pass |
+| Lane fight (reported, S-H51) | t296–604, P0 4 left | t296–620, P0 4 left | no flip |
+
+**S-H49 fired** on (vii) and (viii). Nothing was tuned, no variant was tried, nothing was built; `WP53` and `WP54` did
+not run, and B-300 stays open. The traces (`~/scratch/hz-a19b/tr/`, `movement_harness` with the prints of
+`mkdbg.py`, and `mkCx.py`, which prints each body the scope projects):
+
+- **The corner rule does what it was meant to do on the march.** Every inner-side press is gone, on the showcase
+  (110 → 0) and on battle 40 (245 → 0); the showcase's exact touches fall from 94 to 1.
+- **Battle 40's five worse seeds are the leg after the ramp's corner**, which the scope leaves alone by its
+  definition (the route has no turn left): on s20 the corner contacts fall from 8 (6 pressed) to 7 (none pressed),
+  but the column now reaches the ramp's north wall in a different order and #7 is pressed along it by a friend for 21
+  ticks (t59–79, y = 46.5), where on M #8 touched it for 3.
+- **`gap` seed 70** (twenty walkers of radius 0.75 through a 2-cell gap): the jamb face beside the gap is the inner side
+  of every walker's turn into the gap, so the scope is on there (#12 is projected on 128 ticks from t142, normal
+  (−1, 0), the face x = 24). On M, #12 is pushed onto the face at t140 and the terrain rule slides it into the opening
+  (through by t160); under MC the friend push into the face is removed, the rest of it carries #12 south along the face,
+  away from the opening, it jostles at x 22.7–23.25 for 270 ticks and gives up (t~430); #7 gives up behind it. This
+  is §23.6's `gap` failure of `D-H7x` again: the jamb of a choke is the inner corner of the turn into it.
+- **`lanes` seed 7** (48 walkers): #42 and #46 are projected against the face x = 24 from t99 and t92 (146 and 128
+  ticks), stop on it and give up; #35 gives up behind #42.
+
+So the corner scope keeps the corridor (`hallway`: straight legs) but not the choke: a crowd's push onto the jamb
+beside an opening is what slides the front walkers into it, and that jamb is always the inner side of their turn.
+What this leaves for the owner is in Q0181's update; the planner's (a) (the route margin) is the next plan either way.
