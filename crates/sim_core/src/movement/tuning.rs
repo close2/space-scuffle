@@ -123,12 +123,24 @@ pub(crate) const HORIZON_CLEARANCE_MARGIN: u16 = 522;
 /// Maximum deflection (`~160°`) accepted by local polar-horizon steering: admits wide `90°–155°`
 /// wraps round multi-unit `HoldPosition` barriers and firing ranks while rejecting `~180°`
 /// pure-backward corridor dead-ends (`E2-T5`).
+/// An unengaged attack-mover blocked by allies takes it only when the hard shadows alone (walls,
+/// enemies, ground-holders, higher-priority allies) close every bearing within
+/// [`HORIZON_HALF_PLANE_TURN`] (closure attribution, plan `2026-11-28-unified-crowd-horizon`
+/// `D-H7s`).
 pub(crate) const HORIZON_MAX_TURN: u16 = 29_127;
-/// Maximum lateral deflection (`~60°`) for an unengaged `AttackMove` walker blocked only by a line
-/// of allies that stand firing: wide enough to step round the line's end, narrow enough that the
-/// walker never turns back along the line (a turn beyond `90°`) and so keeps its place behind it.
-/// Example: battle 31's marauders behind their own firing rank (`WP9`).
-pub(crate) const HORIZON_FIRING_LINE_MAX_TURN: u16 = 10_923;
+/// Turn limit (`16_907`, `~92.87°`) for an unengaged attack-mover (`AttackMove`, Scan Move) whose
+/// forward half-plane only allies close (plan `2026-11-28-unified-crowd-horizon` `D-H7s′`,
+/// Amendment 16 §20.7): one body's shadow is at most [`HORIZON_BODY_MAX_HALF`] (`±90°`, a
+/// touching body); a shadow's interval includes its ends, so the first free bearing beside it
+/// lies one binary-angle unit past its edge; and the step keeps [`HORIZON_CLEARANCE_MARGIN`] from
+/// every shadow edge. The sum of the three is the smallest limit under which one ally, however
+/// close and wherever it stands (centred exactly on the bearing included), leaves the tangent
+/// beside it free, and the largest under which no step loses more than `sin 2.87° ≈ 5 %` of its
+/// length to the goal. Only a pocket of several allies can close the half-plane; the walker then
+/// waits behind them. The `1` is the interval convention's inclusive edge and the other addends
+/// are existing constants; nothing is fitted.
+pub(crate) const HORIZON_HALF_PLANE_TURN: u16 =
+    HORIZON_BODY_MAX_HALF + 1 + HORIZON_CLEARANCE_MARGIN;
 /// Maximum span (`13 / 4 = 3.25` world units) of the bounding box of the targets nearby engaged
 /// allies fire at, below which they count as focusing one point or cluster rather than trading
 /// along a battle line: about two large bodies side by side (two ultralisk-class diameters with
@@ -471,3 +483,34 @@ pub(crate) const FRONTIER_SPILL_SCAN_MARGIN: SimScalar = SimScalar::from_raw(4 <
 /// the leash bounds where the chaser goes, a point on the candidate's engagement ring, which lies
 /// up to an engagement radius from the centre.
 pub(crate) const FRONTIER_SPILL_LEASH_SLACK: SimScalar = SimScalar::from_raw(3 << 32);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::movement::concave::{ArcInterval, FreeArcList};
+    use sim_types::SimAngle;
+
+    /// Plan Amendment 16 §20.7 (`D-H7s′`): a touching ally's shadow (half
+    /// [`HORIZON_BODY_MAX_HALF`]) centred exactly on the desired bearing leaves
+    /// `closest_angle_with_margin` an answer within [`HORIZON_HALF_PLANE_TURN`] and none within one
+    /// binary-angle unit less: the limit is exactly the inclusive shadow edge plus the margin.
+    #[test]
+    fn the_half_plane_turn_is_the_first_bearing_beside_a_touching_ally_on_the_bearing() {
+        let desired = SimAngle::from_raw(12_000);
+        let shadow = [ArcInterval {
+            centre: desired,
+            half: HORIZON_BODY_MAX_HALF,
+        }];
+        let mut scratch = Vec::new();
+        let free = FreeArcList::subtract_intervals(&shadow, &mut scratch);
+        let pick = |limit: u16| {
+            free.closest_angle_with_margin(desired, HORIZON_CLEARANCE_MARGIN, limit, 0, 0, None)
+        };
+        let answer = pick(HORIZON_HALF_PLANE_TURN);
+        assert!(
+            answer.is_some_and(|(a, _)| a.diff(desired).unsigned_abs() == HORIZON_HALF_PLANE_TURN),
+            "the first admissible bearing lies exactly at the limit: {answer:?}"
+        );
+        assert_eq!(pick(HORIZON_HALF_PLANE_TURN - 1), None);
+    }
+}
