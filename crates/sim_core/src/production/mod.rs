@@ -18,6 +18,7 @@ mod placed;
 mod rally;
 mod rally_slots;
 mod research;
+mod warp;
 
 use crate::upgrades::UpgradeId;
 use crate::{Entity, PlayerResources, SimWorld, SpatialHashGrid, UnitArchetype, SPATIAL_CELL_SIZE};
@@ -28,6 +29,8 @@ use sim_types::{
 use thiserror::Error;
 
 pub use morph::{MorphAdmissionError, MorphProgress};
+pub(crate) use warp::{step_warp, WarpStep};
+pub use warp::{WarpCharge, WarpInAdmissionError, WarpProgress};
 
 /// Standard effective supply limit; provider totals retain values above this cap.
 pub const STANDARD_SUPPLY_CAP: u32 = 200;
@@ -273,6 +276,21 @@ pub(crate) struct ProductionWorkspace {
     pub exit_order: Vec<(i128, u32, i64, i64)>,
     /// Map cells the latest exit search examined; derived, for the bound of D-9 rule 4.
     pub exit_cells_visited: u32,
+    /// The self-driven work of one production phase (plan `2026-12-02-creep` D-10 and plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-11, D-13), boxed.
+    pub self_driven: Box<SelfDriven>,
+}
+
+// PERFORMANCE RATIONALE:
+// Why: `SimWorld` is held by value, two at a time, in stack arrays of tests and harnesses, and
+//      every scratch list added inline to the production workspace grows it past their bound.
+// What: The phase's self-driven scratch lists live in one boxed struct.
+// Trade-off: One indirection per production phase to reach them, and one allocation per world.
+
+/// Scratch lists of the work a production phase notes and then runs by itself, each refilled by
+/// every phase and never hashed.
+#[derive(Debug, Default)]
+pub(crate) struct SelfDriven {
     /// The foundations that raise themselves this tick, in entity order (plan
     /// `2026-12-02-creep` D-10); scratch, refilled by every production phase, never hashed.
     pub raising: Vec<EntityId>,
@@ -280,6 +298,13 @@ pub(crate) struct ProductionWorkspace {
     /// (plan `2026-12-02-creep` D-10); scratch, refilled by every production phase, never
     /// hashed.
     pub automatic: Vec<(EntityId, u8)>,
+    /// The structures that start an automatic morph this tick, with the target, in entity order
+    /// (plan `2026-12-02-morphs-larva-warpin-power` D-11); scratch, refilled by every production
+    /// phase, never hashed.
+    pub auto_morphs: Vec<(EntityId, UnitTypeId)>,
+    /// The warping units whose field was lost this tick, in entity order (plan D-13); scratch,
+    /// refilled by every production phase, never hashed.
+    pub lost_warps: Vec<EntityId>,
 }
 
 impl ProductionWorkspace {
@@ -293,8 +318,7 @@ impl ProductionWorkspace {
             max_radius: SimScalar::ZERO,
             exit_order: Vec::new(),
             exit_cells_visited: 0,
-            raising: Vec::new(),
-            automatic: Vec::new(),
+            self_driven: Box::default(),
         }
     }
 }

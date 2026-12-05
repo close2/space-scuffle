@@ -24,7 +24,8 @@
 //! ## How it fits
 //! Readers: production admission and countdown (`crate::production`), construction admission
 //! and arrival (`check_build`), target acquisition, threat ranking, ability casts, the weapon
-//! phase and detection (`world::vision`). Warp-in (plan WP6) reads [`SimWorld::power_level_at`].
+//! phase and detection (`world::vision`). Warp-in admission reads [`SimWorld::power_level_at`] and the
+//! warp countdown `PowerWorkspace::level_at` (plan D-13).
 //!
 //! ## Invariants
 //! - Nothing here is hashed: the workspace is a pure function of hashed state (entities, their
@@ -290,6 +291,19 @@ impl PowerWorkspace {
         }
     }
 
+    /// `owner`'s level on `network` at `point` of `map`: the highest level of the owner's active
+    /// fields covering it, 0 when none does or the point is off the map (see
+    /// [`SimWorld::power_level_at`]); for phases that hold the entity map mutably.
+    pub(crate) fn level_at(
+        &self,
+        map: &SimMap,
+        owner: PlayerId,
+        network: PowerNetworkId,
+        point: SimVec2,
+    ) -> u8 {
+        cliff_at(map, point).map_or(0, |cliff| self.level(owner, network, point, cliff))
+    }
+
     /// Whether `id` is a completed power user below its `min_level` (see
     /// [`SimWorld::is_unpowered`]); for phases that hold the entity map mutably.
     pub(crate) fn is_unpowered(&self, id: EntityId) -> bool {
@@ -333,7 +347,7 @@ impl SimWorld {
     /// off the map.
     #[must_use]
     pub fn power_level_at(&self, owner: PlayerId, network: PowerNetworkId, point: SimVec2) -> u8 {
-        cliff_at(&self.map, point).map_or(0, |cliff| self.power.level(owner, network, point, cliff))
+        self.power.level_at(&self.map, owner, network, point)
     }
 
     /// Whether `user` may be placed by `owner` with its centre at `centre`: its `place_level`

@@ -91,16 +91,27 @@ fn load() -> Result<UnitCatalog, Box<dyn Error>> {
     Ok(sim_core::catalog::RuntimeCatalogs::load_from_directory(directory)?.units)
 }
 
-/// Chooses the rows and authors the test's numbers on them, on the shipped catalog less its own
-/// morphs: the test authors every morph it runs (the shipped command-hall morphs of plan WP2 are
-/// proved in `command_hall_morph_tests.rs`).
-fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
+/// Removes every shipped morph from `catalog`, the morph-only marks and the power fields a morph
+/// switches on (which need a structure morph), so the test authors every morph it runs.
+fn strip_morphs(catalog: &mut UnitCatalog) -> TestResult {
     let ids: Vec<UnitTypeId> = catalog.archetypes().map(|a| a.unit_type_id).collect();
     for id in ids {
         let archetype = catalog.get_mut(id)?;
         archetype.capabilities.morphs.clear();
+        archetype
+            .capabilities
+            .power_sources
+            .retain(|source| !source.only_while_morphing);
         archetype.morph_only = false;
     }
+    Ok(())
+}
+
+/// Chooses the rows and authors the test's numbers on them, on the shipped catalog less its own
+/// morphs: the test authors every morph it runs (the shipped command-hall morphs of plan WP2 are
+/// proved in `command_hall_morph_tests.rs`).
+fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
+    strip_morphs(catalog)?;
     let units: Vec<UnitTypeId> = catalog
         .archetypes()
         .filter(|a| plain_ground_unit(a))
@@ -162,6 +173,8 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
         queue: false,
         cancel_kills: false,
         back_morph: false,
+        requires_upgrades: Vec::new(),
+        autocast: false,
     };
     catalog.get_mut(source)?.capabilities.morphs = vec![spec.clone()];
     let product_slug = slug(catalog, cocoon)?;

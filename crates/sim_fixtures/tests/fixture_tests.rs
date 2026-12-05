@@ -228,7 +228,11 @@ use std::path::PathBuf;
 /// entity's unit morph is encoded; with it unhashed at schema 75 the tree reproduces
 /// `13_210_360_871_475_820_910` (native debug and release, wasm32-wasip1 debug and release).
 /// Behaviour: none.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 14_940_691_786_893_715_989;
+/// Re-recorded for plan 2026-12-02-morphs-larva-warpin-power WP6 (checksum schema 76 -> 77): each
+/// entity's warp-in, warp charge and automatic-morph switch are encoded; with them unhashed at
+/// schema 76 the tree reproduces `14_940_691_786_893_715_989` (native debug and release).
+/// Behaviour: none.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 5_914_798_419_035_761_667;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

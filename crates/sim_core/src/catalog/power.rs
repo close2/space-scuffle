@@ -121,7 +121,12 @@ pub(crate) fn extend_networks<'a>(
 }
 
 /// The id of `name` in `networks`.
-fn resolve(networks: &[String], row: &str, field: &str, name: &str) -> SimResult<PowerNetworkId> {
+pub(super) fn resolve(
+    networks: &[String],
+    row: &str,
+    field: &str,
+    name: &str,
+) -> SimResult<PowerNetworkId> {
     networks
         .iter()
         .position(|known| known == name)
@@ -226,7 +231,7 @@ impl UnitCatalog {
     }
 
     /// Whether some archetype provides a field on `network`.
-    fn provides(&self, network: PowerNetworkId) -> bool {
+    pub(super) fn provides(&self, network: PowerNetworkId) -> bool {
         self.archetypes().any(|archetype| {
             archetype
                 .capabilities
@@ -344,8 +349,8 @@ mod tests {
             .filter(|a| a.capabilities.power_user.is_some())
             .count();
         assert_eq!(
-            users, 12,
-            "the 13 users of S9 less the Warp Gate, which WP6 adds"
+            users, 13,
+            "the 13 users of S9, the Warp Gate (WP6) included"
         );
         Ok(())
     }
