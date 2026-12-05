@@ -655,7 +655,7 @@ stay latent in shipped play; no media was made, requested or faked (Q0174 (b)).
 - **Kept cards.** The Lair and Hive analogues research the Hatchery analogue's `pneumatized_carapace`; the Greater
   Spire analogue trains (`sonic_bat`, `sky_leviathan`) and researches (flyer attacks and carapace 1–3) what the
   Spire analogue does.
-- **Q-A filed** as [Q0178](../questions/open/0178-zergling-pair-and-half-supply.md), default (a): the Baneling
+- **Q-A filed** as [Q0178](../questions/closed/0178-zergling-pair-and-half-supply.md), default (a): the Baneling
   stays trained whole (Q0135 (a)); no Baneling morph or cocoon.
 - Gate: rule "morph model" selects `sim_core/swarm_morph_tests`.
 
