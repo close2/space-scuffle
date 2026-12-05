@@ -5593,3 +5593,367 @@ not run, and B-300 stays open. The traces (`~/scratch/hz-a19b/tr/`, `movement_ha
 So the corner scope keeps the corridor (`hallway`: straight legs) but not the choke: a crowd's push onto the jamb
 beside an opening is what slides the front walkers into it, and that jamb is always the inner side of their turn.
 What this leaves for the owner is in Q0181's update; the planner's (a) (the route margin) is the next plan either way.
+
+## 24. Amendment 20 (planning agent, 2026-12-05) — Q0181 (c), Second Half: Rule `D-H8`, a Clearance-Limited Route Margin Round Open Corners (`WP55`–`WP58`)
+
+- **Author:** a planning agent for the orchestrator, from the owner's answer to Q0181 ((c): the corner-only push rule
+  first, then (a), "a wider route margin around open corners so columns do not visibly hug the cliff at 0.05 cells")
+  after (b)'s probe failed its bars (§23.12, S-H49). Charter §6, full plan: the rule changes every Horizon route that
+  rounds an open corner, so it moves battle outcomes, golden replays and the showcase. **Branch:** a package branch
+  from `main` (`cf315493` or later); Horizon is `main`'s movement; `Solver` and `Legacy` stay byte-identical (S-H7).
+- **Inputs:** §23 (B-300's trace, `D-H7x` and the corner-scoped probe, both rejected at chokes), B-300's row in
+  `DESIGN.md` §4, Q0181 and its update, the owner's movement rules (2026-11-24, 2026-11-29), Q0162 (no fitting to test
+  sets), the owner's 2026-11-20 note (survey first; simpler deviations allowed); `sim_map/src/pathfinding.rs`
+  (`CORNER_SAFETY_MARGIN`), `sim_map/src/navmesh/funnel.rs` (the radius funnel), `sim_map/src/navmesh/search.rs` (TA*,
+  the retry chain), `sim_map/src/navmesh/segment.rs` (the floods), `sim_core/src/catalog/movement_rules.rs`,
+  `sim_core/src/checksum/encoding.rs` (`current_funnel_waypoints` is hashed).
+- **Evidence** (scratch, never committed): `~/scratch/hz-a20/` (`logs/NOTES.md`; `scripts/corner_probe.rs`,
+  `scripts/route_probe.rs`; `o/cv.txt`, `o/rt.txt`), built in `~/scratch/hz-a20-probe-wt` (detached at `cf315493`).
+  Development scenes only: the showcase's own seed and seed 1 of battles 40, 41, 39a and 31 on F31. No held-out set was
+  played, traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's
+  showcase and crowd seeds); XD was not played. The base figures of §23.12 (`~/scratch/hz-a19b/o/M`, `93045ccf`) are
+  reused; `cf315493` differs from `93045ccf` in no crate source (only `sim_core/tests/warp_in_tests.rs`) and in
+  `units.ron`'s `requires_structures` (B-301), which `WP55` confirms by reproduction (S-H53).
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules (allies nudge an attacker only within its
+  weapon band; Hold Position never moves; enemies never push); Q0164 (a); F31; `D-H7t`; §19.9's stall classifier;
+  Amendment 18's rules on `main` (`D-H7s′`, `D-H7r′`, §22.15's rulings); the contact pass, including the terrain
+  slide that chokes depend on (§23.6, §23.12). `D-H8` changes where a route runs, never who pushes whom.
+
+### 24.1 What the owner asked for, and what the base gives
+
+The hug is the route's own geometry. The radius funnel keeps a route `ρ₀ = r + CORNER_SAFETY_MARGIN` from every
+corner it rounds (`CORNER_SAFETY_MARGIN` = 214,748,365 raw ≈ 0.05, `sim_map/src/pathfinding.rs:51`), and the arc's
+chords may dip `ARC_CHORD_DIP` = 0.025 inside that circle (`funnel.rs`), so a body that follows its route exactly
+passes 0.025 to 0.05 of a cell off the cliff. Friendly pushes of a few hundredths (§23.2: 115 of 188 contact ticks)
+then close that gap. §23.7 item 1 and the MW and MC takes showed that removing the press removes the touch but not
+the look: the column still rides the cliff's foot.
+
+The probe `route_probe.rs` (`o/rt.txt`) lists the corners the tick-0 routes round, with the open space beside each
+(c, defined in §24.4):
+
+| Scene | Corner (vertex) | What it is | Radii | c |
+|---|---|---|---|---:|
+| Showcase, site A | (26, 12), (29, 12) | top corner and tip of the north side wall of P0's base ramp (4 cells wide, x 26–29, y 8–12) | 0.375, 0.5 | 4.0 |
+| Showcase, site A′ | (35, 52), (38, 52) | the mirror ramp of P1's base | 0.375, 0.5 | 4.0 |
+| Showcase, site B | (26, 26), (26, 26.5) | corner of the central plateau, open ground | 0.375, 0.5 | 8.1–12 (cap) |
+| Showcase, bases | (54.5–58, 53–58) | structures of P1's base | 0.375, 0.5 | 3.3–12 |
+| Battle 40 | (44, 47) | the ramp's top corner the Roach analogues round | 0.5 | 4.0 |
+
+The first measure tried (`corner_probe.rs`, `o/cv.txt`), the distance to the nearest wall in the corner's whole free
+sector, was rejected while planning: site A's (29, 12) is the tip of a cliff line walkable on both sides, and that
+sector includes the pocket behind the turn (x 26–29, y ≥ 12, its wall 3 cells away), which the route never faces.
+The measure must look where the route passes, which §24.4 does with the arc's own half-plane.
+
+### 24.2 How a route is built today, and where the margin enters
+
+1. **Channel.** TA* (Demyen and Buro 2006) finds a channel of triangles whose widths admit the disc of radius `r`
+   (`search.rs`), with the point funnel as a lower bound; the incumbent is the shortest pull.
+2. **Pull.** The radius funnel (`funnel.rs`, plan D-6) runs Mononen's Simple Stupid Funnel with every point replaced
+   by an anchor, portals shrunk by `ρ₀` at their obstacle ends (`shrink`), tangent directions between circles of the
+   one radius `ρ₀` (`tangent_between`, `k = (σ_b − σ_a) ρ₀`), and a refinement that inserts any obstacle vertex closer
+   than `ρ₀` to a tangent leg (`deepest_violation`) and drops a vertex that does not turn with its side
+   (`turns_with_side`).
+3. **Emission.** Each rounded vertex's arc becomes its two tangent points and the arc halved until every chord keeps
+   `ρ₀ − ARC_CHORD_DIP` (`emit_waypoints`, `arc_points`); a start inside the first circle departs along its own
+   tangent (D-A3, `depart_from_inside`).
+4. **Legality and retries.** The route must pass the segment predicate at `r` (`is_legal`); otherwise, in order: the
+   pinned pull, the **fitted retry** (a channel narrower than `2r + 2 · CORNER_SAFETY_MARGIN` pulled with the margin it
+   has, `fitted_margin`), the zero-room retry (`r + ZERO_ROOM_SLACK`, gate lines), TA* restricted to legal pulls,
+   and the portal midpoints.
+5. **The margin also enters** the clamping of free portal ends (`clamp_free_end`, `keep_clearance_corners`,
+   `implied_pass`) and TA*'s `clampable` test (`rho_max = r + CORNER_SAFETY_MARGIN`).
+6. **Hashing.** The emitted waypoints are hashed per entity (`current_funnel_waypoints`, `checksum/encoding.rs`), so
+   any change of a route's offsets moves checksums, with no change of format.
+
+The margin is one number for the whole pull. Nothing measures the room beside a corner except the fitted retry,
+which only ever makes the margin smaller, and only after two pulls have failed.
+
+### 24.3 Survey of approaches, and the choice
+
+1. **A uniform larger margin** (raise `CORNER_SAFETY_MARGIN`; equivalently erode the mesh by a larger agent radius,
+   as Recast/Detour does). Simplest, but it narrows every passage the same way: the band a route may use in a gap of
+   width `w` shrinks from `w − 2ρ₀` to `w − 2ρ`, the fitted retry fires in more channels, and it moves `Solver`'s routes
+   too. It is exactly the narrowing of chokes, gaps and ramps this amendment must avoid. Rejected.
+2. **Clearance-based paths** (Geraerts 2010, the Explicit Corridor Map, "short paths with a preferred clearance";
+   Karamouzas, Geraerts and Overmars 2009, the indicative route method; Kallmann 2010/2014, Local Clearance
+   Triangulations, paths of arbitrary clearance): the route keeps a preferred clearance from obstacles where the
+   corridor has room and falls back towards the medial axis where it does not. The right principle, but a full
+   corridor map or clearance triangulation is a second navigation structure. Its principle is kept; its machinery is
+   not needed.
+3. **Per-corner arcs scaled by the open space beside the corner.** The radius funnel already rounds each corner on a
+   circle; giving each rounded corner its own radius, bounded by the room measured on the far side of the route, is
+   (2)'s idea restricted to the only places the funnel route comes near a wall: its arcs. Tangents between circles of
+   different radii are the same closed form with signed radii (`k = σ_b ρ_b − σ_a ρ_a`). **Chosen.**
+4. **A steering offset** (Reynolds 1999, containment and wall following; DetourCrowd steering at offset corners;
+   RVO's static-obstacle lines): moves bodies away from walls each tick while the route still runs along them, so the
+   steering fights the route, costs every tick and every body, and §23.2 showed the step was never the presser (own
+   step pressing 0 of 148 ticks). Rejected.
+5. **Re-pulling with per-vertex radii inside the funnel** (variant of 3 that changes the string pull itself: shrink,
+   refinement, clamping, `clampable`): the textbook-complete form, but it changes TA*'s pulled lengths (and so channel
+   choice), the partial-knowledge clamps of free vertices, and every funnel invariant at once. Rejected for this
+   amendment in favour of 3 as a **post-pull re-emission** (§24.5): the channel, the anchors and their sides stay the
+   pull's own; only the offsets at open corners grow, and every grown offset is validated or given back.
+
+### 24.4 "Open corner", defined
+
+For a route of a disc of radius `r` rounding mesh vertex `v` (an `Anchor::Vertex`, not free) on side `s`:
+
+- **The arc's half-plane.** `n_in` and `n_out` are the unit directions from `v` to the arc's tangent points of the
+  base emission at `ρ₀` (for a D-A3 departure, `n_in` is the start's direction from `v`); `u = arc_middle(n_in,
+  n_out, arc_sign)` (the existing helper, exact for a half turn); `H = {p : (p − v) · u > 0}`, open. `H` is where the
+  route passes the corner: the walls of the corner itself lie strictly behind it (the arc lies between their normals),
+  and so does any pocket behind the turn (site A's tip).
+- **The far clearance** `c(v)` is the distance from `v` to the nearest point of `H` on any blocking edge for the
+  request's access (walls, the border, blocking seams of known structures) that does not end at `v`, found by a flood
+  from `v` bounded by `R = 4r + 2 · cap(r)`; `c(v) = R` when none is nearer. Exact: each edge is clipped to `H` by
+  the sign of a Q32.32 dot product along it, its nearest point to `v` taken by projection, distances by
+  `SimScalar::sqrt` floored to the raw grid.
+- **The margin:** `m(v) = min(cap(r), max(CORNER_SAFETY_MARGIN, ⌊(c(v) − 4r) / 2⌋))`, with `cap(r) = r · p / 1000`
+  and `p` the catalog's `open_corner_margin_permille` (shipped 500: half the body radius, §24.5). A corner is **open**
+  when `m(v) > CORNER_SAFETY_MARGIN`.
+- **Runs.** Consecutive `Vertex` anchors on the same side (a wall rounded at several vertices: a ramp's two corners, a
+  bevel's pair, a geyser's lobe) take the run's smallest margin, so a leg along a wall stays parallel to it.
+
+What the definition guarantees, at every corner (tests 3–5, 9):
+
+- **N1, one-file passages unchanged.** If `c(v) < 4r + 2 · CORNER_SAFETY_MARGIN`, `m(v) = CORNER_SAFETY_MARGIN`:
+  every passage too narrow for two bodies abreast with today's margins (`hallway`'s two-diameter corridor; `gap`'s
+  2-cell gap for the radius-0.75 walkers of §23.6; any choke the fitted or zero-room retry serves) is routed exactly
+  as today, bit for bit.
+- **N2, the far file always fits.** Where `m(v) > CORNER_SAFETY_MARGIN`, `m ≤ (c − 4r)/2`, so the room left between
+  the routed disc and the wall across is `c − 2r − m ≥ 2r + m`: a second body of the same radius passes beside it with
+  the same margin. The route never takes for its own clearance more than it leaves on the far side.
+- **N3, never below today's.** `m(v) ≥ CORNER_SAFETY_MARGIN` always; every leg keeps at least
+  `r + CORNER_SAFETY_MARGIN − ARC_CHORD_DIP` from the vertices it rounds (today's floor) and at least `ρ₀` (to the
+  refinement's tolerance) from every other obstacle vertex (V4 below).
+- **N4, the channel is today's.** Same triangles, anchors, sides and turns; only the circles' radii change.
+
+What it means on the maps (from §24.1 and the families' generators, `sim_fixtures/src/harness/corpus*.rs`):
+
+| Place | c | Radii widened (m) |
+|---|---:|---|
+| Showcase sites A, A′ (4-cell ramps), battle 40's ramp | 4 | `r ≤ 0.8` fully (`r/2`: 0.1875 at 0.375, 0.25 at 0.5); `r = 0.875`: 0.25; `r ≥ 0.975`: none |
+| Showcase site B, plateau corner in open ground | 8–12 | every radius, fully |
+| `lanes` (3-cell gaps in a one-cell wall) | 3 | `r ≤ 0.6` fully; `r = 0.625`: 0.25; `r ≥ 0.725`: none |
+| `gap` (gap of `w` cells, `w / 2r` in [0.7, 4.5]) | `w` | when `w ≥ 4r + 0.1`, i.e. `w / 2r ≥ 2 + 0.05 / r`; fully when `w ≥ 5r` |
+| `corner` (geyser lobes at the gap) | lobe to lobe, `w − 0.5` | likewise |
+| `hallway`, `corridor`, `deep-queue` (full-length corridors) | — | no corner rounded: unchanged |
+| `arc`, `cross`, `hold-line`, `enemy-press`, `wedge`, `stutter`, `surround-moving`, mirror (open maps) | — | no corner rounded: unchanged |
+
+So the 4-cell ramps of sites A and A′, which are most of B-300's contacts (§23.2: A 80 and A′ 43 of 188), are
+passages with room for two files and get the wider margin with N2's guarantee; one-file chokes do not (N1). The
+harness's `gap`, `lanes` and `corner` families have scenes on both sides of the line, so they are named in the bars.
+A stricter definition that left every passage alone (for example, "no wall across within 6 cells") would leave sites
+A and A′ as they are and fix only site B; it is recorded as the alternative the owner may choose if the bars fail at
+chokes (S-H54), not as an arm.
+
+### 24.5 Rule `D-H8` (Horizon only)
+
+**Where.** In `sim_map`, after the retry chain of `find_route` (`search.rs`), on a route produced by TA*'s pull, the
+pinned retry or the legal-only TA* pass (the full-margin, inscribed emissions); never on the fitted, zero-room or
+midpoint routes, which serve channels too narrow for the margin (N1 holds there by construction). Lane-restricted
+routes (`find_path_in_lane`) included, with V5.
+
+**Steps** (`widen_open_corners`, `search.rs`; geometry in `funnel.rs`; the flood in `segment.rs`):
+
+- **W1.** For each `Vertex` anchor that is not free, take `n_in`, `n_out`, `u` and `H` from the base emission (§24.4).
+- **W2.** `c(v)` by a flood from `v` over the open triangles of its fan and beyond, crossing open edges within `R`,
+  measuring each blocking edge that does not end at `v` clipped to `H` (a new
+  `nearest_blocking_in_half_plane(mesh, access, scratch, (v, u), R)`, built on `blocking_features_near`'s flood).
+- **W3.** `m(v)` per §24.4; runs take their minimum. If no anchor is open, return the route unchanged (the common
+  case on narrow maps; no re-emission).
+- **W4.** Re-emit with per-anchor radii `ρ_j = r + m_j`: `tangent_between((a, σ_a, ρ_a), (b, σ_b, ρ_b))` with
+  `k = σ_b ρ_b − σ_a ρ_a`, `from = a + n σ_a ρ_a`, `to = b + n σ_b ρ_b`; arcs at `ρ_j` with chord floor
+  `ρ_j − ARC_CHORD_DIP`; D-A3 with `ρ_1`.
+- **W5. Validate**, in route order: **V1** every tangent whose `k` grew exists (`|d|² > k²` for a pair rounded on
+  opposite sides); **V2** every widened anchor still turns with its side (`turns_with_side` with the pull's strategy
+  and the per-anchor radii); **V3** every leg and chord touching a widened arc passes the segment predicate at `r`;
+  **V4** no obstacle vertex other than a changed leg's own anchors lies strictly within `ρ₀` of it
+  (`deepest_violation` at `ρ₀`, with its end exemptions): the widened route keeps today's clearance from every corner
+  it does not round; **V5** a lane-restricted route's word is unchanged. A failure sets the run(s) of the anchors
+  involved back to `CORNER_SAFETY_MARGIN` and returns to W4; at most one round per run plus one, so the stage ends,
+  in the worst case with the base route.
+- **W6.** The result keeps the base route's anchors and turns; waypoints, `length` and `departed` are the
+  re-emission's; a diagnostic count `MeshRoute::widened` (anchors kept open) is added and changes no waypoint.
+
+**Configuration.** `sim_map` gains `CornerRule { Uniform, Open { per_radius_permille: u16 } }`, held by the
+`Pathfinder` (`Pathfinder::set_corner_rule`, default `Uniform`, so every `sim_map` test and caller that does not opt
+in routes as today). `sim_core` reads `contact.open_corner_margin_permille` from `movement_rules.ron` (absent reads 0;
+validated `≤ 1000`), and `SimWorld` sets `Open` only under `pipeline: Horizon` with a non-zero value, at construction
+and whenever the movement rules are replaced; `Solver` and `Legacy` route with `Uniform` (S-H7, CS = S). The shipped
+file sets 500. A request-level field was considered and not chosen: every route of a world shares the rule, and a
+per-request field would touch every `PathRequestWithVision` literal for no behaviour.
+
+**Why `cap(r) = r/2` (500 permille), not a fitted figure.** (1) It exceeds one contact-pass iteration's largest friend
+step (`SOLVER_STEP_RADIUS_CAP`, 9/20 of the radius), the press that §23.2 measured closing today's 0.05; (2) it scales
+with the body, so the visible gap is proportional to the unit; (3) it is the largest round fraction for which the
+full margin needs no more than `5r` of far clearance (two bodies and a half), which every 4-cell ramp gives the
+showcase's units. No showcase, battle or harness figure was used to choose it, and no other value is tried (S-H54).
+
+**Determinism and cost.** Integer only (Q32.32 and exact lattice predicates); containers are the search's reused
+`Vec`s, filled in route order; no allocation in steady state once the scratch has grown. Per route: one bounded flood
+per rounded anchor (`R ≤ 5r`) and at most a few re-emissions; routes are asked on orders, repaths
+(`REPATH_COOLDOWN_TICKS` 12, `STALL_REPATH_TICKS`) and dashes, not per tick. If C-0 comes within 1 % of the floor, the
+build adds a per-vertex cache of the blocking edges within `R_max` (keyed by `nav_version`) with a
+`// PERFORMANCE RATIONALE:` block; not before.
+
+### 24.6 StarCraft II basis
+
+5.0.14 data has no field for a route's offset from a corner: a ground unit's mover is `CMoverAvoid` with no field but
+placement (`core MoverData:7`), and a unit collides with terrain by `InnerRadius` (`liberty UnitData:4837–4839`, the
+Marine's 0.375); pathing is the engine's (a navigation mesh and a radius-aware funnel, as the project's D-4 to D-7
+already model). `CORNER_SAFETY_MARGIN` (0.05) is the project's own choice, not a sourced value. The wiki mirror
+(`~/scratch/sc2-wiki/`, secondary) has `CMover`'s fields (`Clearance`, `ClearanceLookahead`), which are a missile's
+height above ground, not a path offset. Observed play (marked as such, charter §8): a column leaving a main base walks
+down the ramp and round its foot without visibly scraping the side walls; no measurement of the offset is held. So
+`D-H8` changes no sourced value (radii, speeds, priorities, who pushes whom); it is a **minor difference in detail**
+of route shape, recorded here and in B-300's row (charter §8, "minor differences in details are allowed if
+recorded"), chosen by the owner in Q0181 (c).
+
+### 24.7 Interaction with Amendment 18, and the lane fight's new contact (#26)
+
+- **`D-H7s′`** (the forward half-plane of an unengaged attack-mover, `horizon_step`) reads the body's goal, the
+  route's next waypoint. Under `D-H8` that waypoint lies up to `cap(r) − 0.05` further from the corner, so the
+  half-plane turns with the route; no code is shared. **`D-H7r′`** (call for help reaches attack-movers) does not read
+  routes. Both are on the base, and every bar below compares against a base that has them.
+- **#26** (§23.12's base: the P1 Roach analogue on `AttackTarget`, 5 exact touches at t331–335 at (28.5, 38.0) against
+  the corner (29, 38) of the central plateau's ledge): `~/scratch/hz-a19b/o/M/attr_exact.txt` shows a pursuer whose
+  own step points away from the wall (−0.077 per tick) while a friend's push presses it in (+0.04 to +0.11), and from
+  t333 its route turns at that corner (`legturn` 23, `dw0` 3.94). That is B-300's mechanism (a route that rounds a
+  corner at `ρ₀`, closed by a friend's push) on a pursuer, which the owner's rules allow a friend to nudge. It is **in
+  scope**: `D-H8` applies to every Horizon route, a pursuit's included, and the corner (29, 38) has `c ≥ 3` (the
+  free-sector probe, `o/cv.txt`, gives 3; the arc's half-plane only leaves walls out), open for `r = 0.5` (`m` =
+  0.25). It is **not a new defect** and takes no number: it is B-300 on a pursuer, recorded in B-300's row; B-302
+  stays free. Its touches count in bar (vii)a.
+
+### 24.8 Determinism, checksum and goldens
+
+- The checksum **format** does not change: no field is added to hashed state, and `CHECKSUM_SCHEMA_VERSION` stays
+  where `main` has it. The `movement_rules.ron` field is catalog data, not world state.
+- Checksum **values** move under Horizon wherever a unit's route rounds an open corner, because the waypoints are
+  hashed (`current_funnel_waypoints`) and bodies then walk elsewhere. `Solver` and `Legacy` worlds are bit-identical
+  (S-H7).
+- **Goldens** (`sim_core/tests/fixtures/golden_replay*.ron`, the determinism jobs' replay) are re-recorded once, after
+  the build is kept, on the four builds (debug and release, native and `wasm32-wasip1`), with the first differing
+  checkpoint of each traced to a widened route (§22.9 (iv)). Matrix pins and battle restatements follow §19.9 item 3.
+- Bit-for-bit platform independence holds by construction (integer arithmetic, deterministic iteration); the
+  determinism jobs are the check.
+
+### 24.9 Tests (written in `WP57`; red on the base where marked)
+
+`sim_map` (unit tests in `funnel.rs` and `search.rs`; integration in `crates/sim_map/tests/funnel_tests.rs` and
+`pathfinding_properties.rs`):
+
+1. **Red on M:** `tangent_between` with unequal radii, all four side combinations: the line is tangent to both
+   circles (each centre's distance to it equals its radius within 2⁻²⁰) and equal radii reproduce today's tangent bit
+   for bit.
+2. **Red on M:** a single convex corner in open ground, `r = 0.5`, rule `Open { 500 }`: the arc's waypoints lie at
+   0.75 from the vertex (2⁻²⁰), chords keep `0.75 − ARC_CHORD_DIP`, and `widened == 1`.
+3. **Green before and after:** a gap of width `4r + 2 · CORNER_SAFETY_MARGIN − 2⁻³²` (N1): the route under `Open` is
+   bit-identical to `Uniform`.
+4. **Red on M:** a gap of width `w` in `(4r + 0.1, 5r)`: the jamb's margin is `⌊(w − 4r)/2⌋` exactly, and
+   `c − 2r − m ≥ 2r + m` (N2).
+5. **Red on M:** the tip of a cliff line with a pocket behind the turn (site A's shape: a 4-cell ramp whose side wall
+   ends, and a wall 3 cells behind the tip): the pocket does not limit the tip (`m = r/2`), and the ramp's far side
+   wall does (a 2-cell ramp of the same shape keeps `CORNER_SAFETY_MARGIN`).
+6. **Red on M:** V4: a widened leg that would pass within `ρ₀` of a second obstacle vertex gives its run back
+   (that corner's offset is `ρ₀`, the route otherwise widened); V2, V1 and V5 each by a scene.
+7. **Green before and after:** under `Uniform` the existing funnel, search and property tests are unchanged.
+8. **Red on M (property, `pathfinding_properties.rs`):** on random maps and requests under `Open`: the route is legal;
+   N2 and N3 hold at every anchor; the length exceeds the `Uniform` route's by at most `Σ (m_j − CORNER_SAFETY_MARGIN)
+   · θ_j + 2⁻¹⁶` over its widened anchors (`θ_j` the turn); the anchors and sides equal `Uniform`'s.
+
+`sim_core` (`crates/sim_core/src/catalog/movement_rules.rs` units; integration in `crates/sim_core/tests/`):
+
+9. **Red on M:** `open_corner_margin_permille` parses; absent reads 0; 1,001 is refused with a typed error.
+10. **Green before and after (S-H7):** a `Solver` catalog with the field set plays a scene with an open corner
+    bit-identically to the same catalog without it.
+11. **Red on M (integration, `open_corner_tests.rs`):** a column of eight ground units chosen from the shipped catalog
+    by properties (armed, smallest radius; no identity named, C5) attack-moves round a plateau corner in open ground
+    on a test map: no walking body's clearance minus its terrain radius falls below `CORNER_SAFETY_MARGIN` within two
+    cells of the corner, and none touches.
+12. **Green before and after:** the same column through a one-file gap (`c < 4r + 0.1`): per-tick positions
+    bit-identical to `Uniform`.
+13. **`runtime_catalog_tests.rs`:** the field is read at run time (C6).
+
+Existing `sim_core` tests that assert today's `r + CORNER_SAFETY_MARGIN` offset on an open corner under the shipped
+(Horizon) catalog (`route_following_tests.rs:1253`, `terrain_radius_tests.rs:47`, and any the build finds) are
+restated to `ρ(v)` with their scene's `c` in the comment, or set to `Uniform` where the test is about the funnel's
+uniform geometry; each restatement is listed in the handback.
+
+### 24.10 Bars and stop rules (registered now; development seeds and XD only)
+
+**Arms.** **M** = `main` at the package's base (`cf315493` or later; its figures recorded in `WP55` before any arm
+is built); **MD** = M + `D-H8` (`p` = 500). One run each, release tools, `~/scratch/hz-a19b/scripts` reused
+(`build.sh`, `measure.sh`, `wallattr.py`, `attrside.py`, `b40.sh`, `rows.py`, `lane.py`, `detour18.py`, `matsum.py`,
+`stallsum.py`, `c0.sh`); dbg prints as `mkdbg.py`. Held-out sets are forbidden (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016); XD 7,000,001–7,010,000 only on a built arm.
+
+**Common bars** as §22.9 (i)–(vi) against M (matrix flags, stall classifier, misses not above M except restatements
+under §19.9 item 3, every moved battle attributed; battle 41 all six alive and #4's longest out-of-reach stand ≤ 25
+ticks; battle 39a no Roach wipe; battle 31 0 time-outs; C-0; goldens; CS = S; clippy and C3, C8, C10–C14), plus:
+
+- **(vii) Showcase.** (a) Exact touches (clearance − terrain radius < `WALL_CONTACT_TOLERANCE`) lower than M's in
+  total (§23.12's base: 94) and on no unit above M; eps-0.01 contacts and presses by a friend reported. (b) **Corner
+  clearance**: for walking armed ground units (attack-move or move, no target) within 2 cells of the vertices of
+  site A ((26, 12), (29, 12)), A′ ((35, 52), (38, 52)) and B ((26, 26), (26, 26.5)), `g` = clearance − terrain radius
+  at each tick's end (`wall_probe.rs`'s `WU` rows): at each site the median of `g` rises by at least 0.06 (under half
+  the smallest widening there, 0.1875 − 0.05), the share of unit-ticks with `g < 0.05` at least halves, and the 10th
+  percentile does not fall. (c) Stills at M's frames `f419`, `f434`, `f554` from the MD take, for the owner.
+- **(viii) Battle 40.** Exact touches lower in total; per seed, contacts (eps 0.01) within 2 cells of a widened
+  vertex not above M on any seed; per-seed totals reported, a seed above M attributed by trace (order of arrival, the
+  leg after the corner; §23.12 showed per-seed totals move with arrival order).
+- **(ix) Harness development 1–1,000**, 13 families and the mirror: every family not worse by `rows.py` (completions,
+  give-ups, deadlocks, in range, stuck with room, known answers, M1, M1-hi, `fo_move_max`; §19.9 item 2), with two
+  columns added in `WP55` before any arm is measured: `path` (summed route length walked) and `mean_done_tick`, both
+  not worse (inside M's 95 % interval or better). Named: `gap`, `lanes`, `corner`, `hallway`, `corridor`. **Predicted
+  byte-identical** (no corner they round is open, §24.4): `hallway`, `corridor`, `deep-queue`, `arc`, `cross`,
+  `hold-line`, `enemy-press`, `wedge`, `stutter`, `surround-moving`, mirror. `--permute 7`: H-3 0 of 14,000.
+- **(x) Lane fight** (S-H36, S-H51): winner, survivors and its first and last tick reported; a change of winner goes to
+  the owner with the take before anything else.
+- **(xi) Path length and arrival.** The summed length of the showcase's tick-0 routes rises by at most 2 %; the lane
+  fight's first tick is not later than M's by more than 2 % (M: t296); battle 40's and the matrix's mean first-shot
+  tick per battle reported.
+- **(xii) Throughput.** C-0 every row ≥ 54 projected ticks per second (the owner's floor; §22.15's lowest row 54.8),
+  release bench every scenario ≥ 25 (real time).
+
+**Stop rules.**
+
+- **S-H53 (premise).** If `WP55` finds the base does not reproduce `~/scratch/hz-a19b/o/M` (showcase `attr.txt` and
+  `attr_exact.txt`, `b40.tr`, the 14 harness files byte-identical), the implementer stops and reports.
+- **S-H54 (probe, `WP56`).** The prototype is pre-registered in `WP56`'s log exactly as §24.4–§24.5 word it
+  (`p` = 500) before its tools are built, and run once. If it fails a common bar or (vii)–(xii), the traces go to
+  the orchestrator; nothing is tuned, no other `p`, measure or scope is tried. If the failure is at a choke (`gap`,
+  `lanes`, `corner`), the orchestrator offers the owner §24.4's stricter scope in Q0181.
+- **S-H55 (build).** A built rule that fails any bar is reverted; B-300 stays open.
+- **S-H56 (prediction).** A family predicted byte-identical in (ix) that is not stops the measurement until the scene
+  is traced: either the definition leaks into a place it must not reach (a bug of the rule) or the prediction was
+  wrong (recorded, then measurement resumes).
+- **S-H57 (S-H7).** CS ≠ S, or any `Legacy` change: stop.
+- **S-H51** and **S-H52** carry: a lane-fight winner change goes to the owner with the take; a WP that finds it
+  needs a contact-pass rule, an enemy's or attacker's push, or a holder moved, stops (`D-H8` is a route rule only).
+
+### 24.11 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP55` | Records and premise: evidence §10.25 (this amendment's probes); base M on the package's base (S-H53); `rows.py` gains `path` and `mean_done_tick`; a `cornerclr.py` for (vii)b and its M figures; `PREREG.md` for `WP56` | S | this amendment on `main` | M's figures recorded; S-H53 not fired |
+| `WP56` | Scratch probe: arm MD as a patch (`mkD.py`, the code of §24.5 with the catalog field set), measured on every bar of §24.10 except XD, C-0 and goldens; traces of any moved harness scene that is worse, and of any family that breaks S-H56 | M | `WP55` | per-arm table recorded; probe passed, or S-H54 reported |
+| `WP57` | Only after `WP56` passes: build on the package branch (`CornerRule`, per-anchor tangents and emission, `widen_open_corners`, the half-plane flood, the catalog field and its validation with typed errors, `SimWorld` wiring under Horizon only, module docs and invariants of `funnel.rs`, `search.rs`, `pathfinding.rs` updated); tests 1–13 and the restated tests; every bar on the built arm, XD and C-0 and the bench included (S-H55) | L | `WP56` passed | kept or reverted |
+| `WP58` | Goldens and pins once (four builds, first differing checkpoints traced); battle restatements under §19.9 item 3; the storyboard take on radv (S-H51) with stills at M's frames; `DESIGN.md` B-300 (fixed or narrowed, with the figures) and §5 if the bench moved; Q0181's resolution and its move to `closed/`; a verifier's package gate green | S | `WP57` kept | records on the branch, gate green |
+
+**Order.** No other package of this plan is open. A package that changes routes or the contact pass and lands first
+makes this one re-measure M on its base (S-H53 against that base's own figures). New bugs take numbers from **B-302**.
+
+### 24.12 Decisions, and what is out of scope
+
+- **Decided (agent's call, charter §8):** open corners include passages with room for two bodies abreast with N2's
+  guarantee (the 4-cell ramps of sites A, A′ and battle 40), because they carry most of B-300's contacts; the
+  stricter scope that excludes them is kept for the owner (S-H54), not tried.
+- **Decided:** `D-H8` is a post-pull re-emission, not a re-pull (§24.3 item 5); `Solver` and `Legacy` keep the uniform
+  margin; the parameter is catalog data (`open_corner_margin_permille`), honoured under Horizon only.
+- **Out of scope:** the friend's press itself (`D-H7x` and the corner scope stay rejected; the press at a widened
+  corner must now close a quarter cell instead of a twentieth); the own-step corner chord (§23.7 item 2: `D-H8`'s
+  wider circle moves the chord off the corner by the same widening, so its onsets are reported in (vii)a, not
+  barred); contacts on legs that round no corner (battle 40's leg after the ramp, reported in (viii)); routes of
+  structures' footprints the request does not know (free vertices have no circle, unchanged).
