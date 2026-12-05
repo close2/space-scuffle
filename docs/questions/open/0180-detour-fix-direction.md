@@ -248,3 +248,8 @@ Or should only units with no target that walk away count, as in your first repor
 One more decision is yours either way. The demo's close lane fight went to the enemy (2 to 5 of its units left) in
 every trial of `D-H7s′` except one: with the slot fix that failed, it stayed yours. Under our rule we re-time the video
 only after you agree to that.
+
+### Owner answer to the demo-check update (2026-12-05)
+
+- **(b) Count only targetless units walking away (`B-292`) in the demo check — agreed.** Flanking around the end of a friendly firing line to reach an out-of-range enemy is normal StarCraft II behaviour (matching Battle 41) and should not block `D-H7s′` and call-for-help from returning; slot reservation can still follow as a separate improvement if helpful.
+- **Demo lane fight flip / video re-timing — yes, approved.** If the demo's close lane fight flips to the enemy under `D-H7s′`, re-timing the demo video is approved.
