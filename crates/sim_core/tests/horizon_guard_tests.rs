@@ -48,16 +48,25 @@ use std::path::PathBuf;
 /// places (§11.13 (1)).
 const BATTLE_27_ENGAGED_FLOOR: f64 = 0.1768;
 
-/// Battle 27's zergling strikes per 1,000 live unit-ticks floor: H14e's 17.6285, to two places.
-const BATTLE_27_STRIKES_FLOOR: f64 = 17.62;
+/// Battle 27's zergling strikes per 1,000 live unit-ticks floor: H14e's 17.6285, to two places,
+/// restated by Amendment 18 `WP50` to 17.54 (plan `2026-11-28-unified-crowd-horizon` §22.14,
+/// evidence §10.23): under `D-H7r′` the call for help recruits attack-moving zerglings onto the
+/// ultralisk that struck their ally, and their strikes fall to 17.544 (−0.5 %); no run
+/// shows a stall and the zerglings still lose every seed as the claim says.
+const BATTLE_27_STRIKES_FLOOR: f64 = 17.54;
 
 /// Zergling target switches per run, the mean over the development seeds, may not exceed H14e's
-/// figures (§11.13 (2)).
+/// figures (§11.13 (2)), restated by Amendment 18 `WP50` (plan `2026-11-28-unified-crowd-horizon`
+/// §22.14, evidence §10.23) to the figures under `D-H7s′` and `D-H7r′`: the call for help now
+/// recruits attack-moving zerglings onto the enemy that struck their ally, which adds switches
+/// (26: 126.71 → 173.13, 27: 190.5 → 198.67, 28: 1,012.55 → 1,099.42, 29: 1,220.25 → 1,288.5;
+/// `D-H7s′` alone moves 29 to 1,266.04 and lowers 26 and 28); every non-nearest switch is still a
+/// spill or a re-pick (the classification below), and no run shows a stall.
 const SWITCH_CAPS: [(&str, f64); 4] = [
-    ("26_100_lings_vs_6_colossi", 126.71),
-    ("27_100_lings_vs_8_ultralisks", 190.5),
-    ("28_100_lings_vs_10_immortals", 1_012.55),
-    ("29_100_lings_vs_12_stalkers", 1_220.25),
+    ("26_100_lings_vs_6_colossi", 173.13),
+    ("27_100_lings_vs_8_ultralisks", 198.67),
+    ("28_100_lings_vs_10_immortals", 1_099.42),
+    ("29_100_lings_vs_12_stalkers", 1_288.5),
 ];
 
 /// Runs on which `Horizon` times out where `Solver` resolves, as measured on the tree that wrote
@@ -65,7 +74,13 @@ const SWITCH_CAPS: [(&str, f64); 4] = [
 /// marines against zerglings, which `Solver` itself leaves unresolved on most seeds (13 and 17 of
 /// 24), and battle 33's seed 1 (the third review's seed-18 photo finish moved to seed 1 by
 /// `WP14`). They are reported to the orchestrator; the guard fails on any run outside the list.
-const KNOWN_HORIZON_TIMEOUTS: [(&str, u64); 18] = [
+/// Amendment 18 `WP50` (plan `2026-11-28-unified-crowd-horizon` §22.14, evidence §10.23) adds
+/// three under `D-H7r′`, the call for help to attack-movers, which moves both pipelines: battle
+/// 33's seed 7 ends on the clock with 2 marines and 1 zealot still fighting (last shot at tick
+/// 495; no stall flag), and on battle 38b's seeds 2 and 20 `Solver` now resolves the fight that
+/// `Horizon`, as on every seed, leaves with the unarmed Infestor analogue out of the holding
+/// marines' reach.
+const KNOWN_HORIZON_TIMEOUTS: [(&str, u64); 21] = [
     ("21_lurker_vs_6_marines", 1),
     ("21_lurker_vs_6_marines", 3),
     ("21_lurker_vs_6_marines", 6),
@@ -77,12 +92,15 @@ const KNOWN_HORIZON_TIMEOUTS: [(&str, u64); 18] = [
     ("21_lurker_vs_6_marines", 22),
     ("21_lurker_vs_6_marines", 33),
     ("33_24_marines_vs_12_zealots", 1),
+    ("33_24_marines_vs_12_zealots", 7),
     ("38b_marines_beat_zerglings_without_fungal", 1),
+    ("38b_marines_beat_zerglings_without_fungal", 2),
     ("38b_marines_beat_zerglings_without_fungal", 6),
     ("38b_marines_beat_zerglings_without_fungal", 7),
     ("38b_marines_beat_zerglings_without_fungal", 12),
     ("38b_marines_beat_zerglings_without_fungal", 15),
     ("38b_marines_beat_zerglings_without_fungal", 16),
+    ("38b_marines_beat_zerglings_without_fungal", 20),
     ("38b_marines_beat_zerglings_without_fungal", 3_203_386_110),
 ];
 
