@@ -179,7 +179,7 @@ impl SimWorld {
         );
         let chosen = self.choose_gate(recipients, product)?;
         let (gate, gate_type, network) = (chosen.id, chosen.gate_type, chosen.spec.network);
-        let (total, vital_start, charge) = (
+        let (total, vital_start, recharge_ticks) = (
             chosen.spec.ticks,
             chosen.spec.vital_start,
             chosen.charge_ticks,
@@ -248,7 +248,9 @@ impl SimWorld {
             paid_gas: cost_gas,
         });
         if let Some(entity) = self.entities.get_mut(&gate) {
-            entity.warp_charge = WarpCharge { remaining: charge };
+            entity.warp_charge = WarpCharge {
+                remaining: recharge_ticks,
+            };
         }
         self.commit_spawn(prepared);
         Ok(GameCommandReceipt::Accepted { recipients: 1 })
