@@ -1778,3 +1778,41 @@ for help acts only where units strike one another; of the development families o
 | `clash` | 573 | 420 | 299 |
 | `march` | 993 | 37 | 722 |
 | `assault` | 1,030 | 200 | 868 |
+
+### 10.24 Amendment 19 (`WP51`, `WP52` under Q0181 (c); the corner-scoped probe rejected under S-H49; plan §23, §23.12)
+
+Implementation agent, 2026-12-05. Development seeds only: the showcase skirmish (its own seed), the 24-seed matrix on
+F31, clashes 1–4 and 7, harness development 1–1,000 (13 families and the mirror, and `--permute 7`), and traces on
+those seeds. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment
+6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played (no arm was built).
+
+- **This amendment's planning trial (§23.2–§23.6)** is in `~/scratch/hz-a19/` (`logs/PREREG.md`, `logs/RESULTS.md`,
+  `scripts/`, `o/{M,MW,MS}/`, `tr/`, `showcase/{M,MW}/`), as §23's header lists.
+- **Pre-registration.** `~/scratch/hz-a19b/logs/PREREG.md` (sha256 `5f48cac8d2af538a…`), written before arm MC's tools
+  were built; nothing in it was changed after a figure was seen. Results in `logs/RESULTS.md`.
+- **Arms** (release tools, `scripts/build.sh`; each tree in its own target directory): M0 = `18815c4d`
+  (`~/scratch/hz-a19-arm-wt`), M = `93045ccf` (crates of `49b9a3e4`, `~/scratch/hz-a19b-tools-wt`), MC = M +
+  `scripts/mkC.py` (sha256 `08bc6a76ae4839b1…`). Instrumented, never committed: `mkdbg.py` (§23.2's prints),
+  `mkCx.py` (a `WX` row per body the scope projects). Catalog: M's assets copied to `assets/H`, and `assets/S` (the
+  same with `pipeline: Solver`); fixture `~/scratch/hz-a16/F31.ron`.
+- **Scratch:** `~/scratch/hz-a19b/`: `scripts/` (`build.sh`, `measure.sh`, `mkC.py`, `mkCx.py`, `mkdbg.py`,
+  `wall_probe.rs`, `wallattr.py`, `episodes.py`, `innerside.py`, `attrside.py` (each contact with its side of the turn),
+  `b40.sh` (per-seed battle wall attribution), `lane.py`, `detour18.py`, `matsum.py`, `stallsum.py`, `rows.py`),
+  `bin/`, `o/{M0,M,MC}/` (`show.tr`, `attr.txt`, `attr_exact.txt`, `ep.txt`, `inner.txt`, `b40.tr`, `attr40.all`,
+  `attr40.seeds`, `b40side.txt`, `split40/`, `probe.txt`, `detour.md`, `stall.txt`, `cstall.txt`, `b41_<seed>.rs`,
+  `smatrix/`, `harness/`, `permute/`), `tr/` (`gap70-{M,MC,MCx}`, `lanes7-{M,MC,MCx}`).
+- **S-H48 (premise).** M0 reproduces §23.2 and §23.6: showcase 188 / 85 exact / 115 pressed by a friend (`attr.txt`
+  byte-identical to the planner's); battle 40 548 / 479 (`b40.tr` byte-identical); harness, all 14 files
+  byte-identical to `~/scratch/hz-a19/o/M/harness`. Not fired.
+- **Base M (`93045ccf`).** Showcase 186 contact unit-ticks (eps 0.01) in 32 episodes, 20 units: pressed by a friend 118,
+  onsets own step 20 (aiming at the goal 14, steered 6), friend's push 11, rest 33, drift 4, enemy 0; inner side 167,
+  outer 12, no turn 7; exact touches 94 (new against M0: #26, a P1 Roach analogue on `AttackTarget` pressed onto the
+  central plateau by a friend at t~335 during the lane fight, 5 touches). Battle 40 566 (403 exact, 490 pressed by a
+  friend); battle 41 0. Matrix 1,276 / 147 / 15 / 26, no flag, 6 misses; battle 41 #4 stands 5 / 2 / 3 / 3; lane fight
+  t296–604, P0 4 left; detour clause: no failures. Harness files byte-identical to Amendment 18's K+S′+R′
+  (`~/scratch/hz-a18b/o/KSR/harness`).
+- **MC against M** (plan §23.12's table): showcase exact touches 94 → 1, inner-side presses 110 → 0; battle 40 566 →
+  414 but above M on s10, s17, s18, s20, s21 (all on the leg after the ramp corner, out of scope); harness `gap`
+  6 → 24 deadlocks, `lanes` 4 → 95, `corner` M1 965 → 3,243, eleven families and the mirror byte-identical; H-3 0 of 14,000 on both arms; matrix
+  verdicts and flags unchanged, battle 40 the only moved battle (three more one-survivor misses); clashes, battle 41,
+  39a, 31 byte-identical; CS = S; lane fight t296–620, P0 4 left. **S-H49 fired.**
