@@ -120,5 +120,41 @@ We built both steps of the plan (plan §20.11, evidence §10.20):
 Next, under (a): plan B-294 (where chasing units go when the spots in front of their line are taken), then bring back
 D-H7s′ and call for help after it. Default meanwhile: (a), unchanged.
 
+## Update (2026-12-05): why chasing units walk away (B-294), and a decision we need
+
+We traced the chasing units' detour (plan §21, Amendment 17). Three things combine:
+
+- **Who to chase.** A unit chasing an enemy it cannot reach yet switches every tick to whichever enemy is closest. In
+  StarCraft II it keeps the enemy it picked until that enemy dies, disappears, or something comes into its range (the
+  5.0.14 weapons do not re-scan continuously). The fix (`D-H7w`) does not depend on you.
+- **Where to stand.** When the spot in front of it is taken by its own firing line, the unit is sent to the nearest
+  free spot, even if that is round the far end of its own line.
+- **How it steps.** Its steering only looks at that spot, not at the enemy, so it may turn up to about 160° and walk
+  backwards behind its line. P0 #10 in the demo does exactly this.
+
+The obvious rule is "a chasing unit never steps away from its enemy" (`D-H7u`). In a trial it cured the demo: with it
+and the attack-move rule, no unit in the demo walked away, with or without call for help. But it broke 35 to 43 test
+battles. A rear unit boxed in by two firing friends has no way forward. Under the rule it waits; on the test battles
+it stood out of range for 100 to 206 ticks, which our stall check counts as a failure. Letting a boxed unit back out
+fixes the test battles but brings the walking away back into the demo. No steering rule can do both while firing
+friends never move aside, which is your Q0164 answer (a) for queued units.
+
+Your 2026-11-29 rule allows a unit to push a firing friend forward, as long as the friend stays within its own range.
+That removes the box, the way StarCraft II's back rank pushes the front. We would use it only for a unit that is
+chasing out of range and has no other way to go. Your Q0164 queues stay as they are.
+
+### Options
+
+- **(a) Default until answered.** Keep Q0164 (a). Build only the "keep the chosen enemy" fix. Hold the step rule, the
+  attack-move rule and call for help. The demo stays as it is.
+- **(b) Recommended.** Allow a boxed unit that is chasing out of range to press its firing friends forward, within
+  their range. Then we build the step rule with that, the attack-move rule, and call for help, in that order. Each
+  ships only if it passes every bar.
+- **(c)** Count a step backwards out of a box with no way forward as not walking away, for chasing units only. The
+  trial shows no stalled test battle, but in the demo one unit (#10) still backs about 1.5–1.7 units.
+
+**In every trial with the attack-move rule, the demo's close lane fight went to the enemy** (2 to 5 left). That result
+comes to you, not to us. B-293 (the corner rocking) and B-295 (a stale target name) are not part of this plan.
+
 ## Answer
 
