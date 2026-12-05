@@ -85,6 +85,17 @@ pub struct ArchetypeCommands {
     /// The archetypes it can morph into, one per authored `MorphSpec`, in authored order (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP3). Empty for one that morphs into nothing.
     pub morphs: Vec<UnitTypeId>,
+    /// The targets among `morphs` that hatch as new units (a morph with a hatch range: a larva's
+    /// egg, plan `2026-12-02-morphs-larva-warpin-power` D-9), in authored order. Their entries
+    /// name the product rather than "Morph into" (WP8).
+    pub hatching: Vec<UnitTypeId>,
+    /// What its larva hatch into, for a larva spawner: its larva archetype's `hatching` (plan
+    /// D-8, WP8; the spawner's card stands in for larva's conjoined selection, B-281). Empty for
+    /// one that spawns no larva.
+    pub larva_products: Vec<UnitTypeId>,
+    /// The units its warp ability warps in, in authored order (plan D-13, WP8). Empty for one
+    /// without a warp ability.
+    pub warps: Vec<UnitTypeId>,
     /// Why this identity cannot be shown, if it cannot.
     pub unpresentable: Option<String>,
     /// Its hangar's card facts, if it has a hangar (plan
@@ -319,6 +330,19 @@ fn commands_of(
             .filter_map(|spec| units.get_by_slug(&spec.into))
             .map(|target| target.unit_type_id)
             .collect(),
+        hatching: hatching_of(archetype, units),
+        larva_products: archetype
+            .capabilities
+            .larva
+            .as_ref()
+            .and_then(|spec| units.get(spec.larva).ok())
+            .map_or_else(Vec::new, |larva| hatching_of(larva, units)),
+        warps: archetype
+            .capabilities
+            .warp_train
+            .iter()
+            .flat_map(|spec| spec.products.iter().map(|product| product.unit))
+            .collect(),
         unpresentable,
         hangar: archetype.capabilities.hangar.and_then(|spec| {
             let member = units.get(spec.member).ok()?;
@@ -330,6 +354,19 @@ fn commands_of(
             })
         }),
     }
+}
+
+/// The targets of `archetype`'s morphs that hatch as new units (a hatch range), in authored
+/// order.
+fn hatching_of(archetype: &UnitArchetype, units: &UnitCatalog) -> Vec<UnitTypeId> {
+    archetype
+        .capabilities
+        .morphs
+        .iter()
+        .filter(|spec| spec.hatch_range.is_some())
+        .filter_map(|spec| units.get_by_slug(&spec.into))
+        .map(|target| target.unit_type_id)
+        .collect()
 }
 
 /// The upgrade whose effects unlock `archetype`'s ability named `ability`, if any.
@@ -687,6 +724,66 @@ mod tests {
                 .is_some_and(|commands| commands.raises.contains(&source.unit_type_id))),
             "the source itself is still raised"
         );
+        Ok(())
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` WP8: a larva lists its hatching products, a
+    /// spawner lists its larva's as `larva_products`, a cocoon morph is not hatching, and a gate
+    /// lists its warp products in authored order. Found by capability, never by slug.
+    #[test]
+    fn larva_products_hatching_morphs_and_warps_are_listed() -> TestResult {
+        let (units, upgrades) = shipped();
+        let catalog = CommandCatalog::build(&units, &upgrades, |_| None);
+        let spawner = units
+            .archetypes()
+            .find(|a| a.capabilities.larva.is_some())
+            .ok_or("a larva spawner")?;
+        let larva_type = spawner.capabilities.larva.as_ref().ok_or("its spec")?.larva;
+        let larva = catalog.archetype(larva_type).ok_or("the larva")?;
+        assert!(!larva.hatching.is_empty(), "the larva hatches products");
+        assert_eq!(larva.hatching, larva.morphs, "every larva morph hatches");
+        assert_eq!(
+            catalog
+                .archetype(spawner.unit_type_id)
+                .ok_or("the spawner")?
+                .larva_products,
+            larva.hatching
+        );
+        let cocoon_source = units
+            .archetypes()
+            .find(|a| {
+                a.capabilities
+                    .morphs
+                    .iter()
+                    .any(|spec| spec.via.is_some() && spec.hatch_range.is_none())
+            })
+            .ok_or("a unit morph through a cocoon")?;
+        let commands = catalog
+            .archetype(cocoon_source.unit_type_id)
+            .ok_or("the cocoon source")?;
+        assert!(!commands.morphs.is_empty() && commands.hatching.is_empty());
+        let gate = units
+            .archetypes()
+            .find(|a| a.capabilities.warp_train.is_some())
+            .ok_or("a gate with a warp ability")?;
+        let authored: Vec<UnitTypeId> = gate
+            .capabilities
+            .warp_train
+            .iter()
+            .flat_map(|spec| spec.products.iter().map(|product| product.unit))
+            .collect();
+        assert_ne!(authored, Vec::<UnitTypeId>::new());
+        assert_eq!(
+            catalog.archetype(gate.unit_type_id).ok_or("gate")?.warps,
+            authored
+        );
+        for archetype in units
+            .archetypes()
+            .filter(|a| a.capabilities.larva.is_none() && a.capabilities.warp_train.is_none())
+        {
+            let commands = catalog.archetype(archetype.unit_type_id).ok_or("row")?;
+            assert!(commands.larva_products.is_empty() && commands.warps.is_empty());
+        }
         Ok(())
     }
 }
