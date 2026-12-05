@@ -1816,3 +1816,25 @@ those seeds. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-
   6 → 24 deadlocks, `lanes` 4 → 95, `corner` M1 965 → 3,243, eleven families and the mirror byte-identical; H-3 0 of 14,000 on both arms; matrix
   verdicts and flags unchanged, battle 40 the only moved battle (three more one-survivor misses); clashes, battle 41,
   39a, 31 byte-identical; CS = S; lane fight t296–620, P0 4 left. **S-H49 fired.**
+
+### 10.25 Amendment 20 (planning: rule `D-H8`, the clearance-limited route margin round open corners; plan §24)
+
+Planning agent, 2026-12-05. Development scenes only: the showcase skirmish (its own seed) and seed 1 of battles 40,
+41, 39a and 31 on F31, read at tick 0 to 3 (routes only, no battle played to its end). **No held-out set was played,
+traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's showcase
+and crowd seeds); XD was not played; no arm was built (the rule is planned, not prototyped).
+
+- **Scratch:** `~/scratch/hz-a20/` (`logs/NOTES.md`; `scripts/corner_probe.rs` sha256 `8d94165315374a16…`,
+  `scripts/route_probe.rs` sha256 `d89595bbb9f2ac8f…`; `o/cv.txt`, `o/rt.txt`), examples of `sim_core` built in
+  `~/scratch/hz-a20-probe-wt` (detached at `cf315493`, `CARGO_TARGET_DIR` `~/cargo-target/hz-a20-probe-wt`), never
+  committed. Floating point is used only in these probes, outside the simulation.
+- **`route_probe.rs`:** per armed ground unit with an order point, `Pathfinder::find_route_mesh`'s turns, the arc's
+  mid normal from the waypoints at `ρ₀`, and the distance from the turned vertex to the nearest non-incident blocking
+  edge in the open half-plane ahead of the arc (edges sampled at 401 points; capped at 12). Showcase: sites A
+  ((26, 12), (29, 12)) and A′ ((35, 52), (38, 52)) c = 4.0 (the base ramps' width); site B ((26, 26), (26, 26.5))
+  c = 8.1 to 12; P1's base structures 3.3 to 12. Battle 40: the ramp corner (44, 47) c = 4.0. Battles 41, 39a, 31 had
+  no rounded turn at tick 3.
+- **`corner_probe.rs`** (rejected measure): the distance to the nearest wall in a corner's whole free sector. At the
+  cliff-line tip (29, 12), walkable on both sides, it counts the pocket behind the turn (3 cells), which the route
+  never faces; this is why §24.4 measures in the arc's half-plane. It also gives the ledge corner (29, 38) of #26's
+  touches (§24.7) c = 3.

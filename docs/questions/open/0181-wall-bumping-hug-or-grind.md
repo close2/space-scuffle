@@ -55,3 +55,13 @@ Following the stop rule we registered, nothing was tuned and nothing was built.
 
 So (b) as a contact rule is not available without hurting chokes. Unless you say otherwise, the next step is (a), the
 wider route margin round open corners, as its own plan; it addresses the hug, which is most of what the frames show.
+
+## Update (2026-12-05, plan §24, Amendment 20)
+
+(a) is planned as its own amendment. Each corner a route rounds gets a wider margin, up to half the unit's radius,
+but only as far as the room across the route allows: a passage always keeps space for a second unit beside the route,
+and passages too narrow for two units abreast (one-file chokes, narrow corridors) are routed exactly as today. Your
+base ramps (4 cells wide) and the central plateau corner count as open, so the columns in the demo should keep a
+visible gap from the cliff there. It is measured as a probe first, against the same bars as (b) (chokes, corridors,
+the lane fight, speed); if it fails at chokes, we will come back to you with a stricter version that leaves every
+passage alone but also leaves the ramps as they are. Nothing for you to decide now.
