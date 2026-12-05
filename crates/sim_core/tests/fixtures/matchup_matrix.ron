@@ -1028,19 +1028,25 @@
             squads: [
                 (unit: "shock_golem", count: 15, columns: 3, origin: (20.0, 44.0), spacing: 1.2),
             ],
-            order: AttackMove(45, 48),
+            // Both sides attack-move to the midpoint of the spawns (plan 2026-11-28-unified-crowd-horizon
+            // Amendment 15 section 19.5, F31): with each side's point at the other's spawn, behind the enemy army,
+            // the survivors of a fragmented fight walk on to points out of each other's scan range and stand there
+            // to the clock, as StarCraft II units do (section 19.1, a set-up artefact); with a shared point the
+            // survivors of every sub-fight converge and meet, so a time-out here again means a defect.
+            order: AttackMove(33, 46),
         ),
         red: (
             squads: [
                 (unit: "warp_strider", count: 15, columns: 3, origin: (45.0, 44.0), spacing: 1.3),
             ],
-            order: AttackMove(20, 48),
+            order: AttackMove(33, 46),
         ),
         // Restated for plan 2026-11-28-unified-crowd-horizon Amendment 7 WP19 (AGENTS.md section 8, owner rule
-        // 2026-11-24): on the 24 development seeds the marauders win 16 and the stalkers 8 under Horizon (Solver
-        // 20 / 4), every run decisive. A close battle whose winner shifts with movement (Horizon's firing-line
-        // walk and the engaged-ally assist, a recorded deviation that allows more); the claim, that equal supply
-        // is close and formation swings it, holds.
+        // 2026-11-24), and again for Amendment 15 WP31 with the shared attack-move point: on the 24 development
+        // seeds the marauders win 13 and the stalkers 11 under Horizon (Solver 21 / 3), every run decisive, ends
+        // at ticks 411-793. A close battle whose winner shifts with movement (Horizon's firing-line walk and the
+        // engaged-ally assist, a recorded deviation that allows more); the claim, that equal supply is close and
+        // formation swings it, holds.
         expect: (blue: (0, 15), red: (0, 15)),
     ),
     (
