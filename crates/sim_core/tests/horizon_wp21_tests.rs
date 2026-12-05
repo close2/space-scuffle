@@ -192,10 +192,7 @@ fn solver_is_unaffected_by_wp21() {
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 17 `WP39` (checksum schema
-/// 77 -> 78): `MovementMemory::chase_in_reach` is hashed; behaviour unchanged (the latent form at
-/// schema 77 reproduces the previous value).
-const SOLVER_STUTTER_CHECKSUM: u64 = 18_336_648_062_013_861_242;
+const SOLVER_STUTTER_CHECKSUM: u64 = 15_868_448_395_227_532_567;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -203,10 +200,7 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 18_336_648_062_013_861_242;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 17 `WP39` (checksum schema
-/// 77 -> 78): `MovementMemory::chase_in_reach` is hashed; behaviour unchanged (the latent form at
-/// schema 77 reproduces the previous value).
-const SOLVER_CORNER_CHECKSUM: u64 = 3_491_923_231_869_892_155;
+const SOLVER_CORNER_CHECKSUM: u64 = 9_301_993_528_070_435_761;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -216,10 +210,7 @@ const SOLVER_CORNER_CHECKSUM: u64 = 3_491_923_231_869_892_155;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 17 `WP39` (checksum schema
-/// 77 -> 78): `MovementMemory::chase_in_reach` is hashed; behaviour unchanged (the latent form at
-/// schema 77 reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 14_964_061_490_990_759_686;
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 16_664_303_271_876_354_179;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -227,10 +218,7 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 14_964_061_490_990_759_686;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 17 `WP39` (checksum schema
-/// 77 -> 78): `MovementMemory::chase_in_reach` is hashed; behaviour unchanged (the latent form at
-/// schema 77 reproduces the previous value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 18_302_435_512_161_765_556;
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 3_958_315_921_503_090_428;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -270,10 +258,7 @@ fn the_extension_speed_up_is_bit_identical() {
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 17 `WP39` (checksum schema
-/// 77 -> 78): `MovementMemory::chase_in_reach` is hashed; behaviour unchanged (the latent form at
-/// schema 77 reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 14_601_737_799_206_397_921;
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 5_757_656_828_847_613_356;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -281,10 +266,7 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 14_601_737_799_206_397_921;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 17 `WP39` (checksum schema
-/// 77 -> 78): `MovementMemory::chase_in_reach` is hashed; behaviour unchanged (the latent form at
-/// schema 77 reproduces the previous value).
-const HORIZON_STUTTER_CHECKSUM: u64 = 8_798_910_697_193_220_619;
+const HORIZON_STUTTER_CHECKSUM: u64 = 10_140_898_157_004_994_071;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -292,10 +274,7 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 8_798_910_697_193_220_619;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 17 `WP39` (checksum schema
-/// 77 -> 78): `MovementMemory::chase_in_reach` is hashed; behaviour unchanged (the latent form at
-/// schema 77 reproduces the previous value).
-const HORIZON_CORNER_CHECKSUM: u64 = 11_952_295_805_131_893_357;
+const HORIZON_CORNER_CHECKSUM: u64 = 15_323_089_960_932_360_636;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -310,7 +289,4 @@ const HORIZON_CORNER_CHECKSUM: u64 = 11_952_295_805_131_893_357;
 /// `2_547_311_565_115_122_606`): the pursuers' ring (radius 1.855) of unit 4 leaves out the shadow of
 /// unit 7, which stands inside the ring connected to its centre but across the wall from its own
 /// ring slot (evidence §10.20; `enemy-press` 311 is one of the 78 development scenes `D-H7t` moves).
-/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 17 `WP39` (checksum schema
-/// 77 -> 78): `MovementMemory::chase_in_reach` is hashed; behaviour unchanged (the latent form at
-/// schema 77 reproduces the previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 6_578_499_518_275_936_176;
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 2_842_752_961_964_456_926;

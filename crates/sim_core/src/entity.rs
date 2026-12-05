@@ -415,11 +415,10 @@ pub struct MovementMemory {
     pub side_pref: i16,
     /// The enemy this unit's automatic chase last left for its present target: the full ring
     /// the frontier spilled it from (B-192's spill-over), or the target automatic targeting
-    /// replaced (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`). A chase not in
-    /// reach last tick keeps its target against any equal candidate out of reach (Amendment 17,
-    /// `D-H7w`); one whose target left reach is re-sorted (B-9), but never straight back to this
-    /// enemy while its slot is on its target, so the frontier and automatic targeting do not
-    /// undo each other. Written only by the horizon pipeline; `None` on a chase that left nothing,
+    /// replaced (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`). Automatic
+    /// targeting never takes an out-of-reach chase straight back to this enemy, so the frontier
+    /// and it do not undo each other, and a facing-based tie-break does not swap two targets
+    /// every tick. Written only by the horizon pipeline; `None` on a chase that left nothing,
     /// and cleared with the order on [`Self::restart`].
     pub left_target: Option<EntityId>,
     /// The gap this attacker walked to last tick: the free point of the ring round its target
@@ -449,14 +448,6 @@ pub struct MovementMemory {
     /// when it reaches it. `None` between passes, and under any weapon without a strafe; a new
     /// order clears it with the rest of the order's memory.
     pub strafe_exit: Option<SimVec2>,
-    /// Whether this unit's pursuit of its attack target ended the last movement phase that ran
-    /// it standing inside its weapon's band of that target (`Pursuit::aim_if_in_range` settled):
-    /// the target was in reach at the end of the previous tick. Automatic targeting reads it to
-    /// tell a target that left reach (re-sorted, B-9) from a chase never in reach (kept, plan
-    /// `2026-11-28-unified-crowd-horizon` Amendment 17, `D-H7w`). Written only by the horizon
-    /// pipeline, on every tick the pursuit runs; a swing in progress leaves it as it was, and a
-    /// new order clears it with the rest of the order's memory.
-    pub chase_in_reach: bool,
 }
 
 /// The last sighting of an attack order's target by the attacker's player (plan
