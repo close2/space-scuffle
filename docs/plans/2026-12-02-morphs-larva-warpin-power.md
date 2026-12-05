@@ -1075,7 +1075,11 @@ and release and `wasm32-wasip1` debug and release; `DEFAULT_SANDBOX_CHECKSUM` (`
 pinned checksums of `horizon_pocket_tests`, `horizon_wp21_tests` and `horizon_wp23_tests`, and `movement_contact_tests`,
 reproduce on native debug and release. Then the fields were hashed (`a349ef14`) and both goldens, the sandbox constant
 (`8_535_968_635_344_829_272`) and the 14 values (seeds and tick counts identical) re-recorded for the schema bytes
-only; the new values reproduce on all four builds. **Census:** no shipped scenario, loadout, golden or matchup row
+only; the new values reproduce on all four builds. **After merging `main` `6081c7e1`** (Horizon Amendment 16, which
+re-recorded `golden_replay` and one Horizon pin at schema 77) the proof was made again: with both fields unhashed and
+the schema at 77, the merged tree reproduces `6081c7e1`'s goldens, sandbox constant and 14 pins on all four builds
+(native debug and release, `wasm32-wasip1` debug and release, the pins native); then both goldens and the 14 pins were
+re-recorded for the schema bytes only and reproduce on all four builds. **Census:** no shipped scenario, loadout, golden or matchup row
 places a town hall of the Swarm or a Queen analogue; the benchmark's `creep` row places six town halls, which now
 spawn larva (see Throughput). Adding the collision class `larva` renumbers `tall_walker` (classes are sorted by
 name); class tables are indexed, never iterated in order, and every pinned world reproduced.
