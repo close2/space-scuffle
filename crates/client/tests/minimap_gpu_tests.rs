@@ -21,7 +21,9 @@
 //!   3 px inside do not, and a pan of [`FRUSTUM_PAN`] units moves it by that many units' pixels.
 //! - G-5, snapshot and alert: with the staged unseen attacker, its snapshot's square shows its
 //!   owner's colour where the image stands, the strike's alert draws a red ring round the struck
-//!   unit on its first frames, and no ring is left once its ping ticks are over.
+//!   unit on its first frames, at the radius and opacity the shader gives it on the tick the shot
+//!   was drawn at, and no ring is left once its ping ticks are over. A second run stops the clock
+//!   a few ticks into the ping's fade, the timing that made G-5 flake before (B-291).
 //! - M-B2, budget: on the shipped skirmish with 400 units added and every enemy structure
 //!   remembered, the minimap pass's mean GPU time over [`BUDGET_FRAMES`] frames with the clock
 //!   running is at most [`BUDGET_GPU_MS`] on the physical GPU (recorded only on `lavapipe`).
@@ -1645,6 +1647,22 @@ fn minimap_marks_child() {
 /// Name of the libtest entry of the alert child.
 const ALERT_CHILD_TEST: &str = "minimap_alert_child";
 
+/// Environment variable naming how many presented ticks the alert child lets the ping age before
+/// it stops the clock for the ring shot; unset is 0, the first tick it is drawn on.
+const RING_AGE_VAR: &str = "SPACE_SCUFFLE_MINIMAP_RING_AGE";
+
+/// Presented ticks [`g5_a_ring_shot_into_its_fade_matches_the_shader`] lets the ping age before
+/// the ring shot: well inside the first tenth of the 107-tick ping, far enough into the fade that
+/// the ring is visibly blended with the ground under it.
+const FORCED_RING_AGE: u32 = 6;
+
+/// A ring shot is on the ping's "first frames" when it is drawn within the first
+/// `1 / FIRST_FRAMES_DIVISOR` of the ping's ticks (13 of 107). The child stops the clock at most
+/// one frame after it sees the ping (the clock runs at most 5 ticks a frame) and the stop snaps the
+/// presented tick to the newest, one more: at most 6 ticks unforced, 11 with
+/// [`FORCED_RING_AGE`].
+const FIRST_FRAMES_DIVISOR: u32 = 8;
+
 /// Angles sampled round a ring.
 const RING_SAMPLES: u32 = 24;
 
@@ -1656,7 +1674,8 @@ struct AlertShot {
     /// The snapshot image's map position and its owner's sRGB colour.
     snapshot: [f32; 2],
     snapshot_color: [f32; 3],
-    /// The alert ping's centre in pixels, its start tick and the presented tick of each shot.
+    /// The alert ping's centre in pixels, its start tick and duration, and the tick each shot was
+    /// drawn at (the minimap uniform's tick when the readback was requested, the clock stopped).
     ping_px: [f32; 2],
     ping_tick: u32,
     ping_ticks: u32,
@@ -1667,15 +1686,36 @@ struct AlertShot {
     ping_color: [f32; 3],
 }
 
-/// The ring's radius in pixels at `tick`, as the shader grows it.
-fn ring_radius_at(shot: &AlertShot, tick: u32) -> f32 {
+/// The ring's radius in pixels and its opacity at presented tick `tick`, as `mark_vs` grows and
+/// fades it: `t` is the ping's age over its ticks, the radius runs from start to end and the
+/// opacity from 1 to 0.
+fn ring_at(shot: &AlertShot, tick: u32) -> (f32, f32) {
     let t = (tick.saturating_sub(shot.ping_tick) as f32 / shot.ping_ticks as f32).clamp(0.0, 1.0);
-    shot.ring_radius[0] + (shot.ring_radius[1] - shot.ring_radius[0]) * t
+    (
+        shot.ring_radius[0] + (shot.ring_radius[1] - shot.ring_radius[0]) * t,
+        1.0 - t,
+    )
+}
+
+/// Whether `pixel` is the ring's sRGB `color` drawn at `opacity` over any ground: the pass blends
+/// in linear light, so each channel lies between `opacity × color` (over black) and
+/// `opacity × color + 1 − opacity` (over white), within [`DOT_TOLERANCE`] levels. At opacity 1
+/// this is [`is_color`].
+fn is_ring_color(pixel: [u8; 4], color: [f32; 3], opacity: f32) -> bool {
+    let opacity = f64::from(opacity);
+    let byte = |linear: f64| linear_to_srgb(linear.clamp(0.0, 1.0)) * 255.0;
+    (0..3).all(|c| {
+        let over_black = opacity * srgb_to_linear(f64::from(color[c]));
+        let (low, high) = (byte(over_black), byte(over_black + 1.0 - opacity));
+        let level = f64::from(pixel[c]);
+        let tolerance = f64::from(DOT_TOLERANCE);
+        (low.round() - tolerance..=high.round() + tolerance).contains(&level)
+    })
 }
 
 /// How many of the [`RING_SAMPLES`] points on the circle of `radius` round the ping show its
-/// colour.
-fn ring_hits(shot: &AlertShot, texture: &Texture, radius: f32) -> u32 {
+/// colour at `opacity`.
+fn ring_hits(shot: &AlertShot, texture: &Texture, radius: f32, opacity: f32) -> u32 {
     (0..RING_SAMPLES)
         .filter(|step| {
             let angle = *step as f32 / RING_SAMPLES as f32 * std::f32::consts::TAU;
@@ -1684,7 +1724,7 @@ fn ring_hits(shot: &AlertShot, texture: &Texture, radius: f32) -> u32 {
             let side = texture.side as f32;
             (0.0..side).contains(&x)
                 && (0.0..side).contains(&y)
-                && is_color(texture.at(x as u32, y as u32), shot.ping_color)
+                && is_ring_color(texture.at(x as u32, y as u32), shot.ping_color, opacity)
         })
         .count() as u32
 }
@@ -1694,6 +1734,20 @@ fn ring_hits(shot: &AlertShot, texture: &Texture, radius: f32) -> u32 {
 /// and no ring once its ping ticks are over.
 #[test]
 fn g5_the_snapshot_and_the_alert_ring_on_the_real_shader() -> TestResult {
+    check_alert_shots(None)
+}
+
+/// B-291: G-5 with the ring shot forced [`FORCED_RING_AGE`] presented ticks into the ping's fade,
+/// the slow path on which the first frame the capture saw was already past the ping's start. The
+/// ring must still be found, at the radius and opacity the shader gives it on the drawn tick.
+#[test]
+fn g5_a_ring_shot_into_its_fade_matches_the_shader() -> TestResult {
+    check_alert_shots(Some(FORCED_RING_AGE))
+}
+
+/// Runs the alert child, its ring shot `ring_age` presented ticks after the ping started (`None`:
+/// as soon as the ping exists), and checks both shots.
+fn check_alert_shots(ring_age: Option<u32>) -> TestResult {
     if gpu_run::gpu_tests_opted_out() {
         return Ok(());
     }
@@ -1701,6 +1755,9 @@ fn g5_the_snapshot_and_the_alert_ring_on_the_real_shader() -> TestResult {
     let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
     command.args(["--ignored", "--exact", "--nocapture", ALERT_CHILD_TEST]);
     command.env(CHILD_OUT_VAR, directory.path());
+    if let Some(age) = ring_age {
+        command.env(RING_AGE_VAR, age.to_string());
+    }
     command.allow_for_hex_tiling_driver_defect();
     command.assert_passes_validation("minimap alert");
     let shot: AlertShot = ron::from_str(&std::fs::read_to_string(
@@ -1729,9 +1786,21 @@ fn g5_the_snapshot_and_the_alert_ring_on_the_real_shader() -> TestResult {
         "the snapshot's square at ({x}, {y}) is {seen:?}, not {:?}",
         shot.snapshot_color
     );
-    let radius = ring_radius_at(&shot, shot.shot_ticks[0]);
-    let hits = ring_hits(&shot, &first, radius);
-    eprintln!("G-5: {hits} of {RING_SAMPLES} ring points at radius {radius:.2} px");
+    let age = shot.shot_ticks[0].saturating_sub(shot.ping_tick);
+    assert!(
+        shot.shot_ticks[0] >= shot.ping_tick + ring_age.unwrap_or(0)
+            && age <= shot.ping_ticks / FIRST_FRAMES_DIVISOR,
+        "the ring shot is on the ping's first frames: drawn at tick {}, ping from {} for {}",
+        shot.shot_ticks[0],
+        shot.ping_tick,
+        shot.ping_ticks
+    );
+    let (radius, opacity) = ring_at(&shot, shot.shot_ticks[0]);
+    let hits = ring_hits(&shot, &first, radius, opacity);
+    eprintln!(
+        "G-5: {hits} of {RING_SAMPLES} ring points at radius {radius:.2} px, opacity {opacity:.3} \
+         ({age} ticks into the ping)"
+    );
     assert!(
         hits >= RING_SAMPLES * 3 / 4,
         "the ring shows on its first frames: {hits} of {RING_SAMPLES}"
@@ -1744,7 +1813,7 @@ fn g5_the_snapshot_and_the_alert_ring_on_the_real_shader() -> TestResult {
     for step in 0..=20 {
         let radius =
             shot.ring_radius[0] + (shot.ring_radius[1] - shot.ring_radius[0]) * step as f32 / 20.0;
-        late_hits += ring_hits(&shot, &late, radius);
+        late_hits += ring_hits(&shot, &late, radius, 1.0);
     }
     assert_eq!(late_hits, 0, "no ring after {} ticks", shot.ping_ticks);
     Ok(())
@@ -1777,6 +1846,8 @@ enum AlertPhase {
 #[derive(Resource, Default)]
 struct AlertStaging {
     directory: PathBuf,
+    /// Presented ticks the ping must have aged before the clock stops for the ring shot.
+    ring_age: u32,
     phase: AlertPhase,
     shot: AlertShot,
 }
@@ -1798,7 +1869,6 @@ fn record_alert(
     fog: &BattleFog,
     log: &client::minimap::alerts::AlertLog,
     palette: &client::player_presentation::PlayerPalette,
-    tick: u32,
 ) {
     let layout = frame.layout().expect("a layout");
     let image = &fog.attack_snapshots()[0].bubble;
@@ -1811,7 +1881,7 @@ fn record_alert(
         ping_px: layout.to_minimap(ping.at).to_array(),
         ping_tick: ping.tick,
         ping_ticks: ping.ticks,
-        shot_ticks: [tick, 0],
+        shot_ticks: [0, 0],
         ring_radius: [style.alerts.ring_radius_px.0, style.alerts.ring_radius_px.1],
         ring_px: style.alerts.ring_px,
         ping_color: style.alerts.attack.color.srgb,
@@ -1856,20 +1926,14 @@ fn stage_alert(
             else {
                 return;
             };
-            if fog.attack_snapshots().is_empty() || log.pings().is_empty() {
+            let aged = log.pings().first().is_some_and(|ping| {
+                session.frames.presented().tick.0 >= ping.tick + staging.ring_age
+            });
+            if fog.attack_snapshots().is_empty() || !aged {
                 AlertPhase::Fighting
             } else {
                 lab.battle_paused = true;
-                let presented = session.frames.presented().tick.0;
-                record_alert(
-                    &mut staging.shot,
-                    &frame,
-                    &style,
-                    &fog,
-                    &log,
-                    &palette,
-                    presented,
-                );
+                record_alert(&mut staging.shot, &frame, &style, &fog, &log, &palette);
                 AlertPhase::Drawing {
                     shot: 0,
                     since: evidence.frames(),
@@ -1881,9 +1945,7 @@ fn stage_alert(
         }
         AlertPhase::Drawing { shot, .. } => {
             let frame = frame.expect("the minimap exists");
-            if shot == 1 {
-                staging.shot.shot_ticks[1] = session.frames.presented().tick.0;
-            }
+            staging.shot.shot_ticks[shot] = frame.tick();
             read_alert_shot(&mut commands, &staging.directory, &frame, shot);
             AlertPhase::Reading { shot }
         }
@@ -1952,8 +2014,13 @@ fn minimap_alert_child() {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    let ring_age = std::env::var(RING_AGE_VAR).map_or(0, |age| {
+        age.parse()
+            .expect("the parent names the ring's age in ticks")
+    });
     app.insert_resource(AlertStaging {
         directory: Path::new(&directory).to_path_buf(),
+        ring_age,
         ..AlertStaging::default()
     })
     .add_systems(Update, stage_alert.in_set(BattleSet::Present));
