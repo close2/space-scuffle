@@ -4850,3 +4850,57 @@ found by the build take numbers from **B-300** (morphs `WP7` may take the next o
   whether it counts as anchored while it stands (`is_anchored_in_combat`) was not measured. It is a single-cause
   bookkeeping fix for a short note (charter §6) in a separate package, after this one, so that its movement changes are
   not confounded with these rules; `WP44` restates its row with the figure.
+
+### 21.12 As built (Amendment 17, under Q0180's default (a))
+
+Implementation agent, 2026-12-05; evidence §10.21. `WP38`, `WP39` and `WP44`'s records only; `WP40`–`WP43` (`D-H7u`,
+`D-H7v`, `D-H7s′`, `D-H7r′`) wait for the owner's answer to Q0180's update of 2026-12-05 and were not started.
+Development seeds and XD only (the 24 matrix seeds on F31, clashes 1–4 and 7, the showcase's own seed, harness
+development 1–1,000); no held-out set played, traced, replayed or read; XD not played (the arm stopped before it).
+
+- **`WP38`.** K = branch `hz-a17` at `17311948` (crates of `main` `6081c7e1`, `D-H7t` kept). K's matrix, `stall.txt`,
+  clash and `cstall` files and the showcase probe are byte-identical to Amendment 16's M+T (`~/scratch/hz-a16/o3/T`,
+  matrix up to the catalog path in its header) and to the planning agent's T; K's harness, development 1–1,000, all 13
+  families and the mirror, is byte-identical to M+T's, so M+T's `--permute 7` and XD files stand as K's (not re-run).
+  §21.1's traces reproduce byte for byte with `~/scratch/hz-a16/dbg.patch` (`HZDBG=10,23`, `tr/T`) and with
+  `dbgS.patch` on TS (`tr/TS`): T #10's pursuit of #26 (ticks 376–398) is aimed at the line's receding west endpoint
+  and steps 140°–178° (raw) while the target bears ~84°; TS #10 at tick 370 is aimed at (22.494, 33.270), 3.47 away
+  behind its line; the lane fight shows the six live switches between out-of-reach targets (#20 t329, #8 t373, #10
+  t399, #23 t570 and t571, #10 t573). Test 1 is red on K (the chooser takes the closer equal enemy at once); tests 2,
+  3 and 5 green. **S-H37 not fired** for `D-H7w`. Tests 6–15 (`D-H7u`, `D-H7v`) are **pending** with `WP40`–`WP41`:
+  not written, so their red state on K (6, 7, 15) is not yet checked; S-H37's clause for them applies when they are.
+- **`WP39` (`D-H7w`), built and reverted under S-H38.** No existing field records "in reach at the end of the
+  previous tick" exactly (`engaged_target` is set by a swing, not by reach), so the rule got the flag
+  `MovementMemory::chase_in_reach`, written by the horizon pursuit on every tick it runs (`Pursuit::aim_if_in_range`
+  settled, in `start_pursuit` and on a frontier switch; a swing leaves it, a new order clears it). Built in three
+  commits: `7f485f2b` the flag latent (written, unhashed, unread; both goldens and the default sandbox reproduce
+  `main`'s values on native debug and release and `wasm32-wasip1` release and debug), `b0e4784c` hashed (schema 77 → 78,
+  provisional; both goldens, the sandbox and the 13 pinned `Horizon`/`Solver` checksums of `horizon_wp21_tests`,
+  `horizon_wp23_tests` and `horizon_pocket_tests` re-recorded for the schema bytes only), `91e36d89` the rule
+  (`keeps_chase_out_of_reach`, items 1–4 of §21.6 with `D-H7e` kept for a target that left reach) and §21.7's tests 1,
+  2, 3, 5 plus a `Horizon` variant of B-9's out-of-range test (item 4); all green. Arm K+W on the common bars:
+
+| Bar (i) item | K | K+W | Verdict |
+|---|---|---|---|
+| Classifier flags (`R`/`T`), matrix | 0 | 0 | pass |
+| Verdicts (decisive / stall / set-up / clock) | 1,275 / 144 / 19 / 26 | 1,273 / 144 / 19 / 28 (battle 33 s13, s14 and the seed of record: clock ends where K was decisive) | no new stall end |
+| Expectation misses (24 seeds) | 4 (16b s5, s8; 40 s7, s13) | **7**: the same 4, **26 s8** (winner flipped: K 30 lings left, K+W one colossus), **32 s13** (16 marines left, K 10), 40 seed of record (two tanks become one) | **fail** |
+| Battle 26 (100 lings v 6 colossi) | lings' mean survivors 31.3, mean end tick 297 | 19.7, 362 | moved |
+| Moved battles | — | 21 of 61 | — |
+| Clashes 1–4, 7 | 10 clock ends, no flag | 10 clock ends, no flag (figures moved) | pass |
+| Showcase (reported) | lane fight 296–681, P0 3 left; over the bar #4, #6, #10, #23; 6 live switches | 296–741, **P1 1 left**; over the bar #4 1.14, #6 3.01, #10 1.91; 2 live switches (both targets leaving scan, item 3) | reported |
+
+  The two new misses of battles 26 and 32 are not restatable under §19.9 item 3 (26 s8 changes the claim's winner; 32
+  s13 is six survivors, not one), so K+W fails common bar (i). **S-H38 fired:** `3e233813` reverts all three commits
+  (the flag served only `D-H7w`), so the crates, schema 77, the goldens and the pins are `main`'s again; mechanism 3
+  stays open under B-294; no variant (no distance margin) was tried; the rest of the bars (ii)–(vi) were not run (the
+  harness stopped after its first family, `gap`, byte-identical to K). `WP40` does not depend on `D-H7w` and proceeds
+  without it once the owner answers. The behaviour difference between K and K+W is `D-H7w` alone (the latent proof
+  shows the flag moves nothing); the mechanism of battle 26's loss was not traced beyond that (inferred: zergling
+  analogues out of reach keep their colossus instead of taking the nearest one as the swarm wraps).
+- **`WP44` (records).** No golden, pin or schema change remains (the tree's crates are `main`'s), so nothing is
+  re-recorded and the storyboard is `main`'s: the lane fight is unchanged (P0, 3 left, tick 681), Amendment 16's take
+  and contact sheet (`~/scratch/hz-a16/showcase/sheet_battle.png`) stand, no re-time, S-H36 not engaged. `DESIGN.md`:
+  B-294 restated (mechanism 3 open with K+W's figures), B-292 open, B-295 restated with §21.11's figure; B-9 and B-13
+  unchanged (their restatements belonged to `D-H7w` kept and to `D-H7r′`); B-293 unchanged (K's showcase is `main`'s).
+  Q0180 updated. No new bug numbers taken.
