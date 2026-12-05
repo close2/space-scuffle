@@ -5125,6 +5125,9 @@
                     requires_creep: true,
                     creep_radius_bonus: 0.365,
                 )),
+                // Its one command is LarvaTrain (its morphs below); it takes no move, stop, hold or attack, and wanders
+                // only by LarvaWander (B-298; Liquipedia Larva (LotV): "Larvae cannot be directly controlled").
+                morph_orders_only: true,
                 morphs: [
                     // LarvaTrain Train1 Drone (liberty AbilData:2481-2484): Time 17 Normal s = 303.571428571 ticks.
                     (
