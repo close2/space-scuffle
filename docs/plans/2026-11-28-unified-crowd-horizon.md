@@ -5162,3 +5162,35 @@ evidence §10.22. `WP46`:
   other bar, and the lane-fight flip (KVS: P1 3; every `D-H7s′` arm of §21.4 went to P1) goes to the owner before any
   re-time (S-H36).
 
+
+### 22.13 Pre-registration under Q0180 (b): the restated pursuit clause (implementation agent, 2026-12-05, before any measurement of `WP48`–`WP50`)
+
+The owner's answer to the demo-check update (Q0180, 2026-12-05): **(b)**, the demo check counts only targetless units
+walking away (B-292); a chasing unit's flank walk round the end of its own firing line is normal StarCraft II behaviour
+(battle 41) and does not count; re-timing the demo video is approved if the lane fight flips. Written here before
+`WP48`'s first run; nothing below is changed after a figure is seen.
+
+- **The one restated clause.** §18.6 item 1's second bullet (and §19.9 item 1, §22.9's "per rule" lines that cite it)
+  reads: *for every armed unit, the sum of the away-projections of its own steps taken under attack-move, **except
+  steps under a pursuit of a live target beyond weapon reach**, is at most its body diameter*. Measured from the
+  showcase `detour_probe` log over the lane fight exactly as `detour.py` measures its "capped" column, with one class
+  removed: a step whose front order is `AttackMove` or `AttackTarget` and whose live target's position is known and
+  farther than the unit's weapon reach (`awaysplit.py`'s `…-pursuit` class) is **reported, not barred**. Every other
+  capped step is barred: `AttackMove` with no target (B-292's walk) and `AttackMove` naming a target that is not a
+  pursuit out of reach (`awaysplit.py`'s `AM-other`, e.g. B-295's stale name of a target lost to fog). The scratch
+  script is `~/scratch/hz-a18b/scripts/detour18.py` (`detour.py` with that class split out; both columns printed).
+- **Unchanged.** Every other bar: §18.6 item 1's first bullet (`analyze.py`, 8 ticks, 1.0 away: no run for any armed
+  unit, pursuing or not) and its reported figures; §19.9 items 2–8 with the stall classifier as registered; §18.6 items
+  2–4 for `D-H7r′`; §22.9's common bars (i)–(vi), battle 41's stand (≤ 25 ticks per seed), battle 39a no roach wipe,
+  battle 31 0 time-outs; C-0 ≥ 54, bench ≥ 25; CS = S (for `D-H7r′`, CS(R′) = S+R′ as §18.6 item 3); the forbidden
+  sets. Stop rules S-H46 (as S-H41/S-H35) and S-H47 (as S-H42/S-H25) apply with the restated clause in place of the
+  old; Q0164 (a) and S-H38 stand (`D-H7v`, U2 and `D-H7w` are not built).
+- **Arms.** **K** = `main` `18815c4d` (crates = §22's K; its matrix, clash, showcase and stall files are
+  `~/scratch/hz-a18/o/K`, its harness, `--permute 7` and XD files §10.21's, `~/scratch/hz-a16/o3/T`). **K+S′** =
+  `b7963066`'s `D-H7s′` re-applied unchanged (`HORIZON_HALF_PLANE_TURN` = 16,907), measured against K. **K+S′+R′** =
+  `a2180baf` with the R′ predicate (front order `Engagement::Seek`; the `current_target` clause dropped, §19.6),
+  measured against the kept tree (K+S′ if kept, else K). For CS: **S** (K's tools on `Solver`) and **S+R′** (K+R′'s
+  tools on `Solver`).
+- **The lane fight (S-H36 as answered).** A change of the lane fight's winner is recorded and reported in Q0180 with
+  the take; the re-time is approved and is made under a short note as B-285 did (scene frame counts and follow
+  targets only). A caption that no longer holds is still reported (S-H31), not rewritten.
