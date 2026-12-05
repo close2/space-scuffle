@@ -1664,3 +1664,155 @@ TU against K: 39a flips to the tanks on s16 and s19 (mean roach survivors 7.58 �
 Race trace (K, showcase): 14 of 332 lane-fight `Gap` aims are pairs of allies aiming within 0.75 of each other, 13
 involving P0 #10.
 
+### 10.23 Amendment 18 (`WP48`–`WP50` under Q0180 (b); `D-H7s′` and `D-H7r′` kept; plan §22.13, §22.14)
+
+Implementation agent, 2026-12-05. Development seeds and XD only: the showcase skirmish (its own seed), the 24-seed
+matrix on F31 (`--seeds 20` plus the four of record), clashes 1–4 and 7, harness development 1–1,000 (13 families and
+the mirror, and `--permute 7`), XD 7,000,001–7,010,000 (13 families), and traces on those seeds. **No held-out set
+was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016,
+HZ-C2's showcase and crowd seeds).
+
+- **Pre-registration.** §22.13 (`620c0205`), before `WP48`'s first run: §18.6 item 1's pursuit clause restated (steps
+  under a pursuit of a live target beyond weapon reach are reported, not barred); every other bar unchanged.
+- **Trees and commits.** Branch `hz-a18-build` from `main` `18815c4d`: `620c0205` the pre-registration; `3a18b2ba`
+  `D-H7s′` (`WP48`); `0978e9b0` `D-H7r′` (`WP49`); `525bef1c` golden re-record and the matrix restatements;
+  `7d9f3069` the guard restatement; `76315199` `DESIGN.md` and Q0180; `dd6c89d2` merges `main` `228572b4` (larva and
+  half-unit supply, schema 78); `0dd942c9` the golden re-record made again on schema 78 (first difference checkpoint
+  4 again; proved on native debug and release and `wasm32-wasip1` debug and release, `proof/G2/status`); then these
+  records. The arms were measured on the pre-merge crates; `sim_core` and `sim_fixtures` tests pass on the merged
+  tree (`logs/tests-2.log`).
+- **Arms** (release tools of a detached worktree at each commit, `scripts/build.sh`): K = `18815c4d`; K+S′ =
+  `3a18b2ba`; K+S′+R′ = `0978e9b0`; S = K's tools on `Solver`; CS = K+S′'s on `Solver`; S+R′ = K with R′ alone on
+  `Solver` (`Rprime18.patch`); CS(R′) = K+S′+R′'s on `Solver`. Instrumented, never committed: `dbgt.patch` (`DBGT`
+  per capped step; `LIM` when the half-plane limit changes the chosen bearing against `HORIZON_MAX_TURN`), `dbgK.patch`
+  (`LIM60` when `main`'s 60° cap binds), `dbgR.patch` (`REC` per recruit whose front order is not empty or `Idle`).
+  Catalog `~/scratch/hz-a17/assets/{H,S}`; fixture `~/scratch/hz-a16/F31.ron` (the branch's battles).
+- **Scratch:** `~/scratch/hz-a18b/`: `logs/PREREG.md`, `scripts/` (`build.sh`, `measure.sh`, `detour18.py` (the
+  restated clause), `matsum.py`, `wins.py`, `attr.sh`, `c0.sh`, `c0tab.py`, `proof.sh`), `bin/`, `o/<arm>/` (showcase
+  `probe.txt`, `detour.md`; matrix `stall.txt`; `cstall.txt`; battle 41 `b41_<seed>.rs`; harness, permute, xd;
+  `agg-harness.txt`), `o/{S,CS,SR,CSR}/` (Solver matrices and clashes), `tr/KS/`, `tr/KSR/` (attributions), `tr/sw*`
+  (battles 26–29 switch traces), `tr/golden-KSRi.log`, `c0/`, `proof/`, `showcase/`. Tools reused:
+  `~/scratch/hz-a18/scripts/stall_probe_box.rs` (§19.9's classifier with the `R` window print),
+  `~/scratch/hz-detour/scripts/` (`detour_probe.rs`, `analyze.py`), `~/scratch/hz-a17/scripts/stallsum.py`.
+- **Base reproduction.** K's matrix, clash and showcase outputs are §22's K (`~/scratch/hz-a18/o/K`); K+S′'s showcase
+  probe is byte-identical to Amendment 16's TS (`~/scratch/hz-a16/o3/TS-probe.txt`); K's harness, permute and XD
+  files are §10.21's (`~/scratch/hz-a16/o3/T`), the crates being the same.
+
+The per-arm tables are the plan's §22.14. Supplementary figures:
+
+**Showcase, restated clause** (`detour18.py`; away-projection over the lane fight; "barred" = capped steps minus
+pursuits out of reach; bar the unit's diameter, 0.75 for a pulse bot, 1.00 for a rhino beetle):
+
+| Unit | K barred / pursuit | K+S′ barred / pursuit | K+S′+R′ barred / pursuit | First target K+S′+R′ |
+|---|---|---|---|---|
+| P0 #4 | **1.23** / 0.00 | 0.24 / 0.00 | 0.02 / 0.20 | 315 |
+| P0 #5 | 0.58 / 0.00 | 0.24 / 0.47 | 0.00 / 0.25 | 313 |
+| P0 #6 | **2.77** / 0.00 | 0.08 / 0.00 | 0.00 / 0.20 | 313 |
+| P0 #7 | 0.69 / 0.00 | 0.34 / 0.22 | 0.00 / 0.00 | 297 |
+| P0 #9 | 0.00 / 0.00 | 0.00 / 0.00 | 0.01 / 1.70 | 297 |
+| P0 #10 | 0.36 / 1.64 | 0.19 / 1.87 | 0.00 / 0.11 | 297 |
+| P0 #11 | 0.00 / 0.14 | 0.00 / 0.04 | 0.00 / 1.74 | 297 |
+| P1 #21 | 0.04 / 0.01 | 0.03 / 0.01 | 0.00 / 2.46 | 306 |
+| P1 #23 | 0.00 / 1.01 | 0.00 / 0.37 | 0.00 / 0.04 | 306 |
+| P1 #26 | 0.00 / 0.30 | 0.00 / 0.77 | 0.00 / 1.22 | 306 |
+
+(Other armed units are under 0.25 barred on every arm.) Lane fight: K 296–681 P0 3 left; K+S′ 296–660 P1 3 left;
+K+S′+R′ 296–604 P0 4 left. `analyze.py`: K one run (#6), K+S′ none, K+S′+R′ none.
+
+**Attribution of the moved matrix battles.** K+S′ against K, first moved seed, `LIM` (K+S′) and `LIM60` (K): 26 s12
+3 / 10; 28 s1 0 / 2; 29 s10 3 / 11; 30 s1 19 / 60; 31 s1 694 / 3,280; 34 s1 122 / 241; 35 s1 1 / 21; 39a s10 7 / 148;
+39b s1 0 / 29; 40 s13 1 / 0; 41 s1 32 / 0. K+S′+R′ against K+S′, `REC`: 26 93, 27 28, 28 65, 29 64, 30 22, 31 32,
+33 8, 34 17, 36b 10, 37a 7, 37b 7, 38a 14, 38b 14, 39a 2, 39b 8, 40 8, 41 5, 9a 1 (37a and 37b keep
+their survivors and verdicts; only the tick of the last death moves, by a few ticks).
+
+**Golden replay** (`tr/golden-KSRi.log`): checkpoints 1–3 unchanged; K+S′ first differs at checkpoint 4 (from world
+tick 152, `LIM` on `red_psi` entity 23, a 124° wide turn withheld); K+S′+R′ against K+S′ also at checkpoint 4 (world
+tick 154, `blue_armor` 15's call, struck by 35, recruits attack-moving blue 2–7).
+
+**Zergling guards** (`matchup_trace --seeds 20`, blue target switches per run, mean): 26 K 126.71, K+S′ 123.58,
+K+S′+R′ 173.12; 27 190.50, 190.50, 198.67; 28 1,012.54, 978.71, 1,099.42; 29 1,220.25, 1,266.04, 1,288.50 (SD per
+run 18–249). Battle 27's strikes per 1,000 live unit-ticks under K+S′+R′ 17.544 (floor 17.62).
+
+**`Solver` with R′ (S-H28, information).** S+R′ against S: misses 28 → 20; flagged runs 62 → 70 (31: 9 → 20, 28: 12 →
+15); five 38b seeds go from decisive to a stall end: the Infestor analogue, struck at about tick 64, flees west out of
+the holding marines' range (S: it walks east into them and dies). No recruit chases beyond its leash; no harvester
+is recruited. Not fired.
+
+**C-0** (callgrind `Ir`, `ticks = 300` minus `ticks = 0`, `P = Q / I` with §10.11's Q per row; `scripts/c0tab.py`).
+
+| Row | I(K) M/tick | P(K) | I(K+S′) | P(K+S′) | I(K+S′+R′) | P(K+S′+R′) |
+|---|---:|---:|---:|---:|---:|---:|
+| `64x64, 0` | 2.103 | 2,690.8 | 2.102 | 2,690.9 | 2.102 | 2,690.9 |
+| `64x64, 100` | 9.074 | 623.4 | 8.999 | 628.6 | 9.957 | 568.1 |
+| `64x64, 400` | 82.675 | 70.6 | 73.169 | 79.8 | 78.610 | 74.3 |
+| `128x128, 400` | 38.402 | 167.6 | 38.431 | 167.5 | 38.430 | 167.5 |
+| `256x256, 0` | 33.381 | 169.5 | 33.381 | 169.5 | 33.381 | 169.5 |
+| `showcase_canyon, 400` | 119.304 | 55.4 | 119.997 | **55.0** | 120.567 | **54.8** |
+| `67 casters, 400` | 57.875 | 97.7 | 60.027 | 94.2 | 47.783 | 118.4 |
+| `hangar, 200` | 17.475 | 331.4 | 17.648 | 328.1 | 19.261 | 300.7 |
+| `spawner, 200` | 17.088 | 331.0 | 17.452 | 324.1 | 17.485 | 323.5 |
+| `razed, 100` | 16.314 | 346.7 | 30.106 | 187.9 | 33.065 | 171.1 |
+| `salvo, 80 + 160` | 18.492 | 305.9 | 18.132 | 311.9 | 22.108 | 255.8 |
+| creep, 400 | 83.988 | 67.3 | 84.027 | 67.3 | 89.381 | 63.3 |
+| power, 100 | 29.523 | 191.6 | 35.411 | 159.7 | 28.230 | 200.3 |
+
+Every row ≥ 54 on both arms (lowest `showcase_canyon` 55.0 and 54.8). `razed` nearly doubles its per-tick cost under
+`D-H7s′` (not traced further; it stays far above the bar). Release bench
+(`throughput --bench`, 1-minute load about 60): K+S′+R′ lowest `showcase_canyon` 49 ticks/s; K+S′ lowest `showcase_canyon` 46 ticks/s.
+
+**Harness XD 7,000,001–7,010,000** (13 families, `o/<arm>/xd`, `agg-xd.txt`). K+S′ against K (§10.21's files): 12
+families byte-identical; `enemy-press` 405 of 10,000 scenes moved: done 2,325 → 2,324, deadlocked 324,044 → 324,043,
+give-ups 29,533 → 29,571, M1 per 1,000 moving unit-ticks 0.25 [0.228, 0.268] → 0.25 [0.227, 0.268], M2 0.0647 =
+0.0647, `fo_move_max` sum 386.2 → 386.9; not worse. K+S′+R′ against K+S′: all 13 families byte-identical (the call
+for help acts only where units strike one another; of the development families only `mirror` moves, 577 scenes).
+`--permute 7` (H-3): 0 of 14,000 on both arms.
+
+**Storyboard.** `showcase take --take battle` on radv (`with-gpu-lock`, `xvfb-run`, `WGPU_BACKEND=vulkan`,
+`VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`) at `525bef1c`: complete, 1,230 frames in 189.1 s
+(`~/scratch/hz-a18b/showcase/take/battle.mkv`, `battle.manifest.ron`; contact sheet `sheet_battle.png`, frames 300,
+600, 700, 800, 990, 1,010, 1,060, 1,225). The lane fight is the viewer's; every caption holds; no re-time.
+
+| Scene | First frame | Frames | Start tick |
+|---|---:|---:|---:|
+| `advance` | 525 | 48 | 251 |
+| `clash` | 573 | 420 | 299 |
+| `march` | 993 | 37 | 722 |
+| `assault` | 1,030 | 200 | 868 |
+
+### 10.24 Amendment 19 (`WP51`, `WP52` under Q0181 (c); the corner-scoped probe rejected under S-H49; plan §23, §23.12)
+
+Implementation agent, 2026-12-05. Development seeds only: the showcase skirmish (its own seed), the 24-seed matrix on
+F31, clashes 1–4 and 7, harness development 1–1,000 (13 families and the mirror, and `--permute 7`), and traces on
+those seeds. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment
+6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played (no arm was built).
+
+- **This amendment's planning trial (§23.2–§23.6)** is in `~/scratch/hz-a19/` (`logs/PREREG.md`, `logs/RESULTS.md`,
+  `scripts/`, `o/{M,MW,MS}/`, `tr/`, `showcase/{M,MW}/`), as §23's header lists.
+- **Pre-registration.** `~/scratch/hz-a19b/logs/PREREG.md` (sha256 `5f48cac8d2af538a…`), written before arm MC's tools
+  were built; nothing in it was changed after a figure was seen. Results in `logs/RESULTS.md`.
+- **Arms** (release tools, `scripts/build.sh`; each tree in its own target directory): M0 = `18815c4d`
+  (`~/scratch/hz-a19-arm-wt`), M = `93045ccf` (crates of `49b9a3e4`, `~/scratch/hz-a19b-tools-wt`), MC = M +
+  `scripts/mkC.py` (sha256 `08bc6a76ae4839b1…`). Instrumented, never committed: `mkdbg.py` (§23.2's prints),
+  `mkCx.py` (a `WX` row per body the scope projects). Catalog: M's assets copied to `assets/H`, and `assets/S` (the
+  same with `pipeline: Solver`); fixture `~/scratch/hz-a16/F31.ron`.
+- **Scratch:** `~/scratch/hz-a19b/`: `scripts/` (`build.sh`, `measure.sh`, `mkC.py`, `mkCx.py`, `mkdbg.py`,
+  `wall_probe.rs`, `wallattr.py`, `episodes.py`, `innerside.py`, `attrside.py` (each contact with its side of the turn),
+  `b40.sh` (per-seed battle wall attribution), `lane.py`, `detour18.py`, `matsum.py`, `stallsum.py`, `rows.py`),
+  `bin/`, `o/{M0,M,MC}/` (`show.tr`, `attr.txt`, `attr_exact.txt`, `ep.txt`, `inner.txt`, `b40.tr`, `attr40.all`,
+  `attr40.seeds`, `b40side.txt`, `split40/`, `probe.txt`, `detour.md`, `stall.txt`, `cstall.txt`, `b41_<seed>.rs`,
+  `smatrix/`, `harness/`, `permute/`), `tr/` (`gap70-{M,MC,MCx}`, `lanes7-{M,MC,MCx}`).
+- **S-H48 (premise).** M0 reproduces §23.2 and §23.6: showcase 188 / 85 exact / 115 pressed by a friend (`attr.txt`
+  byte-identical to the planner's); battle 40 548 / 479 (`b40.tr` byte-identical); harness, all 14 files
+  byte-identical to `~/scratch/hz-a19/o/M/harness`. Not fired.
+- **Base M (`93045ccf`).** Showcase 186 contact unit-ticks (eps 0.01) in 32 episodes, 20 units: pressed by a friend 118,
+  onsets own step 20 (aiming at the goal 14, steered 6), friend's push 11, rest 33, drift 4, enemy 0; inner side 167,
+  outer 12, no turn 7; exact touches 94 (new against M0: #26, a P1 Roach analogue on `AttackTarget` pressed onto the
+  central plateau by a friend at t~335 during the lane fight, 5 touches). Battle 40 566 (403 exact, 490 pressed by a
+  friend); battle 41 0. Matrix 1,276 / 147 / 15 / 26, no flag, 6 misses; battle 41 #4 stands 5 / 2 / 3 / 3; lane fight
+  t296–604, P0 4 left; detour clause: no failures. Harness files byte-identical to Amendment 18's K+S′+R′
+  (`~/scratch/hz-a18b/o/KSR/harness`).
+- **MC against M** (plan §23.12's table): showcase exact touches 94 → 1, inner-side presses 110 → 0; battle 40 566 →
+  414 but above M on s10, s17, s18, s20, s21 (all on the leg after the ramp corner, out of scope); harness `gap`
+  6 → 24 deadlocks, `lanes` 4 → 95, `corner` M1 965 → 3,243, eleven families and the mirror byte-identical; H-3 0 of 14,000 on both arms; matrix
+  verdicts and flags unchanged, battle 40 the only moved battle (three more one-survivor misses); clashes, battle 41,
+  39a, 31 byte-identical; CS = S; lane fight t296–620, P0 4 left. **S-H49 fired.**

@@ -253,3 +253,27 @@ only after you agree to that.
 
 - **(b) Count only targetless units walking away (`B-292`) in the demo check — agreed.** Flanking around the end of a friendly firing line to reach an out-of-range enemy is normal StarCraft II behaviour (matching Battle 41) and should not block `D-H7s′` and call-for-help from returning; slot reservation can still follow as a separate improvement if helpful.
 - **Demo lane fight flip / video re-timing — yes, approved.** If the demo's close lane fight flips to the enemy under `D-H7s′`, re-timing the demo video is approved.
+
+### Update (2026-12-05, after your answer (b)): both rules are back, and the demo keeps your win
+
+We counted only units with no target walking away, as you decided, and wrote that down before measuring (plan §22.13).
+Then we brought back the two rules one at a time (plan §22.14):
+
+- **The attack-move rule (`D-H7s′`) is back.** A rear unit with no target no longer turns more than about 93° away
+  from its path to get round its own firing line; it slides round the end or waits. In the demo no unit with no target
+  walks away any more (before: two units, up to 2.8 units back).
+- **Call for help (`D-H7r′`) is back.** When a unit is hit, nearby friends that are attack-moving now join in, as in
+  StarCraft II. In the demo every rear unit has a target within a second of the first shot.
+- **Chasing units still walk round the end of their line** (up to about 2.5 units away from their target while they
+  do), which you called normal.
+- **The lane fight:** with the attack-move rule alone it went to the enemy (3 left), but with call for help it is
+  yours again (4 left, a little sooner). So the video did not need re-timing; we rendered it and every caption still
+  fits.
+- **Test battles:** no battle stalls. Two close battles shift a little (15 marauders against 15 stalkers, now 10 to
+  14; 24 marines against 12 zealots, now 12 to 11), and two tank battles lose one more tank on one seed each; we
+  recorded these. We also raised four zergling "target switch" limits and lowered one zergling strike floor by 0.5 %,
+  because call for help makes zerglings switch to the enemy hitting their friends.
+
+Nothing for you to decide. B-292 is closed; the chase-slot question (B-294) stays open as a possible improvement.
+
+- Closed 2026-12-05 by the orchestrator when branch `hz-a18-build` (D-H7s′ and D-H7r′, plan §22.14–§22.15) merged.

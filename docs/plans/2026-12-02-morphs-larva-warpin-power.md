@@ -1290,6 +1290,40 @@ the Gateway and the Warp Gate (checksum unchanged) until its own structure stand
 sufficing, and then trains and warps. No golden or pinned number moved. Found meanwhile: the Stalker, Sentry and
 Adept analogues lack 5.0.14's `HaveCyberneticsCore` (B-301).
 
+## As built: B-301 fix (branch `b301-wp9`, 2026-12-05)
+
+A data-only fix (decision note of the orchestrator, charter §6). 5.0.14 requires `HaveCyberneticsCore` for the
+Stalker, Sentry and Adept at the Gateway (`GatewayTrain` `Train2` liberty AbilData:1996–1999, `Train6` :2008–2011;
+`Train7` void AbilData:1806–1809) and at the Warp Gate (`WarpGateTrain` `Train2` liberty AbilData:2958–2961, `Train6`
+:2970–2973; `Train7` void AbilData:975–986); no later layer (libertymulti, swarm, voidmulti, balancemulti) touches
+these `Requirements`. The three unit rows (`warp_strider`, `prism_weaver`, `astral_vagrant`) now carry
+`requires_structures: ["cybernetics_conduit_dome"]`, which queue admission and warp admission both read, as B-297 did
+for the Templar analogues. The B-297 comments' `WarpGateTrain` lines were off by one and now read 2962–2965 and
+2966–2969. `warp_in_tests.rs` proves each of the three refused with `MissingPrerequisite` and the checksum unchanged
+at the Gateway and the Warp Gate without the core, then trained and warped with it; the three tests that warp a
+Stalker analogue (`vitals_rise_with_progress_and_damage_stays_taken`,
+`losing_the_field_kills_refunds_and_readies_the_charge`, `charges_recharge_per_product`) now place the core first.
+**Census:** every shipped start loadout is the Directorate's; scenarios name only loadouts; the goldens hold no
+`Produce` or `WarpIn`; the matchup matrix, `sim_fixtures`' traces and the battle benchmarks spawn the three directly;
+client tests choose a product by data and use one without a requirement. No golden or pinned number moved.
+
+## As built: WP9 Records (branch `b301-wp9`, 2026-12-05)
+
+- `DESIGN.md` §4: B-63b (larva, WP7 and WP8), B-63c (warp-in, WP6 and WP8) and B-63d (power, WP5 and WP8) **fixed**,
+  each pointing to its tests and to the differences kept as their own rows (B-281, B-282, B-298) and to Q0182 (no
+  Swarm or Enclave start is playable: owner answer (a) now, (b) once media exists); B-86 was already closed by plan `2026-12-05-half-unit-supply`;
+  B-68 narrowed to 11 upgrades (Warp Gate Technology has its effect since WP6); N-1 is B-280, closed by WP2; B-239
+  cross-references the unit morphs of WP3; B-301 closed (above). The Production and research row names morphs,
+  larva, power and warp-in and their test files, with the Q0182 gap.
+- `DESIGN.md` §5: one paragraph for the two new benchmark rows, `enclave_grid` (WP5) and `swarm_macro` (WP7), with
+  WP7's native figures (177 and 184, 1202 and 1241 ticks/s). No new measurement: WP8, B-297, B-301 and WP9 change no
+  simulation work the benchmark runs.
+- Evidence: [`docs/evidence/2026-12-02-morphs-larva-warpin-power.md`](../evidence/2026-12-02-morphs-larva-warpin-power.md)
+  (register entries and their tests, measured worlds, throughput).
+- Plan README row: `Done`.
+- **Left open:** B-281, B-282 (partly fixed) and B-298 (since fixed: As built: B-298 fix), recorded as their own rows; playable Swarm and Enclave
+  starts (Q0182) and the warp-in shimmer (§7, only with a playable Enclave); everything of §10.
+
 ## As built: B-298 fix (branch `b298-larva-orders`, 2026-12-05)
 
 A single-cause fix (decision note of the orchestrator, charter §6). 5.0.14's larva has one command, `LarvaTrain`
