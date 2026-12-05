@@ -1275,22 +1275,22 @@ mod tests {
     #[test]
     fn a_price_shows_half_supply_exactly() {
         let mut tooltip = String::new();
-        super::write_price(
+        write_price(
             &mut tooltip,
-            super::CardPrice {
+            CardPrice {
                 minerals: 25,
                 gas: 0,
-                supply: sim_types::Supply::HALF,
+                supply: Supply::HALF,
             },
         );
         assert_eq!(tooltip, "25 minerals, 0.5 supply");
         tooltip.clear();
-        super::write_price(
+        write_price(
             &mut tooltip,
-            super::CardPrice {
+            CardPrice {
                 minerals: 25,
                 gas: 25,
-                supply: sim_types::Supply::ZERO,
+                supply: Supply::ZERO,
             },
         );
         assert_eq!(tooltip, "25 minerals, 25 gas");
@@ -2792,8 +2792,8 @@ mod tests {
         let mut out = Vec::new();
         for spec in &arch.capabilities.morphs {
             let target = world.catalog.get_by_slug(&spec.into).ok_or("a target")?;
-            let increment =
-                sim_core::UnitCatalog::morph_increment(arch, target).ok_or("an increment")?;
+            let increment = sim_core::UnitCatalog::morph_increment(arch, target, spec.count)
+                .ok_or("an increment")?;
             let required = spec
                 .requires_structures
                 .first()

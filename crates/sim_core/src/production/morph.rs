@@ -173,12 +173,13 @@ impl SimWorld {
         if let Some(missing) = self.missing_upgrade(player, into, &chosen.spec.requires_upgrades)? {
             return Err(MorphAdmissionError::MissingUpgrade(missing).into());
         }
-        let increment = UnitCatalog::morph_increment(chosen.source, chosen.target).ok_or(
-            ProductionInvariant::InvalidDefinition {
-                unit_type: chosen.source.unit_type_id,
-                field: "morphs.into increment",
-            },
-        )?;
+        let increment =
+            UnitCatalog::morph_increment(chosen.source, chosen.target, chosen.spec.count).ok_or(
+                ProductionInvariant::InvalidDefinition {
+                    unit_type: chosen.source.unit_type_id,
+                    field: "morphs.into increment",
+                },
+            )?;
         self.validate_supply_ledger()?;
         let id = chosen.id;
         let queue = chosen.spec.queue;
@@ -795,7 +796,10 @@ pub(super) fn structure_morph_supply(
     let missing = |unit_type| ProductionInvariant::MissingArchetype { entity, unit_type };
     let source = catalog.get(source_type).map_err(|_| missing(source_type))?;
     let target = catalog.get(product).map_err(|_| missing(product))?;
-    UnitCatalog::morph_increment(source, target)
+    let count = catalog
+        .morph_spec(source, product)
+        .map_or(1, |spec| spec.count);
+    UnitCatalog::morph_increment(source, target, count)
         .map(|increment| increment.supply)
         .ok_or(ProductionInvariant::InvalidDefinition {
             unit_type: source.unit_type_id,

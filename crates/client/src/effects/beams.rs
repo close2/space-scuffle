@@ -660,7 +660,14 @@ fn units_per_player(
     archetype: &sim_core::catalog::UnitArchetype,
 ) -> u32 {
     let cap = sim_core::production::STANDARD_SUPPLY_CAP.halves();
-    let cost = |unit: &sim_core::catalog::UnitArchetype| unit.supply_cost.halves().max(2);
+    // A free unit counts as costing one whole supply, two halves.
+    let cost = |unit: &sim_core::catalog::UnitArchetype| {
+        if unit.supply_cost.is_zero() {
+            2
+        } else {
+            unit.supply_cost.halves()
+        }
+    };
     let launched = units
         .archetypes()
         .filter_map(|host| {
@@ -860,5 +867,23 @@ mod bound_tests {
             units_per_player(&units, member),
             STANDARD_SUPPLY_CAP.ceil_whole() / host_supply * 16
         );
+    }
+
+    /// Plan `2026-12-05-half-unit-supply` D-8: the bound divides in half units, so a unit of
+    /// half a supply is fielded 400 times at the cap, and a free one 200 times.
+    #[test]
+    fn a_half_supply_unit_is_fielded_four_hundred_times() {
+        let mut units = sim_fixtures::shipped_catalogs().units;
+        let id = units
+            .archetypes()
+            .find(|a| a.capabilities.hangar.is_none() && !a.supply_cost.is_zero())
+            .map(|a| a.unit_type_id)
+            .expect("a unit with supply");
+        units.get_mut(id).expect("the unit").supply_cost = sim_types::Supply::HALF;
+        let half = units.get(id).expect("the unit");
+        assert_eq!(units_per_player(&units, half), 400);
+        units.get_mut(id).expect("the unit").supply_cost = sim_types::Supply::ZERO;
+        let free = units.get(id).expect("the unit");
+        assert_eq!(units_per_player(&units, free), 200);
     }
 }

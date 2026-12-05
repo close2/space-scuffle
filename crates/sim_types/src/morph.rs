@@ -103,11 +103,23 @@ pub struct MorphSpec {
     /// morphs through a cocoon only; the range is positive.
     #[serde(default)]
     pub hatch_range: Option<SimScalar>,
+    /// The units one morph makes (5.0.14 `LarvaTrain` `Train2` lists the Zergling twice; plan
+    /// `2026-12-05-half-unit-supply` D-5): the increment is `count` times the target's totals
+    /// less the source's, and a hatching morph creates `count` units at once. At least 1, and
+    /// above 1 only on a hatching morph ([`Self::hatch_range`]), since a morph that keeps its
+    /// entity cannot become two. Omitted, 1.
+    #[serde(default = "default_count")]
+    pub count: u8,
 }
 
 /// Serde default of [`MorphSpec::refund_percent`].
 const fn default_refund_percent() -> u8 {
     DEFAULT_MORPH_REFUND_PERCENT
+}
+
+/// Serde default of [`MorphSpec::count`]: one unit per morph.
+const fn default_count() -> u8 {
+    1
 }
 
 impl MorphSpec {
@@ -150,6 +162,7 @@ mod tests {
             requires_upgrades: Vec::new(),
             autocast: false,
             hatch_range: None,
+            count: 1,
         }
     }
 
@@ -181,6 +194,19 @@ mod tests {
         let parsed: MorphSpec = ron::from_str("(into: \"target\", ticks: 625.0)")?;
         assert_eq!(parsed, spec(SimScalar::from_i32(625), 75));
         assert!(ron::from_str::<MorphSpec>("(into: \"t\", ticks: 1.0, refund: 3)").is_err());
+        Ok(())
+    }
+
+    /// Plan `2026-12-05-half-unit-supply` D-5: `count` defaults to one and round-trips as
+    /// authored.
+    #[test]
+    fn count_defaults_to_one_and_round_trips() -> Result<(), Box<dyn std::error::Error>> {
+        let one: MorphSpec = ron::from_str("(into: \"t\", ticks: 1.0)")?;
+        assert_eq!(one.count, 1);
+        let pair: MorphSpec = ron::from_str("(into: \"t\", ticks: 1.0, count: 2)")?;
+        assert_eq!(pair.count, 2);
+        let again: MorphSpec = ron::from_str(&ron::to_string(&pair)?)?;
+        assert_eq!(again, pair);
         Ok(())
     }
 }

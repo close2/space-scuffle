@@ -322,3 +322,90 @@ fn a_larva_world_runs_in_lockstep_under_two_command_orders() {
     };
     assert_eq!(run(true), run(false), "the two orders commute");
 }
+
+/// Plan `2026-12-05-half-unit-supply` WP2: eggs of the Zergling pair, ordered from two spawners
+/// in either order, hatch their pairs identically in two worlds at every tick, and the two
+/// orders end equal.
+#[test]
+fn zergling_pairs_hatch_in_lockstep_under_two_command_orders() {
+    let analogue = |world: &sim_core::SimWorld, name: &str| {
+        world
+            .catalog
+            .archetypes()
+            .find(|arch| {
+                arch.sc2_analogue()
+                    .and_then(|a| a.split(" (").next())
+                    .is_some_and(|a| a == name)
+            })
+            .map(|arch| arch.unit_type_id)
+            .expect("invariant: the shipped catalog has the analogue")
+    };
+    let create_world = || {
+        let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid map");
+        let mut world = sim_fixtures::world(map, 0x0B5E_55ED);
+        world.player_resources[sim_types::PlayerSlot::ALL[0]].minerals = 5_000;
+        let hatchery = analogue(&world, "Hatchery");
+        let pool = analogue(&world, "Spawning Pool");
+        let overlord = analogue(&world, "Overlord");
+        world
+            .spawn_structure(pool, PlayerId(0), 28, 50)
+            .expect("a pool");
+        let mut spawners = Vec::new();
+        for x in [10_u32, 40] {
+            let id = world
+                .spawn_structure(hatchery, PlayerId(0), x, 30)
+                .expect("a spawner");
+            for _ in 0..3 {
+                world.spawn_larva(id).expect("no corruption");
+            }
+            let at = SimVec2::new(SimScalar::from_num(x + 2), SimScalar::from_num(40));
+            world.spawn_unit(overlord, PlayerId(0), at).expect("supply");
+            spawners.push(id);
+        }
+        (world, spawners)
+    };
+    let run = |forward: bool| {
+        let (mut a, spawners) = create_world();
+        let (mut b, _) = create_world();
+        let zergling = analogue(&a, "Zergling");
+        let mut eggs: Vec<PlayerCommand> = spawners
+            .iter()
+            .flat_map(|&spawner| {
+                std::iter::repeat_n(
+                    PlayerCommand {
+                        player_id: PlayerId(0),
+                        entities: vec![spawner],
+                        order: UnitOrder::Produce {
+                            unit_type: zergling,
+                        },
+                        queue: false,
+                    },
+                    3,
+                )
+            })
+            .collect();
+        if !forward {
+            eggs.reverse();
+        }
+        let mut commands = eggs;
+        for tick in 1..=500_u32 {
+            let bundle = TickBundle {
+                tick: Tick(tick),
+                commands: std::mem::take(&mut commands),
+                state_checksum: None,
+            };
+            a.step(&bundle);
+            b.step(&bundle);
+            assert_eq!(a.compute_checksum(), b.compute_checksum(), "tick {tick}");
+        }
+        assert_eq!(a.diagnostics(), []);
+        let pairs = a
+            .entities
+            .values()
+            .filter(|e| e.unit_type_id == zergling)
+            .count();
+        assert_eq!(pairs, 12, "six eggs, two each");
+        a.compute_checksum()
+    };
+    assert_eq!(run(true), run(false), "the two orders commute");
+}

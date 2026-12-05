@@ -177,6 +177,7 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
         requires_upgrades: Vec::new(),
         autocast: false,
         hatch_range: None,
+        count: 1,
     };
     catalog.get_mut(source)?.capabilities.morphs = vec![spec.clone()];
     let product_slug = slug(catalog, cocoon)?;

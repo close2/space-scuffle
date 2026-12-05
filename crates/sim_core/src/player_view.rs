@@ -472,16 +472,18 @@ impl SimWorld {
                 let Some(target) = self.catalog.get_by_slug(&spec.into) else {
                     continue;
                 };
-                let Some(increment) = UnitCatalog::morph_increment(arch, target) else {
+                let Some(increment) = UnitCatalog::morph_increment(arch, target, spec.count) else {
                     continue;
                 };
+                // A hatching morph may make several units (plan `2026-12-05-half-unit-supply`
+                // D-4): the price is the order's, and `count` says how many it makes.
                 options.push(CommandOptionView {
                     subject: CommandSubject::Morph(target.unit_type_id),
                     lock: self.prerequisite_lock(&spec.requires_structures, completed_types),
                     minerals: increment.minerals,
                     gas: increment.gas,
                     supply: increment.supply,
-                    count: 1,
+                    count: spec.count,
                 });
             }
             if arch.overclock.is_some()

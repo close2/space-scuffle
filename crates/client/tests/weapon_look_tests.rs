@@ -1156,6 +1156,14 @@ fn the_table_is_sized_from_the_catalog_and_the_budget() {
     // In half units, so a half-supply unit counts as half of one (plan
     // `2026-12-05-half-unit-supply` D-8).
     let cap = sim_core::production::STANDARD_SUPPLY_CAP.halves();
+    // A free unit counts as costing one whole supply, two halves.
+    let cost = |unit: &UnitArchetype| {
+        if unit.supply_cost.is_zero() {
+            2
+        } else {
+            unit.supply_cost.halves()
+        }
+    };
     let per_player = |archetype: &UnitArchetype| {
         units
             .archetypes()
@@ -1163,12 +1171,10 @@ fn the_table_is_sized_from_the_catalog_and_the_budget() {
                 host.capabilities
                     .hangar
                     .filter(|hangar| hangar.member == archetype.unit_type_id)
-                    .map(|hangar| {
-                        cap / host.supply_cost.halves().max(2) * u32::from(hangar.max_count)
-                    })
+                    .map(|hangar| cap / cost(host) * u32::from(hangar.max_count))
             })
             .max()
-            .unwrap_or(cap / archetype.supply_cost.halves().max(2))
+            .unwrap_or(cap / cost(archetype))
     };
     let sustained = |catalog: &EffectCatalog, name: &Option<String>| {
         name.as_ref()

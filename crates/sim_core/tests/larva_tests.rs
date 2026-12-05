@@ -266,7 +266,7 @@ const PRODUCTS: [(&str, f64, Option<&str>, &str); 10] = [
         "Zergling",
         24.0,
         Some("Spawning Pool"),
-        "Train2, :2485 (one per egg, Q0178 (a))",
+        "Train2, :2485 (two per egg, Q0178 (b))",
     ),
     ("Roach", 27.0, Some("Roach Warren"), "Train10, :2510"),
     ("Hydralisk", 33.0, Some("Hydralisk Den"), "Train4, :2494"),
@@ -371,6 +371,10 @@ fn the_shipped_larva_products_and_inject_follow_starcraft() -> TestResult {
         );
         assert_eq!(spec.refund_percent, 100, "{name}: a train refunds all");
         assert!(spec.cancel_kills, "{name}: KillOnCancel");
+        // Train2 lists the Zergling twice; every other train lists its unit once (plan
+        // `2026-12-05-half-unit-supply` D-5).
+        let count = if name == "Zergling" { 2 } else { 1 };
+        assert_eq!(spec.count, count, "{name}: units per egg");
         assert_eq!(
             spec.hatch_range,
             Some(SimScalar::from_i32(4)),

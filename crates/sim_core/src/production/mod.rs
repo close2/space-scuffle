@@ -420,11 +420,30 @@ impl SimWorld {
         pos: SimVec2,
         reserved: Supply,
     ) -> Result<PreparedSpawn, ProductionInvariant> {
+        self.prepare_spawn_after(None, unit_type, owner, pos, reserved)
+    }
+
+    /// [`Self::prepare_spawn`] of a unit that follows `previous` in one atomic batch (a hatching
+    /// pair, plan `2026-12-05-half-unit-supply` D-6): it takes the id after `previous` and is
+    /// prepared against the economy `previous` leaves, so committing both in order is exact.
+    /// `previous` must be the same owner's.
+    pub(crate) fn prepare_spawn_after(
+        &self,
+        previous: Option<&PreparedSpawn>,
+        unit_type: UnitTypeId,
+        owner: PlayerId,
+        pos: SimVec2,
+        reserved: Supply,
+    ) -> Result<PreparedSpawn, ProductionInvariant> {
         let Some(slot) = owner.slot() else {
             return Err(ProductionInvariant::InvalidPlayer { player: owner });
         };
-        let resources = &self.player_resources[slot];
-        let id = EntityId(self.next_entity_id);
+        if previous.is_some_and(|previous| previous.slot != slot) {
+            return Err(ProductionInvariant::InvalidPlayer { player: owner });
+        }
+        let resources = previous.map_or(&self.player_resources[slot], |p| &p.economy);
+        let next_entity_id = previous.map_or(self.next_entity_id, |p| p.next_id);
+        let id = EntityId(next_entity_id);
         let arch =
             self.catalog
                 .get(unit_type)
@@ -432,8 +451,7 @@ impl SimWorld {
                     entity: id,
                     unit_type,
                 })?;
-        let next_id = self
-            .next_entity_id
+        let next_id = next_entity_id
             .checked_add(1)
             .ok_or(ProductionInvariant::IdExhausted)?;
         if self.entities.contains_key(&id) || self.map.structures().contains_key(&id) {

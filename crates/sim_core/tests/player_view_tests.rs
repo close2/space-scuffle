@@ -738,7 +738,8 @@ fn the_view_offers_each_morph_at_its_increment() -> TestResult {
         }
         for spec in &source.capabilities.morphs {
             let target = world.catalog.get_by_slug(&spec.into).ok_or("a target")?;
-            let increment = UnitCatalog::morph_increment(source, target).ok_or("an increment")?;
+            let increment =
+                UnitCatalog::morph_increment(source, target, spec.count).ok_or("an increment")?;
             let missing = spec
                 .requires_structures
                 .iter()
@@ -751,8 +752,13 @@ fn the_view_offers_each_morph_at_its_increment() -> TestResult {
                 .find(|o| o.subject == CommandSubject::Morph(target.unit_type_id))
                 .ok_or("the morph is offered")?;
             assert_eq!(
-                (option.minerals, option.gas, option.supply),
-                (increment.minerals, increment.gas, increment.supply)
+                (option.minerals, option.gas, option.supply, option.count),
+                (
+                    increment.minerals,
+                    increment.gas,
+                    increment.supply,
+                    spec.count
+                )
             );
             assert_eq!(option.lock, missing.map(OptionLock::MissingStructure));
             offered += 1;

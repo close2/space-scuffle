@@ -146,7 +146,11 @@ fn timed_death_spawn(archetype: &UnitArchetype) -> u32 {
 /// costing 1 (two halves), so a half-supply unit counts as half of one (plan
 /// `2026-12-05-half-unit-supply` D-8).
 fn cost(archetype: &UnitArchetype) -> u32 {
-    archetype.supply_cost.halves().max(2)
+    if archetype.supply_cost.is_zero() {
+        2
+    } else {
+        archetype.supply_cost.halves()
+    }
 }
 
 /// The standard supply cap in half units, the numerator every supply bound divides.
@@ -154,14 +158,30 @@ const fn cap_halves() -> u32 {
     sim_core::production::STANDARD_SUPPLY_CAP.halves()
 }
 
-/// `A`: the standard supply cap over the cost of the cheapest archetype any archetype trains, or
-/// 0 when nothing is trained.
+/// `A`: the standard supply cap over the cost of the cheapest archetype a player can make (one
+/// any archetype trains, a unit morph's target, or a warp-in's product), in half units, or 0 when
+/// nothing is made.
 fn army_term(catalog: &UnitCatalog) -> u32 {
     let cap = cap_halves();
-    catalog
+    let trained = catalog
         .archetypes()
         .flat_map(|trainer| trainer.trains_units.iter())
-        .filter_map(|slug| catalog.get_by_slug(slug))
+        .filter_map(|slug| catalog.get_by_slug(slug));
+    // Plan `2026-12-05-half-unit-supply` D-8: a unit morph's target (a larva's products among
+    // them) and a warp-in's product are made too, and the cheapest bounds the army.
+    let morphed = catalog
+        .archetypes()
+        .flat_map(|source| source.capabilities.morphs.iter())
+        .filter(|spec| !spec.queue)
+        .filter_map(|spec| catalog.get_by_slug(&spec.into));
+    let warped = catalog
+        .archetypes()
+        .filter_map(|gate| gate.capabilities.warp_train.as_ref())
+        .flat_map(|warp| warp.products.iter())
+        .filter_map(|product| catalog.get(product.unit).ok());
+    trained
+        .chain(morphed)
+        .chain(warped)
         .map(cost)
         .min()
         .map_or(0, |cheapest| cap / cheapest)
@@ -812,25 +832,40 @@ mod tests {
             .clone();
         let mut free = trained;
         free.supply_cost = sim_types::Supply::ZERO;
-        let bound = RenderPoolBound::for_session(&with(catalog, free), 2, 0);
+        let mut catalog = with(catalog, free);
+        // No product costs less than one whole supply here: a half-supply one would set the term.
+        let halves: Vec<UnitTypeId> = catalog
+            .archetypes()
+            .filter(|a| a.supply_cost == sim_types::Supply::HALF)
+            .map(|a| a.unit_type_id)
+            .collect();
+        for id in halves {
+            catalog
+                .get_mut(id)
+                .expect("invariant: listed id")
+                .supply_cost = sim_types::Supply::ONE;
+        }
+        let bound = RenderPoolBound::for_session(&catalog, 2, 0);
         assert_eq!(bound.army, CAP);
     }
 
     #[test]
-    fn the_army_term_is_the_cap_over_the_cheapest_trained_unit() {
+    fn the_army_term_is_the_cap_over_the_cheapest_product() {
+        // Plan `2026-12-05-half-unit-supply` D-8: the shipped catalog's cheapest product is a
+        // larva's morph at half a supply (the Zergling analogue), trained by no structure, so the
+        // army term counts it: 200 supply holds 400 of them.
         let catalog = sim_fixtures::shipped_catalogs().units;
-        let cheapest = catalog
+        let half = catalog
             .archetypes()
-            .flat_map(|trainer| trainer.trains_units.iter())
-            .filter_map(|slug| catalog.get_by_slug(slug))
-            .map(|a| a.supply_cost.halves().max(2))
-            .min()
-            .expect("something is trained");
-        // In half units: a free unit counts as costing one whole supply.
-        assert_eq!(
-            RenderPoolBound::for_session(&catalog, 2, 0).army,
-            2 * CAP / cheapest
-        );
+            .flat_map(|source| source.capabilities.morphs.iter())
+            .filter(|spec| spec.hatch_range.is_some())
+            .filter_map(|spec| catalog.get_by_slug(&spec.into))
+            .find(|target| target.supply_cost == sim_types::Supply::HALF)
+            .expect("a larva product at half a supply");
+        assert!(catalog
+            .archetypes()
+            .all(|trainer| !trainer.trains_units.contains(&half.slug)));
+        assert_eq!(RenderPoolBound::for_session(&catalog, 2, 0).army, 2 * CAP);
     }
 
     /// A mix of hosts within the cap keeps more transient units than the largest army of one
