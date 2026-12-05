@@ -3696,7 +3696,8 @@ fn b186_stances_have_the_a_command_of_their_starcraft_unit_type() -> TestResult 
 }
 
 /// Plan `2026-11-24-attack-orders` D-1, P-1: the default stance's A command is derived (Attack
-/// when armed, Scan Move when mobile and unarmed, none otherwise) for every shipped archetype
+/// when armed, Scan Move when mobile and unarmed, none otherwise or for a unit that takes only
+/// its morphs, B-298) for every shipped archetype
 /// but the one that authors its default stance, and only the Lurker analogue does (S7). Every
 /// shipped mode authors Attack, and every one of them is armed (S8, S10).
 #[test]
@@ -3704,7 +3705,10 @@ fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
     let catalogs = sim_fixtures::shipped_catalogs();
     let mut authored = Vec::new();
     for arch in catalogs.units.archetypes() {
-        let derived = if arch.stance_armed(None) {
+        // A unit that takes only its morphs has no A command (the larva, B-298).
+        let derived = if arch.capabilities.morph_orders_only {
+            AttackCommand::None
+        } else if arch.stance_armed(None) {
             AttackCommand::Attack
         } else if arch.is_immobile_by_default() {
             AttackCommand::None
