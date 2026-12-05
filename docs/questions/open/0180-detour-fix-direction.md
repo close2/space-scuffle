@@ -122,3 +122,9 @@ D-H7s′ and call for help after it. Default meanwhile: (a), unchanged.
 
 ## Answer
 
+(a) Fix it now — agreed: plan and fix B-294 (chasing-unit slot selection when front spots are full), then bring back D-H7s′ and call-for-help together.
+
+**Research note on boxed units in StarCraft II (checked 2026-12-05):**
+- In SC2, units blocked behind a friendly firing line **do not turn ~160° backwards** to walk behind their own army. Instead, they slide along the tangent / wait in place ("jitter" or stay boxed when physically hemmed in by collision radii) if no forward/sideways gap is open.
+- However, when an **attacking/chasing unit** has a target out of range and a clear flanking path exists around the edge of a narrow firing line (so it is *not* completely boxed in on all sides), SC2 pathfinding **does** route it around the flank to form a natural arc/concave (matching what happened to Battle 41's hydras once B-296 was fixed).
+- So the owner's intuition holds for the backward detour (boxed/rear units should never walk backwards away from the fight, which D-H7s′ addresses), while flanking around a narrow line toward an out-of-range target is expected when a reasonable forward/flank slot exists (B-294 bounds where those chasing slots are chosen so units don't detour far west/away).
