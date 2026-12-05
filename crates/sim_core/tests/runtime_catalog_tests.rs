@@ -10,6 +10,7 @@ use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs, UnitCatalog};
 use sim_core::scenario::{build_world_with_catalogs, PlayerSetup, StartLoadoutCatalog};
 use sim_core::{SimCoreError, SimWorld, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell, MapFile};
+use sim_types::Supply;
 use sim_types::{PlayerId, ShapeKind, SimScalar, SimVec2, UnitTypeId};
 use std::path::{Path, PathBuf};
 
@@ -4911,7 +4912,10 @@ fn an_authored_morph_loads_and_runs_without_recompiling() -> TestResult {
     let provider = edited
         .units
         .archetypes()
-        .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }) && a.supply_provided >= 10)
+        .find(|a| {
+            matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.supply_provided >= Supply::whole(10)
+        })
         .ok_or("a supply provider")?
         .unit_type_id;
     let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
@@ -4949,6 +4953,94 @@ fn an_authored_morph_loads_and_runs_without_recompiling() -> TestResult {
         assert_eq!(world.entities[&unit].unit_type_id, expected, "tick {tick}");
     }
     world.validate_supply_ledger()?;
+    bundle.finish()?;
+    Ok(())
+}
+
+/// The slug of the first row of an authored catalog file.
+fn first_slug(source: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let start = source.find("slug: \"").ok_or("a slug")? + "slug: \"".len();
+    let end = start + source[start..].find('"').ok_or("its closing quote")?;
+    Ok(source[start..end].to_owned())
+}
+
+/// Plan `2026-12-05-half-unit-supply` D-2: a unit row's supply authored as `0.5` loads as half a
+/// supply and trains at that price with no recompilation; a structure's `7.5` loads; a quarter
+/// is refused at load naming the row and the field.
+#[test]
+fn supply_is_read_in_half_units_at_run_time() -> TestResult {
+    let bundle = Bundle::new("half-supply")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let structures = std::fs::read_to_string(bundle.directory.join(FILES[1]))?;
+    let (unit, structure) = (first_slug(&units)?, first_slug(&structures)?);
+    std::fs::write(
+        bundle.directory.join(FILES[0]),
+        replace_first_field(&units, "supply_cost", "0.5"),
+    )?;
+    std::fs::write(
+        bundle.directory.join(FILES[1]),
+        replace_first_field(&structures, "supply_provided", "7.5"),
+    )?;
+    let catalogs = bundle.load()?;
+    let product = catalogs.units.get_by_slug(&unit).ok_or("the edited unit")?;
+    assert_eq!(product.supply_cost, Supply::HALF);
+    let provider = catalogs
+        .units
+        .get_by_slug(&structure)
+        .ok_or("the edited structure")?;
+    assert_eq!(provider.supply_provided, Supply::from_halves(15));
+    let (product, provider) = (product.unit_type_id, provider.unit_type_id);
+    let producer_type = catalogs
+        .units
+        .archetypes()
+        .find(|a| a.trains_units.contains(&unit))
+        .map(|a| a.unit_type_id)
+        .ok_or("a producer of the edited unit")?;
+    let mut world = SimWorld::with_catalogs(
+        GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?,
+        7,
+        catalogs.units,
+        catalogs.upgrades,
+    )?;
+    world.spawn_structure(provider, PlayerId(0), 4, 4)?;
+    let producer = world.spawn_structure(producer_type, PlayerId(0), 16, 16)?;
+    let before = world.player_resources[sim_types::PlayerSlot::ALL[0]].supply_used;
+    world.try_queue_production(PlayerId(0), &[producer], product)?;
+    assert_eq!(
+        Some(world.player_resources[sim_types::PlayerSlot::ALL[0]].supply_used),
+        before.checked_add(Supply::HALF),
+        "the job takes half a supply"
+    );
+    world.validate_supply_ledger()?;
+    for (value, refused) in [("0.25", true), ("0.3", true), ("-1", true), ("2.0", false)] {
+        std::fs::write(
+            bundle.directory.join(FILES[0]),
+            replace_first_field(&units, "supply_cost", value),
+        )?;
+        match bundle.load() {
+            Err(CatalogLoadError::Invalid {
+                path,
+                source:
+                    SimCoreError::CatalogInvalidValue {
+                        definition,
+                        field,
+                        reason,
+                    },
+            }) if refused => {
+                assert_eq!(path, bundle.directory.join(FILES[0]));
+                assert_eq!(
+                    (definition.as_str(), field.as_str()),
+                    (unit.as_str(), "supply_cost")
+                );
+                assert!(reason.contains("whole or half number of units"), "{reason}");
+            }
+            Ok(loaded) if !refused => {
+                let row = loaded.units.get_by_slug(&unit).ok_or("the edited unit")?;
+                assert_eq!(row.supply_cost, Supply::whole(2), "2.0 is exact");
+            }
+            other => return Err(format!("{value}: unexpected {other:?}").into()),
+        }
+    }
     bundle.finish()?;
     Ok(())
 }

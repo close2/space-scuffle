@@ -41,6 +41,7 @@ use super::{PreparedSpawn, ProductionInvariant, STANDARD_SUPPLY_CAP};
 use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
 use crate::{SimWorld, UnitArchetype};
 use sim_map::PlacementFailureReason;
+use sim_types::Supply;
 use sim_types::{
     AnimState, EntityId, PlacementFlag, PlacementFlags, PlayerId, ResourceKind, ResourceNodeId,
     ShapeKind, SimScalar, Tick, UnitOrder, UnitTypeId, VisibilityState,
@@ -630,7 +631,8 @@ impl SimWorld {
         owner: PlayerId,
         site: Footprint,
     ) -> Result<PreparedSpawn, ProductionInvariant> {
-        let mut prepared = self.prepare_spawn(structure_type, owner, site.centre(), 0)?;
+        let mut prepared =
+            self.prepare_spawn(structure_type, owner, site.centre(), Supply::ZERO)?;
         let arch = self.catalog.get(structure_type).map_err(|_| {
             ProductionInvariant::MissingArchetype {
                 entity: prepared.entity.id,
@@ -661,7 +663,7 @@ impl SimWorld {
         entity.hp = start_hp;
         entity.shields = SimScalar::ZERO;
         entity.is_completed = false;
-        entity.captured_supply_provided = 0;
+        entity.captured_supply_provided = Supply::ZERO;
         entity.current_anim = AnimState::Constructing;
         entity.construction = Some(Construction {
             remaining_ticks: ticks,

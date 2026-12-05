@@ -33,6 +33,7 @@ use sim_core::economy::{GameCommandError, GameCommandReceipt};
 use sim_core::production::{MorphAdmissionError, ProductionAdmissionError, ProductionReceipt};
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_types::Supply;
 use sim_types::{
     AbilityEffectSpec, EntityId, PlayerCommand, PlayerId, PlayerSlot, RallyTarget, ShapeKind,
     SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
@@ -177,9 +178,14 @@ impl Field {
             .collect()
     }
 
+    /// Minerals, gas and supply used, the supply in half units.
     fn bank(&self) -> [u32; 3] {
         let resources = self.world.player_resources[PlayerSlot::ALL[0]];
-        [resources.minerals, resources.gas, resources.supply_used]
+        [
+            resources.minerals,
+            resources.gas,
+            resources.supply_used.halves(),
+        ]
     }
 
     /// Fills `spawner` with larva by the setup spawn until `count` stand.
@@ -568,8 +574,8 @@ fn an_egg_takes_the_lowest_id_larva_and_charges_at_once() -> TestResult {
     assert_eq!(field.world.entities[&larva[0]].unit_type_id, egg_kind);
     assert_eq!(
         field.bank(),
-        [bank[0] - 50, bank[1], bank[2] + 1],
-        "50 minerals, 1 supply"
+        [bank[0] - 50, bank[1], bank[2] + 2],
+        "50 minerals, 1 supply (two halves)"
     );
     assert_eq!(receipt.job.total_ticks, 304, "17 Normal s, 303.571");
     // Supply: the Hatchery analogue provides 6; five Drone analogues fill it, and the next egg
@@ -655,8 +661,8 @@ fn an_egg_hatches_on_time_on_the_rally() -> TestResult {
         "the spawner's rally"
     );
     assert_eq!(
-        field.world.player_resources[PlayerSlot::ALL[0]].supply_provided_total,
-        provided + 8
+        Some(field.world.player_resources[PlayerSlot::ALL[0]].supply_provided_total),
+        provided.checked_add(Supply::whole(8))
     );
     Ok(())
 }
@@ -675,7 +681,7 @@ fn cancelling_an_egg_refunds_all_and_loses_the_larva() -> TestResult {
         .produce(hatchery, roach)?
         .map_err(|e| e.to_string())?
         .producer;
-    assert_eq!(field.bank(), [bank[0] - 75, bank[1] - 25, bank[2] + 2]);
+    assert_eq!(field.bank(), [bank[0] - 75, bank[1] - 25, bank[2] + 4]);
     field.idle(100)?;
     field.command(egg, UnitOrder::CancelMorph)?;
     assert_eq!(

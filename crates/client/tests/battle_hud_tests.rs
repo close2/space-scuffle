@@ -1244,8 +1244,10 @@ fn a_job_waiting_for_supply_is_marked_in_the_queue_panel() {
         .expect("the worker type")
         .supply_cost;
     let mut position = world.entities[&worker].position;
-    while world.player_resources[slot].supply_max - world.player_resources[slot].supply_used
-        >= 2 * supply
+    // In half units.
+    while world.player_resources[slot].supply_max.halves()
+        - world.player_resources[slot].supply_used.halves()
+        >= 2 * supply.halves()
     {
         position.y += SimScalar::from_num(0.5);
         world

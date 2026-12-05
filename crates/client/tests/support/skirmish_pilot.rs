@@ -433,7 +433,7 @@ impl Screen<'_, '_> {
     }
 
     /// Price of `subject` from the view, if the viewer can make it.
-    fn price(&self, subject: CommandSubject) -> Option<(u32, u32, u32)> {
+    fn price(&self, subject: CommandSubject) -> Option<(u32, u32, sim_types::Supply)> {
         self.model
             .view
             .options
@@ -447,7 +447,10 @@ impl Screen<'_, '_> {
         self.price(subject).is_some_and(|(minerals, gas, supply)| {
             status.minerals >= minerals
                 && status.gas >= gas
-                && status.supply_used + supply <= status.supply_max
+                && status
+                    .supply_used
+                    .checked_add(supply)
+                    .is_some_and(|used| used <= status.supply_max)
         })
     }
 

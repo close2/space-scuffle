@@ -34,6 +34,7 @@ use sim_core::economy::{GameCommandError, GameCommandReceipt};
 use sim_core::production::MorphAdmissionError;
 use sim_core::{SimWorld, UnitCatalog, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_types::Supply;
 use sim_types::{
     EntityId, MorphSpec, MoverType, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar,
     SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
@@ -143,12 +144,12 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
         hall_target,
         product: cocoon,
     };
-    let unit = |catalog: &mut UnitCatalog, id, minerals, gas, supply, hp| -> TestResult {
+    let unit = |catalog: &mut UnitCatalog, id, minerals, gas, food: u32, hp| -> TestResult {
         let a = catalog.get_mut(id)?;
         a.mineral_cost = minerals;
         a.gas_cost = gas;
-        a.supply_cost = supply;
-        a.supply_provided = 0;
+        a.supply_cost = Supply::whole(food);
+        a.supply_provided = Supply::ZERO;
         a.max_hp = SimScalar::from_i32(hp);
         a.max_shields = SimScalar::ZERO;
         a.max_energy = SimScalar::ZERO;
@@ -188,7 +189,7 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
     let h = catalog.get_mut(hall)?;
     h.mineral_cost = 400;
     h.gas_cost = 0;
-    h.supply_provided = 20;
+    h.supply_provided = Supply::whole(20);
     h.max_hp = SimScalar::from_i32(1000);
     h.max_shields = SimScalar::ZERO;
     h.max_energy = SimScalar::ZERO;
@@ -200,7 +201,7 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
     let t = catalog.get_mut(hall_target)?;
     t.mineral_cost = 550;
     t.gas_cost = 150;
-    t.supply_provided = 22;
+    t.supply_provided = Supply::whole(22);
     t.max_hp = SimScalar::from_i32(2000);
     t.max_shields = SimScalar::ZERO;
     t.max_energy = SimScalar::from_i32(200);
@@ -380,15 +381,15 @@ fn refusals_change_nothing() -> TestResult {
     // Fill the supply: the two units hold 2 + 3 of the hall's 20.
     let used = f.resources().supply_used;
     let filler = f.world.catalog.get_mut(rows.cocoon)?;
-    filler.supply_cost = 20 - used;
+    filler.supply_cost = Supply::whole(20).checked_sub(used).ok_or("room")?;
     f.spawn(rows.cocoon, point(10, 30))?;
     f.refused(
         &[unit],
         UnitOrder::Morph { into: rows.target },
         MorphAdmissionError::Supply {
-            used: 20,
-            required: 1,
-            capacity: 20,
+            used: Supply::whole(20),
+            required: Supply::ONE,
+            capacity: Supply::whole(20),
         }
         .into(),
     );
@@ -416,7 +417,10 @@ fn a_unit_morph_pays_counts_down_and_keeps_its_id() -> TestResult {
     let paid = f.resources();
     assert_eq!(paid.minerals, before.minerals - 50);
     assert_eq!(paid.gas, before.gas - 75);
-    assert_eq!(paid.supply_used, before.supply_used + 1);
+    assert_eq!(
+        Some(paid.supply_used),
+        before.supply_used.checked_add(Supply::ONE)
+    );
     assert_eq!(f.kind(unit), rows.cocoon, "the unit is its cocoon");
     let progress = f.world.entities[&unit].morph().copied().ok_or("morphing")?;
     assert_eq!(progress.source, rows.source);
@@ -436,7 +440,10 @@ fn a_unit_morph_pays_counts_down_and_keeps_its_id() -> TestResult {
     assert_eq!(f.kind(unit), rows.target, "the same id is now the target");
     assert_eq!(f.world.tracked_targets.get(unit), None);
     assert!(!f.world.entities[&unit].is_morphing());
-    assert_eq!(f.world.entities[&unit].captured_supply_used, 3);
+    assert_eq!(
+        f.world.entities[&unit].captured_supply_used,
+        Supply::whole(3)
+    );
     assert_eq!(f.resources().supply_used, paid.supply_used);
     assert_eq!(f.resources().minerals, paid.minerals);
     Ok(())
@@ -533,8 +540,8 @@ fn a_killing_cancel_and_a_death_while_morphing() -> TestResult {
     assert_eq!(after.minerals, before.minerals - 50);
     assert_eq!(after.gas, before.gas - 75);
     assert_eq!(
-        after.supply_used,
-        before.supply_used - 4,
+        Some(after.supply_used),
+        before.supply_used.checked_sub(Supply::whole(4)),
         "both units' 2 left"
     );
     Ok(())
@@ -578,7 +585,7 @@ fn a_structure_morph_is_the_last_job() -> TestResult {
     let rows = f.rows;
     let hall = f.hall;
     let start = f.resources();
-    assert_eq!(start.supply_max, 20);
+    assert_eq!(start.supply_max, Supply::whole(20));
     // A training job first, then the morph behind it.
     f.world.try_queue_production(ME, &[hall], rows.product)?;
     let queued = f.resources();
@@ -630,7 +637,7 @@ fn a_structure_morph_is_the_last_job() -> TestResult {
     );
     assert_eq!(
         f.resources().supply_max,
-        20,
+        Supply::whole(20),
         "the hall still provides its supply"
     );
     assert_eq!(
@@ -657,8 +664,8 @@ fn a_structure_morph_is_the_last_job() -> TestResult {
         "half of 1000, half of 2000"
     );
     assert_eq!(hall_now.energy, SimScalar::from_i32(50));
-    assert_eq!(hall_now.captured_supply_provided, 22);
-    assert_eq!(f.resources().supply_max, 22);
+    assert_eq!(hall_now.captured_supply_provided, Supply::whole(22));
+    assert_eq!(f.resources().supply_max, Supply::whole(22));
     Ok(())
 }
 

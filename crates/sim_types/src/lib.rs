@@ -37,6 +37,7 @@ pub mod rally;
 pub mod resource_kind_set;
 mod sin_table;
 pub mod snapshot;
+pub mod supply;
 pub mod upgrades;
 pub mod warp;
 pub mod weapon;
@@ -91,6 +92,7 @@ pub use snapshot::{
     AttackSwing, BubbleRenderInstance, CombatEventVisual, MatchResult, PlayerStatusView,
     RenderSnapshot, ResourceNodeView,
 };
+pub use supply::{AuthoredSupply, Supply, SupplyRefusal};
 pub use upgrades::{
     PlayerUpgradeState, UnitStatDeltas, UpgradeApplicationError, UpgradeEffect, UpgradeStat,
 };

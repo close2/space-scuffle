@@ -24,6 +24,7 @@ use sim_core::{
     calculate_hit_damage, calculate_splash_damage, SplashSpec, UnitArchetype, WeaponSpec,
     MIN_DAMAGE_CLAMP,
 };
+use sim_types::Supply;
 use sim_types::{
     ArchetypeCapabilities, AttributeFlags, FactionId, MoverType, ShapeKind, SilhouetteClass,
     SimAngle, SimScalar, SimVec2, Tick, TickBundle, UnitTypeId, WeaponVisualKind,
@@ -85,8 +86,8 @@ fn dummy_target_archetype(
         acquire_tie_break: AcquireTieBreak::Closest,
         mineral_cost: 0,
         gas_cost: 0,
-        supply_cost: 0,
-        supply_provided: 0,
+        supply_cost: Supply::ZERO,
+        supply_provided: Supply::ZERO,
         build_time_ticks: 0,
         weapon: None,
         ground_weapon: None,

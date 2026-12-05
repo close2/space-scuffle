@@ -41,8 +41,8 @@ pub(super) struct TransportProof {
     pub published_members: Vec<u32>,
     /// Sorted `EntityIds` found in real `LiveBattleBubble` ECS instances.
     pub rendered_members: Vec<u32>,
-    /// Selected owner supply: used, capped capacity, uncapped provided total.
-    pub supply: [u32; 3],
+    /// Selected owner supply: used, capped capacity, uncapped provided total, exact in half units.
+    pub supply: [sim_types::Supply; 3],
     /// Authoritative tick immediately before the typed transaction; zero for before.
     pub transaction_tick: u32,
     /// Actual normal-driver publication tick; one after the transaction.

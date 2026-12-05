@@ -23,6 +23,7 @@ mod warp;
 
 use crate::upgrades::UpgradeId;
 use crate::{Entity, PlayerResources, SimWorld, SpatialHashGrid, UnitArchetype, SPATIAL_CELL_SIZE};
+use sim_types::Supply;
 use sim_types::{
     EntityId, OptionLock, PerPlayer, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick,
     UnitTypeId,
@@ -34,7 +35,7 @@ pub(crate) use warp::{step_warp, WarpStep};
 pub use warp::{WarpCharge, WarpInAdmissionError, WarpProgress};
 
 /// Standard effective supply limit; provider totals retain values above this cap.
-pub const STANDARD_SUPPLY_CAP: u32 = 200;
+pub const STANDARD_SUPPLY_CAP: Supply = Supply::whole(200);
 
 /// What a queued job delivers when its countdown ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +74,7 @@ pub struct ProductionJob {
     pub total_ticks: u32,
     /// Supply this job holds now: the product's supply cost while it is in production, 0 while
     /// it waits; research jobs hold 0 always (plan `2026-11-23-production-queue` D-1).
-    pub reserved_supply: u32,
+    pub reserved_supply: Supply,
     /// Whether this job has started: true for at most the front job of a queue, from the update
     /// in which it starts (at admission to an empty queue, or when it reaches the front and
     /// counts down) until it leaves the queue (plan `2026-11-23-production-queue` D-1).
@@ -200,11 +201,11 @@ pub enum ProductionAdmissionError {
     #[error("insufficient supply: used {used}, requested {required}, capacity {capacity}")]
     Supply {
         /// Registered usage and reservations.
-        used: u32,
+        used: Supply,
         /// New reservation.
-        required: u32,
+        required: Supply,
         /// Effective capacity.
-        capacity: u32,
+        capacity: Supply,
     },
     /// Requested upgrade is not present in the selected catalog.
     #[error("unknown upgrade {0}")]
@@ -369,16 +370,16 @@ impl SimWorld {
                 });
             };
             used[index] = used[index]
-                .checked_add(u64::from(entity.captured_supply_used))
+                .checked_add(u64::from(entity.captured_supply_used.halves()))
                 .ok_or(ProductionInvariant::Arithmetic {
                     operation: "registered supply total",
                 })?;
             provided[index] = provided[index]
-                .checked_add(u64::from(entity.captured_supply_provided))
+                .checked_add(u64::from(entity.captured_supply_provided.halves()))
                 .ok_or(ProductionInvariant::Arithmetic {
                     operation: "provider total",
                 })?;
-            if !entity.is_completed && entity.captured_supply_provided != 0 {
+            if !entity.is_completed && !entity.captured_supply_provided.is_zero() {
                 return Err(ProductionInvariant::EntityState {
                     entity: entity.id,
                     reason: "incomplete entity retains completed provider contribution",
@@ -386,7 +387,7 @@ impl SimWorld {
             }
             for job in &entity.production_queue {
                 used[index] = used[index]
-                    .checked_add(u64::from(job.reserved_supply))
+                    .checked_add(u64::from(job.reserved_supply.halves()))
                     .ok_or(ProductionInvariant::Arithmetic {
                         operation: "queued supply total",
                     })?;
@@ -395,15 +396,15 @@ impl SimWorld {
             // `2026-12-02-morphs-larva-warpin-power` D-7).
             if let Some(morph) = &entity.morph {
                 used[index] = used[index]
-                    .checked_add(u64::from(morph.supply_delta))
+                    .checked_add(u64::from(morph.supply_delta.halves()))
                     .ok_or(ProductionInvariant::Arithmetic {
                         operation: "morph supply total",
                     })?;
             }
         }
         for (slot, resources) in self.player_resources.enumerate() {
-            if used[slot] != u64::from(resources.supply_used)
-                || provided[slot] != u64::from(resources.supply_provided_total)
+            if used[slot] != u64::from(resources.supply_used.halves())
+                || provided[slot] != u64::from(resources.supply_provided_total.halves())
                 || resources.supply_max != resources.supply_provided_total.min(STANDARD_SUPPLY_CAP)
             {
                 return Err(ProductionInvariant::LedgerMismatch { player: slot.id() });
@@ -417,7 +418,7 @@ impl SimWorld {
         unit_type: UnitTypeId,
         owner: PlayerId,
         pos: SimVec2,
-        reserved: u32,
+        reserved: Supply,
     ) -> Result<PreparedSpawn, ProductionInvariant> {
         let Some(slot) = owner.slot() else {
             return Err(ProductionInvariant::InvalidPlayer { player: owner });
@@ -609,7 +610,7 @@ impl SimWorld {
             reserved_supply: if source.production_queue.is_empty() {
                 arch.supply_cost
             } else {
-                0
+                Supply::ZERO
             },
             in_production: source.production_queue.is_empty(),
             paid_minerals: arch.mineral_cost,
@@ -793,7 +794,7 @@ impl SimWorld {
             .ok_or(ProductionInvariant::Arithmetic {
                 operation: "enqueue supply",
             })?;
-        if job.reserved_supply > 0 && used > resources.supply_max {
+        if !job.reserved_supply.is_zero() && used > resources.supply_max {
             return Err(ProductionAdmissionError::Supply {
                 used: resources.supply_used,
                 required: job.reserved_supply,

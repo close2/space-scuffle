@@ -249,7 +249,7 @@ mod tests {
             .expect("a structure");
         let centre = world.entities[&structure].position;
         let probe = world
-            .prepare_spawn(unit, PlayerId(0), centre, 0)
+            .prepare_spawn(unit, PlayerId(0), centre, sim_types::Supply::ZERO)
             .expect("a spawn")
             .entity;
         let open = SimVec2::from_i32(5, 5);
@@ -319,7 +319,12 @@ mod tests {
             .spawn_structure(dome, PlayerId(1), 20, 20)
             .expect("a structure");
         let probe = world
-            .prepare_spawn(unit, PlayerId(0), SimVec2::from_i32(5, 5), 0)
+            .prepare_spawn(
+                unit,
+                PlayerId(0),
+                SimVec2::from_i32(5, 5),
+                sim_types::Supply::ZERO,
+            )
             .expect("a spawn")
             .entity;
         let mut batch = SpawnOccupancy::default();
@@ -375,7 +380,7 @@ mod tests {
         let (made, standing, flyer) = ground_pair_and_air(&world);
         let centre = SimVec2::from_i32(20, 20);
         let probe = world
-            .prepare_spawn(made, PlayerId(0), centre, 0)
+            .prepare_spawn(made, PlayerId(0), centre, sim_types::Supply::ZERO)
             .expect("a spawn")
             .entity;
         world
@@ -432,7 +437,7 @@ mod tests {
         let mut places: Vec<SimVec2> = Vec::new();
         for _ in 0..8 {
             let mut prepared = world
-                .prepare_spawn(made, PlayerId(0), centre, 0)
+                .prepare_spawn(made, PlayerId(0), centre, sim_types::Supply::ZERO)
                 .expect("a spawn");
             let place = world
                 .spawn_place(&mut batch, &prepared.entity, centre, SimScalar::from_i32(5))

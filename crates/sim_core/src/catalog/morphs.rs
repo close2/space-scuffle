@@ -32,7 +32,7 @@
 
 use super::{UnitArchetype, UnitCatalog};
 use crate::error::{SimCoreError, SimResult};
-use sim_types::{MorphSpec, ShapeKind, SimScalar, UnitTypeId};
+use sim_types::{MorphSpec, ShapeKind, SimScalar, Supply, UnitTypeId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What one morph costs on top of the source: the target's totals less the source's (plan D-2).
@@ -43,7 +43,7 @@ pub struct MorphIncrement {
     /// Gas paid when the morph is admitted.
     pub gas: u32,
     /// Supply the morph takes: at once for a unit morph, when its job starts for a structure's.
-    pub supply: u32,
+    pub supply: Supply,
 }
 
 /// A refusal of `source`'s morph field `field`.
@@ -544,24 +544,24 @@ mod tests {
         let mut source = catalog.archetypes().next().ok_or("a row")?.clone();
         source.mineral_cost = 75;
         source.gas_cost = 25;
-        source.supply_cost = 2;
+        source.supply_cost = Supply::whole(2);
         let mut target = source.clone();
         target.mineral_cost = 100;
         target.gas_cost = 100;
-        target.supply_cost = 3;
+        target.supply_cost = Supply::whole(3);
         assert_eq!(
             UnitCatalog::morph_increment(&source, &target),
             Some(MorphIncrement {
                 minerals: 25,
                 gas: 75,
-                supply: 1
+                supply: Supply::whole(1)
             })
         );
         for (minerals, gas, supply) in [(74, 25, 2), (75, 24, 2), (75, 25, 1)] {
             let mut cheaper = source.clone();
             cheaper.mineral_cost = minerals;
             cheaper.gas_cost = gas;
-            cheaper.supply_cost = supply;
+            cheaper.supply_cost = Supply::whole(supply);
             assert_eq!(UnitCatalog::morph_increment(&source, &cheaper), None);
         }
         Ok(())

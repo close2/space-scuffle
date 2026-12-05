@@ -1156,3 +1156,56 @@ fn left_band_blames_the_push_and_not_the_target() -> Result<(), Box<dyn Error>> 
     assert!(!left_band(&world, attacker, start));
     Ok(())
 }
+
+/// Plan `2026-12-05-half-unit-supply` D-8: the mirror harness keeps its pool and army sizes on
+/// whole supply rounded up, so half-supply rows change no mirror battle. The eligible ids and
+/// each seed's army (type and count, in spawn order) for seeds 0 to 23 equal the list recorded
+/// on `c694ba4e`, before supply was counted in halves.
+#[test]
+fn the_mirror_armies_are_those_recorded_before_half_supply() -> TestResult {
+    use sim_fixtures::harness::mirror;
+    const ELIGIBLE: [u16; 18] = [
+        2, 3, 4, 5, 11, 13, 14, 22, 23, 24, 25, 26, 27, 34, 35, 36, 37, 43,
+    ];
+    const ARMIES: [&[(u16, usize)]; 24] = [
+        &[(35, 7)],
+        &[(13, 2)],
+        &[(36, 4)],
+        &[(5, 3), (13, 2)],
+        &[(26, 7)],
+        &[(24, 3), (3, 4)],
+        &[(22, 2)],
+        &[(3, 2), (23, 7)],
+        &[(3, 5), (25, 5)],
+        &[(43, 4), (4, 5)],
+        &[(35, 6)],
+        &[(37, 4)],
+        &[(35, 10)],
+        &[(5, 4), (24, 5)],
+        &[(27, 3), (13, 5)],
+        &[(22, 5)],
+        &[(13, 2), (14, 6)],
+        &[(37, 2), (5, 3)],
+        &[(35, 8)],
+        &[(3, 2)],
+        &[(34, 10), (14, 3)],
+        &[(26, 4), (27, 1)],
+        &[(26, 7)],
+        &[(35, 11), (43, 4)],
+    ];
+    let catalog = sim_fixtures::shipped_catalogs().units;
+    let eligible: Vec<u16> = mirror::eligible(&catalog).iter().map(|id| id.0).collect();
+    assert_eq!(eligible, ELIGIBLE);
+    for (seed, expected) in (0_u64..).zip(ARMIES) {
+        let scene = mirror::generate(seed, &catalog)?;
+        let mut counts: Vec<(u16, usize)> = Vec::new();
+        for (kind, _) in &scene.blue {
+            match counts.iter_mut().find(|(k, _)| *k == kind.0) {
+                Some(entry) => entry.1 += 1,
+                None => counts.push((kind.0, 1)),
+            }
+        }
+        assert_eq!(counts, expected, "seed {seed}");
+    }
+    Ok(())
+}

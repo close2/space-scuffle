@@ -275,7 +275,7 @@ mod tests {
         member_arch.weapon = Some(beam.clone());
         member_arch.ground_weapon = Some(beam.clone());
         member_arch.air_weapon = Some(beam);
-        member_arch.supply_cost = 0;
+        member_arch.supply_cost = sim_types::Supply::ZERO;
         member_arch.mineral_cost = 15;
         (world, host, member)
     }

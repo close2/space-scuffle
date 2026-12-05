@@ -34,6 +34,7 @@ use sim_core::economy::{GameCommandError, GameCommandReceipt};
 use sim_core::production::{MorphAdmissionError, ProductionAdmissionError};
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_types::Supply;
 use sim_types::{
     EntityId, MoverType, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick,
     TickBundle, UnitOrder, UnitTypeId,
@@ -258,9 +259,14 @@ impl Field {
         Ok(self.world.spawn_unit(kind, ME, point(32.0, 40.0))?)
     }
 
+    /// Minerals, gas and supply used, the supply in half units.
     fn bank(&self) -> [u32; 3] {
         let resources = self.world.player_resources[PlayerSlot::ALL[0]];
-        [resources.minerals, resources.gas, resources.supply_used]
+        [
+            resources.minerals,
+            resources.gas,
+            resources.supply_used.halves(),
+        ]
     }
 
     /// Steps one tick with `commands`, checks the ledger and the diagnostics, and returns the
@@ -365,9 +371,10 @@ fn check_reference(catalog: &UnitCatalog, reference: &Reference) -> TestResult {
     assert!(target.morph_only, "{name} is reached only by morph");
     let increment = UnitCatalog::morph_increment(source, target)
         .ok_or_else(|| format!("an increment into {name}"))?;
+    let [minerals, gas, supply] = reference.increment;
     assert_eq!(
-        [increment.minerals, increment.gas, increment.supply],
-        reference.increment,
+        (increment.minerals, increment.gas, increment.supply),
+        (minerals, gas, Supply::whole(supply)),
         "{name}: the morph's price ({})",
         reference.lines
     );
@@ -429,8 +436,8 @@ fn the_cocoons_follow_starcraft() -> TestResult {
         assert_eq!(row.attack_target_priority, 10, "{name}: priority 10 (S3)");
         assert!(row.ground_weapon.is_none() && row.air_weapon.is_none());
         assert_eq!(
-            [row.mineral_cost, row.gas_cost, row.supply_cost],
-            [0, 0, 0],
+            (row.mineral_cost, row.gas_cost, row.supply_cost),
+            (0, 0, Supply::ZERO),
             "{name}: the morph pays, not the cocoon"
         );
         assert!(!row.showcase_hero, "{name}: not a showcase subject");
@@ -470,7 +477,11 @@ fn each_unit_morph_runs_through_its_cocoon() -> TestResult {
         let [minerals, gas, supply] = reference.increment;
         assert_eq!(
             f.bank(),
-            [before[0] - minerals, before[1] - gas, before[2] + supply],
+            [
+                before[0] - minerals,
+                before[1] - gas,
+                before[2] + 2 * supply
+            ],
             "{name}: the increment is paid and its supply taken at once (V3)"
         );
         assert_eq!(f.kind(unit), cocoon, "{name}: the source is its cocoon");
@@ -484,7 +495,11 @@ fn each_unit_morph_runs_through_its_cocoon() -> TestResult {
         );
         let entity = &f.world.entities[&unit];
         assert_eq!(entity.hp, entity.max_hp, "{name}: healed at the end");
-        assert_eq!(f.bank()[2], before[2] + supply, "{name}: the supply stays");
+        assert_eq!(
+            f.bank()[2],
+            before[2] + 2 * supply,
+            "{name}: the supply stays"
+        );
     }
     Ok(())
 }

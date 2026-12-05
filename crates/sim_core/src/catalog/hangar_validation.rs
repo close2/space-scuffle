@@ -225,7 +225,7 @@ impl UnitCatalog {
                     "the member carries no passengers",
                 ),
                 (member.harvester.is_none(), "the member harvests nothing"),
-                (member.supply_cost == 0, "the member takes no supply"),
+                (member.supply_cost.is_zero(), "the member takes no supply"),
                 (striking, "the member has a weapon of its own"),
                 (!member.selectable, "the member is not selectable"),
                 (
@@ -253,6 +253,7 @@ mod tests {
     //! validates.
     use super::super::{CatalogFile, HangarSpecDef, UnitArchetypeDef};
     use crate::error::{SimCoreError, SimResult};
+    use sim_types::Supply;
     use sim_types::{AttackVisibility, HangarDeath, MagazineLaunch, MoverType, WeaponVisualKind};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -457,7 +458,7 @@ mod tests {
         }
         let well_formed = |units: &mut crate::catalog::UnitCatalog| -> TestResult {
             let arch = units.get_mut(member)?;
-            arch.supply_cost = 0;
+            arch.supply_cost = Supply::ZERO;
             arch.selectable = false;
             arch.order_targetable = false;
             Ok(())
@@ -465,7 +466,7 @@ mod tests {
         well_formed(units)?;
         assert_eq!(field(units.validate_hangar_members()), "accepted");
         let cases: [Edit; 6] = [
-            |a| a.supply_cost = 2,
+            |a| a.supply_cost = Supply::whole(2),
             |a| a.selectable = true,
             |a| a.order_targetable = true,
             |a| a.max_speed = sim_types::SimScalar::ZERO,

@@ -484,6 +484,26 @@ SuiteCatalog(
             ],
         ),
         (
+            // Plan `2026-12-05-half-unit-supply` WP1: supply is an exact count of half units
+            // through the whole ledger; the half-supply ledger, the production queue's supply, the
+            // runtime catalog's decimal supply, the goldens (supply is hashed) and the client's
+            // supply text.
+            name: "supply",
+            paths: [
+                "crates/sim_types/src/supply.rs",
+                "crates/sim_core/src/production/**",
+                "crates/sim_core/src/world.rs",
+            ],
+            targets: [
+                "sim_types/lib",
+                "sim_core/production_supply_tests",
+                "sim_core/half_supply_tests",
+                "sim_core/runtime_catalog_tests",
+                "sim_core/golden_replay_tests",
+                "client/lib",
+            ],
+        ),
+        (
             name: "live sync",
             paths: ["crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,minimap/**}"],
             targets: [

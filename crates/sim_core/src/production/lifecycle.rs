@@ -15,7 +15,7 @@ use super::{
     STANDARD_SUPPLY_CAP,
 };
 use crate::{PlayerResources, SimWorld, SimulationDiagnostic};
-use sim_types::{EntityId, ShapeKind, Tick, UnitTypeId};
+use sim_types::{EntityId, ShapeKind, Supply, Tick, UnitTypeId};
 
 impl SimWorld {
     pub(crate) fn advance_production(&mut self) {
@@ -275,7 +275,11 @@ impl SimWorld {
         // (plan `2026-12-02-morphs-larva-warpin-power` D-5, D-7).
         let mut released = entity
             .captured_supply_used
-            .checked_add(entity.morph.map_or(0, |morph| morph.supply_delta))
+            .checked_add(
+                entity
+                    .morph
+                    .map_or(Supply::ZERO, |morph| morph.supply_delta),
+            )
             .ok_or(ProductionInvariant::Arithmetic {
                 operation: "destroyed morph supply",
             })?;
@@ -385,7 +389,7 @@ fn start_front_job<'e>(
                 })?
                 .supply_cost
         }
-        ProductionItem::Research(_) => 0,
+        ProductionItem::Research(_) => Supply::ZERO,
         ProductionItem::Morph(product) => {
             super::morph::structure_morph_supply(catalog, id, source_type, product)?
         }
@@ -397,7 +401,7 @@ fn start_front_job<'e>(
             .ok_or(ProductionInvariant::Arithmetic {
                 operation: "start supply",
             })?;
-    if supply > 0 && used > resources.supply_max {
+    if !supply.is_zero() && used > resources.supply_max {
         return Ok(None);
     }
     resources.supply_used = used;
@@ -423,7 +427,7 @@ pub(super) fn validate_queue_states(entity: &crate::Entity) -> Result<(), Produc
                 reason: "a job that has not started has counted down",
             });
         }
-        if !job.in_production && job.reserved_supply != 0 {
+        if !job.in_production && !job.reserved_supply.is_zero() {
             return Err(ProductionInvariant::EntityState {
                 entity: entity.id,
                 reason: "a job that has not started holds supply",
@@ -466,7 +470,7 @@ pub(super) fn validate_job_source(
         }
         ProductionItem::Research(upgrade) => {
             let researched = upgrades.get_by_id(upgrade).is_some_and(|def| {
-                source.researches_upgrades.contains(&def.slug) && job.reserved_supply == 0
+                source.researches_upgrades.contains(&def.slug) && job.reserved_supply.is_zero()
             });
             if !researched {
                 return Err(ProductionInvariant::EntityState {
@@ -560,7 +564,7 @@ fn validate_unit_job(
     let held = if job.in_production {
         target.supply_cost
     } else {
-        0
+        Supply::ZERO
     };
     if held != job.reserved_supply || matches!(target.shape, ShapeKind::BuildingDome { .. }) {
         return Err(ProductionInvariant::EntityState {
