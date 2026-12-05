@@ -123,12 +123,21 @@ pub(crate) const HORIZON_CLEARANCE_MARGIN: u16 = 522;
 /// Maximum deflection (`~160°`) accepted by local polar-horizon steering: admits wide `90°–155°`
 /// wraps round multi-unit `HoldPosition` barriers and firing ranks while rejecting `~180°`
 /// pure-backward corridor dead-ends (`E2-T5`).
+/// An unengaged attack-mover blocked by allies takes it only when the hard shadows alone (walls,
+/// enemies, ground-holders, higher-priority allies) close every bearing within
+/// [`HORIZON_HALF_PLANE_TURN`] (closure attribution, plan `2026-11-28-unified-crowd-horizon`
+/// `D-H7s`).
 pub(crate) const HORIZON_MAX_TURN: u16 = 29_127;
-/// Maximum lateral deflection (`~60°`) for an unengaged `AttackMove` walker blocked only by a line
-/// of allies that stand firing: wide enough to step round the line's end, narrow enough that the
-/// walker never turns back along the line (a turn beyond `90°`) and so keeps its place behind it.
-/// Example: battle 31's marauders behind their own firing rank (`WP9`).
-pub(crate) const HORIZON_FIRING_LINE_MAX_TURN: u16 = 10_923;
+/// Turn limit (`16_906`, `~92.87°`) for an unengaged attack-mover (`AttackMove`, Scan Move) whose
+/// forward half-plane only allies close (plan `2026-11-28-unified-crowd-horizon` `D-H7s`): one
+/// body's shadow is at most [`HORIZON_BODY_MAX_HALF`] (`±90°`, a touching body) and the step
+/// keeps [`HORIZON_CLEARANCE_MARGIN`] from every shadow edge, so this sum is the smallest limit
+/// under which one ally, however close, leaves the tangent beside it free (an ally centred
+/// exactly on the bearing needs one binary-angle unit more, the free arc's exclusive edge), and
+/// the largest under which no step loses more than `sin 2.87° ≈ 5 %` of its length to the goal.
+/// Only a pocket of several allies can close the half-plane; the walker then waits behind them.
+/// Both addends are existing constants; nothing is fitted.
+pub(crate) const HORIZON_HALF_PLANE_TURN: u16 = HORIZON_BODY_MAX_HALF + HORIZON_CLEARANCE_MARGIN;
 /// Maximum span (`13 / 4 = 3.25` world units) of the bounding box of the targets nearby engaged
 /// allies fire at, below which they count as focusing one point or cluster rather than trading
 /// along a battle line: about two large bodies side by side (two ultralisk-class diameters with
