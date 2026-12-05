@@ -636,8 +636,12 @@
 // morph (`Entity::morph`, an option tag) is encoded after its spent charges, so every checkpoint changed. No behaviour
 // did: with the schema left at 75 and the morph unhashed, both fixtures reproduce as recorded for plan 2026-12-02-creep
 // WP-T. Proved on native debug and release and wasm32-wasip1 debug and release.
+// Re-recorded for plan 2026-12-02-morphs-larva-warpin-power WP7 (checksum schema 77 -> 78): each entity's larva state
+// and larva link (`Entity::larva`, `Entity::larva_of`, option tags) are encoded after its warp state, so every
+// checkpoint changed. No behaviour did: with the schema left at 77 and both unhashed, both fixtures reproduce as
+// recorded for WP6. Proved on native debug and release and wasm32-wasip1 debug and release.
 (
-    checksum_schema: 77,
+    checksum_schema: 78,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -663,25 +667,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0xdac3dd8c0bb02253,
-        0xa5e424b30ffb8d0e,
-        0x0c44b476a65f8946,
-        0x6e3aefcaccb10b10,
-        0x53effff5cf4e3393,
-        0xa4cfb51bbf70d047,
-        0x314231d87e31bfb2,
-        0x8a3b16d3be0e12e5,
-        0xaf06c3748ceada89,
-        0x68ae736584b6a53d,
-        0xa590353ec98807bd,
-        0xae9d8a3822303594,
-        0xaac5c3d592443405,
-        0xd05b2db713e00d78,
-        0x3557dd0e5c6bfa8e,
-        0xacc2311a4434b5e4,
-        0x6fae176852a2ec6e,
-        0x5c4c124bb771d8b5,
-        0x931c52d27e48240f,
-        0x1cd20f2c9694e47b,
+        0xa73ace779fb01ac4,
+        0x7598c8d7b51d00a3,
+        0x8f65a15a52082cfd,
+        0x16d7aa662deba92d,
+        0xed3ebc04edcc8f2d,
+        0x71434e8595ae0f72,
+        0xf46263da7d12efb3,
+        0x53ff74cad17298de,
+        0x948ee38fb6d93ca0,
+        0xb8325a2c3db1c7c1,
+        0x3b235df6c4c85b5a,
+        0x920b9fb207eaec42,
+        0x30566987c64ae718,
+        0xd39a2b9e41b1f075,
+        0x5ba5a4d8d153d12e,
+        0x55fd10723e3ee6aa,
+        0x41cc52810d9abc19,
+        0x9f0446a28daf6929,
+        0xd8c981353bdd59ae,
+        0x709c0eb9bef39a16,
     ],
 )

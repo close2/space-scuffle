@@ -99,7 +99,10 @@ fn solver_is_unaffected_by_wp23() {
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-const SOLVER_GAP_A_CHECKSUM: u64 = 356_052_941_108_808_640;
+/// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP7 (checksum schema 77 -> 78): the
+/// larva state is hashed; behaviour unchanged (the latent form at schema 77 reproduces the
+/// previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 7_637_676_746_413_935_607;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -107,7 +110,10 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 356_052_941_108_808_640;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-const SOLVER_GAP_B_CHECKSUM: u64 = 8_805_237_884_110_282_230;
+/// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP7 (checksum schema 77 -> 78): the
+/// larva state is hashed; behaviour unchanged (the latent form at schema 77 reproduces the
+/// previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 5_608_628_123_203_189_397;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -115,7 +121,10 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 8_805_237_884_110_282_230;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 14_012_966_987_785_962_769;
+/// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP7 (checksum schema 77 -> 78): the
+/// larva state is hashed; behaviour unchanged (the latent form at schema 77 reproduces the
+/// previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 5_869_618_864_834_814_402;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -123,7 +132,10 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 14_012_966_987_785_962_769;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-const SOLVER_CROSS_CHECKSUM: u64 = 1_705_965_988_796_133_948;
+/// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP7 (checksum schema 77 -> 78): the
+/// larva state is hashed; behaviour unchanged (the latent form at schema 77 reproduces the
+/// previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 7_018_339_194_743_872_001;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -133,4 +145,7 @@ const SOLVER_CROSS_CHECKSUM: u64 = 1_705_965_988_796_133_948;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 16_664_303_271_876_354_179;
+/// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP7 (checksum schema 77 -> 78): the
+/// larva state is hashed; behaviour unchanged (the latent form at schema 77 reproduces the
+/// previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 10_737_428_685_542_639_262;
