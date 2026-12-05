@@ -1316,3 +1316,109 @@ ends at tick 601 (the probe), inside `clash`.
 | `march` | 993 | 37 | 722 |
 | `assault` | 1,030 | 200 | 868 |
 
+### 10.19 Amendment 15 (`WP30`–`WP33`; B-292; `D-H7s` reverted under S-H30, F31 kept; plan §19, §19.12)
+
+Implementation agent, 2026-12-05. Development seeds only: the 24-seed matrix (`--seeds 20` plus the four of record),
+clashes 1–4 and 7, the showcase skirmish (its own seed), harness development 1–1,000 (13 families and the mirror), and
+traces on those seeds. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+Amendment 6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds). XD 7,000,001–7,010,000 was not played: S-H30
+fired on §19.9 item 3 first. §19.1–§19.3's traces and §19.6's probe are the planning agent's (information,
+`~/scratch/hz-a15/logs/PREREG.md`, `out/`, `tr/`, `tr2/`).
+
+- **Trees and commits.** Branch `hz-a15` from `31477122` (crates = `main` `db0403fe`). `bbfbeae3` F31 (`WP31`, kept);
+  `a4295b7d` `D-H7s` (`WP32`); `54f511b4` reverts it (S-H30). The branch's crates equal the base's but for battle 31's
+  two orders in `matchup_matrix.ron`.
+- **Arms** (release tools; scratch trees `~/scratch/hz-a15-base` at the base, `~/scratch/hz-a15-bld` with `D-H7s`).
+  M(F) = the base on the shipped fixture; M = the base on F31; M+S = `a4295b7d` on F31; S and CS = the M and M+S tools
+  with `contact.pipeline: Solver`. Catalog: copies of the base's `assets/` (`assets/H`, `assets/S`).
+- **Scratch:** `~/scratch/hz-a15/`: `scripts/` (`build2.sh`, `measure2.sh`, `stall_probe.rs` (the stall classifier,
+  a scratch example), `stallsum.py`, `c0.sh`; and the planning agent's `endstate.py`, `idlenear.py`, `unitsum.py`),
+  `o2/<arm>/` (matrix, `stall.txt`, clashes, `cstall.txt`, harness, showcase `probe.txt`), `tr3/` (traces),
+  `logs/` (`red-M.log`, `red-60.log`, `wp31-tests.log`, `wp33-pins.log`); `~/scratch/hz-detour/scripts/` (`detour.py`,
+  `analyze.py`, `mcmp.py`, `rows.py`, `detour_probe.rs`).
+
+**The stall classifier** (§19.9; `stall_probe.rs` plays every run and judges it each tick). End of a run with both
+sides alive: **clock** when a weapon was released (a cooldown rose) in the last 25 ticks; **set-up** when every
+survivor stands idle (order queue empty or `Idle`, no live target; its distance to its last order point is reported)
+and no opposing pair came within either side's scan range (edge to edge) after the last death; otherwise **stall**.
+Flags, independent of the end: **T**, an armed mobile unit that is not on a plain `Move`, `HoldPosition`, a cast or a
+`Follow` of kind `Move`, targetless for 25 contiguous ticks within its own scan (the archetype's, or its weapon's range
+when greater, edge to edge) of an enemy it sees (cell `Visible` or attack-revealed) and may strike (a weapon against its
+mover type and attributes, outside any minimum range, available for combat); **R**, an armed mobile unit not holding
+whose target lies beyond its weapon's reach for 100 ticks while it stays within 0.1 of where the window began. The
+battles that end on their clock by design (21, 22a, 35, 37a, 37b, 38b, 39b, 42) are listed apart.
+
+**`WP30`, baselines and S-H29.**
+
+| Check | Result |
+|---|---|
+| Tests on M (`logs/red-M.log`) | 1 and 3 red; 2 does not compile (`attack_walk_mode` is new; red by construction, as in §18.10); 4, 5, 7 and §18.5's 7 and 8 green |
+| Tests under the 60° limit (`ec22252e`'s mechanics on the base; `logs/red-60.log`) | 3 red (zero step), every other green |
+| §19.2's waits on that build (battle 41 seed 4, `tr3/P60/`) | rear #1, #3, #5 idle 139, 152, 151 ticks; #2 killed (tick 173); end 189, 5 left (M: all six, end 129) |
+| S-H29 | not fired |
+| M(F) matrix and classifier | misses 4 (16b ×2, 40 ×2); both-alive end outside the clock battles: 33 s1 (clock: last release 498, last death 472); R flags on battle 31 s17, s19, s22 (#22; #6, #19, #25; #22: a target out of reach, unmoved 106–114 ticks in ticks 52–166) |
+| M (F31) matrix and classifier | misses 4 (the same); 33 s1 (clock) only; **no flagged run**; 24 moved runs, all battle 31 |
+| Clashes, M | every run a clock end, no flag |
+| Showcase, M (`detour.py`) | as §10.18: lane fight 296–601, no run, over the bar #4 1.00, #11 1.19, #23 1.00; P0 wins (#4, #5, #7, #8, #11) |
+
+Battle 31 on F31 (24 seeds): Horizon 13 blue / 11 red wins, ends 411–793; `Solver` 21 / 3, ends 618–921; no
+both-alive end on either.
+
+**`WP32`, arm M+S against M** (F31; `scripts/mcmp.py`, `stallsum.py`, `detour.py`).
+
+| §19.9 item | M | M+S | Verdict |
+|---|---|---|---|
+| 1 showcase: `analyze.py` runs; units over their diameter | none; #4 1.00, #11 1.19, #23 1.00 | none; none (largest #26 0.53) | met |
+| 1 lane fight end, winner | 601, P0 (5 left) | 761, **P1** (#23 left) | reported |
+| 3 matrix: flagged runs | none | **battle 41 s4, s7, s16, s20: R #4 112, 106, 109, 101 ticks** | **fails (S-H30)** |
+| 3 stall ends where M resolves | — | none (both-alive ends outside the clock battles: 33 s1, clock) | met |
+| 3 expectation misses | 4 | 6 (+39b s20: red 1 tank left against 2–3; +40 s18: red 1 against 2–3) | the two added have no flag; restatement moot after the revert |
+| 3 battle 41 | all six on all 24 seeds (ends 100–129) | all six on all 24 seeds (ends 103–149) | met |
+| 3 clashes | clock ends, no flag | clock ends, no flag; `pulse_bot` moved, `razor_mantis` byte-identical | met |
+| 4 battle 31 | 0 time-outs | 0 time-outs; seed 2 (`tr3/b31s2-MSi.err`): 2,683 `LineCap` steps, none beyond 92.87° (largest 92.80°) | met |
+| 2 harness, development 1–1,000 (`o2/rows-MS.txt`) | — | 12 families byte-identical; `enemy-press` moves 45 scenes, every row inside M's interval (give-ups 3,105 → 3,090, deadlocked 32,842 → 32,828, M1 3,956 → 4,004 [2,951, 5,137]), `fo_move_max` equal; `mirror` winners 30/37/933 → 32/35/933 | not worse; permutation and XD not run (stopped at the revert) |
+| `Solver` (S-H7) | S: 30 misses (2 of record) | CS = S: matrix and both clash files byte-identical | met |
+
+Traces:
+- *Battle 41 seed 4, M against M+S* (`tr3/M/`, `tr3/MS/`, `tr3/{M,MS}-b41/`). Front Hydralisk analogue #4 takes the
+  Void Ray analogue as its target at tick 36 and stands from tick 40 at (43.35, 45.27), 6.81–6.84 from it against a
+  reach of 6.625, between its engaged partners #2 (43.45, 44.03) and #6 (43.90, 46.38), 2.39 apart where its diameter
+  needs 2.5; it may not push them (owner rule 2026-11-29). It stands so until the fight ends on both arms: M 89 ticks
+  (the longest stationary out-of-reach run over the 24 seeds: 90–93 on seeds 4, 7, 16, 20, 76 on seed 8), M+S 101–112
+  (86 on seed 8). Under M the rear #5 and #3 walk round the line's north end and engage (ticks 60 and 100) and the fight
+  ends at 129; under M+S #1 and #5 stand or shuffle behind the line (idle at ticks 80–100), #3 engages at tick 100,
+  #1 walks round the south end and engages at 140, and #5 never reaches its reach, so the fight ends at 149.
+  `D-H7s` does not steer #4 (a pursuer); it lengthens the fight. Registered as B-296.
+- *Battle 31, M+S*: the winner moves on seeds 3, 8, 12, 16 (red → blue) and 15, 17, 18 (blue → red); every run is
+  decisive and unflagged; summed survivors elsewhere: 26 blue 752 → 712, 34 442 → 443, 39a 182 → 193, 28, 30, 41
+  unchanged.
+- *Battle 35* (ends on its clock by design): verdicts move between set-up and stall (s2, s12, s14, s18, s20 set-up →
+  stall, s22 stall → set-up) as the fleeing colossi's last position changes; M resolves none of them.
+
+**Showcase, M+S** (`o2/MS/probe.txt`): first targets of P0's rear units #8 452, #10 453, #5 414 (M 371, 314, 377);
+targetless ticks within centre distance 6.5 of an enemy (scan reaches 6.25): #10 102, #8 74, #5 54 (M 11, 24, 3).
+§18.1's rows, ticks 340–450 (walked / net): #7 0.42/0.42 (M 1.12/1.07), #8 0.60/0.47 (3.63/3.24), #11 0.63/0.46
+(6.39/4.24), #4 5.04/3.95 (6.54/5.66). B-293: #23 steps away 0.42 (M 1.00).
+
+**Verdict.** S-H30: M+S shows a stall in four matrix runs; `D-H7s` reverted (`54f511b4`), no constant added or tuned,
+B-292 open. F31 kept (§19.10). C-0 was begun on M+S (rows 1–5) and stopped at the revert; the bench was not re-run.
+
+**`WP33`.** Goldens: `golden_replay_tests` pass on the branch (release); nothing re-recorded. Pins: the tests that read
+the matrix (`horizon_battle_checks_tests` with `WP9`'s guard, `sc2_who_wins_matchup_matrix_tests`,
+`horizon_guard_tests`, `contact_solver_tests`, `footprint_flag_tests`) and `sim_fixtures` pass on F31
+(`logs/wp31-tests.log`, `logs/wp33-pins.log`); nothing restated but battle 31's comment.
+
+**Storyboard.** `showcase take --take battle` on radv (`with-gpu-lock`, `xvfb-run`, `WGPU_BACKEND=vulkan`,
+`VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`) at the branch head (crates = `main`'s; `D-H7s` reverted): complete,
+1,230 frames in 162.5 s (`~/scratch/hz-a15/showcase/battle.mkv`, `battle.manifest.ron`; contact sheet
+`sheet_battle.png`, frames 300, 600, 800, 990, 1,010, 1,030, 1,120, 1,225). The scene ticks equal §10.18's, the lane
+fight is the viewer's (tick 601, inside `clash`) and each scene shows what its caption says, so no re-time. Under the
+reverted M+S the probe's lane fight would have flipped to P1 at tick 761, which would have needed the re-time and the
+owner's view (S-H31); with the revert that does not arise.
+
+| Scene | First frame | Frames | Start tick |
+|---|---:|---:|---:|
+| `advance` | 525 | 48 | 251 |
+| `clash` | 573 | 420 | 299 |
+| `march` | 993 | 37 | 722 |
+| `assault` | 1,030 | 200 | 868 |

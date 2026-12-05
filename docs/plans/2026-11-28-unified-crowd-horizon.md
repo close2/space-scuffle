@@ -4060,3 +4060,56 @@ battle set-up, as (b) supposed, and F31 is the data fix (b) asked for; but (b) c
 recruits it creates walk the pursuit's detour (§19.7). Shipping `D-H7s` alone trades walking away for waiting, and on
 the probe the showcase's close lane fight flips to P1; whether that is acceptable for the video, or whether the owner
 prefers to hold B-292 until the call for help and B-294 land together, is a decision for the owner (S-H31).
+
+### 19.12 As built (Amendment 15)
+
+Implementation agent, 2026-12-05; evidence §10.19. Development seeds only (the 24 matrix seeds, clashes 1–4 and 7, the
+showcase's own seed, harness development 1–1,000); no held-out set played, traced, replayed or read. XD was not played:
+S-H30 fired on §19.9 item 3 first.
+
+- **`WP30`.** S-H29 not fired. Tests 1–7 written: on M, test 1 and test 3 are red and test 2 does not compile (by
+  construction, as in §18.10); tests 4–7 and §18.5's tests 7 and 8 are green. Under the 60° limit (`ec22252e`'s
+  mechanics on the base) test 3 is red (zero step) and every other test green. §19.2's waits reproduce on that build
+  (battle 41 seed 4: rear analogues #1, #3, #5 idle 139–152 ticks, #2 killed, end tick 189). The stall classifier is
+  one scratch example, `stall_probe.rs`, with `stallsum.py`. Baselines M(F) and M recorded: M has no flagged run and
+  one both-alive end outside the battles that end on their clock by design (33 seed 1, a clock end); M(F) flags battle
+  31 seeds 17, 19 and 22 (units with a target out of reach standing 106–114 ticks), gone on F31.
+- **`WP31` (F31), `bbfbeae3`, kept.** Battle 31's orders `AttackMove(33, 46)`; on M the marauders win 13 and the
+  stalkers 11 (`Solver` 21 / 3), every run decisive, ends 411–793; `WP9`'s guard green.
+- **`WP32` (`D-H7s`), built `a4295b7d`, reverted `54f511b4` (S-H30).** As written, with `ec22252e`'s mechanics and
+  `HORIZON_HALF_PLANE_TURN`; `HORIZON_FIRING_LINE_MAX_TURN` removed. Arm M+S met §19.9 item 1 (no run, no unit over
+  its diameter; the lane fight ends at tick 761 and flips to P1, one survivor, #23), item 4 (battle 31: 0 time-outs;
+  seed 2 instrumented: no `LineCap` step beyond 92.87°) and battle 41's bar (all six survive on all 24 seeds). It
+  failed item 3: the registered classifier flags battle 41 on seeds 4, 7, 16 and 20, where front analogue #4, boxed
+  between its engaged partners #2 and #6, stands 0.19 beyond its reach of the Void Ray analogue for 101–112 ticks. #4
+  is a pursuer, outside `D-H7s`; on M it stands the same way for 90–93 ticks, below the bar, because the fight ends
+  sooner; under `D-H7s` the rear analogues wait behind the line and the fight lasts 10–20 ticks longer. The rule binds
+  the classifier's verdict, not the attribution, so S-H30 fires: `D-H7s` is reverted with its tests, no limit is tuned
+  or widened, and B-292 stays open. #4's standing is registered as **B-296**. Other figures, for the record:
+  expectation misses 6 against M's 4 (39b seed 20 and 40 seed 18, one tank fewer, no flag); battle 31's winner moves
+  on 7 seeds, every run decisive and unflagged; `pulse_bot` clashes move, `razor_mantis` byte-identical, no flag.
+  Harness development 1–1,000: 12 families byte-identical, `enemy-press` moves 45 scenes inside M's intervals,
+  `mirror` winners 30/37/933 → 32/35/933; not worse. The M+S tools under `Solver` reproduce S's matrix and both clash
+  files byte for byte (CS = S).
+- **`WP33`.** Goldens unchanged (`golden_replay_tests` pass on the branch); the matrix-reading tests
+  (`horizon_battle_checks_tests`, `sc2_who_wins_matchup_matrix_tests`, `horizon_guard_tests`, `contact_solver_tests`,
+  `footprint_flag_tests`, `sim_fixtures`) pass on F31; nothing re-recorded. `showcase take --take battle` completed on
+  radv at the branch head (1,230 frames); the scene ticks equal §10.18's and the lane fight is the viewer's, so no
+  re-time (contact sheet in §10.19). `DESIGN.md`: B-292 open with Amendment 15's figures, B-13 restated (who answers:
+  the scanning set built twice and deferred, its time-outs set-up artefacts), **B-294** (the pursuit's slot detour and
+  out-of-reach target switching, §19.7), **B-295** (`end_attack` leaves `current_target` naming the ended target,
+  §19.1) and **B-296** registered.
+- **Recorded deviations from the plan's text.** Test 1's scene adds a fourth ally 0.8 beside the walker on the open
+  side: with §18.5's three-ally line alone the uncapped step turns about 86°, inside the half-plane, so the test would
+  not be red on M. Test 3 uses battle 41's #1 and #2 at their seed-4 positions; the partner stands 16° off the
+  walker's bearing. A single touching ally centred exactly on the bearing needs 16,907, one binary-angle unit beyond
+  `HORIZON_HALF_PLANE_TURN` (the free arc starts one unit past the shadow's edge), so §19.4's "any one ally, however
+  close" holds for every offset but zero; the reverted constant's doc said so, and nothing was changed for it. The
+  classifier reads "stands idle at its own order's end point" as "its order queue is empty or `Idle` and it has no
+  live target", with the distance to its last order point reported. C-0 was begun on M+S and stopped at the revert
+  (rows 1–5, information only); the bench was not re-run (the branch's crates are `main`'s).
+- **For the orchestrator (S-H30: "a variant needs a new traced mechanism in an orchestrator amendment").** `D-H7s`
+  cures the showcase's walking away and battle 41's idle rear analogues, but its waiting lengthens close fights: in
+  battle 41 that exposes B-296 past the classifier's 100 ticks, and the showcase's lane fight flips. B-296 (a boxed
+  front pursuer standing just out of reach) is a pursuit defect of the family of B-294; a successor rule would need it
+  fixed, or an orchestrator ruling on whether a pre-existing stall that `D-H7s` only lengthens counts against it.
