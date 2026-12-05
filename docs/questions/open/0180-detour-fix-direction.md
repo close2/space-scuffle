@@ -122,3 +122,129 @@ D-H7s′ and call for help after it. Default meanwhile: (a), unchanged.
 
 ## Answer
 
+(a) Fix it now — agreed: plan and fix B-294 (chasing-unit slot selection when front spots are full), then bring back D-H7s′ and call-for-help together.
+
+**Research note on boxed units in StarCraft II (checked 2026-12-05):**
+- In SC2, units blocked behind a friendly firing line **do not turn ~160° backwards** to walk behind their own army. Instead, they slide along the tangent / wait in place ("jitter" or stay boxed when physically hemmed in by collision radii) if no forward/sideways gap is open.
+- However, when an **attacking/chasing unit** has a target out of range and a clear flanking path exists around the edge of a narrow firing line (so it is *not* completely boxed in on all sides), SC2 pathfinding **does** route it around the flank to form a natural arc/concave (matching what happened to Battle 41's hydras once B-296 was fixed).
+- So the owner's intuition holds for the backward detour (boxed/rear units should never walk backwards away from the fight, which D-H7s′ addresses), while flanking around a narrow line toward an out-of-range target is expected when a reasonable forward/flank slot exists (B-294 bounds where those chasing slots are chosen so units don't detour far west/away).
+
+**Additional owner note (wall bumping / corner push resistance, 2026-12-05):** Units still bump into walls in the demo video. Consider giving units a soft directional constraint / block ("do not push toward that side") when they know they are pathing around a corner and being pushed laterally would drive them against the wall.
+
+## After the answer (orchestrator, 2026-12-05; corrected the same day)
+
+Our reading of your answer and research note, which we now follow:
+
+- **B-294 is fixed where you said: in where a chasing unit aims** when the spots in front of its own firing line are
+  taken. Today it is sent to the nearest free spot however far round its line that spot is. With a reasonable forward
+  or flank spot, it still goes round the flank, as battle 41's front hydra now does. It is never sent to a spot that
+  takes it backwards behind its own army; with none left, it waits.
+- **Then `D-H7s′` and the call for help come back**, in one package, each measured on its own.
+- **Q0164 (a) stays.** Firing friends are not pressed forward, and a boxed unit does not back out.
+- **Our stall check is not changed.**
+- **Wall bumping** is registered as its own bug (B-300) and planned separately, as a soft "don't push me towards that
+  wall" side for units rounding a corner.
+- **If the demo's lane fight flips** to the enemy, we tell you here before re-timing the video.
+
+Correction: our first reading also built the step rule "a chasing unit never steps away from its enemy" and changed
+the stall check so that boxed waits did not count. Re-checking the trial showed that this undoes battle 41's walk round
+the flank, which your note calls correct, and loses battle 39a on two seeds, so it was dropped. The updates below were
+written before your answer reached us, except the last one.
+
+If that reading is wrong, say so here. This question stays open until B-294's fix and the returns are settled.
+
+### Update (2026-12-05): why chasing units walk away (B-294), and a decision we need
+
+We traced the chasing units' detour (plan §21, Amendment 17). Three things combine:
+
+- **Who to chase.** A unit chasing an enemy it cannot reach yet switches every tick to whichever enemy is closest. In
+  StarCraft II it keeps the enemy it picked until that enemy dies, disappears, or something comes into its range (the
+  5.0.14 weapons do not re-scan continuously). The fix (`D-H7w`) does not depend on you.
+- **Where to stand.** When the spot in front of it is taken by its own firing line, the unit is sent to the nearest
+  free spot, even if that is round the far end of its own line.
+- **How it steps.** Its steering only looks at that spot, not at the enemy, so it may turn up to about 160° and walk
+  backwards behind its line. P0 #10 in the demo does exactly this.
+
+The obvious rule is "a chasing unit never steps away from its enemy" (`D-H7u`). In a trial it cured the demo: with it
+and the attack-move rule, no unit in the demo walked away, with or without call for help. But it broke 35 to 43 test
+battles. A rear unit boxed in by two firing friends has no way forward. Under the rule it waits; on the test battles
+it stood out of range for 100 to 206 ticks, which our stall check counts as a failure. Letting a boxed unit back out
+fixes the test battles but brings the walking away back into the demo. No steering rule can do both while firing
+friends never move aside, which is your Q0164 answer (a) for queued units.
+
+Your 2026-11-29 rule allows a unit to push a firing friend forward, as long as the friend stays within its own range.
+That removes the box, the way StarCraft II's back rank pushes the front. We would use it only for a unit that is
+chasing out of range and has no other way to go. Your Q0164 queues stay as they are.
+
+#### Options
+
+- **(a) Default until answered.** Keep Q0164 (a). Build only the "keep the chosen enemy" fix. Hold the step rule, the
+  attack-move rule and call for help. The demo stays as it is.
+- **(b) Recommended.** Allow a boxed unit that is chasing out of range to press its firing friends forward, within
+  their range. Then we build the step rule with that, the attack-move rule, and call for help, in that order. Each
+  ships only if it passes every bar.
+- **(c)** Count a step backwards out of a box with no way forward as not walking away, for chasing units only. The
+  trial shows no stalled test battle, but in the demo one unit (#10) still backs about 1.5–1.7 units.
+
+**In every trial with the attack-move rule, the demo's close lane fight went to the enemy** (2 to 5 left). That result
+comes to you, not to us. B-293 (the corner rocking) and B-295 (a stale target name) are not part of this plan.
+
+### Update (2026-12-05, later): the "keep the chosen enemy" fix was tried and taken out
+
+Under the default (a) we built only `D-H7w`: a unit chasing an enemy it cannot reach yet keeps that enemy instead of
+switching to whichever is closest each tick (plan §21.12, evidence §10.21).
+
+- **It failed the test battles' bar, so it was taken out again.** No test battle stalled, but three more battles
+  missed their expected result (7 instead of 4). In one, a hundred zergling analogues lost to six colossi on one seed
+  (on average 20 lings survive instead of 31): the lings kept running round to the colossus they first picked instead
+  of hitting the nearest one. The plan forbids trying variants of it, so the chase switching stays as it is (B-294).
+- **The demo is unchanged** (the code is back to what is on `main`): your side wins the lane fight with 3 left, and the
+  video needs nothing new. With the fix the lane fight went to the enemy (1 left), which no longer applies.
+- **Nothing else was started.** The step rule with the press (option (b)) or the back-out (option (c)) is independent
+  of this fix and can still be built after your answer.
+
+Default meanwhile: (a), unchanged.
+
+### Update (2026-12-05, after your answer): where chasing units aim, first trial
+
+We planned your answer (plan §22, Amendment 18) and tried the natural rule in a trial first: a chasing unit with its
+own firing friends between it and its enemy may only aim at a free spot it can reach without crossing them; with none,
+it waits. It failed:
+
+- **Battle 41's hydra stopped walking round its line.** At that line's spacing the friend beside it counts as "in
+  front", so the hydra waited 77–140 ticks.
+- **Battle 39a was lost on 16 of 24 seeds.** Its rear roaches have to walk round their front rank to reach the tanks.
+- **The demo's chasing units still walked away**, with or without the attack-move rule and the call for help.
+
+The trace explains it. Battle 41's walk, which you called correct, is the same walk as the demo's: a step back round a
+friend, along the end of the line, then in. Battle 41's hydra even moves further away from its enemy (1.3–1.5) than the
+demo's chasing unit does in any one chase (0.5–1.0). The demo's figure is the sum of several short chases and of the
+attack-move walks.
+
+Nothing changes on `main`. Next we trace a narrower cause: chasing units racing for the same free spot, so that the spot
+keeps moving away from them. The attack-move rule and the call for help still come back after B-294's fix. Default
+meanwhile: this plan.
+
+### Update (2026-12-05): a decision we need on the demo check
+
+The fix for where chasing units aim was tried and failed (plan §22.5). The trace (§22.4) found why. Battle 41's
+hydra walking round the end of its line, which you called correct, and the demo's pulse bot #10 chasing round its
+line make the same walk: a step back round a friend, along the end of the line, then in. Battle 41's hydra ends up 1.3
+to 1.5 further from its enemy in one chase. #10 ends up 0.5 to 1.0 further in one chase, and 2.06 over the whole fight
+under `D-H7s′`. Our demo check counts any walk away of more than one body width (0.75 for a pulse bot) as "walking
+away". So it fails the walk you endorsed, and no rule can tell the two walks apart without a number fitted between
+them.
+
+**Question:** in the demo check, should a chasing unit's walk round the end of its own line count as walking away?
+Or should only units with no target that walk away count, as in your first report (B-292)?
+
+- **(a) Default until answered.** Keep the check as it is. We trace and try units reserving the free spot they aim
+  at, so they stop racing for the same one (the next work package). That can shorten such walks, but cannot forbid
+  them.
+- **(b)** Count only units with no target that walk away. Then `D-H7s′` returns, and after it the call for help.
+  Each must still pass every other check.
+- **(c)** Another check that you name.
+
+One more decision is yours either way. The demo's close lane fight went to the enemy (2 to 5 of its units left) in
+every trial of `D-H7s′` except one: with the slot fix that failed, it stayed yours. Under our rule we re-time the video
+only after you agree to that.

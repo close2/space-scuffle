@@ -38,17 +38,17 @@ Recommendation: (a) for now; (b) is the faithful choice and could follow as its 
 
 ## Answer
 
+(a) Keep whole supply for now — agreed, planning (b) (half-unit supply across the ledger, 2 Zerglings at 25m / 0.5 supply each + 25/25 Baneling morph) as its own follow-up plan once larva exist (WP7), so the checksum schema bump and golden re-record happen once alongside larva.
 
-## Resolution (draft, for the orchestrator)
+## Resolution
 
-- **Now (a):** morphs plan WP7 (branch `morphs-wp7`) built the default: one Zergling analogue per egg at 50 minerals
-  and 1 supply; the Baneling analogue trained whole at its nest.
-- **(b) planned:** [`2026-12-05-half-unit-supply`](../plans/2026-12-05-half-unit-supply.md) (branch
-  `half-supply-plan`, from `morphs-wp7` `11a46576`). Supply becomes an exact count of half units
-  (`sim_types::Supply`; authored `0.5`, shown "12.5 / 200"); an egg makes two Zergling analogues at 25 minerals and
-  0.5 supply each (`MorphSpec::count`, 5.0.14 `LarvaTrain` Train2); the Baneling analogue becomes a 25/25, 0-supply
-  morph of one Zergling analogue through a cocoon (5.0.14 `MorphToBaneling`, 20 Normal s), superseding Q0135 (a) for
-  the Baneling. Built on the morphs line and merged with WP7, so `main` sees one schema step (77 → 78, larva and
-  half supply together) and one re-record of the goldens and pins. WP1 type and ledger (latent, four-build proof),
-  WP2 the pair, WP3 the Baneling, WP4 records (B-86 fixed).
-- To complete when WP4 lands: the commits, then move this file to `closed/`.
+- **First (a):** morphs plan WP7 (branch `morphs-wp7`) built one Zergling analogue per egg at 50 minerals and 1
+  supply, the Baneling analogue trained whole at its nest.
+- **Then (b), as the answer asks:** plan [`2026-12-05-half-unit-supply`](../../plans/2026-12-05-half-unit-supply.md),
+  branch `half-supply` (on `morphs-wp7`, merging to `main` with WP7 under one schema step, 77 → 78). WP1 (`58bfea55`
+  proof at schema 77, `1816a134` re-record): supply is an exact count of half units (`sim_types::Supply`; authored
+  `0.5`, shown "12.5 / 200"). WP2 (`6ad8b375`): an egg makes two Zergling analogues at 25 minerals and 0.5 supply
+  each (`MorphSpec::count`, 5.0.14 `LarvaTrain` Train2); the egg still costs 50 and 1. WP3 (`f016a50c`): the
+  Baneling analogue is a 25/25, 0-supply morph of one Zergling analogue through `baneling_cocoon` (5.0.14
+  `MorphToBaneling`, 20 Normal s), superseding Q0135 (a) for the Baneling. B-86 is fixed in `DESIGN.md`.
+- The orchestrator moves this file to `closed/` when the branch merges.

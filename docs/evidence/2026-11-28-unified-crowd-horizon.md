@@ -1540,3 +1540,127 @@ probe), inside `clash` (ticks 299–719); every scene shows what its caption say
 | `assault` | 1,052 | 200 | 956 |
 
 `march` ends on the event of combat at the enemy base, now at tick 956 (868 before), so it runs 59 frames (37).
+
+### 10.21 Amendment 17 (`WP38`, `WP39`, `WP44` under Q0180 (a); `D-H7w` reverted under S-H38; plan §21, §21.12)
+
+Implementation agent, 2026-12-05. Development seeds only: the 24-seed matrix on F31 (`--seeds 20` plus the four of
+record), clashes 1–4 and 7, the showcase skirmish (its own seed), harness development 1–1,000 (13 families and the
+mirror), and traces on those seeds. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2,
+HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played. §21.1's
+traces and §21.4's probe are the planning agent's (information, `~/scratch/hz-a17/logs/PREREG.md`, `tr/`, `o/`).
+
+- **Trees and commits.** Branch `hz-a17` (renamed from `hz-a17-plan`, head `6c0115b2`, on `hz-a16` `37ce9760`);
+  `17311948` merges `origin/main` `6081c7e1` (`hz-a16` merged; no crate change). K = `17311948`. `7f485f2b`
+  `MovementMemory::chase_in_reach` latent; `b0e4784c` hashed, schema 77 → 78 with the schema-bytes re-record;
+  `91e36d89` `D-H7w` with its tests; `3e233813` reverts the three (S-H38).
+- **Arms** (release tools of the worktree, `~/scratch/hz-a17/scripts/build17i.sh`, adapted from `build16.sh`): K;
+  KW = `91e36d89`; Ki and TSi = K with `~/scratch/hz-a16/dbg.patch`, and K with `dbgS.patch` (`D-H7s′` + the print).
+  Catalog `~/scratch/hz-a17/assets/H` (the tree's, schema 77; `assets/S` the same with `contact.pipeline: Solver`);
+  fixture `~/scratch/hz-a16/F31.ron` (identical to the tree's `matchup_matrix.ron`).
+- **Scratch:** `~/scratch/hz-a17/`: `scripts/` (`build17i.sh`, `measure17i.sh`, `proof.sh`, `rerecord.py`,
+  `apply_dh7w.py`; `switches.py`, `awaysplit.py`, `lanewin.py`, `stallsum.py` reused), `bin2/`, `o3/<arm>/` (matrix,
+  `stall.txt`, clashes, `cstall.txt`, harness, showcase `probe.txt`, `detour.md`, `switches.txt`), `tr3/{K,TS}/`
+  (`probe.txt`, `dbg.txt`), `proof/latent/` (status and logs), `W-built.patch` (the three commits' diff, for a later
+  amendment), `logs/` (`measure-K.log`, `measure-KW.log`, `red-K.log`, `schema78-*.log`, `build-*.log`).
+
+**`WP38`: baselines and S-H37.** K's matrix, `stall.txt`, clash files, `cstall.txt` and showcase probe are
+byte-identical to §10.20's M+T (`~/scratch/hz-a16/o3/T`; the matrix's markdown differs only in the catalog path) and
+K's harness (development 1–1,000, 13 families and the mirror) is byte-identical to M+T's; K's `--permute 7` and XD runs
+were stopped and M+T's stand as K's. The Ki probe and trace (`HZDBG=10,23`) are byte-identical to the planning agent's
+`tr/T`, and TSi's (`HZDBG=10,23`) to `tr/TS`:
+
+| §21.1 trace | Reproduced on K |
+|---|---|
+| T #10 → #26, ticks 376–398 | goal the line's west endpoint receding (21.397, 32.315) → (20.291, 32.824); chosen steps 140.8°–178.7° and −140.5° to −178.7° while #26 bears ~84° (`touchfront` from t378) |
+| TS #10 → #18, tick 370 | at (25.338, 31.276) aimed at (22.494, 33.270), 3.47 away behind its line; `walls=1` |
+| Live out-of-reach switches, lane fight 296–681 | 6: #20 t329, #8 t373, #10 t399 (#26 → #25, 6.59 → 6.18), #23 t570 and t571, #10 t573 |
+
+Test 1 is red on K (`logs/red-K.log`: the chooser takes the closer equal enemy, `EntityId(3)`, on the first tick it
+appears); tests 2, 3 and 5 green. Tests 6–15 are pending with `WP40`–`WP41` (not written). S-H37 not fired.
+
+**`WP39`: `D-H7w`.** Latent proof (`scripts/proof.sh latent 7f485f2b`, a `git archive` copy, fresh target directory):
+`golden_replay` and `golden_replay_orders` reproduce `main`'s lists, and `DEFAULT_SANDBOX_CHECKSUM` its value, on
+native debug and release and `wasm32-wasip1` release and debug (`proof/latent/status`). The 13 pinned checksums were
+re-recorded at `b0e4784c` from the hashed tree; their latent form was not run separately (the revert makes them
+`main`'s again). K+W against K (§21.8 bar (i); the other bars not run once (i) failed):
+
+| Measure | K | K+W |
+|---|---|---|
+| Matrix flags | 0 | 0 |
+| Verdicts decisive / stall / set-up / clock | 1,275 / 144 / 19 / 26 | 1,273 / 144 / 19 / 28 |
+| New clock ends | — | 33 s13 (1/1), s14 (3/1), seed of record (2/1); K decisive |
+| Expectation misses | 4: 16b s5, s8; 40 s7, s13 | 7: those 4, 26 s8, 32 s13, 40 seed of record |
+| 26 s8 | 30 lings / 0 | 0 / 1 colossus (claim's winner flipped) |
+| 32 s13 | 10 marines / 0 | 16 / 0 |
+| 40 seed of record | 0 / 2 tanks | 0 / 1 |
+| 26, all 24 seeds | lings mean 31.3 left, end tick mean 297 | 19.7, 362 |
+| Moved battles | — | 21 of 61 |
+| Clashes 1–4, 7 (`cstall.txt`) | 10 clock ends, no flag | 10 clock ends, no flag, survivor counts moved |
+| Harness `gap` (development) | — | byte-identical to K (then stopped) |
+| Showcase lane fight | 296–681, P0 3 left | 296–741, P1 1 left |
+| Showcase over the bar (§18.6 item 1) | #4 1.23, #6 2.77 (run t367–384), #10 2.00, #23 1.01 | #4 1.14, #6 3.01 (run t367–384), #10 1.91 |
+| Live out-of-reach switches (lane fight) | 6 | 2 (#8 t373, #10 t399: the held target left scan range, item 3) |
+
+S-H38: the misses of 26 s8 and 32 s13 are not restatable under §19.9 item 3's terms, so K+W fails bar (i); `3e233813`
+reverts the rule and its state. The showcase figures under K+W agree with the planning agent's TW (lane fight 296–741,
+P1 1 left; over the bar #4, #6, #10; 2 switches).
+
+**`WP44`.** The tree's crates equal `main`'s (`git diff 6081c7e1 3e233813 -- crates` is empty), so no golden, pin or
+schema re-record remains and the storyboard is `main`'s: no take was made; §10.20's take and contact sheet
+(`~/scratch/hz-a16/showcase/sheet_battle.png`) stand. B-293 unchanged (K's showcase is `main`'s: #23's over-the-bar
+steps are pursuits, §21.11). B-295's figure (§21.11): on K, P0 #10 attack-moves in ticks 340–375 naming #17, alive on
+the plateau and lost to fog, 0.36 of its 2.00 away.
+
+### 10.22 Amendment 18 (`WP45`, `WP46`; planning agent's trials; plan §22, §22.12)
+
+Planning agent, 2026-12-05. Development seeds only: the showcase skirmish (its own seed), the 24-seed matrix on F31
+(`--seeds 20` plus the four of record), clashes 1–4 and 7, and traces on those seeds. **No held-out set was played,
+traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's
+showcase and crowd seeds); XD was not played; no harness family was run. No crate change was committed: every rule
+below is a scratch prototype, measured once.
+
+- **Scratch:** `~/scratch/hz-a18/`: `logs/PREREG.md` (three pre-registrations, each written before its arms were
+  built or classified), `logs/RESULTS.md`; patches `box.patch`, `boxSU.patch` (§21.4's U and SU with a print of the
+  boxed clauses), `X.patch` (§22.5), `V.patch` (§22.12); `scripts/` (`build18.sh`, `measure18.sh`,
+  `stall_probe_box.rs`, `runbox.sh`, `boxclass.py`, `boxfail.py`, `chain.py`, `slotwalk.py`, `misses.py`); `bin/`;
+  `o/<arm>/` for K, KX, KXS, KXSR, KV, KVS (showcase `probe.txt`, `detour.md`; matrix `stall.txt`; `cstall.txt`;
+  battle 41 #4's `R` windows `b41_<seed>.rs`); `o/box/`, `o/boxSU/` (per flagged TU / TSU run); `tr/k41_s4.dbg`,
+  `tr/k41_s20.dbg`, `tr/K_show_aim.txt`. Arms are release tools of `main` `83d540bc`'s crates (= §21's T and K) with
+  the patches applied for the build and removed after; catalog `~/scratch/hz-a17/assets/H`, fixture
+  `~/scratch/hz-a16/F31.ron`.
+- **Reproduction.** K's matrix `stall.txt` is byte-identical to `~/scratch/hz-a17/o/T`'s and its showcase table to
+  T's; TU's and TSU's matrix outputs with the box print are byte-identical to `~/scratch/hz-a17/o/TU` and `o/TSU`.
+
+**The step rule with a boxed-wait count (§22.3, rejected).** Flagged `R` windows of TU / TSU classified tick by tick:
+
+| Arm | Flagged runs / windows | Every tick boxed | Arrival step excluded | Tick-level count |
+|---|---|---|---|---|
+| TU | 35 / 68 | 20 windows; 28 runs flagged | 59; 9 runs | 66; 2 runs (39a s12 #4, s20 #6, chains) |
+| TSU | 43 / 77 | 26; 31 runs | 67; 10 runs | 75; 2 runs |
+
+TU against K: 39a flips to the tanks on s16 and s19 (mean roach survivors 7.58 → 6.21); misses 4 → 9; battle 41's
+#4 stands 86 / 93 / 86 / 88 ticks on s4 / 7 / 16 / 20 (TSU 101 / 106 / 101 / 107; K 4 / 5 / 5 / 11).
+
+**Slot walks on K (§22.4).** `slotwalk.py` on `dbg.patch` traces:
+
+| Pursuit | Slot offset from own bearing | Away-projection |
+|---|---|---|
+| Battle 41 s4 #4 (t35–127) | −21.8° → −26.3° | 1.45 |
+| Battle 41 s20 #4 | −22.2° … | 1.34 |
+| Showcase T #10 → #26 (t376–402) | −16.2° → −25.6° | 0.48 |
+| Showcase TS #10 → #18 (t368–389) | −33.0° → −21.5° | 1.04 |
+
+**Rule X (§22.5, rejected) and rule V (§22.12, S-H44 fired).**
+
+| Arm | Showcase over the bar | Lane fight | Matrix flags | Verdicts d / s / su / c | Clash flags | 39a mean, wipes | 41 #4 stand s4/7/16/20 |
+|---|---|---|---|---|---|---|---|
+| K | #4, #6, #10, #23 | P0 3 (t681) | 0 | 1,275 / 144 / 19 / 26 | 0 | 7.58, 0 | 4 / 5 / 5 / 11 |
+| KX | #4, #7, #8, #10 | P1 3 (t653) | 31 | 1,263 / 157 / 16 / 28 | 1 | 2.25, 16 | 77 / 93 / 78 / 83 |
+| KXS | #8, #10, #26 | P0 5 (t648) | 30 | 1,276 / 148 / 12 / 28 | 0 | 5.33, 3 | 91 / 106 / 52 / 44 |
+| KXSR | #4, #5, #6, #8, #9, #11, #23 | P1 7 (t643) | 56 | 1,274 / 147 / 12 / 31 | 0 | 5.33, 3 | 139 / 107 / 128 / 140 |
+| KV | as K | P0 3 (t681) | 0 | 1,272 / 143 / 18 / 31 | 1 | 7.62, 0 | 4 / 5 / 5 / 11 |
+| KVS | #10 2.06 | P1 3 (t661) | 0 | 1,272 / 147 / 14 / 31 | 0 | 8.17, 0 | 4 / 3 / 3 / 3 |
+
+Race trace (K, showcase): 14 of 332 lane-fight `Gap` aims are pairs of allies aiming within 0.75 of each other, 13
+involving P0 #10.
+
