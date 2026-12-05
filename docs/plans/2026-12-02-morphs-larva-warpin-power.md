@@ -1063,7 +1063,7 @@ Swarm is not playable in the client (Q-C), so no media was made, requested or fa
   admitting tick).
 - **AB7-9 Slugs `grove_larva` and `grove_larva_egg`**, so no catalog slug equals a Rust identifier (`larva` names
   the module, the capability and the fields; C5).
-- **AB7-10 Not done:** larva cannot be refused player orders (B-298); the client's brink bound for a 0.125 body
+- **AB7-10 Not done:** larva cannot be refused player orders (B-298, since fixed: As built: B-298 fix); the client's brink bound for a 0.125 body
   (B-299); larva's conjoined selection and
   `LarvaPauseWander` (out of scope, §10); the High and Dark Templar analogues remain untrained (B-297).
 
@@ -1289,3 +1289,36 @@ proves the charges in the shipped row, an 804-update recharge for each, and that
 the Gateway and the Warp Gate (checksum unchanged) until its own structure stands, the other Templar's structure not
 sufficing, and then trains and warps. No golden or pinned number moved. Found meanwhile: the Stalker, Sentry and
 Adept analogues lack 5.0.14's `HaveCyberneticsCore` (B-301).
+
+## As built: B-298 fix (branch `b298-larva-orders`, 2026-12-05)
+
+A single-cause fix (decision note of the orchestrator, charter §6). 5.0.14's larva has one command, `LarvaTrain`
+(Liquipedia *Larva (LotV)*: "Larvae cannot be directly controlled"); ours took a move, a stop, a hold and every other
+order.
+
+- **Capability, not identity** (charter §3.3): `ArchetypeCapabilities::morph_orders_only: bool` (`sim_types`,
+  default `false`), read from a unit row's `capabilities` and authored `true` on the larva row (`units.ron`, cited
+  there). No code names the larva.
+- **Command admission** (`world/commands.rs`): such a unit is a dropped recipient of every order other than `Morph`
+  and `CancelMorph`, exactly as a housed, warping or morphing one is: a mixed selection's other members still take
+  the order, and a command left with no recipient is refused with the new
+  `GameCommandError::MorphOrdersOnlyRecipient(EntityId)` (checked after the housed, warping and morphing reasons). A
+  refused order changes nothing. The egg keeps WP1's rule (a morphing unit takes only `CancelMorph`).
+- **Stance** (`UnitArchetype::stance_orders`): the default stance of such a unit has no Stop, Hold Position or A
+  command, so the plain-order admission, the scenario's attack-move of combatants and the client's card and A mode
+  read the same rule; an authored `default_stance_orders` still wins.
+- **Wander untouched**: `larva/wander.rs` admits its walk through `issue_movement_prevalidated` directly, never as a
+  `PlayerCommand`, so it never passes command admission; no movement or steering code changed.
+- **Client**: `can_execute` refuses such orders at submission (`SubmissionError::Capability`, "Order rejected: a
+  selected unit cannot perform this order"; a selection of larva alone `EmptySelection`), so selecting a larva and
+  pressing move or stop shows a refusal and sends nothing; the card shows no Stop or Hold for it. The feed sentence of
+  the simulation's refusal is "a selected unit takes no order but its morphs".
+- **Checksum**: catalog data is not hashed; no schema bump, no golden or pinned value moved (no shipped scenario,
+  golden or matchup places a larva).
+- **Tests**: `larva_tests.rs` `a_larva_refuses_every_order_but_its_morphs` (14 non-morph orders, immediate and
+  queued, each refused `MorphOrdersOnlyRecipient` with the checksum equal on every tick to a twin world given no
+  command; a mixed move reaches the other unit alone; 400 further ticks of wander within the leash, identical to the
+  twin; the morph and the egg's cancel still admitted) and `a_refused_larva_order_and_its_morph_commute` (a move and
+  a morph to one larva in one tick, in both orders, give the same checksum on every one of 300 ticks); the existing
+  wander, egg and `determinism_lockstep_tests` larva tests pass unchanged. Client: `a_larva_takes_only_its_morphs`
+  (submission refusals and sentence, the selection path, the morph sent and run) and `a_morph_orders_only_refusal_says_so`.

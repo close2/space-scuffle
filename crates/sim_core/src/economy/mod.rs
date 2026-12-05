@@ -190,6 +190,11 @@ pub enum GameCommandError {
     /// A command named only units warping in, which take no order (plan D-13).
     #[error("selected entity {0:?} is warping in")]
     WarpingRecipient(EntityId),
+    /// A command other than a morph or a morph cancel named only units whose orders reach them
+    /// only to morph (`ArchetypeCapabilities::morph_orders_only`, B-298: 5.0.14's larva, which
+    /// takes no order but `LarvaTrain`).
+    #[error("selected entity {0:?} takes no order but its morphs")]
+    MorphOrdersOnlyRecipient(EntityId),
     /// The transport lifecycle refused the operation.
     #[error(transparent)]
     Transport(#[from] TransportAdmissionError),

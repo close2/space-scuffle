@@ -463,7 +463,9 @@ impl UnitArchetype {
     /// Turret, Planetary Fortress, Spine and Spore Crawler, `liberty` UnitData:11083, :6064,
     /// :10696, :8652, :8784), and the unarmed ones carry neither (Command Center, Nexus,
     /// :10411, :4218; the Shield Battery's `stop` is removed in `balancemulti` UnitData:1463).
-    /// The rule is derived, not authored, and exact for every shipped archetype (B-171).
+    /// The rule is derived, not authored, and exact for every shipped archetype (B-171). A
+    /// unit whose capabilities take only morph orders (`morph_orders_only`, B-298) has none of
+    /// the three.
     ///
     /// For the A command, every 5.0.14 unit with a weapon carries an attack ability, and every
     /// unarmed mobile unit puts the `move` ability's Scan Move in its Attack slot (`liberty`
@@ -477,6 +479,10 @@ impl UnitArchetype {
         }
         if let Some(authored) = self.default_stance_orders {
             return authored;
+        }
+        if self.capabilities.morph_orders_only {
+            // 5.0.14's larva carries no `stop`, `move` or `attack` command (B-298).
+            return StanceOrders::NONE;
         }
         let mobile = !self.is_immobile_by_default();
         let armed = self.stance_armed(None);
@@ -1586,6 +1592,9 @@ struct CapabilitiesDef {
     /// it is no larva.
     #[serde(default)]
     larva_body: Option<sim_types::LarvaBodySpec>,
+    /// Whether a player's orders reach the unit only to morph it (B-298); omitted, `false`.
+    #[serde(default)]
+    morph_orders_only: bool,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -2731,6 +2740,7 @@ impl UnitArchetypeDef {
             warp_train: None,
             larva: None,
             larva_body: authored.larva_body,
+            morph_orders_only: authored.morph_orders_only,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3196,6 +3206,7 @@ impl StructureArchetypeDef {
             warp_train,
             larva,
             larva_body: None,
+            morph_orders_only: false,
         })
     }
 
