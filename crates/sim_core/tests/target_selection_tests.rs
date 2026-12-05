@@ -26,7 +26,7 @@
 //! Every archetype is a scratch archetype written in this file, never a shipped identity (C5),
 //! so a rebalance of the shipped catalog cannot break these tests. Positions are world units.
 
-use sim_core::catalog::UnitCatalog;
+use sim_core::catalog::{ContactRules, MovementPipeline, UnitCatalog};
 use sim_core::SimWorld;
 use sim_core::WeaponPhase;
 use sim_map::{CliffLevel, GameMap, MapCell};
@@ -436,6 +436,120 @@ fn b9_a_target_out_of_range_gives_way_to_the_closest_candidate() -> TestResult {
     teleport(&mut world, first, 19, 16)?;
     let closer = spawn(&mut world, "target", 1, 10, 24)?;
     step(&mut world, 1, None);
+    assert_eq!(acquired(&world, chooser), Some(closer));
+    Ok(())
+}
+
+/// The scratch catalog of `world` with the shipped movement rules under `pipeline` (plan
+/// `2026-11-28-unified-crowd-horizon` §21.7: the pipeline is set per test).
+fn under(world: &mut SimWorld, pipeline: MovementPipeline) -> TestResult {
+    let rules = sim_fixtures::harness::shipped_rules();
+    let contact = ContactRules {
+        pipeline,
+        ..rules.contact()
+    };
+    world
+        .catalog
+        .set_movement_rules(rules.with_contact(contact)?);
+    Ok(())
+}
+
+/// The scene of the `D-H7w` tests under `pipeline` (plan `2026-11-28-unified-crowd-horizon`
+/// §21.7): the chooser at (10, 16) acquires the only enemy, `first`, at (19, 16), 9 away and
+/// beyond reach (the weapon's 6 plus both radii, 7), and chases it for `chase` ticks at most 0.1
+/// per tick, never reaching it. Returns the world, the chooser, `first` and the next tick.
+fn chase_out_of_reach(
+    pipeline: MovementPipeline,
+    chase: u32,
+) -> Result<(SimWorld, EntityId, EntityId, u32), Box<dyn std::error::Error>> {
+    let mut world = world_with(&[Scratch::gunner(CHOOSER), Scratch::unarmed("target")])?;
+    under(&mut world, pipeline)?;
+    let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
+    let first = spawn(&mut world, "target", 1, 19, 16)?;
+    for tick in 0..chase {
+        step(&mut world, tick, None);
+        assert_eq!(acquired(&world, chooser), Some(first), "tick {tick}");
+    }
+    let gap = world
+        .entities
+        .get(&chooser)
+        .ok_or("chooser")?
+        .position
+        .distance(SimVec2::new(
+            SimScalar::from_i32(19),
+            SimScalar::from_i32(16),
+        ));
+    assert!(gap > SimScalar::from_i32(7), "never in reach: {gap:?}");
+    Ok((world, chooser, first, chase))
+}
+
+/// `D-H7w` (plan `2026-11-28-unified-crowd-horizon` §21.6, §21.7 test 1): under `Horizon`, a
+/// chase acquired out of reach and never in reach keeps its target when a closer enemy of the
+/// same rank appears, also out of reach (5.0.14: a target is re-sorted only when it is lost,
+/// leaves the range it was in, or an outranking or in-range candidate appears; §21.2).
+#[test]
+fn an_acquired_chase_out_of_reach_is_kept_against_a_closer_equal_candidate_out_of_reach(
+) -> TestResult {
+    let (mut world, chooser, first, tick) = chase_out_of_reach(MovementPipeline::Horizon, 3)?;
+    // About 8 below the chooser: out of reach, and closer than `first` (8.7 after three ticks).
+    let closer = spawn(&mut world, "target", 1, 10, 24)?;
+    step(&mut world, tick, None);
+    assert_eq!(acquired(&world, chooser), Some(first), "not {closer:?}");
+    step(&mut world, tick + 1, None);
+    assert_eq!(acquired(&world, chooser), Some(first), "not {closer:?}");
+    Ok(())
+}
+
+/// `D-H7w` item 2 (§21.7 test 2): the kept chase gives way to an equal candidate inside the
+/// weapon's reach, "a target enters the weapon range".
+#[test]
+fn an_acquired_chase_out_of_reach_gives_way_to_an_equal_candidate_in_reach() -> TestResult {
+    let (mut world, chooser, _, tick) = chase_out_of_reach(MovementPipeline::Horizon, 3)?;
+    let in_reach = spawn(&mut world, "target", 1, 10, 21)?;
+    step(&mut world, tick, None);
+    assert_eq!(acquired(&world, chooser), Some(in_reach));
+    Ok(())
+}
+
+/// `D-H7w` item 3 (§21.7 test 3): the kept chase gives way when its target leaves the scan, to
+/// the best remaining candidate, although that one is out of reach too.
+#[test]
+fn an_acquired_chase_gives_way_when_its_target_leaves_scan() -> TestResult {
+    let (mut world, chooser, first, tick) = chase_out_of_reach(MovementPipeline::Horizon, 3)?;
+    // 30 away, beyond the 12 scan range from the edges; the other enemy is 8 away.
+    teleport(&mut world, first, 40, 16)?;
+    let other = spawn(&mut world, "target", 1, 10, 24)?;
+    step(&mut world, tick, None);
+    assert_eq!(acquired(&world, chooser), Some(other));
+    Ok(())
+}
+
+/// `D-H7w` item 4 (§21.6): under `Horizon`, a target that was in reach and leaves it gives way
+/// to the closest candidate of the best rank (B-9's re-sort, "leaves the weapon range"), as
+/// [`b9_a_target_out_of_range_gives_way_to_the_closest_candidate`] pins under the default rules.
+#[test]
+fn a_horizon_target_that_leaves_reach_gives_way_to_the_closest_candidate() -> TestResult {
+    let mut world = world_with(&[Scratch::gunner(CHOOSER), Scratch::unarmed("target")])?;
+    under(&mut world, MovementPipeline::Horizon)?;
+    let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
+    let first = spawn(&mut world, "target", 1, 15, 16)?;
+    step(&mut world, 0, None);
+    assert_eq!(acquired(&world, chooser), Some(first));
+    teleport(&mut world, chooser, 10, 16)?;
+    teleport(&mut world, first, 19, 16)?;
+    let closer = spawn(&mut world, "target", 1, 10, 24)?;
+    step(&mut world, 1, None);
+    assert_eq!(acquired(&world, chooser), Some(closer));
+    Ok(())
+}
+
+/// §21.7 test 5 (S-H7): `Solver` keeps B-9's choice: test 1's scene switches to the closer
+/// equal candidate.
+#[test]
+fn solver_keeps_b9s_choice_for_a_chase_never_in_reach() -> TestResult {
+    let (mut world, chooser, _, tick) = chase_out_of_reach(MovementPipeline::Solver, 3)?;
+    let closer = spawn(&mut world, "target", 1, 10, 24)?;
+    step(&mut world, tick, None);
     assert_eq!(acquired(&world, chooser), Some(closer));
     Ok(())
 }

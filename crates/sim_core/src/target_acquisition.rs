@@ -938,28 +938,60 @@ impl SimWorld {
         if reachable_current.is_some() && !outranked {
             return None;
         }
-        // Under `MovementPipeline::Horizon`, an out-of-range automatic chase whose frontier slot
-        // is on its valid equal-rank target keeps it while `best`, not inside weapon reach, is
-        // the enemy the chase last left (`MovementMemory::left_target`); any other `best`
-        // replaces it as above (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`).
-        if self
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_horizon()
-            && matches!(engagement, Engagement::Acquired(_))
-            && !outranked
-            && current.is_some_and(|cur| entity.movement.slot.is_some_and(|s| s.target == cur))
-            && entity.movement.left_target == Some(best.entity_id)
-            && self
-                .entities
-                .get(&best.entity_id)
-                .is_none_or(|cand| !self.reaches_from_here(entity, arch, cand))
-        {
+        if self.keeps_chase_out_of_reach(entity, arch, engagement, outranked, best.entity_id) {
             return None;
         }
         Some(Acquisition::Engage(best.entity_id))
+    }
+
+    /// Whether, under `MovementPipeline::Horizon`, `entity`'s automatic chase of a valid target
+    /// that is not in its reach is kept against the scan's `best`, of no higher rank
+    /// (`outranked` false: the held target is still a scan candidate and `best` does not outrank
+    /// it). `Solver` and `Legacy` keep B-9's re-sort and answer `false`.
+    ///
+    /// The chase is kept, whatever `best` is, unless `best` lies inside the weapon's reach
+    /// ("a target enters the weapon range"):
+    /// - **`D-H7w`** (plan `2026-11-28-unified-crowd-horizon` Amendment 17, §21.6): when the
+    ///   target was not in reach at the end of the previous tick
+    ///   (`MovementMemory::chase_in_reach` false), the chase was never in reach or has not been
+    ///   since it last moved, so it is kept. 5.0.14 re-sorts a weapon's target only when it is
+    ///   dead or invalid, leaves the range it was in (`RangeSlop`), or an outranking or in-range
+    ///   candidate appears; no unit weapon the catalog models sets `ContinuousScan` (only
+    ///   `PointDefenseLaser` and `BuildingShield` do; §21.2, wiki account of `CWeapon` *Acquire
+    ///   Target Sorts*, basis flagged).
+    /// - **`D-H7e`** (Amendment 7), for a target that left reach (B-9's re-sort applies): the
+    ///   chase whose frontier slot is on its target keeps it while `best` is the enemy it last
+    ///   left (`MovementMemory::left_target`), so automatic targeting and the frontier's
+    ///   spill-over do not undo each other.
+    fn keeps_chase_out_of_reach(
+        &self,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        engagement: Engagement,
+        outranked: bool,
+        best: EntityId,
+    ) -> bool {
+        let Engagement::Acquired(current) = engagement else {
+            return false;
+        };
+        if outranked
+            || !self
+                .catalog
+                .movement_rules()
+                .contact()
+                .pipeline
+                .runs_horizon()
+            || self
+                .entities
+                .get(&best)
+                .is_some_and(|cand| self.reaches_from_here(entity, arch, cand))
+        {
+            return false;
+        }
+        let memory = &entity.movement;
+        !memory.chase_in_reach
+            || (memory.slot.is_some_and(|slot| slot.target == current)
+                && memory.left_target == Some(best))
     }
 
     /// What changes for `entity` under `engagement` when its scan found no candidate, given
