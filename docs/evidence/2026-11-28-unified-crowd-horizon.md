@@ -1610,3 +1610,57 @@ schema re-record remains and the storyboard is `main`'s: no take was made; §10.
 (`~/scratch/hz-a16/showcase/sheet_battle.png`) stand. B-293 unchanged (K's showcase is `main`'s: #23's over-the-bar
 steps are pursuits, §21.11). B-295's figure (§21.11): on K, P0 #10 attack-moves in ticks 340–375 naming #17, alive on
 the plateau and lost to fog, 0.36 of its 2.00 away.
+
+### 10.22 Amendment 18 (`WP45`, `WP46`; planning agent's trials; plan §22, §22.12)
+
+Planning agent, 2026-12-05. Development seeds only: the showcase skirmish (its own seed), the 24-seed matrix on F31
+(`--seeds 20` plus the four of record), clashes 1–4 and 7, and traces on those seeds. **No held-out set was played,
+traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's
+showcase and crowd seeds); XD was not played; no harness family was run. No crate change was committed: every rule
+below is a scratch prototype, measured once.
+
+- **Scratch:** `~/scratch/hz-a18/`: `logs/PREREG.md` (three pre-registrations, each written before its arms were
+  built or classified), `logs/RESULTS.md`; patches `box.patch`, `boxSU.patch` (§21.4's U and SU with a print of the
+  boxed clauses), `X.patch` (§22.5), `V.patch` (§22.12); `scripts/` (`build18.sh`, `measure18.sh`,
+  `stall_probe_box.rs`, `runbox.sh`, `boxclass.py`, `boxfail.py`, `chain.py`, `slotwalk.py`, `misses.py`); `bin/`;
+  `o/<arm>/` for K, KX, KXS, KXSR, KV, KVS (showcase `probe.txt`, `detour.md`; matrix `stall.txt`; `cstall.txt`;
+  battle 41 #4's `R` windows `b41_<seed>.rs`); `o/box/`, `o/boxSU/` (per flagged TU / TSU run); `tr/k41_s4.dbg`,
+  `tr/k41_s20.dbg`, `tr/K_show_aim.txt`. Arms are release tools of `main` `83d540bc`'s crates (= §21's T and K) with
+  the patches applied for the build and removed after; catalog `~/scratch/hz-a17/assets/H`, fixture
+  `~/scratch/hz-a16/F31.ron`.
+- **Reproduction.** K's matrix `stall.txt` is byte-identical to `~/scratch/hz-a17/o/T`'s and its showcase table to
+  T's; TU's and TSU's matrix outputs with the box print are byte-identical to `~/scratch/hz-a17/o/TU` and `o/TSU`.
+
+**The step rule with a boxed-wait count (§22.3, rejected).** Flagged `R` windows of TU / TSU classified tick by tick:
+
+| Arm | Flagged runs / windows | Every tick boxed | Arrival step excluded | Tick-level count |
+|---|---|---|---|---|
+| TU | 35 / 68 | 20 windows; 28 runs flagged | 59; 9 runs | 66; 2 runs (39a s12 #4, s20 #6, chains) |
+| TSU | 43 / 77 | 26; 31 runs | 67; 10 runs | 75; 2 runs |
+
+TU against K: 39a flips to the tanks on s16 and s19 (mean roach survivors 7.58 → 6.21); misses 4 → 9; battle 41's
+#4 stands 86 / 93 / 86 / 88 ticks on s4 / 7 / 16 / 20 (TSU 101 / 106 / 101 / 107; K 4 / 5 / 5 / 11).
+
+**Slot walks on K (§22.4).** `slotwalk.py` on `dbg.patch` traces:
+
+| Pursuit | Slot offset from own bearing | Away-projection |
+|---|---|---|
+| Battle 41 s4 #4 (t35–127) | −21.8° → −26.3° | 1.45 |
+| Battle 41 s20 #4 | −22.2° … | 1.34 |
+| Showcase T #10 → #26 (t376–402) | −16.2° → −25.6° | 0.48 |
+| Showcase TS #10 → #18 (t368–389) | −33.0° → −21.5° | 1.04 |
+
+**Rule X (§22.5, rejected) and rule V (§22.12, S-H44 fired).**
+
+| Arm | Showcase over the bar | Lane fight | Matrix flags | Verdicts d / s / su / c | Clash flags | 39a mean, wipes | 41 #4 stand s4/7/16/20 |
+|---|---|---|---|---|---|---|---|
+| K | #4, #6, #10, #23 | P0 3 (t681) | 0 | 1,275 / 144 / 19 / 26 | 0 | 7.58, 0 | 4 / 5 / 5 / 11 |
+| KX | #4, #7, #8, #10 | P1 3 (t653) | 31 | 1,263 / 157 / 16 / 28 | 1 | 2.25, 16 | 77 / 93 / 78 / 83 |
+| KXS | #8, #10, #26 | P0 5 (t648) | 30 | 1,276 / 148 / 12 / 28 | 0 | 5.33, 3 | 91 / 106 / 52 / 44 |
+| KXSR | #4, #5, #6, #8, #9, #11, #23 | P1 7 (t643) | 56 | 1,274 / 147 / 12 / 31 | 0 | 5.33, 3 | 139 / 107 / 128 / 140 |
+| KV | as K | P0 3 (t681) | 0 | 1,272 / 143 / 18 / 31 | 1 | 7.62, 0 | 4 / 5 / 5 / 11 |
+| KVS | #10 2.06 | P1 3 (t661) | 0 | 1,272 / 147 / 14 / 31 | 0 | 8.17, 0 | 4 / 3 / 3 / 3 |
+
+Race trace (K, showcase): 14 of 332 lane-fight `Gap` aims are pairs of allies aiming within 0.75 of each other, 13
+involving P0 #10.
+
