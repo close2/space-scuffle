@@ -2576,10 +2576,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["spawning_hollow_dome"],
-            trains_units: ["volatile_tick"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // 5.0.14 BanelingNest has no train ability and no Rally (liberty UnitData:12975-12977): the
+            // Baneling analogue is a morph of the Zergling analogue that requires this row (plan
+            // 2026-12-05-half-unit-supply WP3, D-7). Training nothing, it has no rally.
+            trains_units: [],
             researches_upgrades: ["centrifugal_hooks"],
             ground_weapon: None,
             air_weapon: None,
