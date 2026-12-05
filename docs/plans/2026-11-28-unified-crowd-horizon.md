@@ -4904,3 +4904,282 @@ development 1–1,000); no held-out set played, traced, replayed or read; XD not
   B-294 restated (mechanism 3 open with K+W's figures), B-292 open, B-295 restated with §21.11's figure; B-9 and B-13
   unchanged (their restatements belonged to `D-H7w` kept and to `D-H7r′`); B-293 unchanged (K's showcase is `main`'s).
   Q0180 updated. No new bug numbers taken.
+
+## 22. Amendment 18 (planning agent, 2026-12-05) — Q0180 Answered: `D-H7u` With the Boxed Wait, Then `D-H7s′` and `D-H7r′`; the Trial Re-Checked, Which Predicts the Gate Fires; B-300 Registered (`WP45`–`WP50`)
+
+- **Author:** a planning agent for the orchestrator, from the owner's answer to Q0180 (a) with its research note and
+  wall-bumping note, and the orchestrator's "After the answer" reading, which binds this amendment. Charter §6, full
+  plan: the rules move battle outcomes, goldens and the showcase. **Branch:** a package branch from `main` (`83d540bc`
+  or later); Horizon is `main`'s movement, `Solver` stays selectable and its movement byte-identical (S-H7 as amended).
+- **Inputs:** §18–§21 and their as-built records (§18.10, §19.12, §20.11, §21.12), evidence §10.18–§10.21, the rows
+  of B-13, B-292, B-293, B-294, B-295 and B-296 in `DESIGN.md` §4, Q0164's answer (a), Q0180's answer.
+- **Evidence** (scratch, never committed): `~/scratch/hz-a18/`: `logs/PREREG.md` (the boxed-wait definition,
+  written before any classification was run), `logs/RESULTS.md`, `box.patch` (`~/scratch/hz-a17/dbgU.patch` plus a
+  print of the boxed clauses B0–B3 of §22.3 for every pursuit step under the prototype; the simulation is unchanged),
+  `boxSU.patch` (the same on `~/scratch/hz-a17/SU.patch`), `scripts/` (`build18.sh`, `stall_probe_box.rs` (§19.9's
+  probe plus a per-tick print of the `R` window), `runbox.sh`, `boxclass.py`, `boxfail.py`, `chain.py`,
+  `misses.py`), `bin/`, `o/box/` and `o/boxSU/` (per flagged run: the probe line, the per-tick prints, the window
+  classification), `o/TUbox/`, `o/TSUbox/` (full matrix, byte-identical to `~/scratch/hz-a17/o/TU` and `o/TSU`). Every
+  run is on development seeds (the 24 matrix seeds on F31); no held-out set was played, traced, replayed or read
+  (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD
+  was not played; no harness family was run.
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules (2026-11-24, 2026-11-29); the forbidden
+  sets; F31; `D-H7t`; §19.9's classifier except the one change of §22.3, which the owner asked for; the showcase bar
+  (§18.6 item 1). **Q0164 (a) stays**: firing friends are not pressed (`D-H7v` is not built) and a boxed pursuer does
+  not back out (U2 is not built). **`D-H7w` stays reverted** (S-H38): no variant is tried.
+
+### 22.1 The owner's answer and the reading this amendment follows
+
+The answer (Q0180, 2026-12-05): fix B-294 now; then bring back `D-H7s′` and the call for help "together". The research
+note: in StarCraft II units blocked behind a friendly firing line do not turn ~160° to walk behind their army; they slide
+along the tangent, or wait and jitter in place when hemmed in by collision radii with no forward or sideways gap; a
+chasing unit with a clear flanking path round the edge of a narrow firing line routes round the flank, "matching what
+happened to Battle 41's hydras once B-296 was fixed". The orchestrator's reading (binding): build `D-H7u` (§21.6); a
+pursuer whose every forward and sideways bearing is closed by its firing friends may wait; the stall check counts such
+a wait as boxed only when the closure is shown tick by tick; every other wait still fails; Q0164 (a) stays; the
+wall-bumping note becomes its own bug, planned separately; a flip of the showcase's lane fight is reported to the owner
+before any re-time (S-H36).
+
+### 22.2 StarCraft II basis
+
+- **The boxed wait.** The owner's note (observed play, checked 2026-12-05; marked so, charter §8): a unit hemmed in by
+  collision radii with no forward or sideways gap waits or jitters in place. 5.0.14 has no field for it; the data gives
+  only `PushPriority` (`CUnit`) and the weapons' ranges (§21.2). "Forward and sideways" is read as the half-plane of
+  bearings within `HORIZON_HALF_PLANE_TURN` (16,907, ≈ 92.87°) of the bearing to the target: the same limit `D-H7u`
+  steers by, the smallest under which one touching body leaves its tangent free (§20.7). "Hemmed in by firing friends"
+  is read as the closure being made by allied bodies that stay because they fire (Q0164 (a): engaged partners are hard
+  for queued allies and are not pushed), together with walls and other bodies that stay, but not by bodies that will
+  move (idle or walking allies, whose shadows are soft).
+- **The flank route.** The note expects a chasing unit with a flanking path round a narrow line to take it, citing
+  battle 41. §22.4 shows that `D-H7u` forbids exactly that walk in battle 41 (its first step is backwards), so the two
+  halves of the note conflict under the reading; §22.8 takes that to the owner.
+
+### 22.3 The boxed wait: definition and the stall classifier's one change
+
+**Boxed step (sim side, `D-H7u`'s own state).** A Horizon step of unit *u* is **boxed** when all hold:
+
+- **B0** — it is a ranged pursuit out of reach (`D-H7u`'s scope: `HorizonInput::pursuit_anchor` set; the frontier's
+  `is_melee` false);
+- **B1** — the scan's real shadows (bodies and walls, before `D-H7u`'s virtual interval) leave no bearing within
+  `HORIZON_HALF_PLANE_TURN` of the bearing from *u* to its target, by the same `closest_angle_with_margin` call (margin
+  `HORIZON_CLEARANCE_MARGIN`) the step makes: every forward and sideways bearing is closed;
+- **B2** — the firing-friend shadows (allied shadows cast by `cast_unpushable_body_shadow` that are not hard: an
+  anchored ally in `attacking_at_start` of equal push priority, which `obstacle_holds_ground` and
+  `is_unpushable_by_obstacle` already single out) together with the hard shadows (enemies, ground-holders,
+  higher-priority allies, walls) close that half-plane alone: no soft shadow is needed;
+- **B3** — the hard shadows alone do **not** close it (firing friends are necessary; a closure by walls or enemies
+  alone is `D-H7u`'s wide-turn case, and the unit walks round). B3 is `D-H7u`'s own applicability test
+  (`hard_shadows_leave_a_line_bearing` about the target), so it costs nothing extra.
+
+The step records the result in **`MovementMemory::pursuit_boxed: bool`**, written on every tick the horizon pursuit
+runs (cleared by any other movement and by a new order), read by no rule, hashed in the checksum (`MovementMemory` is
+encoded field by field; schema 77 → 78), and exposed read-only for diagnostics by a documented
+`SimWorld::pursuit_boxed(EntityId) -> Option<bool>`. **Mechanics:** integer only; B1 reuses the scan's intervals, B2 a
+retained `firing_intervals` beside `D-H7s′`'s retained `hard_intervals`; computed only when B0 holds and the step finds
+no admissible bearing (else `false`), so a clash's marching units pay nothing (C-0 bar). `PermDiff == 0` holds (tick-
+start snapshot only).
+
+**Classifier (scratch, §19.9 v2).** §19.9's `R` rule ("100 ticks with a target out of reach and no displacement",
+within 0.1 of the window's anchor) is unchanged except that a tick whose step was boxed is **not a stall tick**: within
+one no-displacement window the probe counts the ticks that are not boxed, and flags `R` when that count reaches 100.
+Boxed ticks are reported (`B#id:n/m` beside `R`) and never flagged; nothing else changes (`T`, the end verdicts, the
+expectation bar).
+
+- **Why tick level, and its record.** The pre-registered trial definition (`logs/PREREG.md`) cleared a window only
+  when every observed tick in it was boxed. Its first read (§22.4 (A)) showed that this counts the arrival step (the
+  step that brings the unit to its anchor, during which it is moving and has a free bearing) and the departure creep as
+  unexplained waits, so one moving tick turned 200 boxed ticks into stall ticks; that contradicts "counts such a wait
+  as boxed". The tick-level count is therefore registered for the build **after** that read; this is recorded here as
+  a decision taken on seen data, with every variant's count beside it (§22.4), so that the orchestrator can overrule
+  it. No other variant is open: in particular a closure completed by a friend that is itself boxed (a chain, §22.4) is
+  **not** counted as boxed (the reading names firing friends); it goes to the owner (§22.8).
+
+### 22.4 The trial re-checked (information; the probe of §21.4, TU and TSU, classified)
+
+Arms TU = `main` + `U.patch`, TSU = `main` + `SU.patch` (`main`'s crates are §21's T and K), each with the box print;
+their full-matrix probe output is byte-identical to §21.4's `o/TU` and `o/TSU`. Every flagged unit's window was
+classified tick by tick (§22.3, B0–B3).
+
+| Arm | Flagged runs / windows | (A) as pre-registered | (B) arrival step excluded | (C) tick level (registered) |
+|---|---|---|---|---|
+| TU | 35 (31 ×11, 34 ×2, 39a ×21, 39b ×1) / 68 | 20 windows boxed; **28 runs flagged** (31 ×6, 34 ×2, 39a ×19, 39b ×1) | 59 boxed; **9 runs** (34 ×2, 39a ×7) | 66 boxed; **2 runs** (39a s12 #4, s20 #6) |
+| TSU | 43 (31 ×14, 34 ×3, 39a ×21, 39b ×1, 41 ×4) / 77 | 26 boxed; **31 runs** | 67 boxed; **10 runs** | 75 boxed; **2 runs** (the same two) |
+
+- **What the unboxed ticks are** (TU, the 48 windows that fail (A)): 39 fail only at offset 0, the arrival step (B1);
+  3 at offsets 0–1 (34 s11 #29 also its last four ticks, departure creep; 34 s16 #14; 39a s4 #6); 2 only at the last
+  tick (39a s6 #6, s13 #7); 2 at one tick mid-window with a soft shadow needed (39a s17 #5, s19 #7); 2 throughout (39a
+  s12 #4, 197 of 198 ticks; s20 #6, 152 of 152). Those two are **chains**: the shadow that completes the box is a rear
+  roach analogue that is itself boxed on the same tick (191 of #4's 197 and 138 of #6's 149 B2 ticks).
+- **So the boxed definition clears most windows only at tick level.** As pre-registered, most runs (28 of 35) stay
+  flagged; with the arrival step excluded, 9; at tick level, 2. The plan does not count on any of them passing.
+- **Battle 41 (TSU, and TU below the bar).** The front Hydra analogue #4 is boxed between #2 and #6 again: 101, 106,
+  101, 107 ticks on seeds 4, 7, 16, 20 under TSU, every tick but one arrival tick boxed (TU: 86, 93, 86, 88, under the
+  bar). On `main` it walks round the north end of its line (B-296's fix) and reaches range only on seed 20 (B-294);
+  under U it waits as it did before B-296. All six survive in every arm. The tick-level classifier passes it, which is
+  the opposite of the owner's note's battle-41 example (§22.2).
+- **Not the classifier's to decide** (TU against T, end verdicts and expectations, §19.9 item 3): battle 39a (eight
+  roach analogues against three sieged tank analogues under Blinding Cloud) flips to the tanks on seeds 16 and 19
+  (stall ends; the roaches' rear units stand 137–203 ticks on those seeds, boxed on all but one or two ticks), one
+  fewer survivor than expected on seed 2, mean survivors 7.58 → 6.21; battle 31's marauder analogues' mean survivors
+  3.67 → 1.17 (inside the expectation); new non-decisive ends where T is decisive: 21 s10 and s3203386110 (stall), 27
+  s12 and 33 s21 (clock), 31 s10 (set-up); expectation misses 4 → 9 (+27 s12, 32 s13, 39a s2, s16, s19). 39a's two
+  flips change the claim's winner and are not restatable under §19.9 item 3.
+
+**Plainly:** on the trial, `D-H7u` with the boxed wait fails common bar (i) under every classifier variant (2 runs
+flagged at tick level, more otherwise) and independently of the classifier (39a's two winner flips), and it reverses
+the battle-41 behaviour the owner's note endorses. The build of §22.6 is therefore preceded by a scratch gate (S-H44)
+that this amendment predicts **will fire**, and the three facts go to the owner now (§22.8). The prototype differs
+from the built rule only in its ranged predicate (§21.4); one run per arm.
+
+### 22.5 `D-H7s′` and `D-H7r′`: together or in order
+
+Traced from §19.1, §19.7, §21.4 and the code: the two are independent **in code** (`D-H7s′` is `horizon_step`'s limit
+for `AttackWalkMode::LineCap`; `D-H7r′` is `alert_idle_allies`' recipients and `engage_remembering`; neither reads the
+other's state) but **coupled in behaviour**: `D-H7r′` turns rear targetless attack-movers (`D-H7s′`'s population) into
+pursuers (`D-H7u`'s), so `D-H7r′` measured without `D-H7s′` would measure a population `D-H7s′` then changes, and
+`D-H7s′` alone still cures the targetless walk-away (TSU: no unit of the showcase over its diameter) while `D-H7r′`
+alone does not (units it does not recruit stay targetless, B-292). So they are built in one package ("together", as the
+owner asked) as two commits and two arms in order, `+S′` then `+S′+R′`, each with its own bar and stop rule; a failure
+of `D-H7r′` reverts it alone. If the owner meant that neither ships without the other, `WP50` reverts both (§22.8 point
+4 records the reading).
+
+### 22.6 Rules
+
+- **`D-H7u`** exactly as §21.6 (the target half-plane for a ranged pursuit blocked by allies; the derived half 15,338;
+  the wide turn when hard shadows alone close the half-plane; with no admissible bearing a zero step when touching an
+  allied front ahead or a heading is active, else the boxed throttle), **plus** the recording of §22.3. No `D-H7v`
+  branch: under Q0164 (a) a boxed pursuer waits.
+- **`D-H7s′`** as §20.7 (16,907, `HORIZON_FIRING_LINE_MAX_TURN` removed, its tests).
+- **`D-H7r′`** as §19.7 (`a2180baf`'s call for help to every ally that can acquire by itself, the predicate "front order
+  `Engagement::Seek`" without the `current_target` clause, `engage_remembering`, radius 5).
+- No constant is added; none is tuned.
+
+### 22.7 Tests (red first where marked; scenes built directly, no matrix battle or showcase figure asserted)
+
+`crates/sim_core/src/movement/horizon.rs` test module (`D-H7u`; §21.7 tests 6–10 kept):
+1. `a_ranged_pursuer_behind_its_line_never_steps_away_from_its_target` (§21.7 test 6; **red** on K).
+2. `a_ranged_pursuer_aimed_round_its_line_slides_along_it` (§21.7 test 7; **red** on K).
+3. `a_melee_pursuer_is_not_limited_by_the_target_half_plane` (green before and after).
+4. `walls_closing_the_target_half_plane_keep_the_wide_turn` (green before and after).
+5. `tuning.rs`: the virtual interval of half 15,338 leaves `closest_angle_with_margin` answers exactly 16,907 off the
+   bearing and none one unit beyond.
+6. `a_pursuer_closed_by_firing_friends_is_boxed_and_waits` (new API; battle 31 seed 2 #6's box in isolation: two
+   touching anchored attacking allies, the target beyond them): zero step, `pursuit_boxed` true.
+7. `a_pursuer_whose_box_needs_a_walking_ally_is_not_boxed` (one of the two allies walking, not attacking): B2 fails,
+   `pursuit_boxed` false whatever the step.
+8. `a_pursuer_closed_by_walls_alone_is_not_boxed` (B3 fails; the wide turn applies).
+9. `a_pursuer_with_a_sideways_gap_is_not_boxed_and_steps_within_the_half_plane`.
+10. `pursuit_boxed_is_cleared_when_the_box_opens_and_by_a_new_order`.
+
+`crates/sim_core/tests/horizon_pursuit_detour_tests.rs` (new; through `SimWorld`; archetypes by capability):
+11. `a_rear_pursuer_behind_its_firing_line_neither_walks_away_nor_stands_unboxed` (**red** on K): §21.7 test 15's scene
+    (four engaged ranged allies, a rear pursuer 0.4 out of reach behind the middle, the target holding 300 ticks); over
+    200 ticks its summed away-projection is at most its diameter, and it never has 100 ticks out of reach, undisplaced
+    and not `pursuit_boxed` within one window (§22.3's classifier in miniature). On K it walks away.
+
+`crates/sim_core/src/checksum` tests: schema 78 encodes `pursuit_boxed` (the existing field-by-field tests extended).
+`D-H7s′`'s tests (§19.8 tests 1–7, §20.7's two) and `D-H7r′`'s (`a2180baf`'s with the R′ predicate) return with them.
+
+### 22.8 For the owner (Q0180, an update with a default)
+
+Three facts from §22.4 that the answer did not decide, and one reading:
+
+1. **Battle 41's front hydra waits again.** With the step rule, the hydra boxed between two firing friends waits
+   (86–107 ticks), where today it walks round the end of its line as the note says StarCraft II does. The step rule
+   cannot tell that walk from the demo's walk away: both begin with a step backwards round the line's end. The note's
+   own line "B-294 bounds where those chasing slots are chosen" points at the other mechanism, where the unit aims
+   (§21.1 mechanism 1: it is sent to the nearest free spot however far round the line, and that spot recedes).
+2. **Battle 39a flips on 2 of 24 seeds.** Eight roach analogues against three sieged tanks: the rear roaches wait
+   boxed behind their front roaches for 137–203 ticks under tank fire, and on two seeds the tanks win (the claim "a
+   Blinding Cloud turns the fight into a roach win" fails there; mean survivors 7.6 → 6.2).
+3. **Boxes behind boxes.** In two runs a rear unit's box is completed by a friend that is itself boxed, not firing.
+   Count those as boxed?
+4. **"Together"** is read as one package with separate measures: the call for help may be reverted alone.
+
+- **(a) Default until answered.** Keep the reading: `WP45` and `WP46` run (baselines and the gate, scratch only);
+  the gate is predicted to fire on points 2 and 3 (point 1 is reported), so nothing ships and the demo stays as it is.
+- **(b) Recommended.** Drop the step rule; plan the slot-choice fix instead (where a chasing unit aims when the spots
+  in front of its line are taken), which leaves battle 41's flank walk alone; then `D-H7s′` and the call for help.
+  A new trace and amendment, measured on the same bars.
+- **(c)** Keep the step rule and accept points 1–3: boxed waits behind boxed friends count as boxed, and battle 39a's
+  claim is restated for seeds where the roaches wait. Then `WP47`–`WP50` with the gate's bars restated accordingly.
+
+### 22.9 Arms, acceptance and stop rules (registered now, before any build; development seeds and XD only)
+
+**Arms.** **K**: `main` at the branch base. **K+U** (`D-H7u` with `pursuit_boxed`), then **K+U+S′**, then
+**K+U+S′+R′**, each on the tree with every earlier rule kept. For information: **S** (`Solver`). "Not worse" is §16.8's;
+the classifier §19.9's with §22.3's one change; the showcase bar §18.6 item 1's, unchanged.
+
+**Common bars** (each arm against its base; as §21.8): (i) matrix (1,464 runs, F31) and clashes 1–4 and 7: no run
+shows a stall (`R` at §22.3's tick level, or `T`); no stall end where the base is decisive; expectation misses not
+above the base's except a restatement under §19.9 item 3's terms; every moved battle attributed to the rule by a trace;
+battle 41 all six alive on every seed, battle 31 0 time-outs. (ii) Harness development 1–1,000, 13 families and the
+mirror, `--permute 7`, and XD 7,000,001–7,010,000 (built arms only, never in planning or the gate): §19.9 item 2's
+measures not worse, H-3 0 of 14,000, every moved scene listed. (iii) C-0 every row ≥ 54, release bench ≥ 25 (S-H32).
+(iv) Goldens re-recorded once after the last kept rule (schema 78 if `pursuit_boxed` is kept), first differing
+checkpoints traced, on the four builds. (v) CS = S. (vi) Clippy, C3, C8, C10–C14.
+
+**Per rule.** `D-H7u` (K+U): the common bars **and** §18.6 item 1's pursuit clause on the showcase (no run for any
+armed unit while pursuing; every armed unit's away-projection under pursuit out of reach at most its diameter);
+reported: boxed ticks per unit in the lane fight, battle 41's #4 stand per seed (K: ≤ 11 ticks). `D-H7s′` (+S′):
+§19.9 items 1–8 with the kept tree as base (S-H35's bar). `D-H7r′` (+R′): §18.6 items 1–4 as `D-H7r` was measured,
+base the kept tree; B-13's "who answers" resolved if kept.
+
+**Stop rules.**
+
+- **S-H43 (premise).** If `WP45` finds that §22.4 does not reproduce (TU's and TSU's probe output byte-identical to
+  §21.4's; the window tables (A)–(C)), or that tests 1, 2 or 11 are not red on K, the implementer stops and reports.
+- **S-H44 (gate, before any crate change).** `WP46` measures the scratch TU arm on the matrix and clashes with the
+  registered classifier (§22.3) and the showcase. If any run is flagged, any winner flips against K that §19.9 item 3
+  cannot restate, or a stall end appears where K is decisive, `WP47` does not start and the handback goes to the
+  orchestrator with the traces; nothing is tuned and no clause of §22.3 is changed. Battle 41's #4 boxed stand per seed
+  is reported beside it (K ≤ 11 ticks), for the owner, not as a bar. **This amendment predicts that S-H44 fires**
+  (§22.4: 39a s12 and s20 flagged; 39a s16 and s19 flipped, with stall ends). Under the owner's (c) the gate is
+  re-registered from the answer before it is run.
+- **S-H45 (`D-H7u`).** If K+U fails a common bar or the pursuit clause, `D-H7u` and `pursuit_boxed` are reverted
+  together, B-294 stays open, and `D-H7s′` and `D-H7r′` do not return. No limit widened, no boxed clause loosened.
+- **S-H46 (`D-H7s′`).** As S-H41 (S-H35), base the kept tree.
+- **S-H47 (`D-H7r′`).** As S-H42, base the kept tree: a stall, a common bar worse, or §18.6 item 1 failed reverts it
+  alone; B-13's "who answers" stays open.
+- **S-H36** unchanged and strict: if the lane fight's winner changes against `main`, `WP50` reports it in Q0180 with
+  the take and stops before re-timing; the re-time follows the owner's word. S-H32, S-H7 (as amended), S-H16 and S-H38
+  apply.
+- **Q0164 (a).** A WP that finds it needs `D-H7v` or U2 to meet a bar stops and reports; neither is built.
+
+### 22.10 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP45` | Scratch baselines at the branch base with `~/scratch/hz-a18/` tools: K on the common bars and the showcase; §22.4's tables reproduced (`box.patch`, `boxSU.patch`); the classifier v2 of §22.3 written as one scratch probe; tests 1–11 written, 1, 2 and 11 red on K; S-H43 | S | this amendment on `main` | baselines in evidence; S-H43 not fired |
+| `WP46` | The gate S-H44 on the scratch TU arm (matrix, clashes, showcase) with the classifier v2; pre-registered in the evidence before it is run | S | `WP45` | gate recorded; `WP47` starts only if it does not fire, or after the owner's answer re-registers it |
+| `WP47` | `D-H7u` (§21.6) with `pursuit_boxed` and `SimWorld::pursuit_boxed` (§22.3), the attribution mechanics from `b7963066` without `LineCap`, schema 78; tests 1–11; arm K+U; keep or revert (S-H45) | L | `WP46` passed | per-arm table recorded |
+| `WP48` | `D-H7s′` re-applied unchanged (§20.7); arm K+U+S′; keep or revert (S-H46) | M | `WP47` kept | per-arm table recorded |
+| `WP49` | `D-H7r′` (§19.7) in the same package; arm K+U+S′+R′; keep or revert (S-H47) | M | `WP48` kept | per-arm table recorded |
+| `WP50` | Goldens and pins once; storyboard take on radv (GPU lock per command); lane-fight winner reported to the owner before any re-time (S-H36); `DESIGN.md` B-292, B-294 (fixed or open with figures), B-13, B-296 (battle 41's stand under U); evidence §10.22; Q0180 updated; a verifier's package gate green | S | the last WP run | records on the branch, gate green |
+
+Under the default (§22.8 (a)) `WP45`, `WP46` and `WP50`'s records run; `WP47`–`WP49` wait for the owner. New bugs found
+by the build take numbers from **B-301**.
+
+### 22.11 B-300: units bump into walls while rounding a corner (registered; for a later plan)
+
+The owner's note of 2026-12-05 (Q0180): units still bump into walls in the demo; consider a soft directional
+constraint ("do not push me toward that side") for a unit that knows it is pathing round a corner, when a lateral push
+would drive it against the wall. Registered as **B-300** in `DESIGN.md` §4 (B-298 and B-299 are taken by the morphs
+package's `WP7`). Not built here: it touches the contact pass, not the pursuit, and would confound this package's
+measures. **Outline for its own amendment** (a full plan: it moves outcomes and goldens):
+
+1. **Trace first.** On the showcase (its own seed, development only), list every tick an armed unit's disc touches a
+   wall segment while its route leg turns round a corner vertex (funnel waypoint), with the push that drove it: the
+   contact pass's ally share (`horizon_pair_action`), an enemy's, or its own step; separate B-293's corner rocking.
+   Record which ones show in the video (storyboard frames) and compare with `Solver`.
+2. **StarCraft II basis.** 5.0.14 data: terrain footprints are hard to collision, `PushPriority` decides who yields
+   among units; the sliding along walls is observed play (marked so). Whether a unit refuses a push toward a wall it
+   is rounding is to be checked, not assumed.
+3. **Candidate rule (sketch).** While a unit's current leg rounds a corner (the leg's waypoint is a funnel vertex and
+   a wall segment lies within its wall lookahead on the inner side), the contact pass projects out the component of
+   any ally's push on it that points into that wall's half-plane (a one-sided constraint, like `D-H7v`'s band clamp,
+   applied to the receiver), so the pair's push resolves along the wall's tangent; enemies' pushes and its own step
+   unchanged. No new constant if the inner side is the corner's own normal; integer only; `PermDiff == 0`.
+4. **Bars.** The common bars of §22.9 plus a showcase count of wall-contact ticks on corner legs (`main` measured
+   first), not worse on any unit and lower in total; harness `corner`/`arc` families not worse.
+5. **Order.** After this package's records (`WP50`), and after B-293 is traced, since both act at corners.

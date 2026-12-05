@@ -202,3 +202,36 @@ switching to whichever is closest each tick (plan §21.12, evidence §10.21).
 
 Default meanwhile: (a), unchanged.
 
+
+### Update (2026-12-05, after your answer): the step rule re-checked; three points it leaves open
+
+We planned your answer (plan §22, Amendment 18) and first re-checked the earlier trial of the step rule ("a chasing
+unit never steps away from its enemy") against your boxed-unit note. In the trial, a unit counted as boxed on a tick
+when every forward and sideways direction toward its enemy was closed and its firing friends were needed to close it.
+Of the 35 test battles the rule flagged, 33 are cleared that way. That count classifies the wait tick by tick; counting
+a whole wait only when every one of its ticks is boxed clears just 7. Three points remain that your answer did not
+decide:
+
+1. **Battle 41's front hydra waits again.** Under the step rule the hydra wedged between two firing friends waits
+   86–107 ticks. Today it walks round the end of its line, which your note says StarCraft II does. The step rule cannot
+   tell that walk from the demo's walk away: both start with a step backwards round the end of the line. Your line
+   "B-294 bounds where those chasing slots are chosen" points at the other cause instead: where the unit aims. It is
+   sent to the nearest free spot, however far round its line that spot is, and the spot moves further away as the line
+   fills.
+2. **Battle 39a flips on 2 of 24 seeds.** Eight roach analogues attack three sieged tanks. The rear roaches wait boxed
+   behind their front roaches for 137–203 ticks under tank fire, and on two seeds the tanks win.
+3. **Boxes behind boxes.** In two test battles a rear unit's box is closed partly by a friend that is itself boxed,
+   not firing. Should that count as boxed?
+
+Also, we read "together" as: shipped in one package and measured separately, so the call for help can be taken out
+alone if it fails its checks.
+
+#### Options
+
+- **(a) Default until answered.** Keep the step rule as planned. We first rerun the trial with the final stall check
+  (no code change). It will almost certainly fail on points 2 and 3, so nothing ships and the demo stays as it is.
+- **(b) Recommended.** Drop the step rule. Plan the fix for where a chasing unit aims when the spots in front of its
+  line are taken, which leaves battle 41's walk round the line alone. Then bring back the attack-move rule and the
+  call for help. Each change ships only if it passes every check.
+- **(c)** Keep the step rule and accept points 1–3: boxes behind boxes count as boxed, and battle 39a's expected result
+  is restated for the seeds where the roaches wait.
