@@ -908,6 +908,7 @@ No code names a unit (C5); the Enclave is not playable in the client (Q-C), so n
   disables); an unpowered gate refuses warp-in (`Unpowered`).
 - **AB6-5 The Warp Gate authors no rally**: warped units appear at their point and take no rally order
   (5.0.14's Warp Gate has a rally button; whether warped units follow it is not settled here: **verify**, WP8).
+  Settled by WP8 (AB8-1): the Warp Gate has no rally ability, so warped units take none.
 - **AB6-6 The autocast switch is never turned back on**: 5.0.14's autocast toggle command is out of scope; a
   manual morph still works.
 - **AB6-7 An enemy may attack a warping unit**; it is not completed, so it neither attacks, acquires, casts,
@@ -1171,3 +1172,106 @@ No row moved beyond the noise; the slowest scenario runs at about twice real tim
 and the `razed` row's structures (Swarm town halls, found by property) spawn larva before they die, which moves its
 printed mean of spawned units alive from 0.9 to 1.0 (larva are not counted, but they take part in the fight around
 the structures). Neither is a golden or a measured outcome.
+
+## As built: WP8 (branch `morphs-wp8`, 2026-12-05)
+
+The client for power, warp-in and larva, on `main` `228572b4` (schema 78). Q-C was never filed; its default (a) is
+followed: no Swarm or Enclave start is playable, so no client match presents these rows, and every client test is
+headless (the rows ship no media, and the tick driver stops a live world that publishes an identity without media, so
+the skirmish harness cannot hold them). No media was made, requested or faked, and no warp-in shimmer was built (§7:
+only if Q-C makes the Enclave playable). No code names a unit (C5). Nothing hashed changed: no schema step, no world
+moved.
+
+### What was built
+
+- **View** (`sim_types::player_view`, written by `sim_core::player_view`; derived output, unhashed, each list skipped
+  when empty so older records keep their bytes):
+  - `power_fields: Vec<PowerFieldView { source, network, level, centre, radius }>`: the viewer's active fields of the
+    latest power phase, sorted by source, network and level (`SimWorld::record_power_fields`; the power workspace's
+    placed fields now also carry their source, network and radius). Centre and radius are presentation floats
+    (C7 allowance of `player_view.rs` 2 → 4).
+  - `warp_gates: Vec<WarpGateView { entity, charge_ticks, unpowered }>`: completed gates with a warp ability, the
+    charge in whole ticks rounded up (0 = ready).
+  - `larva_spawners: Vec<LarvaSpawnerView { entity, larva, natural_cap, injects, inject_larva,
+    inject_remaining_ticks, releasing }>`: standing larva (`standing_count`), the running inject's larva and whole
+    ticks, injects queued and larva waiting for release.
+  - `unit_morphs: Vec<UnitMorphView { entity, target, remaining_ticks, total_ticks, count, hatches }>`: every own unit
+    in a unit morph (a cocoon, or an egg: `hatches` when the morph has a hatch range; `count` from the spec, so a
+    Zergling analogue's egg says 2). This closes AB3-1.
+  - `CommandSubject::Warp(unit)` (declared last): one option per product of a completed gate's warp ability, at the
+    unit's own price, locked by its `requires_structures` (what warp-in admission checks). A spawner also offers its
+    larva archetype's morphs (`Morph(product)`, priced at the egg, with `count`) whether or not a larva stands; equal
+    subjects of a standing larva merge as before.
+- **Card** (`battle_hud::card`, from `ArchetypeCommands::{hatching, larva_products, warps}`):
+  - A spawner shows one `CardLabel::Hatch { product, count }` entry per larva product, captioned with the product's
+    name and "×2" for a pair, priced at the egg; `CardAction::Hatch` sends `UnitOrder::Produce` to the selected
+    spawner with the most larva left after the products still on their way (`hatch_recipient`, lowest ID on a tie;
+    UI policy, as the shortest queue is for training). Locked `NoMedia`, then by the missing structure, then
+    `CardLock::NoLarva` ("No larva") while no selected spawner has a larva. A spawner that morphs (Hatchery into
+    Lair) keeps these entries (V6).
+  - A selected larva shows the same products as its own morphs (`Morph { into }`), named as products.
+  - A gate shows one `CardLabel::WarpIn(unit)` entry per product, "Warp in <unit>", priced at the unit, arming
+    `CommandMode::WarpIn(unit)`; locked by media, then the missing structure, then `CardLock::Unpowered` when every
+    selected gate that warps it is unpowered, otherwise `CardLock::Recharging` while none is free (charged, powered,
+    not morphing).
+  - An egg or a cocoon shows `CancelMorph` (the card's `morphing` now reads `unit_morphs` too) and nothing else of its
+    own.
+- **Focus** (`battle_hud::model`, drawn in the selection column): `FocusedUnit::morph` now also holds a unit's morph
+  (`MorphFocus { target, progress, count, hatches }`), its line "Morphing into <target>" for a cocoon and "Hatching
+  <product>" or "Hatching 2 × <product>" for an egg, with the progress bar; `FocusedUnit::larva` and the cached
+  `HudModel::larva_line`, "Larva 2 · inject +3 in 13 s (+1 queued) · releasing 2" (match seconds rounded up),
+  rewritten only when a number changes; `HudGeometry::larva_line`.
+- **Warp-in targeting** (`battle_input::command_mode`): `CommandMode::WarpIn(unit)`: a left click on the ground
+  submits `UnitOrder::WarpIn { product, point }` to the selection (the command filter sends it to every selected gate
+  that warps the unit, the simulation uses one); Shift keeps the mode for the next unit, as for every targeting mode;
+  the mode lives while a selected gate warps the unit; refusals reach the feed through WP6's sentences.
+- **Power-field rings** (`battle_hud::power_rings`, a UI decal): while `Place` of a structure with a `power_user` is
+  armed, every field of the viewer on its network at the place level or above, and while `WarpIn` is armed, every
+  field on the network of the first selected gate that warps the unit, is outlined by a band 0.18 wide inside its
+  edge, meshed onto the ground under it (the map's presentation altitude, as the placement ghost stands on it); a
+  fast field (level 2 and up) is drawn brighter. One ring per source, at its highest level. Ring entities are pooled
+  and a ring is meshed only when the shown set changes.
+
+### Decisions (as built)
+
+- **AB8-1 Warped units take no rally (AB6-5 settled).** 5.0.14's `WarpGate` unit lists only `BuildInProgress`,
+  `WarpGateTrain` and `MorphBackToGateway` in its `AbilArray` (`liberty` UnitData:4498–4500; no layer adds one),
+  while the Gateway lists `Rally` (`liberty` UnitData:4425); the Warp Gate's card layout keeps a
+  `Rally,Rally1` button (:4507) for an ability it does not have, so it is never shown, and `CAbilWarpTrain` has no
+  rally field (`core` AbilData:1221–1331). So the Warp Gate has no rally and a warped unit stays at its point, as WP6
+  built; `phase_gate_dome` authors no rally and its card shows no rally entry.
+- **AB8-2 The minimap takes no warp-in** (5.0.14 `CAbilWarpTrain` buttons `AllowMinimap 0`, `core`
+  AbilData:1231–1245): a left press there does nothing and the mode stays armed.
+- **AB8-3 The spawner carries the products** (B-281's stand-in for larva's conjoined selection), so the view offers
+  them on the spawner even with no larva, and the card locks them `NoLarva` rather than hiding them (a lock is shown,
+  D-8 of the HUD plan). Which spawner gives the larva is UI policy, as the training queue's is.
+- **AB8-4 Rings do not judge cliffs.** A ring is the field's full circle; the field does not reach higher ground
+  (`NotHigher`), which the placement ghost's verdict and warp-in admission judge. A ring per source at its highest
+  level keeps a Pylon's plain and fast fields (same centre and radius) one ring.
+- **AB8-5 No warp-in point preview.** The cursor shows no legal/refused verdict for a warp-in point: a preview would
+  need a knowledge-scoped point query (occupancy must not reveal a hidden unit), which the simulation does not have;
+  the rings show where power is and the feed says why a click is refused. Can be brought back with such a query.
+- **AB8-6 Labels.** An egg's or cocoon's cancel is the same "Cancel morph" entry as a structure's.
+
+### Tests
+
+- `crates/sim_core/tests/morph_view_tests.rs` (4): the viewer's fields only (a Pylon analogue's level-1 field of
+  radius 6.5 at its centre, a Pylon beside a Nexus analogue at levels 1 and 2 and the Nexus's enabler of radius 7 on
+  another network, sorted by source, no enemy field, a dead Pylon's field gone); a Warp Gate analogue listed ready and
+  powered, its four warp-in options at the unit's price locked by the required structure, its charge after a warp-in
+  at most the product's whole charge and one less after the next update, unpowered after its Pylon dies; a Hatchery
+  analogue listed with 0 larva of cap 3 offering every larva product with its count, then 2 larva, then a Queen
+  analogue's inject listed with 3 larva and 700 to 715 ticks, one less after the next update; a Drone analogue's egg
+  (count 1) and a Zergling analogue's pair egg (count 2) hatching, counting down and gone at the end, and a Ravager
+  cocoon (not hatching) whose total is the morph's whole ticks.
+- `sim_core::power::fields_of_an_owner_are_exactly_that_owners`; `sim_types::player_view`: the new lists round-trip
+  and an empty one is skipped, `WarpGateView::is_ready`.
+- Client unit tests: `battle_hud::card` (a spawner's products priced at the egg, captioned with the pair, locked by
+  structure then `NoLarva`, unlocked by a larva; a selected larva morphs into them; the recipient with the most larva
+  left; an egg's and a cocoon's cancel; a gate's warp-ins captioned, priced, locked by structure, `Recharging` after a
+  warp-in and `Unpowered` without power); `battle_hud::catalog` (hatching, larva products and warps listed by
+  capability); `battle_hud::model` (the larva line, the cocoon and egg morph lines, seconds and progress);
+  `battle_input::command_mode` (the warp-in order at the ground point, the mode kept by a gate and ended without one,
+  no minimap); `battle_hud::power_rings` (which modes ask for rings, one ring per source at its highest level, the
+  band on the field's edge and on the ground, and a headless Bevy app: placing a power user rings the viewer's two
+  fields and not the enemy's, an unchanged frame meshes nothing, leaving the mode hides them, the pool is reused).
