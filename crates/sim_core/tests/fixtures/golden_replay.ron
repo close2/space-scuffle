@@ -643,6 +643,13 @@
 // ground-connected to `red_psi` entities 23 and 24 although each stands connected to its own slot: their shadows are
 // now kept, and the first difference is checkpoint 4 (ticks 151 to 200). Behaviour change, schema unchanged. Proved on
 // native debug and release and wasm32-wasip1 debug and release.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 18 WP50 (D-H7s′, the forward half-plane for an
+// unengaged attack-mover blocked by allies, and D-H7r′, the call for help reaching every ally that can acquire by
+// itself), on schema 77. Checkpoints 1 to 3 are unchanged. D-H7s′ first differs at checkpoint 4 (ticks 151 to 200):
+// from world tick 152 the half-plane limit withholds `red_psi` entity 23's 124° wide turn round its allies. D-H7r′,
+// on top of it, also first differs at checkpoint 4: at world tick 154 the call of `blue_armor` entity 15, struck by
+// entity 35, recruits blue entities 2 to 7, which are attack-moving. Behaviour change, schema unchanged. Proved on
+// native debug and release and wasm32-wasip1 debug and release.
 (
     checksum_schema: 77,
     seed: 0x5EED_0F_5CAFF1E,
@@ -673,22 +680,22 @@
         0xdac3dd8c0bb02253,
         0xa5e424b30ffb8d0e,
         0x0c44b476a65f8946,
-        0x29f5a21097d023b4,
-        0xb1a698bdca3dea13,
-        0xe303e42e48637440,
-        0x9423378efcae6189,
-        0x38eea90929d93b72,
-        0xc83eaf4b0f97e57e,
-        0xbbd1ec2c1d3b3b4f,
-        0xde0897b88e7401b0,
-        0xc81accfc87570d58,
-        0x8b69e9f3a365baa9,
-        0xfe9cb9a5f0a87452,
-        0x91b41f3cbcdf15b6,
-        0xae4d9d2012739d9f,
-        0xf41fb73aac1aced5,
-        0x985b50156f6503a9,
-        0x7ce0df15e3aa683b,
-        0x3f450e2ae265878f,
+        0xd1b4dfc2ada7d6a6,
+        0x0c585eee975437c8,
+        0x418e7e21926ba695,
+        0x507e8daf3d8dbebf,
+        0x802ed01ef70d9749,
+        0xd5ce99b87ce19778,
+        0xc4bef4cd8a48f11c,
+        0x0f753f2bf9e9653c,
+        0xc81da815b3de10ba,
+        0x2f2f141e6b18cf67,
+        0xf26ba78f081221f6,
+        0x274e01372ffbfc4d,
+        0xaab1d19073e78f39,
+        0x4efa5200cb058388,
+        0xec56ae4e1151984e,
+        0xc75459ac229e64c3,
+        0xfce923f35b7cd7ea,
     ],
 )
