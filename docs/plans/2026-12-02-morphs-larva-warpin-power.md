@@ -1131,6 +1131,14 @@ name); class tables are indexed, never iterated in order, and every pinned world
   Prompt texts only, never sent; no media was requested.
 - `client/diagonal_cliff_tests` (T-K′): its ground radii leave out the larva and the egg (radius 0.125), whose
   brink drop near cliff edges exceeds the bound: **B-299** registered (no client match shows them, Q-C).
+- `sim_map/diagonal_walkability_tests` and `convex_bevel_tests` (T-W2, T-BW2, "one record per radius"): the larva's
+  terrain radius 0.125 is a new catalog ground radius, so each reachability corpus gained one record. Each was made
+  on its corpus' own recording base with the current `units.ron`: the diagonal corpora at `c6a9aed7^` (pre-clip) with
+  `c6a9aed7`'s test code, the bevel corpora at `499ab83f` (WP4a, pre-bevel-clip). At both bases the seven existing
+  records reproduce byte for byte, and the new 0.125 record equals the one inserted (which is also today's
+  behaviour on these maps); the existing records are kept unchanged.
+- `client::battle_hud::card::tests::spawn_creep_tumor_shows_on_the_queen_and_on_a_burrowed_unspent_tumor`: the Queen
+  analogue now has a second cast (the inject, a unit cast), so the test checks its one point cast among its casts.
 
 ### Throughput
 
