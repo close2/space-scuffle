@@ -5347,7 +5347,7 @@ battle 40 it is the visible rub. `D-H7x` cannot tell the two apart. **Rejected; 
    of the walkers' turn into it. It is a different rule, not a tuning of `D-H7x`, and is registered below as a probe
    (`WP52`); it is not built unless the probe passes.
 
-### 23.8 For the owner (to Q0180, by the orchestrator)
+### 23.8 For the owner (filed as Q0181 by the orchestrator)
 
 Two facts the owner can weigh: (a) the units' discs are pressed onto the cliff by their friends on the march (115 of
 188 contact ticks on the showcase; never by an enemy, never in combat), and a rule that stops it costs crowds their way
