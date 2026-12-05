@@ -1214,7 +1214,7 @@
             // VitalStartFactor, core AbilData:1213-1219). Charges (Charge TimeUse, void
             // AbilData:917-984): Zealot 28 Normal s = 500 ticks, Stalker 32 = 571.429, Sentry
             // 32 = 571.429, Adept 28 = 500. The High and Dark Templar (45 = 803.571) are not
-            // listed: no structure of the catalog trains them (B-294).
+            // listed: no structure of the catalog trains them (B-297).
             warp_train: Some((
                 network: "power",
                 ticks: 285.714285714,
