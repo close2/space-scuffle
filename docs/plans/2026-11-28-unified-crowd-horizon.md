@@ -4429,3 +4429,50 @@ ring model, and its fix uses no new freedom. Three points are put to the owner a
   to a slot past its line's end (B-294), over B-292's bar, and the lane fight still flips to P1 (3 left). If `WP36`
   confirms it, B-292's fix needs B-294's first; the default is then to plan B-294 next (one amendment), with `D-H7s′`
   and the call for help (`D-H7r′`, §19.7) returning after it.
+
+### 20.11 As built (Amendment 16)
+
+Implementation agent, 2026-12-05; evidence §10.20. Development seeds and XD only (the 24 matrix seeds on F31, clashes
+1–4 and 7, the showcase's own seed, harness development 1–1,000, XD 7,000,001–7,010,000 as §20.6 item 2's bar); no
+held-out set played, traced, replayed or read.
+
+- **`WP34`.** S-H33 not fired. Battle 41's traces of §20.1 reproduce byte for byte with `dbg.patch` (seeds 4, 7, 16,
+  20): #4 is aimed at its bearing point between #2 and #6 (inside both their discs plus its own radius on 92–94 of its
+  94–96 pursuit ticks), `Straight` on every pursuit tick of seeds 4, 16 and 20 (83 of 96 on seed 7, the other 13 `Gap`
+  at the same point), with the ring read free 0°–360° (seed 7: terrain only). Tests 1, 2, 4 and 6 are red on M
+  (1 and 2: no partner shadow on the bearing; 4: no shadow at the plateau slot; 6: the pursuer aimed inside a
+  partner's disc); test 3 green; test 5's new scenes green.
+- **`WP35` (`D-H7t`), `d472a6af` (with `1626c76e`'s test lints), kept.** As §20.3, with the helper returning a
+  `Result` (a math fault in `slot_point` is a fault, as at every other ring site). M+T on §20.6: item 1 met (no flag,
+  verdicts identical to M, misses 4 = 4, battle 41 alone moves and every ring the two predicates read differently in
+  the matrix is battle 41's); item 2 met (dev: 13 families byte-identical, `enemy-press` 78 scenes moved inside M's
+  intervals; H-3 and XD in evidence §10.20); item 3 reported (below); items 4–6 met. Battle 41 on seeds 4 / 7 / 16 /
+  20: #4's longest standing out of reach 4 / 5 / 5 / 11 ticks (M 92 / 93 / 90 / 92), walk 12.35 / 12.33 / 11.95 /
+  11.77 (M 4.46–4.70), first in reach only on seed 20 (tick 123); all six survive on all 24 seeds.
+- **`WP36` (`D-H7s′`), built `b7963066`, reverted `d79142b3` (S-H35).** §19.4's rule with `HORIZON_HALF_PLANE_TURN`
+  = 16,907; §19.8's tests and §20.7's two tests (both red with 16,906). §19.9 item 1 first: no run, but P0 #10 projects
+  2.06 away (bar 0.75): from tick 368 it pursues #18 (out of reach) and walks 1.6 west, away from it, to tick 388 — a
+  pursuer, outside `D-H7s′`'s scope, the slot detour of B-294, as §20.4 predicted. Items 2–5 not run. The lane fight
+  under M+T+S′ ends at tick 660, P1 the winner (3 left).
+- **`WP37`.** Goldens: `golden_replay` re-recorded once for `D-H7t` (first difference checkpoint 4, ticks 151–200; the
+  first ring read differently at tick 148), proved on native debug and release and `wasm32-wasip1` debug and release;
+  `golden_replay_orders` unchanged; schema unchanged. Pins: `horizon_wp21_tests`' `Horizon` `enemy-press` 311 checksum
+  (one of the 78 moved development scenes) re-pinned; every other matrix-reading and pinned test unchanged and green.
+  Storyboard: `showcase take --take battle` on radv at `d79142b3` complete (1,252 frames); the lane fight is the
+  viewer's (P0, 3 left, tick 681, inside `clash` 299–719), so no re-time; `march` (event-driven) now runs 59 frames
+  (37 before) and `assault` starts at tick 956 (868). Contact sheet `~/scratch/hz-a16/showcase/sheet_battle.png`.
+- **Recorded deviations from the plan's text.** Test 7 lives in `frontier.rs`'s test module, not in
+  `tests/horizon_cliff_ring_tests.rs`, because `occupies_ring_ground` is private and no test-only public API was
+  added; it therefore does not compile on M. Test 6's scene is test 1's three units alone: on M its pursuer is red by
+  the aim clause (aimed inside a partner's disc from its first pursuit tick) but does not stand 100 ticks, since with no
+  rear allies behind it the steering backs it round the south partner. `WP36` was built and its first bar measured
+  while `WP35`'s XD bar was still running, in place of strictly after `WP35`'s verdict; it was reverted either way.
+  `WP9`'s test `firing_line_turn_cap_waits_behind_wide_allied_rank_and_continuity_rejects_snapback` asserted that a
+  single touching ally centred on the bearing makes a capped walker wait, which §20.7 corrects; under `D-H7s′` its
+  first assertion read that the walker slides within the half-plane (reverted with `D-H7s′`).
+- **What `D-H7t` changes beyond cliffs.** `on_connected_ground` is a straight-segment test (no cliff and no unpathable
+  cell between the two points), so the rings the two predicates read differently are not only cliff rings: in the
+  showcase, P1 #17 stands on the plateau at the ring slot of P0 rhino #12 below (shadow now kept, first difference tick
+  299, §20.3's ground-target case); in `enemy-press` every difference (137,907 ring-body reads on development 1–1,000)
+  is a body standing inside a small ring, connected to its centre but across a wall from its own slot, whose shadow is
+  now dropped; no foundation ring is among them.

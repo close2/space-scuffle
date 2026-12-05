@@ -101,5 +101,24 @@ Two points for your information, with what we do meanwhile:
 
 Default meanwhile: (a), unchanged.
 
+## Update (2026-12-05): the boxed hydra is fixed; D-H7s′ built and reverted, as predicted
+
+We built both steps of the plan (plan §20.11, evidence §10.20):
+
+- **The boxed hydra (B-296) is fixed and stays.** The check now asks whether a unit stands on the same ground as the
+  spot it blocks. In battle 41 the front hydra walks round its line instead of standing in the gap; no test battle
+  stalls, all six hydras survive on every seed, and the harness is no worse. Elsewhere it changes only battle 41, one
+  harness family a little, the golden replay (re-recorded) and some details of the demo.
+- **D-H7s′ (the 93° rule, corrected by one unit) was built and reverted again.** It failed the demo bar, as the trial
+  said it would: one of your pulse bots (P0 #10), chasing an enemy out of its range, walks about 1.6 west to a spot past
+  the end of its line (2.06 against a bar of 0.75). That is B-294, the chasing units' own detour, not the attack-move
+  rule; under the rule the demo's lane fight went to the enemy (3 left).
+- **The demo as shipped (with the fix only):** the lane fight is still yours (3 left, against 5 before) and every scene
+  still shows what its caption says, so the video needs no re-timing. Units still walk away in it: two of your rear
+  pulse bots on attack-move (B-292, about 1.2 and 2.8 units) and two chasing units (B-294, about 2.0 and 1.0).
+
+Next, under (a): plan B-294 (where chasing units go when the spots in front of their line are taken), then bring back
+D-H7s′ and call for help after it. Default meanwhile: (a), unchanged.
+
 ## Answer
 

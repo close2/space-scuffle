@@ -1422,3 +1422,117 @@ owner's view (S-H31); with the revert that does not arise.
 | `clash` | 573 | 420 | 299 |
 | `march` | 993 | 37 | 722 |
 | `assault` | 1,030 | 200 | 868 |
+
+### 10.20 Amendment 16 (`WP34`–`WP37`; B-296 fixed by `D-H7t`, kept; `D-H7s′` reverted under S-H35; plan §20, §20.11)
+
+Implementation agent, 2026-12-05. Development seeds and XD only: the 24-seed matrix on F31 (`--seeds 20` plus the
+four of record), clashes 1–4 and 7, the showcase skirmish (its own seed), harness development 1–1,000 (13 families and
+the mirror, and `--permute 7`), XD 7,000,001–7,010,000 (13 families, §20.6 item 2's bar), and traces on those seeds.
+**No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets,
+500,001–500,016, HZ-C2's showcase and crowd seeds). §20.1's trace and §20.4's probe are the planning agent's
+(information, `~/scratch/hz-a16/logs/PREREG.md`, `tr/`, `o2/`).
+
+- **Trees and commits.** Branch `hz-a16` from `4da0e813` (crates = `main` `0ef2ecff`'s, F31 included). `d472a6af`
+  `D-H7t` with §20.5's tests (`WP35`), `1626c76e` its test lints; `b7963066` `D-H7s′` (`WP36`), `d79142b3` reverts it
+  (S-H35); `403832ea` golden re-record, `2cf4ed6f` `horizon_wp21_tests` re-pin (`WP37`); `c847c5cd` merges
+  `origin/main` (`0ef2ecff`, no crate change).
+- **Arms** (release tools of the worktree at each commit, `scripts/build16.sh`). M = `4da0e813`; M+T = `d472a6af`
+  (`d79142b3`'s crates are the same); M+T+S′ = `b7963066`; S and CS = the M and M+T tools with `contact.pipeline:
+  Solver`; Ta = M+T with a scratch print of every ring body the slot and centre predicates read differently
+  (`dh7t-attr.patch`, never committed). Catalog `~/scratch/hz-a15/assets/{H,S}`; fixture `F31.ron` (the branch's).
+- **Scratch:** `~/scratch/hz-a16/`: `scripts/` (`build16.sh`, `measure16.sh`, `gapcheck.py`, `b41unit4.py`,
+  `awaysplit.py`, `lanewin.py`, `attr_matrix.sh`, `c0.sh`), `bin2/`, `o3/<arm>/` (matrix, `stall.txt`, clashes,
+  `cstall.txt`, harness, permute, xd, showcase `probe.txt`, `detour.md`), `o3/TS-probe.txt`, `tr16/` (battle 41 traces,
+  M and M+T), `attr/` (Ta's attributions), `c0/`, `showcase/`, `logs/`. Tools reused: `~/scratch/hz-a15/scripts/
+  stall_probe.rs` (the §19.9 classifier, unchanged), `~/scratch/hz-detour/scripts/` (`detour_probe.rs`, `detour.py`,
+  `analyze.py`, `rows.py`).
+
+**`WP34`: baselines and S-H33.** M's matrix, `stall.txt`, both clash files and the showcase probe are byte-identical
+to §10.19's M. Battle 41's `dbg.patch` traces (seeds 4, 7, 16, 20) are byte-identical to the planning agent's: #4 is
+aimed at its bearing point between #2 and #6 on every pursuit tick (95, 96, 94, 96; `Straight` on all but seed 7's 13
+`Gap` ticks at the same point), the point inside both partners' discs plus its own radius on 94, 92, 94, 93 of them,
+with the ring read free 0°–360° (seed 7: one terrain arc). Tests 1, 2, 4 and 6 red on M, test 3 green: S-H33 not fired.
+
+**`WP35`: `D-H7t`, M+T against M (§20.6).**
+
+| Item | Bar | M | M+T | Verdict |
+|---|---|---|---|---|
+| 1 matrix (1,464 runs) | no `T`/`R` flag; no new stall end; misses ≤ M | 0 flags; 144 stall, 26 clock, 19 set-up; 4 misses (16b s5, s8; 40 s7, s13) | 0 flags; verdicts identical; the same 4 misses | pass |
+| 1 moved battles | each attributed to a ring whose centre is not ground-connected to the bodies | — | battle 41 alone (24 rows; Ta: 3,944 ring-body reads differ, all battle 41's, the Void Ray analogue's ring over the plateau) | pass |
+| 1 battle 41 | all six survive, no flag | 6 / 6 on 24 seeds | 6 / 6 on 24 seeds; s4 / s7 / s16 / s20: longest stand out of reach 4 / 5 / 5 / 11 ticks (M 92 / 93 / 90 / 92), walk 12.35 / 12.33 / 11.95 / 11.77 (M 4.70 / 4.61 / 4.46 / 4.62), first in reach none / none / none / 123 (M none); ends 129 / 129 / 128 / 128 (M 129 / 129 / 128 / 129) | pass |
+| 1 clashes 1–4, 7 | as the matrix | 10 clock ends, no flag | byte-identical | pass |
+| 2 harness dev | §19.9 item 2 measures not worse | — | 13 families byte-identical; `enemy-press` 78 scenes moved: done 251 → 254, give-ups 3,105 → 3,079, deadlocked 32,842 → 32,893 (M's interval 32,000–33,725), M1 3,956 → 3,515, M1-hi 1,101 → 973, `fo_move_max` 0.529 → 0.363 | pass |
+| 2 H-3 | 0 of 14,000 | — | 0 of 14,000 | pass |
+| 2 XD 7,000,001–7,010,000 | not worse | @@XD-M@@ | @@XD-T@@ | @@XD-V@@ |
+| 3 showcase | reported and attributed | lane fight 296–601, P0 (5 left); no run; #4 1.00, #11 1.19, #23 1.00 over the bar | lane fight 296–681, P0 (3 left); run #6 (t367–384, 18 ticks, 1.39); #4 1.23, #6 2.77, #10 2.00, #23 1.01 | reported (below) |
+| 4 C-0 | every row ≥ 54 | lowest 55.3 (`showcase_canyon`) | lowest 55.4 (`showcase_canyon`) | pass |
+| 4 bench | ≥ 25 ticks/s | — | lowest `showcase_canyon` 46, 13 rows (1-minute load 32–35) | pass |
+| 5 goldens | re-recorded once, traced | — | `golden_replay` moves (checkpoint 4); re-recorded, proved on four builds | pass |
+| 5 `Solver` | CS = S | — | matrix and both clash files byte-identical | pass |
+| 6 lints | clippy, C3, C8, C10–C14 | — | clippy clean on `sim_core`; the charter checks in the final `cargo gate quick` | pass |
+
+**What the moved scenes are** (Ta, `attr/`). `on_connected_ground` is a straight-segment test, so the predicates
+differ wherever the segment from the ring's centre to a body crosses a cliff or an unpathable cell while the body is
+connected to its own slot, or the reverse. Battle 41: the ring over the plateau keeps #2's, #6's and the rear
+analogues' shadows. `enemy-press`: all 137,907 differing reads on development 1–1,000 drop a shadow: a body inside a
+small ring (radius about 1.9), connected to the ring's centre, across a wall from its own slot; no foundation ring is
+among them. Showcase: P1 #17 stands on the plateau at the ring slot of P0 rhino #12 below (r_eng 5.855); its shadow is
+kept from tick 296, and the first state difference is tick 299. Golden replay: from tick 148, `blue_armor` entity 15's
+ring (radius 8.23), pursued by `red_siege`, keeps the shadows of `red_psi` 23 and 24; the first differing checkpoint is
+4 (ticks 151–200). `horizon_wp21_tests`' `enemy-press` 311: unit 4's ring drops unit 7's shadow.
+
+**Showcase under M+T, attributed (§20.6 item 3; `scripts/awaysplit.py`).** No over-the-bar unit or run comes from a
+step `D-H7t` produced otherwise (S-H34 not fired):
+
+| Unit | Away | Mechanism |
+|---|---:|---|
+| P0 #4 | 1.23 | targetless on `AttackMove`, ticks 350–409 (B-292; M: 1.00, the same walk) |
+| P0 #6 | 2.77 (run t367–384, 1.39) | targetless on `AttackMove`, ticks 337–446 (B-292) |
+| P0 #10 | 2.00 | pursuits of out-of-reach #17 (0.89), #26 (0.48), #21 (0.27) and an attack-move on #17 hidden on the plateau (0.36) (B-294) |
+| P1 #23 | 1.01 | pursuits of out-of-reach #5 (0.64) and #11 (0.37) (B-294; M: 1.00, #13 and #10) |
+
+**`WP36`: `D-H7s′`, M+T+S′, §19.9 item 1 first.** `detour.py` on `o3/TS-probe.txt`: lane fight 296–660, P1 the winner
+(3 left); `analyze.py` (8 ticks, 1.0 away) finds no run; one unit over its diameter: P0 #10, 2.06 (bar 0.75). From
+tick 368 it is on an acquired attack on #18 at (26.32, 37.53), out of reach, and walks from (25.34, 31.28) to (23.67,
+30.71) by tick 388, then resumes its attack-move: a pursuer, outside `D-H7s′`'s scope, the slot detour of B-294, as
+§20.4 predicted. S-H35: reverted (`d79142b3`); B-292 open; `D-H7t` stays; nothing tuned or widened. Items 2–5 not run.
+§20.7's two tests were red with 16,906 and green with 16,907.
+
+**C-0** (callgrind `Ir`, `ticks = 300` minus `ticks = 0`, `P = Q / I` with §10.11's Q; the creep and power rows,
+added since, with the base Q 5.657 G/s).
+
+| Row | I(M) M/tick | I(M+T) M/tick | change | P(M) | P(M+T) |
+|---|---:|---:|---:|---:|---:|
+| `64x64, 0` | 2.102 | 2.102 | −0.00 % | 2,691.5 | 2,691.5 |
+| `64x64, 100` | 9.072 | 9.056 | −0.17 % | 623.6 | 624.6 |
+| `64x64, 400` | 82.784 | 82.610 | −0.21 % | 70.5 | 70.7 |
+| `128x128, 400` | 38.397 | 38.334 | −0.16 % | 167.7 | 167.9 |
+| `256x256, 0` | 33.380 | 33.380 | +0.00 % | 169.5 | 169.5 |
+| `showcase_canyon, 400` | 119.444 | 119.236 | −0.17 % | 55.3 | **55.4** |
+| `67 casters, 400` | 57.396 | 57.829 | +0.76 % | 98.6 | 97.8 |
+| `hangar, 200` | 17.437 | 17.449 | +0.07 % | 332.2 | 331.9 |
+| `spawner, 200` | 17.068 | 17.064 | −0.02 % | 331.4 | 331.5 |
+| `razed, 100` | 16.324 | 16.296 | −0.17 % | 346.5 | 347.1 |
+| `salvo, 80 + 160` | 18.468 | 18.460 | −0.04 % | 306.3 | 306.4 |
+| creep, 400 | 83.512 | 83.919 | +0.49 % | 67.7 | 67.4 |
+| power, 100 | 29.545 | 29.502 | −0.14 % | 191.5 | 191.7 |
+
+**`WP37`.** Goldens and pins as above (`logs/goldens-T2.log`, `logs/pins-T.log`, `logs/guard-T.log`); the tests that
+read the matrix (`horizon_battle_checks_tests` with `WP9`'s guard, `sc2_who_wins_matchup_matrix_tests`,
+`horizon_guard_tests`, `contact_solver_tests`, `footprint_flag_tests`) and `sim_fixtures` pass unchanged; nothing in
+`matchup_matrix.ron` restated.
+
+**Storyboard.** `showcase take --take battle` on radv (`with-gpu-lock`, `xvfb-run`, `WGPU_BACKEND=vulkan`,
+`VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`) at `d79142b3` (`D-H7t` kept, `D-H7s′` reverted): complete, 1,252
+frames in 167.2 s (`~/scratch/hz-a16/showcase/battle.mkv`, `battle.manifest.ron`; contact sheet `sheet_battle.png`,
+frames 300, 600, 800, 990, 1,010, 1,060, 1,150, 1,245). The lane fight is the viewer's (P0, 3 left, tick 681 on the
+probe), inside `clash` (ticks 299–719); every scene shows what its caption says; no re-time.
+
+| Scene | First frame | Frames | Start tick |
+|---|---:|---:|---:|
+| `advance` | 525 | 48 | 251 |
+| `clash` | 573 | 420 | 299 |
+| `march` | 993 | 59 | 722 |
+| `assault` | 1,052 | 200 | 956 |
+
+`march` ends on the event of combat at the enemy base, now at tick 956 (868 before), so it runs 59 frames (37).
