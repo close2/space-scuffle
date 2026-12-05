@@ -675,10 +675,12 @@ mod tests {
             }
         }
         assert!(sources > 0, "the shipped catalog authors a morph");
+        // A structure morph's source that is itself built (a unit morph's source is trained,
+        // and the Lair analogue is itself a morph target; plan WP4).
         let source = units
             .archetypes()
-            .find(|a| !a.capabilities.morphs.is_empty())
-            .ok_or("a morph source")?;
+            .find(|a| a.capabilities.morphs.iter().any(|spec| spec.queue) && !a.morph_only)
+            .ok_or("a built structure morph source")?;
         assert!(
             units.archetypes().any(|builder| catalog
                 .archetype(builder.unit_type_id)

@@ -287,7 +287,9 @@ fn one_shipped_unit_generates_creep() -> TestResult {
     let mut upgraded: Vec<&str> = units
         .archetypes()
         .filter(|arch| arch.capabilities.creep_source.is_some())
-        .filter(|arch| !arch.requires_structures.is_empty())
+        // The upgraded town halls are reached by morph (plan
+        // `2026-12-02-morphs-larva-warpin-power` WP4), so their requirement is the morph's.
+        .filter(|arch| arch.morph_only)
         .map(|arch| arch.slug.as_str())
         .collect();
     upgraded.sort_unstable();

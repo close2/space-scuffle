@@ -648,7 +648,9 @@ impl SimWorld {
         }
     }
 
-    /// The first of `slugs` for which `player` has no completed structure, if any.
+    /// The first of `slugs` for which `player` has no completed structure, if any. A structure
+    /// meets a requirement of its own type and of every type that morphs into it
+    /// ([`crate::UnitCatalog::meets_requirement`]).
     pub(crate) fn missing_prerequisite(
         &self,
         player: PlayerId,
@@ -689,7 +691,10 @@ impl SimWorld {
                         unit_type: entity.unit_type_id,
                     }
                 })?;
-                found |= entity.unit_type_id == required.unit_type_id
+                // A morphed structure meets its source's requirements (5.0.14 tech aliases).
+                found |= self
+                    .catalog
+                    .meets_requirement(entity.unit_type_id, required.unit_type_id)
                     && self.map.structures().contains_key(&entity.id);
             }
             if !found {
@@ -699,10 +704,10 @@ impl SimWorld {
         Ok(None)
     }
 
-    /// The first of `slugs` whose type is absent from `completed`, as a lock.
+    /// The first of `slugs` that no type of `completed` meets, as a lock.
     ///
     /// The set-based form of [`Self::missing_prerequisite`], for a caller judging many subjects
-    /// at once. `completed` must be sorted. References were checked when the catalog loaded, so
+    /// at once; a type meets a requirement as [`crate::UnitCatalog::meets_requirement`] says. References were checked when the catalog loaded, so
     /// a name that does not resolve is left for admission to report as an invariant failure.
     pub(crate) fn prerequisite_lock(
         &self,
@@ -711,10 +716,11 @@ impl SimWorld {
     ) -> Option<OptionLock> {
         slugs.iter().find_map(|slug| {
             let required = self.catalog.get_by_slug(slug)?.unit_type_id;
-            completed
-                .binary_search(&required)
-                .is_err()
-                .then_some(OptionLock::MissingStructure(required))
+            // A morphed structure meets its source's requirements (5.0.14 tech aliases).
+            (!completed
+                .iter()
+                .any(|&owned| self.catalog.meets_requirement(owned, required)))
+            .then_some(OptionLock::MissingStructure(required))
         })
     }
 

@@ -193,12 +193,13 @@ fn a_town_hall_is_refused_within_reach_of_minerals() -> TestResult {
         "the seven drop-off rows check NearResources"
     );
     // A morph-only row is never raised (plan `2026-12-02-morphs-larva-warpin-power` D-3): the
-    // Orbital and Planetary Fortress analogues keep the flag but are reached only by morph.
+    // Orbital, Planetary Fortress, Lair and Hive analogues keep the flag but are reached only by
+    // morph (WP2, WP4).
     let raised: Vec<UnitTypeId> = halls
         .into_iter()
         .filter(|hall| world.catalog.get(*hall).is_ok_and(|arch| !arch.morph_only))
         .collect();
-    assert_eq!(raised.len(), 5, "five of them are raised by a builder");
+    assert_eq!(raised.len(), 3, "three of them are raised by a builder");
     for hall in raised {
         let (width, height) = footprint(world.catalog.get(hall)?);
         let half = i32::try_from(height / 2)?;

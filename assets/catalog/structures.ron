@@ -1787,6 +1787,20 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Structure morphs (plan 2026-12-02-morphs-larva-warpin-power WP4, D-6): production-queue
+            // jobs that keep the entity, pay the target's total less this row's (D-2) and refund 75 %
+            // when cancelled running (S1). Times are the Stats delays, Normal s x 25 / 1.4, exact.
+            morphs: [
+                // UpgradeToLair: 80 Normal s = 1428.571 ticks, 1429 updates, HaveSpawningPool (liberty
+                // AbilData:2293-2316). The Hatchery keeps spawning larva and taking drop-off while it
+                // morphs (Amendment 1 V6).
+                (
+                    into: "canopy_grove_dome",
+                    ticks: 1428.571428571,
+                    requires_structures: ["spawning_hollow_dome"],
+                    queue: true,
+                ),
+            ],
             // 5.0.14 ZergBuildingDies9 (liberty BehaviorData:1278-1285, DisableWhileUnderConstruction) on Hatchery
             // (liberty UnitData:8251): ZergBuildingSpawnBroodling9Delay ExpireDelay 0.5 = 9 ticks (liberty
             // EffectData:1587-1592), ZergBuildingSpawnBroodling9 SpawnCount 9, Placement 0, TargetPoint, Caster
@@ -1818,7 +1832,9 @@
             creep_source: Some("make_creep_8x6"), // makeCreep8x6, liberty BehaviorData:1061-1069, voidmulti :574-576 (plan 2026-12-02-creep S1)
             // 5.0.14 engine radius 2.75 = max(Radius 2.0, liberty UnitData:8290; Footprint6x5DropOffCreepSourceContour Shape 2.6926, Footprint:2261).
             radius: 2.75,
-            mineral_cost: 150,
+            // Totals (D-2): Lair CostResource 475/100 (voidmulti UnitData:936) less the Drone's 50,
+            // as the Hatchery analogue's 275 is 325 less 50; the morph costs 150/100.
+            mineral_cost: 425,
             gas_cost: 100,
             build_time_ticks: 1429,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8314-8316).
@@ -1841,7 +1857,11 @@
             auto_rally: Some((radius: 6.5, kinds: [Mineral], slot: 1)),
             is_gas_extractor: false,
             hides_harvesters: false,
-            requires_structures: ["spawning_hollow_dome"],
+            // Reached only by morph (D-3): the requirement is the morph's, on its source, and no
+            // builder raises this row. It keeps its source's card: what the source trains and
+            // researches (5.0.14 TechAliasArray; plan WP4 As built).
+            requires_structures: [],
+            morph_only: true,
             trains_units: ["nectar_worker", "hive_matron", "amber_pollen_dome"],
             // RallyHatchery (liberty AbilData:885-897): InfoArray 0 for non-workers, refusing resources
             // (NotResourcesOrEnemyTargetType, liberty ValidatorData:667-669); InfoArray 1 for workers,
@@ -1852,10 +1872,23 @@
                 (label: "Set Rally Point", used_by: NonWorkers, excludes: ["hive_matron"], on_resources: false),
                 (label: "Set Worker Rally Point", used_by: Workers, excludes: ["hive_matron"], smart_on_ground: false),
             ])),
-            researches_upgrades: [],
+            researches_upgrades: ["pneumatized_carapace"],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Structure morphs (plan 2026-12-02-morphs-larva-warpin-power WP4, D-6): production-queue
+            // jobs that keep the entity, pay the target's total less this row's (D-2) and refund 75 %
+            // when cancelled running (S1). Times are the Stats delays, Normal s x 25 / 1.4, exact.
+            morphs: [
+                // UpgradeToHive: 100 Normal s = 1785.714 ticks, 1786 updates, HaveInfestationPit
+                // (liberty AbilData:2319-2342).
+                (
+                    into: "primal_world_tree_dome",
+                    ticks: 1785.714285714,
+                    requires_structures: ["infestation_nursery_dome"],
+                    queue: true,
+                ),
+            ],
             // 5.0.14 ZergBuildingDies9 (liberty BehaviorData:1278-1285, DisableWhileUnderConstruction) on Lair
             // (liberty UnitData:8333): ZergBuildingSpawnBroodling9Delay ExpireDelay 0.5 = 9 ticks (liberty
             // EffectData:1587-1592), ZergBuildingSpawnBroodling9 SpawnCount 9, Placement 0, TargetPoint, Caster
@@ -1887,8 +1920,10 @@
             creep_source: Some("make_creep_8x6"), // makeCreep8x6, liberty BehaviorData:1061-1069, voidmulti :574-576 (plan 2026-12-02-creep S1)
             // 5.0.14 engine radius 2.75 = max(Radius 2.0, liberty UnitData:8370; Footprint6x5DropOffCreepSourceContour Shape 2.6926, Footprint:2261).
             radius: 2.75,
-            mineral_cost: 200,
-            gas_cost: 150,
+            // Totals (D-2): Hive CostResource 675/250 (voidmulti UnitData:697) less the Drone's 50;
+            // the morph from the Lair analogue costs 200/150.
+            mineral_cost: 625,
+            gas_cost: 250,
             build_time_ticks: 1786,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8394-8396).
             attributes: [Armored, Biological, Structure],
@@ -1910,7 +1945,11 @@
             auto_rally: Some((radius: 6.5, kinds: [Mineral], slot: 1)),
             is_gas_extractor: false,
             hides_harvesters: false,
-            requires_structures: ["infestation_nursery_dome"],
+            // Reached only by morph (D-3): the requirement is the morph's, on its source, and no
+            // builder raises this row. It keeps its source's card: what the source trains and
+            // researches (5.0.14 TechAliasArray; plan WP4 As built).
+            requires_structures: [],
+            morph_only: true,
             trains_units: ["nectar_worker", "hive_matron", "amber_pollen_dome"],
             // RallyHatchery (liberty AbilData:885-897): InfoArray 0 for non-workers, refusing resources
             // (NotResourcesOrEnemyTargetType, liberty ValidatorData:667-669); InfoArray 1 for workers,
@@ -1921,7 +1960,7 @@
                 (label: "Set Rally Point", used_by: NonWorkers, excludes: ["hive_matron"], on_resources: false),
                 (label: "Set Worker Rally Point", used_by: Workers, excludes: ["hive_matron"], smart_on_ground: false),
             ])),
-            researches_upgrades: [],
+            researches_upgrades: ["pneumatized_carapace"],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
@@ -2487,10 +2526,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["canopy_grove_dome", "spine_den_dome"],
-            trains_units: ["burrow_scorpion"],
-            // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
-            // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
-            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            // The Lurker analogue is a morph of the Hydralisk analogue that requires this row (plan
+            // 2026-12-02-morphs-larva-warpin-power WP4, MorphToLurker HaveLurkerDen), so this row
+            // trains nothing and, like 5.0.14's LurkerDenMP, has no rally.
+            trains_units: [],
             researches_upgrades: ["adaptive_talons", "seismic_spines"],
             ground_weapon: None,
             air_weapon: None,
@@ -2557,6 +2596,19 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // Structure morphs (plan 2026-12-02-morphs-larva-warpin-power WP4, D-6): production-queue
+            // jobs that keep the entity, pay the target's total less this row's (D-2) and refund 75 %
+            // when cancelled running (S1). Times are the Stats delays, Normal s x 25 / 1.4, exact.
+            morphs: [
+                // UpgradeToGreaterSpire: 100 Normal s = 1785.714 ticks, 1786 updates, HaveHive
+                // (liberty AbilData:2345-2370).
+                (
+                    into: "apex_spire_dome",
+                    ticks: 1785.714285714,
+                    requires_structures: ["primal_world_tree_dome"],
+                    queue: true,
+                ),
+            ],
             // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on Spire
             // (liberty UnitData:9046): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
             // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
@@ -2589,8 +2641,10 @@
             off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.125 = max(Radius 1.0, liberty UnitData:9082; Footprint2x2IgnoreCreepContour Shape 1.1181, Footprint:1238).
             radius: 1.125,
-            mineral_cost: 100,
-            gas_cost: 150,
+            // Totals (D-2): Greater Spire CostResource 350/350 (liberty UnitData:9131-9132) less the
+            // Drone's 50, as the Spire analogue's 200/200 is 250/200 less 50; the morph costs 100/150.
+            mineral_cost: 300,
+            gas_cost: 350,
             build_time_ticks: 1786,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9100-9102).
             attributes: [Armored, Biological, Structure],
@@ -2607,12 +2661,20 @@
             is_resource_dropoff: false,
             is_gas_extractor: false,
             hides_harvesters: false,
-            requires_structures: ["primal_world_tree_dome", "chitin_spire_dome"],
-            trains_units: ["spore_matriarch"],
+            // Reached only by morph (D-3): the requirement is the morph's, on its source, and no
+            // builder raises this row. The Brood Lord analogue is a morph of the Corruptor analogue
+            // (WP4), so this row trains it no more. It keeps its source's card: what the source trains and
+            // researches (5.0.14 TechAliasArray; plan WP4 As built).
+            requires_structures: [],
+            morph_only: true,
+            trains_units: ["sonic_bat", "sky_leviathan"],
             // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
             // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
             rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
-            researches_upgrades: [],
+            researches_upgrades: [
+                "flyer_attacks_1", "flyer_attacks_2", "flyer_attacks_3",
+                "flyer_carapace_1", "flyer_carapace_2", "flyer_carapace_3",
+            ],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],

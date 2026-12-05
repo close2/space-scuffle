@@ -346,6 +346,20 @@
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
+                // Unit morph (plan 2026-12-02-morphs-larva-warpin-power WP4, D-5): pays the target's
+                // total less this row's (D-2) and the supply difference at once, stands in its cocoon
+                // for the Stats delay (Normal s x 25 / 1.4, exact), keeps its entity, and is healed
+                // at the end (PostMorphHeal, S2); a cancel returns 75 % (S1).
+                // MorphToRavager: 17 Normal s = 303.571 ticks, 304 updates (voidmulti AbilData:732-746,
+                // overriding void :216-240's 12), HaveBanelingNest2, the Roach's own requirement: the
+                // Roach Warren analogue (void AbilData:218; liberty :2511).
+                morphs: [(
+                    into: "mortar_stag",
+                    via: Some("ravager_cocoon"),
+                    ticks: 303.571428571,
+                    requires_structures: ["carapace_mound_dome"],
+                    heal_on_finish: true,
+                )],
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
@@ -3393,17 +3407,17 @@
             attack_target_priority: 20,
             primary_weapon: Either,
             acquire_tie_break: Closest,
-            // 5.0.14 morphs the Ravager from the Roach; this analogue is trained whole, so it carries
-            // the morphed unit's total until a morph model exists (B-86): CostResource 100
-            // minerals, 100 gas (liberty UnitData:1002-1003; the Roach's 75/25 plus the morph's
-            // 25/75) and Food -3 (:1000). Its time is the Roach's LarvaTrain Train10 27 Normal s
-            // (liberty AbilData:2510) plus the MorphToRavager Stats delay 17 (voidmulti
-            // AbilData:744, overriding void AbilData:239's 12): 44 x 25 / 1.4 = 785.7, so 786 ticks.
+            // Reached only by morphing the Roach analogue (plan 2026-12-02-morphs-larva-warpin-power
+            // WP4, D-3): the row carries the Ravager's totals, CostResource 100 minerals, 100 gas
+            // (liberty UnitData:1002-1003) and Food -3 (:1000), so the morph costs the Roach's 75/25
+            // less: 25/75 and 1 supply (D-2). No row trains it; its build time (the Roach's
+            // LarvaTrain 27 Normal s plus the morph's 17: 786 ticks) is read by nothing.
             mineral_cost: 100,
             gas_cost: 100,
             supply_cost: 3,
             supply_provided: 0,
             build_time_ticks: 786,
+            morph_only: true,
             armor_class: Some("swarm_ground_carapace"),
             weapon: Some((
                 name: "Corrosive Bile",
@@ -3543,6 +3557,19 @@
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
+                // Unit morph (plan 2026-12-02-morphs-larva-warpin-power WP4, D-5): pays the target's
+                // total less this row's (D-2) and the supply difference at once, stands in its cocoon
+                // for the Stats delay (Normal s x 25 / 1.4, exact), keeps its entity, and is healed
+                // at the end (PostMorphHeal, S2); a cancel returns 75 % (S1).
+                // MorphToLurker: 25.25 Normal s = 450.893 ticks, 451 updates (voidmulti AbilData:712-726,
+                // overriding void :245-269's 25), HaveLurkerDen (void AbilData:248).
+                morphs: [(
+                    into: "burrow_scorpion",
+                    via: Some("lurker_egg"),
+                    ticks: 450.892857143,
+                    requires_structures: ["burrow_spire_dome"],
+                    heal_on_finish: true,
+                )],
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
@@ -3596,18 +3623,18 @@
             primary_weapon: Either,
             acquire_tie_break: Closest,
             always_a_threat: true,
-            // 5.0.14 morphs the Lurker from the Hydralisk; this analogue is trained whole, so it
-            // carries the morphed unit's total until a morph model exists (B-86): LurkerMP
-            // CostResource 150 minerals, 150 gas (liberty UnitData:721-722; the Hydralisk's 100/50
-            // plus the morph's 50/100) and Food -3 (:719). Its time is the Hydralisk's LarvaTrain
-            // Train4 33 Normal s (liberty AbilData:2494) plus the MorphToLurker Stats delay 25.25
-            // (voidmulti AbilData:724, overriding void AbilData:269's 25): 58.25 x 25 / 1.4 =
-            // 1040.2, so 1040 ticks.
+            // Reached only by morphing the Hydralisk analogue (plan
+            // 2026-12-02-morphs-larva-warpin-power WP4, D-3): the row carries the Lurker's totals,
+            // LurkerMP CostResource 150 minerals, 150 gas (liberty UnitData:721-722) and Food -3
+            // (:719), so the morph costs the Hydralisk's 100/50 less: 50/100 and 1 supply (D-2). No
+            // row trains it; its build time (the Hydralisk's LarvaTrain 33 Normal s plus the
+            // morph's 25.25: 1040 ticks) is read by nothing.
             mineral_cost: 150,
             gas_cost: 150,
             supply_cost: 3,
             supply_provided: 0,
             build_time_ticks: 1040,
+            morph_only: true,
             armor_class: Some("swarm_ground_carapace"),
             weapon: None,
             // LurkerMP carries stop and move (liberty UnitData:727-728), and 5.0.14 adds attack
@@ -3933,6 +3960,21 @@
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
+                // Unit morph (plan 2026-12-02-morphs-larva-warpin-power WP4, D-5): pays the target's
+                // total less this row's (D-2) and the supply difference at once, stands in its cocoon
+                // for the Stats delay (Normal s x 25 / 1.4, exact), keeps its entity, and is healed
+                // at the end (PostMorphHeal, S2); a cancel returns 75 % (S1).
+                // MorphToBroodLord: 33.8332 Normal s = 604.164 ticks, 605 updates, HaveGreaterSpire;
+                // the cocoon may move and stop (AbilClassEnableArray CAbilMove, CAbilStop; liberty
+                // AbilData:2524-2550).
+                morphs: [(
+                    into: "spore_matriarch",
+                    via: Some("brood_lord_cocoon"),
+                    ticks: 604.164285714,
+                    requires_structures: ["apex_spire_dome"],
+                    mobile_while_morphing: true,
+                    heal_on_finish: true,
+                )],
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
@@ -3979,17 +4021,18 @@
             attack_target_priority: 20,
             primary_weapon: Either,
             acquire_tie_break: Closest,
-            // 5.0.14 morphs the Brood Lord from the Corruptor; this analogue is trained whole, so it
-            // carries the morphed unit's total (B-239): CostResource 300 minerals, 250 gas (liberty
-            // UnitData:11155-11156; the Corruptor's 150/100 at :11266-11267 plus the morph's 150/150)
-            // and Food -4 (:11115). Its time is the Corruptor's LarvaTrain Train12 40 Normal s
-            // (liberty AbilData:2518) plus the MorphToBroodLord Stats delay 33.8332 (:2548):
-            // 73.8332 x 25 / 1.4 = 1318.4 ticks, rounded half up to 1318.
+            // Reached only by morphing the Corruptor analogue (plan
+            // 2026-12-02-morphs-larva-warpin-power WP4, D-3; B-239): the row carries the Brood
+            // Lord's totals, CostResource 300 minerals, 250 gas (liberty UnitData:11155-11156) and
+            // Food -4 (:11115), so the morph costs the Corruptor's 150/100 (:11266-11267) less:
+            // 150/150 and 2 supply (D-2). No row trains it; its build time (the Corruptor's
+            // LarvaTrain 40 Normal s plus the morph's 33.8332: 1318 ticks) is read by nothing.
             mineral_cost: 300,
             gas_cost: 250,
             supply_cost: 4,
             supply_provided: 0,
             build_time_ticks: 1318,
+            morph_only: true,
             armor_class: Some("swarm_flyer_carapace"),
             ground_weapon: Some((
                 name: "Broodling Swarm",
@@ -4721,6 +4764,190 @@
                 Walk: "Brood Mite: the same small parasitic larva scuttling quickly forward on its hooked legs, staying in place in the middle of the frame and fully visible, no other creatures.",
                 Attack: "Brood Mite: the same small parasitic larva lunges and stabs forward with its two curved needle claws toward the lower right.",
             },
+        ),
+        // The cocoons of the Swarm's unit morphs (plan 2026-12-02-morphs-larva-warpin-power WP4, S3):
+        // a morphing Roach, Hydralisk or Corruptor analogue is one of these rows, keeping its entity,
+        // until its morph ends (D-5). They exist only by a morph: no row trains them, they cost
+        // nothing (the morph pays the increment and holds the supply, D-7) and carry no weapon. Not
+        // showcase subjects; no media is authored for them (no Swarm start is playable, Q-C).
+        // RavagerCocoon: liberty UnitData:1086-1118, voidmulti :1444-1448.
+        (
+            slug: "ravager_cocoon",
+            unit_type_id: 49,
+            faction: "sylvan_swarm",
+            display_name: "Mortar Stag Cocoon",
+            lore: "A hardened bile-slick husk in which a Bombardier Rhino-Beetle remakes itself into a Mortar Stag.",
+            sc2_analogue: "Ravager Cocoon (Roach-to-Ravager Morph)",
+            showcase_hero: false,
+            showcase_order: None,
+            shape: UnitSphere,
+            silhouette: HeavyHex,
+            mover_type: Ground,
+            // Biological (liberty UnitData:1098).
+            attributes: (bits: 4),
+            // LifeMax 100, LifeArmor 5, LifeRegenRate 0.2734 x 0.056 (liberty UnitData:1099-1102).
+            max_hp: 100.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            life_armor: 5.0,
+            shield_armor: 0.0,
+            hp_regen_per_tick: 0.01531,
+            shield_regen_per_tick: 0.00,
+            energy_regen_per_tick: 0.000,
+            // No Speed: it never walks (MorphToRavager SuppressMovement). No Acceleration authored:
+            // instant, as the game's 1000. TurningRate 720 (core CUnit default) x 0.056.
+            max_speed: 0.0,
+            acceleration: 3.136,
+            deceleration: 3.136,
+            turn_rate_deg_per_tick: 40.32,
+            // Radius 0.75, InnerRadius 0.5 (liberty UnitData:1114-1115); SeparationRadius 0.5 (core
+            // CUnit default).
+            collision_radius: 0.75,
+            terrain_radius: Some(0.5),
+            separation_radius: 0.5,
+            // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
+            push_priority: 10,
+            // Sight 5 (liberty UnitData:1103); no weapon, so its scan range is its sight.
+            sight_radius: 5.0,
+            scan_range: 5.0,
+            // AttackTargetPriority 10 (liberty UnitData:1106).
+            attack_target_priority: 10,
+            primary_weapon: Either,
+            acquire_tie_break: Closest,
+            mineral_cost: 0,
+            gas_cost: 0,
+            supply_cost: 0,
+            supply_provided: 0,
+            // Never built: it exists only by a morph.
+            build_time_ticks: 0,
+            // No upgrade raises its armour (no UpgradeData entry names RavagerCocoon).
+            armor_class: None,
+            weapon: None,
+            capabilities: (
+                overclock: None,
+                harvester: None,
+                is_resource_dropoff: false,
+            ),
+        ),
+        // LurkerMPEgg: liberty UnitData:818-860, void :778-795 (LifeMax 100, LifeArmor 1, its move
+        // removed), voidmulti :996-1001.
+        (
+            slug: "lurker_egg",
+            unit_type_id: 50,
+            faction: "sylvan_swarm",
+            display_name: "Burrow Scorpion Egg",
+            lore: "A leathery egg sunk into the moss in which a Thorn Viper coils itself into a Burrow Scorpion.",
+            sc2_analogue: "Lurker Egg (Hydralisk-to-Lurker Morph)",
+            showcase_hero: false,
+            showcase_order: None,
+            shape: UnitSphere,
+            silhouette: HeavyHex,
+            mover_type: Ground,
+            // Biological (liberty UnitData:830).
+            attributes: (bits: 4),
+            // LifeMax 100, LifeArmor 1 (void UnitData:779-781); LifeRegenRate 0.2734 x 0.056 (liberty
+            // UnitData:834).
+            max_hp: 100.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            hp_regen_per_tick: 0.01531,
+            shield_regen_per_tick: 0.00,
+            energy_regen_per_tick: 0.000,
+            // Its move is removed (void UnitData:784): it never walks. No Acceleration authored:
+            // instant, as the game's 1000. TurningRate 719.4726 x 0.056 (liberty UnitData:838).
+            max_speed: 0.0,
+            acceleration: 3.136,
+            deceleration: 3.136,
+            turn_rate_deg_per_tick: 40.29,
+            // No Radius or SeparationRadius authored: the core CUnit defaults, 0.5 each.
+            collision_radius: 0.5,
+            separation_radius: 0.5,
+            // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
+            push_priority: 10,
+            // Sight 5 (liberty UnitData:839); no weapon, so its scan range is its sight.
+            sight_radius: 5.0,
+            scan_range: 5.0,
+            // AttackTargetPriority 10 (liberty UnitData:842).
+            attack_target_priority: 10,
+            primary_weapon: Either,
+            acquire_tie_break: Closest,
+            mineral_cost: 0,
+            gas_cost: 0,
+            supply_cost: 0,
+            supply_provided: 0,
+            // Never built: it exists only by a morph.
+            build_time_ticks: 0,
+            // No upgrade raises its armour (no UpgradeData entry names LurkerMPEgg).
+            armor_class: None,
+            weapon: None,
+            capabilities: (
+                overclock: None,
+                harvester: None,
+                is_resource_dropoff: false,
+            ),
+        ),
+        // BroodLordCocoon: liberty UnitData:7958-8003, libertymulti :668-670 (Massive).
+        (
+            slug: "brood_lord_cocoon",
+            unit_type_id: 51,
+            faction: "sylvan_swarm",
+            display_name: "Spore Matriarch Cocoon",
+            lore: "A drifting chitin pod in which an Armoured Leviathan swells into a Spore Matriarch.",
+            sc2_analogue: "Brood Lord Cocoon (Corruptor-to-Brood Lord Morph)",
+            showcase_hero: false,
+            showcase_order: None,
+            shape: UnitSphere,
+            silhouette: HeavyHex,
+            mover_type: Air,
+            // Biological (liberty UnitData:7994), Massive (libertymulti UnitData:669).
+            attributes: (bits: 36),
+            // LifeMax 200, LifeArmor 2, LifeRegenRate 0.2734 x 0.056 (liberty UnitData:7961-7963, :7998).
+            max_hp: 200.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            life_armor: 2.0,
+            shield_armor: 0.0,
+            hp_regen_per_tick: 0.01531,
+            shield_regen_per_tick: 0.00,
+            energy_regen_per_tick: 0.000,
+            // Mover Fly, Speed 1.4062 x 0.056 (liberty UnitData:7964, :7996): it may move and stop
+            // while it morphs (the morph's mobile_while_morphing). No Acceleration authored:
+            // instant, as the game's 1000. TurningRate 719.4726 x 0.056 (:7966).
+            max_speed: 0.0787,
+            acceleration: 3.136,
+            deceleration: 3.136,
+            turn_rate_deg_per_tick: 40.29,
+            // Radius and SeparationRadius 0.625 (liberty UnitData:7973-7974).
+            collision_radius: 0.625,
+            separation_radius: 0.625,
+            // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
+            push_priority: 10,
+            // Sight 5 (liberty UnitData:7983); no weapon, so its scan range is its sight.
+            sight_radius: 5.0,
+            scan_range: 5.0,
+            // AttackTargetPriority 10 (liberty UnitData:7969).
+            attack_target_priority: 10,
+            primary_weapon: Either,
+            acquire_tie_break: Closest,
+            mineral_cost: 0,
+            gas_cost: 0,
+            supply_cost: 0,
+            supply_provided: 0,
+            // Never built: it exists only by a morph.
+            build_time_ticks: 0,
+            // ZergFlyerArmors raises it (liberty UpgradeData:651-652).
+            armor_class: Some("swarm_flyer_carapace"),
+            weapon: None,
+            capabilities: (
+                overclock: None,
+                harvester: None,
+                is_resource_dropoff: false,
+            ),
         ),
     ]
 )
