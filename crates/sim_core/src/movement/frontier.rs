@@ -21,6 +21,9 @@
 //!   pursuer cannot walk into while that friend holds, is taken from the arcs offered: the
 //!   `pocket` submodule (`D-H7h`, Amendment 9, B-268). Each body interval the ring builds is
 //!   tagged with the settled friend that cast it, so the pocket's body is read, not searched.
+//! - A body's shadow on a ground pursuer's ring is kept when the body stands on ground connected
+//!   to the ring slot nearest it (`occupies_ring_ground`, `D-H7t`, Amendment 16, B-296), so a
+//!   ring centred over a plateau keeps the shadows of the bodies at its foot.
 //!
 //! # How it fits
 //! [`SimWorld::prepare_pursuit`] invokes [`SimWorld::frontier_aim`] once per out-of-range chase
@@ -29,6 +32,8 @@
 //! `self.movement.attacking_at_start`, preserving exact permutation invariance (`PermDiff == 0`).
 //!
 //! # Invariants
+//! - Bodies across a cliff from the ring slot they overlap never shadow it (the cliff-separation
+//!   invariant, D-5 item 2), measured from that slot, never from the target's centre.
 //! - Zero floating-point operations: distances use `SimScalar` (Q32.32) and `i128`, bearings use
 //!   `SimAngle` binary units, and arc complements use stack-backed [`FreeArcList`].
 //! - `AttackOrigin::Explicit` never alters its target identity under any occlusion state.
@@ -453,6 +458,32 @@ fn seal_tag(
         .then_some(index)
 }
 
+/// Rule `D-H7t` (plan `2026-11-28-unified-crowd-horizon` Amendment 16, §20.3): whether a ground
+/// `body` whose shadow falls on `spec`'s engagement ring occupies it, that is, stands on ground
+/// connected to the ring slot nearest it ([`slot_point`] at the body's bearing from the ring's
+/// centre, which is also the centre of its shadow).
+///
+/// A ring shadow says that a pursuer cannot stand at those ring points because a body is there.
+/// That holds when a pursuer at the slot would touch the body, whatever level the target's centre
+/// is on; a body across a cliff from the slot (on high ground above a low-ground slot, or below a
+/// slot on a plateau) never touches a pursuer standing there, so its shadow stays out: the
+/// cliff-separation invariant (D-5 item 2: units across a cliff edge never shadow or push each
+/// other). The rule replaced a test against the target's centre (or, for a foundation's ring,
+/// the pursuer), which dropped every body below a ring centred over a plateau, so the ring read
+/// free where the steering and contact rules keep it shut (B-296). For a target on its
+/// pursuers' ground the two tests agree.
+///
+/// Integer only and allocation-free; it depends only on `spec` and `body`, both already in the
+/// ring cache's key and entry, so the cache stays exact.
+fn occupies_ring_ground(
+    map: &SimMap,
+    spec: &TargetSpec,
+    body: &SteeringObstacle,
+) -> Result<bool, MovementMathError> {
+    let slot = slot_point(spec.pred, spec.r_eng, angle_from(spec.pred, body.pos))?;
+    Ok(on_connected_ground(map, slot, body.pos))
+}
+
 /// Computes the ring shadow interval of a friendly `body` on `spec.r_eng`, if within radial band.
 fn compute_ally_ring_interval(
     spec: &TargetSpec,
@@ -498,7 +529,10 @@ fn compute_ally_ring_interval(
 }
 
 /// Appends the ring shadow cast by `body` (index `index` of this tick's steering list) onto
-/// `spec.r_eng` around `spec.pred`, if any, and its `D-H7h` tag ([`seal_tag`]) to `tags`.
+/// `spec.r_eng` around `spec.pred`, if any, and its `D-H7h` tag ([`seal_tag`]) to `tags`. For a
+/// ground pursuer the shadow is kept only when the body occupies the ring's ground there (rule
+/// `D-H7t`, [`occupies_ring_ground`]: on ground connected to the ring slot nearest it), so bodies
+/// across a cliff from the ring never shadow it and bodies at its foot always do.
 #[expect(
     clippy::too_many_arguments,
     reason = "borrows the disjoint snapshot tables and the two parallel output buffers"
@@ -518,11 +552,6 @@ fn push_body_ring_shadow(
     if body.id == query.entry.id || body.id == spec.id {
         return Ok(());
     }
-    let ref_pt = if spec.foundation {
-        query.position
-    } else {
-        spec.pred
-    };
     if body.owner != query.owner {
         if let Some(iv) = blocking_interval(
             spec.pred,
@@ -531,7 +560,7 @@ fn push_body_ring_shadow(
             body.pos,
             body.radius,
         )? {
-            if policy.layer != MovementLayer::Ground || on_connected_ground(map, ref_pt, body.pos) {
+            if policy.layer != MovementLayer::Ground || occupies_ring_ground(map, spec, body)? {
                 intervals.push(iv);
                 tags.push(None);
             }
@@ -556,7 +585,7 @@ fn push_body_ring_shadow(
         return Ok(());
     }
     if let Some(iv) = compute_ally_ring_interval(spec, actor_r, body, d_ek)? {
-        if policy.layer != MovementLayer::Ground || on_connected_ground(map, ref_pt, body.pos) {
+        if policy.layer != MovementLayer::Ground || occupies_ring_ground(map, spec, body)? {
             intervals.push(iv);
             tags.push(seal_tag(spec, actor_r, body, index));
         }
@@ -1389,12 +1418,14 @@ impl SimWorld {
     }
 
     /// Appends one nearby obstacle's ring shadow into `bodies_out`, returning `true` on math fault.
+    /// A ground ring keeps a body's shadow only when the body occupies the ring's ground there
+    /// (rule `D-H7t`, [`occupies_ring_ground`]), as the uncached [`push_body_ring_shadow`] does.
     // PERFORMANCE RATIONALE:
     // Why: `BodyGrid` queries around `spec.pred` return every unit inside the disk `0..r_eng + r`,
     //      most of which lie strictly inside ranged `r_eng` and cast zero ring shadow; running
-    //      `on_connected_ground` before the radial-band test cost 3.6 B Ir per 300 ticks.
+    //      the ground-connectivity walk before the radial-band test cost 3.6 B Ir per 300 ticks.
     // What: Test radial ring intersection (`blocking_interval` / `compute_ally_ring_interval`) in
-    //       O(1) first and run `on_connected_ground` only when `Some(interval)` is produced.
+    //       O(1) first and run `occupies_ring_ground` only when `Some(interval)` is produced.
     // Trade-off: None — bit-for-bit identical cached ring intervals.
     fn push_cached_ring_body(
         map: &SimMap,
@@ -1407,6 +1438,13 @@ impl SimWorld {
         if body.id == spec.id {
             return false;
         }
+        let occupies = || {
+            if key.layer == MovementLayer::Ground {
+                occupies_ring_ground(map, spec, body)
+            } else {
+                Ok(true)
+            }
+        };
         if body.owner != key.owner {
             match blocking_interval(
                 spec.pred,
@@ -1414,16 +1452,16 @@ impl SimWorld {
                 key.actor_r.saturating_add(FRONTIER_RANGED_RING_MARGIN),
                 body.pos,
                 body.radius,
-            ) {
+            )
+            .and_then(|iv| match iv {
+                Some(iv) if occupies()? => Ok(Some(iv)),
+                _ => Ok(None),
+            }) {
                 Ok(Some(interval)) => {
-                    if key.layer != MovementLayer::Ground
-                        || on_connected_ground(map, spec.pred, body.pos)
-                    {
-                        bodies_out.push(CachedRingBody::Enemy {
-                            id: body.id,
-                            interval,
-                        });
-                    }
+                    bodies_out.push(CachedRingBody::Enemy {
+                        id: body.id,
+                        interval,
+                    });
                 }
                 Ok(None) => {}
                 Err(err) => {
@@ -1436,24 +1474,23 @@ impl SimWorld {
         let step = distance(body.pos, spec.pred).and_then(|d_ek| {
             Ok((
                 d_ek,
-                compute_ally_ring_interval(spec, key.actor_r, body, d_ek)?,
+                match compute_ally_ring_interval(spec, key.actor_r, body, d_ek)? {
+                    Some(iv) if occupies()? => Some(iv),
+                    _ => None,
+                },
             ))
         });
         match step {
             Ok((d_ek, Some(interval))) => {
-                if key.layer != MovementLayer::Ground
-                    || on_connected_ground(map, spec.pred, body.pos)
-                {
-                    bodies_out.push(CachedRingBody::Ally {
-                        id: body.id,
-                        prio: body.push_priority,
-                        anchored: body.anchored,
-                        holds_ground: obstacle_holds_ground(body, attacking),
-                        d_ek,
-                        interval,
-                        seal: seal_tag(spec, key.actor_r, body, index),
-                    });
-                }
+                bodies_out.push(CachedRingBody::Ally {
+                    id: body.id,
+                    prio: body.push_priority,
+                    anchored: body.anchored,
+                    holds_ground: obstacle_holds_ground(body, attacking),
+                    d_ek,
+                    interval,
+                    seal: seal_tag(spec, key.actor_r, body, index),
+                });
             }
             Ok((_, None)) => {}
             Err(err) => {
@@ -2269,7 +2306,101 @@ mod tests {
             Ok(world.compute_checksum())
         };
         assert_eq!(run(true)?, run(false)?);
+        // Plan Amendment 16 §20.5 test 5: a ring over a plateau (test 1's scene, the ring cache
+        // in use) and a structure's foundation ring beside a cliff (computed without the cache).
+        assert_eq!(cliff_ring_checksum(true)?, cliff_ring_checksum(false)?);
+        assert_eq!(
+            cliff_foundation_checksum(true)?,
+            cliff_foundation_checksum(false)?
+        );
         Ok(())
+    }
+
+    /// The world checksum after test 1's scene ([`CliffTarget::AirOverPlateau`]) is played 80
+    /// ticks with the ring cache on or off: the pursuer and its partners attack-move past the
+    /// target, which holds and strikes them (so they see it).
+    fn cliff_ring_checksum(cache_on: bool) -> Result<u64, Box<dyn std::error::Error>> {
+        use sim_types::{PlayerCommand, Tick, TickBundle, UnitOrder};
+        let mut scene = cliff_ring_scene(CliffTarget::AirOverPlateau)?;
+        scene.world.set_ring_interval_cache(cache_on);
+        let past = checked_vec_add(cliff_target_at(CliffTarget::AirOverPlateau), pt(4, 1, 0, 1))?;
+        let mut entities = vec![scene.pursuer];
+        entities.extend(scene.partners);
+        scene.world.step(&TickBundle {
+            tick: Tick(1),
+            commands: vec![PlayerCommand {
+                player_id: PlayerId(0),
+                entities,
+                order: UnitOrder::AttackMove { target: past },
+                queue: false,
+            }],
+            state_checksum: None,
+        });
+        for t in 2..80_u32 {
+            scene.world.step(&TickBundle {
+                tick: Tick(t),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+        }
+        Ok(scene.world.compute_checksum())
+    }
+
+    /// The world checksum after 60 ticks of ranged attackers, six on the low ground and three on
+    /// a plateau, attack-moving onto a 3 × 3 structure that stands on the low ground beside the
+    /// plateau's cliff, with the ring cache on or off.
+    fn cliff_foundation_checksum(cache_on: bool) -> Result<u64, Box<dyn std::error::Error>> {
+        use sim_types::{PlayerCommand, ShapeKind, Tick, TickBundle, UnitOrder};
+        let mut world = crate::test_support::world(plateau_map(CLIFF_RING_PLATEAU)?, 0x000A_16F0);
+        world.set_ring_interval_cache(cache_on);
+        let (hydra, _) = cliff_ring_kinds(&mut world)?;
+        let structure_type = world
+            .catalog
+            .archetypes()
+            .find(|a| {
+                matches!(
+                    a.shape,
+                    ShapeKind::BuildingDome {
+                        footprint_w: 3,
+                        footprint_h: 3,
+                        ..
+                    }
+                )
+            })
+            .map(|a| a.unit_type_id)
+            .ok_or("a 3x3 structure")?;
+        world.spawn_structure(structure_type, PlayerId(1), 20, 22)?;
+        let mut attackers = Vec::new();
+        for i in 0..6_i32 {
+            attackers.push(world.spawn_unit(
+                hydra,
+                PlayerId(0),
+                pt(10 + (i % 2) * 2, 1, 20 + (i / 2) * 3, 1),
+            )?);
+        }
+        for i in 0..3_i32 {
+            attackers.push(world.spawn_unit(hydra, PlayerId(0), pt(28, 1, 21 + i * 3, 1))?);
+        }
+        world.step(&TickBundle {
+            tick: Tick(0),
+            commands: vec![PlayerCommand {
+                player_id: PlayerId(0),
+                entities: attackers,
+                order: UnitOrder::AttackMove {
+                    target: pt(43, 2, 47, 2),
+                },
+                queue: false,
+            }],
+            state_checksum: None,
+        });
+        for t in 1..60_u32 {
+            world.step(&TickBundle {
+                tick: Tick(t),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+        }
+        Ok(world.compute_checksum())
     }
 
     #[test]
@@ -2459,6 +2590,493 @@ mod tests {
         let clear_cost = chord_occlusion_cost(tables, &query, EntityId(99), pt(8, 1, 15, 1))?;
         assert!(blocked_cost > SimScalar::ZERO);
         assert_eq!(clear_cost, SimScalar::ZERO);
+        Ok(())
+    }
+
+    /// The plateau's first column in the cliff-ring scenes of plan Amendment 16 (§20.5): every
+    /// cell with x at or above it stands one cliff level up, with no ramp.
+    const CLIFF_RING_PLATEAU: u32 = 24;
+
+    /// Where a cliff-ring scene's target stands (§20.5).
+    #[derive(Clone, Copy)]
+    enum CliffTarget {
+        /// An air unit hovering over the plateau, 3 from its edge (tests 1, 5).
+        AirOverPlateau,
+        /// A ground unit standing on the plateau, 3 from its edge (test 2).
+        GroundOnPlateau,
+        /// An air unit over the low ground, 7 from the plateau's edge (test 7).
+        AirBelow,
+    }
+
+    /// A §20.5 scene: a target, two allied ranged attackers on the low ground at the edge of
+    /// their band round it, closer together than the pursuer's disc allows (battle 41's #2 and
+    /// #6: 2.39 apart for discs of 0.625), and the pursuer behind the gap between them, its
+    /// bearing point on the ring between their discs.
+    struct CliffRing {
+        world: SimWorld,
+        pursuer: EntityId,
+        target: EntityId,
+        partners: [EntityId; 2],
+    }
+
+    /// A map of 48 × 48 cells at cliff level 1 whose cells with x at or above `plateau` stand at
+    /// level 2, with no ramp.
+    fn plateau_map(plateau: u32) -> Result<SimMap, Box<dyn std::error::Error>> {
+        let mut map = sim_map::GameMap::new(
+            48,
+            48,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )?;
+        for y in 0..48 {
+            for x in plateau..48 {
+                map.cell_mut(x, y)?.cliff_level = sim_map::CliffLevel(2);
+            }
+        }
+        Ok(map)
+    }
+
+    /// Registers a copy of `kind` whose life is a hundred times the shipped one, so a scene's
+    /// fight outlives its window; returns the copy's identity. No archetype is named (C5).
+    fn sturdy_copy(
+        world: &mut SimWorld,
+        kind: sim_types::UnitTypeId,
+    ) -> Result<sim_types::UnitTypeId, Box<dyn std::error::Error>> {
+        let next = world
+            .catalog
+            .archetypes()
+            .map(|a| a.unit_type_id.0)
+            .max()
+            .ok_or("a shipped archetype")?
+            + 1;
+        let mut copy = world.catalog.get(kind)?.clone();
+        copy.unit_type_id = sim_types::UnitTypeId(next);
+        copy.slug = format!("scratch_cliff_ring_{next}");
+        copy.max_hp *= SimScalar::from_i32(100);
+        world.catalog.register(copy);
+        Ok(sim_types::UnitTypeId(next))
+    }
+
+    /// The scene's archetypes, chosen by capability from the shipped catalog: a mobile ranged
+    /// ground unit with weapons against air and ground (the pursuer and its partners), and a
+    /// mobile air unit with a weapon against ground; both made sturdy ([`sturdy_copy`]).
+    fn cliff_ring_kinds(
+        world: &mut SimWorld,
+    ) -> Result<(sim_types::UnitTypeId, sim_types::UnitTypeId), Box<dyn std::error::Error>> {
+        use sim_types::MoverType;
+        let ranged = |w: Option<&crate::catalog::WeaponSpec>| {
+            w.is_some_and(|w| !w.melee && w.max_range >= SimScalar::from_i32(4))
+        };
+        let hydra = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.mover_type == MoverType::Ground
+                    && a.max_speed > SimScalar::ZERO
+                    && !a.is_detector()
+                    && ranged(a.weapon_against(MoverType::Air, None))
+                    && ranged(a.weapon_against(MoverType::Ground, None))
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("a ranged ground archetype that hits air and ground")?;
+        let flyer = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.mover_type == MoverType::Air
+                    && a.max_speed > SimScalar::ZERO
+                    && a.weapon_against(MoverType::Ground, None).is_some()
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("an armed air archetype")?;
+        Ok((sturdy_copy(world, hydra)?, sturdy_copy(world, flyer)?))
+    }
+
+    /// The frontier query of `pursuer` attacking `target` on an explicit order.
+    fn cliff_ring_query(
+        world: &SimWorld,
+        pursuer: EntityId,
+        target: EntityId,
+    ) -> Result<FrontierQuery, Box<dyn std::error::Error>> {
+        Ok(FrontierQuery {
+            entry: world.motion_entry(pursuer)?,
+            owner: PlayerId(0),
+            position: world.tick_start_position(pursuer),
+            current_target: target,
+            origin: AttackOrigin::Explicit,
+            leash: None,
+            kept_slot: None,
+            prev_velocity: SimVec2::ZERO,
+            side_pref: 0,
+        })
+    }
+
+    /// The target's centre in a scene of kind `kind`, world units.
+    fn cliff_target_at(kind: CliffTarget) -> SimVec2 {
+        match kind {
+            CliffTarget::AirOverPlateau | CliffTarget::GroundOnPlateau => pt(27, 1, 24, 1),
+            CliffTarget::AirBelow => pt(17, 1, 24, 1),
+        }
+    }
+
+    /// Builds the scene of `kind` and steps its first tick with the target holding position;
+    /// the pursuer and its partners stand idle where they spawned. With `r_eng` unknown the
+    /// scene holds only the target and a pursuer far west of it, which [`cliff_ring_scene`]
+    /// uses to measure the ring.
+    fn build_cliff_ring(
+        kind: CliffTarget,
+        r_eng: Option<SimScalar>,
+    ) -> Result<CliffRing, Box<dyn std::error::Error>> {
+        use sim_types::{PlayerCommand, Tick, TickBundle, UnitOrder};
+        let mut world = crate::test_support::world(plateau_map(CLIFF_RING_PLATEAU)?, 0xA16_2026);
+        let (hydra, flyer) = cliff_ring_kinds(&mut world)?;
+        let target_kind = match kind {
+            CliffTarget::GroundOnPlateau => hydra,
+            CliffTarget::AirOverPlateau | CliffTarget::AirBelow => flyer,
+        };
+        let at = cliff_target_at(kind);
+        let target = world.spawn_unit(target_kind, PlayerId(1), at)?;
+        let r = world.catalog.get(hydra)?.collision_radius;
+        let (pursuer_at, partners_at) = match r_eng {
+            None => (checked_vec_add(at, pt(-9, 1, 0, 1))?, None),
+            Some(r_eng) => {
+                // Battle 41's geometry (§20.1): the partners 0.02 inside the ring, a gap 0.11
+                // narrower than the pursuer's disc between them, the pursuer 0.26 outside it.
+                let half_sep = (r * SimScalar::from_i32(4) - s(11, 100)) / SimScalar::from_i32(2);
+                let d_p = r_eng - s(2, 100);
+                let dx = (d_p * d_p - half_sep * half_sep).sqrt()?;
+                let pursuer_at =
+                    checked_vec_add(at, SimVec2::new(-(r_eng + s(26, 100)), SimScalar::ZERO))?;
+                let north = checked_vec_add(at, SimVec2::new(-dx, half_sep))?;
+                let south = checked_vec_add(at, SimVec2::new(-dx, -half_sep))?;
+                for partner in [north, south] {
+                    assert!(
+                        distance(partner, pursuer_at)? >= r * SimScalar::from_i32(2),
+                        "premise: the pursuer touches its partners without overlap"
+                    );
+                }
+                (pursuer_at, Some([north, south]))
+            }
+        };
+        let pursuer = world.spawn_unit(hydra, PlayerId(0), pursuer_at)?;
+        let partners = match partners_at {
+            Some([north, south]) => [
+                world.spawn_unit(hydra, PlayerId(0), north)?,
+                world.spawn_unit(hydra, PlayerId(0), south)?,
+            ],
+            None => [pursuer, pursuer],
+        };
+        world.step(&TickBundle {
+            tick: Tick(0),
+            commands: vec![PlayerCommand {
+                player_id: PlayerId(1),
+                entities: vec![target],
+                order: UnitOrder::HoldPosition,
+                queue: false,
+            }],
+            state_checksum: None,
+        });
+        world.prepare_movement_snapshot_for_tests();
+        Ok(CliffRing {
+            world,
+            pursuer,
+            target,
+            partners,
+        })
+    }
+
+    /// Builds the §20.5 scene of `kind` ([`CliffRing`]), its partners placed round the
+    /// pursuer's measured engagement ring.
+    fn cliff_ring_scene(kind: CliffTarget) -> Result<CliffRing, Box<dyn std::error::Error>> {
+        let mut probe = build_cliff_ring(kind, None)?;
+        let query = cliff_ring_query(&probe.world, probe.pursuer, probe.target)?;
+        let (spec, _) = probe
+            .world
+            .build_target_spec(&query, probe.target)?
+            .ok_or("the pursuer has a weapon against the target")?;
+        build_cliff_ring(kind, Some(spec.r_eng))
+    }
+
+    /// What [`cliff_ring_reading`] reads off a scene: the offered free arcs, the pursuer's
+    /// bearing from the ring's centre, the ring's body shadows and the frontier's aim.
+    type CliffRingReading = (FreeArcList, SimAngle, Vec<ArcInterval>, FrontierAim);
+
+    /// The offered free arcs of the pursuer's ring in `scene`, its bearing from the ring's
+    /// centre, the ring's body shadows, and the frontier's aim.
+    fn cliff_ring_reading(
+        scene: &mut CliffRing,
+    ) -> Result<CliffRingReading, Box<dyn std::error::Error>> {
+        let query = cliff_ring_query(&scene.world, scene.pursuer, scene.target)?;
+        let (spec, _) = scene
+            .world
+            .build_target_spec(&query, scene.target)?
+            .ok_or("the pursuer has a weapon against the target")?;
+        let mut scratch = scene.world.take_ring_scratch();
+        let arcs = scene
+            .world
+            .offered_engagement_arcs(&query, &spec, &mut scratch);
+        let bodies = scratch.intervals.clone();
+        scene.world.restore_ring_scratch(scratch);
+        let arcs = arcs?;
+        let body_shadows = bodies[..arcs.terrain_from].to_vec();
+        let bearing = angle_from(spec.pred, query.position);
+        let aim = scene.world.frontier_aim(query)?;
+        Ok((arcs.free, bearing, body_shadows, aim))
+    }
+
+    /// Asserts §20.5 tests 1 and 2's reading: the partners' shadows close the pursuer's bearing
+    /// on the ring and the frontier does not aim it `Straight` into the gap between them.
+    fn assert_boxed_bearing_is_shadowed(
+        kind: CliffTarget,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = cliff_ring_scene(kind)?;
+        let (free, bearing, shadows, aim) = cliff_ring_reading(&mut scene)?;
+        assert!(
+            shadows.iter().any(|iv| iv.blocks(bearing)),
+            "a partner's ring shadow covers the pursuer's bearing ({} body shadows)",
+            shadows.len()
+        );
+        assert!(
+            !free.contains_angle(bearing),
+            "the offered free arcs leave the pursuer's bearing point between its partners open"
+        );
+        let straight_at = match aim {
+            FrontierAim::Straight { ring_point, .. } => Some(ring_point),
+            FrontierAim::Gap { .. } | FrontierAim::Stand { .. } => None,
+        };
+        assert_eq!(
+            straight_at, None,
+            "the pursuer is aimed Straight at its bearing point between partners {:?}",
+            scene.partners
+        );
+        Ok(())
+    }
+
+    /// Plan Amendment 16 §20.5 test 1 (`D-H7t`, red on `main`): an air target over a plateau
+    /// keeps the ring shadows of the attackers engaged at its foot. Before `D-H7t` every body
+    /// shadow on that ring was dropped (no low-ground body is connected to a centre over the
+    /// plateau), the ring read free from 0° to 360° and the pursuer was aimed `Straight` at its
+    /// bearing point between its partners (battle 41, B-296).
+    #[test]
+    fn a_ring_over_high_ground_keeps_the_shadows_of_bodies_at_its_foot(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        assert_boxed_bearing_is_shadowed(CliffTarget::AirOverPlateau)
+    }
+
+    /// Plan Amendment 16 §20.5 test 2 (`D-H7t`, red on `main`): the same with a ground target
+    /// standing on the plateau, attacked by ranged units below.
+    #[test]
+    fn a_ground_target_on_high_ground_keeps_the_shadows_of_ranged_attackers_below(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        assert_boxed_bearing_is_shadowed(CliffTarget::GroundOnPlateau)
+    }
+
+    /// A §20.5 scene on a map whose plateau begins at column `plateau`: a low-ground air target
+    /// placed so that its pursuer's ring crosses the plateau's edge `slot_from_edge` east of it
+    /// (negative: west, below the cliff), an ally of the pursuer due east of the target with its
+    /// disc `ally_gap` east of the edge (on the plateau), and the pursuer 9 west of the target.
+    /// Returns the world, the pursuer, the target and the ally.
+    fn low_target_with_ally_east(
+        plateau: u32,
+        slot_from_edge: SimScalar,
+        ally_gap: SimScalar,
+    ) -> Result<(SimWorld, EntityId, EntityId, EntityId), Box<dyn std::error::Error>> {
+        use sim_types::{PlayerCommand, Tick, TickBundle, UnitOrder};
+        let edge = SimScalar::from_i32(i32::try_from(plateau)?);
+        let mut r_eng = None;
+        loop {
+            let mut world = crate::test_support::world(plateau_map(plateau)?, 0xA16_2027);
+            let (hydra, flyer) = cliff_ring_kinds(&mut world)?;
+            let r = world.catalog.get(hydra)?.collision_radius;
+            let at = SimVec2::new(
+                r_eng.map_or(edge - SimScalar::from_i32(9), |r_eng| {
+                    edge + slot_from_edge - r_eng
+                }),
+                SimScalar::from_i32(24),
+            );
+            let target = world.spawn_unit(flyer, PlayerId(1), at)?;
+            let pursuer =
+                world.spawn_unit(hydra, PlayerId(0), checked_vec_add(at, pt(-9, 1, 0, 1))?)?;
+            let ally =
+                world.spawn_unit(hydra, PlayerId(0), SimVec2::new(edge + r + ally_gap, at.y))?;
+            world.step(&TickBundle {
+                tick: Tick(0),
+                commands: vec![PlayerCommand {
+                    player_id: PlayerId(1),
+                    entities: vec![target],
+                    order: UnitOrder::HoldPosition,
+                    queue: false,
+                }],
+                state_checksum: None,
+            });
+            world.prepare_movement_snapshot_for_tests();
+            if r_eng.is_some() {
+                return Ok((world, pursuer, target, ally));
+            }
+            let query = cliff_ring_query(&world, pursuer, target)?;
+            let (spec, _) = world
+                .build_target_spec(&query, target)?
+                .ok_or("the pursuer has a weapon against the target")?;
+            r_eng = Some(spec.r_eng);
+        }
+    }
+
+    /// The pursuer's ring in `world`: its spec and its body shadows.
+    fn ring_body_shadows(
+        world: &mut SimWorld,
+        pursuer: EntityId,
+        target: EntityId,
+    ) -> Result<(TargetSpec, Vec<ArcInterval>, FreeArcList), Box<dyn std::error::Error>> {
+        let query = cliff_ring_query(world, pursuer, target)?;
+        let (spec, _) = world
+            .build_target_spec(&query, target)?
+            .ok_or("the pursuer has a weapon against the target")?;
+        let mut scratch = world.take_ring_scratch();
+        let arcs = world.offered_engagement_arcs(&query, &spec, &mut scratch);
+        let bodies = scratch.intervals.clone();
+        world.restore_ring_scratch(scratch);
+        let arcs = arcs?;
+        Ok((spec, bodies[..arcs.terrain_from].to_vec(), arcs.free))
+    }
+
+    /// Plan Amendment 16 §20.5 test 3 (`D-H7t`, green before and after): an ally standing on a
+    /// plateau just above a low-ground target's ring, the ring slot nearest it on the low ground
+    /// below the cliff, casts no ring shadow: a pursuer at that slot and the ally never touch
+    /// (the cliff-separation invariant, D-5 item 2).
+    #[test]
+    fn a_body_across_a_cliff_from_its_nearest_ring_slot_casts_no_ring_shadow(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // The ring crosses the column 0.1 short of the plateau's edge; the ally stands on the
+        // plateau, its disc 0.02 past the edge, inside the ring's radial band.
+        let (mut world, pursuer, target, ally) =
+            low_target_with_ally_east(CLIFF_RING_PLATEAU, s(-1, 10), s(2, 100))?;
+        let (spec, shadows, _) = ring_body_shadows(&mut world, pursuer, target)?;
+        let ally_at = world.entities[&ally].position;
+        let slot = slot_point(spec.pred, spec.r_eng, angle_from(spec.pred, ally_at))?;
+        assert!(
+            !on_connected_ground(&world.map, slot, ally_at),
+            "premise: a cliff separates the ally from its nearest ring slot"
+        );
+        let policy = world.motion_entry(pursuer)?.policy;
+        let body = world.movement.obstacles[policy.class.index()]
+            .iter()
+            .find(|o| o.id == ally)
+            .ok_or("the ally's steering body")?;
+        assert!(
+            compute_ally_ring_interval(&spec, policy.radius, body, distance(body.pos, spec.pred)?)?
+                .is_some(),
+            "premise: the ally stands in the ring's radial band"
+        );
+        let bearing = angle_from(spec.pred, ally_at);
+        assert!(
+            !shadows.iter().any(|iv| iv.blocks(bearing)),
+            "an ally across a cliff from its ring slot shadows it"
+        );
+        Ok(())
+    }
+
+    /// Plan Amendment 16 §20.5 test 4 (`D-H7t`, red on `main`): a ranged ring of a low-ground
+    /// target reaches up onto an adjacent plateau, where an ally stands at the ring; its shadow is
+    /// kept, since a pursuer at that slot would touch it. Before `D-H7t` it was dropped (the ally
+    /// is not connected to the target's centre below).
+    #[test]
+    fn a_body_at_a_high_ground_slot_of_a_low_ground_target_shadows_that_slot(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // The ring crosses the column 0.3 past the plateau's edge; the ally stands on the plateau
+        // beside that slot, its disc 0.05 past the edge.
+        let (mut world, pursuer, target, ally) =
+            low_target_with_ally_east(CLIFF_RING_PLATEAU, s(3, 10), s(5, 100))?;
+        let (spec, shadows, free) = ring_body_shadows(&mut world, pursuer, target)?;
+        let ally_at = world.entities[&ally].position;
+        let bearing = angle_from(spec.pred, ally_at);
+        let slot = slot_point(spec.pred, spec.r_eng, bearing)?;
+        assert!(
+            on_connected_ground(&world.map, slot, ally_at)
+                && !on_connected_ground(&world.map, spec.pred, ally_at),
+            "premise: the ally stands on the plateau with its slot, above the target's ground"
+        );
+        assert!(
+            shadows.iter().any(|iv| iv.blocks(bearing)),
+            "the ally at a plateau slot casts no ring shadow"
+        );
+        assert!(
+            !free.contains_angle(bearing),
+            "the slot the ally occupies is offered as free"
+        );
+        Ok(())
+    }
+
+    /// Plan Amendment 16 §20.5 test 7 (`D-H7t`; green wherever it compiles): in test 6's scene
+    /// with the target moved over the low ground ([`CliffTarget::AirBelow`]), for every body in
+    /// the pursuer's ring's radial band, the slot predicate ([`occupies_ring_ground`]) equals the
+    /// centre predicate it replaced on each of 50 ticks: the two agree wherever the target's
+    /// centre is connected to the bodies' ground, which is why `D-H7t` moves nothing else. (It
+    /// lives here, not in `tests/horizon_cliff_ring_tests.rs`, because the predicate is private.)
+    #[test]
+    fn the_slot_and_centre_predicates_agree_on_a_target_on_its_pursuers_ground(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use sim_types::{PlayerCommand, Tick, TickBundle, UnitOrder};
+        let mut scene = cliff_ring_scene(CliffTarget::AirBelow)?;
+        let past = checked_vec_add(cliff_target_at(CliffTarget::AirBelow), pt(4, 1, 0, 1))?;
+        let mut entities = vec![scene.pursuer];
+        entities.extend(scene.partners);
+        let mut compared = 0_u32;
+        for t in 1..=50_u32 {
+            let commands = if t == 1 {
+                vec![PlayerCommand {
+                    player_id: PlayerId(0),
+                    entities: entities.clone(),
+                    order: UnitOrder::AttackMove { target: past },
+                    queue: false,
+                }]
+            } else {
+                Vec::new()
+            };
+            scene.world.step(&TickBundle {
+                tick: Tick(t),
+                commands,
+                state_checksum: None,
+            });
+            assert!(
+                scene.world.entities.contains_key(&scene.target)
+                    && scene.world.entities.contains_key(&scene.pursuer),
+                "premise: the scene's target and pursuer outlive the window"
+            );
+            scene.world.prepare_movement_snapshot_for_tests();
+            let query = cliff_ring_query(&scene.world, scene.pursuer, scene.target)?;
+            let (spec, _) = scene
+                .world
+                .build_target_spec(&query, scene.target)?
+                .ok_or("the pursuer has a weapon against the target")?;
+            let class = query.entry.policy.class.index();
+            let actor_r = query.entry.policy.radius;
+            for body in &scene.world.movement.obstacles[class] {
+                if body.id == scene.target
+                    || blocking_interval(
+                        spec.pred,
+                        spec.r_eng,
+                        actor_r.saturating_add(FRONTIER_RANGED_RING_MARGIN),
+                        body.pos,
+                        body.radius,
+                    )?
+                    .is_none()
+                {
+                    continue;
+                }
+                compared += 1;
+                assert_eq!(
+                    occupies_ring_ground(&scene.world.map, &spec, body)?,
+                    on_connected_ground(&scene.world.map, spec.pred, body.pos),
+                    "tick {t}: the predicates disagree on body {:?}",
+                    body.id
+                );
+            }
+        }
+        assert!(
+            compared > 0,
+            "premise: bodies stand in the ring's radial band"
+        );
         Ok(())
     }
 }

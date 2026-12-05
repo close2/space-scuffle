@@ -74,5 +74,51 @@ Nothing on `main` changes except battle 31's attack-move points. A next attempt 
 ruling that a stall which exists on `main` and is only made longer by the rule does not count against it. Default
 meanwhile: (a), unchanged.
 
+## Update (2026-12-05): why the boxed hydra stands (B-296), and the next attempt
+
+We traced the boxed hydra (plan §20, Amendment 16). It stands because the code that picks where a chasing unit should
+go to get in range thought the spot right in front of it was free. It ignores every unit standing below the cliff,
+because the Void Ray hovers over high ground and the check asks "is this unit on the same ground as the target?". So it
+kept sending the hydra into a gap narrower than its body, between two friends that are firing and therefore do not
+move aside. With the check asking "is this unit on the same ground as the spot it is blocking?" (no new numbers), the
+hydra walks round its line instead. Among the test battles this changes battle 41 only, flags no stall, and with
+D-H7s added back no run stalls and all six hydras survive (seeds 4, 7, 16 and 20 end at ticks 128-129 instead of 138-149).
+
+Plan: ship that fix first; then bring D-H7s back, measured against the same bars as before. Our trial run says
+D-H7s will probably still fail one bar in the demo: with the fix, chasing units now see that the spots in front of
+their line are taken, and one of them (P0 #10) walks about 2 units sideways to a free spot past the end of its line.
+That is B-294, the chasing units' own detour. If the real build confirms it, we plan B-294 next and bring D-H7s and
+call for help back after it. In the trial the demo's close lane fight still goes to the enemy (3 left); that result
+comes to you, not to us.
+
+Two points for your information, with what we do meanwhile:
+
+- Your 2026-11-29 rule would also let the hydra nudge its two firing friends apart (within their weapon range). Q0164
+  chose waiting over nudging, and we keep that unless this fix fails.
+- After the fix the hydra walks round to the far end of its line, where the friends behind it have already taken the
+  free spots, so in this short fight it sometimes never gets to shoot. This is the same slot-choice problem as B-294
+  and will be fixed with it.
+
+Default meanwhile: (a), unchanged.
+
+## Update (2026-12-05): the boxed hydra is fixed; D-H7s′ built and reverted, as predicted
+
+We built both steps of the plan (plan §20.11, evidence §10.20):
+
+- **The boxed hydra (B-296) is fixed and stays.** The check now asks whether a unit stands on the same ground as the
+  spot it blocks. In battle 41 the front hydra walks round its line instead of standing in the gap; no test battle
+  stalls, all six hydras survive on every seed, and the harness is no worse. Elsewhere it changes only battle 41, one
+  harness family a little, the golden replay (re-recorded) and some details of the demo.
+- **D-H7s′ (the 93° rule, corrected by one unit) was built and reverted again.** It failed the demo bar, as the trial
+  said it would: one of your pulse bots (P0 #10), chasing an enemy out of its range, walks about 1.6 west to a spot past
+  the end of its line (2.06 against a bar of 0.75). That is B-294, the chasing units' own detour, not the attack-move
+  rule; under the rule the demo's lane fight went to the enemy (3 left).
+- **The demo as shipped (with the fix only):** the lane fight is still yours (3 left, against 5 before) and every scene
+  still shows what its caption says, so the video needs no re-timing. Units still walk away in it: two of your rear
+  pulse bots on attack-move (B-292, about 1.2 and 2.8 units) and two chasing units (B-294, about 2.0 and 1.0).
+
+Next, under (a): plan B-294 (where chasing units go when the spots in front of their line are taken), then bring back
+D-H7s′ and call for help after it. Default meanwhile: (a), unchanged.
+
 ## Answer
 
