@@ -2,7 +2,7 @@
 
 **Status:** stage 1 blueprint under charter §6, written 2026-12-05 by a planning agent on branch
 `half-supply-plan`, cut from `morphs-wp7` `11a46576` (schema 78, not on `main`; `main` is `83d540bc`, schema 77).
-Owner answer [Q0178](../questions/open/0178-zergling-pair-and-half-supply.md): build (b) after larva, so that
+Owner answer [Q0178](../questions/closed/0178-zergling-pair-and-half-supply.md): build (b) after larva, so that
 `main` sees **one** checksum schema step and **one** golden re-record, larva and half supply together. This plan
 therefore builds on the morphs line and merges to `main` with plan
 [`2026-12-02-morphs-larva-warpin-power`](2026-12-02-morphs-larva-warpin-power.md) WP7, under schema 78.

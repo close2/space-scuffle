@@ -51,4 +51,4 @@ Recommendation: (a) for now; (b) is the faithful choice and could follow as its 
   each (`MorphSpec::count`, 5.0.14 `LarvaTrain` Train2); the egg still costs 50 and 1. WP3 (`f016a50c`): the
   Baneling analogue is a 25/25, 0-supply morph of one Zergling analogue through `baneling_cocoon` (5.0.14
   `MorphToBaneling`, 20 Normal s), superseding Q0135 (a) for the Baneling. B-86 is fixed in `DESIGN.md`.
-- The orchestrator moves this file to `closed/` when the branch merges.
+- Closed 2026-12-05 by the orchestrator when the branch merged.
