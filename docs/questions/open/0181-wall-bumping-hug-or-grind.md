@@ -39,3 +39,19 @@ Recommendation: (c), because the hug is most of what the frames show and the pre
 ## Answer
 
 (c) Both — agreed: build (b) first (corner-only directional push resistance on the inner side of a turn, avoiding narrow-corridor deadlocks), then (a) (a wider route margin around open corners so columns do not visibly hug the cliff at 0.05 cells).
+
+## Update (2026-12-05, after the (b) probe; plan §23.12)
+
+We tried (b) as you chose it: a friend may not push a walking unit into the wall on the inner side of the turn its
+route is making. On the march it does exactly that: in the demo the presses onto the cliff at the corners drop from
+110 ticks to 0 and the exact touches from 94 to 1, and the lane fight is unchanged (P0 wins with 4 left).
+
+It still cannot ship. At a choke (a gap or a lane entrance) the wall beside the opening is also the inner side of
+every unit's turn into it, and the crowd pushing the front units onto that wall is what slides them into the
+opening. With the rule, those front units are pushed along the wall away from the opening instead, and some give
+up: gap crossings deadlock 24 times instead of 6 in 1,000 test scenes, lane crossings 95 times instead of 4. In
+battle 40, five seeds also get more contact, on the straight leg after the ramp corner, which the rule leaves alone.
+Following the stop rule we registered, nothing was tuned and nothing was built.
+
+So (b) as a contact rule is not available without hurting chokes. Unless you say otherwise, the next step is (a), the
+wider route margin round open corners, as its own plan; it addresses the hug, which is most of what the frames show.
