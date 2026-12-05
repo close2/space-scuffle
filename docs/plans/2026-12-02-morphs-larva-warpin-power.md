@@ -1275,3 +1275,17 @@ moved.
   no minimap); `battle_hud::power_rings` (which modes ask for rings, one ring per source at its highest level, the
   band on the field's edge and on the ground, and a headless Bevy app: placing a power user rings the viewer's two
   fields and not the enemy's, an unchanged frame meshes nothing, leaving the mode hides them, the pool is reused).
+
+## As built: B-297 fix (branch `b297-templar`, 2026-12-05)
+
+A data-only fix (decision note of the orchestrator, charter §6). The Gateway analogue (`warp_gate_dome`) now trains
+the High and Dark Templar analogues (`cerebral_elder`, `shadow_visitor`) after its four, as 5.0.14's `GatewayTrain`
+`Train4` and `Train5` (liberty AbilData:2000–2007, Time 55 = the rows' 982 ticks), and the Warp Gate analogue
+(`phase_gate_dome`) warps both with a charge of 45 Normal s, authored as `803.571428571` ticks in the nine-decimal
+form of the other products (void AbilData:943–966; 804 updates). Their requirements `HaveTemplarArchives` and
+`HaveDarkShrine` are each unit row's `requires_structures` (`psionic_archives_dome`, `void_sanctuary_dome`), which
+queue admission and warp admission both read, so one entry gates both paths and no code changed. `warp_in_tests.rs`
+proves the charges in the shipped row, an 804-update recharge for each, and that each Templar analogue is refused at
+the Gateway and the Warp Gate (checksum unchanged) until its own structure stands, the other Templar's structure not
+sufficing, and then trains and warps. No golden or pinned number moved. Found meanwhile: the Stalker, Sentry and
+Adept analogues lack 5.0.14's `HaveCyberneticsCore` (B-301).
