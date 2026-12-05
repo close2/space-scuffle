@@ -131,22 +131,25 @@ D-H7s′ and call for help after it. Default meanwhile: (a), unchanged.
 
 **Additional owner note (wall bumping / corner push resistance, 2026-12-05):** Units still bump into walls in the demo video. Consider giving units a soft directional constraint / block ("do not push toward that side") when they know they are pathing around a corner and being pushed laterally would drive them against the wall.
 
-## After the answer (orchestrator, 2026-12-05)
+## After the answer (orchestrator, 2026-12-05; corrected the same day)
 
-Your answer reached `main` while Amendment 17 was being traced and built, so the two updates below were written
-before we saw it. Our reading of your answer and research note, which we now follow:
+Our reading of your answer and research note, which we now follow:
 
-- **B-294 is fixed now, and D-H7s′ and call for help come back after it**, as you said.
-- **A unit really hemmed in by firing friends waits or jitters in place; it never turns round to walk behind its
-  army.** With a forward or flank gap open, it routes round the flank. So the step rule `D-H7u` ("a chasing unit never
-  steps away from its enemy") is built, and a pursuer whose every forward and sideways bearing is closed by its firing
-  friends is allowed to wait. Our stall check will count such a wait as boxed, not stalled, only when that closure is
-  shown tick by tick. Any other wait still fails it.
-- **Q0164 (a) stays.** Firing friends are not pressed forward (option (b) is not taken), and backing out of a box
-  (option (c)) is not taken.
-- **Wall bumping:** your note is registered as its own bug and planned separately, as a soft "don't push me towards
-  that wall" side for units rounding a corner.
-- **If the demo's lane fight flips** to the enemy under these rules, we will tell you here before re-timing the video.
+- **B-294 is fixed where you said: in where a chasing unit aims** when the spots in front of its own firing line are
+  taken. Today it is sent to the nearest free spot however far round its line that spot is. With a reasonable forward
+  or flank spot, it still goes round the flank, as battle 41's front hydra now does. It is never sent to a spot that
+  takes it backwards behind its own army; with none left, it waits.
+- **Then `D-H7s′` and the call for help come back**, in one package, each measured on its own.
+- **Q0164 (a) stays.** Firing friends are not pressed forward, and a boxed unit does not back out.
+- **Our stall check is not changed.**
+- **Wall bumping** is registered as its own bug (B-300) and planned separately, as a soft "don't push me towards that
+  wall" side for units rounding a corner.
+- **If the demo's lane fight flips** to the enemy, we tell you here before re-timing the video.
+
+Correction: our first reading also built the step rule "a chasing unit never steps away from its enemy" and changed
+the stall check so that boxed waits did not count. Re-checking the trial showed that this undoes battle 41's walk round
+the flank, which your note calls correct, and loses battle 39a on two seeds, so it was dropped. The updates below were
+written before your answer reached us, except the last one.
 
 If that reading is wrong, say so here. This question stays open until B-294's fix and the returns are settled.
 
@@ -202,36 +205,22 @@ switching to whichever is closest each tick (plan §21.12, evidence §10.21).
 
 Default meanwhile: (a), unchanged.
 
+### Update (2026-12-05, after your answer): where chasing units aim, first trial
 
-### Update (2026-12-05, after your answer): the step rule re-checked; three points it leaves open
+We planned your answer (plan §22, Amendment 18) and tried the natural rule in a trial first: a chasing unit with its
+own firing friends between it and its enemy may only aim at a free spot it can reach without crossing them; with none,
+it waits. It failed:
 
-We planned your answer (plan §22, Amendment 18) and first re-checked the earlier trial of the step rule ("a chasing
-unit never steps away from its enemy") against your boxed-unit note. In the trial, a unit counted as boxed on a tick
-when every forward and sideways direction toward its enemy was closed and its firing friends were needed to close it.
-Of the 35 test battles the rule flagged, 33 are cleared that way. That count classifies the wait tick by tick; counting
-a whole wait only when every one of its ticks is boxed clears just 7. Three points remain that your answer did not
-decide:
+- **Battle 41's hydra stopped walking round its line.** At that line's spacing the friend beside it counts as "in
+  front", so the hydra waited 77–140 ticks.
+- **Battle 39a was lost on 16 of 24 seeds.** Its rear roaches have to walk round their front rank to reach the tanks.
+- **The demo's chasing units still walked away**, with or without the attack-move rule and the call for help.
 
-1. **Battle 41's front hydra waits again.** Under the step rule the hydra wedged between two firing friends waits
-   86–107 ticks. Today it walks round the end of its line, which your note says StarCraft II does. The step rule cannot
-   tell that walk from the demo's walk away: both start with a step backwards round the end of the line. Your line
-   "B-294 bounds where those chasing slots are chosen" points at the other cause instead: where the unit aims. It is
-   sent to the nearest free spot, however far round its line that spot is, and the spot moves further away as the line
-   fills.
-2. **Battle 39a flips on 2 of 24 seeds.** Eight roach analogues attack three sieged tanks. The rear roaches wait boxed
-   behind their front roaches for 137–203 ticks under tank fire, and on two seeds the tanks win.
-3. **Boxes behind boxes.** In two test battles a rear unit's box is closed partly by a friend that is itself boxed,
-   not firing. Should that count as boxed?
+The trace explains it. Battle 41's walk, which you called correct, is the same walk as the demo's: a step back round a
+friend, along the end of the line, then in. Battle 41's hydra even moves further away from its enemy (1.3–1.5) than the
+demo's chasing unit does in any one chase (0.5–1.0). The demo's figure is the sum of several short chases and of the
+attack-move walks.
 
-Also, we read "together" as: shipped in one package and measured separately, so the call for help can be taken out
-alone if it fails its checks.
-
-#### Options
-
-- **(a) Default until answered.** Keep the step rule as planned. We first rerun the trial with the final stall check
-  (no code change). It will almost certainly fail on points 2 and 3, so nothing ships and the demo stays as it is.
-- **(b) Recommended.** Drop the step rule. Plan the fix for where a chasing unit aims when the spots in front of its
-  line are taken, which leaves battle 41's walk round the line alone. Then bring back the attack-move rule and the
-  call for help. Each change ships only if it passes every check.
-- **(c)** Keep the step rule and accept points 1–3: boxes behind boxes count as boxed, and battle 39a's expected result
-  is restated for the seeds where the roaches wait.
+Nothing changes on `main`. Next we trace a narrower cause: chasing units racing for the same free spot, so that the spot
+keeps moving away from them. The attack-move rule and the call for help still come back after B-294's fix. Default
+meanwhile: this plan.
