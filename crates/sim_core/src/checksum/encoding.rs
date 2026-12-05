@@ -309,6 +309,10 @@ fields!(MovementMemory {
     last_seen,
     follow_rest,
     strafe_exit
+} unhashed {
+    // Latent while `D-H7w` is built (plan `2026-11-28-unified-crowd-horizon` Amendment 17): no
+    // rule reads it yet, so it cannot change any state the checksum covers.
+    chase_in_reach
 });
 fields!(SlotClaim { target, point });
 fields!(LastSeen {
@@ -2034,6 +2038,7 @@ mod tests {
                 last_seen,
                 follow_rest,
                 strafe_exit,
+                chase_in_reach: _,
             } = memory;
             let mut encoder = Encoder::new("test");
             arrived_at.encode(&mut encoder);
