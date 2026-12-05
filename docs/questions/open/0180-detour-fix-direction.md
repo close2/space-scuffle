@@ -224,3 +224,27 @@ attack-move walks.
 Nothing changes on `main`. Next we trace a narrower cause: chasing units racing for the same free spot, so that the spot
 keeps moving away from them. The attack-move rule and the call for help still come back after B-294's fix. Default
 meanwhile: this plan.
+
+### Update (2026-12-05): a decision we need on the demo check
+
+The fix for where chasing units aim was tried and failed (plan §22.5). The trace (§22.4) found why. Battle 41's
+hydra walking round the end of its line, which you called correct, and the demo's pulse bot #10 chasing round its
+line make the same walk: a step back round a friend, along the end of the line, then in. Battle 41's hydra ends up 1.3
+to 1.5 further from its enemy in one chase. #10 ends up 0.5 to 1.0 further in one chase, and 2.06 over the whole fight
+under `D-H7s′`. Our demo check counts any walk away of more than one body width (0.75 for a pulse bot) as "walking
+away". So it fails the walk you endorsed, and no rule can tell the two walks apart without a number fitted between
+them.
+
+**Question:** in the demo check, should a chasing unit's walk round the end of its own line count as walking away?
+Or should only units with no target that walk away count, as in your first report (B-292)?
+
+- **(a) Default until answered.** Keep the check as it is. We trace and try units reserving the free spot they aim
+  at, so they stop racing for the same one (the next work package). That can shorten such walks, but cannot forbid
+  them.
+- **(b)** Count only units with no target that walk away. Then `D-H7s′` returns, and after it the call for help.
+  Each must still pass every other check.
+- **(c)** Another check that you name.
+
+One more decision is yours either way. The demo's close lane fight went to the enemy (2 to 5 of its units left) in
+every trial of `D-H7s′` except one: with the slot fix that failed, it stayed yours. Under our rule we re-time the video
+only after you agree to that.
