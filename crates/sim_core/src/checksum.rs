@@ -235,7 +235,7 @@ use std::collections::BTreeMap;
 /// a count and their ids), and its larva link, `Entity::larva_of` (an option tag, then the
 /// spawner, the anchor and the wander accumulator), after `auto_morph_disabled` (plan
 /// `2026-12-02-morphs-larva-warpin-power` WP7).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 78;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 77;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

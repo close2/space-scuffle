@@ -107,7 +107,8 @@ dr10_terrain,dr10_unruled,dr10_free,shove_e";
 }
 
 /// The shipped archetypes a mirror army is drawn from, by id: mobile ground units with a weapon
-/// against ground, no harvesting, supply 1 to 4.
+/// against ground, no harvesting, supply 1 to 4 counted in whole units rounded up (a test
+/// fixture's rule, kept on whole units by plan `2026-12-05-half-unit-supply` D-8).
 #[must_use]
 pub fn eligible(catalog: &UnitCatalog) -> Vec<UnitTypeId> {
     let mut ids: Vec<UnitTypeId> = catalog
@@ -117,7 +118,7 @@ pub fn eligible(catalog: &UnitCatalog) -> Vec<UnitTypeId> {
                 && !a.is_immobile_by_default()
                 && !matches!(a.shape, ShapeKind::BuildingDome { .. })
                 && a.harvester.is_none()
-                && (1..=4).contains(&a.supply_cost)
+                && (1..=4).contains(&a.supply_cost.ceil_whole())
                 && a.weapon_against(MoverType::Ground, None).is_some()
         })
         .map(|a| a.unit_type_id)
@@ -152,7 +153,8 @@ pub fn generate(seed: u64, catalog: &UnitCatalog) -> Result<MirrorScene, Harness
         let archetype = catalog
             .get(kind)
             .map_err(|_| HarnessError::Scene("missing archetype"))?;
-        let count = ((4 + rng.below(12)) / u64::from(archetype.supply_cost.max(1))).max(1);
+        let count =
+            ((4 + rng.below(12)) / u64::from(archetype.supply_cost.ceil_whole().max(1))).max(1);
         army.extend(std::iter::repeat_n(
             kind,
             usize::try_from(count).unwrap_or(1),

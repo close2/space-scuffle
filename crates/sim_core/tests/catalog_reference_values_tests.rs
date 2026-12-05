@@ -1275,10 +1275,10 @@ fn check_whole_morph(unit: &str, expected: [u32; 4], source: &str) -> TestResult
         [
             archetype.mineral_cost,
             archetype.gas_cost,
-            archetype.supply_cost,
+            archetype.supply_cost.halves(),
             archetype.build_time_ticks
         ],
-        expected,
+        [expected[0], expected[1], 2 * expected[2], expected[3]],
         "{} ({unit}): minerals, gas, supply and build ticks as StarCraft II's parent plus its \
          morph ({source})",
         archetype.slug

@@ -11,6 +11,7 @@
 use crate::catalog::{UnitArchetype, WeaponSpec};
 use crate::movement::MovementMathError;
 use crate::weapon_timing::{combined_attack_rate, AttackRate, InvalidBuffAttackRate};
+use sim_types::Supply;
 use sim_types::{
     AbilityEffectSpec, AnimState, AttackCommand, AttackDashSpec, AttackOrigin, BarrierSpec,
     EffectSource, EntityId, FollowKind, MoverType, OverclockSpec, PerPlayer, PlayerId,
@@ -721,9 +722,9 @@ pub struct Entity {
     /// Only the front job advances per update, preserving the authored `u32` duration.
     pub production_queue: VecDeque<crate::production::ProductionJob>,
     /// Supply consumption captured at spawn; released only when this entity is reaped.
-    pub captured_supply_used: u32,
+    pub captured_supply_used: Supply,
     /// Completed supply provision captured at spawn, independent of later catalog edits.
-    pub captured_supply_provided: u32,
+    pub captured_supply_provided: Supply,
     /// Where this production structure sends the units it makes: one route per rally slot that
     /// holds a rally (plans `2026-11-23-production-queue` D-3 and `2026-11-25-rallies` D-2),
     /// empty without a rally. Sorted by slot, at most one route per slot, no route empty, every
@@ -2943,8 +2944,8 @@ mod rebind_tests {
         entity.rallies = Vec::new();
         entity.timed_life = Some(99);
         entity.teleport_count = 4;
-        entity.captured_supply_used = 6;
-        entity.captured_supply_provided = 1;
+        entity.captured_supply_used = Supply::whole(6);
+        entity.captured_supply_provided = Supply::ONE;
         entity.cargo = None;
         entity.order_queue.push_back(UnitOrder::Stop);
         entity.current_funnel_waypoints.push(SimVec2::ZERO);
@@ -2984,8 +2985,8 @@ mod rebind_tests {
         assert_eq!(entity.energy, SimScalar::from_i32(33));
         assert_eq!(entity.timed_life, Some(99));
         assert_eq!(entity.teleport_count, 4);
-        assert_eq!(entity.captured_supply_used, 6);
-        assert_eq!(entity.captured_supply_provided, 1);
+        assert_eq!(entity.captured_supply_used, Supply::whole(6));
+        assert_eq!(entity.captured_supply_provided, Supply::ONE);
         // Scaled: a quarter of the life, a quarter of the shields.
         assert_eq!(entity.unit_type_id, to.unit_type_id);
         assert_eq!(entity.max_hp, max_hp);

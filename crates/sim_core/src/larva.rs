@@ -409,7 +409,7 @@ impl SimWorld {
                 unit_type: larva_type,
                 field: "capabilities.larva_body",
             })?;
-        let mut prepared = self.prepare_spawn(larva_type, owner, point, 0)?;
+        let mut prepared = self.prepare_spawn(larva_type, owner, point, sim_types::Supply::ZERO)?;
         let mut occupancy = SpawnOccupancy::default();
         let Some(place) = self.spawn_place(&mut occupancy, &prepared.entity, point, slop)? else {
             return Ok(None);

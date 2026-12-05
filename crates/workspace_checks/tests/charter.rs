@@ -50,6 +50,13 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  outputs for snapshots and the renderer",
     },
     FloatAllowance {
+        path: "crates/sim_types/src/supply.rs",
+        count: 4,
+        reason: "authoring: a supply amount authored as a decimal (`0.5`) is read exactly into \
+                 half units, and a half value is written back as one (plan \
+                 `2026-12-05-half-unit-supply` D-2)",
+    },
+    FloatAllowance {
         path: "crates/sim_types/src/snapshot.rs",
         count: 34,
         reason: "presentation: `RenderSnapshot` is the documented fixed-point to GPU boundary, \

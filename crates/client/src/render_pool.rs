@@ -142,15 +142,22 @@ fn timed_death_spawn(archetype: &UnitArchetype) -> u32 {
         .map_or(0, |spawn| u32::from(spawn.count))
 }
 
-/// Supply cost of `archetype` as the bound counts it: a free unit counts as costing 1.
+/// Supply cost of `archetype` in half units as the bound counts it: a free unit counts as
+/// costing 1 (two halves), so a half-supply unit counts as half of one (plan
+/// `2026-12-05-half-unit-supply` D-8).
 fn cost(archetype: &UnitArchetype) -> u32 {
-    archetype.supply_cost.max(1)
+    archetype.supply_cost.halves().max(2)
+}
+
+/// The standard supply cap in half units, the numerator every supply bound divides.
+const fn cap_halves() -> u32 {
+    sim_core::production::STANDARD_SUPPLY_CAP.halves()
 }
 
 /// `A`: the standard supply cap over the cost of the cheapest archetype any archetype trains, or
 /// 0 when nothing is trained.
 fn army_term(catalog: &UnitCatalog) -> u32 {
-    let cap = sim_core::production::STANDARD_SUPPLY_CAP;
+    let cap = cap_halves();
     catalog
         .archetypes()
         .flat_map(|trainer| trainer.trains_units.iter())
@@ -227,7 +234,7 @@ fn spawn_term(archetype: &UnitArchetype) -> u32 {
 /// per supply. Because a mix of hosts within the cap keeps at most `cap × max(m / cost)`
 /// transient units, this bounds every mix, not only an army of one host type.
 fn transient_term(catalog: &UnitCatalog) -> (u32, Option<UnitTypeId>) {
-    let cap = u64::from(sim_core::production::STANDARD_SUPPLY_CAP);
+    let cap = u64::from(cap_halves());
     catalog
         .archetypes()
         .filter_map(|host| {
@@ -577,7 +584,8 @@ fn merge_sorted(live: &mut Vec<(EntityId, Entity)>, arrivals: &mut Vec<(EntityId
 mod tests {
     use super::*;
     use bevy::ecs::world::CommandQueue;
-    use sim_core::production::STANDARD_SUPPLY_CAP as CAP;
+    // The cap in whole units; every catalog row these tests read is whole.
+    const CAP: u32 = sim_core::production::STANDARD_SUPPLY_CAP.ceil_whole();
     use sim_types::weapon::TimedLifeSpec;
 
     // --- R-9: the bound ---------------------------------------------------------------------
@@ -737,7 +745,10 @@ mod tests {
         let host = hangar_host();
         let members = u32::from(host.capabilities.hangar.expect("a hangar").max_count);
         let bound = RenderPoolBound::for_session(&with(without_hosts(), host.clone()), 2, 0);
-        assert_eq!(bound.transient, CAP * members / host.supply_cost.max(1));
+        assert_eq!(
+            bound.transient,
+            CAP * members / host.supply_cost.ceil_whole().max(1)
+        );
         assert_eq!(bound.host, Some(host.unit_type_id));
     }
 
@@ -751,7 +762,10 @@ mod tests {
         let units = u32::from(spawn.per_strike)
             * (u32::from(magazine.capacity) + lifetime.div_ceil(u32::from(magazine.build_ticks)));
         let bound = RenderPoolBound::for_session(&with(without_hosts(), host.clone()), 2, 0);
-        assert_eq!(bound.transient, CAP * units / host.supply_cost.max(1));
+        assert_eq!(
+            bound.transient,
+            CAP * units / host.supply_cost.ceil_whole().max(1)
+        );
         assert_eq!(bound.host, Some(host.unit_type_id));
     }
 
@@ -767,7 +781,10 @@ mod tests {
             * u32::from(weapon.attacks_count)
             * (lifetime / u32::from(weapon.period_ticks) + 1);
         let bound = RenderPoolBound::for_session(&with(without_hosts(), host.clone()), 2, 0);
-        assert_eq!(bound.transient, CAP * units / host.supply_cost.max(1));
+        assert_eq!(
+            bound.transient,
+            CAP * units / host.supply_cost.ceil_whole().max(1)
+        );
     }
 
     #[test]
@@ -794,7 +811,7 @@ mod tests {
             .expect("a trained unit")
             .clone();
         let mut free = trained;
-        free.supply_cost = 0;
+        free.supply_cost = sim_types::Supply::ZERO;
         let bound = RenderPoolBound::for_session(&with(catalog, free), 2, 0);
         assert_eq!(bound.army, CAP);
     }
@@ -806,12 +823,13 @@ mod tests {
             .archetypes()
             .flat_map(|trainer| trainer.trains_units.iter())
             .filter_map(|slug| catalog.get_by_slug(slug))
-            .map(|a| a.supply_cost.max(1))
+            .map(|a| a.supply_cost.halves().max(2))
             .min()
             .expect("something is trained");
+        // In half units: a free unit counts as costing one whole supply.
         assert_eq!(
             RenderPoolBound::for_session(&catalog, 2, 0).army,
-            CAP / cheapest
+            2 * CAP / cheapest
         );
     }
 
@@ -821,14 +839,14 @@ mod tests {
     #[test]
     fn the_bound_covers_a_mix_of_hosts_beyond_the_single_type_bound() {
         let mut carrier = hangar_host();
-        carrier.supply_cost = 6;
+        carrier.supply_cost = sim_types::Supply::whole(6);
         let mut hangar = carrier.capabilities.hangar.expect("a hangar");
         hangar.max_count = 8;
         carrier.capabilities.hangar = Some(hangar);
         let mut small = magazine_host();
         small.capabilities.strike_magazine = None;
         small.capabilities.hangar = Some(HangarSpecFixture::one(hangar));
-        small.supply_cost = 2;
+        small.supply_cost = sim_types::Supply::whole(2);
         for weapon in [
             small.weapon.as_mut(),
             small.ground_weapon.as_mut(),
@@ -875,7 +893,7 @@ mod tests {
             .filter(|a| a.capabilities.hangar.is_some())
         {
             let members = u32::from(hangar_host.capabilities.hangar.expect("a hangar").max_count);
-            assert!(bound.transient >= CAP * members / hangar_host.supply_cost.max(1));
+            assert!(bound.transient >= CAP * members / hangar_host.supply_cost.ceil_whole().max(1));
         }
         let per_player = bound.army as usize + bound.transient as usize;
         // One largest death-spawn host per player (plan
@@ -919,7 +937,10 @@ mod tests {
         let bound = RenderPoolBound::for_session(&with(without_hosts(), host.clone()), 1, 0);
         // A life of `build` plus up to `build` more spans two builds.
         let units = u32::from(spawn.per_strike) * (capacity + 2);
-        assert_eq!(bound.transient, CAP * units / host.supply_cost.max(1));
+        assert_eq!(
+            bound.transient,
+            CAP * units / host.supply_cost.ceil_whole().max(1)
+        );
     }
 
     // --- R-10 and R-6: the map and its decisions ------------------------------------------------

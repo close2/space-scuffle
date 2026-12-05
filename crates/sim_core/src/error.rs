@@ -52,10 +52,10 @@ pub enum SimCoreError {
     /// Command would exceed the player's maximum supply cap.
     #[error("Supply cap exceeded: current {current}, max {max}")]
     SupplyCapExceeded {
-        /// Current supply consumed.
-        current: u32,
-        /// Maximum supply allowed.
-        max: u32,
+        /// Current supply consumed, exact in half units.
+        current: sim_types::Supply,
+        /// Maximum supply allowed, exact in half units.
+        max: sim_types::Supply,
     },
 
     /// Building placement failed due to obstruction or unpathable terrain.

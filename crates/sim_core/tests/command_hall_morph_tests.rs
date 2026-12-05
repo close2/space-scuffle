@@ -265,8 +265,12 @@ fn the_command_hall_morphs_follow_starcraft() -> TestResult {
         let increment = UnitCatalog::morph_increment(hall, target)
             .ok_or_else(|| format!("an increment into {}", target.slug))?;
         assert_eq!(
-            [increment.minerals, increment.gas, increment.supply],
-            [reference.totals[0] - 400, reference.totals[1], 0]
+            [increment.minerals, increment.gas],
+            [reference.totals[0] - 400, reference.totals[1]]
+        );
+        assert!(
+            increment.supply.is_zero(),
+            "a structure morph takes no supply"
         );
         assert!(
             catalog

@@ -6,7 +6,9 @@ use sim_core::{
     movement::{MovementOutcome, MovementReceipt},
     production::{ProductionInvariant, ProductionJob, ProductionOutcome, ProductionReceipt},
 };
-use sim_types::{EntityId, PlacementFlag, PlayerId, ResourceNodeId, SiteRefusal, Tick, UnitTypeId};
+use sim_types::{
+    EntityId, PlacementFlag, PlayerId, ResourceNodeId, SiteRefusal, Supply, Tick, UnitTypeId,
+};
 
 /// An identity whose digits would stand out in any message that leaked it.
 const ID: EntityId = EntityId(987_654);
@@ -73,7 +75,7 @@ fn production_admission_distinguishes_acceptance_and_resource_shortage() {
                     item: sim_core::production::ProductionItem::Unit(UnitTypeId(60000)),
                     remaining_ticks: 45,
                     total_ticks: 45,
-                    reserved_supply: 2,
+                    reserved_supply: Supply::whole(2),
                     in_production: true,
                     paid_minerals: 0,
                     paid_gas: 0,
@@ -97,11 +99,20 @@ fn production_admission_distinguishes_acceptance_and_resource_shortage() {
         ),
         (
             Err(ProductionAdmissionError::Supply {
-                used: 20,
-                required: 2,
-                capacity: 20,
+                used: Supply::whole(20),
+                required: Supply::whole(2),
+                capacity: Supply::whole(20),
             }),
             "Production order rejected: not enough supply (20 used, 2 needed, 20 capacity)",
+        ),
+        (
+            // Plan `2026-12-05-half-unit-supply` D-9: halves are shown exactly.
+            Err(ProductionAdmissionError::Supply {
+                used: Supply::from_halves(399),
+                required: Supply::HALF,
+                capacity: Supply::whole(200),
+            }),
+            "Production order rejected: not enough supply (199.5 used, 0.5 needed, 200 capacity)",
         ),
     ];
     for (result, expected) in results {
@@ -305,9 +316,9 @@ fn game_errors() -> [GameCommandError; 70] {
             available: 50,
         }),
         GameCommandError::Morph(MorphAdmissionError::Supply {
-            used: 10,
-            required: 2,
-            capacity: 11,
+            used: Supply::whole(10),
+            required: Supply::whole(2),
+            capacity: Supply::whole(11),
         }),
         GameCommandError::Morph(MorphAdmissionError::NothingToCancel),
         GameCommandError::Morph(MorphAdmissionError::MissingUpgrade(60_000)),
@@ -334,9 +345,9 @@ fn game_errors() -> [GameCommandError; 70] {
             available: 50,
         }),
         GameCommandError::WarpIn(WarpInAdmissionError::Supply {
-            used: 10,
-            required: 2,
-            capacity: 11,
+            used: Supply::whole(10),
+            required: Supply::whole(2),
+            capacity: Supply::whole(11),
         }),
     ]
 }
@@ -476,9 +487,9 @@ fn larva_refusals_say_so() {
     write_production_reason(
         &mut text,
         &ProductionAdmissionError::Larva(MorphAdmissionError::Supply {
-            used: 6,
-            required: 1,
-            capacity: 6,
+            used: Supply::whole(6),
+            required: Supply::whole(1),
+            capacity: Supply::whole(6),
         }),
     );
     assert_eq!(text, "not enough supply");

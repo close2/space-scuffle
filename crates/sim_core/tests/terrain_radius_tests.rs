@@ -32,6 +32,7 @@
 use sim_core::movement::{DisplacementAdmissionError, MovementAdmissionError};
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
+use sim_types::Supply;
 use sim_types::{
     AttackDashSpec, EntityId, MoverType, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar,
     SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
@@ -446,7 +447,7 @@ fn a_body_at_its_terrain_radius_from_a_site_does_not_block_it() {
         .catalog
         .archetypes()
         .filter(|a| builder_arch.can_raise(a) && a.requires_structures.is_empty())
-        .find(|a| a.supply_provided > 0)
+        .find(|a| !a.supply_provided.is_zero())
         .and_then(|a| match a.shape {
             ShapeKind::BuildingDome {
                 footprint_w,
@@ -623,14 +624,14 @@ fn a_mobile_producer_is_bounded_by_its_terrain_radius() {
             a.mover_type == MoverType::Ground
                 && a.max_speed > SimScalar::ZERO
                 && !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.supply_cost > 0
+                && !a.supply_cost.is_zero()
         })
         .map(|a| (a.slug.clone(), a.unit_type_id))
         .expect("invariant: the shipped catalog has a trainable unit");
     let producer_type = register(&mut world, "terrain_radius_producer", R, T, |arch| {
         arch.trains_units = vec![product.0.clone()];
-        arch.supply_cost = 0;
-        arch.supply_provided = 10;
+        arch.supply_cost = Supply::ZERO;
+        arch.supply_provided = Supply::whole(10);
     });
     let producer = world
         .spawn_unit(producer_type, PlayerId(0), at(0.4, 10.0))

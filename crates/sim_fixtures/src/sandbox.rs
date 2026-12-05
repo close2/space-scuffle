@@ -179,10 +179,10 @@ impl Roles {
                 role: "command structure",
             })?;
         let supply = domes()
-            .find(|a| a.supply_provided > 0 && !a.is_resource_dropoff)
+            .find(|a| !a.supply_provided.is_zero() && !a.is_resource_dropoff)
             .map_or(command, |a| a.unit_type_id);
         let production = domes()
-            .find(|a| !a.is_resource_dropoff && a.supply_provided == 0 && a.weapon.is_none())
+            .find(|a| !a.is_resource_dropoff && a.supply_provided.is_zero() && a.weapon.is_none())
             .map_or(command, |a| a.unit_type_id);
 
         Ok(Self {

@@ -11,6 +11,7 @@ use sim_core::movement::{DisplacementAdmissionError, MovementAdmissionError};
 use sim_core::transport::TransportAdmissionError;
 use sim_core::{SimWorld, UpgradeCatalog};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
+use sim_types::Supply;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, EntityId, MoverType, PlayerCommand,
     PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
@@ -626,11 +627,11 @@ fn trained_air_actor_keeps_supply_capture_after_obstacle_crossing_and_death() ->
     let product_slug = f.world.catalog.get(f.air)?.slug.clone();
     let source = f.world.catalog.get_mut(producer_type)?;
     source.trains_units = vec![product_slug];
-    source.supply_provided = 20;
+    source.supply_provided = Supply::whole(20);
     let product = f.world.catalog.get_mut(f.air)?;
     product.requires_structures.clear();
     product.build_time_ticks = 1;
-    product.supply_cost = 1;
+    product.supply_cost = Supply::whole(1);
     for y in 0..32 {
         f.world.map.cell_mut(8, y)?.flags = CellFlags::UNPASSABLE_CLIFF;
     }
@@ -648,7 +649,7 @@ fn trained_air_actor_keeps_supply_capture_after_obstacle_crossing_and_death() ->
         .map(|e| e.id)
         .ok_or("completed actor")?;
     let captured = f.world.entities[&child].captured_supply_used;
-    assert_eq!(captured, 1);
+    assert_eq!(captured, Supply::ONE);
     f.step(vec![command(vec![child], point(3.5, 15.5), false)]);
     for _ in 0..100 {
         f.step(vec![]);
@@ -656,12 +657,12 @@ fn trained_air_actor_keeps_supply_capture_after_obstacle_crossing_and_death() ->
     assert_eq!(f.world.entities[&child].position, point(3.5, 15.5));
     f.world.validate_supply_ledger()?;
     let before = f.world.player_resources[PlayerSlot::ALL[0]].supply_used;
-    f.world.catalog.get_mut(f.air)?.supply_cost = 99;
+    f.world.catalog.get_mut(f.air)?.supply_cost = Supply::whole(99);
     f.world.entities.get_mut(&child).ok_or("child")?.hp = SimScalar::ZERO;
     f.world.reap_dead_and_emit_shatter();
     assert_eq!(
-        f.world.player_resources[PlayerSlot::ALL[0]].supply_used,
-        before - captured
+        Some(f.world.player_resources[PlayerSlot::ALL[0]].supply_used),
+        before.checked_sub(captured)
     );
     f.world.validate_supply_ledger()?;
     Ok(())
