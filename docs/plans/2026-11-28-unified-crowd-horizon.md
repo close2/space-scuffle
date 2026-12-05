@@ -5095,7 +5095,7 @@ owner restates it); `D-H7s′` §19.9 items 1–8 on the kept tree (S-H35's bar)
 | WP | Scope | Size | Depends on | Done when |
 |---|---|---|---|---|
 | `WP45` | Records of this amendment's evidence in evidence §10.22 (§22.3–§22.5 tables, reproduced from `~/scratch/hz-a18/`); S-H43 | S | this amendment on `main` | evidence written; S-H43 not fired |
-| `WP46` | Trace and scratch probe of the slot reservation (§22.6 item 1): which showcase and matrix pursuers race for the same endpoint; the snapshot field it would need; pre-registered; arms K+V, K+V+S′; S-H44 | M | `WP45` | probe recorded; S-H44 decides whether a build amendment follows |
+| `WP46` | Trace and scratch probe of the slot reservation (§22.6 item 1): which showcase and matrix pursuers race for the same endpoint; the snapshot field it would need; pre-registered; arms K+V, K+V+S′; S-H44 | M | `WP45` | **done** (§22.12): S-H44 fired |
 | `WP47` | The slot rule's build (only after a probe passes S-H44, or after a ruling on §22.6 item 3), its tests, arm; S-H45 | L | `WP46` passed, or the ruling | per-arm table recorded |
 | `WP48` | `D-H7s′` re-applied unchanged (§20.7); arm `+S′`; S-H46 | M | `WP47` kept, or the ruling | per-arm table recorded |
 | `WP49` | `D-H7r′` (§19.7) in the same package; arm `+S′+R′`; S-H47 | M | `WP48` kept | per-arm table recorded |
@@ -5126,3 +5126,39 @@ measures. **Outline for its own amendment** (a full plan: it moves outcomes and 
 4. **Bars.** The common bars of §22.9 plus a showcase count of wall-contact ticks on corner legs (`main` measured
    first), not worse on any unit and lower in total; harness `corner` and `corridor` families not worse.
 5. **Order.** After this package's records, and after B-293 is traced, since both act at corners.
+
+### 22.12 As run: `WP45` (records) and `WP46` (the slot-reservation probe), planning agent, 2026-12-05
+
+Development seeds only (the showcase's own seed, the 24 matrix seeds on F31, clashes 1–4 and 7); no held-out set
+played, traced, replayed or read; XD not played; no harness family run; no crate change committed. `WP45`'s records are
+evidence §10.22. `WP46`:
+
+- **Race trace (K, showcase, `HZDBG` on every unit, `tr/K_show_aim.txt`).** Of 332 `Gap` aims in the lane fight
+  (t296–681), 14 pair-ticks have two allies aiming at ring points under 0.75 apart; 13 involve P0 #10 (with #6, #8,
+  #5), 8 on #26's ring (the receding west end). Racing exists but is rare.
+- **Prototype V, pre-registered** (`logs/PREREG.md` addendum 3, before it was built; `V.patch`): the movement phase
+  records each unit's claimed slot (`MovementMemory::slot`) with its owner, radius and distance to the point at the
+  tick's start; for a ranged pursuit, an ally's claim on the same target that it is still walking to, and is nearer
+  than the evaluating pursuer, shadows the ring there as a body standing there would (`blocking_interval`, the ring
+  margin), before the candidates are built. No new constant. One run per arm.
+
+| Arm | Showcase over the bar | Lane fight | Matrix flags | Verdicts (decisive / stall / set-up / clock) | Clashes | Misses vs K | 39a (mean, wipes) | Battle 41 #4 stand, s4/7/16/20 |
+|---|---|---|---|---|---|---|---|---|
+| K | #4 1.23, #6 2.77, #10 2.00, #23 1.01 | t681, P0 3 | 0 | 1,275 / 144 / 19 / 26 | no flag | — | 7.58, 0 | 4 / 5 / 5 / 11 |
+| KV | **identical to K** (#10 2.00) | t681, P0 3 | 0 | 1,272 / 143 / 18 / 31 | **pulse bot seed 1: `R#355` 113 ticks** | +2: 32 s13 (16 marines, range 0–15), 40 s19 (1 tank, range 2–3) | 7.62, 0 | 4 / 5 / 5 / 11 |
+| KVS | **#10 2.06** (as TS, §20.11) | t661, **P1 3** | 0 | 1,272 / 147 / 14 / 31 | no flag | +2: 32 s13, 40 s18 (1 tank) | 8.17, 0 | 4 / 3 / 3 / 3 |
+
+- **Moved battles.** Battle 33 (24 marine analogues against 12 zealot analogues): six seeds decisive on K end on the
+  clock under V (s2, s4, s16, s18, s20, s22; s1 the reverse); battle 21's lurker runs swap among stall, set-up and
+  decisive ends as on every arm; KVS also moves battle 35's set-up and stall ends (as TSU did, §22.3).
+- **Reading.** V does not touch the walk the showcase's bar measures: the probe's figures for #10 are K's with V
+  alone and TS's with `D-H7s′`, because #10's walk round the line's west end is not a race (the 14 racing pair-ticks
+  are a small share of its pursuit). It moves the matrix a little (battle 33's clock ends, two restatable one-survivor
+  misses) and adds one clash flag.
+- **S-H44 fired**: a clash run shows a stall (`R`), and a showcase pursuer stays over its diameter (#10, 2.00 / 2.06).
+  V is not built; no variant is tried. With §22.3 and §22.5, every slot or step rule traced in this amendment either
+  breaks battle 41's flank walk and 39a or leaves #10's walk unchanged. The next step is the owner's answer to Q0180's
+  update on the demo check (§22.6 item 3); under its option (b) `WP48` (`D-H7s′`) and `WP49` (`D-H7r′`) start with every
+  other bar, and the lane-fight flip (KVS: P1 3; every `D-H7s′` arm of §21.4 went to P1) goes to the owner before any
+  re-time (S-H36).
+
