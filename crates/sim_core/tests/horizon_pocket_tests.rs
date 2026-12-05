@@ -53,7 +53,10 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// Re-pinned for plan `2026-12-02-morphs-larva-warpin-power` WP6 (checksum schema 76 -> 77): the
 /// warp-in state is hashed; behaviour unchanged (the latent form at schema 76 reproduces the
 /// previous value).
-const SOLVER_CHECKSUM: u64 = 2_198_372_488_722_138_097;
+/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 17 `WP39` (checksum schema
+/// 77 -> 78): `MovementMemory::chase_in_reach` is hashed; behaviour unchanged (the latent form at
+/// schema 77 reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 16_388_645_116_589_263_913;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

@@ -229,7 +229,11 @@ use std::collections::BTreeMap;
 /// `Entity::warp_charge` (the exact remaining ticks), and its automatic-morph switch,
 /// `Entity::auto_morph_disabled` (a `bool`), after `morph`; and the `UnitOrder` tag 27, `WarpIn`,
 /// with its product and point (plan `2026-12-02-morphs-larva-warpin-power` WP6).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 77;
+/// Schema 78 adds whether each unit's pursuit stood in its weapon's band of its target last tick,
+/// `MovementMemory::chase_in_reach` (a `bool`), after `strafe_exit` (plan
+/// `2026-11-28-unified-crowd-horizon` Amendment 17, `D-H7w`). The number is provisional, the
+/// next free at merge (77 is morphs `WP6`'s, on `main`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 78;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
