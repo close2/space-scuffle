@@ -569,7 +569,7 @@ fn research_morphs_idle_gateways_at_once_and_busy_ones_after_their_queue() -> Te
     while f.world.entities[&busy_gate]
         .production_queue
         .iter()
-        .any(|job| matches!(job.item, sim_core::production::ProductionItem::Unit(_)))
+        .any(|job| matches!(job.item, ProductionItem::Unit(_)))
     {
         assert_eq!(f.world.entities[&busy_gate].unit_type_id, gateway);
         f.idle(1)?;
@@ -865,8 +865,8 @@ fn charges_recharge_per_product() -> TestResult {
 }
 
 /// B-297: the Gateway analogue trains the High and Dark Templar analogues and the Warp Gate
-/// analogue warps them in (liberty AbilData:2000-2007 GatewayTrain Train4 and Train5;
-/// AbilData:2961-2968 WarpGateTrain), each only once its owner has a completed Templar Archives
+/// analogue warps them in (liberty AbilData:2000-2007 `GatewayTrain` Train4 and Train5;
+/// AbilData:2961-2968 `WarpGateTrain`), each only once its owner has a completed Templar Archives
 /// or Dark Shrine analogue (`HaveTemplarArchives`, `HaveDarkShrine`); a refusal changes nothing.
 #[test]
 fn templar_analogues_need_their_structure_at_the_gateway_and_the_warp_gate() -> TestResult {
