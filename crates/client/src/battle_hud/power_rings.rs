@@ -241,7 +241,7 @@ pub fn update_power_rings(
         world.and_then(|world| ring_request(*mode, &world.catalog, model.selected_facts()));
     match (request, world) {
         (Some(request), Some(_)) => {
-            shown_rings(&model.view.power_fields, request, &mut pool.wanted)
+            shown_rings(&model.view.power_fields, request, &mut pool.wanted);
         }
         _ => pool.wanted.clear(),
     }
@@ -453,7 +453,7 @@ mod tests {
     /// Plan WP8: the band's outer edge lies on the field's edge, its inner edge one width
     /// inside, and every vertex stands on the ground under it.
     #[test]
-    fn a_ring_follows_the_field_edge_and_the_ground() {
+    fn a_ring_follows_the_field_edge_and_the_ground() -> TestResult {
         let ring = ShownRing {
             source: EntityId(1),
             level: 1,
@@ -468,7 +468,7 @@ mod tests {
         let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
-            panic!("the ring has positions");
+            return Err("the ring has no positions".into());
         };
         assert_eq!(positions.len(), (RING_SEGMENTS as usize + 1) * 2);
         for (index, [x, y, z]) in positions.iter().enumerate() {
@@ -489,6 +489,7 @@ mod tests {
             mesh.indices().map(Indices::len),
             Some(RING_SEGMENTS as usize * 6)
         );
+        Ok(())
     }
 
     fn step(world: &mut SimWorld) {
@@ -549,7 +550,7 @@ mod tests {
         *app.world_mut().resource_mut::<CommandMode>() = CommandMode::Normal;
         app.update();
         assert_eq!(visible_rings(&mut app), 0);
-        assert!(app.world().resource::<PowerRingPool>().shown().is_empty());
+        assert_eq!(app.world().resource::<PowerRingPool>().shown(), []);
         *app.world_mut().resource_mut::<CommandMode>() = CommandMode::Place(user);
         app.update();
         assert_eq!(visible_rings(&mut app), 2, "the pool is reused");

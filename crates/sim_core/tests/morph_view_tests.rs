@@ -116,17 +116,14 @@ impl Field {
         self.world.entities.get_mut(&id).ok_or("a live entity")?.hp = SimScalar::ZERO;
         Ok(())
     }
+}
 
-    fn option(
-        &self,
-        view: &PlayerView,
-        subject: CommandSubject,
-    ) -> Option<sim_types::CommandOptionView> {
-        view.options
-            .iter()
-            .find(|option| option.subject == subject)
-            .copied()
-    }
+/// The option of `subject` in `view`, if it offers one.
+fn option(view: &PlayerView, subject: CommandSubject) -> Option<sim_types::CommandOptionView> {
+    view.options
+        .iter()
+        .find(|option| option.subject == subject)
+        .copied()
 }
 
 /// Whole ticks of an exact count, rounded up.
@@ -221,9 +218,7 @@ fn the_view_lists_gates_their_charge_and_power_and_offers_their_warp_ins() -> Te
     let mut free = None;
     for product in &spec.products {
         let arch = field.world.catalog.get(product.unit)?;
-        let option = field
-            .option(&view, CommandSubject::Warp(product.unit))
-            .ok_or("a warp-in option")?;
+        let option = option(&view, CommandSubject::Warp(product.unit)).ok_or("a warp-in option")?;
         assert_eq!(
             (option.minerals, option.gas, option.supply, option.count),
             (arch.mineral_cost, arch.gas_cost, arch.supply_cost, 1)
@@ -291,8 +286,7 @@ fn the_view_lists_spawners_their_larva_and_their_inject() -> TestResult {
             .catalog
             .get_by_slug(&spec.into)
             .ok_or("a product")?;
-        let option = field
-            .option(&view, CommandSubject::Morph(product.unit_type_id))
+        let option = option(&view, CommandSubject::Morph(product.unit_type_id))
             .ok_or("the spawner offers its larva's product")?;
         assert_eq!(option.count, spec.count);
     }

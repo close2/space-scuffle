@@ -509,7 +509,7 @@ mod tests {
             .collect();
         assert_eq!(mine, vec![(0, 1), (1, 2)]);
         assert_eq!(power.fields_of(PlayerId(1)).len(), 1);
-        assert!(power.fields_of(PlayerId(3)).is_empty());
+        assert_eq!(power.fields_of(PlayerId(3)), []);
     }
 
     #[test]

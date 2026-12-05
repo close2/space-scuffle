@@ -667,8 +667,10 @@ mod tests {
     /// times its inject in match seconds, rounded up, and is rewritten only on a change.
     #[test]
     fn the_larva_line_counts_larva_and_times_the_inject() {
-        let mut model = HudModel::default();
-        model.focus = Some(focused(None, Some(spawner(2, 0, 0))));
+        let mut model = HudModel {
+            focus: Some(focused(None, Some(spawner(2, 0, 0)))),
+            ..HudModel::default()
+        };
         model.rewrite_larva_line();
         assert_eq!(model.larva_line, "Larva 2");
         model.larva_line.push_str(" kept");

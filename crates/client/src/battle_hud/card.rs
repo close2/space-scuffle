@@ -60,7 +60,7 @@ use bevy::prelude::*;
 use sim_types::Supply;
 use sim_types::{
     AttackCommand, CommandOptionView, CommandSubject, EntityId, HangarView, OptionLock, PlayerView,
-    QueuedItem, UnitOrder, UnitTypeId,
+    QueuedItem, UnitOrder, UnitTypeId, WarpGateView,
 };
 
 use super::catalog::{ArchetypeCommands, CastCommand, CastId, HangarCommands, ModeCommand, ModeId};
@@ -507,7 +507,7 @@ fn warp_lock(model: &HudModel, facts: &[SelectedFact], product: UnitTypeId) -> O
     gates.peek()?;
     let mut all_unpowered = true;
     for (gate, morphs) in gates {
-        if gate.is_some_and(|gate| gate.is_ready()) && !morphs {
+        if gate.is_some_and(WarpGateView::is_ready) && !morphs {
             return None;
         }
         all_unpowered &= gate.is_some_and(|gate| gate.unpowered);
@@ -3131,12 +3131,12 @@ mod tests {
         Ok(world.spawn_structure(unit_type, ME, corner, corner)?)
     }
 
+    /// A larva product: its unit, its egg's price, its count and its first required structure.
+    type LarvaProduct = (UnitTypeId, CardPrice, u8, Option<UnitTypeId>);
+
     /// The products of `spawner`'s larva, each with its egg's price, count and first required
     /// structure, in subject order.
-    fn larva_products(
-        world: &SimWorld,
-        spawner: EntityId,
-    ) -> Outcome<Vec<(UnitTypeId, CardPrice, u8, Option<UnitTypeId>)>> {
+    fn larva_products(world: &SimWorld, spawner: EntityId) -> Outcome<Vec<LarvaProduct>> {
         let arch = world.catalog.get(world.entities[&spawner].unit_type_id)?;
         let larva = world
             .catalog
