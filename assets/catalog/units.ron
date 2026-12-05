@@ -2138,6 +2138,8 @@
             supply_cost: 2,
             supply_provided: 0,
             build_time_ticks: 982,
+            // GatewayTrain Train4 HighTemplar Requirements HaveTemplarArchives (liberty AbilData:2000-2003), as WarpGateTrain Train4 (liberty AbilData:2961-2964): the Templar Archives analogue (B-297).
+            requires_structures: ["psionic_archives_dome"],
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
                 name: "Psi-Bolt",
@@ -2242,6 +2244,8 @@
             supply_cost: 2,
             supply_provided: 0,
             build_time_ticks: 982,
+            // GatewayTrain Train5 DarkTemplar Requirements HaveDarkShrine (liberty AbilData:2004-2007), as WarpGateTrain Train5 (liberty AbilData:2965-2968): the Dark Shrine analogue (B-297).
+            requires_structures: ["void_sanctuary_dome"],
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
                 name: "Warp Blade",

@@ -1112,7 +1112,10 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["citadel_nexus_dome"],
-            trains_units: ["psi_grey", "warp_strider", "prism_weaver", "astral_vagrant"],
+            // GatewayTrain (liberty AbilData:1990-2012; void AbilData:1805-1809): the Zealot, Stalker,
+            // Sentry and Adept analogues, and the High and Dark Templar analogues (Train4, Train5),
+            // which each require their own structure (their rows' requires_structures, B-297).
+            trains_units: ["psi_grey", "warp_strider", "prism_weaver", "astral_vagrant", "cerebral_elder", "shadow_visitor"],
             // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
             // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
             rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
@@ -1213,8 +1216,9 @@
             // balancemulti BehaviorData:282-288); life and shields start at 0.1 (CAbilWarpable
             // VitalStartFactor, core AbilData:1213-1219). Charges (Charge TimeUse, void
             // AbilData:917-984): Zealot 28 Normal s = 500 ticks, Stalker 32 = 571.429, Sentry
-            // 32 = 571.429, Adept 28 = 500. The High and Dark Templar (45 = 803.571) are not
-            // listed: no structure of the catalog trains them (B-297).
+            // 32 = 571.429, Adept 28 = 500, High Templar 45 = 803.571, Dark Templar 45 = 803.571
+            // (void AbilData:943-966; B-297). A product's structure requirement is its row's
+            // requires_structures, the same for a warp as for the Gateway's queue.
             warp_train: Some((
                 network: "power",
                 ticks: 285.714285714,
@@ -1226,6 +1230,8 @@
                     (unit: "warp_strider", charge_ticks: 571.428571429),
                     (unit: "prism_weaver", charge_ticks: 571.428571429),
                     (unit: "astral_vagrant", charge_ticks: 500.0),
+                    (unit: "cerebral_elder", charge_ticks: 803.571428571),
+                    (unit: "shadow_visitor", charge_ticks: 803.571428571),
                 ],
             )),
             veo_prompts: {},

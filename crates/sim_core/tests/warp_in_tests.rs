@@ -7,7 +7,7 @@
 //! - Reference values (S10 to S12): the Gateway analogue's automatic morph into the Warp Gate
 //!   analogue (10 Normal s, the Warp Gate Technology analogue required) and its morphing fast
 //!   enabler; the Warp Gate analogue's morph back, enabler, power use and warp ability (16
-//!   Normal s, ×3.2 on a fast field, vitals from a tenth, charges of 28 and 32 Normal s).
+//!   Normal s, ×3.2 on a fast field, vitals from a tenth, charges of 28, 32 and 45 Normal s).
 //! - Researching the upgrade makes an idle Gateway morph at once and a busy one after its queue;
 //!   a finished morph back switches the autocast off; an unpowered Gateway does not morph.
 //! - A warp takes 286 updates on a slow field and 90 on a fast one; a level change mid-warp
@@ -18,6 +18,7 @@
 //!   makes the gate's charge ready.
 //! - A warping unit takes no order.
 //! - Each product recharges the gate for its own time.
+//! - The High and Dark Templar analogues are trained and warped only with their structure (B-297).
 //! - Refusals (no power, not seen, occupied, recharging, supply, minerals, unpowered gate, no
 //!   gate, a missing structure) leave the world's checksum unchanged.
 //! - A ramp takes a warp.
@@ -32,7 +33,9 @@
 //!   tick; a command's tick is the first update of what it starts.
 
 use sim_core::economy::GameCommandError;
-use sim_core::production::{MorphAdmissionError, WarpInAdmissionError};
+use sim_core::production::{
+    MorphAdmissionError, ProductionAdmissionError, ProductionItem, WarpInAdmissionError,
+};
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog, UpgradeCatalog};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, RampDir};
 use sim_types::Supply;
@@ -164,6 +167,14 @@ impl Field {
         Ok(self.world.spawn_structure(kind, owner, cell.0, cell.1)?)
     }
 
+    /// Spawns the Templar Archives and Dark Shrine analogues for `ME`, far from both Pylons
+    /// (B-297): what the High and Dark Templar analogues require.
+    fn templar_structures(&mut self) -> TestResult {
+        self.structure("Templar Archives", ME, (52, 2))?;
+        self.structure("Dark Shrine", ME, (57, 2))?;
+        Ok(())
+    }
+
     /// Steps one tick with `commands`, checking the ledger and the diagnostics.
     fn step(&mut self, commands: Vec<PlayerCommand>) -> TestResult {
         self.world.step(&TickBundle {
@@ -244,6 +255,34 @@ impl Field {
             "a refusal changes nothing"
         );
         assert_eq!(self.minerals(), minerals);
+    }
+
+    /// Runs a queue order for `product` at `producer` through the command phase alone, and
+    /// returns its production outcome and whether the world's checksum stayed the same.
+    fn produce(
+        &mut self,
+        producer: EntityId,
+        product: UnitTypeId,
+    ) -> Result<(Result<(), ProductionAdmissionError>, bool), Box<dyn Error>> {
+        let before = self.world.compute_checksum();
+        self.world.process_commands(&TickBundle {
+            tick: Tick(self.world.current_tick + 1),
+            commands: vec![PlayerCommand {
+                player_id: ME,
+                entities: vec![producer],
+                order: UnitOrder::Produce { unit_type: product },
+                queue: false,
+            }],
+            state_checksum: None,
+        });
+        let outcome = self
+            .world
+            .drain_production_outcomes()
+            .next_back()
+            .ok_or("a production outcome")?
+            .result
+            .map(|_| ());
+        Ok((outcome, self.world.compute_checksum() == before))
     }
 
     fn minerals(&self) -> u32 {
@@ -440,6 +479,8 @@ fn the_shipped_warp_gate_row_follows_starcraft() -> TestResult {
         ("Stalker", 32.0),
         ("Sentry", 32.0),
         ("Adept", 28.0),
+        ("High Templar", 45.0),
+        ("Dark Templar", 45.0),
     ] {
         let product = spec.product(f.id(name)?).ok_or(name)?;
         assert!(ticks_of(product.charge_ticks, seconds), "{name}");
@@ -528,7 +569,7 @@ fn research_morphs_idle_gateways_at_once_and_busy_ones_after_their_queue() -> Te
     while f.world.entities[&busy_gate]
         .production_queue
         .iter()
-        .any(|job| matches!(job.item, sim_core::production::ProductionItem::Unit(_)))
+        .any(|job| matches!(job.item, ProductionItem::Unit(_)))
     {
         assert_eq!(f.world.entities[&busy_gate].unit_type_id, gateway);
         f.idle(1)?;
@@ -794,8 +835,14 @@ fn a_warping_unit_takes_no_order() -> TestResult {
 /// D-13, S11: each product recharges the gate for its own charge time, in whole updates.
 #[test]
 fn charges_recharge_per_product() -> TestResult {
-    for (name, updates) in [("Zealot", 500), ("Stalker", 572)] {
+    for (name, updates) in [
+        ("Zealot", 500),
+        ("Stalker", 572),
+        ("High Templar", 804),
+        ("Dark Templar", 804),
+    ] {
         let (mut f, gate) = Field::with_gate()?;
+        f.templar_structures()?;
         let product = f.id(name)?;
         f.warp(&[gate], product, fast_point())?;
         let mut taken = 1;
@@ -813,6 +860,85 @@ fn charges_recharge_per_product() -> TestResult {
         }
         assert_eq!(taken, updates, "{name}");
         f.warp(&[gate], product, slow_point())?;
+    }
+    Ok(())
+}
+
+/// B-297: the Gateway analogue trains the High and Dark Templar analogues and the Warp Gate
+/// analogue warps them in (liberty AbilData:2000-2007 `GatewayTrain` Train4 and Train5;
+/// AbilData:2961-2968 `WarpGateTrain`), each only once its owner has a completed Templar Archives
+/// or Dark Shrine analogue (`HaveTemplarArchives`, `HaveDarkShrine`); a refusal changes nothing.
+#[test]
+fn templar_analogues_need_their_structure_at_the_gateway_and_the_warp_gate() -> TestResult {
+    for (name, required) in [
+        ("High Templar", "Templar Archives"),
+        ("Dark Templar", "Dark Shrine"),
+    ] {
+        let mut f = Field::bare(GameMap::new(
+            SIDE,
+            SIDE,
+            MapCell::default_ground(CliffLevel(0)),
+        )?)?;
+        let gateway = f.structure("Gateway", ME, (23, 19))?;
+        let warp_gate = f.structure("Warp Gate", ME, (40, 47))?;
+        f.idle(1)?;
+        let (product, structure) = (f.id(name)?, f.id(required)?);
+        assert!(
+            f.arch("Gateway")?.trains_units.iter().any(|slug| f
+                .world
+                .catalog
+                .get_by_slug(slug)
+                .map(|a| a.unit_type_id)
+                == Some(product)),
+            "the Gateway analogue trains the {name} analogue"
+        );
+        // 5.0.14 Train time 55 Normal s (liberty AbilData:2000-2007) = 982 updates.
+        assert_eq!(f.arch(name)?.build_time_ticks, 982, "{name}");
+        assert_eq!(
+            f.produce(gateway, product)?,
+            (
+                Err(ProductionAdmissionError::MissingPrerequisite(structure)),
+                true
+            ),
+            "{name}"
+        );
+        f.refused(
+            &[warp_gate],
+            UnitOrder::WarpIn {
+                product,
+                point: slow_point(),
+            },
+            WarpInAdmissionError::MissingPrerequisite(structure).into(),
+        );
+        // The other Templar's structure does not meet it.
+        let other = if required == "Dark Shrine" {
+            "Templar Archives"
+        } else {
+            "Dark Shrine"
+        };
+        f.structure(other, ME, (52, 2))?;
+        f.idle(1)?;
+        assert_eq!(
+            f.produce(gateway, product)?,
+            (
+                Err(ProductionAdmissionError::MissingPrerequisite(structure)),
+                true
+            ),
+            "{name}"
+        );
+        f.structure(required, ME, (57, 2))?;
+        f.idle(1)?;
+        assert_eq!(f.produce(gateway, product)?.0, Ok(()), "{name}");
+        let queue = &f.world.entities[&gateway].production_queue;
+        assert!(
+            matches!(
+                queue.front().map(|job| &job.item),
+                Some(ProductionItem::Unit(unit)) if *unit == product
+            ),
+            "the Gateway analogue trains the {name} analogue"
+        );
+        f.warp(&[warp_gate], product, slow_point())?;
+        assert!(!f.world.entities[&warp_gate].warp_charge().is_ready());
     }
     Ok(())
 }
