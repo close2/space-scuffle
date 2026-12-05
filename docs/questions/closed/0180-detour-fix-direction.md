@@ -275,3 +275,5 @@ Then we brought back the two rules one at a time (plan §22.14):
   because call for help makes zerglings switch to the enemy hitting their friends.
 
 Nothing for you to decide. B-292 is closed; the chase-slot question (B-294) stays open as a possible improvement.
+
+- Closed 2026-12-05 by the orchestrator when branch `hz-a18-build` (D-H7s′ and D-H7r′, plan §22.14–§22.15) merged.

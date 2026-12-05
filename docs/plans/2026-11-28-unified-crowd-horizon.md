@@ -5260,6 +5260,25 @@ or read. The restated clause was written before any measurement (§22.13, `620c0
   `D-H7r′`). Contact sheet `~/scratch/hz-a18b/showcase/sheet_battle.png`. `DESIGN.md`: B-292 fixed, B-294 restated
   (open as an improvement), B-13's "who answers" resolved. Q0180 updated.
 
+### 22.15 Orchestrator rulings on §22.14 (orchestrator, 2026-12-05)
+
+The implementation agent left three calls to the orchestrator. All three are accepted; `D-H7s′` and `D-H7r′` stay in.
+
+1. **`horizon_guard_tests` restatements (zergling switch caps for battles 26–29, battle 27's strike floor).** These
+   §11.13 bars were registered by the orchestrator. They are restated to the measured values because every move is
+   traced to call-for-help recruits of attack-moving zerglings, the behaviour the owner asked for under Q0180, and the
+   switch classification (spill or re-pick) still passes. A restated cap pins today's behaviour; it is not a new target.
+2. **Battle 33 seed 7 becomes a clock end under `D-H7r′`.** §18.6 item 3 ("no new time-out") is read through the
+   registered stall classifier (§19.9), as §21.8 and S-H42 did: units are still fighting at tick 495 and no stall
+   flag is raised, so this is not a stall (charter §8: a matchup shift from better movement is restated, and a bug
+   only when units stall instead of engaging reachable targets). It joins the known time-outs. `D-H7r′` is not reverted.
+3. **C-0 `razed` row: per-tick cost roughly doubles under `D-H7s′`** (346.7 → 187.9 projected ticks per second). It
+   stays far above the owner's 54 floor, and the lowest C-0 row (54.8) and the release bench (49 ticks per second,
+   above the real-time 25) pass. Recorded here as a performance observation, not a bug; a later profiling pass may
+   trace it if a C-0 row comes near the floor.
+
+Q0180 is closed when this branch merges.
+
 ## 23. Amendment 19 (planning agent, 2026-12-05) — B-300 Traced: Friendly Pushes Press Walking Units Against the Wall Their Route Rounds; Rule `D-H7x` (the Near Wall One-Sided to a Friend's Push) Tried and Rejected; the Corner-Scoped Probe Next (`WP51`–`WP54`)
 
 - **Author:** a planning agent for the orchestrator, from the owner's wall-bumping note in Q0180 (2026-12-05) and
