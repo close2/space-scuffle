@@ -2338,23 +2338,6 @@ fn engaged_ally_assist_goal(
     Ok((gap > SimScalar::EPSILON).then_some((target_pos, gap)))
 }
 
-/// The steering regime of a walk (`WP9`; plan `2026-11-28-unified-crowd-horizon` Amendment 15,
-/// `D-H7s`): an unengaged attack-move (`attack_moving`) walks under the forward half-plane limit
-/// ([`AttackWalkMode::LineCap`]) unless it converges on an engaged squadmate's fight (`assisted`,
-/// [`engaged_ally_assist_goal`], whose own gates keep a multi-leg route and terrain nearby out);
-/// route length and wall distance are not read, because which shadows close the forward
-/// half-plane is decided where the shadows are known (`horizon_step`). Any other walk is no attack
-/// walk.
-pub(super) const fn attack_walk_mode(attack_moving: bool, assisted: bool) -> AttackWalkMode {
-    if !attack_moving {
-        AttackWalkMode::None
-    } else if assisted {
-        AttackWalkMode::Standard
-    } else {
-        AttackWalkMode::LineCap
-    }
-}
-
 impl MotionDraft<'_> {
     fn fault(&self) -> impl Fn(MovementMathError) -> MovementInvariant {
         let id = self.entry.id;
@@ -2490,7 +2473,13 @@ impl MotionDraft<'_> {
             fresh_command_ids: &scene.movement.fresh_command_ids,
             ignore_far: false,
             melee_nudge: false,
-            attack_walk: attack_walk_mode(attack_moving, assist_goal.is_some()),
+            attack_walk: if !attack_moving {
+                AttackWalkMode::None
+            } else if open_field_attack && assist_goal.is_none() {
+                AttackWalkMode::LineCap
+            } else {
+                AttackWalkMode::Standard
+            },
             order_continuing: self.is_order_continuing(&scene.movement.fresh_command_ids),
         });
         let intent = scene.intent().or_else(|| {
