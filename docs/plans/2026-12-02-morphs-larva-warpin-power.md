@@ -1322,3 +1322,7 @@ order.
   a morph to one larva in one tick, in both orders, give the same checksum on every one of 300 ticks); the existing
   wander, egg and `determinism_lockstep_tests` larva tests pass unchanged. Client: `a_larva_takes_only_its_morphs`
   (submission refusals and sentence, the selection path, the morph sent and run) and `a_morph_orders_only_refusal_says_so`.
+- **Tests restated** (rows picked by data; no world moved): `stance_orders_tests::the_default_stance_takes_stop_…`
+  and `catalog_reference_values_tests::the_a_command_is_derived_…` add the capability to the derived rule;
+  `player_view_tests::can_raise_matches_admission_for_every_catalog_pair` accepts the larva's
+  `MorphOrdersOnlyRecipient` for a build (it raises nothing either way).
