@@ -28,6 +28,7 @@ pub mod effects;
 pub mod entity;
 pub mod error;
 pub mod hangar;
+pub mod larva;
 pub mod match_state;
 pub mod movement;
 pub mod player_view;

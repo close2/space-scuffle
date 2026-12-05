@@ -57,6 +57,20 @@ const RING_DIRECTIONS: i32 = 8;
 pub(crate) struct SpawnOccupancy {
     /// The occupancy holds every live unit of the batch's world, the batch's own included.
     ready: bool,
+    /// Places found for units of the batch that are not committed yet (a hatching pair, plan
+    /// `2026-12-05-half-unit-supply` D-6): centre, collision radius and class. A later search of
+    /// the batch avoids them as it avoids committed units.
+    reserved: Vec<(SimVec2, SimScalar, CollisionClass)>,
+}
+
+/// Whether discs of radius `a_radius` at `a` and `b_radius` at `b` overlap; touching discs do
+/// not. Exact: the axis differences and the squares are taken in 128-bit integers of the raw
+/// Q32.32 values, as the production occupancy's test does.
+fn discs_overlap(a: SimVec2, a_radius: SimScalar, b: SimVec2, b_radius: SimScalar) -> bool {
+    let dx = (i128::from(a.x.raw()) - i128::from(b.x.raw())).unsigned_abs();
+    let dy = (i128::from(a.y.raw()) - i128::from(b.y.raw())).unsigned_abs();
+    let sum = (i128::from(a_radius.raw()) + i128::from(b_radius.raw())).unsigned_abs();
+    dx < sum && dy < sum && dx * dx < sum * sum - dy * dy
 }
 
 impl SimWorld {
@@ -100,7 +114,7 @@ impl SimWorld {
         } else {
             None
         };
-        if self.spawn_point_free(&policy, body, centre)? {
+        if self.spawn_point_free(&policy, body, &occupancy.reserved, centre)? {
             return Ok(Some(centre));
         }
         let mut distance = RING_STEP;
@@ -108,7 +122,7 @@ impl SimWorld {
             for step in 0..RING_DIRECTIONS {
                 let angle = SimAngle::from_degrees(360 / RING_DIRECTIONS * step);
                 let point = centre + SimVec2::new(angle.cos(), angle.sin()) * distance;
-                if self.spawn_point_free(&policy, body, point)? {
+                if self.spawn_point_free(&policy, body, &occupancy.reserved, point)? {
                     return Ok(Some(point));
                 }
             }
@@ -145,7 +159,36 @@ impl SimWorld {
             arch.collision_radius,
             collision_class_of(unit, arch, policy.layer),
         );
-        self.spawn_point_free(&policy, Some(body), point)
+        self.spawn_point_free(&policy, Some(body), &[], point)
+    }
+
+    /// Reserves `point` for the not yet committed `unit` in `occupancy`, so the batch's later
+    /// searches avoid it until the batch commits (plan `2026-12-05-half-unit-supply` D-6). Has no
+    /// effect on a unit without a motion policy.
+    ///
+    /// # Errors
+    /// [`ProductionInvariant::MissingArchetype`] when the unit's archetype is missing.
+    pub(crate) fn reserve_place(
+        &self,
+        occupancy: &mut SpawnOccupancy,
+        unit: &Entity,
+        point: SimVec2,
+    ) -> Result<(), ProductionInvariant> {
+        let Ok(policy) = MotionPolicy::resolve(&self.catalog, &self.map, unit) else {
+            return Ok(());
+        };
+        let arch = self.catalog.get(unit.unit_type_id).map_err(|_| {
+            ProductionInvariant::MissingArchetype {
+                entity: unit.id,
+                unit_type: unit.unit_type_id,
+            }
+        })?;
+        occupancy.reserved.push((
+            point,
+            arch.collision_radius,
+            collision_class_of(unit, arch, policy.layer),
+        ));
+        Ok(())
     }
 
     /// Whether `point` takes a created unit of motion `policy`: inside the layer's walkable area,
@@ -155,6 +198,7 @@ impl SimWorld {
         &mut self,
         policy: &MotionPolicy,
         body: Option<(SimScalar, CollisionClass)>,
+        reserved: &[(SimVec2, SimScalar, CollisionClass)],
         point: SimVec2,
     ) -> Result<bool, ProductionInvariant> {
         let terrain = policy.contains(&self.map, point)
@@ -167,7 +211,11 @@ impl SimWorld {
                     None,
                 ));
         match body {
-            Some((radius, class)) if terrain => Ok(!self.occupancy_overlaps(point, radius, class)?),
+            Some((radius, class)) if terrain => {
+                Ok(!reserved.iter().any(|&(at, other, other_class)| {
+                    class.touches(other_class) && discs_overlap(point, radius, at, other)
+                }) && !self.occupancy_overlaps(point, radius, class)?)
+            }
             _ => Ok(terrain),
         }
     }
@@ -249,7 +297,7 @@ mod tests {
             .expect("a structure");
         let centre = world.entities[&structure].position;
         let probe = world
-            .prepare_spawn(unit, PlayerId(0), centre, 0)
+            .prepare_spawn(unit, PlayerId(0), centre, sim_types::Supply::ZERO)
             .expect("a spawn")
             .entity;
         let open = SimVec2::from_i32(5, 5);
@@ -319,7 +367,12 @@ mod tests {
             .spawn_structure(dome, PlayerId(1), 20, 20)
             .expect("a structure");
         let probe = world
-            .prepare_spawn(unit, PlayerId(0), SimVec2::from_i32(5, 5), 0)
+            .prepare_spawn(
+                unit,
+                PlayerId(0),
+                SimVec2::from_i32(5, 5),
+                sim_types::Supply::ZERO,
+            )
             .expect("a spawn")
             .entity;
         let mut batch = SpawnOccupancy::default();
@@ -375,7 +428,7 @@ mod tests {
         let (made, standing, flyer) = ground_pair_and_air(&world);
         let centre = SimVec2::from_i32(20, 20);
         let probe = world
-            .prepare_spawn(made, PlayerId(0), centre, 0)
+            .prepare_spawn(made, PlayerId(0), centre, sim_types::Supply::ZERO)
             .expect("a spawn")
             .entity;
         world
@@ -432,7 +485,7 @@ mod tests {
         let mut places: Vec<SimVec2> = Vec::new();
         for _ in 0..8 {
             let mut prepared = world
-                .prepare_spawn(made, PlayerId(0), centre, 0)
+                .prepare_spawn(made, PlayerId(0), centre, sim_types::Supply::ZERO)
                 .expect("a spawn");
             let place = world
                 .spawn_place(&mut batch, &prepared.entity, centre, SimScalar::from_i32(5))

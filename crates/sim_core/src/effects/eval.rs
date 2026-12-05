@@ -116,6 +116,7 @@ impl SimWorld {
             | EffectNode::RemoveStatus { .. }
             | EffectNode::ModifyVitals { .. }
             | EffectNode::CancelOrders { .. }
+            | EffectNode::QueueLarvaInject { .. }
             | EffectNode::Displace { .. } => None,
         }
     }
@@ -206,6 +207,14 @@ impl SimWorld {
             }
             EffectNode::CancelOrders { force_unburrow } => {
                 self.cancel_orders_by_effect(unit?, force_unburrow);
+                None
+            }
+            EffectNode::QueueLarvaInject {
+                count,
+                delay_ticks,
+                stack_gap_ticks,
+            } => {
+                self.queue_larva_inject(unit?, count, delay_ticks, stack_gap_ticks);
                 None
             }
             EffectNode::Displace { .. } => {

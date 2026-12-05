@@ -48,6 +48,7 @@ use crate::weapon_timing::SimulationDiagnostic;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use sim_map::{Pathfinder, PlayerVisionMap, SimMap};
+use sim_types::Supply;
 use sim_types::{
     CombatEventVisual, EntityId, PerPlayer, PlayerId, PlayerUpgradeState, RenderSnapshot,
     ResourceKind, ResourceNodeId, ShapeKind, SimAngle, SimScalar, SimVec2, TickBundle, UnitTypeId,
@@ -74,11 +75,11 @@ pub struct PlayerResources {
     pub gas: u32,
     /// Registered entity supply plus the supply of the jobs in production (plan
     /// `2026-11-23-production-queue` D-1); death releases on reap.
-    pub supply_used: u32,
+    pub supply_used: Supply,
     /// Effective supply capacity from completed providers, capped at 200.
-    pub supply_max: u32,
+    pub supply_max: Supply,
     /// Uncapped completed-provider total; effective capacity is capped at 200.
-    pub supply_provided_total: u32,
+    pub supply_provided_total: Supply,
 }
 
 impl Default for PlayerResources {
@@ -86,9 +87,9 @@ impl Default for PlayerResources {
         Self {
             minerals: 1000,
             gas: 500,
-            supply_used: 0,
-            supply_max: 0,
-            supply_provided_total: 0,
+            supply_used: Supply::ZERO,
+            supply_max: Supply::ZERO,
+            supply_provided_total: Supply::ZERO,
         }
     }
 }
@@ -190,6 +191,9 @@ pub struct SimWorld {
     /// Boxed, as `creep` is, so `SimWorld` (which tests hold in arrays on the stack) keeps its
     /// former size.
     pub(crate) power: Box<crate::power::PowerWorkspace>,
+    /// The larva phase's retained scratch lists and its statistics (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-8); never hashed. Boxed, as `power` is.
+    pub(crate) larva_scratch: Box<crate::larva::LarvaScratch>,
 }
 
 impl SimWorld {
@@ -277,6 +281,7 @@ impl SimWorld {
             presentation: presentation::PresentationWorkspace::default(),
             creep: Box::new(crate::creep::CreepWorld::new(width, height)),
             power: Box::default(),
+            larva_scratch: Box::default(),
         };
 
         world.last_checksum = world.compute_checksum();
@@ -311,7 +316,7 @@ impl SimWorld {
         heading: SimAngle,
     ) -> SimResult<EntityId> {
         self.validate_supply_ledger()?;
-        let mut prepared = self.prepare_spawn(unit_type, owner, pos, 0)?;
+        let mut prepared = self.prepare_spawn(unit_type, owner, pos, Supply::ZERO)?;
         prepared.entity.heading = heading;
         prepared.entity.turret_angle = heading;
         if matches!(prepared.entity_shape, ShapeKind::BuildingDome { .. }) {
@@ -365,7 +370,7 @@ impl SimWorld {
             SimScalar::from_num(cell_x) + SimScalar::from_num(footprint_w) * SimScalar::HALF,
             SimScalar::from_num(cell_y) + SimScalar::from_num(footprint_h) * SimScalar::HALF,
         );
-        let prepared = self.prepare_spawn(structure_type, owner, pos, 0)?;
+        let prepared = self.prepare_spawn(structure_type, owner, pos, Supply::ZERO)?;
         let extractor = archetype.capabilities.is_gas_extractor;
         self.place_structure_cells(
             prepared.entity.id,
@@ -461,6 +466,10 @@ impl SimWorld {
         // spreads its creep before placement and movement read it (plan `2026-12-02-creep`
         // §3.2).
         self.update_creep();
+        // Larva after creep, before the unit tasks and movement: a larva spawned or sent to
+        // wander walks this tick, and the off-creep test reads this tick's creep (plan
+        // `2026-12-02-morphs-larva-warpin-power` §5).
+        self.update_larva();
         self.update_unit_tasks();
         self.update_vision();
         // Launched members are directed, docked and launched before acquisition reads them

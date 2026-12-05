@@ -35,6 +35,7 @@ use sim_core::economy::GameCommandError;
 use sim_core::production::{MorphAdmissionError, WarpInAdmissionError};
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog, UpgradeCatalog};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, RampDir};
+use sim_types::Supply;
 use sim_types::{
     CliffReach, EntityId, MorphSpec, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick,
     TickBundle, UnitOrder, UnitTypeId, WarpTrainSpec,
@@ -253,7 +254,7 @@ impl Field {
         self.world.player_resources[PlayerSlot::ALL[0]].gas
     }
 
-    fn supply_used(&self) -> u32 {
+    fn supply_used(&self) -> Supply {
         self.world.player_resources[PlayerSlot::ALL[0]].supply_used
     }
 
@@ -747,7 +748,11 @@ fn losing_the_field_kills_refunds_and_readies_the_charge() -> TestResult {
     let (cost_m, cost_g, food) = (arch.mineral_cost, arch.gas_cost, arch.supply_cost);
     assert_eq!(
         (f.minerals(), f.gas(), f.supply_used()),
-        (minerals - cost_m, gas - cost_g, supply + food)
+        (
+            minerals - cost_m,
+            gas - cost_g,
+            supply.checked_add(food).ok_or("supply")?
+        )
     );
     f.idle(100)?;
     assert!(!f.world.entities[&gate].warp_charge().is_ready());
@@ -866,7 +871,7 @@ fn refusals_leave_the_world_unchanged() -> TestResult {
     // Supply: fill the capacity to one below a Zealot analogue's two.
     let capacity = f.world.player_resources[PlayerSlot::ALL[0]].supply_max;
     let mut x = 30.5;
-    while f.supply_used() + 1 < capacity {
+    while f.supply_used().checked_add(Supply::ONE).ok_or("supply")? < capacity {
         f.world.spawn_unit(probe, ME, point(x, 60.5))?;
         x += 1.0;
     }
@@ -875,8 +880,8 @@ fn refusals_leave_the_world_unchanged() -> TestResult {
         &[gate],
         warp(zealot, fast_point()),
         WarpInAdmissionError::Supply {
-            used: capacity - 1,
-            required: 2,
+            used: capacity.saturating_sub(Supply::ONE),
+            required: Supply::whole(2),
             capacity,
         }
         .into(),

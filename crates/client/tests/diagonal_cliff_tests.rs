@@ -578,15 +578,27 @@ fn chunk_seams_through_a_run_are_watertight() {
 
 /// Every distinct terrain radius of a ground unit archetype (a mobile `UnitSphere`, not a
 /// structure's dome) in the shipped catalog, read through the runtime loader (charter §3.3: no
-/// archetype is named), with how many archetypes have it.
+/// archetype is named), with how many archetypes have it. The larva and the egg it hatches from
+/// (plan `2026-12-02-morphs-larva-warpin-power` WP7, radius 0.125) are left out: no client match
+/// shows them (Q-C), and their brink drop is bug B-299.
 fn ground_radii() -> BTreeMap<u32, usize> {
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let definition = BattleDefinition::load(&assets, DEFAULT_BATTLE_SCENARIO.as_ref())
         .expect("the shipped battle loads");
+    let catalog = &definition.catalogs.units;
+    let eggs: Vec<&str> = catalog
+        .archetypes()
+        .flat_map(|archetype| &archetype.capabilities.morphs)
+        .filter(|morph| morph.hatch_range.is_some())
+        .filter_map(|morph| morph.via.as_deref())
+        .collect();
     let mut radii = BTreeMap::new();
-    for archetype in definition.catalogs.units.archetypes() {
+    for archetype in catalog.archetypes() {
+        let larva =
+            archetype.capabilities.larva_body.is_some() || eggs.contains(&archetype.slug.as_str());
         if archetype.mover_type != MoverType::Air
             && matches!(archetype.shape, ShapeKind::UnitSphere)
+            && !larva
         {
             *radii
                 .entry(archetype.terrain_radius.to_f32().to_bits())

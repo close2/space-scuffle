@@ -126,7 +126,7 @@ fn malformed_links_block_tick_before_any_gameplay_side_effect() -> TestResult {
                 item: crate::production::ProductionItem::Unit(e.unit_type_id),
                 remaining_ticks: 2,
                 total_ticks: 2,
-                reserved_supply: 0,
+                reserved_supply: sim_types::Supply::ZERO,
                 in_production: true,
                 paid_minerals: 0,
                 paid_gas: 0,
@@ -316,7 +316,11 @@ fn ledger_failure_blocks_every_death_group_before_any_release() -> TestResult {
     let (mut world, ids) = fixture()?;
     world.entities.get_mut(&ids[1]).ok_or("carrier")?.hp = SimScalar::ZERO;
     world.entities.get_mut(&ids[2]).ok_or("unrelated")?.hp = SimScalar::ZERO;
-    world.player_resources[PlayerSlot::ALL[0]].supply_used += 1;
+    let bank = &mut world.player_resources[PlayerSlot::ALL[0]];
+    bank.supply_used = bank
+        .supply_used
+        .checked_add(sim_types::Supply::ONE)
+        .ok_or("supply")?;
     let before = world.entities.clone();
     let resources = world.player_resources;
     world.reap_dead_and_emit_shatter();

@@ -39,6 +39,7 @@ use sim_core::{
     GRID_WIDTH, MIN_DAMAGE_CLAMP, RELEASE_RANGE_SLOP, SPATIAL_CELL_SIZE,
 };
 use sim_map::{Pathfinder, PlayerVisionMap, SimMap};
+use sim_types::Supply;
 use sim_types::{
     CombatEventVisual, EntityId, PerPlayer, PlayerId, PlayerUpgradeState, RenderSnapshot,
     SimScalar, SimVec2, TickBundle, UnitTypeId,
@@ -137,9 +138,9 @@ fn plain_world_records_keep_their_fields() {
     let resources = PlayerResources {
         minerals: 0_u32,
         gas: 0_u32,
-        supply_used: 0_u32,
-        supply_max: 0_u32,
-        supply_provided_total: 0_u32,
+        supply_used: Supply::ZERO,
+        supply_max: Supply::ZERO,
+        supply_provided_total: Supply::ZERO,
     };
     assert_eq!(resources.minerals, 0);
 }

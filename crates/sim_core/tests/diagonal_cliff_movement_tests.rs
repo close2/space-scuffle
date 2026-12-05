@@ -32,6 +32,7 @@
 #[path = "../../sim_map/tests/support/diagonal.rs"]
 mod diagonal;
 
+use sim_types::Supply;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
@@ -464,7 +465,7 @@ fn spawns_and_blinks_avoid_the_outer_triangle() -> TestResult {
         arch.build_time_ticks = 1;
         arch.mineral_cost = 0;
         arch.gas_cost = 0;
-        arch.supply_cost = 0;
+        arch.supply_cost = Supply::ZERO;
     }
     let bank = &mut world.player_resources[PlayerSlot::ALL[0]];
     bank.minerals = 100_000;

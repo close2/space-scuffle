@@ -24,6 +24,7 @@
 use crate::enums::VisibilityState;
 use crate::ids::{EntityId, PlayerId, ResourceNodeId, Tick, UnitTypeId};
 use crate::snapshot::{BubbleRenderInstance, PlayerStatusView};
+use crate::supply::Supply;
 use serde::{Deserialize, Serialize};
 
 /// One player's knowledge of the match at one executed tick.
@@ -493,9 +494,12 @@ pub struct CommandOptionView {
     pub minerals: u32,
     /// Gas cost.
     pub gas: u32,
-    /// Supply the job reserves; zero for structures and research, and a morph's supply
-    /// increment for a morph.
-    pub supply: u32,
+    /// Supply the job reserves, exact in half units; zero for structures and research, and a
+    /// morph's supply increment for a morph.
+    pub supply: Supply,
+    /// The units one order makes: 1, or the hatch count of a morph that makes several (plan
+    /// `2026-12-05-half-unit-supply` D-4).
+    pub count: u8,
 }
 
 /// Why a site cannot be ordered, by what the viewer knows. Carries no entity identity.
@@ -556,8 +560,8 @@ mod tests {
             status: PlayerStatusView {
                 minerals: 150,
                 gas: 25,
-                supply_used: 7,
-                supply_max: 15,
+                supply_used: Supply::whole(7),
+                supply_max: Supply::whole(15),
                 defeated: false,
             },
             map_width: 2,
@@ -609,21 +613,24 @@ mod tests {
                     lock: None,
                     minerals: 50,
                     gas: 0,
-                    supply: 1,
+                    supply: Supply::whole(1),
+                    count: 1,
                 },
                 CommandOptionView {
                     subject: CommandSubject::Raise(UnitTypeId(6)),
                     lock: Some(OptionLock::MissingStructure(UnitTypeId(2))),
                     minerals: 150,
                     gas: 0,
-                    supply: 0,
+                    supply: Supply::ZERO,
+                    count: 1,
                 },
                 CommandOptionView {
                     subject: CommandSubject::Research(2),
                     lock: Some(OptionLock::TierLocked),
                     minerals: 100,
                     gas: 100,
-                    supply: 0,
+                    supply: Supply::ZERO,
+                    count: 1,
                 },
             ],
             overclock_ready: vec![UnitTypeId(4)],

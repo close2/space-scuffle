@@ -26,14 +26,14 @@ use sim_map::MAX_SIGHT_RADIUS_CELLS;
 use sim_types::{
     default_projectile_lifetime_ticks, AbilitySpec, AllowedMovement, AngleBand, AnimState,
     ArchetypeCapabilities, ArmorClassId, AttackCommand, AttackDashSpec, AttackVisibility,
-    Attribute, AttributeBonuses, AttributeFlags, AutoRallySpec, BarrierSpec, BounceSpec,
-    BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec, FactionId, FootprintShape,
-    HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, MagazineLaunch, MissileMover,
-    MissilePhase, MissileValidation, MorphSpec, MoverType, OffCreepDamageSpec, OverclockSpec,
-    PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior, ResourceKind,
-    ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder,
-    SplashArc, SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin,
-    SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, ThrowSpec,
+    Attribute, AttributeBonuses, AttributeFlags, AuthoredSupply, AutoRallySpec, BarrierSpec,
+    BounceSpec, BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec, FactionId,
+    FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, MagazineLaunch,
+    MissileMover, MissilePhase, MissileValidation, MorphSpec, MoverType, OffCreepDamageSpec,
+    OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior,
+    ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2,
+    SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin,
+    SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec,
     TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
@@ -43,6 +43,7 @@ mod creep_rules;
 mod effects;
 mod factions;
 mod hangar_validation;
+mod larva;
 mod morphs;
 mod movement_rules;
 mod placement_rules;
@@ -265,10 +266,10 @@ pub struct UnitArchetype {
     pub mineral_cost: u32,
     /// Vespene gas resource cost.
     pub gas_cost: u32,
-    /// Supply food consumed.
-    pub supply_cost: u32,
-    /// Supply capacity provided.
-    pub supply_provided: u32,
+    /// Supply food consumed, exact in half units (plan `2026-12-05-half-unit-supply` D-1).
+    pub supply_cost: Supply,
+    /// Supply capacity provided, exact in half units.
+    pub supply_provided: Supply,
     /// Construction / training duration in ticks (at 25 Hz).
     pub build_time_ticks: u32,
     /// Primary ground-engagement weapon configuration.
@@ -1126,6 +1127,7 @@ impl UnitCatalog {
         self.validate_morphs()?;
         self.validate_power()?;
         self.validate_warp_trains()?;
+        self.validate_larva()?;
         self.validate_placed_structures()
     }
 
@@ -1403,6 +1405,19 @@ impl UnitCatalog {
         self.archetypes()
             .any(|archetype| archetype.capabilities.hangar.is_some())
     }
+
+    /// Whether any archetype spawns larva (plan `2026-12-02-morphs-larva-warpin-power` D-8): the
+    /// larva phase is skipped when none does. Catalog data, not world state.
+    // PERFORMANCE RATIONALE:
+    // Why: The larva phase asks this every tick, and tests edit archetypes after loading.
+    // What: A scan of the fixed archetype table, no allocation, instead of a cached flag that
+    //       an edited archetype could leave stale.
+    // Trade-off: A few hundred instructions per tick, against one stale-cache bug class.
+    #[must_use]
+    pub fn has_larva(&self) -> bool {
+        self.archetypes()
+            .any(|archetype| archetype.capabilities.larva.is_some())
+    }
 }
 
 fn compare_slugs(left: &str, right: &str) -> std::cmp::Ordering {
@@ -1567,6 +1582,10 @@ struct CapabilitiesDef {
     /// The unit's morphs (plan `2026-12-02-morphs-larva-warpin-power` D-1); omitted, none.
     #[serde(default)]
     morphs: Vec<MorphSpec>,
+    /// The unit's own larva rules (plan `2026-12-02-morphs-larva-warpin-power` D-14); omitted,
+    /// it is no larva.
+    #[serde(default)]
+    larva_body: Option<sim_types::LarvaBodySpec>,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -2413,8 +2432,10 @@ struct UnitArchetypeDef {
     acquire_tie_break: AcquireTieBreak,
     mineral_cost: u32,
     gas_cost: u32,
-    supply_cost: u32,
-    supply_provided: u32,
+    /// Authored as whole or half units (`1`, `0.5`); refused at load naming this row and
+    /// field (plan `2026-12-05-half-unit-supply` D-2).
+    supply_cost: AuthoredSupply,
+    supply_provided: AuthoredSupply,
     build_time_ticks: u32,
     #[serde(default)]
     ground_weapon: Option<WeaponSpecDef>,
@@ -2479,6 +2500,18 @@ struct UnitArchetypeDef {
 /// Hull and turret rates (degrees per tick) and firing half angles share this conversion.
 /// Callers pass values validation has bounded to `0..=180`, so the result lies in
 /// `0..=32768` and 180 is exactly half a turn.
+/// The authored supply amount of row `definition`'s field `field`, or its refusal naming both
+/// (plan `2026-12-05-half-unit-supply` D-2).
+fn resolve_supply(definition: &str, field: &str, authored: AuthoredSupply) -> SimResult<Supply> {
+    authored
+        .resolve()
+        .map_err(|refusal| SimCoreError::CatalogInvalidValue {
+            definition: definition.to_owned(),
+            field: field.to_owned(),
+            reason: refusal.reason(),
+        })
+}
+
 fn binary_angle(degrees: f32) -> SimAngle {
     let units = (f64::from(degrees) * 65_536.0 / 360.0).round();
     #[expect(
@@ -2696,6 +2729,8 @@ impl UnitArchetypeDef {
             power_sources: Vec::new(),
             power_user: None,
             warp_train: None,
+            larva: None,
+            larva_body: authored.larva_body,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -2745,6 +2780,8 @@ impl UnitArchetypeDef {
             .collect();
         let turn_rate = self.turn_rate();
         let stationary_turn_rate = binary_angle(self.stationary_turn_rate_deg_per_tick());
+        let supply_cost = resolve_supply(&self.slug, "supply_cost", self.supply_cost)?;
+        let supply_provided = resolve_supply(&self.slug, "supply_provided", self.supply_provided)?;
 
         Ok(UnitArchetype {
             unit_type_id: UnitTypeId(self.unit_type_id),
@@ -2798,8 +2835,8 @@ impl UnitArchetypeDef {
             acquire_tie_break: self.acquire_tie_break,
             mineral_cost: self.mineral_cost,
             gas_cost: self.gas_cost,
-            supply_cost: self.supply_cost,
-            supply_provided: self.supply_provided,
+            supply_cost,
+            supply_provided,
             build_time_ticks: self.build_time_ticks,
             ground_weapon,
             air_weapon,
@@ -2982,8 +3019,9 @@ struct StructureArchetypeDef {
     /// How attractive this structure is as an automatic target (`AttackTargetPriority`);
     /// required, so a catalog written before the field fails to load.
     pub attack_target_priority: u8,
-    /// Supply capacity provided.
-    pub supply_provided: u32,
+    /// Supply capacity provided, authored like a unit row's (plan `2026-12-05-half-unit-supply`
+    /// D-2).
+    pub supply_provided: AuthoredSupply,
     /// Whether this structure serves as a resource dropoff node.
     pub is_resource_dropoff: bool,
     /// The rally the structure sets itself when it is created (5.0.14
@@ -3063,6 +3101,10 @@ struct StructureArchetypeDef {
     /// it warps nothing in.
     #[serde(default)]
     pub(crate) warp_train: Option<warp::WarpTrainDef>,
+    /// The structure's larva spawning (plan `2026-12-02-morphs-larva-warpin-power` D-8);
+    /// omitted, it spawns no larva.
+    #[serde(default)]
+    pub(crate) larva: Option<larva::LarvaSpecDef>,
     /// Whether this structure is featured in the Visual Lab hero showcase.
     #[serde(default)]
     pub showcase_hero: bool,
@@ -3120,6 +3162,11 @@ impl StructureArchetypeDef {
             .as_ref()
             .map(|warp| warp.resolve(networks, unit_ids, &self.slug))
             .transpose()?;
+        let larva = self
+            .larva
+            .as_ref()
+            .map(|larva| larva.resolve(unit_ids, &self.slug))
+            .transpose()?;
         Ok(ArchetypeCapabilities {
             overclock: None,
             harvester: None,
@@ -3147,6 +3194,8 @@ impl StructureArchetypeDef {
             power_sources,
             power_user,
             warp_train,
+            larva,
+            larva_body: None,
         })
     }
 
@@ -3215,6 +3264,7 @@ impl StructureArchetypeDef {
         // the shape is smaller than the cells (the Spore Crawler analogue).
         let terrain_radius = self.footprint_shape.resolve().inscribed_half_extent();
         let faction = factions.resolve_faction(&self.slug, &self.faction)?;
+        let supply_provided = resolve_supply(&self.slug, "supply_provided", self.supply_provided)?;
         let convert = |weapon: Option<WeaponSpecDef>| {
             weapon
                 .map(|w| {
@@ -3287,8 +3337,8 @@ impl StructureArchetypeDef {
             acquire_tie_break: AcquireTieBreak::Closest,
             mineral_cost: self.mineral_cost,
             gas_cost: self.gas_cost,
-            supply_cost: 0,
-            supply_provided: self.supply_provided,
+            supply_cost: Supply::ZERO,
+            supply_provided,
             build_time_ticks: self.build_time_ticks,
             ground_weapon,
             air_weapon,

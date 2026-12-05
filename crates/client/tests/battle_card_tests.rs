@@ -1883,7 +1883,9 @@ fn morph_source(harness: &Harness) -> (EntityId, UnitTypeId, u32) {
         .catalog
         .get_by_slug(&arch.capabilities.morphs[0].into)
         .expect("the morph's target");
-    let increment = sim_core::UnitCatalog::morph_increment(arch, target).unwrap();
+    let increment =
+        sim_core::UnitCatalog::morph_increment(arch, target, arch.capabilities.morphs[0].count)
+            .unwrap();
     (source.id, target.unit_type_id, increment.minerals)
 }
 

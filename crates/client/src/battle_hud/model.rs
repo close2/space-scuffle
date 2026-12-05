@@ -515,3 +515,34 @@ pub fn refresh_hud_focus(
         model.focus = None;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::HudModel;
+    use sim_types::Supply;
+
+    /// Plan `2026-12-05-half-unit-supply` D-9: the resource line shows half supply exactly, and
+    /// is rewritten only when one of its numbers changes.
+    #[test]
+    fn the_resource_line_shows_halves_and_is_rewritten_only_on_change() {
+        let mut model = HudModel::default();
+        model.view.status.minerals = 50;
+        model.view.status.supply_used = Supply::from_halves(25);
+        model.view.status.supply_max = Supply::whole(200);
+        model.rewrite_lines();
+        assert_eq!(
+            model.resource_line,
+            "Minerals 50    Gas 0    Supply 12.5 / 200"
+        );
+        model.resource_line.clear();
+        model.resource_line.push_str("unchanged");
+        model.rewrite_lines();
+        assert_eq!(model.resource_line, "unchanged", "no number changed");
+        model.view.status.supply_used = Supply::whole(13);
+        model.rewrite_lines();
+        assert_eq!(
+            model.resource_line,
+            "Minerals 50    Gas 0    Supply 13 / 200"
+        );
+    }
+}

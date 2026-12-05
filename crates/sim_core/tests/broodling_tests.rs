@@ -12,6 +12,7 @@
 //! ticks after its build, a missile of two strikes of 20 every 45 ticks, and a Broodling of 5
 //! Normal s (89 ticks) plus 0 to 5 at random per escort.
 
+use sim_types::Supply;
 use std::error::Error;
 
 use sim_core::catalog::UnitArchetype;
@@ -191,7 +192,7 @@ fn nest_with(
     mite_arch.weapon = Some(claws.clone());
     mite_arch.ground_weapon = Some(claws);
     mite_arch.air_weapon = None;
-    mite_arch.supply_cost = 0;
+    mite_arch.supply_cost = Supply::ZERO;
     mite_arch.max_hp = SimScalar::from_i32(20);
     let dummy_arch = world.catalog.get_mut(dummy)?;
     dummy_arch.weapon = None;

@@ -11,6 +11,7 @@ use sim_core::production::{
 };
 use sim_core::{SimWorld, SimulationDiagnostic, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_types::Supply;
 use sim_types::{
     EntityId, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick, TickBundle,
     UnitOrder, UnitTypeId,
@@ -32,14 +33,14 @@ impl Fixture {
         let catalog = sim_core::catalog::RuntimeCatalogs::load_from_directory(directory)?.units;
         let (producer_type, product) = catalog
             .archetypes()
-            .filter(|a| a.supply_provided > 0)
+            .filter(|a| !a.supply_provided.is_zero())
             .find_map(|a| {
                 a.trains_units.iter().find_map(|slug| {
                     catalog
                         .get_by_slug(slug)
                         .filter(|p| {
                             !matches!(p.shape, ShapeKind::BuildingDome { .. })
-                                && p.supply_cost > 0
+                                && !p.supply_cost.is_zero()
                                 && p.build_time_ticks > 1
                         })
                         .map(|p| (a.unit_type_id, p.unit_type_id))
@@ -56,13 +57,13 @@ impl Fixture {
         })
     }
 
-    /// The product's price, supply and production time, from the catalog.
+    /// The product's price, supply (in half units) and production time, from the catalog.
     fn product_costs(&self) -> Result<(u32, u32, u32, u32), Box<dyn std::error::Error>> {
         let arch = self.world.catalog.get(self.product)?;
         Ok((
             arch.mineral_cost,
             arch.gas_cost,
-            arch.supply_cost,
+            arch.supply_cost.halves(),
             arch.build_time_ticks,
         ))
     }
@@ -90,8 +91,11 @@ impl Fixture {
             .collect()
     }
 
+    /// Supply used, in half units.
     fn supply_used(&self) -> u32 {
-        self.world.player_resources[PlayerSlot::ALL[0]].supply_used
+        self.world.player_resources[PlayerSlot::ALL[0]]
+            .supply_used
+            .halves()
     }
 
     /// One tick, then the ledger and the queue invariants (P-1).
@@ -148,8 +152,11 @@ fn the_first_job_is_in_production_and_the_rest_wait_their_turn() -> TestResult {
 
 /// What a test reads beside the queue: the cap, the blocks, and a second producer.
 impl Fixture {
+    /// Supply capacity, in half units.
     fn supply_max(&self) -> u32 {
-        self.world.player_resources[PlayerSlot::ALL[0]].supply_max
+        self.world.player_resources[PlayerSlot::ALL[0]]
+            .supply_max
+            .halves()
     }
 
     fn room(&self) -> u32 {
@@ -252,7 +259,11 @@ fn queued_jobs_hold_no_supply() -> TestResult {
         f.admit()?;
     }
     assert_eq!(f.supply_used(), before + supply);
-    let held: Vec<u32> = f.queue().iter().map(|job| job.reserved_supply).collect();
+    let held: Vec<u32> = f
+        .queue()
+        .iter()
+        .map(|job| job.reserved_supply.halves())
+        .collect();
     assert_eq!(held, [supply, 0, 0]);
     f.tick()?;
     assert_eq!(f.supply_used(), before + supply);
@@ -278,10 +289,10 @@ fn the_next_job_takes_its_supply_when_it_starts() -> TestResult {
         before + supply,
         "the unit holds what the job held"
     );
-    assert_eq!(f.queue()[0].reserved_supply, 0);
+    assert_eq!(f.queue()[0].reserved_supply, Supply::ZERO);
     f.tick()?;
     assert!(f.queue()[0].in_production);
-    assert_eq!(f.queue()[0].reserved_supply, supply);
+    assert_eq!(f.queue()[0].reserved_supply.halves(), supply);
     assert_eq!(f.supply_used(), before + 2 * supply);
     Ok(())
 }
@@ -309,7 +320,10 @@ fn a_front_job_waits_for_supply_and_starts_when_it_fits() -> TestResult {
         let queue = f.queue();
         assert!(!queue[0].in_production);
         assert_eq!(queue[0].remaining_ticks, queue[0].total_ticks);
-        assert_eq!((queue[0].reserved_supply, queue[1].reserved_supply), (0, 0));
+        assert_eq!(
+            (queue[0].reserved_supply, queue[1].reserved_supply),
+            (Supply::ZERO, Supply::ZERO)
+        );
         assert_eq!(f.supply_used(), used);
         assert_eq!(
             f.blocks(),
@@ -324,7 +338,7 @@ fn a_front_job_waits_for_supply_and_starts_when_it_fits() -> TestResult {
     let queue = f.queue();
     assert!(queue[0].in_production);
     assert_eq!(queue[0].remaining_ticks, queue[0].total_ticks - 1);
-    assert_eq!(queue[0].reserved_supply, supply);
+    assert_eq!(queue[0].reserved_supply.halves(), supply);
     assert!(!queue[1].in_production);
     assert_eq!(queue[1].remaining_ticks, queue[1].total_ticks);
     assert_eq!(f.supply_used(), used + supply);
@@ -363,7 +377,7 @@ fn admission_to_an_idle_producer_needs_supply_and_behind_a_job_does_not() -> Tes
     assert_eq!(after.minerals, bank.minerals - minerals);
     assert_eq!(after.gas, bank.gas - gas);
     assert_eq!(after.supply_used, bank.supply_used);
-    assert_eq!(f.queue()[1].reserved_supply, 0);
+    assert_eq!(f.queue()[1].reserved_supply, Supply::ZERO);
     Ok(())
 }
 
@@ -550,8 +564,9 @@ fn corrupt_queue_states_are_invariant_failures() -> TestResult {
             job.in_production = true;
         } else {
             // Keep the ledger balanced, so only the queue's own invariant can fail.
-            job.reserved_supply = 1;
-            f.world.player_resources[PlayerSlot::ALL[0]].supply_used += 1;
+            job.reserved_supply = Supply::whole(1);
+            let bank = &mut f.world.player_resources[PlayerSlot::ALL[0]];
+            bank.supply_used = bank.supply_used.checked_add(Supply::ONE).ok_or("supply")?;
         }
         f.world.step(&TickBundle {
             tick: Tick(f.world.current_tick + 1),

@@ -95,7 +95,7 @@ impl SimWorld {
             .ok_or(missing.clone())?;
         let (owner, position, heading) = (home.owner, home.position, home.heading);
         let mut prepared = self
-            .prepare_spawn(spec.member, owner, position, 0)
+            .prepare_spawn(spec.member, owner, position, sim_types::Supply::ZERO)
             .map_err(|source| HangarInvariant::Launch {
                 hangar,
                 source: Box::new(source),

@@ -819,13 +819,29 @@ fn a_battle_beyond_its_bound_draws_every_unit_and_says_so_once(
         client::runtime_battle::DEFAULT_BATTLE_SCENARIO.as_ref(),
     )?;
     let mut simulation = definition.instantiate()?;
-    // Every trained unit and every host costs the whole cap: A = 1, T = the most members one
-    // host keeps.
+    // Every product a player can make (trained, a unit morph's target, a warp-in) and every host
+    // costs the whole cap: A = 1, T = the most members one host keeps (plan
+    // `2026-12-05-half-unit-supply` D-8 counts all three kinds of product).
     let cap = sim_core::production::STANDARD_SUPPLY_CAP;
     let trained: Vec<_> = simulation
         .catalog
         .archetypes()
-        .flat_map(|a| a.trains_units.iter().cloned())
+        .flat_map(|a| {
+            let morphed = a
+                .capabilities
+                .morphs
+                .iter()
+                .filter(|spec| !spec.queue)
+                .map(|spec| spec.into.clone());
+            let warped = a
+                .capabilities
+                .warp_train
+                .iter()
+                .flat_map(|warp| warp.products.iter())
+                .filter_map(|product| simulation.catalog.get(product.unit).ok())
+                .map(|product| product.slug.clone());
+            a.trains_units.iter().cloned().chain(morphed).chain(warped)
+        })
         .collect();
     let hosts: Vec<_> = simulation
         .catalog
@@ -903,7 +919,7 @@ fn a_battle_beyond_its_bound_draws_every_unit_and_says_so_once(
         .resource::<RenderEntityMap>()
         .bound()
         .ok_or("the session is bound")?;
-    assert_eq!(bound.army, 1, "the cheapest trained unit costs the cap");
+    assert_eq!(bound.army, 1, "the cheapest product costs the cap");
     let held = |app: &App| {
         let map = app.world().resource::<RenderEntityMap>();
         map.len() + map.parked().len()
