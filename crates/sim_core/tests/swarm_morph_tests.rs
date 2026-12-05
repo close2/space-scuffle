@@ -369,7 +369,7 @@ fn check_reference(catalog: &UnitCatalog, reference: &Reference) -> TestResult {
     };
     assert_eq!(spec.via, cocoon, "{name}: the cocoon (S3)");
     assert!(target.morph_only, "{name} is reached only by morph");
-    let increment = UnitCatalog::morph_increment(source, target)
+    let increment = UnitCatalog::morph_increment(source, target, spec.count)
         .ok_or_else(|| format!("an increment into {name}"))?;
     let [minerals, gas, supply] = reference.increment;
     assert_eq!(

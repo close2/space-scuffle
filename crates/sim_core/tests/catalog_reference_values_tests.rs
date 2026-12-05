@@ -807,8 +807,9 @@ fn the_structure_attribute_marks_exactly_the_structures() -> TestResult {
 
 /// Costs the audit corrected: `(analogue, [minerals, gas], source)` (`CUnit` `CostResource`). The other
 /// unit and structure costs match the game's build cost (evidence §10.1: a Zerg structure's data cost
-/// includes the Drone; morphs and the Zergling pair are B-86).
-const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 4] = [
+/// includes the Drone; morphs are B-86). The Zergling is one of the pair its egg hatches (plan
+/// `2026-12-05-half-unit-supply` WP2), so its row carries one Zergling's 25.
+const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 5] = [
     (
         "Armory",
         [150, 50],
@@ -825,6 +826,7 @@ const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 4] = [
         [275, 200],
         "voidmulti UnitData:1940; liberty UnitData:8063",
     ),
+    ("Zergling", [25, 0], "liberty UnitData:7600"),
 ];
 
 /// Research cost of every upgrade: `(upgrade slug, [minerals, gas], source)`, the research ability's

@@ -3202,9 +3202,12 @@
             attack_target_priority: 20,
             primary_weapon: Either,
             acquire_tie_break: Closest,
-            mineral_cost: 50,
+            // One Zergling (plan 2026-12-05-half-unit-supply WP2, Q0178 (b)): CostResource
+            // Minerals 25 and Food -0.5 (liberty UnitData:7600, :7558); the larva's egg makes two
+            // (LarvaTrain Train2), so one order costs 50 minerals and 1 supply.
+            mineral_cost: 25,
             gas_cost: 0,
-            supply_cost: 1,
+            supply_cost: 0.5,
             supply_provided: 0,
             build_time_ticks: 429,
             armor_class: Some("swarm_ground_carapace"),
@@ -5060,7 +5063,7 @@
                         cancel_kills: true,
                         hatch_range: Some(4.0),
                     ),
-                    // LarvaTrain Train2 Zergling, HaveSpawningPool (liberty AbilData:2485-2489; one per egg, Q0178 (a)): Time 24 Normal s = 428.571428571 ticks.
+                    // LarvaTrain Train2 Zergling, HaveSpawningPool (liberty AbilData:2485-2489): its unit list names the Zergling twice, so one egg hatches two (count 2, Q0178 (b), plan 2026-12-05-half-unit-supply D-5); Time 24 Normal s = 428.571428571 ticks.
                     (
                         into: "razor_mantis",
                         via: Some("grove_larva_egg"),
@@ -5069,6 +5072,7 @@
                         requires_structures: ["spawning_hollow_dome"],
                         cancel_kills: true,
                         hatch_range: Some(4.0),
+                        count: 2,
                     ),
                     // LarvaTrain Train10 Roach, HaveBanelingNest2 = Roach Warren (liberty AbilData:2510-2513): Time 27 Normal s = 482.142857143 ticks.
                     (

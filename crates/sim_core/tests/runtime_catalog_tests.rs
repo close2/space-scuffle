@@ -4858,7 +4858,7 @@ fn an_authored_morph_loads_and_runs_without_recompiling() -> TestResult {
                 .filter(plain)
                 .find(|target| {
                     target.unit_type_id != source.unit_type_id
-                        && UnitCatalog::morph_increment(source, target).is_some()
+                        && UnitCatalog::morph_increment(source, target, 1).is_some()
                 })
                 .map(|target| (source.clone(), target.clone()))
         })
@@ -5041,6 +5041,76 @@ fn supply_is_read_in_half_units_at_run_time() -> TestResult {
             other => return Err(format!("{value}: unexpected {other:?}").into()),
         }
     }
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan `2026-12-05-half-unit-supply` D-5, D-10: the units one egg hatches are data. A copied
+/// `units.ron` whose larva morph makes three instead of two hatches three, each of half a
+/// supply, with no recompilation.
+#[test]
+fn an_edited_morph_count_hatches_that_many() -> TestResult {
+    let bundle = Bundle::new("morph-count")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let pair = "hatch_range: Some(4.0),\n                        count: 2,";
+    assert_eq!(units.matches(pair).count(), 1, "one authored pair");
+    std::fs::write(
+        bundle.directory.join(FILES[0]),
+        units.replace(pair, &pair.replace("count: 2", "count: 3")),
+    )?;
+    let catalogs = bundle.load()?;
+    let by_analogue = |name: &str| {
+        catalogs
+            .units
+            .archetypes()
+            .find(|a| {
+                a.sc2_analogue()
+                    .and_then(|a| a.split(" (").next())
+                    .is_some_and(|a| a == name)
+            })
+            .map(|a| a.unit_type_id)
+            .ok_or_else(|| format!("the {name} analogue"))
+    };
+    let (hatchery, pool, overlord, zergling) = (
+        by_analogue("Hatchery")?,
+        by_analogue("Spawning Pool")?,
+        by_analogue("Overlord")?,
+        by_analogue("Zergling")?,
+    );
+    let mut world = SimWorld::with_catalogs(
+        GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?,
+        7,
+        catalogs.units,
+        catalogs.upgrades,
+    )?;
+    let spawner = world.spawn_structure(hatchery, PlayerId(0), 28, 38)?;
+    world.spawn_structure(pool, PlayerId(0), 10, 10)?;
+    world.spawn_unit(overlord, PlayerId(0), SimVec2::from_i32(8, 56))?;
+    world.spawn_larva(spawner)?.ok_or("a larva")?;
+    world.try_queue_production(PlayerId(0), &[spawner], zergling)?;
+    let slot = sim_types::PlayerSlot::ALL[0];
+    assert_eq!(
+        world.player_resources[slot].supply_used,
+        Supply::from_halves(3)
+    );
+    for tick in 1..=440 {
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+    }
+    let made = world
+        .entities
+        .values()
+        .filter(|e| e.unit_type_id == zergling)
+        .count();
+    assert_eq!(made, 3, "count 3 hatches three");
+    assert_eq!(
+        world.player_resources[slot].supply_used,
+        Supply::from_halves(3)
+    );
+    world.validate_supply_ledger()?;
     bundle.finish()?;
     Ok(())
 }

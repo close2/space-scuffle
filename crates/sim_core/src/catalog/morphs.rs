@@ -74,17 +74,30 @@ impl UnitCatalog {
         })
     }
 
-    /// The increment a morph from `source` to `target` costs (plan D-2): each of minerals, gas
-    /// and supply cost of `target` less that of `source`; `None` when any would be negative.
+    /// The increment a morph from `source` into `count` units of `target` costs (plan D-2; plan
+    /// `2026-12-05-half-unit-supply` D-5): each of minerals, gas and supply cost of `count`
+    /// targets less that of `source`. `None` when any would be negative or `count` targets'
+    /// cost does not fit. Pass the spec's [`MorphSpec::count`].
     #[must_use]
     pub fn morph_increment(
         source: &UnitArchetype,
         target: &UnitArchetype,
+        count: u8,
     ) -> Option<MorphIncrement> {
+        let count = u32::from(count);
         Some(MorphIncrement {
-            minerals: target.mineral_cost.checked_sub(source.mineral_cost)?,
-            gas: target.gas_cost.checked_sub(source.gas_cost)?,
-            supply: target.supply_cost.checked_sub(source.supply_cost)?,
+            minerals: target
+                .mineral_cost
+                .checked_mul(count)?
+                .checked_sub(source.mineral_cost)?,
+            gas: target
+                .gas_cost
+                .checked_mul(count)?
+                .checked_sub(source.gas_cost)?,
+            supply: target
+                .supply_cost
+                .checked_mul(count)?
+                .checked_sub(source.supply_cost)?,
         })
     }
 
@@ -149,6 +162,33 @@ impl UnitCatalog {
         self.validate_morph_cycles()
     }
 
+    /// Checks a morph's `count` (plan `2026-12-05-half-unit-supply` D-5): at least one, above
+    /// one only on a hatching morph, and `count` targets' costs representable.
+    fn validate_morph_count(slug: &str, target: &UnitArchetype, spec: &MorphSpec) -> SimResult<()> {
+        if spec.count == 0 {
+            return Err(invalid(slug, "count", "must be at least 1"));
+        }
+        if spec.count > 1 && spec.hatch_range.is_none() {
+            return Err(invalid(
+                slug,
+                "count",
+                "more than one unit only from a hatching morph (one with hatch_range)",
+            ));
+        }
+        let count = u32::from(spec.count);
+        let fits = target.mineral_cost.checked_mul(count).is_some()
+            && target.gas_cost.checked_mul(count).is_some()
+            && target.supply_cost.checked_mul(count).is_some();
+        if !fits {
+            return Err(invalid(
+                slug,
+                "count",
+                "count times the target's costs must be representable",
+            ));
+        }
+        Ok(())
+    }
+
     /// Checks one morph of `source` and returns its target.
     fn validate_morph(&self, source: &UnitArchetype, spec: &MorphSpec) -> SimResult<UnitTypeId> {
         let slug = source.slug.as_str();
@@ -178,7 +218,8 @@ impl UnitCatalog {
                 "must be true exactly for a structure's morph",
             ));
         }
-        if Self::morph_increment(source, target).is_none() {
+        Self::validate_morph_count(slug, target, spec)?;
+        if Self::morph_increment(source, target, spec.count).is_none() {
             return Err(invalid(
                 slug,
                 "into",
@@ -503,6 +544,7 @@ mod tests {
             requires_upgrades: Vec::new(),
             autocast: false,
             hatch_range: None,
+            count: 1,
         })
     }
 
@@ -550,7 +592,7 @@ mod tests {
         target.gas_cost = 100;
         target.supply_cost = Supply::whole(3);
         assert_eq!(
-            UnitCatalog::morph_increment(&source, &target),
+            UnitCatalog::morph_increment(&source, &target, 1),
             Some(MorphIncrement {
                 minerals: 25,
                 gas: 75,
@@ -562,8 +604,77 @@ mod tests {
             cheaper.mineral_cost = minerals;
             cheaper.gas_cost = gas;
             cheaper.supply_cost = Supply::whole(supply);
-            assert_eq!(UnitCatalog::morph_increment(&source, &cheaper), None);
+            assert_eq!(UnitCatalog::morph_increment(&source, &cheaper, 1), None);
         }
+        Ok(())
+    }
+
+    /// Plan `2026-12-05-half-unit-supply` D-5: the increment of a morph into `count` units is
+    /// `count` times the target's totals less the source's; an overflowing product is `None`.
+    #[test]
+    fn the_increment_of_a_pair_is_twice_the_target_less_the_source() -> TestResult {
+        let catalog = shipped()?;
+        let mut source = catalog.archetypes().next().ok_or("a row")?.clone();
+        source.mineral_cost = 0;
+        source.gas_cost = 0;
+        source.supply_cost = Supply::ZERO;
+        let mut target = source.clone();
+        target.mineral_cost = 25;
+        target.gas_cost = 0;
+        target.supply_cost = Supply::HALF;
+        assert_eq!(
+            UnitCatalog::morph_increment(&source, &target, 2),
+            Some(MorphIncrement {
+                minerals: 50,
+                gas: 0,
+                supply: Supply::ONE
+            })
+        );
+        source.mineral_cost = 60;
+        assert_eq!(UnitCatalog::morph_increment(&source, &target, 2), None);
+        target.mineral_cost = u32::MAX;
+        source.mineral_cost = 0;
+        assert_eq!(UnitCatalog::morph_increment(&source, &target, 2), None);
+        Ok(())
+    }
+
+    /// Plan `2026-12-05-half-unit-supply` D-5: `count` is at least one, above one only on a
+    /// hatching morph, and `count` targets' costs must fit.
+    #[test]
+    fn a_morph_count_is_checked() -> TestResult {
+        let base = without_morphs()?;
+        let cast = cast(&base)?;
+        let [source, target, cocoon] = cast.units;
+        let hatching = |catalog: &UnitCatalog, count: u8| -> SimResult<MorphSpec> {
+            Ok(MorphSpec {
+                via: Some(catalog.get(cocoon)?.slug.clone()),
+                hatch_range: Some(SimScalar::from_i32(4)),
+                count,
+                ..spec_into(catalog, target)?
+            })
+        };
+        let mut catalog = base.clone();
+        author(&mut catalog, source, hatching(&base, 2)?)?;
+        // The pair's costs: the source's totals are at most one target's, so two cover them.
+        catalog.validate_morphs()?;
+        author(&mut catalog, source, hatching(&base, 0)?)?;
+        assert_eq!(refused(&catalog), "morphs.count");
+        author(
+            &mut catalog,
+            source,
+            MorphSpec {
+                count: 2,
+                ..spec_into(&base, target)?
+            },
+        )?;
+        assert_eq!(refused(&catalog), "morphs.count", "no pair without a hatch");
+        author(&mut catalog, source, hatching(&base, 2)?)?;
+        catalog.get_mut(target)?.mineral_cost = u32::MAX;
+        assert_eq!(
+            refused(&catalog),
+            "morphs.count",
+            "two targets' cost overflows"
+        );
         Ok(())
     }
 

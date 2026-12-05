@@ -262,7 +262,7 @@ fn the_command_hall_morphs_follow_starcraft() -> TestResult {
             reference.target,
             reference.source
         );
-        let increment = UnitCatalog::morph_increment(hall, target)
+        let increment = UnitCatalog::morph_increment(hall, target, 1)
             .ok_or_else(|| format!("an increment into {}", target.slug))?;
         assert_eq!(
             [increment.minerals, increment.gas],
