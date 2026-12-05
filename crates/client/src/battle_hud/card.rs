@@ -2662,9 +2662,14 @@ mod tests {
                 .count()
         };
 
+        // The Queen analogue's one point cast; its other casts (the inject on a unit, plan
+        // `2026-12-02-morphs-larva-warpin-power` WP7) target units.
         let card = card_for(&world, &[queen]);
-        let [(CardAction::Mode(CommandMode::CastAtPoint(_)), None)] = casts(&card).as_slice()
-        else {
+        let point_casts: Vec<_> = casts(&card)
+            .into_iter()
+            .filter(|(action, _)| matches!(action, CardAction::Mode(CommandMode::CastAtPoint(_))))
+            .collect();
+        let [(CardAction::Mode(CommandMode::CastAtPoint(_)), None)] = point_casts.as_slice() else {
             return Err(format!("the Queen analogue's point cast: {:?}", casts(&card)).into());
         };
 
