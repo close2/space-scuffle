@@ -38,3 +38,4 @@ Recommendation: (a) for now; (b) is the faithful choice and could follow as its 
 
 ## Answer
 
+(a) Keep whole supply for now — agreed, planning (b) (half-unit supply across the ledger, 2 Zerglings at 25m / 0.5 supply each + 25/25 Baneling morph) as its own follow-up plan once larva exist (WP7), so the checksum schema bump and golden re-record happen once alongside larva.
