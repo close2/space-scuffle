@@ -189,6 +189,19 @@ pub enum UnitOrder {
     /// spec's `refund_percent` of a running morph's payment and all of a queued one's. An instant
     /// command.
     CancelMorph,
+    /// Warp `product` in at `point` from one selected gate (`StarCraft` II 5.0.14
+    /// `CAbilWarpTrain`; plan `2026-12-02-morphs-larva-warpin-power` D-13): the lowest-id
+    /// selected gate whose warp ability lists the product and whose charge is ready. The unit
+    /// appears at once at `point` (world units), which must lie in the owner's power field on the
+    /// gate's network, be seen by the owner and be free for the unit's body, and warps in there.
+    /// Paid at once, refused (never waiting) without the supply. An instant command: it never
+    /// enters an order queue, and Shift is ignored.
+    WarpIn {
+        /// The unit to warp in.
+        product: UnitTypeId,
+        /// Where the unit's centre appears, world units.
+        point: SimVec2,
+    },
 }
 
 impl UnitOrder {
@@ -690,6 +703,11 @@ pub struct ArchetypeCapabilities {
     /// every archetype that works without power.
     #[serde(default)]
     pub power_user: Option<crate::power::PowerUserSpec>,
+    /// This gate's warp ability (5.0.14 `CAbilWarpTrain`; plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-13): what it warps in, into which power network,
+    /// how fast and at what charge. `None` for every archetype that warps nothing in.
+    #[serde(default)]
+    pub warp_train: Option<crate::warp::WarpTrainSpec>,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):
@@ -953,6 +971,19 @@ mod tests {
                 into: UnitTypeId(7)
             }
         );
+        Ok(())
+    }
+
+    /// Plan `2026-12-02-morphs-larva-warpin-power` WP6: the warp-in command reads and writes as
+    /// RON in a tick bundle, its point exact.
+    #[test]
+    fn the_warp_in_command_round_trips() -> Result<(), Box<dyn std::error::Error>> {
+        let order = UnitOrder::WarpIn {
+            product: UnitTypeId(4),
+            point: SimVec2::new(SimScalar::from_num(20.5), SimScalar::from_num(17.25)),
+        };
+        let text = ron::to_string(&order)?;
+        assert_eq!(ron::from_str::<UnitOrder>(&text)?, order, "{text}");
         Ok(())
     }
 

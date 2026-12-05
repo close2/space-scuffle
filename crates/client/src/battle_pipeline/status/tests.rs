@@ -208,11 +208,33 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
             MorphAdmissionError::Gas { .. } => 51,
             MorphAdmissionError::Supply { .. } => 52,
             MorphAdmissionError::NothingToCancel => 53,
+            MorphAdmissionError::MissingUpgrade(_) => 54,
+            MorphAdmissionError::Unpowered(_) => 55,
+            MorphAdmissionError::Recharging(_) => 56,
+        },
+        GameCommandError::WarpingRecipient(_) => 57,
+        GameCommandError::WarpIn(rejection) => match rejection {
+            WarpInAdmissionError::UnknownProduct(_) => 58,
+            WarpInAdmissionError::NoEligibleGate => 59,
+            WarpInAdmissionError::Unpowered(_) => 60,
+            WarpInAdmissionError::Morphing(_) => 61,
+            WarpInAdmissionError::Recharging(_) => 62,
+            WarpInAdmissionError::MissingPrerequisite(_) => 63,
+            WarpInAdmissionError::NoPower => 64,
+            WarpInAdmissionError::NotVisible => 65,
+            WarpInAdmissionError::Occupied => 66,
+            WarpInAdmissionError::Minerals { .. } => 67,
+            WarpInAdmissionError::Gas { .. } => 68,
+            WarpInAdmissionError::Supply { .. } => 69,
         },
     }
 }
 
-fn game_errors() -> [GameCommandError; 54] {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
+)]
+fn game_errors() -> [GameCommandError; 70] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -288,6 +310,34 @@ fn game_errors() -> [GameCommandError; 54] {
             capacity: 11,
         }),
         GameCommandError::Morph(MorphAdmissionError::NothingToCancel),
+        GameCommandError::Morph(MorphAdmissionError::MissingUpgrade(60_000)),
+        GameCommandError::Morph(MorphAdmissionError::Unpowered(ID)),
+        GameCommandError::Morph(MorphAdmissionError::Recharging(ID)),
+        GameCommandError::WarpingRecipient(ID),
+        GameCommandError::WarpIn(WarpInAdmissionError::UnknownProduct(UnitTypeId(60_000))),
+        GameCommandError::WarpIn(WarpInAdmissionError::NoEligibleGate),
+        GameCommandError::WarpIn(WarpInAdmissionError::Unpowered(ID)),
+        GameCommandError::WarpIn(WarpInAdmissionError::Morphing(ID)),
+        GameCommandError::WarpIn(WarpInAdmissionError::Recharging(ID)),
+        GameCommandError::WarpIn(WarpInAdmissionError::MissingPrerequisite(UnitTypeId(
+            60_000,
+        ))),
+        GameCommandError::WarpIn(WarpInAdmissionError::NoPower),
+        GameCommandError::WarpIn(WarpInAdmissionError::NotVisible),
+        GameCommandError::WarpIn(WarpInAdmissionError::Occupied),
+        GameCommandError::WarpIn(WarpInAdmissionError::Minerals {
+            required: 100,
+            available: 50,
+        }),
+        GameCommandError::WarpIn(WarpInAdmissionError::Gas {
+            required: 100,
+            available: 50,
+        }),
+        GameCommandError::WarpIn(WarpInAdmissionError::Supply {
+            used: 10,
+            required: 2,
+            capacity: 11,
+        }),
     ]
 }
 

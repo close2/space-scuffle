@@ -867,6 +867,23 @@ pub struct Entity {
     /// While it is set the unit does not attack, acquire, cast, dash or board, and only a
     /// `CancelMorph` (and, for a mobile morph, a move or a stop) reaches it. Hashed.
     pub(crate) morph: Option<crate::production::MorphProgress>,
+    /// The warp-in in progress (plan `2026-12-02-morphs-larva-warpin-power` D-13): the gate that
+    /// warped the unit in, the progress gained and needed, and what was paid. Set only by warp-in
+    /// admission, on a unit spawned not completed, immobile and unpushable; cleared when the warp
+    /// completes or when the unit dies of a lost field. While it is set the unit is damageable but
+    /// neither acts nor takes an order. `None` for every other entity. Hashed.
+    pub(crate) warp: Option<crate::production::WarpProgress>,
+    /// The gate's warp charge (plan D-13; 5.0.14 `WarpGateTrain` `Charge`): the exact ticks until
+    /// it may warp again, ready at zero. Ready at spawn and after every archetype switch (plan
+    /// Amendment 1, D-13: a new Warp Gate holds a ready charge); read only on archetypes with a
+    /// warp ability. Hashed.
+    pub(crate) warp_charge: crate::production::WarpCharge,
+    /// Whether the entity's automatic morphs are switched off (plan D-11; 5.0.14
+    /// `MorphBackToGateway`'s finish applies `UpgradeToWarpGateAutoCastDisabler`, which turns the
+    /// Gateway's `UpgradeToWarpGate` autocast off). Set when a declared reverse morph finishes and
+    /// kept across archetype switches; never cleared (the autocast toggle is out of scope). False
+    /// at spawn. Hashed.
+    pub(crate) auto_morph_disabled: bool,
 }
 
 /// The cooldowns, ticks, of `archetype`'s first 4 ability slots that become available in `mode`
@@ -1043,6 +1060,9 @@ impl Entity {
             timed_life: None,
             generating_creep: false,
             morph: None,
+            warp: None,
+            warp_charge: crate::production::WarpCharge::READY,
+            auto_morph_disabled: false,
         }
     }
 
@@ -1892,7 +1912,9 @@ impl Entity {
     /// pending strikes and lines); the stance (mode, siege weapon, cloak, channel, pending
     /// ability, ability cooldowns and spent charges, cast lock); mobility and push immunity; the barrier and the
     /// attack dash; the hangar and the strike magazine (stocked anew); the hull turn budget; the
-    /// animation; and the creep generation switch, which stays on only if `to` has the switch.
+    /// animation; the creep generation switch, which stays on only if `to` has the switch; and
+    /// the warp charge, made ready (plan `2026-12-02-morphs-larva-warpin-power` Amendment 1,
+    /// D-13). The automatic-morph switch is kept (D-11).
     pub(crate) fn rebind_archetype(
         &mut self,
         from: &UnitArchetype,
@@ -1938,6 +1960,8 @@ impl Entity {
         self.hull_turn_budget = to.turn_rate.raw();
         self.current_anim = AnimState::Idle;
         self.generating_creep &= to.capabilities.creep_generation.is_some();
+        // A gate holds a ready charge when its morph finishes (plan Amendment 1, D-13).
+        self.warp_charge = crate::production::WarpCharge::READY;
     }
 
     /// The unit morph in progress (plan `2026-12-02-morphs-larva-warpin-power` D-5); `None` when
@@ -1952,6 +1976,32 @@ impl Entity {
     #[must_use]
     pub const fn is_morphing(&self) -> bool {
         self.morph.is_some()
+    }
+
+    /// The warp-in in progress (plan `2026-12-02-morphs-larva-warpin-power` D-13); `None` when
+    /// the unit is not warping in.
+    #[must_use]
+    pub const fn warp(&self) -> Option<&crate::production::WarpProgress> {
+        self.warp.as_ref()
+    }
+
+    /// Whether this unit is warping in: it is then damageable but neither acts nor takes an
+    /// order (plan D-13).
+    #[must_use]
+    pub const fn is_warping(&self) -> bool {
+        self.warp.is_some()
+    }
+
+    /// The gate's warp charge (plan D-13); ready on every entity that has not warped.
+    #[must_use]
+    pub const fn warp_charge(&self) -> crate::production::WarpCharge {
+        self.warp_charge
+    }
+
+    /// Whether a finished reverse morph switched this entity's automatic morphs off (plan D-11).
+    #[must_use]
+    pub const fn auto_morph_disabled(&self) -> bool {
+        self.auto_morph_disabled
     }
 
     /// Whether this entity is alive (`hp > 0`).
@@ -2137,7 +2187,8 @@ mod order_walks_tests {
             | UnitOrder::SetHangarAutoBuild { .. }
             | UnitOrder::SetCreepGeneration { .. }
             | UnitOrder::Morph { .. }
-            | UnitOrder::CancelMorph => false,
+            | UnitOrder::CancelMorph
+            | UnitOrder::WarpIn { .. } => false,
         }
     }
 
@@ -2349,6 +2400,10 @@ mod weapon_target_tests {
                 into: UnitTypeId(3),
             },
             UnitOrder::CancelMorph,
+            UnitOrder::WarpIn {
+                product: UnitTypeId(3),
+                point,
+            },
         ];
         for order in &orders {
             match order {
@@ -2378,7 +2433,8 @@ mod weapon_target_tests {
                 | UnitOrder::LoadUnit { .. }
                 | UnitOrder::SetCreepGeneration { .. }
                 | UnitOrder::Morph { .. }
-                | UnitOrder::CancelMorph => {}
+                | UnitOrder::CancelMorph
+                | UnitOrder::WarpIn { .. } => {}
             }
         }
         orders
@@ -2938,6 +2994,23 @@ mod rebind_tests {
                 .map(StrikeMagazineState::stocked)
         );
         assert_eq!(entity.hangar.is_some(), to.capabilities.hangar.is_some());
+        Ok(())
+    }
+
+    /// Plan WP6: a rebind readies the warp charge (Amendment 1, D-13: a new Warp Gate holds a
+    /// ready charge) and keeps the automatic-morph switch (D-11).
+    #[test]
+    fn rebind_readies_the_warp_charge_and_keeps_the_autocast_switch() -> TestResult {
+        let catalogs = shipped_catalogs();
+        let (from, to) = pair(&catalogs.units)?;
+        let mut entity = Entity::from_archetype(EntityId(7), PlayerId(1), SimVec2::ZERO, &from);
+        entity.warp_charge = crate::production::WarpCharge {
+            remaining: SimScalar::from_i32(77),
+        };
+        entity.auto_morph_disabled = true;
+        entity.rebind_archetype(&from, &to, to.max_hp);
+        assert_eq!(entity.warp_charge, crate::production::WarpCharge::READY);
+        assert!(entity.auto_morph_disabled);
         Ok(())
     }
 

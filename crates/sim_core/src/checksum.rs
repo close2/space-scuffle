@@ -224,7 +224,12 @@ use std::collections::BTreeMap;
 /// increment), after `ability_uses`; the `ProductionItem` tag 2, `Morph`, and its target; and the
 /// `UnitOrder` tags 25, `Morph`, with its target, and 26, `CancelMorph` (plan
 /// `2026-12-02-morphs-larva-warpin-power` WP1).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 76;
+/// Schema 77 adds each entity's warp-in, `Entity::warp` (an option tag, then the gate, its
+/// type, the exact progress and total, and the minerals and gas paid), its warp charge,
+/// `Entity::warp_charge` (the exact remaining ticks), and its automatic-morph switch,
+/// `Entity::auto_morph_disabled` (a `bool`), after `morph`; and the `UnitOrder` tag 27, `WarpIn`,
+/// with its product and point (plan `2026-12-02-morphs-larva-warpin-power` WP6).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 77;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

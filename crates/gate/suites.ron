@@ -421,6 +421,7 @@ SuiteCatalog(
                 "sim_core/morph_tests",
                 "sim_core/command_hall_morph_tests",
                 "sim_core/swarm_morph_tests",
+                "sim_core/warp_in_tests",
                 "sim_core/runtime_catalog_tests",
                 "client/lib",
             ],
@@ -437,7 +438,26 @@ SuiteCatalog(
             ],
             targets: [
                 "sim_core/power_tests",
+                "sim_core/warp_in_tests",
                 "sim_core/runtime_catalog_tests",
+                "client/lib",
+            ],
+        ),
+        (
+            // Warp-in (plan 2026-12-02-morphs-larva-warpin-power WP6, D-11, D-13): the warp spec, its
+            // catalog resolution and checks, warp-in admission, the warp countdown and the gates'
+            // automatic morph. `warp_in_tests` proves the shipped Gateway and Warp Gate rows'
+            // behaviour; the client's feed has a sentence for every warp-in refusal.
+            name: "warp-in",
+            paths: [
+                "crates/sim_types/src/warp.rs",
+                "crates/sim_core/src/catalog/warp.rs",
+                "crates/sim_core/src/production/warp.rs",
+            ],
+            targets: [
+                "sim_core/warp_in_tests",
+                "sim_core/power_tests",
+                "sim_core/morph_tests",
                 "client/lib",
             ],
         ),
