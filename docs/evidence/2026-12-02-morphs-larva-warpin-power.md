@@ -24,8 +24,8 @@ the verdicts drawn from them are in the plan's Amendment 1 (A1.2).
 | B-301 (Stalker, Sentry, Adept analogues need the Cybernetics Core analogue) | follow-up of WP6, with WP9 | `warp_in_tests.rs` `gateway_units_need_the_cybernetics_core_at_the_gateway_and_the_warp_gate` |
 
 Still open and recorded as their own rows: B-281 (conjoined larva selection), B-282 (the larva mover is not confined
-to creep), B-298 (a larva takes orders). No Swarm or Enclave start is playable in the client (owner question Q0182,
-default (a)), so these mechanics run in the simulation and on the headless card only.
+to creep), B-298 (a larva takes orders). No Swarm or Enclave start is playable in the client (owner answer Q0182:
+(a) now, (b) once media exists), so these mechanics run in the simulation and on the headless card only.
 
 ## Measured worlds
 

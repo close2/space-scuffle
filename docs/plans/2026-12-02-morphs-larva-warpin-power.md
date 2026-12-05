@@ -1311,7 +1311,7 @@ client tests choose a product by data and use one without a requirement. No gold
 
 - `DESIGN.md` §4: B-63b (larva, WP7 and WP8), B-63c (warp-in, WP6 and WP8) and B-63d (power, WP5 and WP8) **fixed**,
   each pointing to its tests and to the differences kept as their own rows (B-281, B-282, B-298) and to Q0182 (no
-  Swarm or Enclave start is playable, default (a)); B-86 was already closed by plan `2026-12-05-half-unit-supply`;
+  Swarm or Enclave start is playable: owner answer (a) now, (b) once media exists); B-86 was already closed by plan `2026-12-05-half-unit-supply`;
   B-68 narrowed to 11 upgrades (Warp Gate Technology has its effect since WP6); N-1 is B-280, closed by WP2; B-239
   cross-references the unit morphs of WP3; B-301 closed (above). The Production and research row names morphs,
   larva, power and warp-in and their test files, with the Q0182 gap.
