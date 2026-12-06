@@ -1020,7 +1020,12 @@ fn can_execute(
         }),
         _ => true,
     };
-    reaches_target && capable(world, entity, archetype, order, subject)
+    // A unit that takes only morph orders hears nothing else (B-298): the simulation's rule
+    // (`ArchetypeCapabilities::morph_orders_only`), checked here so the order is refused at
+    // submission and the selection's other members still take it.
+    let heard = !archetype.capabilities.morph_orders_only
+        || matches!(order, UnitOrder::Morph { .. } | UnitOrder::CancelMorph);
+    heard && reaches_target && capable(world, entity, archetype, order, subject)
 }
 
 /// The archetype an order is aimed at: an attack's target, or the structure of `Build` or

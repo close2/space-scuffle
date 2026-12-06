@@ -467,7 +467,8 @@ fn one_command_reaches_each_named_unit_whose_stance_takes_it(
 }
 
 /// P-4's rule (B-171, plan `2026-11-23-stance-checked-orders` D-2): the default stance takes
-/// Stop when the archetype is mobile or armed, and Hold Position when it is mobile.
+/// Stop when the archetype is mobile or armed, and Hold Position when it is mobile; a unit that
+/// takes only its morphs has neither (B-298).
 #[test]
 fn the_default_stance_takes_stop_when_mobile_or_armed_and_hold_when_mobile() {
     let catalogs = sim_fixtures::shipped_catalogs();
@@ -477,9 +478,11 @@ fn the_default_stance_takes_stop_when_mobile_or_armed_and_hold_when_mobile() {
         let armed = arch.stance_armed(None);
         // The A command has its own derivation and table (plan `2026-11-24-attack-orders` P-1).
         let orders = arch.stance_orders(None);
+        // A unit that takes only its morphs has neither (the larva, B-298).
+        let takes = !arch.capabilities.morph_orders_only;
         assert_eq!(
             (orders.stop, orders.hold_position),
-            (mobile || armed, mobile),
+            (takes && (mobile || armed), takes && mobile),
             "{}",
             arch.slug
         );

@@ -18,6 +18,8 @@
 //! - The larva's life: it wanders within its leash and identically in two worlds; it touches no
 //!   other unit; off creep it dies; after its spawner dies it keeps wandering.
 //! - A Lair analogue keeps spawning while it morphs (V6).
+//! - B-298: a larva refuses every player order but its morphs, with nothing changed, while it
+//!   keeps wandering; a refused order and a morph to one larva in one tick commute.
 //!
 //! # How it fits
 //! Rows are found by their `sc2_analogue` name, never by slug (charter §3.3), in the catalogs
@@ -822,5 +824,208 @@ fn a_lair_keeps_spawning_while_it_morphs() -> TestResult {
     );
     let shape = &field.world.catalog.get(lair)?.shape;
     assert!(matches!(shape, ShapeKind::BuildingDome { .. }));
+    Ok(())
+}
+
+/// Every order a player could give that is neither a morph nor a morph cancel, aimed where it
+/// needs a target at `friend` or near `at`.
+fn non_morph_orders(friend: EntityId, at: SimVec2, product: UnitTypeId) -> Vec<UnitOrder> {
+    vec![
+        UnitOrder::Idle,
+        UnitOrder::Move { target: at },
+        UnitOrder::AttackMove { target: at },
+        UnitOrder::attack(friend),
+        UnitOrder::Follow {
+            target: friend,
+            kind: sim_types::FollowKind::Move,
+        },
+        UnitOrder::Stop,
+        UnitOrder::HoldPosition,
+        UnitOrder::UseStim,
+        UnitOrder::ReturnCargo,
+        UnitOrder::UnloadAll,
+        UnitOrder::HangarBuild,
+        UnitOrder::SetCreepGeneration { on: true },
+        UnitOrder::Produce { unit_type: product },
+        UnitOrder::CancelProduction { job_index: 0 },
+    ]
+}
+
+/// B-298: a larva takes no player order but its morphs (5.0.14: its one command is
+/// `LarvaTrain`; Liquipedia *Larva (`LotV`)*, "Larvae cannot be directly controlled"). Every other
+/// order, immediate or queued, is refused `MorphOrdersOnlyRecipient` and changes nothing: a twin
+/// world given no command keeps the same checksum on every tick. In a mixed selection only the
+/// larva is dropped. The larva keeps wandering within its leash, and its morph and the egg's
+/// cancel are still admitted.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario: the refusals, the mixed selection, the wander and the morph in turn"
+)]
+fn a_larva_refuses_every_order_but_its_morphs() -> TestResult {
+    let mut commanded = Field::new(14)?;
+    let mut twin = Field::new(14)?;
+    let hatchery = commanded.hatchery;
+    let at = SimVec2::from_i32(20, 50);
+    let mut larva = Vec::new();
+    for field in [&mut commanded, &mut twin] {
+        field.fill(hatchery, 3)?;
+        field.unit("Drone", at)?;
+        larva = field.larva(hatchery);
+        larva.sort_unstable();
+    }
+    let drone_kind = commanded.id("Drone")?;
+    let friend = commanded
+        .world
+        .entities
+        .values()
+        .find(|e| e.unit_type_id == drone_kind)
+        .map(|e| e.id)
+        .ok_or("the drone")?;
+    let body = commanded.world.catalog.get(commanded.id("Larva")?)?;
+    assert!(body.capabilities.morph_orders_only, "the larva row says so");
+    assert_eq!(
+        body.stance_orders(None),
+        sim_types::StanceOrders::NONE,
+        "no Stop, Hold Position or A command"
+    );
+    let target = larva[0];
+    let mut refused = 0;
+    for queue in [false, true] {
+        for order in non_morph_orders(friend, at + SimVec2::from_i32(4, 0), drone_kind) {
+            commanded.step(vec![PlayerCommand {
+                player_id: ME,
+                entities: vec![target],
+                order: order.clone(),
+                queue,
+            }])?;
+            twin.step(Vec::new())?;
+            assert_eq!(
+                commanded.game_outcome()?,
+                Err(GameCommandError::MorphOrdersOnlyRecipient(target)),
+                "{order:?}, queued {queue}"
+            );
+            assert_eq!(
+                commanded.world.compute_checksum(),
+                twin.world.compute_checksum(),
+                "{order:?} changed nothing"
+            );
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, 28);
+    // A mixed selection: the drone takes the move, the larva is dropped.
+    let walk = UnitOrder::Move {
+        target: at + SimVec2::from_i32(6, 0),
+    };
+    for (field, entities) in [
+        (&mut commanded, vec![target, friend]),
+        (&mut twin, vec![friend]),
+    ] {
+        field.step(vec![PlayerCommand {
+            player_id: ME,
+            entities,
+            order: walk.clone(),
+            queue: false,
+        }])?;
+        let outcome = field
+            .world
+            .movement_outcomes()
+            .last()
+            .ok_or("a move outcome")?;
+        assert_eq!(
+            outcome
+                .result
+                .as_ref()
+                .map(|receipt| receipt.recipient_count),
+            Ok(1),
+            "the drone alone"
+        );
+    }
+    assert_eq!(
+        commanded.world.compute_checksum(),
+        twin.world.compute_checksum()
+    );
+    // The larva keep wandering, within their leash, as in the twin world.
+    let mut walked = 0;
+    for _ in 0..400 {
+        commanded.step(Vec::new())?;
+        twin.step(Vec::new())?;
+        walked += commanded.world.larva_phase_stats().walked;
+        assert_eq!(
+            commanded.world.compute_checksum(),
+            twin.world.compute_checksum()
+        );
+        for &id in &larva {
+            let body = &commanded.world.entities[&id];
+            let link = body.larva_of().ok_or("a link")?;
+            let away = (body.position - link.anchor).length();
+            assert!(
+                away <= SimScalar::ONE + SimScalar::from_num(0.125),
+                "{away}"
+            );
+        }
+    }
+    assert!(walked >= 3, "the wander runs: {walked}");
+    // Its morph is still admitted, and the egg's cancel.
+    commanded.command(larva[1], UnitOrder::Morph { into: drone_kind })?;
+    assert!(commanded.game_outcome()?.is_ok());
+    assert_eq!(
+        commanded.world.entities[&larva[1]].unit_type_id,
+        commanded.id("Egg")?
+    );
+    commanded.command(larva[1], UnitOrder::CancelMorph)?;
+    assert!(commanded.game_outcome()?.is_ok());
+    Ok(())
+}
+
+/// B-298: a refused larva order and an admitted morph to the same larva in one tick commute:
+/// the move first (refused, a larva takes no move) or the morph first (the move then meets an
+/// egg) leave the same world on every later tick.
+#[test]
+fn a_refused_larva_order_and_its_morph_commute() -> TestResult {
+    let run = |move_first: bool| -> Result<Vec<u64>, Box<dyn Error>> {
+        let mut field = Field::new(15)?;
+        let hatchery = field.hatchery;
+        field.fill(hatchery, 3)?;
+        let mut larva = field.larva(hatchery);
+        larva.sort_unstable();
+        let drone = field.id("Drone")?;
+        let order = |order: UnitOrder| PlayerCommand {
+            player_id: ME,
+            entities: vec![larva[0]],
+            order,
+            queue: false,
+        };
+        let walk = order(UnitOrder::Move {
+            target: SimVec2::from_i32(20, 20),
+        });
+        let morph = order(UnitOrder::Morph { into: drone });
+        let commands = if move_first {
+            vec![walk, morph]
+        } else {
+            vec![morph, walk]
+        };
+        field.step(commands)?;
+        let refusals: Vec<_> = field
+            .world
+            .game_command_outcomes()
+            .iter()
+            .filter_map(|outcome| outcome.result.clone().err())
+            .collect();
+        let expected = if move_first {
+            GameCommandError::MorphOrdersOnlyRecipient(larva[0])
+        } else {
+            GameCommandError::MorphingRecipient(larva[0])
+        };
+        assert_eq!(refusals, [expected]);
+        let mut checksums = vec![field.world.compute_checksum()];
+        for _ in 0..300 {
+            field.step(Vec::new())?;
+            checksums.push(field.world.compute_checksum());
+        }
+        Ok(checksums)
+    };
+    assert_eq!(run(true)?, run(false)?);
     Ok(())
 }
