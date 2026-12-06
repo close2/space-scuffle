@@ -663,6 +663,13 @@
 // no target, where they named the dead unit before. With `current_target` masked the per-tick checksum is identical
 // for all 1,000 ticks, so only that field moved. Proved on native debug and release and wasm32-wasip1 debug and
 // release.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 24 WP66 (D-B304′: under the half-plane limit an
+// edge tangent to a standing friend whose passage terrain shuts is not taken, B-304), on schema 78. Checkpoints 1 to
+// 3 are unchanged. The first difference is at checkpoint 4 (ticks 151 to 200): per-tick checksums are equal through
+// world tick 156; at tick 157 `red_siege` entity 34, attack-moving behind entity 35 (which stands firing with a wall
+// face 2.51 south of its centre, within the radius sum on the clockwise passage), takes the open edge on the other
+// side instead of the shut one. Behaviour change, schema unchanged. Proved on native debug and release and
+// wasm32-wasip1 debug and release.
 (
     checksum_schema: 78,
     seed: 0x5EED_0F_5CAFF1E,
@@ -693,22 +700,22 @@ checksums: [
         0x655d1b5b08195fa3,
         0x12605feee96abb3b,
         0x36261b6bc80a5fd1,
-        0x1272b0de4eaa45e5,
-        0x52e74911735255e9,
-        0xc1a7d6757b91f1b7,
-        0xcdb436b6e1af2034,
-        0xb25dee77217212c2,
-        0x073cde44bc534fe1,
-        0xe8c0f2bebe569f68,
-        0x6dec15b134c0ce0d,
-        0x221d77281fc0b506,
-        0x09ee842bad7eb120,
-        0x6b481e857dd65e0c,
-        0x368b315f437d8b56,
-        0xf6ea84ca386050d9,
-        0xe058b054b107b165,
-        0xcd4d8f269b62b6f1,
-        0x672fe5420aafe3b3,
-        0xc9caec65e095a22d,
+        0xbb5ff8fb3ce14a7d,
+        0xb009f0f50e3ff225,
+        0x40ce997eaefc6849,
+        0x49679a60f9eb188e,
+        0x87d54218bd740761,
+        0x9bd59a4c843cad99,
+        0xe594e4cb067173e9,
+        0x66cfbadf786612fd,
+        0x10579fa7bad1d8f2,
+        0xb9f71f8898fccd12,
+        0x88fcdc6113b4e216,
+        0x7954161f943c19b2,
+        0x0777ca3f7ace3381,
+        0x62c4067b15e52b6a,
+        0x1951326fef270e03,
+        0x589084d0f9f1fb62,
+        0x985d9e606b7dd83b,
     ],
 )
