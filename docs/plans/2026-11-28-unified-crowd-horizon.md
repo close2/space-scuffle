@@ -6031,3 +6031,271 @@ So `D-H8` widens the routes and helps where bodies follow them (A′, and B's co
 matrix, `Solver` and the lane fight's winner, but does not lift the corner clearance at the showcase's main ramp
 (site A), because there the gap is closed by friends' presses along the wall and by the own step's chord, which a
 route rule does not reach. What this leaves for the owner is in Q0181's update.
+
+## 25. Amendment 21 (planning agent, 2026-12-06) — B-295: an Ended Attack Order Takes Its `current_target` With It; Battle 21 Restated; B-303 Registered (`WP59`–`WP60`)
+
+- **Author:** a planning agent for the orchestrator. An implementation agent built B-295's fix as a short note
+  (§21.11) and stopped at the orchestrator's scope gate because it moves a battle outcome (battle 21) and both golden
+  replays. Charter §6 asks for a full plan for anything that moves battle outcomes or golden replays; this amendment is
+  that plan. **Branch:** a package branch from `main` (`8963d8e6` or later). Horizon stays `main`'s movement; nothing
+  here is a Horizon rule.
+- **Inputs:** §19.1 (the defect found), §21.11–§21.12 (scoped out, restated), §22.9 (common bars), §22.13–§22.15
+  (the restated walk-away clause, the rulings on clock ends and restated caps), §23.10 and §24.10 (bar and stop-rule
+  forms), §24.13 (the last base figures), `DESIGN.md` §4 B-295 and B-13; the implementation agent's material in
+  `~/scratch/b295-logs/` (`RESULTS.md`; `b295-fix-and-tests.patch`, sha256 `c7f1216d05db969c…`;
+  `b295-integration-tests-only.patch`, sha256 `391a0ff3a3e47127…`; `sums-*.txt`, `matrix-*.txt`, `b21-base/`,
+  `b21-fix/`, `b295_matrix_probe.rs`), its worktree `~/scratch/b295-wt` (branch `b295-stale-target` at `8963d8e6`,
+  the patch uncommitted).
+- **Evidence** (scratch, never committed; evidence §10.27): `~/scratch/hz-a21/` (`scripts/` = `~/scratch/hz-a20b/
+  scripts` with the paths changed; `assets/{H,S,L}` = `main`'s catalog at `8963d8e6` with `pipeline` Horizon, Solver,
+  Legacy; `bin/<tool>-{M,F}`; `o/{M,F}/`). Arms: **M** = `8963d8e6` (built in `~/scratch/hz-a21-plan-wt`), **F** = M +
+  `b295-fix-and-tests.patch` (built in `~/scratch/hz-a21-fix-wt`, detached, the patch uncommitted). Development seeds
+  only: the showcase's own seed, the 24 matrix seeds on F31 under all three pipelines, clashes 1–4 and 7, harness
+  development 1–1,000. No held-out set was played, traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+  Amendment 6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played.
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules (2026-11-24, 2026-11-29); F31; the stall
+  classifier of §19.9 as registered; the restated walk-away clause of §22.13; every rule kept so far (`D-H7t`,
+  `D-H7s′`, `D-H7r′`); `D-H8` is not built (Q0184's default (c)).
+
+### 25.1 The defect, verified
+
+`MotionProposal::end_attack` (`movement/locomotion.rs`) ends an attack order whose target is gone, unavailable
+(`!is_entity_available_for_combat`: dead, concealed and undetected, loaded, lost to fog) or against which it has no
+pursuit band (no weapon for its plane; `start_pursuit`, the two calls before `pursued_motion`); `MotionProposal::finish` also pops a
+player's attack order when its walk to a lost target's last seen point arrives (`last_seen_goal`, explicit attacks
+only). Both set `pop_order`, and `commit` pops the
+front order, but nothing clears `Entity::current_target`, which `Entity::issue_order` and acquisition's `engage` set to
+the attack's target. `abandon_target` (the other ending in movement) sets `clear_target`, and acquisition's
+`AbandonAttack` clears it with the order; the two movement endings are the only ones that leave it.
+
+Who reads the stale name (`8963d8e6`), with what effect:
+
+| Reader | Pipeline | What a stale name does |
+|---|---|---|
+| `engaged_target` → `is_anchored_in_combat` (`locomotion.rs`) → `collision_body.engaged` (`collision.rs`) | `Legacy` | a unit **standing** (velocity zero) on `AttackMove` whose ended target is alive counts as anchored: friends flow round it, it is not pushed |
+| `engaged_target` → `in_range_of_live_target` → `SimWorld::engaged`, `attack_band`, `nudge_radial` | `Solver`, `Horizon` | a unit within its weapon band of its live ended target counts as engaged, **walking or not** (the reader checks neither the order nor the velocity): contact shares, the idle-yield test and the ring band treat a walker as a fighter |
+| `target_to_remember` (`target_acquisition.rs`) | all | an archetype with `ClosestToPrevious` (the Colossus analogue) records the ended target's position as its previous target for the next tie-break |
+| `combat_resolution.rs` (front order not an attack) | all | a weapon that fires outside an attack order (`fires_outside_attack_order`) on a walking attack-mover would take the ended target as its own-initiative target, subject to the strike's own validation |
+| `world/snapshot.rs` | presentation | the turret's cooldown aim names the ended target |
+| checksum (`checksum/encoding.rs`) | all | the field is hashed, so every world in which an attack ends by movement hashes differently after the fix |
+
+A dead name is harmless in every reader (each filters `is_alive` or `entities.get`); a **live, unavailable** name is
+not. §19.1 and §21.11 found the dead case (showcase P0 #9 from tick 341) and the fog case (P0 #10, ticks 340–375);
+neither moves the showcase (§25.5). Battle 21 is the concealed case.
+
+### 25.2 The fix (the design)
+
+**`D-B295`.** In `MotionProposal::commit`, when movement pops the front order and that order is
+`UnitOrder::AttackTarget`, `current_target` becomes `None` in the same commit. A task order's leg keeps its own path
+(the task decides what comes next, no attack is popped). `end_attack` and `finish` are unchanged; the doc of
+`end_attack` names the commit. `Entity::current_target` gains its invariant in its rustdoc: it names the target of the
+front attack order, or the enemy acquisition tracks for a holding unit or for a weapon that may fire outside an attack
+order, or it is `None`; **movement and acquisition** clear it with every attack order they end. The doc must not claim
+more than that: a **player's** order that replaces an attack does not clear it today (B-303, §25.10), and the wording
+says so ("an order a player gives in its place is B-303").
+
+This is the implementation agent's patch with one change: its rustdoc says the field "never outlives that attack by
+more than the phases of the tick", which B-303 contradicts. Everything else in the patch is kept as written (the code,
+the doc lines in `target_acquisition.rs` that now call B-295 fixed, the unit and integration tests).
+
+**Candidates weighed.**
+
+1. *Clear only when the popped target equals `current_target`.* Equivalent while the invariant holds (an attack in
+   front and a different `current_target` is not a state any writer produces: `issue_order`, `engage` and the pursuit's
+   frontier switch write both together); an extra comparison would hide a broken invariant instead of ending it.
+   Rejected.
+2. *Set `clear_target` in `end_attack`, as `abandon_target` does.* Misses the last-seen walk's arrival, which pops the
+   attack through `finish`. Rejected; the pop is the one place both endings pass.
+3. *Make the readers ignore `current_target` unless the engagement is `Hold` or `Track`.* Fixes the readers, not the
+   state: the checksum, the snapshot and every future reader would still carry a name no order explains, and the
+   tie-break and fire-outside-an-order readers mean to read it for tracking units. Rejected.
+
+### 25.3 StarCraft II 5.0.14: an attack-moving Marine whose target burrows
+
+| # | Finding | Source |
+|---|---|---|
+| E1 | The Marine's weapon `GuassRifle` requires `Visible` and excludes `Hidden` among its target filters | `liberty/WeaponData.xml` 203–206 (`~/scratch/combat_wp3_data/`) |
+| E2 | The burrowed Lurker (`LurkerMPBurrowed`) is flagged `Cloaked` and `Buried` | `liberty/UnitData.xml` 759, 767–768 |
+| E3 | "A unit can be cloaked, but still visible if detected, otherwise it will not be considered as visible"; "burried units (most of them) are also cloaked" | sc2mapster "Data/Validators/Unit Filters" (mirror `Data__Validators__Unit_Filters.wikitext` 96, 37) |
+| E4 | The attack ability acquires only through filters that exclude `Hidden` and `Dead` (`AcquireFilters`), and acquisition is a sub-task of the scan an attack-move runs | `core/AbilData.xml` 115–118; §18.3 D9; §19.1 |
+
+So a Marine without detection cannot keep a burrowed Lurker as its weapon's target (E1–E3): its acquired attack ends,
+and the attack-move it interrupted resumes (E4; this project's `engage` and `end_attack`, plan
+`2026-11-26-follow-order` D-6). It then **walks on as a scanning walker with no target**: nothing in the data gives an
+attack-mover with an unworkable target a stance, an anchor or a hold, and there is no unit state "attacking a target
+it cannot see". That is the state `D-B295` leaves; `main` leaves a walker that every pipeline's contact reads as a
+fighter anchored on the Lurker. Struck by the unseen Lurker, the Marine's `Acquire` response (§18.3 D4) finds no valid
+attacker; what it does then is `main`'s existing behaviour and unchanged here. **Basis flagged** (as §18.3): E3–E4
+are the wiki's account of the editor, not engine source; the walker state is inferred from E1–E4, not observed in a
+5.0.14 replay.
+
+### 25.4 Battle 21 traced, and its classification
+
+Battle 21 (`21_lurker_vs_6_marines`, 500 ticks): one burrowing Lurker analogue (`burrow_scorpion`, mode `burrowed`,
+no order) at (10, 32); six Marine analogues (`pulse_bot`) round (16, 31.4) with `AttackMove(10, 32)`, the Lurker's own
+tile. Claim: "Spines kill light infantry that cannot detect the lurker, and it survives"; expectation blue (1, 1), red
+(0, 2).
+
+**Trace** (implementation agent's `b21-base/`, `b21-fix/`, seed 22, re-read): the Marines acquire the Lurker at tick 1
+while it settles; at tick 36 it completes its burrow (`is_concealed`), the Marines' attacks are ended by movement
+(`start_pursuit`: target unavailable). On M, #2–#6 keep `current_target = #1` while their queue is the attack-move
+alone, #1 alive, concealed and in their band, so under `Horizon` (and `Solver`) `in_range_of_live_target` reads them
+as engaged, and under `Legacy` `is_anchored_in_combat` reads them as anchored while they stand (#2 stands in its
+backswing at tick 36 with velocity zero). Under F they are plain walkers. First positional difference: tick 37 on
+seed 22 (#2's step (−0.12412, +0.00037) on M against (−0.12590, −0.00038) under F, world units per tick, raw
+−533,101,499 / −540,714,375 in x); the column's order of arrival at the Lurker's tile then differs, so which Marines
+stand in the spines, when they are struck and where they move afterwards differs too. On both arms the Marines reach
+(10, 32), are struck, move off and stand idle where they stop; the run ends either with every Marine dead (decisive)
+or with one or two standing beyond the spines' reach, idle, the Lurker concealed (§19.9's verdict *stall* or *set-up*,
+§25.5).
+
+**Classification: a correctness fix whose matchup shift is restated (charter §8).** The behaviour that moves is the
+defect's (a walker read as a fighter through a name no order explains); F's state is 5.0.14's (§25.3). No Marine
+stalls in the charter's sense: the Lurker is never visible to them, so there is no reachable target to engage; the
+registered classifier raises no flag on either arm (no armed unit targetless within scan of a **visible** enemy for
+25 ticks). The claim holds on all 24 seeds on both arms (Lurker alive, Marines 0 to 2 left). Battle 21's figures are
+restated in `matchup_matrix.ron`'s comment with this trace; its expectation does not change.
+
+**The classifier and battle 21.** §19.9's end verdict calls a both-alive end a *stall* when an opposing pair came
+within scan after the last death; it does not ask whether the enemy was visible. In battle 21 the surviving Marines
+stand within scan of the concealed Lurker by the battle's design, so M already has 11 of 24 battle-21 ends classed
+*stall* with no flag. F moves battle 21's verdicts (§25.5): two seeds decisive on M end as *stall* or *set-up* under F
+(10, 20) and five the other way. §22.9 (i)'s "no stall end where the base is decisive" is therefore read for battle 21
+exactly as registered here, before the build: a battle-21 *stall* end is accepted when its trace shows every
+surviving Marine idle, outside the Lurker's weapon reach or with no weapon release by the Lurker in the last 25
+ticks, and the Lurker concealed and undetected throughout (no visible enemy within any Marine's scan). Any other
+battle's stall end where M is decisive fails the bar. The classifier itself is not changed.
+
+### 25.5 Planning measurement (information; arms M and F, one run each, nothing iterated)
+
+The implementation agent's matrix used the default fixture and 4 seeds; this one is the common bars' matrix (24 seeds,
+F31) under all three pipelines, with the showcase and the clashes. Release tools, `~/scratch/hz-a21/`.
+
+| Measure | M (`8963d8e6`) | F (M + the patch) |
+|---|---|---|
+| Premise: M against `~/scratch/hz-a20b/o/M` (`9b5e8a3d`) | showcase probe, matrix `stall.txt`, clashes, battle 41's stands, `Solver` matrix and the 14 harness files byte-identical (`main` moved by B-298 and the client only) | — |
+| Showcase probe, 1,400 ticks | — | **positions, velocities and orders byte-identical**; only the `tgt` column differs (1,706 rows from tick 340: P0 #5–#11 and others name no target where M named a dead or fogged one); `detour.md` identical: no `analyze.py` run, restated clause none over, lane fight t296–604, P0 4 left |
+| Matrix (`Horizon`), flags | 0 | 0 |
+| — verdicts (decisive / stall / set-up / clock) | 1,276 / 147 / 15 / 26 | 1,279 / 150 / 10 / 25 (battle 21 only) |
+| — moved battles; misses | — ; 6 | **battle 21 only** (23 of 24 seeds moved); 6, the same six runs |
+| — battle 21: red survivors 0 / 1 / 2 (seeds); mean; mean end tick | 4 / 12 / 8; 1.17; 489.4 | 7 / 11 / 6; 0.96; 470.8 |
+| — battle 21 seed of record (3203386110) | t475, red 0 | t439, red 0 |
+| — battles 41 (#4 stands s4/7/16/20), 39a, 31 | all six alive (5 / 2 / 3 / 3); no wipe (mean 8.04); 0 time-outs | byte-identical |
+| Clashes 1–4, 7 (`cstall.txt`) | 10 clock ends, no flag | byte-identical |
+| `Solver` matrix and clashes | 23 misses over all seeds | battle 21 only (24 of 24 rows; outcome on seeds 16, 17, 33); 23 misses; clashes byte-identical |
+| `Legacy` matrix and clashes | 25 misses over all seeds | battle 21 only (24 of 24 rows; outcome on seed 12: t403 red 0 → t500 red 1); 25 misses; clashes byte-identical |
+| Harness dev 1–1,000 (`Horizon`), 13 families and the mirror | 14 files byte-identical to `~/scratch/hz-a20b/o/M/harness` | **all 14 files byte-identical to M** (`stutter` and `mirror` included) |
+| Goldens (implementation agent, masked) | — | per-tick checksum with `current_target` masked identical for all 1,600 ticks of both fixtures; unmasked, `golden_replay` first differs at checkpoint 3 (ticks to 200), `golden_replay_orders` at checkpoint 30 (ticks to 310) |
+
+So the fix moves no unit in any scene except where a **live, unavailable** ended target stands within a walker's
+band (battle 21), and there it moves every pipeline, because every pipeline's contact reads `engaged_target`. That is
+the expected reach of a state fix, not a Horizon change leaking into `Solver` (as D-A3, §15.1 item 3).
+
+### 25.6 Tests
+
+The implementation agent's tests, kept (red on `8963d8e6`, green with the fix; re-checked by `WP59`):
+
+1. `locomotion.rs` `end_attack_clears_the_ended_target` (red first): `end_attack` + `commit` leaves the attack-move
+   in front and `current_target` `None`.
+2. `locomotion.rs` `an_ended_attack_on_a_concealed_target_does_not_anchor` (red first): the stale name anchors a
+   standing attack-mover (`is_anchored_in_combat`), the cleared one does not.
+3. `locomotion.rs` `finishing_a_move_keeps_a_tracked_target` (guard, green on both): a move order's arrival does not
+   clear a tracked target.
+4. `attack_move_simulation_tests.rs` `an_attack_mover_whose_target_died_resumes_with_no_stale_target` (red first).
+5. `attack_move_simulation_tests.rs` `an_attack_mover_whose_target_cloaked_resumes_with_no_stale_target` (red first).
+
+Added by this amendment:
+
+6. **The last-seen walk** (red first): a unit of a plain armed ground archetype (chosen by capability, charter §3.3)
+   under its player's attack order (`AttackOrigin::Explicit`) on an enemy that is then lost to fog walks to the last
+   seen point (`last_seen_goal`); on arrival `finish` pops the attack, and `current_target` is `None`. (The path tests
+   1–5 do not reach; an acquired attack lost to fog is ended by acquisition's `AbandonAttack`, which already clears.)
+7. **`Solver` engagement** (red first): test 2's scene with `pipeline: Solver` and the attacker walking inside its
+   band of the concealed enemy: `engaged` is true with the stale name and false after the commit (the reader that
+   moves battle 21 under `Solver` and `Horizon` does not check velocity).
+8. No matrix battle and no showcase figure is asserted by a new test; battle 21's pins (`matchup_matrix.ron`, any
+   `horizon_guard_tests` row that names it) are restated with their traces.
+
+### 25.7 Bars (registered now, before any build; development seeds and XD only)
+
+**Arms.** **M** = `main` at the package's base (`8963d8e6` or later; if later, M is re-measured first, S-H58);
+**F** = M + `D-B295` as built. One run each, release tools, `~/scratch/hz-a21/scripts` (as `hz-a20b`'s), catalogs
+`assets/{H,S,L}` of the base. Held-out sets are forbidden (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016,
+HZ-C2's showcase and crowd seeds); XD 7,000,001–7,010,000 only on the built arm.
+
+1. **Showcase** (`detour_probe`, its own seed): §18.6 item 1's **run clause** (`analyze.py`, 8 ticks, 1.0 away: no
+   run for any armed unit); Amendment 18's **walk-away clause** as restated in §22.13 (targetless and non-pursuit
+   capped steps ≤ body diameter; pursuits out of reach reported); the **lane fight's** winner, survivors, first and
+   last tick reported, and a change of winner goes to the owner with the take before any re-time (S-H51). Predicted:
+   positions byte-identical to M, only the target column differs (§25.5).
+2. **Matrix** (1,464 runs, F31, `Horizon`) and **clashes 1–4 and 7**: no run flagged (§19.9 as registered); no stall
+   end where M is decisive, battle 21 read as §25.4 registers; expectation misses not above M's (6) except a
+   restatement under §19.9 item 3; every moved battle attributed by a trace to an attack ended by movement whose live
+   target stayed named on M (predicted: battle 21 only). Battle 21's claim holds on every seed (Lurker alive) and its
+   restated figures are recorded.
+3. **Battles 41, 39a, 31:** all six alive on every seed and #4's longest out-of-reach stand ≤ 25 ticks; no Roach wipe;
+   0 time-outs (predicted byte-identical).
+4. **Harness development 1–1,000**, 13 families and the mirror: every family not worse by `rows.py` (completions,
+   give-ups, deadlocks, in range, stuck with room, known answers, M1, M1-hi, `fo_move_max`, `path`, `mean_done_tick`;
+   §19.9 item 2); `--permute 7`, H-3 0 of 14,000; XD 7,000,001–7,010,000 on F, all 13 families, the same rows.
+   **Predicted byte-identical** in every family, development and XD (§25.5: development measured so); a family that
+   is not stops measurement until its scenes are traced (S-H59).
+5. **`Solver` and `Legacy`** (S-H7 as amended, the D-A3 reading of §15.1 item 3): the fix is a state fix shared by
+   every pipeline, so CS = S does not apply. Instead, on each of `Solver` and `Legacy`: the matrix and clashes run on
+   M and F; misses not above M's (`Solver` 23, `Legacy` 25 over all seeds) except a restatement under §19.9 item 3;
+   every moved battle traced as in bar 2 (predicted: battle 21 only); no `Solver` or `Legacy` battle moved into a
+   time-out or a missed expectation that a trace attributes to a stall (S-H28's form). `Horizon`-only code is
+   untouched, so a moved `Solver` or `Legacy` battle that is not battle 21 is traced before the bar is read.
+6. **Throughput:** C-0 every row ≥ 54 projected ticks per second; release bench every scenario ≥ 25 (one branch on
+   an order already popped; predicted unchanged within noise).
+7. **Goldens and pins:** `golden_replay` and `golden_replay_orders` re-recorded once, on the four builds (native
+   debug and release, `wasm32-wasip1` debug and release); each fixture's first differing checkpoint traced to the
+   unit whose attack movement ended and the tick (the masked per-tick checksum identical over all 1,600 ticks, as
+   `~/scratch/b295-logs/sums-*.txt`, is the proof that only the field moved); `CHECKSUM_SCHEMA_VERSION` unchanged (no
+   field added); the sandbox checksum (`sim_fixtures` `fixture_tests.rs`) and every pinned `Horizon`/`Solver`
+   checksum reproduced or, if one moves, restated with its trace.
+8. **Clippy, C3, C8, C10–C14** green; a verifier's package gate green on the final tree.
+
+### 25.8 Stop rules (fixed in advance)
+
+- **S-H58 (premise).** If `WP59` finds that M does not reproduce `~/scratch/hz-a21/o/M` (showcase probe, matrix
+  `stall.txt`, `cstall.txt`, `Solver` and `Legacy` matrices, the harness files) on the package's base, or that
+  tests 1, 2, 4, 5 are not red on M, the implementer stops and reports.
+- **S-H59 (reach).** If F moves any scene other than one whose trace shows an attack ended by movement with its live
+  target still named on M (any matrix battle other than battle 21 on any pipeline, a clash, a harness scene, or a
+  showcase position), measurement stops until it is traced; a scene the fix moves by another path is reported to the
+  orchestrator before any bar is read.
+- **S-H60 (behaviour).** If a trace of battle 21 under F shows a Marine standing targetless within scan of a visible
+  enemy, or engaging nothing while the Lurker is detected, or any battle fails bars 2–5, the fix is withheld and the
+  traces go to the orchestrator. Nothing is tuned: no reader is changed to restore M's figures, no constant moves.
+- **S-H51** carries: a lane-fight winner change goes to the owner with the take before any re-time.
+- **S-H61 (scope).** A WP that finds it needs B-303's player-order path, a reader change or a Horizon rule to meet a
+  bar stops and reports; this package is `D-B295` alone.
+
+### 25.9 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP59` | Records and the build: evidence §10.28; M re-measured on the package's base (S-H58); `D-B295` committed from `b295-fix-and-tests.patch` with §25.2's corrected rustdoc; tests 6 and 7 added (red first on M); arm F on bars 1–6 including `--permute 7`, XD, C-0 and the bench (S-H59, S-H60) | M | this amendment on `main` | per-arm table recorded; fix kept or withheld |
+| `WP60` | Goldens once on the four builds with first differing checkpoints traced (bar 7); battle 21 restated in `matchup_matrix.ron` with §25.4's trace and F's figures (expectation unchanged), and any pin that names it; `DESIGN.md` B-295 fixed (with F's figures and the readers of §25.1), B-303 open; a verifier's package gate green (charter §4) | S | `WP59` kept | records on the branch, gate green |
+
+**Order.** No other package of this plan is open; Q0184's default builds nothing. A package that lands first and moves
+the matrix, the showcase or the harness makes this one re-measure M (S-H58 against that base). New bugs take numbers
+from **B-304**.
+
+### 25.10 B-303 registered; decisions and out of scope
+
+- **B-303 (registered, open).** `Entity::commit_order` replaces the queue on a player's non-queued `Move`, `Follow`
+  (move), `Stop`, `AttackMove` or other non-attack order without clearing `current_target` (only `HoldPosition`
+  keeps it by design: a holder tracks through it). So after a stutter-step, a retreat or a re-issued attack-move, the
+  unit names the attack the player cancelled; a dead name is harmless, a live one in band reads as engaged under
+  `Solver` and `Horizon` (`in_range_of_live_target`) until acquisition engages again (an idle or attack-moving unit,
+  `Engagement::Seek`, never releases it). Rule `D-H7i` covers only the order's first tick, for `Horizon`. Not measured:
+  the matrix gives orders only at spawn, where `current_target` is `None`, so its reach is the harness's `stutter` and
+  `mirror` families and the showcase's scripted orders. A single-cause fix for a short note in its own package after
+  this one, so that its movement changes are not confounded with `D-B295`'s.
+- **Decided (agent's call, charter §8):** `D-B295` is a state fix on every pipeline, judged on `Solver` and `Legacy`
+  by bar 5 rather than CS = S; battle 21's shift is restated, not treated as a bug (§25.4); the classifier's battle-21
+  reading is registered in §25.4 before the build, not changed.
+- **Out of scope:** what an idle Marine does when struck by an attacker it cannot see (the move-off of §25.4 is
+  `main`'s and unchanged); detection, the Lurker's reach and its spines' line; B-300 and Q0184.

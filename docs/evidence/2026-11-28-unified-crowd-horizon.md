@@ -1876,3 +1876,39 @@ those seeds. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-
   `~/scratch/hz-a19b/o/M/permute`); matrix verdicts and flags unchanged, battle 40 the only moved battle, misses 6 →
   4; clashes, battle 41, 39a, 31 byte-identical; CS = S; lane fight t296–616, P0 3 left (no flip); tick-0
   routes +0.62 %; first shots unchanged. **S-H54 fired** on (vii)a, (vii)b and (viii).
+
+### 10.27 Amendment 21 (planning: B-295's fix `D-B295`, battle 21 restated, B-303 registered; plan §25)
+
+Planning agent, 2026-12-06. Development seeds only: the showcase skirmish (its own seed), the 24-seed matrix on F31
+under `Horizon`, `Solver` and `Legacy`, clashes 1–4 and 7, harness development 1–1,000 (13 families and the mirror),
+and the implementation agent's battle-21 traces on the matrix's default fixture. **No held-out set was played, traced,
+replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016, HZ-C2's showcase and
+crowd seeds); XD was not played; `--permute 7`, C-0 and the bench were not run (build bars of `WP59`).
+
+- **The implementation agent's material** (`~/scratch/b295-logs/`, read, not trusted): `b295-fix-and-tests.patch`
+  (sha256 `c7f1216d05db969c…`; identical, but for index lines, to `fix.patch` and to the uncommitted diff in
+  `~/scratch/b295-wt` at `8963d8e6`), `b295-integration-tests-only.patch` (`391a0ff3a3e47127…`); `RESULTS.md`;
+  `sums-{base,fix}.txt` (per-tick checksums of both golden fixtures with `current_target` masked: identical, 1,600
+  ticks); `matrix-{base,fix}.txt` (the matrix's default fixture, 4 seeds, masked digest: battle 21 alone moves);
+  `b21-{base,fix}/` (per-tick dumps of battle 21, read for §25.4); `test1.log` (`sim_core` and `sim_fixtures` tests:
+  only the two golden replays fail, at checkpoints 3 and 30).
+- **Arms** (release tools, `~/scratch/hz-a21/scripts/build.sh`, each tree in its own target directory): M =
+  `8963d8e6` (`~/scratch/hz-a21-plan-wt`, clean crates), F = M + `b295-fix-and-tests.patch`
+  (`~/scratch/hz-a21-fix-wt`, detached, uncommitted; `DIRTYOK=1`). Catalogs `~/scratch/hz-a21/assets/{H,S,L}`:
+  `main`'s at `8963d8e6` (which adds B-298's `morph_orders_only` to `hz-a20b/assets/H`) with `pipeline` Horizon,
+  Solver and Legacy. Fixture `~/scratch/hz-a16/F31.ron`. Outputs `~/scratch/hz-a21/o/{M,F}/` (`probe.txt`,
+  `detour.md`, `stall.txt`, `b41_<seed>.rs`, `cstall.txt`, `smatrix/`, `lmatrix/`, `harness/`).
+- **Premise.** M's showcase probe, matrix `stall.txt`, `cstall.txt`, battle 41's stands, `Solver` matrix and 14 harness files are byte-identical to
+  `~/scratch/hz-a20b/o/M` (`9b5e8a3d`): `main` has moved since only by B-298 (command admission) and the client.
+- **F against M** (plan §25.5's table): showcase positions, velocities and orders byte-identical over 1,400 ticks, the
+  target column differs on 1,706 rows from tick 340, lane fight t296–604 P0 4 left on both; `Horizon` matrix flags 0
+  and 0, verdicts 1,276 / 147 / 15 / 26 → 1,279 / 150 / 10 / 25, misses 6 and 6 (the same runs), battle 21 the only
+  moved battle (23 of 24 seeds; red survivors 0/1/2 on 4/12/8 → 7/11/6 seeds, mean 1.17 → 0.96, mean end 489.4 →
+  470.8; seed of record t475 → t439); battles 41, 39a, 31 and the clashes byte-identical; `Solver` and `Legacy`:
+  battle 21 only (all 24 rows; outcomes on 3 and 1 seeds), misses 23 → 23 and 25 → 25, clashes byte-identical;
+  harness development 1–1,000, all 14 files byte-identical (and M's to `hz-a20b/o/M/harness`).
+- **5.0.14 data read** for §25.3: `liberty/WeaponData.xml` 203–206 (`GuassRifle` `TargetFilters`
+  `Visible;Missile,Stasis,Dead,Hidden,Invulnerable`), `liberty/UnitData.xml` 759–768 (`LurkerMPBurrowed` `Cloaked`,
+  `Buried`), `core/AbilData.xml` 115–118 (`CAbilAttack` `AcquireFilters`); sc2mapster mirror
+  `Data__Validators__Unit_Filters.wikitext` 37, 96.
+- **B-303** found by reading `Entity::commit_order` (`entity.rs`) while checking the patch's invariant; not measured.
