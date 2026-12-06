@@ -7837,3 +7837,88 @@ the next WP re-measure its reference (S-H73). New bugs take numbers from **B-305
 - **For the owner:** nothing to decide now. Two predictions are recorded: `D-H10` alone raises the showcase's touches
   at P1's ramp by changing the order of arrival, which `D-H9` removes; and S leaves the vertex presses at (29, 12).
   If a trial fails on a recorded prediction, the orchestrator files the question then (Q0186 is the next number).
+
+### 29.13 As run: `WP67`, trial S (`D-H9`) probed and failed under S-H74; `WP68` not run (implementation agent, 2026-12-06)
+
+Branch `hz-a25s` from `hz-dh8-land` `ec03116d` (`main` `5919eeb3` plus `D-H8`, landed under Q0186 (a); the base has
+`D-B303` and `D-B304′`, which the planning base did not). Evidence §10.38. Development seeds only (the showcase's own
+seed, the 24 matrix seeds on F31, clashes 1–4 and 7, harness development 1–1,000 of the 13 families and the mirror);
+no held-out set was played, traced, replayed or read; XD was not played (no arm was kept). Nothing was tuned: one run
+per arm, the rule as §29.5 words it.
+
+- **Pre-registration** (`~/scratch/hz-a25s/PREREG.md`, sha256 `f13deb1a1645d4ee…`, written 20:32, before any trial
+  tool was built; the first, B's, at 20:37, BS's at 20:40): the rule as §29.5, the bars of §29.9 for trial S, and the
+  readings the plan leaves open: arm BS is `mkP.py`'s rule-S part alone, always on (`scripts/mkS.py`, sha256
+  `2e29bd191fd315bd…`; the switch and the rule-C part removed); the exact face test of §29.5 item 2 is computed in
+  fixed point in `wall_probe.rs` (a `|F` / `|V` flag on the normal of each `WU` row, carried by `wallattr.py` as
+  `kind=`) and replaces `kinds.py`'s 1° heuristic; "pressed by a friend" is `kinds.py`'s (`press-friend` or
+  `pass-friend`); sites are `bars.py`'s (within 2 cells of a site's vertices).
+- **S-H73 (premise), not fired.** B = `ec03116d` rebuilt: its crates differ from §24.15's arm D (`305b48ab`) only in
+  the golden fixtures, and every output equals §10.37's D byte for byte (the showcase, battle 40 and battle 41 wall
+  traces and their attributions, with the new face flag stripped; `attr40.seeds`, `probe.txt`, `stall.txt`, battle
+  41's stands, `gap` and `corner`); its showcase `WS`/`WC` rows equal `~/scratch/hz-a20b/o/MD/show.tr` and the
+  planner's P0. With the exact face test the base's figures are: showcase face presses by a friend 48 (site A 43),
+  vertex presses 26 (§29.1's 48 and 26); battle 40 face presses 204, vertex presses 185, own-step contacts 40 (the
+  1° heuristic gave 224 / 165 / 37). **Faithful arm:** BS's showcase `WS`/`WC` rows equal the planner's P1, and
+  battle 40 gives §29.7's 214 / 160 / 160.
+
+| Bar (BS against B) | B (`ec03116d`) | BS (B + `D-H9`) | Verdict |
+|---|---|---|---|
+| S1 showcase eps-0.01 face presses by a friend: total; site A | 48; 43 | 10; 10 (≤ 24; ≤ 21.5) | pass |
+| S1 battle 40 face presses by a friend | 204 | 5 (≤ 102) | pass |
+| S2 showcase exact touches; eps-0.01 contacts (pressed by a friend) | 61; 98 (67) | 32; 75 (34) | pass |
+| — per unit exact touches (reported) | #5 3, #7 5, #8 2, #10 1, #12 13, #13 35, #22 2 | #6 4, #7 2, #10 9, #12 1, #13 15, #23 1 | — |
+| S2 every face press by a friend left on BS traced to its scope condition (`s2trace.py`) | — | showcase 10: leg closing 8 (#12 t134, #13 t149–153, #4 t179–180), vertex at the pass's start 2 (#13 t154, #6 t170); battle 40 5: leg closing 3 (s19 t79–80, s33 t80), no waypoint 2 (s3203386110 t79–80); none in scope (S-H78 not fired) | pass |
+| S3 vertex presses by a friend: showcase (A / A′ / B / elsewhere); battle 40 | 26 (19 / 2 / 4 / 1); 185 | 31 (21 / 7 / 2 / 1), +5 ≤ 38 face presses removed; 165 | pass |
+| S4 harness `gap` / `lanes` / `corner` deadlocks + give-ups | 12 / 8 / 0 | 10 / 8 / 0 | pass |
+| — scenes worse on BS than B (traced) | — | `gap` 175, 617, 720 and `lanes` 208, 488, 601 (one more deadlocked give-up each; 7 scenes better); in each the first differing tick is the first `D-H9` hand-off (50 to 2,902 hand-offs a scene) | — |
+| — `hallway`; `corridor` | — | 278 scenes moved, completions 6,947 equal, `path` and `mean_done_tick` inside B's interval; byte-identical | pass |
+| (ix) harness dev 1–1,000, `rows.py` (with `path`, `mean_done_tick`) | — | **`corner` M1 918 → 1,108, outside B's interval [803, 1,045]**; **`enemy-press` `fo_move_max` 0.3632 → 0.3930**; **`lanes` `fo_move_max` 0.0770 → 0.1015**; every other column of every family not worse; `arc`, `cross`, `corridor`, `hold-line`, `deep-queue`, `wedge`, `stutter`, `surround-moving` and the mirror byte-identical; moved `gap` 835, `corner` 978, `lanes` 963, `hallway` 278, `enemy-press` 168 | **fail** |
+| (i) matrix flags; verdicts (decisive / stall / set-up / clock) | 0; 1,279 / 150 / 10 / 25 | 0; 1,279 / 150 / 10 / 25 | pass |
+| — moved battles; misses against F31 | —; 4 | battle 40 only (every seed; on each the first differing tick is at or after the first tick a body is in scope, the same tick on 19 of 24); 5: battle 40 s12 ends with 1 tank (red wins at t464; B 2 tanks at t298), no flag, inside the range `matchup_matrix.ron` already restates (red (1, 3), Amendment 18 `WP50`), so no restatement | pass |
+| — battle 41 (#4 stands s4/7/16/20); 39a; 31; clashes 1–4, 7 | all six alive; mean 8.04, no wipe; 0 time-outs | byte-identical | pass |
+| (v) CS = S; `Legacy` (S-H57) | — | `Solver` and `Legacy` matrices and clashes byte-identical | pass |
+| (x) lane fight (S-H51) | t296–616, P0 wins, 3 left | t296–616, P0 wins, 3 left | no flip |
+| (xi) tick-0 routes summed; lane fight's first tick | 1,663.77; t296 | 1,663.77; t296 | pass |
+
+**S-H74 fired** on (ix). Two of its three failures are §29.7's recorded prediction (`fo_move_max` may rise in `gap`,
+`corner`, `lanes`), met in `lanes`; the third family, `enemy-press`, and `corner`'s M1 were not predicted (the
+planning run measured six families on development 1–200). Nothing was tuned (no other band, room, co-moving test or
+share); `WP68` does not run, the goldens and `DESIGN.md` §5 are untouched, and B-300 stays open. The traces
+(`~/scratch/hz-a25s/o/trace/`, `scripts/htrace.py` and `ovtrace.py` on a hand-off-printing harness, `BSt`, against
+the base's wall-trace harness, `Bdbgh`):
+
+- **`lanes` 852** (`n=40;r=0.5;v=0.125;s=6`, the only scene above B's 0.0770): the largest moving-friend overlap is
+  0.1015 at tick 154 between #24 and #40; at tick 153 #22, the wall-side body, handed its share into the face to its
+  partner #24 on every iteration (89 hand-offs involving the two in ticks 144–154), which pushed #24 into #40 on its
+  open side. On B the scene's largest overlap is 0.0400. This is the predicted mechanism: the partner takes a share
+  the wall refused and overlaps its own neighbour.
+- **`enemy-press` 597** (`stance=idle;e=8;R=0.5;k=23;r=1;range=1;v=0.1875`, the only scene above B's 0.3632): 0.1551
+  → 0.3930, `fo_rest_max` 0.0761 → 0.3494; the first differing tick, 441, is the first hand-off (#2 to #7; 84
+  hand-offs on 9 ticks in the scene). The pair at the largest overlap was not traced further: the scene's bodies of
+  both sides share the trace, and the stop rule ends measurement here.
+- **`corner` M1** (reversal amplitude summed): 978 scenes moved, M1 up in 217 and down in 166, net +190; the largest
+  rises (126: 6 → 21, 385: 17 → 28) begin at the first hand-off (ticks 138 and 74; 423 and 691 hand-offs in the
+  scene). Which bodies reverse was not traced further.
+
+So `D-H9` removes what it targets on the showcase and battle 40 (face presses 48 → 10, 204 → 5; touches 61 → 32;
+every press left is outside its scope; chokes, matrix, `Solver`, `Legacy` and the lane fight held), but on the
+harness the share it moves to the open-side partner raises the largest moving-friend overlap of one `lanes` scene
+(traced: the partner is pushed into its own neighbour) and of one `enemy-press` scene, and the summed reversals of
+`corner`, beyond B's interval. What this leaves for the
+owner is the orchestrator's question.
+
+- **The build** (`WP68`'s code, written alongside the probe's measurement in this worktree, before (ix) was read):
+  `contact::straight_wall_face` (scope items 2–4, with an O(1) clearance-grid pre-check, bit-identical),
+  `SimWorld::horizon_wall_faces` filling a retained `HorizonSolverScratch::wall_faces` per contact pass,
+  `ContactParty::walking`, `transfer_wall_shares` in the pair contribution, and tests 1–7 of §29.8 (red with the rule
+  stubbed out, green with it; test 7's scene is battle 40's terrain with the column's goal on the plateau north of the
+  ramp, 24 presses without the rule, 0 with it). Its built arm SB reproduces BS byte for byte on the showcase, battle
+  40 and 41 traces and the `corner` harness. It was committed (`fa7327f3`) and reverted (`b0e4ffbe`) under S-H74;
+  the patch is `~/scratch/hz-a25s/patches/0001-*.patch` (sha256 `f13862f14a911a43…`). Two readings of §29.8 it
+  records, for a later build: the room test sweeps with `probe_permits`'s slack (`WALL_PROBE_SLACK`) like every probe,
+  so test 4's "no room" gap is `4r + 2·CORNER_SAFETY_MARGIN − 2·WALL_PROBE_SLACK`, not `− 2⁻³²`; and the faces are
+  filled for every walking ground body with a waypoint, not only for bodies of an active friend pair (§29.5
+  Mechanics), the clearance-grid pre-check keeping the cost to one byte read for a body in open ground.
+- **Storyboard:** not taken (no arm was kept); `D-H8`'s landing also skipped its take, so the next kept movement
+  package's take covers both.
