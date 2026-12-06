@@ -7279,3 +7279,365 @@ New bugs take numbers from **B-305**.
   stall rule); B-294's slot reservation; B-300 and Q0184; B-303 (Amendment 23).
 - **For the owner:** nothing. The rule removes a way a body cannot fit through and leaves every flank walk round an
   open rank end, which Q0180 (b) calls normal; a lane-fight winner change would go to the owner under S-H51.
+
+## 29. Amendment 25 (planning agent, 2026-12-06) — Q0184 (b): B-300's Two Remaining Causes Traced on the `D-H8` Base; Rule `D-H9`, the Open-Side Co-Walker Yields Beside a Straight Wall, and Rule `D-H10`, a Corner Is Handed Off Only Along a Leg That Keeps Its Clearance; Two Separate Trials (`WP67`–`WP70`)
+
+- **Author:** a planning agent for the orchestrator, from the owner's answer to Q0184 ((b): ship `D-H8` "and follow up
+  with separate pre-registered trials for straight-wall pushing and bend corner-cutting"). Charter §6, full plan: each
+  rule moves showcase positions, battle 40 and goldens. **Base:** `origin/main` `9e9fe2be` with `D-H8` applied from
+  `~/scratch/hz-a20b/scripts/mkD.patch` (sha256 `f45cf1ee0a338312…`), the base the trials will run on; `D-H8` itself is
+  being built under §24 `WP57`–`WP58` meanwhile. **Branch:** `b300-plan`.
+- **Inputs:** §23 (B-300's trace, `D-H7x`, the corner-scoped probe and §23.12's choke failures), §24 (`D-H8`, its
+  records §24.13), B-300's row in `DESIGN.md` §4, Q0181, Q0184, the owner's movement rules (2026-11-24, 2026-11-29:
+  allies nudge an attacker only within its weapon band, Hold Position never moves, enemies never push), Q0162 (no
+  fitting), the owner's 2026-11-20 note (simpler deviations allowed); `solver/horizon_pass.rs`
+  (`horizon_pair_action`, `build_cached_pair_contrib`), `collision.rs`, `contact.rs` (`probe_permits`, `clearance`),
+  `locomotion.rs` (`drop_passed_waypoints`, plan `2026-11-09-sc2-pathfinding` D-9 A2).
+- **Evidence** (scratch, never committed; evidence §10.35): `~/scratch/b300-plan/` — `scripts/` (`mkP.py`, the
+  prototype of both rules behind a switch `HZP`: 0 the base, 1 `D-H9`, 2 `D-H10`, 3 both; `mkpair.py`, a pair-level
+  print; `pairattr.py`, `kinds.py`, `faceclr.py`; the Amendment 20 tools copied from `~/scratch/hz-a20b/scripts` with
+  their paths changed), `bin/` (`wall_probe-P`, `movement_harness-P`, built in `~/scratch/b300-proto-wt` into
+  `cargo-target/b300-proto-wt`), `assets/MD/` (`main`'s assets with `D-H8`'s catalog field), `o/MD/`, `o/P0/`–`o/P3/`
+  (showcase `show.tr`, `showc.tr`, `attr.txt`, `attr_exact.txt`; battle 40 `b40.tr`, `attr40.*`; harness `harness/`).
+  Development seeds only: the showcase's own seed, the 24 F31 seeds of battle 40, harness development 1–200 of six
+  families. No held-out set was played, traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+  500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played; no full matrix was run.
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules; Q0164 (a); F31; §19.9's classifier; every
+  rule kept so far (`D-H7t`, `D-H7s′`, `D-H7r′`, `D-B295`, `D-H8`); `D-H7x` and the corner-scoped probe stay rejected
+  (§23.6, §23.12) and neither is rebuilt in any form. Amendment 24 (`D-B304′`) is independent in code (it judges edges
+  in `horizon_step`; these rules touch the contact pass's friend pairs and the waypoint hand-off) and moved no wall
+  contact in planning; whichever lands first, the other's base is re-measured (S-H73).
+
+### 29.1 The base, reproduced
+
+`9e9fe2be` + `mkD.patch` reproduces Amendment 20's arm MD (§24.13): the showcase's `WS` and `WC` rows (every body's
+settled step and contact-pass result for 1,400 ticks) are byte-identical to `~/scratch/hz-a20b/o/MD/show.tr`, and so
+are the contact attribution (98 contacts at eps 0.01, 61 exact touches, 67 pressed by a friend) and battle 40 (449
+contacts, 311 exact, 366 pressed by a friend). The only difference is `D-B295` (Amendment 21): the `WU` rows' target
+column no longer names an ended attack's target. That changes **which rows the corner-clearance tools count** (they
+keep walking units with no target): site A′'s population grows from 576 to 748 unit-ticks and its median from 0.258 to
+0.231 with identical positions. So every bar below is measured against the base re-measured by the package (S-H73), not
+against §24.13's figures.
+
+On this base the showcase's contacts are 66 at site A (P0's own ramp, 59 pressed by a friend), 3 at A′, 10 at B (the
+plateau corner) and 19 elsewhere. Split by what is touched (the wall point is the foot of the perpendicular on an
+edge, a **face**, or an edge's end, a **vertex**): 48 face contacts pressed by a friend, 26 vertex contacts pressed by
+a friend, 6 onsets by the unit's own step; exact touches 43 / 16 / 2. Battle 40: 224 face presses, 165 vertex presses,
+37 own-step contacts at the ramp corner.
+
+### 29.2 Cause 1 traced: a co-walker beside it presses the wall-side body onto a straight face
+
+**Instrument** (`mkpair.py`, prints only): every friend pair the contact pass corrects, with its normal, overlap and
+shares; `pairattr.py` keeps, for each contact tick pressed by a friend, the pairs whose share moves the walker into the
+wall, with the partner's place relative to the walker's own step (ahead or behind) and to the wall, and whether the
+partner co-moves (the dot of the two Phase 5 steps is positive).
+
+- **Who presses.** At site A, of the summed push into the face on the pressed walkers, **64 %** comes from co-walkers
+  slightly **ahead** of the walker and on its open side, **25 %** from co-walkers behind it, **10 %** from partners that
+  do not co-move. Example: #13 (radius 0.5) rides the face y = 12 from x 26.3 to 28.6 (t117–141): its partner #10
+  (radius 0.375) walks 0.6–0.85 ahead of it and 0.3–0.7 to the open side, the pair overlaps by up to 0.05, and the
+  50/50 share (`moving_friends_push: true`, equal `PushPriority`) moves #13 0.004–0.024 per tick into the face, while
+  #13's own step returns at most 0.014 per tick towards its route (0.25 off the face). The terrain rule (B-113) refuses
+  the part into the face and slides the rest along it, which is the rub.
+- **Why they overlap.** Every unit of the column follows the same route, whose leg runs along the face at the route's
+  offset (`D-H8`'s `r + m`); a column two or three bodies wide converges on that one line, so the bodies on the wall
+  side are squeezed between their partners and the face. The correction is right to separate them; it is the
+  direction of the wall-side body's share that is wrong: the wall cannot take it, and the partner has room.
+- **This corrects §24.13's wording** ("the units behind push the front units back onto the wall"): the press comes
+  mostly from the co-walker beside and slightly ahead, not from a file behind.
+- **Why `D-H7x` and the corner probe failed, and what that leaves.** Both removed the friend's push into the wall
+  (the share was lost, not given to the partner) for any friend, inside a band of the wall: the overlap then persisted
+  and the crowd's push could not slide the front walker along a jamb into a gap (§23.6, §23.12: `gap` 6 → 22 and 24,
+  `lanes` 4 → 107 and 95), nor could two files pass head-on in a two-diameter corridor (`hallway` 0 → 1,251). A rule for
+  the straight wall must therefore (1) keep the correction (give the share to the partner instead of dropping it),
+  (2) act only where the partner has room on the open side (never at a one-file choke or in a two-diameter corridor),
+  (3) act only between co-walkers (two files meeting head-on still squeeze past each other against the walls), and
+  (4) act only at a face the walker's leg runs along, not at the vertex its route rounds (the slide round a jamb's
+  vertex is what funnels a crowd into a gap).
+
+### 29.3 Cause 2 traced: the corner is handed off along a chord that only keeps the bare terrain radius
+
+The trace of site B (`showc.tr` `WU` rows: position, clearance and the remaining funnel waypoints per tick):
+
+1. **Arrival inside the leg.** On the 14-cell leg from site A to the plateau corner (26, 26) the column is two or three
+   bodies wide, and its bodies spread across the route; #11 reaches (26.01, 24.88) at t257 a quarter cell (0.25) to
+   the inner side of its leg, #9 likewise.
+2. **The hand-off.** `drop_passed_waypoints` (plan `2026-11-09-sc2-pathfinding` D-9 A2) drops a waypoint once the unit
+   is within `max(speed, 2r + WAYPOINT_HANDOFF_MARGIN)` of it (0.85 for radius 0.375) and the next waypoint is in view
+   by `probe_permits`, which sweeps the disc at the **terrain radius**. #11 drops the arc's first point (25.46, 25.84)
+   at about 0.65 from it, the second (25.44, 26.00) at 0.54 (t263, from (25.74, 25.55)), and the exit point
+   (25.44, 26.50) at about 0.25 (from (25.59, 26.26)): each chord from where it stands to the next point is checked
+   only for touching the wall, not for keeping the route's clearance, so it cuts inside the arc (clearance less the
+   radius 0.01–0.04 at t265–271).
+3. **The leg after the corner.** It lands beside the face x = 26 at x 25.58–25.62, while its route runs at
+   x = 25.4375 (`D-H8`'s 0.5625 offset), and its next waypoint lies 8.5 cells ahead: aiming at it closes the 0.15 gap
+   over the whole leg, so it walks beside the face with `g` 0.03–0.05 (#9 t271–292, #11 t265–286, #8, #5; no friend
+   push). Battle 40's 37 own-step contacts at the ramp corner (44, 47) are the same hand-off.
+
+The hand-off's view test is the place: a corner "has done its work" (D-9 A2's words) when the unit can see past it,
+but the funnel built the route to pass the corner at `r + m(v)`, and the hand-off lets the unit take a chord that
+passes it at `r`. Nothing else steers the unit back to the route's offset.
+
+### 29.4 StarCraft II basis
+
+5.0.14 data: a ground unit's mover is `CMoverAvoid` with no field but placement (`core MoverData:7`); a unit collides
+with units by `Radius` and `SeparationRadius` and with terrain by `InnerRadius` (Marine 0.375, `liberty
+UnitData:4837–4839`); `PushPriority` is 10 for every unit (`core UnitData:59`). Nothing in the data says which of two
+co-moving allies yields beside a cliff, nor when a unit turns towards its next path point; both are engine behaviour,
+and the funnel, its margins and the hand-off are this project's model of it (D-4 to D-7, D-9). Observed play (marked
+so, charter §8): a group walking along a cliff compresses on its open side and slides along the cliff without
+grinding into it; units round a cliff corner without hugging its far face. The wiki mirror (`~/scratch/sc2-wiki/`,
+secondary) lists `CUnit`'s `PushPriority`, `SeparationRadius` and `InnerRadius` with no behaviour. So `D-H9` and
+`D-H10` change no sourced value (no radius, priority, speed, or who pushes whom between sides): `D-H9` changes which of
+two allies of equal priority takes a correction the wall cannot take, `D-H10` when a unit leaves a corner. Each is a
+**minor difference in detail** of movement, recorded in B-300's row (charter §8), within the owner's rules (enemies,
+engaged units and holders are outside both).
+
+### 29.5 Rule `D-H9` (Horizon only): beside a straight wall, the open-side co-walker takes the correction
+
+**Scope, per body and tick, fixed at the contact pass's start** (where Phase 5 left the body, so the pass stays
+order-independent). A body is **in scope** with the wall normal `n` when all hold:
+
+1. **Walking:** ground layer, `moving`, not `engaged`, not `holding`, not `fixed` (the owner's rules: an attacker in
+   its band, a holder and any enemy pair are untouched).
+2. **Near a straight face:** its nearest wall within `terrain_radius + radius × SOLVER_STEP_RADIUS_CAP` (its disc plus
+   one iteration's largest step, `D-H7x`'s band) is a **face**: the wall point is the foot of the perpendicular on the
+   edge, i.e. the offset from the wall point to the centre is along the edge's open-side normal `n`
+   (`|cross(p − c, n)| ≤ WALL_CONTACT_TOLERANCE` and `(p − c)·n ≥ 0`). A vertex is not a face: the slide round a
+   vertex is the corner's, left as it is (§29.2 item 4).
+3. **Its leg runs along the face:** its route has a next waypoint `w0` and `(w0 − p)·n ≥ 0`: the leg does not close on
+   the face. A leg into the face's line (a gap in it ahead) is out of scope.
+4. **Room on the open side:** `probe_permits` from `p` to `p + n × (2·radius + 2·CORNER_SAFETY_MARGIN)`: another body of
+   its size, with the route margin on each side, fits between it and whatever lies across. A one-file choke, a
+   two-diameter corridor and a gap narrower than four radii plus the margins are out of scope by construction (`D-H8`'s
+   N1 and N2 draw the same line).
+
+**The transfer, per friend pair.** For a pair of friends that are both walking (item 1) and **co-move** (the dot of
+their committed Phase 5 steps is positive), when a body in scope has a share `c_a` with a component into its face
+(`c_a · n < 0`), that component `k = (c_a · n) n` is removed from its share and subtracted from the partner's
+(`c_a ← c_a − k`, `c_b ← c_b − k`): the pair's relative correction is unchanged, the wall-side body is not moved into
+the face, and the partner moves that much further to the open side. If both bodies are in scope (two faces), each
+transfer is applied in turn; it is done once, when the pair's contribution is built (`build_cached_pair_contrib`), so
+the cache (`K-1`) keeps it. Enemy pairs, pairs with a holder, an engaged body or a standing body, head-on pairs (dot ≤
+0) and lateral parting impulses are unchanged; `Solver` and `Legacy` are untouched.
+
+- **Nothing tuned.** The band is `D-H7x`'s (one iteration's largest step); the room is one body and the route margin
+  twice (`D-H8`'s N2 line); "co-moving" and "along" are signs; the transfer is exact (integer, the share's own
+  component). No constant is added.
+- **What it forbids.** A co-walker's share pressing a walker into a straight face it walks along when the partner
+  could have moved instead. **What it allows.** The crowd's push into a jamb's vertex (the slide into a gap); any push
+  at a one-file choke, in a two-diameter corridor, from an oncoming friend, by an enemy, onto a holder or an attacker;
+  the unit's own step towards the face; the terrain slide.
+- **Mechanics.** A per-body `Option<SimVec2>` normal in `HorizonState` (retained `Vec`, cleared per tick), filled by a
+  wall query in `collision.rs` for bodies of at least one active friend pair only (a `// PERFORMANCE RATIONALE:` block:
+  the query costs one `wall_contact` and one `probe_permits` per such body per tick); the transfer in
+  `accumulate_horizon_pair` after `build_cached_pair_contrib`, with the `FLAG_HAS_*` bits set for a share it creates.
+  Typed errors are reported as `MovementInvariant` (no `unwrap_or`); `CHECKSUM_SCHEMA_VERSION` unchanged.
+
+### 29.6 Rule `D-H10` (Horizon only): a corner is handed off only along a leg that keeps its clearance
+
+In `drop_passed_waypoints`, under `Horizon`, when the unit would drop its first waypoint `w0` for being **near** it
+(not for being **past** it: a unit pushed past its corner still never turns back, D-9 A2), the leg from where it
+stands `p` to the next waypoint `w1` must also keep the clearance
+
+`keep = min(clearance(w0), clearance(p)) − WALL_PROBE_SLACK`,
+
+each clearance measured at the terrain radius plus `max(CORNER_SAFETY_MARGIN, cap(r))` (`cap` as `D-H8`'s, from
+`open_corner_margin_permille`, so the clearance read never exceeds the most a route keeps): if `keep` exceeds the
+terrain radius and the disc of radius `keep` cannot be swept from `p` to `w1` (`segment_is_passable`), the unit keeps
+`w0` this tick. Otherwise the hand-off is today's.
+
+- **What it means.** The funnel placed `w0` at the route's clearance from the corner (`r + m(v)`); the unit leaves `w0`
+  for `w1` only along a chord that passes the corner no nearer than the route does, or than the unit itself already
+  stands (a unit pushed close to the wall is never held back by a clearance it does not have: the rule never makes a
+  hand-off harder than walking on from where it is at its own clearance). A unit inside the leg keeps aiming at the
+  arc's points, which lie on the route's circle, so it returns to the route's offset round the corner and leaves the
+  arc on the next leg's line.
+- **Nothing tuned.** The clearance is the route's own (read at `w0`) and the body's own; the slack is the probe's;
+  the read's cap is `D-H8`'s. No constant is added; integer only; two `clearance` queries and one sweep per hand-off
+  candidate (a unit within the hand-off radius of its first waypoint), never per body per tick otherwise.
+- **What it forbids.** The chord that cuts inside the route's circle (§29.3 item 2). **What it allows.** Every hand-off
+  by `past`, every hand-off where the unit's own clearance is the smaller, the final approach to an order's goal (the
+  last waypoint is not handed off), `Solver` and `Legacy` (unchanged).
+
+### 29.7 Planning measurement (information; one run per arm, nothing iterated or tuned)
+
+Arms on the prototype (`mkP.py`): **P0** = the base (byte-identical to MD, §29.1); **S** = `D-H9`; **C** = `D-H10`;
+**SC** = both (for the order question, §29.11). The prototype's face test is `mkP.py`'s (as §29.5 item 2); the
+planning tool `kinds.py` classifies a contact as a face when the offset from the wall point is axis-aligned or
+diagonal within 1°, `faceclr.py` likewise (the maps' walls run that way); the build replaces both with the exact test.
+
+| Measure (showcase unless named) | P0 | S | C | SC |
+|---|---:|---:|---:|---:|
+| Contacts eps 0.01 (pressed by a friend) | 98 (67) | 89 (54) | 95 (85) | **12** (8) |
+| — site A / A′ / B / elsewhere | 66 / 3 / 10 / 19 | 37 / 11 / 2 / 25 | 65 / 26 / 2 / 2 | 10 / 1 / 1 / 0 |
+| Exact touches; face pressed by a friend; vertex pressed by a friend; own step | 61; 43; 16; 1 | **32**; **7**; 23; 1 | 75; 55; 18; 2 | **8**; 1; 7; 0 |
+| Eps 0.01: face presses by a friend / own-step contacts | 48 / 6 | **12** / 11 | 63 / **3** | 1 / 1 |
+| Per unit exact touches | #5 3, #7 5, #8 2, #10 1, #12 13, #13 35, #22 2 | #6 4, #7 2, #10 9, #12 1, #13 15, #23 1 | #7 5, #8 1, #9 2, #12 13, #13 35, #23 13, #24 6 | #7 1, #13 7 |
+| Face `g < 0.05` share: site A / A′ / B | 0.160 / 0.020 / 0.256 | 0.127 / 0.015 / 0.184 | 0.161 / 0.058 / **0.000** | **0.074** / 0.000 / 0.000 |
+| Corner `g < 0.05` share: site A / A′ / B | 0.109 / 0.058 / 0.060 | 0.103 / 0.073 / 0.071 | 0.076 / 0.018 / 0.046 | 0.034 / 0.008 / 0.021 |
+| Face `g` 10th percentile: A / A′ / B | 0.000 / 0.073 / 0.039 | 0.041 / 0.102 / 0.039 | 0.000 / 0.105 / **0.187** | 0.101 / 0.162 / 0.181 |
+| Tick-0 routes summed | 1,663.77 | 1,663.77 | 1,663.62 | 1,663.62 |
+| Battle 40 (24 seeds): contacts eps 0.01 / exact / pressed by a friend | 449 / 311 / 366 | **214 / 160 / 160** | **195 / 151 / 154** | 161 / 130 / 125 |
+| — face presses / vertex presses / own-step contacts | 224 / 165 / 37 | **17** / 153 / 33 | 44 / 130 / **18** | 8 / 133 / 17 |
+| — seeds with contacts above P0 (exact above P0) | — | 2 (2) | 3 (2) | 2 (2) |
+| — result (expect tanks 2–3): seeds with 1 / 2 / 3 tanks left | 1 / 19 / 4 | 2 / 17 / 5 | 0 / 18 / 6 | — |
+| Harness dev 1–200: deadlocks + give-ups `gap` / `lanes` / `corner` | 2 / 2 / 0 | 2 / **0** / 0 | **6** / 2 / 0 | — |
+| — `hallway` / `corridor` / `deep-queue` | — | `hallway` 43 scenes moved, completions and path equal; `corridor`, `deep-queue` byte-identical | all three byte-identical | — |
+| — `rows.py` not-worse failures | — | `fo_move_max` (largest moving friend overlap) in `gap` 0.0749 → 0.0784, `corner` 0.0563 → 0.0588, `lanes` 0.0702 → 0.0725; every other column inside P0's interval | `fo_move_max` in `gap` 0.0749 → 0.0767; `gap` deadlocks 1 → 3 (inside [0, 3]) | — |
+
+- **Each rule touches its cause.** `D-H9` removes the face presses (showcase 48 → 12, battle 40 224 → 17) and halves the
+  showcase's exact touches; the presses left at site A are at the vertices (29, 12) and (26, 12) (§29.5 item 2 leaves
+  them), and the face `g < 0.05` share at site A moves little (0.160 → 0.127) because unit-ticks within 0.05 of a face
+  are also the routes of corners that are not open (#12's route keeps 0.55 at (29, 12), `g` 0.05 by construction).
+  `D-H10` removes the cut at site B (face `g < 0.05` 0.256 → 0, its 10th percentile 0.039 → 0.187) and halves battle 40's
+  own-step contacts (37 → 18).
+- **No choke deadlocks in planning.** Unlike `D-H7x` and the corner probe (§23.6, §23.12), neither rule raises `gap`'s
+  or `lanes`' deadlocks beyond P0's interval on development 1–200; `hallway` moves under `D-H9` (oncoming files beside
+  co-walkers) with equal completions. Both raise `fo_move_max` slightly (the partner takes a share the wall refused,
+  so it overlaps its own neighbours a little more): a column (ix) of the bars, which the 1,000-scene run may fail; it
+  is recorded as a prediction, and nothing is changed for it.
+- **`D-H10` alone moves the order in which P1's column reaches its ramp (A′),** where #23 and #24 are then pressed onto
+  the face y = 52 by co-walkers (26 contacts, 23 by friends, exact touches 61 → 75): cause 1 at another place, not a cut.
+  With `D-H9` beside it (SC) the showcase's contacts fall to 12 and its exact touches to 8. This decides the order of
+  the two trials (§29.11) and is a prediction for `D-H10`'s bar 3 (§29.9).
+
+### 29.8 Tests
+
+`D-H9` (written in `WP68`; red on the base where marked; units in `solver/horizon_pass.rs` and `collision.rs`,
+integration in `crates/sim_core/tests/wall_press_tests.rs`):
+
+1. **Red:** two walking friends co-moving along a straight wall, the wall-side one in band, the partner overlapping it
+   from the open side and slightly ahead: the wall-side body's pass displacement has no component into the face
+   (`≥ −WALL_CONTACT_TOLERANCE`), the partner's moves to the open side by that component, and their separation equals
+   the base's to 2⁻³².
+2. **Green before and after:** the same with the partner oncoming (steps' dot ≤ 0), with an enemy partner, with an
+   engaged wall-side body, with a holder, with a standing partner: bit-identical to the base.
+3. **Green before and after:** the same at a vertex (the wall point an edge's end), and with the leg closing on the face
+   (`(w0 − p)·n < 0`): bit-identical.
+4. **Green before and after:** a two-diameter corridor and a gap of width `4r + 2·CORNER_SAFETY_MARGIN − 2⁻³²` (no room):
+   bit-identical; §23.6's `hallway` seed 2 and `gap` seed 70 scenes: every walker arrives.
+5. **Red:** the scope's unit cases (face, vertex, leg sign, room) and the transfer's arithmetic (integer, the pair's
+   relative correction preserved exactly).
+6. **Green:** `solve_horizon_is_bit_identical_across_body_permutations` with a wall beside two co-walkers.
+7. **Red (integration):** a column of eight armed ground units chosen from the shipped catalog by properties (smallest
+   radius; no identity named, C5) walks a 4-cell ramp along its side wall: no walking body touches the face while a
+   co-walker's share presses it (contact-phase displacement into the face while touching it, as §23.9 test 7).
+
+`D-H10` (written in `WP70`; red on the base where marked; units in `locomotion.rs`, integration in
+`crates/sim_core/tests/route_following_tests.rs`):
+
+8. **Red:** a unit a quarter cell inside its leg, near a corner whose route offset is `r + m`, `m > CORNER_SAFETY_MARGIN`:
+   it keeps its first waypoint while the chord to the next would pass the corner nearer than `min(clearance(w0),
+   clearance(p))`, and drops it once the chord keeps it.
+9. **Green before and after:** a unit pushed past its corner (`past`): handed off as on the base; a unit whose own
+   clearance is the smaller: handed off as on the base; `Solver` and `Legacy`: bit-identical.
+10. **Green before and after:** a one-file gap (`m = CORNER_SAFETY_MARGIN`): every walker arrives; per-tick positions
+    reported against the base.
+11. **Red (integration):** a column of eight armed ground units rounds a plateau corner in open ground: after the
+    corner, no walking body's clearance less its terrain radius is below `CORNER_SAFETY_MARGIN` on the next leg within
+    two cells of the face, and none touches.
+12. Existing tests that pin the hand-off (`route_following_tests.rs`, `drop_passed_waypoints`'s units) stay green or
+    are restated with their scene's clearances in the comment; each restatement listed in the handback.
+
+### 29.9 Bars (registered now, before any build; development seeds and XD only)
+
+**Arms.** **B** = `main` at the package's base (with `D-H8`; with `D-B304′` if it landed first), re-measured first
+(S-H73); **BS** = B + `D-H9`; for the second trial **B′** = B, or BS if `D-H9` was kept, and **B′C** = B′ + `D-H10`.
+Release tools, `~/scratch/b300-plan/scripts` and `~/scratch/hz-a20b/scripts` with the exact face test of §29.5
+replacing `kinds.py`'s and `faceclr.py`'s heuristic (the build ships the tools' version used in the log). One run
+each. Held-out sets are forbidden (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD 7,000,001–7,010,000
+only on a built arm.
+
+**Common bars (both trials, each against its own reference arm):** §24.10's (i)–(vi) (matrix flags and verdicts, no
+stall end where the reference is decisive, misses not above the reference's except restatements under §19.9 item 3,
+every moved battle attributed; battle 41 all six alive and #4's longest out-of-reach stand ≤ 25 ticks; battle 39a no
+Roach wipe; battle 31 0 time-outs; CS = S; goldens; clippy and C3, C8, C10–C14), (ix) (harness development 1–1,000, 13
+families and the mirror, every family not worse by `rows.py` with `path` and `mean_done_tick`; **`gap`, `lanes`,
+`corner`, `hallway`, `corridor`, `deep-queue` named**, their deadlocks and give-ups not above the reference in total
+and in no family's 95 % interval; `--permute 7` H-3 0 of 14,000; XD on the built arm, the same rows), (x) (the lane
+fight's winner; a change goes to the owner, S-H51), (xi) (tick-0 routes summed within 2 %; lane fight's first tick
+within 2 %), (xii) (C-0 every row ≥ 54 projected ticks per second; release bench every scenario ≥ 25).
+
+**Trial S (`D-H9`, BS against B):**
+
+- **S1 (the cause).** Showcase contacts (eps 0.01) at a face pressed by a friend: at most half of B's in total and at
+  site A; battle 40's: at most half of B's in total.
+- **S2 (the look, and the rule's reach).** Showcase exact touches lower than B's in total, and contacts at eps 0.01
+  lower in total. Every face press by a friend left on BS (showcase and battle 40) is traced to the condition of §29.5
+  that left its pair out of scope (oncoming partner, no room, leg closing, vertex, a non-walker); one inside the scope
+  is a defect of the rule and stops measurement (S-H78). Per-unit counts are reported, not barred: §24.13 showed that
+  per-unit and per-seed counts move with the column's order of arrival.
+- **S3 (no shift of the press to the open side).** Showcase and battle 40 contacts at vertices pressed by a friend not
+  above B's by more than B's own count of face presses removed (the transfer must not move the press to a corner);
+  reported per site.
+- **S4 (chokes, the bars that stopped §23.12).** In harness development 1–1,000, `gap`, `lanes` and `corner`:
+  deadlocks plus give-ups not above B's in total per family (B on `D-H8`'s base: §24.13's 6, 4, 0 on `9b5e8a3d`,
+  re-measured); `hallway` and `corridor` byte-identical or not worse; every scene where a walker gives up or deadlocks
+  on BS and not on B traced (scope fired or not; the face, the room, the partner).
+
+**Trial C (`D-H10`, B′C against B′):**
+
+- **C1 (the cause).** Showcase face `g < 0.05` share at site B at least halves and its 10th percentile does not fall;
+  battle 40's own-step contacts at the ramp corner (44, 47) lower in total.
+- **C2 (the corners).** Showcase corner `g < 0.05` share not above B′'s at sites A, A′ and B; own-step onsets at
+  vertices (showcase and battle 40) lower in total.
+- **C3 (the look).** Showcase exact touches lower than B′'s in total; contacts at eps 0.01 lower in total; per unit
+  reported, each unit above B′ with its trace (cause 1 at a face, or a cut the rule should have refused, which stops
+  measurement under S-H78).
+- **C4 (chokes and arrival).** `gap`, `lanes`, `corner`: deadlocks plus give-ups not above B′'s per family; `mean_done_tick`
+  and `path` not worse (the unit keeps a waypoint longer; it must not arrive later); every scene worse traced.
+
+### 29.10 Stop rules (fixed in advance)
+
+- **S-H73 (premise).** If the package's base does not reproduce `D-H8`'s probe arm (§29.1: `WS`/`WC` rows of the
+  showcase byte-identical to `~/scratch/hz-a20b/o/MD/show.tr`, battle 40 449 / 311 / 366) — or, on a base with
+  `D-B304′` or another movement package, its own figures recorded before any arm — the implementer stops and reports.
+- **S-H74 (trial S probe, `WP67`).** `D-H9` is pre-registered in `WP67`'s log exactly as §29.5 words it before its
+  tools are built, and run once. If it fails a common bar or S1–S4, the traces go to the orchestrator; nothing is
+  tuned (no other band, room, co-moving test or share); `WP68` does not run.
+- **S-H75 (trial S build).** A built `D-H9` that fails any bar is reverted; the cause stays in B-300's row.
+- **S-H76 (trial C probe, `WP69`).** `D-H10` likewise, pre-registered as §29.6 words it, run once against B′. A failure
+  goes to the orchestrator with its traces; nothing is tuned (no other clearance, cap or scope).
+- **S-H77 (trial C build).** A built `D-H10` that fails any bar is reverted.
+- **S-H78 (reach).** A family or battle predicted byte-identical that moves, or a moved scene whose trace shows no
+  firing of the rule, stops measurement until traced.
+- **S-H79 (owner's rules).** A WP that needs to transfer or refuse an enemy's push, to move a holder, or to change an
+  engaged unit's share stops (`D-H9`'s scope excludes all three by item 1).
+- **S-H51** carries (a lane-fight winner change goes to the owner with the take before any re-time); **S-H57** carries
+  (CS ≠ S or a `Legacy` change stops).
+
+### 29.11 Work packages, and the order of the two trials
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP67` | Trial S probe: records (evidence §10.35 extended); base B re-measured (S-H73); the exact face test in the tools; `PREREG.md` for S; arm BS from `mkP.py`'s `D-H9` part as §29.5 words it; every bar of §29.9 for trial S except XD, C-0 and goldens | M | this amendment on `main`; `D-H8` on `main` (`WP58`) | per-arm table recorded; probe passed, or S-H74 reported |
+| `WP68` | Only after `WP67` passes: build `D-H9` (scope, transfer, retained buffer, docs and invariants of `horizon_pass.rs` and `collision.rs`), tests 1–7; every bar on the built arm with XD, C-0 and the bench (S-H75); goldens and pins once (first differing checkpoints traced to a transfer); `DESIGN.md` B-300; the storyboard take on radv with stills at site A (S-H51) | L | `WP67` passed | kept or reverted; records on the branch; a verifier's package gate green |
+| `WP69` | Trial C probe on B′ (BS if `WP68` kept `D-H9`, else B): `PREREG.md` for C; arm B′C from `mkP.py`'s `D-H10` part as §29.6 words it; every bar of §29.9 for trial C except XD, C-0 and goldens | M | `WP68` kept or reverted (or `WP67` failed) | per-arm table recorded; probe passed, or S-H76 reported |
+| `WP70` | Only after `WP69` passes: build `D-H10`, tests 8–12; every bar on the built arm with XD, C-0 and the bench (S-H77); goldens and pins once; `DESIGN.md` B-300 fixed or narrowed; the take with stills at site B | M | `WP69` passed | kept or reverted; records; a verifier's package gate green |
+
+**Order.** Trial S runs first because `D-H10` alone moves the arrival order at A′ into cause 1 (§29.7: exact touches
+61 → 75 on P0, 32 → 8 with `D-H9` beside it), so C's bar C3 is predicted to fail on a base without `D-H9`. That
+prediction is recorded, not used to change C: if `D-H9` is withheld, `WP69` still runs once on B, and a C3 failure
+attributed to cause 1 at a face goes to the orchestrator under S-H76 for the owner. The two rules share no code and
+each is kept or reverted on its own bars. Whichever movement package lands meanwhile (`D-B304′`, Amendment 24) makes
+the next WP re-measure its reference (S-H73). New bugs take numbers from **B-305**.
+
+### 29.12 Records, decisions and out of scope
+
+- **`DESIGN.md` §4:** B-300's row is not edited on this branch, because `D-H8`'s build (§24 `WP58`) is restating the
+  same row now; `WP67` adds this amendment's two causes (§29.2, §29.3), the rules and the planning figures to it, on a
+  base that has `WP58`'s text. B-300 stays open.
+- **Decided (agent's call, charter §8):** cause 1 is the co-walker beside, not the file behind (§29.2); the rule moves
+  the share to the partner rather than dropping it, and acts only where the partner has room, between co-walkers, at a
+  face the leg runs along, so the three places that stopped `D-H7x` and the corner probe (one-file chokes, the jamb's
+  vertex, head-on files) are outside it by construction; cause 2 is the hand-off's view test, so the rule is placed
+  there, not in steering (a steering offset fights the route every tick, §24.3 item 4); the trials run S first.
+- **Out of scope:** vertex presses at the corners the routes round (the corner's slide, which `D-H8` widened and which
+  chokes need; §29.7 shows 16–23 exact touches left at (29, 12) and (26, 12) on S); a return-to-route steering for a
+  body displaced on a long leg in open ground (no wall involved); slot or formation offsets for columns (StarCraft II's
+  group moves keep offsets only outside a group's box; a separate question if the owner wants it); the corner probe
+  and `D-H7x` (rejected).
+- **For the owner:** nothing to decide now. Two predictions are recorded: `D-H10` alone raises the showcase's touches
+  at P1's ramp by changing the order of arrival, which `D-H9` removes; and S leaves the vertex presses at (29, 12).
+  If a trial fails on a recorded prediction, the orchestrator files the question then (Q0186 is the next number).
