@@ -5060,18 +5060,8 @@ mod tests {
         });
     }
 
-    /// §27.6 test 3's scene under the `Solver` pipeline on a flat 48 × 32 world: the ranged,
-    /// armed ground archetype of lowest id (chosen by capability, charter §3.3) of player 0
-    /// stands midway through its weapon's band of a holding enemy of its kind, attacks it through
-    /// a player's command until its weapon has fired, then takes a non-queued `Move` back a
-    /// quarter of the band and walks it for two ticks (past `D-H7i`'s first tick). Both units
-    /// have life enough not to die. Returns the world, the walker and the enemy.
-    fn moving_back_in_band_under_the_solver() -> Result<
-        (crate::SimWorld, sim_types::EntityId, sim_types::EntityId),
-        Box<dyn std::error::Error>,
-    > {
-        use crate::entity::WeaponPhase;
-        use sim_types::{AttackOrigin, MoverType, PlayerId, UnitOrder};
+    /// A flat 48 × 32 world of the shipped catalog under the `Solver` pipeline.
+    fn flat_solver_world() -> Result<crate::SimWorld, Box<dyn std::error::Error>> {
         let map = sim_map::GameMap::new(
             48,
             32,
@@ -5085,6 +5075,22 @@ mod tests {
                 pipeline: crate::catalog::MovementPipeline::Solver,
                 ..rules.contact()
             })?);
+        Ok(world)
+    }
+
+    /// §27.6 test 3's scene under the `Solver` pipeline on a flat 48 × 32 world: the ranged,
+    /// armed ground archetype of lowest id (chosen by capability, charter §3.3) of player 0
+    /// stands midway through its weapon's band of a holding enemy of its kind, attacks it through
+    /// a player's command until its weapon has fired, then takes a non-queued `Move` back a
+    /// quarter of the band and walks it for two ticks (past `D-H7i`'s first tick). Both units
+    /// have life enough not to die. Returns the world, the walker and the enemy.
+    fn moving_back_in_band_under_the_solver() -> Result<
+        (crate::SimWorld, sim_types::EntityId, sim_types::EntityId),
+        Box<dyn std::error::Error>,
+    > {
+        use crate::entity::WeaponPhase;
+        use sim_types::{AttackOrigin, MoverType, PlayerId, UnitOrder};
+        let mut world = flat_solver_world()?;
         let kind = world
             .catalog
             .archetypes()
