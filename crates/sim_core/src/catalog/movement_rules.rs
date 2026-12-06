@@ -9,9 +9,7 @@
 //! `2026-11-20-contact-solver` (§3.6): which movement pipeline runs, the contact solver's
 //! iteration count, its dead band and moving-overlap bound (sanctioned deviation D-α), the side
 //! rule's horizon factor, the D-β switch, the crowd extension C-3′ of plan
-//! `2026-11-26-friend-crowd-overlap` (`crowd_iterations`, `crowd_depth`), and rule `D-H8`'s
-//! open-corner route margin of plan `2026-11-28-unified-crowd-horizon` §24.5
-//! (`open_corner_margin_permille`, honoured under the Horizon pipeline only). It is parsed into
+//! `2026-11-26-friend-crowd-overlap` (`crowd_iterations`, `crowd_depth`). It is parsed into
 //! [`MovementRules`], validated, and carried by the [`UnitCatalog`](super::UnitCatalog) the
 //! world is built with. Like every catalog it is not hashed; lockstep peers must load equal files.
 //!
@@ -20,12 +18,10 @@
 //! least zero world units, and
 //! [`ContactRules`] with at least one iteration,
 //! `0 < dead_band_permille < moving_overlap_permille < 1000`, a horizon factor of at least 1,
-//! `iterations ≤ crowd_iterations ≤ 1000`, a crowd depth of at least 1 and an open-corner margin
-//! of at most 1000 permille.
+//! `iterations ≤ crowd_iterations ≤ 1000` and a crowd depth of at least 1.
 
 use crate::error::{SimCoreError, SimResult};
 use serde::{Deserialize, Serialize};
-use sim_map::CornerRule;
 use sim_types::SimScalar;
 
 /// The largest accepted lane tolerance, in permille (a lane twice as long as the own route).
@@ -45,10 +41,6 @@ pub const STARCRAFT_FOLLOW_RANGE_SLOP: u16 = 1;
 /// `AbilData.xml`:1371–1377 at `5444e12f13`). The rules a catalog is built with before
 /// `movement_rules.ron` replaces them carry it; the file authors the shipped value.
 pub const STARCRAFT_FOLLOW_ACQUIRE_RANGE: u16 = 6;
-
-/// The largest accepted open-corner margin, in permille of the disc's radius (rule `D-H8`, plan
-/// `2026-11-28-unified-crowd-horizon` §24.5): a margin of a whole radius.
-pub const MAX_OPEN_CORNER_MARGIN_PERMILLE: u16 = 1000;
 
 /// The most averaged iterations per tick C-3′ may run (plan `2026-11-26-friend-crowd-overlap`
 /// §4.1): a bound on the cost of one tick, far above any derived value.
@@ -125,12 +117,6 @@ pub struct ContactRules {
     /// `crowd_iterations` is derived; [`REFERENCE_CROWD_DEPTH`] when the file omits it. Read by
     /// the derivation test only.
     pub crowd_depth: u16,
-    /// Rule `D-H8` (plan `2026-11-28-unified-crowd-horizon` §24.5): the largest extra margin a
-    /// route keeps round an open corner, in thousandths of the walker's radius (the margin is
-    /// `min(r · this / 1000, max(CORNER_SAFETY_MARGIN, (c − 4r) / 2))` world units, `c` the far
-    /// clearance). Honoured under [`MovementPipeline::Horizon`] only ([`Self::corner_rule`]);
-    /// 0, the value a file that omits it reads, rounds every corner at the uniform margin.
-    pub open_corner_margin_permille: u16,
 }
 
 /// The contact section as `movement_rules.ron` writes it: `nudge_engaged_along_ring`,
@@ -150,8 +136,6 @@ struct ContactRulesFile {
     crowd_iterations: Option<u16>,
     #[serde(default = "crowd_depth_default")]
     crowd_depth: u16,
-    #[serde(default)]
-    open_corner_margin_permille: u16,
 }
 
 impl From<ContactRulesFile> for ContactRules {
@@ -166,7 +150,6 @@ impl From<ContactRulesFile> for ContactRules {
             nudge_engaged_along_ring: file.nudge_engaged_along_ring,
             crowd_iterations: file.crowd_iterations.unwrap_or(u16::from(file.iterations)),
             crowd_depth: file.crowd_depth,
-            open_corner_margin_permille: file.open_corner_margin_permille,
         }
     }
 }
@@ -199,23 +182,7 @@ impl ContactRules {
         nudge_engaged_along_ring: true,
         crowd_iterations: 21,
         crowd_depth: REFERENCE_CROWD_DEPTH,
-        open_corner_margin_permille: 0,
     };
-
-    /// The corner rule the world's routes use (rule `D-H8`, plan
-    /// `2026-11-28-unified-crowd-horizon` §24.5): [`CornerRule::Open`] with
-    /// `open_corner_margin_permille` under the Horizon pipeline when that is above 0, else
-    /// [`CornerRule::Uniform`] (the `Solver` and `Legacy` pipelines route as before, S-H7).
-    #[must_use]
-    pub fn corner_rule(&self) -> CornerRule {
-        if self.pipeline == MovementPipeline::Horizon && self.open_corner_margin_permille > 0 {
-            CornerRule::Open {
-                per_radius_permille: self.open_corner_margin_permille,
-            }
-        } else {
-            CornerRule::Uniform
-        }
-    }
 
     /// Whether C-3′ is switched on: `crowd_iterations` above `iterations`.
     #[must_use]
@@ -256,12 +223,6 @@ impl ContactRules {
         }
         if self.crowd_depth == 0 {
             return Err(invalid("crowd_depth", "must be at least 1"));
-        }
-        if self.open_corner_margin_permille > MAX_OPEN_CORNER_MARGIN_PERMILLE {
-            return Err(invalid(
-                "open_corner_margin_permille",
-                "must be at most 1000",
-            ));
         }
         Ok(self)
     }
@@ -588,54 +549,6 @@ mod tests {
         assert!(matches!(
             MovementRules::from_ron_str(&text(0, CONTACT)),
             Err(SimCoreError::CatalogInvalidValue { .. })
-        ));
-        Ok(())
-    }
-
-    /// Plan `2026-11-28-unified-crowd-horizon` §24.9 test 9 (rule `D-H8`): the open-corner
-    /// margin parses, reads 0 when absent, accepts 1000 and refuses 1001 with a typed error; the
-    /// corner rule is `Open` only under `Horizon` with a non-zero margin.
-    #[test]
-    fn the_open_corner_margin_is_read_validated_and_honoured_under_horizon_only() -> SimResult<()> {
-        let absent = MovementRules::from_ron_str(&text(21, CONTACT))?;
-        assert_eq!(absent.contact().open_corner_margin_permille, 0);
-        assert_eq!(absent.contact().corner_rule(), CornerRule::Uniform);
-        let with = |pipeline: &str, permille: u32| {
-            let contact = CONTACT.replace("Legacy", pipeline).replace(
-                "moving_friends_push: true)",
-                &format!("moving_friends_push: true, open_corner_margin_permille: {permille})"),
-            );
-            MovementRules::from_ron_str(&text(21, &contact))
-        };
-        let horizon = with("Horizon", 500)?.contact();
-        assert_eq!(horizon.open_corner_margin_permille, 500);
-        assert_eq!(
-            horizon.corner_rule(),
-            CornerRule::Open {
-                per_radius_permille: 500
-            }
-        );
-        assert_eq!(
-            with("Horizon", 0)?.contact().corner_rule(),
-            CornerRule::Uniform
-        );
-        assert_eq!(
-            with("Horizon", 1000)?.contact().open_corner_margin_permille,
-            MAX_OPEN_CORNER_MARGIN_PERMILLE
-        );
-        for pipeline in ["Solver", "Legacy"] {
-            assert_eq!(
-                with(pipeline, 500)?.contact().corner_rule(),
-                CornerRule::Uniform
-            );
-        }
-        assert!(matches!(
-            with("Horizon", 1001),
-            Err(SimCoreError::CatalogInvalidValue { .. })
-        ));
-        assert!(matches!(
-            with("Horizon", 70_000),
-            Err(SimCoreError::RonDeserializationError(_))
         ));
         Ok(())
     }

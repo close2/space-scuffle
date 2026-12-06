@@ -1524,10 +1524,6 @@
         // section 19.9 item 3): under D-H7s′ and D-H7r′ the roaches kill one more tank on development seed 18
         // (1 tank left, no stall flag); the claim's winner is unchanged, so red's lower bound 2 -> 1. The roaches
         // win seeds 7 (3 left) and 13 (2 left), as before; every seed of record holds.
-        // Restated for plan 2026-11-28-unified-crowd-horizon Amendment 20 WP58 (rule D-H8, wider route margin round
-        // open corners): the roaches' routes round the ramp's top corner (44, 47) wider and they crest in another
-        // order, so every seed's end tick moves; the tanks now win seeds 7 (3 left) and 13 (2 left) as well, so the
-        // roaches win none of the 24 development seeds. No stall flag; the claim and the range are unchanged.
         expect: (blue: (0, 0), red: (1, 3)),
     ),
     // Battle 41 (plan 2026-11-23-vision-and-detection §7.4): battle 40's plateau without its ramp

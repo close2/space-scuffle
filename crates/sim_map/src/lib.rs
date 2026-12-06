@@ -52,7 +52,7 @@ pub use navmesh::{
     EdgeKind, NavMesh, NavMeshError, TriangleKind, TriangleLabel,
 };
 pub use pathfinding::{
-    CornerRule, PathRequest, PathRequestWithVision, PathResult, Pathfinder, CORNER_SAFETY_MARGIN,
+    PathRequest, PathRequestWithVision, PathResult, Pathfinder, CORNER_SAFETY_MARGIN,
 };
 pub use sim_types::VisibilityState;
 pub use validation::{
