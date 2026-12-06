@@ -6924,3 +6924,254 @@ bugs take numbers from **B-305**.
   script); B-300, B-304, Q0184.
 - **For the owner:** nothing. The fix removes a name no order explains; Hold Position and the owner's movement rules
   are untouched.
+
+## 28. Amendment 24 (planning agent, 2026-12-06) — B-304's Successor: a Rank's End That Abuts Terrain Is Not a Way Round; Rule `D-B304′`, the Shut Passage Past an Allied Edge (`WP65`–`WP66`)
+
+- **Author:** a planning agent for the orchestrator (charter §6, full plan level: the rule moves showcase positions
+  and may move the goldens and terrain scenes of the harness). **Base:** `origin/main` `aeb23fa5` (Amendment 22's
+  records; `D-B304` withheld, the crates equal `b5332950`'s). **Branch:** `b304-plan`.
+- **Asked:** a successor to `D-B304` (§26.4, withheld under S-H63, §26.12) that removes the showcase's rocking at P1's
+  base and leaves battle 39a's flank walk round the firing rank untouched (Q0180 (b): that walk is normal StarCraft II
+  behaviour), grounded in what the unit should do and not fitted to the measured scenes (Q0162); or, if none
+  separates the two, say so and recommend slot reservation.
+- **Evidence** (scratch, never committed; evidence §10.33): `~/scratch/b304-plan/` — `scripts/` (`detour_probe.rs`,
+  `rock2.py`, `walk.py`, `detour18.py`, `firstdiff.py`, `build.sh` from `~/scratch/hz-a22b/scripts` with the paths
+  changed), `proto.diff` (sha256 `4f7a17d3541a5744…`: Amendment 22's patch `0001` with the prototype switch `HZP`
+  and the trace `HZDBG=<id>` added), `bin/<tool>-P` (one binary per tool; `HZP` unset or 0 is M, 1 is `D-B304` as
+  built, 2 is `D-B304` gated by §28.3's test, 3 is §28.3's rule), `o/` (showcase `show-{0,1,2,3}.{txt,err}`, traces
+  `dbg8-*.err`, `dbg6-3.err`; battle 39a `b39a-{0,1,3}/`; battles 26, 28–31, 34, 35, 40, 41 and the `pulse_bot` and
+  `razor_mantis` clashes in `m/`; harness `h/`). Development seeds only: the showcase's own seed, the 24 F31 seeds of
+  each battle named, clash seeds 1–4 and 7, harness development 1–200. No held-out set was played, traced, replayed or
+  read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played;
+  no full matrix was run.
+- **Arms checked.** `HZP=0` reproduces Amendment 22's M byte for byte (`~/scratch/hz-a22b/o/M/probe.txt`) and
+  `HZP=1` its B (`o/B/probe.txt`), so the prototype's switch is faithful; on 39a `HZP=1` gives Amendment 22's waits
+  (409, units 4, 6, 8).
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules (2026-11-24, 2026-11-29: allies nudge an
+  attacker only within its weapon band, Hold Position never moves, enemies never push); Q0180 (b); F31; §19.9's
+  classifier; §22.13's walk-away clause; every rule kept so far (`D-H7t`, `D-H7s′`, `D-H7r′`, `D-B295`); `D-B304`
+  stays withheld and is not rebuilt; `D-H8` is not built (Q0184's default). **Amendment 23** (`D-B303`, §27) is being
+  built independently: it moves no showcase row, matrix battle or golden (§27.7 bars 1, 2, 7), so this amendment's
+  figures are predicted to hold on a base that includes it, and the build re-measures M on whatever base it starts from
+  (S-H69).
+
+### 28.1 What S-H63 showed: one test, two different scenes
+
+`D-B304` waits when a committed walker's own edge has left the half-plane and the search offers the other edge. That
+describes both scenes and tells them apart in neither:
+
+| | Showcase, #8 (P1's base, ticks 946–1,335) | Battle 39a, roach #6 (seed 3,203,386,110) |
+|---|---|---|
+| The rank | #4, #9, #6 firing at structure #14 | roaches 5, 7, 8, 9 firing at the tanks |
+| The other edge | the clockwise edge, tangent to #4 | the clockwise edge, round the rank's south end |
+| What lies past the end body | the mineral block (x ≥ 48.5, y ≤ 51.0): from #4 (48.32, 51.90) to its corner 0.92, a gap of 0.54 between #4's body and the block, where the walker needs 0.75 (§26.2) | open ground: the map has no terrain near the fight |
+| Where the edge leads | a pocket west of the block, from which the goal is unreachable except back round the rank | round the rank to a firing place (`main`: engages at tick 152) |
+
+The difference is not the walker's state but **whether the other side is a way round at all**. A gap a body cannot
+fit through is not a gap; the walker should not take an edge whose only continuation is such a gap, and it should
+take an edge that leads round the end of its rank.
+
+### 28.2 Why the horizon offers a shut edge
+
+The polar horizon is one-dimensional: it knows, for each bearing, whether something blocks it, not what lies behind
+the thing that blocks it. A wall that stands beyond an allied body, on the far side from the walker, lies inside the
+ally's angular shadow and changes nothing in the free arcs: at tick 1,111 on M (`dbg8-2iv.err`), from (47.29, 52.26),
+#4's shadow covers [297.2°, 23.9°] and the block corner's wall shadows lie at [302.3°, 338.8°], inside it. The free
+arc's clockwise edge (294.4°, #4's shadow less the clearance margin) is tangent to #4, and sliding along it is
+allowed, but it leads only to the gap between #4 and the block, which is 0.54 wide. Bodies meet terrain at their
+terrain radius and other bodies at their collision radius (`movement/mod.rs`'s module doc, 5.0.14
+`min(InnerRadius, Radius)`): the walker passes between #4 and the block only if the block's nearest point is at least
+r(#4) + r(walker) + terrain radius(walker) = 1.125 from #4's centre; it is 0.92. If the polar view could see the wall
+behind #4, the inflated wall and the inflated ally would overlap and the edge would not exist; the view cannot,
+because it has no depth.
+
+For bodies behind bodies the same blindness has no lasting effect (a hidden body is cast in its own right once the
+walker moves, and allies move); for terrain behind a standing ally it produces an edge that is permanently a dead end.
+
+The swap of §26.2 cycle 1 follows: with its own (counter-clockwise) edge beyond the half-plane, the walker takes the
+clockwise edge, which is shut, and the next ticks undo it. When the other edge leads round the rank (39a), the same
+swap is the flank walk: the walker keeps going and the edge stays in the half-plane.
+
+### 28.3 Candidates weighed
+
+1. *The shut passage past an allied edge (`D-B304′`).* **Taken** (§28.4). It removes the edges that do not lead round
+   the rank, whatever the walker's commitment, and never touches an edge past which the walker fits, so 39a's walk
+   (open ground) cannot change.
+2. *`D-B304` gated by the shut test (wait only when committed and the other edge is shut).* Prototype `HZP=2`:
+   **byte-identical to M on the showcase**. At M's swap ticks (1,098–1,110) the clockwise edge is set by #9's shadow,
+   not #4's (`dbg8-2iv.err`, tick 1,102: #9 [293.2°, 88.8°], #4 [296.2°, 10.8°]), and the passage past #9 is open; the
+   rocking happens one body earlier than the shut gap. Not taken: the gate looks at the wrong tick, and the commitment
+   is not the cause.
+3. *Leave B-304 to slot reservation (Q0180 (b)'s follow-up).* Slot reservation decides which firing place a unit
+   walks to; #8 has none (three units, three places, §26.6), so a reservation sends it nowhere and the edge swap
+   remains. Not needed once 1 holds; B-294's improvement is unaffected.
+4. *Wall view out to the edge body* (cast wall shadows to the edge-setting ally's distance plus its radius, so the
+   existing overlap closes the edge). Equivalent in principle, but it widens every wall scan in `D-H7s′`'s scope and
+   moves every wall-rounding walk of those walkers; 1 queries terrain only when an edge is about to be taken. Not taken.
+5. *Route or aim changes* (the corner route through #4's gap; `aim_past_parked_body`). Rejected again for §26.3
+   item 4's reasons: StarCraft II's pathfinder sees terrain and structures, not units.
+
+### 28.4 Rule `D-B304′` (Horizon only): an allied edge whose passage is shut by terrain is not a way round
+
+In `horizon_step`, when the half-plane limit applies (`firing_line_wrap`: the scope and attribution of `D-H7s′`,
+unchanged) and the bearing the search chose lies off the desired bearing on side *s* (the sign of
+`desired.diff(chosen)`, not zero):
+
+1. **The edge body E.** The body whose shadow sets the free arc's end the chosen bearing was inset from, when that
+   body is a standing (`is_standing`) unit of the walker's own side. If the end is set by a wall shadow, an enemy, or a
+   moving body, the rule does not apply (a wall edge is a real way along the wall; an enemy or a moving friend is not
+   the walker's rank).
+2. **The passage test.** The edge is **shut** when a blocking terrain segment lies within
+   r(E) + r(walker) + terrain radius(walker) of E's centre (`blocking_segments_within`, each segment's contact
+   distance) with its nearest point on side *s* of the line from the walker through E (the sign of the cross product
+   of E − walker and the contact point − E): the walker passing E on that side meets the wall before it clears E.
+3. **The response.** If the chosen edge is shut, the walker takes the nearest admissible bearing on the other side
+   within the same turn limit (`HORIZON_HALF_PLANE_TURN`, margins as the search), if there is one and its own edge is not
+   shut, with its side preference set to that side at the committed midpoint; otherwise its step is **zero** and
+   `side_pref` is returned **unchanged** (the boxed walker waits, as `D-H7s` prescribes behind a solid rank).
+
+Everything else is unchanged: walkers outside `D-H7s′`'s scope, pursuits, `Solver`, edges set by walls, enemies or
+moving friends, and every edge past which the walker fits. On a map with no terrain within a body's width of a
+standing friend the rule never fires, by construction.
+
+- **Nothing tuned.** The distance is the sum the horizon already uses for the two kinds of contact (the ally's shadow
+  radius `r_a + r_b`, the wall's terrain radius); the side is geometry; the turn limit and margins are the search's.
+  No constant is added (`D-B304`'s `HORIZON_SIDE_COMMITTED` is not used; the side preference set in item 3 is
+  `HORIZON_SIDE_MAX / 2`, `update_side_pref`'s first step).
+- **Finding E exactly.** The prototype matched E by the nearest standing friend whose computed shadow boundary lies
+  within the margin plus 400 binary units of the chosen bearing. The build tags each cast interval with its source
+  (a retained `Vec` of neighbour indices beside `scratch.intervals`, cleared per call; walls untagged) and has the
+  search report the arc end it inset from, so E is the interval whose boundary is that end; ties take the first in
+  neighbour order. The figures of §28.6 are re-measured on the build (S-H69); a difference attributable only to this
+  matching is reported, not tuned.
+- **What it forbids.** Taking an edge tangent to a friend that stands against terrain on the passing side: §26.2's
+  cycle 1 swap and the slide it ends in. **What it allows.** Every flank walk round a rank whose end is clear (39a,
+  battle 41's #4, the showcase's own #6 round the north end), the slide along a wall (`D-H7s′`'s wall-rounding turn),
+  the slide along a nearer friend whose own passage is open (it ends at the friend whose passage is shut, where the
+  walker waits; at M's tick 1,102 #9 sets the edge and #4 takes over two ticks later).
+- **What it leaves.** The first entry into the pocket (§26.6, §26.11): #8's slide south along the block's west face in
+  ticks 946–952 follows a **wall** edge, which this rule does not judge; leaving it needs a route rule (out of scope,
+  as in Amendment 22).
+- **Mechanics.** One `blocking_segments_within` query per step that chooses an allied edge in scope, into a retained
+  `Vec<WallSegment>` (a `// PERFORMANCE RATIONALE:` block on the retained buffer); integer only; no new state,
+  `CHECKSUM_SCHEMA_VERSION` unchanged.
+
+### 28.5 StarCraft II basis
+
+5.0.14 gives every ground unit two radii: `Radius` against other units and `InnerRadius` against the pathing grid
+(the project's terrain radius is `min(InnerRadius, Radius)`, plan `2026-11-18-inner-radius` §2.2); for the pulse bot's
+counterpart both are 0.375 (`liberty UnitData:4839`). A unit cannot pass between a unit and the pathing grid where the
+gap is narrower than the sum, and no steering offers it that gap. The behaviour standard is `D-H7s`'s: behind a solid
+rank a unit waits, it does not oscillate laterally; a chasing or attack-moving unit walks round the end of its own line
+when the end is open (Q0180 (b)). The local wiki mirror was not needed.
+
+### 28.6 Planning measurement (information; one run per arm, nothing iterated)
+
+Arms on the prototype binaries: **M** (`HZP=0`), **B** (`HZP=1`, `D-B304`), **R** (`HZP=3`, §28.4 with the
+tolerance match).
+
+| Measure | M | B | R |
+|---|---|---|---|
+| Showcase: first differing row | — | tick 985 (#6) | tick 947 (#6); every row before it byte-identical, so the lane fight (296–604, P0 4 left) and `detour18.py`'s table are M's |
+| Showcase: units that differ | — | #6, #8 | #6, #8 only (1,400 ticks) |
+| `rock2.py` windows after tick 900 | #6 946–1,030; #8 946–1,345 | #6 946–978; #8 947–985 | #8 967–998 (walked 0.96, net 0.01); #6 none |
+| #8, ticks 946–1,335 | walked 32.74, net 0.43; never fires; order given up 1,335 | 4.78 / 1.01; waits; given up 1,244 | **3.10 / 0.80**; waits at (47.27, 52.29) from tick 998 (247 ticks with E = #4); given up 1,245 |
+| #6 | 8.62 / 1.25; fires from 1,047 | 4.46 / 1.29; fires from 997 | **1.47 / 1.24**; waits 14 ticks (947–960, E = #4), then rounds the rank's north end and fires from 972 |
+| Battle 39a, 24 seeds | engages as Amendment 22 | 409 waits (units 4, 6, 8); seed 3,203,386,110 #6 engages 257 | **byte-identical to M** on all 24 seeds (no terrain; the rule never fires) |
+| Battles 26, 28, 29, 30, 31, 34, 35 (the ones `D-B304` moved), 40, 41; clashes `pulse_bot`, `razor_mantis` | — | 26–35 moved (§26.12) | **byte-identical to M** (0 firings) |
+| Harness development 1–200, 13 families and the mirror | — | not run | **byte-identical to M** in every family (0 firings) |
+| Goldens (`golden_replay_tests`, native release) | pass | moved at checkpoint index 3 (§26.12) | `golden_replay` **moved** at checkpoint index 3 (ticks 151–200); `golden_replay_orders` passes. 58 firings on 6 units of the golden's terrain scene: 39 waits (units 31, 34, 35; at most 17 consecutive firings), 19 other-side steps (item 3: units 1, 18, 34, 35; #34 walks on steadily south, 34.99, 40.95 → 35.20, 39.94) |
+
+The other side of the rank's end is the only thing R reads, and it separates the scenes as §28.1 predicts: the rule
+fires on #4's edge, against the mineral block, and nowhere in open ground. In the showcase #6, held off the shut
+edge, takes the open way round the north end 25 ticks earlier than under B and 75 earlier than under M.
+
+### 28.7 Tests (written in `WP65`; red on M where marked)
+
+1. `horizon.rs` (**red** on M): §26.7 test 6's scene distilled to one step: a walker in `D-H7s′`'s scope north-west of
+   a standing friend whose clockwise passage is closed by blocked cells within the sum of §28.4 item 2 (the block
+   0.92 from the friend's centre), the counter-clockwise edge beyond the half-plane: the step is zero and `side_pref`
+   unchanged (M: a clockwise step).
+2. Guard: the same with the blocked cells moved to 1.25 from the friend (the walker fits): the clockwise step is taken
+   as on M.
+3. Guard: the same with the blocked cells on the friend's far side from the passage (the other sign of the cross
+   product): the clockwise step is taken.
+4. Guard: the shut edge chosen while the other side holds an admissible bearing within the half-plane whose passage is
+   open: the walker steps on the other side and its side preference is set to that side.
+5. Guard: the edge set by a wall shadow (no friend sets it): unchanged from M.
+6. Guard: open ground (no terrain): byte-identical step to M for an attack-mover rounding a firing rank (39a's shape:
+   four standing friends abreast, the walker behind the second): the clockwise flank step is taken.
+7. Integration: Amendment 22's `boxed_attack_mover_tests.rs` scene (the showcase's tick-946 scene with the mineral
+   cells as blocked cells, archetypes chosen by capability; `~/scratch/hz-a22b/patches/0001`), restated to this rule:
+   over the 200 ticks after the third walker first fires, the fourth's walked distance is at most twice its net plus
+   one body diameter (**red** on M: 16.69 walked for 0.23, §26.12).
+8. Unit test (`concave.rs`): the search reports the arc end it inset from, and the interval tag finds the body that set
+   it, including a merged pair of shadows where the outer body sets the end.
+
+### 28.8 Bars (registered now, before any build; development seeds and XD only)
+
+**Arms.** **M** = `main` at the package's base (re-measured first, S-H69); **R** = M + `D-B304′` as built. Release
+tools, `~/scratch/b304-plan/scripts` and `~/scratch/hz-a22b/scripts`. Held-out sets are forbidden; XD
+7,000,001–7,010,000 only on R.
+
+1. **Showcase.** (a) B-304: no armed unit's `rock2.py` windows cover more than 100 ticks in all after tick 900, and
+   no unit walks more than 10 in ticks 946–1,335 for a net under 2 (M: #8 32.74 for 0.43); (b) §18.6 item 1's run
+   clause and §22.13's walk-away clause as for Amendment 22; (c) rows byte-identical to M before tick 940 (predicted
+   947), the lane fight's winner, survivors and ticks M's (S-H51 if not).
+2. **Battle 39a behaviour (S-H63's successor, S-H70).** On all 24 F31 seeds: no unit of 39a ever has `D-B304′` fire
+   (predicted: never, no terrain); every roach's first engage tick equal to M's; seed 3,203,386,110 #6 walks round the
+   rank's south end and engages at M's tick (152 on `b5332950`).
+3. **Flank walks elsewhere.** In every moved matrix run, clash or harness scene, no unit waits under `D-B304′` for more
+   than 50 consecutive ticks while the other side of its rank holds an open passage and leads to a firing place (the
+   trace shows the wait's edge body E and its terrain contact).
+4. **Matrix** (1,464 runs, F31, `Horizon`) and **clashes 1–4 and 7:** no run flagged (§19.9); no stall end where M is
+   decisive; expectation misses not above M's; predicted byte-identical (battles 40 and 41, the only F31 battles with terrain, measured identical in planning); every moved run traced to a `D-B304′` firing.
+5. **Battles 41, 39a, 31:** all six alive on every seed and #4's longest out-of-reach stand ≤ 25 ticks; no Roach wipe;
+   0 time-outs.
+6. **Harness development 1–1,000**, 13 families and the mirror: every family not worse by `rows.py` (§19.9 item 2);
+   `--permute 7` H-3 0 of 14,000; XD on R, all 13 families, the same rows.
+7. **`Solver`:** CS = S (the rule is `Horizon` only).
+8. **Throughput:** C-0 every row ≥ 54 projected ticks per second; release bench every scenario ≥ 25.
+9. **Goldens and pins:** `golden_replay` is predicted to move (planning, native release: it diverges at checkpoint
+   index 3, ticks 151–200, as under `D-B304`); `golden_replay_orders` is predicted unchanged. Re-recorded once on the
+   four builds with the first differing checkpoint traced to a `D-B304′` firing; every pinned checksum reproduced or
+   restated with its trace; `CHECKSUM_SCHEMA_VERSION` unchanged.
+10. **Tests and gate:** tests 1 and 7 red on M, all green on R; clippy, C3, C8, C10–C14 green; a verifier's package
+    gate green on the final tree.
+
+### 28.9 Stop rules (fixed in advance)
+
+- **S-H69 (premise).** If M at the package's base (with or without `D-B303`) does not reproduce §26.2's #8 figures
+  (32.74 / 0.43, order given up 1,335) and §28.6's M column for 39a, or tests 1 and 7 are not red on M, the implementer
+  stops and reports.
+- **S-H70 (behaviour).** A 39a seed on which any unit's first engage tick differs from M's, or a trace that shows a
+  walker waiting under `D-B304′` for more than 50 consecutive ticks while the passage on its other side is open and
+  leads to a firing place, or a new stall flag, or a failed bar 4–7, withholds the rule; the traces go to the
+  orchestrator. Nothing is tuned: the distance stays the sum of §28.4 item 2, no constant moves.
+- **S-H71 (reach).** A moved scene whose trace shows no `D-B304′` firing stops measurement until traced.
+- **S-H51** carries (a lane-fight winner change goes to the owner with the take before any re-time).
+- **S-H72 (scope).** A WP that finds it needs a route or aim change, the pocket's first entry (§28.4, "what it
+  leaves"), a `queued` reader, or the commitment wait of `D-B304` to meet a bar stops and reports; this package is
+  `D-B304′` alone.
+
+### 28.10 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP65` | Records and the build: evidence §10.33 extended; M re-measured on the package's base (S-H69); interval tagging and the search's arc-end report; tests 1–8 (red first where marked); `D-B304′` with its rustdoc (naming §28.4 and the radius sum); arm R on bars 1–8 including `--permute 7`, XD, C-0 and the bench (S-H70, S-H71) | M | this amendment on `main`; re-measure M if Amendment 23's package lands first | per-arm table recorded; rule kept or withheld |
+| `WP66` | Goldens (bar 9); `DESIGN.md` B-304 fixed with R's figures (or open with them); the storyboard take on radv if the base assault's frames (990–1,225) moved, as they are predicted to (#6 and #8 only; S-H51 if the lane fight moved); a verifier's package gate green | S | `WP65` kept | records on the branch, gate green |
+
+New bugs take numbers from **B-305**.
+
+### 28.11 Records, decisions and out of scope
+
+- **`DESIGN.md` §4 (this branch):** B-304's row restated with this amendment's cause (§28.2) and planned fix; it
+  stays open.
+- **Decided (agent's call, charter §8):** a separating rule exists and is taken; slot reservation is not needed for
+  B-304 (§28.3 item 3) and stays B-294's improvement; `D-B304` is not rebuilt in any form; the rule reads only terrain
+  beyond a standing friend, since bodies hidden behind bodies move and are cast when seen; the pocket's first entry
+  is left (a wall edge; a route rule's business).
+- **Out of scope:** the first entry into the pocket; why a boxed attack-mover's order is given up after 10 s (`main`'s
+  stall rule); B-294's slot reservation; B-300 and Q0184; B-303 (Amendment 23).
+- **For the owner:** nothing. The rule removes a way a body cannot fit through and leaves every flank walk round an
+  open rank end, which Q0180 (b) calls normal; a lane-fight winner change would go to the owner under S-H51.
