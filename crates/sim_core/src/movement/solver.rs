@@ -84,14 +84,6 @@ impl ContactParty {
         self.holding || self.engaged
     }
 
-    /// Walks this tick in rule `D-H9`'s sense (plan `2026-11-28-unified-crowd-horizon` §29.5
-    /// item 1): moving, and neither engaged, holding nor fixed. Under the owner's movement rules
-    /// an attacker in its band, a holder and a body nothing may move are outside the rule.
-    #[must_use]
-    pub const fn walking(&self) -> bool {
-        self.moving && !self.engaged && !self.holding && !self.fixed
-    }
-
     /// An idle body that stood this tick, which a moving friend may push aside (C-2 row 6).
     #[must_use]
     pub const fn idle_standing(&self) -> bool {
