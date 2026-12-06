@@ -212,6 +212,8 @@ impl MotionProposal {
     /// attack-move the acquired target interrupted, starts afresh as after a new order: its
     /// progress is measured toward its own goal, not from the chase's best distance to the target,
     /// which a walk to a far goal never beats (B-112).
+    ///
+    /// The unit's `current_target` goes with the order ([`Self::commit`], B-295).
     fn end_attack(&mut self) {
         self.discard_order();
         self.memory.restart();
@@ -303,8 +305,15 @@ impl MotionProposal {
             // Movement ends a task's leg, never the task: the task decides what comes next.
             if actor.has_task_order() {
                 actor.task.goal = None;
-            } else {
-                actor.order_queue.pop_front();
+            } else if let Some(UnitOrder::AttackTarget { .. }) = actor.order_queue.pop_front() {
+                // The one place movement ends an attack order (its target gone, unavailable or
+                // out of reach, or its walk to a lost target's last seen point arrived): the
+                // `current_target` it named goes with it, keeping the invariant of
+                // [`Entity::current_target`] (B-295). Left naming the ended target, an
+                // attack-mover resumes its walk naming a dead or unavailable unit, and one whose
+                // ended target is alive (concealed, loaded, lost to fog) counts as anchored in
+                // combat while it stands ([`engaged_target`]).
+                actor.current_target = None;
             }
         }
     }
@@ -4866,6 +4875,166 @@ mod tests {
     fn hold_position_anchors_through_a_fresh_command() -> Result<(), Box<dyn std::error::Error>> {
         let anchored = anchored_after_a_fresh(|_| sim_types::UnitOrder::HoldPosition)?;
         assert!(anchored);
+        Ok(())
+    }
+
+    /// A flat 32 × 32 world with a standing ground attacker of player 0 whose queue is an
+    /// acquired attack on a player 1 unit 3 world units east, in front of an attack-move east,
+    /// naming that unit as its `current_target`, as acquisition leaves an attack-mover it
+    /// engaged; returns the world, the attacker and the target.
+    fn attack_mover_engaged() -> Result<
+        (crate::SimWorld, sim_types::EntityId, sim_types::EntityId),
+        Box<dyn std::error::Error>,
+    > {
+        use sim_types::{MoverType, PlayerId};
+        let map = sim_map::GameMap::new(
+            32,
+            32,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
+        )?;
+        let mut world = crate::test_support::world(map, 0xB295);
+        let kind = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.mover_type == MoverType::Ground
+                    && a.max_speed > SimScalar::ZERO
+                    && a.weapon_against(MoverType::Ground, None).is_some()
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("an armed ground archetype")?;
+        let at = |x: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(16.0));
+        let attacker = world.spawn_unit(kind, PlayerId(0), at(10.0))?;
+        let target = world.spawn_unit(kind, PlayerId(1), at(13.0))?;
+        let actor = world.entities.get_mut(&attacker).ok_or("the attacker")?;
+        actor.order_queue.clear();
+        actor
+            .order_queue
+            .push_back(sim_types::UnitOrder::AttackTarget {
+                target,
+                origin: sim_types::AttackOrigin::Acquired,
+            });
+        actor
+            .order_queue
+            .push_back(sim_types::UnitOrder::AttackMove { target: at(30.0) });
+        actor.current_target = Some(target);
+        actor.velocity = SimVec2::ZERO;
+        Ok((world, attacker, target))
+    }
+
+    /// B-295: `end_attack` pops the attack and, on commit, the `current_target` it named, so
+    /// the attack-move beneath resumes naming no target.
+    #[test]
+    fn end_attack_clears_the_ended_target() -> Result<(), Box<dyn std::error::Error>> {
+        let (world, attacker, _) = attack_mover_engaged()?;
+        let policy = world.motion_entry(attacker)?.policy;
+        let mut actor = world.entities[&attacker].clone();
+        let mut proposal = super::MotionProposal::new(&actor, policy);
+        proposal.end_attack();
+        proposal.commit(&mut actor, 0);
+        assert!(matches!(
+            actor.order_queue.front(),
+            Some(sim_types::UnitOrder::AttackMove { .. })
+        ));
+        assert_eq!(actor.order_queue.len(), 1);
+        assert_eq!(actor.current_target, None);
+        Ok(())
+    }
+
+    /// Guard for B-295's fix: a move order that ends on arrival keeps the `current_target` a
+    /// weapon that fires outside an attack order tracks while the unit walks; only an ended
+    /// attack order takes its target with it.
+    #[test]
+    fn finishing_a_move_keeps_a_tracked_target() -> Result<(), Box<dyn std::error::Error>> {
+        let (world, attacker, target) = attack_mover_engaged()?;
+        let policy = world.motion_entry(attacker)?.policy;
+        let mut actor = world.entities[&attacker].clone();
+        actor.order_queue.clear();
+        actor.order_queue.push_back(sim_types::UnitOrder::Move {
+            target: actor.position,
+        });
+        let mut proposal = super::MotionProposal::new(&actor, policy);
+        proposal.finish(actor.position);
+        proposal.commit(&mut actor, 0);
+        assert!(actor.order_queue.is_empty());
+        assert_eq!(actor.current_target, Some(target));
+        Ok(())
+    }
+
+    /// B-295, the unavailable case: an attack-mover standing with its attack on a concealed,
+    /// undetected live enemy ended counts as anchored in combat only while it still names that
+    /// enemy, which the defect left it doing; once the ended attack takes its target with it,
+    /// the unit is not anchored.
+    #[test]
+    fn an_ended_attack_on_a_concealed_target_does_not_anchor(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (mut world, attacker, target) = attack_mover_engaged()?;
+        world.entities.get_mut(&target).ok_or("target")?.is_cloaked = true;
+        assert!(!world.is_entity_available_for_combat(sim_types::PlayerId(0), target));
+        let policy = world.motion_entry(attacker)?.policy;
+        let mut actor = world.entities[&attacker].clone();
+        let mut proposal = super::MotionProposal::new(&actor, policy);
+        proposal.end_attack();
+        proposal.commit(&mut actor, 0);
+        actor.velocity = SimVec2::ZERO;
+        let mut stale = actor.clone();
+        stale.current_target = Some(target);
+        assert!(
+            world.is_anchored_in_combat(&stale),
+            "the stale name B-295 left anchors the unit"
+        );
+        assert!(!world.is_anchored_in_combat(&actor));
+        Ok(())
+    }
+
+    /// B-295 under the `Solver` pipeline (plan `2026-11-28-unified-crowd-horizon` §25.6 test 7):
+    /// [`crate::SimWorld::engaged`] reads `in_range_of_live_target`, which checks neither the
+    /// order nor the velocity, so an attack-mover **walking** inside its weapon's band of the
+    /// concealed enemy whose attack ended counts as engaged while it still names that enemy;
+    /// once the ended attack takes its target with it, the walker is not engaged.
+    #[test]
+    fn an_ended_attack_on_a_concealed_target_does_not_engage_a_walker_under_the_solver(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (mut world, attacker, target) = attack_mover_engaged()?;
+        let rules = world.catalog.movement_rules();
+        world
+            .catalog
+            .set_movement_rules(rules.with_contact(crate::catalog::ContactRules {
+                pipeline: crate::catalog::MovementPipeline::Solver,
+                ..rules.contact()
+            })?);
+        world.entities.get_mut(&target).ok_or("target")?.is_cloaked = true;
+        assert!(!world.is_entity_available_for_combat(sim_types::PlayerId(0), target));
+        let entry = world.motion_entry(attacker)?;
+        let mut actor = world.entities[&attacker].clone();
+        // The walker stands midway through its weapon's band of the enemy, on the enemy's row.
+        let enemy = &world.entities[&target];
+        let band = world
+            .pursuit_band(
+                entry,
+                &actor,
+                enemy,
+                target,
+                sim_types::AttackOrigin::Explicit,
+            )?
+            .ok_or("a band against the enemy")?;
+        let midway = i64::try_from(i128::midpoint(band.min, band.max))?;
+        actor.position = SimVec2::new(
+            enemy.position.x - SimScalar::from_raw(midway),
+            enemy.position.y,
+        );
+        let mut proposal = super::MotionProposal::new(&actor, entry.policy);
+        proposal.end_attack();
+        proposal.commit(&mut actor, 0);
+        actor.velocity = SimVec2::new(SimScalar::from_num(0.1), SimScalar::ZERO);
+        let mut stale = actor.clone();
+        stale.current_target = Some(target);
+        assert!(
+            world.engaged(entry, &stale),
+            "the stale name B-295 left engages the walker"
+        );
+        assert!(!world.engaged(entry, &actor));
         Ok(())
     }
 }

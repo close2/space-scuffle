@@ -932,3 +932,115 @@ fn test_move_command_units_fan_out_and_surround_target_point() {
         }
     }
 }
+
+/// The armed, mobile ground archetype of lowest id that detects nothing and walks no faster than
+/// it can be chased, chosen by capability (charter §3.3), for the B-295 fixtures below.
+fn plain_ground_fighter(world: &sim_core::SimWorld) -> UnitTypeId {
+    world
+        .catalog
+        .archetypes()
+        .filter(|a| {
+            a.mover_type == MoverType::Ground
+                && a.max_speed > SimScalar::ZERO
+                && !a.is_detector()
+                && a.weapon_against(MoverType::Ground, None).is_some()
+        })
+        .map(|a| a.unit_type_id)
+        .min()
+        .expect("invariant: the shipped catalog has an armed ground archetype that detects nothing")
+}
+
+/// A 112 × 32 flat world with a walker of player 0 attack-moving east to x = 100 and an enemy
+/// of player 1 of the same archetype at x = 10 (inside the walker's scan range), with `enemy_hp`
+/// life; returns the world, the walker and the enemy.
+fn attack_mover_and_enemy(enemy_hp: i32) -> (sim_core::SimWorld, EntityId, EntityId) {
+    let map = GameMap::new(112, 32, MapCell::default_ground(CliffLevel(0)))
+        .expect("invariant: valid map");
+    let mut world = sim_fixtures::world(map, 0xB295);
+    let kind = plain_ground_fighter(&world);
+    let at = |x: i32| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(16));
+    let walker = world
+        .spawn_unit(kind, PlayerId(0), at(4))
+        .expect("spawn walker");
+    let enemy = world
+        .spawn_unit(kind, PlayerId(1), at(10))
+        .expect("spawn enemy");
+    world.entities.get_mut(&enemy).expect("spawned").hp = SimScalar::from_num(enemy_hp);
+    world
+        .entities
+        .get_mut(&walker)
+        .expect("spawned")
+        .issue_order(UnitOrder::AttackMove { target: at(100) }, false)
+        .expect("valid authored fixture order");
+    (world, walker, enemy)
+}
+
+/// B-295 (the showcase case, P0 #9 from tick 341): an attack-mover whose acquired target died
+/// resumes its walk naming no target. Before the fix the ended attack's `current_target` stayed,
+/// so the walker walked on naming a dead unit.
+#[test]
+fn an_attack_mover_whose_target_died_resumes_with_no_stale_target() {
+    let (mut world, walker, enemy) = attack_mover_and_enemy(1);
+    let mut attacked = false;
+    let mut resumed = None;
+    for tick in 1..=400 {
+        world.step(&empty_bundle(tick));
+        let unit = &world.entities[&walker];
+        match unit.order_queue.front() {
+            Some(UnitOrder::AttackTarget { target, .. }) => {
+                assert_eq!(*target, enemy, "tick {tick}: the only enemy");
+                attacked = true;
+            }
+            Some(UnitOrder::AttackMove { .. }) if attacked => {
+                resumed = Some((tick, unit.current_target));
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(attacked, "the walker engaged the enemy");
+    assert!(!world.entities.contains_key(&enemy), "the enemy died");
+    let (tick, named) = resumed.expect("the attack-move resumed");
+    assert_eq!(
+        named, None,
+        "tick {tick}: the resumed walk names the dead target"
+    );
+}
+
+/// B-295 (an unavailable target): an attack-mover whose acquired target became concealed and
+/// undetected ends the attack and names no target while it walks on, so nothing reads it as
+/// engaged with that live, unavailable unit. Before the fix it kept naming it, and while it
+/// stood it counted as anchored in combat.
+#[test]
+fn an_attack_mover_whose_target_cloaked_resumes_with_no_stale_target() {
+    let (mut world, walker, enemy) = attack_mover_and_enemy(10_000);
+    let mut engaged_at = None;
+    for tick in 1..=200 {
+        world.step(&empty_bundle(tick));
+        if matches!(
+            world.entities[&walker].order_queue.front(),
+            Some(UnitOrder::AttackTarget { target, .. }) if *target == enemy
+        ) {
+            engaged_at = Some(tick);
+            break;
+        }
+    }
+    let engaged_at = engaged_at.expect("the walker engaged the enemy");
+    assert_eq!(world.entities[&walker].current_target, Some(enemy));
+    world.entities.get_mut(&enemy).expect("alive").is_cloaked = true;
+    world.step(&empty_bundle(engaged_at + 1));
+    let unit = &world.entities[&walker];
+    assert!(
+        matches!(unit.order_queue.front(), Some(UnitOrder::AttackMove { .. })),
+        "the attack on the concealed enemy ended: {:?}",
+        unit.order_queue
+    );
+    assert!(
+        world.entities[&enemy].is_alive(),
+        "the enemy lives, concealed"
+    );
+    assert_eq!(
+        unit.current_target, None,
+        "the walk names the concealed enemy"
+    );
+}

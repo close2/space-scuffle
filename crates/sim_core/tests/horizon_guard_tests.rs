@@ -79,17 +79,17 @@ const SWITCH_CAPS: [(&str, f64); 4] = [
 /// 33's seed 7 ends on the clock with 2 marines and 1 zealot still fighting (last shot at tick
 /// 495; no stall flag), and on battle 38b's seeds 2 and 20 `Solver` now resolves the fight that
 /// `Horizon`, as on every seed, leaves with the unarmed Infestor analogue out of the holding
-/// marines' reach.
-const KNOWN_HORIZON_TIMEOUTS: [(&str, u64); 21] = [
-    ("21_lurker_vs_6_marines", 1),
+/// marines' reach. Restated by Amendment 21 `WP60` (plan `2026-11-28-unified-crowd-horizon`
+/// §25.4, evidence §10.28): under `D-B295` an attack that movement ends takes its
+/// `current_target` with it, so the marines whose attacks on the burrowed Lurker end walk on as
+/// plain walkers on both pipelines; battle 21's `Horizon` time-outs where `Solver` resolves fall
+/// from ten seeds to four (1, 8, 12, 16, 21 and 22 leave the list, none joins it). In every
+/// battle-21 time-out the surviving marines stand idle and the Lurker stays concealed and
+/// undetected, so they have no target they can engage (§25.11).
+const KNOWN_HORIZON_TIMEOUTS: [(&str, u64); 15] = [
     ("21_lurker_vs_6_marines", 3),
     ("21_lurker_vs_6_marines", 6),
-    ("21_lurker_vs_6_marines", 8),
-    ("21_lurker_vs_6_marines", 12),
     ("21_lurker_vs_6_marines", 14),
-    ("21_lurker_vs_6_marines", 16),
-    ("21_lurker_vs_6_marines", 21),
-    ("21_lurker_vs_6_marines", 22),
     ("21_lurker_vs_6_marines", 33),
     ("33_24_marines_vs_12_zealots", 1),
     ("33_24_marines_vs_12_zealots", 7),
