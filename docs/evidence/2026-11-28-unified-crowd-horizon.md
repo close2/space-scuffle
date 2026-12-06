@@ -2393,7 +2393,7 @@ was tuned: one run per arm.
   of 1° is replaced).
 - **Scratch:** `~/scratch/hz-a25s/`: `o/{B,BS}/` (`show.tr`, `attr*.txt`, `b40.tr`, `b41.tr`, `split40/`, `attr40.*`,
   `sbars.txt`, `probe.txt`, `detour.md`, `stall.txt`, `cstall.txt`, `b41_*.rs`, `smatrix/`, `lmatrix/`, `harness/`;
-  BS `permute/` as far as it ran), `o/BS/s2/` (BSx traces, `s2-show.txt`, `s2-b40.txt`), `o/rows-harness-BS.md`,
+  BS `permute/`: `--permute 7` on `arc` and `gap` only, H-3 0 of 2,000, stopped with the rest after S-H74), `o/BS/s2/` (BSx traces, `s2-show.txt`, `s2-b40.txt`), `o/rows-harness-BS.md`,
   `o/trace/` (the traced harness scenes), `o/SB/`, `scripts/` (`sbars.py`, `s2trace.py`, `htrace.py`, `ovtrace.py`),
   `logs/` (`tests-red.log`), `patches/0001-*.patch` (sha256 `f13862f14a911a43…`).
 - **Premise (S-H73), not fired:** B's outputs equal §10.37's arm D byte for byte (wall traces with the face flag
