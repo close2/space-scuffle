@@ -2001,3 +2001,37 @@ constant or reader changed.
 - **Prototypes (§26.6):** P first differs at tick 987 (#6); `D-B304` waits: #6 ticks 986–989 only; #8 fires from
   tick 1,013 (walked 6.71), #6 stands from 1,004 and its order is given up at 1,264 (walked 4.41). Q is byte-identical
   to M, QP to P.
+
+### 10.30 Amendment 23 (planning: B-303's fix `D-B303`; plan §27)
+
+- **Tree:** arm M = `hz-a21-build` `50867cbe` (crates identical to `main` `b5332950`), built detached in the scratch
+  worktree `~/scratch/b303-proto-wt` with `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/b303-proto-wt`; arm P =
+  M + `~/scratch/b303-plan/d-b303-proto.patch` (sha256 `a7e30695a6a89605…`, six lines in `entity.rs`: a non-queued
+  order other than `HoldPosition` clears `current_target` in `commit_order`; `replace_orders_after_mode_switch` clears
+  it), uncommitted, the worktree removed after the runs. Scripts: `~/scratch/b303-plan/scripts` (= `hz-a21b`'s with
+  the paths changed); assets `hz-a21b`'s `{H,S,L}`, identical to the base's catalog and scenarios.
+- **Runs:** showcase probe (`detour_probe`, 1,400 ticks, its own seed) and harness development 1–1,000 of `stutter`
+  and `mirror` (`Horizon` and `Solver`) on M and P; the instrumented golden replay (release, `current_target` masked per tick) on M
+  and P; `cargo test -p sim_core --release --no-fail-fast` on P under the gate lock. No held-out set was played,
+  traced, replayed or read; XD was not played as a measurement (the suite's own pinned test
+  `the_extension_speed_up_is_bit_identical` plays four fixed scenes, among them `stutter` XD 7,003,623, on every
+  `cargo test`; it ran on P as part of the suite and its result is reported below); no matrix or clash was run.
+- **Premise:** M's `probe.txt`, `stutter.csv` and `mirror.csv` are byte-identical to `~/scratch/hz-a21b/o/F`.
+- **Showcase:** P's `probe.txt` byte-identical to M's (target column included); `detour.md` identical.
+- **Harness:** `mirror` byte-identical; `stutter` 1,000 of 1,000 rows moved (`rows.py M P`): done 3,451 → 3,453,
+  known answers 935 → 940, stuck with room 798 → 752, M1 11,730 → 11,619, M1-hi 11,680 → 11,619, path 31,194.3 →
+  30,558.3, `fo_move_max` 0.0371 (scene 298) → 0.0399 (scene 944; the only column `rows.py` reads worse),
+  `fo_move_over` 0 → 0, `fo_rest_over` 50 → 10, `fo_rest_max` 0.0266 → 0.0138, near pair-ticks moving 266,253 →
+  277,959 and standing 1,650,411 → 1,749,314; `stutter_lag_max`, `stutter_short`, `stutter_fire_late` identical in
+  every row.
+- **Goldens:** both fixtures reproduce every checkpoint on M and P (native release); the per-tick checksums of
+  `golden_replay` (1,000 ticks) and `golden_replay_orders` (600), raw and with `current_target` masked
+  (`sums-{M,P}-*.txt`), are identical between the arms.
+- **Tests on P:** `cargo test -p sim_core --release --no-fail-fast`: 2,291 pass, 2 fail: `hangar_tests.rs`
+  `the_leash_recalls_members_and_a_move_alone_does_not` (traced with a temporary per-tick print, `logs/leash-{M,P}.txt`:
+  the paths part between ticks 102 and 162; at arrival the dummy is 10.9 away on M, not acquired, leash broken at tick 355;
+  5.3 away on P, acquired and chased, leash never broken) and `horizon_wp21_tests.rs`
+  `the_extension_speed_up_is_bit_identical` (`stutter` row only: 15,030,052,946,999,501,916 pinned,
+  5,736,463,704,211,580,478 on P).
+- **`Solver`:** `stutter` and `mirror` byte-identical between M and P (`stutter`: M1 12,144, stuck with room 3,103,
+  `fo_move_max` 0.0405 on both).
