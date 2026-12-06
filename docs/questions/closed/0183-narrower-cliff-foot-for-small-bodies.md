@@ -54,3 +54,5 @@ The default (a) is built and merged (branch `b299-cliffs`, plan Amendment 4, As 
 radius ≥ 0.3125 keeps the 0.22 foot. Before/after stills (real renders on the RX 580) and the r = 0.125 drop heat map
 are in `~/scratch/b299b/review/` (`contact_sheet.png`, `heatmap_r0.125_showcase_canyon.png`); they were sent to you
 on 2026-12-06. If you prefer (b) or (c), only the place r_min is read changes.
+
+- Closed 2026-12-06 by the orchestrator: (a) was already built and shipped (`622213df`, straight-diagonal-cliffs Amendment 4, setback 0.0879 from the catalog); nothing further to do.

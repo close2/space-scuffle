@@ -41,3 +41,5 @@ Options:
 ## Answer
 
 (b) Ship `D-H8` and plan a third rule for what remains — agreed. Accept the three missed bars on `D-H8` to land the ~2x reduction in showcase wall contacts (`186 -> 98` ticks, enemy ramp `44 -> 3`) with no structural regressions, and follow up with separate pre-registered trials for straight-wall pushing and bend corner-cutting.
+
+- Closed 2026-12-06 by the orchestrator: `D-H8` is built from the probe patch under plan `2026-11-28-unified-crowd-horizon` WP57–WP58 with the three missed bars recorded as accepted by the owner; the two remaining causes (a friend pressing a unit along a straight wall; a unit's own step cutting inside a bend) get their own pre-registered trials in a new amendment.
