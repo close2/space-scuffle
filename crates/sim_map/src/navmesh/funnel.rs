@@ -756,9 +756,9 @@ fn distance_to_segment(p: SimVec2, a: SimVec2, b: SimVec2) -> SimScalar {
 /// The candidate vertex deepest inside `rho` of the tangent leg from `anchors[j]` to
 /// `anchors[j + 1]` between the circles of `radii` (`rho` itself in every pull; per anchor in
 /// `D-H8`'s validation V4, which still asks for `rho`, the uniform clearance), if any, and
-/// whether it is an obstacle vertex outside the channel and its end triangles (D-3). The candidates are, in this order, the portal vertices, the start and goal
-/// triangles' vertices, and the obstacle vertices near the leg; of equally deep ones the first
-/// wins, so a vertex of the channel keeps its portal side. A free vertex (`free`) is no
+/// whether it is an obstacle vertex outside the channel and its end triangles (D-3). The
+/// candidates are, in this order, the portal vertices, the start and goal triangles' vertices,
+/// and the obstacle vertices near the leg; of equally deep ones the first wins, so a vertex of the channel keeps its portal side. A free vertex (`free`) is no
 /// candidate: it bounds nothing, and the segment predicate judges the leg (plan
 /// `2026-11-19-partial-knowledge-funnel` D-4).
 fn deepest_violation(
