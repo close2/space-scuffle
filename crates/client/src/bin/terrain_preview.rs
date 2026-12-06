@@ -4,7 +4,8 @@
 //! In accordance with Plan 21 §5.7b (`docs/plans/21b-plan-map-editor.md`),
 //! this binary boots a real windowed Bevy application (1600x900), instantiates the production
 //! shared terrain renderer ([`client::terrain`]), loads `showcase_canyon.scmap.ron` under the
-//! theme named by `--theme` (default: the first entry of `catalog/terrain_themes.ron`), and
+//! theme named by `--theme` (default: the first entry of `catalog/terrain_themes.ron`) with the
+//! cliff shape of the shipped unit catalog (`CliffShape::for_units`), and
 //! captures screenshots from five canonical camera poses:
 //! 1. `overview`: Full 64x64 battlefield overview (target (32, 32), distance 70).
 //! 2. `p0_base`: Player 0 high plateau base with 45° staircase edges and ramp D (target (12, 12), distance 28).
@@ -31,7 +32,8 @@ use bevy::render::{Render, RenderApp};
 use bevy::window::PresentMode;
 use clap::Parser;
 use client::resolve_assets_dir;
-use client::terrain::{spawn_terrain, TerrainChunks, TerrainPlugin};
+use client::terrain::{spawn_terrain, CliffShape, TerrainChunks, TerrainPlugin};
+use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs};
 use sim_map::map_format::{MapFile, MapFormatError};
 use sim_map::GameMap;
 use std::fs;
@@ -67,6 +69,9 @@ enum PreviewError {
     /// The terrain theme catalog could not be loaded.
     #[error(transparent)]
     Themes(#[from] TerrainThemeError),
+    /// The unit catalog, whose ground bodies set the cliff shape, could not be loaded.
+    #[error(transparent)]
+    Catalog(#[from] CatalogLoadError),
     /// The theme catalog lists no theme to default to.
     #[error("the terrain theme catalog {0:?} lists no theme")]
     NoTheme(PathBuf),
@@ -94,6 +99,8 @@ struct PreviewScene {
     assets_dir: PathBuf,
     map: GameMap,
     theme: TerrainTheme,
+    /// The cliff shape of the shipped unit catalog's ground bodies, as a battle draws it.
+    cliff_shape: CliffShape,
 }
 
 impl PreviewScene {
@@ -122,7 +129,10 @@ impl PreviewScene {
                 .ok_or_else(|| PreviewError::NoTheme(themes_path.clone()))?,
         }
         .clone();
+        // The same runtime loader the battle uses, so the preview draws the battle's cliffs.
+        let catalogs = RuntimeCatalogs::load_from_directory(assets_dir.join("catalog"))?;
         Ok(Self {
+            cliff_shape: CliffShape::for_units(&catalogs.units),
             assets_dir,
             map,
             theme,
@@ -285,6 +295,7 @@ fn setup_preview_scene(
         &mut images,
         &scene.theme,
         scene.map.clone(),
+        scene.cliff_shape,
         &scene.assets_dir,
     ) {
         eprintln!("CRITICAL: cannot spawn the terrain hierarchy: {error}; exiting code 3");

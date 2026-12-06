@@ -1050,7 +1050,7 @@ Swarm is not playable in the client (Q-C), so no media was made, requested or fa
   orphan larva keeps its rules (Amendment 1 D-8).
 - **AB7-5 Creep is on** (§11, R-4): creep landed before WP7, so the shipped larva require it; a completed town hall
   applies its creep mask at once and larva spawn inside it. The mover itself is not confined to creep (B-282, partly
-  fixed).
+  fixed; the wander keeps to creep since As built: B-282 fix).
 - **AB7-6 Spawn points.** The 24 `Offset`s at Chebyshev distance 3 are scaled to `Range 1` around `Center 0,-3`
   (taken literally, offsets of ±3 would place larva at the structure's centre); the `n`-th standing larva takes point
   `n` modulo 24, then the first free place within `Slop 1` (the shared placement search; larva block only larva).
@@ -1362,3 +1362,43 @@ order.
   `MorphOrdersOnlyRecipient` for a build (it raises nothing either way); client
   `card::tests::every_unarmed_mobile_unit_has_its_a_slot_first` leaves such a unit out, and the new
   `a_unit_that_takes_only_its_morphs_shows_no_a_slot_stop_or_hold` proves its card.
+
+## As built: B-282 fix (branch `b282-larva-creep`, 2026-12-06)
+
+A single-cause fix (decision note of the orchestrator, charter §6). 5.0.14's larva move only on creep (`Mover Creep`)
+and die off it (`DeathOffCreep`, `liberty` UnitData:6931–6973). Ours died off creep and drew wander points only where
+creep is, but the straight walk to such a point could cross ground without creep, where the larva died. Larva take no
+player move orders (B-298), so the wander is the only mover of a larva.
+
+- **The rule** (`larva/wander.rs`, `walk_stays_on_creep`): with `requires_creep`, a drawn point is taken only when it
+  has creep (as before) and every point of the straight segment from where the larva stands to it lies within the
+  larva's reach of creep, the death test's radius (collision radius plus `creep_radius_bonus`, 0.49 for the shipped
+  larva). The segment is cut into equal steps of at most `step` = min(1/32, reach) world units and each sample is
+  tested with `CreepField::has_creep_near` at `reach − step / 2`; every point of the segment lies within `step / 2`
+  of a sample, so an accepted walk never passes a point the death test would reject. The price is a margin of
+  1/64: a larva standing within the last 1/64 of its reach takes no walk and waits for its next draw (it stays
+  alive there). A refused point is skipped exactly as a point without creep was: the larva waits for its next draw.
+- **Why walks crossed before**: a walk from a creep cell to a creep cell within the wander range (0.6) never strays
+  more than 0.3 from creep, so the crossing needed a larva standing near the edge of its reach, or one beyond its
+  leash whose draws are pulled onto the leash's circle, which makes a long walk back towards its anchor (a larva
+  carried or nudged there). Either may cross a strip without creep.
+- **Determinism**: no extra draw; the generator advances exactly as before (two draws per idle wander period), and
+  the test reads only the creep bits and fixed-point arithmetic. A larva world differs from `main` only where a walk
+  is now refused.
+- **Not changed (residual, B-282 row)**: movement, steering and pathing stay general. A body moved off its segment
+  (a fellow larva's push, at most its radius) or carried off creep is not held to it and dies where the death test
+  says; a walk around an obstacle follows the path the mover chooses, which for a wander point within 0.6 on open
+  creep is the segment.
+- **Checksum and goldens**: no hashed field or schema change; no golden, pinned checksum or matchup moved (no shipped
+  scenario, golden or matchup places a larva). The `swarm_macro` and `creep` benchmark rows step larva; they are no
+  golden.
+- **Tests**: `larva_tests::a_larva_never_wanders_across_ground_without_creep`: two Hatchery analogues whose grown creep
+  leaves a strip two cells wide on the anchor row (asserted from the creep field), a larva carried onto the far patch
+  0.4 from its creep; for 600 ticks no larva dies off creep and every larva stays within its reach of creep, while
+  the one at home still wanders. **Red first** on `main` `622213df`: the carried larva walked back across the strip
+  and failed the reach assertion at (45.5086, 40.4759). Unit tests in `larva::wander`: walks taken and refused on
+  fields with one and two empty columns (a walk with both ends on creep across one empty column is refused at reach
+  0.49 and taken at 0.6; a start within the last half step of the reach is refused), and soundness: over a fan of
+  1 728 walks on three fields, every taken walk (more than 300) lies within the reach at every 1/1024 of its length.
+  Unchanged and green: the wander, leash, egg and B-298 tests of `larva_tests.rs` and
+  `determinism_lockstep_tests::a_larva_world_runs_in_lockstep_under_two_command_orders`.

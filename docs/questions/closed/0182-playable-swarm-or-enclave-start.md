@@ -30,3 +30,5 @@ so that playable Swarm, walkable burrowed tumors and the live card tests land as
 (a) Keep both unplayable now, then (b) make playable once media exists — agreed. Keep both factions non-selectable in match setup while media is absent (respecting charter §1.2), and integrate playable Swarm start loadouts, walkable burrowed tumors (Q0175 (a)), and live WP8 card tests together once the owner's Swarm media pipeline (Q0174) provides the media.
 
 **Owner clarification (placeholder/fake media policy, 2026-12-05):** Temporary/placeholder ("fake") video is acceptable as an interim step when real video is planned (e.g. to unblock playable Swarm/Enclave testing or integration while waiting for the real pipeline), though fake video is **not** acceptable as a final solution.
+
+- Closed 2026-12-05 by the orchestrator: (a) holds now; (b) is scheduled with the Swarm media integration (Q0174, Q0175 (a)). Recorded in the morphs plan's WP9 As built.

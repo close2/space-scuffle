@@ -377,6 +377,7 @@ pub fn manage_battle_scene(
         &mut images,
         &definition.theme,
         world.map.clone(),
+        crate::terrain::CliffShape::for_units(&definition.catalogs.units),
         assets_root.as_path(),
         Some(new_root),
         Some(0),
