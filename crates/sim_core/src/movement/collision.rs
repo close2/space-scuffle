@@ -18,7 +18,7 @@
 //!   the body set, the grid or the largest-radius reach, and is never corrected (plan 49's
 //!   invariant that a foundation never moves holds by exclusion).
 
-use super::contact::settle_on_terrain;
+use super::contact::{settle_on_terrain, straight_wall_face};
 use super::locomotion::{slide_target, MotionEntry};
 use super::math::{
     checked_normalize, checked_vec_add, checked_vec_scale, checked_vec_sub, within_distance,
@@ -470,6 +470,9 @@ impl SimWorld {
         if horizon && entries_were_fresh {
             self.horizon_bodies(&mut solver);
         }
+        if horizon {
+            self.horizon_wall_faces(&mut solver);
+        }
         let settings = SolverSettings {
             iterations: contact.iterations,
             crowd_iterations: contact.crowd_iterations,
@@ -519,6 +522,51 @@ impl SimWorld {
         }
         self.movement.solver = solver;
         self.movement.fresh_command_ids.clear();
+    }
+
+    /// Rule `D-H9` (plan `2026-11-28-unified-crowd-horizon` §29.5, B-300): fills the contact
+    /// pass's per-body wall faces, fixed where Phase 5 left each body so the pass stays
+    /// order-independent. A body has a face when it is walking (item 1: ground, moving, not
+    /// engaged, not holding, not fixed), has a next route waypoint, and
+    /// [`straight_wall_face`] finds it beside a straight face its leg runs along with room on the
+    /// open side (items 2 to 4); every other body has none. An unrepresentable query is reported
+    /// and leaves the body without a face.
+    fn horizon_wall_faces(&mut self, solver: &mut super::solver::ContactSolver) {
+        let mut faces = std::mem::take(&mut solver.horizon.wall_faces);
+        faces.clear();
+        for body in &solver.bodies {
+            faces.push(self.walking_wall_face(body));
+        }
+        solver.horizon.wall_faces = faces;
+    }
+
+    /// The face of [`Self::horizon_wall_faces`] for one body, `None` out of scope.
+    fn walking_wall_face(&mut self, body: &SolverBody) -> Option<SimVec2> {
+        let party = body.party;
+        if body.policy.layer != super::MovementLayer::Ground || !party.walking() {
+            return None;
+        }
+        let next = self
+            .entities
+            .get(&body.id)
+            .and_then(|actor| actor.current_funnel_waypoints.first().copied())?;
+        match straight_wall_face(
+            &self.map,
+            &mut self.pathfinder,
+            body.policy,
+            body.position,
+            next,
+        ) {
+            Ok(face) => face,
+            Err(source) => {
+                self.report_movement_invariant(MovementInvariant::Arithmetic {
+                    entity: body.id,
+                    operation: "straight wall face",
+                    source,
+                });
+                None
+            }
+        }
     }
 
     /// Populates `Horizon`'s per-body walks (for `E-2` unilateral anti-tunneling) and tick-start
