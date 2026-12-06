@@ -6307,3 +6307,235 @@ conditions (surviving Marines idle, outside the Lurker's reach or no Lurker shot
 concealed throughout). A Marine with no detector cannot target a concealed Lurker (5.0.14 `GuassRifle` requires
 `Visible`), so it has no reachable target to engage, and charter §8's stall test does not apply to it. Every other
 bar of §25.7 and every stop rule of §25.8 stand as written.
+
+## 26. Amendment 22 (planning agent, 2026-12-06) — B-293 Not Reproduced at Its Corner; Its Shape Found at P1's Base: B-304, an Attack-Mover Boxed by Attacking Friends Swaps the Edges of the Half-Plane; Rule `D-B304`, the Committed Side Waits (`WP61`–`WP62`)
+
+- **Author:** a planning agent for the orchestrator (charter §6, full plan level: the rule moves showcase positions
+  and may move matrix battles and the goldens). **Base:** `origin/main` `d4eafcc4`. **Branch:** `b293-plan`.
+- **Asked:** reproduce B-293 (`DESIGN.md` §4; §18.8, §21.11) on current `main`; if it still happens, find the
+  mechanism and plan its fix.
+- **Evidence** (scratch, never committed; evidence §10.29): `~/scratch/b293-plan/` — `scripts/detour_probe.rs`
+  (`~/scratch/hz-a21/scripts/detour_probe.rs` unchanged), `scripts/rock.py` (per-tick funnel-waypoint alternation
+  A, B, A, B and step reversals), `scripts/rock2.py` (rocking windows: 30 ticks with walked ≥ 0.8 and net ≤ 0.3),
+  `scripts/chase.py` (over the chase trace: `next` alternation and runs of ≥ 5 steps more than 90° off `next`),
+  `proto.diff` (sha256 `4dd9a50ae71bce16…`: the chase trace `DBGC`/`DBGS`/`DBGR`, the walk trace `DBGW`, the
+  `horizon_step` trace `DBGH` behind `HZDBG=<id>`, prototype P behind `HZP`, prototype Q behind `HZQ`; every switch
+  off is byte-identical to `main`), the probes `probe-main.txt` (M), `probe-dbg*.{txt,err}` (M, instrumented,
+  positions byte-identical to M), `probe-P.txt`, `probe-Q.txt`, `probe-QP.txt`. The B-293 trace of record is
+  `~/scratch/detour/h5816{,_dbg}.{txt,err}` (§18). Development seeds only: the showcase's own seed, one run per arm.
+  No held-out set was played, traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016,
+  HZ-C2's showcase and crowd seeds); XD was not played; no matrix, clash or harness family was run.
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules (2026-11-24, 2026-11-29: allies nudge an
+  attacker only within its weapon band, Hold Position never moves, enemies never push); Q0180 (b) (a chasing unit's
+  flank walk round its own firing line is normal); F31; the stall classifier of §19.9; the restated walk-away clause
+  of §22.13; every rule kept so far (`D-H7t`, `D-H7s′`, `D-H7r′`); `D-H8` is not built (Q0184's default (c));
+  Amendment 21 (`D-B295`, `WP59`–`WP60`) is independent of this one.
+
+### 26.1 B-293 at its corner: not reproduced
+
+At `5816e99d` P1 pulse bot #23, chasing #13 (`AttackTarget`, straight line impassable), stood at the plateau's
+north-west corner and, in ticks 404–414 and 425–435, swapped its step goal between the route's corner waypoint
+(25.74, 35.33), which `horizon_step` turned 108°–113° away from (`DBGH`, `h5816_dbg.err`), and the point (28.41, 37.34)
+it walked to after the route was dropped; `rock2.py` finds the rocking there (ticks 390–441: 2.98 walked for a net of
+0.03–0.06 in 30 ticks).
+
+On `d4eafcc4` (M) #23 never stands at that corner. It is recruited at tick 306, walks south-west along the plateau
+edge and at tick 347 reaches (25.91, 38.82), from which #13 (23.94, 33.30) is 5.86 away (reach 5.875) and the straight
+line is passable; it stops there and fires from tick 350 to 444 (78 backswing, 9 cooldown, 7 windup ticks of 101).
+Over the lane fight (ticks 296–604, P0 4 left) its away-projection is 0.04, a pursuit (`detour18.py`; M at
+`914f4072`: 1.00). The figures equal evidence §10.23's K+S′+R′ arm, so the change came with `D-H7s′` and `D-H7r′`
+(Amendment 18, `WP48`–`WP49`), which moved #23's first target and route; no rule addressed the mechanism.
+
+The scans of M over ticks 290–1,400 find **no per-tick alternation** of a funnel waypoint or of a chase's aim
+(`rock.py`, `chase.py`: zero A, B, A, B ticks for every unit). The chase's step away from a route's corner
+waypoint still occurs, shorter, in pursuits out of reach: P0 #11 in ticks 349–353 (route corner (25.58, 35.08), 0.40)
+and P1 #21 in ticks 366–377 (0.26), each followed by a flank walk (B-294's family; reported, not barred, under §22.13
+and Q0180 (b)). **B-293 is restated as not reproduced** (§26.9); the mechanism was not removed, and its showing in a
+walk is B-304.
+
+### 26.2 What the scan found instead: two attack-movers rock at P1's base (B-304)
+
+`rock2.py` on M flags P0 pulse bots **#8** in ticks 946–1,345 and **#6** in ticks 946–1,030, both on `AttackMove` to
+(52.5, 52.5) during the assault on P1's base, inside the storyboard take's contact-sheet frames 990–1,225
+(evidence §10.19).
+
+| Unit | Ticks | Walked / net (946–1,335) | Box | Outcome |
+|---|---|---|---|---|
+| #8 | 946–1,335 | **32.74 / 0.43** | 0.89 × 2.37 | never fires; its order is given up at tick 1,335 (stall, `STALL_ABANDON_TICKS`) |
+| #6 | 946–1,040 | 8.62 / 1.25 | 0.87 × 2.39 | fires on #14 from tick 1,043 |
+
+Three friends attack P1's structure #14 (centre (55.5, 55.5), reach 8.125) from (48.32, 51.90) (#4), (47.97, 52.60)
+(#9) and (47.69, 53.42) (#6 once placed). They stand within their weapon bands, so by the owner's rules they are not
+nudged; the gaps between them (0.78 and 0.87 between centres) are narrower than a body (0.75 plus the clearance
+margin); south of #4, the terrain block at x 48.5–51.0, y ≤ 51.0 leaves a pocket a disc cannot pass. #8 has no way
+forward and the right behaviour is to wait behind them (§19.4: "the walker is boxed by allies and waits, which is what
+StarCraft II's units do behind a solid rank"). It rocks instead, in two nested cycles (`DBGW`, `DBGH id=8`):
+
+1. **The edge swap (3 ticks, about 0.2).** Under the half-plane limit of `D-H7s′` (`firing_line_wrap`, max turn
+   16,907 ≈ 92.87°) the free arc is [108°, 297°): the friends close the whole forward half. Its two edges lie about
+   90° either side of the step goal (the point `aim_past_parked_body` sets round #4, which moves with the unit, so the
+   desired bearing turns 52° → 16° in four steps). #8 slides along the counter-clockwise edge (113°–111°, `side_pref`
+   rising to +986) until that edge is 94° off the bearing, **beyond the cap**; it is then no candidate at all, the
+   hysteresis (30° at full commitment) has nothing to hold, and the clockwise edge (290°, 86° off) wins. The step is
+   a reversal, `apply_heading_continuity` stops it (zero step), but `side_pref` is already −19; the next tick, with no
+   heading, the unit steps clockwise, the bearing turns back, the clockwise edge leaves the cap, and so on: ticks
+   1,098–1,110 show the side +725 → +986, −19 → −772, +126 → +799, −112 → −796.
+2. **The goal swap (about 50 ticks, about 1.4).** The edge swap gains nothing, so `check_progress` drops the route
+   every `STALL_REPATH_TICKS` (25). The new search from the north end is the straight leg (route = [goal]); the
+   desired bearing is 3° and only the clockwise edge (294°, −68°) is within the cap, so the unit slides south-south-east
+   1.3 along #4 into the pocket (ticks 1,111–1,123, the walls' count rising from 2 to 5). There the straight leg
+   crosses the block, the next search returns the corner route (48.83, 51.39), and #4 is parked on that corner:
+   `aim_past_parked_body` aims round it on the outside, 127° off the order's goal, and the unit walks back
+   north-west (ticks 1,124–1,136) into cycle 1.
+
+This is B-293's shape — a unit at a corner whose step goal swaps between a route's corner and the direct goal, and
+whose steps are turned away from both — in a targetless walk instead of a chase, three times longer and twice as large.
+It is registered as **B-304**.
+
+### 26.3 Which cause, and why one
+
+Cycle 2 needs cycle 1: a unit that waited in cycle 1 makes no progress either, but once its side is held a dropped
+route does not move it (the direct phase's only admissible edge is the clockwise one, on the side it does not hold;
+§26.4). Cycle 1 alone has a single cause: the half-plane cap removes the committed edge from the candidates, so the
+side hysteresis that exists to stop exactly this swap (`HORIZON_SIDE_HYST_WEIGHT`) is bypassed. Candidates weighed:
+
+1. *Hold the committed side under the cap: wait while the committed edge is open but beyond the half-plane.*
+   **Taken** (`D-B304`). It is the fallback `D-H7s` already prescribes for a walker the allies box in, applied to the
+   case its derivation did not foresee (the edge moves out of the cap because the aim point moves with the unit).
+2. *Keep `side_pref` on the continuity stop.* Not enough: the next tick the committed edge is still beyond the cap and
+   the opposite edge is the only candidate (prototype reasoning from the `DBGH` trace, ticks 1,102–1,103).
+3. *Count the boxed walk as queued (`D-H7g` for walks: `friend_unyielding_ahead` instead of `friend_holds_ahead`).*
+   Prototype Q, one run: **no effect** (`probe-Q.txt` is byte-identical to M for #6 and #8; the attacking friends
+   read as yielding to the walker under `Horizon`). Not taken; a stall that ends a boxed walk's order after 10 s is
+   `main`'s behaviour and unchanged here.
+4. *Change the parked-body aim or route a walk round its allies.* The aim's sense rule (plan
+   `2026-11-19-parked-body-aim`) is right for a parked body with a free outside; §19.4 item 2 already rejected
+   routing round allies (StarCraft II's pathfinder sees terrain and structures, not units). Not taken.
+
+### 26.4 Rule `D-B304` (Horizon only): under the half-plane, the committed side waits
+
+In `horizon_step`, when the half-plane limit applies (`firing_line_wrap`: the scope and attribution of `D-H7s′`,
+unchanged) and the walker's side is **committed**, |`side_pref`| ≥ `HORIZON_SIDE_MAX / 2` (512), and the admissible
+bearing `closest_angle_with_margin` chose lies on the **other** side of the desired bearing (the sign of
+`desired.diff(chosen)` opposite to `side_pref`'s), and the free arcs hold a bearing on the committed side within
+`HORIZON_MAX_TURN` of the desired bearing (with the same clearance margin), then the step is **zero** and `side_pref`
+is returned **unchanged** (neither decayed nor moved). Everything else is unchanged: an uncommitted walker takes the
+nearest admissible edge as today; a committed walker whose own edge is within the cap takes it; a committed walker
+whose own side is closed within `HORIZON_MAX_TURN` (a wall, a hard shadow) turns to the other side as today; pursuits,
+moves and walks outside `D-H7s′`'s scope are untouched; `Solver` is untouched.
+
+- **Why 512, and why it is not tuned.** `update_side_pref` moves the preference halfway to ±1,024 on every turn past
+  its dead zone, so 512 is what one turn from neutral gives: a walker is committed once it has turned that way at
+  least once since its preference last decayed. It is `HORIZON_SIDE_MAX / 2`, an existing constant, halved by the
+  update rule's own midpoint.
+- **What it forbids.** The edge swap of §26.2 cycle 1, and with it cycle 2's slide into the pocket on the side not
+  held. **What it allows.** The slide along a line to its end on the committed side (`D-H7s′`'s purpose), the wide
+  wall-rounding turn when hard shadows close the half-plane (`D-H7s′`'s exception), and the turn to the other side when
+  the committed side is shut.
+- **How long a wait lasts.** Until a friend moves and the committed edge returns within the cap, or until the stall
+  rule gives the order up (`STALL_ABANDON_TICKS`, 250, `main`'s, as #8 on M at tick 1,335). The wait is a non-progress
+  tick like any other; no reader of `queued` changes (candidate 3).
+- **Mechanics.** One more `closest_angle_with_margin` call (or a one-sided variant) on the arcs already built, only in
+  scope and only when the chosen bearing opposes a committed side; integer only; no allocation; no new state, so
+  `CHECKSUM_SCHEMA_VERSION` is unchanged. A `// PERFORMANCE RATIONALE:` block is not needed unless the variant
+  diverges from the idiomatic form.
+
+### 26.5 StarCraft II basis
+
+The 5.0.14 data carry no field for local avoidance's lateral side (`CUnit` `Mover`, `Collide`, `Separation*`; the
+movement survey SC-2 of plan `2026-11-09-sc2-pathfinding` describes a unit steering for "the gap closest to the centre
+of its path"). The behaviour standard is the one `D-H7s` cites: behind a solid rank of its own side a unit waits; it
+does not oscillate laterally. Units that are attacking hold their place and allies do not push them beyond their weapon
+band (the owner's rule of 2026-11-29). The local wiki mirror was not needed.
+
+### 26.6 Planning measurement (information; one run per arm, nothing iterated)
+
+Arm **M** = `d4eafcc4`; arm **P** = M + prototype P (`proto.diff`, `HZP=1`: §26.4 as written, with the committed side
+tested by `closest_angle_with_margin` at `HORIZON_MAX_TURN` and `side_pref`); **Q** and **QP** as §26.3 item 3.
+Showcase only, 1,400 ticks.
+
+| Measure | M | P |
+|---|---|---|
+| First differing row | — | tick 987 (#6); every row before it byte-identical, so the lane fight (296–604, P0 4 left) and its `detour18.py` table are M's |
+| `D-B304` waits | — | #6, ticks 986–989 (4 ticks); no other unit, no other tick |
+| `rock2.py` runs after tick 900 | #6 946–1,030; #8 946–1,345 | #6 946–1,007; #8 947–985 (one entry into the pocket each) |
+| #8, ticks 946–1,335 | walked 32.74, net 0.43; never fires; order given up at 1,335 | walked 6.71; fires on #14 from tick 1,013 |
+| #6, ticks 946–1,335 | walked 8.62; fires from 1,043 | walked 4.41; stands at (47.58, 51.93) from tick 1,004; order given up at 1,264 |
+
+Four units, three firing places: under P the fourth stands behind the others; under M it rocks for 390 ticks. The
+first entry into the pocket (cycle 2's slide before any side is committed) remains. QP is byte-identical to P.
+
+### 26.7 Tests (written in `WP61`; red on M where marked)
+
+1. `horizon.rs` (**red** on M): a walker in `D-H7s′`'s scope with three allied attackers whose shadows leave the free
+   arc [108°, 297°), `side_pref` +986, step goal at bearing 16.5°: the step is zero and the returned `side_pref` is
+   +986 (M: a clockwise step and −19).
+2. Guard (green on both): the same with `side_pref` 0 takes the nearer admissible edge.
+3. Guard: the same with the step goal at 31° (the committed edge within the cap) steps counter-clockwise.
+4. Guard: the committed side closed by a wall within `HORIZON_MAX_TURN`: the walker turns to the other side.
+5. Guard: no allied shadow (hard shadows only): `HORIZON_MAX_TURN` applies and the rule does not fire.
+6. Integration (`crates/sim_core/tests/`, catalog archetypes chosen by capability, charter §3.3) (**red** on M if the
+   distilled scene reproduces): four armed walkers attack-move at a structure whose approach three of them fill
+   beside a terrain block, as §26.2; over 200 ticks after the third starts firing, the fourth's walked distance is at
+   most twice its net displacement plus one body diameter. If the distilled scene does not reproduce the rocking on
+   M, `WP61` records that and keeps test 6 as a guard (no showcase figure is asserted by a test).
+
+### 26.8 Bars (registered now, before any build; development seeds and XD only)
+
+**Arms.** **M** = `main` at the package's base (re-measured first if later than `d4eafcc4`, S-H62); **B** = M +
+`D-B304` as built. Release tools, `~/scratch/hz-a21/scripts` and `~/scratch/b293-plan/scripts`. Held-out sets are
+forbidden; XD 7,000,001–7,010,000 only on the built arm.
+
+1. **Showcase:** (a) B-304: no armed unit has `rock2.py` windows (30 ticks, walked ≥ 0.8, net ≤ 0.3) covering more
+   than 100 ticks in all after tick 900, and no unit walks more than 10 in ticks 946–1,335 for a net under 2 (M: #8
+   32.74 for 0.43); (b) §18.6 item 1's run clause and §22.13's walk-away clause as for Amendment 21; (c) the lane
+   fight's winner, survivors and ticks reported, a change of winner going to the owner with the take before any re-time
+   (S-H51); predicted: rows byte-identical to M before tick 986.
+2. **Matrix** (1,464 runs, F31, `Horizon`) and **clashes 1–4 and 7:** no run flagged (§19.9); no stall end where M is
+   decisive; expectation misses not above M's except a restatement under §19.9 item 3; every moved battle attributed by
+   a trace to a `D-B304` wait (S-H63).
+3. **Battles 41, 39a, 31:** all six alive on every seed and #4's longest out-of-reach stand ≤ 25 ticks; no Roach wipe;
+   0 time-outs.
+4. **Harness development 1–1,000**, 13 families and the mirror: every family not worse by `rows.py` (§19.9 item 2);
+   `--permute 7` H-3 0 of 14,000; XD on B, all 13 families, the same rows.
+5. **`Solver`:** CS = S, byte-identical matrix, clashes and harness (the rule is `Horizon` only).
+6. **Throughput:** C-0 every row ≥ 54 projected ticks per second; release bench every scenario ≥ 25.
+7. **Goldens and pins:** re-recorded once on the four builds with each fixture's first differing checkpoint traced to a
+   `D-B304` wait; `CHECKSUM_SCHEMA_VERSION` unchanged; every pinned checksum reproduced or restated with its trace.
+8. **Clippy, C3, C8, C10–C14** green; a verifier's package gate green on the final tree.
+
+### 26.9 Stop rules (fixed in advance)
+
+- **S-H62 (premise).** If M at the package's base does not reproduce §26.2's #8 figures (32.74 / 0.43, order given up
+  at 1,335) and §26.1's #23 figures, or test 1 is not red on M, the implementer stops and reports.
+- **S-H63 (reach and behaviour).** A moved matrix battle, clash or harness scene whose trace shows no `D-B304` wait
+  stops measurement until traced. A trace that shows a walker waiting on its committed side while the other side
+  leads to its goal and its own side stays shut by allies for more than 50 ticks, or a new stall flag, or a failed bar
+  2–5, withholds the rule; the traces go to the orchestrator. Nothing is tuned: the threshold stays
+  `HORIZON_SIDE_MAX / 2`, no constant moves.
+- **S-H51** carries (a lane-fight winner change goes to the owner with the take before any re-time).
+- **S-H64 (scope).** A WP that finds it needs a `queued` reader, a route or aim change, or the pocket's entry (§26.6's
+  remaining first cycle) to meet a bar stops and reports; this package is `D-B304` alone.
+
+### 26.10 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP61` | Records and the build: evidence §10.29 extended; M re-measured on the package's base (S-H62); tests 1–6 (red first where marked); `D-B304` with its rustdoc (naming §26.4 and the 512 derivation); arm B on bars 1–6 including `--permute 7`, XD, C-0 and the bench (S-H63) | M | this amendment on `main`; after Amendment 21's package if that lands first (re-measure M) | per-arm table recorded; rule kept or withheld |
+| `WP62` | Goldens once on the four builds with first differing checkpoints traced (bar 7); any battle restated with its trace; `DESIGN.md` B-304 fixed (or open with figures) and B-293 as §26.11; the storyboard take on radv if the base assault's frames (990–1,225) moved (S-H51); a verifier's package gate green | S | `WP61` kept | records on the branch, gate green |
+
+New bugs take numbers from **B-305**.
+
+### 26.11 Records, decisions and out of scope
+
+- **`DESIGN.md` §4 (this branch).** B-293 restated as **not reproduced** on `d4eafcc4` (§26.1), its family carried
+  by B-304 and B-294; **B-304** registered open.
+- **Decided (agent's call, charter §8):** B-293 is not reopened at a new site; the base assault's rocking is a new
+  bug because its order kind, mechanism (the half-plane's edge swap) and fix differ; one rule, the smallest that
+  removes the long cycle; the first entry into the pocket (one in-and-out of about 1.4 per unit, §26.6) is left, since
+  removing it needs a route or aim rule (§26.3 item 4).
+- **Out of scope:** the pursuit's step away from its route corner (§26.1, B-294's family, Q0180 (b)); why a boxed
+  attack-mover's order is given up after 10 s instead of kept (`main`'s stall rule, B-13's neighbourhood); B-295 and
+  B-303 (Amendment 21); B-300 and Q0184.
+- **For the owner:** nothing. The rule restores a behaviour `D-H7s` already prescribes; a lane-fight winner change
+  would go to the owner under S-H51.
