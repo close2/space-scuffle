@@ -2282,3 +2282,51 @@ overwritten and no figure of §29.7 comes from it (it gave showcase contacts 89,
   x 25.58–25.62 beside x = 26 with its route at 25.4375 and its waypoint 8.5 ahead.
 - **Figures:** §29.7's table (showcase `o/P{0,1,2,3}/attr*.txt`, `showc.tr`; battle 40 `attr40.seeds`, `b40.tr`
   `END` rows; harness `o/P{0,1,2}/harness/`).
+
+### 10.36 Amendment 24 (`WP65`–`WP66`: rule `D-B304′` built, measured and kept; plan §28, §28.12)
+
+Implementation agent, 2026-12-06. Development seeds only: the showcase skirmish (its own seed), the 24 F31 seeds of
+every battle under `Horizon` and `Solver`, clashes 1–4 and 7, harness development 1–1,000 of the 13 families and the
+mirror (and `--permute 7`), the golden fixtures; XD 7,000,001–7,010,000 on R only. **No held-out set was played,
+traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016, HZ-C2's showcase and crowd seeds).
+Nothing was tuned.
+
+- **Arms** (release tools, `~/scratch/hz-a24b/scripts/build.sh`, copied from `b304-plan` with its paths changed;
+  target directory `cargo-target/hz-a24-build-wt`): M = `main` `e6e01201`; R = M + `D-B304′` (`56fc90ec`); Rdbg = R +
+  `scripts/mk304p.py` (sha256 `60845ea066188873…`: `W304` per wait, `O304` per other-side step, `C304` per shut test
+  with the edge body and its nearest contact, behind `HZ304`; behaviour byte-identical to R on the showcase). Catalog
+  `~/scratch/hz-a24b/assets/H` (identical to `e6e01201`'s), `assets/S` (`Solver`); fixture `~/scratch/hz-a16/F31.ron`.
+- **Scratch:** `~/scratch/hz-a24b/`: `scripts/` (Amendments 21, 22 and 24's planning scripts, plus `engage.py`: first
+  `engaged` tick per unit and seed of a `matchup_trace` battle directory, and `run-a24.sh`), `bin/`, `o/{M,R}/`
+  (`probe.txt`, `detour.md`, `stall.txt`, `cstall.txt`, `b41_*.rs`, `smatrix/`, `harness/`, `permute/` and `xd/` on R,
+  `b39a/` and `b39a.eng`, `probe-dbg.err`, `b39a-dbg.err`), `golden/{M,R}/` (per-tick checksums and entity dumps,
+  `mkgolden.py`, reverted after), `c0/R.raw`, `showcase/`, `logs/` (`tests-red-M.txt`, `goldens.log`, `gate-quick*.log`).
+- **S-H69 (premise), not fired.** M's showcase probe byte-identical to `~/scratch/b304-plan/o/show-0.txt`; `rock2.py`
+  #6 946–1,030, #8 946–1,345; #8 32.74 / 0.43, order given up at 1,335; #6 8.62 / 1.25. Battle 39a on M: every
+  per-unit and per-tick CSV of the 24 seeds byte-identical to `~/scratch/b304-plan/o/b39a-0/`. Tests 1 and 7 red on M
+  (`logs/tests-red-M.txt`; test 7 16.69 walked for 0.23 net over 200 ticks from tick 102).
+- **Showcase (R):** byte-identical to the planner's R (`~/scratch/b304-plan/o/show-3.txt`) — the exact match by
+  interval tags gives the tolerance match's result here. First differing row tick 947 (#6); only #6 and #8 differ.
+  Waits (Rdbg): #6 947–960, #8 998–1,244, E = #4 in every one; shut contact (49.000, 51.000), 1.121 from #4's centre
+  (sum 1.125; plan §28.2's 0.92 corrected in §28.12). `rock2.py` after tick 900: #8 967–998 only. #8 3.10 / 0.80, #6
+  1.47 / 1.24; no unit walks more than 10 for a net under 2. `detour.md` identical to M's (lane fight t296–604, P0 4
+  left; no run, no walk-away failure).
+- **Battle 39a (R):** CSVs of all 24 seeds byte-identical to M; Rdbg `stall_probe` on its 24 seeds: 0 firings.
+- **Matrix (`Horizon`, F31, 1,464 runs), clashes, battles 41/39a/31, `Solver`:** `stall.txt`, `cstall.txt`, battle 41's
+  `#4` stand files (seeds 4, 7, 16, 20), the `Solver` matrix and both `Solver` clashes byte-identical between M and R:
+  flags 0; verdicts 1,279 / 150 / 10 / 25; misses 6 (16b seeds 5, 8; 39b seed 12; 40 seeds 7, 13, 18), the same;
+  39a mean 8.04, no wipe; 0 time-outs.
+- **Harness development 1–1,000:** all 14 CSVs byte-identical to M. `--permute 7` on R: H-3 0 of 14,000 (every scene `identical`). XD on R (`o/R/xd/`, `o/R/rows-xd.md`; references `~/scratch/hz-a18b/o/KSR/xd`, and for `stutter` `D-B303`'s landed `~/scratch/hz-a23b/o/Dx/xd/stutter.csv`): 12 families byte-identical; `enemy-press` 8 of 10,000 moved (seeds 7,000,018, 7,000,661, 7,003,277, 7,003,315, 7,004,533, 7,006,822, 7,008,723, 7,009,281), every one with `D-B304′` firings under Rdbg (`o/R/xdtr/`; 18 in all, 13 waits and 5 other-side steps, at most 6 in a scene; edge bodies beside the arena's walls); `rows.py`: no family worse.
+- **Throughput:** C-0 on R (`c0/R.raw`; Q per row as §10.11): every row ≥ 54 projected ticks per second, lowest
+  showcase_canyon 54.3 (121.749 M Ir per tick; §10.32's M 121.460, 54.4). Release bench (`o/{M,R}/bench.txt`, same session): every scenario ≥ 25 ticks per second on R, lowest showcase_canyon 51 (M 52).
+- **Goldens:** `golden_replay` first differs at checkpoint index 3 (ticks 151–200): per-tick checksums equal through
+  world tick 156; at tick 157 entity 34 (`red_siege`) takes an other-side step where M stepped along entity 35's
+  clockwise edge (`C304`: E = 35 at (35.261, 36.509), contact (35.261, 34.000), 2.509 from its centre). 58 firings in
+  1,000 ticks (waits: 31 ×10, 34 ×10, 35 ×19, longest run 17; other-side steps: 1, 18, 34 ×16, 35). Re-recorded
+  (`aa8d3124`); green on native debug and release and `wasm32-wasip1` debug and release (`logs/goldens.log`);
+  `golden_replay_orders` unchanged. `cargo test -p sim_core -p sim_fixtures --release` green (150 test binaries; every pinned checksum reproduces; `logs/tests-full-R.log`).
+- **Storyboard:** `showcase take --take battle` on radv (`with-gpu-lock`, `xvfb-run`, `WGPU_BACKEND=vulkan`,
+  `VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`) at `bf1f470a`'s crates: complete, 1,230 frames in 177.6 s
+  (`~/scratch/hz-a24b/showcase/take/battle.mkv`, `battle.manifest.ron`; contact sheet `sheet_battle.png`, frames 990,
+  1,060, 1,120, 1,225). Scene table as §10.18's (`clash` from frame 573, tick 299; `march` 993, tick 722; `assault`
+  1,030, tick 868); the lane fight is the viewer's; captions hold; no re-time.

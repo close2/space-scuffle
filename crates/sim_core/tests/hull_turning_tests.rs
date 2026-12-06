@@ -508,7 +508,7 @@ fn turning_is_deterministic_and_its_budget_is_not_hashed() -> TestResult {
             "tick {tick}"
         );
     }
-    let mut pivots = [Bench::new(PIVOT, 40, 40)?, Bench::new(PIVOT, 40, 40)?];
+    let mut pivots = vec![Bench::new(PIVOT, 40, 40)?, Bench::new(PIVOT, 40, 40)?];
     for tick in 0..20_u32 {
         for bench in &mut pivots {
             let order = (tick == 0).then(|| {
