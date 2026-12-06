@@ -45,3 +45,6 @@ held everywhere.
 
 (a) Ship `D-B303` as measured — agreed. Accept the 1-scene miss on the coarse extended count (`9,220` vs `9,221` out of 10,000, while the stutter-step pass/fail check held in all 10,000 scenes), run the package gate, and land `D-B303` so stale attack targets are cleared on new non-Hold orders as in StarCraft II.
 
+- Closed 2026-12-06: landed in `bfeb3d81` (the patches `05f68604`, `a2108d1a`, `bfeb3d81` on branch `hz-b303-land`
+  from `main` `e6eeef1c`), the missed bar recorded as accepted by the owner in plan
+  `2026-11-28-unified-crowd-horizon` §27.12; B-303 fixed.
