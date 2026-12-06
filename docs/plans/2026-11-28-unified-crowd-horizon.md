@@ -6582,3 +6582,298 @@ New bugs take numbers from **B-305**.
   B-303 (Amendment 21); B-300 and Q0184.
 - **For the owner:** nothing. The rule restores a behaviour `D-H7s` already prescribes; a lane-fight winner change
   would go to the owner under S-H51.
+
+## 27. Amendment 23 (planning agent, 2026-12-06) — B-303: a Player's Order That Replaces an Attack Takes Its `current_target` With It; Rule `D-B303`, the Sibling of `D-B295`; the `stutter` Family Moves (`WP63`–`WP64`)
+
+- **Author:** a planning agent for the orchestrator (charter §6, full plan level: a state fix that moves every
+  `Horizon` `stutter` scene of the harness and a hangar test's scene; §25.10 had proposed a short note, but the reach
+  measured here is a family of the harness). **Base:** `origin/main` `b5332950` (Amendment 21's package, `D-B295`, merged;
+  its crates are those of `hz-a21-build` `50867cbe`, on which the arms were built).
+  **Branch:** `b303-plan`. Horizon stays `main`'s movement; nothing here is a Horizon rule.
+- **Inputs:** §25 (B-295's plan, `D-B295`) with §25.10 (B-303 registered) and §25.12 (as run), evidence §10.27–§10.28;
+  §14.3 (`D-H7i`, mechanism M5); §22.9 (common bars), §19.9 (classifier, item 2's `rows.py`), §26.8–§26.9 (bar and
+  stop-rule forms); `DESIGN.md` §4 B-303.
+- **Evidence** (scratch, never committed; evidence §10.30): `~/scratch/b303-plan/` (`scripts/` =
+  `~/scratch/hz-a21b/scripts` with the paths changed; `assets/` = `hz-a21b`'s `{H,S,L}`, identical to the base's
+  catalog; `bin/<tool>-{M,P}`; `o/{M,P}/`; `logs/`; `d-b303-proto.patch`). Arms: **M** = `hz-a21-build` `50867cbe`
+  (crates identical to `main` `b5332950`: `main` with `D-B295`), built in the detached scratch worktree `~/scratch/b303-proto-wt`; **P** = M +
+  `d-b303-proto.patch` (§27.2's rule, uncommitted, sha256 `a7e30695a6a89605…`). Development seeds only: the
+  showcase's own seed, harness development 1–1,000 of `stutter` and `mirror`, the two golden fixtures. No held-out set
+  was played, traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's sets, 500,001–500,016,
+  HZ-C2's showcase and crowd seeds); XD was not played; no matrix or clash was run (§27.4 says why none is needed to
+  show reach).
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules (2026-11-24, 2026-11-29: allies nudge an
+  attacker only within its band, Hold Position never moves, enemies never push); F31; §19.9's classifier; §22.13's
+  walk-away clause; every rule kept so far (`D-H7i`, `D-H7t`, `D-H7s′`, `D-H7r′`, `D-B295`); `D-B304` (Amendment 22,
+  independent of this one); `D-H8` is not built (Q0184's default).
+
+### 27.1 The defect, verified
+
+`Entity::commit_order` (`entity.rs`) is the one place every non-queued order replaces a unit's orders: a player's
+command (`issue_order` from `world/commands.rs`, movement admission's `commit_movement_order` and
+`commit_follow_order`, economy's `commit_task_order`, a rally's attack), and the system orders that pass through it
+(a hangar member's order, an impact spawn's first order). For a non-queued order it clears `weapon_target`, restarts
+movement memory, abandons the task leg and ends a channelled burst, then replaces the queue; only the
+`AttackTarget` arm writes `current_target` (to the new target). **No arm clears it.** So after a non-queued `Move`,
+move `Follow`, `Stop`, `AttackMove`, Scan-Move `Follow`, cast, harvest, build, load or any other order replaces an
+attack, the unit still names the attack's target. The same holds for `replace_orders_after_mode_switch` (a
+non-queued mode toggle such as siege or burrow, `world/commands.rs` `dispatch_cast`), which clears the queue without
+passing `commit_order`.
+
+How long the name lives depends on what acquisition does under the new front order (`engagement_of`):
+
+| Front order after the replacement | Engagement | What clears the stale name on `M` |
+|---|---|---|
+| `Move`, move `Follow`, cast, harvest, build, load, … (weapon cannot fire under it) | `Busy` | nothing: it lives through the whole order and after it, until the unit engages again |
+| the same, with a weapon that fires outside an attack order (`fires_without_attack_order`; the shipped air analogue whose weapon has `allowed_movement: Moving`) | `Track` | acquisition reads it as the tracked target, keeps it while it passes the weapon filter and reach, and releases it (`ReleaseHoldTarget`) when not |
+| `Stop`, `AttackMove`, Scan-Move `Follow`, a mode toggle (empty queue) | `Seek` | the next `Engage`, which overwrites it; with no candidate in scan (the target out of scan, concealed, or none visible) nothing, and it lives on |
+| `HoldPosition` | `Hold` | kept by design: a holder tracks through it, and acquisition releases it when out of reach |
+| `AttackTarget` | `Explicit` | overwritten with the new target |
+
+Who reads it (the readers of §25.1, at `50867cbe`), with what a stale name does after a player's order:
+
+| Reader | Pipeline | Effect of a live stale name |
+|---|---|---|
+| `engaged_target` → `in_range_of_live_target` → `SimWorld::engaged`, `attack_band`, `nudge_radial` | `Solver`, `Horizon` | a unit **walking away** under `Move` within its band of the cancelled attack's live target counts as engaged: the tick-start obstacle snapshot marks it `anchored` (from the order's second tick; `D-H7i` releases only the first, `fresh_command_ids`), contact gives it the engaged share (friends yield, it is not pushed), the idle-yield test reads it as a fighter, and under `nudge_engaged_along_ring` a melee walker is nudged along the old target's ring |
+| `is_anchored_in_combat` | `Legacy` | only a **standing** unit whose front order is `AttackMove` (re-issued, no candidate) with the name alive; under `Move` or `Stop` the front-order test already excludes it |
+| `target_to_remember` | all | a `ClosestToPrevious` archetype records the old target's position for its next tie-break |
+| `combat_resolution.rs` `ordered_target` | all | a `Track` weapon fires at the stale name on its own initiative while it passes the strike's validation (the same name acquisition would keep) |
+| `world/snapshot.rs` `published_swing` | presentation | the turret's cooldown aim names the old target |
+| checksum (`checksum/encoding.rs`) | all | the field is hashed |
+
+A dead name is harmless in every reader (each filters `is_alive` or `entities.get`). A live name is the defect, and
+the case that matters is the commonest micro of all: a **stutter-step or retreat** inside the band, where for every
+tick of the move-back after the first a walker is treated by its friends as a fighter holding ground.
+
+### 27.2 The fix (the design)
+
+**`D-B303`.** In `Entity::commit_order`, a **non-queued** order clears `current_target` together with
+`weapon_target`, before the arms run, **unless it is `HoldPosition`**; the `AttackTarget` arm then names its own target
+as today. `replace_orders_after_mode_switch` clears it with the queue. A queued order changes nothing (the front order
+and its target stand). The rustdoc of `Entity::current_target` loses its B-303 sentence and states the full invariant:
+it names the target of the front attack order, or the enemy acquisition tracks for a holding unit or for a weapon that
+may fire outside an attack order, or it is `None`; **every** ending of an attack clears it (movement, acquisition,
+and an order that replaces it), and only Hold Position carries the name across an order change.
+
+Why Hold Position keeps it: `D-H7i`'s rationale and `main`'s holder semantics (§25.10): a holder tracks through
+`current_target`, acquisition gives it every enemy in reach and releases one out of reach (`ReleaseHoldTarget`), and
+combat fires at it under the hold's mandate. The name a holder keeps is therefore always re-validated by acquisition
+the same tick, which is not true of `Busy` or `Seek`.
+
+Why a `Track` unit is cleared too: the invariant's second clause is "the enemy **acquisition** tracks", not the enemy
+the cancelled attack named. Commands are applied before acquisition in the same tick (`SimWorld::step_into`:
+`process_commands_prevalidated` precedes `acquire_targets`), so a `Track` unit chooses its tracked target by its own
+scan on the tick of the order, before movement or combat reads it; it loses no tick of fire.
+
+**Candidates weighed.**
+
+1. *Clear only for the orders the bug row lists (`Move`, move `Follow`, `Stop`, `AttackMove`).* Leaves casts, harvests,
+   builds, loads, Scan-Move follows and mode toggles naming the attack, with the same readers. Rejected: the row's
+   list was "and the other non-attack orders"; one rule for every replacement is the invariant.
+2. *Keep the name under `Track` (the order lets the weapon fire).* Hands the cancelled attack's target to the tracking
+   scan as an incumbent, which no 5.0.14 datum asks for (§27.3) and which the scan reaches anyway the same tick if it
+   is the best candidate. Rejected.
+3. *Make the movement readers ignore `current_target` unless the engagement is `Hold` or `Track` (fix the reader).*
+   Rejected for §25.2's reasons (candidate 3): the state would still carry a name no order explains.
+4. *Retire `D-H7i` in the same package.* With `D-B303`, `D-H7i` no longer changes anything for a `Busy` or `Seek`
+   unit (it names nothing on the order's first tick); it still decides for a `Track` unit that acquisition gave a target
+   in band on that tick, and for a fresh order whose weapon is mid-swing. Removing it is a separate Horizon change with
+   its own measurement. Kept; out of scope (S-H68).
+
+### 27.3 StarCraft II 5.0.14 basis
+
+| # | Finding | Source |
+|---|---|---|
+| E1 | The attack ability's order carries the target; there is no unit-level "attack target" outside an order: the attack is an order of `CAbilAttack` (`OrderArray index="0"`), which acquires through `AcquireFilters` | `core/AbilData.xml` 115–139 (`~/scratch/combat_wp3_data/`) |
+| E2 | Move, Patrol, **HoldPos**, AcquireMove (Scan Move) and Turn are commands of one move ability (`CAbilMove`); Stop is `CAbilStop` | `core/AbilData.xml` 533–561, 1013–1027 |
+| E3 | An issued order either preempts, is queued after the unit's orders, or (neither) replaces them | sc2mapster "Data/Effects/Issue Order" (mirror `Data__Effects__Issue_Order.wikitext` 13, 59–60) |
+| E4 | A move order interrupts the attack at once, so the unit walks on the next game tick (stutter-step) | §14.3 (`D-H7i`'s grounding), the owner's engine note on Q0071 |
+| E5 | A stopped, attack-moving or Scan-Moving unit acquires through weapon acquisition, a holder through Hold Position's acquisition | §18.3 D9 |
+
+So a non-queued order replaces the attack order (E3), and with it the only place the target lived (E1): a unit
+walking back from a stutter-step has no target until it acquires or is ordered again (E4, E5). Hold Position is the
+one exception the project keeps, as its holder semantics (§27.2) and E5's separate acquisition say. **Basis flagged**
+(as §25.3): E3 is the wiki's account of the editor, and "no target after a move" is inferred from E1–E4, not observed
+in a 5.0.14 replay.
+
+### 27.4 Reach: where the fix can show, and what was measured
+
+By construction the fix changes a run only where a non-queued order other than Hold Position replaces the orders of a
+unit whose `current_target` names a **live** enemy, and a reader then reads it before acquisition overwrites it.
+
+- **The matrix and clashes:** orders only at spawn (`scenario.rs` initial orders: `current_target` is `None`), no
+  hangar archetype in any battle, rallies give new units their first order. Predicted byte-identical on every pipeline
+  (bar 2 checks it).
+- **The showcase:** initial orders only (`showcase.ron`); measured byte-identical.
+- **Harness:** only `stutter` scripts orders after the opening (`MoveBy` then `Attack`, four cycles from tick 40,
+  every 50 ticks, `m` = 3–8 ticks of move-back); `mirror` re-issues `AttackMove` to every unit every 100 ticks. Every
+  other family gives orders on the first tick only. `stutter` and `mirror` measured.
+- **Goldens:** both scripts give mid-fight orders (`golden_replay`: stim, hold, stop and moves; `golden_replay_orders`:
+  its moves). Measured: **unchanged** (§27.5): no stale name is alive and read at any tick of either script.
+- **Hangars:** a carrier analogue's members take their return and attack orders through `commit_order`; covered by
+  the rule; no scene of the matrix, the showcase or the harness has one. The hangar *unit* given a `Move` mid-attack is
+  the one test scene that moves (§27.5, `hangar_tests.rs` H-7).
+
+### 27.5 Planning measurement (information; arms M and P, one run each, nothing iterated)
+
+| Measure | M (`50867cbe`) | P (M + `D-B303`) |
+|---|---|---|
+| Premise: M against `~/scratch/hz-a21b/o/F` (A21's arm F on `dfc65dfa`) | showcase `probe.txt`, `stutter.csv` and `mirror.csv` byte-identical (`main`'s B-282 merge moves none of them) | — |
+| Showcase probe, 1,400 ticks (positions, velocities, orders **and the target column**) | — | **byte-identical**; `detour.md` identical (lane fight t296–604, P0 4 left; no run; walk-away none over) |
+| Harness `mirror` dev 1–1,000 | — | **byte-identical** (a re-issued attack-move re-engages in the same tick's acquisition, which overwrites the stale name before any reader) |
+| Harness `stutter` dev 1–1,000: moved scenes | — | **1,000 of 1,000** (`path`, `wasted`, `standing_wasted`, `iteration_ticks` in every row) |
+| — done / in range (sum) | 3,451 | 3,453 [M 95 %: 3,346–3,557] |
+| — known answers (`Stutter`, period 15: windows, lag, short, fire late) | 935 | 940 [918–949]; `stutter_lag_max`, `stutter_short`, `stutter_fire_late` identical in every row |
+| — stuck with room | 798 | 752 [611–1,002] |
+| — M1 / M1-hi | 11,730 / 11,680 | 11,619 / 11,619 [11,306–12,135 / 11,261–12,084] |
+| — path | 31,194.3 | 30,558.3 (823 scenes shorter, 177 longer) |
+| — held/attack moved ticks | 106 | 90 |
+| — friend overlap, standing: `fo_rest_over` (pair-ticks > 0.01); `fo_rest_max` | 50; 0.0266 | **10; 0.0138** |
+| — friend overlap, moving: `fo_move_over` (pair-ticks > 0.05); `fo_move_max` | 0; 0.0371 (scene 298) | 0; **0.0399** (scene 944, `a=6; r=0.375; R=4; v=0.15625; m=8`; M 0.0165 there) — `rows.py` reads this **worse** (its strict family maximum) |
+| — near pair-ticks moving / standing | 266,253 / 1,650,411 | 277,959 / 1,749,314 (+4.4 % / +6.0 %) |
+| Harness `stutter` and `mirror` dev 1–1,000 under **`Solver`** | `stutter` M1 12,144, stuck with room 3,103, `fo_move_max` 0.0405 | **byte-identical** (both families) |
+| Goldens (instrumented copy of `golden_replay_tests.rs`, native release: per-tick checksum raw and with `current_target` masked) | both fixtures reproduce every checkpoint | **both fixtures reproduce every checkpoint; per-tick raw and masked checksums identical to M over all 1,600 ticks** |
+| `sim_core` tests (release, `--no-fail-fast`) on P | — | 2,291 pass, **2 fail**: `hangar_tests.rs` `the_leash_recalls_members_and_a_move_alone_does_not` (H-7) and `horizon_wp21_tests.rs` `the_extension_speed_up_is_bit_identical` (its `HORIZON_STUTTER_CHECKSUM` row: the pinned `stutter` scene's world checksum moves; the other three rows reproduce) |
+
+**Reading.** On M a stutterer walking back inside its band names the pillar for every tick of the move-back after the
+first, so the snapshot anchors it and contact gives it the engaged share; the two `Stand` units behind it yield to a
+walker treated as a fighter. Under P it is a walker: friends and it share contact as walkers, the column packs more
+closely (more near pair-ticks, fewer standing overlaps above 0.01) and walks shorter paths, and the scene's known
+answer (the stutter itself: fire on time, lag, the move-back's length) is unchanged in every row. The family's
+largest moving overlap rises from 0.037 to 0.040 of the radius sum, below the harness's moving threshold (0.05,
+`MOVING_OVERLAP`; `fo_move_over` stays 0 in every row), and the per-scene maxima fall in 506 scenes and rise in 468.
+That is the shift registered in bar 4 below, before any build; it is not tuned away. Under `Solver` the same stale
+names change no `stutter` or `mirror` scene, so the reach is through the `Horizon` readers of `engaged` and its band
+(the tick-start snapshot's `anchored` friend, which `Horizon` steering shadows as an unpushable body, and
+`attack_band`'s ring in the `Horizon` contact solve); `WP63`'s trace attributes it (bar 4).
+
+**The hangar test (H-7), traced** (`~/scratch/b303-plan/logs/leash-{M,P}.txt`, the test with one `eprintln!` per
+tick, removed after). The host attacks the helpless dummy, takes a `Move` to (60, 32) at tick 41 and walks past the
+fleeing dummy. On M it names the dummy throughout; between ticks 102 and 162 the two arms' paths part (the host at (37.63, 30.96)
+on M, (37.08, 30.96) on P at tick 162; the dummy at (40.49, 33.59) and (41.64, 34.10)): within its band the host is
+an engaged body on M and a walker on P. On M the host arrives idle with the dummy 10.9 away and does not acquire it;
+the dummy flees past the leash (12.02 at tick 355) and the members return, as the test asserts. On P it arrives with
+the dummy 5.3 away, acquires it at once (idle, `Seek`) and chases it, so the leash never breaks within 600 ticks and
+the test's premise (a host left beyond the leash) is not reached. Neither arm misbehaves: an idle hangar unit with an
+enemy in scan acquires it (§27.3 E5). The test's claim is unchanged; its scene relied on the stale name's geometry.
+
+### 27.6 Tests (written in `WP63`; red on M where marked)
+
+1. **`entity.rs` `commit_order_clears_the_current_target_for_every_order_but_hold`** (red first; the sibling of
+   `commit_order_clears_the_weapon_target_for_every_order`, over `every_order`): non-queued, every order leaves
+   `current_target` `None` except `HoldPosition` (keeps the name) and `AttackTarget` (names its own target); queued, no
+   order changes it.
+2. **`entity.rs` `a_mode_switch_clears_the_current_target`** (red first): `replace_orders_after_mode_switch` leaves it
+   `None`.
+3. **`stutter_step_tests.rs` `a_stutter_step_names_no_target_while_it_walks_back`** (red first): a plain armed ground
+   archetype (chosen by capability, charter §3.3) attacks a live enemy through `PlayerCommand`, fires, takes a
+   non-queued `Move` back while inside its band; on every tick of the move-back `current_target` is `None`; the next
+   `AttackTarget` names the enemy again.
+4. **`locomotion.rs` `a_unit_moving_back_in_band_is_not_engaged_under_the_solver`** (red first): test 3's scene with
+   `pipeline: Solver` on the move-back's second tick (past `D-H7i`'s first tick): `engaged` is false and the snapshot
+   does not anchor it; with the name set by hand (M's state) it is true.
+5. **`attack_move_simulation_tests.rs` `a_reissued_attack_move_with_nothing_in_scan_names_no_target`** (red first): a
+   unit attacking an enemy that is then concealed (as test 5 of §25.6) and re-ordered to attack-move with no candidate
+   in scan names no target.
+6. **Guard, `Hold`** (green on both): Hold Position given mid-attack keeps `current_target`, and acquisition releases it
+   only out of reach.
+7. **Guard, `Track`** (green on both): the shipped archetype whose weapon fires while moving (chosen by
+   `fires_outside_attack_order` and `allowed_movement`) given a `Move` mid-attack with the enemy still in reach names a
+   tracked target after the tick (acquisition chose it the same tick) and fires on its own initiative without a lost
+   cycle.
+8. No harness figure and no golden checksum is asserted by a new test. The two existing tests that move (§27.5) are
+   restated, not loosened: **H-7** (`hangar_tests.rs` `the_leash_recalls_members_and_a_move_alone_does_not`) keeps
+   its claim (a `Move` alone recalls nothing; beyond the leash every member returns) with a scene in which the host's
+   arrival leaves the fleeing dummy outside its scan on both arms (the move's goal chosen accordingly, the reason in its
+   doc with §27.5's trace); no hangar code changes. **`HORIZON_STUTTER_CHECKSUM`** (`horizon_wp21_tests.rs`, an
+   existing pin of the `stutter` scene XD 7,003,623 that the suite plays on every run) is re-pinned with its doc naming
+   `D-B303`; the test's purpose (the `D-H7j` speed-up changes no result) is re-checked by its other three rows and by
+   replaying the scene with the speed-up switched off on D.
+
+### 27.7 Bars (registered now, before any build; development seeds and XD only)
+
+**Arms.** **M** = `main` at the package's base, which must contain `D-B295` (Amendment 21; and `D-B304` if Amendment
+22's package lands first); M is re-measured first (S-H65). **D** = M + `D-B303` as built. One run each, release tools,
+`~/scratch/b303-plan/scripts` (as `hz-a21b`'s), catalogs `assets/{H,S,L}` of the base. Held-out sets are forbidden;
+XD 7,000,001–7,010,000 only on D.
+
+1. **Showcase** (`detour_probe`, its own seed): predicted **byte-identical to M including the target column**; then
+   §18.6 item 1's run clause, §22.13's walk-away clause and the lane fight's winner, survivors and ticks are M's by
+   construction. Any difference stops measurement (S-H66).
+2. **Matrix** (1,464 runs, F31) and **clashes 1–4 and 7** on `Horizon`, `Solver` and `Legacy`: predicted
+   **byte-identical** on all three (orders only at spawn). A moved run stops measurement until traced (S-H66); if a
+   trace shows a non-queued order replacing an attack on a live named target, bars 2 and 5 of §25.7 apply to it
+   (no flag, no stall end where M is decisive, misses not above M's: `Horizon` 6, `Solver` 23, `Legacy` 25).
+3. **Battles 41, 39a, 31:** all six alive on every seed and #4's longest out-of-reach stand ≤ 25 ticks; no Roach wipe;
+   0 time-outs (predicted byte-identical).
+4. **Harness development 1–1,000**, 13 families and the mirror, by `rows.py` (§19.9 item 2): every family other than
+   `stutter` **byte-identical** to M (S-H66). **`stutter`:** every `rows.py` column not worse than M (done, give-ups,
+   deadlocks, in range, stuck with room, known answers, M1, M1-hi, path, mean done tick), **except `fo_move_max`, which
+   is restated** under this registration: accepted if `fo_move_over` (moving pair-ticks above `MOVING_OVERLAP`, 0.05)
+   is not above M's in total, the family's `fo_move_max` stays below 0.05, `fo_rest_over` is not above M's, and the
+   scene holding D's family maximum is traced to a stutterer walking back with no name beside a friend (the rule's
+   mechanism). `stutter_lag_max`, `stutter_short` and `stutter_fire_late` equal M's in every row. `--permute 7`: H-3 0
+   of 14,000. **XD** on D, all 13 families, the same rows against `~/scratch/hz-a18b/o/KSR/xd` (as §25.12), with
+   `stutter` read as above; every other family byte-identical to that reference.
+5. **`Solver`** (S-H7 as amended, the D-A3 reading of §15.1 item 3, as §25.7 bar 5): the fix is a state fix shared by
+   every pipeline, so CS = S does not apply in form; in fact it is predicted to hold: the harness `stutter` and `mirror`
+   (dev 1–1,000) under `Solver` **byte-identical** on M and D (measured so, §27.5), the matrix and clashes as bar 2. A
+   moved `Solver` scene stops measurement until traced (S-H66).
+6. **Throughput:** C-0 every row ≥ 54 projected ticks per second; release bench every scenario ≥ 25 (one branch per
+   non-queued order; predicted unchanged within noise).
+7. **Goldens and pins:** `golden_replay` and `golden_replay_orders` **reproduce unchanged** on the four builds (native
+   debug and release, `wasm32-wasip1` debug and release); predicted so, measured so on native release in planning
+   (per-tick raw checksums identical over all 1,600 ticks). A golden that moves stops measurement (S-H66) and is not
+   re-recorded until its first differing checkpoint is traced to a non-queued order replacing an attack on a live named
+   target. `CHECKSUM_SCHEMA_VERSION` unchanged (no field added); the sandbox checksum and every pinned
+   `Horizon`/`Solver` checksum reproduced, except `HORIZON_STUTTER_CHECKSUM`, restated as test 8 says; any other pin
+   that moves stops measurement until traced.
+8. **Tests:** tests 1–5 red on M and green on D, 6–7 green on both; every existing `sim_core` test green on D except
+   the two of test 8, restated as it says (P's run: 2,291 pass, exactly those two fail); a third existing test that
+   fails stops the package until traced (S-H66); clippy, C3, C8, C10–C14 green; a verifier's package gate green on the
+   final tree.
+
+### 27.8 Stop rules (fixed in advance)
+
+- **S-H65 (premise).** If M at the package's base does not reproduce `~/scratch/b303-plan/o/M` (showcase probe,
+  `stutter.csv`, `mirror.csv`) — or, where the base moved them, the base's re-measured figures are not reported before
+  D is read — or tests 1–5 are not red on M, the implementer stops and reports.
+- **S-H66 (reach).** If D moves any scene other than a `Horizon` harness `stutter` scene and the two tests of §27.6
+  item 8 (a matrix battle or clash on any pipeline, a showcase row, a golden replay, another harness family, the mirror,
+  a `Solver` harness scene, another test), measurement stops until it is traced;
+  a scene moved by anything other than a non-queued order replacing an attack on a live named target is reported to
+  the orchestrator before any bar is read.
+- **S-H67 (behaviour).** If a trace shows a unit given a non-queued order standing or walking with no target while an
+  enemy it may attack is in its weapon reach and its order is one under which acquisition scans (`Stop`, attack-move,
+  Scan Move) for more than one tick, or a `Track` unit losing a weapon cycle, or bar 4's `stutter` conditions fail, or
+  any of bars 2–5 fails, the fix is withheld and the traces go to the orchestrator. Nothing is tuned: no reader changes,
+  no constant moves, `D-H7i` stays.
+- **S-H51** carries (a lane-fight winner change goes to the owner with the take before any re-time; none predicted).
+- **S-H68 (scope).** A WP that finds it needs a reader change, a change or retirement of `D-H7i`, a Horizon rule or a
+  change to Hold Position's semantics to meet a bar stops and reports; this package is `D-B303` alone.
+
+### 27.9 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP63` | Records and the build: evidence §10.30 extended; M re-measured on the package's base (S-H65); tests 1–7 (red first where marked); `D-B303` with the full invariant in `Entity::current_target`'s rustdoc and a line in `commit_order` and `replace_orders_after_mode_switch` naming B-303; arm D on bars 1–6 including `--permute 7`, XD, C-0 and the bench (S-H66, S-H67) | S | this amendment on `main` (Amendment 21's package is) | per-arm table recorded; fix kept or withheld |
+| `WP64` | Goldens checked unchanged on the four builds (bar 7); H-7 and `HORIZON_STUTTER_CHECKSUM` restated with their traces (§27.6 item 8); `DESIGN.md` B-303 fixed with D's figures (or open with them); a verifier's package gate green (charter §4) | S | `WP63` kept | records on the branch, gate green |
+
+**Order.** Amendment 21's package (`D-B295`) is on `main` (`b5332950`). Independent of Amendment 22's (`D-B304`, `Horizon` only,
+which moves the showcase from tick 986 and perhaps the matrix): whichever lands second re-measures M on its base. New
+bugs take numbers from **B-305**.
+
+### 27.10 Records, decisions and out of scope
+
+- **`DESIGN.md` §4 (this branch):** B-303's row restated with this amendment's reach (§27.4–§27.5) and its planned
+  fix; it stays open.
+- **Decided (agent's call, charter §8):** a full plan rather than §25.10's short note, since the fix moves a harness
+  family (charter §6); one rule for every non-queued replacement and the mode switch, not the
+  four orders the row named; Hold Position keeps the name (holder semantics, unchanged); a `Track` unit is cleared and
+  re-acquires the same tick; `D-B303` is a state fix shared by every pipeline, judged on `Solver` by bar 5 rather than
+  CS = S; `stutter`'s `fo_move_max` shift is registered in bar 4 before the build, not tuned; H-7's scene is restated,
+  not the hangar's leash rule.
+- **Out of scope:** retiring `D-H7i` (§27.2 candidate 4); what a stutterer does with its move-back (the harness's
+  script); B-300, B-304, Q0184.
+- **For the owner:** nothing. The fix removes a name no order explains; Hold Position and the owner's movement rules
+  are untouched.
