@@ -750,6 +750,13 @@ pub struct Entity {
     /// Ticks remaining on hull impact visual flare flash.
     pub hull_hit_flash_ticks: u8,
     /// Currently acquired combat target handle (used for independent turret tracking).
+    ///
+    /// Invariant: it names the target of the unit's front attack order, or the enemy target
+    /// acquisition tracks for a holding unit or a weapon that may fire outside an attack order,
+    /// or it is `None`. Movement (when the target is gone, unavailable or out of reach, or a walk
+    /// to a lost target's last seen point arrives, B-295) and acquisition (when it abandons an
+    /// attack) clear it with every attack order they end. An order a player gives in its place
+    /// does not clear it yet: that is B-303.
     pub current_target: Option<EntityId>,
     /// The enemy this unit's weapon works against inside an attack order whose target it cannot
     /// work against this tick, for a weapon whose data lets it fire at other targets

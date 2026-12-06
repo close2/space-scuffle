@@ -546,8 +546,8 @@ impl SimWorld {
     /// reach), its front order is one acquisition classes as seeking (empty, `Idle`,
     /// `AttackMove`, or a Scan Move: `Follow` of kind `AcquireMove`), and a weapon of it can strike
     /// the attacker. `current_target` is not read: an attack puts its order in front, so a unit
-    /// already attacking is not seeking, and `current_target` can still name an attack that has
-    /// ended (B-295), which `D-H7r`'s first predicate wrongly read as engaged. It is committed through [`Self::engage_remembering`], so an
+    /// already attacking is not seeking, and `current_target` could name an attack that had
+    /// ended (B-295, now fixed), which `D-H7r`'s first predicate wrongly read as engaged. It is committed through [`Self::engage_remembering`], so an
     /// attack-mover keeps its order behind the attack, which resumes when the attack ends, and
     /// the Horizon pipeline's `left_target` bookkeeping applies.
     ///
@@ -1906,8 +1906,8 @@ mod call_for_help_tests {
         Ok(())
     }
 
-    /// `D-H7r′` (plan §19.6): an attack-mover whose `current_target` still names an attack that
-    /// has ended (B-295: the order is gone, the name stays) is seeking, so it answers. Red under
+    /// `D-H7r′` (plan §19.6): an attack-mover whose `current_target` names an attack that has
+    /// ended (the state B-295 left before its fix, set by hand here) is seeking, so it answers. Red under
     /// `D-H7r`'s first predicate, which read the stale name as engaged.
     #[test]
     fn an_attack_mover_with_a_stale_target_name_answers() -> TestResult {
