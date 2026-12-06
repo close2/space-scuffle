@@ -1316,6 +1316,12 @@ fn can_raise_matches_admission_for_every_catalog_pair() -> TestResult {
                 assert!(structure.morph_only, "{} {}", member.slug, structure.slug);
                 assert_eq!(*refused, structure.unit_type_id);
             }
+            // A unit that takes only its morphs (the larva, B-298) is dropped from a build like
+            // any other order, and raises nothing.
+            Err(GameCommandError::MorphOrdersOnlyRecipient(_)) => {
+                assert!(member.capabilities.morph_orders_only, "{}", member.slug);
+                assert!(!expected, "{} {}", member.slug, structure.slug);
+            }
             Err(other) => return Err(format!("{member:?} {other:?}").into()),
         }
     }
