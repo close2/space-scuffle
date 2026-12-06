@@ -5957,3 +5957,77 @@ makes this one re-measure M on its base (S-H53 against that base's own figures).
   wider circle moves the chord off the corner by the same widening, so its onsets are reported in (vii)a, not
   barred); contacts on legs that round no corner (battle 40's leg after the ramp, reported in (viii)); routes of
   structures' footprints the request does not know (free vertices have no circle, unchanged).
+
+### 24.13 As run: `WP55` (records, S-H53) and `WP56` (the probe) under Q0181 (c) (implementation agent, 2026-12-06)
+
+Branch `hz-a20-build` from `main` `9b5e8a3d` (the crates of `cf315493` plus `warp_in_tests.rs`, and B-301's
+`units.ron`). Evidence §10.26. Development seeds only (the showcase's own seed, the 24 matrix seeds on F31, clashes 1–4
+and 7, harness development 1–1,000 with `--permute 7`); no held-out set was played, traced, replayed or read; XD was
+not played (no arm was built).
+
+- **Pre-registration** (`~/scratch/hz-a20b/logs/PREREG.md`, sha256 `5ca8e1249235cf32…`, written 00:00:33, before
+  any code of the rule existed; arm MD's tools were built at 00:12:53): the rule exactly as §24.4–§24.5 word it with
+  `p` = 500, the bars of §24.10 (WP56's share: (i), (ii) without XD, (v), (vii)–(xi)), and the readings the plan
+  leaves open: W5 gives back the runs named by the **first** fault of a round; V3 checks every polyline leg with an
+  end on the arc of a widened anchor or of its neighbour; (vii)b uses a probe radius of `r + 2`, so that `g` is not
+  capped within 2 cells of a vertex (the old probe's `r + 0.5` capped site A's median at 0.5); (viii)'s "widened
+  vertex" is the ramp corner (44, 47) that §24.1 lists; (xi)'s first shot is the first weapon release of a run.
+  The probe's code (`scripts/mkD.patch`, sha256 `f45cf1ee0a338312…`, tests 1–5 of §24.9 included and green) was
+  written in the package worktree and reverted after the run; nothing of it is committed.
+- **`WP55`, S-H53 not fired.** M = `9b5e8a3d` rebuilt: the showcase traces (`show.tr`, `attr.txt`, `attr_exact.txt`),
+  `b40.tr` and all 14 harness files are byte-identical to `~/scratch/hz-a19b/o/M`, and so are the matrix, the
+  clashes, battle 41's stands and the lane-fight log. One tool defect was found and fixed before any figure was read:
+  `build.sh` restored the sources with their old modification times after a patched build, so cargo could reuse the
+  patched library for a clean one (the first M build did); the script now touches every crate source. `rows.py`
+  gained `path` and `mean_done_tick`; `cornerclr.py` measures (vii)b and (xi).
+
+| Bar (MD against M) | M (`9b5e8a3d`) | MD (M + `D-H8`, `p` = 500) | Verdict |
+|---|---|---|---|
+| (vii)a showcase exact touches, total; per unit | 94 (12 units) | 61 (7 units), but **above M on #7 3 → 5, #10 0 → 1, #12 2 → 13, #13 33 → 35** | **fail** |
+| — eps 0.01 (reported): total; pressed by a friend; by site A / A′ / B / elsewhere | 186; 118; 80 / 44 / 43 / 19 | 98; 67; 66 / 3 / 10 / 19 | — |
+| (vii)b site A: median `g`; share `g < 0.05`; 10th percentile | 0.671; 0.179; 0.0024 | **0.725 (+0.054)**; **0.150**; **0.0020** | **fail** (all three) |
+| (vii)b site A′ | 0.258; 0.224; 0.015 | **0.273 (+0.015)**; 0.047; 0.080 | **fail** (median) |
+| (vii)b site B | 0.234; 0.338; 0.009 | 0.438 (+0.204); **0.223**; 0.037 | **fail** (share) |
+| (viii) battle 40 exact touches; eps 0.01 total (friend) | 403; 566 (490) | 311; 449 (366) | pass; reported |
+| (viii) battle 40 contacts within 2 cells of (44, 47), per seed | — | **above M on 7 seeds**: s2 12 → 28, s4 13 → 16, s15 15 → 21, s19 14 → 24, s22 18 → 23, s33 13 → 14, s3203386110 12 → 29 | **fail** |
+| (ix) harness dev 1–1,000 (`rows.py`, with `path`, `mean_done_tick`) | — | no family worse; `gap` (638 scenes moved), `corner` (873), `lanes` (589): deadlocks equal (6, 0, 4), M1 2,145 → 2,069, 965 → 918, 8,218 → 8,037, `path` and `mean_done_tick` lower; the 11 families predicted byte-identical and the mirror byte-identical (S-H56 not fired) | pass |
+| (ix) `--permute 7`, H-3 | 0 of 14,000 | 0 of 14,000 | pass |
+| (i) matrix flags; verdicts (decisive / stall / set-up / clock) | 0; 1,276 / 147 / 15 / 26 | 0; 1,276 / 147 / 15 / 26 | pass |
+| — moved battles; expectation misses | — ; 6 | battle 40 only (every seed's end moved); **4** (battle 40 s7 and s13 now met: the tanks win, where on M the Roach analogues won) | pass |
+| — battle 41 (#4 stand s4/7/16/20); 39a; 31; clashes 1–4, 7 | all six alive (5 / 2 / 3 / 3); no wipe; 0 time-outs | byte-identical; byte-identical | pass |
+| (v) CS = S | — | `Solver` matrix and both clash files byte-identical | pass |
+| (x) lane fight (S-H51) | t296–604, P0 4 left | t296–616, P0 3 left | no flip |
+| (xi) tick-0 routes summed; lane fight's first tick; mean first shot (matrix; battle 40) | 1,653.54; t296; 24.25; 76.29 | 1,663.77 (+0.62 %); t296; 24.25; 76.29 | pass |
+
+**S-H54 fired** on (vii)a, (vii)b and (viii); not at a choke (`gap`, `lanes` and `corner` are better). Nothing was
+tuned, no other `p`, measure or scope was tried, nothing was built; `WP57` and `WP58` did not run, the goldens are
+untouched, and B-300 stays open. The traces (`~/scratch/hz-a20b/logs/RESULTS.md`, `scripts/sitetrace.py` on the
+`HZPROBE` traces, the dbg trace's step rows):
+
+- **The routes are widened as designed.** The tick-0 routes round (29, 12), (26, 26), (26, 26.5) and (35, 52) at
+  0.5625 for the radius-0.375 units (M: 0.425), and the leg along the plateau face north of site B runs at
+  x = 25.4375 (M: 25.575). At A′, where the bodies follow their routes, the contacts fall from 44 to 3, and the
+  unit-ticks whose nearest wall is the face y = 52 rise from a median `g` of 0.056 to 0.181 (below 0.05: 96 → 6 of
+  247).
+- **Site A: the bodies do not follow the wider route; friends press them onto the ramp's north wall.** The low-`g`
+  ticks are bodies pressed by friends onto the wall y = 12 on the straight leg towards (29, 12) and onto the vertex
+  itself, 0.2 to 0.56 off a widened route (#7 and #10 touch the vertex with a route offset of 0.5625; #13, radius
+  0.5, walks along y = 11.5 for 44 ticks on a route offset 0.75). #12 (radius 0.5) keeps 0.55 at (29, 12) on both arms
+  (that corner of its route is not open) and is pressed along y = 11.5 for 23 ticks in the new order of arrival. At
+  site A, 59 of MD's 66 contacts are presses by a friend (M: 70 of 80).
+- **Site B: the own step cuts the arc, then walks the next leg beside the wall.** A body that cuts the widened arc
+  aiming at the next arc waypoint arrives at the leg after the corner beside the wall (x 25.58–25.62, `g` 0.03 to
+  0.05) and walks along it towards a waypoint 8.5 cells ahead, closing on the route by 0.15 over those 8.5 cells (#9,
+  t271–292, no friend push). This is the own-step corner chord (§23.7 item 2), which §24.12 left out of scope.
+- **Site A′'s median** is pooled over two populations: over half the unit-ticks within 2 cells of the vertices are
+  nearest the vertex itself and already stand about 0.64 off (unchanged), so the pooled median moves 0.015 although
+  the face population moves 0.125. Bar (vii)b's median, as registered, cannot see that change.
+- **Battle 40**: the per-seed rises near the ramp corner are the column's new order of arrival: on s2 #8 still touches
+  the corner by its own step at t38, then #7 and #8 are pressed along the ramp's north wall (y = 46.5, the leg after
+  the corner) t54–81, where on M that leg had one contact (#7, t81). Battle 40's end tick moved on every seed; on s7
+  and s13 the tanks now win (expectation met), so the matrix's misses fall from 6 to 4.
+
+So `D-H8` widens the routes and helps where bodies follow them (A′, and B's contacts 43 → 10), keeps the chokes, the
+matrix, `Solver` and the lane fight's winner, but does not lift the corner clearance at the showcase's main ramp
+(site A), because there the gap is closed by friends' presses along the wall and by the own step's chord, which a
+route rule does not reach. What this leaves for the owner is in Q0181's update.
