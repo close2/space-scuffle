@@ -31,10 +31,10 @@ pub use material::{
 };
 pub use mesher::{
     apply_scratch_to_mesh, build_chunk_mesh, cliff_level_height, compute_floor_ao,
-    generate_wall_profile, pcg2d, surface_class, MeshStats, MesherScratch, SurfaceClass,
-    ABYSS_WALL_BOTTOM_Y, AO_RADIUS_CELLS, AO_STRENGTH, ATTRIBUTE_UV_1, CHUNK_DUAL_CELLS, FOOT_RISE,
-    FOOT_WIDTH, MAX_CHUNK_REBUILDS_PER_FRAME, RAIL_HEIGHT, RAIL_WIDTH, RIM_DROP, RIM_WIDTH,
-    WALL_FOOT_AO, WALL_JITTER_AMPLITUDE, WALL_ROW_SPACING,
+    generate_wall_profile, pcg2d, surface_class, CliffShape, MeshStats, MesherScratch,
+    SurfaceClass, ABYSS_WALL_BOTTOM_Y, AO_RADIUS_CELLS, AO_STRENGTH, ATTRIBUTE_UV_1,
+    CHUNK_DUAL_CELLS, FOOT_RISE, FOOT_WIDTH, MAX_CHUNK_REBUILDS_PER_FRAME, RAIL_HEIGHT, RAIL_WIDTH,
+    RIM_DROP, RIM_WIDTH, WALL_FOOT_AO, WALL_JITTER_AMPLITUDE, WALL_ROW_SPACING,
 };
 pub use picking::{pick_terrain, TerrainHit};
 pub use theme_gpu::{
@@ -60,16 +60,27 @@ pub struct TerrainState {
     pub revision: u64,
     /// Bounding rectangle of recently edited cells awaiting chunk rebuilds.
     pub dirty_cells: Option<CellRect>,
+    /// The cliff shape the chunks are drawn in, from the match's or editor's unit catalog
+    /// ([`CliffShape::for_units`]); chunk rebuilds read it.
+    pub cliff_shape: CliffShape,
 }
 
 impl TerrainState {
-    /// Creates a new terrain state wrapping the given map.
+    /// Creates a new terrain state wrapping the given map, drawn in the widest cliff shape
+    /// ([`CliffShape::WIDEST`]); [`Self::with_cliff_shape`] sets the catalog's.
     #[must_use]
     pub fn new(map: GameMap) -> Self {
+        Self::with_cliff_shape(map, CliffShape::WIDEST)
+    }
+
+    /// Creates a new terrain state wrapping the given map, drawn in `cliff_shape`.
+    #[must_use]
+    pub fn with_cliff_shape(map: GameMap, cliff_shape: CliffShape) -> Self {
         Self {
             map,
             revision: 0,
             dirty_cells: None,
+            cliff_shape,
         }
     }
 
@@ -250,6 +261,7 @@ pub fn update_terrain_system(
             if let Some(mesh) = meshes.get_mut(&chunk.mesh) {
                 build_chunk_mesh(
                     &terrain_state.map,
+                    terrain_state.cliff_shape,
                     chunk.chunk_x,
                     chunk.chunk_y,
                     &mut scratch,
@@ -283,7 +295,8 @@ pub fn update_terrain_system(
 }
 
 /// Spawns the complete terrain hierarchy: material, texture arrays, splat/overlay fields,
-/// chunks, directional/ambient lighting, and void backdrop plane.
+/// chunks, directional/ambient lighting, and void backdrop plane. The cliffs are drawn in
+/// `cliff_shape` ([`CliffShape::for_units`] of the unit catalog the terrain is shown with).
 ///
 /// # Errors
 /// Returns [`TerrainThemeError`] if required baked texture files cannot be loaded from `assets_dir`.
@@ -299,6 +312,7 @@ pub fn spawn_terrain(
     images: &mut Assets<Image>,
     theme: &TerrainTheme,
     map: GameMap,
+    cliff_shape: CliffShape,
     assets_dir: &Path,
 ) -> Result<(), TerrainThemeError> {
     spawn_terrain_owned(
@@ -309,6 +323,7 @@ pub fn spawn_terrain(
         images,
         theme,
         map,
+        cliff_shape,
         assets_dir,
         None,
         None,
@@ -318,7 +333,8 @@ pub fn spawn_terrain(
 
 /// Spawns terrain with optional explicit ownership for runtime reset and tab visibility.
 ///
-/// All chunks, the directional light and the backdrop become children of `owner`.
+/// All chunks, the directional light and the backdrop become children of `owner`. The cliffs are
+/// drawn in `cliff_shape`, which [`TerrainState`] keeps for chunk rebuilds.
 /// Existing editor callers use [`spawn_terrain`] without a runtime owner. `overlay_flags`
 /// replaces the theme's default flags. `layers` are the battle's presentation layers: the fog
 /// of war's look for a battle presented to a player sets [`OVERLAY_FLAG_FOG_OF_WAR`] and shades
@@ -344,6 +360,7 @@ pub fn spawn_terrain_owned(
     images: &mut Assets<Image>,
     theme: &TerrainTheme,
     map: GameMap,
+    cliff_shape: CliffShape,
     assets_dir: &Path,
     owner: Option<Entity>,
     overlay_flags: Option<u32>,
@@ -409,7 +426,7 @@ pub fn spawn_terrain_owned(
                 PrimitiveTopology::TriangleList,
                 RenderAssetUsages::default(),
             );
-            build_chunk_mesh(&map, chunk_x, chunk_y, &mut scratch);
+            build_chunk_mesh(&map, cliff_shape, chunk_x, chunk_y, &mut scratch);
             apply_scratch_to_mesh(&scratch, &mut mesh);
 
             let aabb = mesh.compute_aabb();
@@ -455,7 +472,7 @@ pub fn spawn_terrain_owned(
     theme_gpu::setup_theme_lighting_owned(commands, theme, owner);
 
     // 6. Insert resources
-    commands.insert_resource(TerrainState::new(map));
+    commands.insert_resource(TerrainState::with_cliff_shape(map, cliff_shape));
     commands.insert_resource(TerrainChunks {
         chunks: chunk_entries,
         cols,
