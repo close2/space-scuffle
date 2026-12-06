@@ -6925,6 +6925,110 @@ bugs take numbers from **B-305**.
 - **For the owner:** nothing. The fix removes a name no order explains; Hold Position and the owner's movement rules
   are untouched.
 
+### 27.11 As run: `WP63` (records, S-H65, tests, the build, bars 1–7) and `WP64`'s checks — `D-B303` withheld under S-H67 (implementation agent, 2026-12-06)
+
+Branch `hz-a23-build` from `main` `aeb23fa5` (crates equal `b5332950`'s: Amendment 22's `D-B304` was reverted;
+`origin/main` `6ac87a78`, Amendment 24's documents, merged). Evidence §10.32. Development seeds only (the
+showcase's own seed, the 24 matrix seeds on F31 under all three pipelines, clashes 1–4 and 7, harness development
+1–1,000 with `--permute 7`, the hangar test's scene); XD 7,000,001–7,010,000 on D only (bar 4 and the pinned scene of
+§27.6 item 8). No held-out set was played, traced, replayed or read. Nothing was tuned.
+
+- **S-H65 not fired.** M rebuilt from `aeb23fa5` reproduces `~/scratch/b303-plan/o/M` byte for byte (showcase
+  `probe.txt` and `detour.md`, harness `stutter.csv` and `mirror.csv`, and the `Solver` `stutter` and `mirror`); its
+  development harness equals Amendment 22's M (`hz-a22b/o/M/harness`) in all 13 families. Tests 1–5 are red on M
+  (1: `Idle replaces the attack`, `Some(98)`; 2: `Some(98)`; 3: tick 29, the move-back's first tick, names the enemy;
+  4: its premises hold (on the move, inside the band, its second tick) and the walker names the enemy; 5: names the
+  concealed enemy); tests 6 and 7 are green on M and D.
+- **The build** (commit `24d302ae`). `D-B303` as §27.2: `Entity::commit_order` clears `current_target` with
+  `weapon_target` for every non-queued order but `HoldPosition`, before the arms run (the `AttackTarget` arm names its
+  own target); `replace_orders_after_mode_switch` clears it with the queue; each with a line naming B-303. The
+  rustdoc of `Entity::current_target` states the full invariant. Tests: 1 `commit_order_clears_the_current_target_for_every_order_but_hold`
+  and 2 `a_mode_switch_clears_the_current_target` (`entity.rs`); 3 `a_stutter_step_names_no_target_while_it_walks_back`
+  and 6 `hold_position_mid_attack_keeps_its_target_until_out_of_reach` (`stutter_step_tests.rs`, the ranged ground
+  archetype of lowest id, chosen by capability; the move-back a quarter of its reach, inside it); 4
+  `a_unit_moving_back_in_band_is_not_engaged_under_the_solver` (`locomotion.rs`, test 3's scene placed midway through
+  the band from `pursuit_band`, read on the move-back's second tick: `engaged` and the snapshot's `anchored`, false
+  on D and true with the name set by hand); 5 `a_reissued_attack_move_with_nothing_in_scan_names_no_target`
+  (`attack_move_simulation_tests.rs`, the enemy cloaked and the attack-move given on the same tick); 7
+  `a_weapon_that_fires_while_moving_tracks_through_a_move_without_a_lost_cycle` (`turret_tracking_tests.rs`, the
+  turreted air archetype that fires outside attack orders while `Moving`: tracked on the order's tick, and its next
+  swing on the tick of a twin world that kept the attack).
+
+| Bar | M (`aeb23fa5`) | D (M + `D-B303`) | Verdict |
+|---|---|---|---|
+| 1 showcase: positions, velocities, orders, **target column**; run and walk-away clauses; lane fight | — ; none; t296–604, P0 4 left | `probe.txt` byte-identical, target column included; `detour.md` identical | pass |
+| 2 `Horizon` stall summary (verdicts decisive / stall / set-up / clock; flags) | 1,279 / 150 / 10 / 25; 0 | byte-identical | pass |
+| 2 matrix CSV, `Horizon`, `Solver`, `Legacy` | — | outcomes byte-identical on all three; one meter moves: battle 36a, `blue_engaged_ticks`, 24 of 24 seeds on each pipeline (fewer by 1–9 ticks); every other battle byte-identical | pass (traced, below) |
+| 2 misses | `Horizon` 6, `Solver` 23, `Legacy` 25 | the same runs (`expectation_met` identical) | pass |
+| 2 clashes 1–4, 7 (three pipelines) | 10 clock ends | byte-identical | pass |
+| 3 battles 41 (#4 stands), 39a, 31 | all six alive; no wipe; 0 time-outs (72 decisive) | byte-identical | pass |
+| 4 harness dev 1–1,000, 12 families and the mirror | — | byte-identical | pass |
+| 4 `stutter`: done; in range; stuck with room; known answers; M1 / M1-hi; path | 3,451; 3,451; 798; 935; 11,730 / 11,680; 31,194.3 | 3,453; 3,453; 752; 940; 11,619 / 11,619; 30,558.3 (823 scenes shorter, 177 longer); give-ups, deadlocks, mean done tick equal | pass (none worse) |
+| 4 `stutter` `fo_move_max` (restated) | 0.0371 (scene 298) | 0.0399 (scene 944); `fo_move_over` 0 → 0; `fo_rest_over` 50 → 10; per-scene maxima fall in 506 scenes, rise in 468 | pass (registered shift; trace below) |
+| 4 `stutter_lag_max`, `stutter_short`, `stutter_fire_late` | — | equal to M's in every row | pass |
+| 4 `--permute 7`, H-3 | — | 0 of 14,000 | pass |
+| **4 XD 7,000,001–7,010,000 (D only), `stutter`** | `hz-a18b/o/KSR/xd`: known answers 9,269 [9,221–9,318]; stuck with room 9,182 [8,575–9,830]; M1 117,913; path 309,987.9; `fo_move_max` 0.0400; `fo_rest_over` 1,293 | **known answers 9,220, below the interval** (251 scenes lost, 202 gained, each a `done` one off `expected`); stuck with room 9,765 (inside); done 34,252 → 34,253; M1 116,768, M1-hi 116,746, path 303,751.6 (better); `fo_move_max` 0.0398; `fo_move_over` 0 → 0; `fo_rest_over` 1,293 → 1,479; `stutter_lag_max`, `stutter_short`, `stutter_fire_late` equal in every row; the harness's own `answer` and `hard` hold in all 10,000 rows on both | **fail** |
+| 4 XD, other families (D only) | `hz-a18b/o/KSR/xd` | `gap`, `lanes`, `surround-moving` byte-identical; the other nine not measured (stopped at S-H67) | — |
+| 5 `Solver` harness `stutter`, `mirror` | M1 12,144, stuck with room 3,103, `fo_move_max` 0.0405 | byte-identical | pass |
+| 6 C-0, lowest row | 54.4 (`showcase_canyon`, 400) | 54.4; every row equal to M but the hangar row (298.9 → 299.0) | pass |
+| 6 release bench, lowest scenario | `showcase_canyon` 400 at 41 | every scenario ≥ 25; `showcase_canyon` 400 at 38 (load average about 21–45; C-0 unchanged) | pass |
+| 7 goldens | — | `golden_replay` and `golden_replay_orders` reproduce unchanged on native debug and release and `wasm32-wasip1` debug and release (fixtures untouched) | pass |
+| 7 pins | — | sandbox and every pinned checksum reproduce except `HORIZON_STUTTER_CHECKSUM` (restated, below); `CHECKSUM_SCHEMA_VERSION` unchanged | pass |
+| 8 tests | — | 1–5 red on M, green on D; 6–7 green on both; `cargo test -p sim_core --release --no-fail-fast` on D before the restatements: 2,297 pass, exactly the two tests of §27.6 item 8 fail; green after them; clippy `-D warnings` clean | pass |
+
+**Battle 36a, traced (S-H66).** §27.4 missed one source of mid-battle orders: the matrix's scripted `casts`. Battle
+36a's Psionic Storm (tick 150) is a non-queued `CastAbility` given to the High Templar analogue (entity 1), which
+stands attacking marine 19 (alive) with its own weapon. On M the cast leaves it naming marine 19, and the battle meter
+counts it engaged on the ticks of its cast; on D the cast takes the name with it (target column empty from tick 151)
+and acquisition names marine 19 again on tick 160, the tick the cast ends. The per-unit traces of the seeds of record
+(`Solver`, seeds 1 and 11) differ in the templar's target column only: no position, velocity, life, phase or outcome
+moves. The rule's own mechanism, a non-queued order replacing an attack on a live named target; §25.7's bars 2 and 5
+hold (no flag, no stall end, misses unchanged). Battle 36b (no cast) is byte-identical.
+
+**The `stutter` maximum, traced (bar 4).** Scene 944 (`a=6; r=0.375; R=4; v=0.15625; m=8`), per-tick trace on M and D:
+the first difference is the target column at tick 41 (the first cycle's move-back: the six stutterers name nothing
+on D), the first position difference at tick 42, the move-back's second tick, where the `Stand` friends behind the
+stutterers step aside of a walker (±0.055 world units) on D instead of yielding straight back from an engaged body on
+M; the column's geometry differs from then on. D's family maximum, 0.0399 at tick 157, is stutterers #7 and #10
+re-advancing to fire under the attack cue after the third cycle's move-back (both named, #10 walking 0.136 into #7,
+which has nearly stopped); during that move-back (ticks 141–148) the two walked back side by side, naming nothing,
+at their radius sum. So the scene's shift is the rule's mechanism (stutterers walking back with no name beside their
+friends), and the peak pair-tick is its consequence one approach later, not a walker's own tick. §27.7 bar 4's clause
+names the scene's trace; it is reported as read here for the orchestrator to confirm.
+
+**The two restatements of §27.6 item 8 (`WP64`, commit `0604e0d9`).**
+- **H-7** (`hangar_tests.rs` `the_leash_recalls_members_and_a_move_alone_does_not`): fails on D with the old goal
+  (60, 32), as §27.5 traced (the host, a walker in its band on D, arrives 5.3 from the fleeing dummy, acquires and
+  chases it, the leash never breaks). The goal is now (4, 32), west, away from the dummy: the host arrives with the
+  dummy outside its scan on both arms; green on M and D; the claim and the hangar code are unchanged; the reason is in
+  the test's doc.
+- **`HORIZON_STUTTER_CHECKSUM`** (`stutter` XD 7,003,623): 15,030,052,946,999,501,916 → 5,736,463,704,211,580,478 (the
+  planner's P value). On D the scene's move-backs name nothing (the order is a `Move`, the target column empty). The
+  pin's purpose is re-checked: the other three rows reproduce, and the scene on D with `D-H7j`'s early rejection
+  switched off (`beyond_radius_sum` disabled, scratch, reverted) gives the same value in all four rows.
+
+**S-H67 fired on bar 4's XD row; `D-B303` is withheld and reverted** (commit `385948d2`: the rule, its seven tests
+and the two restatements; the branch's crates equal `main`'s; patches kept in `~/scratch/hz-a23b/patches/`,
+sha256 `4a8b93445ed48a70…`, `7af8a858afa70b78…`, `28d27f8b41c3b770…`). Bar 4 reads every `rows.py` column of
+`stutter` on XD against `KSR/xd`; the known-answer column (scenes whose `done` equals `expected`) falls 9,269 →
+9,220, one scene below the reference's 95 % interval. The movement columns improve (M1, M1-hi, path) and the
+stutter answers proper (lag, short, fire late; the harness's `answer` and `hard`) are unchanged in every row: the
+loss is the count of units within range at a scene's end moving by one either way (251 scenes lose the equality,
+202 gain it; most often `expected` 6 → `done` 7 and 5 → 4), and `fo_rest_over` rises 1,293 → 1,479 on XD where it
+fell 50 → 10 on the development seeds. Nothing was tuned and no second variant was tried; XD is not played on M, so
+the lost scenes are not traced against M here. Measurement stopped when S-H67 fired: XD `gap`, `lanes` and
+`surround-moving` were complete (byte-identical), the other nine families were not measured. The other conditions of
+S-H66–S-H68 did not fire: battle 36a's meter is the rule's mechanism, traced above; S-H67's case of a scanning unit
+with an enemy in reach and no target was not seen (in battle 36a the templar names nothing on ticks 151–159 while
+its cast order runs, `Busy`, its phase `Cooldown`, and names marine 19 again on tick 160, the tick the cast ends,
+with positions identical to M; the stutterers' unnamed ticks are `Move` ticks); no `Track` unit lost a cycle (test
+7). S-H51 was not reached and nothing goes to the owner. **B-303 stays open** with these figures.
+
+For the orchestrator: bar 4's known-answer column on XD is the only failed bar, by one scene beyond the interval, on
+a column that counts in-range units at the end of a scene whose own answers hold in every row. Whether the fix stays
+withheld, or the column is restated for `stutter` in a new registration and the build re-applied from the patches,
+is the orchestrator's decision, not this package's.
+
 ## 28. Amendment 24 (planning agent, 2026-12-06) — B-304's Successor: a Rank's End That Abuts Terrain Is Not a Way Round; Rule `D-B304′`, the Shut Passage Past an Allied Edge (`WP65`–`WP66`)
 
 - **Author:** a planning agent for the orchestrator (charter §6, full plan level: the rule moves showcase positions

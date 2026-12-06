@@ -2083,6 +2083,60 @@ HF, HE, 500,001–500,016, HZ-C2's showcase and crowd seeds). Nothing was tuned.
 - **Not measured** (stopped at S-H63): bar 4 on B (development harness, `--permute 7`, XD), bar 5 (`Solver` on B),
   bar 6 (C-0, bench). M's development harness files are in `o/M/harness/`.
 
+### 10.32 Amendment 23 (`WP63`: rule `D-B303` built, measured and withheld under S-H67; plan §27, §27.11)
+
+Implementation agent, 2026-12-06. Development seeds only: the showcase skirmish (its own seed), the 24-seed matrix on
+F31 under `Horizon`, `Solver` and `Legacy` (M and D), clashes 1–4 and 7, harness development 1–1,000 (13 families and
+the mirror, `Horizon`; `stutter` and `mirror` under `Solver`; `--permute 7` on D), the hangar test's scene. XD
+7,000,001–7,010,000 on D only (bar 4; the pinned scene `stutter` 7,003,623 traced on D only). **No held-out set was
+played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016, HZ-C2's showcase and crowd
+seeds). Nothing was tuned.
+
+- **Arms** (release tools, `~/scratch/hz-a23b/scripts/build.sh`, copied from `~/scratch/b303-plan/scripts` with its
+  paths changed; target directory `cargo-target/hz-a23-build-wt`; binaries `bin/<tool>-a23{M,D}`): M = `main`
+  `aeb23fa5` (crates equal `b5332950`'s and `50867cbe`'s); D = M + `D-B303` (`24d302ae`). Catalogs
+  `~/scratch/hz-a23b/assets/{H,S,L}` (`b303-plan`'s, identical to the base's catalog but for the pipeline);
+  fixture `~/scratch/hz-a16/F31.ron`. `measure.sh` gains `sharness` (`stutter` and `mirror` under `Solver`) and
+  `hmatrix` (the matrix CSV and clashes on `Horizon`).
+- **Scratch:** `~/scratch/hz-a23b/`: `o/{M,D}/` (`probe.txt`, `detour.md`, `stall.txt`, `cstall.txt`, `b41_*.rs`,
+  `harness/`, `sharness/`, `{h,s,l}matrix/`, `permute/` and `xd/` on D), `o/rows-harness.md`,
+  `o/t36/{M,D}/` (battle 36a under `Solver`, per-unit traces), `o/trace/` (`s944-*`: `stutter` scene 944 per tick on
+  M and D; `x7003623-D.txt`), `scripts/b303_trace.rs` (the per-tick trace example, built into scratch and removed),
+  `c0/`, `logs/` (`tests-M.txt`, `tests-D-full.log`, `speedup-off-D.txt`, `goldens.log`).
+- **S-H65 (premise), not fired.** M's `probe.txt`, `detour.md`, `harness/stutter.csv`, `harness/mirror.csv`,
+  `sharness/stutter.csv` and `sharness/mirror.csv` byte-identical to `~/scratch/b303-plan/o/M`; the 13 development
+  families byte-identical to `hz-a22b/o/M/harness`. Tests 1–5 red on M, 6–7 green (`logs/tests-M.txt`).
+- **Showcase (D):** `probe.txt` byte-identical to M's, target column included; `detour.md` identical (lane fight
+  t296–604, P0 4 left; no run; no walk-away failure).
+- **Matrix and clashes:** `stall.txt` (`Horizon`, 1,464 runs) byte-identical: 1,279 / 150 / 10 / 25, 0 flags; battle
+  41's #4 stands identical; battles 41, 39a, 31: 72 decisive. Matrix CSVs on all three pipelines: outcomes identical;
+  only battle 36a's `blue_engaged_ticks` moves (24 of 24 seeds per pipeline, 1–9 fewer); clashes byte-identical.
+  Traced (`o/t36/`, `Solver`, seeds 1 and 11): the scripted Psionic Storm at tick 150 is a non-queued cast to the
+  templar (entity 1), attacking marine 19; on D its target column is empty on ticks 151–159 (the cast order) and
+  names 19 again on tick 160; no other column of any unit differs.
+- **Harness (D):** 12 families and the mirror byte-identical; `stutter` 1,000 of 1,000 rows moved, equal to the
+  planner's P: done 3,451 → 3,453, known answers 935 → 940, stuck with room 798 → 752, M1 11,730 → 11,619, M1-hi
+  11,680 → 11,619, path 31,194.3 → 30,558.3, `fo_move_max` 0.0371 (scene 298) → 0.0399 (scene 944), `fo_move_over`
+  0 → 0, `fo_rest_over` 50 → 10, `fo_rest_max` 0.0266 → 0.0138, moving / standing pair-ticks 266,253 / 1,650,411 →
+  277,959 / 1,749,314, held moved ticks 106 → 90; `stutter_lag_max`, `stutter_short`, `stutter_fire_late`,
+  `stutter_windows` equal in every row. Scene 944 traced (`o/trace/s944-*`): first difference tick 41 (target column),
+  first position difference tick 42 (the `Stand` friends step aside of the walking stutterers); D's maximum at tick 157,
+  stutterers #7 and #10 re-advancing under the attack cue after the third move-back. `Solver` `stutter` and `mirror`
+  byte-identical. `--permute 7` on D: H-3 0 of 14,000. XD on D (`o/Dx/xd/stutter.csv`, `o/D/xd/gap.csv`, `o/Dx/xd/{lanes,surround-moving}.csv`; reference
+  `~/scratch/hz-a18b/o/KSR/xd`): `gap`, `lanes`, `surround-moving` byte-identical; `stutter` 10,000 of 10,000 moved:
+  done 34,252 → 34,253, known answers 9,269 → 9,220 (interval [9,221, 9,318]; 251 lost, 202 gained), stuck with room
+  9,182 → 9,765 (interval [8,575, 9,830]), M1 117,913 → 116,768, M1-hi 117,512 → 116,746, path 309,987.9 →
+  303,751.6, `fo_move_max` 0.0400 (7,000,197) → 0.0398 (7,002,397), `fo_move_over` 0 → 0, `fo_rest_over` 1,293 →
+  1,479, held moved ticks 983 → 871; `stutter_*` columns equal in every row; `answer` and `hard` 10,000 on both.
+  **S-H67 fired** on the known-answer column; the remaining nine XD families were not measured.
+- **C-0 and bench:** C-0 (callgrind, `c0/{M,D}.raw`): every row equal between the arms but the hangar row (19.375 → 19.373 M instructions a tick, P 298.9 → 299.0); lowest row `showcase_canyon` 400 at P 54.4 on both. Release bench (`o/{M,D}/bench.txt`, load average 21–45): every scenario ≥ 25 ticks per second on both; lowest `showcase_canyon` 400 at 41 (M) and 38 (D).
+- **Goldens and pins:** both golden tests reproduce unchanged on native debug and release and `wasm32-wasip1` debug
+  and release. `cargo test -p sim_core --release --no-fail-fast` on D: 2,297 pass, 2 fail (H-7 and
+  `the_extension_speed_up_is_bit_identical`, its `stutter` row 5,736,463,704,211,580,478, the planner's P value); with
+  `D-H7j`'s early rejection disabled on D the four rows are the same. After the restatements both files pass.
+- **Withheld:** the build and the restatements reverted (`385948d2`); patches `~/scratch/hz-a23b/patches/000{1,2,3}-*.patch`
+  (sha256 `4a8b93445ed48a70…`, `7af8a858afa70b78…`, `28d27f8b41c3b770…`).
+
 ### 10.33 Amendment 24 (planning: B-304's successor `D-B304′`; plan §28)
 
 Planning agent, 2026-12-06, base `main` `aeb23fa5` (crates equal `b5332950`'s). Development seeds only: the showcase
