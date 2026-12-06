@@ -2136,6 +2136,12 @@ seeds). Nothing was tuned.
   `D-H7j`'s early rejection disabled on D the four rows are the same. After the restatements both files pass.
 - **Withheld:** the build and the restatements reverted (`385948d2`); patches `~/scratch/hz-a23b/patches/000{1,2,3}-*.patch`
   (sha256 `4a8b93445ed48a70…`, `7af8a858afa70b78…`, `28d27f8b41c3b770…`).
+- **Landed under Q0185 (a)** (plan §27.12): the owner accepted the missed XD `stutter` known-answer count (9,220
+  against the floor 9,221). The three patches re-applied unchanged on `main` `e6eeef1c` (crates equal `aeb23fa5`'s,
+  so the measurement above stands and was not re-run) as `05f68604`, `a2108d1a`, `bfeb3d81`. On that tree
+  `cargo test -p sim_core --release` passes 2,299 tests, 0 fail (`HORIZON_STUTTER_CHECKSUM`
+  5,736,463,704,211,580,478 and H-7 included); both goldens reproduce unchanged on native debug and release. Logs:
+  `~/scratch/hz-b303-land/`.
 
 ### 10.33 Amendment 24 (planning: B-304's successor `D-B304′`; plan §28)
 

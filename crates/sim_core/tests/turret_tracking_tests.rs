@@ -2086,3 +2086,97 @@ fn a_walking_carrier_ranks_by_its_tie_break() -> TestResult {
     );
     Ok(())
 }
+
+/// The tick of the first swing `unit` starts after `from`, stepping `world` with no commands up
+/// to tick `to`, and whether it named `enemy` as its `current_target` on every tick until then.
+fn next_swing(
+    world: &mut SimWorld,
+    unit: EntityId,
+    enemy: EntityId,
+    from: u32,
+    to: u32,
+) -> Result<(Option<u32>, bool), Box<dyn std::error::Error>> {
+    let mut named = true;
+    for tick in from..to {
+        step(world, tick, Vec::new());
+        let entity = world.entities.get(&unit).ok_or("unit")?;
+        if matches!(entity.weapon_phase, WeaponPhase::Windup { .. }) {
+            return Ok((Some(tick), named));
+        }
+        named &= entity.current_target == Some(enemy);
+    }
+    Ok((None, named))
+}
+
+/// Guard of `D-B303` (plan `2026-11-28-unified-crowd-horizon` §27.6 test 7): a unit whose weapon
+/// fires outside attack orders while it moves (`fires_outside_attack_order`, `Moving`: the
+/// Phoenix's analogue) given a non-queued `Move` mid-attack, with the enemy still in reach,
+/// names a tracked target after the order's tick, because acquisition chooses it the same tick
+/// the order replaced the attack, and starts its next swing on the tick it would have under
+/// the attack order: it loses no weapon cycle.
+#[test]
+fn a_weapon_that_fires_while_moving_tracks_through_a_move_without_a_lost_cycle() -> TestResult {
+    let free = |weapon: &WeaponSpec| {
+        weapon.has_turret
+            && weapon.fires_outside_attack_order
+            && weapon.allowed_movement == AllowedMovement::Moving
+    };
+    let probe = shipped_world()?;
+    let unit_type = find(&probe, MoverType::Air, free)?;
+    let enemy_type = find(&probe, MoverType::Air, |weapon| !free(weapon))?;
+    let mut worlds = [shipped_world()?, shipped_world()?];
+    let mut ids = Vec::new();
+    for world in &mut worlds {
+        let flier = spawn_facing_south(world, unit_type)?;
+        let enemy = world.spawn_unit(enemy_type, PlayerId(1), point(20, 23))?;
+        for unit in world.entities.values_mut() {
+            unit.hp = SimScalar::from_i32(100_000);
+            unit.max_hp = unit.hp;
+        }
+        step(
+            world,
+            0,
+            vec![
+                order(0, flier, UnitOrder::attack(enemy)),
+                order(1, enemy, UnitOrder::HoldPosition),
+            ],
+        );
+        ids.push((flier, enemy));
+    }
+    let [moved, reference] = &mut worlds;
+    let (flier, enemy) = ids[0];
+    let mut tick = 1;
+    while !matches!(
+        moved.entities.get(&flier).ok_or("flier")?.weapon_phase,
+        WeaponPhase::Cooldown
+    ) {
+        assert!(tick < 200, "premise: the flier fires");
+        step(moved, tick, Vec::new());
+        step(reference, tick, Vec::new());
+        tick += 1;
+    }
+    let aside = UnitOrder::Move {
+        target: point(22, 20),
+    };
+    step(moved, tick, vec![order(0, flier, aside)]);
+    step(reference, tick, Vec::new());
+    let unit = moved.entities.get(&flier).ok_or("flier")?;
+    assert!(matches!(
+        unit.order_queue.front(),
+        Some(UnitOrder::Move { .. })
+    ));
+    assert_eq!(
+        unit.current_target,
+        Some(enemy),
+        "acquisition tracks the enemy on the order's tick"
+    );
+    let (swing, named) = next_swing(moved, flier, enemy, tick + 1, tick + 100)?;
+    let (expected, _) = next_swing(reference, ids[1].0, ids[1].1, tick + 1, tick + 100)?;
+    assert!(
+        expected.is_some(),
+        "premise: the attacking flier swings again"
+    );
+    assert!(named, "the flier tracks the enemy through its move");
+    assert_eq!(swing, expected, "the move costs the flier no weapon cycle");
+    Ok(())
+}

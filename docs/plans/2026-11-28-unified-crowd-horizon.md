@@ -7101,6 +7101,28 @@ a column that counts in-range units at the end of a scene whose own answers hold
 withheld, or the column is restated for `stutter` in a new registration and the build re-applied from the patches,
 is the orchestrator's decision, not this package's.
 
+### 27.12 Landed under Q0185 (a) (implementation agent, 2026-12-06)
+
+The owner answered Q0185 (a): ship `D-B303` as measured, accepting the one missed bar of §27.11, bar 4's XD
+`stutter` known-answer count (9,220 against the interval floor 9,221 of `KSR/xd`'s 9,269, out of 10,000 scenes; the
+harness's own `answer` and `hard` hold in all 10,000 rows). The verdict of that row reads **missed, accepted by the
+owner (Q0185 (a))**; every other bar of §27.11 stands as passed, and S-H67's withholding is lifted for this rule only.
+
+- **Base.** Branch `hz-b303-land` from `main` `e6eeef1c`. `git diff aeb23fa5 e6eeef1c -- crates assets` is empty:
+  since §27.11's base `main` gained only documents (Amendment 20's `D-H8` was built and withheld, its revert
+  restoring the crates), so §27.11's measurement applies to this tree unchanged and was not re-run (no matrix,
+  harness or XD run).
+- **The patches** `~/scratch/hz-a23b/patches/0001`–`0003` (sha256 `4a8b93445ed48a70…`, `7af8a858afa70b78…`,
+  `28d27f8b41c3b770…`, matching §27.11) applied with `git am` cleanly and unchanged, authorship kept: `05f68604` (the
+  rule and tests 1–7), `a2108d1a` (`WP64`'s restatements of H-7 and `HORIZON_STUTTER_CHECKSUM`), `bfeb3d81` (test 4's
+  helper split). The crates equal those of §27.11's D arm.
+- **Checks on the built tree.** `cargo test -p sim_core --release`: 2,299 pass, 0 fail (9 ignored), H-7 and
+  `the_extension_speed_up_is_bit_identical` included, so `HORIZON_STUTTER_CHECKSUM` reproduces
+  5,736,463,704,211,580,478; `golden_replay` and `golden_replay_orders` reproduce unchanged on native release and
+  debug (fixtures untouched); `cargo gate quick` green. `wasm32-wasip1` goldens are left to the package gate, as
+  §27.11 measured them on the same crates.
+- **Records.** B-303 is **fixed** in `DESIGN.md` §4; evidence §10.32 gains a landing note; Q0185 is closed.
+
 ## 28. Amendment 24 (planning agent, 2026-12-06) — B-304's Successor: a Rank's End That Abuts Terrain Is Not a Way Round; Rule `D-B304′`, the Shut Passage Past an Allied Edge (`WP65`–`WP66`)
 
 - **Author:** a planning agent for the orchestrator (charter §6, full plan level: the rule moves showcase positions
