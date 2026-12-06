@@ -2454,15 +2454,39 @@ mod tests {
         Ok(())
     }
 
+    /// B-298: a unit that takes only its morphs (the larva) shows no A slot, Stop or Hold.
+    #[test]
+    fn a_unit_that_takes_only_its_morphs_shows_no_a_slot_stop_or_hold() -> TestResult {
+        let mut world = flat_world()?;
+        let kind = type_where(&world, |a| a.capabilities.morph_orders_only)?;
+        let unit = world.spawn_unit(kind, ME, SimVec2::from_i32(40, 40))?;
+        let card = card_for(&world, &[unit]);
+        assert!(
+            !labels(&card)
+                .iter()
+                .any(|label| matches!(label, CardLabel::Attack | CardLabel::ScanMove)),
+            "{:?}",
+            labels(&card)
+        );
+        assert!(card.fixed.iter().all(Option::is_none));
+        Ok(())
+    }
+
     /// R-2: every unarmed mobile archetype gains the A slot as its first root entry, on the first
-    /// key, and shows it once; its other entries follow in their own order.
+    /// key, and shows it once; its other entries follow in their own order. A unit that takes
+    /// only its morphs has none (B-298).
     #[test]
     fn every_unarmed_mobile_unit_has_its_a_slot_first() -> TestResult {
         let mut world = flat_world()?;
         let kinds: Vec<_> = world
             .catalog
             .archetypes()
-            .filter(|a| !is_dome(a) && !a.is_immobile_by_default() && !a.stance_armed(None))
+            .filter(|a| {
+                !is_dome(a)
+                    && !a.is_immobile_by_default()
+                    && !a.stance_armed(None)
+                    && !a.capabilities.morph_orders_only
+            })
             .map(|a| (a.unit_type_id, a.stance_orders(None).attack))
             .collect();
         assert!(

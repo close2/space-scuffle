@@ -401,6 +401,9 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::MorphingRecipient(_) => "a selected unit is morphing",
         GameCommandError::WarpIn(rejection) => warp_in_reason(*rejection),
         GameCommandError::WarpingRecipient(_) => "a selected unit is warping in",
+        GameCommandError::MorphOrdersOnlyRecipient(_) => {
+            "a selected unit takes no order but its morphs"
+        }
         GameCommandError::Production(error) => {
             write_production_reason(output, error);
             return;

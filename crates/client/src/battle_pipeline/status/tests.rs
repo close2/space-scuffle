@@ -238,6 +238,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
             WarpInAdmissionError::Gas { .. } => 68,
             WarpInAdmissionError::Supply { .. } => 69,
         },
+        GameCommandError::MorphOrdersOnlyRecipient(_) => 70,
     }
 }
 
@@ -245,7 +246,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
     clippy::too_many_lines,
     reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
 )]
-fn game_errors() -> [GameCommandError; 70] {
+fn game_errors() -> [GameCommandError; 71] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -349,6 +350,7 @@ fn game_errors() -> [GameCommandError; 70] {
             required: Supply::whole(2),
             capacity: Supply::whole(11),
         }),
+        GameCommandError::MorphOrdersOnlyRecipient(ID),
     ]
 }
 
@@ -493,6 +495,14 @@ fn larva_refusals_say_so() {
         }),
     );
     assert_eq!(text, "not enough supply");
+}
+
+/// B-298: a command that reached only units taking nothing but their morphs (a larva) says so.
+#[test]
+fn a_morph_orders_only_refusal_says_so() {
+    let mut text = String::new();
+    write_game_reason(&mut text, &GameCommandError::MorphOrdersOnlyRecipient(ID));
+    assert_eq!(text, "a selected unit takes no order but its morphs");
 }
 
 #[test]
