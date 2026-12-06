@@ -6104,6 +6104,52 @@ the others, which are byte-identical at the development seeds. Q0181 stays in `o
 owner's Q0184 (b) asked to ship `D-H8`, and whether this fourth missed bar is accepted too is the owner's call.
 Amendment 25's trials (§29) assume `D-H8` on `main`; they wait on that ruling.
 
+### 24.15 Landed under Q0186 (a) (implementation agent, 2026-12-06)
+
+The owner answered Q0186 (a): ship `D-H8`, accepting the fourth missed bar of §24.14, XD `corner` `fo_move_max`
+0.1319 → 0.1570 (one scene of 10,000, 7,006,755, two movers converging on routes that round the same lobe corner at
+the widened offset; every other scene ≤ 0.1112), together with the three of Q0184 (b) ((vii)a per unit, (vii)b,
+(viii) per seed). Those four rows of §24.14's table read **missed, accepted by the owner (Q0184 (b), Q0186 (a))**;
+every other bar stands as passed, and S-H55's withholding is lifted for this rule only. B-300 stays open: the two
+causes `D-H8` leaves are Amendment 25's trials (§29).
+
+- **Base.** Branch `hz-dh8-land` from `hz-a24-build` `60c83485` (`main` `86cb8d5a` plus Amendment 24's `D-B304′`).
+  It differs from §24.14's base `9e9fe2be` in the crates by `D-B303` (Amendment 23, §27.12) and `D-B304′` (§28.12).
+- **The patches** `~/scratch/hz-dh8b/patches/0001-*.patch` and `0002-*.patch` (§24.14) applied with `git am`, the
+  only conflict being `golden_replay.ron`'s list, taken from the base and re-recorded below; production code and tests
+  are the patches' unchanged: `c24e30ff` (the rule, tests 1–13, the restatements of §24.14, battle 40's matrix note),
+  `305b48ab` (test 8's N3 and length bound).
+- **Re-confirmation, M (`60c83485`) against D (`305b48ab`), development seeds only, one run per arm, nothing tuned,
+  no XD or held-out set played** (tools as §24.14, `~/scratch/hz-dh8-land/`; evidence §10.37):
+
+| Measure | M | D | Against §24.14 |
+|---|---|---|---|
+| Showcase exact touches; eps 0.01 contacts (pressed by a friend); sites A / A′ / B / elsewhere | 94; 186 (118); 80 / 44 / 43 / 19 | 61; 98 (67); 66 / 3 / 10 / 19 | `attr_exact.txt` byte-identical on both arms |
+| Lane fight (S-H51) | t296–604, P0 wins, 4 left | t296–616, P0 wins, 3 left | no flip; as §24.14's MD |
+| Battle 40 exact touches; eps 0.01 (friend) | 403; 566 (490) | 311; 449 (366) | `attr40.seeds` byte-identical on both arms |
+| `Horizon` matrix (1,464 runs): flags; verdicts decisive / stall / set-up / clock | 0; 1,279 / 150 / 10 / 25 | 0; 1,279 / 150 / 10 / 25 | equal |
+| Moved battles; misses | —; 6 | battle 40 only; 4 (tanks win s7 and s13) | equal |
+| Battle 41 (#4 stands s4/7/16/20); 39a; 31 | all alive; 39a mean 8.04, no wipe; 31 0 time-outs | byte-identical | equal |
+| Harness dev 1–1,000 `gap` / `corner` / `lanes`: deadlocks; M1 | 6 / 0 / 4; 2,145 / 965 / 8,218 | 6 / 0 / 4; 2,069 / 918 / 8,037 (`rows.py`: none worse) | the three CSVs byte-identical to §24.14's M and MD |
+| `--permute 7` H-3 (`gap`, `lanes`, `corner`) | — | 0 of 3,000 | files byte-identical to §24.14's MD |
+| C-0 lowest row | `showcase_canyon` P 54.3 | `showcase_canyon` P 55.3 (every row ≥ 54) | as §24.14 (54.4 → 55.4) |
+| Release bench lowest scenario | `showcase_canyon` 53 (creep 65) | `showcase_canyon` 53 (creep 68) | every scenario ≥ 25 |
+
+  Nothing structural appeared that §24.14 did not show: no flag, stall or deadlock rise, the lane fight's winner
+  holds, throughput stays above both floors. The base's two rules do not reach any of these measures here (M's
+  showcase, battle 40 and harness files equal `9e9fe2be`'s).
+- **Goldens** (`4bd15cf8`), recorded once and green on native debug and release and `wasm32-wasip1` debug and release:
+  `golden_replay` first differs at checkpoint 1 (ticks 1–50), traced per tick (scratch dump of positions and
+  funnel waypoints, D against M): at script tick 5, the attack-move of `blue_infantry` (entities 1–16) and
+  `blue_armor` (17–20) to (32, 46), every route rounds (30, 30) wider (entity 1's waypoint 0.5625 from the vertex,
+  M 0.425) and positions differ from the same tick; `golden_replay_orders` reproduces the list `WP57` recorded,
+  unchanged (`D-B303` and `D-B304′` leave that script as recorded for `WP60`), and its note says so.
+- **Tests.** No test needed restating for the interplay with `D-B303` or `D-B304′`: `cargo test -p sim_core -p
+  sim_fixtures --release` green (151 test binaries, 2,467 pass, 0 fail, 9 ignored; every pinned checksum
+  reproduces); `cargo gate quick` green. The package gate is the verifier's.
+- **Records.** `DESIGN.md` B-300 narrowed (open, with these figures); evidence §10.37; Q0186 and Q0181 closed.
+  `DESIGN.md` §5 is unchanged (the bench's lowest scenario is 53 on both arms, every scenario ≥ 25).
+
 ## 25. Amendment 21 (planning agent, 2026-12-06) — B-295: an Ended Attack Order Takes Its `current_target` With It; Battle 21 Restated; B-303 Registered (`WP59`–`WP60`)
 
 - **Author:** a planning agent for the orchestrator. An implementation agent built B-295's fix as a short note

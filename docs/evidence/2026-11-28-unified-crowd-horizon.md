@@ -2330,3 +2330,44 @@ Nothing was tuned.
   (`~/scratch/hz-a24b/showcase/take/battle.mkv`, `battle.manifest.ron`; contact sheet `sheet_battle.png`, frames 990,
   1,060, 1,120, 1,225). Scene table as §10.18's (`clash` from frame 573, tick 299; `march` 993, tick 722; `assault`
   1,030, tick 868); the lane fight is the viewer's; captions hold; no re-time.
+
+### 10.37 Amendment 20 (`D-H8` landed under Q0186 (a); plan §24, §24.15)
+
+Implementation agent, 2026-12-06, branch `hz-dh8-land` from `hz-a24-build` `60c83485` (`main` `86cb8d5a` plus
+`D-B304′`). Development seeds only: the showcase skirmish (its own seed), the 24-seed `Horizon` matrix on F31,
+battle 41's stands, harness development 1–1,000 (`gap`, `lanes`, `corner`, with `--permute 7`). **No XD and no
+held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). Nothing
+was tuned: `p` = 500, one run per arm.
+
+- **Arms** (release tools, `~/scratch/hz-dh8-land/scripts/build.sh`, copied from `~/scratch/hz-a24b/scripts` with
+  their paths changed; target `cargo-target/hz-dh8-land-wt`): M = `60c83485`; D = `305b48ab` (the patches of §10.34
+  re-applied with `git am`). Catalogs `~/scratch/hz-dh8-land/assets/{M,D}`: each tree's catalog, maps and scenarios
+  (D's adds `open_corner_margin_permille: 500`); fixture `~/scratch/hz-a16/F31.ron`. The wall-trace tools (`Mdbg`,
+  `Ddbg`) use `scripts/mkdbg2.py`, `mkdbg.py` with its `WH` print moved before `turned_step` (`horizon.rs` was
+  refactored since §10.34; the print is the same).
+- **Scratch:** `~/scratch/hz-dh8-land/`: `o/{M,D}/` (`show.tr`, `attr*.txt`, `b40.tr`, `split40/`, `attr40.*`,
+  `probe.txt`, `detour.md`, `stall.txt`, `b41_*.rs`, `harness/`, `permute/` on D, `bench.txt`), `c0/{M,D}.raw`,
+  `logs/` (`goldens.log`, `gD.txt`, `gM.txt`, `tests-rel.log`, `gate-quick.log`).
+- **Showcase and battle 40:** `attr_exact.txt` and `attr40.seeds` byte-identical to §10.34's M and MD on the
+  respective arms: exact touches 94 → 61; eps-0.01 contacts 186 → 98 (pressed by a friend 118 → 67; A 80 → 66, A′
+  44 → 3, B 43 → 10, elsewhere 19 = 19); battle 40 exact 403 → 311, eps 566 → 449, friend 490 → 366.
+- **Lane fight (S-H51):** M t296–604, P0 wins with 4 left; D t296–616, P0 wins with 3 left (§24.13's and §24.14's
+  MD). `detour.md` on D: one `away` row (#20 t443–464), no bar failure.
+- **Matrix (`Horizon`, 1,464 runs):** flags 0 on both; verdicts 1,279 / 150 / 10 / 25 on both; only battle 40 moved
+  (tanks win s7 and s13, so misses 6 → 4: 16b s5, s8; 39b s12; 40 s18 remain); battle 41's `#4` stand files (seeds
+  4, 7, 16, 20), 39a (mean 8.04, no wipe) and 31 (no time-out) byte-identical between the arms.
+- **Harness:** M's `gap`, `lanes`, `corner` CSVs byte-identical to §10.34's M, D's to its MD (`rows.py`: none worse;
+  deadlocks 6 / 4 / 0 equal; M1 2,145 → 2,069, 8,218 → 8,037, 965 → 918). `--permute 7` on D: H-3 0 of 3,000 (every
+  scene `identical`), the files byte-identical to §10.34's MD.
+- **Throughput:** C-0 (`c0sum.py`): `showcase_canyon` 121.751 → 119.502 M Ir per tick (P 54.3 → 55.3, the lowest row
+  on both), creep 89.627 → 84.541 (P 63.1 → 66.9), power 28.154 → 26.986 (P 200.9 → 209.6), razed 27.771 → 29.492
+  (P 203.7 → 191.8), every other row within 0.03 %. Release bench back to back (load average 5.5 falling to 2.7):
+  every scenario ≥ 25 on both; lowest `showcase_canyon` 53 and 53, creep 65 and 68.
+- **Goldens:** a scratch per-tick dump in `golden_replay_tests.rs` (`scripts/mkgolden_dh8.py`: checksum, and per
+  entity position, velocity, front order, target and funnel waypoints; reverted after) on D and M: the first
+  differing tick is script tick 5, the attack-move order of `blue_infantry` and `blue_armor`; all 20 movers' first
+  waypoint moves out from (30, 30) (entity 1: (30.4773, 29.7023), 0.5625 from the vertex; M (30.3620, 29.7773),
+  0.4250). `golden_replay` re-recorded (`4bd15cf8`); `golden_replay_orders` reproduces `WP57`'s list unchanged.
+  Green on native debug and release and `wasm32-wasip1` debug and release (`logs/goldens.log`).
+- **Tests:** `cargo test -p sim_core -p sim_fixtures --release --no-fail-fast` on `4bd15cf8`: 151 test binaries, 2,467
+  pass, 0 fail, 9 ignored; no restatement needed for `D-B303` or `D-B304′`.

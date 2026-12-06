@@ -80,3 +80,8 @@ and at the plateau corner, a few units touch the cliff more than before, and in 
 ramp's corner on seven of 24 seeds. The ramp of the other base, where units do follow the route, went from 44
 contact ticks to 3. Following the stop rule, nothing was tuned or built. We will come back to you with the options;
 nothing for you to decide yet.
+
+- Closed 2026-12-06: both halves of (c) are done. (b), the corner-only push rule, was probed and not built (plan
+  `2026-11-28-unified-crowd-horizon` §23.12); (a), the wider route margin `D-H8`, landed under Q0184 (b) and Q0186 (a)
+  (§24.15; branch `hz-dh8-land`, `c24e30ff`, `305b48ab`, `4bd15cf8`). What remains of B-300 (friends pressing a unit
+  along a straight wall, a unit's own step cutting inside a bend) is Amendment 25's two trials (§29).
