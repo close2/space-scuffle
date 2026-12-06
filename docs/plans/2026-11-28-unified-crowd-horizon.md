@@ -7374,6 +7374,62 @@ New bugs take numbers from **B-305**.
 - **For the owner:** nothing. The rule removes a way a body cannot fit through and leaves every flank walk round an
   open rank end, which Q0180 (b) calls normal; a lane-fight winner change would go to the owner under S-H51.
 
+### 28.12 As run: `WP65`–`WP66` (S-H69, the build, bars 1–10) — `D-B304′` kept (implementation agent, 2026-12-06)
+
+Branch `hz-a24-build` from `main` `e6e01201` (`D-B295` and `D-B303` included; `D-H8` not). Evidence §10.36.
+Development seeds only (the showcase's own seed, the 24 F31 seeds of every battle, clashes 1–4 and 7, harness
+development 1–1,000) and XD 7,000,001–7,010,000 on R only; no held-out set was played, traced, replayed or read.
+Nothing was tuned: the rule is §28.4's, the distance the sum of §28.4 item 2, no constant added.
+
+- **S-H69 not fired.** M at `e6e01201` reproduces §26.2 and §28.6's M column exactly: the showcase's probe is
+  byte-identical to `~/scratch/b304-plan/o/show-0.txt` (and to Amendment 22's M); #8 walks 32.74 for a net of 0.43 in
+  ticks 946–1,335 and its order is given up at 1,335; #6 8.62 for 1.25; battle 39a's per-unit and per-tick files on
+  all 24 seeds are byte-identical to the planner's `o/b39a-0/` (seed 3,203,386,110 #6 first `engaged` at tick 147, its
+  first release at 150; §26.12's "152" was another trace's count of the same engagement). Tests 1 and 7 are red on M
+  (test 1: a clockwise step; test 7: the fourth walker walks 16.69 for a net of 0.23, as §26.12).
+- **The build** (`56fc90ec`): `FreeArcList::closest_choice` reports the arc end its bearing was inset from
+  (`ArcEnd`, `ArcChoice`; `closest_angle_with_margin` is its projection), `nearest_end_on_side` is the one-sided search
+  of item 3, and `HorizonScratch::interval_sources` tags each body shadow with its neighbour index under the line cap,
+  so the edge body is the interval whose bound equals the arc end (`ArcEnd::is_set_by`; first in neighbour order on a
+  tie; walls untagged), with no tolerance. `shut_passage_verdict` and `edge_passage_shut` in `horizon.rs` carry the
+  rule: one `blocking_segments_within` query into the retained `passage_segments`, exact `i128` distance and cross
+  product, shut when the contact is **strictly** nearer than r(E) + r(walker) + terrain radius (§28.2: the walker fits
+  at the sum). `horizon_step` was split (`lookaheads`, `cast_body_shadows`, `boxed_step`, `turned_step`) to stay under
+  100 lines; the step is otherwise bit-identical. Tests 1–6 in `horizon.rs` (scenes from #8 at tick 998 moved by an
+  offset onto whole cells, the block's corner 0.918 from #4), test 7 in `crates/sim_core/tests/boxed_attack_mover_tests.rs`
+  (Amendment 22's scene restated), test 8 in `concave.rs`. On M tests 1 and 4 are red (4 cannot be green on M: it
+  asserts the other-side step), 2, 3, 5, 6 green; all green with the rule. The two retained buffers pushed a test's
+  two-bench stack array past clippy's `large_stack_arrays` limit (`hull_turning_tests.rs`; now a `Vec`, `bf1f470a`).
+- **Exact matching against the prototype's tolerance:** R is byte-identical to the planner's R
+  (`~/scratch/b304-plan/o/show-3.txt`) on the showcase, so no figure differs by the matching.
+- **A correction to §28.2:** the shut gap in the showcase is #4 (48.324, 51.895) to the block corner (49, 51), 1.121
+  from #4's centre against the sum 1.125 (Rdbg's `C304` rows), not 0.92: the block is whole cells x ≥ 49, as in test 7.
+  The rule fires there by 0.004; nothing was changed for it.
+
+| Bar | M (`e6e01201`) | R (M + `D-B304′`) | Verdict |
+|---|---|---|---|
+| 1a showcase `rock2.py` after tick 900; walks > 10 for net < 2 in 946–1,335 | #6 946–1,030, #8 946–1,345; #8 32.74 / 0.43 | #8 967–998 only (32 ticks; its one entry into the pocket along a wall edge, §28.4 "what it leaves"); no unit; #8 3.10 / 0.80, #6 1.47 / 1.24 | pass |
+| 1a firings, who fires | — | `D-B304′` waits: #6 ticks 947–960 (14, E = #4), #8 998–1,244 (247, E = #4); no other-side step; #6 rounds the north end and fires; #8's order given up at 1,245 (M 1,335) | — |
+| 1b run clause; walk-away clause | none; none | `detour18.py` table identical to M's: none; none | pass |
+| 1c rows before tick 940; lane fight | — | first differing row tick 947 (#6); only #6 and #8 differ over 1,400 ticks; lane fight t296–604, P0 4 left, as M | pass (S-H51 not reached) |
+| 2 battle 39a, 24 seeds | — | per-unit and per-tick files byte-identical to M; 0 firings (Rdbg); every first engage equal; seed 3,203,386,110 #6 walks round the south end and engages at M's tick | pass |
+| 3 waits > 50 ticks with an open other side leading to a firing place | — | none: no matrix run, clash or development harness scene moved; the 8 moved XD scenes have at most 6 firings each; the showcase's long wait (#8, 247) has its other side beyond the half-plane (the open north end is held by #6, three firing places for four walkers, §26.6) | pass |
+| 4 `Horizon` matrix (1,464 runs) and clashes 1–4, 7 | flags 0; 1,279 / 150 / 10 / 25; misses 6 | `stall_probe` output byte-identical to M (flags 0, the same verdicts, the same 6 misses, 0 moved runs); clashes byte-identical | pass |
+| 5 battles 41, 39a, 31 | 41 all six alive, #4's stands; 39a mean 8.04, no wipe; 0 time-outs | identical (battle 41 #4's stand files byte-identical on seeds 4, 7, 16, 20) | pass |
+| 6 harness development 1–1,000, 13 families and the mirror; `--permute 7`; XD | — | development CSVs byte-identical to M in all 14 files; `--permute 7` H-3 0 of 14,000; XD on R: 12 families byte-identical to their last references (`hz-a18b` `KSR`; `stutter` to `D-B303`'s landed XD), `enemy-press` 8 of 10,000 scenes moved, each with `D-B304′` firings (18 in all: 13 waits, 5 other-side steps, at most 6 per scene); `rows.py`: no family worse | pass |
+| 7 `Solver` | — | matrix and both clashes byte-identical to M (CS = S) | pass |
+| 8 throughput | C-0 lowest row 54.4 (§10.32's M) | C-0 every row ≥ 54 (lowest showcase_canyon 54.3, +0.24 % instructions); release bench every scenario ≥ 25 (lowest showcase_canyon 51; M 52 in the same session) | pass |
+| 9 goldens and pins | pass | `golden_replay` moved: per-tick checksums equal through world tick 156; at tick 157 `red_siege` entity 34, attack-moving behind entity 35 (standing, firing; a wall face 2.51 south of its centre, within the sum of the two crawlers' radii and the terrain radius, on the clockwise passage), takes the open edge on the other side; 58 firings in the fixture (39 waits of entities 31, 34, 35, at most 17 consecutive; 19 other-side steps of 1, 18, 34, 35), as the planner's; re-recorded (`aa8d3124`), green on native and `wasm32-wasip1`, debug and release; `golden_replay_orders` unchanged; `cargo test -p sim_core -p sim_fixtures --release` green, every other pin reproduces; `CHECKSUM_SCHEMA_VERSION` unchanged | pass |
+| 10 tests and gate | tests 1, 7 red | all green; clippy clean; `cargo gate quick` green; the package gate is the verifier's | pass (package gate pending) |
+
+- **Stop rules:** S-H69 not fired; S-H70 not fired (39a identical, no long wait with an open other side, no new flag,
+  bars 4–7 pass); S-H71 not fired (the only moved scenes, the showcase and `golden_replay`, are traced to `D-B304′`
+  firings); S-H51 not reached (the lane fight is M's); S-H72 not fired (no route, aim, `queued` or commitment change).
+- **`WP66`:** the goldens above; `DESIGN.md` B-304 **fixed** with R's figures; the storyboard take on radv at
+  `bf1f470a` (§10.36): complete, scene table unchanged (`assault` from frame 1,030, tick 868), captions hold, no
+  re-time.
+- **For the owner:** nothing (the lane fight's winner is unchanged).
+
 ## 29. Amendment 25 (planning agent, 2026-12-06) — Q0184 (b): B-300's Two Remaining Causes Traced on the `D-H8` Base; Rule `D-H9`, the Open-Side Co-Walker Yields Beside a Straight Wall, and Rule `D-H10`, a Corner Is Handed Off Only Along a Leg That Keeps Its Clearance; Two Separate Trials (`WP67`–`WP70`)
 
 - **Author:** a planning agent for the orchestrator, from the owner's answer to Q0184 ((b): ship `D-H8` "and follow up
