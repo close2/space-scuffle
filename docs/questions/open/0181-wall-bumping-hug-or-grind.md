@@ -65,3 +65,18 @@ base ramps (4 cells wide) and the central plateau corner count as open, so the c
 visible gap from the cliff there. It is measured as a probe first, against the same bars as (b) (chokes, corridors,
 the lane fight, speed); if it fails at chokes, we will come back to you with a stricter version that leaves every
 passage alone but also leaves the ramps as they are. Nothing for you to decide now.
+
+## Update (2026-12-06, after the (a) probe; plan §24.13)
+
+We tried (a): each corner a route rounds gets a wider margin where the passage has room. The routes now keep the wider
+gap, and the rest held: chokes and lanes pass as well as before (slightly better), no test battle gets
+worse (two battle-40 seeds now end the way they are expected to), and the lane fight is still won by P0 (3
+left instead of 4).
+
+It still cannot ship as registered. On your base ramp the units do not walk the wider route: the units behind push
+them back onto the ramp's wall, and at the plateau corner a unit cuts inside the bend with its own step and then
+walks the next stretch beside the wall. So the corner gap the probe was meant to open rose too little at the ramp
+and at the plateau corner, a few units touch the cliff more than before, and in one test battle more units touch the
+ramp's corner on seven of 24 seeds. The ramp of the other base, where units do follow the route, went from 44
+contact ticks to 3. Following the stop rule, nothing was tuned or built. We will come back to you with the options;
+nothing for you to decide yet.
