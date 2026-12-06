@@ -47,6 +47,19 @@
 //!   the request does not know) bounds nothing: the width test treats it as unbounded, the funnel
 //!   pulls it as a point, and the fitted retry's channel width leaves it out (plan
 //!   `2026-11-19-partial-knowledge-funnel` D-1, D-5).
+//! - **Open corners** (rule `D-H8`, plan `2026-11-28-unified-crowd-horizon` §24.4–§24.5), only
+//!   under `CornerRule::Open`: a legal route of a full-margin pull (TA*'s, the pinned retry's or
+//!   the legal-only search's; never a fitted, zero-room or midpoint route) is re-emitted with
+//!   each rounded, non-free vertex `v` at `r + m(v)`, `m(v) = min(cap, max(CORNER_SAFETY_MARGIN,
+//!   ⌊(c(v) − 4r) / 2⌋))`, `c(v)` the distance to the nearest blocking edge in the half-plane where
+//!   the route passes `v`, and a run of vertices rounded on one side taking its least margin. The
+//!   channel, anchors, sides and turns are the pull's (N4); `m ≥ CORNER_SAFETY_MARGIN` (N3); a
+//!   passage narrower than `4r + 2 · CORNER_SAFETY_MARGIN` is routed bit for bit as under
+//!   `CornerRule::Uniform` (N1); a widened corner leaves at least `2r + m` across (N2). Every
+//!   widened offset is validated (the tangents exist, the anchors turn with their sides, the
+//!   changed legs pass the segment predicate at `r` and keep `r + CORNER_SAFETY_MARGIN` from every
+//!   vertex the route does not round, a lane route keeps its word) or its run is given back, at
+//!   most once per run, so the stage ends, at worst with the pull's own route.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -55,8 +68,10 @@ use sim_types::{SimScalar, SimVec2};
 
 use super::cdt::NONE;
 use super::funnel::{
-    portal_midpoints, radius_funnel, Anchor, Emission, FunnelRoute, FunnelScratch, Obstacles,
-    PullStrategy, Side, ARC_CHORD_DIP, ZERO_ROOM_SLACK,
+    arc_middle_at, emit_waypoints, is_free, leg_keeps_clearance, portal_midpoints,
+    pull_free_vertices, pull_items, radius_funnel, tangent_exists, turns_with_side, Anchor,
+    Emission, FunnelRoute, FunnelScratch, Obstacles, PullStrategy, Radii, Side, ARC_CHORD_DIP,
+    ZERO_ROOM_SLACK,
 };
 use super::lanes::{LaneCuts, LaneScratch, LaneWord, WORD_ROOT};
 use super::predicates::LatticePoint;
@@ -64,14 +79,17 @@ use super::predicates::{lattice_distance_sq, lattice_point_segment_width, Square
 use super::segment::{
     blocking_contacts_within as collect_blocking_contacts,
     blocking_contacts_within_exhaustive as collect_blocking_contacts_exhaustive,
-    blocking_segments_within as collect_blocking_segments, nearest_blocking_point,
-    nearest_blocking_point_exhaustive, obstacle_vertices_near, segment_clear, SegmentScratch,
-    WallContact, WallSegment,
+    blocking_segments_within as collect_blocking_segments, nearest_blocking_in_half_plane,
+    nearest_blocking_point, nearest_blocking_point_exhaustive, obstacle_vertices_near,
+    segment_clear, SegmentScratch, WallContact, WallSegment,
 };
 use super::{next, prev, Access, NavMesh};
 use crate::error::{MapError, Result};
 use crate::grid::GameMap;
-use crate::pathfinding::{PathRequestWithVision, CORNER_SAFETY_MARGIN};
+use crate::pathfinding::{CornerRule, PathRequestWithVision, CORNER_SAFETY_MARGIN};
+
+/// Thousandths in a whole: the denominator of [`CornerRule::Open`]'s `per_radius_permille`.
+const PERMILLE: u16 = 1000;
 
 /// How many search nodes may expand the same (triangle, entry edge) state (bounds TA*'s
 /// path-based node count; the first is always expanded, so no route is ever missed).
@@ -236,6 +254,29 @@ pub struct MeshRoute {
     /// corner it rounds (plan `2026-12-03-movement-work-on-solver` Amendment 3, D-A3). A
     /// diagnostic for the movement's route events; it never changes the waypoints.
     pub departed: bool,
+    /// How many corners rule `D-H8` rounds wider than `r + CORNER_SAFETY_MARGIN` (plan
+    /// `2026-11-28-unified-crowd-horizon` §24.5 W6): 0 under [`CornerRule::Uniform`] and wherever
+    /// no corner is open. A diagnostic; the waypoints are the widened route's.
+    pub widened: u32,
+}
+
+/// Reusable buffers of rule `D-H8`'s re-emission (plan `2026-11-28-unified-crowd-horizon` §24.5).
+#[derive(Debug, Default)]
+struct WidenScratch {
+    /// The free vertices of the route's channel, sorted (D-1), and their judged list.
+    free: Vec<u32>,
+    judged: Vec<u32>,
+    /// The pull's items (the start, the portals, the goal), the refinement's candidates for V4.
+    items: Vec<(Anchor, Anchor)>,
+    /// Per anchor: its margin `m_j` in world units (`CORNER_SAFETY_MARGIN` where not open).
+    margins: Vec<SimScalar>,
+    /// Per anchor: the index of its run's first anchor (consecutive non-free vertices on one
+    /// side), or `usize::MAX` for an anchor with no circle.
+    runs: Vec<usize>,
+    /// Per anchor: its circle's radius `r + m_j` for the current round.
+    radii: Vec<SimScalar>,
+    /// Per waypoint of the current re-emission: the anchor it belongs to.
+    owners: Vec<usize>,
 }
 
 /// Reusable buffers of the mesh queries.
@@ -272,6 +313,11 @@ pub struct MeshSearch {
     near: Vec<u32>,
     /// Portals re-read from a node's ancestors when its funnel's apex moves.
     bound_portals: Vec<BoundPortal>,
+    /// How routes round corners (rule `D-H8`); set by `Pathfinder::set_corner_rule`.
+    pub(crate) corner_rule: CornerRule,
+    /// Buffers of `D-H8`'s re-emission, boxed so the search (held inline by every world's
+    /// pathfinder) grows by one pointer.
+    widen: Box<WidenScratch>,
 }
 
 /// The vector from the point of `[a, b]` nearest `p` to `p`, in world units.
@@ -852,6 +898,296 @@ impl MeshSearch {
         (failed, false)
     }
 
+    /// The retries after TA*'s route `route` (legal or not, `legal`), in the module's fixed order:
+    /// the pinned pull, the fitted retry, the zero-room retry, the legal-only search. Returns the
+    /// route, whether it is legal, whether the zero-room retry produced it, and the strategy of
+    /// the full-margin pull that produced it (`Shrunk` for TA*'s and the legal-only search's
+    /// pulls, `Pinned` for the pinned retry; `None` for a fitted or zero-room route, or an
+    /// illegal one), which is what rule `D-H8` may widen (§24.5 "Where").
+    fn retry_chain(
+        &mut self,
+        query: &Query<'_>,
+        start_triangle: u32,
+        route: FunnelRoute,
+        legal: bool,
+    ) -> (FunnelRoute, bool, bool, Option<PullStrategy>) {
+        if legal {
+            return (route, true, false, Some(PullStrategy::Shrunk));
+        }
+        let (route, legal) = self.pinned_retry(query, start_triangle, route);
+        if legal {
+            return (route, true, false, Some(PullStrategy::Pinned));
+        }
+        let (route, legal) = self.fitted_retry(query, start_triangle, route);
+        if legal {
+            return (route, true, false, None);
+        }
+        let (route, legal) = self.zero_room_retry(query, start_triangle, route);
+        if legal {
+            return (route, true, true, None);
+        }
+        let (route, legal) = self.legal_only_retry(query, start_triangle, route);
+        (route, legal, false, legal.then_some(PullStrategy::Shrunk))
+    }
+
+    /// Rule `D-H8` (plan `2026-11-28-unified-crowd-horizon` §24.5) on `route`, a legal route of
+    /// a full-margin pull with `strategy` whose channel is in `self.portals`: each open corner is
+    /// rounded at `r + m_j` with `m_j` at most `r · permille / 1000` world units. Returns the
+    /// route with its anchors unchanged and its waypoints, length and departure re-emitted, and
+    /// how many anchors were kept open; the route itself and 0 when no corner is open or every
+    /// widening was given back.
+    fn widen_open_corners(
+        &mut self,
+        query: &Query<'_>,
+        (start_triangle, route): (u32, FunnelRoute),
+        (strategy, permille): (PullStrategy, u16),
+        restriction: Option<&LaneRestriction<'_>>,
+    ) -> (FunnelRoute, u32) {
+        let cap = SimScalar::from_raw(
+            query.radius.raw().saturating_mul(i64::from(permille)) / i64::from(PERMILLE),
+        );
+        if cap <= CORNER_SAFETY_MARGIN || route.anchors.len() < 3 {
+            return (route, 0);
+        }
+        let rho = query.radius + CORNER_SAFETY_MARGIN;
+        let (s, g) = (
+            query.mesh.triangle_vertices(start_triangle),
+            query.mesh.triangle_vertices(query.goal_triangle),
+        );
+        let extra = [s[0], s[1], s[2], g[0], g[1], g[2]];
+        // The buffers are moved out for the stage, so the helpers can borrow the search's other
+        // buffers while they are read, and moved back with their capacity.
+        let mut widen = std::mem::take(&mut *self.widen);
+        pull_free_vertices(
+            query.mesh,
+            (&self.portals, &extra),
+            (rho, query.access),
+            (&mut widen.free, &mut widen.judged),
+        );
+        let widened = if self.corner_margins(query, &route.anchors, (rho, cap), &mut widen) {
+            self.widened_route(
+                query,
+                &route.anchors,
+                (strategy, rho, &extra),
+                restriction,
+                &mut widen,
+            )
+        } else {
+            None
+        };
+        *self.widen = widen;
+        match widened {
+            Some((waypoints, departed, count)) => (
+                FunnelRoute {
+                    length: polyline_length(&waypoints),
+                    anchors: route.anchors,
+                    waypoints,
+                    departed,
+                },
+                count,
+            ),
+            None => (route, 0),
+        }
+    }
+
+    /// `D-H8`'s W1 to W3 (§24.4): fills `widen.runs` (each non-free vertex anchor's run, by the
+    /// index of the run's first anchor) and `widen.margins` (each anchor's margin, the least of
+    /// its run, `CORNER_SAFETY_MARGIN` where not open) for a route rounding at `rho = r +
+    /// CORNER_SAFETY_MARGIN` with the largest margin `cap`; returns whether any anchor is open.
+    fn corner_margins(
+        &mut self,
+        query: &Query<'_>,
+        anchors: &[Anchor],
+        (rho, cap): (SimScalar, SimScalar),
+        widen: &mut WidenScratch,
+    ) -> bool {
+        let n = anchors.len();
+        let reach = query.radius * 4 + cap * 2;
+        widen.margins.clear();
+        widen.margins.resize(n, CORNER_SAFETY_MARGIN);
+        widen.runs.clear();
+        widen.runs.resize(n, usize::MAX);
+        for j in 1..n - 1 {
+            let Anchor::Vertex(v, side) = anchors[j] else {
+                continue;
+            };
+            if is_free(anchors[j], &widen.free) {
+                continue;
+            }
+            widen.runs[j] = match anchors[j - 1] {
+                Anchor::Vertex(_, before) if before == side && widen.runs[j - 1] != usize::MAX => {
+                    widen.runs[j - 1]
+                }
+                _ => j,
+            };
+            let Some(u) = arc_middle_at(query.mesh, anchors, j, rho, &widen.free) else {
+                continue;
+            };
+            let far = nearest_blocking_in_half_plane(
+                query.mesh,
+                query.access,
+                &mut self.segment,
+                (v, u),
+                reach,
+            );
+            let spare = SimScalar::from_raw((far - query.radius * 4).raw().div_euclid(2));
+            widen.margins[j] = cap.min(CORNER_SAFETY_MARGIN.max(spare));
+        }
+        for j in 1..n - 1 {
+            let run = widen.runs[j];
+            if run != usize::MAX {
+                widen.margins[run] = widen.margins[run].min(widen.margins[j]);
+            }
+        }
+        for j in 1..n - 1 {
+            let run = widen.runs[j];
+            if run != usize::MAX {
+                widen.margins[j] = widen.margins[run];
+            }
+        }
+        widen.margins.iter().any(|&m| m > CORNER_SAFETY_MARGIN)
+    }
+
+    /// `D-H8`'s W4 to W6: re-emits the route with each anchor's circle at `r + m_j` and validates
+    /// it ([`Self::widening_fault`]); a fault gives the runs of the anchors it names back to
+    /// `CORNER_SAFETY_MARGIN` and the route is emitted again. Each fault gives back at least one
+    /// open run, so at most one round per run plus one is needed, the last with no run open.
+    /// Returns the waypoints, the departure flag and the number of open anchors, or `None` when
+    /// every run was given back.
+    fn widened_route(
+        &mut self,
+        query: &Query<'_>,
+        anchors: &[Anchor],
+        (strategy, rho, extra): (PullStrategy, SimScalar, &[u32]),
+        restriction: Option<&LaneRestriction<'_>>,
+        widen: &mut WidenScratch,
+    ) -> Option<(Vec<SimVec2>, bool, u32)> {
+        let n = anchors.len();
+        pull_items(&self.portals, (query.start, query.goal), &mut widen.items);
+        let rounds = (1..n - 1).filter(|&j| widen.runs[j] == j).count() + 1;
+        for _ in 0..rounds {
+            let open = widen
+                .margins
+                .iter()
+                .filter(|&&m| m > CORNER_SAFETY_MARGIN)
+                .count();
+            if open == 0 {
+                return None;
+            }
+            widen.radii.clear();
+            widen
+                .radii
+                .extend(widen.margins.iter().map(|&m| query.radius + m));
+            match self.widening_fault(query, anchors, (strategy, rho, extra), restriction, widen) {
+                Ok((points, departed)) => {
+                    return Some((points, departed, u32::try_from(open).unwrap_or(u32::MAX)));
+                }
+                Err((first, last)) => {
+                    for j in first..=last {
+                        if widen.margins[j] > CORNER_SAFETY_MARGIN {
+                            let run = widen.runs[j];
+                            for k in 1..n - 1 {
+                                if widen.runs[k] == run {
+                                    widen.margins[k] = CORNER_SAFETY_MARGIN;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// `D-H8`'s W4 and W5: emits the route at `widen.radii` and returns its waypoints and
+    /// departure flag, or the first fault, in route order, as the range of anchor indices it
+    /// involves: **V1** a tangent with a widened end that does not exist; **V2** a widened anchor
+    /// that no longer turns with its side under `strategy`; **V3** a leg on or next to a widened
+    /// arc that fails the segment predicate at `r` (the wedged-start rule of `is_legal`); **V4** a
+    /// tangent leg with a widened end that comes strictly within `rho` of a vertex the route does
+    /// not round; **V5** a lane-restricted route whose lane word changed (every anchor).
+    fn widening_fault(
+        &mut self,
+        query: &Query<'_>,
+        anchors: &[Anchor],
+        (strategy, rho, extra): (PullStrategy, SimScalar, &[u32]),
+        restriction: Option<&LaneRestriction<'_>>,
+        widen: &mut WidenScratch,
+    ) -> std::result::Result<(Vec<SimVec2>, bool), (usize, usize)> {
+        let n = anchors.len();
+        let WidenScratch {
+            free,
+            items,
+            margins,
+            radii,
+            owners,
+            ..
+        } = widen;
+        let radii = Radii::PerAnchor(radii);
+        let widened = |j: usize| margins[j] > CORNER_SAFETY_MARGIN;
+        let changed = |j: usize| (j.saturating_sub(1)..=(j + 1).min(n - 1)).any(widened);
+        for j in 0..n - 1 {
+            if (widened(j) || widened(j + 1))
+                && !tangent_exists(query.mesh, anchors, j, radii, free)
+            {
+                return Err((j, j + 1));
+            }
+        }
+        for j in 1..n - 1 {
+            if widened(j) && !turns_with_side(query.mesh, anchors, j, (radii, strategy), free) {
+                return Err((j, j));
+            }
+        }
+        let (points, departed) = emit_waypoints(
+            query.mesh,
+            anchors,
+            (radii, ARC_CHORD_DIP),
+            free,
+            Some(owners),
+        );
+        let mut wedged = !query.start_fits;
+        for (i, pair) in points.windows(2).enumerate() {
+            let clear = |segment: &mut SegmentScratch, a, b, radius| {
+                segment_clear(query.mesh, query.access, segment, a, b, radius)
+            };
+            if wedged {
+                wedged = !clear(&mut self.segment, pair[0], pair[0], query.radius);
+            }
+            let radius = if wedged {
+                SimScalar::ZERO
+            } else {
+                query.radius
+            };
+            let (from, to) = (owners[i], owners[i + 1]);
+            if (changed(from) || changed(to)) && !clear(&mut self.segment, pair[0], pair[1], radius)
+            {
+                return Err((from.saturating_sub(1), (to + 1).min(n - 1)));
+            }
+        }
+        for j in 0..n - 1 {
+            if (widened(j) || widened(j + 1))
+                && !leg_keeps_clearance(
+                    query.mesh,
+                    (items, extra),
+                    anchors,
+                    (j, radii, rho),
+                    free,
+                    &mut Obstacles {
+                        access: query.access,
+                        segment: &mut self.segment,
+                        scratch: &mut self.funnel,
+                    },
+                )
+            {
+                return Err((j, j + 1));
+            }
+        }
+        if restriction.is_some_and(|lane| lane.cuts.word(&points) != *lane.word) {
+            return Err((0, n - 1));
+        }
+        Ok((points, departed))
+    }
+
     /// TA* without, then if its route is illegal with, the start and goal reach checks.
     /// Returns the route, whether it is legal, and the expansions spent; `self.portals` holds
     /// the returned route's channel.
@@ -1080,6 +1416,7 @@ fn route(
         zero_room: false,
         expansions,
         departed: false,
+        widened: 0,
     };
     let lane = restriction.map(|r| LaneQuery {
         cuts: r.cuts,
@@ -1124,26 +1461,20 @@ fn route(
     };
     let (route, legal, expansions) = search.two_pass(&query, start_triangle);
     let route = route.ok_or(MapError::NoPathFound { start, goal })?;
-    let (route, legal) = if legal {
-        (route, true)
-    } else {
-        search.pinned_retry(&query, start_triangle, route)
-    };
-    let (route, legal) = if legal {
-        (route, true)
-    } else {
-        search.fitted_retry(&query, start_triangle, route)
-    };
-    let (route, legal, zero_room) = if legal {
-        (route, true, false)
-    } else {
-        let (route, legal) = search.zero_room_retry(&query, start_triangle, route);
-        (route, legal, legal)
-    };
-    let (route, legal) = if legal {
-        (route, true)
-    } else {
-        search.legal_only_retry(&query, start_triangle, route)
+    let (route, legal, zero_room, pull) = search.retry_chain(&query, start_triangle, route, legal);
+    let (route, widened) = match (pull, search.corner_rule) {
+        (
+            Some(strategy),
+            CornerRule::Open {
+                per_radius_permille,
+            },
+        ) => search.widen_open_corners(
+            &query,
+            (start_triangle, route),
+            (strategy, per_radius_permille),
+            restriction,
+        ),
+        _ => (route, 0),
     };
     let turns = route
         .anchors
@@ -1169,6 +1500,7 @@ fn route(
         zero_room,
         expansions,
         departed,
+        widened,
     })
 }
 
@@ -2048,5 +2380,216 @@ mod tests {
             fitted_margin(SquaredWidth::UNBOUNDED, SimScalar::HALF),
             None
         );
+    }
+
+    /// A flat 30 × 30 map with the cells of each `(x0, y0, x1, y1)` (inclusive) blocked.
+    fn blocked_map(blocks: &[(u32, u32, u32, u32)]) -> std::result::Result<GameMap, String> {
+        let mut map = GameMap::new(30, 30, crate::MapCell::default_ground(crate::CliffLevel(1)))
+            .map_err(|e| e.to_string())?;
+        for &(x0, y0, x1, y1) in blocks {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    map.cell_mut(x, y).map_err(|e| e.to_string())?.flags =
+                        crate::CellFlags::empty();
+                }
+            }
+        }
+        Ok(map)
+    }
+
+    /// The chicane of the validation tests: a one-cell wall up from the bottom edge to `y = 15`
+    /// at `x = 10`, and one down from the top edge to `y = 12` at `x = 16`. A route from
+    /// `(5, 5)` to `(25, 25)` rounds the first wall's tip `(11, 15)` on its right and the
+    /// second's tip `(16, 12)` on its left.
+    fn chicane() -> std::result::Result<GameMap, String> {
+        blocked_map(&[(10, 0, 10, 14), (16, 12, 16, 29)])
+    }
+
+    /// What [`forced_widening`] returns: the route's anchors, the first round's fault (`Ok` when
+    /// the widened route validates, else the anchor range it names) and the stage's result.
+    type ForcedWidening = (
+        Vec<Anchor>,
+        std::result::Result<(), (usize, usize)>,
+        Option<(Vec<SimVec2>, bool, u32)>,
+    );
+
+    /// Runs `D-H8`'s stage on the full-margin route from `start` to `goal` for a disc of
+    /// `radius`: the margins `corner_margins` gives under the shipped cap (`r / 2`), then changed
+    /// by `force` (given the anchors), as `widen_open_corners` would use them, and returns the anchors, the first round's fault (`Ok` when the
+    /// widened route validates) and the stage's result.
+    fn forced_widening(
+        map: &GameMap,
+        (start, goal, radius): (SimVec2, SimVec2, SimScalar),
+        restriction: Option<&LaneRestriction<'_>>,
+        force: impl Fn(&[Anchor], &mut [SimScalar]),
+    ) -> std::result::Result<ForcedWidening, String> {
+        let mesh = NavMesh::build(map).map_err(|e| e.to_string())?;
+        let request = PathRequestWithVision {
+            start,
+            goal,
+            radius,
+            vision: None,
+            block_unexplored_ramps: false,
+            known_structures: None,
+        };
+        let access = Access::new(&mesh, map, &request);
+        let mut search = MeshSearch::default();
+        let (start_triangle, goal_triangle) =
+            endpoints(&mesh, &access, &mut search.segment, &request).map_err(|e| e.to_string())?;
+        let query = Query {
+            mesh: &mesh,
+            access: &access,
+            start,
+            goal,
+            goal_triangle,
+            radius,
+            start_fits: true,
+            end_checks: false,
+            lane: None,
+            legal_only: false,
+        };
+        let (route, legal, _) = search.two_pass(&query, start_triangle);
+        let route = route.ok_or("no channel")?;
+        let (route, _, _, pull) = search.retry_chain(&query, start_triangle, route, legal);
+        let strategy = pull.ok_or("not a full-margin route")?;
+        let rho = radius + CORNER_SAFETY_MARGIN;
+        let (s, g) = (
+            mesh.triangle_vertices(start_triangle),
+            mesh.triangle_vertices(goal_triangle),
+        );
+        let extra = [s[0], s[1], s[2], g[0], g[1], g[2]];
+        let mut widen = std::mem::take(&mut *search.widen);
+        pull_free_vertices(
+            &mesh,
+            (&search.portals, &extra),
+            (rho, &access),
+            (&mut widen.free, &mut widen.judged),
+        );
+        // The shipped rule's cap: half the radius (500 permille).
+        search.corner_margins(&query, &route.anchors, (rho, radius / 2), &mut widen);
+        force(&route.anchors, &mut widen.margins);
+        widen.radii.clear();
+        widen
+            .radii
+            .extend(widen.margins.iter().map(|&m| radius + m));
+        pull_items(&search.portals, (start, goal), &mut widen.items);
+        let fault = search
+            .widening_fault(
+                &query,
+                &route.anchors,
+                (strategy, rho, &extra),
+                restriction,
+                &mut widen,
+            )
+            .map(|_| ());
+        let result = search.widened_route(
+            &query,
+            &route.anchors,
+            (strategy, rho, &extra),
+            restriction,
+            &mut widen,
+        );
+        Ok((route.anchors, fault, result))
+    }
+
+    /// The chicane's request: a disc of radius 0.375 from `(5, 5)` to `(25, 25)`.
+    fn chicane_request() -> (SimVec2, SimVec2, SimScalar) {
+        (at(5.0, 5.0), at(25.0, 25.0), SimScalar::from_num(0.375))
+    }
+
+    /// The chicane's anchors: the start, the first wall's tip `(10, 15)`, `(11, 15)` on the
+    /// right, the second's `(16, 12)`, `(17, 12)` on the left, the goal. Both tips are open
+    /// (nothing across within `4r + r`), so `D-H8` widens both runs to `r / 2` and validates.
+    #[test]
+    fn d_h8_the_chicane_widens_both_tips() -> std::result::Result<(), String> {
+        let (anchors, fault, result) =
+            forced_widening(&chicane()?, chicane_request(), None, |_, _| {})?;
+        let sides: Vec<Option<Side>> = anchors
+            .iter()
+            .map(|a| match *a {
+                Anchor::Vertex(_, side) => Some(side),
+                Anchor::Point(_) | Anchor::Pass(..) => None,
+            })
+            .collect();
+        assert_eq!(
+            sides,
+            [
+                None,
+                Some(Side::Right),
+                Some(Side::Right),
+                Some(Side::Left),
+                Some(Side::Left),
+                None
+            ]
+        );
+        assert_eq!(fault, Ok(()));
+        assert_eq!(result.map(|(_, _, open)| open), Some(4));
+        Ok(())
+    }
+
+    /// §24.9 test 6, V1: with both runs forced to a margin of 2.6 (no rule chooses one; the
+    /// check is the subject) the circles of `(11, 15)` and `(16, 12)`, `√34 ≈ 5.83` apart and
+    /// rounded on opposite sides, overlap: their tangent does not exist, the first fault names
+    /// that pair, and the stage gives both runs back (the pull's own route).
+    #[test]
+    fn d_h8_v1_a_tangent_that_does_not_exist_gives_its_runs_back() -> std::result::Result<(), String>
+    {
+        let margin = SimScalar::from_num(2.6);
+        let (anchors, fault, result) =
+            forced_widening(&chicane()?, chicane_request(), None, |_, margins| {
+                margins[1..5].fill(margin);
+            })?;
+        let radius = chicane_request().2 + margin;
+        let radii = [radius; 6];
+        let mesh = NavMesh::build(&chicane()?).map_err(|e| e.to_string())?;
+        assert!(!tangent_exists(
+            &mesh,
+            &anchors,
+            2,
+            Radii::PerAnchor(&radii),
+            &[]
+        ));
+        assert_eq!(fault, Err((2, 3)));
+        assert_eq!(result, None);
+        Ok(())
+    }
+
+    /// §24.9 test 6, V2: with anchor 1 alone forced to a margin of 1.0 (unequal margins inside a
+    /// run, which the rule never assigns; the check is the subject) its run partner, anchor 2,
+    /// no longer turns with its side: the fault names anchor 2 alone (only V2 names a single
+    /// anchor), that run is given back and the second wall's run stays widened.
+    #[test]
+    fn d_h8_v2_an_anchor_that_stops_turning_gives_its_run_back() -> std::result::Result<(), String>
+    {
+        let (_, fault, result) =
+            forced_widening(&chicane()?, chicane_request(), None, |_, margins| {
+                margins[1] = SimScalar::ONE;
+            })?;
+        assert_eq!(fault, Err((2, 2)));
+        assert_eq!(result.map(|(_, _, open)| open), Some(2));
+        Ok(())
+    }
+
+    /// §24.9 test 6, V5: a lane-restricted route whose widened polyline carries another word
+    /// than the lane's is given back whole. The chicane's terrain has no cuts (both walls touch
+    /// the border), so its routes carry the empty word, and a lane word of one letter stands for
+    /// a widening that changed the word.
+    #[test]
+    fn d_h8_v5_a_changed_lane_word_gives_every_run_back() -> std::result::Result<(), String> {
+        let map = chicane()?;
+        let cuts = LaneCuts::build(&map);
+        let word = LaneWord::from_letters(&[1]);
+        let lane = LaneRestriction {
+            cuts: &cuts,
+            bound: 0,
+            word: &word,
+        };
+        let (anchors, fault, result) =
+            forced_widening(&map, chicane_request(), Some(&lane), |_, _| {})?;
+        assert_eq!(fault, Err((0, anchors.len() - 1)));
+        assert_eq!(result, None);
+        let (_, fault, _) = forced_widening(&map, chicane_request(), None, |_, _| {})?;
+        assert_eq!(fault, Ok(()));
+        Ok(())
     }
 }

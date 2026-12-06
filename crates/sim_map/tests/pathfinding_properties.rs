@@ -1505,3 +1505,204 @@ fn a_one_triangle_leg_past_a_corner_is_held_to_the_segment_predicate() -> Result
     }
     assert_route_legal(&map, (centre(5, 2), centre(10, 1)), MEDIUM_RADIUS)
 }
+
+/// The shipped open-corner rule of `D-H8`: half the body radius at most.
+const OPEN_HALF: sim_map::CornerRule = sim_map::CornerRule::Open {
+    per_radius_permille: 500,
+};
+
+/// Tolerance, in world units, of the float reconstructions of `D-H8`'s geometry below: far above
+/// the Q32.32 rounding of a few `sqrt`s, far below any margin the rule hands out.
+const D_H8_TOLERANCE: f64 = 1e-6;
+
+/// A float point in world units.
+type Point = (f64, f64);
+
+/// A float segment in world units.
+type Edge = (Point, Point);
+
+/// The blocking edges of a `SIDE`² map with the cells of `blocked` blocked, as float segments in
+/// world units: every side of an open cell whose neighbour across it is blocked or off the map
+/// (sides between two blocked cells lie inside an obstacle and bound nothing).
+fn blocking_edges(blocked: &[bool]) -> Vec<Edge> {
+    let side = SIDE as i32;
+    let is_blocked = |x: i32, y: i32| match (u32::try_from(x), u32::try_from(y)) {
+        (Ok(cx), Ok(cy)) if cx < SIDE && cy < SIDE => blocked[(cy * SIDE + cx) as usize],
+        _ => true,
+    };
+    let mut edges = Vec::new();
+    for y in 0..side {
+        for x in 0..side {
+            if is_blocked(x, y) {
+                continue;
+            }
+            let (left, bottom) = (f64::from(x), f64::from(y));
+            let (right, top) = (left + 1.0, bottom + 1.0);
+            if is_blocked(x, y - 1) {
+                edges.push(((left, bottom), (right, bottom)));
+            }
+            if is_blocked(x + 1, y) {
+                edges.push(((right, bottom), (right, top)));
+            }
+            if is_blocked(x, y + 1) {
+                edges.push(((right, top), (left, top)));
+            }
+            if is_blocked(x - 1, y) {
+                edges.push(((left, top), (left, bottom)));
+            }
+        }
+    }
+    edges
+}
+
+/// The far clearance of `D-H8` (plan `2026-11-28-unified-crowd-horizon` §24.4) by brute force:
+/// the distance from `vertex` to the nearest point, in the open half-plane
+/// `(p − vertex) · towards > 0`, of a blocking edge that is not one of the corner's own walls.
+/// The edges here are unit cell sides, so a wall through `vertex` comes in pieces: every piece on
+/// a line through `vertex` is the corner's own wall (the mesh's one edge ending at it), which the
+/// rule leaves out.
+fn far_clearance(edges: &[Edge], vertex: Point, towards: Point) -> f64 {
+    let ahead = |point: Point| (point.0 - vertex.0) * towards.0 + (point.1 - vertex.1) * towards.1;
+    let mut nearest = f64::INFINITY;
+    for &(from, to) in edges {
+        let cross =
+            (from.0 - vertex.0) * (to.1 - vertex.1) - (from.1 - vertex.1) * (to.0 - vertex.0);
+        if cross == 0.0 {
+            continue;
+        }
+        let (side_from, side_to) = (ahead(from), ahead(to));
+        if side_from <= 0.0 && side_to <= 0.0 {
+            continue;
+        }
+        let along = (to.0 - from.0, to.1 - from.1);
+        let length_sq = along.0 * along.0 + along.1 * along.1;
+        let share = (((vertex.0 - from.0) * along.0 + (vertex.1 - from.1) * along.1) / length_sq)
+            .clamp(0.0, 1.0);
+        let mut closest = (from.0 + along.0 * share, from.1 + along.1 * share);
+        if ahead(closest) <= 0.0 {
+            let clip = side_from / (side_from - side_to);
+            closest = (from.0 + along.0 * clip, from.1 + along.1 * clip);
+        }
+        nearest = nearest.min((closest.0 - vertex.0).hypot(closest.1 - vertex.1));
+    }
+    nearest
+}
+
+/// `value` as a float, exactly: its whole part and its 32 fraction bits (a Q32.32 value of the
+/// test's maps has at most 53 significant bits).
+fn exact(value: SimScalar) -> f64 {
+    let raw = value.raw();
+    f64::from((raw >> 32) as i32)
+        + f64::from(u32::try_from(raw & 0xFFFF_FFFF).unwrap_or(0)) / 4_294_967_296.0
+}
+
+/// The distance from `point` to the segment `[from, to]`, all in world units.
+fn segment_distance(point: Point, from: Point, to: Point) -> f64 {
+    let along = (to.0 - from.0, to.1 - from.1);
+    let length_sq = along.0 * along.0 + along.1 * along.1;
+    let share = if length_sq == 0.0 {
+        0.0
+    } else {
+        (((point.0 - from.0) * along.0 + (point.1 - from.1) * along.1) / length_sq).clamp(0.0, 1.0)
+    };
+    (from.0 + along.0 * share - point.0).hypot(from.1 + along.1 * share - point.1)
+}
+
+/// What `D-H8` did at one rounded vertex of a route: the margin `m` (the least distance of a
+/// waypoint from the vertex, less `r`), the unit direction to the arc's middle, and the arc's
+/// angle, from the waypoints at `r + m`.
+fn corner_reading(waypoints: &[Point], v: Point, radius: f64) -> (f64, Point, f64) {
+    let distance = |w: &Point| ((w.0 - v.0).powi(2) + (w.1 - v.1).powi(2)).sqrt();
+    let rho = waypoints[1..waypoints.len() - 1]
+        .iter()
+        .map(distance)
+        .fold(f64::INFINITY, f64::min);
+    let on: Vec<Point> = waypoints[1..waypoints.len() - 1]
+        .iter()
+        .filter(|w| (distance(w) - rho).abs() <= D_H8_TOLERANCE)
+        .map(|w| ((w.0 - v.0) / rho, (w.1 - v.1) / rho))
+        .collect();
+    let (first, last) = (on[0], on[on.len() - 1]);
+    let sum = (first.0 + last.0, first.1 + last.1);
+    let length = (sum.0 * sum.0 + sum.1 * sum.1).sqrt();
+    let angle = (first.0 * last.0 + first.1 * last.1)
+        .clamp(-1.0, 1.0)
+        .acos();
+    (rho - radius, (sum.0 / length, sum.1 / length), angle)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// Plan `2026-11-28-unified-crowd-horizon` §24.9 test 8 (rule `D-H8`): on random maps under
+    /// `CornerRule::Open { 500 }`, every route is legal (or a counted fallback, as under
+    /// `Uniform`), rounds the `Uniform` route's vertices on the same sides, keeps at least
+    /// `r + CORNER_SAFETY_MARGIN − ARC_CHORD_DIP` from each (N3), leaves `c − 2r − m ≥ 2r + m`
+    /// across every widened one (N2, with `c` measured by brute force), and is longer than the
+    /// `Uniform` route by at most `Σ (m_j − CORNER_SAFETY_MARGIN) · θ_j + 2⁻¹⁶` over its widened
+    /// vertices (`θ_j` the arc's angle). A vertex a start departs from inside (D-A3) is exempt
+    /// from the per-vertex laws.
+    #[test]
+    fn open_corner_routes_keep_the_uniform_channel_and_their_guarantees(
+        blocked in obstacle_mask(9),
+        start in (0..SIDE, 0..SIDE),
+        goal in (0..SIDE, 0..SIDE),
+        tier_index in 0_u8..3,
+    ) {
+        let map = build_map(&blocked)?;
+        let radius = tier(tier_index);
+        let request = mesh_request(centre(start.0, start.1), centre(goal.0, goal.1), radius);
+        let mut uniform_finder = Pathfinder::new(&map);
+        let mut open_finder = Pathfinder::new(&map);
+        open_finder.set_corner_rule(OPEN_HALF);
+        let (Ok(uniform), Ok(open)) = (
+            uniform_finder.find_route_mesh(&map, &request),
+            open_finder.find_route_mesh(&map, &request),
+        ) else {
+            return Ok(());
+        };
+        prop_assert_eq!(&open.turns, &uniform.turns);
+        prop_assert_eq!(open.fallback, uniform.fallback);
+        prop_assert!(
+            open.fallback || route_is_legal(&mut open_finder, &map, &request, &open.waypoints),
+            "illegal open route {:?}", open
+        );
+        if open.widened == 0 {
+            prop_assert_eq!(&open, &uniform);
+            return Ok(());
+        }
+        let r = exact(radius);
+        let margin = exact(CORNER_SAFETY_MARGIN);
+        let dip = exact(sim_map::navmesh::funnel::ARC_CHORD_DIP);
+        let floats = |route: &sim_map::MeshRoute| -> Vec<Point> {
+            route.waypoints.iter().map(|&w| (exact(w.x), exact(w.y))).collect()
+        };
+        let (points, base) = (floats(&open), floats(&uniform));
+        let edges = blocking_edges(&blocked);
+        let mut allowance = 0.0;
+        for (index, &(vertex, _)) in open.turns.iter().enumerate() {
+            // A start inside the first circle departs from inside it (D-A3): its first legs lie
+            // nearer that vertex by construction, under either rule.
+            if index == 0 && open.departed {
+                continue;
+            }
+            let v = (f64::from(vertex.x) / 4.0, f64::from(vertex.y) / 4.0);
+            let nearest_leg = points
+                .windows(2)
+                .map(|pair| segment_distance(v, pair[0], pair[1]))
+                .fold(f64::INFINITY, f64::min);
+            prop_assert!(nearest_leg + D_H8_TOLERANCE >= r + margin - dip, "N3 at {:?}: {}", v, nearest_leg);
+            let (m, _, angle) = corner_reading(&points, v, r);
+            // The half-plane is the base emission's (§24.4): the uniform route's arc.
+            let (_, u, _) = corner_reading(&base, v, r);
+            prop_assert!(m + D_H8_TOLERANCE >= margin, "N3 at {:?}: m {}", v, m);
+            if m > margin + D_H8_TOLERANCE {
+                let c = far_clearance(&edges, v, u);
+                prop_assert!(c - 2.0 * r - m + D_H8_TOLERANCE >= 2.0 * r + m, "N2 at {:?}: c {} m {}", v, c, m);
+                allowance += (m - margin) * angle;
+            }
+        }
+        let grown = exact(open.total_length - uniform.total_length);
+        prop_assert!(grown <= allowance + 1.0 / 65_536.0, "length grew {} over {}", grown, allowance);
+    }
+}

@@ -36,6 +36,8 @@
 //! - The lane cuts (plan `2026-11-10-group-routing`, D-2) are built once from the terrain and
 //!   kept across structure rebuilds; `K`, the most cuts any mesh edge crosses, is recomputed
 //!   with every mesh.
+//! - Every route of one pathfinder shares its [`CornerRule`] ([`Pathfinder::set_corner_rule`];
+//!   `Uniform` by default, so a caller that does not opt in routes with the uniform corner margin).
 
 use crate::diagonal::{BevelCorners, DiagonalCut};
 use crate::error::{MapError, Result};
@@ -49,6 +51,28 @@ use sim_types::{SimScalar, SimVec2};
 
 /// Safety margin added to unit radius when rounding obstacle corners.
 pub const CORNER_SAFETY_MARGIN: SimScalar = SimScalar::from_raw(214_748_365); // ~0.05 in Q32.32 (0.05 * 2^32)
+
+/// How far a route keeps from the corners it rounds (plan `2026-11-28-unified-crowd-horizon` §24,
+/// rule `D-H8`). Every route of a pathfinder shares its rule ([`Pathfinder::set_corner_rule`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CornerRule {
+    /// Every corner is rounded at `r + CORNER_SAFETY_MARGIN` (the radius funnel's own margin;
+    /// the default, and the rule of the `Solver` and `Legacy` pipelines).
+    #[default]
+    Uniform,
+    /// `D-H8`: after the pull, each corner with open space on the far side of the route is rounded
+    /// at `r + m`, `m = min(r · per_radius_permille / 1000, max(CORNER_SAFETY_MARGIN,
+    /// ⌊(c − 4r) / 2⌋))` world units, `c` the distance from the corner to the nearest wall in the
+    /// half-plane where the route passes it; a corner with too little room keeps
+    /// `CORNER_SAFETY_MARGIN`. Only routes of the full-margin pulls are re-emitted (never the
+    /// fitted, zero-room or midpoint routes), and every widened offset is validated or given back
+    /// ([`crate::navmesh::search`]'s invariants).
+    Open {
+        /// The largest margin, in thousandths of the disc's radius (shipped 500: half the body
+        /// radius). 0 rounds every corner at the uniform margin.
+        per_radius_permille: u16,
+    },
+}
 
 /// Request parameters for a pathfinding query.
 #[derive(Debug, Clone, Copy)]
@@ -553,6 +577,18 @@ impl Pathfinder {
             goal: request.goal,
         })?;
         navmesh::search::find_route(mesh, &mut self.mesh_search, map, request)
+    }
+
+    /// Sets how every later route of this pathfinder rounds corners (plan
+    /// `2026-11-28-unified-crowd-horizon` §24.5): [`CornerRule::Uniform`] by default.
+    pub fn set_corner_rule(&mut self, rule: CornerRule) {
+        self.mesh_search.corner_rule = rule;
+    }
+
+    /// The corner rule of this pathfinder's routes ([`Self::set_corner_rule`]).
+    #[must_use]
+    pub fn corner_rule(&self) -> CornerRule {
+        self.mesh_search.corner_rule
     }
 
     /// The terrain's lane cuts (plan `2026-11-10-group-routing`, D-2), one per terrain obstacle.
