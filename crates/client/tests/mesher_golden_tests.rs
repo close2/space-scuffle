@@ -57,7 +57,16 @@
 //!   ends on its canonical row there and a run above its bottom starts on one (D-A2); a ramp
 //!   edge's top gets its row (R6); and a straight contour whose two ends differ in rim splits at
 //!   a junction column at the dual cell's centre (D-A3). `default_arena`'s ramp-free chunks have
-//!   no run split and did not move; no pick hash or hit count changed.
+//!   no run split and did not move; no pick hash or hit count changed. Those WP1 hashes are kept
+//!   by `widest_cliff_shape_reproduces_the_fixed_setback_goldens` (T-G1).
+//! - The meshes are drawn in the shipped catalog's cliff shape (`CliffShape::for_units`, plan
+//!   `2026-12-01-straight-diagonal-cliffs` Amendment 4, D-A1). The `showcase_canyon` and
+//!   synthetic mesh and ramp-free chunk hashes were re-recorded by that amendment's WP2 (B-299):
+//!   the larva's and egg's terrain radius 0.125 sets the ground setback to
+//!   `0.125/√2 − 1/2048 = 0.0879` (the foot's spread, from 0.22), and with it the rim top, the
+//!   canonical rows' depth and the foot's normal on every ground edge; owner question Q0183,
+//!   default (a). `default_arena` has no edge whose low side is ground and did not move; no
+//!   pick hash or hit count changed.
 //! - A golden may only change together with a deliberate, documented change in terrain output.
 
 #![allow(
@@ -81,13 +90,15 @@ use asset_baker::terrain_theme::{TerrainTheme, TerrainThemeCatalog, TerrainTheme
 use bevy::image::{Image, ImageSampler};
 use bevy::prelude::Vec3;
 use client::resolve_assets_dir;
-use client::terrain::mesher::{build_chunk_mesh, MeshStats, MesherScratch, CHUNK_DUAL_CELLS};
+use client::terrain::mesher::{
+    build_chunk_mesh, CliffShape, MeshStats, MesherScratch, CHUNK_DUAL_CELLS,
+};
 use client::terrain::picking::pick_terrain;
 use client::terrain::theme_gpu::{
     load_theme_texture_arrays, terrain_anisotropy_clamp, TERRAIN_ANISOTROPY_OVERRIDE_ENV,
 };
 use sim_map::grid::GameMap;
-use terrain_mesh::{load_shipped_map, synthetic_map, SplitMix64};
+use terrain_mesh::{load_shipped_map, shipped_cliff_shape, synthetic_map, SplitMix64};
 
 /// Rays cast per map axis; the picker golden casts `RAY_GRID * RAY_GRID` rays per map.
 const RAY_GRID: u32 = 64;
@@ -141,7 +152,12 @@ fn hash_stats(h: &mut Fnv64, s: &MeshStats) {
 /// Builds every chunk that covers the map's dual grid (`(width + 1) x (height + 1)` dual cells)
 /// and hashes stats, positions, normals, both UV channels and indices by raw bits.
 fn mesh_hash(map: &GameMap) -> u64 {
-    chunk_hash(map, |_, _| true).0
+    mesh_hash_in(map, shipped_cliff_shape())
+}
+
+/// [`mesh_hash`] with the cliffs drawn in `shape`.
+fn mesh_hash_in(map: &GameMap, shape: CliffShape) -> u64 {
+    chunk_hash(map, shape, |_, _| true).0
 }
 
 /// Whether no dual cell of chunk `(chunk_x, chunk_y)` has a ramp corner: the chunk's dual cells
@@ -158,7 +174,7 @@ fn chunk_is_ramp_free(map: &GameMap, chunk_x: u32, chunk_y: u32) -> bool {
 }
 
 /// [`mesh_hash`] over the chunks `include` accepts; also returns how many it hashed.
-fn chunk_hash(map: &GameMap, include: impl Fn(u32, u32) -> bool) -> (u64, u32) {
+fn chunk_hash(map: &GameMap, shape: CliffShape, include: impl Fn(u32, u32) -> bool) -> (u64, u32) {
     let mut h = Fnv64::new();
     let mut count = 0;
     let mut scratch = MesherScratch::default();
@@ -170,7 +186,7 @@ fn chunk_hash(map: &GameMap, include: impl Fn(u32, u32) -> bool) -> (u64, u32) {
                 continue;
             }
             count += 1;
-            let stats = build_chunk_mesh(map, chunk_x, chunk_y, &mut scratch);
+            let stats = build_chunk_mesh(map, shape, chunk_x, chunk_y, &mut scratch);
             h.u32(chunk_x);
             h.u32(chunk_y);
             hash_stats(&mut h, &stats);
@@ -276,7 +292,7 @@ fn showcase_canyon_mesh_and_picking_are_bit_exact() {
         "showcase_canyon",
         mesh_hash(&map),
         pick_hash(&map),
-        (0x368d_1de6_b403_65b4, 0xd059_17a4_edfe_bf3a, 2262),
+        (0x9172_6e71_fa45_33d8, 0xd059_17a4_edfe_bf3a, 2262),
     );
 }
 
@@ -287,8 +303,45 @@ fn synthetic_map_mesh_and_picking_are_bit_exact() {
         "synthetic",
         mesh_hash(&map),
         pick_hash(&map),
-        (0x7c69_9620_01af_8f63, 0xe991_3ab4_d9ba_9745, 1532),
+        (0x7903_07d9_b14c_23a2, 0xe991_3ab4_d9ba_9745, 1532),
     );
+}
+
+/// T-G1 (plan `2026-12-01-straight-diagonal-cliffs` Amendment 4, a guard): the cliff shape of a
+/// catalog whose smallest ground body is large enough for the terrain plan's setback
+/// ([`CliffShape::WIDEST`], which `CliffShape::for_bodies` gives for every radius of at least
+/// `√2·(FOOT_WIDTH + SETBACK_MARGIN)`) reproduces the mesh hashes Amendment 4's WP1 recorded with
+/// the setback fixed at `FOOT_WIDTH`: threading the shape through the mesher changed nothing but
+/// the value.
+#[test]
+fn widest_cliff_shape_reproduces_the_fixed_setback_goldens() {
+    let widest = CliffShape::for_bodies(0.32);
+    assert_eq!(
+        widest,
+        CliffShape::WIDEST,
+        "premise: radius 0.32 keeps the widest shape"
+    );
+    let maps = [
+        (
+            "default_arena",
+            load_shipped_map("default_arena.scmap.ron"),
+            0x54bf_78a4_16a3_c1ff,
+        ),
+        (
+            "showcase_canyon",
+            load_shipped_map("showcase_canyon.scmap.ron"),
+            0x368d_1de6_b403_65b4,
+        ),
+        ("synthetic", synthetic_map(), 0x7c69_9620_01af_8f63),
+    ];
+    for (name, map, expected) in maps {
+        let measured = mesh_hash_in(&map, widest);
+        println!("{name}: widest-shape mesh = 0x{measured:016x}");
+        assert_eq!(
+            measured, expected,
+            "{name}: the widest shape moved the mesh"
+        );
+    }
 }
 
 /// Chunks with no ramp corner in any dual cell are untouched by ramp geometry: their hashes were
@@ -307,13 +360,15 @@ fn ramp_free_chunks_are_bit_exact() {
         (
             "showcase_canyon",
             load_shipped_map("showcase_canyon.scmap.ron"),
-            (0x5462_8a5b_44c7_cda8, 21),
+            (0xbc6b_38cc_c896_b7cb, 21),
         ),
-        ("synthetic", synthetic_map(), (0xd672_03a6_06d4_5e32, 1)),
+        ("synthetic", synthetic_map(), (0x3cf1_fea5_943f_0045, 1)),
     ];
     let mut changed = Vec::new();
     for (name, map, expected) in maps {
-        let measured = chunk_hash(&map, |x, y| chunk_is_ramp_free(&map, x, y));
+        let measured = chunk_hash(&map, shipped_cliff_shape(), |x, y| {
+            chunk_is_ramp_free(&map, x, y)
+        });
         println!(
             "{name}: ramp-free chunks = 0x{:016x} over {} chunks",
             measured.0, measured.1

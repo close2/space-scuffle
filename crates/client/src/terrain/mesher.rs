@@ -53,13 +53,16 @@
 //!   instead (the full cut of **Diagonals**), and the concave corners on that line join the
 //!   chamfer; an isolated concave corner stays square, and rectangle corners, ridges one or two
 //!   cells wide and corners within a cell of a ramp keep the 45° half cut.
-//! - **Setback:** on an edge whose low corner is ground, every wall profile is moved
-//!   [`FOOT_WIDTH`] into the high cell and its toe is the edge midpoint itself, so the foot ends
-//!   on the edge and the jitter ([`WALL_JITTER_AMPLITUDE`] at most [`FOOT_WIDTH`]) stays behind
-//!   it. The high floor polygon stops at the top row of its run's wall. The setback depends only on the
-//!   edge's two corner levels and its ramp flag, which both dual cells sharing the edge compute
-//!   alike, so chunk seams and stacked runs stay watertight. An edge whose low side is void (the
-//!   abyss or the map's border) is set back by [`WALL_JITTER_AMPLITUDE`] only, so no wall row of
+//! - **Setback:** on an edge whose low corner is ground, every wall profile is moved the cliff
+//!   shape's ground setback ([`CliffShape`], at most [`FOOT_WIDTH`]) into the high cell and its
+//!   toe is the edge midpoint itself, so the foot ends on the edge and the jitter (at most the
+//!   setback) stays behind it. The setback follows the smallest ground body of the unit catalog,
+//!   so every body the simulation admits beside a brink stands on the rim or the plateau (plan
+//!   `docs/plans/2026-12-01-straight-diagonal-cliffs.md` Amendment 4, D-A1; B-299). The high
+//!   floor polygon stops at the top row of its run's wall. The setback depends only on the
+//!   shape, the edge's two corner levels and its ramp flag, which both dual cells sharing the
+//!   edge compute alike, so chunk seams and stacked runs stay watertight. An edge whose low side
+//!   is void (the abyss or the map's border) is set back by the jitter only, so no wall row of
 //!   any edge lies on its low side.
 //!
 //! # Runs and Columns (plan `docs/plans/2026-12-01-straight-diagonal-cliffs.md` Amendment 4)
@@ -148,6 +151,122 @@ pub const ABYSS_WALL_BOTTOM_Y: f32 = -6.0;
 /// Horizontal displacement amplitude for canonical wall row pseudo-random jitter, world units. At
 /// most [`FOOT_WIDTH`], so a jittered row of a set-back profile stays behind its edge (W1).
 pub const WALL_JITTER_AMPLITUDE: f32 = 0.06;
+
+/// How far below the nook's limit the ground setback is kept, world units (plan
+/// `2026-12-01-straight-diagonal-cliffs` Amendment 4, D-A1). A body of radius `r` whose centre
+/// is `r` from a square concave corner stands exactly on the rim bottom of the corner's mitred
+/// profile when the setback is `r/√2`, where `f32` mesh rounding and the simulation's fixed-point
+/// admission may decide either way; the margin keeps that centre on the rim chamfer, within the
+/// brink limit. Measured in that plan's Amendment 4 WP2 (evidence file): T-K′'s brink samples
+/// for radius 0.125 hold at every margin swept from 0 to `1/256` (worst drop 0.1998 at 0), so
+/// the margin only guards rounding: two of the simulation's fixed-point steps (`2⁻¹²`), small
+/// enough that every radius of at least 0.3125 keeps the terrain plan's [`FOOT_WIDTH`].
+pub const SETBACK_MARGIN: f32 = 1.0 / 2048.0;
+
+/// The cliff shape the mesher draws for a catalog's bodies (plan
+/// `2026-12-01-straight-diagonal-cliffs` Amendment 4, D-A1; B-299): the ground setback (how far
+/// every wall profile on an edge whose low side is ground stands behind its edge, the foot's
+/// spread) and the jitter amplitude of its canonical rows, both in world units.
+///
+/// A body of terrain radius `r` that the simulation admits at a square concave corner can stand
+/// `r` from the corner, where the nook's mitre puts the rim bottom `√2·s` away; it stands on the
+/// rim or the plateau, within the brink limit, only if `s <= r/√2`. The shape is derived from the
+/// smallest ground radius of the catalog ([`Self::for_units`]), so a smaller body needs no code
+/// change; [`FOOT_WIDTH`] and [`WALL_JITTER_AMPLITUDE`] are the largest values, the terrain
+/// plan's look.
+///
+/// # Invariants
+/// - `0 <= jitter <= ground_setback <= FOOT_WIDTH`, so every jittered row stays behind its edge
+///   (W1).
+/// - The void setback is the jitter, as before: no row of any edge lies on a void edge's low
+///   side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CliffShape {
+    ground_setback: f32,
+    jitter: f32,
+}
+
+impl Default for CliffShape {
+    fn default() -> Self {
+        Self::WIDEST
+    }
+}
+
+impl CliffShape {
+    /// The terrain plan's shape, for bodies of radius at least `√2·(FOOT_WIDTH +
+    /// SETBACK_MARGIN)`: setback [`FOOT_WIDTH`], jitter [`WALL_JITTER_AMPLITUDE`].
+    pub const WIDEST: Self = Self {
+        ground_setback: FOOT_WIDTH,
+        jitter: WALL_JITTER_AMPLITUDE,
+    };
+
+    /// The shape for ground bodies whose smallest terrain radius is `r_min` world units:
+    /// `ground_setback = min(FOOT_WIDTH, r_min/√2 − SETBACK_MARGIN)` (at least 0) and
+    /// `jitter = min(WALL_JITTER_AMPLITUDE, ground_setback)`. A non-finite or non-positive
+    /// radius gives setback 0.
+    #[must_use]
+    pub fn for_bodies(r_min: f32) -> Self {
+        let limit = r_min * std::f32::consts::FRAC_1_SQRT_2 - SETBACK_MARGIN;
+        let ground_setback = if limit.is_finite() {
+            limit.clamp(0.0, FOOT_WIDTH)
+        } else {
+            0.0
+        };
+        Self {
+            ground_setback,
+            jitter: WALL_JITTER_AMPLITUDE.min(ground_setback),
+        }
+    }
+
+    /// The shape for every ground body of `catalog` (charter §3.3: read by property, never by
+    /// name): the smallest terrain radius over the archetypes that are not air movers and are
+    /// drawn as unit spheres (structures' domes are not bodies that walk to a brink). A catalog
+    /// without such an archetype gets [`Self::WIDEST`]. Owner question Q0183, default (a): the
+    /// whole catalog decides, so every match draws one look.
+    #[must_use]
+    pub fn for_units(catalog: &sim_core::catalog::UnitCatalog) -> Self {
+        catalog
+            .archetypes()
+            .filter(|archetype| {
+                archetype.mover_type != sim_types::MoverType::Air
+                    && matches!(archetype.shape, sim_types::ShapeKind::UnitSphere)
+            })
+            .map(|archetype| archetype.terrain_radius.to_f32())
+            .reduce(f32::min)
+            .map_or(Self::WIDEST, Self::for_bodies)
+    }
+
+    /// The setback on an edge whose low side is ground, world units.
+    #[must_use]
+    pub fn ground_setback(&self) -> f32 {
+        self.ground_setback
+    }
+
+    /// The canonical rows' jitter amplitude, world units; also the void setback.
+    #[must_use]
+    pub fn jitter(&self) -> f32 {
+        self.jitter
+    }
+
+    /// The setback of a wall profile, world units: the ground setback on an edge whose low
+    /// corner (level `level_b`) is ground, the jitter where it is void, and 0 on a ramp's edge
+    /// (`suppressed`, rule R6), whose rows carry no jitter.
+    ///
+    /// A void edge is set back by the jitter so that no wall row of any edge lies on its low
+    /// side: a straight contour whose two low corners differ (one void, one ground) runs one
+    /// wall strip between a void-side profile and a ground-side one, and a void-side row
+    /// jittered onto the low side would carry the strip into the ground cell's quadrant.
+    #[must_use]
+    pub fn setback(&self, level_b: i32, suppressed: bool) -> f32 {
+        if suppressed {
+            0.0
+        } else if level_b >= 0 {
+            self.ground_setback
+        } else {
+            self.jitter
+        }
+    }
+}
 
 /// Vertical height of ramp guard rails in world units.
 pub const RAIL_HEIGHT: f32 = 0.30;
@@ -727,35 +846,22 @@ pub struct WallProfileRow {
     pub ao: f32,
 }
 
-/// The setback of a wall profile, world units: [`FOOT_WIDTH`] on an edge whose low corner
-/// (level `level_b`) is ground, [`WALL_JITTER_AMPLITUDE`] where it is void, and 0 on a ramp's
-/// edge (`suppressed`, rule R6), whose rows carry no jitter.
-///
-/// A void edge is set back by the jitter so that no wall row of any edge lies on its low side: a
-/// straight contour whose two low corners differ (one void, one ground) runs one wall strip
-/// between a void-side profile and a ground-side one, and a void-side row jittered onto the low
-/// side would carry the strip into the ground cell's quadrant.
-fn edge_setback(level_b: i32, suppressed: bool) -> f32 {
-    if suppressed {
-        0.0
-    } else if level_b >= 0 {
-        FOOT_WIDTH
-    } else {
-        WALL_JITTER_AMPLITUDE
-    }
-}
-
 /// Generates the wall profile rows of a threshold run `ta..=tb` at edge midpoint `p` (world XZ),
 /// top to bottom, for an edge whose high corner has level `level_a` and low corner `level_b`;
 /// `d` is the axis unit vector from the high side to the low side. `suppressed` marks a ramp's
 /// edge (rule R6).
 ///
-/// Every row lies at `p + d·k` with `k <= 0`: the profile is set back by [`edge_setback`], at
-/// least the jitter's amplitude, and the foot's toe is `p` itself (invariant W1).
+/// Every row lies at `p + d·k` with `k <= 0`: the profile is set back by
+/// [`CliffShape::setback`], at least the shape's jitter, and the foot's toe is `p` itself (invariant W1).
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a profile is its point, direction, shape, two levels, run and ramp flag"
+)]
 pub fn generate_wall_profile(
     p: Vec2,
     d: Vec2,
+    shape: CliffShape,
     level_a: i32,
     level_b: i32,
     ta: i32,
@@ -768,6 +874,7 @@ pub fn generate_wall_profile(
             offset: d,
             facing: d,
         },
+        shape,
         level_a,
         level_b,
         ta,
@@ -797,12 +904,12 @@ struct ProfileFrame {
     clippy::cast_possible_truncation,
     reason = "map cell coordinates and altitudes stay far below the range of i32"
 )]
-fn canonical_offset(p: Vec2, y: f32, setback: f32) -> f32 {
+fn canonical_offset(p: Vec2, y: f32, setback: f32, jitter: f32) -> f32 {
     let qx = (p.x * 64.0).round() as i32;
     let qz = (p.y * 64.0).round() as i32;
     let qy = (y * 64.0).round() as i32;
     let h = hash_i32_3(qx, qz, qy);
-    let disp = WALL_JITTER_AMPLITUDE * (2.0 * h - 1.0);
+    let disp = jitter * (2.0 * h - 1.0);
     disp - setback
 }
 
@@ -812,10 +919,17 @@ fn canonical_offset(p: Vec2, y: f32, setback: f32) -> f32 {
 /// the whole edge's canonical row at `H(tb)`; 0 on a ramp's edge (`suppressed`). The high floor's
 /// vertex at the run's top is `p + d·k` with this `k`, the same expression as the row's, so the
 /// floor and the wall share it bit for bit.
-fn top_row_offset(p: Vec2, level_a: i32, level_b: i32, tb: i32, suppressed: bool) -> f32 {
-    let setback = edge_setback(level_b, suppressed);
+fn top_row_offset(
+    shape: CliffShape,
+    p: Vec2,
+    level_a: i32,
+    level_b: i32,
+    tb: i32,
+    suppressed: bool,
+) -> f32 {
+    let setback = shape.setback(level_b, suppressed);
     if level_a != tb {
-        canonical_offset(p, cliff_level_height(tb), setback)
+        canonical_offset(p, cliff_level_height(tb), setback, shape.jitter)
     } else if suppressed {
         -setback
     } else {
@@ -842,6 +956,7 @@ fn top_row_offset(p: Vec2, level_a: i32, level_b: i32, tb: i32, suppressed: bool
 )]
 fn wall_profile_rows(
     frame: ProfileFrame,
+    shape: CliffShape,
     level_a: i32,
     level_b: i32,
     ta: i32,
@@ -867,18 +982,18 @@ fn wall_profile_rows(
     let d3 = Vec3::new(facing.x, 0.0, facing.y);
 
     let norm_rim = (d3 * RIM_DROP + Vec3::Y * RIM_WIDTH).normalize();
-    let norm_foot = (d3 * FOOT_RISE + Vec3::Y * FOOT_WIDTH).normalize();
+    let norm_foot = (d3 * FOOT_RISE + Vec3::Y * shape.ground_setback).normalize();
 
     // A row at signed offset `k` along `d` from the edge; `k <= 0` lies behind the edge. Each
     // offset is formed as one scalar first, so `k <= 0` in exact arithmetic stays `<= 0` in `f32`.
-    let setback = edge_setback(level_b, suppressed);
+    let setback = shape.setback(level_b, suppressed);
     let at = |k: f32| p + d * k;
 
     // 1. Rim top, or a ramp edge's top
     if rim_present {
         rows.push(WallProfileRow {
             y: y_top,
-            xz: at(top_row_offset(p, level_a, level_b, tb, suppressed)),
+            xz: at(top_row_offset(shape, p, level_a, level_b, tb, suppressed)),
             normal: norm_rim,
             ao: 1.0,
         });
@@ -922,7 +1037,7 @@ fn wall_profile_rows(
 
             rows.push(WallProfileRow {
                 y: y_k,
-                xz: at(canonical_offset(p, y_k, setback)),
+                xz: at(canonical_offset(p, y_k, setback, shape.jitter)),
                 normal: d3,
                 ao,
             });
@@ -1030,7 +1145,8 @@ fn push_quad_oriented(
     added
 }
 
-/// Generates a chunk mesh for chunk `(chunk_x, chunk_y)` into the provided scratchpad.
+/// Generates a chunk mesh for chunk `(chunk_x, chunk_y)` into the provided scratchpad, its
+/// cliffs drawn in `shape` ([`CliffShape::for_units`] of the match's catalog).
 ///
 /// The chunk covers dual cells `[chunk * CHUNK_DUAL_CELLS, (chunk + 1) * CHUNK_DUAL_CELLS)` on
 /// each axis (clamped to the `(width + 1) x (height + 1)` dual grid) and the simulation cells of
@@ -1045,6 +1161,7 @@ fn push_quad_oriented(
 /// Returns statistical metrics [`MeshStats`] for test verification.
 pub fn build_chunk_mesh(
     map: &GameMap,
+    shape: CliffShape,
     chunk_x: u32,
     chunk_y: u32,
     scratch: &mut MesherScratch,
@@ -1062,7 +1179,7 @@ pub fn build_chunk_mesh(
     let dual_y_end = ((chunk_y + 1) * CHUNK_DUAL_CELLS).min(height + 1);
     for dj in dual_y_start..dual_y_end {
         for di in dual_x_start..dual_x_end {
-            emit_dual_cell(map, di, dj, scratch, &mut stats);
+            emit_dual_cell(map, shape, di, dj, scratch, &mut stats);
         }
     }
 
@@ -1116,6 +1233,8 @@ struct DualCell {
     /// its two corner cells is a ramp. A contour midpoint there gets no rim, foot or jitter, and
     /// a wall along it belongs to the ramp (rules R1, R2 and R6).
     suppressed: [bool; 4],
+    /// The cliff shape every profile of the dual cell is drawn in (D-A1).
+    shape: CliffShape,
 }
 
 /// Samples the four corner cells of dual cell `(di, dj)` and lays out its geometry.
@@ -1123,7 +1242,7 @@ struct DualCell {
     clippy::cast_precision_loss,
     reason = "map cell coordinates stay far below the range of f32 and i32"
 )]
-fn dual_cell_corners(map: &GameMap, di: u32, dj: u32) -> DualCell {
+fn dual_cell_corners(map: &GameMap, shape: CliffShape, di: u32, dj: u32) -> DualCell {
     let ([l_bl, l_br, l_tr, l_tl], ramp_mask) = dual_corner_levels(map, di, dj);
     let is_ramp = |k: u8| ramp_mask & (1 << k) != 0;
 
@@ -1153,6 +1272,7 @@ fn dual_cell_corners(map: &GameMap, di: u32, dj: u32) -> DualCell {
             is_ramp(2) || is_ramp(3),
             is_ramp(3) || is_ramp(0),
         ],
+        shape,
     }
 }
 
@@ -1283,7 +1403,7 @@ impl DualCell {
             // A ramp edge's rows all stand on the edge (rule R6).
             return p;
         }
-        p + self.midpoint_d(m, tb) * top_row_offset(p, la, lb, tb, false)
+        p + self.midpoint_d(m, tb) * top_row_offset(self.shape, p, la, lb, tb, false)
     }
 
     /// The levels of a concave corner's mitred wall at threshold `tb`, whose two edges end at
@@ -1317,7 +1437,9 @@ impl DualCell {
     /// the corner rises above `tb`, exactly.
     fn mitred_centre(&self, m1: EdgeMidpoint, m2: EdgeMidpoint, tb: i32) -> Vec2 {
         let (la, lb, suppressed) = self.corner_levels(m1, m2, tb);
-        self.centre + self.mitre(m1, m2, tb) * top_row_offset(self.centre, la, lb, tb, suppressed)
+        self.centre
+            + self.mitre(m1, m2, tb)
+                * top_row_offset(self.shape, self.centre, la, lb, tb, suppressed)
     }
 
     /// The mitred wall profile at the centre of a concave corner whose walls end at midpoints
@@ -1338,7 +1460,7 @@ impl DualCell {
             offset: self.mitre(m1, m2, tb),
             facing: (self.midpoint_d(m1, tb) + self.midpoint_d(m2, tb)).normalize(),
         };
-        wall_profile_rows(frame, la, lb, ta, tb, suppressed)
+        wall_profile_rows(frame, self.shape, la, lb, ta, tb, suppressed)
     }
 
     /// The wall profile of a contour midpoint for the threshold run `ta..=tb`. A midpoint on a
@@ -1348,7 +1470,8 @@ impl DualCell {
         let (la, lb) = self.midpoint_levels(m, tb);
         let p = self.midpoint_coord(m);
         let suppressed = self.midpoint_suppressed(m);
-        let mut rows = generate_wall_profile(p, self.midpoint_d(m, tb), la, lb, ta, tb, suppressed);
+        let d = self.midpoint_d(m, tb);
+        let mut rows = generate_wall_profile(p, d, self.shape, la, lb, ta, tb, suppressed);
         if suppressed {
             for row in &mut rows {
                 row.xz = p;
@@ -1394,22 +1517,30 @@ impl DualCell {
     /// The junction column of a split straight contour for the run `ta..=tb` (D-A3).
     fn junction_profile(&self, rimmed: EdgeMidpoint, ta: i32, tb: i32) -> Vec<WallProfileRow> {
         let (frame, lb) = self.junction_frame(rimmed, tb);
-        wall_profile_rows(frame, tb, lb, ta, tb, false)
+        wall_profile_rows(frame, self.shape, tb, lb, ta, tb, false)
     }
 
     /// The junction column's rim-top vertex (D-A3), the high floor's vertex there: the same
     /// expression as the column's top row.
     fn junction_point(&self, rimmed: EdgeMidpoint, tb: i32) -> Vec2 {
         let (frame, lb) = self.junction_frame(rimmed, tb);
-        frame.p + frame.offset * top_row_offset(frame.p, tb, lb, tb, false)
+        frame.p + frame.offset * top_row_offset(self.shape, frame.p, tb, lb, tb, false)
     }
 
     /// The wall profile at the dual cell's centre for the half of a straight contour that ends
     /// at `kept`: the profile of `kept` without rim, foot or jitter (rule R6).
     fn centre_profile(&self, kept: EdgeMidpoint, ta: i32, tb: i32) -> Vec<WallProfileRow> {
         let (la, lb) = self.midpoint_levels(kept, tb);
-        let mut rows =
-            generate_wall_profile(self.centre, self.midpoint_d(kept, tb), la, lb, ta, tb, true);
+        let mut rows = generate_wall_profile(
+            self.centre,
+            self.midpoint_d(kept, tb),
+            self.shape,
+            la,
+            lb,
+            ta,
+            tb,
+            true,
+        );
         for row in &mut rows {
             row.xz = self.centre;
         }
@@ -1430,12 +1561,13 @@ impl DualCell {
 /// corner's 45° cut (D-6).
 fn emit_dual_cell(
     map: &GameMap,
+    shape: CliffShape,
     di: u32,
     dj: u32,
     scratch: &mut MesherScratch,
     stats: &mut MeshStats,
 ) {
-    let cell = dual_cell_corners(map, di, dj);
+    let cell = dual_cell_corners(map, shape, di, dj);
     if cell.ramp_mask == 0x0F {
         return;
     }
@@ -2452,6 +2584,27 @@ mod tests {
         assert_eq!(cut_a, cut_b);
     }
 
+    /// The cliff shapes the sweeps cover: the terrain plan's, the shipped catalog's (radius
+    /// 0.125), and two smaller catalogs' (radii 0.085 and 0.06, the jitter capped by the
+    /// setback).
+    fn shapes() -> [CliffShape; 4] {
+        [
+            CliffShape::WIDEST,
+            CliffShape::for_bodies(0.125),
+            CliffShape::for_bodies(0.085),
+            CliffShape::for_bodies(0.06),
+        ]
+    }
+
+    /// Every pair of a shape of [`shapes`] and a point of `points`.
+    fn with_shapes(points: impl Iterator<Item = Vec2>) -> Vec<(CliffShape, Vec2)> {
+        let points: Vec<Vec2> = points.collect();
+        shapes()
+            .into_iter()
+            .flat_map(|shape| points.iter().map(move |&p| (shape, p)))
+            .collect()
+    }
+
     /// The four axis directions a contour's `d` (high side to low side) can take.
     const AXIS_DIRECTIONS: [Vec2; 4] = [
         Vec2::new(1.0, 0.0),
@@ -2484,7 +2637,8 @@ mod tests {
     /// are set back by the jitter's amplitude.
     ///
     /// Tolerance 0, derived: every row is `p + d·k` with `k <= 0` in exact arithmetic
-    /// (`k = disp − setback`, `disp <= WALL_JITTER_AMPLITUDE <= FOOT_WIDTH`), and `f32` rounding
+    /// (`k = disp − setback`, `disp <= jitter <= ground setback`, every shape of [`shapes`]), and
+    /// `f32` rounding
     /// is monotone, so `p.x + k <= p.x` for `d.x = 1` and `p.x − k >= p.x` for `d.x = −1`.
     #[test]
     fn wall_rows_never_cross_an_edge_towards_ground() {
@@ -2495,9 +2649,10 @@ mod tests {
                 for ta in (level_b + 1)..=level_a {
                     for tb in ta..=level_a {
                         for d in AXIS_DIRECTIONS {
-                            for p in midpoints_across(d) {
-                                let rows =
-                                    generate_wall_profile(p, d, level_a, level_b, ta, tb, false);
+                            for (shape, p) in with_shapes(midpoints_across(d)) {
+                                let rows = generate_wall_profile(
+                                    p, d, shape, level_a, level_b, ta, tb, false,
+                                );
                                 for row in &rows {
                                     checked += 1;
                                     let across = (row.xz.x - p.x) * d.x + (row.xz.y - p.y) * d.y;
@@ -2541,10 +2696,44 @@ mod tests {
     }
 
     /// T-A2: the jitter fits behind the setback, the premise of T-A and of plan
-    /// `2026-11-30-terrain-and-air-indicators` D-1.
+    /// `2026-11-30-terrain-and-air-indicators` D-1, for the widest shape and for every shape a
+    /// catalog can give (Amendment 4, D-A1).
     #[test]
     fn jitter_amplitude_fits_behind_the_setback() {
         const { assert!(WALL_JITTER_AMPLITUDE <= FOOT_WIDTH) };
+        for k in 1_u16..=400 {
+            let r = f32::from(k) / 256.0;
+            let shape = CliffShape::for_bodies(r);
+            assert!(
+                0.0 <= shape.jitter()
+                    && shape.jitter() <= shape.ground_setback()
+                    && shape.ground_setback() <= FOOT_WIDTH,
+                "radius {r}: {shape:?}"
+            );
+        }
+    }
+
+    /// D-A1: the setback follows `min(FOOT_WIDTH, r/√2 − SETBACK_MARGIN)`, the jitter
+    /// `min(WALL_JITTER_AMPLITUDE, setback)`; a body large enough keeps the terrain plan's
+    /// constants bit for bit, and a catalog's shape comes from its smallest ground radius.
+    #[test]
+    fn cliff_shape_follows_the_smallest_body() {
+        let larva = CliffShape::for_bodies(0.125);
+        let expected = 0.125 * std::f32::consts::FRAC_1_SQRT_2 - SETBACK_MARGIN;
+        assert_eq!(larva.ground_setback().to_bits(), expected.to_bits());
+        assert_eq!(larva.jitter().to_bits(), WALL_JITTER_AMPLITUDE.to_bits());
+        assert!((larva.ground_setback() - 0.0879).abs() < 1e-4);
+        assert_eq!(CliffShape::for_bodies(0.3125), CliffShape::WIDEST);
+        let small = CliffShape::for_bodies(0.06);
+        assert_eq!(small.jitter().to_bits(), small.ground_setback().to_bits());
+        // Just above `√2·(FOOT_WIDTH + SETBACK_MARGIN)`, past the rounding of the product.
+        let wide = std::f32::consts::SQRT_2 * (FOOT_WIDTH + SETBACK_MARGIN) + 1e-5;
+        for r in [wide, 0.32, 0.5, 2.0] {
+            assert_eq!(CliffShape::for_bodies(r), CliffShape::WIDEST, "radius {r}");
+        }
+        assert_eq!(CliffShape::for_bodies(0.0).ground_setback(), 0.0);
+        assert_eq!(CliffShape::for_bodies(f32::NAN).ground_setback(), 0.0);
+        assert_eq!(CliffShape::default(), CliffShape::WIDEST);
     }
 
     // T-S2's table of 3x3 blocks moved with the predicate to `sim_map::diagonal` (unit test
@@ -2601,7 +2790,7 @@ mod tests {
 
     /// T-A3 (plan `2026-12-01-straight-diagonal-cliffs` §4.1): every row of a junction's profile
     /// stays behind both of its walls' lines, rows other than the toe on a ground side by
-    /// `FOOT_WIDTH − WALL_JITTER_AMPLITUDE`; the toe is the junction point bit for bit; the mitre
+    /// the shape's setback less its jitter; the toe is the junction point bit for bit; the mitre
     /// meets both normals at exactly 1, so a row's depth behind each line is its offset; and the
     /// square nook's mitre is `d₁ + d₂` bit for bit, so the terrain plan's corners do not move.
     ///
@@ -2622,7 +2811,7 @@ mod tests {
         let ulp = |v: f32| 2.0_f64.powi(v.log2().floor() as i32 - 23);
         let row_tolerance = 4.0 * ulp(m_extent);
         let mitre_tolerance = 8.0 * ulp(2.0);
-        let behind = f64::from(FOOT_WIDTH - WALL_JITTER_AMPLITUDE);
+
         let mut failures = Vec::new();
         let mut checked = 0_usize;
         for (name, n1, n2) in junction_pairs() {
@@ -2643,14 +2832,16 @@ mod tests {
                 for level_b in -1..level_a {
                     for ta in (level_b + 1)..=level_a {
                         for tb in ta..=level_a {
-                            for p in junction_points() {
+                            for (shape, p) in with_shapes(junction_points()) {
+                                let behind = f64::from(shape.ground_setback() - shape.jitter());
                                 let frame = ProfileFrame {
                                     p,
                                     offset: m,
                                     facing,
                                 };
-                                let rows =
-                                    wall_profile_rows(frame, level_a, level_b, ta, tb, false);
+                                let rows = wall_profile_rows(
+                                    frame, shape, level_a, level_b, ta, tb, false,
+                                );
                                 let foot = level_b >= 0 && level_b == ta - 1;
                                 for (k, row) in rows.iter().enumerate() {
                                     checked += 1;
@@ -2714,7 +2905,7 @@ mod tests {
             for level_b in -1..level_a {
                 for suppressed in [false, true] {
                     for d in AXIS_DIRECTIONS {
-                        for p in midpoints_across(d).take(16) {
+                        for (shape, p) in with_shapes(midpoints_across(d).take(16)) {
                             let frame = ProfileFrame {
                                 p,
                                 offset: d,
@@ -2722,6 +2913,7 @@ mod tests {
                             };
                             let whole = wall_profile_rows(
                                 frame,
+                                shape,
                                 level_a,
                                 level_b,
                                 level_b + 1,
@@ -2734,7 +2926,7 @@ mod tests {
                                     let (bottom, top) =
                                         (cliff_level_height(ta - 1), cliff_level_height(tb));
                                     let rows = wall_profile_rows(
-                                        frame, level_a, level_b, ta, tb, suppressed,
+                                        frame, shape, level_a, level_b, ta, tb, suppressed,
                                     );
                                     let expected: Vec<WallProfileRow> = whole
                                         .iter()
@@ -2783,16 +2975,17 @@ mod tests {
             for level_b in -1..level_a {
                 for suppressed in [false, true] {
                     for d in AXIS_DIRECTIONS {
-                        for p in midpoints_across(d).take(8) {
+                        for (shape, p) in with_shapes(midpoints_across(d).take(8)) {
                             for tb in (level_b + 1)..=level_a {
                                 let frame = ProfileFrame {
                                     p,
                                     offset: d,
                                     facing: d,
                                 };
-                                let rows =
-                                    wall_profile_rows(frame, level_a, level_b, tb, tb, suppressed);
-                                let k = top_row_offset(p, level_a, level_b, tb, suppressed);
+                                let rows = wall_profile_rows(
+                                    frame, shape, level_a, level_b, tb, tb, suppressed,
+                                );
+                                let k = top_row_offset(shape, p, level_a, level_b, tb, suppressed);
                                 let top = rows.first().map(|r| r.xz);
                                 assert_eq!(
                                     top.map(|v| (v.x.to_bits(), v.y.to_bits())),
@@ -2834,10 +3027,13 @@ mod tests {
                 let mut levels = base;
                 levels.rotate_right(rotation);
                 let map = map_of_dual_cells(levels, copies);
-                for i in 0..copies {
+                for (shape, i) in shapes()
+                    .into_iter()
+                    .flat_map(|shape| (0..copies).map(move |i| (shape, i)))
+                {
                     let mut scratch = MesherScratch::default();
                     let mut stats = MeshStats::default();
-                    emit_dual_cell(&map, 2 + 4 * i, 2, &mut scratch, &mut stats);
+                    emit_dual_cell(&map, shape, 2 + 4 * i, 2, &mut scratch, &mut stats);
                     let floor_y = cliff_level_height(1);
                     let mut signed = 0.0_f32;
                     let mut total = 0.0_f32;
@@ -2865,7 +3061,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(checked, 8 * copies as usize);
+        assert_eq!(checked, 8 * 4 * copies as usize);
     }
 
     #[test]
