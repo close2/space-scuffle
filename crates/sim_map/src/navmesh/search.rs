@@ -2415,8 +2415,9 @@ mod tests {
 
     /// Runs `D-H8`'s stage on the full-margin route from `start` to `goal` for a disc of
     /// `radius`: the margins `corner_margins` gives under the shipped cap (`r / 2`), then changed
-    /// by `force` (given the anchors), as `widen_open_corners` would use them, and returns the anchors, the first round's fault (`Ok` when the
-    /// widened route validates) and the stage's result.
+    /// by `force` (given the anchors), as `widen_open_corners` would use them, and returns the
+    /// anchors, the first round's fault (`Ok` when the widened route validates) and the stage's
+    /// result.
     fn forced_widening(
         map: &GameMap,
         (start, goal, radius): (SimVec2, SimVec2, SimScalar),
