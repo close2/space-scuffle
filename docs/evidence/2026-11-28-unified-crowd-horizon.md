@@ -2169,3 +2169,32 @@ one rule, one run per arm.
 - **Goldens** (`logs/golden-3.log`; `cargo test --release -p sim_core --test golden_replay_tests` under the gate lock):
   M passes; `HZP=3` moves `golden_replay` at checkpoint index 3 (ticks 151–200), `golden_replay_orders` passes;
   58 firings (39 waits of units 31, 34, 35; 19 other-side steps of units 1, 18, 34, 35).
+
+### 10.35 Amendment 25 (planning: B-300's two remaining causes on the `D-H8` base; rules `D-H9`, `D-H10`; plan §29)
+
+Planning agent, 2026-12-06, base `main` `9e9fe2be` with `D-H8` applied from `~/scratch/hz-a20b/scripts/mkD.patch`
+(sha256 `f45cf1ee0a338312…`) in the scratch worktree `~/scratch/b300-proto-wt` (removed after the run). Development
+seeds only: the showcase skirmish (its own seed), the 24 F31 seeds of battle 40, harness development 1–200 of `gap`,
+`lanes`, `corner`, `hallway`, `corridor` and `deep-queue`. XD was not played; no full matrix was run. **No held-out set
+was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016, HZ-C2's showcase and
+crowd seeds). Nothing was tuned or iterated: one prototype per rule, one run per arm, except that `D-H9`'s room test
+replaced a first scope draft ("the route keeps more than `CORNER_SAFETY_MARGIN` at `w0`") after one showcase run showed
+that draft read a corner's base-margin route as having no room (#12 at (29, 12)); that draft's outputs were
+overwritten and no figure of §29.7 comes from it (it gave showcase contacts 89, exact touches 52).
+
+- **Base reproduced** (`o/MD/`, `o/P0/`): the showcase's `WS` and `WC` rows byte-identical to
+  `~/scratch/hz-a20b/o/MD/show.tr`; contacts 98 (exact 61, pressed by a friend 67); battle 40 449 / 311 / 366. The `WU`
+  rows differ only in the target column (`D-B295`), which changes the clearance tools' no-target populations (site A′
+  576 → 748 unit-ticks).
+- **Instruments:** `mkdbg.py` (Amendment 19's `WS`/`WC`/`WH` rows), `mkpair.py` (`WP` rows: each friend pair's normal,
+  overlap and shares), `pairattr.py` (pushes into the wall by partner, place and co-movement), `kinds.py` (contacts by
+  face or vertex and by cause), `faceclr.py` (clearance at faces and at corners per site), `wall_probe.rs` with
+  `HZPROBE` (probe `r + 2`).
+- **Prototype** `scripts/mkP.py` (sha256 `d91d3f6d9b2735e9…`; switch `HZP`: 0 base, 1 `D-H9`, 2 `D-H10`, 3 both),
+  binaries `bin/wall_probe-P`, `bin/movement_harness-P`, `bin/stall_probe-P`; `HZP=0` byte-identical to the base.
+- **Cause 1** (§29.2): at site A the push into the face on pressed walkers is 64 % from co-walkers ahead, 25 % behind,
+  10 % not co-moving; #13 pressed by #10 t117–136 (0.004–0.024 per tick, own step back ≤ 0.014).
+- **Cause 2** (§29.3): #11 0.25 inside its leg at t257; arc points handed off at 0.65, 0.54 and 0.25; walks
+  x 25.58–25.62 beside x = 26 with its route at 25.4375 and its waypoint 8.5 ahead.
+- **Figures:** §29.7's table (showcase `o/P{0,1,2,3}/attr*.txt`, `showc.tr`; battle 40 `attr40.seeds`, `b40.tr`
+  `END` rows; harness `o/P{0,1,2}/harness/`).
