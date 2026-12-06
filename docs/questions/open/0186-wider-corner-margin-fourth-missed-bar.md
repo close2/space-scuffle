@@ -40,3 +40,5 @@ build on it.
 
 ## Answer
 
+(a) Ship `D-H8`, accepting the fourth bar too — agreed. Re-record goldens, run the package gate, and land `D-H8` (one brief 0.157 overlap out of 10,000 extended corner scenes with no stall/deadlock and 9,999 scenes <= 0.111 is acceptable for halving showcase wall contacts and improving battles), then proceed with Amendment 25's two follow-up trials.
+
