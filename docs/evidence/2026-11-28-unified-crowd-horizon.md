@@ -2082,3 +2082,36 @@ HF, HE, 500,001–500,016, HZ-C2's showcase and crowd seeds). Nothing was tuned.
   (`logs/tests-full-B.log`). Reverted with the rule.
 - **Not measured** (stopped at S-H63): bar 4 on B (development harness, `--permute 7`, XD), bar 5 (`Solver` on B),
   bar 6 (C-0, bench). M's development harness files are in `o/M/harness/`.
+
+### 10.33 Amendment 24 (planning: B-304's successor `D-B304′`; plan §28)
+
+Planning agent, 2026-12-06, base `main` `aeb23fa5` (crates equal `b5332950`'s). Development seeds only: the showcase
+skirmish (its own seed), the 24 F31 seeds of battles 26, 28, 29, 30, 31, 34, 35, 39a, 40 and 41, the `pulse_bot` and
+`razor_mantis` clashes (seeds 1–4 and 7), harness development 1–200 of the 13 families and the mirror, and the golden
+fixtures. XD was not played; no full matrix was run. **No held-out set was played, traced, replayed or read** (HZ-A,
+HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016, HZ-C2's showcase and crowd seeds). Nothing was tuned or iterated:
+one rule, one run per arm.
+
+- **Prototype** (`~/scratch/b304-plan/proto.diff`, sha256 `4f7a17d3541a5744…`, never committed): Amendment 22's
+  patch `0001` (`~/scratch/hz-a22b/patches/`) with a switch `HZP` in `horizon_step` under `firing_line_wrap`: 0 = M;
+  1 = `D-B304` as built; 2 = `D-B304` only when the other edge is shut; 3 = §28.4 (edge body matched by the nearest
+  standing friend whose shadow boundary lies within the clearance margin plus 400 binary units of the chosen bearing;
+  terrain within r(E) + r(walker) + terrain radius of E on the passing side, `blocking_segments_within`; the other side
+  by a one-sided search within the same turn limit). `HZDBG=<id>` prints the step, its intervals and neighbours.
+  Release binaries `bin/{detour_probe,matchup_trace,stall_probe,movement_harness}-P`, built by `scripts/build.sh`
+  (copied from `hz-a22b`) into `cargo-target/b304-plan-wt`; catalog `~/scratch/hz-a22b/assets/H` (identical to
+  `aeb23fa5`'s); fixture `~/scratch/hz-a16/F31.ron`.
+- **Switch faithful:** `HZP=0` showcase byte-identical to `~/scratch/hz-a22b/o/M/probe.txt`; `HZP=1` to `o/B/probe.txt`;
+  `HZP=1` on 39a gives 409 waits (units 4, 6, 8).
+- **Showcase** (`o/show-{0,1,2,3}.txt`): `HZP=2` byte-identical to M (at M's swap ticks the clockwise edge is #9's,
+  open; `o/dbg8-2iv.err` tick 1,102). `HZP=3`: first differing row tick 947 (#6); only #6 and #8 differ over 1,400
+  ticks; `rock2.py` after 900: #8 967–998 only; #8 3.10 walked / 0.80 net (946–1,335), waits from tick 998 at
+  (47.27, 52.29) with E = #4 (247 firings), order given up at 1,245; #6 waits 947–960 (E = #4), rounds the north end,
+  attack order from 968, first swing 972 (M 1,047, B 997); `detour18.py` identical to M (lane fight t296–604, P0 4
+  left).
+- **Battle 39a** (`o/b39a-{0,3}/`, 24 seeds incl. 3,203,386,110 and 21): `HZP=3` byte-identical to M, 0 firings.
+- **Battles 26, 28, 29, 30, 31, 34, 35, 40, 41; clashes** (`o/m/`): `HZP=3` byte-identical to M, 0 firings.
+- **Harness development 1–200** (`o/h/`), 13 families and the mirror: `HZP=3` CSVs byte-identical to M, 0 firings.
+- **Goldens** (`logs/golden-3.log`; `cargo test --release -p sim_core --test golden_replay_tests` under the gate lock):
+  M passes; `HZP=3` moves `golden_replay` at checkpoint index 3 (ticks 151–200), `golden_replay_orders` passes;
+  58 firings (39 waits of units 31, 34, 35; 19 other-side steps of units 1, 18, 34, 35).
