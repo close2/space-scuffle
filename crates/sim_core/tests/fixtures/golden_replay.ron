@@ -663,6 +663,12 @@
 // no target, where they named the dead unit before. With `current_target` masked the per-tick checksum is identical
 // for all 1,000 ticks, so only that field moved. Proved on native debug and release and wasm32-wasip1 debug and
 // release.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 22 WP62 (D-B304: under the half-plane limit a
+// walker committed to one side waits rather than take the other edge, B-304), on schema 78. Checkpoints 1 to 3 are
+// unchanged. The first difference is at checkpoint 4 (ticks 151 to 200): at tick 163 `blue_armor` entity 18,
+// attack-moving behind its allies, waits under D-B304 (its committed side open but beyond the half-plane) where it
+// stepped to the other side before, and its neighbour entity 17 steps differently on the same tick. Behaviour change,
+// schema unchanged. Proved on native debug and release and wasm32-wasip1 debug and release.
 (
     checksum_schema: 78,
     seed: 0x5EED_0F_5CAFF1E,
@@ -693,22 +699,22 @@ checksums: [
         0x655d1b5b08195fa3,
         0x12605feee96abb3b,
         0x36261b6bc80a5fd1,
-        0x1272b0de4eaa45e5,
-        0x52e74911735255e9,
-        0xc1a7d6757b91f1b7,
-        0xcdb436b6e1af2034,
-        0xb25dee77217212c2,
-        0x073cde44bc534fe1,
-        0xe8c0f2bebe569f68,
-        0x6dec15b134c0ce0d,
-        0x221d77281fc0b506,
-        0x09ee842bad7eb120,
-        0x6b481e857dd65e0c,
-        0x368b315f437d8b56,
-        0xf6ea84ca386050d9,
-        0xe058b054b107b165,
-        0xcd4d8f269b62b6f1,
-        0x672fe5420aafe3b3,
-        0xc9caec65e095a22d,
+        0xcf021c9034cf70c0,
+        0xf5517d7aa34ab1ab,
+        0x0cfc7811c066e3ce,
+        0x3af0d2d508bc2b8b,
+        0xc3ac3d419575d8d1,
+        0xf97a3de1d250d221,
+        0x2613b63bd54e9abc,
+        0xea8ab36d23a399bc,
+        0xd8aa2e18bc3f6358,
+        0x4a8b7cb82880fc1f,
+        0x8b5c324c3981f83e,
+        0x9d1fd54b11f458cc,
+        0x830936feee489d46,
+        0xc1c6cfd56f9c7ae6,
+        0x8f19dc11f0358db2,
+        0x580b3e047ae79fc4,
+        0x729da06f80c25b53,
     ],
 )
