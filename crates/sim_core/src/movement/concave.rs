@@ -225,20 +225,6 @@ impl FreeArc {
         self.end.saturating_sub(self.start)
     }
 
-    /// The arc's inclusive bounds `(lo, hi)` (unwrapped binary angle units) inset at each end by
-    /// up to `max_margin` clearance, but never by more than `7 / 20` of a narrow arc's span
-    /// ([`super::tuning::HORIZON_ARC_MARGIN_NUM`] / [`super::tuning::HORIZON_ARC_MARGIN_DEN`]), so
-    /// `lo <= hi` for every non-empty arc. These are the bearings polar steering may choose.
-    #[must_use]
-    pub(crate) fn margin_bounds(self, max_margin: u16) -> (u32, u32) {
-        let inclusive_span = self.width() - 1;
-        let margin = u32::from(max_margin).min(
-            inclusive_span * super::tuning::HORIZON_ARC_MARGIN_NUM
-                / super::tuning::HORIZON_ARC_MARGIN_DEN,
-        );
-        (self.start + margin, self.end - 1 - margin)
-    }
-
     /// Whether `angle` lies inside `[start, end)` modulo `65_536`.
     #[must_use]
     pub(crate) fn contains(self, angle: SimAngle) -> bool {
@@ -416,38 +402,6 @@ impl FreeArcList {
         Self { arcs, len }
     }
 
-    /// Whether a free bearing on the `side` of `desired` (the sign of a binary-angle turn from
-    /// `desired`: positive counter-clockwise, negative clockwise) lies within `max_turn` binary
-    /// units of it, keeping up to `max_margin` clearance from blockers exactly as
-    /// [`Self::closest_angle_with_margin`] does. A free `desired` itself counts on either side.
-    ///
-    /// The bearings this tests are the candidates `closest_angle_with_margin` weighs (each free
-    /// arc's two margin-inset ends), so the answer is whether that search, restricted to one side
-    /// and without hysteresis, would find one (plan `2026-11-28-unified-crowd-horizon` `D-B304`).
-    #[must_use]
-    pub(crate) fn holds_bearing_on_side(
-        &self,
-        desired: SimAngle,
-        max_margin: u16,
-        max_turn: u16,
-        side: i32,
-    ) -> bool {
-        let du = u32::from(desired.raw());
-        self.as_slice().iter().any(|&arc| {
-            if arc.width() >= FULL_TURN {
-                return true;
-            }
-            let (lo, hi) = arc.margin_bounds(max_margin);
-            if (lo..=hi).contains(&du) || (lo..=hi).contains(&(du + FULL_TURN)) {
-                return true;
-            }
-            [lo, hi].into_iter().any(|raw| {
-                let turn = desired.diff(wrap_binary_angle(raw));
-                turn.unsigned_abs() <= max_turn && i32::from(turn).signum() == side.signum()
-            })
-        })
-    }
-
     /// Selects the free angle nearest `desired` within `max_turn` binary units and up to
     /// `max_margin` clearance from blockers, applying `side_pref` hysteresis and `right_bias`
     /// rotary preference (ties clockwise).
@@ -470,7 +424,13 @@ impl FreeArcList {
             if arc.width() >= FULL_TURN {
                 return Some((desired, decay_side_pref(side_pref)));
             }
-            let (lo, hi) = arc.margin_bounds(max_margin);
+            let inclusive_span = arc.width() - 1;
+            let margin = u32::from(max_margin).min(
+                inclusive_span * super::tuning::HORIZON_ARC_MARGIN_NUM
+                    / super::tuning::HORIZON_ARC_MARGIN_DEN,
+            );
+            let lo = arc.start + margin;
+            let hi = arc.end - 1 - margin;
             if (lo..=hi).contains(&du) || (lo..=hi).contains(&(du + FULL_TURN)) {
                 return Some((desired, decay_side_pref(side_pref)));
             }
@@ -686,44 +646,6 @@ mod tests {
             assert_eq!(free.total_free_units(), free_rev.total_free_units());
             assert_eq!(free.as_slice(), free_rev.as_slice());
         }
-    }
-
-    /// `D-B304`'s one-sided test (plan `2026-11-28-unified-crowd-horizon` §26.4): a blocker
-    /// centred on 20° of half-width 90° leaves the arc (110°, 290°); from a desired bearing of 20°
-    /// its counter-clockwise end lies about 90° plus the margin away and its clockwise end the
-    /// same, so each side holds a bearing within a turn of 100° and neither within 85°. A free
-    /// desired bearing counts on either side; an empty list holds none.
-    #[test]
-    fn holds_bearing_on_side_tests_one_side_with_the_search_margin() {
-        let mut scratch = Vec::new();
-        let ahead = [ArcInterval {
-            centre: degrees(20),
-            half: 16_384,
-        }];
-        let free = FreeArcList::subtract_intervals(&ahead, &mut scratch);
-        let (wide, narrow) = (18_204, 15_474);
-        for side in [1, -1] {
-            assert!(
-                free.holds_bearing_on_side(degrees(20), 522, wide, side),
-                "{side}"
-            );
-            assert!(
-                !free.holds_bearing_on_side(degrees(20), 522, narrow, side),
-                "{side}"
-            );
-        }
-        assert!(free.holds_bearing_on_side(degrees(200), 522, 0, 1));
-        assert!(free.holds_bearing_on_side(degrees(200), 522, 0, -1));
-        // From 60°, the counter-clockwise end (about 113°) lies within 85° and the clockwise end
-        // (about 287°, 133° off) does not.
-        assert!(free.holds_bearing_on_side(degrees(60), 522, narrow, 1));
-        assert!(!free.holds_bearing_on_side(degrees(60), 522, narrow, -1));
-        let full = [ArcInterval {
-            centre: SimAngle::ZERO,
-            half: HALF_TURN,
-        }];
-        let none = FreeArcList::subtract_intervals(&full, &mut scratch);
-        assert!(!none.holds_bearing_on_side(SimAngle::ZERO, 522, u16::MAX, 1));
     }
 
     #[test]

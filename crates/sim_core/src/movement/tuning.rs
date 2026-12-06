@@ -107,13 +107,6 @@ pub(crate) const WALL_PROBE_SLACK: SimScalar = SimScalar::from_raw(1 << 18);
 pub(crate) const HORIZON_SIDE_TURN_DEADZONE: u16 = 780;
 /// Full Q10 commitment magnitude of `MovementMemory::side_pref`.
 pub(crate) const HORIZON_SIDE_MAX: i16 = 1_024;
-/// Q10 magnitude (`512`) of `MovementMemory::side_pref` from which a walker's side counts as
-/// committed (plan `2026-11-28-unified-crowd-horizon` `D-B304`, §26.4): `update_side_pref` moves
-/// the preference halfway to [`HORIZON_SIDE_MAX`] on every turn past its dead zone, so this is what
-/// one turn from neutral gives; a walker is committed once it has turned that way at least once
-/// since its preference last decayed. Half of an existing constant by the update rule's own
-/// midpoint; nothing is fitted.
-pub(crate) const HORIZON_SIDE_COMMITTED: i16 = HORIZON_SIDE_MAX / 2;
 /// Q10 binary-angle hysteresis weight per unit of `side_pref` (`30°` at full `1024` commitment).
 pub(crate) const HORIZON_SIDE_HYST_WEIGHT: i32 = 5_460;
 /// Numerator of the per-tick `MovementMemory::side_pref` decay (`4 / 5`).
