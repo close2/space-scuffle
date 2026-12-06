@@ -6583,6 +6583,53 @@ New bugs take numbers from **B-305**.
 - **For the owner:** nothing. The rule restores a behaviour `D-H7s` already prescribes; a lane-fight winner change
   would go to the owner under S-H51.
 
+### 26.12 As run: `WP61` (S-H62, the build, bars 1–3 and 7) — `D-B304` withheld under S-H63 (implementation agent, 2026-12-06)
+
+Branch `hz-a22-build` from `main` `b5332950` (Amendment 21's `D-B295` included). Evidence §10.31. Development seeds
+only (the showcase's own seed, the 24 matrix seeds on F31, clashes 1–4 and 7); XD was not played; no held-out set
+was played, traced, replayed or read. Nothing was tuned: the rule was built as §26.4 states, the threshold
+`HORIZON_SIDE_MAX / 2`, no constant moved.
+
+- **S-H62 not fired.** M at `b5332950` reproduces §26.2 exactly: the showcase's positions, velocities and orders are
+  byte-identical to the planner's M (`probe-main.txt`, `d4eafcc4`); `rock2.py` gives the same windows (#6 946–1,030,
+  #8 946–1,345); #8 walks 32.74 for a net of 0.43 in ticks 946–1,335 (walked counted from the step into tick 946),
+  box 0.89 × 2.37, order given up at tick 1,335; #6 8.62 for 1.25. #23 stands at (25.905, 38.824) from tick 349 and
+  fires on #13. Test 1 is red on M (a clockwise step (0.036, −0.098)); test 6 is red on M (the fourth walker walks
+  16.69 for a net of 0.23 in the 200 ticks after the third fires: the distilled scene reproduces B-304).
+- **The build** (commit `c43cd9df`, reverted): `committed_side_waits` in `horizon.rs`, called under
+  `firing_line_wrap` after the search; the committed side tested by a one-sided variant,
+  `FreeArcList::holds_bearing_on_side` (the search's own margin-inset arc ends, sign and `HORIZON_MAX_TURN`;
+  the literal §26.4 condition, where prototype P used `closest_angle_with_margin` with `side_pref`); the constant
+  `HORIZON_SIDE_COMMITTED = HORIZON_SIDE_MAX / 2`; tests 1–5 in `horizon.rs` (test 4's wall: cells x ≤ 45 and,
+  north of y = 53, x ≤ 46, free arc about [228°, 293°)), test 6 in `crates/sim_core/tests/boxed_attack_mover_tests.rs`
+  (the showcase's tick-946 scene with the four mineral cells as blocked cells, archetypes chosen by capability), a
+  unit test of the one-sided search. All green with the rule; clippy clean. Patches kept in scratch
+  (`~/scratch/hz-a22b/patches/`).
+
+| Bar | M (`b5332950`) | B (M + `D-B304`) | Verdict |
+|---|---|---|---|
+| 1a showcase `rock2.py` after tick 900; walks > 10 for net < 2 in 946–1,335 | #6 946–1,030, #8 946–1,345; #8 32.74 / 0.43 | #6 946–978, #8 947–985 (one pocket entry each); #8 4.78 / 1.01, #6 4.46 / 1.29 | pass |
+| 1a who fires | #6 from 1,043; #8 never (order given up 1,335) | #6 from 998 at (47.71, 53.45); #8 waits (ticks 1,000–1,243), order given up 1,244 | — |
+| 1b run clause; walk-away clause | none; none | `detour.md` identical; none; none | pass |
+| 1c lane fight | t296–604, P0 4 left | positions byte-identical before tick 985 (first differing row #6, tick 985; first `side` change #8, tick 953): t296–604, P0 4 left | pass (S-H51 not reached) |
+| 2 `Horizon` matrix flags; verdicts (decisive / stall / set-up / clock) | 0; 1,279 / 150 / 10 / 25 | 0; 1,279 / 151 / 9 / 25 (battle 35 seed 22 set-up → stall; both-alive on both arms) | pass |
+| 2 misses; moved battles | 6 | 6, the same runs; 8 battles moved (26, 28, 29, 30, 31, 34, 35, 39a; 58 runs), every moved run with `D-B304` waits (769 in all); battle 31 winners on seeds 6, 10, 18 (13 / 11 blue / red, was 10 / 14; no expectation) | pass |
+| 2 clashes 1–4, 7 | 10 clock ends | pulse_bot clashes moved (5 seeds, 71–131 waits each), clock ends, no flag; razor_mantis identical | pass |
+| 3 battles 41, 39a, 31 | 41 all six alive; 39a no wipe, mean 8.04; 0 time-outs | 41 byte-identical (#4's stands identical); 39a mean 8.04, no wipe; 0 time-outs | pass |
+| **S-H63 behaviour** | — | **fired:** battle 39a seed 3,203,386,110 roach #6 waits 97 consecutive ticks (94–190) on its committed side shut by its firing allies; on M it walks round the rank's south end (flanking, ticks 104–144) and engages at tick 152; under B it stands idle at (49.66, 46.62) and first engages at tick 257. Seed 21: #6 waits 85 ticks (106–190), engages at 257 (M 162). Seeds 10, 13, 8: 75, 71, 66 consecutive ticks (engaging earlier than M on those) | **withheld** |
+| 7 goldens (built arm, then reverted) | — | `golden_replay` first differs at checkpoint 4 (ticks 151–200): at tick 163 `blue_armor` entity 18 waits under `D-B304` and neighbour 17 steps differently that tick; `golden_replay_orders` unchanged; re-recorded and green on the four builds; `cargo test -p sim_core -p sim_fixtures --release` green (every pin reproduces) | moot |
+| 4–6 harness, `--permute 7`, XD, `Solver`, C-0, bench | M's development harness measured | not measured: measurement stopped when S-H63 fired | — |
+
+**S-H63 fired; `D-B304` is withheld and reverted** (commit `0a9e4707`; the branch's crates equal `main`'s). §26.4's
+premise holds where it was traced (the showcase's #8 has no way forward, its other side is a dead-end pocket), but
+the rule does not tell that case from the commoner one in battle 39a, where the other side is the way round a firing
+rank to the target: a committed walker whose own edge leaves the half-plane waits there for up to 97 ticks instead of
+taking the flank walk round its line that Q0180 (b) calls normal. Nothing was tuned or iterated; no second variant was
+tried (S-H64: separating the two cases needs a route or reachability reading, outside this package). **B-304 stays
+open** with M's figures; B-293 stays restated as not reproduced (§26.1). S-H51 was not reached and nothing goes to
+the owner. For the orchestrator: whether a successor rule should wait only when the other side's edge leads into
+terrain that closes within a body (the pocket), or B-304 should wait for slot reservation (Q0180 (b)'s follow-up).
+
 ## 27. Amendment 23 (planning agent, 2026-12-06) — B-303: a Player's Order That Replaces an Attack Takes Its `current_target` With It; Rule `D-B303`, the Sibling of `D-B295`; the `stutter` Family Moves (`WP63`–`WP64`)
 
 - **Author:** a planning agent for the orchestrator (charter §6, full plan level: a state fix that moves every
