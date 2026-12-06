@@ -9,6 +9,10 @@
 //! lay behind it (B-113). Here a move may not reduce the body's clearance (its distance to the
 //! nearest wall, capped at its terrain radius). A move that would is projected out along the
 //! contact normal, so the body slides along the wall or round its corner instead of stopping.
+//! It also owns [`straight_wall_face`], the terrain half of rule `D-H9`'s scope (plan
+//! `2026-11-28-unified-crowd-horizon` §29.5, B-300): the straight face a walking body walks along
+//! with room on its open side, which the `Horizon` contact pass reads so that a co-walker's share
+//! the face cannot take goes to the partner instead.
 //!
 //! # How it fits
 //! Walking positions are written in two places, and both call [`settle_on_terrain`] on a
@@ -31,9 +35,11 @@ use super::math::{
     checked_dot, checked_normalize, checked_vec_add, checked_vec_scale, checked_vec_sub,
     squared_distance, MovementMathError,
 };
-use super::tuning::{WALL_CONTACT_PASSES, WALL_CONTACT_TOLERANCE, WALL_PROBE_SLACK};
+use super::tuning::{
+    SOLVER_STEP_RADIUS_CAP, WALL_CONTACT_PASSES, WALL_CONTACT_TOLERANCE, WALL_PROBE_SLACK,
+};
 use super::{MotionPolicy, MovementLayer};
-use sim_map::{PathRequestWithVision, Pathfinder, SimMap, WallContact};
+use sim_map::{PathRequestWithVision, Pathfinder, SimMap, WallContact, CORNER_SAFETY_MARGIN};
 use sim_types::{SimScalar, SimVec2};
 
 /// The physical request of a body of `radius` at `point`: true terrain and every structure, no
@@ -237,6 +243,73 @@ pub(crate) fn slide_along_wall(
     }
     let to = checked_vec_add(from, slid)?;
     Ok(probe_permits(map, pathfinder, policy, from, to).then_some(slid))
+}
+
+/// Rule `D-H9`'s wall scope (plan `2026-11-28-unified-crowd-horizon` §29.5 items 2 to 4, B-300):
+/// the open-side unit normal of the straight wall face a walking ground body at `position`
+/// (world units) walks along towards `next_waypoint`, or `None` when the body is out of scope.
+///
+/// In scope when all hold:
+/// - **A face within the band.** The nearest wall within the body's terrain radius plus
+///   `radius × SOLVER_STEP_RADIUS_CAP` (its disc and one contact iteration's largest step) is a
+///   face: the offset from the wall point to the centre lies along the edge's open-side normal
+///   `n`, `|cross(p − c, n)| ≤ WALL_CONTACT_TOLERANCE` and `(p − c)·n ≥ 0`. An edge's end (a
+///   vertex) is not a face: the slide round a vertex is the corner's.
+/// - **The leg runs along it.** `(next_waypoint − p)·n ≥ 0`: the leg does not close on the face.
+/// - **Room on the open side.** [`probe_permits`] admits the disc's step from `p` to
+///   `p + n × (2·radius + 2·CORNER_SAFETY_MARGIN)`: another body of its size, with the route
+///   margin on each side, fits between it and whatever lies across, so a one-file choke, a
+///   two-diameter corridor and a narrow gap are out of scope.
+///
+/// Which bodies are walking (item 1) is the caller's question; this is the terrain's.
+///
+/// # Errors
+/// An unrepresentable vector operation.
+// PERFORMANCE RATIONALE:
+// Why: The contact pass asks this for every walking ground body each tick, and most of them walk
+//      in open ground, where a mesh query for the nearest wall finds nothing.
+// What: Read the clearance grid first (`Pathfinder::is_clear_within`, O(1)); only a body with a
+//      wall possibly within its band runs `wall_contact`, and only one that passes the face and
+//      leg tests runs the room sweep.
+// Trade-off: One byte read per walking body before the exact queries; bit-identical, because a
+//      clear grid read proves no blocking edge lies within the band (`wall_contact` would return
+//      `None`).
+pub(crate) fn straight_wall_face(
+    map: &SimMap,
+    pathfinder: &mut Pathfinder,
+    policy: MotionPolicy,
+    position: SimVec2,
+    next_waypoint: SimVec2,
+) -> Result<Option<SimVec2>, MovementMathError> {
+    let reach = policy
+        .terrain_radius()
+        .saturating_add(policy.radius * SOLVER_STEP_RADIUS_CAP);
+    if pathfinder.is_clear_within(map, position, reach) {
+        return Ok(None);
+    }
+    let Some(contact) = pathfinder.wall_contact(map, &contact_request(position, reach), position)
+    else {
+        return Ok(None);
+    };
+    let normal = contact.normal;
+    let away = checked_vec_sub(position, contact.point)?;
+    let lateral = away
+        .x
+        .saturating_mul(normal.y)
+        .saturating_sub(away.y.saturating_mul(normal.x));
+    if lateral.abs() > WALL_CONTACT_TOLERANCE || checked_dot(away, normal)? < SimScalar::ZERO {
+        return Ok(None);
+    }
+    if checked_dot(checked_vec_sub(next_waypoint, position)?, normal)? < SimScalar::ZERO {
+        return Ok(None);
+    }
+    let room = policy
+        .radius
+        .saturating_add(policy.radius)
+        .saturating_add(CORNER_SAFETY_MARGIN)
+        .saturating_add(CORNER_SAFETY_MARGIN);
+    let across = checked_vec_add(position, checked_vec_scale(normal, room)?)?;
+    Ok(probe_permits(map, pathfinder, policy, position, across).then_some(normal))
 }
 
 #[cfg(test)]
@@ -561,5 +634,62 @@ mod tests {
         let open = slide_along_wall(&map, &mut pathfinder, policy, at(15.0, 15.0), step)
             .expect("representable");
         assert_eq!(open, None);
+    }
+
+    /// The scope of [`straight_wall_face`] for a body of `radius` at `position` heading to `next`.
+    fn face(map: &GameMap, radius: SimScalar, position: SimVec2, next: SimVec2) -> Option<SimVec2> {
+        let policy = MotionPolicy {
+            layer: MovementLayer::Ground,
+            radius,
+            terrain: radius,
+            class: sim_types::CollisionClass::GROUND,
+        };
+        let mut pathfinder = Pathfinder::new(map);
+        straight_wall_face(map, &mut pathfinder, policy, position, next).expect("representable")
+    }
+
+    /// §29.8 test 5 (`D-H9`'s scope): a body beside a straight face whose leg runs along it is in
+    /// scope with the face's open-side normal; at a vertex, with its leg closing on the face, or
+    /// with no wall within its band, it is not.
+    #[test]
+    fn the_wall_scope_reads_a_face_the_leg_runs_along() {
+        let r = s(0.375);
+        let east = walled(20, |x, _| x >= 10);
+        let west = SimVec2::new(-SimScalar::ONE, SimScalar::ZERO);
+        assert_eq!(face(&east, r, at(9.5, 5.0), at(9.5, 15.0)), Some(west));
+        assert_eq!(face(&east, r, at(9.6, 5.0), at(8.0, 15.0)), Some(west));
+        assert_eq!(face(&east, r, at(9.5, 5.0), at(10.5, 15.0)), None, "leg closing");
+        assert_eq!(face(&east, r, at(8.0, 5.0), at(8.0, 15.0)), None, "no wall in the band");
+        let corner = walled(20, |x, y| x >= 10 && y >= 10);
+        assert_eq!(face(&corner, r, at(9.7, 9.7), at(5.0, 9.7)), None, "a vertex");
+        assert_eq!(
+            face(&corner, r, at(9.5, 10.5), at(9.5, 15.0)),
+            Some(west),
+            "the face beyond the corner"
+        );
+    }
+
+    /// §29.8 tests 4 and 5 (`D-H9`'s room): a two-diameter corridor and a passage narrower than
+    /// `4r + 2·CORNER_SAFETY_MARGIN` (less the probe's slack, `WALL_PROBE_SLACK`, with which every
+    /// probe sweeps a body touching a wall) leave no room on the open side; a wider one does.
+    #[test]
+    fn the_wall_scope_needs_room_for_a_second_body() {
+        let corridor = walled(20, |x, _| !(8..10).contains(&x));
+        let west = SimVec2::new(-SimScalar::ONE, SimScalar::ZERO);
+        let touching = |radius: SimScalar| SimVec2::new(s(10.0) - radius, s(5.0));
+        let along = |radius: SimScalar| SimVec2::new(s(10.0) - radius, s(15.0));
+        let half = s(0.5);
+        assert_eq!(face(&corridor, half, touching(half), along(half)), None, "two diameters");
+        let margins = CORNER_SAFETY_MARGIN.raw() * 2;
+        let two = 2_i64 << 32;
+        let slack = 2 * WALL_PROBE_SLACK.raw();
+        let tight = SimScalar::from_raw((two + slack - margins + 3) / 4);
+        assert_eq!(face(&corridor, tight, touching(tight), along(tight)), None, "no room");
+        let roomy = SimScalar::from_raw((two - margins) / 4 - (1 << 20));
+        assert_eq!(
+            face(&corridor, roomy, touching(roomy), along(roomy)),
+            Some(west),
+            "room for a second body and both margins"
+        );
     }
 }

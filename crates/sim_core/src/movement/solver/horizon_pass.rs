@@ -170,6 +170,11 @@ pub(crate) struct HorizonSolverScratch {
     pub prev_velocities: Vec<SimVec2>,
     /// Whether each body's order continued from last tick without a fresh player command.
     pub order_continuing: Vec<bool>,
+    /// Rule `D-H9` (plan §29.5, B-300): per body slot, the open-side unit normal of the straight
+    /// wall face the body walks along with room beside it, fixed where Phase 5 left it; `None`
+    /// out of scope. Filled by the collision phase each contact pass, parallel to
+    /// `ContactSolver::bodies`; a slot past its end reads as `None`.
+    pub wall_faces: Vec<Option<SimVec2>>,
     /// Whether the latest accumulation met a pair flagged [`FLAG_UNTOLERATED`] (`D-H7j`).
     pub(super) untolerated: bool,
     /// Committed Phase 5 step `committed - from` per body slot.
@@ -505,6 +510,45 @@ fn build_cached_pair_contrib(
         pair_excess,
         flags,
     }
+}
+
+/// Rule `D-H9`'s transfer (plan §29.5, B-300) on a co-walking friend pair's contribution: when
+/// a body with a wall face `n` (its open-side unit normal) has a share `c` with a component into
+/// the face (`c·n < 0`), that component `k = (c·n) n` is removed from its share and subtracted
+/// from the partner's (`c_a ← c_a − k`, `c_b ← c_b − k`), in raw Q32.32 units. The pair's relative
+/// correction `c_b − c_a` is unchanged, the wall-side body is not moved into its face, and the
+/// partner moves that much further to the open side. A face of each body is applied in turn, `a`
+/// first; the partner's flag is set for a share the transfer creates.
+fn transfer_wall_shares(
+    contrib: &mut CachedHorizonPair,
+    (face_a, face_b): (Option<SimVec2>, Option<SimVec2>),
+) {
+    let mut share_a = (contrib.dx_a, contrib.dy_a);
+    let mut share_b = (contrib.dx_b, contrib.dy_b);
+    if face_a.is_some_and(|face| hand_off_into_face(face, &mut share_a, &mut share_b)) {
+        contrib.flags |= FLAG_ACTIVE | FLAG_HAS_B;
+    }
+    if face_b.is_some_and(|face| hand_off_into_face(face, &mut share_b, &mut share_a)) {
+        contrib.flags |= FLAG_ACTIVE | FLAG_HAS_A;
+    }
+    (contrib.dx_a, contrib.dy_a) = share_a;
+    (contrib.dx_b, contrib.dy_b) = share_b;
+}
+
+/// Moves the component of `own` (a raw `(dx, dy)` share) into the face with open-side unit
+/// normal `face` from `own` to `partner`: both lose `k = (own·n) n`, rounded towards zero in raw
+/// units. Returns whether there was such a component.
+fn hand_off_into_face(face: SimVec2, own: &mut (i128, i128), partner: &mut (i128, i128)) -> bool {
+    const ONE: i128 = 1_i128 << 32;
+    let (nx, ny) = (i128::from(face.x.raw()), i128::from(face.y.raw()));
+    let into = (own.0 * nx + own.1 * ny) / ONE;
+    if into >= 0 {
+        return false;
+    }
+    let (kx, ky) = (into * nx / ONE, into * ny / ONE);
+    *own = (own.0 - kx, own.1 - ky);
+    *partner = (partner.0 - kx, partner.1 - ky);
+    true
 }
 
 impl ContactSolver {
@@ -999,6 +1043,9 @@ impl ContactSolver {
             0
         };
         let mut contrib = build_cached_pair_contrib(n, overlap, friends, pair_excess, action);
+        if friends {
+            self.yield_wall_shares(&mut contrib, (ia, &a), (ib, &b))?;
+        }
         if friends
             && !(a.party.holding && b.party.holding)
             && (a.party.moving || b.party.moving)
@@ -1038,6 +1085,36 @@ impl ContactSolver {
             self.horizon.accum[ia].dy += i128::from(lat.y.raw());
         }
         Ok(res)
+    }
+
+    /// Rule `D-H9` (plan §29.5, B-300): for a friend pair of two walking bodies that co-move (the
+    /// dot of their committed Phase 5 steps is positive), hands each share a body's wall face
+    /// refuses to its partner ([`transfer_wall_shares`]). Every other pair (head-on, a holder,
+    /// an engaged or standing body) is left as built; enemy pairs never reach here.
+    ///
+    /// # Errors
+    /// An unrepresentable dot product of the committed steps.
+    fn yield_wall_shares(
+        &self,
+        contrib: &mut CachedHorizonPair,
+        (ia, a): (usize, &SolverBody),
+        (ib, b): (usize, &SolverBody),
+    ) -> Result<(), MovementMathError> {
+        let faces = (
+            self.horizon.wall_faces.get(ia).copied().flatten(),
+            self.horizon.wall_faces.get(ib).copied().flatten(),
+        );
+        if faces == (None, None) || !a.party.walking() || !b.party.walking() {
+            return Ok(());
+        }
+        let steps = (
+            self.horizon.committed_steps[ia],
+            self.horizon.committed_steps[ib],
+        );
+        if checked_dot(steps.0, steps.1)? > SimScalar::ZERO {
+            transfer_wall_shares(contrib, faces);
+        }
+        Ok(())
     }
 
     /// Records a pair that does not touch beyond its dead band as contributing nothing, keyed
@@ -1618,5 +1695,228 @@ mod tests {
         };
         let smaller = flag_readers::outcomes(&walls, small, |solver| solver.terrain_pinched());
         assert_eq!(smaller, [false; 4], "a crowd of 63 is never pinched");
+    }
+
+    /// Rule `D-H9` scenes (plan §29.8): a wall-side body `a` (radius 1/2) touching a wall at
+    /// `y = 12` (open side `-y`) and a partner `b` (radius 3/8) overlapping it from the open side
+    /// and slightly ahead; both step `+x` unless `partner_step` says otherwise. The terrain admits
+    /// every target, so a share into the wall shows as a displacement into it. Returns each
+    /// body's end position, in slot order `a`, `b`.
+    fn wall_pair(
+        (party_a, party_b): (ContactParty, ContactParty),
+        partner_step: SimVec2,
+        faces: Vec<Option<SimVec2>>,
+    ) -> Vec<SimVec2> {
+        let a_pos = pt(264, 10, 23, 2);
+        let b_pos = pt(270, 10, 1095, 100);
+        let mut a = make_body((1, 0, 10), (false, false, false), (a_pos, a_pos), s(1, 2));
+        let mut b = make_body((2, 0, 10), (false, false, false), (b_pos, b_pos), s(3, 8));
+        let step = pt(1, 10, 0, 1);
+        a.start = SimVec2::new(a_pos.x - step.x, a_pos.y);
+        b.start = SimVec2::new(b_pos.x - partner_step.x, b_pos.y - partner_step.y);
+        a.party = party_a;
+        b.party = party_b;
+        let mut solver = ContactSolver {
+            bodies: vec![a, b],
+            ..ContactSolver::default()
+        };
+        solver.walks = solver
+            .bodies
+            .iter()
+            .map(|body| Walk {
+                committed: body.position,
+                from: body.start,
+            })
+            .collect();
+        solver.horizon.top_speeds = vec![s(1, 8); 2];
+        solver.horizon.wall_faces = faces;
+        let mut faults = Vec::new();
+        solver.solve_horizon(
+            (test_settings(), (48, 48)),
+            |_, _| true,
+            |_, target| Ok(Some(target)),
+            &mut |f| faults.push(f),
+        );
+        assert!(faults.is_empty(), "unexpected faults: {faults:?}");
+        solver.bodies.iter().map(|body| body.position).collect()
+    }
+
+    /// A walking party of owner `owner` (moving, not engaged, holding, fixed or idle).
+    fn walking_party(owner: u8) -> ContactParty {
+        ContactParty {
+            owner: PlayerId(owner),
+            push_priority: 10,
+            fixed: false,
+            holding: false,
+            engaged: false,
+            idle: false,
+            moving: true,
+            nudge: None,
+        }
+    }
+
+    /// The wall's open-side normal in [`wall_pair`].
+    fn wall_normal() -> SimVec2 {
+        SimVec2::new(SimScalar::ZERO, -SimScalar::ONE)
+    }
+
+    /// §29.8 test 1: with the wall-side body's face set, its pass displacement has no component
+    /// into the face, the partner moves to the open side by the base's component, and their
+    /// separation is the base's to a raw unit.
+    #[test]
+    fn a_co_walker_takes_the_share_a_straight_face_refuses() -> Result<(), MovementMathError> {
+        let parties = (walking_party(0), walking_party(0));
+        let step = pt(1, 10, 0, 1);
+        let base = wall_pair(parties, step, Vec::new());
+        let rule = wall_pair(parties, step, vec![Some(wall_normal()), None]);
+        let (a0, b0) = (pt(264, 10, 23, 2), pt(270, 10, 1095, 100));
+        let into = |end: SimVec2, from: SimVec2| -> Result<SimScalar, MovementMathError> {
+            checked_dot(checked_vec_sub(end, from)?, wall_normal())
+        };
+        assert!(
+            into(base[0], a0)? < -crate::movement::tuning::WALL_CONTACT_TOLERANCE,
+            "the base presses the wall-side body into the face: {base:?}"
+        );
+        assert!(into(rule[0], a0)? >= -crate::movement::tuning::WALL_CONTACT_TOLERANCE, "{rule:?}");
+        let moved_a = checked_vec_sub(base[0], rule[0])?;
+        let moved_b = checked_vec_sub(base[1], rule[1])?;
+        assert!(
+            l1_raw(checked_vec_sub(moved_a, moved_b)?) <= 2,
+            "both bodies shift alike: {moved_a:?} {moved_b:?}"
+        );
+        assert!(into(rule[1], b0)? > into(base[1], b0)?, "the partner moves to the open side");
+        let gap = |p: &[SimVec2]| distance(p[0], p[1]);
+        assert!((gap(&rule)? - gap(&base)?).abs() <= SimScalar::from_raw(1));
+        Ok(())
+    }
+
+    /// §29.8 tests 2 and 3: an oncoming or standing partner, an enemy, an engaged or holding
+    /// wall-side body, and a body with no face (a vertex, a closing leg, no room: the scope's
+    /// `None`) leave the pass bit-identical to the base.
+    #[test]
+    fn the_transfer_leaves_every_pair_out_of_scope_as_it_was() {
+        let step = pt(1, 10, 0, 1);
+        let back = pt(-1, 10, 0, 1);
+        let faces = || vec![Some(wall_normal()), None];
+        let walker = walking_party(0);
+        let engaged = ContactParty {
+            engaged: true,
+            ..walker
+        };
+        let holding = ContactParty {
+            holding: true,
+            ..walker
+        };
+        let standing = ContactParty {
+            moving: false,
+            ..walker
+        };
+        let scenes = [
+            ((walker, walker), back),
+            ((walker, walking_party(1)), step),
+            ((engaged, walker), step),
+            ((holding, walker), step),
+            ((walker, standing), SimVec2::ZERO),
+        ];
+        for (parties, partner_step) in scenes {
+            assert_eq!(
+                wall_pair(parties, partner_step, faces()),
+                wall_pair(parties, partner_step, Vec::new()),
+                "{parties:?}"
+            );
+        }
+        let walkers = (walker, walker);
+        assert_eq!(
+            wall_pair(walkers, step, vec![None, None]),
+            wall_pair(walkers, step, Vec::new())
+        );
+    }
+
+    /// §29.8 test 5: the transfer's arithmetic is integer and exact: the face component of the
+    /// wall-side share moves to the partner, the pair's relative correction is unchanged, a share
+    /// along or away from the face is untouched, and a created share sets its flag.
+    #[test]
+    fn the_wall_transfer_moves_exactly_the_face_component() {
+        let up = SimVec2::new(SimScalar::ZERO, SimScalar::ONE);
+        let pair = |dx_a, dy_a, dx_b, dy_b, flags| CachedHorizonPair {
+            dx_a,
+            dy_a,
+            dx_b,
+            dy_b,
+            pair_excess: 0,
+            flags,
+        };
+        let mut c = pair(7, -1_000, 3, 900, FLAG_ACTIVE | FLAG_HAS_A);
+        let before = (c.dx_b - c.dx_a, c.dy_b - c.dy_a);
+        transfer_wall_shares(&mut c, (Some(up), None));
+        assert_eq!((c.dx_a, c.dy_a, c.dx_b, c.dy_b), (7, 0, 3, 1_900));
+        assert_eq!((c.dx_b - c.dx_a, c.dy_b - c.dy_a), before);
+        assert_eq!(c.flags, FLAG_ACTIVE | FLAG_HAS_A | FLAG_HAS_B);
+        let mut away = pair(5, 40, -5, -40, FLAG_ACTIVE | FLAG_HAS_A | FLAG_HAS_B);
+        let kept = away;
+        transfer_wall_shares(&mut away, (Some(up), None));
+        assert_eq!(
+            (away.dx_a, away.dy_a, away.dx_b, away.dy_b, away.flags),
+            (kept.dx_a, kept.dy_a, kept.dx_b, kept.dy_b, kept.flags)
+        );
+        let mut both = pair(0, -60, 0, -80, FLAG_ACTIVE | FLAG_HAS_A | FLAG_HAS_B);
+        transfer_wall_shares(&mut both, (Some(up), Some(up)));
+        // a hands -60 to b (b: -20); then b hands its -20 back to a.
+        assert_eq!((both.dy_a, both.dy_b), (20, 0), "each face in turn, a first");
+        let diagonal = SimVec2::new(SimScalar::from_raw(-3_037_000_500), SimScalar::from_raw(3_037_000_500));
+        let mut d = pair(1 << 20, -(1 << 20), 0, 0, FLAG_ACTIVE | FLAG_HAS_A);
+        transfer_wall_shares(&mut d, (Some(diagonal), None));
+        let n = (i128::from(diagonal.x.raw()), i128::from(diagonal.y.raw()));
+        let into = ((1_i128 << 20) * n.0 - (1_i128 << 20) * n.1) / (1_i128 << 32);
+        let k = (into * n.0 / (1_i128 << 32), into * n.1 / (1_i128 << 32));
+        assert_eq!((d.dx_a, d.dy_a), ((1 << 20) - k.0, -(1 << 20) - k.1));
+        assert_eq!((d.dx_b, d.dy_b), (-k.0, -k.1));
+        assert_eq!(d.flags, FLAG_ACTIVE | FLAG_HAS_A | FLAG_HAS_B);
+    }
+
+    /// §29.8 test 6: the pass with wall faces stays bit-identical across body permutations.
+    #[test]
+    fn solve_horizon_with_wall_faces_is_bit_identical_across_body_permutations() {
+        let wall_y = s(12, 1);
+        let bodies = [
+            (make_body((1, 0, 10), (false, false, false), (pt(254, 10, 23, 2), pt(264, 10, 23, 2)), s(1, 2)), Some(wall_normal())),
+            (make_body((2, 0, 10), (false, false, false), (pt(260, 10, 1095, 100), pt(270, 10, 1095, 100)), s(3, 8)), None),
+            (make_body((3, 0, 10), (false, false, false), (pt(244, 10, 23, 2), pt(254, 10, 23, 2)), s(1, 2)), Some(wall_normal())),
+            (make_body((4, 0, 10), (false, false, false), (pt(250, 10, 108, 10), pt(260, 10, 108, 10)), s(3, 8)), None),
+        ];
+        let solve_order = |order: &[usize]| -> Vec<(EntityId, SimVec2)> {
+            let mut solver = ContactSolver {
+                bodies: order.iter().map(|&i| bodies[i].0).collect(),
+                ..Default::default()
+            };
+            solver.walks = solver
+                .bodies
+                .iter()
+                .map(|body| Walk {
+                    committed: body.position,
+                    from: body.start,
+                })
+                .collect();
+            solver.horizon.top_speeds = vec![s(1, 8); order.len()];
+            solver.horizon.wall_faces = order.iter().map(|&i| bodies[i].1).collect();
+            let mut faults = Vec::new();
+            solver.solve_horizon(
+                (test_settings(), (48, 48)),
+                |_, _| true,
+                |body, target| {
+                    let top = wall_y - body.policy.radius;
+                    Ok(Some(SimVec2::new(target.x, target.y.min(top))))
+                },
+                &mut |f| faults.push(f),
+            );
+            assert!(faults.is_empty(), "unexpected faults: {faults:?}");
+            let mut out: Vec<_> = solver.bodies.iter().map(|b| (b.id, b.position)).collect();
+            out.sort_by_key(|&(id, _)| id);
+            out
+        };
+        let reference = solve_order(&[0, 1, 2, 3]);
+        for order in [[3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]] {
+            assert_eq!(solve_order(&order), reference, "order {order:?}");
+        }
     }
 }
