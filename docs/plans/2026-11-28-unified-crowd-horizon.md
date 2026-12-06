@@ -6032,6 +6032,78 @@ matrix, `Solver` and the lane fight's winner, but does not lift the corner clear
 (site A), because there the gap is closed by friends' presses along the wall and by the own step's chord, which a
 route rule does not reach. What this leaves for the owner is in Q0181's update.
 
+### 24.14 As run: `WP57` under Q0184 (b): `D-H8` built, measured and withheld under S-H55 (implementation agent, 2026-12-06)
+
+The owner answered Q0184 (b): ship `D-H8` as measured, accepting the three bars the probe missed ((vii)a per unit,
+(vii)b, (viii) per seed); every other bar of §24.10 and stop rules S-H55, S-H56 and S-H51 still apply. Branch
+`hz-dh8-build` from `main` `9e9fe2be` (the crates of `9b5e8a3d` plus Amendment 21's `D-B295`, B-282's larva wander
+and B-298's larva orders; `sim_map` unchanged). Evidence §10.34. Development seeds and XD only (the showcase's own
+seed, the 24 matrix seeds on F31, clashes 1–4 and 7, harness development 1–1,000 with `--permute 7`, XD
+7,000,001–7,010,000 on the built arm); no held-out set was played, traced, replayed or read. Nothing was tuned.
+
+- **M re-measured on the new base (before building).** The showcase's contact traces (`attr_exact.txt`; `attr.txt`
+  but for one row's target column), `b40.tr` per seed, the 14 harness files, the `--permute 7` files, the clashes,
+  battle 41's stands and the lane fight's log are byte-identical to the probe's M; the matrix differs only in battle
+  21 (D-B295's own restatement) and the showcase only after tick 340 (D-B295's cleared targets). One bar's base moved:
+  (vii)b at site A′, where walking units the stale target used to exclude now count (n 576 → 808; median 0.258 →
+  0.193, share below 0.05 0.224 → 0.272, p10 0.015 → 0.021). The probe's premise holds.
+- **The build** (`b9c73195`, `7e2a34a9`; reverted in `16203381`): the probe's patch with its behaviour unchanged (the
+  built arm's showcase trace and its `gap`, `lanes` and `corner` files are byte-identical to the raw patch's on the
+  same base, and every showcase, battle-40 and harness figure below equals §24.13's MD), plus two things the probe did not need: `SimWorld`
+  sets the pathfinder's corner rule from the catalog at construction **and at the start of every tick** (tests and
+  tools replace `catalog` on a live world; a `Solver` or `Legacy` catalog so set routes `Uniform` from the next tick),
+  and `D-H8`'s scratch is boxed (the search is held inline by every world; clippy's stack-array bound). Tests 1–13
+  of §24.9 are in, with three readings made exact:
+  - **Test 11 restated.** As registered (no walking body nearer the cliff than `CORNER_SAFETY_MARGIN` within two cells
+    of the corner) it cannot pass under `D-H8`: every body of the column, even spaced two cells apart, advances past
+    the arc's first waypoint and steps along the chord to the next, so it cuts the widened arc to 0.0003–0.05 of the
+    cliff for 2–4 ticks, as on M (the own-step corner chord of §23.7 item 2, out of scope by §24.12). The test asserts
+    what the rule gives: every waypoint a walking member's route holds within two cells of the corner lies at least
+    `t + t/2` from it (red on M: 0.3625 < 0.4688), and no body touches the cliff.
+  - **Test 8's N3** compares each vertex with the `Uniform` route's own distance where a wedged start already puts that
+    route inside the floor (the D-3 legs), as "never below today's" says; its **length bound** is the tangent-and-arc
+    routes', so the `Uniform` polyline's chord shortfall at each widened vertex is added (a case grew 0.19277 against
+    0.19247 from chords alone).
+  - **Test 6**: V4 by a scene (a pillar 5.4 from an open corner that the widened leg would graze; given back, the
+    route is today's, and widened without the pillar); V1, V2 and V5 by forced margins on a chicane (V2 only fires
+    for unequal margins inside a run, which the rule never assigns, so it is a safety net).
+  - **Restated:** `terrain_radius_tests` T-3 (the quadrant corner faces open ground: `T + T/2`). `route_following_tests`
+    (`:1253`) passes unchanged (its corner keeps the uniform margin there).
+
+| Bar (MD against M on `9e9fe2be`) | M | MD (`b9c73195`) | Verdict |
+|---|---|---|---|
+| (vii)a showcase exact touches, total; per unit | 94 (12 units) | 61 (7 units); above M on #7 3 → 5, #10 0 → 1, #12 2 → 13, #13 33 → 35 | total lower; per unit **missed, accepted by the owner (Q0184 (b))** |
+| — eps 0.01 (reported): total; pressed by a friend; site A / A′ / B / elsewhere | 186; 118; 80 / 44 / 43 / 19 | 98; 67; 66 / 3 / 10 / 19 | — |
+| (vii)b site A: median `g`; share `g < 0.05`; p10 | 0.671; 0.179; 0.0024 | 0.725 (+0.054); 0.150; 0.0020 | **missed, accepted by the owner (Q0184 (b))** |
+| (vii)b site A′ | 0.193; 0.272; 0.021 | 0.231 (+0.038); 0.046; 0.074 | median **missed, accepted by the owner (Q0184 (b))**; share and p10 pass |
+| (vii)b site B | 0.234; 0.338; 0.009 | 0.438 (+0.204); 0.223; 0.037 | share **missed, accepted by the owner (Q0184 (b))**; median and p10 pass |
+| (vii)c stills at M's frames | — | `f419`, `f434`, `f554` of the MD take on radv, beside the same frames of an M take (the same binary with the margin at 0): `~/scratch/hz-dh8b/showcase/sheet_dh8_M0_vs_MD.png` | reported |
+| (viii) battle 40 exact touches; eps 0.01 (friend) | 403; 566 (490) | 311; 449 (366) | pass |
+| (viii) contacts within 2 cells of (44, 47), per seed | — | above M on s2 12 → 28, s4 13 → 16, s15 15 → 21, s19 14 → 24, s22 18 → 23, s33 13 → 14, s3203386110 12 → 29 | **missed, accepted by the owner (Q0184 (b))** |
+| (i) matrix flags; verdicts (decisive / stall / set-up / clock) | 0; 1,279 / 150 / 10 / 25 | 0; 1,279 / 150 / 10 / 25 | pass |
+| — moved battles; misses | —; 6 | battle 40 only (every seed's end tick); 4 (tanks now win s7 and s13) | pass |
+| — battle 41 (#4 stands s4/7/16/20); 39a; 31; clashes 1–4, 7 | all alive; no wipe; 0 time-outs | byte-identical | pass |
+| (ii)/(ix) harness dev 1–1,000 (`rows.py`) | — | no family worse; `gap` 638, `corner` 873, `lanes` 589 scenes moved (deadlocks 6, 0, 4 equal; M1 2,145 → 2,069, 965 → 918, 8,218 → 8,037; `path`, `mean_done_tick` lower); the 11 predicted families and the mirror byte-identical (S-H56 not fired) | pass |
+| (ii) `--permute 7`, H-3 | 0 of 14,000 | 0 of 14,000 (the 14 files equal §24.13's MD) | pass |
+| (ii) XD 7,000,001–7,010,000 (reference `hz-a18b/o/KSR/xd`; M's own `corner` run equal to it) | `corner` `fo_move_max` 0.1319 (scene 7,005,783) | **`corner` `fo_move_max` 0.1570**, one scene: 7,006,755 (w 3, r 0.75, 18 movers) 0.0268 → 0.1570 at tick 93, two members converging on routes that round the same lobe corner at the widened offset (every other scene ≤ 0.1112); `gap` and `lanes` not worse (`fo_move_max` 0.2110 = 0.2110, 0.1123 → 0.1066; deadlocks 55 → 53, 51 = 51), `arc`, `cross`, `corridor`, `hold-line` byte-identical, the rest not measured after S-H55 fired | **fail (S-H55)** |
+| (iii)/(xii) C-0 lowest row; bench lowest scenario | `showcase_canyon` 400, P 54.4; creep 41 | `showcase_canyon` 400, P 55.4 (every row ≥ 54); creep 44 (every scenario ≥ 25) | pass; `DESIGN.md` §5 unchanged (no row moves 6 %) |
+| (iv) goldens | — | re-recorded on the build (reverted with it); `golden_replay` first differs at checkpoint 1 (tick 6: `blue_infantry` rounds (30, 30) at 0.5625, M 0.425), `golden_replay_orders` at checkpoint 3 (tick 21: `blue_column` rounds (34, 30) likewise); with the margin at 0 both lists stay `D-B295`'s; native and `wasm32-wasip1`, debug and release | pass |
+| (v) CS = S | — | `Solver` matrix CSV and both clash files byte-identical (headers' catalog path aside) | pass |
+| (vi) clippy, C3, C8, C10–C14 | — | clippy clean (`sim_map`, `sim_core`, all targets); `cargo gate quick` green (fmt, clippy on `sim_core` and `sim_map`, 185 targets including `workspace_checks/charter`) | pass; the package gate is the verifier's |
+| (x) lane fight (S-H51) | t296–604, P0 wins | t296–616, P0 wins (as §24.13) | no flip |
+| (xi) tick-0 routes; lane fight's first tick; mean first shot (matrix; battle 40) | 1,653.54; t296; 24.25; 76.29 | 1,663.77 (+0.62 %); t296; 24.25; 76.29 (unchanged) | pass |
+
+**Withheld (S-H55).** Every bar holds or is one the owner accepted, except common bar (ii): on XD the `corner` family's
+worst moving-friend overlap rises above M's (§19.9 item 2 asks `fo_move_max` "not worse than M", a family maximum, as
+§14's `deep-queue` scene 655 was judged). The rise is `D-H8`'s: the scene played in one binary with the catalog's
+margin at 500 and at 0 gives 0.1570 and 0.0268. That bar is not among the three the owner accepted, so the build is
+reverted (`16203381`; patches `~/scratch/hz-dh8b/patches/0001-*.patch`, `0002-*.patch`), the goldens and battle 40's
+matrix note revert with it, and B-300 stays open in `DESIGN.md` §4 as before, with this result recorded. After S-H55
+fired, XD was completed for `lanes` (the one remaining family the rule moves at the development seeds) and stopped for
+the others, which are byte-identical at the development seeds. Q0181 stays in `open/` until the orchestrator rules: the
+owner's Q0184 (b) asked to ship `D-H8`, and whether this fourth missed bar is accepted too is the owner's call.
+Amendment 25's trials (§29) assume `D-H8` on `main`; they wait on that ruling.
+
 ## 25. Amendment 21 (planning agent, 2026-12-06) — B-295: an Ended Attack Order Takes Its `current_target` With It; Battle 21 Restated; B-303 Registered (`WP59`–`WP60`)
 
 - **Author:** a planning agent for the orchestrator. An implementation agent built B-295's fix as a short note
