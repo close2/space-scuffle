@@ -42,3 +42,9 @@ build on it.
 
 (a) Ship `D-H8`, accepting the fourth bar too — agreed. Re-record goldens, run the package gate, and land `D-H8` (one brief 0.157 overlap out of 10,000 extended corner scenes with no stall/deadlock and 9,999 scenes <= 0.111 is acceptable for halving showcase wall contacts and improving battles), then proceed with Amendment 25's two follow-up trials.
 
+
+- Closed 2026-12-06: `D-H8` landed on branch `hz-dh8-land` (from `hz-a24-build` `60c83485`): the patches as
+  `c24e30ff` and `305b48ab`, goldens re-recorded in `4bd15cf8`, all four missed bars recorded as accepted by the owner
+  in plan `2026-11-28-unified-crowd-horizon` §24.15. Re-confirmed on the new base without tuning: showcase exact
+  touches 94 → 61, battle 40's 403 → 311, no flag, stall or deadlock rise, the lane fight still P0's. B-300 stays open
+  for Amendment 25's two trials.
