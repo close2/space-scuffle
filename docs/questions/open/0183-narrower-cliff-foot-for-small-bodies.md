@@ -44,6 +44,8 @@ where the simulation holds them. Look at the stills before deciding.
 
 ## Answer
 
+(a) Narrower foot everywhere from the whole catalog — agreed (yes, narrowing the foot from 0.22 to 0.0879 steepens the cliff foot slope from ~52° to ~72–73°). Keep the built `b299-cliffs` look consistently across all matches so larva and eggs (`r = 0.125`) always stand on drawn ground.
+
 
 ## Update (orchestrator, 2026-12-06)
 
