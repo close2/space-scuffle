@@ -39,3 +39,5 @@ Options:
 (`~/scratch/hz-a20b/scripts/mkD.patch`). The rest needs different rules, which should be tried one at a time.
 
 ## Answer
+
+(b) Ship `D-H8` and plan a third rule for what remains — agreed. Accept the three missed bars on `D-H8` to land the ~2x reduction in showcase wall contacts (`186 -> 98` ticks, enemy ramp `44 -> 3`) with no structural regressions, and follow up with separate pre-registered trials for straight-wall pushing and bend corner-cutting.
