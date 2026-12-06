@@ -803,6 +803,59 @@ fn a_larva_dies_off_creep_and_outlives_its_spawner() -> TestResult {
     Ok(())
 }
 
+/// B-282 (5.0.14 `Mover Creep`): a larva's own wander never leaves creep. Two Hatchery
+/// analogues' grown creep leaves a strip two cells wide between them; a larva carried onto the
+/// far patch, within its reach of creep but beyond its leash, draws points pulled back towards its
+/// anchor, across the strip. It never takes such a walk: it stays alive and within its reach of
+/// creep on every tick, and the larva that stayed home still wanders.
+#[test]
+fn a_larva_never_wanders_across_ground_without_creep() -> TestResult {
+    let mut field = Field::new(14)?;
+    let hatchery = field.hatchery;
+    // Anchor cells (30, 40) and (59, 40); grown masks 13 cells wide each side on the anchor row.
+    field.structure("Hatchery", (57, 38))?;
+    let creep = |field: &Field, x: u32| field.world.creep().field().has_creep(x, 40);
+    assert!(
+        creep(&field, 43) && creep(&field, 46),
+        "both patches reach the strip"
+    );
+    assert!(
+        !creep(&field, 44) && !creep(&field, 45),
+        "the strip has no creep"
+    );
+    field.fill(hatchery, 2)?;
+    let larva = field.larva(hatchery);
+    let kind = field.world.catalog.get(field.id("Larva")?)?;
+    let body = kind.capabilities.larva_body.ok_or("a larva body")?;
+    let reach = kind.collision_radius + body.creep_radius_bonus;
+    // Carried onto the far patch, 0.4 from its creep: alive where it stands.
+    let carried = SimVec2::new(SimScalar::from_num(45.6), SimScalar::from_num(40.5));
+    let entity = field.world.entities.get_mut(&larva[0]).ok_or("a larva")?;
+    entity.position = carried;
+    entity.pos_at_tick_start = carried;
+    let mut walked = 0;
+    for _ in 0..600 {
+        field.step(Vec::new())?;
+        let stats = field.world.larva_phase_stats();
+        walked += stats.walked;
+        assert_eq!(stats.died_off_creep, 0, "no larva died off creep");
+        for &id in &larva {
+            let at = field
+                .world
+                .entities
+                .get(&id)
+                .ok_or("the larva lives")?
+                .position;
+            assert!(
+                field.world.creep().field().has_creep_near(at, reach),
+                "{id:?} within its reach of creep at {at}"
+            );
+        }
+    }
+    assert!(walked > 5, "the larva at home still wanders: {walked}");
+    Ok(())
+}
+
 /// V6: a Hatchery analogue keeps spawning larva while it morphs into a Lair analogue, and the
 /// Lair analogue keeps them.
 #[test]
