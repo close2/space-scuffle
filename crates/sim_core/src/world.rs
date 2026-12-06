@@ -11,6 +11,9 @@
 //! 2. Entity iteration order is strictly sorted by `EntityId` to guarantee identical checksums.
 //! 3. Simulation ticks run at an invariant rate of 25 Hz (40 ms per tick).
 //! 4. Zero engine / GPU dependencies; compiles cleanly in headless CI.
+//! 5. The pathfinder's corner rule is the catalog's (`ContactRules::corner_rule`, rule `D-H8`)
+//!    from construction and from the start of every tick: `Solver` and `Legacy` worlds always
+//!    route with the uniform corner margin.
 //!
 //! ## Module layout
 //! This file owns the [`SimWorld`] state, its construction, spawning and the tick sequence.
@@ -219,7 +222,10 @@ impl SimWorld {
         let width = map.width();
         let height = map.height();
         let resource_lines = crate::economy::ResourceLines::new(map.resources().len());
-        let pathfinder = Pathfinder::new(&map);
+        let mut pathfinder = Pathfinder::new(&map);
+        // Rule D-H8 (plan `2026-11-28-unified-crowd-horizon` §24.5): the catalog's corner rule,
+        // here and again at the start of every tick ([`Self::sync_corner_rule`]).
+        pathfinder.set_corner_rule(catalog.movement_rules().contact().corner_rule());
         let spatial_hash = SpatialHashGrid::new(width as usize, height as usize, SPATIAL_CELL_SIZE);
 
         let vision_maps = PerPlayer::from_fn(|_| {
@@ -449,6 +455,7 @@ impl SimWorld {
         self.movement.outcomes.clear();
         self.movement.route_outcomes.clear();
         self.current_tick = self.current_tick.wrapping_add(1);
+        self.sync_corner_rule();
 
         if let Err(source) = self.validate_transport_links() {
             self.report_transport_invariant(source);
@@ -494,6 +501,16 @@ impl SimWorld {
         self.update_remembered_creep();
         self.last_checksum = self.compute_checksum();
         self.write_render_snapshot(output);
+    }
+
+    /// Gives the pathfinder the corner rule of the catalog's movement rules (rule `D-H8`, plan
+    /// `2026-11-28-unified-crowd-horizon` §24.5): `CornerRule::Open` under the Horizon pipeline
+    /// with a non-zero `open_corner_margin_permille`, `CornerRule::Uniform` otherwise. Called at
+    /// construction and at the start of every tick, so rules replaced through the public
+    /// `catalog` field between ticks route under their own rule from the next tick on.
+    fn sync_corner_rule(&mut self) {
+        let rule = self.catalog.movement_rules().contact().corner_rule();
+        self.pathfinder.set_corner_rule(rule);
     }
 
     /// Returns explicit failures observed in the latest tick without consuming them.

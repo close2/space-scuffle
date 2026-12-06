@@ -66,8 +66,17 @@
 // - `crowd_depth` (C-3'a): the depth, in bodies, of the deepest crowd behind a front that
 //   `crowd_iterations` is derived for: the 400-unit throughput reference army packed as a disc,
 //   ceil(sqrt(400 / pi)) = 12. Absent reads 12.
+// - `open_corner_margin_permille` (rule D-H8, plan 2026-11-28-unified-crowd-horizon §24.5, owner
+//   question Q0181 (c)): the largest extra margin a route keeps round an open corner, in
+//   thousandths of the walker's radius; the margin is min(r * this / 1000, max(0.05, (c - 4r) / 2))
+//   with c the distance from the corner to the nearest wall where the route passes it, so a
+//   passage too narrow for two bodies abreast keeps today's 0.05. 500 (half the body radius):
+//   above one contact iteration's largest friend step (9/20 of the radius), proportional to the
+//   unit, and the largest round fraction whose full margin needs no more than 5r of far clearance.
+//   Honoured under the Horizon pipeline only; absent reads 0 (the uniform margin).
 // Validated at load: iterations >= 1, 0 < dead_band_permille < moving_overlap_permille < 1000,
-// side_horizon_factor >= 1, iterations <= crowd_iterations <= 1000 and crowd_depth >= 1.
+// side_horizon_factor >= 1, iterations <= crowd_iterations <= 1000, crowd_depth >= 1 and
+// open_corner_margin_permille <= 1000.
 (
     group_routing: (
         lane_tolerance_permille: 75,
@@ -87,5 +96,6 @@
         nudge_engaged_along_ring: true,
         crowd_iterations: 21,
         crowd_depth: 12,
+        open_corner_margin_permille: 500,
     ),
 )

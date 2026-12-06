@@ -264,8 +264,12 @@ fn a_gap_that_fits_the_terrain_disc_is_routed_through() {
 }
 
 /// T-3: at the convex corner (16, 16) of a solid south-west quadrant, a body's corner waypoint
-/// lies at its terrain radius plus the funnel's corner margin from the corner (the radius
+/// lies at its terrain radius plus the route's corner margin from the corner (the radius
 /// funnel's offset, `sim_map::Pathfinder::find_path_with_vision`), nearer than its radius.
+/// Restated for rule `D-H8` (plan `2026-11-28-unified-crowd-horizon` §24.9): the shipped Horizon
+/// catalog rounds an open corner at `T + m`, and this corner faces open ground (no wall across
+/// within `4T + T`, so `c` is the flood's reach and `m` is the cap `T / 2` = 0.15625); under the
+/// uniform margin it was `T + CORNER_MARGIN`.
 #[test]
 fn corner_waypoints_keep_the_terrain_radius_and_margin() {
     let mut map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0))).expect("map");
@@ -292,10 +296,12 @@ fn corner_waypoints_keep_the_terrain_radius_and_margin() {
     let route = &world.entities[&body].current_funnel_waypoints;
     let corner = xy(*route.first().expect("a corner waypoint"));
     let gap = (corner.0 - 16.0).hypot(corner.1 - 16.0);
+    let open_margin = T / 2.0;
+    assert!(open_margin > CORNER_MARGIN);
     assert!(
-        (gap - (T + CORNER_MARGIN)).abs() < 1e-4,
+        (gap - (T + open_margin)).abs() < 1e-4,
         "corner {corner:?} is {gap} from the vertex, expected {}",
-        T + CORNER_MARGIN
+        T + open_margin
     );
     assert!(gap < R, "{gap}");
 }
