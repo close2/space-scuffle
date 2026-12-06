@@ -49,15 +49,15 @@ use sim_map::diagonal::{marching_level, BlockLevels, DiagonalCut};
 use sim_map::grid::GameMap;
 
 use super::{
-    chamfer_mitre, cliff_level_height, corner_direction, edge_setback, emit_dual_floor,
-    emit_wall_strip, wall_profile_rows, DualCell, DualCorner, DualVertexRef, EdgeMidpoint,
-    FloorPolygon, MarchingCase, MeshStats, MesherScratch, ProfileFrame, WallProfileRow,
-    FLOOR_POLYGON_CAPACITY, MARCHING_CASES, RIM_WIDTH,
+    chamfer_mitre, cliff_level_height, corner_direction, emit_dual_floor, emit_wall_strip,
+    wall_profile_rows, CliffShape, DualCell, DualCorner, DualVertexRef, EdgeMidpoint, FloorPolygon,
+    MarchingCase, MeshStats, MesherScratch, ProfileFrame, WallProfileRow, FLOOR_POLYGON_CAPACITY,
+    MARCHING_CASES, RIM_WIDTH,
 };
 
 /// The full cut of cell `cell` at its corner in direction `dir` (plan D-1), over the thresholds
 /// `lb + 1 ..= t_hi`: `sim_map`'s [`DiagonalCut`] in the mesher's integer types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Cut {
     /// The cut cell `X`, in simulation cell coordinates.
     pub(super) cell: (i32, i32),
@@ -72,10 +72,13 @@ pub(super) struct Cut {
     pub(super) t_hi: i32,
     /// The foot's integer constant `k` ([`DiagonalCut::foot_constant`]).
     foot: i64,
+    /// The cliff shape its columns are drawn in (Amendment 4, D-A1).
+    shape: CliffShape,
 }
 
-impl From<DiagonalCut> for Cut {
-    fn from(cut: DiagonalCut) -> Self {
+impl Cut {
+    /// `sim_map`'s cut in the mesher's types, drawn in `shape`.
+    fn new(cut: DiagonalCut, shape: CliffShape) -> Self {
         Self {
             cell: (cut.cell.0 as i32, cut.cell.1 as i32),
             dir: (i32::from(cut.dir.0), i32::from(cut.dir.1)),
@@ -83,11 +86,10 @@ impl From<DiagonalCut> for Cut {
             lb: i32::from(cut.lb),
             t_hi: i32::from(cut.t_hi),
             foot: cut.foot_constant(),
+            shape,
         }
     }
-}
 
-impl Cut {
     /// Whether the cut holds at threshold `t`.
     pub(super) fn active(&self, t: i32) -> bool {
         self.lb < t && t <= self.t_hi
@@ -108,7 +110,7 @@ impl Cut {
     /// `DualCell::floor_inset` on an axis edge).
     pub(super) fn inset(&self, tb: i32) -> f32 {
         let rim = if self.la == tb { RIM_WIDTH } else { 0.0 };
-        edge_setback(self.lb, false) + rim
+        self.shape.setback(self.lb, false) + rim
     }
 
     /// Whether the floor at threshold `tb` meets the cut's rim top.
@@ -158,7 +160,15 @@ impl Cut {
             offset: self.normal(),
             facing: self.normal(),
         };
-        let mut rows = wall_profile_rows(frame, self.la, self.lb, self.lb + 1, self.t_hi, false);
+        let mut rows = wall_profile_rows(
+            frame,
+            self.shape,
+            self.la,
+            self.lb,
+            self.lb + 1,
+            self.t_hi,
+            false,
+        );
         if let Some(top) = rows.first_mut() {
             top.xz = self.anchor();
         }
@@ -175,7 +185,15 @@ impl Cut {
             offset: self.normal(),
             facing: self.normal(),
         };
-        let mut rows = wall_profile_rows(frame, self.la, self.lb, self.lb + 1, self.t_hi, false);
+        let mut rows = wall_profile_rows(
+            frame,
+            self.shape,
+            self.la,
+            self.lb,
+            self.lb + 1,
+            self.t_hi,
+            false,
+        );
         if let Some(top) = rows.first_mut() {
             top.xz = crossing;
         }
@@ -210,9 +228,11 @@ pub fn full_cut(map: &GameMap, cell: (i32, i32), dir: (i32, i32), t: i32) -> boo
     let (Ok(x), Ok(y)) = (u32::try_from(cell.0), u32::try_from(cell.1)) else {
         return false;
     };
-    map.diagonal_cut(x, y)
-        .map(Cut::from)
-        .is_some_and(|cut| cut.dir == dir && cut.active(t))
+    map.diagonal_cut(x, y).is_some_and(|cut| {
+        (i32::from(cut.dir.0), i32::from(cut.dir.1)) == dir
+            && i32::from(cut.lb) < t
+            && t <= i32::from(cut.t_hi)
+    })
 }
 
 /// What a dual cell is to a cut of one of its corner cells (plan D-2).
@@ -332,7 +352,7 @@ impl DualCuts {
                 continue;
             };
             *slot = DiagonalCut::of_block((x, y), &window)
-                .map(Cut::from)
+                .map(|cut| Cut::new(cut, cell.shape))
                 .map(|cut| (cut, role(k, cut.dir)));
         }
         Self { corners }
@@ -588,6 +608,7 @@ struct Junction {
     la: i32,
     lb: i32,
     cuts: [Option<Cut>; 2],
+    shape: CliffShape,
 }
 
 impl Junction {
@@ -610,6 +631,7 @@ impl Junction {
             la: la1.min(la2),
             lb: lb1.max(lb2),
             cuts: [c1, c2],
+            shape: cell.shape,
         }
     }
 
@@ -629,7 +651,7 @@ impl Junction {
             }
         }
         let rim = if self.la == tb { RIM_WIDTH } else { 0.0 };
-        centre - self.mitre() * (edge_setback(self.lb, false) + rim)
+        centre - self.mitre() * (self.shape.setback(self.lb, false) + rim)
     }
 
     /// The junction's profile rows for the run `ta..=tb`, whose top row is
@@ -640,7 +662,7 @@ impl Junction {
             offset: self.mitre(),
             facing: (self.first + self.second).normalize(),
         };
-        let mut rows = wall_profile_rows(frame, self.la, self.lb, ta, tb, false);
+        let mut rows = wall_profile_rows(frame, self.shape, self.la, self.lb, ta, tb, false);
         let top_y = cliff_level_height(tb);
         if let Some(top) = rows
             .first_mut()
@@ -682,23 +704,51 @@ enum Station {
 /// The stations of segment `start → end` of a run with key `key`, in contour order: a side cut's
 /// end starts at its crossing column, where the strip of the dual cell at `O` ends (or at its
 /// centre column at the apex), and runs to the junction at the dual cell's centre.
-fn stations(cuts: &DualCuts, key: RunKey, ends: [EdgeMidpoint; 2]) -> ([Station; 3], usize) {
-    let mut list = [Station::Junction; 3];
+fn stations(
+    cell: &DualCell,
+    cuts: &DualCuts,
+    key: RunKey,
+    ends: [EdgeMidpoint; 2],
+) -> ([Station; 5], usize) {
+    let mut list = [Station::Junction; 5];
     let mut len = 0;
     let mut push = |s: Station| {
         list[len] = s;
         len += 1;
     };
-    let end_station = |m: EdgeMidpoint| match side_cut_at(cuts, key, m) {
-        Some((k, cut, _, back)) if has_crossing(back, key) => {
-            Station::Crossing(cut, crossing(&cut, k, back, cut.t_hi))
+    let apex = apex_inside(cell, cuts, key);
+    // The stations of end `m`, from the end towards the junction: a crossing column, or the
+    // cut's centre column, followed (D-A4) by a crossing column on the dual edge to `O` where
+    // the apex lies inside this dual cell, so the floors on both sides of that edge meet the wall
+    // at a vertex.
+    let end_stations = |m: EdgeMidpoint| -> [Option<Station>; 2] {
+        match side_cut_at(cuts, key, m) {
+            Some((k, cut, _, back)) if has_crossing(back, key) => [
+                Some(Station::Crossing(cut, crossing(&cut, k, back, cut.t_hi))),
+                None,
+            ],
+            Some((_, cut, _, _)) => {
+                let on_edge = apex.and_then(|inside| {
+                    inside
+                        .crossings
+                        .iter()
+                        .find(|(other, _)| other.cell == cut.cell)
+                        .map(|&(_, at)| Station::Crossing(cut, at))
+                });
+                [Some(Station::CutCentre(cut)), on_edge]
+            }
+            None => [Some(Station::Midpoint(m)), None],
         }
-        Some((_, cut, _, _)) => Station::CutCentre(cut),
-        None => Station::Midpoint(m),
     };
-    push(end_station(ends[0]));
+    for station in end_stations(ends[0]).into_iter().flatten() {
+        push(station);
+    }
     push(Station::Junction);
-    push(end_station(ends[1]));
+    let mut last = end_stations(ends[1]);
+    last.reverse();
+    for station in last.into_iter().flatten() {
+        push(station);
+    }
     (list, len)
 }
 
@@ -753,6 +803,9 @@ pub(super) fn emit_cut_run(
         }
         emit_dual_floor(map, cell, &polygon, cliff_level_height(tb), scratch, stats);
     }
+    if let Some(triangle) = apex_floor(cell, cuts, key, tb) {
+        emit_dual_floor(map, cell, &triangle, cliff_level_height(tb), scratch, stats);
+    }
     for seg in mcase.segments {
         let ends = [seg.start, seg.end];
         if ends.iter().all(|&m| side_cut_at(cuts, key, m).is_none()) {
@@ -760,7 +813,7 @@ pub(super) fn emit_cut_run(
             continue;
         }
         let junction = Junction::of(cell, cuts, key, ends, tb);
-        let (list, len) = stations(cuts, key, ends);
+        let (list, len) = stations(cell, cuts, key, ends);
         let mut previous: Option<Vec<WallProfileRow>> = None;
         for &station in &list[..len] {
             let rows = station_rows(cell, &junction, station, ta, tb);
@@ -770,6 +823,79 @@ pub(super) fn emit_cut_run(
             previous = Some(rows);
         }
     }
+}
+
+/// The floor of the dual cell at a 90° apex `P` when the apex lies inside it (Amendment 4, D-A4):
+/// the triangle between the two rim-top crossings of its dual edge to `O` and the apex.
+///
+/// Two side cuts whose backing corners are each other (D-2's "different n" row) keep their rim
+/// tops in the dual cell at `O`, which clips its floor behind both lines, while this dual cell
+/// draws no high floor ([`high_position`] drops both cut corners). The lines `w = inset(tb)`
+/// behind the feet meet `√2·w` from `P`; once `√2·w < 1/2`, a small setback (D-A1), that point
+/// lies inside this dual cell and the triangle between it and the dual edge would be open. Its
+/// two crossings are [`Cut::rim_point`]'s closed form, the vertices `O`'s clip puts on that edge,
+/// and its apex is [`apex`], the junction's top row, so the floor shares every vertex with its
+/// neighbours. Returns `None` when the apex lies on or beyond the dual edge (today's drawing).
+fn apex_floor(cell: &DualCell, cuts: &DualCuts, key: RunKey, tb: i32) -> Option<FloorPolygon> {
+    let inside = apex_inside(cell, cuts, key)?;
+    let [(a, pa), (b, pb)] = inside.crossings;
+    if a.t_hi != tb || b.t_hi != tb {
+        return None;
+    }
+    let point = inside.point;
+    let mut triangle = FloorPolygon::EMPTY;
+    // Counter-clockwise seen from +Y, as every floor polygon.
+    let (first, second) = if (pb - pa).perp_dot(point - pa) > 0.0 {
+        (pa, pb)
+    } else {
+        (pb, pa)
+    };
+    for p in [first, second, point] {
+        triangle.push(p);
+    }
+    Some(triangle)
+}
+
+/// A 90° apex that lies inside the dual cell at `P` (D-A4): the apex, and each side cut with the
+/// crossing of its line (at the cut run's top) with the dual edge between the two cut cells'
+/// centres, the edge to `O`.
+#[derive(Debug, Clone, Copy)]
+struct ApexInside {
+    point: Vec2,
+    crossings: [(Cut, Vec2); 2],
+}
+
+/// The apex of the two side cuts of a run with key `key` whose backing corners are each other,
+/// when it lies strictly inside `cell` (`√2·w < 1/2`, D-A4); `None` otherwise.
+fn apex_inside(cell: &DualCell, cuts: &DualCuts, key: RunKey) -> Option<ApexInside> {
+    let mut sides = (0..4).filter_map(|k| match cuts.corner(k) {
+        Some((cut, Role::Side { back, .. }))
+            if key.side & (1 << k) != 0 && !has_crossing(back, key) =>
+        {
+            Some((k, cut, back))
+        }
+        _ => None,
+    });
+    let ((k1, a, back), (_, b, _)) = (sides.next()?, sides.next()?);
+    if a.dir == b.dir {
+        return None;
+    }
+    let (wa, wb) = (a.inset(a.t_hi), b.inset(b.t_hi));
+    let point = apex(&a, wa, &b, wb);
+    let inside = (point.x - cell.centre.x).abs() < 0.5 && (point.y - cell.centre.y).abs() < 0.5;
+    if !inside {
+        return None;
+    }
+    // The dual edge between the two cut cells' centres, corners `k1` and `back`.
+    let vertical = back == vertical_neighbour(k1);
+    let edge = if vertical { a.centre().x } else { a.centre().y };
+    Some(ApexInside {
+        point,
+        crossings: [
+            (a, a.rim_point(wa, vertical, edge)),
+            (b, b.rim_point(wb, vertical, edge)),
+        ],
+    })
 }
 
 /// Where high region vertex `r` of a run with key `key` lies on the floor at `H(tb)`: a side
@@ -862,8 +988,14 @@ fn toe_between(cuts: &DualCuts, key: RunKey, a: DualVertexRef, b: DualVertexRef)
 /// How far from a line a polygon vertex may lie and still count as on it, world units scaled by
 /// `√2` (the units of `Cut::side`): eight units in the last place of the largest coordinate. A
 /// vertex placed on a line (a crossing, an anchor, a junction's floor point) is a few `f32`
-/// operations on such coordinates; every other vertex of a dual cell lies at least `0.023` from
-/// the line (the rim-top crossing's distance past an edge midpoint).
+/// operations on such coordinates. Every other vertex of a dual cell lies at least
+/// `|1/2 − √2·w|` from the line `w = inset` behind the foot (an edge midpoint of the dual cell at
+/// `O`, half a cell from the cut cell's centre along both axes; Amendment 4 restates it for the
+/// cliff shape): `0.023` for the terrain plan's shape (`w = 0.37`), `0.168` for the shipped
+/// catalog's (`w = 0.2345`), above the tolerance for every shape of the unit test
+/// `on_line_premise_holds_for_the_catalog_shapes`. Only a setback within `4·10⁻⁵` of `0.2036`
+/// (a smallest radius near `0.293`) would bring a midpoint within the tolerance; it then lies on
+/// the line up to the tolerance, and keeping it as on the line moves nothing further.
 fn on_line_tolerance(polygon: &FloorPolygon) -> f32 {
     let extent = polygon
         .points()
@@ -1055,6 +1187,29 @@ fn emit_column_chain(
 mod tests {
     use super::super::{surface_class, SurfaceClass};
     use super::*;
+
+    /// The premise of `on_line_tolerance` (Amendment 4, D-A4's restated premises): for the
+    /// terrain plan's shape and for the shapes of the shipped catalog and of smaller ones, an edge
+    /// midpoint of the dual cell at `O` lies farther from a cut's rim-top line, and from its
+    /// line without a rim, than the tolerance on a map of 256 cells.
+    #[test]
+    fn on_line_premise_holds_for_the_catalog_shapes() {
+        let tolerance = 8.0 * f32::EPSILON * 256.0;
+        for shape in [
+            CliffShape::WIDEST,
+            CliffShape::for_bodies(0.125),
+            CliffShape::for_bodies(0.085),
+            CliffShape::for_bodies(0.06),
+        ] {
+            for w in [shape.ground_setback() + RIM_WIDTH, shape.ground_setback()] {
+                let distance = (0.5 - std::f32::consts::SQRT_2 * w).abs();
+                assert!(
+                    distance > tolerance,
+                    "{shape:?}: a midpoint lies {distance} from the line {w} behind the foot"
+                );
+            }
+        }
+    }
     use sim_map::grid::{CliffLevel, MapCell, RampDir, TerrainKind};
 
     /// `sim_map::diagonal::marching_level`, which the cut rule reads, classifies every cell as

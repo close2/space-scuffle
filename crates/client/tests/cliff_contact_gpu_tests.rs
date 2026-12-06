@@ -107,7 +107,9 @@ const SETTLE_FRAMES: usize = 40;
 /// Tangency tolerance, world units: one step of the simulation's fixed point.
 const TANGENCY_TOLERANCE: f32 = 1.0 / 4096.0;
 /// Width of the checked band beside the wall, world units: at least the foot's spread plus the
-/// wall jitter of the mesher (`FOOT_WIDTH + WALL_JITTER_AMPLITUDE`).
+/// wall jitter of the mesher, for the widest cliff shape (`FOOT_WIDTH + WALL_JITTER_AMPLITUDE`,
+/// 0.28) and so for the shipped catalog's narrower one (`CliffShape::for_units`, 0.148; plan
+/// `2026-12-01-straight-diagonal-cliffs` Amendment 4).
 const BAND_WIDTH: f32 = 0.30;
 /// Columns beside the wall's projection left out for rasterisation and multisampling.
 const COLUMN_MARGIN: u32 = 2;
