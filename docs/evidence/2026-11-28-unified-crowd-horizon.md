@@ -1912,3 +1912,72 @@ crowd seeds); XD was not played; `--permute 7`, C-0 and the bench were not run (
   `Buried`), `core/AbilData.xml` 115–118 (`CAbilAttack` `AcquireFilters`); sc2mapster mirror
   `Data__Validators__Unit_Filters.wikitext` 37, 96.
 - **B-303** found by reading `Entity::commit_order` (`entity.rs`) while checking the patch's invariant; not measured.
+
+### 10.28 Amendment 21 (`WP59`, `WP60`: rule `D-B295` built and kept; battle 21 restated; plan §25, §25.12)
+
+Implementation agent, 2026-12-06. Development seeds only: the showcase skirmish (its own seed), the 24-seed matrix on
+F31 under `Horizon`, `Solver` and `Legacy`, clashes 1–4 and 7, harness development 1–1,000 (13 families and the
+mirror, and `--permute 7`), battle 21's 24 seeds traced on all three pipelines, and XD 7,000,001–7,010,000 on arm F
+only. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment 6's
+sets, 500,001–500,016, HZ-C2's showcase and crowd seeds). Nothing was tuned: the rule is the planned one, and no
+constant or reader changed.
+
+- **Arms** (release tools, `~/scratch/hz-a21b/scripts/build.sh`, target directory
+  `cargo-target/hz-a21-build-wt`): M = `main` `dfc65dfa` (crates identical to `8963d8e6`; built clean in the package
+  worktree `~/scratch/hz-a21-build-wt` before any edit), F = M + `D-B295` as committed (`29e1f047`; the patch
+  `b295-fix-and-tests.patch`, sha256 `c7f1216d05db969c…`, with §25.2's narrowed rustdoc and tests 6 and 7). Both
+  arms' `detour_probe`, `matchup_trace`, `movement_harness`, `stall_probe` and `wall_probe` are byte-identical to the
+  planner's `~/scratch/hz-a21/bin/*-{M,F}`. Catalogs `~/scratch/hz-a21b/assets/{H,S,L}` (copied from `hz-a21`, `main`'s
+  at `8963d8e6` = `dfc65dfa` with `pipeline` Horizon, Solver, Legacy); fixture `~/scratch/hz-a16/F31.ron`.
+- **Scratch:** `~/scratch/hz-a21b/`: `scripts/` (as `hz-a21`'s, with an `lmatrix` part in `measure.sh`, `mcmp.py`
+  (matrix CSV against a base), `b295tests.sh`, `goldens.sh`, `golden_instrumented.rs` (per-tick checksums with
+  `current_target` masked and raw, and per-tick entity dumps; applied to a copy of the test and reverted),
+  `stall_probe_conc.rs` (`HZCONC`: per tick, whether each unit is concealed and whether an enemy could target it)),
+  `bin/`, `o/{M,F}/`, `o/conc/`, `golden/{M,F}/`, `c0/`, `ref-{M,F}/` (copies of the planner's `hz-a21/o/{M,F}`),
+  `logs/`.
+- **S-H58 (premise), not fired.** M's `probe.txt`, `detour.md`, `stall.txt`, `cstall.txt`, `b41_<seed>.rs`, the
+  `Solver` and `Legacy` matrices (`matrix.csv`) and clashes, and the 14 harness files are byte-identical to the
+  planner's `hz-a21/o/M` (the two `matrix.md` headers differ by the catalog path only). Tests 1, 2, 4, 5, 6 and 7 of
+  §25.6 fail with the clearing line disabled (the M state) and pass with it; test 3 passes on both
+  (`logs/tests-{M,F}.log`).
+- **Bar 1, showcase:** positions, velocities and orders byte-identical over 1,400 ticks; only the `tgt` column
+  differs, on 1,706 rows from tick 340; `detour.md` identical but for the arm's name (no `analyze.py` run, restated
+  walk-away clause: none over); lane fight t296–604, P0 4 left, on both arms (no flip, S-H51 not reached).
+- **Bar 2, `Horizon` matrix and clashes:** flags 0 and 0; verdicts 1,276 / 147 / 15 / 26 → 1,279 / 150 / 10 / 25;
+  misses 6 and 6 (the same six runs); battle 21 the only moved battle; clashes byte-identical. Battle 21: red
+  survivors 0 / 1 / 2 on 4 / 12 / 8 → 7 / 11 / 6 seeds, mean 1.17 → 0.96, mean end 489.4 → 470.8. The two seeds
+  decisive on M that end both-alive on F (10: *set-up*, 20: *stall*) and every other both-alive battle-21 end on every
+  pipeline meet §25.4's conditions (`o/conc/`, 72 runs): every surviving Marine idle (`i`), no weapon release in the
+  last 25 ticks (else the verdict is *clock*), no flag, and the Lurker, burrowed from tick 33–37, concealed and
+  targetable by no Marine on every later tick. The Lurker survives on all 72 runs.
+- **Bar 3:** battles 41 (#4 stands on seeds 4, 7, 16, 20), 39a and 31 byte-identical (41 all six alive, 39a no
+  wipe, mean 8.04; 0 time-outs).
+- **Bar 4, harness:** development 1–1,000, all 14 files byte-identical to M (no family moved); `--permute 7`, H-3
+  0 of 14,000, the 14 permutation files byte-identical to `~/scratch/hz-a18b/o/KSR/permute` and
+  `~/scratch/hz-a20b/o/M/permute`.
+  XD 7,000,001–7,010,000 on F, 13 families (`o/F/xd/`): all 13 files byte-identical to
+  `~/scratch/hz-a18b/o/KSR/xd` (Amendment 18's kept arm, whose development harness and permutation files are
+  byte-identical to M's), so no XD family moved and none is worse by `rows.py`.
+- **Bar 5, `Solver` and `Legacy`:** battle 21 the only moved battle on each (24 of 24 rows); misses 23 → 23 and
+  25 → 25, none new; clashes byte-identical. `Solver`: outcomes moved on seeds 16, 17, 33, both-alive ends 13 → 14;
+  `Legacy`: seed 12 (t403 red 0 → t500 red 1), both-alive ends 20 → 21. Every both-alive battle-21 end on both
+  pipelines meets §25.4's conditions (above), so none is a stall in the charter's sense.
+- **Bar 6, throughput:** C-0 (`c0/{M,F}.raw`, callgrind, ticks 0 and 300) every row of F ≥ 54 projected ticks per
+  second, lowest `showcase_canyon, 400` 54.4 on both arms (121.438 M Ir per tick on both); every row within 0.05 % of
+  M. Release bench (`o/{F,M}/bench.txt`, medians of three, run back to back at load average
+  about 60 from other users' builds, so noisy): every scenario of F ≥ 25 ticks per second, lowest `showcase_canyon`
+  400 at 48 (M 51); F and M differ by more than the C-0 rows do in both directions (64×64 400: 50 against 69; power
+  fields: 200 against 125), which is load, not the rule (C-0 is the instruction-count figure).
+- **Bar 7, goldens:** `golden_replay` first differs at checkpoint index 3 (ticks 151–200): `blue_infantry` entity
+  15 dies at world tick 174 and at tick 175 movement ends the acquired attacks of `red_psi` entities 24–31 on it;
+  `golden_replay_orders` at checkpoint index 30 (ticks 301–310): `red_ledge` entity 44 dies at tick 304 and at tick
+  305 movement ends `blue_column` entity 1's acquired attack. Both are dead-target cases. Per-tick checksums with
+  `current_target` masked identical on M and F over all 1,600 ticks (`golden/{M,F}/sums.txt`). Re-recorded once;
+  green on native debug and release and `wasm32-wasip1` debug and release (`logs/goldens.log`);
+  `CHECKSUM_SCHEMA_VERSION` unchanged (78). The sandbox checksum (`sim_fixtures` `fixture_tests.rs`) and every
+  other pinned checksum reproduce: `cargo test -p sim_core -p sim_fixtures --release` all green with the restated
+  pins (`logs/tests-full-F.log`).
+- **Pins restated:** `matchup_matrix.ron` battle 21's comment (§25.4's trace, F's figures, expectation unchanged);
+  `horizon_guard_tests.rs` `KNOWN_HORIZON_TIMEOUTS`, battle 21's `Horizon` time-outs where `Solver` resolves on M
+  (1, 3, 6, 8, 12, 14, 16, 21, 22, 33, as listed) fall on F to 3, 6, 14, 33 (computed from `o/{M,F}/stall.txt` and
+  `smatrix/matrix.csv`; the guard passes).

@@ -6307,3 +6307,46 @@ conditions (surviving Marines idle, outside the Lurker's reach or no Lurker shot
 concealed throughout). A Marine with no detector cannot target a concealed Lurker (5.0.14 `GuassRifle` requires
 `Visible`), so it has no reachable target to engage, and charter §8's stall test does not apply to it. Every other
 bar of §25.7 and every stop rule of §25.8 stand as written.
+
+### 25.12 As run: `WP59` (records, S-H58, the build, bars 1–6) and `WP60` (goldens and pins) (implementation agent, 2026-12-06)
+
+Branch `hz-a21-build` from `main` `dfc65dfa` (crates identical to `8963d8e6`). Evidence §10.28. Development seeds
+only (the showcase's own seed, the 24 matrix seeds on F31 under all three pipelines, clashes 1–4 and 7, harness
+development 1–1,000 with `--permute 7`), XD 7,000,001–7,010,000 on F only; no held-out set was played, traced,
+replayed or read. Nothing was tuned.
+
+- **S-H58 not fired.** M rebuilt from `dfc65dfa` reproduces `~/scratch/hz-a21/o/M` byte for byte (showcase probe,
+  `stall.txt`, `cstall.txt`, battle 41's stands, `Solver` and `Legacy` matrices and clashes, the 14 harness files);
+  tests 1, 2, 4, 5 (and the new 6, 7) are red with the clearing line disabled, green with it; test 3 is green on both.
+- **The build.** `D-B295` committed from `b295-fix-and-tests.patch` (sha256 `c7f1216d05db969c…`) with §25.2's
+  narrowed rustdoc on `Entity::current_target` ("clear it with every attack order they end. An order a player gives
+  in its place does not clear it yet: that is B-303."). Test 6 is `weapon_validation_tests.rs`
+  `an_attack_ended_at_the_last_seen_point_names_no_target` (the arena's shooter, a shipped archetype chosen by
+  capability with its reach widened, on all three pipelines). Test 7 is `locomotion.rs`
+  `an_ended_attack_on_a_concealed_target_does_not_engage_a_walker_under_the_solver`; written first with test 2's
+  geometry (3 world units apart), it failed at its first assertion (the stale name engages), which does not depend on
+  the fix: the lowest-id armed ground archetype's band does not reach 3, so the walker is now placed midway through its band of the enemy (from `pursuit_band`) before the commit.
+
+| Bar | M (`dfc65dfa`) | F (M + `D-B295`) | Verdict |
+|---|---|---|---|
+| 1 showcase: positions, velocities, orders; run and walk-away clauses; lane fight | — ; none; t296–604, P0 4 left | byte-identical (only `tgt`, 1,706 rows from tick 340); none; t296–604, P0 4 left | pass |
+| 2 `Horizon` matrix flags; verdicts (decisive / stall / set-up / clock) | 0; 1,276 / 147 / 15 / 26 | 0; 1,279 / 150 / 10 / 25 | pass |
+| — moved battles; misses | — ; 6 | battle 21 only (23 of 24 seeds); 6, the same runs | pass |
+| — battle 21: red survivors 0 / 1 / 2 (seeds); mean; mean end | 4 / 12 / 8; 1.17; 489.4 | 7 / 11 / 6; 0.96; 470.8; Lurker alive on every seed | pass (restated) |
+| — stall ends where M is decisive | — | battle 21 seeds 10 (*set-up*) and 20 (*stall*), both meeting §25.4's conditions (survivors idle, no release in the last 25 ticks, Lurker concealed and untargetable throughout) | pass (§25.4, §25.11) |
+| — clashes 1–4, 7 | 10 clock ends, no flag | byte-identical | pass |
+| 3 battles 41 (#4 stands), 39a, 31 | all six alive (5 / 2 / 3 / 3); no wipe; 0 time-outs | byte-identical | pass |
+| 4 harness dev 1–1,000, 14 files | — | byte-identical; no family worse | pass |
+| — `--permute 7`, H-3 | — | 0 of 14,000 | pass |
+| — XD 7,000,001–7,010,000 (F only) | — | all 13 files byte-identical to `hz-a18b/o/KSR/xd` (development harness identical to M); no family worse | pass |
+| 5 `Solver`: moved battles; misses | 23 | battle 21 only (24 rows; outcomes on 16, 17, 33); 23, none new; clashes byte-identical | pass |
+| 5 `Legacy`: moved battles; misses | 25 | battle 21 only (24 rows; outcome on 12, t403 red 0 → t500 red 1); 25, none new; clashes byte-identical | pass |
+| 6 C-0, lowest row (`showcase_canyon, 400`) | 54.4 | 54.4 (every row within 0.05 % of M) | pass |
+| 6 release bench, lowest scenario | `showcase_canyon` 400 at 51 | every scenario ≥ 25; `showcase_canyon` 400 at 48 (load average about 60; C-0 unchanged) | pass |
+| 7 goldens; masked per-tick checksums | — | re-recorded once, green on the four builds; identical over 1,600 ticks | pass |
+| 7 pins | — | sandbox and every other pinned checksum reproduce; battle 21 restated in `matchup_matrix.ron` and `horizon_guard_tests.rs` (time-outs where `Solver` resolves: ten seeds → 3, 6, 14, 33) | pass |
+
+**S-H59, S-H60, S-H61 not fired; the fix is kept.** The first differing golden checkpoints are traced to attacks
+ended by movement on dead targets (`golden_replay`: checkpoint index 3, tick 175, `red_psi` 24–31 on entity 15, dead
+at 174; `golden_replay_orders`: checkpoint index 30, tick 305, `blue_column` 1 on entity 44, dead at 304). `DESIGN.md`
+B-295 is fixed with F's figures and §25.1's readers; B-303 stays open for its own package.
