@@ -1608,6 +1608,20 @@ fn segment_distance(point: Point, from: Point, to: Point) -> f64 {
     (from.0 + along.0 * share - point.0).hypot(from.1 + along.1 * share - point.1)
 }
 
+/// How much shorter the polyline `waypoints` is than its arcs round `v`: over consecutive
+/// waypoints both on the circle of radius `rho` about `v`, the arc between them less the chord.
+fn chord_shortfall(waypoints: &[Point], v: Point, rho: f64) -> f64 {
+    let on = |w: Point| ((w.0 - v.0).hypot(w.1 - v.1) - rho).abs() <= D_H8_TOLERANCE;
+    waypoints
+        .windows(2)
+        .filter(|pair| on(pair[0]) && on(pair[1]))
+        .map(|pair| {
+            let chord = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
+            2.0 * rho * (chord / (2.0 * rho)).clamp(-1.0, 1.0).asin() - chord
+        })
+        .sum()
+}
+
 /// What `D-H8` did at one rounded vertex of a route: the margin `m` (the least distance of a
 /// waypoint from the vertex, less `r`), the unit direction to the arc's middle, and the arc's
 /// angle, from the waypoints at `r + m`.
@@ -1637,11 +1651,14 @@ proptest! {
     /// Plan `2026-11-28-unified-crowd-horizon` §24.9 test 8 (rule `D-H8`): on random maps under
     /// `CornerRule::Open { 500 }`, every route is legal (or a counted fallback, as under
     /// `Uniform`), rounds the `Uniform` route's vertices on the same sides, keeps at least
-    /// `r + CORNER_SAFETY_MARGIN − ARC_CHORD_DIP` from each (N3), leaves `c − 2r − m ≥ 2r + m`
-    /// across every widened one (N2, with `c` measured by brute force), and is longer than the
+    /// `r + CORNER_SAFETY_MARGIN − ARC_CHORD_DIP` from each, or the `Uniform` route's own distance
+    /// where a wedged start puts that route nearer (N3, never below today's), leaves
+    /// `c − 2r − m ≥ 2r + m` across every widened one (N2, with `c` measured by brute force), and
+    /// is longer than the
     /// `Uniform` route by at most `Σ (m_j − CORNER_SAFETY_MARGIN) · θ_j + 2⁻¹⁶` over its widened
-    /// vertices (`θ_j` the arc's angle). A vertex a start departs from inside (D-A3) is exempt
-    /// from the per-vertex laws.
+    /// vertices (`θ_j` the arc's angle), the bound of the tangent-and-arc routes, plus the
+    /// amount by which the `Uniform` polyline's chords fall short of its arcs there. A vertex a
+    /// start departs from inside (D-A3) is exempt from the per-vertex laws.
     #[test]
     fn open_corner_routes_keep_the_uniform_channel_and_their_guarantees(
         blocked in obstacle_mask(9),
@@ -1679,7 +1696,7 @@ proptest! {
         };
         let (points, base) = (floats(&open), floats(&uniform));
         let edges = blocking_edges(&blocked);
-        let mut allowance = 0.0;
+        let mut allowance = 0.0_f64;
         for (index, &(vertex, _)) in open.turns.iter().enumerate() {
             // A start inside the first circle departs from inside it (D-A3): its first legs lie
             // nearer that vertex by construction, under either rule.
@@ -1687,19 +1704,27 @@ proptest! {
                 continue;
             }
             let v = (f64::from(vertex.x) / 4.0, f64::from(vertex.y) / 4.0);
-            let nearest_leg = points
-                .windows(2)
-                .map(|pair| segment_distance(v, pair[0], pair[1]))
-                .fold(f64::INFINITY, f64::min);
-            prop_assert!(nearest_leg + D_H8_TOLERANCE >= r + margin - dip, "N3 at {:?}: {}", v, nearest_leg);
+            let nearest_leg = |route: &[Point]| {
+                route
+                    .windows(2)
+                    .map(|pair| segment_distance(v, pair[0], pair[1]))
+                    .fold(f64::INFINITY, f64::min)
+            };
+            // N3, never below today's: the uniform floor, or the uniform route's own distance
+            // where a wedged start already puts its first legs nearer (D-3).
+            let floor = (r + margin - dip).min(nearest_leg(&base));
+            prop_assert!(nearest_leg(&points) + D_H8_TOLERANCE >= floor, "N3 at {:?}: {}", v, nearest_leg(&points));
             let (m, _, angle) = corner_reading(&points, v, r);
             // The half-plane is the base emission's (§24.4): the uniform route's arc.
-            let (_, u, _) = corner_reading(&base, v, r);
-            prop_assert!(m + D_H8_TOLERANCE >= margin, "N3 at {:?}: m {}", v, m);
-            if m > margin + D_H8_TOLERANCE {
+            let (base_m, u, _) = corner_reading(&base, v, r);
+            prop_assert!(m + D_H8_TOLERANCE >= margin.min(base_m), "N3 at {:?}: m {}", v, m);
+            if m > margin + D_H8_TOLERANCE && m > base_m + D_H8_TOLERANCE {
                 let c = far_clearance(&edges, v, u);
                 prop_assert!(c - 2.0 * r - m + D_H8_TOLERANCE >= 2.0 * r + m, "N2 at {:?}: c {} m {}", v, c, m);
-                allowance += (m - margin) * angle;
+                // The bound is the tangent-and-arc routes'; the uniform polyline's chords fall
+                // short of its arc, which the widened polyline's need not match.
+                allowance += (m - base_m.max(margin)) * angle
+                    + chord_shortfall(&base, v, r + base_m.max(margin));
             }
         }
         let grown = exact(open.total_length - uniform.total_length);
