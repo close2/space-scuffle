@@ -620,7 +620,7 @@ impl AbilityEffectSpec {
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent authored capabilities (dropoff, extractor, hidden harvesters, \
-              construction), each read by a different rule"
+              construction, morph orders only), each read by a different rule"
 )]
 pub struct ArchetypeCapabilities {
     /// Overclock / stim combat buff parameters (if capable).
@@ -717,6 +717,15 @@ pub struct ArchetypeCapabilities {
     /// wander and its need for creep. `None` for every unit that is no larva.
     #[serde(default)]
     pub larva_body: Option<crate::larva::LarvaBodySpec>,
+    /// Whether a player's orders reach this unit only to morph it (B-298; 5.0.14's larva, whose
+    /// one command is `LarvaTrain`: Liquipedia *Larva (`LotV`)*, "Larvae cannot be directly
+    /// controlled"). Command admission drops such a unit from every order other than
+    /// `UnitOrder::Morph` and `UnitOrder::CancelMorph`, refusing a command it leaves with no
+    /// recipient; its default stance has no Stop, Hold Position or A command. Movement the
+    /// simulation gives the unit itself (the larva's wander) is no player order and is not
+    /// affected. `false` for every unit a player commands freely.
+    #[serde(default)]
+    pub morph_orders_only: bool,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):

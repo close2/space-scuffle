@@ -1838,3 +1838,41 @@ and crowd seeds); XD was not played; no arm was built (the rule is planned, not 
   cliff-line tip (29, 12), walkable on both sides, it counts the pocket behind the turn (3 cells), which the route
   never faces; this is why §24.4 measures in the arc's half-plane. It also gives the ledge corner (29, 38) of #26's
   touches (§24.7) c = 3.
+
+### 10.26 Amendment 20 (`WP55`, `WP56` under Q0181 (c); rule `D-H8`'s probe rejected under S-H54; plan §24, §24.13)
+
+Implementation agent, 2026-12-06. Development seeds only: the showcase skirmish (its own seed), the 24-seed matrix on
+F31, clashes 1–4 and 7, harness development 1–1,000 (13 families and the mirror, and `--permute 7`), and traces on
+those seeds. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, Amendment
+6's sets, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played (no arm was built).
+
+- **Pre-registration.** `~/scratch/hz-a20b/logs/PREREG.md` (sha256 `5ca8e1249235cf32…`), written before the rule's
+  code existed and before arm MD's tools were built; nothing in it was changed after a figure was seen. Results in
+  `logs/RESULTS.md`.
+- **Arms** (release tools, `scripts/build.sh`; each tree in its own target directory): M = `9b5e8a3d`
+  (`~/scratch/hz-a19b-tools-wt`, detached), MD = M + `scripts/mkD.patch` (sha256 `f45cf1ee0a338312…`, applied by
+  `mkD.py`; built from the package worktree `~/scratch/hz-a20-build-wt` with the patch uncommitted, then reverted).
+  Catalogs: `assets/H` and `assets/S` (M's, Horizon and `pipeline: Solver`), `assets/MD` and `assets/MDS` (the same
+  with `open_corner_margin_permille: 500`); fixture `~/scratch/hz-a16/F31.ron`. Instrumented, never committed:
+  `mkdbg.py` (§23.2's prints), `wall_probe.rs` with `HZPROBE` (probe radius `r + 2`), `stall_probe.rs` with `HZFIRST`
+  (first weapon release per run).
+- **Scratch:** `~/scratch/hz-a20b/`: `scripts/` (as `~/scratch/hz-a19b/scripts`, plus `cornerclr.py` (bar (vii)b
+  and the tick-0 route length), `sitetrace.py` (the low-clearance ticks per site with the route's offset), `mkD.py`,
+  `mkD.patch`, `measure2.sh` (Solver catalog by `ASS`)), `bin/`, `o/{M,MD}/` (`show.tr`, `showc.tr`, `attr.txt`,
+  `attr_exact.txt`, `inner.txt`, `b40.tr`, `attr40.*`, `split40/`, `probe.txt`, `detour.md`, `stall.txt`, `first.txt`,
+  `cstall.txt`, `b41_<seed>.rs`, `smatrix/`, `harness/`, `permute/`, `rows.md`).
+- **S-H53 (premise).** M reproduces `~/scratch/hz-a19b/o/M`: `show.tr`, `attr.txt`, `attr_exact.txt`, `inner.txt`,
+  `b40.tr`, the 14 harness files, `stall.txt`, `cstall.txt`, battle 41's stands, `probe.txt` and `detour.md`
+  byte-identical; the `Solver` matrix identical but for the catalog path in its header. Not fired. The first M build
+  reused a library built from patched sources (`build.sh` restored the sources with old modification times); it was
+  discarded before any figure was read, and `build.sh` now touches every crate source before building.
+- **Base M's new figures.** (vii)b: site A median `g` 0.671, share below 0.05 0.179, 10th percentile 0.0024 (625
+  unit-ticks); A′ 0.258, 0.224, 0.015 (576); B 0.234, 0.338, 0.009 (317). (xi): tick-0 routes 1,653.54; mean first
+  shot, matrix 24.25, battle 40 76.29.
+- **MD against M** (plan §24.13's table): showcase exact touches 94 → 61, above M on #7, #10, #12, #13; eps 0.01 186 →
+  98 (A 80 → 66, A′ 44 → 3, B 43 → 10); (vii)b A 0.725 / 0.150 / 0.0020, A′ 0.273 / 0.047 / 0.080, B 0.438 / 0.223 /
+  0.037; battle 40 exact 403 → 311, eps 0.01 566 → 449, near (44, 47) above M on seven seeds; harness no family worse,
+  11 families and the mirror byte-identical; H-3 0 of 14,000 on both arms (M's permutation files byte-identical to
+  `~/scratch/hz-a19b/o/M/permute`); matrix verdicts and flags unchanged, battle 40 the only moved battle, misses 6 →
+  4; clashes, battle 41, 39a, 31 byte-identical; CS = S; lane fight t296–616, P0 3 left (no flip); tick-0
+  routes +0.62 %; first shots unchanged. **S-H54 fired** on (vii)a, (vii)b and (viii).
