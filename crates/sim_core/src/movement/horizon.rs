@@ -22,7 +22,7 @@
 //!   movers, whereas lower-priority non-holding allies cast zero shadow and trigger a `1/2`
 //!   parting throttle on contact.
 
-use super::concave::{decay_side_pref, ArcInterval, FreeArcList};
+use super::concave::{decay_side_pref, ArcChoice, ArcEnd, ArcInterval, FreeArcList};
 use super::contact::{contact_request, probe_permits};
 use super::frontier::{is_unpushable_by_obstacle, obstacle_holds_ground};
 use super::math::{
@@ -43,8 +43,8 @@ use super::tuning::{
     HORIZON_REVERSE_SETTLE_ANGLE, HORIZON_RIGHT_HAND_BIAS, HORIZON_ROTARY_HALF_DEN,
     HORIZON_ROTARY_HALF_NUM, HORIZON_ROTARY_MAX_HALF, HORIZON_ROTARY_RADIUS_FACTOR,
     HORIZON_ROTARY_SHIFT_DEN, HORIZON_ROTARY_SHIFT_NUM, HORIZON_SAME_TARGET_NUDGE_FACTOR,
-    HORIZON_SLOW_PEER_MAX_HALF, HORIZON_SLOW_PEER_RADIUS_FACTOR, HORIZON_SLOW_PEER_SHELL,
-    HORIZON_TURN_DROP_DEN, HORIZON_TURN_DROP_NUM, HORIZON_TURN_MIN_SCALE,
+    HORIZON_SIDE_MAX, HORIZON_SLOW_PEER_MAX_HALF, HORIZON_SLOW_PEER_RADIUS_FACTOR,
+    HORIZON_SLOW_PEER_SHELL, HORIZON_TURN_DROP_DEN, HORIZON_TURN_DROP_NUM, HORIZON_TURN_MIN_SCALE,
     HORIZON_WALL_CORNER_SETTLE_ANGLE, HORIZON_WALL_MAX_HALF, HORIZON_WALL_MIN_LOOKAHEAD,
     HORIZON_WALL_RADIUS_FACTOR, HORIZON_WALL_SPEED_TICKS, HORIZON_WALL_SUBDIV_MIN_LEN,
     HORIZON_WALL_SUBDIV_MIN_SPAN, HORIZON_WALL_SUBDIV_STEPS, SOLVER_M1_MIN_SPEED_DIV,
@@ -72,6 +72,23 @@ pub(crate) struct HorizonScratch {
     /// The hard-tagged subset of `intervals` (body shadows classed hard, then the wall shadows),
     /// gathered only for a walker under the half-plane limit's attribution test (`D-H7s`).
     pub hard_intervals: Vec<ArcInterval>,
+    /// For each body shadow `intervals[k]` (`k` below the wall shadows' start), the index into
+    /// `HorizonInput::neighbours` of the body that cast it; gathered only for a walker the line
+    /// cap may limit, so `D-B304′` finds the body whose shadow set a free arc's end. Wall shadows
+    /// are untagged (they follow every body shadow).
+    pub interval_sources: Vec<usize>,
+    /// Blocking wall segments near the edge body `D-B304′` tests for a shut passage.
+    pub passage_segments: Vec<WallSegment>,
+}
+
+impl HorizonScratch {
+    /// Clears the per-step buffers (capacity kept); `passage_segments` is cleared by each query.
+    fn clear(&mut self) {
+        self.intervals.clear();
+        self.wall_segments.clear();
+        self.hard_intervals.clear();
+        self.interval_sources.clear();
+    }
 }
 
 /// Unengaged `AttackMove` / `AcquireMove` steering regime (`WP9`; plan
@@ -880,6 +897,74 @@ fn hard_shadows_leave_a_line_bearing(
         .is_some()
 }
 
+/// Casts every neighbour's body shadow onto `scratch.intervals` ([`cast_single_body_shadow`])
+/// and returns the scan's modifiers. For a walker the line cap may limit (`D-H7s`), it also
+/// gathers the hard shadows into `scratch.hard_intervals` and tags each body shadow with its
+/// neighbour index in `scratch.interval_sources` (`D-B304′`).
+fn cast_body_shadows(
+    input: &HorizonInput<'_>,
+    pathfinder: &Pathfinder,
+    scratch: &mut HorizonScratch,
+    body_lookahead: SimScalar,
+    desired_dir: SimVec2,
+    desired_angle: SimAngle,
+    admits: &mut impl FnMut(&SteeringObstacle) -> bool,
+) -> Result<BodyScanModifiers, MovementMathError> {
+    let line_cap = input.attack_walk.caps_line_turn();
+    let mut modifiers = BodyScanModifiers {
+        front_idle_ally: find_front_idle_ally(input, desired_angle)?,
+        ..BodyScanModifiers::default()
+    };
+    for (index, other) in input.neighbours.iter().enumerate() {
+        if other.id != input.body.id {
+            let start = scratch.intervals.len();
+            let hard = cast_single_body_shadow(
+                input,
+                pathfinder,
+                other,
+                body_lookahead,
+                desired_dir,
+                desired_angle,
+                admits,
+                &mut modifiers,
+                &mut scratch.intervals,
+            )?;
+            // PERFORMANCE RATIONALE:
+            // Why: The attribution test (`D-H7s`) needs the hard shadows alone, but only for a
+            //      walker under the half-plane limit; tagging every scan would copy enemy shadows
+            //      for every unit of a 400-unit clash.
+            // What: Copy a hard body's shadow into the retained `hard_intervals`, and tag each
+            //       body shadow with its neighbour index (`D-B304′`), only in scope.
+            // Trade-off: Two retained `Vec`s (4-byte intervals, word-sized tags); bit-identical
+            //       steps.
+            if line_cap {
+                if hard {
+                    scratch
+                        .hard_intervals
+                        .extend_from_slice(&scratch.intervals[start..]);
+                }
+                scratch
+                    .interval_sources
+                    .resize(scratch.intervals.len(), index);
+            }
+        }
+    }
+    Ok(modifiers)
+}
+
+/// The walker's wall and body lookaheads (world units): the wall horizon is the larger of
+/// [`HORIZON_WALL_SPEED_TICKS`] ticks at top speed, [`HORIZON_WALL_RADIUS_FACTOR`] radii and
+/// [`HORIZON_WALL_MIN_LOOKAHEAD`]; the body horizon at least [`HORIZON_BODY_MIN_LOOKAHEAD`]; both
+/// capped at the gap to the step goal plus [`HORIZON_GAP_OVERSHOOT`].
+fn lookaheads(input: &HorizonInput<'_>) -> (SimScalar, SimScalar) {
+    let wall_horizon = (input.top_speed * HORIZON_WALL_SPEED_TICKS)
+        .max(input.policy.radius * HORIZON_WALL_RADIUS_FACTOR)
+        .max(HORIZON_WALL_MIN_LOOKAHEAD);
+    let body_horizon = wall_horizon.max(HORIZON_BODY_MIN_LOOKAHEAD);
+    let gap_cap = input.gap.saturating_add(HORIZON_GAP_OVERSHOOT);
+    (wall_horizon.min(gap_cap), body_horizon.min(gap_cap))
+}
+
 /// Computes `(velocity, updated_side_pref)` for one mover using the 1D polar horizon.
 pub(crate) fn horizon_step(
     input: &HorizonInput<'_>,
@@ -895,49 +980,18 @@ pub(crate) fn horizon_step(
         return Ok((SimVec2::ZERO, decay_side_pref(input.side_pref)));
     }
     let desired_angle = angle_from(input.body.pos, input.goal);
-    let wall_horizon = (input.top_speed * HORIZON_WALL_SPEED_TICKS)
-        .max(input.policy.radius * HORIZON_WALL_RADIUS_FACTOR)
-        .max(HORIZON_WALL_MIN_LOOKAHEAD);
-    let body_horizon = wall_horizon.max(HORIZON_BODY_MIN_LOOKAHEAD);
-    let gap_cap = input.gap.saturating_add(HORIZON_GAP_OVERSHOOT);
-    let wall_lookahead = wall_horizon.min(gap_cap);
-    let body_lookahead = body_horizon.min(gap_cap);
-
-    scratch.intervals.clear();
-    scratch.wall_segments.clear();
-    scratch.hard_intervals.clear();
+    let (wall_lookahead, body_lookahead) = lookaheads(input);
+    scratch.clear();
     let line_cap = input.attack_walk.caps_line_turn();
-    let mut modifiers = BodyScanModifiers {
-        front_idle_ally: find_front_idle_ally(input, desired_angle)?,
-        ..BodyScanModifiers::default()
-    };
-    for other in input.neighbours {
-        if other.id != input.body.id {
-            let start = scratch.intervals.len();
-            let hard = cast_single_body_shadow(
-                input,
-                pathfinder,
-                other,
-                body_lookahead,
-                desired_dir,
-                desired_angle,
-                &mut admits,
-                &mut modifiers,
-                &mut scratch.intervals,
-            )?;
-            // PERFORMANCE RATIONALE:
-            // Why: The attribution test (`D-H7s`) needs the hard shadows alone, but only for a
-            //      walker under the half-plane limit; tagging every scan would copy enemy shadows
-            //      for every unit of a 400-unit clash.
-            // What: Copy a hard body's shadow into the retained `hard_intervals` only in scope.
-            // Trade-off: One retained `Vec` of 4-byte intervals; bit-identical steps.
-            if hard && line_cap {
-                scratch
-                    .hard_intervals
-                    .extend_from_slice(&scratch.intervals[start..]);
-            }
-        }
-    }
+    let mut modifiers = cast_body_shadows(
+        input,
+        pathfinder,
+        scratch,
+        body_lookahead,
+        desired_dir,
+        desired_angle,
+        &mut admits,
+    )?;
     let wall_start = scratch.intervals.len();
     maybe_cast_wall_shadows(input, pathfinder, desired_dir, wall_lookahead, scratch)?;
     if !scratch.wall_segments.is_empty() {
@@ -959,7 +1013,7 @@ pub(crate) fn horizon_step(
     } else {
         HORIZON_MAX_TURN
     };
-    let Some((raw_angle, next_pref)) = free_arcs.closest_angle_with_margin(
+    let Some(choice) = free_arcs.closest_choice(
         desired_angle,
         HORIZON_CLEARANCE_MARGIN,
         max_turn,
@@ -967,15 +1021,26 @@ pub(crate) fn horizon_step(
         modifiers.right_bias,
         prev_heading,
     ) else {
-        if prev_heading.is_some() || (firing_line_wrap && modifiers.touching_allied_front_ahead) {
-            return Ok((SimVec2::ZERO, decay_side_pref(input.side_pref)));
-        }
-        let boxed = input.step_budget * HORIZON_BOXED_THROTTLE;
-        let damped = budget.min(boxed);
-        return Ok((
-            checked_vec_scale(desired_dir, damped)?,
-            decay_side_pref(input.side_pref),
-        ));
+        let waits =
+            prev_heading.is_some() || (firing_line_wrap && modifiers.touching_allied_front_ahead);
+        return boxed_step(input, budget, desired_dir, waits);
+    };
+    let verdict = if firing_line_wrap {
+        shut_passage_verdict(
+            input,
+            pathfinder,
+            scratch,
+            &free_arcs,
+            desired_angle,
+            choice,
+        )?
+    } else {
+        PassageVerdict::Keep
+    };
+    let (raw_angle, next_pref) = match verdict {
+        PassageVerdict::Keep => (choice.angle, choice.side_pref),
+        PassageVerdict::OtherSide(angle, side_pref) => (angle, side_pref),
+        PassageVerdict::Wait => return Ok((SimVec2::ZERO, input.side_pref)),
     };
     let Some(chosen_angle) = apply_heading_continuity(
         input,
@@ -987,13 +1052,174 @@ pub(crate) fn horizon_step(
     ) else {
         return Ok((SimVec2::ZERO, next_pref));
     };
+    Ok((
+        turned_step(desired_angle, chosen_angle, budget, input.gap)?,
+        next_pref,
+    ))
+}
 
-    let turn_abs = i32::from(desired_angle.diff(chosen_angle).unsigned_abs());
+/// The step of a walker whose horizon holds no admissible bearing: a zero step when it `waits`
+/// (it had a heading, or the half-plane limit boxes it against a touching ally ahead), otherwise a
+/// throttled push along `desired_dir` of at most [`HORIZON_BOXED_THROTTLE`] of its step budget
+/// (world units). The side preference decays either way.
+fn boxed_step(
+    input: &HorizonInput<'_>,
+    budget: SimScalar,
+    desired_dir: SimVec2,
+    waits: bool,
+) -> Result<(SimVec2, i16), MovementMathError> {
+    let side = decay_side_pref(input.side_pref);
+    if waits {
+        return Ok((SimVec2::ZERO, side));
+    }
+    let damped = budget.min(input.step_budget * HORIZON_BOXED_THROTTLE);
+    Ok((checked_vec_scale(desired_dir, damped)?, side))
+}
+
+/// The step along `chosen` (binary angle) of length `budget` (world units per tick) slowed by its
+/// turn off `desired` (the linear turn drop, floored at [`HORIZON_TURN_MIN_SCALE`]) and capped at
+/// `gap`, the distance left to the step goal (world units).
+fn turned_step(
+    desired: SimAngle,
+    chosen: SimAngle,
+    budget: SimScalar,
+    gap: SimScalar,
+) -> Result<SimVec2, MovementMathError> {
+    let turn_abs = i32::from(desired.diff(chosen).unsigned_abs());
     let turn_drop = SimScalar::from_i32(turn_abs) * HORIZON_TURN_DROP_NUM / HORIZON_TURN_DROP_DEN;
     let cos_scale = (SimScalar::ONE - turn_drop).max(HORIZON_TURN_MIN_SCALE);
-    let final_speed = (budget * cos_scale).min(input.gap);
-    let chosen_dir = SimVec2::new(chosen_angle.cos(), chosen_angle.sin());
-    Ok((checked_vec_scale(chosen_dir, final_speed)?, next_pref))
+    let final_speed = (budget * cos_scale).min(gap);
+    checked_vec_scale(SimVec2::new(chosen.cos(), chosen.sin()), final_speed)
+}
+
+/// What rule `D-B304′` makes of the bearing the free-arc search chose under the half-plane limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PassageVerdict {
+    /// The rule does not apply or the chosen edge's passage is open: take the search's choice.
+    Keep,
+    /// The chosen edge is shut; take this bearing on the other side, with this side preference.
+    OtherSide(SimAngle, i16),
+    /// The chosen edge is shut and the other side holds no open admissible edge: wait, keeping
+    /// the side preference unchanged.
+    Wait,
+}
+
+/// Rule `D-B304′` (plan `2026-11-28-unified-crowd-horizon` §28.4, B-304): an allied edge whose
+/// passage is shut by terrain is not a way round.
+///
+/// Called only under the half-plane limit (`firing_line_wrap`, `D-H7s′`'s scope). When the search
+/// turned off `desired` to side *s* (the sign of `desired.diff(choice.angle)`) and the free arc's
+/// end it was inset from is set by a standing body of the walker's own side, E, the edge is
+/// **shut** when terrain lies within `r(E) + r(walker) + terrain radius(walker)` of E's centre on
+/// side *s* of the line from the walker through E ([`edge_passage_shut`]): bodies meet terrain at
+/// their terrain radius and other bodies at their collision radius, so the walker cannot pass
+/// between E and that wall, and the polar view, which has no depth, cannot see the wall inside
+/// E's shadow. A shut edge yields to the nearest admissible margin-inset end on the other side
+/// within the same `HORIZON_HALF_PLANE_TURN` if its own passage is open, with the side preference
+/// set to that side at the committed midpoint `HORIZON_SIDE_MAX / 2` (`update_side_pref`'s first
+/// step from neutral); otherwise the walker waits. Edges set by walls, enemies or moving bodies,
+/// and every edge past which the walker fits, are kept: on ground with no terrain within a body's
+/// width of a standing friend the rule never fires.
+fn shut_passage_verdict(
+    input: &HorizonInput<'_>,
+    pathfinder: &mut Pathfinder,
+    scratch: &mut HorizonScratch,
+    free_arcs: &FreeArcList,
+    desired: SimAngle,
+    choice: ArcChoice,
+) -> Result<PassageVerdict, MovementMathError> {
+    let side = i32::from(desired.diff(choice.angle)).signum();
+    let Some(end) = choice.inset_from else {
+        return Ok(PassageVerdict::Keep);
+    };
+    if side == 0 || !edge_passage_shut(input, pathfinder, scratch, end, side)? {
+        return Ok(PassageVerdict::Keep);
+    }
+    let other = -side;
+    if let Some((angle, other_end)) = free_arcs.nearest_end_on_side(
+        desired,
+        HORIZON_CLEARANCE_MARGIN,
+        HORIZON_HALF_PLANE_TURN,
+        other,
+    ) {
+        if !edge_passage_shut(input, pathfinder, scratch, other_end, other)? {
+            let committed = HORIZON_SIDE_MAX / 2;
+            let side_pref = if other > 0 { committed } else { -committed };
+            return Ok(PassageVerdict::OtherSide(angle, side_pref));
+        }
+    }
+    Ok(PassageVerdict::Wait)
+}
+
+/// The edge body of `end` (`D-B304′`, §28.4 item 1): the neighbour whose body shadow sets that
+/// free arc's end exactly ([`ArcEnd::is_set_by`]; the first in neighbour order on a tie), when it
+/// is a standing unit of the walker's own side; `None` when a wall shadow, an enemy or a moving
+/// body sets it.
+fn edge_body<'a>(
+    input: &HorizonInput<'a>,
+    scratch: &HorizonScratch,
+    end: ArcEnd,
+) -> Option<&'a SteeringObstacle> {
+    let source = scratch
+        .intervals
+        .iter()
+        .zip(&scratch.interval_sources)
+        .find(|&(&interval, _)| end.is_set_by(interval))
+        .map(|(_, &source)| source)?;
+    input
+        .neighbours
+        .get(source)
+        .filter(|body| body.owner == input.body.owner && body.is_standing())
+}
+
+/// Whether the passage past the edge body of `end` on `side` is shut by terrain (`D-B304′`,
+/// §28.4 item 2): a blocking wall segment's nearest point lies strictly closer to E's centre than
+/// `r(E) + r(walker) + terrain radius(walker)` (world units) and on side `side` of the line from
+/// the walker through E (the sign of the cross product of E − walker and that point − E; positive
+/// is the counter-clockwise side). `false` off the ground layer, without a navigation mesh, or when
+/// no standing friend sets the end.
+// PERFORMANCE RATIONALE:
+// Why: The test runs only when a walker under the half-plane limit chose an edge a standing friend
+//      sets, but a fresh `Vec` per query would allocate in steady state behind a firing rank.
+// What: Query the mesh into the retained `HorizonScratch::passage_segments` and compare exact
+//      squared distances and cross products on raw fixed-point values (`i128`), no root taken.
+// Trade-off: One more retained `Vec<WallSegment>` per workspace; results are exact.
+fn edge_passage_shut(
+    input: &HorizonInput<'_>,
+    pathfinder: &mut Pathfinder,
+    scratch: &mut HorizonScratch,
+    end: ArcEnd,
+    side: i32,
+) -> Result<bool, MovementMathError> {
+    if input.policy.layer != MovementLayer::Ground || pathfinder.navmesh().is_none() {
+        return Ok(false);
+    }
+    let Some(edge) = edge_body(input, scratch, end) else {
+        return Ok(false);
+    };
+    let reach = edge
+        .radius
+        .checked_add(input.body.radius)
+        .and_then(|r| r.checked_add(input.policy.terrain_radius()))
+        .ok_or(MovementMathError::Unrepresentable)?;
+    pathfinder.blocking_segments_within(
+        input.map,
+        &contact_request(edge.pos, reach),
+        edge.pos,
+        &mut scratch.passage_segments,
+    );
+    let reach_sq = i128::from(reach.raw()) * i128::from(reach.raw());
+    let to_edge = checked_vec_sub(edge.pos, input.body.pos)?;
+    let shut = scratch.passage_segments.iter().any(|segment| {
+        let contact = segment.contact.point;
+        let (dx, dy) = (
+            i128::from(contact.x.raw()) - i128::from(edge.pos.x.raw()),
+            i128::from(contact.y.raw()) - i128::from(edge.pos.y.raw()),
+        );
+        let cross = i128::from(to_edge.x.raw()) * dy - i128::from(to_edge.y.raw()) * dx;
+        segment.contact.distance_sq < reach_sq && cross.signum() == i128::from(side.signum())
+    });
+    Ok(shut)
 }
 
 #[cfg(test)]
@@ -1969,6 +2195,235 @@ mod tests {
             "premise: the walker waited behind the line: {:?}",
             unit.position
         );
+        Ok(())
+    }
+
+    /// The showcase's boxed walker at the shut edge (plan Amendment 24 §28.2: P0 #8 at tick 998
+    /// of arm R; its tick 1,111 on `main` is the same scene): positions in thousandths of a world
+    /// unit before the scene's offset, the walker first, then the three allies of radius 3/8
+    /// firing at P1's structure (#4, #9, #6). #4 sets the clockwise end of the walker's free arc.
+    const SHUT_EDGE_SCENE: [(i32, i32); 4] = [
+        (47_274, 52_286),
+        (48_324, 51_895),
+        (47_967, 52_598),
+        (47_693, 53_423),
+    ];
+
+    /// The offset (thousandths of a world unit) that puts the mineral block's corner, the cell
+    /// corner (49, 51) of the block [`south_east_block`], 0.92 from #4's centre on the clockwise
+    /// passage, behind #4 as the walker sees it (§28.2: 0.918 = |(0.500, −0.770)|; the walker
+    /// fits past #4 only where the wall is at least 3/8 + 3/8 + 3/8 = 1.125 from its centre).
+    const SHUT_OFFSET: (i32, i32) = (176, -125);
+
+    /// The mineral block of the shut-edge scenes: cells x 49–52, y 46–50 (its north-west corner
+    /// is the point (49, 51)).
+    fn south_east_block(x: u32, y: u32) -> bool {
+        (49..53).contains(&x) && (46..51).contains(&y)
+    }
+
+    /// The outcome of one step of the shut-edge scene: the step (world units), the returned side
+    /// preference, the bearing to the goal and the horizon scratch the step left.
+    struct ShutEdgeStep {
+        step: SimVec2,
+        side: i16,
+        desired: SimAngle,
+        scratch: HorizonScratch,
+    }
+
+    impl ShutEdgeStep {
+        /// The signed turn of the step off the goal bearing (binary angle units, positive
+        /// counter-clockwise; 0 for a zero step).
+        fn turn(&self) -> i16 {
+            if self.step == SimVec2::ZERO {
+                return 0;
+            }
+            self.desired.diff(angle_from(SimVec2::ZERO, self.step))
+        }
+    }
+
+    /// One step of the walker of [`SHUT_EDGE_SCENE`] moved by `offset` (thousandths of a world
+    /// unit) on a 64 × 64 map whose cells for which `wall` holds are cliffs, attack-moving under
+    /// the line cap towards a goal 5 away at a bearing of `goal_degrees`, with side preference
+    /// `side_pref`.
+    fn shut_edge_step(
+        offset: (i32, i32),
+        wall: impl Fn(u32, u32) -> bool,
+        goal_degrees: i32,
+        side_pref: i16,
+    ) -> Result<ShutEdgeStep, MovementMathError> {
+        let (map, mut pathfinder) = walled(64, wall)?;
+        let at = |(x, y): (i32, i32)| pt(x + offset.0, 1_000, y + offset.1, 1_000);
+        let from = at(SHUT_EDGE_SCENE[0]);
+        let allies = [
+            friend(4, at(SHUT_EDGE_SCENE[1])),
+            friend(9, at(SHUT_EDGE_SCENE[2])),
+            friend(6, at(SHUT_EDGE_SCENE[3])),
+        ];
+        let attacking = firing(&allies);
+        let raw = goal_degrees.rem_euclid(360) * 65_536 / 360;
+        let desired =
+            SimAngle::from_raw(u16::try_from(raw).map_err(|_| MovementMathError::Unrepresentable)?);
+        let unit = SimVec2::new(desired.cos(), desired.sin());
+        let goal = checked_vec_add(from, checked_vec_scale(unit, s(5, 1))?)?;
+        let mut input = walker(
+            &map,
+            from,
+            goal,
+            AttackWalkMode::LineCap,
+            &allies,
+            &attacking,
+        )?;
+        input.side_pref = side_pref;
+        let mut scratch = HorizonScratch::default();
+        let (step, side) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
+        Ok(ShutEdgeStep {
+            step,
+            side,
+            desired: angle_from(from, goal),
+            scratch,
+        })
+    }
+
+    /// The showcase's side preference at the shut edge (#8 at tick 998 of arm R), clockwise.
+    const SHUT_EDGE_SIDE: i16 = -896;
+
+    /// Plan Amendment 24 §28.7 test 1 (`D-B304′`; red before it): the boxed walker north-west of
+    /// #4, whose clockwise passage the mineral block closes 0.92 from #4's centre, with its
+    /// counter-clockwise edge beyond the half-plane (goal bearing 3°): the step is zero and the
+    /// side preference unchanged, where before it stepped clockwise along #4 into the pocket
+    /// (§26.2's cycle 1 swap).
+    #[test]
+    fn a_walker_whose_allied_edge_is_shut_by_terrain_waits() -> Result<(), MovementMathError> {
+        let out = shut_edge_step(SHUT_OFFSET, south_east_block, 3, SHUT_EDGE_SIDE)?;
+        assert!(
+            !out.scratch.wall_segments.is_empty(),
+            "premise: the block is within the wall lookahead"
+        );
+        assert_eq!(out.step, SimVec2::ZERO, "the walker waits");
+        assert_eq!(out.side, SHUT_EDGE_SIDE, "its side preference is unchanged");
+        Ok(())
+    }
+
+    /// Asserts a clockwise step within [`HORIZON_HALF_PLANE_TURN`] and a clockwise preference.
+    fn assert_clockwise_step(out: &ShutEdgeStep) {
+        let turn = out.turn();
+        assert!(
+            turn < 0 && turn.unsigned_abs() <= HORIZON_HALF_PLANE_TURN,
+            "a clockwise step within the half-plane: turn {turn}, {:?}",
+            out.step
+        );
+        assert!(out.side < 0, "the preference is clockwise: {}", out.side);
+    }
+
+    /// Plan Amendment 24 §28.7 test 2 (guard): test 1 with the block's corner 1.24 from #4's
+    /// centre (offset (−0.124, 0.055)), past the sum 1.125: the walker fits and the clockwise
+    /// step is taken.
+    #[test]
+    fn a_walker_that_fits_past_its_allied_edge_takes_it() -> Result<(), MovementMathError> {
+        let out = shut_edge_step((-124, 55), south_east_block, 3, SHUT_EDGE_SIDE)?;
+        assert!(
+            !out.scratch.wall_segments.is_empty(),
+            "premise: the block is within the wall lookahead"
+        );
+        assert_clockwise_step(&out);
+        Ok(())
+    }
+
+    /// Plan Amendment 24 §28.7 test 3 (guard): test 1 with the block on #4's far side from the
+    /// clockwise passage (its corner 0.78 from #4's centre, to the left of the line from the
+    /// walker through #4): the clockwise passage is open and the clockwise step is taken.
+    #[test]
+    fn terrain_on_the_far_side_of_the_edge_body_does_not_shut_the_edge(
+    ) -> Result<(), MovementMathError> {
+        let north_east_block = |x: u32, y: u32| (49..53).contains(&x) && (52..56).contains(&y);
+        let out = shut_edge_step((76, -395), north_east_block, 3, SHUT_EDGE_SIDE)?;
+        let edge = pt(48_324 + 76, 1_000, 51_895 - 395, 1_000);
+        assert!(
+            distance(pt(49, 1, 52, 1), edge)? < s(9, 8),
+            "premise: the block's corner lies within the passage reach of #4"
+        );
+        assert!(
+            !out.scratch.wall_segments.is_empty(),
+            "premise: the block is within the wall lookahead"
+        );
+        assert_clockwise_step(&out);
+        Ok(())
+    }
+
+    /// Plan Amendment 24 §28.7 test 4 (guard): test 1's scene with the goal at a bearing of 22°,
+    /// so the search chooses the shut clockwise edge (about 88° off) while the counter-clockwise
+    /// edge (about 92° off, within the half-plane) passes #6 and #9 on open ground: the walker
+    /// steps counter-clockwise and its side preference is set to that side at the committed
+    /// midpoint, `HORIZON_SIDE_MAX / 2`.
+    #[test]
+    fn a_shut_edge_yields_to_an_open_edge_on_the_other_side() -> Result<(), MovementMathError> {
+        let out = shut_edge_step(SHUT_OFFSET, south_east_block, 22, 0)?;
+        let turn = out.turn();
+        assert!(
+            turn > 0 && turn.unsigned_abs() <= HORIZON_HALF_PLANE_TURN,
+            "a counter-clockwise step within the half-plane: turn {turn}, {:?}",
+            out.step
+        );
+        assert_eq!(out.side, HORIZON_SIDE_MAX / 2);
+        Ok(())
+    }
+
+    /// Plan Amendment 24 §28.7 test 5 (guard): with the block 0.32 further east (offset
+    /// (0.5, 0)) its west face casts shadows past #4's, so a wall sets the clockwise end of the
+    /// free arc: the rule does not judge a wall edge and the walker slides clockwise along it, as
+    /// before.
+    #[test]
+    fn an_edge_set_by_a_wall_shadow_is_unchanged() -> Result<(), MovementMathError> {
+        let out = shut_edge_step((500, 0), south_east_block, 3, SHUT_EDGE_SIDE)?;
+        let scratch = &out.scratch;
+        let free = FreeArcList::subtract_intervals(&scratch.intervals, &mut Vec::new());
+        let end = free
+            .closest_choice(
+                out.desired,
+                HORIZON_CLEARANCE_MARGIN,
+                HORIZON_HALF_PLANE_TURN,
+                0,
+                0,
+                None,
+            )
+            .and_then(|choice| choice.inset_from)
+            .ok_or(MovementMathError::Unrepresentable)?;
+        let setters: Vec<usize> = (0..scratch.intervals.len())
+            .filter(|&k| end.is_set_by(scratch.intervals[k]))
+            .collect();
+        assert!(
+            !setters.is_empty() && setters.iter().all(|&k| k >= scratch.interval_sources.len()),
+            "premise: only wall shadows set the clockwise end: {setters:?}"
+        );
+        assert_clockwise_step(&out);
+        Ok(())
+    }
+
+    /// Plan Amendment 24 §28.7 test 6 (guard): open ground (no terrain), battle 39a's shape: four
+    /// allies firing abreast across the walker's bearing north (0.8 apart, narrower than a body
+    /// and its margin), the walker 1.0 behind the second from the east end: the clockwise flank
+    /// step round the rank's east end is taken, and no terrain is queried.
+    #[test]
+    fn a_flank_walk_round_a_rank_on_open_ground_is_unchanged() -> Result<(), MovementMathError> {
+        let (map, mut pathfinder) = walled(32, |_, _| false)?;
+        let rank = [
+            friend(2, pt(90, 10, 10, 1)),
+            friend(3, pt(98, 10, 10, 1)),
+            friend(4, pt(106, 10, 10, 1)),
+            friend(5, pt(114, 10, 10, 1)),
+        ];
+        let attacking = firing(&rank);
+        let (from, goal) = (pt(106, 10, 9, 1), pt(106, 10, 20, 1));
+        let input = walker(&map, from, goal, AttackWalkMode::LineCap, &rank, &attacking)?;
+        let mut scratch = HorizonScratch::default();
+        let (step, side) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
+        let turn = angle_from(from, goal).diff(angle_from(SimVec2::ZERO, step));
+        assert!(
+            step != SimVec2::ZERO && turn < 0 && turn.unsigned_abs() <= HORIZON_HALF_PLANE_TURN,
+            "a clockwise flank step within the half-plane: turn {turn}, {step:?}"
+        );
+        assert!(side < 0, "the preference is clockwise: {side}");
+        assert!(scratch.passage_segments.is_empty(), "no terrain is near");
         Ok(())
     }
 }
