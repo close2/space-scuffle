@@ -753,12 +753,10 @@ pub struct Entity {
     ///
     /// Invariant: it names the target of the unit's front attack order, or the enemy target
     /// acquisition tracks for a holding unit or a weapon that may fire outside an attack order,
-    /// or it is `None`. Every ending of an attack clears it: movement (when the target is gone,
-    /// unavailable or out of reach, or a walk to a lost target's last seen point arrives,
-    /// B-295), acquisition (when it abandons an attack), and an order that replaces the attack
-    /// (a non-queued order or a mode switch, B-303). Only Hold Position carries the name across
-    /// an order change: a holder tracks through it, and acquisition re-validates it the same
-    /// tick.
+    /// or it is `None`. Movement (when the target is gone, unavailable or out of reach, or a walk
+    /// to a lost target's last seen point arrives, B-295) and acquisition (when it abandons an
+    /// attack) clear it with every attack order they end. An order a player gives in its place
+    /// does not clear it yet: that is B-303.
     pub current_target: Option<EntityId>,
     /// The enemy this unit's weapon works against inside an attack order whose target it cannot
     /// work against this tick, for a weapon whose data lets it fire at other targets
@@ -1295,9 +1293,6 @@ impl Entity {
         self.abandon_task_leg();
         self.order_queue.clear();
         self.is_holding_position = false;
-        // The mode switch replaces the attack, and the attack takes its target with it (B-303,
-        // rule `D-B303`).
-        self.current_target = None;
     }
 
     /// Handles player move input during combat, executing SC2 backswing cancellation: `order` is
@@ -1427,12 +1422,6 @@ impl Entity {
         // The weapon's own target belongs to the attack order being replaced (plan
         // `2026-11-24-fire-rules` D-1); acquisition chooses anew under the new order.
         self.weapon_target = None;
-        // The attack the order replaces takes its target with it (B-303, rule `D-B303`):
-        // acquisition chooses anew the same tick, before movement or combat reads it. Hold
-        // Position keeps the name a holder tracks through, and an attack names its own below.
-        if !matches!(order, UnitOrder::HoldPosition) {
-            self.current_target = None;
-        }
         self.movement.restart();
         self.movement.side_pref = 0;
         self.abandon_task_leg();
@@ -2389,9 +2378,7 @@ mod order_walks_tests {
 mod weapon_target_tests {
     //! Plan `2026-11-24-fire-rules` D-1: the target a weapon chose inside an attack order belongs
     //! to that order, so every order that replaces the unit's orders clears it, and a queued
-    //! order, which leaves the front order in place, keeps it. The same holds for the attack's
-    //! `current_target` (plan `2026-11-28-unified-crowd-horizon` §27, `D-B303`), which only Hold
-    //! Position keeps.
+    //! order, which leaves the front order in place, keeps it.
     use crate::test_support::world;
     use sim_map::{CliffLevel, GameMap, MapCell};
     use sim_types::{
@@ -2530,77 +2517,6 @@ mod weapon_target_tests {
                 "{order:?} queued leaves the front order and its weapon target"
             );
         }
-        Ok(())
-    }
-
-    /// A mobile ground unit of the shipped catalog on a flat 16 × 16 world; returns the world
-    /// and the unit.
-    fn mobile_ground_unit() -> Result<(crate::SimWorld, EntityId), Box<dyn std::error::Error>> {
-        let map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(0)))?;
-        let mut world = world(map, 3);
-        let kind = world
-            .catalog
-            .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
-            .map(|arch| arch.unit_type_id)
-            .ok_or("the shipped catalog has a mobile ground unit")?;
-        let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(8, 8))?;
-        Ok((world, unit))
-    }
-
-    /// Puts `entity` in front of an attack on `EntityId(98)` that it names as its target.
-    fn attack_entity_98(entity: &mut super::Entity) {
-        entity.order_queue = [UnitOrder::AttackTarget {
-            target: EntityId(98),
-            origin: AttackOrigin::Explicit,
-        }]
-        .into_iter()
-        .collect();
-        entity.current_target = Some(EntityId(98));
-    }
-
-    /// `D-B303` (plan `2026-11-28-unified-crowd-horizon` §27.6 test 1, B-303): a non-queued order
-    /// replaces the attack and takes its `current_target` with it, for every order but Hold
-    /// Position, which keeps the name a holder tracks through, and an attack, which names its
-    /// own target. A queued order leaves the front attack and its target standing.
-    #[test]
-    fn commit_order_clears_the_current_target_for_every_order_but_hold(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let (mut world, unit) = mobile_ground_unit()?;
-        let entity = world.entities.get_mut(&unit).ok_or("unit")?;
-        for order in every_order(SimVec2::from_i32(4, 4)) {
-            attack_entity_98(entity);
-            entity.commit_order(order.clone(), false);
-            let expected = match order {
-                UnitOrder::HoldPosition => Some(EntityId(98)),
-                UnitOrder::AttackTarget { target, .. } => Some(target),
-                _ => None,
-            };
-            assert_eq!(
-                entity.current_target, expected,
-                "{order:?} replaces the attack"
-            );
-            attack_entity_98(entity);
-            entity.commit_order(order.clone(), true);
-            assert_eq!(
-                entity.current_target,
-                Some(EntityId(98)),
-                "{order:?} queued leaves the front attack and its target"
-            );
-        }
-        Ok(())
-    }
-
-    /// `D-B303` (§27.6 test 2): a mode switch given without Shift replaces the unit's orders, the
-    /// attack among them, and takes its `current_target` with it.
-    #[test]
-    fn a_mode_switch_clears_the_current_target() -> Result<(), Box<dyn std::error::Error>> {
-        let (mut world, unit) = mobile_ground_unit()?;
-        let entity = world.entities.get_mut(&unit).ok_or("unit")?;
-        attack_entity_98(entity);
-        entity.replace_orders_after_mode_switch();
-        assert!(entity.order_queue.is_empty());
-        assert_eq!(entity.current_target, None);
         Ok(())
     }
 }

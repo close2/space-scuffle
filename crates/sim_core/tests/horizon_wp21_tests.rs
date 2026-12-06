@@ -284,13 +284,7 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 2_247_839_863_194_056_640;
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 23 (`D-B303`, B-303, §27.6
-/// item 8): the scene's stutterers walk back from the pillar with no `current_target`, as a
-/// player's non-queued `Move` now takes the replaced attack's target with it, so contact no
-/// longer reads them as engaged inside their band; behaviour moves by that rule alone (was
-/// `15_030_052_946_999_501_916`). The test's claim is re-checked: the other three rows
-/// reproduce, and the scene played on `D-B303` with the speed-up switched off gives this value.
-const HORIZON_STUTTER_CHECKSUM: u64 = 5_736_463_704_211_580_478;
+const HORIZON_STUTTER_CHECKSUM: u64 = 15_030_052_946_999_501_916;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are

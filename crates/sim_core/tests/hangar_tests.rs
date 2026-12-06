@@ -448,20 +448,12 @@ fn a_new_release_sends_the_members_at_the_new_target() -> TestResult {
 /// its target, every member returns. The leash of an attacking member is measured from the
 /// hangar unit to the hangar's target (Q0151 (a), plan `2026-12-03-movement-work-on-solver`
 /// Amendment 2 item 4).
-///
-/// The host walks west, away from the fleeing dummy, so that it arrives with the dummy outside
-/// its scan and stays idle (plan `2026-11-28-unified-crowd-horizon` §27.6 item 8, `D-B303`).
-/// The scene used to send it east to (60, 32), past the dummy: there it relied on the name of
-/// the cancelled attack the `Move` left behind (B-303), which made the host an engaged body
-/// inside its band and put it 10.9 from the dummy on arrival; with the name cleared it walks as
-/// a walker, arrives 5.3 away, acquires the dummy (an idle unit acquires an enemy in scan) and
-/// chases it, so the leash never breaks. The claim is unchanged; only the goal moved.
 #[test]
 fn the_leash_recalls_members_and_a_move_alone_does_not() -> TestResult {
     let mut bay = bay()?;
     let (host, target) = bay.engaged()?;
     bay.steps(40);
-    let away = at(4, 32);
+    let away = at(60, 32);
     bay.step_with(vec![command(
         ME,
         vec![host],
