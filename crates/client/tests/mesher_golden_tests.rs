@@ -51,6 +51,13 @@
 //!   full cuts on `showcase_canyon`, 7 on the synthetic map; review capture
 //!   `~/scratch/straight-diagonals/review/` (`contact_sheet.png`, column `diagonals_wp2/`).
 //!   `default_arena` has no staircase, and no pick hash changed.
+//! - The three mesh hashes and the `showcase_canyon` and synthetic ramp-free chunk hashes were
+//!   re-recorded by plan `2026-12-01-straight-diagonal-cliffs` Amendment 4 WP1 (B-302): an edge's
+//!   wall rows are the whole edge's profile in every threshold run, so a run below the edge's top
+//!   ends on its canonical row there and a run above its bottom starts on one (D-A2); a ramp
+//!   edge's top gets its row (R6); and a straight contour whose two ends differ in rim splits at
+//!   a junction column at the dual cell's centre (D-A3). `default_arena`'s ramp-free chunks have
+//!   no run split and did not move; no pick hash or hit count changed.
 //! - A golden may only change together with a deliberate, documented change in terrain output.
 
 #![allow(
@@ -258,7 +265,7 @@ fn default_arena_mesh_and_picking_are_bit_exact() {
         "default_arena",
         mesh_hash(&map),
         pick_hash(&map),
-        (0x8b6b_69ce_ed8b_cf97, 0x0d13_089f_628a_56b8, 2321),
+        (0x54bf_78a4_16a3_c1ff, 0x0d13_089f_628a_56b8, 2321),
     );
 }
 
@@ -269,7 +276,7 @@ fn showcase_canyon_mesh_and_picking_are_bit_exact() {
         "showcase_canyon",
         mesh_hash(&map),
         pick_hash(&map),
-        (0x7d2d_6667_3729_6669, 0xd059_17a4_edfe_bf3a, 2262),
+        (0x368d_1de6_b403_65b4, 0xd059_17a4_edfe_bf3a, 2262),
     );
 }
 
@@ -280,7 +287,7 @@ fn synthetic_map_mesh_and_picking_are_bit_exact() {
         "synthetic",
         mesh_hash(&map),
         pick_hash(&map),
-        (0xc7cf_28f9_598e_a15e, 0xe991_3ab4_d9ba_9745, 1532),
+        (0x7c69_9620_01af_8f63, 0xe991_3ab4_d9ba_9745, 1532),
     );
 }
 
@@ -288,7 +295,7 @@ fn synthetic_map_mesh_and_picking_are_bit_exact() {
 /// recorded before plan `2026-11-09-ramp-geometry` WP1 changed the mesher's ramp handling, and
 /// must not move with any later ramp change (plan section 4, D-3 and D-5). They move with cliff
 /// changes, and were re-recorded by plan `2026-11-30-terrain-and-air-indicators` WP1 and WP3 and
-/// plan `2026-12-01-straight-diagonal-cliffs` WP1 and WP2.
+/// plan `2026-12-01-straight-diagonal-cliffs` WP1, WP2 and Amendment 4 WP1.
 #[test]
 fn ramp_free_chunks_are_bit_exact() {
     let maps = [
@@ -300,9 +307,9 @@ fn ramp_free_chunks_are_bit_exact() {
         (
             "showcase_canyon",
             load_shipped_map("showcase_canyon.scmap.ron"),
-            (0x7070_0bdb_731b_c5d3, 21),
+            (0x5462_8a5b_44c7_cda8, 21),
         ),
-        ("synthetic", synthetic_map(), (0xebb4_3f3f_7c63_f8e8, 1)),
+        ("synthetic", synthetic_map(), (0xd672_03a6_06d4_5e32, 1)),
     ];
     let mut changed = Vec::new();
     for (name, map, expected) in maps {

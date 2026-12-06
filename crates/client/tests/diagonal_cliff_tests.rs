@@ -47,6 +47,16 @@
 //!   half-cut quadrants held to the same `0.2` limit; only quadrants of dual cells with a ramp
 //!   corner are still reported. It holds on `main` already (the deepest body at a bevel stands on
 //!   its foot or rim, at most `0.16` down; evidence §10), so it is a guard the clip must keep.
+//! - **T-C** (`wall_columns_agree_across_run_splits_*`; Amendment 4, B-302): at every edge
+//!   midpoint that both of its dual cells draw from the midpoint's own profile, the wall vertices
+//!   the two dual cells put on that column agree: a row at an altitude both draw is the same
+//!   vertex bit for bit, and a vertex only one draws (a strip's sample at a row height of its
+//!   other end) lies on the other's polyline. It generalises `terrain_tests`' chunk-seam
+//!   comparison to every column.
+//! - **T-H** (`no_hole_in_the_drawn_surface_*`; Amendment 4, B-302 and F3): every `1/64` lattice
+//!   point of a non-abyss cell has a triangle under it, except within the void setback (and the
+//!   simulation's fixed-point step) of a void cell or the map's border, and beyond the 45° cut of
+//!   a convex corner above the void, which draws nothing by design.
 //!
 //! Altitudes are compared exactly (`clippy::float_cmp` is allowed): the mesher writes every row
 //! at a level's height or a fixed offset from it, bit for bit.
@@ -860,6 +870,368 @@ fn brink_drop_at_bevels_where_the_simulation_admits_a_body_diagonal_fixture() {
 #[test]
 fn brink_drop_at_bevels_where_the_simulation_admits_a_body_bevel_fixture() {
     assert_brink_drops("bevel_fixture", &bevel::bevel_fixture(), true);
+}
+
+// -------------------------------------------------------------------------------------------------
+// T-C (Amendment 4, B-302)
+// -------------------------------------------------------------------------------------------------
+
+/// The marching level of cell `(x, y)` as the tests read it: `None` for a ramp, -1 for the abyss
+/// and every cell off the map.
+fn test_level(map: &GameMap, x: i32, y: i32) -> Option<i32> {
+    let (Ok(ux), Ok(uy)) = (u32::try_from(x), u32::try_from(y)) else {
+        return Some(-1);
+    };
+    let Ok(cell) = map.cell(ux, uy) else {
+        return Some(-1);
+    };
+    if map.ramp_profile(ux, uy).is_some() {
+        None
+    } else if cell.terrain_kind == sim_map::grid::TerrainKind::Abyss {
+        Some(-1)
+    } else {
+        Some(i32::from(cell.cliff_level.0))
+    }
+}
+
+/// One wall column of T-C: the cell edge between two cells of different levels, neither a ramp,
+/// as its midpoint and whether the dual edge it lies on runs along X (`along_x`, the two cells
+/// side by side in X).
+#[derive(Debug, Clone, Copy)]
+struct Column {
+    midpoint: (f32, f32),
+    along_x: bool,
+}
+
+/// Every wall column of `map` that both of its dual cells draw from the midpoint's profile: the
+/// cell edges between two non-ramp cells of different levels (the map's border included), except
+/// where a corner cell of either dual cell has a full cut, whose chamfer replaces the midpoint
+/// (D-2).
+fn wall_columns(map: &GameMap) -> Vec<Column> {
+    let cut_cells: BTreeSet<(i32, i32)> = diagonal_cuts(map).iter().map(|c| c.cell).collect();
+    let near_cut = |x0: i32, y0: i32, x1: i32, y1: i32| {
+        (x0..=x1).any(|x| (y0..=y1).any(|y| cut_cells.contains(&(x, y))))
+    };
+    let mut columns = Vec::new();
+    let (w, h) = (map.width() as i32, map.height() as i32);
+    for y in -1..=h {
+        for x in -1..=w {
+            let here = test_level(map, x, y);
+            // The edge x + 1 between (x, y) and (x + 1, y): dual cells (x + 1, y) and (x + 1, y + 1).
+            if let (Some(a), Some(b)) = (here, test_level(map, x + 1, y)) {
+                if a != b && (a >= 0 || b >= 0) && !near_cut(x - 1, y - 1, x + 2, y + 1) {
+                    columns.push(Column {
+                        midpoint: (x as f32 + 1.0, y as f32 + 0.5),
+                        along_x: true,
+                    });
+                }
+            }
+            if let (Some(a), Some(b)) = (here, test_level(map, x, y + 1)) {
+                if a != b && (a >= 0 || b >= 0) && !near_cut(x - 1, y - 1, x + 1, y + 2) {
+                    columns.push(Column {
+                        midpoint: (x as f32 + 0.5, y as f32 + 1.0),
+                        along_x: false,
+                    });
+                }
+            }
+        }
+    }
+    columns
+}
+
+/// T-C on `map`: every failure, as text, and the number of columns compared.
+fn column_failures(map: &GameMap) -> (Vec<String>, usize) {
+    let mesh = MapMesh::build(map);
+    // Wall vertices bucketed by the bits of their coordinate across the dual edge's line.
+    let mut by_line: BTreeMap<(bool, u32), Vec<(usize, usize)>> = BTreeMap::new();
+    let walls: Vec<&[Vec3; 3]> = mesh.tris.iter().filter(|t| !is_floor(t)).collect();
+    for (ti, t) in walls.iter().enumerate() {
+        for (vi, p) in t.iter().enumerate() {
+            by_line
+                .entry((true, p.z.to_bits()))
+                .or_default()
+                .push((ti, vi));
+            by_line
+                .entry((false, p.x.to_bits()))
+                .or_default()
+                .push((ti, vi));
+        }
+    }
+    let mut failures = Vec::new();
+    let columns = wall_columns(map);
+    for column in &columns {
+        let (mx, mz) = column.midpoint;
+        // A column on a dual edge along X lies on the line z = mz; its rows stand within half a
+        // cell of the midpoint along the line.
+        let (line, key, centre) = if column.along_x {
+            (mz, (true, mz.to_bits()), mx)
+        } else {
+            (mx, (false, mx.to_bits()), mz)
+        };
+        let across = |p: Vec3| if column.along_x { p.z } else { p.x };
+        let along = |p: Vec3| if column.along_x { p.x } else { p.z };
+        let mut sides: [BTreeSet<[u32; 3]>; 2] = [BTreeSet::new(), BTreeSet::new()];
+        for &(ti, vi) in by_line.get(&key).map_or(&[][..], Vec::as_slice) {
+            let t = walls[ti];
+            let p = t[vi];
+            if (along(p) - centre).abs() > 0.5 {
+                continue;
+            }
+            let off = t.iter().map(|&q| across(q) - line).find(|d| d.abs() > 1e-6);
+            let Some(off) = off else {
+                continue;
+            };
+            sides[usize::from(off > 0.0)].insert(bits(p));
+        }
+        let polyline = |side: &BTreeSet<[u32; 3]>| -> BTreeMap<u32, (f32, f32)> {
+            side.iter()
+                .map(|v| (v[1], (f32::from_bits(v[0]), f32::from_bits(v[2]))))
+                .collect()
+        };
+        let (a, b) = (polyline(&sides[0]), polyline(&sides[1]));
+        if let Some(problem) = column_mismatch(&a, &b).or_else(|| column_mismatch(&b, &a)) {
+            failures.push(format!("column at ({mx}, {mz}): {problem}"));
+        }
+    }
+    (failures, columns.len())
+}
+
+/// How the vertices `a` of one dual cell's strips on a column (by altitude bits, then world
+/// XZ) disagree with `b`, the other dual cell's: a row at an altitude both draw must be the same
+/// vertex bit for bit (D-A2), and a vertex at an altitude only `a` draws must lie on `b`'s
+/// polyline. Such a vertex is a strip's sample of its column at a row height of the strip's
+/// other end (`emit_wall_strip` adds one per distinct height of either profile), the linear
+/// interpolation of the column's own rows, so it opens no crack; it may carry the rounding of
+/// one interpolation, `1e-5` world units.
+fn column_mismatch(a: &BTreeMap<u32, (f32, f32)>, b: &BTreeMap<u32, (f32, f32)>) -> Option<String> {
+    let mut b_rows: Vec<(f32, (f32, f32))> =
+        b.iter().map(|(&y, &xz)| (f32::from_bits(y), xz)).collect();
+    b_rows.sort_by(|p, q| p.0.total_cmp(&q.0));
+    for (&y_bits, &xz) in a {
+        let y = f32::from_bits(y_bits);
+        if let Some(&other) = b.get(&y_bits) {
+            if (other.0.to_bits(), other.1.to_bits()) != (xz.0.to_bits(), xz.1.to_bits()) {
+                return Some(format!("row at y {y}: {xz:?} against {other:?}"));
+            }
+            continue;
+        }
+        let above = b_rows.iter().find(|r| r.0 > y);
+        let below = b_rows.iter().rev().find(|r| r.0 < y);
+        let (Some(&(y1, p1)), Some(&(y0, p0))) = (above, below) else {
+            return Some(format!(
+                "vertex at y {y} {xz:?} beyond the other side's rows"
+            ));
+        };
+        let t = (y - y0) / (y1 - y0);
+        let expected = (p0.0 + (p1.0 - p0.0) * t, p0.1 + (p1.1 - p0.1) * t);
+        if (expected.0 - xz.0).abs() > 1e-5 || (expected.1 - xz.1).abs() > 1e-5 {
+            return Some(format!(
+                "vertex at y {y} {xz:?} off the other side's polyline ({expected:?})"
+            ));
+        }
+    }
+    None
+}
+
+fn assert_columns_agree(name: &str, map: &GameMap) {
+    let (failures, columns) = column_failures(map);
+    println!("{name}: {columns} wall columns, {} differ", failures.len());
+    assert!(columns > 0, "{name}: premise: the map has wall columns");
+    assert!(
+        failures.is_empty(),
+        "{name}: {} wall columns differ between their dual cells, e.g.:\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(12)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn wall_columns_agree_across_run_splits_showcase_canyon() {
+    assert_columns_agree("showcase_canyon", &showcase_canyon());
+}
+
+#[test]
+fn wall_columns_agree_across_run_splits_default_arena() {
+    assert_columns_agree("default_arena", &default_arena());
+}
+
+#[test]
+fn wall_columns_agree_across_run_splits_diagonal_fixture() {
+    assert_columns_agree("diagonal_fixture", &diagonal_fixture());
+}
+
+#[test]
+fn wall_columns_agree_across_run_splits_bevel_fixture() {
+    assert_columns_agree("bevel_fixture", &bevel::bevel_fixture());
+}
+
+// -------------------------------------------------------------------------------------------------
+// T-H (Amendment 4, B-302 and F3)
+// -------------------------------------------------------------------------------------------------
+
+/// Lattice steps per cell of T-H.
+const HOLE_LATTICE: u32 = 64;
+
+/// T-H on `map`: the lattice points of non-abyss cells that no triangle covers, beyond the band
+/// `band` beside every void cell (the abyss and the map's border), grouped by cell.
+fn uncovered_points(map: &GameMap, band: f32) -> BTreeMap<(i32, i32), (usize, (f32, f32))> {
+    let mesh = MapMesh::build(map);
+    let per_cell = HOLE_LATTICE as usize;
+    let (width, height) = (map.width() as usize, map.height() as usize);
+    let stride = width * per_cell + 1;
+    let mut covered = vec![false; stride * (height * per_cell + 1)];
+    let step = 1.0 / HOLE_LATTICE as f32;
+    // PERFORMANCE RATIONALE:
+    // Why: one `top_at` query per lattice point is 17 million queries of a few dozen triangles.
+    // What: each triangle marks the lattice points of its bounding box that it covers, with the
+    // predicate `top_at` uses.
+    // Trade-off: a map-sized bitmap in the test, against a test that runs in seconds.
+    for t in &mesh.tris {
+        let (min_x, max_x) = t
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), p| {
+                (a.min(p.x), b.max(p.x))
+            });
+        let (min_z, max_z) = t
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), p| {
+                (a.min(p.z), b.max(p.z))
+            });
+        let i0 = ((min_x * HOLE_LATTICE as f32).floor().max(0.0)) as usize;
+        let i1 = ((max_x * HOLE_LATTICE as f32).ceil().max(0.0) as usize).min(stride - 1);
+        let j0 = ((min_z * HOLE_LATTICE as f32).floor().max(0.0)) as usize;
+        let j1 = ((max_z * HOLE_LATTICE as f32).ceil().max(0.0) as usize).min(height * per_cell);
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let slot = &mut covered[j * stride + i];
+                if !*slot
+                    && terrain_mesh::vertical_hit(i as f32 * step, j as f32 * step, t).is_some()
+                {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    let mut holes: BTreeMap<(i32, i32), (usize, (f32, f32))> = BTreeMap::new();
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            if test_level(map, x, y) == Some(-1) {
+                continue;
+            }
+            let mut void_edges = Vec::new();
+            for cy in y - 1..=y + 1 {
+                for cx in x - 1..=x + 1 {
+                    if test_level(map, cx, cy) == Some(-1) {
+                        let (fx, fy) = (cx as f32, cy as f32);
+                        void_edges.extend([
+                            ((fx, fy), (fx + 1.0, fy)),
+                            ((fx + 1.0, fy), (fx + 1.0, fy + 1.0)),
+                            ((fx, fy + 1.0), (fx + 1.0, fy + 1.0)),
+                            ((fx, fy), (fx, fy + 1.0)),
+                        ]);
+                    }
+                }
+            }
+            // The corners the mesher cuts at 45° above the void: a lone high corner whose two
+            // edge neighbours in its dual cell are void draws nothing beyond the cut (the abyss
+            // canyon's convex corner), and its wall stands the void setback behind the line
+            // through the two edge midpoints, along each axis.
+            let void_corners: Vec<(f32, f32)> = [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)]
+                .iter()
+                .enumerate()
+                .filter_map(|(q, &(di, dj))| {
+                    let (levels, _) = dual_corner_levels(map, di as u32, dj as u32);
+                    let k = (q + 2) % 4;
+                    let neighbours = levels[(k + 1) % 4].max(levels[(k + 3) % 4]);
+                    (neighbours < 0 && levels[k] > neighbours).then(|| {
+                        let o = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)][q];
+                        (o.0, o.1)
+                    })
+                })
+                .collect();
+            for j in 0..=per_cell {
+                for i in 0..=per_cell {
+                    let (gi, gj) = (x as usize * per_cell + i, y as usize * per_cell + j);
+                    if covered[gj * stride + gi] {
+                        continue;
+                    }
+                    let p = (gi as f32 * step, gj as f32 * step);
+                    if void_edges.iter().any(|&e| segment_distance(p, e) <= band) {
+                        continue;
+                    }
+                    let (u, v) = (p.0 - x as f32 - 0.5, p.1 - y as f32 - 0.5);
+                    if void_corners
+                        .iter()
+                        .any(|&(ox, oy)| ox * u + oy * v >= 0.5 - band)
+                    {
+                        continue;
+                    }
+                    let entry = holes.entry((x, y)).or_insert((0, p));
+                    entry.0 += 1;
+                }
+            }
+        }
+    }
+    holes
+}
+
+/// The band beside a void edge that T-H leaves open: the void setback, and the simulation's
+/// fixed-point step.
+fn void_band() -> f32 {
+    WALL_JITTER_AMPLITUDE + 2.0_f32.powi(-12)
+}
+
+fn assert_no_holes(name: &str, map: &GameMap) {
+    let holes = uncovered_points(map, void_band());
+    println!(
+        "{name}: {} cells with uncovered lattice points",
+        holes.len()
+    );
+    let failures: Vec<String> = holes
+        .iter()
+        .map(|((x, y), (count, p))| {
+            format!(
+                "cell ({x}, {y}): {count} points, e.g. ({:.4}, {:.4})",
+                p.0, p.1
+            )
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{name}: {} cells with a hole in the drawn surface, e.g.:\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(12)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn no_hole_in_the_drawn_surface_showcase_canyon() {
+    assert_no_holes("showcase_canyon", &showcase_canyon());
+}
+
+#[test]
+fn no_hole_in_the_drawn_surface_default_arena() {
+    assert_no_holes("default_arena", &default_arena());
+}
+
+#[test]
+fn no_hole_in_the_drawn_surface_diagonal_fixture() {
+    assert_no_holes("diagonal_fixture", &diagonal_fixture());
+}
+
+#[test]
+fn no_hole_in_the_drawn_surface_bevel_fixture() {
+    assert_no_holes("bevel_fixture", &bevel::bevel_fixture());
 }
 
 // -------------------------------------------------------------------------------------------------

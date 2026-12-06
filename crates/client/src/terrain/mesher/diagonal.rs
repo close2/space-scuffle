@@ -140,30 +140,34 @@ impl Cut {
         self.dir.0 as f32 * p.x + self.dir.1 as f32 * p.y - self.line_constant(inset)
     }
 
-    /// The rim-top row of the cut cell's centre column: the anchor its rim-top line carries in
-    /// the dual cell at `O`. The same expression as the rim-top row of `wall_profile_rows`.
+    /// The top row of the cut cell's centre column, on the line `inset(t_hi)` behind the foot:
+    /// the anchor its rim-top line carries in the dual cell at `O`. Where the cut has a rim, the
+    /// same expression as the rim-top row of `wall_profile_rows`.
     fn anchor(&self) -> Vec2 {
-        self.centre() + self.normal() * -(edge_setback(self.lb, false) + RIM_WIDTH)
+        self.centre() + self.normal() * -self.inset(self.t_hi)
     }
 
     /// The column at the cut cell's centre (D-3): frame `(centre, n, n)`, the cut's levels, built
     /// over the whole cut run so both dual cells that end a strip there build the same rows, and
-    /// restricted to the heights of the dual cell's run `ta..=tb`.
+    /// restricted to the heights of the dual cell's run `ta..=tb`. Its top row, at the cut run's
+    /// top, is the anchor on the line behind the foot, unjittered where the cell rises above the
+    /// run (Amendment 4, D-A2), so the chamfer's top edge stays straight.
     fn centre_column(&self, ta: i32, tb: i32) -> Vec<WallProfileRow> {
         let frame = ProfileFrame {
             p: self.centre(),
             offset: self.normal(),
             facing: self.normal(),
         };
-        restrict(
-            wall_profile_rows(frame, self.la, self.lb, self.lb + 1, self.t_hi, false),
-            ta,
-            tb,
-        )
+        let mut rows = wall_profile_rows(frame, self.la, self.lb, self.lb + 1, self.t_hi, false);
+        if let Some(top) = rows.first_mut() {
+            top.xz = self.anchor();
+        }
+        restrict(rows, ta, tb)
     }
 
-    /// The column where the rim-top line crosses the dual edge at `crossing` (D-4): its rim-top
-    /// row is the crossing itself, and its other rows stand along `n` from its toe
+    /// The column where the rim-top line crosses the dual edge at `crossing` (D-4): its top row
+    /// (the rim top, or the row at the cut run's top where the cell rises above it) is the
+    /// crossing itself, and its other rows stand along `n` from its toe
     /// `crossing + n·inset` on the foot, with the cut's levels over the cut run.
     fn crossing_column(&self, crossing: Vec2, ta: i32, tb: i32) -> Vec<WallProfileRow> {
         let frame = ProfileFrame {
@@ -172,8 +176,8 @@ impl Cut {
             facing: self.normal(),
         };
         let mut rows = wall_profile_rows(frame, self.la, self.lb, self.lb + 1, self.t_hi, false);
-        if let Some(rim_top) = rows.first_mut().filter(|_| self.la == self.t_hi) {
-            rim_top.xz = crossing;
+        if let Some(top) = rows.first_mut() {
+            top.xz = crossing;
         }
         restrict(rows, ta, tb)
     }
@@ -613,16 +617,23 @@ impl Junction {
         chamfer_mitre(self.first, self.second)
     }
 
-    /// The high floor's vertex at the junction: the centre inset along the mitre by the wall's
-    /// setback and rim, the junction profile's rim-top row.
+    /// The high floor's vertex at the junction, the junction profile's top row: the centre inset
+    /// along the mitre by the wall's setback and rim, unjittered where the walls rise above `tb`
+    /// so a chamfer's top edge stays straight; where two chamfers of different normals meet (the
+    /// 90° apex), the two lines' intersection in closed form, the vertex the dual cell at `O`
+    /// clips its floor to.
     fn floor_point(&self, centre: Vec2, tb: i32) -> Vec2 {
+        if let [Some(a), Some(b)] = self.cuts {
+            if a.dir != b.dir {
+                return apex(&a, a.inset(tb), &b, b.inset(tb));
+            }
+        }
         let rim = if self.la == tb { RIM_WIDTH } else { 0.0 };
         centre - self.mitre() * (edge_setback(self.lb, false) + rim)
     }
 
-    /// The junction's profile rows for the run `ta..=tb`. Where two chamfers of different normals
-    /// meet (the 90° apex), the rim-top row is the two rim-top lines' intersection in closed form,
-    /// the vertex the dual cell at `O` clips its floor to.
+    /// The junction's profile rows for the run `ta..=tb`, whose top row is
+    /// [`Self::floor_point`].
     fn rows(&self, centre: Vec2, ta: i32, tb: i32) -> Vec<WallProfileRow> {
         let frame = ProfileFrame {
             p: centre,
@@ -630,10 +641,12 @@ impl Junction {
             facing: (self.first + self.second).normalize(),
         };
         let mut rows = wall_profile_rows(frame, self.la, self.lb, ta, tb, false);
-        if let ([Some(a), Some(b)], Some(rim_top)) = (self.cuts, rows.first_mut()) {
-            if a.dir != b.dir && self.la == tb {
-                rim_top.xz = apex(&a, a.inset(tb), &b, b.inset(tb));
-            }
+        let top_y = cliff_level_height(tb);
+        if let Some(top) = rows
+            .first_mut()
+            .filter(|row| row.y.to_bits() == top_y.to_bits())
+        {
+            top.xz = self.floor_point(centre, tb);
         }
         rows
     }
@@ -781,9 +794,7 @@ fn high_position(
                 _ => Some(cell.corner_coord(c)),
             }
         }
-        DualVertexRef::Midpoint(m) => {
-            Some(cell.midpoint_coord(m) - cell.midpoint_d(m, tb) * cell.floor_inset(m, tb))
-        }
+        DualVertexRef::Midpoint(m) => Some(cell.floor_point(m, tb)),
         DualVertexRef::Centre => Some(junction.floor_point(cell.centre, tb)),
     }
 }

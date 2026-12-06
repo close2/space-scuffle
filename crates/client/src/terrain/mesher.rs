@@ -56,11 +56,23 @@
 //! - **Setback:** on an edge whose low corner is ground, every wall profile is moved
 //!   [`FOOT_WIDTH`] into the high cell and its toe is the edge midpoint itself, so the foot ends
 //!   on the edge and the jitter ([`WALL_JITTER_AMPLITUDE`] at most [`FOOT_WIDTH`]) stays behind
-//!   it. The high floor polygon is inset by the same setback. The setback depends only on the
+//!   it. The high floor polygon stops at the top row of its run's wall. The setback depends only on the
 //!   edge's two corner levels and its ramp flag, which both dual cells sharing the edge compute
 //!   alike, so chunk seams and stacked runs stay watertight. An edge whose low side is void (the
 //!   abyss or the map's border) is set back by [`WALL_JITTER_AMPLITUDE`] only, so no wall row of
 //!   any edge lies on its low side.
+//!
+//! # Runs and Columns (plan `docs/plans/2026-12-01-straight-diagonal-cliffs.md` Amendment 4)
+//! - **D-A2:** an edge's wall is one profile, the whole edge's (rim at its high corner's level,
+//!   foot at its low corner's), and a dual cell's threshold run draws the rows of that profile
+//!   within its heights. Every level height inside the edge is a canonical row, so a run that
+//!   stops below the edge's top ends on that row and a run that starts above its bottom starts on
+//!   one, and the two dual cells that share an edge put the same vertices on its column whatever
+//!   their run splits. The high floor meets the wall at its run's top row, bit for bit.
+//! - **D-A3:** a straight contour whose two ends differ in rim (one high corner at the run's top,
+//!   the other above it) is drawn as two strips meeting at a junction column at the dual cell's
+//!   centre, with the rimmed end's levels, so the rimmed half is a plain straight wall inside its
+//!   own cell; the high floor becomes a 5-gon through the junction's rim top.
 //!
 //! # Diagonals
 //! A 45° staircase cliff whose low side is ground draws as one straight chamfer whose foot runs
@@ -777,7 +789,52 @@ struct ProfileFrame {
     facing: Vec2,
 }
 
-/// The rows of [`generate_wall_profile`] in `frame`.
+/// The signed offset along `d`, world units, of the canonical row at altitude `y` of a profile
+/// whose contour point is `p` and whose setback is `setback`: the row's jitter, keyed by the
+/// point and the altitude (so every dual cell that draws the point draws the same row), less the
+/// setback. A row lies at `p + d·k`; `k <= 0` lies behind the edge.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "map cell coordinates and altitudes stay far below the range of i32"
+)]
+fn canonical_offset(p: Vec2, y: f32, setback: f32) -> f32 {
+    let qx = (p.x * 64.0).round() as i32;
+    let qz = (p.y * 64.0).round() as i32;
+    let qy = (y * 64.0).round() as i32;
+    let h = hash_i32_3(qx, qz, qy);
+    let disp = WALL_JITTER_AMPLITUDE * (2.0 * h - 1.0);
+    disp - setback
+}
+
+/// The signed offset along `d` of the top row of the run `ta..=tb` of a profile at `p` for an
+/// edge of levels `level_a` over `level_b` (plan `2026-12-01-straight-diagonal-cliffs`
+/// Amendment 4, D-A2): the rim top where the run reaches the edge's top (`level_a == tb`), else
+/// the whole edge's canonical row at `H(tb)`; 0 on a ramp's edge (`suppressed`). The high floor's
+/// vertex at the run's top is `p + d·k` with this `k`, the same expression as the row's, so the
+/// floor and the wall share it bit for bit.
+fn top_row_offset(p: Vec2, level_a: i32, level_b: i32, tb: i32, suppressed: bool) -> f32 {
+    let setback = edge_setback(level_b, suppressed);
+    if level_a != tb {
+        canonical_offset(p, cliff_level_height(tb), setback)
+    } else if suppressed {
+        -setback
+    } else {
+        -(setback + RIM_WIDTH)
+    }
+}
+
+/// The rows of [`generate_wall_profile`] in `frame`: the rows of the whole edge's profile (its
+/// threshold run `level_b + 1 ..= level_a`) within the heights `H(ta − 1) ..= H(tb)` of the run
+/// (plan `2026-12-01-straight-diagonal-cliffs` Amendment 4, D-A2).
+///
+/// The whole profile is a property of the edge: rim at its top (`level_a`), foot at its bottom
+/// (`level_b`), and a canonical row at every multiple of [`WALL_ROW_SPACING`] between them,
+/// jittered by a hash of the contour point and the altitude. Every level height strictly inside
+/// the edge's run is such a row, because `CLIFF_LEVEL_HEIGHT` is four row spacings; so a run that
+/// ends below the edge's top or starts above its bottom ends on the whole profile's canonical row
+/// there, bit for bit, and every dual cell that shares the edge emits the same vertices at the
+/// same heights whatever its run split (B-302). Only a ramp's edge (`suppressed`), which has no
+/// rim, gets an explicit top row at `H(tb)` when the run reaches the edge's top.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
@@ -800,6 +857,9 @@ fn wall_profile_rows(
 
     let y_top = cliff_level_height(tb);
     let y_bottom = cliff_level_height(ta - 1);
+    // The whole edge's altitudes, which the canonical rows' bounds and shading follow.
+    let y_edge_top = cliff_level_height(level_a);
+    let y_edge_bottom = cliff_level_height(level_b);
 
     let rim_present = level_a == tb && !suppressed;
     let foot_present = level_b == ta - 1 && ta > 0 && !suppressed;
@@ -814,11 +874,11 @@ fn wall_profile_rows(
     let setback = edge_setback(level_b, suppressed);
     let at = |k: f32| p + d * k;
 
-    // 1. Rim top
+    // 1. Rim top, or a ramp edge's top
     if rim_present {
         rows.push(WallProfileRow {
             y: y_top,
-            xz: at(-(setback + RIM_WIDTH)),
+            xz: at(top_row_offset(p, level_a, level_b, tb, suppressed)),
             normal: norm_rim,
             ao: 1.0,
         });
@@ -829,45 +889,50 @@ fn wall_profile_rows(
             normal: (norm_rim + d3).normalize(),
             ao: 1.0,
         });
+    } else if suppressed && level_a == tb {
+        rows.push(WallProfileRow {
+            y: y_top,
+            xz: at(-setback),
+            normal: d3,
+            ao: 1.0,
+        });
     }
 
-    // Top bound for canonical rows
-    let top_bound = if rim_present { y_top - RIM_DROP } else { y_top };
-
-    // Bottom bound for canonical rows
-    let bot_bound = if foot_present {
-        y_bottom + FOOT_RISE
+    // The whole edge's bounds for canonical rows: below its rim and above its foot.
+    let top_bound = if suppressed {
+        y_edge_top
     } else {
-        y_bottom
+        y_edge_top - RIM_DROP
+    };
+    let bot_bound = if level_b >= 0 && !suppressed {
+        y_edge_bottom + FOOT_RISE
+    } else {
+        y_edge_bottom
     };
 
-    // 3. Canonical rows
-    let max_k = (top_bound / WALL_ROW_SPACING).floor() as i32;
-    let min_k = (bot_bound / WALL_ROW_SPACING).ceil() as i32;
+    // 3. Canonical rows of the whole edge, within the run's heights (both ends included).
+    let max_k = ((y_top + 1e-4) / WALL_ROW_SPACING).floor() as i32;
+    let min_k = ((y_bottom - 1e-4) / WALL_ROW_SPACING).ceil() as i32;
 
     for k in (min_k..=max_k).rev() {
         let y_k = k as f32 * WALL_ROW_SPACING;
         if y_k < top_bound - 1e-4 && y_k > bot_bound + 1e-4 {
-            let qx = (p.x * 64.0).round() as i32;
-            let qz = (p.y * 64.0).round() as i32;
-            let qy = (y_k * 64.0).round() as i32;
-            let h = hash_i32_3(qx, qz, qy);
-            let disp = WALL_JITTER_AMPLITUDE * (2.0 * h - 1.0);
-            let t = ((y_k - y_bottom) / (y_top - y_bottom)).clamp(0.0, 1.0);
+            let t = ((y_k - y_edge_bottom) / (y_edge_top - y_edge_bottom)).clamp(0.0, 1.0);
             let ao = WALL_FOOT_AO + (1.0 - WALL_FOOT_AO) * t;
 
             rows.push(WallProfileRow {
                 y: y_k,
-                xz: at(disp - setback),
+                xz: at(canonical_offset(p, y_k, setback)),
                 normal: d3,
                 ao,
             });
         }
     }
 
-    // 4. Foot top & bottom or wall bottom
+    // 4. Foot top & bottom, or the wall bottom where the run reaches the edge's bottom
     if foot_present {
-        let t_ft = ((y_bottom + FOOT_RISE - y_bottom) / (y_top - y_bottom)).clamp(0.0, 1.0);
+        let t_ft =
+            ((y_bottom + FOOT_RISE - y_bottom) / (y_edge_top - y_edge_bottom)).clamp(0.0, 1.0);
         let ao_ft = WALL_FOOT_AO + (1.0 - WALL_FOOT_AO) * t_ft;
         rows.push(WallProfileRow {
             y: y_bottom + FOOT_RISE,
@@ -882,7 +947,7 @@ fn wall_profile_rows(
             normal: norm_foot,
             ao: WALL_FOOT_AO,
         });
-    } else {
+    } else if level_b == ta - 1 {
         rows.push(WallProfileRow {
             y: y_bottom,
             xz: at(-setback),
@@ -1207,18 +1272,18 @@ impl DualCell {
         idx
     }
 
-    /// How far the high floor at threshold `tb` stops short of midpoint `m`, along the edge's
-    /// `d`, world units: the wall's setback ([`edge_setback`]), and [`RIM_WIDTH`] more where the
-    /// wall has a rim (the rim top row lies exactly there).
-    fn floor_inset(&self, m: EdgeMidpoint, tb: i32) -> f32 {
+    /// Where the high floor at threshold `tb` meets midpoint `m`'s wall, world XZ: the top row
+    /// of the wall's run ([`top_row_offset`]), the rim top where the wall has a rim and the whole
+    /// edge's canonical row at `H(tb)` where the edge rises above `tb` (D-A2), so the floor and
+    /// the wall share the vertex bit for bit.
+    fn floor_point(&self, m: EdgeMidpoint, tb: i32) -> Vec2 {
         let (la, lb) = self.midpoint_levels(m, tb);
-        let suppressed = self.midpoint_suppressed(m);
-        let rim = if la == tb && !suppressed {
-            RIM_WIDTH
-        } else {
-            0.0
-        };
-        edge_setback(lb, suppressed) + rim
+        let p = self.midpoint_coord(m);
+        if self.midpoint_suppressed(m) {
+            // A ramp edge's rows all stand on the edge (rule R6).
+            return p;
+        }
+        p + self.midpoint_d(m, tb) * top_row_offset(p, la, lb, tb, false)
     }
 
     /// The levels of a concave corner's mitred wall at threshold `tb`, whose two edges end at
@@ -1246,18 +1311,13 @@ impl DualCell {
         }
     }
 
-    /// Where the high floor's corner vertex of a concave corner lies (plan D-3): the centre,
-    /// inset along the mitre by the corner wall's setback and rim, so the floor meets the
-    /// corner's rim top exactly.
+    /// Where the high floor's corner vertex of a concave corner lies (plan D-3): the top row of
+    /// the corner's mitred profile, the centre moved along the mitre by that row's offset
+    /// ([`top_row_offset`]), so the floor meets the corner's rim top, or its canonical row where
+    /// the corner rises above `tb`, exactly.
     fn mitred_centre(&self, m1: EdgeMidpoint, m2: EdgeMidpoint, tb: i32) -> Vec2 {
         let (la, lb, suppressed) = self.corner_levels(m1, m2, tb);
-        let rim = if la == tb && !suppressed {
-            RIM_WIDTH
-        } else {
-            0.0
-        };
-        let inset = edge_setback(lb, suppressed) + rim;
-        self.centre - self.mitre(m1, m2, tb) * inset
+        self.centre + self.mitre(m1, m2, tb) * top_row_offset(self.centre, la, lb, tb, suppressed)
     }
 
     /// The mitred wall profile at the centre of a concave corner whose walls end at midpoints
@@ -1295,6 +1355,53 @@ impl DualCell {
             }
         }
         rows
+    }
+
+    /// The ends of `seg` at the run's top `tb` when the straight contour is split at the dual
+    /// cell's centre (plan `2026-12-01-straight-diagonal-cliffs` Amendment 4, D-A3): in a dual
+    /// cell without a ramp corner, a straight segment exactly one of whose ends has a rim
+    /// (its high corner at `tb`), as `(rimmed, rimless)`. Ends that differ only in their low
+    /// corner are not split.
+    fn split_ends(&self, seg: ContourSegment, tb: i32) -> Option<(EdgeMidpoint, EdgeMidpoint)> {
+        if self.ramp_mask != 0 || seg.through_centre || !are_opposite(seg.start, seg.end) {
+            return None;
+        }
+        let rimmed = |m| self.midpoint_levels(m, tb).0 == tb;
+        match (rimmed(seg.start), rimmed(seg.end)) {
+            (true, false) => Some((seg.start, seg.end)),
+            (false, true) => Some((seg.end, seg.start)),
+            _ => None,
+        }
+    }
+
+    /// The frame and levels of the junction column of a split straight contour whose rimmed
+    /// end is `rimmed` (D-A3): at the dual cell's centre, offset and facing along the shared
+    /// `d`, with the rimmed end's levels (`tb` over its low corner), jitter keyed by the centre,
+    /// which no other dual cell uses.
+    fn junction_frame(&self, rimmed: EdgeMidpoint, tb: i32) -> (ProfileFrame, i32) {
+        let d = self.midpoint_d(rimmed, tb);
+        let (_, lb) = self.midpoint_levels(rimmed, tb);
+        (
+            ProfileFrame {
+                p: self.centre,
+                offset: d,
+                facing: d,
+            },
+            lb,
+        )
+    }
+
+    /// The junction column of a split straight contour for the run `ta..=tb` (D-A3).
+    fn junction_profile(&self, rimmed: EdgeMidpoint, ta: i32, tb: i32) -> Vec<WallProfileRow> {
+        let (frame, lb) = self.junction_frame(rimmed, tb);
+        wall_profile_rows(frame, tb, lb, ta, tb, false)
+    }
+
+    /// The junction column's rim-top vertex (D-A3), the high floor's vertex there: the same
+    /// expression as the column's top row.
+    fn junction_point(&self, rimmed: EdgeMidpoint, tb: i32) -> Vec2 {
+        let (frame, lb) = self.junction_frame(rimmed, tb);
+        frame.p + frame.offset * top_row_offset(frame.p, tb, lb, tb, false)
     }
 
     /// The wall profile at the dual cell's centre for the half of a straight contour that ends
@@ -1396,19 +1503,69 @@ fn emit_marching_run(
 ) {
     let mcase = cell.marching_case(case);
     let nook = mcase.segments.iter().find(|seg| seg.through_centre);
+    let split = mcase
+        .segments
+        .iter()
+        .find_map(|&seg| cell.split_ends(seg, tb));
     for part in mcase.regions {
-        let polygon = region_polygon(cell, part, |vref| match vref {
+        let mut polygon = region_polygon(cell, part, |vref| match vref {
             DualVertexRef::Corner(c) => cell.corner_coord(c),
-            DualVertexRef::Midpoint(m) => {
-                cell.midpoint_coord(m) - cell.midpoint_d(m, tb) * cell.floor_inset(m, tb)
-            }
+            DualVertexRef::Midpoint(m) => cell.floor_point(m, tb),
             DualVertexRef::Centre => nook.map_or(cell.centre, |seg| {
                 cell.mitred_centre(seg.start, seg.end, tb)
             }),
         });
+        if let Some((rimmed, rimless)) = split {
+            insert_junction(
+                &mut polygon,
+                part,
+                (rimmed, rimless),
+                cell.junction_point(rimmed, tb),
+            );
+        }
         emit_dual_floor(map, cell, &polygon, cliff_level_height(tb), scratch, stats);
     }
     emit_cliff_walls(cell, mcase.segments, ta, tb, scratch, stats);
+}
+
+/// Inserts the junction column's rim-top vertex `point` of a split straight contour (D-A3)
+/// between its two midpoints in the high floor polygon laid out from region `part` (one vertex
+/// per region vertex: the dual cell has no ramp corner), and starts the polygon at the corner
+/// beside the rimless end.
+///
+/// The polygon becomes a 5-gon, reflex at `point`: the floor edge recedes from the rimless end's
+/// top row to the junction's rim top and runs straight on to the rimmed end's. The corner beside
+/// the rimless end sees the whole polygon for every setback below half a cell (its side of the
+/// receding edge holds the whole quadrant behind it), so the floor's fan from it turns no
+/// triangle over; the corner beside the rimmed end does not, once the rim top lies deeper than
+/// `0.25 + s'/2` for the rimless end's row depth `s'` (unit test
+/// `junction_floor_fans_from_the_rimless_corner`).
+fn insert_junction(
+    polygon: &mut FloorPolygon,
+    part: &[DualVertexRef],
+    (rimmed, rimless): (EdgeMidpoint, EdgeMidpoint),
+    point: Vec2,
+) {
+    let n = part.len();
+    for i in 0..n {
+        let (DualVertexRef::Midpoint(a), DualVertexRef::Midpoint(b)) = (part[i], part[(i + 1) % n])
+        else {
+            continue;
+        };
+        if !((a == rimmed && b == rimless) || (a == rimless && b == rimmed)) {
+            continue;
+        }
+        polygon.insert(i + 1, point);
+        // The corner beside the rimless end, in the region's indices, then in the polygon's.
+        let corner = if a == rimless {
+            (i + n - 1) % n
+        } else {
+            (i + 2) % n
+        };
+        let start = if corner > i { corner + 1 } else { corner };
+        polygon.rotate_left(start);
+        return;
+    }
 }
 
 /// Most vertices a floor polygon of one dual cell can have: a marching region has at most six,
@@ -1448,6 +1605,13 @@ impl FloorPolygon {
 
     fn points(&self) -> &[Vec2] {
         &self.points[..self.len]
+    }
+
+    /// Rotates the vertices so that the one at `start` comes first (the fan's apex).
+    fn rotate_left(&mut self, start: usize) {
+        if start < self.len {
+            self.points[..self.len].rotate_left(start);
+        }
     }
 
     /// Inserts `p` before the vertex at `index` (at the end for `index == len`).
@@ -1667,6 +1831,16 @@ fn emit_cliff_walls(
     stats: &mut MeshStats,
 ) {
     for &seg in segments {
+        if let Some((rimmed, _)) = cell.split_ends(seg, tb) {
+            // A straight contour whose ends differ in rim: two strips meeting at the junction
+            // column at the centre (D-A3), in the segment's direction.
+            let junction = cell.junction_profile(rimmed, ta, tb);
+            let start = cell.midpoint_profile(seg.start, ta, tb);
+            let end = cell.midpoint_profile(seg.end, ta, tb);
+            emit_wall_strip(&start, &junction, scratch, stats);
+            emit_wall_strip(&junction, &end, scratch, stats);
+            continue;
+        }
         if seg.through_centre {
             // A concave corner: two walls meeting at the mitred centre (plan D-3).
             let prof0 = cell.midpoint_profile(seg.start, ta, tb);
@@ -2526,6 +2700,172 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
+    }
+
+    /// D-A2 (Amendment 4, B-302): the rows of every threshold run of an edge are the whole
+    /// edge's rows within the run's heights, bit for bit, and every run has a row at its top and
+    /// at its bottom, so two dual cells that split the edge's run differently draw the same
+    /// column.
+    #[test]
+    fn split_run_rows_are_the_whole_edge_profile_within_the_run() {
+        let mut failures = Vec::new();
+        let mut checked = 0_usize;
+        for level_a in 0..=4 {
+            for level_b in -1..level_a {
+                for suppressed in [false, true] {
+                    for d in AXIS_DIRECTIONS {
+                        for p in midpoints_across(d).take(16) {
+                            let frame = ProfileFrame {
+                                p,
+                                offset: d,
+                                facing: d,
+                            };
+                            let whole = wall_profile_rows(
+                                frame,
+                                level_a,
+                                level_b,
+                                level_b + 1,
+                                level_a,
+                                suppressed,
+                            );
+                            for ta in (level_b + 1)..=level_a {
+                                for tb in ta..=level_a {
+                                    checked += 1;
+                                    let (bottom, top) =
+                                        (cliff_level_height(ta - 1), cliff_level_height(tb));
+                                    let rows = wall_profile_rows(
+                                        frame, level_a, level_b, ta, tb, suppressed,
+                                    );
+                                    let expected: Vec<WallProfileRow> = whole
+                                        .iter()
+                                        .copied()
+                                        .filter(|r| r.y >= bottom - 1e-4 && r.y <= top + 1e-4)
+                                        .collect();
+                                    let name = format!(
+                                        "levels {level_a}/{level_b} run {ta}..={tb} \
+                                         suppressed {suppressed} p {p}"
+                                    );
+                                    if rows != expected {
+                                        failures.push(format!("{name}: rows differ"));
+                                    }
+                                    if rows.first().map(|r| r.y) != Some(top)
+                                        || rows.last().map(|r| r.y) != Some(bottom)
+                                    {
+                                        failures.push(format!("{name}: no row at an end"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 0, "the sweep checked no run");
+        assert!(
+            failures.is_empty(),
+            "{} of {checked} runs fail, e.g.:\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .take(12)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    /// The top row of a run and the floor vertex there share one expression
+    /// ([`top_row_offset`]): rim top at the edge's top, the whole edge's canonical row below it,
+    /// the edge itself on a ramp's edge.
+    #[test]
+    fn floor_vertex_is_the_top_row_of_its_run() {
+        for level_a in 1..=4 {
+            for level_b in -1..level_a {
+                for suppressed in [false, true] {
+                    for d in AXIS_DIRECTIONS {
+                        for p in midpoints_across(d).take(8) {
+                            for tb in (level_b + 1)..=level_a {
+                                let frame = ProfileFrame {
+                                    p,
+                                    offset: d,
+                                    facing: d,
+                                };
+                                let rows =
+                                    wall_profile_rows(frame, level_a, level_b, tb, tb, suppressed);
+                                let k = top_row_offset(p, level_a, level_b, tb, suppressed);
+                                let top = rows.first().map(|r| r.xz);
+                                assert_eq!(
+                                    top.map(|v| (v.x.to_bits(), v.y.to_bits())),
+                                    Some(((p + d * k).x.to_bits(), (p + d * k).y.to_bits())),
+                                    "levels {level_a}/{level_b} tb {tb} suppressed {suppressed} p {p}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A map whose dual cell `(2 + 4i, 2)` has corner levels `levels` (bottom-left,
+    /// bottom-right, top-right, top-left) for each `i < copies`, everything else at level 0.
+    fn map_of_dual_cells(levels: [u8; 4], copies: u32) -> GameMap {
+        let mut map = GameMap::new(4 * copies + 4, 4, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: the size is a valid map size");
+        for i in 0..copies {
+            let x = 4 * i;
+            for (k, (dx, dy)) in [(1, 1), (2, 1), (2, 2), (1, 2)].into_iter().enumerate() {
+                set_level(&mut map, x + dx, dy, levels[k]);
+            }
+        }
+        map
+    }
+
+    /// D-A3 (Amendment 4): a straight contour whose two high corners differ splits at a junction
+    /// column at the dual cell's centre; the high floor is the 5-gon through its rim top, and its
+    /// fan turns no triangle over, for every orientation, either rimmed end and every jitter the
+    /// sweep's positions give.
+    #[test]
+    fn junction_floor_fans_from_the_rimless_corner() {
+        let copies = 24;
+        let mut checked = 0_usize;
+        for rotation in 0..4 {
+            for base in [[1, 2, 0, 0], [2, 1, 0, 0]] {
+                let mut levels = base;
+                levels.rotate_right(rotation);
+                let map = map_of_dual_cells(levels, copies);
+                for i in 0..copies {
+                    let mut scratch = MesherScratch::default();
+                    let mut stats = MeshStats::default();
+                    emit_dual_cell(&map, 2 + 4 * i, 2, &mut scratch, &mut stats);
+                    let floor_y = cliff_level_height(1);
+                    let mut signed = 0.0_f32;
+                    let mut total = 0.0_f32;
+                    let mut on_level = 0_usize;
+                    for t in scratch.indices.as_chunks::<3>().0 {
+                        let [a, b, c] = t.map(|i| Vec3::from(scratch.positions[i as usize]));
+                        if [a, b, c].iter().any(|v| v.y.to_bits() != floor_y.to_bits()) {
+                            continue;
+                        }
+                        on_level += 1;
+                        let area = (b - a).cross(c - a).y * 0.5;
+                        signed += area;
+                        total += area.abs();
+                    }
+                    checked += 1;
+                    assert_eq!(
+                        on_level, 3,
+                        "levels {levels:?}: the 5-gon fans into 3 triangles"
+                    );
+                    assert!(
+                        (total - signed.abs()).abs() < 1e-6,
+                        "levels {levels:?} copy {i}: a fan triangle is turned over ({signed} of \
+                         {total})"
+                    );
+                }
+            }
+        }
+        assert_eq!(checked, 8 * copies as usize);
     }
 
     #[test]
