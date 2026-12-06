@@ -670,6 +670,13 @@
 // face 2.51 south of its centre, within the radius sum on the clockwise passage), takes the open edge on the other
 // side instead of the shut one. Behaviour change, schema unchanged. Proved on native debug and release and
 // wasm32-wasip1 debug and release.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 20 (rule D-H8: a clearance-limited route margin
+// round open corners, B-300; catalog `open_corner_margin_permille: 500`), landed under Q0186 (a), on schema 78. The
+// first difference is at checkpoint 1 (ticks 1 to 50): at script tick 5, the attack-move of `blue_infantry`
+// (entities 1 to 16) and `blue_armor` (17 to 20) to (32, 46), every route rounds the corner (30, 30) wider (entity 1:
+// 0.5625 from the vertex, r 0.375 plus the cap r / 2, where D-B304′'s list had 0.425), and the bodies' positions
+// differ from the same tick. Behaviour change, schema unchanged. Proved on native debug and release and wasm32-wasip1
+// debug and release.
 (
     checksum_schema: 78,
     seed: 0x5EED_0F_5CAFF1E,
@@ -697,25 +704,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x655d1b5b08195fa3,
-        0x12605feee96abb3b,
-        0x36261b6bc80a5fd1,
-        0xbb5ff8fb3ce14a7d,
-        0xb009f0f50e3ff225,
-        0x40ce997eaefc6849,
-        0x49679a60f9eb188e,
-        0x87d54218bd740761,
-        0x9bd59a4c843cad99,
-        0xe594e4cb067173e9,
-        0x66cfbadf786612fd,
-        0x10579fa7bad1d8f2,
-        0xb9f71f8898fccd12,
-        0x88fcdc6113b4e216,
-        0x7954161f943c19b2,
-        0x0777ca3f7ace3381,
-        0x62c4067b15e52b6a,
-        0x1951326fef270e03,
-        0x589084d0f9f1fb62,
-        0x985d9e606b7dd83b,
+        0x1ea77a635142a138,
+        0x864b3a4820820d64,
+        0x2b8e3de78cad45c1,
+        0x53745a736c5a94b0,
+        0x138dcf24e8c46b7e,
+        0x7adf809113f79ee5,
+        0xaea17e867e034021,
+        0x547dda8b06fe9a61,
+        0xf1d2a7cf57059731,
+        0x8c9d0b8f89db52bd,
+        0x255f51baa26f378d,
+        0x6aa60419b402007a,
+        0x5bc997149ac80928,
+        0x6b26e01830bfbd5f,
+        0x685a437b2d1a768d,
+        0xef41805a267d82a8,
+        0xf7600f6df39bc4c2,
+        0x942e0f30acc2134d,
+        0xbbe3562902d4071e,
+        0x645308617a812d5c,
     ],
 )

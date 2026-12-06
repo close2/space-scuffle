@@ -530,6 +530,8 @@
 // `blue_column`, moving to (32, 36), round the corner (34, 30) at 0.5625 (r 0.375 plus the cap r / 2) instead of
 // 0.425, and the bodies' positions differ from the same tick; with the margin set to 0 every checkpoint stays as
 // recorded for WP60. Proved on native debug and release and wasm32-wasip1 debug and release.
+// Landed under Q0186 (a) on Amendment 24's base (D-B303 and D-B304′, which leave this script's list as recorded for
+// WP60): the list above reproduces unchanged on native debug and release and wasm32-wasip1 debug and release.
 (
     checksum_schema: 78,
     seed: 0x0DE5_0F_0D3125,
