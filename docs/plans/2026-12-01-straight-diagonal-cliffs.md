@@ -878,3 +878,354 @@ included (Q0172's default).
   cuts on all four maps.
 - Amendment 1's B-250 is fixed by that plan's WP4b (`DESIGN.md` §4). No drawing changed: the mesher goldens, pick hashes
   and terrain counts are unchanged.
+
+## Amendment 4 (2026-12-06, planning): every admitted ground body stands on the drawn surface (B-299; B-302)
+
+**Why this plan.** B-299 is a drawing defect: the simulation is right and must not move. Everything it touches was
+designed here: the profile frame and mitre (D-3), the floors and their vertices on the wall (D-4), the seams and
+stacked runs (D-5), the cut's junctions and apex (D-2), and T-K, which became T-K′ (Amendment 2) and T-K″
+(Amendment 3). The walkability plan [`2026-12-02-diagonal-cliff-walkability`](2026-12-02-diagonal-cliff-walkability.md)
+moved the simulation and is not touched. The setback itself comes from the terrain plan
+[`2026-11-30-terrain-and-air-indicators`](2026-11-30-terrain-and-air-indicators.md) D-1, which is closed. This plan
+already owns its successor rules, so its premises are restated here. **No file under `crates/sim_*` or `assets/`
+changes** (§6, stop rule A4-S1).
+
+Written on branch `b299-plan` at `main` `9b5e8a3d`. The measurements below come from probes on that tree. The probe
+patch, kept as evidence and never merged, is `~/scratch/b299-logs/plan-probe.diff`, with its test file
+`plan-probe-diagonal_cliff_tests.rs`. The logs are `plan-classify.log` and `plan-probe-diag.log`. The implementation
+agent that stopped on B-299 left `tk-before.log`, `tk-probe088.log`, `probe-sb.log`, `probe-088-64-all.log`,
+`probe1.log` and `probe-hacks.diff` in the same directory. The probes swapped `edge_setback`'s ground value through an
+environment variable (`B299_SB`) and set T-K′'s lattice the same way (`B299_LAT`).
+
+### A4.1 Findings (verified)
+
+The stopped agent made three claims. Each was rechecked. One more cause was found, and it explains two of the three.
+
+**F1. The setback breaks T-K′ for any body with `r < √2·FOOT_WIDTH = 0.311`.** The profile (`wall_profile_rows`)
+starts at the toe, on the edge. Its foot top is `s` behind the edge (`s = edge_setback`, 0.22 on a ground edge). The
+canonical rows stand `s ± 0.06` behind it, the rim bottom is at `s`, and the rim top is at `s + RIM_WIDTH`. The drop
+under a point at depth `d` is about 2.8 for `d < s` (foot and wall) and at most `RIM_DROP = 0.2` for `d ≥ s` (rim
+chamfer, then floor). An admitted body's centre is at least `r` from every simulation wall. On a straight edge that
+means `d ≥ r`. At a concave corner the mitre puts the rim bottom `s·|m|` from the corner, with `|m| = √2` for the
+square nook, the largest mitre (135° and 225° junctions have `|m| = 1.082`, the straight chamfer 1). A body whose
+centre is `r` from the corner is therefore over the foot unless `r ≥ √2·s`, that is `s ≤ r/√2`.
+`0.3125/√2 = 0.221 ≥ 0.22` is why the smallest radius before larva held. For the larva and the egg, `r = 0.125`
+needs `s ≤ 0.0884`.
+
+`tk-before.log` (main): 2529, 2585 and 10439 centres fail on `showcase_canyon`, its bevels and the diagonal fixture,
+up to 5.76 down. With `s = 0.088` (`plan-classify.log`, 16 per cell), `showcase_canyon` keeps 2 failing dual cells,
+the diagonal fixture 3 and the bevel fixture 2, all from F2 and F3. Every straight wall, nook, chamfer and bevel
+passes. Confirmed.
+
+**F2. A profile without a rim has no row at its run's top (new; root cause of two of the claims).**
+`wall_profile_rows` emits rows only strictly below `y_top` when `rim_present` is false (`y_k < top_bound − 1e-4`).
+It emits no top row either. `emit_wall_strip` then samples that profile at the rim heights of the other end. Because
+`sample_profile_at_height` returns `profile[0]` above its first row, the strip's top edge droops to the first
+canonical row: 0.75 below `y_top` at that column. A rimless profile is drawn wherever an edge's high corner is
+higher than the run's top (`la > tb`), so wherever a dual cell's threshold runs split. Three effects follow, and all
+three were measured:
+
+- **Three-way junctions** (the agent's claim 2). Take a straight contour whose two high corners differ, for example
+  `levels [2, 1, 0, 0]` at `t = 1`. At the rimless end the strip's top is the 2.25 row. At the rimmed end it is the
+  rim top. Between them the strip lies under the high cell `(la = tb)` near the centre, and the floor edge, inset by
+  `s` at one end and by `s + 0.15` at the other, recedes into that cell. Examples are the bevel fixture's
+  `(11,10)/(11,8)`, the diagonal fixture's `(11,30)/(26,15)` and `showcase_canyon`'s `(37,39)` (void lows). The drop
+  is up to 0.35 at 64 per cell with `s = 0.088`.
+- **Slivers seen from above** (the agent's claim 3, the border wedges). At a rimless end the 2.25 row's jitter can
+  lie on the low side of the floor's inset vertex. A thin triangle between the floor edge and the strip's top edge
+  is then left open. `top_at` finds nothing there: `showcase_canyon` `(26,0)`, `(37,63)`, `(63,37)`, `(0,26)` and the
+  bevel fixture's `(11,8)`. These are on `main` at `s = 0.22` too: `tk-before.log` has `no terrain under (26.375,
+  0.1875)`. They are not caused by the map border. The border only makes the low corners void.
+- **Column cracks seen from the side.** One edge midpoint's column is drawn by the two dual cells that share the
+  edge, and their run splits can differ. On the bevel fixture's column `x = 10.5, z ∈ (10.7, 11]`, the dual cell with
+  one run `1..=2` has the jittered canonical row at `y = 3.0` (`z = 10.7934`). The dual cell with runs `1` and `2`
+  has an unjittered bottom row at `3.0` (`z = 10.7800`), an extra `3.28` row, and no `3.0` row in the lower run
+  (`zz_column_b299` in the probe). The wedge between them is open.
+
+At 64 per cell, ramp dual cells add the same droop through `DualCell::centre_profile` (R6: rimless, all rows at the
+centre). Examples are `showcase_canyon`'s `(26,8)`, `(26,12)`, `(31,26)`, `(34,26)`, `(38,52)`, `(38,56)` and
+`(55,11)` (drop 0.3056), and `(30,30)`, `(30,34)`, `(34,30)` and `(34,34)` (void lows, 0.2394). These are masked at
+`r ≥ 0.3125`.
+
+These defects come from the dual cell's run split, not from the setback, and they predate B-299. They are
+registered as **B-302** (§A4.9).
+
+**F3. The 90° apex leaves a hole once `s + RIM_WIDTH < 1/(2√2) = 0.354` (new; it is an effect of the fix, not
+pre-existing).** Two side cuts meeting at a point `P` (D-2's "different n" row; the diagonal fixture's
+`(53,43)/(54,43)`) draw their rim tops with `has_crossing` false and `high_position` dropping the cut corners. The
+premise in `diagonal.rs` is that the rim-top lines meet inside the dual cell at `O`. Their intersection is
+`√2·(s + RIM_WIDTH)` from `P`, which is `0.523 > 0.5` at `s = 0.22`, so the premise held. At `s = 0.088` the
+distance is `0.337`: the apex lies inside the dual cell at `P`, whose floor then has no vertices.
+`plan-probe-diag.log` shows the `O` floor stopping at `z = 43.5` while the rim top reaches `43.663`. There are 110
+failing centres at 64 per cell. The shipped maps have no 90° apex (D-2).
+
+**What is not wrong.** The simulation's admission (wall contact and the segment predicate) agrees with the
+geometry: every failure is a drawing defect under a correctly admitted centre. The cut cells' rule (D-7 of the
+walkability plan) holds for any `s ≤ r/1.082`. The bevel's compressed profile (A3.1 there) puts its foot top at
+`s/√2` behind the toe, so the half cut never limits `s`. Triangle counts barely move with `s`:
+`showcase_canyon` has 23 102 triangles at both 0.22 and 0.088, the diagonal fixture 26 072 → 26 074. The debug
+`MapMesh` build takes about 64 ms either way (`zz_size_b299`).
+
+### A4.2 Design
+
+**D-A1. The setback is derived from the catalog (charter §3.3).** A new `Copy` value `CliffShape` in
+`client::terrain::mesher` holds `ground_setback` and `jitter`. It is built by
+`CliffShape::for_bodies(r_min: f32)`:
+
+```
+ground_setback = min(FOOT_WIDTH, r_min / √2 − SETBACK_MARGIN)
+jitter         = min(WALL_JITTER_AMPLITUDE, ground_setback)
+void_setback   = jitter                      (as today: no row of any edge on its low side)
+```
+
+`r_min` is the smallest `terrain_radius` over the catalog's archetypes with `mover_type != Air` and
+`shape == UnitSphere`. That is T-K′'s own `ground_radii` filter, read by property and never by slug, and it is
+computed in the client (`CliffShape::for_units(&UnitCatalog)`), so `sim_core` does not change. Catalog validation
+already guarantees `0 < terrain_radius` (`validate_terrain_radius`). `SETBACK_MARGIN` keeps the nook's worst centre
+off the exact `RIM_DROP = BRINK_LIMIT` boundary. That centre is `r` from the corner, exactly at the rim bottom when
+`s = r/√2`, where `f32` mesh rounding and the simulation's fixed-point admission can decide either way. The margin
+is a named constant with a rationale: it starts at `1/256` world units, and WP0 measures the smallest margin that
+keeps the nook's worst drop ≤ 0.2 at the brink samples of D-A5 and records it. For the shipped catalog,
+`r_min = 0.125` (larva, egg) and `s = 0.0845`. Without larva and eggs it would be `0.3125`, and `s` would stay at
+`FOOT_WIDTH = 0.22`.
+
+`FOOT_WIDTH` and `WALL_JITTER_AMPLITUDE` remain as the *largest* values, the look the terrain plan chose. The shape
+is threaded as one value:
+
+- `build_chunk_mesh(map, shape, chunk_x, chunk_y, scratch)` → `emit_dual_cell` → `DualCell` (a `shape` field, set
+  in `dual_cell_corners`). `edge_setback` becomes `CliffShape::setback(level_b, suppressed)`.
+- `wall_profile_rows(frame, shape, …)`: the jitter amplitude is `shape.jitter`.
+- `generate_wall_profile` gains `shape` (it is `pub`).
+- `diagonal.rs`: `Cut::inset`, `Junction::floor_point` and every `FOOT_WIDTH` read take the cut's shape.
+- `TerrainState` holds the shape, so the rebuild system reads it. `spawn_terrain` and `spawn_terrain_owned` take it.
+- Callers that build a shape: the battle scene (from its `BattleDefinition`'s units catalog), the editor (from
+  `CatalogResource`), `terrain_preview` (it loads `catalog/units.ron` with the factions catalog through the same
+  runtime loader the battle uses), and the tests (`support/terrain_mesh.rs` `MapMesh::build` uses the shipped
+  catalog's shape; `mesher_golden_tests` and `terrain_tests` use it explicitly).
+
+No per-frame path changes: the shape is read on chunk rebuilds only, so `sync_*` tests are unaffected. A shape that
+equals today's (`r_min ≥ 0.3125`) draws today's bits; T-G1 checks this (D-A5).
+
+**D-A2. A profile is a property of its edge across run splits (B-302, F2).** An edge midpoint's rows are the
+profile of the whole edge, `wall_profile_rows(frame, la, lb, lb + 1, la)`, which is the same in every dual cell that
+has the edge. A threshold run `ta..=tb` emits the rows within `[H(ta − 1), H(tb)]`. Its two boundary rows are the
+whole profile's rows at those heights: `sample_profile_at_height`, which returns the canonical row itself, bit for
+bit, at a level height, because `CLIFF_LEVEL_HEIGHT` is four `WALL_ROW_SPACING`s. Every run's column therefore has a
+row at its top. Both dual cells of an edge emit the same vertices at the same heights, so no crack opens and the
+strip has no droop.
+
+- The high floor's vertex at a rimless top is that boundary row's `xz` (`floor_inset` becomes the row's offset), so
+  the floor and the wall share it bit for bit (no sliver; T-S3's rule extended to axis walls).
+- A rimmed top is unchanged: its rim top is the floor vertex as today. The foot and toe are unchanged.
+- `centre_profile` (R6) and `mitred_corner_profile` get their top row the same way: the centre profile's rows are
+  all at the centre with no jitter (R6), and its top row is at `H(tb)`. A void-low profile's bottom (the abyss
+  wall's `ABYSS_WALL_BOTTOM_Y` run) is handled by the same rule.
+- The cut's centre column already samples its run (D-3), so the rule now matches everywhere.
+
+**D-A3. A straight contour whose ends differ in rim is split at the centre.** A straight segment (no ramp corner,
+no cut, `are_opposite`) with exactly one end at `la == tb` is drawn as two strips meeting at a **junction column** at
+the dual cell's centre. This is the shape of R6's split, but with a real profile: the rimmed end's levels
+(`la = tb`, its `lb`), offset along the shared `d`, the same frame as the rimmed midpoint, and jitter keyed by the
+centre (a point no other dual cell uses).
+
+- The rimmed half then draws exactly a straight wall inside its own high cell's quadrant.
+- The other half recedes from its rimless end to the centre's rim inside the quadrant of the higher cell.
+- At `tb + 1` that higher cell is the dual cell's only high corner, a convex half cut (or a full cut's `C`), so the
+  quadrant lies under its bevel. The simulation clips it (walkability A3), except beside a ramp, which this split
+  excludes.
+- The high floor polygon gains the junction column's rim-top vertex (the centre inset by `s + RIM_WIDTH` along
+  `d`). The quad becomes a 5-gon, reflex at that vertex and star-shaped from the region's first corner, which
+  `emit_dual_floor` fans from. T-S3's area check covers it.
+- Why a split and not D-A2 alone: with D-A2 alone the floor edge still recedes up to `0.075` into the rimmed cell,
+  and the drop under a body at depth `r` there depends on the rimless end's jitter (margin about 0.01 at
+  `r = 0.125`). The split makes that cell's band exact.
+
+Contours whose ends differ only in `lb` (void against ground) are not split. Both setbacks are ≤ `s ≤ r_min/√2`,
+so the rim bottom stays within `r` everywhere along the strip.
+
+**D-A4. The apex floor for a rim top inside `P` (F3).** Write `w = s + RIM_WIDTH` (the rim's absence gives
+`w = s`). When `√2·w < 1/2`, the apex lies in the dual cell at `P`. That cell emits the floor triangle with vertices
+at the two rim-top crossings of its dual edge to `O` (`Cut::rim_point`, the same closed form `O` uses, so the
+vertices are shared) and the apex (`apex()`). The apex's junction rows already put their rim-top row there
+(`Junction::rows`). The `O` cell's clip is unchanged: its polygon then meets the edge at the two crossings. When
+`√2·w ≥ 1/2`, today's drawing stands. Both branches are reachable from a catalog, so both are tested (T-A4). The
+other premises in `diagonal.rs` that are stated in `FOOT_WIDTH` are restated in terms of `shape`:
+
+- `on_line_tolerance`'s "every other vertex lies at least 0.023 from the line" becomes the minimum over the
+  allowed `s`. WP2 derives it and asserts it in a unit test.
+- The crossing-column counts of D-4 item 3 are unchanged: the crossings move along their dual edges and stay on
+  them.
+
+**D-A5. Lattice and brink sampling.** T-K′ at 16 per cell missed most of what 64 per cell finds (2 against 10
+dual cells on `showcase_canyon`). At 64 per cell it costs 133 s against 8 s. Instead of a denser lattice, T-K′ adds
+**brink samples**, the analytic worst case for each radius. These are centres at distance `r + 2⁻¹²` (the
+simulation's fixed-point step) from each cliff edge of the cell's block, every `1/64` along the edge, and on the arc
+of radius `r + 2⁻¹²` round every concave corner and junction vertex, every `π/64`. A sample is still kept only if
+the simulation admits it. The 16-per-cell lattice stays for the interior. Budget: at most 2× today's T-K′ time.
+
+### A4.3 Tests (red first)
+
+All of these live in `crates/client/tests/diagonal_cliff_tests.rs` unless named otherwise.
+
+- **T-K′ and T-K″ with every ground body:** `ground_radii` loses its larva and egg exclusion, and its doc comment
+  loses the B-299 note. The mesh is built with the shipped catalog's shape. Brink samples (D-A5) are added.
+  - Red on `main` (2529 / 2585 / 10439 centres at 16 per cell).
+  - Green after WP2 for every radius on `showcase_canyon`, the diagonal fixture and the bevel fixture.
+  - Only T-K″'s ramp-corner quadrants are still reported (walkability A3.10, unchanged; at `r = 0.125` that is
+    3.0 on the diagonal fixture, as for `r = 0.3125`).
+  - Expected figures for straight walls after WP2: `r = 0.125` drop ≤ `0.2·(s + 0.15 − 0.125)/0.15 ≈ 0.146`;
+    `r = 0.3125` drop 0 (today 0.077).
+- **T-K‴ (`brink_drop_holds_for_a_smaller_catalog_body`):** the fixtures meshed with `CliffShape::for_bodies(r)`
+  for `r ∈ {0.09, 0.06}`. That covers a jitter capped below 0.06 and the F3 branch, and proves the data-driven
+  claim: a smaller body in the catalog needs no code change. Green after WP2.
+- **T-C (`wall_columns_agree_across_run_splits_*`, B-302):** for every edge midpoint, the set of wall vertices
+  `(y, xz)` at that column is the same in the two dual cells that share it, bit for bit. This generalises
+  `terrain_tests`' chunk-seam comparison to every column, on four maps (the shipped two and both fixtures). Red on
+  `main` (bevel fixture `x = 10.5`, F2). Green after WP1.
+- **T-H (`no_hole_in_the_drawn_surface_*`, B-302 and F3):** for every non-abyss cell, every `1/64` lattice point
+  farther than `void_setback + 2⁻¹²` from a void edge or the map border has a triangle under it (`MapMesh::top_at`).
+  The band beside a void edge is open by design: the wall stands `void_setback` behind it. Red on `main` at
+  `showcase_canyon (26,0)` and the bevel fixture `(11,8)`. Red at `s = 0.088` without D-A4 at the diagonal fixture
+  `(54,44)`. Green after WP2.
+- **T-A4 (`apex_floor_is_closed_for_any_setback`):** the diagonal fixture's apex meshed at `s ∈ {0.22, 0.2,
+  0.088, 0.06}`, with no hole and the floor and walls sharing the apex vertex (T-S3's check).
+- **Unit tests** in `mesher.rs`:
+  - `CliffShape::for_bodies`: the formula, `r_min ≥ 0.3125` → today's constants bit for bit, and the jitter cap.
+  - `wall_profile_rows` of a split run equals the whole edge profile's rows within the run's heights.
+  - The junction column's rows (D-A3).
+  - The restated `on_line_tolerance` premise.
+  - The existing `jitter_amplitude_fits_behind_the_setback` is restated over `CliffShape`.
+- **T-G1 (`mesher_golden_tests`, guard):** the shape for `r_min ≥ 0.3125` reproduces the WP1 goldens. That shows the
+  threading in WP2 changes nothing but the value.
+- **Regenerated, with the reason written into the file's invariants list:**
+  - The three mesh hashes and the ramp-free chunk hashes of `mesher_golden_tests`: WP1 (B-302, columns), then WP2
+    (setback 0.0845).
+  - T-S1's line constants: `rim_depth = −(s + RIM_WIDTH)`, `row_depth = −s`, `row_jitter = shape.jitter`.
+  - T-S3's `rim` (`s + RIM_WIDTH`) and the void run constants read the shape.
+  - `cliff_contact_gpu_tests`' `BAND_WIDTH` comment (its 0.30 still covers `s + jitter`).
+  - The pick hashes and hit counts must **not** move (picking reads simulation heights; stop rule A4-S5).
+- **Unchanged and run:**
+  - `cliff_boundary_tests` (W1) and `ramp_geometry_tests` (R1 to R6).
+  - `terrain_tests` (seams, incremental rebuild), `smog_golden_tests` and `round2_visual_tests`.
+  - `effect_slice_gpu_tests` and `cliff_contact_gpu_tests`, on radv.
+
+### A4.4 The visual change and the owner's review
+
+Ground cliffs on every map change, for the shipped catalog:
+
+| Quantity | Today | After WP2 |
+|---|---:|---:|
+| Foot spread (toe to foot top) | 0.22 | 0.0845 |
+| Foot slope (`FOOT_RISE` over spread) | 52° | 73° |
+| Rim top behind the edge | 0.37 | 0.2345 |
+| Nook mitre's rim top from the corner | 0.523 | 0.332 |
+| Diagonal: high ground drawn below its surface per step (D-8) | 1.023 | 0.832 |
+
+Void edges keep `0.06` (`jitter ≤ s`). The jitter amplitude is unchanged, 0.06 ≤ 0.0845. The cliffs read slightly
+steeper at the base, and the plateau's lip sits closer to the edge.
+
+The change is visible on every map, so the owner decides: **Q0183**
+([`docs/questions/open/0183-narrower-cliff-foot-for-small-bodies.md`](../questions/open/0183-narrower-cliff-foot-for-small-bodies.md)).
+Its default is (a): build it, show the stills, and revert or rescope if the owner dislikes it. The parameter makes
+each option a choice of `r_min` source, not a redesign.
+
+**Review capture (acceptance item, WP3).** It goes under `~/scratch/b299-cliff-foot/review/`, with the poses and
+commands of the terrain plan's `~/scratch/terrain-indicators/run_visuals.sh`, as §5.2 used. The release builds go
+into `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree>`. Every GPU command is wrapped on its own:
+
+```
+WGPU_BACKEND=vulkan VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json with-gpu-lock <command>
+```
+
+- **Columns:** `before` (`main` at WP2's base) and `after` (the WP2 tree), both rendered fresh.
+- **Rows:** `preview_overview`, `preview_p0_base`, `staircase_closeup_*` (crops as in §5.2), `take_terrain_f200`,
+  and a `nook_closeup` crop of a square concave corner.
+- **One CPU figure:** a top-down heat map of T-K′'s drop at `r = 0.125` over `showcase_canyon`, before and after
+  (red > 0.2).
+- **What is left out:** no larva or egg pose. Swarm media is on hold (Q0174 (b), charter §1.2), and no placeholder
+  model is drawn in its place. The heat map stands in for the pose.
+- `README.txt` says what each image shows, the commits, the table above, and the measured T-K′ figures per radius.
+
+### A4.5 Performance
+
+- The setback changes no vertex count.
+- D-A3 adds one column (about 8 vertices) per split junction.
+- D-A2 adds at most one row per run boundary.
+- D-A4 adds one triangle per apex.
+- Measured while planning: triangles `showcase_canyon` 23 102 → 23 102 and the diagonal fixture 26 072 → 26 074 at
+  `s = 0.088` (setback only).
+
+WP1 and WP2 each record `terrain_tests::test_incremental_rebuild_equals_full_rebuild`'s time and `MeshStats`'
+vertex and index totals on the four maps, before and after.
+
+Bars:
+
+- Full `showcase_canyon` build ≤ 1.2× (release).
+- Vertices +2 % at most.
+- No new heap allocation per dual cell: the junction column is one more `Vec` from the existing rebuild path's
+  profile allocation pattern. The profile `Vec`s are the rebuild path's, as D-9 states.
+
+### A4.6 Work packages
+
+| WP | Size | What | Green at hand-back |
+|---|---|---|---|
+| **WP0** | S | Red tests: T-K′ and T-K″ with larva and brink samples, T-C, T-H, T-A4 and the unit test stubs (`#[ignore]` with the reason "red until WP1/WP2 of Amendment 4", removed in the WP that greens them; no `todo!`); the margin measurement (D-A1); before-figures of A4.5 | the existing suite; the new tests red as stated |
+| **WP1** | M | B-302: D-A2 (edge profiles across run splits, top rows, floor vertex at a rimless top) and D-A3 (junction split); goldens re-recorded with the reason | T-C, T-H on `main`'s cases except the apex; T-K′/T-K″ for `r ≥ 0.3125` unchanged; W1, R1 to R6, seams |
+| **WP2** | M | B-299: `CliffShape` (D-A1) threaded through every caller; D-A4; restated premises; T-S1/T-S3 constants; goldens re-recorded with the reason | T-K′, T-K″ with larva, T-K‴, T-A4, T-H, T-G1 |
+| **WP3** | S | Review capture (A4.4) on the physical GPU; A4.5 figures; As built; `DESIGN.md` rows B-299 and B-302 | — |
+
+- WP1 changes no look beyond hairline cracks closing, so it does not wait for Q0183.
+- WP2 builds under Q0183's default. If the owner has answered (b) or (c) before WP2 merges, D-A1's `r_min` source
+  changes to that answer and nothing else does.
+- One implementation agent at a time.
+- `cargo gate package` once per WP by the verifier.
+- Client-only: no golden replay, no checksum, no throughput job.
+
+### A4.7 Stop rules
+
+- **A4-S1.** A change under `crates/sim_*` or `assets/` is needed. Stop: B-299 is client-only by decision.
+- **A4-S2.** After WP2, T-K′ or T-K″ is red at an admitted centre whose dual cell is not of a class in A4.1, or the
+  ramp-corner exception grows beyond walkability A3.10's cells. Stop and report the class with the probe output. Do
+  not add a local fix.
+- **A4-S3.** The margin D-A1 needs is more than `1/64`. That would mean the admission and the drawing disagree by
+  more than rounding. Stop.
+- **A4-S4.** W1 (`cliff_boundary_tests`), R1 to R6 (`ramp_geometry_tests`) or the chunk seams go red, or T-C fails
+  at a column D-A2 should have made equal. Stop.
+- **A4-S5.** A pick hash or hit count of `mesher_golden_tests` moves. Stop.
+- **A4-S6.** The full build takes more than 1.2× as long, or the vertex count grows more than 2 %. Stop.
+- **A4-S7.** The floor 5-gon of D-A3 is not star-shaped from its first vertex in some case (T-S3's fan area check).
+  Stop and report. Do not reorder vertices ad hoc.
+
+### A4.8 Decisions and out of scope (recorded)
+
+- **Rejected: rounded nooks.** Offsetting the concave corner by an arc of radius `s` round the corner, instead of a
+  sharp mitre, would allow `s = r_min = 0.125` instead of `0.0845`. It needs several columns per nook, a jitter rule
+  along an arc and new T-S checks, for 0.04 of foot. It can come back if the owner wants more foot.
+- **Rejected: keep `FOOT_WIDTH` and keep larva off brinks.** That is a simulation change (B-298's area), excluded
+  by the task.
+- **Rejected: draw the body at the mesh height.** A larva would then be drawn down the cliff face.
+- **Rejected: a per-edge setback that keeps 0.22 where the high side is not walkable.** It mitres two different
+  setbacks at a nook for little visible gain. It is Q0183's option (c)'s refinement, recorded here.
+- **Not split:** contours whose ends differ only in `lb` (D-A3).
+- **Unchanged:** walkability A3.10's ramp-corner bevel quadrants (still reported, not limited).
+- **The other rim and foot constants** (`RIM_WIDTH`, `RIM_DROP`, `FOOT_RISE`) are unchanged.
+
+### A4.9 Bug rows
+
+- **B-299** stays open until WP2 merges. Its row in `DESIGN.md` §4 points here.
+- **B-302 (new, this commit).** Wall columns differ between the dual cells that share them where threshold runs
+  split. A rimless profile has no row at its run's top, so its strip's top droops by up to one row spacing, and a
+  run's bottom row is unjittered where the neighbour's same-height row is jittered. The result is open slivers seen
+  from above (`showcase_canyon` `(26,0)`, `(37,63)`, `(63,37)`, `(0,26)`; bevel fixture `(11,8)`), side cracks
+  (bevel fixture column `x = 10.5`), and drops above 0.2 under small bodies at three-way junctions and ramp centre
+  columns. Fixed by WP1.
+
+### A4.10 Files
+
+- `crates/client/src/terrain/mesher.rs` and `mesher/diagonal.rs`: `CliffShape`, D-A2 to D-A4, module docs (W1's
+  **Setback** paragraph restated).
+- `crates/client/src/terrain/mod.rs`: `TerrainState`, `spawn_terrain*`, the rebuild system.
+- The battle scene's terrain spawn, `crates/client/src/editor/app.rs` and `crates/client/src/bin/terrain_preview.rs`.
+- Tests: `diagonal_cliff_tests.rs`, `support/terrain_mesh.rs`, `mesher_golden_tests.rs`, `terrain_tests.rs`, and
+  `cliff_contact_gpu_tests.rs` (comment).
+- `DESIGN.md` §4.
