@@ -43,3 +43,5 @@ held everywhere.
 
 ## Answer
 
+(a) Ship `D-B303` as measured — agreed. Accept the 1-scene miss on the coarse extended count (`9,220` vs `9,221` out of 10,000, while the stutter-step pass/fail check held in all 10,000 scenes), run the package gate, and land `D-B303` so stale attack targets are cleared on new non-Hold orders as in StarCraft II.
+
