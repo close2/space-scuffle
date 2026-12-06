@@ -43,8 +43,8 @@ use super::tuning::{
     HORIZON_REVERSE_SETTLE_ANGLE, HORIZON_RIGHT_HAND_BIAS, HORIZON_ROTARY_HALF_DEN,
     HORIZON_ROTARY_HALF_NUM, HORIZON_ROTARY_MAX_HALF, HORIZON_ROTARY_RADIUS_FACTOR,
     HORIZON_ROTARY_SHIFT_DEN, HORIZON_ROTARY_SHIFT_NUM, HORIZON_SAME_TARGET_NUDGE_FACTOR,
-    HORIZON_SIDE_COMMITTED, HORIZON_SLOW_PEER_MAX_HALF, HORIZON_SLOW_PEER_RADIUS_FACTOR,
-    HORIZON_SLOW_PEER_SHELL, HORIZON_TURN_DROP_DEN, HORIZON_TURN_DROP_NUM, HORIZON_TURN_MIN_SCALE,
+    HORIZON_SLOW_PEER_MAX_HALF, HORIZON_SLOW_PEER_RADIUS_FACTOR, HORIZON_SLOW_PEER_SHELL,
+    HORIZON_TURN_DROP_DEN, HORIZON_TURN_DROP_NUM, HORIZON_TURN_MIN_SCALE,
     HORIZON_WALL_CORNER_SETTLE_ANGLE, HORIZON_WALL_MAX_HALF, HORIZON_WALL_MIN_LOOKAHEAD,
     HORIZON_WALL_RADIUS_FACTOR, HORIZON_WALL_SPEED_TICKS, HORIZON_WALL_SUBDIV_MIN_LEN,
     HORIZON_WALL_SUBDIV_MIN_SPAN, HORIZON_WALL_SUBDIV_STEPS, SOLVER_M1_MIN_SPEED_DIV,
@@ -880,36 +880,6 @@ fn hard_shadows_leave_a_line_bearing(
         .is_some()
 }
 
-/// Rule `D-B304` (plan `2026-11-28-unified-crowd-horizon` §26.4, B-304): whether a walker under
-/// the half-plane limit of `D-H7s′` waits rather than take `chosen`, the admissible bearing
-/// [`FreeArcList::closest_angle_with_margin`] chose for `desired`.
-///
-/// It waits when its side is committed (`|side_pref|` at least [`HORIZON_SIDE_COMMITTED`]),
-/// `chosen` lies on the other side of `desired`, and the free arcs still hold a bearing on the
-/// committed side within [`HORIZON_MAX_TURN`] with the same clearance margin: the committed edge
-/// is open but beyond the half-plane, typically because the aim point moves with the walker. Taking
-/// the other edge there swaps sides every few ticks behind a rank of friends (the showcase's
-/// rocking attack-mover); waiting is the fallback `D-H7s` prescribes for a walker its allies box
-/// in. A committed walker whose own edge is within the half-plane never reaches this test (the
-/// search takes that edge), and one whose own side is shut within the wide turn turns to the
-/// other side as before. The caller returns a zero step and leaves `side_pref` unchanged.
-fn committed_side_waits(
-    free_arcs: &FreeArcList,
-    desired: SimAngle,
-    chosen: SimAngle,
-    side_pref: i16,
-) -> bool {
-    let side = i32::from(side_pref).signum();
-    side_pref.unsigned_abs() >= HORIZON_SIDE_COMMITTED.unsigned_abs()
-        && i32::from(desired.diff(chosen)).signum() == -side
-        && free_arcs.holds_bearing_on_side(
-            desired,
-            HORIZON_CLEARANCE_MARGIN,
-            HORIZON_MAX_TURN,
-            side,
-        )
-}
-
 /// Computes `(velocity, updated_side_pref)` for one mover using the 1D polar horizon.
 pub(crate) fn horizon_step(
     input: &HorizonInput<'_>,
@@ -997,15 +967,16 @@ pub(crate) fn horizon_step(
         modifiers.right_bias,
         prev_heading,
     ) else {
-        let waits =
-            prev_heading.is_some() || (firing_line_wrap && modifiers.touching_allied_front_ahead);
-        return boxed_step(input, budget, desired_dir, waits);
+        if prev_heading.is_some() || (firing_line_wrap && modifiers.touching_allied_front_ahead) {
+            return Ok((SimVec2::ZERO, decay_side_pref(input.side_pref)));
+        }
+        let boxed = input.step_budget * HORIZON_BOXED_THROTTLE;
+        let damped = budget.min(boxed);
+        return Ok((
+            checked_vec_scale(desired_dir, damped)?,
+            decay_side_pref(input.side_pref),
+        ));
     };
-    if firing_line_wrap
-        && committed_side_waits(&free_arcs, desired_angle, raw_angle, input.side_pref)
-    {
-        return Ok((SimVec2::ZERO, input.side_pref));
-    }
     let Some(chosen_angle) = apply_heading_continuity(
         input,
         &free_arcs,
@@ -1017,44 +988,12 @@ pub(crate) fn horizon_step(
         return Ok((SimVec2::ZERO, next_pref));
     };
 
-    Ok((
-        turned_step(desired_angle, chosen_angle, budget, input.gap)?,
-        next_pref,
-    ))
-}
-
-/// The step of a walker whose horizon holds no admissible bearing: a zero step when it `waits`
-/// (it had a heading, or the half-plane limit boxes it against a touching ally ahead), otherwise a
-/// throttled push along `desired_dir` of at most [`HORIZON_BOXED_THROTTLE`] of its step budget.
-/// The side preference decays either way.
-fn boxed_step(
-    input: &HorizonInput<'_>,
-    budget: SimScalar,
-    desired_dir: SimVec2,
-    waits: bool,
-) -> Result<(SimVec2, i16), MovementMathError> {
-    let side = decay_side_pref(input.side_pref);
-    if waits {
-        return Ok((SimVec2::ZERO, side));
-    }
-    let damped = budget.min(input.step_budget * HORIZON_BOXED_THROTTLE);
-    Ok((checked_vec_scale(desired_dir, damped)?, side))
-}
-
-/// The step along `chosen` (binary angle) of length `budget` (world units per tick) slowed by its
-/// turn off `desired` (the linear turn drop, floored at [`HORIZON_TURN_MIN_SCALE`]) and capped at
-/// `gap`, the distance left to the step goal.
-fn turned_step(
-    desired: SimAngle,
-    chosen: SimAngle,
-    budget: SimScalar,
-    gap: SimScalar,
-) -> Result<SimVec2, MovementMathError> {
-    let turn_abs = i32::from(desired.diff(chosen).unsigned_abs());
+    let turn_abs = i32::from(desired_angle.diff(chosen_angle).unsigned_abs());
     let turn_drop = SimScalar::from_i32(turn_abs) * HORIZON_TURN_DROP_NUM / HORIZON_TURN_DROP_DEN;
     let cos_scale = (SimScalar::ONE - turn_drop).max(HORIZON_TURN_MIN_SCALE);
-    let final_speed = (budget * cos_scale).min(gap);
-    checked_vec_scale(SimVec2::new(chosen.cos(), chosen.sin()), final_speed)
+    let final_speed = (budget * cos_scale).min(input.gap);
+    let chosen_dir = SimVec2::new(chosen_angle.cos(), chosen_angle.sin());
+    Ok((checked_vec_scale(chosen_dir, final_speed)?, next_pref))
 }
 
 #[cfg(test)]
@@ -1906,202 +1845,6 @@ mod tests {
             turn_of(step, from, goal) > HORIZON_HALF_PLANE_TURN,
             "the pursuit keeps the uncapped limit: {step:?}"
         );
-        Ok(())
-    }
-
-    /// Plan Amendment 22 §26.2's boxed rear walker (the showcase's P0 #8 at tick 1,102 of
-    /// `d4eafcc4`, §26.7): a walker of radius 3/8 at (47.209, 52.451) whose step goal is `goal`,
-    /// beside three allies of radius 3/8 firing at a structure from (48.324, 51.895),
-    /// (47.967, 52.598) and (47.693, 53.423), on open ground. With the step goal (48.082, 52.710),
-    /// the point `aim_past_parked_body` sets round the first ally (a bearing of about 16.5°), the
-    /// allies' shadows leave free only the arc of about [108°, 293°): its counter-clockwise edge
-    /// lies beyond [`HORIZON_HALF_PLANE_TURN`] of the bearing and its clockwise edge within it.
-    fn boxed_rear_walker(
-        map: &sim_map::GameMap,
-        goal: SimVec2,
-        side_pref: i16,
-        neighbours: &[SteeringObstacle],
-        attacking: &[(EntityId, AttackBand)],
-        mode: AttackWalkMode,
-    ) -> Result<(SimVec2, i16), MovementMathError> {
-        let from = boxed_rear_walker_from();
-        let mut pathfinder = Pathfinder::new(map);
-        pathfinder.recompute_clearance(map);
-        let mut scratch = HorizonScratch::default();
-        let mut input = walker(map, from, goal, mode, neighbours, attacking)?;
-        input.side_pref = side_pref;
-        horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)
-    }
-
-    /// The boxed rear walker's position, (47.209, 52.451) (world units).
-    fn boxed_rear_walker_from() -> SimVec2 {
-        pt(47_209, 1_000, 52_451, 1_000)
-    }
-
-    /// The step goal at a bearing of about 16.5° from the boxed rear walker, (48.082, 52.710).
-    fn boxed_rear_walker_goal() -> SimVec2 {
-        pt(48_082, 1_000, 52_710, 1_000)
-    }
-
-    /// The three allies firing beside the boxed rear walker (radius 3/8, world units).
-    fn boxed_rear_walker_allies() -> [SteeringObstacle; 3] {
-        [
-            friend(4, pt(48_324, 1_000, 51_895, 1_000)),
-            friend(9, pt(47_967, 1_000, 52_598, 1_000)),
-            friend(6, pt(47_693, 1_000, 53_423, 1_000)),
-        ]
-    }
-
-    /// An open level-1 64 × 64 map for the boxed rear walker.
-    fn open_map() -> Result<sim_map::GameMap, MovementMathError> {
-        sim_map::GameMap::new(
-            64,
-            64,
-            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
-        )
-        .map_err(|_| MovementMathError::Unrepresentable)
-    }
-
-    /// The signed turn of `step` off the bearing from the boxed rear walker to `goal` (binary angle
-    /// units, positive counter-clockwise; 0 for a zero step).
-    fn signed_turn(step: SimVec2, goal: SimVec2) -> i16 {
-        if step == SimVec2::ZERO {
-            return 0;
-        }
-        angle_from(boxed_rear_walker_from(), goal).diff(angle_from(SimVec2::ZERO, step))
-    }
-
-    /// The committed side preference of §26.7 test 1, `+986` (counter-clockwise), the value the
-    /// showcase's #8 carried into the edge swap.
-    const COMMITTED_CCW: i16 = 986;
-
-    /// Plan Amendment 22 §26.7 test 1 (`D-B304`; red before it): the boxed rear walker, committed
-    /// counter-clockwise (`side_pref` +986), whose committed edge lies beyond the half-plane while
-    /// the free arcs hold it within [`HORIZON_MAX_TURN`]: it waits (a zero step) and keeps its
-    /// side preference, where before it stepped clockwise and its preference fell to −19 (the
-    /// edge swap of B-304).
-    #[test]
-    fn a_committed_boxed_walker_waits_and_keeps_its_side() -> Result<(), MovementMathError> {
-        let map = open_map()?;
-        let allies = boxed_rear_walker_allies();
-        let attacking = firing(&allies);
-        let goal = boxed_rear_walker_goal();
-        let (step, side) = boxed_rear_walker(
-            &map,
-            goal,
-            COMMITTED_CCW,
-            &allies,
-            &attacking,
-            AttackWalkMode::LineCap,
-        )?;
-        assert_eq!(step, SimVec2::ZERO, "the committed walker waits");
-        assert_eq!(side, COMMITTED_CCW, "its side preference is kept");
-        Ok(())
-    }
-
-    /// Plan Amendment 22 §26.7 test 2 (guard, green before and after `D-B304`): test 1's walker
-    /// with no side preference takes the nearer admissible edge, clockwise and within the
-    /// half-plane.
-    #[test]
-    fn an_uncommitted_boxed_walker_takes_the_nearer_edge() -> Result<(), MovementMathError> {
-        let map = open_map()?;
-        let allies = boxed_rear_walker_allies();
-        let attacking = firing(&allies);
-        let goal = boxed_rear_walker_goal();
-        let (step, side) =
-            boxed_rear_walker(&map, goal, 0, &allies, &attacking, AttackWalkMode::LineCap)?;
-        let turn = signed_turn(step, goal);
-        assert!(
-            turn < 0 && turn.unsigned_abs() <= HORIZON_HALF_PLANE_TURN,
-            "a clockwise step within the half-plane: turn {turn}, {step:?}"
-        );
-        assert!(side < 0, "the preference turns clockwise: {side}");
-        Ok(())
-    }
-
-    /// Plan Amendment 22 §26.7 test 3 (guard, green before and after `D-B304`): test 1's committed
-    /// walker with its step goal at a bearing of about 31°, so the committed edge lies within the
-    /// half-plane: it steps counter-clockwise along it.
-    #[test]
-    fn a_committed_walker_whose_edge_is_within_the_cap_slides_along_it(
-    ) -> Result<(), MovementMathError> {
-        let map = open_map()?;
-        let allies = boxed_rear_walker_allies();
-        let attacking = firing(&allies);
-        let goal = pt(47_980, 1_000, 52_915, 1_000);
-        let (step, side) = boxed_rear_walker(
-            &map,
-            goal,
-            COMMITTED_CCW,
-            &allies,
-            &attacking,
-            AttackWalkMode::LineCap,
-        )?;
-        let turn = signed_turn(step, goal);
-        assert!(
-            turn > 0 && turn.unsigned_abs() <= HORIZON_HALF_PLANE_TURN,
-            "a counter-clockwise step within the half-plane: turn {turn}, {step:?}"
-        );
-        assert!(side > 0, "the preference stays counter-clockwise: {side}");
-        Ok(())
-    }
-
-    /// Plan Amendment 22 §26.7 test 4 (guard, green before and after `D-B304`): test 1's
-    /// committed walker with cliffs west and north-west of it (faces at x = 46 and, north of
-    /// y = 53, at x = 47) closing every counter-clockwise bearing: the free arc is about
-    /// [228°, 293°), so its committed side is shut within [`HORIZON_MAX_TURN`], while the hard
-    /// shadows alone leave its bearing free and the half-plane limit applies. It turns to the
-    /// other side, clockwise and within the half-plane.
-    #[test]
-    fn a_committed_walker_whose_side_a_wall_shuts_turns_to_the_other(
-    ) -> Result<(), MovementMathError> {
-        let (map, _) = walled(64, |x, y| x <= 45 || (x <= 46 && y >= 53))?;
-        let allies = boxed_rear_walker_allies();
-        let attacking = firing(&allies);
-        let goal = boxed_rear_walker_goal();
-        let (step, side) = boxed_rear_walker(
-            &map,
-            goal,
-            COMMITTED_CCW,
-            &allies,
-            &attacking,
-            AttackWalkMode::LineCap,
-        )?;
-        let turn = signed_turn(step, goal);
-        assert!(
-            turn < 0 && turn.unsigned_abs() <= HORIZON_HALF_PLANE_TURN,
-            "a clockwise step within the half-plane: turn {turn}, {step:?}"
-        );
-        assert!(
-            side < COMMITTED_CCW,
-            "the preference moves clockwise: {side}"
-        );
-        Ok(())
-    }
-
-    /// Plan Amendment 22 §26.7 test 5 (guard, green before and after `D-B304`): test 1's committed
-    /// walker beside the same three allies holding their ground (hard shadows only, no allied
-    /// shadow) is outside the half-plane limit: [`HORIZON_MAX_TURN`] applies and it wraps round
-    /// them counter-clockwise beyond [`HORIZON_HALF_PLANE_TURN`].
-    #[test]
-    fn a_committed_walker_beside_holders_keeps_the_wide_turn() -> Result<(), MovementMathError> {
-        let map = open_map()?;
-        let allies = boxed_rear_walker_allies();
-        let goal = boxed_rear_walker_goal();
-        let (step, side) = boxed_rear_walker(
-            &map,
-            goal,
-            COMMITTED_CCW,
-            &allies,
-            &[],
-            AttackWalkMode::LineCap,
-        )?;
-        let turn = signed_turn(step, goal);
-        assert!(
-            turn > 0 && turn.unsigned_abs() > HORIZON_HALF_PLANE_TURN,
-            "a counter-clockwise wrap beyond the half-plane: turn {turn}, {step:?}"
-        );
-        assert!(side > 0, "the preference stays counter-clockwise: {side}");
         Ok(())
     }
 
