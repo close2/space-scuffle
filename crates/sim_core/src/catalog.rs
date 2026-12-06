@@ -62,7 +62,7 @@ pub use factions::{ArmorClassDef, FactionCatalog, FactionDef, WeaponClassDef};
 pub use morphs::MorphIncrement;
 pub use movement_rules::{
     ContactRules, MovementPipeline, MovementRules, MAX_CROWD_ITERATIONS,
-    MAX_LANE_TOLERANCE_PERMILLE, REFERENCE_CROWD_DEPTH,
+    MAX_LANE_TOLERANCE_PERMILLE, MAX_OPEN_CORNER_MARGIN_PERMILLE, REFERENCE_CROWD_DEPTH,
 };
 pub use placement_rules::{PlacementRules, ResourceHarvest, ResourceReach, MAX_REACH_SIDE};
 pub use raised_body::{MuzzleLook, PillarLook, RaisedBody};
