@@ -9,6 +9,11 @@
 //! - [`choose_slot`]: the free angle nearest the unit's bearing, ties clockwise (G-3);
 //! - [`slot_point`]: the point at an angle on the circle.
 //!
+//! It also owns the polar horizon's free-arc search ([`FreeArcList`]): the complement of the
+//! blocked intervals round a walker, the bearing nearest its goal, and which free arc's end that
+//! bearing was inset from ([`ArcEnd`], read by `D-B304′` in `movement::horizon` to find the body
+//! whose shadow set it).
+//!
 //! # How it fits
 //! The solver pipeline's ring rule (`movement::ring`) runs these over the tick-start snapshot
 //! for every chase. There are no claims: occupancy is geometry only (Amendment 7, item 2), so no
@@ -19,6 +24,9 @@
 //! - An angle is free when it lies strictly outside every blocked interval.
 //! - The chosen angle depends on the bearing and the set of intervals only; equal distances go
 //!   clockwise (decreasing angle), so no id decides.
+//! - A free arc's ends are exactly blocked intervals' bounds: its start is one unit past an
+//!   interval's counter-clockwise bound `centre + half`, its end an interval's clockwise bound
+//!   `centre − half` (modulo 65,536), so [`ArcEnd::is_set_by`] matches by equality, no tolerance.
 
 use super::math::{checked_vec_add, checked_vec_scale};
 use super::MovementMathError;
@@ -225,12 +233,86 @@ impl FreeArc {
         self.end.saturating_sub(self.start)
     }
 
+    /// The arc's inclusive bounds `(lo, hi)` (unwrapped binary angle units) inset at each end by
+    /// up to `max_margin` clearance, but never by more than `7 / 20` of a narrow arc's span
+    /// ([`super::tuning::HORIZON_ARC_MARGIN_NUM`] / [`super::tuning::HORIZON_ARC_MARGIN_DEN`]), so
+    /// `lo <= hi` for every non-empty arc. These are the bearings polar steering may choose.
+    #[must_use]
+    pub(crate) fn margin_bounds(self, max_margin: u16) -> (u32, u32) {
+        let inclusive_span = self.width() - 1;
+        let margin = u32::from(max_margin).min(
+            inclusive_span * super::tuning::HORIZON_ARC_MARGIN_NUM
+                / super::tuning::HORIZON_ARC_MARGIN_DEN,
+        );
+        (self.start + margin, self.end - 1 - margin)
+    }
+
+    /// The ends `lo` and `hi` of [`Self::margin_bounds`] as bearings, each with the arc end it
+    /// was inset from: `lo` from the start ([`ArcEnd::Start`]), `hi` from the end
+    /// ([`ArcEnd::End`]).
+    #[must_use]
+    fn inset_ends(self, max_margin: u16) -> [(u32, ArcEnd); 2] {
+        let (lo, hi) = self.margin_bounds(max_margin);
+        [
+            (lo, ArcEnd::Start(wrap_binary_angle(self.start))),
+            (hi, ArcEnd::End(wrap_binary_angle(self.end))),
+        ]
+    }
+
     /// Whether `angle` lies inside `[start, end)` modulo `65_536`.
     #[must_use]
     pub(crate) fn contains(self, angle: SimAngle) -> bool {
         let raw = u32::from(angle.raw());
         (self.start..self.end).contains(&raw) || (self.start..self.end).contains(&(raw + FULL_TURN))
     }
+}
+
+/// The end of a free arc that a bearing chosen by the free-arc search was inset from (plan
+/// `2026-11-28-unified-crowd-horizon` §28.4, `D-B304′`), as the bearing of that end.
+///
+/// A free arc `[start, end)` is bounded by blocked intervals: `Start(start)` is the arc's
+/// clockwise end, one unit past the counter-clockwise bound `centre + half` of the interval that
+/// sets it; `End(end)` is its counter-clockwise end, the first blocked bearing, the clockwise bound
+/// `centre − half` of the interval that sets it. Both are binary angles modulo 65,536.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArcEnd {
+    /// The arc's clockwise end, its first free bearing.
+    Start(SimAngle),
+    /// The arc's counter-clockwise end, the first bearing blocked past it.
+    End(SimAngle),
+}
+
+impl ArcEnd {
+    /// Whether `interval`'s bound is exactly this end: for [`ArcEnd::Start`] its
+    /// counter-clockwise bound plus one, for [`ArcEnd::End`] its clockwise bound (binary angle
+    /// units modulo 65,536). A merged run of intervals has its end set by the interval that
+    /// reaches furthest, and only that one matches.
+    #[must_use]
+    pub(crate) fn is_set_by(self, interval: ArcInterval) -> bool {
+        let centre = interval.centre.raw();
+        match self {
+            Self::Start(angle) => centre.wrapping_add(interval.half).wrapping_add(1) == angle.raw(),
+            Self::End(angle) => centre.wrapping_sub(interval.half) == angle.raw(),
+        }
+    }
+}
+
+/// The free-arc search's cost key of one candidate bearing: the cost (turn, continuity, side
+/// hysteresis and rotary bias), the turn's size and whether it turns counter-clockwise; smaller
+/// wins, so equal costs go to the smaller turn and then clockwise.
+type SearchKey = (i32, i32, bool);
+
+/// The free-arc search's answer ([`FreeArcList::closest_choice`]): the chosen bearing, the side
+/// preference updated by its turn, and the arc end it was inset from (`None` when the desired
+/// bearing itself is free and chosen).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ArcChoice {
+    /// The chosen bearing.
+    pub angle: SimAngle,
+    /// The Q10 side preference after the turn to `angle` (`[-1024, 1024]`).
+    pub side_pref: i16,
+    /// The free arc's end `angle` was inset from; `None` when `angle` is the desired bearing.
+    pub inset_from: Option<ArcEnd>,
 }
 
 /// Stack-backed complement of blocked [`ArcInterval`]s on `S^1`.
@@ -404,7 +486,7 @@ impl FreeArcList {
 
     /// Selects the free angle nearest `desired` within `max_turn` binary units and up to
     /// `max_margin` clearance from blockers, applying `side_pref` hysteresis and `right_bias`
-    /// rotary preference (ties clockwise).
+    /// rotary preference (ties clockwise). [`Self::closest_choice`] without the arc end.
     #[must_use]
     pub(crate) fn closest_angle_with_margin(
         &self,
@@ -415,26 +497,52 @@ impl FreeArcList {
         right_bias: i32,
         prev_heading: Option<SimAngle>,
     ) -> Option<(SimAngle, i16)> {
+        self.closest_choice(
+            desired,
+            max_margin,
+            max_turn,
+            side_pref,
+            right_bias,
+            prev_heading,
+        )
+        .map(|choice| (choice.angle, choice.side_pref))
+    }
+
+    /// Selects the free angle nearest `desired` within `max_turn` binary units and up to
+    /// `max_margin` clearance from blockers, applying `side_pref` hysteresis and `right_bias`
+    /// rotary preference (ties clockwise), and reports the free arc's end the chosen bearing was
+    /// inset from ([`ArcChoice::inset_from`]; `None` when `desired` is free and chosen).
+    #[must_use]
+    pub(crate) fn closest_choice(
+        &self,
+        desired: SimAngle,
+        max_margin: u16,
+        max_turn: u16,
+        side_pref: i16,
+        right_bias: i32,
+        prev_heading: Option<SimAngle>,
+    ) -> Option<ArcChoice> {
         if self.is_empty() {
             return None;
         }
         let du = u32::from(desired.raw());
-        let mut best: Option<((i32, i32, bool), SimAngle, i16)> = None;
+        let free_desired = ArcChoice {
+            angle: desired,
+            side_pref: decay_side_pref(side_pref),
+            inset_from: None,
+        };
+        // The best candidate so far: its cost key (cost, turn size, counter-clockwise), bearing,
+        // signed turn and arc end.
+        let mut best: Option<(SearchKey, SimAngle, i16, ArcEnd)> = None;
         for &arc in self.as_slice() {
             if arc.width() >= FULL_TURN {
-                return Some((desired, decay_side_pref(side_pref)));
+                return Some(free_desired);
             }
-            let inclusive_span = arc.width() - 1;
-            let margin = u32::from(max_margin).min(
-                inclusive_span * super::tuning::HORIZON_ARC_MARGIN_NUM
-                    / super::tuning::HORIZON_ARC_MARGIN_DEN,
-            );
-            let lo = arc.start + margin;
-            let hi = arc.end - 1 - margin;
+            let (lo, hi) = arc.margin_bounds(max_margin);
             if (lo..=hi).contains(&du) || (lo..=hi).contains(&(du + FULL_TURN)) {
-                return Some((desired, decay_side_pref(side_pref)));
+                return Some(free_desired);
             }
-            for raw in [lo, hi] {
+            for (raw, end) in arc.inset_ends(max_margin) {
                 let cand = wrap_binary_angle(raw);
                 let turn = desired.diff(cand);
                 if turn.unsigned_abs() > max_turn {
@@ -452,12 +560,53 @@ impl FreeArcList {
                         * super::tuning::HORIZON_SIDE_HYST_WEIGHT
                     + if turn_i32 < 0 { right_bias } else { 0 };
                 let key = (cost, turn_i32.abs(), turn_i32 >= 0);
-                if best.is_none_or(|(b_key, _, _)| key < b_key) {
-                    best = Some((key, cand, turn));
+                if best.is_none_or(|(b_key, _, _, _)| key < b_key) {
+                    best = Some((key, cand, turn, end));
                 }
             }
         }
-        best.map(|(_, angle, turn)| (angle, update_side_pref(side_pref, turn)))
+        best.map(|(_, angle, turn, end)| ArcChoice {
+            angle,
+            side_pref: update_side_pref(side_pref, turn),
+            inset_from: Some(end),
+        })
+    }
+
+    /// The margin-inset arc end nearest `desired` on its `side` (the sign of a binary-angle turn
+    /// from `desired`: positive counter-clockwise, negative clockwise) within `max_turn` binary
+    /// units, with the arc end it was inset from, or `None` when that side holds none (plan
+    /// `2026-11-28-unified-crowd-horizon` §28.4 item 3, `D-B304′`).
+    ///
+    /// The candidates are the ones [`Self::closest_choice`] weighs (each free arc's two
+    /// margin-inset ends, `max_margin` as there), restricted to one side and without hysteresis;
+    /// equal turns keep the first in arc order. A free `desired` is not a candidate: the caller
+    /// asks only when the search turned off it.
+    #[must_use]
+    pub(crate) fn nearest_end_on_side(
+        &self,
+        desired: SimAngle,
+        max_margin: u16,
+        max_turn: u16,
+        side: i32,
+    ) -> Option<(SimAngle, ArcEnd)> {
+        let mut best: Option<(u16, SimAngle, ArcEnd)> = None;
+        for &arc in self.as_slice() {
+            if arc.width() >= FULL_TURN {
+                continue;
+            }
+            for (raw, end) in arc.inset_ends(max_margin) {
+                let cand = wrap_binary_angle(raw);
+                let turn = desired.diff(cand);
+                let off = turn.unsigned_abs();
+                if off <= max_turn
+                    && i32::from(turn).signum() == side.signum()
+                    && best.is_none_or(|(b, _, _)| off < b)
+                {
+                    best = Some((off, cand, end));
+                }
+            }
+        }
+        best.map(|(_, angle, end)| (angle, end))
     }
 }
 
@@ -684,5 +833,68 @@ mod tests {
         );
         assert!(ccw_pref > 0);
         Ok(())
+    }
+
+    /// Plan Amendment 24 §28.7 test 8 (`D-B304′`): the search reports the free arc's end it inset
+    /// its bearing from, and the exact bound match finds the interval, and through the tags the
+    /// body, that set it. Shadows A (−10°..50°, body 7) and B (40°..80°, body 3) merge; the free
+    /// arc runs from just past 80° to −10°. From 60° the nearer end is the arc's start, set by
+    /// the outer body B (A's bound lies inside the merged run and does not match); from 30° it is
+    /// the arc's end, set by A. One side only: from 60° the clockwise side's nearest end is the
+    /// arc's end.
+    #[test]
+    fn the_search_reports_the_arc_end_and_the_tag_finds_its_body() {
+        let shadows = [
+            ArcInterval {
+                centre: degrees(20),
+                half: 5_461,
+            },
+            ArcInterval {
+                centre: degrees(60),
+                half: 3_641,
+            },
+        ];
+        let tags = [7_usize, 3];
+        let free = FreeArcList::subtract_intervals(&shadows, &mut Vec::new());
+        let setter = |end: ArcEnd| {
+            shadows
+                .iter()
+                .zip(&tags)
+                .find(|&(&interval, _)| end.is_set_by(interval))
+                .map(|(_, &tag)| tag)
+        };
+        let from_sixty = free
+            .closest_choice(degrees(60), 522, u16::MAX, 0, 0, None)
+            .and_then(|choice| choice.inset_from);
+        assert!(
+            matches!(from_sixty, Some(ArcEnd::Start(_))),
+            "{from_sixty:?}"
+        );
+        assert_eq!(
+            from_sixty.and_then(setter),
+            Some(3),
+            "the outer body sets it"
+        );
+        let from_thirty = free
+            .closest_choice(degrees(30), 522, u16::MAX, 0, 0, None)
+            .and_then(|choice| choice.inset_from);
+        assert!(
+            matches!(from_thirty, Some(ArcEnd::End(_))),
+            "{from_thirty:?}"
+        );
+        assert_eq!(from_thirty.and_then(setter), Some(7));
+        let clockwise = free.nearest_end_on_side(degrees(60), 522, u16::MAX, -1);
+        assert!(
+            matches!(clockwise, Some((_, ArcEnd::End(_)))),
+            "{clockwise:?}"
+        );
+        assert_eq!(clockwise.and_then(|(_, end)| setter(end)), Some(7));
+        assert_eq!(free.nearest_end_on_side(degrees(60), 522, 1_000, -1), None);
+        let open = FreeArcList::full().closest_choice(degrees(60), 522, u16::MAX, 0, 0, None);
+        assert_eq!(
+            open.and_then(|choice| choice.inset_from),
+            None,
+            "a free bearing has no end"
+        );
     }
 }
