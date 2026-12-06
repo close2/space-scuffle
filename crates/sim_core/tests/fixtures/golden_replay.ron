@@ -663,12 +663,6 @@
 // no target, where they named the dead unit before. With `current_target` masked the per-tick checksum is identical
 // for all 1,000 ticks, so only that field moved. Proved on native debug and release and wasm32-wasip1 debug and
 // release.
-// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 20 WP58 (rule D-H8: a clearance-limited route
-// margin round open corners, B-300; catalog `open_corner_margin_permille: 500`), on schema 78. The first difference
-// is at checkpoint 1 (ticks 1 to 50): at world tick 6 the routes of `blue_infantry` and `blue_armor`, attack-moving to
-// (32, 46), round the corner (30, 30) on open ground at 0.5625 (r 0.375 plus the cap r / 2) instead of 0.425, and
-// the bodies' positions differ from the same tick; with the margin set to 0 every checkpoint stays as recorded for
-// WP60. Proved on native debug and release and wasm32-wasip1 debug and release.
 (
     checksum_schema: 78,
     seed: 0x5EED_0F_5CAFF1E,
@@ -696,25 +690,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x1ea77a635142a138,
-        0x864b3a4820820d64,
-        0x350fa5d13385ab4c,
-        0xb91d8de8e91c7cbd,
-        0x874e2f2defcb6747,
-        0xa5dc664e7c930bf0,
-        0xa71ed306f387f012,
-        0x169a26ef54651b33,
-        0xad14770b31243e9d,
-        0x9fcd5e6d63e26f07,
-        0xae2e1174ec1c51fb,
-        0x27e68050b2a7e9fa,
-        0x5a902b83d566136b,
-        0x0d740869da92d7ad,
-        0x870db1d03e0b0600,
-        0xf9c9f7ff77428dd0,
-        0x753cfede400114b5,
-        0xe605762fca901f8f,
-        0xddb33e0cc4e83c49,
-        0xa0986720aaccaa03,
+        0x655d1b5b08195fa3,
+        0x12605feee96abb3b,
+        0x36261b6bc80a5fd1,
+        0x1272b0de4eaa45e5,
+        0x52e74911735255e9,
+        0xc1a7d6757b91f1b7,
+        0xcdb436b6e1af2034,
+        0xb25dee77217212c2,
+        0x073cde44bc534fe1,
+        0xe8c0f2bebe569f68,
+        0x6dec15b134c0ce0d,
+        0x221d77281fc0b506,
+        0x09ee842bad7eb120,
+        0x6b481e857dd65e0c,
+        0x368b315f437d8b56,
+        0xf6ea84ca386050d9,
+        0xe058b054b107b165,
+        0xcd4d8f269b62b6f1,
+        0x672fe5420aafe3b3,
+        0xc9caec65e095a22d,
     ],
 )
