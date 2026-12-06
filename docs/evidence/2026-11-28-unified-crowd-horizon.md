@@ -2371,3 +2371,46 @@ was tuned: `p` = 500, one run per arm.
   Green on native debug and release and `wasm32-wasip1` debug and release (`logs/goldens.log`).
 - **Tests:** `cargo test -p sim_core -p sim_fixtures --release --no-fail-fast` on `4bd15cf8`: 151 test binaries, 2,467
   pass, 0 fail, 9 ignored; no restatement needed for `D-B303` or `D-B304′`.
+
+### 10.38 Amendment 25 (`WP67`: trial S, rule `D-H9` probed and failed under S-H74; plan §29, §29.13)
+
+Implementation agent, 2026-12-06, branch `hz-a25s` from `hz-dh8-land` `ec03116d`. Development seeds only: the
+showcase skirmish (its own seed), the 24 F31 seeds of every battle under `Horizon`, `Solver` and `Legacy`, clashes 1–4
+and 7, harness development 1–1,000 of the 13 families and the mirror. **No XD and no held-out set was played, traced,
+replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016, HZ-C2's showcase and crowd seeds). Nothing
+was tuned: one run per arm.
+
+- **Arms** (release tools, `~/scratch/hz-a25s/scripts/build.sh`, copied from `~/scratch/hz-dh8-land/scripts` with
+  their paths changed; target `cargo-target/hz-a25s-wt`): B = `ec03116d`; BS = B + `scripts/mkS.py` (sha256
+  `2e29bd191fd315bd…`: the rule-S part of `~/scratch/b300-plan/scripts/mkP.py`, sha256 `d91d3f6d9b2735e9…`, always
+  on); dbg tools as `mkdbg2.py`; BSx = BS + `mkdbg2.py`, `mkpair.py` and `scripts/mkSx.py` (`WX` rows: each body's
+  scope reason at the contact pass's start; `WY` rows: each friend pair's scope); BSt and Bdbgh (harness builds with
+  `scripts/mkSt.py`'s `WT` row per hand-off, and the base's wall-trace rows); SB = the build (`fa7327f3`). Catalogs
+  `assets/{B,BS}` (`ec03116d`'s), `assets/S` (`Solver`), `assets/L` (`Legacy`); fixture `~/scratch/hz-a16/F31.ron`.
+  Pre-registration `PREREG.md` (sha256 `f13deb1a1645d4ee…`).
+- **Exact face test** (§29.5 item 2) in `scripts/wall_probe.rs`: a fixed-point flag (`|F` face, `|V` vertex) on each
+  `WU` row's normal, carried by `wallattr.py` as `kind=`; `kinds.py` and `sbars.py` read it (the planning heuristic
+  of 1° is replaced).
+- **Scratch:** `~/scratch/hz-a25s/`: `o/{B,BS}/` (`show.tr`, `attr*.txt`, `b40.tr`, `b41.tr`, `split40/`, `attr40.*`,
+  `sbars.txt`, `probe.txt`, `detour.md`, `stall.txt`, `cstall.txt`, `b41_*.rs`, `smatrix/`, `lmatrix/`, `harness/`;
+  BS `permute/`: `--permute 7` on `arc` and `gap` only, H-3 0 of 2,000, stopped with the rest after S-H74), `o/BS/s2/` (BSx traces, `s2-show.txt`, `s2-b40.txt`), `o/rows-harness-BS.md`,
+  `o/trace/` (the traced harness scenes), `o/SB/`, `scripts/` (`sbars.py`, `s2trace.py`, `htrace.py`, `ovtrace.py`),
+  `logs/` (`tests-red.log`), `patches/0001-*.patch` (sha256 `f13862f14a911a43…`).
+- **Premise (S-H73), not fired:** B's outputs equal §10.37's arm D byte for byte (wall traces with the face flag
+  stripped, attributions, `attr40.seeds`, `probe.txt`, `stall.txt`, battle 41's stands, `gap` and `corner`); the
+  showcase's `WS`/`WC` rows equal `~/scratch/hz-a20b/o/MD/show.tr` and `~/scratch/b300-plan/o/P0/show.tr`. BS's equal
+  `~/scratch/b300-plan/o/P1/show.tr`; battle 40 214 / 160 / 160 as §29.7.
+- **Figures:** §29.13's table. Showcase exact 61 → 32, eps 98 → 75; face presses by a friend 48 → 10 (site A
+  43 → 10), vertex presses 26 → 31; battle 40 contacts 449 → 214, exact 311 → 160, face presses 204 → 5, vertex 185 →
+  165. Matrix: flags 0, verdicts equal, battle 40 moved only (s12 ends with 1 tank, inside the restated range);
+  `Solver`, `Legacy` and clashes byte-identical; lane fight t296–616, P0 3 left on both; tick-0 routes 1,663.77 on
+  both.
+- **Failure (ix)** (`o/rows-harness-BS.md`): `corner` M1 918 → 1,108 [803, 1,045]; `enemy-press` `fo_move_max`
+  0.3632 → 0.3930 (seed 597 alone above B); `lanes` `fo_move_max` 0.0770 → 0.1015 (seed 852 alone above B). Traces:
+  in every traced scene (`corner` 126, 385; `enemy-press` 597, 863; `lanes` 852; the six scenes with a new give-up,
+  `gap` 175, 617, 720 and `lanes` 208, 488, 601) the first differing tick is the first `D-H9` hand-off; in `lanes`
+  852 the wall-side #22 handed its share into the face to #24 at tick 153 and #24 overlapped #40 by 0.1015 at tick
+  154 (B's largest in the scene 0.0400).
+- **The build, withdrawn:** tests 1–7 of §29.8 red with the rule stubbed out (`logs/tests-red.log`) and green with
+  it; clippy on `sim_core` gave no warning from the change; SB's showcase, battle 40 and 41 traces and `corner` harness equal BS's. Committed
+  `fa7327f3`, reverted `b0e4ffbe`.
