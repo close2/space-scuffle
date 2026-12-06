@@ -680,6 +680,20 @@
         // The seeds of record are unchanged; on seed 8 all six marines now fall (was one left at
         // tick 500) and on seed 13 one is left (all fell). First difference: tick 34, the marines'
         // positions (evidence docs/evidence/2026-11-25-wind-up-and-hold-facing.md, WP1).
+        // Restated by plan 2026-11-28-unified-crowd-horizon Amendment 21 WP60 (D-B295, B-295 fixed;
+        // AGENTS.md §8; plan §25.4, evidence §10.28): when the Lurker completes its burrow (ticks 33
+        // to 37) movement ends the marines' acquired attacks on it, and the ended attack now takes
+        // its `current_target` with it, so the marines walk on as plain attack-movers, as a 5.0.14
+        // Marine without detection does (GuassRifle requires Visible). Before the fix they kept
+        // naming the live, concealed Lurker, and every pipeline's contact read them as fighters
+        // (`Legacy` anchored a standing one; `Solver` and `Horizon` engaged one inside its band).
+        // First difference on seed 22: tick 37, marine #2's step. The expectation holds on every
+        // seed and pipeline (the Lurker survives, concealed and undetected throughout); on the 24
+        // development seeds of F31 under Horizon, red survivors 0 / 1 / 2 on 7 / 11 / 6 seeds (were
+        // 4 / 12 / 8), mean 0.96 (was 1.17), mean end tick 470.8 (was 489.4); seeds of record:
+        // 3203386110 tick 439 red 0 (was 475), 11 tick 500 red 1, 22 tick 401 red 0 (was 500,
+        // red 2), 33 tick 500 red 2 (was red 1). A marine left at the clock stands idle; with the
+        // Lurker concealed it has no target it can engage.
         name: "21_lurker_vs_6_marines",
         claim: "Spines kill light infantry that cannot detect the lurker, and it survives",
         map_cells: 64,

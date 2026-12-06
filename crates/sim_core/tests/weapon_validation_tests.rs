@@ -1233,6 +1233,45 @@ fn a_players_order_on_a_lost_target_walks_to_where_it_was_last_seen_and_ends() -
     Ok(())
 }
 
+/// B-295, the last-seen walk (plan `2026-11-28-unified-crowd-horizon` §25.6 test 6), on every
+/// movement pipeline: a player's attack order on a target lost to fog names that target while
+/// the shooter walks to where it was last seen; on arrival the walk's end pops the attack
+/// (`MotionProposal::finish`) and the `current_target` goes with it. Before the fix the ended
+/// attack's live, fogged target stayed named after the order was gone.
+#[test]
+fn an_attack_ended_at_the_last_seen_point_names_no_target() -> TestResult {
+    for pipeline in [
+        MovementPipeline::Horizon,
+        MovementPipeline::Solver,
+        MovementPipeline::Legacy,
+    ] {
+        let (mut arena, target, _, from) = lose_after_strike(0xB295, pipeline, None, across)?;
+        let mut ended = None;
+        for tick in from..from + 300 {
+            arena.world.step(&bundle(tick));
+            if !matches!(arena.front(), Some(UnitOrder::AttackTarget { .. })) {
+                ended = Some(tick);
+                break;
+            }
+            assert_eq!(
+                arena.world.entities[&arena.shooter].current_target,
+                Some(target),
+                "{pipeline:?}, tick {tick}: the walk names its order's target"
+            );
+        }
+        let ended = ended.ok_or_else(|| format!("{pipeline:?}: the order ends"))?;
+        assert!(
+            arena.world.entities[&target].is_alive(),
+            "{pipeline:?}: the target lives, lost to fog"
+        );
+        assert_eq!(
+            arena.world.entities[&arena.shooter].current_target, None,
+            "{pipeline:?}, tick {ended}: the ended attack's target stays named"
+        );
+    }
+    Ok(())
+}
+
 /// Plan Amendment 2 (B-195, Q0106 part 1 (a)), on both movement pipelines: a target lost to fog
 /// and seen again before the shooter reaches its last seen point is attacked again under the
 /// same order. Until a spotter of the shooter's player sees it, the shooter walks along its row
