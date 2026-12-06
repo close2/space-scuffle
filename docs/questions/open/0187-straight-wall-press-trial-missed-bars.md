@@ -43,5 +43,31 @@ you asked about without deadlocking chokes. The costs are one-scene overlaps and
 test scenes, with no stall. Choose (c) if the extra walking round corners matters to you more than the wall
 presses.
 
+## Update (orchestrator, 2026-12-06): trial C failed too
+
+Trial C (`D-H10`, a unit may skip a bend's waypoint early only if its line to the next one keeps the route's
+margin; plan §29.14, evidence §10.39) also removed what it targets and also missed bars:
+
+- **What it fixed:** at the plateau corner, ticks spent within 0.05 of the wall fell from 26 % to 0. Battle 40's
+  own-step contacts fell from 37 to 21. Every corner site improved.
+- **Predicted miss:** showcase exact touches rose 61 → 75. Without `D-H9`, the changed arrival order sends P1's
+  column onto its ramp wall (cause 1 again). In planning, both rules together gave 8.
+- **Not predicted:**
+  - narrow-gap and lane scenes gave up more often (deadlocks plus give-ups: `gap` 12 → 14, `lanes` 8 → 10);
+  - the largest moving overlap rose in `corner` (0.102 → 0.119) and `lanes` (0.077 → 0.080).
+- **Unchanged:** the lane fight is still P0's. No battle got worse; battle 40's misses fell from 4 to 3.
+
+The choke give-ups are the more serious miss: they are the failure that sank the first wall-bumping probe.
+
+Revised options covering both rules:
+
+- **(a) Ship `D-H9` (trial S) as described above.** `D-H10` stays withheld.
+- **(b) Keep both withheld (default).**
+- **(c) Ship `D-H9`, then trial both rules together as one new pre-registered arm.** `D-H10` would ship only if
+  the pair passes, choke give-ups included.
+
+**Recommendation now:** (c). `D-H9` alone removes nearly all straight-wall presses without deadlocking chokes.
+`D-H10` raises choke give-ups on its own and should be judged only alongside `D-H9`.
+
 ## Answer
 
