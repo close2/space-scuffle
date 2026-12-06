@@ -2035,3 +2035,50 @@ constant or reader changed.
   5,736,463,704,211,580,478 on P).
 - **`Solver`:** `stutter` and `mirror` byte-identical between M and P (`stutter`: M1 12,144, stuck with room 3,103,
   `fo_move_max` 0.0405 on both).
+
+### 10.31 Amendment 22 (`WP61`: rule `D-B304` built, measured and withheld under S-H63; plan §26, §26.12)
+
+Implementation agent, 2026-12-06. Development seeds only: the showcase skirmish (its own seed), the 24-seed matrix
+on F31 under `Horizon` (M and B), `Solver` and `Legacy` on M, clashes 1–4 and 7, harness development 1–1,000 on M
+only. XD was not played. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC,
+HF, HE, 500,001–500,016, HZ-C2's showcase and crowd seeds). Nothing was tuned.
+
+- **Arms** (release tools, `~/scratch/hz-a22b/scripts/build.sh`, copied from `hz-a21b` with its paths changed;
+  target directory `cargo-target/hz-a22-build-wt`): M = `main` `b5332950`; B = M + `D-B304` (`c43cd9df`, patch
+  `~/scratch/hz-a22b/patches/0001-*.patch`, sha256 `c3ba17e883993960…`; the golden re-record `0002-*.patch`, sha256
+  `c32d63c1d577f7f1…`); Bdbg = B + `scripts/mk304.py` (one `W304` line per wait behind `HZ304`; behaviour
+  byte-identical to B on the showcase). Catalogs `~/scratch/hz-a22b/assets/{H,S,L}` (`main`'s catalog with the
+  three pipelines); fixture `~/scratch/hz-a16/F31.ron`.
+- **Scratch:** `~/scratch/hz-a22b/`: `scripts/` (adds `walk.py` (walked, net and box per unit over a window),
+  `firstdiff.py`, `wruns.py` (consecutive wait runs per unit), `scene_dump.rs`, `mk304.py`, `mkgolden.py` (per-tick
+  checksums and entity dumps in a copy of the golden test, reverted after)), `bin/`, `o/{M,B}/`, `o/B/w304/` (the
+  58 moved matrix runs with waits), `o/t39/{M,B}/` (battle 39a's per-tick traces, seeds 3,203,386,110, 21, 10, 13, 8),
+  `golden/{M,B}/`, `logs/`.
+- **S-H62 (premise), not fired.** M's showcase probe: positions, velocities and orders byte-identical to the
+  planner's `~/scratch/b293-plan/probe-main.txt`; `rock2.py` windows identical; #8 32.74 walked (steps into ticks
+  946–1,335), net 0.43, box 0.89 × 2.37, order given up at 1,335; #6 8.62 / 1.25 (net 1.25 from tick 946).
+  §26.7 tests: 1 red on M (step (0.036, −0.098)), 2–5 green on M, 6 red on M (fourth walker 16.69 walked for 0.23
+  net in the 200 ticks from tick 102, the third walker's first release) (`logs/tests-M.log`).
+- **Showcase (B):** first differing `side` value #8 at tick 953 (a wait that keeps +side where M's step was zero
+  too), first differing position #6 at tick 985; waits #6 ticks 984–989, #8 tick 953 and 1,000–1,243
+  (`o/B/w304.txt`); #6 fires from tick 998 at (47.712, 53.454); #8 never fires, order given up at 1,244; `rock2.py`
+  after tick 900: #6 946–978, #8 947–985; #8 walked 4.78 / net 1.01, #6 4.46 / 1.29 (ticks 946–1,335); `detour.md`
+  identical to M's (lane fight t296–604, P0 4 left; no run; no walk-away failure).
+- **Matrix (`Horizon`, F31, 1,464 runs):** flags 0 and 0; verdicts 1,279 / 150 / 10 / 25 → 1,279 / 151 / 9 / 25
+  (battle 35 seed 22 set-up → stall, both-alive on both arms); misses 6 → 6, the same runs; 58 runs of 8 battles
+  moved (26: 5, 28: 7, 29: 7, 30: 5, 31: 14, 34: 12, 35: 2, 39a: 6), each with `D-B304` waits (Bdbg, 769 in all);
+  winners moved only in battle 31 (seeds 6, 10, 18; blue / red 10 / 14 → 13 / 11; no expectation). Clashes:
+  pulse_bot seeds 1–4 and 7 moved (clock ends, no flag; 82, 100, 71, 123, 131 waits), razor_mantis identical.
+  Battle 41's #4 stands byte-identical; 39a mean 8.04, no wipe; 0 time-outs.
+- **S-H63, fired** (`o/B/w304/39a.*.box`, `o/t39/`): battle 39a seed 3,203,386,110, roach #6 waits 97 consecutive
+  ticks (94–190) idle at (49.66, 46.62) behind roaches 5, 7, 8 and 9 firing at the tanks; on M it walks south round
+  the rank (flanking from tick 104, at (50.08, 41.82) by 136) and engages tank 10 at tick 152; under B it first
+  engages at 257. Seed 21: #6 85 ticks (106–190), engages 257 (M 162). Seeds 10, 13, 8: 75 (#6), 71 (#4), 66 (#8)
+  consecutive ticks; there B engages earlier than M (222, 243, 234 against 261, 254, 277).
+- **Goldens (B, then reverted):** `golden_replay` first differs at checkpoint index 3 (ticks 151–200): per-tick
+  checksums equal through tick 162; at tick 163 `blue_armor` entity 18 waits (`W304`) and entities 17 and 18 move
+  differently; `golden_replay_orders` unchanged. Re-recorded and green on native debug and release and
+  `wasm32-wasip1` debug and release (`logs/goldens.log`); `cargo test -p sim_core -p sim_fixtures --release` green
+  (`logs/tests-full-B.log`). Reverted with the rule.
+- **Not measured** (stopped at S-H63): bar 4 on B (development harness, `--permute 7`, XD), bar 5 (`Solver` on B),
+  bar 6 (C-0, bench). M's development harness files are in `o/M/harness/`.
