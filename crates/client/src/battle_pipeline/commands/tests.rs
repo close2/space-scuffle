@@ -2074,3 +2074,93 @@ fn an_anchored_unit_or_armed_structure_takes_an_attack_on_a_unit_and_no_attack_m
     );
     Ok(())
 }
+
+/// B-298: a unit that takes only morph orders (the larva) is refused every other order at
+/// submission, with the sentence the feed shows, and is left out of a selection that also holds
+/// a unit that takes it; its morph is sent and runs on the tick.
+#[test]
+fn a_larva_takes_only_its_morphs() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let spawner_type = type_where(&world, |a| a.capabilities.larva.is_some())?;
+    let spawner = world.spawn_structure(spawner_type, ME, 28, 38)?;
+    let larva = world.spawn_larva(spawner)?.ok_or("no place for a larva")?;
+    let soldier = soldier(&mut world, 0)?;
+    let larva_type = world
+        .entities
+        .get(&larva)
+        .ok_or("larva absent")?
+        .unit_type_id;
+    let archetype = world.catalog.get(larva_type)?;
+    assert!(archetype.capabilities.morph_orders_only);
+    let morph = archetype
+        .capabilities
+        .morphs
+        .first()
+        .ok_or("the larva morphs")?;
+    let (into, via) = (
+        world
+            .catalog
+            .get_by_slug(&morph.into)
+            .ok_or("the product")?
+            .unit_type_id,
+        morph.via.clone().ok_or("the larva morphs through an egg")?,
+    );
+    let target = SimVec2::new(SimScalar::from_i32(20), SimScalar::from_i32(20));
+    for order in [
+        UnitOrder::Move { target },
+        UnitOrder::Stop,
+        UnitOrder::HoldPosition,
+        UnitOrder::AttackMove { target },
+        UnitOrder::Follow {
+            target: soldier,
+            kind: FollowKind::Move,
+        },
+    ] {
+        let refusal = queue.submit(&world, command(larva, ME, order.clone(), false));
+        assert_eq!(
+            refusal,
+            Err(SubmissionError::Capability(larva)),
+            "{order:?}"
+        );
+        let mut text = String::new();
+        crate::battle_pipeline::status::write_submission_rejection(
+            &mut text,
+            &SubmissionError::Capability(larva),
+        );
+        assert_eq!(
+            text,
+            "Order rejected: a selected unit cannot perform this order"
+        );
+        assert_eq!(
+            queue.submit_selection(&world, ME, &[larva], order.clone(), false),
+            Err(SubmissionError::EmptySelection),
+            "{order:?}"
+        );
+        assert!(!any_recipient(&world, ME, &[larva], &order), "{order:?}");
+    }
+    assert_only_capable_receives(
+        &world,
+        &mut queue,
+        soldier,
+        larva,
+        &UnitOrder::Move { target },
+    )?;
+    let mut queue = BattleCommandQueue::default();
+    queue.activate(SessionGeneration::FIRST)?;
+    queue.submit(&world, command(larva, ME, UnitOrder::Morph { into }, false))?;
+    run_tick(&mut world, &mut queue)?;
+    let egg = world
+        .catalog
+        .get_by_slug(&via)
+        .ok_or("the egg")?
+        .unit_type_id;
+    assert_eq!(
+        world
+            .entities
+            .get(&larva)
+            .ok_or("larva absent")?
+            .unit_type_id,
+        egg
+    );
+    Ok(())
+}
