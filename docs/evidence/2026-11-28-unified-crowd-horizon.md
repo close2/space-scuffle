@@ -2170,6 +2170,84 @@ one rule, one run per arm.
   M passes; `HZP=3` moves `golden_replay` at checkpoint index 3 (ticks 151–200), `golden_replay_orders` passes;
   58 firings (39 waits of units 31, 34, 35; 19 other-side steps of units 1, 18, 34, 35).
 
+### 10.34 Amendment 20 (`WP57` under Q0184 (b): rule `D-H8` built, measured and withheld under S-H55; plan §24, §24.14)
+
+Implementation agent, 2026-12-06, branch `hz-dh8-build` from `main` `9e9fe2be`. Development seeds and XD only: the
+showcase skirmish (its own seed), the 24-seed matrix on F31 (`Horizon`, and `Solver` for CS = S), clashes 1–4 and 7,
+harness development 1–1,000 (13 families and the mirror, `--permute 7`), XD 7,000,001–7,010,000 (13 families, built
+arm only). **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016, HZ-C2's showcase and crowd seeds). Nothing was tuned: `p` = 500, one run per arm.
+
+- **Arms** (release tools, `~/scratch/hz-dh8b/scripts/build.sh` and `build2.sh`, copied from `~/scratch/hz-a20b/scripts`
+  with their paths changed; `build2.sh` takes the target directory): M = `main` `9e9fe2be` (target
+  `cargo-target/hz-dh8-build-wt`); MP = M + `~/scratch/hz-a20b/scripts/mkD.patch` (sha256 `f45cf1ee0a338312…`,
+  applied cleanly); MD = the build (`b9c73195`'s production code; target `cargo-target/hz-dh8-build-wt-aux`).
+  Catalogs `~/scratch/hz-dh8b/assets/{H,S,MD,MDS}`: `9e9fe2be`'s catalog, maps and scenarios, with `pipeline: Solver`
+  (S, MDS) and `open_corner_margin_permille: 500` (MD, MDS); fixture `~/scratch/hz-a16/F31.ron`.
+- **Scratch:** `~/scratch/hz-dh8b/`: `o/{M,MD}/` (`show.tr`, `showc.tr`, `attr*.txt`, `b40.tr`, `split40/`,
+  `attr40.*`, `first.txt`, `probe.txt`, `detour.md`, `stall.txt`, `cstall.txt`, `b41_*.rs`, `smatrix/`, `harness/`,
+  `permute/`, `xd/` on MD), `o/MP/` (`showc.tr`, `harness/{gap,lanes,corner}.csv`), `o/rows-harness.md`,
+  `o/rows-xd.md`, `c0/{M,MD}.raw`, `scripts/bars.py` (bars (vii)a and (viii); reproduces §24.13's figures from
+  `~/scratch/hz-a20b/o/{M,MD}` exactly), `logs/` (`simcore-test2.log`, `goldens.log`, `goldens-wasm.log`,
+  `prop8-fail*.log`), `showcase/` (the take).
+- **Premise (M on the new base).** Byte-identical to `~/scratch/hz-a20b/o/M`: `attr_exact.txt`, `attr40.seeds`, the 14
+  `harness/` and 14 `permute/` files, `cstall.txt`, `detour.md`, `b41_{4,7,16,20}.rs`; `attr.txt` differs in one
+  row's target column (tick 790, #8); `show.tr` and `showc.tr` from tick 340 (D-B295); `stall.txt` in battle 21 only;
+  the `Solver` matrix in battle 21 only. (vii)b on M: A n 625, 0.6708, 0.1792, 0.0024 (as before); A′ n 808,
+  0.1930, 0.2723, 0.0212 (probe's M: n 576, 0.2583, 0.2240, 0.0147); B n 317, 0.2337, 0.3375, 0.0093 (as before).
+- **Faithful build.** MD's `showc.tr` and its `gap`, `lanes`, `corner` files equal MP's byte for byte; MD's `attr*`,
+  `attr40.*`, `detour.md` and all 14 development harness files equal `~/scratch/hz-a20b/o/MD`'s.
+- **Showcase and battle 40 (MD):** as §24.14's table (exact 94 → 61; eps 186 → 98; sites A 80 → 66, A′ 44 → 3, B
+  43 → 10; battle 40 exact 403 → 311, eps 566 → 449, friend 490 → 366; per-seed corner contacts above M on seven
+  seeds, the probe's seven). Lane fight t296–616, P0 wins; `detour.md` identical to the probe's MD (one `away` row,
+  #20 t443–464, no bar failure).
+- **Matrix and clashes (MD):** 1,464 runs, 0 flags, verdicts 1,279 / 150 / 10 / 25 as M; only battle 40 moved (all
+  24 seeds' end ticks; tanks win s7 and s13, so misses 6 → 4); clashes, battle 41's stands, 39a and 31
+  byte-identical. `Solver` (MDS against S): `matrix.csv` and both clash CSVs byte-identical.
+- **Harness (MD):** `o/rows-harness.md`: no family worse; moved `gap` 638, `corner` 873, `lanes` 589; the other 10
+  families and the mirror byte-identical. `--permute 7`: H-3 0 of 14,000 (the 14 files byte-identical to
+  `~/scratch/hz-a20b/o/MD/permute`). **XD** (`o/rows-xd.md`; reference `~/scratch/hz-a18b/o/KSR/xd`, byte-identical
+  to D-B295's built arm `hz-a21b/o/F/xd`; M's own `corner` run, `o/M/xd/corner.csv`, byte-identical to it): `arc`,
+  `cross`, `corridor`, `hold-line` byte-identical; `gap` 6,466 scenes moved, not worse (deadlocks 55 → 53, give-ups
+  131 → 129, M1 19,397 → 19,109, `fo_move_max` 0.2110 = 0.2110); **`corner`** 8,655 moved, M1 8,709 → 8,458, path and
+  `mean_done_tick` lower, but **`fo_move_max` 0.1319 (7,005,783) → 0.1570 (7,006,755): S-H55 fired**; `lanes` (run after the stop) 5,627
+  moved, not worse (deadlocks 51 = 51, M1 89,789 → 88,190, `fo_move_max` 0.1123 → 0.1066).
+  `enemy-press` was interrupted when S-H55 fired; `deep-queue`, `wedge`, `hallway`, `stutter`, `surround-moving` were
+  not measured (byte-identical at the development seeds).
+- **The failing scene** (`scripts/dh8_scene_trace.rs`, a scratch example built into `cargo-target/hz-dh8-build-wt-aux`
+  and removed; it plays one harness scene under the shipped rules with the margin at 500 and at 0): `corner`
+  7,006,755, `w=3;r=0.75;n=18;v=0.15625`. Margin 500: worst friend overlap 0.1570 at tick 93, #9 at (23.951, 27.324)
+  and #15 at (23.556, 28.525), both on `Move` to (40, 17), routes through (25.54, 26.71) / (25.38, 26.74) to (25.81,
+  26.58), rounding the same lobe corner at the widened offset. Margin 0: worst 0.0268 at tick 83 (#8, #12), routes
+  along y 26.55 through (23.75, 26.55) and (25.25, 26.55).
+- **C-0 and bench:** C-0 (callgrind, `c0/{M,MD}.raw`, `c0sum.py`), M instructions per tick M → MD: `showcase_canyon`
+  400 121.460 → 119.176 (P 54.4 → 55.4, the lowest row on both), creep 89.531 → 84.460 (P 63.2 → 67.0), power 28.342
+  → 26.605 (P 199.6 → 212.6), razed 27.842 → 29.479 (P 203.2 → 191.9), every other row within 0.03 %; every row
+  ≥ 54. Release bench (`o/{M,MD}/bench.txt`, load average 26 rising to 119 during MD): every scenario ≥ 25 on both;
+  lowest `6 creep sources` 41 (M) and 44 (MD), `showcase_canyon` 45 and 47. `DESIGN.md` §5 is not changed.
+- **Tests:** `cargo test -p sim_core --release --no-fail-fast` on the build before the restatements: 2,293 pass, 4
+  fail (both goldens; test 11 as registered; T-3). After them every `sim_core` and `sim_map` test passes; test 8 at
+  5,000 cases passes. Test 11 as registered, explored on both arms with the column spaced 1, 1.5 and 2 cells: every
+  body dips below 0.05 at the corner for 2–4 ticks (least 0.0003–0.0099), M and MD alike; the dips are the own step
+  aiming at the arc's second waypoint after passing the first (trace of #3, spacing 2: route offset 0.469, body
+  0.343 from the vertex). Restated test 11 red on M (route offset 0.3625 < 0.4688).
+- **Goldens (on the build; reverted with it):** first differences traced with a scratch per-tick route log (margin 500 against 0): `golden_replay`
+  tick 6, the attack-moving `blue_infantry` (entities 1 to 10 listed), waypoints round
+  (30, 30) at 0.5625 against 0.425, positions from the same tick;
+  `golden_replay_orders` tick 21, `blue_column` round (34, 30) likewise. With the shipped margin set to 0 both
+  fixtures reproduce `9e9fe2be`'s lists. Re-recorded lists pass on native debug and release and `wasm32-wasip1`
+  debug and release (`CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime`).
+- **Withheld:** the build, its tests, the restatements, the goldens and battle 40's matrix note reverted in `16203381`;
+  patches `~/scratch/hz-dh8b/patches/0001-*.patch` (sha256 `0de1389b5247dde4…`) and `0002-*.patch`
+  (`890576c682acebda…`).
+- **Storyboard (S-H51):** `showcase take --take battle` on radv (`with-gpu-lock`, `xvfb-run`, `WGPU_BACKEND=vulkan`,
+  `VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`) at `7e2a34a9`: complete, 1,233 frames in 182.1 s
+  (`~/scratch/hz-dh8b/showcase/take/battle.mkv`, `battle.manifest.ron`). For (vii)c the same binary with the catalog's
+  margin at 0 (M's routing; `showcase/assets0/`) gave the M take (`showcase/takeM0/`, 1,230 frames in 176.0 s); stills
+  `f419`, `f434`, `f554` of both (`showcase/fr/`, `showcase/frM0/`) side by side in `sheet_dh8_M0_vs_MD.png`, M left.
+  Scene starts are equal through `march` (frame 993, tick 722); `assault` starts at frame 1,033, tick 880 (M: 1,030,
+  868). The lane fight lies in `clash` (from tick 299) on both; its winner is unchanged, so no re-time.
+
 ### 10.35 Amendment 25 (planning: B-300's two remaining causes on the `D-H8` base; rules `D-H9`, `D-H10`; plan §29)
 
 Planning agent, 2026-12-06, base `main` `9e9fe2be` with `D-H8` applied from `~/scratch/hz-a20b/scripts/mkD.patch`
