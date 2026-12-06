@@ -7923,3 +7923,74 @@ owner is the orchestrator's question.
   Mechanics), the clearance-grid pre-check keeping the cost to one byte read for a body in open ground.
 - **Storyboard:** not taken (no arm was kept); `D-H8`'s landing also skipped its take, so the next kept movement
   package's take covers both.
+
+### 29.14 As run: `WP69`, trial C (`D-H10`) probed and failed under S-H76; `WP70` not run (implementation agent, 2026-12-06)
+
+Branch `hz-a25c` from `origin/main` `6e3fefb8` (`D-H8`, `D-B303`, `D-B304′`; its crates equal trial S's base
+`ec03116d`). `D-H9` was withheld (§29.13; Q0187 open), so B′ = B. Evidence §10.39. Development seeds only (the
+showcase's own seed, the 24 matrix seeds on F31, clashes 1–4 and 7, harness development 1–1,000 of the 13 families and
+the mirror); no held-out set was played, traced, replayed or read; XD was not played (no arm was built). Nothing was
+tuned: one run per arm, the rule as §29.6 words it.
+
+- **Pre-registration** (`~/scratch/hz-a25c/PREREG.md`, sha256 `43dbc5ee5d213587…`, written before any trial tool was
+  built): the rule as §29.6, the bars of §29.9 for trial C, and the readings the plan leaves open: arm C is the rule-C
+  part of `mkP.py` alone, always on (`scripts/mkC.py`, sha256 `f6ae0a984b7cb9eb…`), with the clearance read's cap
+  taken from the pathfinder's corner rule and floored at `CORNER_SAFETY_MARGIN` as §29.6 says (`mkP.py` read it as
+  `tr / 2`, equal for the shipped 500 permille whenever `tr / 2` exceeds the margin); the clearance shares use
+  `faceclr.py`'s population and boxes with the exact face test (§29.13's `|F` / `|V` flag); an own-step contact is a
+  row marked `ONSET own`; battle 40's ramp corner is a wall point within 2 cells of (44, 47); C2's onsets at vertices
+  are the showcase's and battle 40's summed; `--permute 7` runs last and only if no other bar has failed.
+- **S-H73 (premise), not fired.** This package's B rebuild reproduces trial S's B byte for byte (showcase, battle 40
+  and battle 41 wall traces, their attributions, `attr40.seeds`, the detour probe), so trial S's B outputs serve as
+  the reference for the matrix, clashes, `Solver`, `Legacy` and the harness. **Faithful arm:** `mkC.py` applied to the
+  planning base (`9e9fe2be` + `mkD.patch`) reproduces the planner's P2 showcase `WS`/`WC` rows byte for byte; on this
+  base C's showcase leaves P2's at tick 965 (#7, the later commits `D-B303` and `D-B304′` under C's changed arrival
+  order), and battle 40 gives §29.7's 195 / 151 / 154.
+
+| Bar (C against B′ = B) | B (`6e3fefb8`) | C (B + `D-H10`) | Verdict |
+|---|---|---|---|
+| C1 showcase site B face `g < 0.05` share; its 10th percentile | 64/251 = 0.255; 0.039 | 0/243 = 0.000 (≤ 0.128); 0.187 | pass |
+| C1 battle 40 own-step contacts at the ramp corner (44, 47) | 37 | 21 | pass |
+| C2 showcase corner `g < 0.05` share at A / A′ / B | 0.104 / 0.057 / 0.065 | 0.075 / 0.019 / 0.044 | pass |
+| C2 own-step onsets at vertices: showcase + battle 40 | 4 + 38 = 42 | 2 + 21 = 23 | pass |
+| C3 showcase exact touches | 61 | **75** | **fail** (the prediction of §29.7, §29.11) |
+| C3 showcase eps-0.01 contacts (site A / A′ / B / elsewhere) | 98 (66 / 3 / 10 / 19) | 95 (65 / 26 / 2 / 2) | pass |
+| — per unit exact touches (reported) | #5 3, #7 5, #8 2, #10 1, #12 13, #13 35, #22 2 | #7 5, #8 1, #9 2, #12 13, #13 35, #23 13, #24 6 | — |
+| — units above B, traced | — | #23 (11 at A′: face y = 52 and vertex (35, 52), t189–200, pressed by friends; 2 at (29, 38), t333–334, own step on an attack order chasing #10 with no route, outside the rule's reach), #24 (6 at A′, t202–208, pressed by friends), #9 (2 at vertex (35, 52), t770–771, pressed by a friend): cause 1 at P1's ramp, no cut the rule should have refused (S-H78 not fired) | — |
+| C4 harness `gap` / `lanes` / `corner` deadlocks + give-ups | 12 / 8 / 0 | **14 / 10** / 0 | **fail** |
+| — scenes worse on C than B (traced) | — | `gap` 113, 165, 581, 782 and `lanes` 7, 834, 871 (one more deadlocked give-up each, two in `lanes` 871; `gap` 481, 568, 738 and `lanes` 191, 595, 920 one fewer); in each the first differing tick is the first `D-H10` refusal | — |
+| C4 `path`; `mean_done_tick` (`gap`, `lanes`, `corner`) | — | all six higher, all inside B's 95 % interval (`gap` 231,521 → 232,237 [226,568, 236,495]; `lanes` 270,098 → 270,993; `corner` 227,031 → 227,351) | pass (as registered) |
+| (ix) harness dev 1–1,000, `rows.py` | — | **`corner` `fo_move_max` 0.1018 → 0.1191** (scene 489: #14 kept its waypoint ticks 95–102 and overlapped #13 by 0.1191 at tick 104; B's largest in the scene 0.0393); **`lanes` `fo_move_max` 0.0770 → 0.0799** (scene 537: first refusal tick 70; #16 kept its waypoint at tick 107 and overlapped #9 by 0.0799 at tick 114; B's largest in the scene 0.0398); **`gap` and `lanes` deadlocks + give-ups above B in total** (inside B's interval); every other column of every family not worse; `arc`, `cross`, `corridor`, `hold-line`, `enemy-press`, `deep-queue`, `wedge`, `hallway`, `stutter`, `surround-moving` and the mirror byte-identical; moved `gap` 954, `corner` 989, `lanes` 1,000 | **fail** |
+| (ix) `--permute 7`, H-3 | — | not run (S-H76 fired first) | not run |
+| (i) matrix flags; verdicts (decisive / stall / set-up / clock) | 0; 1,279 / 150 / 10 / 25 | 0; 1,279 / 150 / 10 / 25 | pass |
+| — moved battles; misses against F31 | —; 4 | battle 40 only (every seed; on each the first differing tick is the first `D-H10` refusal, ticks 28–48); 3 (battle 40 s18 now inside its expectation) | pass |
+| — battle 41 (#4 stands s4/7/16/20); 39a; 31; clashes 1–4, 7 | all six alive; mean 8.04, no wipe; 0 time-outs | byte-identical | pass |
+| (v) CS = S; `Legacy` (S-H57) | — | `Solver` and `Legacy` matrices and clashes byte-identical | pass |
+| (x) lane fight (S-H51) | t296–616, P0 wins, 3 left | t297–592, P0 wins, 5 left | no flip |
+| (xi) tick-0 routes summed; lane fight's first tick | 1,663.77; t296 | 1,663.62; t297 | pass |
+
+**S-H76 fired** on C3, C4 and (ix). C3's failure is the prediction recorded in §29.7 and §29.11: without `D-H9`,
+`D-H10` changes the order in which P1's column reaches its ramp (A′: exact touches 0 → 19, contacts 3 → 26), where
+co-walkers press #23 and #24 onto the face y = 52 (cause 1, not a cut). C4's and (ix)'s failures were not predicted
+(the planning run's `gap` deadlocks 2 → 6 on development 1–200 lay inside P0's interval): on development 1–1,000
+`gap` and `lanes` each give up one or two more scenes than B (net +2 each, inside B's interval but above B's count, which
+C4 bars), and the largest moving-friend overlap of one `corner` scene and one `lanes` scene rises; in every traced
+scene the first difference is the first tick the rule keeps a waypoint. Nothing was tuned (no other clearance, cap or
+scope); `WP70` does not run, the goldens and `DESIGN.md` §5 are untouched, and B-300 stays open.
+
+- **What the rule did where it aims:** at site B the cut is gone (face `g < 0.05` share 0.255 → 0, its 10th
+  percentile 0.039 → 0.187), corner clearances rose at all three sites, battle 40's own-step contacts at the ramp
+  corner fell 37 → 21, and battle 40's contacts 449 → 195 (exact 311 → 151); one own-step touch is left at B (#8 t287,
+  vertex (26, 26)): the rule kept #8's arc point on ticks 283–287 (its own clearance falling 0.79 → 0.38 as it came in
+  from inside its leg) and its step to that point, with a friend's push, closed on the vertex: a touch with the rule
+  firing, not a cut it should have refused.
+- **Records:** `~/scratch/hz-a25c/` (`PREREG.md`; `o/{B,C}/`: `show.tr`, `showc.tr`, `attr*.txt`, `b40.tr`,
+  `attr40.*`, `cbars.txt`, `detour.md`, `stall.txt`, `smatrix/`, `lmatrix/`, `harness/`; `o/rows-harness-C.md`;
+  `o/trace/` (the traced harness scenes, `Ctdbgh` with a `WT` row per refusal against `Bdbgh`); `o/Ct/` (battle 40
+  and showcase with refusals); `scripts/` (`mkC.py`, `mkCt.py`, `cbars.py`, `cfirst.py`, `ctrace.sh`, `covtrace.py`);
+  `patches/0001-D-H10-probe-mkC.patch` (sha256 `cc7bfc89d59a93e7…`)). No production code was written (`WP70` not
+  started).
+- **For the owner** (the orchestrator's question): both Amendment 25 rules remove what they target and both miss
+  harness bars; C's miss of C3 is the order effect §29.7 predicted, which `D-H9` removes in planning (SC: showcase
+  exact touches 8), so the two trials interact through Q0187.
+- **Storyboard:** not taken (no arm was kept); the take owed for `D-H8` stays owed to the next kept movement package.

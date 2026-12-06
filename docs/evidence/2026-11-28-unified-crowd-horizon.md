@@ -2414,3 +2414,36 @@ was tuned: one run per arm.
 - **The build, withdrawn:** tests 1–7 of §29.8 red with the rule stubbed out (`logs/tests-red.log`) and green with
   it; clippy on `sim_core` gave no warning from the change; SB's showcase, battle 40 and 41 traces and `corner` harness equal BS's. Committed
   `fa7327f3`, reverted `b0e4ffbe`.
+
+### 10.39 Amendment 25 (`WP69`: trial C, rule `D-H10` probed and failed under S-H76; plan §29, §29.14)
+
+Implementation agent, 2026-12-06, branch `hz-a25c` from `origin/main` `6e3fefb8` (crates equal to `ec03116d`, trial
+S's base). Development seeds only: the showcase skirmish (its own seed), the 24 F31 seeds of every battle under
+`Horizon`, `Solver` and `Legacy`, clashes 1–4 and 7, harness development 1–1,000 of the 13 families and the mirror.
+**No XD and no held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016, HZ-C2's showcase and crowd seeds). Nothing was tuned: one run per arm.
+
+- **Arms** (release tools, `~/scratch/hz-a25c/scripts/build.sh` and `build-c.sh`, copied from `~/scratch/hz-a25s/scripts`
+  with their paths changed; target `cargo-target/hz-a25c-wt`): B = `6e3fefb8`; C = B + `scripts/mkC.py` (sha256
+  `f6ae0a984b7cb9eb…`: the rule-C part of `~/scratch/b300-plan/scripts/mkP.py`, sha256 `d91d3f6d9b2735e9…`, always
+  on, the cap read from the pathfinder's corner rule as §29.6 words it); dbg tools as `mkdbg2.py`; `Ctdbg` and
+  `Ctdbgh` (wall probe and harness with `scripts/mkCt.py`'s `WT` row per refusal). Catalogs `assets/{B,S,L}` (trial
+  S's copies, equal to `6e3fefb8`'s); fixture `~/scratch/hz-a16/F31.ron`. Pre-registration `PREREG.md` (sha256
+  `43dbc5ee5d213587…`).
+- **Premise (S-H73), not fired:** B's showcase, battle 40 and battle 41 wall traces, attributions, `attr40.seeds` and
+  detour probe equal `~/scratch/hz-a25s/o/B/` byte for byte, so trial S's B serves as the reference for the rest.
+  `mkC.py` on the planning base (`9e9fe2be` + `mkD.patch`, a scratch worktree removed after) reproduces
+  `~/scratch/b300-plan/o/P2/show.tr`'s `WS`/`WC` rows; C's battle 40 gives §29.7's 195 / 151 / 154.
+- **Figures:** §29.14's table (`o/{B,C}/cbars.txt`; the site split by `sbars.py`). Showcase exact 61 → 75
+  (site A′ 0 → 19), eps 98 → 95; site B face `g < 0.05` 0.255 → 0, 10th percentile 0.039 → 0.187; corner shares
+  A / A′ / B 0.104 → 0.075, 0.057 → 0.019, 0.065 → 0.044; battle 40 contacts 449 → 195, exact 311 → 151, own-step at
+  the ramp corner 37 → 21. Matrix: flags 0, verdicts equal, battle 40 moved only (misses 4 → 3); `Solver`, `Legacy`
+  and clashes byte-identical; lane fight P0 on both (t296–616, 3 left → t297–592, 5 left); tick-0 routes 1,663.77 →
+  1,663.62.
+- **Failures** (`o/rows-harness-C.md`): C3 (exact touches 61 → 75, the registered prediction: cause 1 at P1's ramp,
+  #23, #24, #9); C4 (`gap` 12 → 14, `lanes` 8 → 10 deadlocks + give-ups); (ix) `corner` `fo_move_max` 0.1018 → 0.1191
+  (scene 489), `lanes` 0.0770 → 0.0799 (scene 537). Traces (`o/trace/`, `scripts/ctrace.sh`, `htrace.py`,
+  `covtrace.py`): in every traced scene (`gap` 113, 165, 581, 782; `lanes` 7, 834, 871, 537; `corner` 489) and on
+  every battle 40 seed (`scripts/cfirst.py` on `o/Ct/b40.tr`) the first differing tick is the first `D-H10` refusal.
+  `--permute 7` was not run.
+- **Patch kept:** `patches/0001-D-H10-probe-mkC.patch` (sha256 `cc7bfc89d59a93e7…`) and `patches/mkC.py`; no build.
