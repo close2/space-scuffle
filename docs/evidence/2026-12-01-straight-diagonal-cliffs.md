@@ -178,3 +178,71 @@ not limited (§1.5), are unchanged.
 **Acceptance 5:** the terrain plan's scratch mesher check, re-pointed at the final tree
 (`~/scratch/straight-diagonals/terrain_mesher_check/result_final.txt`), counts 0 rows on the low side of their edge
 on both shipped maps.
+
+## 5. Amendment 4: every admitted ground body stands on the drawn surface (B-299, B-302)
+
+Branch `b299-cliffs`, on `main` `db88ae99`. Logs under `~/scratch/b299b/logs/`; the review capture under
+`~/scratch/b299b/review/` (`README.txt`).
+
+**Red first (on `main`'s mesher, `wp0-red-base*.log`).** T-C: `bevel_fixture` 2, `showcase_canyon` 6,
+`diagonal_fixture` 7 wall columns differ between their two dual cells (the bevel fixture's `x = 10.5`, F2), 0 on
+`default_arena`. T-H: holes in `showcase_canyon` cells (25, 0), (26, 0), (37, 63), (38, 63), (63, 37), (63, 38), the
+bevel fixture's (10, 8), (11, 8) and three diagonal-fixture cells; `default_arena` none. T-K′ at `r = 0.125` on
+`showcase_canyon` (heat map): 10 136 of 214 460 admitted centres over 0.2, some over a hole.
+
+**WP1 (B-302, `3f57ff8d`).** T-C and T-H green on all four maps; W1, R1 to R6, the seams, `smog_golden_tests`,
+T-S1 to T-S4, T-K′ and T-K″ unchanged and green. T-C compares the altitudes both dual cells draw bit for bit; a vertex
+only one side draws is a strip's sample of the column at a height of its other end and is held to the other side's
+polyline (1e-5). The D-A3 5-gon fans from the corner beside its rimless end: the region's first corner is not in its
+kernel at `s = 0.22` for half the orientations (unit test `junction_floor_fans_from_the_rimless_corner`).
+
+**Margin (D-A1, `zz_margin_sweep` probe, not committed).** T-K″ at `r = 0.125` with the brink samples, worst uncut
+drop (the nooks) on the diagonal and bevel fixtures:
+
+| Margin | Setback | Worst drop | Failures |
+|---:|---:|---:|---:|
+| 0 | 0.08839 | 0.19977 | 0 |
+| 2⁻¹² | 0.08814 | 0.19944 | 0 |
+| 2⁻¹⁰ | 0.08741 | 0.19846 | 0 |
+| 2⁻⁸ | 0.08448 | 0.19456 | 0 |
+
+The smallest margin needed is 0 (A4-S3 not reached). `SETBACK_MARGIN` is `2⁻¹¹`, two fixed-point steps: it guards
+rounding and keeps `FOOT_WIDTH` for every radius of at least 0.3125. Shipped setback 0.0879 (the plan's 0.0845 was
+for `2⁻⁸`).
+
+**WP2 (B-299, `8d97db36`), T-K′ and T-K″ with every ground radius and the brink samples** (shipped shape, setback
+0.0879, jitter 0.06):
+
+| `r` | Map | Uncut | Cut | Convex half cuts |
+|---:|---|---:|---:|---:|
+| 0.125 | `showcase_canyon` | 0.1504 | 0.1404 | 0.0672 |
+| 0.125 | diagonal fixture | 0.1991 | 0.1404 | 3.0 (ramp corner, reported) |
+| 0.125 | bevel fixture | 0.1991 | 0.1404 | 3.0 (ramp corner, reported) |
+| 0.3125 | `showcase_canyon` | 0 | 0 | 0 |
+| 0.3125 | diagonal fixture | 0.0223 | 0 | 3.0 (ramp corner, reported) |
+| 0.3125 | bevel fixture | 0.0223 | 0 | 0.1294 |
+| ≥ 0.375 | all | 0 | 0 | 0 or the ramp corner |
+
+The ramp-corner quadrants are walkability A3.10's cells (diagonal fixture (56, 10), bevel fixture (23, 9)), as for
+`r = 0.3125`. T-K‴: `r = 0.085` (setback 0.0596, jitter capped) worst 0.1991; `r = 0.06` (0.0419) worst 0.1991. T-A4
+green for setbacks 0.22, 0.2, 0.088 and 0.06 (the apex inside its dual cell for the last three). T-G1: the widest
+shape reproduces WP1's three mesh hashes. T-K′'s five tests take 60.5 s single-threaded against 31.2 s at WP1
+(1.94×, budget 2×).
+
+**A4.5, release (`zz_b299_figures` probe, not committed; `~/scratch/b299b/logs/fig-release.log`; full build of every
+chunk, mean of 300, before and after interleaved, best run):**
+
+| Map | Vertices `main` → WP2 | Indices | Build `main` → WP2 |
+|---|---:|---:|---:|
+| `showcase_canyon` | 32 980 → 33 096 (+0.35 %) | 69 306 → 69 702 | 5.00 → 5.08 ms (1.02×) |
+| `default_arena` | 28 156 → 28 156 | 57 732 → 57 756 | 4.12 → 4.20 ms |
+| diagonal fixture | 35 308 → 35 395 (+0.25 %) | 78 216 → 78 492 | 5.12 → 5.29 ms |
+| bevel fixture | 15 155 → 15 185 (+0.20 %) | 30 900 → 30 990 | 2.32 → 2.52 ms |
+
+WP1 alone accounts for every vertex added on the shipped maps (debug probe `fig-debug-wp1.log`); the setback moves
+none. The bars (≤ 1.2×, ≤ +2 %) hold. `terrain_tests` (incremental rebuild included) ran 8.8 s at WP1 and 16.7 s at
+WP2 in debug on a loaded machine (the WP2 run loads the catalog for its shape in every chunk build call); the release
+build itself moved 1.02×. No allocation per dual cell was added: the junction column is one more profile `Vec` of
+the existing pattern.
+
+**GPU (radv):** `cliff_contact_gpu_tests`, `effect_slice_gpu_tests` and `round2_visual_tests` green on WP2.

@@ -1981,3 +1981,23 @@ constant or reader changed.
   `horizon_guard_tests.rs` `KNOWN_HORIZON_TIMEOUTS`, battle 21's `Horizon` time-outs where `Solver` resolves on M
   (1, 3, 6, 8, 12, 14, 16, 21, 22, 33, as listed) fall on F to 3, 6, 14, 33 (computed from `o/{M,F}/stall.txt` and
   `smatrix/matrix.csv`; the guard passes).
+
+### 10.29 Amendment 22 (planning: B-293 not reproduced; B-304 registered, rule `D-B304`; plan §26)
+
+- **Tree:** `origin/main` `d4eafcc4` (arm M), built in the scratch worktree `~/scratch/b293-plan-wt` (branch
+  `b293-plan`) with `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/b293-plan-wt`; the instrumentation and the
+  prototypes were applied there and removed before the commit (`~/scratch/b293-plan/proto.diff`, sha256
+  `4dd9a50ae71bce16…`). Every switch off reproduces M's probe byte for byte (`cmp`, the `DIAG` lines excluded).
+- **Runs:** the showcase probe (`detour_probe`, 1,400 ticks, the showcase's own seed) on M, M instrumented, P, Q and
+  QP; nothing else. No held-out set was played, traced, replayed or read; XD was not played; no matrix, clash or
+  harness family was run.
+- **B-293 (§26.1):** #23 at (25.91, 38.82) from tick 347, #13 5.86 away (reach 5.875), straight line passable; fires
+  ticks 350–444; away 0.04 over the lane fight (`detour18.py`), as §10.23's K+S′+R′. `rock2.py` on `h5816.txt` finds
+  #23's rocking (ticks 390–441) and on M none for #23. `rock.py`/`chase.py`: no per-tick alternation for any unit.
+- **B-304 (§26.2):** #8 walked 32.74 for 0.43 in ticks 946–1,335 (box 0.89 × 2.37), order given up at 1,335; #6 8.62
+  for 1.25, fires from 1,043. `DBGH id=8` ticks 1,098–1,110: free arc [108°, 297°), max turn 16,907, `side_pref`
+  +725 → +986, −19 (continuity stop) → −772, +126 (stop) → +799, −112 (stop) → −796; ticks 1,111–1,123: route = [goal],
+  desired 2.6°–16.8°, chosen 294°–299°, walls 2 → 5; tick 1,124: corner route, aim (47.65, 51.38) at 127°.
+- **Prototypes (§26.6):** P first differs at tick 987 (#6); `D-B304` waits: #6 ticks 986–989 only; #8 fires from
+  tick 1,013 (walked 6.71), #6 stands from 1,004 and its order is given up at 1,264 (walked 4.41). Q is byte-identical
+  to M, QP to P.
