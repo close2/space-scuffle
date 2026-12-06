@@ -69,6 +69,7 @@ pub struct EditorTerrainSpawner<'w, 's> {
     std_materials: ResMut<'w, Assets<StandardMaterial>>,
     images: ResMut<'w, Assets<Image>>,
     themes: Res<'w, ThemeCatalogResource>,
+    units: Res<'w, crate::CatalogResource>,
     assets_root: Res<'w, ResolvedAssetsRoot>,
 }
 
@@ -105,6 +106,7 @@ impl EditorTerrainSpawner<'_, '_> {
             &mut self.images,
             theme,
             game_map,
+            crate::terrain::CliffShape::for_units(&self.units.0),
             self.assets_root.as_path(),
             Some(root),
             overlay_flags,

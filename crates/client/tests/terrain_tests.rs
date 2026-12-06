@@ -64,7 +64,7 @@ use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
 use client::resolve_assets_dir;
 use client::terrain::fields::{create_overlay_image, create_splat_image};
-use client::terrain::mesher::{build_chunk_mesh, MesherScratch, CHUNK_DUAL_CELLS};
+use client::terrain::mesher::{build_chunk_mesh, CliffShape, MesherScratch, CHUNK_DUAL_CELLS};
 use client::terrain::picking::pick_terrain;
 use client::terrain::theme_gpu::{
     downsample_albedo_linear, downsample_normal_renormalized, generate_mip_chain,
@@ -73,6 +73,16 @@ use client::terrain::{cliff_level_height, spawn_terrain, TerrainChunks, TerrainM
 use sim_map::grid::{CellFlags, CliffLevel, GameMap, MapCell, TerrainKind};
 use sim_map::map_format::MapFile;
 use sim_types::{SimScalar, SimVec2};
+
+/// The cliff shape of the shipped unit catalog, through the runtime loader the battle uses: the
+/// shape every match draws (plan `2026-12-01-straight-diagonal-cliffs` Amendment 4, D-A1).
+fn shipped_cliff_shape() -> CliffShape {
+    let catalogs = sim_core::catalog::RuntimeCatalogs::load_from_directory(
+        resolve_assets_dir().join("catalog"),
+    )
+    .expect("the shipped catalogs load");
+    CliffShape::for_units(&catalogs.units)
+}
 
 /// Resolves a map file path relative to workspace root.
 fn resolve_map_path(relative: &str) -> PathBuf {
@@ -125,7 +135,7 @@ fn test_fixture_flat_4x4_exact_counts() {
     }
 
     let mut scratch = MesherScratch::default();
-    let stats = build_chunk_mesh(&map, 0, 0, &mut scratch);
+    let stats = build_chunk_mesh(&map, shipped_cliff_shape(), 0, 0, &mut scratch);
 
     // Theory from Plan §5.8:
     // Floors: 9 full quads (36 v / 54 i) + 12 half quads (48 v / 72 i) + 4 corner triangles (12 v / 12 i)
@@ -199,7 +209,7 @@ fn test_surface_heights_match_simulation() {
     let mut scratch = MesherScratch::default();
     for cy in 0..chunk_rows {
         for cx in 0..chunk_cols {
-            build_chunk_mesh(&map, cx, cy, &mut scratch);
+            build_chunk_mesh(&map, shipped_cliff_shape(), cx, cy, &mut scratch);
             chunk_meshes.push(scratch.clone());
         }
     }
@@ -377,7 +387,7 @@ fn test_chunk_borders_are_watertight() {
     let mut scratch = MesherScratch::default();
     for cy in 0..chunk_rows {
         for cx in 0..chunk_cols {
-            build_chunk_mesh(&map, cx, cy, &mut scratch);
+            build_chunk_mesh(&map, shipped_cliff_shape(), cx, cy, &mut scratch);
             chunk_meshes.push(scratch.clone());
         }
     }
@@ -440,7 +450,7 @@ fn test_indices_in_range_and_winding_consistent() {
     let mut scratch = MesherScratch::default();
     for cy in 0..chunk_rows {
         for cx in 0..chunk_cols {
-            build_chunk_mesh(&map, cx, cy, &mut scratch);
+            build_chunk_mesh(&map, shipped_cliff_shape(), cx, cy, &mut scratch);
             let num_vertices = scratch.positions.len();
 
             for (tri_idx, tri) in scratch.indices.as_chunks::<3>().0.iter().enumerate() {
@@ -500,7 +510,7 @@ fn test_normals_are_unit_length() {
     let mut scratch = MesherScratch::default();
     for cy in 0..chunk_rows {
         for cx in 0..chunk_cols {
-            build_chunk_mesh(&map, cx, cy, &mut scratch);
+            build_chunk_mesh(&map, shipped_cliff_shape(), cx, cy, &mut scratch);
             for (idx, n) in scratch.normals.iter().enumerate() {
                 let len = Vec3::from(*n).length();
                 assert!(
@@ -527,7 +537,7 @@ fn test_incremental_rebuild_equals_full_rebuild() {
     let mut scratch = MesherScratch::default();
     for cy in 0..chunk_rows {
         for cx in 0..chunk_cols {
-            build_chunk_mesh(&map, cx, cy, &mut scratch);
+            build_chunk_mesh(&map, shipped_cliff_shape(), cx, cy, &mut scratch);
             initial_chunks.push(scratch.clone());
         }
     }
@@ -562,7 +572,7 @@ fn test_incremental_rebuild_equals_full_rebuild() {
     for cy in min_dirty_cy..=max_dirty_cy {
         for cx in min_dirty_cx..=max_dirty_cx {
             let idx = (cy * chunk_cols + cx) as usize;
-            build_chunk_mesh(&edited_map, cx, cy, &mut scratch);
+            build_chunk_mesh(&edited_map, shipped_cliff_shape(), cx, cy, &mut scratch);
             incremental_chunks[idx] = scratch.clone();
         }
     }
@@ -571,7 +581,7 @@ fn test_incremental_rebuild_equals_full_rebuild() {
     let mut full_chunks = Vec::new();
     for cy in 0..chunk_rows {
         for cx in 0..chunk_cols {
-            build_chunk_mesh(&edited_map, cx, cy, &mut scratch);
+            build_chunk_mesh(&edited_map, shipped_cliff_shape(), cx, cy, &mut scratch);
             full_chunks.push(scratch.clone());
         }
     }
@@ -611,7 +621,7 @@ fn test_rebuild_reuses_capacity() {
     let mut scratch = MesherScratch::default();
 
     // First build
-    build_chunk_mesh(&map, 0, 0, &mut scratch);
+    build_chunk_mesh(&map, shipped_cliff_shape(), 0, 0, &mut scratch);
 
     let cap_pos = scratch.positions.capacity();
     let ptr_pos = scratch.positions.as_ptr();
@@ -628,7 +638,7 @@ fn test_rebuild_reuses_capacity() {
     assert!(cap_ind > 0);
 
     // Second build of same chunk
-    build_chunk_mesh(&map, 0, 0, &mut scratch);
+    build_chunk_mesh(&map, shipped_cliff_shape(), 0, 0, &mut scratch);
 
     assert_eq!(
         scratch.positions.capacity(),
@@ -690,7 +700,7 @@ fn test_ramp_surface_continuous_with_landings() {
 
     for cy in 0..chunk_rows {
         for cx in 0..chunk_cols {
-            build_chunk_mesh(&map, cx, cy, &mut scratch);
+            build_chunk_mesh(&map, shipped_cliff_shape(), cx, cy, &mut scratch);
 
             for (idx, p) in scratch.positions.iter().enumerate() {
                 // Low boundary at z = 30.0 inside ramp run
@@ -776,6 +786,7 @@ fn spawn_through_production_path(world: &mut World, map: GameMap) {
                 &mut images,
                 &theme,
                 map.clone(),
+                shipped_cliff_shape(),
                 &assets_dir,
             )
         },

@@ -44,3 +44,11 @@ where the simulation holds them. Look at the stills before deciding.
 
 ## Answer
 
+
+## Update (orchestrator, 2026-12-06)
+
+The default (a) is built and merged (branch `b299-cliffs`, plan Amendment 4, As built A4.11). The shipped setback is
+**0.0879**, not 0.0845: the measured margin needed is 0, so the plan keeps a 1/2048 margin instead of 1/256, and every
+radius ≥ 0.3125 keeps the 0.22 foot. Before/after stills (real renders on the RX 580) and the r = 0.125 drop heat map
+are in `~/scratch/b299b/review/` (`contact_sheet.png`, `heatmap_r0.125_showcase_canyon.png`); they were sent to you
+on 2026-12-06. If you prefer (b) or (c), only the place r_min is read changes.

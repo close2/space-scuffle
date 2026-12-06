@@ -1229,3 +1229,49 @@ Bars:
 - Tests: `diagonal_cliff_tests.rs`, `support/terrain_mesh.rs`, `mesher_golden_tests.rs`, `terrain_tests.rs`, and
   `cliff_contact_gpu_tests.rs` (comment).
 - `DESIGN.md` §4.
+
+### A4.11 As built (2026-12-06)
+
+Built on branch `b299-cliffs` (worktree `~/scratch/b299-wt`, target `~/cargo-target/b299-wt`) on `main` `db88ae99`.
+Figures are in the evidence file [`2026-12-01-straight-diagonal-cliffs`](../evidence/2026-12-01-straight-diagonal-cliffs.md)
+§5; the review capture is `~/scratch/b299b/review/` (also reachable as `~/scratch/b299-cliff-foot/review/`, the path
+A4.4 and Q0183 name), with `README.txt` and `contact_sheet.png`. Q0183 was unanswered at hand-back; WP2 builds its
+default (a).
+
+| Package | Commit | What |
+|---|---|---|
+| WP0 + WP1 | `3f57ff8d` | T-C and T-H (red on `main`'s mesher, logged), D-A2, D-A3, unit tests, goldens re-recorded (B-302) |
+| WP2 | `8d97db36` | `CliffShape` (D-A1) through every caller, D-A4 with crossing columns at the apex, restated premises, T-K′/T-K″ with larva, egg and brink samples, T-K‴, T-A4, T-G1, goldens re-recorded (B-299) |
+| WP3 | this commit | review capture, A4.5 figures, records, `DESIGN.md` rows |
+
+No file under `crates/sim_*` or `assets/` changed. Pick hashes and hit counts never moved. W1, R1 to R6, the chunk
+seams, `smog_golden_tests`, `cliff_contact_gpu_tests` and `effect_slice_gpu_tests` (radv) stayed green.
+
+Deviations, each recorded in its commit and in the evidence file:
+
+1. **WP0 is folded into WP1.** The new tests went in green with the fix; their red state was measured by running them
+   against `main`'s mesher (`~/scratch/b299b/logs/wp0-red-base*.log`) instead of committing them `#[ignore]`d.
+2. **T-C's equality** is bit for bit at every altitude both dual cells draw on a column. A vertex only one draws is
+   `emit_wall_strip`'s sample of the column at a row height of the strip's other end; it is held to the other side's
+   polyline (1e-5), since such samples exist wherever a strip's two ends differ in rows (a void-low end beside a
+   ground-low one), with or without a run split.
+3. **T-H** leaves out, besides the void band, the triangle beyond the 45° cut of a convex corner whose two edge
+   neighbours are void (the abyss canyons' corners), which draws nothing by design.
+4. **The D-A3 5-gon fans from the corner beside its rimless end**, not the region's first corner: at `s = 0.22` the
+   corner beside the rimmed end loses sight of the reflex vertex once `s + 0.15 > 0.25 + s′/2`, which half the
+   orientations reach (A4-S7's premise; the fan apex is derived, not reordered ad hoc, and unit-tested for every
+   orientation and shape).
+5. **`SETBACK_MARGIN = 2⁻¹¹`**, not `2⁻⁸`: the needed margin measured 0 (worst nook drop 0.1998 at margin 0), and
+   `2⁻¹¹` keeps `FOOT_WIDTH` for every radius ≥ 0.3125, as A4.4 and Q0183 state. The shipped setback is 0.0879, not
+   0.0845; Q0183's figures move by 0.0034.
+6. **Rimless tops of cuts and junctions stay on their lines, unjittered** (D-A2 applies to axis edges): the cut's
+   centre and crossing columns and a junction put their top row on the line behind the foot, so a chamfer stays
+   straight; the floor meets them there.
+7. **D-A4 adds crossing columns** on the apex dual cell's edge to `O`, so the new floor's crossings are wall vertices
+   (T-S3), and its triangle is emitted at the cuts' run top.
+8. **T-K‴ uses `r ∈ {0.085, 0.06}`**: with the smaller margin `r = 0.09` no longer caps the jitter.
+9. **`on_line_tolerance`'s premise** is `|1/2 − √2·w|` (0.023 at the terrain plan's shape, 0.168 at the shipped one);
+   only a setback within `4·10⁻⁵` of 0.2036 would bring a midpoint inside the tolerance, where keeping it on the line
+   moves nothing further.
+10. **No square ground nook is legible in the preview poses at full size**; `nook_closeup.png` crops the mesa's
+    two-level square step, and `junction_closeup_p0_base.png` the chamfer meeting an axis wall.

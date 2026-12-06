@@ -2,7 +2,9 @@
 //!
 //! # Responsibility
 //! Holds what several terrain test binaries need and none should own alone:
-//! - the shipped maps through the real `MapFile` loader ([`load_shipped_map`]);
+//! - the shipped maps through the real `MapFile` loader ([`load_shipped_map`]), and the cliff
+//!   shape of the shipped unit catalog through the runtime catalog loader
+//!   ([`shipped_cliff_shape`]), which every mesh here is drawn in unless a test names another;
 //! - the seeded 37x29 synthetic map of the mesher goldens ([`synthetic_map`]), which covers all
 //!   sixteen marching cases including saddles, stacked runs, abyss and ramps of eight directions;
 //! - the ramp-geometry fixture of plan `2026-11-09-ramp-geometry` T0 ([`fixture_map`]): ramp
@@ -41,8 +43,9 @@ use std::path::PathBuf;
 use bevy::prelude::{Vec2, Vec3};
 use client::resolve_assets_dir;
 use client::terrain::mesher::{
-    build_chunk_mesh, cliff_level_height, MesherScratch, CHUNK_DUAL_CELLS, RAIL_WIDTH,
+    build_chunk_mesh, cliff_level_height, CliffShape, MesherScratch, CHUNK_DUAL_CELLS, RAIL_WIDTH,
 };
+use sim_core::catalog::RuntimeCatalogs;
 use sim_map::grid::{
     CellFlags, CliffLevel, GameMap, MapCell, RampDir, TerrainKind, MAX_RAMP_RUN_CELLS,
 };
@@ -51,6 +54,16 @@ use sim_map::map_format::MapFile;
 // -----------------------------------------------------------------------------
 // Shipped maps
 // -----------------------------------------------------------------------------
+
+/// The cliff shape of the shipped unit catalog (`assets/catalog/`), through the runtime loader
+/// the battle uses: what every match draws (plan `2026-12-01-straight-diagonal-cliffs`
+/// Amendment 4, D-A1; owner question Q0183, default (a)).
+pub fn shipped_cliff_shape() -> CliffShape {
+    let assets = resolve_assets_dir();
+    let catalogs = RuntimeCatalogs::load_from_directory(assets.join("catalog"))
+        .expect("the shipped catalogs load");
+    CliffShape::for_units(&catalogs.units)
+}
 
 /// The shipped map `filename` under `assets/maps/`, through the real `MapFile` loader.
 pub fn load_shipped_map(filename: &str) -> GameMap {
@@ -462,15 +475,21 @@ pub struct MapMesh {
 }
 
 impl MapMesh {
-    /// Meshes every chunk of `map` with the production mesher.
+    /// Meshes every chunk of `map` with the production mesher, in the shipped catalog's cliff
+    /// shape ([`shipped_cliff_shape`]).
     pub fn build(map: &GameMap) -> Self {
+        Self::build_with(map, shipped_cliff_shape())
+    }
+
+    /// Meshes every chunk of `map` with the production mesher, in cliff shape `shape`.
+    pub fn build_with(map: &GameMap, shape: CliffShape) -> Self {
         let mut tris = Vec::new();
         let mut scratch = MesherScratch::default();
         let cols = (map.width() + 1).div_ceil(CHUNK_DUAL_CELLS);
         let rows = (map.height() + 1).div_ceil(CHUNK_DUAL_CELLS);
         for cy in 0..rows {
             for cx in 0..cols {
-                build_chunk_mesh(map, cx, cy, &mut scratch);
+                build_chunk_mesh(map, shape, cx, cy, &mut scratch);
                 for t in scratch.indices.as_chunks::<3>().0 {
                     tris.push(t.map(|i| Vec3::from(scratch.positions[i as usize])));
                 }
@@ -1076,13 +1095,14 @@ fn edge_seam_meets(a: &[[u32; 2]], b: &[[u32; 2]]) -> bool {
 /// Every chunk seam of `map` at which the two chunks' vertices differ: the comparison of
 /// `terrain_tests::test_chunk_borders_are_watertight`, for any map. Each entry names the seam.
 pub fn leaky_chunk_seams(map: &GameMap) -> Vec<String> {
+    let shape = shipped_cliff_shape();
     let cols = (map.width() + 1).div_ceil(CHUNK_DUAL_CELLS);
     let rows = (map.height() + 1).div_ceil(CHUNK_DUAL_CELLS);
     let mut chunks = Vec::new();
     let mut scratch = MesherScratch::default();
     for cy in 0..rows {
         for cx in 0..cols {
-            build_chunk_mesh(map, cx, cy, &mut scratch);
+            build_chunk_mesh(map, shape, cx, cy, &mut scratch);
             chunks.push(scratch.clone());
         }
     }
