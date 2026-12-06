@@ -5037,4 +5037,183 @@ mod tests {
         assert!(!world.engaged(entry, &actor));
         Ok(())
     }
+
+    /// Steps `world` once at `tick` with player 0's non-queued `order` to `unit`, if any.
+    fn step_ordering(
+        world: &mut crate::SimWorld,
+        tick: u32,
+        unit: sim_types::EntityId,
+        order: Option<sim_types::UnitOrder>,
+    ) {
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(tick),
+            commands: order
+                .into_iter()
+                .map(|order| sim_types::PlayerCommand {
+                    player_id: sim_types::PlayerId(0),
+                    entities: vec![unit],
+                    order,
+                    queue: false,
+                })
+                .collect(),
+            state_checksum: None,
+        });
+    }
+
+    /// §27.6 test 3's scene under the `Solver` pipeline on a flat 48 × 32 world: the ranged,
+    /// armed ground archetype of lowest id (chosen by capability, charter §3.3) of player 0
+    /// stands midway through its weapon's band of a holding enemy of its kind, attacks it through
+    /// a player's command until its weapon has fired, then takes a non-queued `Move` back a
+    /// quarter of the band and walks it for two ticks (past `D-H7i`'s first tick). Both units
+    /// have life enough not to die. Returns the world, the walker and the enemy.
+    fn moving_back_in_band_under_the_solver() -> Result<
+        (crate::SimWorld, sim_types::EntityId, sim_types::EntityId),
+        Box<dyn std::error::Error>,
+    > {
+        use crate::entity::WeaponPhase;
+        use sim_types::{AttackOrigin, MoverType, PlayerId, UnitOrder};
+        let map = sim_map::GameMap::new(
+            48,
+            32,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
+        )?;
+        let mut world = crate::test_support::world(map, 0xB303);
+        let rules = world.catalog.movement_rules();
+        world
+            .catalog
+            .set_movement_rules(rules.with_contact(crate::catalog::ContactRules {
+                pipeline: crate::catalog::MovementPipeline::Solver,
+                ..rules.contact()
+            })?);
+        let kind = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.mover_type == MoverType::Ground
+                    && a.max_speed > SimScalar::ZERO
+                    && a.weapon_against(MoverType::Ground, None)
+                        .is_some_and(|w| !w.melee && w.target_flags.intersects(a.attributes))
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("a ranged, armed ground archetype")?;
+        let row = SimScalar::from_num(16.0);
+        let enemy = world.spawn_unit(
+            kind,
+            PlayerId(1),
+            SimVec2::new(SimScalar::from_num(30.0), row),
+        )?;
+        let walker = world.spawn_unit(
+            kind,
+            PlayerId(0),
+            SimVec2::new(SimScalar::from_num(10.0), row),
+        )?;
+        let entry = world.motion_entry(walker)?;
+        let band = world
+            .pursuit_band(
+                entry,
+                &world.entities[&walker],
+                &world.entities[&enemy],
+                enemy,
+                AttackOrigin::Explicit,
+            )?
+            .ok_or("a band against the enemy")?;
+        let midway = i64::try_from(i128::midpoint(band.min, band.max))?;
+        let quarter = i64::try_from((band.max - band.min) / 4)?;
+        let enemy_x = world.entities[&enemy].position.x;
+        for (id, unit) in &mut world.entities {
+            unit.hp = SimScalar::from_num(100_000);
+            unit.max_hp = unit.hp;
+            if *id == walker {
+                unit.position = SimVec2::new(enemy_x - SimScalar::from_raw(midway), row);
+            }
+        }
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(0),
+            commands: vec![
+                sim_types::PlayerCommand {
+                    player_id: PlayerId(0),
+                    entities: vec![walker],
+                    order: UnitOrder::AttackTarget {
+                        target: enemy,
+                        origin: AttackOrigin::Explicit,
+                    },
+                    queue: false,
+                },
+                sim_types::PlayerCommand {
+                    player_id: PlayerId(1),
+                    entities: vec![enemy],
+                    order: UnitOrder::HoldPosition,
+                    queue: false,
+                },
+            ],
+            state_checksum: None,
+        });
+        let mut tick = 1;
+        while !matches!(world.entities[&walker].weapon_phase, WeaponPhase::Cooldown) {
+            assert!(tick < 200, "the walker's weapon fires");
+            step_ordering(&mut world, tick, walker, None);
+            tick += 1;
+        }
+        let back = SimVec2::new(enemy_x - SimScalar::from_raw(midway + quarter), row);
+        step_ordering(
+            &mut world,
+            tick,
+            walker,
+            Some(UnitOrder::Move { target: back }),
+        );
+        step_ordering(&mut world, tick + 1, walker, None);
+        let unit = &world.entities[&walker];
+        assert!(
+            matches!(unit.order_queue.front(), Some(UnitOrder::Move { .. })),
+            "premise: the walker still walks back"
+        );
+        let distance = i128::from((enemy_x - unit.position.x).raw());
+        assert!(
+            band.min <= distance && distance <= band.max,
+            "premise: the walker is inside its band ({} not in {}..={})",
+            distance,
+            band.min,
+            band.max
+        );
+        Ok((world, walker, enemy))
+    }
+
+    /// B-303 under the `Solver` pipeline (plan `2026-11-28-unified-crowd-horizon` §27.6 test 4):
+    /// on the second tick of a move back inside its weapon's band of the enemy whose attack the
+    /// move replaced, the walker is not engaged and the tick-start snapshot does not anchor it,
+    /// since the replaced attack took its `current_target` with it (`D-B303`). With the name set
+    /// by hand, as B-303 left it, the same walker counts as engaged and is anchored.
+    #[test]
+    fn a_unit_moving_back_in_band_is_not_engaged_under_the_solver(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (mut world, walker, enemy) = moving_back_in_band_under_the_solver()?;
+        let entry = world.motion_entry(walker)?;
+        let anchored = |world: &mut crate::SimWorld| -> Result<bool, Box<dyn std::error::Error>> {
+            world.movement.fresh_command_ids.clear();
+            world.prepare_movement_snapshot_for_tests();
+            let class = entry.policy.class.index();
+            Ok(world.movement.obstacles[class]
+                .iter()
+                .find(|o| o.id == walker)
+                .ok_or("the walker is an obstacle")?
+                .anchored)
+        };
+        let actor = world.entities[&walker].clone();
+        assert_eq!(actor.current_target, None, "the move names no target");
+        assert!(!world.engaged(entry, &actor));
+        assert!(!anchored(&mut world)?);
+        world
+            .entities
+            .get_mut(&walker)
+            .ok_or("walker")?
+            .current_target = Some(enemy);
+        let stale = world.entities[&walker].clone();
+        assert!(
+            world.engaged(entry, &stale),
+            "the stale name B-303 left engages the walker"
+        );
+        assert!(anchored(&mut world)?, "and the snapshot anchors it");
+        Ok(())
+    }
 }
