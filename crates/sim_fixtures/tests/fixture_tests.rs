@@ -240,7 +240,10 @@ use std::path::PathBuf;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 6_140_071_890_595_415_488;
+/// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
+/// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
+/// trace-identity probe at schema 79 reproduces the previous value).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 7_097_337_169_037_867_879;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

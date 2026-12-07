@@ -267,6 +267,10 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
     // The attack dash's cooldown (B-43).
     entity.attack_dash_cooldown = entity.attack_dash_cooldown.saturating_sub(1);
 
+    // The carrier's unload period (plan `2026-12-07-transport-unload-cadence` D-3): upkeep runs
+    // before tasks, so a countdown set to P on a drop at tick T reaches zero at T + P.
+    entity.unload_cooldown = entity.unload_cooldown.saturating_sub(1);
+
     // Buff timers
     for buff in &mut entity.active_buffs {
         buff.remaining_ticks = buff.remaining_ticks.saturating_sub(1);

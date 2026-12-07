@@ -106,7 +106,10 @@ fn solver_is_unaffected_by_wp23() {
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const SOLVER_GAP_A_CHECKSUM: u64 = 16_677_097_251_026_909_130;
+/// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
+/// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
+/// trace-identity probe at schema 79 reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 1_868_784_668_889_320_575;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -121,7 +124,10 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 16_677_097_251_026_909_130;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const SOLVER_GAP_B_CHECKSUM: u64 = 2_564_689_231_823_067_615;
+/// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
+/// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
+/// trace-identity probe at schema 79 reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 5_974_292_172_256_812_015;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -136,7 +142,10 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 2_564_689_231_823_067_615;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 4_100_870_786_001_103_757;
+/// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
+/// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
+/// trace-identity probe at schema 79 reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 547_605_152_826_268_731;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -151,7 +160,10 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 4_100_870_786_001_103_757;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const SOLVER_CROSS_CHECKSUM: u64 = 13_968_328_684_422_366_096;
+/// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
+/// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
+/// trace-identity probe at schema 79 reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 16_339_320_269_640_491_062;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -168,4 +180,7 @@ const SOLVER_CROSS_CHECKSUM: u64 = 13_968_328_684_422_366_096;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 6_159_500_853_109_177_174;
+/// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
+/// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
+/// trace-identity probe at schema 79 reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 1_846_738_616_236_991_940;
