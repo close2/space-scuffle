@@ -429,3 +429,9 @@ it on seeds 11, 22, 33), about 9 from the tanks' centroid, inside both reaches; 
   the summary's line naming the catalog directory.
 - **Goldens** pass unchanged in debug, release and `wasm32-wasip1` (wasmtime): no Viper analogue in either
   script, and the checksum does not hash catalog values.
+- **Throughput** (`cargo bench -p sim_core --bench throughput -- --floor 25`, one release binary run alternately
+  with the base catalog through `SPACE_SCUFFLE_ASSETS` and with the new one, base, new, base, new, each run under
+  the gate lock, at load average 36 to 58 from other agents' work). The spell scenario (64x64, 67 casters) ran at
+  73 and 106 ticks/s on the base and 102 and 85 with the fix, so the change is inside the run-to-run noise; its
+  casters reach range sooner, raising the live areas per measured tick from 20.6 to 21.9 and the statuses from 70.3
+  to 74.7. Every scenario met the floor of 25 ticks/s in all four runs. `DESIGN.md` §5 is not changed.
