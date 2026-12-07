@@ -9,7 +9,8 @@
 //! otherwise an `AllowMovement` ability casts while it glides on, and an ability with neither flag
 //! keeps its order, pays nothing and casts once the caster is at rest (P-2, P-3, P-6). Both flags
 //! together are `NoDeceleration` alone (P-4); a caster whose deceleration is instant is unchanged
-//! by either flag (P-5). The shipped Viper analogue casts exactly as on the base `824a7b49` (P-10).
+//! by either flag (P-5). The shipped Viper analogue casts exactly as on the base `824a7b49` (P-10),
+//! with Blinding Cloud's rows restated for its reach 12 (B-305).
 //! Every world is replayed under the movement order rotations 0, 1 and 7 and must give one
 //! checksum (P-12).
 //!
@@ -721,14 +722,17 @@ fn viper_trace(name: &str, distance: i32) -> Result<(u32, u64), Box<dyn std::err
 fn the_viper_analogue_casts_as_before() -> TestResult {
     // P-10: the values of plan WP0's base trace on `main` `824a7b49` (evidence
     // `2026-12-07-ability-no-deceleration` §1): the same cast tick and the same position and own
-    // motion on every tick from the order to the cast.
+    // motion on every tick from the order to the cast. The Blinding Cloud rows are restated for
+    // B-305 (plan `2026-11-10-spellcaster-mechanics` Amendment 10, A10.7): its reach grew from 11
+    // to 12 (range 11 from the caster's edge), so the order at 12 casts at once with no approach
+    // and the orders at 16 and 24 cast 6 ticks sooner, 12 from the target.
     let base = [
         ("Abduct", 12, 19, 0xa473_1848_0894_6dc3_u64),
         ("Abduct", 16, 44, 0x4550_7788_0f1b_11cf),
         ("Abduct", 24, 92, 0x0536_f5a7_6937_42eb),
-        ("Blinding Cloud", 12, 17, 0x5b8d_8836_7d85_fd61),
-        ("Blinding Cloud", 16, 41, 0xb9e9_386a_4bca_830a),
-        ("Blinding Cloud", 24, 89, 0xbf48_a4d6_223d_a30e),
+        ("Blinding Cloud", 12, 2, 0x0821_b1ce_be09_f74d),
+        ("Blinding Cloud", 16, 35, 0xca28_d33d_269a_0ae9),
+        ("Blinding Cloud", 24, 83, 0x491d_ff53_9133_c887),
     ];
     for (name, distance, tick, digest) in base {
         assert_eq!(
