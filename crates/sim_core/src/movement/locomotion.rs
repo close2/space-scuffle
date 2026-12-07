@@ -15,6 +15,10 @@
 //! - An unreachable destination is replaced by the nearest reachable point and reported.
 //! - A unit with a finite deceleration brakes at it into its destination and into its weapon's
 //!   range, and glides to rest at it when its order ends without arriving (B-39, Q0067).
+//! - A caster walking to a targeted cast brakes into its cast reach, or not at all when the
+//!   ability stops it without deceleration; in range it halts, casts while it glides, or glides
+//!   to rest and then casts, by the ability's `NoDeceleration` and `AllowMovement` ([`CastStart`],
+//!   plan `2026-12-07-ability-no-deceleration`, B-283).
 //!
 //! Pursuit obeys the same route, steering and contact rules. Only its goal moves. A player's
 //! attack order whose target its player has lost to fog is no pursuit: the unit walks, as on a
@@ -68,8 +72,8 @@ use crate::steering::{
 use crate::{SimWorld, WeaponPhase};
 use sim_map::{MapError, PathRequestWithVision, PathResult, Pathfinder, PlayerVisionMap, SimMap};
 use sim_types::{
-    AllowedMovement, AnimState, AttackOrigin, EntityId, MoverType, PerPlayer, PlayerSlot, SimAngle,
-    SimScalar, SimVec2, Tick, UnitOrder, MAX_PLAYERS,
+    AbilitySpec, AllowedMovement, AnimState, AttackOrigin, EntityId, MoverType, PerPlayer,
+    PlayerSlot, SimAngle, SimScalar, SimVec2, Tick, UnitOrder, MAX_PLAYERS,
 };
 use std::ops::ControlFlow;
 
@@ -321,14 +325,46 @@ impl MotionProposal {
 
 pub(crate) type CastRequest = (EntityId, u8, Option<SimVec2>, Option<EntityId>);
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a proposal is built and moved once per actor per tick; boxing it would allocate there"
-)]
+/// A cast prepared in the walking pass, run after every walker: its request and, for a caster
+/// that casts while it still glides ([`CastStart::CastGliding`]), the glide committed after the
+/// cast is attempted (plan `2026-12-07-ability-no-deceleration` D-3).
+pub(crate) struct PreparedCast {
+    /// The caster, the ability index and the cast's targets.
+    request: CastRequest,
+    /// The caster's glide this tick, or `None` when it halts.
+    glide: Option<MotionProposal>,
+}
+
+/// How a caster whose targeted cast has come in range spends the tick (plan
+/// `2026-12-07-ability-no-deceleration` D-3, 5.0.14 `Flags NoDeceleration` and
+/// `Flags AllowMovement` of a `CAbilEffect` ability).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CastStart {
+    /// The caster halts and casts now: its deceleration is instant, the ability stops it without
+    /// deceleration, or it is at rest by the glide law ([`glide_step`] is zero).
+    Halt,
+    /// The caster casts now and glides on at its deceleration (`AllowMovement`).
+    CastGliding,
+    /// The caster glides on at its deceleration and keeps the order; it casts on the first tick
+    /// it is at rest.
+    WaitForRest,
+}
+
+/// The point a walk heads for, and how far short of it the walk brakes (plan
+/// `2026-12-07-ability-no-deceleration` D-2).
+#[derive(Debug, Clone, Copy)]
+struct WalkGoal {
+    /// The goal, world units.
+    point: SimVec2,
+    /// World units short of [`Self::point`] the walk brakes to rest: zero for a destination, a
+    /// cast's reach for its approach, `None` for an approach that does not decelerate.
+    brake_short: Option<SimScalar>,
+}
+
 enum MotionAction {
     Commit(MotionProposal),
     Pursue(EntityId, AttackOrigin),
-    Cast(CastRequest),
+    Cast(PreparedCast),
     /// The unit follows its front order's target ([`follow`]); prepared in entity order.
     Follow(EntityId),
 }
@@ -786,6 +822,21 @@ fn note_queued_progress(
 }
 
 impl SimWorld {
+    /// Whether `id`, given the order to cast `ability` while it stands in range, casts at once
+    /// in the command phase: whether it halts for the cast ([`CastStart::Halt`], plan
+    /// `2026-12-07-ability-no-deceleration` D-3). A caster that would glide (`CastGliding`,
+    /// `WaitForRest`) keeps the order for the movement phase of the same tick, which starts the
+    /// cast by the same rule.
+    pub(crate) fn casts_at_once(
+        &self,
+        id: EntityId,
+        ability: &AbilitySpec,
+    ) -> Result<bool, MovementInvariant> {
+        let entry = self.motion_entry(id)?;
+        let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
+        Ok(start == CastStart::Halt)
+    }
+
     pub(crate) fn motion_entry(&self, id: EntityId) -> Result<MotionEntry, MovementInvariant> {
         let actor = self
             .entities
@@ -1171,7 +1222,8 @@ impl SimWorld {
                 Err(error) => self.report_movement_invariant(error),
             }
         }
-        for (entry, (_, ability, pos, target)) in casts.drain(..) {
+        for (entry, cast) in casts.drain(..) {
+            let (_, ability, pos, target) = cast.request;
             let Some(origin) = self.entities.get(&entry.id).map(|actor| actor.position) else {
                 self.report_movement_invariant(MovementInvariant::InvalidState {
                     entity: entry.id,
@@ -1190,6 +1242,11 @@ impl SimWorld {
                     }
                 }
                 Err(source) => self.report_movement_invariant(source),
+            }
+            // A caster that casts while gliding commits its glide after the attempt, through the
+            // one writer of its own motion (plan `2026-12-07-ability-no-deceleration` D-3).
+            if let Some(glide) = cast.glide {
+                self.commit_motion(entry, glide);
             }
         }
         for (entry, target, origin) in pursuits.drain(..) {
@@ -1293,7 +1350,13 @@ impl SimWorld {
                 reason: "validated actor disappeared",
             })?;
         let proposal = MotionProposal::new(actor, policy);
-        let (proposal, target) = match self.walking_goal(entry, actor, proposal)? {
+        let (
+            proposal,
+            WalkGoal {
+                point: target,
+                brake_short,
+            },
+        ) = match self.walking_goal(entry, actor, proposal)? {
             ControlFlow::Continue(walk) => walk,
             ControlFlow::Break(action) => return Ok(action),
         };
@@ -1335,7 +1398,12 @@ impl SimWorld {
             contact: self.catalog.movement_rules().contact(),
         };
         let mut neighbours = std::mem::take(&mut scene.movement.neighbours);
-        let walked = draft.walk(&mut scene, &mut neighbours, check_route, map_news);
+        let walked = draft.walk(
+            &mut scene,
+            &mut neighbours,
+            (check_route, map_news),
+            brake_short,
+        );
         scene.movement.neighbours = neighbours;
         walked?;
         Ok(MotionAction::Commit(draft.proposal))
@@ -1345,13 +1413,13 @@ impl SimWorld {
     ///
     /// Breaks with the finished action for a unit that holds, winds up a weapon that does not fire
     /// while moving ([`Self::wind_up_motion`]), pursues, casts or has nothing to do. Continues with
-    /// the proposal and the goal in world units.
+    /// the proposal and the goal in world units, with how far short of it the walk brakes.
     fn walking_goal(
         &self,
         entry: MotionEntry,
         actor: &Entity,
         mut proposal: MotionProposal,
-    ) -> Result<ControlFlow<MotionAction, (MotionProposal, SimVec2)>, MovementInvariant> {
+    ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
         let id = entry.id;
         if actor.is_action_locked() {
             // Stunned or locked after a cast (plan `2026-11-10-spellcaster-mechanics` D-7.4):
@@ -1375,12 +1443,10 @@ impl SimWorld {
                     target_entity,
                 }) = actor.order_queue.front()
                 {
-                    return Ok(ControlFlow::Break(MotionAction::Cast((
-                        id,
-                        ability_index,
-                        target_pos,
-                        target_entity,
-                    ))));
+                    return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                        request: (id, ability_index, target_pos, target_entity),
+                        glide: None,
+                    })));
                 }
             }
             proposal.clear_route = false;
@@ -1402,6 +1468,7 @@ impl SimWorld {
                 return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
             }
         }
+        let mut brake_short = Some(SimScalar::ZERO);
         let target = match actor.order_queue.front() {
             Some(UnitOrder::Move { target } | UnitOrder::AttackMove { target }) => *target,
             Some(_) if actor.has_task_order() && actor.task.goal.is_some() => {
@@ -1428,18 +1495,24 @@ impl SimWorld {
                 target_entity,
             }) => {
                 // An effect ability out of range walks toward its target first (plan
-                // `2026-11-10-spellcaster-mechanics` D-7.1); the goal stays inside the domain.
-                match self.cast_approach_goal(actor, ability_index, target_pos, target_entity) {
-                    Some(goal) => clamp_into_domain(entry.policy, &self.map, goal),
-                    None => {
-                        return Ok(ControlFlow::Break(MotionAction::Cast((
-                            id,
-                            ability_index,
-                            target_pos,
-                            target_entity,
-                        ))))
-                    }
-                }
+                // `2026-11-10-spellcaster-mechanics` D-7.1); the goal stays inside the domain. It
+                // brakes into its reach unless the ability stops without deceleration (plan
+                // `2026-12-07-ability-no-deceleration` D-2).
+                let request = (id, ability_index, target_pos, target_entity);
+                let Some(ability) = self.cast_ability(actor, ability_index) else {
+                    return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                        request,
+                        glide: None,
+                    })));
+                };
+                let Some((goal, reach)) =
+                    self.cast_approach_goal(actor, ability, target_pos, target_entity)
+                else {
+                    let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
+                    return self.start_cast(entry, actor, request, start, proposal);
+                };
+                brake_short = (!ability.stops_without_deceleration).then_some(reach);
+                clamp_into_domain(entry.policy, &self.map, goal)
             }
             _ => {
                 self.coast(entry, actor, &mut proposal)?;
@@ -1449,7 +1522,45 @@ impl SimWorld {
                 return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
             }
         };
-        Ok(ControlFlow::Continue((proposal, target)))
+        Ok(ControlFlow::Continue((
+            proposal,
+            WalkGoal {
+                point: target,
+                brake_short,
+            },
+        )))
+    }
+
+    /// The action of a caster on the tick its targeted cast comes in range, by its
+    /// [`CastStart`] (plan `2026-12-07-ability-no-deceleration` D-3): a halt casts with no step;
+    /// a cast while gliding casts and carries the glide, committed after the attempt; a wait for
+    /// rest commits the glide and keeps the order at the front. The glide is the B-39 glide
+    /// along the caster's own motion, settled on terrain ([`settle_glide`]).
+    fn start_cast(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        request: CastRequest,
+        start: CastStart,
+        mut proposal: MotionProposal,
+    ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
+        if start == CastStart::Halt {
+            return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                request,
+                glide: None,
+            })));
+        }
+        let fault = |e| arithmetic(entry.id, e);
+        let step = glide_step(entry).map_err(fault)?;
+        proposal.clear_route = false;
+        settle_glide(&self.map, entry, actor, step, &mut proposal).map_err(fault)?;
+        Ok(ControlFlow::Break(match start {
+            CastStart::CastGliding => MotionAction::Cast(PreparedCast {
+                request,
+                glide: Some(proposal),
+            }),
+            CastStart::Halt | CastStart::WaitForRest => MotionAction::Commit(proposal),
+        }))
     }
 
     /// The point a unit under its player's attack order walks to instead of pursuing `target`:
@@ -2091,6 +2202,26 @@ fn glide_step(entry: MotionEntry) -> Result<SimVec2, MovementMathError> {
     checked_vec_scale(direction(entry.own_velocity, SimVec2::ZERO)?, left)
 }
 
+/// How a caster spends the tick its targeted cast comes in range (plan
+/// `2026-12-07-ability-no-deceleration` D-3), in this order: it halts when its deceleration is
+/// instant, when `ability` stops it without deceleration (`NoDeceleration`), or when it is at rest
+/// by the glide law ([`glide_step`] zero, `combat::at_rest`'s threshold); otherwise it casts
+/// gliding when `ability` allows movement (`AllowMovement`), and waits for rest when not. Both
+/// flags together therefore behave as `NoDeceleration` alone (the plan's rule 4).
+fn cast_start(entry: MotionEntry, ability: &AbilitySpec) -> Result<CastStart, MovementMathError> {
+    if entry.deceleration.is_none()
+        || ability.stops_without_deceleration
+        || glide_step(entry)? == SimVec2::ZERO
+    {
+        return Ok(CastStart::Halt);
+    }
+    Ok(if ability.casts_while_moving {
+        CastStart::CastGliding
+    } else {
+        CastStart::WaitForRest
+    })
+}
+
 /// Writes the glide `step` into `proposal` when terrain permits its segment from `actor`'s
 /// position, and reports whether the unit glides; a zero or refused step rests it.
 fn settle_glide(
@@ -2449,14 +2580,19 @@ impl MotionDraft<'_> {
     }
 
     /// Walks a move order: route upkeep, the arrival decision, the progress check, the step.
+    /// `route_news` is whether the route is due a check and whether the map changed; the walk
+    /// brakes `brake_short` world units short of its goal, or not at all for `None`
+    /// ([`WalkGoal::brake_short`]).
     fn walk(
         &mut self,
         scene: &mut MotionScene<'_>,
         neighbours: &mut Vec<SteeringObstacle>,
-        check_route: bool,
-        map_news: bool,
+        (check_route, map_news): (bool, bool),
+        brake_short: Option<SimScalar>,
     ) -> Result<(), MovementInvariant> {
-        self.brake(SimScalar::ZERO)?;
+        if let Some(short) = brake_short {
+            self.brake(short)?;
+        }
         if self.upkeep_route(scene, check_route)?.is_break() {
             return Ok(());
         }

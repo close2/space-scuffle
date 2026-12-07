@@ -3387,6 +3387,8 @@ fn blinker_struck(catalogs: RuntimeCatalogs) -> Result<bool, Box<dyn std::error:
         target_filter: None,
         origin: None,
         usage: sim_types::AbilityUsage::default(),
+        stops_without_deceleration: false,
+        casts_while_moving: false,
     }];
     let blinker_type = blinker.unit_type_id;
     units.register(blinker);
@@ -5152,6 +5154,106 @@ fn an_edited_open_corner_margin_changes_the_loaded_corner_rule() -> TestResult {
         bundle.load(),
         Err(CatalogLoadError::Invalid { path: failed, source: SimCoreError::CatalogInvalidValue { .. } }) if failed == path
     ));
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan `2026-12-07-ability-no-deceleration` P-8: clearing Abduct's `stops_without_deceleration`
+/// in a copied `units.ron` makes its caster brake into its reach, in the same binary: the cast
+/// comes later, from a slower approach, than with the shipped catalog.
+#[test]
+fn an_edited_cast_flag_changes_the_approach() -> TestResult {
+    let bundle = Bundle::new("cast-flag")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let abduct = units.find("name: \"Abduct\"").ok_or("the shipped Abduct")?;
+    let flag = "stops_without_deceleration: true";
+    let at = abduct + units[abduct..].find(flag).ok_or("Abduct's flag")?;
+    let edited = format!(
+        "{}stops_without_deceleration: false{}",
+        &units[..at],
+        &units[at + flag.len()..]
+    );
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    let mut casts = Vec::new();
+    for catalogs in [
+        RuntimeCatalogs::load_from_directory(catalog_directory())?,
+        bundle.load()?,
+    ] {
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, catalogs.upgrades)?;
+        let (caster_kind, index, stops) = world
+            .catalog
+            .archetypes()
+            .find_map(|archetype| {
+                let index = archetype.abilities.iter().position(|ability| {
+                    matches!(&ability.effect, sim_types::AbilityEffectSpec::Effect(key) if key == "abduct")
+                })?;
+                let stops = archetype.abilities[index].stops_without_deceleration;
+                Some((archetype.unit_type_id, u8::try_from(index).ok()?, stops))
+            })
+            .ok_or("a shipped Abduct caster")?;
+        let victim_kind = world
+            .catalog
+            .archetypes()
+            .find(|archetype| {
+                archetype.max_hp > SimScalar::from_i32(30)
+                    && archetype.max_speed > SimScalar::ZERO
+                    && archetype.weapon.is_none()
+                    && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+            })
+            .ok_or("an unarmed mobile unit")?
+            .unit_type_id;
+        let caster = world.spawn_unit(caster_kind, PlayerId(0), SimVec2::from_i32(8, 24))?;
+        world.entities.get_mut(&caster).ok_or("caster")?.energy = SimScalar::from_i32(200);
+        let victim = world.spawn_unit(victim_kind, PlayerId(0), SimVec2::from_i32(24, 24))?;
+        world
+            .entities
+            .get_mut(&victim)
+            .ok_or("victim")?
+            .issue_order(sim_types::UnitOrder::HoldPosition, false)?;
+        let mut commands = vec![sim_types::PlayerCommand {
+            player_id: PlayerId(0),
+            entities: vec![caster],
+            order: sim_types::UnitOrder::CastAbility {
+                ability_index: index,
+                target_pos: None,
+                target_entity: Some(victim),
+            },
+            queue: false,
+        }];
+        let mut cast = None;
+        let mut peak = SimScalar::ZERO;
+        let mut last = SimScalar::ZERO;
+        for tick in 0..200 {
+            world.step(&sim_types::TickBundle {
+                tick: sim_types::Tick(world.current_tick),
+                commands: std::mem::take(&mut commands),
+                state_checksum: None,
+            });
+            let entity = &world.entities[&caster];
+            if !matches!(
+                entity.order_queue.front(),
+                Some(sim_types::UnitOrder::CastAbility { .. })
+            ) {
+                cast = Some(tick);
+                break;
+            }
+            last = entity.own_velocity.length();
+            peak = peak.max(last);
+        }
+        casts.push((stops, cast.ok_or("no cast")?, last < peak));
+    }
+    let [(shipped_flag, shipped, shipped_slowed), (edited_flag, edited, edited_slowed)] = casts[..]
+    else {
+        return Err("two runs".into());
+    };
+    assert!(shipped_flag && !edited_flag, "the flag read from each file");
+    assert!(!shipped_slowed, "the shipped Abduct approach never brakes");
+    assert!(edited_slowed, "the edited approach brakes into its reach");
+    assert!(
+        edited > shipped,
+        "the braked approach casts later: {casts:?}"
+    );
     bundle.finish()?;
     Ok(())
 }
