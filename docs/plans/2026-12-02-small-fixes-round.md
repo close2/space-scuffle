@@ -367,3 +367,25 @@ would only make the long frame rarer.
 **Tested.** `the_heartbeat_names_each_phase_and_the_pending_screenshot` (every `StagePhase` name; a paused clock with
 a pending screenshot, and a running clock with none); the target passed on the physical GPU (radv) with the
 heartbeat lines in each child's log; `cargo gate quick` and the package tier.
+
+## Amendment 4 (orchestrator note, 2026-12-07): B-262's lost Resume click — a pilot's widget click must not depend on frame time
+
+**What changes.** The skirmish test pilot's clicks on egui widgets (today only the HUD's pause button, at its
+`Resume` stage) send the press and the release in the same frame, so egui's `max_click_duration` (0.8 s of
+`Time<Real>`, Amendment 3) can never see a long press however slow the frame. After `Resume` the pilot does not
+advance until the battle clock is observed running (`LabState::battle_paused` false, or the published tick moving);
+if it is still paused after a bounded number of frames, the child fails at once with a message naming the lost
+click, instead of waiting for the harness's 300 s deadline. No retry of the click, no threshold, limit or
+`test_threads` change.
+
+**Why.** Amendment 3's heartbeat showed the stall is the pilot's press and release landing more than 0.8 s apart on
+a loaded lavapipe runner, so the click becomes a long press and the clock stays paused at tick 5. A click sent
+within one frame is how a real click arrives; the running-clock check makes any future lost input fail loudly and
+early (charter §1.1, no silent failures) instead of as an anonymous timeout.
+
+**How it is tested.** A unit test of the pilot's input step: one frame carries both the press and the release for a
+widget click. A test that a pilot whose clock stays paused after `Resume` fails with the named message within the
+bound. The reproduction of Amendment 3 (lavapipe, Xvfb, `--test-threads=2`, `taskset -c 32-35`, 20 runs under
+`flock ~/scratch/gate.lock`) must show no stall; then the package tier. B-262's row: the skirmish timeouts fixed by
+this amendment if the reproduction is clean; the row then closes unless CI shows a new flake within the next 30 runs
+of `main`.
