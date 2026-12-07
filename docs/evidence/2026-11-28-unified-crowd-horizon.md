@@ -2467,3 +2467,29 @@ skirmish (its own seed). No XD and no held-out set was played, traced, replayed 
   `~/scratch/hz-dh8b/showcase/take/battle.mkv`. Sheets: `sheet_battle.png` (2×2, 990–1,225),
   `sheet_dh8_MD_vs_main.png` (site A, hz-dh8b left), `sheet_battle_a24b_vs_main.png` (§10.36's take left). The
   winner is unchanged; no re-time.
+
+### 10.41 Amendment 27 (planning: B-294 measured on `main` and separated; rules `D-H11`, `D-H12`; plan §31)
+
+Planning agent, 2026-12-07, base `main` `001dd12a`. Development seeds only: the showcase skirmish (its own seed), the
+matrix's 24 development seeds on the tree's fixture (1,464 runs), clashes 1–4 and 7 of both units. XD was not played;
+no harness family was run. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC,
+HF, HE, 500,001–500,016, HZ-C2's showcase and crowd seeds). Nothing was tuned: one run per arm; the arms were added in
+the order G, Wr, W, GL, Kr, K, GrKr, GrLKr, GsKr, GKr, each defined in `mkproto.py` before it was built, and every arm's
+figures are reported (plan §31.6), including the forms not taken.
+
+- **Base** (`o/M/`, `o/M2/`, `o/M_detour.md`): showcase lane fight t296–616, P0 3 left; `analyze.py` run P1 #20
+  t443–464 (1.23 away, `AttackTarget` #11), also in `~/scratch/hz-dh8b/o/MD/`, `~/scratch/hz-dh8-land/o/D/` and
+  `~/scratch/hz-a25s/o/B/` and absent from their arms without `D-H8`; matrix 0 flags, 1,279 / 150 / 10 / 25, 2 misses
+  against the tree's fixture; battle 41 #4 stands 5 / 2 / 3 / 3.
+- **Instruments:** `scripts/b294_probe.rs` (sha256 `85b4fdac6adea1e6…`; `EP` pursuit episodes, `SW` switches between
+  live out-of-reach targets with the `rng` column, `TR` per-tick rows under `B294TRACE`), `scripts/mkdbg.py`
+  (sha256 `2da400f310e6e73a…`; prints only, `HZDBG` and `B294SRC`; the debug binary reproduces M's probe figures),
+  `scripts/mkproto.py` (sha256 `1146ac83238e4bf9…`; W, Wr, K, Kr, G, Gr, Gs, L), the classifier `stall_probe.rs` of
+  `~/scratch/hz-a25s/scripts`, `detour_probe.rs` and `detour18.py` of the same directory.
+- **Cause 1** (§31.2): `o/dbg31_8.err` (battle 31 seed 8 #19, ticks 98–197: goal 115°–133°, chosen 26°–130°,
+  `queued`, excess 0.05 → 6.34); `o/dbg_show20.err` (showcase #20, ticks 443–470).
+- **Cause 2** (§31.3): `o/src.err` and the six runs' `ACQSW` / `SPILLSW` counts; `scripts/swr.py`, `ffkind.py`.
+- **Figures:** plan §31.6's table (`o/<arm>/show.txt`, `matrix.txt`, `stall.txt`, `cstall.txt`, `b41_<seed>.rs`;
+  `o/<arm>2/matrix.txt` the re-probes with the `rng` column for Kr, GrKr, GrLKr; `o/Kr/detour.md`,
+  `o/GsKr/detour.md` the demo check). No probe code is in any commit; the scratch worktree `~/scratch/b294-plan/wt` is
+  removed after the hand-back.

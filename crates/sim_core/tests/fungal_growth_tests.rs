@@ -345,6 +345,8 @@ fn scratch_blink(world: &mut SimWorld, slug: &str) -> u8 {
         target_filter: None,
         origin: None,
         usage: sim_types::AbilityUsage::default(),
+        stops_without_deceleration: false,
+        casts_while_moving: false,
     });
     u8::try_from(arch.abilities.len() - 1).expect("few abilities")
 }
