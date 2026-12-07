@@ -2181,7 +2181,6 @@
                 (
                     // PsiStorm, liberty AbilData:2059-2071 (CAbilEffectTarget); swarm AbilData:1108-1112.
                     // Unlocked by the psionic_storm research (Requirements UsePsiStorm, liberty :2070).
-                    // The cast may start while moving (Flags AllowMovement, :2065, plan D-7.5).
                     name: "Psionic Storm",
                     target_kind: TargetPosition,
                     energy_cost: 75.0,                  // Cost Vital Energy 75, liberty :2067 (swarm :1110)
@@ -2189,6 +2188,9 @@
                     cast_range: 9.0,                    // Range 9 from the caster's edge, liberty :2061; core AbilData:48
                     cast_backswing_ticks: 9,            // CastOutroTime 0.5 Normal s, liberty :2062 = 8.93
                     effect: Effect("psionic_storm"),    // Effect PsiStormPersistent, liberty :2063
+                    // Flags AllowMovement, liberty :2065 (no later layer sets a flag): the cast may start
+                    // while the caster still decelerates. No NoDeceleration (plan 2026-12-07-ability-no-deceleration D-4).
+                    casts_while_moving: true,
                 ),
             ],
             capabilities: (
@@ -4592,9 +4594,8 @@
             abilities: [
                 (
                     // Yoink, swarm AbilData:1222-1239 (CAbilEffectTarget); voidmulti AbilData:1753-1756.
-                    // No cooldown in the chain. The cast may start while moving (Flags
-                    // AllowMovement, swarm :1227, plan D-7.5); once cast the caster cannot cancel
-                    // the pull (UninterruptibleArray Cast, Channel, Finish, :1236-1238).
+                    // No cooldown in the chain. Once cast the caster cannot cancel the pull
+                    // (UninterruptibleArray Cast, Channel, Finish, :1236-1238).
                     name: "Abduct",
                     target_kind: TargetEntity,
                     energy_cost: 75.0,                  // Cost Vital Energy 75, swarm :1230
@@ -4618,19 +4619,29 @@
                     // SpawnRange 2 (:1459), units ignored (PlacementIgnoreBlockers, :1453).
                     origin: Some((forward_offset: 0.1, search_range: 2.0)),
                     effect: Effect("abduct"),           // Effect YoinkStartSwitch, swarm :1225 -> YoinkLaunchMissile
+                    // Flags NoDeceleration, swarm :1228, and AllowMovement, :1227 (swarmmulti :396-398 and
+                    // voidmulti :1753-1756 set no flag): the caster halts at its reach without decelerating
+                    // (plan 2026-12-07-ability-no-deceleration D-4).
+                    stops_without_deceleration: true,
+                    casts_while_moving: true,
                 ),
                 (
                     // BlindingCloud, swarm AbilData:1197-1209 (CAbilEffectTarget); swarmmulti
                     // AbilData:78-80 (Range only); no entry in void, voidmulti or balancemulti
                     // AbilData. No cooldown and no CastIntroTime or
                     // CastOutroTime in the chain or the CAbilEffect default (core AbilData:34-88):
-                    // no backswing. The cast may start while moving (Flags AllowMovement, :1199).
+                    // no backswing.
                     name: "Blinding Cloud",
                     target_kind: TargetPosition,
                     energy_cost: 100.0,                 // Cost Vital Energy 100, swarm :1202
                     cooldown_ticks: 0,
                     cast_range: 11.0,                   // Range 11 from the caster's edge, swarmmulti AbilData:79 (over swarm :1204's 10); core AbilData:48
                     effect: Effect("blinding_cloud"),   // Effect BlindingCloudCP, swarm :1207
+                    // Flags NoDeceleration, swarm :1200, and AllowMovement, :1199 (swarmmulti :78-80 sets
+                    // only Range): the caster halts at its reach without decelerating (plan
+                    // 2026-12-07-ability-no-deceleration D-4).
+                    stops_without_deceleration: true,
+                    casts_while_moving: true,
                 ),
             ],
             capabilities: (
