@@ -23,10 +23,10 @@
 
 use std::collections::BTreeMap;
 
-use sim_core::upgrades::{UpgradeCatalog, OVERCLOCK_ABILITY_SLUG};
+use sim_core::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABILITY_SLUG};
 use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::enums::ShapeKind;
-use sim_types::{SimScalar, StanceOrders, UnitTypeId, UpgradeEffect};
+use sim_types::{AutocastKey, AutocastSource, SimScalar, StanceOrders, UnitTypeId, UpgradeEffect};
 
 use crate::battle_pipeline::commands::{
     cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget,
@@ -101,6 +101,21 @@ pub struct ArchetypeCommands {
     /// Its hangar's card facts, if it has a hangar (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-9).
     pub hangar: Option<HangarCommands>,
+    /// Its autocast switches, in the order of its switch bits (plan
+    /// `2026-12-07-autocast-toggle` D-8). Empty for one without an autocast.
+    pub autocasts: Vec<AutocastCommand>,
+}
+
+/// One autocast of an archetype, as the card needs it (plan `2026-12-07-autocast-toggle` D-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutocastCommand {
+    /// The autocast's key, which the switch command carries.
+    pub key: AutocastKey,
+    /// Its bit in the unit's switch word (`AutocastView::on`).
+    pub index: u8,
+    /// Catalog ID of the upgrade its ability needs first, if one must be researched: the attack
+    /// dash's unlock, or the morph's first required upgrade.
+    pub unlock: Option<u32>,
 }
 
 /// What the card needs of a hangar (plan `2026-12-01-death-spawns-and-hangar-commands` D-9):
@@ -192,6 +207,8 @@ pub struct CommandCatalog {
     modes: Vec<ModeLabels>,
     /// Every cast, indexed by [`CastId`]; labels from the first archetype that declares it.
     casts: Vec<CastLabels>,
+    /// Every autocast's card name, by key; from the first archetype that declares it.
+    autocasts: BTreeMap<AutocastKey, String>,
 }
 
 impl CommandCatalog {
@@ -227,7 +244,19 @@ impl CommandCatalog {
                 .collect(),
             modes,
             casts,
+            autocasts: intern_autocasts(units),
         }
+    }
+
+    /// The card name of the autocast `key`, or an empty string for one the catalog lacks.
+    #[must_use]
+    pub fn autocast_name(&self, key: AutocastKey) -> &str {
+        self.autocasts.get(&key).map_or("", String::as_str)
+    }
+
+    /// Every autocast's key, in key order.
+    pub fn autocast_keys(&self) -> impl Iterator<Item = AutocastKey> + '_ {
+        self.autocasts.keys().copied()
     }
 
     /// The name and key of `cast`, if the catalog declares it.
@@ -353,7 +382,53 @@ fn commands_of(
                 auto_build_toggle: spec.auto_build_toggle,
             })
         }),
+        autocasts: autocast_commands(archetype, units, upgrades),
     }
+}
+
+/// `archetype`'s autocasts with their keys, bits and unlocks (plan `2026-12-07-autocast-toggle`
+/// D-8). An entry whose source does not resolve (a catalog the loader would refuse) is left out.
+fn autocast_commands(
+    archetype: &UnitArchetype,
+    units: &UnitCatalog,
+    upgrades: &UpgradeCatalog,
+) -> Vec<AutocastCommand> {
+    archetype
+        .capabilities
+        .autocasts
+        .iter()
+        .zip(0_u8..)
+        .filter_map(|(spec, index)| {
+            let key = units.autocast_key(spec)?;
+            let unlock = match &spec.source {
+                AutocastSource::AttackDash => {
+                    unlock_of(archetype, ATTACK_DASH_ABILITY_SLUG, upgrades)
+                }
+                AutocastSource::Morph(_) => archetype
+                    .capabilities
+                    .morphs
+                    .iter()
+                    .find(|morph| spec.source.is_morph_into(&morph.into))
+                    .and_then(|morph| morph.requires_upgrades.first())
+                    .and_then(|slug| upgrades.get_by_slug(slug))
+                    .map(|upgrade| upgrade.upgrade_id),
+            };
+            Some(AutocastCommand { key, index, unlock })
+        })
+        .collect()
+}
+
+/// Every autocast's card name, by key, from the first archetype that declares it.
+fn intern_autocasts(units: &UnitCatalog) -> BTreeMap<AutocastKey, String> {
+    let mut names = BTreeMap::new();
+    for archetype in units.archetypes() {
+        for spec in &archetype.capabilities.autocasts {
+            if let Some(key) = units.autocast_key(spec) {
+                names.entry(key).or_insert_with(|| spec.name.clone());
+            }
+        }
+    }
+    names
 }
 
 /// The targets of `archetype`'s morphs that hatch as new units (a hatch range), in authored

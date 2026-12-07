@@ -12,7 +12,10 @@
 //! click on them lands in the world beneath. The one floating surface that takes clicks is the
 //! [`result`](super::result) window, which draws itself.
 //!
-//! A click is recorded in [`HudIntent`], and [`actions`](super::actions) carries it out.
+//! A click is recorded in [`HudIntent`], and [`actions`](super::actions) carries it out. A right
+//! click on a card entry records the entry's secondary action, its autocast switch (plan
+//! `2026-12-07-autocast-toggle` D-8); the panel owns the pointer, so the world's right-press
+//! reader never sees that click.
 //!
 //! # Invariants
 //! - No panel is resizable, so the world rectangle changes only with the window.
@@ -412,7 +415,9 @@ fn draw_queue(
     }
 }
 
-/// One button of the card, in `rect`. Returns what clicking it does.
+/// One button of the card, in `rect`. Returns what clicking it does: a left click its action, a
+/// right click its secondary action (an autocast switch, plan `2026-12-07-autocast-toggle` D-8).
+/// A disabled button reports neither.
 fn draw_slot(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -420,10 +425,14 @@ fn draw_slot(
     text: &SlotText,
     mode: CommandMode,
 ) -> (egui::Response, Option<CardAction>) {
-    let button = egui::Button::new(text.caption.as_str())
+    let mut button = egui::Button::new(text.caption.as_str())
         .truncate()
         .selected(slot.action == CardAction::Mode(mode))
         .min_size(rect.size());
+    if slot.autocast == Some(true) {
+        // An autocast that is on: the accent stroke, the card's selection colour.
+        button = button.stroke(ui.visuals().selection.stroke);
+    }
     let mut response = ui
         .add_enabled_ui(slot.enabled, |ui| ui.put(rect, button))
         .inner;
@@ -432,8 +441,21 @@ fn draw_slot(
             .on_hover_text(text.tooltip.as_str())
             .on_disabled_hover_text(text.tooltip.as_str());
     }
-    let action = response.clicked().then(|| slot.action.clone());
+    let action = slot_click(&response, slot);
     (response, action)
+}
+
+/// What `response` asks of `slot` this frame: its action on a left click, its secondary action on
+/// a right click, nothing otherwise. Egui reports no click on a disabled button, so a locked
+/// slot asks nothing (plan `2026-12-07-autocast-toggle` D-8).
+fn slot_click(response: &egui::Response, slot: &CardSlot) -> Option<CardAction> {
+    if response.clicked() {
+        Some(slot.action.clone())
+    } else if response.secondary_clicked() {
+        slot.secondary.clone()
+    } else {
+        None
+    }
 }
 
 /// Draws the card as a grid: three rows of positions, then Stop and Hold.
@@ -586,4 +608,102 @@ fn draw_feed(ctx: &egui::Context, feed: &BattleFeed, geometry: &mut HudGeometry)
             }
         });
     geometry.feed = Some(area.response.rect);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input_bindings::COMMAND_CARD_KEYS;
+    use sim_types::AutocastKey;
+
+    const CENTRE: egui::Pos2 = egui::pos2(60.0, 40.0);
+
+    fn slot(enabled: bool) -> CardSlot {
+        CardSlot {
+            action: CardAction::Order(UnitOrder::HangarBuild),
+            enabled,
+            key: COMMAND_CARD_KEYS[0],
+            label: super::super::card::CardLabel::Build,
+            lock: None,
+            price: None,
+            secondary: Some(CardAction::Order(UnitOrder::SetAutocast {
+                ability: AutocastKey::AttackDash,
+                on: false,
+            })),
+            autocast: Some(true),
+        }
+    }
+
+    /// Runs one frame drawing `slot` with `events`; returns what the slot asked and whether
+    /// egui held the pointer (the world's reader then takes no press, `input_policy`).
+    fn frame(
+        context: &egui::Context,
+        slot: &CardSlot,
+        events: Vec<egui::Event>,
+    ) -> (Option<CardAction>, bool) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 300.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut asked = None;
+        let _ = context.run(input, |context| {
+            egui::CentralPanel::default().show(context, |ui| {
+                let rect = egui::Rect::from_center_size(CENTRE, egui::vec2(100.0, 40.0));
+                let text = SlotText::default();
+                asked = draw_slot(ui, rect, slot, &text, CommandMode::Normal).1;
+            });
+        });
+        (asked, context.is_pointer_over_area())
+    }
+
+    fn press(button: egui::PointerButton, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: CENTRE,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Clicks `button` on `slot` over three frames; returns every frame's ask and whether egui
+    /// held the pointer on each.
+    fn click(slot: &CardSlot, button: egui::PointerButton) -> Vec<(Option<CardAction>, bool)> {
+        let context = egui::Context::default();
+        vec![
+            frame(&context, slot, vec![egui::Event::PointerMoved(CENTRE)]),
+            frame(&context, slot, vec![press(button, true)]),
+            frame(&context, slot, vec![press(button, false)]),
+            frame(&context, slot, Vec::new()),
+        ]
+    }
+
+    /// C-5 (plan `2026-12-07-autocast-toggle`): a right click on an entry asks its secondary
+    /// action once, a left click its action once, a disabled entry asks nothing, and egui holds
+    /// the pointer throughout, so the world's right-press reader issues no smart command.
+    #[test]
+    fn c5_a_right_click_asks_the_secondary_action_once_and_stays_in_the_panel() {
+        let enabled = slot(true);
+        let right = click(&enabled, egui::PointerButton::Secondary);
+        let asked: Vec<Option<&CardAction>> = right
+            .iter()
+            .filter_map(|(a, _)| a.as_ref())
+            .map(Some)
+            .collect();
+        assert_eq!(asked, [enabled.secondary.as_ref()]);
+        assert!(
+            right.iter().all(|(_, held)| *held),
+            "the panel holds the pointer"
+        );
+        let left = click(&enabled, egui::PointerButton::Primary);
+        let asked: Vec<&CardAction> = left.iter().filter_map(|(a, _)| a.as_ref()).collect();
+        assert_eq!(asked, [&enabled.action]);
+        let locked = slot(false);
+        for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
+            assert!(click(&locked, button).iter().all(|(a, _)| a.is_none()));
+        }
+    }
 }
