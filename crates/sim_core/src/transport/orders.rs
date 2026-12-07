@@ -1,13 +1,15 @@
 //! Player load and unload orders over the sole-carrier transaction.
 //!
 //! The lifecycle in the parent module knows nothing of range or capacity. These orders add
-//! both, driven by the `transport_capacity` capability.
+//! both, driven by the carrier's [`TransportSpec`] (5.0.14 `CAbilTransport`; plan
+//! `2026-12-07-transport-unload-cadence` D-1, D-2).
 //!
 //! # Rules
-//! - `Load` goes to the passengers, who walk to the carrier and board within
-//!   [`BOARDING_REACH`] of its edge. A carrier holding still is not required, only reached.
+//! - `Load` goes to the passengers, who walk to the carrier and board within the carrier's
+//!   `load_range` of its edge (`Range`). A carrier holding still is not required, only reached.
 //! - Only ground units board. A passenger fills one slot per supply it costs, at least one.
-//!   Capacity is checked at admission and again at the door.
+//!   Free slots (`cargo_space`), the passenger count (`max_cargo_count`) and the passenger's
+//!   size (`max_cargo_size`) are checked at admission and again at the door.
 //! - `UnloadAll` goes to the carrier, which stops and sets everyone down on free ground
 //!   around itself, passengers in ID order. To drop elsewhere, queue it after a `Move`.
 //! - A carrier that finds no ground for a passenger keeps trying for
@@ -25,10 +27,12 @@ use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventK
 use crate::movement::{checked_distance, MovementLayer};
 use crate::scenario::ring_perimeter;
 use crate::{Entity, SimWorld};
-use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, Supply, UnitOrder};
+use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, Supply, TransportSpec, UnitOrder};
 
-/// How far from a carrier's edge a passenger can board, in world units.
-const BOARDING_REACH: SimScalar = SimScalar::from_raw(1 << 32);
+/// How far, in world units, a pursued unit may move from a pursuer's task goal before the goal
+/// is re-aimed at it: a mover's goal-staleness tolerance (B-67 (ii)), not a load range (plan
+/// `2026-12-07-transport-unload-cadence` D-2).
+const PURSUIT_REAIM_GAP: SimScalar = SimScalar::ONE;
 
 /// Ticks a carrier keeps looking for ground to set passengers on.
 const UNLOAD_PATIENCE_TICKS: u16 = 50;
@@ -37,11 +41,71 @@ const UNLOAD_PATIENCE_TICKS: u16 = 50;
 const UNLOAD_SEARCH_RINGS: i32 = 4;
 
 impl SimWorld {
-    /// Passenger slots of `carrier`, or `None` if it is no carrier.
-    fn carrier_capacity(&self, carrier: EntityId) -> Option<u32> {
+    /// The transport ability of `carrier`, or `None` if it is no carrier.
+    pub(crate) fn transport_spec(&self, carrier: EntityId) -> Option<TransportSpec> {
         let entity = self.entities.get(&carrier)?;
-        let arch = self.catalog.get(entity.unit_type_id).ok()?;
-        (arch.capabilities.transport_capacity > 0).then_some(arch.capabilities.transport_capacity)
+        self.catalog
+            .get(entity.unit_type_id)
+            .ok()?
+            .capabilities
+            .transport
+    }
+
+    /// Passengers registered aboard `carrier`, dead ones awaiting reap included.
+    fn carrier_passenger_count(&self, carrier: EntityId) -> u32 {
+        let count = self
+            .entities
+            .values()
+            .filter(|entity| entity.transport_carrier() == Some(carrier))
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// Why `carrier` cannot take `count` more passengers filling `slots` slots, if it cannot:
+    /// [`GameCommandError::CarrierFull`] with the free and needed slots, or, when the slots fit
+    /// but the passenger count (`max_cargo_count`) does not, with the free and needed places.
+    fn room_refusal(
+        &self,
+        carrier: EntityId,
+        spec: &TransportSpec,
+        count: u32,
+        slots: u32,
+    ) -> Option<GameCommandError> {
+        let free = spec
+            .cargo_space
+            .saturating_sub(self.carrier_slots_used(carrier));
+        if slots > free {
+            return Some(GameCommandError::CarrierFull {
+                carrier,
+                free,
+                needed: slots,
+            });
+        }
+        let places = spec
+            .max_cargo_count
+            .saturating_sub(self.carrier_passenger_count(carrier));
+        (count > places).then_some(GameCommandError::CarrierFull {
+            carrier,
+            free: places,
+            needed: count,
+        })
+    }
+
+    /// [`GameCommandError::PassengerTooLarge`] if `passenger` fills more slots than `carrier`'s
+    /// largest passenger (`max_cargo_size`).
+    fn size_refusal(
+        &self,
+        carrier: EntityId,
+        spec: &TransportSpec,
+        passenger: EntityId,
+    ) -> Option<GameCommandError> {
+        let size = self.passenger_slots(passenger);
+        (size > spec.max_cargo_size).then_some(GameCommandError::PassengerTooLarge {
+            carrier,
+            passenger,
+            size,
+            max: spec.max_cargo_size,
+        })
     }
 
     /// Slots `passenger` fills: its supply cost rounded up to whole units, and at least one
@@ -97,8 +161,8 @@ impl SimWorld {
         if !target.is_completed {
             return Err(TransportAdmissionError::IncompleteEntity(carrier).into());
         }
-        let capacity = self
-            .carrier_capacity(carrier)
+        let spec = self
+            .transport_spec(carrier)
             .ok_or(GameCommandError::NotACarrier(carrier))?;
         let mut passengers: Vec<EntityId> = recipients
             .iter()
@@ -107,17 +171,23 @@ impl SimWorld {
             .collect();
         passengers.sort_unstable();
         passengers.dedup();
+        // A passenger too large for the carrier is left out like one that cannot board; the
+        // command is refused for its size only when nobody else is left.
+        let mut too_large = None;
+        passengers.retain(|&id| match self.size_refusal(carrier, &spec, id) {
+            Some(refusal) => {
+                too_large.get_or_insert(refusal);
+                false
+            }
+            None => true,
+        });
         if passengers.is_empty() {
-            return Err(GameCommandError::NotACarrier(carrier));
+            return Err(too_large.unwrap_or(GameCommandError::NotACarrier(carrier)));
         }
         let needed: u32 = passengers.iter().map(|&id| self.passenger_slots(id)).sum();
-        let free = capacity.saturating_sub(self.carrier_slots_used(carrier));
-        if needed > free {
-            return Err(GameCommandError::CarrierFull {
-                carrier,
-                free,
-                needed,
-            });
+        let heads = u32::try_from(passengers.len()).unwrap_or(u32::MAX);
+        if let Some(refusal) = self.room_refusal(carrier, &spec, heads, needed) {
+            return Err(refusal);
         }
         let count = passengers.len();
         for id in passengers {
@@ -153,7 +223,7 @@ impl SimWorld {
         let mut carriers: Vec<EntityId> = recipients
             .iter()
             .copied()
-            .filter(|&id| self.carrier_capacity(id).is_some())
+            .filter(|&id| self.transport_spec(id).is_some())
             .collect();
         carriers.sort_unstable();
         carriers.dedup();
@@ -221,7 +291,8 @@ impl SimWorld {
     }
 
     /// Why the selected `carrier` cannot set off for `passenger` now, if it cannot: it is
-    /// unfinished, cannot move, or lacks room for the passenger's slots.
+    /// unfinished, cannot move, the passenger is too large for it, or it lacks room for the
+    /// passenger's slots or one more passenger.
     fn pickup_refusal(&self, carrier: EntityId, passenger: EntityId) -> Option<GameCommandError> {
         let entity = self.entities.get(&carrier)?;
         if !entity.is_completed {
@@ -235,14 +306,9 @@ impl SimWorld {
         if !mobile {
             return Some(GameCommandError::NotACarrier(carrier));
         }
-        let capacity = self.carrier_capacity(carrier)?;
-        let free = capacity.saturating_sub(self.carrier_slots_used(carrier));
-        let needed = self.passenger_slots(passenger);
-        (needed > free).then_some(GameCommandError::CarrierFull {
-            carrier,
-            free,
-            needed,
-        })
+        let spec = self.transport_spec(carrier)?;
+        self.size_refusal(carrier, &spec, passenger)
+            .or_else(|| self.room_refusal(carrier, &spec, 1, self.passenger_slots(passenger)))
     }
 
     /// Admits `UnloadAll` for every selected carrier holding passengers.
@@ -275,18 +341,17 @@ impl SimWorld {
             .entities
             .get(&carrier)
             .filter(|target| target.is_alive() && target.owner == actor.owner);
-        let (Some(target), Some(capacity)) = (target, self.carrier_capacity(carrier)) else {
+        let (Some(target), Some(spec)) = (target, self.transport_spec(carrier)) else {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         };
-        if !self.within_boarding_reach(actor, target) {
+        if !self.within_boarding_reach(actor, target, spec.load_range) {
             let to = target.position;
             self.pursue_unit(id, to);
             return;
         }
         self.halt_task(id);
-        let needed = self.passenger_slots(id);
-        if self.carrier_slots_used(carrier) + needed > capacity {
+        if self.door_refusal(carrier, &spec, id) {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
@@ -307,7 +372,7 @@ impl SimWorld {
         let Some(actor) = self.entities.get(&id) else {
             return;
         };
-        let Some(capacity) = self.carrier_capacity(id) else {
+        let Some(spec) = self.transport_spec(id) else {
             self.end_task(id, Some(TaskEventKind::NotCapable));
             return;
         };
@@ -318,14 +383,14 @@ impl SimWorld {
             self.end_task(id, None);
             return;
         };
-        if self.carrier_slots_used(id) + self.passenger_slots(passenger) > capacity {
+        if self.door_refusal(id, &spec, passenger) {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
         if target.is_housed() {
             return;
         }
-        if !self.within_boarding_reach(actor, target) {
+        if !self.within_boarding_reach(actor, target, spec.load_range) {
             let to = target.position;
             self.pursue_unit(id, to);
             return;
@@ -336,8 +401,18 @@ impl SimWorld {
         }
     }
 
-    /// Whether `a` and `b` are within [`BOARDING_REACH`] of each other's edge.
-    fn within_boarding_reach(&self, a: &Entity, b: &Entity) -> bool {
+    /// Whether `passenger` no longer fits `carrier` at the door: too large, or no room for its
+    /// slots or for one more passenger.
+    fn door_refusal(&self, carrier: EntityId, spec: &TransportSpec, passenger: EntityId) -> bool {
+        self.size_refusal(carrier, spec, passenger).is_some()
+            || self
+                .room_refusal(carrier, spec, 1, self.passenger_slots(passenger))
+                .is_some()
+    }
+
+    /// Whether the edges of `a` and `b` are at most `load_range` (world units, the carrier's
+    /// `TransportSpec::load_range`) apart.
+    fn within_boarding_reach(&self, a: &Entity, b: &Entity, load_range: SimScalar) -> bool {
         let radii = self
             .catalog
             .get(a.unit_type_id)
@@ -346,7 +421,7 @@ impl SimWorld {
             .map_or(SimScalar::ZERO, |(a, b)| {
                 a.collision_radius + b.collision_radius
             });
-        checked_distance(a.position, b.position).is_some_and(|gap| gap <= radii + BOARDING_REACH)
+        checked_distance(a.position, b.position).is_some_and(|gap| gap <= radii + load_range)
     }
 
     /// Loads `passenger` into `carrier` once they meet, for the task of `actor` (one of the
@@ -374,13 +449,13 @@ impl SimWorld {
 
     /// Keeps a pursuing unit's task goal on a unit that may have moved, now at `target_at`: a
     /// walking passenger's on its carrier, a carrier's on the passenger it picks up. The goal
-    /// is re-aimed only once the target is more than [`BOARDING_REACH`] from it.
+    /// is re-aimed only once the target is more than [`PURSUIT_REAIM_GAP`] from it.
     fn pursue_unit(&mut self, id: EntityId, target_at: SimVec2) {
         let Some(actor) = self.entities.get(&id) else {
             return;
         };
         let stale = actor.task.goal.is_none_or(|goal| {
-            checked_distance(goal, target_at).is_none_or(|gap| gap > BOARDING_REACH)
+            checked_distance(goal, target_at).is_none_or(|gap| gap > PURSUIT_REAIM_GAP)
         });
         if !stale {
             return;

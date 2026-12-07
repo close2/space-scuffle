@@ -146,6 +146,19 @@ pub enum GameCommandError {
         /// Slots the selection needs.
         needed: u32,
     },
+    /// A passenger is larger than the carrier takes (5.0.14 `MaxCargoSize`; plan
+    /// `2026-12-07-transport-unload-cadence` D-2).
+    #[error("{passenger:?} fills {size} slots; {carrier:?} takes passengers of at most {max}")]
+    PassengerTooLarge {
+        /// Requested carrier.
+        carrier: EntityId,
+        /// The passenger refused.
+        passenger: EntityId,
+        /// Slots the passenger fills.
+        size: u32,
+        /// The carrier's largest passenger, in slots.
+        max: u32,
+    },
     /// The carrier holds nobody to unload.
     #[error("no selected carrier holds passengers")]
     NothingToUnload,

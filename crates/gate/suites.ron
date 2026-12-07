@@ -446,6 +446,26 @@ SuiteCatalog(
             ],
         ),
         (
+            // Transport (plan 2026-12-07-transport-unload-cadence WP1, D-1 to D-6): the spec, its
+            // catalog checks and the load and unload orders. The client's card, right click and
+            // feed read the spec.
+            name: "transport",
+            paths: [
+                "crates/sim_types/src/transport.rs",
+                "crates/sim_core/src/transport/**",
+                "crates/sim_core/src/catalog/transport_validation.rs",
+            ],
+            targets: [
+                "sim_core/load_orders_tests",
+                "sim_core/transport_pickup_tests",
+                "sim_core/transport_ownership_tests",
+                "sim_core/runtime_catalog_tests",
+                "sim_core/catalog_reference_values_tests",
+                "client/lib",
+                "client/battle_card_path_tests",
+            ],
+        ),
+        (
             // Power (plan 2026-12-02-morphs-larva-warpin-power WP5, D-12): the specs, the catalog
             // resolution and checks, and the derived power phase. `power_tests` proves the shipped
             // rows' behaviour; the client's feed has a sentence for every unpowered refusal.

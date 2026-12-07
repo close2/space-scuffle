@@ -921,12 +921,12 @@ fn capable(
                 && entity.id != *carrier
                 && MovementLayer::from_mover(archetype.mover_type) == MovementLayer::Ground
         }
-        UnitOrder::UnloadAll => archetype.capabilities.transport_capacity > 0,
+        UnitOrder::UnloadAll => archetype.capabilities.transport.is_some(),
         // A transport's pickup of a unit (5.0.14 `CAbilTransport` `AllowSmartCmd 1`; plan
         // `2026-12-03-movement-work-on-solver` WP-T1): a mobile carrier other than the unit;
         // whether the unit boards and fits is the simulation's typed answer.
         UnitOrder::LoadUnit { passenger } => {
-            mobile && entity.id != *passenger && archetype.capabilities.transport_capacity > 0
+            mobile && entity.id != *passenger && archetype.capabilities.transport.is_some()
         }
         // The hangar commands go to every selected hangar unit (plan
         // `2026-12-01-death-spawns-and-hangar-commands` D-6); whether its hangar has room, a

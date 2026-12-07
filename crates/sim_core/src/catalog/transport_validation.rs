@@ -1,0 +1,222 @@
+//! Transport spec validation (plan `2026-12-07-transport-unload-cadence` D-1).
+//!
+//! # Responsibility
+//! A carrier's archetype carries a [`sim_types::TransportSpec`]
+//! ([`sim_types::ArchetypeCapabilities::transport`], 5.0.14 `CAbilTransport`). This module
+//! refuses, with a typed [`CatalogError::InvalidTransport`] naming the row, every spec the
+//! simulation cannot run:
+//! - no slot, a passenger count of zero, or a size limit of zero or above the slots;
+//! - a negative load range or a unload reach that is not positive;
+//! - an unload period of zero ticks (no 5.0.14 transport unloads with period 0, and a zero would
+//!   make the cadence vanish);
+//! - a spec on an archetype that is neither mobile nor a structure (5.0.14 has transports of
+//!   both kinds; an immobile unit has no way to unload anywhere but where it stands and no
+//!   analogue in the game).
+//!
+//! # How it fits
+//! [`UnitCatalog::validate_production_references`] runs [`UnitCatalog::validate_transports`]
+//! over the complete catalog, beside the other capability checks. The rule that a hangar member
+//! carries no passengers stays in `hangar_validation.rs`. The simulation's transport orders
+//! (`crate::transport`) read only validated specs.
+//!
+//! # Invariants
+//! On a loaded catalog every transport spec satisfies the module's rules, so readers may rely on
+//! `unload_period_ticks ≥ 1`, `max_unload_range > 0` and `1 ≤ max_cargo_size ≤ cargo_space`.
+
+use super::spells::CatalogError;
+use super::{UnitArchetype, UnitCatalog};
+use crate::error::SimResult;
+use sim_types::{ShapeKind, SimScalar, TransportSpec};
+use thiserror::Error;
+
+/// The rule an archetype's transport spec breaks (plan `2026-12-07-transport-unload-cadence`
+/// D-1), carried by [`CatalogError::InvalidTransport`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum TransportRefusal {
+    /// `cargo_space` is zero.
+    #[error("cargo_space must be at least 1")]
+    NoCargoSpace,
+    /// `max_cargo_count` is zero.
+    #[error("max_cargo_count must be at least 1")]
+    NoCargoCount,
+    /// `max_cargo_size` is zero or above `cargo_space`.
+    #[error("max_cargo_size must be at least 1 and at most cargo_space")]
+    CargoSizeOutOfRange,
+    /// `load_range` is negative.
+    #[error("load_range must not be negative")]
+    NegativeLoadRange,
+    /// `max_unload_range` is zero or negative.
+    #[error("max_unload_range must be positive")]
+    NonPositiveUnloadRange,
+    /// `unload_period_ticks` is zero.
+    #[error("unload_period_ticks must be at least 1")]
+    ZeroUnloadPeriod,
+    /// The archetype is an immobile unit, not a structure.
+    #[error("only a mobile unit or a structure may carry passengers")]
+    ImmobileUnit,
+}
+
+impl UnitCatalog {
+    /// Checks every archetype's transport spec (see the module docs).
+    ///
+    /// # Errors
+    /// [`CatalogError::InvalidTransport`] naming the first row, in catalog order, whose spec
+    /// breaks a rule.
+    pub(super) fn validate_transports(&self) -> SimResult<()> {
+        for archetype in self.archetypes() {
+            let Some(spec) = &archetype.capabilities.transport else {
+                continue;
+            };
+            if let Some(refusal) = transport_refusal(archetype, spec) {
+                return Err(CatalogError::InvalidTransport {
+                    definition: archetype.slug.clone(),
+                    refusal,
+                }
+                .into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Why `spec` cannot be `archetype`'s transport, if it cannot: the first rule broken, in the
+/// order the module docs list them.
+fn transport_refusal(archetype: &UnitArchetype, spec: &TransportSpec) -> Option<TransportRefusal> {
+    let structure = matches!(archetype.shape, ShapeKind::BuildingDome { .. });
+    let mobile = !structure && archetype.max_speed > SimScalar::ZERO;
+    let rules = [
+        (spec.cargo_space >= 1, TransportRefusal::NoCargoSpace),
+        (spec.max_cargo_count >= 1, TransportRefusal::NoCargoCount),
+        (
+            (1..=spec.cargo_space).contains(&spec.max_cargo_size),
+            TransportRefusal::CargoSizeOutOfRange,
+        ),
+        (
+            spec.load_range >= SimScalar::ZERO,
+            TransportRefusal::NegativeLoadRange,
+        ),
+        (
+            spec.max_unload_range > SimScalar::ZERO,
+            TransportRefusal::NonPositiveUnloadRange,
+        ),
+        (
+            spec.unload_period_ticks >= 1,
+            TransportRefusal::ZeroUnloadPeriod,
+        ),
+        (structure || mobile, TransportRefusal::ImmobileUnit),
+    ];
+    rules
+        .into_iter()
+        .find(|(holds, _)| !holds)
+        .map(|(_, refusal)| refusal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::SimCoreError;
+    use sim_types::UnitTypeId;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The refusal of a validation, or the outcome as text.
+    fn refused(catalog: &UnitCatalog) -> String {
+        match catalog.validate_transports() {
+            Err(SimCoreError::SpellCatalog(CatalogError::InvalidTransport { refusal, .. })) => {
+                format!("{refusal:?}")
+            }
+            Err(other) => format!("other error: {other}"),
+            Ok(()) => "loaded".to_owned(),
+        }
+    }
+
+    /// A carrier of the shipped catalog, found by capability.
+    fn carrier(catalog: &UnitCatalog) -> Result<UnitTypeId, Box<dyn std::error::Error>> {
+        Ok(catalog
+            .archetypes()
+            .find(|a| a.capabilities.transport.is_some())
+            .ok_or("the shipped catalog has a carrier")?
+            .unit_type_id)
+    }
+
+    /// Plan P-13: each D-1 bound is refused with its typed refusal; the shipped specs load.
+    #[test]
+    fn each_bound_is_refused_with_its_typed_refusal() -> TestResult {
+        type Edit = fn(&mut TransportSpec);
+        let mut units = crate::test_support::shipped_catalogs().units;
+        assert_eq!(refused(&units), "loaded");
+        let id = carrier(&units)?;
+        let cases: [(Edit, &str); 7] = [
+            (|s| s.cargo_space = 0, "NoCargoSpace"),
+            (|s| s.max_cargo_count = 0, "NoCargoCount"),
+            (|s| s.max_cargo_size = 0, "CargoSizeOutOfRange"),
+            (
+                |s| s.max_cargo_size = s.cargo_space + 1,
+                "CargoSizeOutOfRange",
+            ),
+            (
+                |s| s.load_range = SimScalar::from_num(-1),
+                "NegativeLoadRange",
+            ),
+            (
+                |s| s.max_unload_range = SimScalar::ZERO,
+                "NonPositiveUnloadRange",
+            ),
+            (|s| s.unload_period_ticks = 0, "ZeroUnloadPeriod"),
+        ];
+        for (edit, expected) in cases {
+            let saved = units.get(id)?.clone();
+            let spec = units
+                .get_mut(id)?
+                .capabilities
+                .transport
+                .as_mut()
+                .ok_or("a spec")?;
+            edit(spec);
+            assert_eq!(refused(&units), expected);
+            *units.get_mut(id)? = saved;
+        }
+        // A zero load range is legal (5.0.14's Bunker has `Range 0`).
+        let spec = units
+            .get_mut(id)?
+            .capabilities
+            .transport
+            .as_mut()
+            .ok_or("a spec")?;
+        spec.load_range = SimScalar::ZERO;
+        assert_eq!(refused(&units), "loaded");
+        Ok(())
+    }
+
+    /// Plan P-13: a spec on an immobile unit is refused; on a structure it loads.
+    #[test]
+    fn only_a_mobile_unit_or_a_structure_carries() -> TestResult {
+        let mut units = crate::test_support::shipped_catalogs().units;
+        let spec = units
+            .get(carrier(&units)?)?
+            .capabilities
+            .transport
+            .ok_or("a spec")?;
+        let structure = units
+            .archetypes()
+            .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }))
+            .ok_or("a structure")?
+            .unit_type_id;
+        units.get_mut(structure)?.capabilities.transport = Some(spec);
+        assert_eq!(refused(&units), "loaded");
+        units.get_mut(structure)?.capabilities.transport = None;
+        let walker = units
+            .archetypes()
+            .find(|a| {
+                !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                    && a.capabilities.transport.is_none()
+            })
+            .ok_or("a unit")?
+            .unit_type_id;
+        let arch = units.get_mut(walker)?;
+        arch.capabilities.transport = Some(spec);
+        arch.max_speed = SimScalar::ZERO;
+        assert_eq!(refused(&units), "ImmobileUnit");
+        Ok(())
+    }
+}

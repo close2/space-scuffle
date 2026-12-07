@@ -826,7 +826,14 @@ fn boards_at_once(radius: f64, distance: impl Fn(SimScalar) -> SimScalar) -> boo
         .get_mut(kind)
         .expect("loaded")
         .capabilities
-        .transport_capacity = 4;
+        .transport = Some(sim_types::TransportSpec {
+        cargo_space: 4,
+        max_cargo_count: 4,
+        max_cargo_size: 4,
+        load_range: SimScalar::ONE,
+        max_unload_range: SimScalar::from_num(3),
+        unload_period_ticks: 18,
+    });
     let carrier = world
         .spawn_structure(kind, PlayerId(0), CELL, CELL)
         .expect("open ground");
