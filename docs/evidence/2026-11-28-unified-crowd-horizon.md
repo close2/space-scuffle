@@ -2626,10 +2626,19 @@ played. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ
   `is_melee_reach` is `range <= MELEE_REACH_LIMIT` (1.0 world unit), its rustdoc citing plan §32.2. Test 4 of §32.7:
   `harness_tests.rs` `a_scratch_weapon_of_touch_reach_parses_as_melee` (ranges 0.1, 0.25, 0.5, 0.75, 1 parse through
   `UnitCatalog::from_ron_str` to `melee == true`; 2 and 4 to `false`; red on the base, which writes no flag). Every
-  test of `sim_fixtures` (156) and every `sim_core` test target that plays a harness scene (`contact_solver_tests`,
-  `horizon_battle_checks_tests`, `horizon_guard_tests`, `horizon_pocket_tests`, `horizon_wp21_tests`,
-  `horizon_wp23_tests`, `solver_pipeline_tests`, `stutter_step_tests`) pass on the patched instrument with no expected
-  value restated: no family test or known answer pins a scene that `nudge_radial` moves.
+  test of `sim_fixtures` (156) passes on the patched instrument, none restated: no family test or known answer pins a
+  scene that `nudge_radial` moves; so do `contact_solver_tests`, `horizon_battle_checks_tests`, `horizon_guard_tests`,
+  `solver_pipeline_tests` and `stutter_step_tests`. Three `sim_core` targets pin world checksums of scenes with
+  scratch weapons of reach ≤ 1; their values are restated, each traced the same way (the tree with `nudge_radial` off
+  reproduces every previous value): `horizon_pocket_tests` `SOLVER_CHECKSUM` (the hand-built `deep-queue` 655 scene,
+  reach 0.75) 1,172,208,847,974,885,067 → 3,084,593,411,771,897,210; `horizon_wp21_tests`
+  `SOLVER_ENEMY_PRESS_CHECKSUM` (seed 311) 6,159,500,853,109,177,174 → 3,476,025,828,953,770,395,
+  `SOLVER_DEEP_QUEUE_CHECKSUM` (7,002,909) 17,271,708,045,863,126,838 → 14,658,662,445,775,857,195,
+  `HORIZON_DEEP_QUEUE_CHECKSUM` 8,211,084,112,938,682,419 → 12,604,020,742,230,557,405, `HORIZON_ENEMY_PRESS_CHECKSUM`
+  8,032,508,329,433,219,797 → 203,749,233,972,228,158; `horizon_wp23_tests` `SOLVER_ENEMY_PRESS_CHECKSUM` as in
+  `horizon_wp21_tests`. Those tests' claims (`Solver` unaffected by a `Horizon` rule; `D-H7j`'s speed-up
+  bit-identical) rest on the nudge-off reproduction of the values recorded before the rules. Scene 7,002,909
+  (`deep-queue`) belongs to XD and is played only because the existing test pins it; no XD measurement was made.
 - **Scratch** `~/scratch/hz-wp78/` (never committed): `bin/wp78_harness-<arm>`, `o/<arm>/harness/`, `tr/` (traces),
   `rows-B-HB.md` (`rows.py` of §10.44, B against HB), `scripts/mkdbg78.py` (probe parts: `n` turns `nudge_radial` off;
   `d` prints `NUDGE` in `nudge_radial`, and in the harness meter `OV` (a moving friend pair over 0.3 overlap), `STUCK`

@@ -231,7 +231,11 @@ const SOLVER_CORNER_CHECKSUM: u64 = 2_027_409_094_627_223_676;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 6_159_500_853_109_177_174;
+/// Restated for plan `2026-11-28-unified-crowd-horizon` Amendment 28 `WP78` (§32.6): the
+/// scene's scratch weapons of reach at most 1 now carry the melee flag, so the Q0095 nudge
+/// (`nudge_radial`) acts on its engaged attackers. Traced: the same tree with `nudge_radial`
+/// turned off reproduces the previous value `6_159_500_853_109_177_174` (evidence §10.44).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 3_476_025_828_953_770_395;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -246,7 +250,11 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 6_159_500_853_109_177_174;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 17_271_708_045_863_126_838;
+/// Restated for plan `2026-11-28-unified-crowd-horizon` Amendment 28 `WP78` (§32.6): the
+/// scene's scratch weapons of reach at most 1 now carry the melee flag, so the Q0095 nudge
+/// (`nudge_radial`) acts on its engaged attackers. Traced: the same tree with `nudge_radial`
+/// turned off reproduces the previous value `17_271_708_045_863_126_838` (evidence §10.44).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 14_658_662_445_775_857_195;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -293,7 +301,11 @@ fn the_extension_speed_up_is_bit_identical() {
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 8_211_084_112_938_682_419;
+/// Restated for plan `2026-11-28-unified-crowd-horizon` Amendment 28 `WP78` (§32.6): the
+/// scene's scratch weapons of reach at most 1 now carry the melee flag, so the Q0095 nudge
+/// (`nudge_radial`) acts on its engaged attackers. Traced: the same tree with `nudge_radial`
+/// turned off reproduces the previous value `8_211_084_112_938_682_419` (evidence §10.44).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 12_604_020_742_230_557_405;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -351,4 +363,8 @@ const HORIZON_CORNER_CHECKSUM: u64 = 3_726_069_248_041_311_506;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 8_032_508_329_433_219_797;
+/// Restated for plan `2026-11-28-unified-crowd-horizon` Amendment 28 `WP78` (§32.6): the
+/// scene's scratch weapons of reach at most 1 now carry the melee flag, so the Q0095 nudge
+/// (`nudge_radial`) acts on its engaged attackers. Traced: the same tree with `nudge_radial`
+/// turned off reproduces the previous value `8_032_508_329_433_219_797` (evidence §10.44).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 203_749_233_972_228_158;

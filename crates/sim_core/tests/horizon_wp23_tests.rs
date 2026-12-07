@@ -168,4 +168,8 @@ const SOLVER_CROSS_CHECKSUM: u64 = 13_968_328_684_422_366_096;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 6_159_500_853_109_177_174;
+/// Restated for plan `2026-11-28-unified-crowd-horizon` Amendment 28 `WP78` (§32.6): the
+/// scene's scratch weapons of reach at most 1 now carry the melee flag, so the Q0095 nudge
+/// (`nudge_radial`) acts on its engaged attackers. Traced: the same tree with `nudge_radial`
+/// turned off reproduces the previous value `6_159_500_853_109_177_174` (evidence §10.44).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 3_476_025_828_953_770_395;
