@@ -9234,7 +9234,9 @@ for `WP80` kept. New bugs take numbers from **B-310** (or the next free at merge
 
 **`WP78` as built** (branch `hz-wp78`, on `main` `5080ce28`): `weapon_ron` writes `melee` from `is_melee_reach`
 (range ≤ `MELEE_REACH_LIMIT`, 1.0; rustdoc citing §32.2); test 4 of §32.7 is `harness_tests.rs`
-`a_scratch_weapon_of_touch_reach_parses_as_melee`; no family test or known answer needed restating. HB equals §32.6's
+`a_scratch_weapon_of_touch_reach_parses_as_melee`; no family test or known answer needed restating; five
+world-checksum pins of `horizon_pocket_tests`, `horizon_wp21_tests` and `horizon_wp23_tests` were restated, each
+reproduced by the tree with `nudge_radial` off. HB equals §32.6's
 planning HB in every row, and HB with `nudge_radial` off equals B scene for scene in the five moved families, so every
 move traces to the Q0095 nudge (S-H94 not fired). Filed as **B-310**; `surround-moving`'s give-ups are the circling
 target's own walk, not a defect (evidence §10.44, `WP78`).
