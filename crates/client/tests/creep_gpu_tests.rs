@@ -46,6 +46,9 @@
 //! # Invariants verified
 //! - Every shot is taken with the clock stopped, after the camera's look height held still, the
 //!   fog of war's fade and the creep's blend settled, and the view holding the shot's state.
+//! - No shot is taken before the scene could be drawn whole for some frames: no render
+//!   pipeline compiling and no map sprite loading (`support/shot_ready.rs`, B-262); such a frame
+//!   leaves their draws out.
 
 #![allow(
     clippy::expect_used,
@@ -63,6 +66,8 @@
 )]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
+#[path = "support/shot_ready.rs"]
+mod shot_ready;
 
 use std::path::{Path, PathBuf};
 
@@ -114,7 +119,8 @@ const SCOUT_OFFSET: u32 = 12;
 /// Cells along +x of the town hall's cell that must be open ground, for the scout and the bare
 /// cell beyond the creep.
 const ROW_REACH: u32 = 22;
-/// Rendered frames between a change and its capture, counted once nothing fades or blends.
+/// Rendered frames between a change and its capture, counted once nothing fades or blends and
+/// the scene could be drawn whole for [`shot_ready::IDLE_FRAMES`] frames (B-262).
 const SETTLE_FRAMES: u32 = 4;
 /// Frames the camera's look height must hold still before a shot.
 const STILL_CAMERA_FRAMES: u32 = 3;
@@ -881,6 +887,7 @@ struct Inputs<'w, 's> {
     evidence: Res<'w, CreepUploadEvidence>,
     media: Res<'w, ClientMediaStatus>,
     registry: Res<'w, FlipbookRegistry>,
+    readiness: Res<'w, shot_ready::ShotReadiness>,
     cameras: Query<
         'w,
         's,
@@ -906,8 +913,10 @@ fn stage_shots(
     if !inputs.session.is_ready() {
         return;
     }
-    let settling =
-        inputs.field.as_deref().is_some_and(FogField::is_fading) || inputs.coverage.is_blending();
+    // A pipeline still compiling or a sprite still loading leaves draws out of the frame (B-262).
+    let settling = inputs.field.as_deref().is_some_and(FogField::is_fading)
+        || inputs.coverage.is_blending()
+        || !shot_ready::ready(&inputs.readiness);
     let tick = published_tick(&inputs.session);
     let Ok((camera, camera_transform, mut rts)) = inputs.cameras.get_single_mut() else {
         return;
@@ -1205,6 +1214,7 @@ fn creep_child() {
         scenario.as_ref(),
     )
     .expect("the assets must start the client");
+    shot_ready::install(&mut app);
     app.insert_resource(Staging {
         directory: Path::new(&directory).to_path_buf(),
         ..Staging::default()
