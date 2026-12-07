@@ -1372,6 +1372,8 @@ fn install_scratch_cast(
         target_filter: None,
         origin: None,
         usage: sim_types::AbilityUsage::default(),
+        stops_without_deceleration: false,
+        casts_while_moving: false,
     });
     Ok((kind, u8::try_from(archetype.abilities.len() - 1)?))
 }

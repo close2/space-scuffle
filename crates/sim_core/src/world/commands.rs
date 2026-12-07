@@ -484,12 +484,39 @@ impl SimWorld {
         if !queued {
             self.movement.fresh_command_ids.push(ent_id);
         }
-        if !queued
-            && self.execute_ability_prevalidated(ent_id, ability_index, target_pos, target_entity)
-        {
-            if let Some(ent) = self.entities.get_mut(&ent_id) {
-                ent.order_queue.pop_front();
+        if queued {
+            return;
+        }
+        // A caster that would glide for the cast leaves it to the movement phase of this tick
+        // (plan `2026-12-07-ability-no-deceleration` D-3, as built).
+        let ability = self
+            .entities
+            .get(&ent_id)
+            .and_then(|ent| self.cast_ability(ent, ability_index));
+        let at_once = match ability {
+            Some(ability) => self.casts_at_once(ent_id, ability),
+            None => Ok(true),
+        };
+        match at_once {
+            Ok(false) => {}
+            Ok(true) => {
+                if self.execute_ability_prevalidated(
+                    ent_id,
+                    ability_index,
+                    target_pos,
+                    target_entity,
+                ) {
+                    if let Some(ent) = self.entities.get_mut(&ent_id) {
+                        ent.order_queue.pop_front();
+                    }
+                }
             }
+            Err(source) => self
+                .tick_diagnostics
+                .push(SimulationDiagnostic::MovementInvariant {
+                    tick: Tick(self.current_tick),
+                    source,
+                }),
         }
     }
 

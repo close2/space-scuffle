@@ -177,15 +177,29 @@ impl SimWorld {
         (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
     ) -> Option<bool> {
         let (point, target_radius) = self.cast_target_body(ability, target_pos, target_entity)?;
-        let reach = ability
-            .cast_range
-            .saturating_add(self.radius_of(caster))
-            .saturating_add(target_radius);
+        let reach = self.cast_reach(caster, ability, target_radius);
         Some(crate::movement::math::within_distance(
             caster.position,
             point,
             i128::from(reach.raw()),
         ))
+    }
+
+    /// The greatest distance between `caster`'s centre and its target's centre at which the cast
+    /// is in range, world units: the ability's `cast_range` plus the caster's radius plus the
+    /// target body's `target_radius` (`RangeUseCasterRadius`, plan D-7.1). [`Self::cast_in_range`]
+    /// tests it, and a cast's approach brakes into it (plan
+    /// `2026-12-07-ability-no-deceleration` D-2), so both measure the same reach.
+    pub(super) fn cast_reach(
+        &self,
+        caster: &Entity,
+        ability: &AbilitySpec,
+        target_radius: SimScalar,
+    ) -> SimScalar {
+        ability
+            .cast_range
+            .saturating_add(self.radius_of(caster))
+            .saturating_add(target_radius)
     }
 
     /// The target's centre and radius in world units: a unit's if one is given; for a placed
@@ -219,18 +233,18 @@ impl SimWorld {
             .map_or(SimScalar::ZERO, |arch| arch.collision_radius)
     }
 
-    /// The point a caster whose front order is this cast walks to, or `None` when it should try
-    /// the cast now: the ability is not an effect tree, the target is gone (the cast is then
-    /// refused and the order dropped), or the caster stands in range (plan D-7.1). A unit target
-    /// is followed: the goal is its position this tick.
+    /// The point a caster whose front order is this cast walks to, with the reach it brakes into
+    /// ([`Self::cast_reach`], world units between centres), or `None` when it should try the cast
+    /// now: the ability is not an effect tree, the target is gone (the cast is then refused and
+    /// the order dropped), or the caster stands in range (plan D-7.1). A unit target is
+    /// followed: the goal is its position this tick.
     pub(crate) fn cast_approach_goal(
         &self,
         caster: &Entity,
-        ability_index: u8,
+        ability: &AbilitySpec,
         target_pos: Option<SimVec2>,
         target_entity: Option<EntityId>,
-    ) -> Option<SimVec2> {
-        let (_, _, ability) = self.cast_parts(caster.id, ability_index)?;
+    ) -> Option<(SimVec2, SimScalar)> {
         if !ability.effect.is_targeted_cast() {
             return None;
         }
@@ -239,7 +253,13 @@ impl SimWorld {
             return None;
         }
         self.cast_target_body(ability, target_pos, target_entity)
-            .map(|(point, _)| point)
+            .map(|(point, radius)| (point, self.cast_reach(caster, ability, radius)))
+    }
+
+    /// The ability at `ability_index` of `caster`'s archetype, if both exist.
+    pub(crate) fn cast_ability(&self, caster: &Entity, ability_index: u8) -> Option<&AbilitySpec> {
+        self.cast_parts(caster.id, ability_index)
+            .map(|(_, _, ability)| ability)
     }
 
     /// The origin of a cast's effect tree (plan D-6, D-8): without `origin` placement the
@@ -329,6 +349,79 @@ mod tests {
     use sim_types::{
         AbilityEffectSpec, AbilityTargetKind, PlayerId, ShapeKind, SimScalar, SimVec2,
     };
+
+    /// P-11 (plan `2026-12-07-ability-no-deceleration` §6): the reach a cast's approach brakes
+    /// into ([`SimWorld::cast_reach`]) is the reach the range check tests, for a point, a unit and
+    /// a placed structure: a caster whose centre is that far from the target body's centre is in
+    /// range, and one 2⁻¹⁶ further is not.
+    #[test]
+    fn the_braking_reach_is_the_reach_the_range_check_tests() {
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a flat map");
+        let mut world: SimWorld = crate::test_support::world(map, 0x0B_283);
+        let pick = |world: &SimWorld, accept: &dyn Fn(&sim_types::AbilitySpec) -> bool| {
+            world
+                .catalog
+                .archetypes()
+                .find_map(|arch| {
+                    let ability = arch.abilities.iter().find(|a| accept(a))?;
+                    Some((arch.unit_type_id, ability.clone()))
+                })
+                .expect("the shipped catalog has such an ability")
+        };
+        let point = pick(&world, &|a| {
+            a.target_kind == AbilityTargetKind::TargetPosition
+                && matches!(a.effect, AbilityEffectSpec::Effect(_))
+        });
+        let mut unit = pick(&world, &|a| {
+            a.target_kind == AbilityTargetKind::TargetEntity
+                && matches!(a.effect, AbilityEffectSpec::Effect(_))
+        });
+        unit.1.target_filter = None;
+        let placed = pick(&world, &|a| {
+            matches!(a.effect, AbilityEffectSpec::PlaceStructure(_))
+        });
+        let target_kind = world
+            .catalog
+            .archetypes()
+            .find(|arch| {
+                arch.max_speed > SimScalar::ZERO
+                    && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
+                    && arch.collision_radius > SimScalar::ZERO
+            })
+            .map(|arch| arch.unit_type_id)
+            .expect("a mobile unit");
+        let target = world
+            .spawn_unit(target_kind, PlayerId(1), SimVec2::from_i32(30, 24))
+            .expect("open ground");
+        let site = SimVec2::new(SimScalar::from_num(30.5), SimScalar::from_num(24.5));
+        let epsilon = SimScalar::from_raw(1 << 16);
+        let cases = [
+            (point, (Some(SimVec2::from_i32(30, 24)), None)),
+            (unit, (None, Some(target))),
+            (placed, (Some(site), None)),
+        ];
+        for (row, ((caster_kind, ability), targets)) in (8..).step_by(4).zip(cases) {
+            let caster = world
+                .spawn_unit(caster_kind, PlayerId(0), SimVec2::from_i32(8, row))
+                .expect("open ground");
+            let (centre, radius) = world
+                .cast_target_body(&ability, targets.0, targets.1)
+                .expect("the target body");
+            let reach = world.cast_reach(&world.entities[&caster], &ability, radius);
+            for (offset, expected) in [(SimScalar::ZERO, true), (epsilon, false)] {
+                let at = SimVec2::new(centre.x - reach - offset, centre.y);
+                world.entities.get_mut(&caster).expect("spawned").position = at;
+                assert_eq!(
+                    world.cast_in_range(&world.entities[&caster], &ability, targets),
+                    Some(expected),
+                    "{}: offset {offset:?}",
+                    ability.name
+                );
+            }
+            world.entities.get_mut(&caster).expect("spawned").position = SimVec2::from_i32(8, row);
+        }
+    }
 
     /// R-10 (plan `2026-11-18-structure-radius` §3 A8): a unit-target cast reaches a structure
     /// when the edges are within its cast range, the structure's edge at its radius. No shipped
