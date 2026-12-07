@@ -32,3 +32,5 @@ Options:
 
 ## Answer
 
+(a) Accept scene 72's `corner` moving-friend overlap up to 0.0722 in `PREREG.md` before WP71 runs — agreed. Any other miss, or scene 72 exceeding 0.0722, still stops the trial.
+

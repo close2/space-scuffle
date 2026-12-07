@@ -23,3 +23,5 @@ Options:
 
 ## Answer
 
+(a) Fix `B-18` and restate battle 12b — agreed. **Standing rule clarification:** genuine bug fixes toward 5.0.14 always allow restating affected matrix battles (not only movement fixes), with a trace showing the corrected behaviour.
+
