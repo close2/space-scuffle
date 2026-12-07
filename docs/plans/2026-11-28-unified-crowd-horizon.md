@@ -8906,3 +8906,366 @@ crates: the probe arm is a scratch patch, and every verdict was logged before an
 - **For the orchestrator.** A re-plan would have to choose the scope from 5.0.14's own melee/ranged distinction (the
   weapon's data, not a reach cutoff) or bound the keep by whether the held target's firing position can be reached;
   either is a new rule and a new pre-registered trial, which this agent did not try.
+
+## 32. Amendment 28 (planning agent, 2026-12-07) — Trial K Re-planned as Trial K′: Rule `D-H11′`, the Same Keep Scoped by the Weapon's Own `Options Melee` (`WeaponSpec::melee`) Instead of a Reach Cutoff; the Harness's Scratch Weapons Given the Same Flag; One Pre-registered Trial (`WP78`–`WP80`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves battle outcomes, goldens
+  and the showcase, and the trial spans a test-instrument package and a rule package. **Planning base:** `main`
+  `bc378b95`, whose crates and assets are those of `d110c269`, trial K's base B (`git diff d110c269 bc378b95 -- crates
+  assets` is empty): every figure of §31.14 for B and BK holds on this base unchanged. `D-H9` is withheld (Q0187's
+  default (b)); `D-H10` is not on `main`; trial SC has not run. **Branch:** `hz-a28-plan`.
+- **Inputs:** §31 entire (Amendment 27: §31.7's rule, §31.10's bars, §31.11's stop rules, §31.14's probe and its
+  failure), evidence §10.41 and §10.43; plan `2026-11-10-spellcaster-mechanics` D-14 and its `WP5a` melee audit
+  (`WeaponSpec::melee`); `crates/sim_types/src/weapon.rs` (`WeaponSpec::melee`), `assets/catalog/units.ron`, the
+  harness corpus (`crates/sim_fixtures/src/harness/corpus.rs`, `weapon_ron`; `corpus/families.rs`, `enemy_press`,
+  `CORRIDOR_RANGES`, `MELEE_RANGES`); `target_acquisition.rs` (`decide_acquisition`), `movement/locomotion.rs`
+  (`abandon_pursuit` and its three callers; `nudge_radial`), `movement/frontier.rs` (`TargetSpec::is_melee`); the
+  owner's movement rules (2026-11-24, 2026-11-29), Q0162 (no fitting), the owner's note of 2026-11-20 (survey first).
+- **Evidence** (scratch, never committed; evidence §10.44): `~/scratch/hz-a28-plan/` — `scripts/` (copies of
+  `~/scratch/hz-a27k/scripts` with `build.sh`, `measure2.sh` pointed at this directory; `mkKp.py`, sha256
+  `a5fe8b82603d3ebc…`: trial K's `mkK.py` plus parts `Kf` (the scope of §32.5), `dbgf` (its debug print) and `ab`
+  (prints the path of every `abandon_pursuit`: leash, stall or route); `mkH.py`, sha256 `1dcc0ec99b849d0f…`: the
+  harness patch of §32.6; `buildH.sh`), `bin/` (`kp_b294_probe-<arm>`, `kp_stall_probe-<arm>`,
+  `kp_detour_probe-<arm>`, `matchup_trace-<arm>`, `movement_harness-<arm>` for arms `a28Kf`, `a28Kfd`, `a28BKab`,
+  `a28Bab`, `a28HB`, `a28HKf`), `o/<arm>/`, `logs/`. Built in the scratch worktree `~/scratch/hz-a28-plan/wt`
+  (detached at `bc378b95`) into `cargo-target/hz-a28-plan`; no probe code is in any commit. Arms B and BK are trial
+  K's own outputs (`~/scratch/hz-a27k/o/B`, `o/BK`), re-used because the base is the same. **Development seeds only:**
+  the showcase skirmish (its own seed), the matrix's 24 development seeds on the tree's fixture (1,464 runs), clashes
+  1–4 and 7 of both units, harness development 1–1,000. **No held-out set was played, traced, replayed or read**
+  (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played. One run per arm; nothing was iterated:
+  the two probe arms (the flag scope, and the flag scope on the patched harness) were defined before either was run,
+  and both are reported.
+- **Not reopened.** Everything §31 lists as not reopened; §31.7's items 1–3 and its constants (none); the melee scope
+  decision of §31.13 item 2 (melee chases keep today's re-pick); `D-H12` and trial G as §31.8–§31.12 define them,
+  except that their base is now trial K′'s; the frontier's own melee test (`TargetSpec::is_melee`, the reach cutoff
+  `FRONTIER_MELEE_REACH_CUTOFF`), which decides ring geometry and is unchanged (§32.3 item 5).
+
+### 32.1 Trial K's failure, re-read on its own outputs
+
+§31.14 traced both failures to the scope test (`max_range > FRONTIER_MELEE_REACH_CUTOFF`, 0.55): it calls the stag
+behemoth's Kaiser Blades (reach 1.0) ranged, and the harness's scratch weapons of reach 0.75 and 1.0. Two further
+facts from trial K's own outputs (`~/scratch/hz-a27k/o/B`, `o/BK`), not stated in §31:
+
+1. **Half of trial K's "ranged" switches on B were the behemoth's.** Of B's 4,239 switches between two live
+   out-of-reach targets counted as ranged (the probe's `rng` column, which uses the same 0.55 cutoff), 2,179 are in
+   battle 27 and 42 in battle 15: every one by a stag behemoth (the only unit in those battles with a reach above 0.55
+   that can switch between two live enemies). Of B's 209 ranged flip-flops, 168 are theirs (167 and 1). Counted by the
+   weapon's melee flag instead, B has **2,018** ranged switches, **41** flip-flops and **36** two-cycles (battles 31,
+   34, 30, 39b, 40, 39a, 33, 36a/b, 26, 29, 32, 28; showcase 21). BK left **none** outside battle 27.
+2. **K3's spill-overs and (ii)'s give-ups are the same act seen twice:** a unit whose weapon needs to touch its target
+   keeps a target it cannot get to. In battle 27 the frontier then moves it (`D-H7b`, a full ring); in `enemy-press`
+   its chase ends at the leash (`abandon_pursuit`, §32.4), which the harness counts as a give-up.
+
+### 32.2 StarCraft II 5.0.14 basis: the weapon's melee flag is data, and the catalog already carries it
+
+- **The field.** `CWeapon` `Options index="Melee"` (5.0.14 `WeaponData`). The Ultralisk's Kaiser Blades carry it with
+  `Range value="1"` (`liberty` WeaponData.xml:430–440, `Range` :436, `Options Melee` :439; `libertymulti` :26–29 and
+  `swarm` :183–187 change only its effect, filters and period). A scan of every `CWeapon*` entry of `liberty`,
+  `libertymulti`, `swarm`, `swarmmulti`, `void`, `voidmulti` and `balancemulti` (local copies in
+  `~/scratch/combat_wp3_data/`; `scripts/melee_scan.py`, sha256 `2ccf736f215cccb8…`) finds `Options Melee` on every
+  weapon whose `Range` is at most 1 that a playable unit uses (`NeedleClaws`, `PsiBlades`, `WarpBlades`, `Claws`,
+  `Spines`, `FusionCutter`, `ParticleBeam`, `HydraliskMelee`, `RoachMelee`, `LocustMPMelee`, `WarHoundMelee` 0.1–0.5,
+  `VolatileBurst` 0.25, `KaiserBlades` and `Ram` 1.0), and on no weapon whose `Range` exceeds 1; the only entries of
+  `Range` at most 1 without it are a critter's (`MoopyStick`, `void` :17, `Race:Critter`) and a suicide weapon of
+  `Range` 0 (`ScourgeMPWeapon`, `void` :291). The reach cutoff 0.55 therefore disagrees with 5.0.14 on exactly one
+  catalog weapon, the behemoth's.
+- **What the flag means** (sc2mapster mirror `sc2mapster/pages/Data__Weapons__Legacy.wikitext`, *Melee* option,
+  paraphrased, never copied): a melee weapon fires only when its unit can path directly to the target (so never over a
+  cliff), and the game's interface shows it as melee whatever its range. That is the distinction trial K needed: a
+  ranged weapon fires from a distance over whatever stands between, so keeping a seen target costs it nothing but a
+  walk to range; a melee weapon must reach the target's body, so keeping one it cannot reach leaves it stuck (§32.1
+  item 2). StarCraft II already draws the line §31.7 tried to draw with a number.
+- **The catalog carries it** (charter §3.3, data-driven): `WeaponSpec::melee` (`crates/sim_types/src/weapon.rs`, serde
+  default `false`), set `true` on every catalog weapon whose game counterpart has `Options Melee`, each with its
+  citation (plan `2026-11-10-spellcaster-mechanics` D-14, audited in its `WP5a`; e.g. the behemoth's `units.ron`
+  comment "Options Melee: Ultralisk KaiserBlades, liberty WeaponData:430-439"). Today it is read by
+  `RangedWeaponRange` (status range reductions), the Q0095 nudge of an engaged melee attacker (`nudge_radial`) and two
+  frontier pocket tests (`!melee && max_range >= 4`). Every catalog weapon with `melee: true` has reach ≤ 1.0, every
+  other has reach ≥ 2.0. `D-H11′` reads the flag through `UnitArchetype::weapon_against`, as the existing readers do:
+  no identity, no constant, no recompilation to change a unit's class.
+
+### 32.3 Survey of scopes
+
+1. **The weapon's melee flag** (`WeaponSpec::melee`, 5.0.14 `Options Melee`). Sourced in data, already in the catalog
+   and audited, no new constant or state; it removes the behemoth from the rule (battles 15 and 27 return to B
+   exactly, §32.4) and keeps every catalog ranged weapon in it. On the harness it puts in scope every scratch weapon,
+   whatever its reach, because `weapon_ron` never sets the flag (§32.4, §32.6). **Taken** (`D-H11′`).
+2. **Bounded by whether the held target's firing position can be routed to.** Three existing signals were examined:
+   (a) the terrain route search (`RouteSearch::Blocked` already abandons the chase: §31.7 item 2); (b) the progress
+   stall (`STALL_ABANDON_TICKS`, 250 ticks, already abandons it); (c) the frontier's verdict on the held target's ring
+   (`Open` or `Standby`), which acquisition cannot read today: it is not kept between ticks (`MovementMemory::slot` is
+   `Some` for a `Stand` on a full ring and for a `Gap` alike, and `None` for a free own bearing point). A bound on (c)
+   needs a new hashed field (a schema bump) written by the frontier and read by acquisition one tick late; when the
+   ring fills, the frontier's own spill-over (`D-H7b`) moves the unit on the same tick before acquisition can see the
+   flag, so K3's battle-27 switches would remain, renamed a fourth release item. A bound on (a) or (b) changes
+   nothing: `ab` (§32.4) shows the extra give-ups are leash ends, which item 2 already allows. None of the three is in
+   5.0.14 for a ranged weapon, which fires without a path (§32.2); for a melee weapon 5.0.14's own answer is the flag.
+   **Not taken**: item 1 makes it unnecessary for every catalog unit, and the only units it would still serve are the
+   harness's short-reach scratch weapons, which item 1 and §32.6 address at the source.
+3. **Both** (the flag, and a route bound for ranged weapons). The route bound would act on no catalog unit (no ranged
+   weapon under 2.0) and on harness archetypes that 5.0.14 does not contain; a mechanism with no case to judge it by.
+   Not taken.
+4. **Another cutoff** (e.g. reach ≤ 1.0, which happens to coincide with the flag on today's catalog and on 5.0.14). A
+   magic number standing in for a field the data already has, and a tuned replacement for the failed one (S-H85
+   forbade re-trying a scope; this amendment re-plans it from the data). Not taken.
+5. **Unify the frontier's ring geometry with the flag too** (`TargetSpec::is_melee` from `WeaponSpec::melee`). Would
+   give the behemoth a melee ring and move battles 14, 15 and 27 under every rule; a separate change with its own
+   trial. Out of scope (§32.13).
+
+### 32.4 Planning measurement (information; one run per arm, nothing iterated or tuned)
+
+Arm **Kf** = B + `mkKp.py flag K Kf`: §31.7 as trial K built it (item 3 with the scratch `chase_in_reach` flag), with
+the ranged test replaced by `!weapon.melee` (§32.5). Measured with trial K's tools and against trial K's B and BK
+outputs (same crates, same tools).
+
+| Measure | B | BK (§31.14) | **Kf** |
+|---|---|---|---|
+| Matrix: ranged switches / flip-flops / two-cycles, **by the melee flag** | 2,018 / 41 / 36 | 0 / 0 / 0 | **0 / 0 / 0** |
+| Matrix: the same by the 0.55 cutoff (`rng` column) | 4,239 / 209 / 77 | 230 / 5 / 2 | 2,221 / 168 / 41 (all the behemoth's, = B's) |
+| Matrix: melee switches / flip-flops by the flag | 71,584 / 19,202 | 67,760 / 17,474 | 70,192 / 17,969 |
+| Showcase ranged switches | 21 | 0 | **0** |
+| Matrix runs byte-identical | — | — | battles 15 and 27 = B on every seed; every other battle = BK on every seed |
+| Moved battles (against B) | — | 15 | **13** (BK's less 15 and 27) |
+| Classifier flags; verdicts dec / stall / set-up / clock | 0; 1,279 / 150 / 10 / 25 | 0; 1,277 / 150 / 10 / 27 | **0; 1,277 / 150 / 10 / 27** |
+| Expectation misses | 2 (16b s5, s8) | 2 | **2** (the same) |
+| Battles 41 / 39a / 31 | — | unmoved / no wipe, 7.88 / all decisive | **the same** |
+| Clashes (classifier, pursuit probe) | — | — | = BK byte for byte |
+| Showcase (`probe.txt`) | run P1 #20 t443–464; lane t296–616 P0 3 left | no run; t296–620 P0 4 left | **= BK byte for byte** |
+| Harness, 13 families + mirror | — | 523 `enemy-press` scenes moved | **every `enemy-press` scene moved (1,000)**; the 12 other families and the mirror = BK (= B except the mirror) |
+| `enemy-press` give-ups (B 95 %) | 3,059 [2,684, 3,427] | 4,636 | **6,334** |
+| `enemy-press` `fo_move_max` / `fo_move_over` | 0.3632 / 5,124 | 0.4617 / 4,087 | **0.4617** / 2,316 |
+| `enemy-press` `path` (B 95 %) | 1,710,779 [1,653,926, 1,768,047] | 1,750,600 | **1,783,636** |
+| `enemy-press` `abandon_pursuit` paths (`ab`): leash / route | 1,903 / 17 | 3,582 / 17 | 5,355 / 24 |
+
+- **The matrix and the showcase pass every bar of §31.10 on Kf**, K1 and K3 included: no switch between two live
+  out-of-reach targets is left to a non-melee weapon, so K3 has nothing to trace, and the behemoth's chases are B's.
+- **The harness fails (ii) worse than BK:** with the flag, every scratch weapon is "ranged" (`weapon_ron` writes no
+  `melee`), so scenes of reach 0.25 and 0.5 move too (218 and 259 scenes; give-ups 879 → 1,518 and 943 → 2,002). All
+  the extra give-ups are in the `idle` sub-family, and they are leash ends (`abandon_pursuit`'s leash path: 1,903 →
+  5,355): a scratch "rifle" of reach 0.25–1.0 keeps an enemy inside the line it is pressed against and walks round the
+  crowd after it until its leash runs out. `fo_move_max` is one scene's (seed 472, reach 0.75, 0.099 → 0.462, as on
+  BK); the count of moving friend pairs above the overlap bar falls by half (5,124 → 2,316).
+- **What this says.** The keep is right for a weapon that fires from range and wrong for one that must touch its
+  target; the harness's `enemy-press`, `corridor` and `deep-queue` attackers (`CORRIDOR_RANGES`, 0.25–1.0),
+  `surround-moving`'s (0.125–0.5) and `arc`'s shortest (0.1–1 of 0.1–4) are touch-range units (the doc comments of
+  `deep-queue` and `surround-moving` call theirs "melee attackers") carried on a hitscan rifle with no melee flag only
+  because nothing read the flag for them when the corpus was written. 5.0.14 has no non-melee weapon of those reaches
+  (§32.2).
+
+### 32.5 Rule `D-H11′` (Horizon only): a non-melee automatic chase keeps its target
+
+§31.7 word for word, with one change: the chase is in scope when **the unit's weapon against the held target is not a
+melee weapon** (`UnitArchetype::weapon_against(target's mover type, active siege weapon)` returns a `WeaponSpec` with
+`melee == false`), in place of "`max_range` above `FRONTIER_MELEE_REACH_CUTOFF`". Items 1–3, the `chase_in_reach`
+state (hashed, schema bump, provisional), the scope of orders (automatic attacks only; explicit attacks, holds,
+tracking, `Solver` and `Legacy` unchanged, S-H57), "no constants" and the interaction with `D-H7r′` stand as §31.7
+states them. A unit with no weapon against the target's mover type is outside the rule, as today.
+
+- **Melee chases** (every weapon with `melee: true`, whatever its reach) keep today's re-pick with the frontier's
+  spill-over, as §31.13 item 2 decided for melee; the behemoth is now among them, as in 5.0.14.
+- **Source** (rustdoc in `WP80`): §31.5 for the keep, §32.2 for the scope.
+
+### 32.6 The harness's scratch weapons carry the melee flag (`WP78`, an instrument change, test-only)
+
+`weapon_ron` (`crates/sim_fixtures/src/harness/corpus.rs`) writes `melee: true` for a scratch weapon whose range is at
+most 1.0 world unit and `melee: false` otherwise, with a doc comment citing §32.2 (every 5.0.14 weapon of `Range` ≤ 1
+that a playable unit uses carries `Options Melee`, none of greater range does). The test-scene families then describe
+what their doc comments say they are: the touch-range attackers of `enemy-press` (0.25–1.0), `corridor` and
+`deep-queue` (0.25–1.0), `surround-moving` (0.125–0.5), `arc`'s attackers of reach 0.1, 0.5 and 1 (of 0.1–4) and
+`enemy-press`'s attacking enemies (1.0) become melee; `arc`'s attackers of reach 2 and 4, the `stutter` family's
+ranged attackers (4–6) and every other scratch weapon stay ranged; the mirror uses shipped archetypes and does not
+change.
+
+- **Why an instrument change and not a scope change.** The flag is the rule's scope because 5.0.14 says so; the
+  harness's weapons contradict 5.0.14 at reach ≤ 1. Measuring a ranged keep rule on a hitscan weapon of reach 0.25 — a
+  weapon no StarCraft II unit has — would judge the rule on a case outside its domain. The change is decided from the
+  data (§32.2), not from the harness's numbers: it is the same line `WeaponSpec::melee` draws in the catalog, written
+  once, for every family, and B is re-measured on it before any arm (S-H91).
+- **What it moves on B by itself: a finding.** Of the flag's readers (§32.2) only `nudge_radial` acts in a harness
+  scene (no status, no upgrade, no pocket test of reach ≥ 4 applies), so whatever moves on HB = B + `mkH.py` is the
+  owner's Q0095 nudge (`D-δ`: allies may nudge an engaged melee attacker along its target's ring,
+  `nudge_engaged_along_ring: true`) acting on the harness's touch-range attackers for the first time. It moves five
+  families and makes four of them worse (rows of HB against B, one run, development 1–1,000):
+
+  | family | moved | worse than B's 95 % interval |
+  |---|---|---|
+  | `arc` | 590 | done 12,161 → 11,800; `stuck_with_room` 10,114 → 27,094; answers 652 → 569; `fo_move_max` 0.040 → 0.047 |
+  | `corridor` | 316 | none (give-ups 4 → 0; answers 706 → 726) |
+  | `enemy-press` | 1,000 | `fo_move_max` 0.363 → **0.989** (seed 907; six more scenes 0.61–0.73); done 254 → 167 (interval edge); give-ups 3,059 → 3,233 (inside) |
+  | `deep-queue` | 356 | done 3,658 → 3,531; `stuck_with_room` 122,077 → 425,777; answers 703 → 640 |
+  | `surround-moving` | 1,000 | give-ups 1,177 → 1,242 |
+
+  The shipped catalog's melee units (every `melee: true` weapon) have been nudged since Q0095; the matrix's melee
+  battles measure that, the harness never did. HB is therefore the harness's faithful picture of today's `main`, and
+  B's rows in these five families measured a world in which touch-range attackers were not nudged. The degradation is
+  not this amendment's to fix: `WP78` traces it (seed 907 of `enemy-press` and the first moved scene of `arc` and
+  `deep-queue`) and files it as a bug (from **B-310**) against Q0095's deviation; HB is the reference of every later
+  harness bar, never B.
+- **The planning arm HKf** (HB + `D-H11′`, i.e. `mkH.py` + `mkKp.py flag K Kf`) against HB: **every one of the 13
+  families byte-identical** (no scratch weapon of a family with an automatic chase is non-melee any more; `stutter`'s
+  ranged attackers attack explicitly); the mirror moves exactly as on Kf (its rows equal Kf's byte for byte; winners
+  916 / 39 / 45 against 918 / 46 / 36, by column); `rows.py`: no family worse. With the instrument patched, the
+  harness has no case on which `D-H11′` could fail except the mirror's shipped archetypes, where it passes.
+- **Earlier evidence.** Harness figures recorded before `WP78` stay valid as recorded (each names its instrument);
+  they are not comparable with figures after it in the five families above. `WP78` records HB's rows beside B's.
+
+### 32.7 Tests
+
+`D-H11′` (written in `WP80`; §31.9 tests 1–7 restated with the flag; red on the base where marked;
+`crates/sim_core/tests/target_selection_tests.rs`, archetypes chosen by properties, no identity named, C5):
+
+1. §31.9 tests 1–5 and 7 as written, the chooser's weapon being one with `melee: false` (a catalog archetype chosen by
+   `!w.melee`, as `moving_back_in_band_under_the_solver` chooses one).
+2. **Green before and after (restates §31.9 test 6):** a chooser whose weapon has `melee: true` **and a reach above
+   the frontier's melee cutoff** (a catalog archetype chosen by both properties; the catalog has one) in test 1's
+   scene switches as today; so does a `melee: true` chooser of reach 0.1; `Solver` and `Legacy` switch as today.
+3. **Green before and after:** battle 27's scene in small (four such choosers against twelve melee enemies, one ring
+   full): every switch is automatic targeting's or the spill-over's exactly as on the base (the run's state checksums
+   equal with the rule on and off).
+4. (`WP78`, `crates/sim_fixtures`) **Red:** `ScratchArchetype::ron` of a weapon of range 0.25, 0.5, 0.75 and 1 parses
+   to a `WeaponSpec` with `melee == true`, of range 4 to one with `melee == false`; the corpus's family tests and
+   known answers pass on the patched instrument (their expected values restated in `WP78` where `nudge_radial` moves
+   them, each with its trace).
+
+### 32.8 The rocking of §31.14 (P0 #7) and the chase that rocks (P0 #10), predicted for K′
+
+Kf's showcase is BK's byte for byte (every showcase weapon has the same class under the flag and the cutoff: the pulse
+bot's 5.0 ranged, the rhino beetle's 4.0 ranged and 0.1 melee). So K′ will show both:
+
+- **P0 #7, ticks 972–1,227 (§31.14's observation).** Traced on BK's `probe.txt`: from tick 950 #7 has no target and
+  walks its attack-move to (52.5, 52.5); three friends (#4, #5, #8) stand ahead of it firing at P1's structure #14 at
+  8.125 centre to centre, beyond #7's own scan (5.5 edge to edge, 7.875 centre to centre for that structure), so #7
+  never acquires it. Its route toggles between the straight line and a three-waypoint funnel round the friends
+  (`corner` −1/0, `side_pref` swinging ±1,000), a closed cycle of 100 ticks (positions at ticks 1,000, 1,100 and 1,200
+  agree to 0.001); its stall count climbs to 250 and `NoProgress` ends the order at tick 1,218. It is B-293's shape (a
+  route that alternates under a unit that stays in place), in an attack-move without a target, in a unit that is alive
+  only because the lane fight ended with four P0 survivors instead of three. `D-H11′` reads only
+  `Engagement::Acquired` chases, so it cannot act on #7 in that window. **Predicted on K′: present, unchanged.**
+  **Barred** by §32.9 (iii-b): it is reported, traced to its mechanism, and filed as a bug of the attack-move (number
+  from **B-310**, or B-293's row extended if `WP79`'s trace shows B-293's alternation of two funnel waypoints), not
+  counted against K′; any other rocking window that K′ shows and B does not must be traced the same way, and one the
+  trace attributes to a kept chase fails the trial.
+- **P0 #10, ticks 332–389 (not recorded in §31.14).** `rock2.py` on BK finds a rocking window under an attack (walked
+  2.55, net 0.06, 6 route toggles): #10 keeps #18 (out of reach, out of scan) from tick 342 where B switched to
+  #26 at tick 348 and fired from tick 360; on BK it walks back and forth and takes #26 only at tick 384, when #26
+  enters its reach (item 1). That is the keep working as 5.0.14 words it, at a cost of ~36 ticks of fire for one unit;
+  B itself has two shorter rocking windows under attacks (#10 t399–448, #11 t403–453). **Predicted on K′: present (57
+  ticks).** Barred by §32.9 (iii-b): a kept chase that rocks for 100 contiguous ticks (the registered classifier's `R`
+  length, §19.9) fails the trial.
+
+### 32.9 Bars (registered now, before any build; development seeds and XD only)
+
+**Arms.** **HB** = `main` at `WP79`'s base with `WP78`'s instrument (the harness patch is in the tree; the matrix,
+clashes and showcase do not read it, so HB = B there), re-measured first (S-H91); **HBK′** = HB + `D-H11′` (`mkKp.py
+flag K Kf`, item 3 with the scratch `chase_in_reach`). Tools: §31.10's, plus `rock2.py` (§31.14, sha256
+`0cdb22a5da039e3e…`, defaults W = 30, walked ≥ 0.8, net ≤ 0.3) and `b294_probe.rs` with its `rng` column read from the
+weapon's flag (`!melee`) instead of the 0.55 cutoff (a one-line instrument change made before HB is measured, its hash
+in `PREREG.md`). One run each. Held-out sets forbidden (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD
+7,000,001–7,010,000 only on the built arm.
+
+**Common bars** (§31.10 (i)–(vi), carried word for word against HB), with these readings:
+
+- (i) as §31.10 (i). **Predicted:** no flag; verdicts 1,277 / 150 / 10 / 27; misses 2 (16b s5, s8); 13 moved battles,
+  each attributed by its first moved seed's first difference (a B switch between live out-of-reach targets by a
+  non-melee weapon, kept); battles 15 and 27 byte-identical to HB on every seed (no non-melee automatic chase); the
+  new clock ends are battle 33 seeds 4, 20 and 3,203,386,110 (§31.14, traced there: a zealot analogue closing in the
+  last 20 ticks) and seed 7's clock end becomes decisive.
+- (ii) as §31.10 (ii), read against HB's rows and intervals. **Predicted byte-identical to HB:** every family whose
+  scratch weapons are all melee or that has no automatic chase: `gap`, `arc`, `cross`, `corridor`, `corner`,
+  `hold-line`, `enemy-press`, `deep-queue`, `wedge`, `hallway`, `stutter`, `surround-moving`, `lanes` (a move stops
+  measurement, S-H89); the mirror may move (Kf: = BK, winners 916 / 39 / 45 against 918 / 46 / 36 by column,
+  reported); `--permute 7` H-3 0 of 14,000; XD on the built arm.
+- (iii-a) the showcase as §31.10 (iii). **Predicted:** no run (B's P1 #20 run goes with the switch that starts it);
+  restated walk-away clause none over; lane fight t296–620, P0 wins with 4 left (no change of winner, S-H51 not
+  triggered).
+- (iii-b) **rocking (new):** `rock2.py` over the whole showcase for every armed unit. Every window of a unit whose
+  automatic chase `D-H11′` kept in the window or the 25 ticks before it (`dbg` traces: a `decide_acquisition` call
+  that kept `current` against a different `best`) is reported, and one such run of windows that spans 100 contiguous
+  ticks or more fails the trial. Every other window that HBK′ shows and HB does not is traced to its mechanism and
+  filed (§32.8); it does not fail the trial unless its trace shows `D-H11′` acting on that unit. **Predicted:** #10
+  t332–389 (57 ticks, kept chase: reported, passes); #7 t972–1,227 (no target: filed);
+  #11 t401–432 under an attack (B has t403–453), reported.
+- (iv)–(vi) as §31.10.
+
+**Trial K′ (`D-H11′`, HBK′ against HB):**
+
+- **K1′ (the cause).** Switches between two live out-of-reach targets by non-melee weapons (the flag-read `rng`
+  column): at most half of HB's in the matrix, flip-flops at most half of HB's; showcase at most half of HB's.
+  **Predicted:** 2,018 / 41 → 0 / 0; showcase 21 → 0.
+- **K2′ (the scope).** Every battle whose units' weapons are all melee-flagged or that has no automatic chase is
+  byte-identical to HB on every run: the melee duels 9a, 10 and 11a, and battles 14, 15 and 27 (the behemoth's); a
+  move stops measurement (S-H89). Melee switches and flip-flops reported per battle (predicted 71,584 / 19,202 →
+  70,192 / 17,969, all the change in the battles with a non-melee pursuer).
+- **K3′ (the release paths).** As K3: every switch by a non-melee weapon left on HBK′ traced on the first moved seed
+  of each battle to item 1, 2 or 3; one outside them (a spill-over included) stops measurement (S-H89). **Predicted:**
+  none to trace (0 left).
+
+### 32.10 Stop rules (fixed in advance)
+
+- **S-H91 (premise and instrument).** `WP79` starts only once `WP78` is on `main`. It re-measures HB with §32.9's
+  tools and records every figure of §31.1 and §32.4 on it before any arm; every bar is read against HB. If HB's
+  matrix, clashes or showcase differ from B's (`WP78` touches only `sim_fixtures`), or if a premise of §32.1 no longer
+  holds (B's switches by non-melee weapons, 2,018, are mostly scan-range releases), the implementer stops and reports.
+- **S-H92 (probe, `WP79`).** `D-H11′` is pre-registered in `WP79`'s `PREREG.md` exactly as §32.5 words it, the patch
+  hashed before the arm is built, and run once. A failure of a common bar or K1′–K3′ sends the traces to the
+  orchestrator; nothing is tuned (no other scope, no cutoff, no route bound, no margin, no cadence); `WP80` does not
+  run.
+- **S-H93 (build, `WP80`).** A built `D-H11′` that fails any bar is reverted; cause 2 stays in B-294's row.
+- **S-H94 (instrument, `WP78`).** `WP78` changes only `weapon_ron` and the tests that read it. If HB moves a family's
+  known answer or interval and the move does not trace to `nudge_radial` acting on a newly melee scratch weapon (or to
+  `RangedWeaponRange`, which no harness scene uses), `WP78` stops and reports; so does an HB whose rows differ from
+  §32.6's table (the planning HB). If the owner rejects the instrument change (§32.13), `WP79` does not run on the
+  unpatched harness: trial K′ would fail (ii) by Kf's measurement (§32.4), and the orchestrator files the question of
+  §32.13 first.
+- **S-H88 (order) restated.** Trial G (`WP76`, `WP77`) runs only on a base with `D-H11′` kept, B′ = HBK′; §31.10's
+  trial-G bars are read against it, with G2's reference (today's `main` before the keep) read as HB.
+- **S-H89, S-H90, S-H51, S-H57** carry.
+
+### 32.11 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP78` | Instrument: `weapon_ron` writes `melee` (§32.6), doc citing §32.2; test 4 of §32.7; the harness family tests and known answers restated where `nudge_radial` moves them, each traced; HB's rows recorded beside B's in evidence §10.44; a charter §6 short note in the commit (test-only) pointing here | S | this amendment on `main` | HB recorded; S-H94 not fired; a verifier's package gate green |
+| `WP79` | Trial K′ probe: `PREREG.md` (hashed); HB re-measured (S-H91); arm HBK′ from `mkKp.py flag K Kf`; every bar of §32.9 except XD, C-0 and goldens; `rock2.py` traces of §32.8 and the filing of #7's rocking | M | `WP78` on `main` | per-arm table recorded; probe passed, or S-H92 reported |
+| `WP80` | Only after `WP79` passes: build `D-H11′` as `WP75` would have (the flag latent first, then hashed with the schema bump, then the rule; rustdoc citing §31.5 and §32.2), tests 1–3 of §32.7; every bar on the built arm with XD, C-0 and the bench (S-H93); goldens and pins once; `DESIGN.md` B-294 (cause 2) restated | L | `WP79` passed | kept or reverted; records; a verifier's package gate green |
+
+`WP74` and `WP75` are closed by §31.14 and this amendment (`WP75` replaced by `WP80`). Trial G (`WP76`, `WP77`) waits
+for `WP80` kept. New bugs take numbers from **B-310** (or the next free at merge).
+
+### 32.12 If the owner later accepts `D-H9` (Q0187)
+
+`D-H9` acts in the contact pass on friend pairs beside a straight wall; `D-H11′` in `decide_acquisition`. Neither
+reads the other, but both move the showcase and battle 40, and Q0187 records `D-H9` moving `enemy-press`'s
+`fo_move_max` (0.363 → 0.393). Sequencing:
+
+- **Before `WP79` starts:** `D-H9` lands on `main`; `WP79`'s HB includes it and is re-measured (S-H91); §32.9's
+  numerical predictions (byte-identity of battles 15 and 27, the showcase equal to BK's, the rocking windows) are void
+  as numbers and stand only in form (battles and families without a non-melee automatic chase byte-identical to HB; no
+  non-melee switch left); every bar stands as worded.
+- **During `WP79`–`WP80`:** the base does not move mid-trial; `D-H9` waits for trial K′'s outcome, as §31's header
+  ordered for SC.
+- **After `WP80`:** `D-H9` is measured on top of `D-H11′`'s tree with its own bars (Amendment 25's, with `WP78`'s
+  instrument: its `enemy-press` reference is HB's, not the one Q0187 quotes).
+
+### 32.13 Records, decisions and out of scope
+
+- **Decided (agent's call, charter §8).**
+  1. `D-H11′`'s scope is the weapon's own melee flag (§32.3 item 1), sourced in 5.0.14's `Options Melee`. A route
+     bound is not built (§32.3 items 2–3): no catalog weapon needs it, and 5.0.14 ties path-reachability to the melee
+     flag itself.
+  2. The harness's scratch weapons of reach ≤ 1 carry the melee flag (§32.6), from 5.0.14's data, before the trial;
+     the instrument's reference moves to HB. Recorded so it can be brought back: if reverted, trial K′ is not run
+     (S-H94).
+  3. The frontier's ring geometry keeps its reach cutoff (§32.3 item 5); the behemoth stays a ring-geometry ranged
+     unit under every pipeline until a plan unifies the two tests.
+  4. The rocking of P0 #7 is filed as a defect of the targetless attack-move, not barred as the rule's (§32.8); a kept
+     chase's rocking is barred at the classifier's 100 ticks.
+- **For the owner (no question filed by this amendment).** Two things reach the owner through the orchestrator. (1)
+  Decision 2 changes a shared measuring instrument and, by doing so, shows that the Q0095 nudge degrades the harness's
+  touch-range crowds (§32.6's table): `WP78` files that as a bug with its trace, and the orchestrator decides whether
+  it becomes a question about Q0095 itself. (2) If the owner prefers the harness unchanged, the alternative is a
+  question: (a) accept `enemy-press` give-ups rising under the keep for touch-range "rifles" (Kf: 3,059 → 6,334, all
+  leash ends; `path` and `fo_move_max` worse too), or (b) withdraw `D-H11` altogether; a draft is in the hand-back,
+  and S-H94 holds `WP79` meanwhile.
+- **Out of scope:** melee chases (§31.13 item 2); the frontier's melee test (decision 3); B-13's radius; trial G's
+  rule; the attack-move rocking itself (its own fix, after it is filed).
