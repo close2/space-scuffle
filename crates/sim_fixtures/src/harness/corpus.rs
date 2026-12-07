@@ -183,7 +183,7 @@ pub const WEAPON_PERIOD: u32 = 15;
 /// The longest reach, world units, of a scratch weapon that carries the melee flag
 /// ([`is_melee_reach`]).
 ///
-/// Source: plan `2026-11-28-unified-crowd-horizon` §32.2. In StarCraft II 5.0.14's `WeaponData`
+/// Source: plan `2026-11-28-unified-crowd-horizon` §32.2. In `StarCraft` II 5.0.14's `WeaponData`
 /// (`liberty`, `libertymulti`, `swarm`, `swarmmulti`, `void`, `voidmulti`, `balancemulti`) every
 /// weapon of `Range` at most 1 that a playable unit uses carries `Options Melee` (the Ultralisk's
 /// `KaiserBlades` and the `Ram` at 1, the Zergling's `Claws` at 0.1, and so on), and no weapon of a
