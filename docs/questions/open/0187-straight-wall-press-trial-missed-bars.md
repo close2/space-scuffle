@@ -91,3 +91,18 @@ binding failed:
 So the build was reverted, as the plan requires (S-H75), with its patches kept for a later decision; nothing was
 tuned. The orchestrator will put the choice back to you (accept these two misses as well, or keep `D-H9` withheld);
 trial SC (Amendment 26) waits on it. This file stays open until then.
+
+## Follow-up question (orchestrator, 2026-12-07)
+
+The landing you approved in (c) stopped on two of the bars you kept binding. Which way now?
+
+- **(a) Accept both misses and land `D-H9`.** The patches apply unchanged and reproduce trial S. Costs: 2 new
+  deadlocked walkers in 10,000 corner scenes, more walking round corners, and the showcase canyon at 51.4 projected
+  ticks per second (your floor is 54; real time is 25). Trial SC then runs as planned.
+- **(b) Keep `D-H9` withheld (default).** Trial SC does not run. B-294's trial K (Amendment 27) starts on today's
+  `main` instead of waiting, with its base re-measured as its premise rule requires.
+- **(c) Withhold it and plan a variant** that keeps the straight-wall gains without the new corner deadlocks and the
+  extra solver work. It gets its own pre-registered trial; trial SC would then be re-based on it.
+
+**Recommendation:** (c). The deadlocks are the failure that sank the first wall-bumping probe, and the speed floor is
+yours. Meanwhile, trial K goes ahead under (b) or (c), since it changes target choice, not wall contact.
