@@ -189,7 +189,7 @@
                 initial: Some(Use("blinding_cloud_search")),    // InitialEffect, :238
                 periodic: Some(Use("blinding_cloud_search")),   // PeriodicEffectArray, :240
                 period_ticks: 8.928572,                         // PeriodicPeriodArray 0.5 Normal s, :241
-                count: 15,                                      // PeriodCount, voidmulti :158
+                count: 15,                                      // PeriodCount, voidmulti :158; balancemulti :138 agrees
             )),
         ),
         (
