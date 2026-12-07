@@ -78,6 +78,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use battle_harness::{Harness, LOCAL_PLAYER};
+use bevy::input::mouse::MouseButtonInput;
+use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::time::TimeUpdateStrategy;
@@ -106,7 +108,10 @@ use sim_types::{
     AnimState, Concealment, EntityId, MatchResult, ModeStateView, MoverType, PlayerId, SimScalar,
     StanceView, UnitTypeId,
 };
-use skirmish_pilot::{Pilot, PilotGoal, SkirmishPilotPlugin, Stage};
+use skirmish_pilot::{
+    ClockVerdict, ClockWatch, Input as PilotInput, Pilot, PilotGoal, SkirmishPilotPlugin, Stage,
+    RESUME_GRACE, RESUME_MIN_FRAMES,
+};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -269,6 +274,104 @@ fn the_pilot_reads_the_screen_only() {
             archetype.slug
         );
     }
+}
+
+/// B-262 (small fixes Amendment 4): a click on an egui widget sends its press and its release in
+/// one frame, after a frame that moves the cursor there, so egui's 0.8 s long-press limit cannot
+/// turn it into a press that toggles nothing however slow the frame.
+#[test]
+fn a_widget_click_presses_and_releases_in_one_frame() {
+    let mut pilot = Pilot::new(PilotGoal::MatchResult);
+    let at = Vec2::new(120.0, 16.0);
+    pilot.click_widget(MouseButton::Left, at);
+    assert_eq!(pilot.next_frame(), vec![PilotInput::Cursor(at)]);
+    assert_eq!(
+        pilot.next_frame(),
+        vec![
+            PilotInput::Mouse(MouseButton::Left, ButtonState::Pressed),
+            PilotInput::Mouse(MouseButton::Left, ButtonState::Released),
+        ]
+    );
+    assert_eq!(pilot.next_frame(), Vec::new(), "the click is over");
+}
+
+/// B-262 (small fixes Amendment 4): after its `Resume` click the pilot calls the click lost once
+/// the published tick has stood still for both [`RESUME_MIN_FRAMES`] frames and
+/// [`RESUME_GRACE`] of frame time, whether frames are far shorter than a tick or far longer, and
+/// moves on as soon as the tick moves.
+#[test]
+fn a_resume_click_that_never_starts_the_clock_is_lost_within_the_bound() {
+    let short = Duration::from_millis(SHORT_FRAME_MS);
+    let mut watch = ClockWatch::new(5);
+    let short_bound = u32::try_from(RESUME_GRACE.as_millis() / short.as_millis())
+        .expect("invariant: the grace is a few hundred short frames");
+    for frame in 1..short_bound {
+        assert_eq!(
+            watch.observe(5, short),
+            ClockVerdict::Waiting,
+            "frame {frame} is within the grace"
+        );
+    }
+    assert_eq!(watch.observe(5, short), ClockVerdict::Lost);
+    let message = watch.lost_message("tick 5: Resume\n");
+    assert!(
+        message.starts_with(&format!(
+            "the Resume click was lost: the battle clock stayed paused at tick 5 for \
+             {short_bound} frames"
+        )),
+        "{message}"
+    );
+    assert!(message.ends_with("tick 5: Resume\n"), "{message}");
+
+    // A lavapipe frame of two seconds: the frame count bounds the wait.
+    let long = Duration::from_secs(2);
+    let mut watch = ClockWatch::new(5);
+    for _ in 1..RESUME_MIN_FRAMES {
+        assert_eq!(watch.observe(5, long), ClockVerdict::Waiting);
+    }
+    assert_eq!(watch.observe(5, long), ClockVerdict::Lost);
+
+    // A clock that starts is seen running on the frame its tick moves.
+    let mut watch = ClockWatch::new(5);
+    assert_eq!(watch.observe(5, short), ClockVerdict::Waiting);
+    assert_eq!(watch.observe(6, short), ClockVerdict::Running);
+}
+
+/// Drops every mouse button event before any system reads it: the clicks a slow frame used to
+/// lose, all of them.
+fn lose_mouse_buttons(mut buttons: ResMut<'_, Events<MouseButtonInput>>) {
+    buttons.clear();
+}
+
+/// B-262 (small fixes Amendment 4): a pilot whose `Resume` click never reaches the HUD fails at
+/// once, naming the lost click, instead of waiting at a paused clock for the harness's deadline.
+#[test]
+#[should_panic(expected = "the Resume click was lost: the battle clock stayed paused")]
+fn a_lost_resume_click_fails_the_pilot_by_name() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    skirmish_pilot::install(&mut harness.app, PilotGoal::MatchResult);
+    harness.app.add_systems(First, lose_mouse_buttons);
+    // The click's two frames, then the grace in the harness's 40 ms frames.
+    let bound = 2 + u32::try_from(RESUME_GRACE.as_millis() / 40)
+        .expect("invariant: the grace is a few dozen harness frames")
+        .max(RESUME_MIN_FRAMES);
+    let mut resume_frames = 0;
+    for _ in 0..MATCH_FRAME_LIMIT {
+        harness.step(1);
+        let stage = harness.app.world().resource::<Pilot>().stage();
+        assert!(
+            matches!(stage, Stage::Boot | Stage::Mine | Stage::Resume),
+            "the pilot left Resume in {stage:?} with its clicks lost"
+        );
+        if stage == Stage::Resume {
+            resume_frames += 1;
+            assert!(
+                resume_frames <= bound,
+                "the pilot waited {resume_frames} frames at Resume without failing"
+            );
+        }
+    }
+    panic!("the pilot never reached Resume");
 }
 
 // ---------------------------------------------------------------------------------------------
