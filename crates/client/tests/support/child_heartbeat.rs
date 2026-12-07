@@ -9,6 +9,8 @@
 //! - the main world's frame count, stored by a system in `First`;
 //! - the render world's frame count, stored by a system in `RenderSet::Cleanup`;
 //! - the child's own phase, which the child stores ([`Heartbeat::set_phase`]);
+//! - the battle's last published tick and whether its clock is paused, which the child stores
+//!   ([`Heartbeat::set_battle`]);
 //! - the main-world frame on which a still pending screenshot was requested
 //!   ([`Heartbeat::screenshot_requested`], [`Heartbeat::screenshot_received`]);
 //! - the number of undelivered `Screenshot` entities Bevy has extracted (marked `Capturing`) and
@@ -18,7 +20,9 @@
 //! The three explanations of a timed-out child then read off its last lines: frames advancing
 //! slowly (a load-shaped slowdown), frames advancing while one screenshot stays pending since a
 //! fixed frame with its entity marked `Capturing` (a lost screenshot request), or both frame
-//! counts frozen while the wall clock runs (a stalled frame).
+//! counts frozen while the wall clock runs (a stalled frame). The battle's tick and clock tell a
+//! child waiting on its own staging apart: a paused clock that nothing resumes, or a running one
+//! whose awaited event never comes.
 //!
 //! # How tests use it
 //! Include it with `#[path = "support/child_heartbeat.rs"]`, call [`install`] on the child's app
@@ -33,7 +37,7 @@
 
 #![allow(clippy::expect_used, clippy::needless_pass_by_value)]
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -58,6 +62,10 @@ struct Pulse {
     render_frame: AtomicU64,
     /// Index into the child's phase names.
     phase: AtomicUsize,
+    /// The battle's last published tick, as the child stored it.
+    battle_tick: AtomicU32,
+    /// Whether the battle's clock is paused, as the child stored it.
+    paused: AtomicBool,
     /// Main-world frame on which the pending screenshot was requested, or [`NONE_PENDING`].
     pending_since: AtomicU64,
     /// `Screenshot` entities marked `Capturing` at the last `First`.
@@ -72,6 +80,8 @@ impl Default for Pulse {
             main_frame: AtomicU64::new(0),
             render_frame: AtomicU64::new(0),
             phase: AtomicUsize::new(0),
+            battle_tick: AtomicU32::new(0),
+            paused: AtomicBool::new(false),
             pending_since: AtomicU64::new(NONE_PENDING),
             capturing: AtomicU32::new(0),
             waiting: AtomicU32::new(0),
@@ -87,6 +97,13 @@ impl Heartbeat {
     /// Records the child's phase as `index` into the phase names given to [`install`].
     pub fn set_phase(&self, index: usize) {
         self.0.phase.store(index, Ordering::Relaxed);
+    }
+
+    /// Records the battle's last published `tick` (simulation ticks) and whether its clock is
+    /// `paused`.
+    pub fn set_battle(&self, tick: u32, paused: bool) {
+        self.0.battle_tick.store(tick, Ordering::Relaxed);
+        self.0.paused.store(paused, Ordering::Relaxed);
     }
 
     /// Records that a screenshot was requested on the current main-world frame.
@@ -113,6 +130,8 @@ impl Heartbeat {
                 .get(pulse.phase.load(Ordering::Relaxed))
                 .copied()
                 .unwrap_or("?"),
+            battle_tick: pulse.battle_tick.load(Ordering::Relaxed),
+            paused: pulse.paused.load(Ordering::Relaxed),
             pending_since: (pending != NONE_PENDING).then_some(pending),
             capturing: pulse.capturing.load(Ordering::Relaxed),
             waiting: pulse.waiting.load(Ordering::Relaxed),
@@ -131,6 +150,10 @@ pub struct Sample {
     pub render_frame: u64,
     /// The child's phase name.
     pub phase: &'static str,
+    /// The battle's last published tick, in simulation ticks.
+    pub battle_tick: u32,
+    /// Whether the battle's clock is paused.
+    pub paused: bool,
     /// Main-world frame on which the pending screenshot was requested, if one is pending.
     pub pending_since: Option<u64>,
     /// `Screenshot` entities marked `Capturing` (extracted by the render world).
@@ -140,19 +163,22 @@ pub struct Sample {
 }
 
 /// Formats one heartbeat line:
-/// `heartbeat: <s> s, main frame <n>, render frame <m>, phase <name>, screenshot pending since
-/// frame <k>` (or `screenshot pending none`), followed by the `Screenshot` entity counts.
+/// `heartbeat: <s> s, main frame <n>, render frame <m>, phase <name>, battle tick <t> paused`
+/// (or `running`), `screenshot pending since frame <k>` (or `screenshot pending none`), followed
+/// by the `Screenshot` entity counts.
 pub fn heartbeat_line(sample: &Sample) -> String {
     let pending = sample
         .pending_since
         .map_or_else(|| "none".to_owned(), |frame| format!("since frame {frame}"));
     format!(
-        "heartbeat: {} s, main frame {}, render frame {}, phase {}, screenshot pending {}, \
-         screenshot entities {} capturing / {} not extracted",
+        "heartbeat: {} s, main frame {}, render frame {}, phase {}, battle tick {} {}, \
+         screenshot pending {}, screenshot entities {} capturing / {} not extracted",
         sample.seconds,
         sample.main_frame,
         sample.render_frame,
         sample.phase,
+        sample.battle_tick,
+        if sample.paused { "paused" } else { "running" },
         pending,
         sample.capturing,
         sample.waiting,

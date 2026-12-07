@@ -489,13 +489,20 @@ impl StagePhase {
     }
 }
 
-/// Stores the windowed child's staging phase in its heartbeat (B-262, small fixes Amendment 3).
+/// Stores the windowed child's staging phase, the battle's published tick and whether its clock
+/// is paused in its heartbeat (B-262, small fixes Amendment 3).
 #[allow(
     clippy::needless_pass_by_value,
     reason = "a Bevy system with one declared parameter per dependency"
 )]
-fn report_phase(staging: Res<'_, Staging>, heartbeat: Res<'_, Heartbeat>) {
+fn report_phase(
+    staging: Res<'_, Staging>,
+    session: Res<'_, BattleSession>,
+    lab: Res<'_, LabState>,
+    heartbeat: Res<'_, Heartbeat>,
+) {
     heartbeat.set_phase(staging.phase.heartbeat_index());
+    heartbeat.set_battle(published_tick(&session), lab.battle_paused);
 }
 
 /// The health a staged foundation is given with its construction share.
@@ -883,22 +890,25 @@ fn the_heartbeat_names_each_phase_and_the_pending_screenshot() {
         main_frame: 812,
         render_frame: 811,
         phase: PHASE_NAMES[StagePhase::Ready.heartbeat_index()],
+        battle_tick: 95,
+        paused: true,
         pending_since: Some(790),
         capturing: 1,
         waiting: 0,
     };
     assert_eq!(
         child_heartbeat::heartbeat_line(&sample),
-        "heartbeat: 40 s, main frame 812, render frame 811, phase ready, screenshot pending \
-         since frame 790, screenshot entities 1 capturing / 0 not extracted"
+        "heartbeat: 40 s, main frame 812, render frame 811, phase ready, battle tick 95 \
+         paused, screenshot pending since frame 790, screenshot entities 1 capturing / 0 not extracted"
     );
     sample.pending_since = None;
     sample.capturing = 0;
     sample.phase = PHASE_NAMES[StagePhase::AwaitFoundation.heartbeat_index()];
+    sample.paused = false;
     assert_eq!(
         child_heartbeat::heartbeat_line(&sample),
-        "heartbeat: 40 s, main frame 812, render frame 811, phase await foundation, screenshot \
-         pending none, screenshot entities 0 capturing / 0 not extracted"
+        "heartbeat: 40 s, main frame 812, render frame 811, phase await foundation, battle \
+         tick 95 running, screenshot pending none, screenshot entities 0 capturing / 0 not extracted"
     );
 }
 
