@@ -542,9 +542,9 @@ No stop rule fired (evidence §5). Decisions taken while building, each recorded
   switch itself is never locked (D-r1).
 - **D-9, the hangar's build entry** shows its switch by the selection stroke and the right click, without " (auto)" in
   its caption, so `hc11` and its siblings pass unchanged (C-4); the separate Auto-build entry names the state in words.
-- **P-14.** `attack_dash_tests`' scratch dasher now declares its `AttackDash` autocast (on at creation): by D-4 an
-  archetype without the entry never dashes by itself, and the scratch row is cloned from a shipped unit without one.
-  No assertion changed. `morph_tests`' `strip_morphs` also drops morph autocasts, which name the morphs it strips.
+- **P-14.** The scratch dashers of `attack_dash_tests`, `structure_radius_tests` and `terrain_radius_tests` now
+  declare their `AttackDash` autocast (on at creation): by D-4 an archetype without the entry never dashes by itself,
+  and each scratch row is cloned from a shipped unit without one. No assertion changed. `morph_tests`' `strip_morphs` also drops morph autocasts, which name the morphs it strips.
 - **Test placement.** `autocast_tests` needs the command, so P-1 to P-6 landed with the second WP1 commit; the first
   carried P-7, P-10 to P-12 and P-14. The gate rule "autocast" landed with `autocast_tests`.
 - **Throughput.** `64x64, 400`: +0.084 % instructions per tick (callgrind), far inside S-6.

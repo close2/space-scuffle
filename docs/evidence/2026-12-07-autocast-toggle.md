@@ -161,7 +161,7 @@ and release and `wasm32-wasip1` (wasmtime) debug and release.
 | P-11 | `catalog::autocasts::tests::each_rule_refuses_its_case` | green |
 | P-12 | `catalog_reference_values_tests::autocasts_follow_starcraft` | green |
 | P-13 | `runtime_catalog_tests::an_edited_autocast_default_changes_the_dash` | green |
-| P-14 | `attack_dash_tests` (12), `warp_in_tests` (17), `morph_tests` (9) | green |
+| P-14 | `attack_dash_tests` (12), `warp_in_tests` (17), `morph_tests` (9), `structure_radius_tests` and `terrain_radius_tests` (their scratch dashers declare the switch) | green |
 | P-15 | `autocast_tests::the_view_lists_the_viewers_switches`; `player_view::tests::a_view_without_autocasts_keeps_its_bytes` | green |
 | P-16 | P-2 to P-6 under movement order rotations 0, 1 and 7 | green: one checksum each |
 | C-1 to C-4, C-6 | `battle_hud::card::tests::c1_…` to `c4_…`, `c6_…`; `hc11` and its siblings unchanged | green |

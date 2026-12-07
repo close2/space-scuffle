@@ -529,6 +529,12 @@ fn a_charge_dash_path_is_tested_at_the_terrain_radius() {
                     min_gap: s(0.6),
                     max_distance: s(4.0),
                 });
+                // The dash's autocast switch, on at creation (plan `2026-12-07-autocast-toggle` D-4).
+                arch.capabilities.autocasts = vec![sim_types::AutocastSpec {
+                    source: sim_types::AutocastSource::AttackDash,
+                    name: "Charge".to_owned(),
+                    on_at_creation: true,
+                }];
             },
         );
         let target_type = register(&mut world, "terrain_radius_target", 0.5, 0.5, |_| {});
