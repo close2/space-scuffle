@@ -8841,3 +8841,68 @@ on its own bars. New bugs take numbers from **B-306** (or the next free at merge
   (d)); G's two-cycles may exceed today's `main` (G2, planning 117 against 77); G flips the showcase's lane fight to
   P1 (§31.6 (c), S-H51). If trial G stops on G2 alone, the orchestrator files the question then (the planning agent's
   handback carries a draft).
+
+### 31.14 Trial K (`WP74`) on today's `main`: the probe fails (ii) and K3 on one root; `WP75` not run (S-H85)
+
+Implementation agent, 2026-12-07, branch `hz-a27k` from `main` `d110c269`; evidence §10.43. Nothing was built in the
+crates: the probe arm is a scratch patch, and every verdict was logged before any production code was written.
+
+- **Base (orchestrator decision under Q0187's default (b)).** Q0187's follow-up (2026-12-07) defaults to (b): `D-H9`
+  stays withheld and trial SC does not run. The start condition of this amendment ("after `D-H9` and trial SC's
+  outcome") is replaced by that default: trial K ran on today's `main`, arm **B** = `d110c269` (`D-H8`, `D-B303`,
+  `D-B304′`, B-283, B-305; neither `D-H9` nor `D-H10`). If the owner later accepts `D-H9`, it is measured on top of
+  whatever trial K leaves.
+- **S-H84 (premise): holds.** On B every planning figure of §31.1 recurs exactly (the crates moved since `001dd12a`
+  are B-283, latent, and B-305, which no matrix battle reaches): ranged switches 4,239, flip-flops 209, two-cycles 77;
+  showcase 21 switches and P1 #20's run (ticks 443–464, 1.23 away); battle 31's 192 losing walks, none ending in
+  reach. Switch sources (the six runs of §31.3) are as planned; of the ranged switches between two live out-of-reach
+  targets in the showcase and battles 31 (seed 8) and 34 (seed 1), 53 of 73 (73 %) release a held target that is no
+  longer a scan candidate.
+- **Pre-registration.** `PREREG.md` (sha256 `be909c4a…`) and the arm's patch `mkK.py` (sha256 `8da3fc7d…`) were written
+  and hashed before arm BK was built: §31.7 as worded, item 3 with a scratch, unhashed `chase_in_reach` written as
+  `7f485f2b` wrote it.
+- **Bars, BK against B** (one run each; development seeds only):
+
+| Bar | B | BK | Verdict |
+|---|---|---|---|
+| K1 matrix ranged switches / flip-flops / two-cycles | 4,239 / 209 / 77 | 230 / 5 / 2 | pass |
+| K1 showcase ranged switches | 21 | 0 | pass |
+| K2 battles 9a, 10, 11a | — | every run byte-identical | pass |
+| K2 melee switches / flip-flops (reported) | 69,363 / 19,034 | 67,530 / 17,469 | — |
+| K3 every ranged switch left traced to item 1, 2 or 3 | — | all 230 in battle 27; seed 3,203,386,110 (the first moved): 8 of 8 are frontier spill-overs; seed 1: 8 of 15 (2 item 1, 5 item 3) | **fail** (unpredicted) |
+| (i) classifier flags (matrix, clashes) | 0 | 0 | pass |
+| (i) verdicts dec / stall / set-up / clock | 1,279 / 150 / 10 / 25 | 1,277 / 150 / 10 / 27 | pass (no stall where B decisive) |
+| (i) new clock ends | — | battle 33 seeds 4, 20, 3,203,386,110 (seed 7 clock → decisive) | pass (predicted §31.6 (b); each traced to a zealot analogue closing to reach in the last 20 ticks) |
+| (i) expectation misses | 2 (16b s5, s8) | 2 (the same) | pass |
+| (i) moved battles attributed | — | 15 (Kr's), each first difference a B switch between live out-of-reach targets that BK keeps | pass |
+| (i) battle 41, 39a, 31 | — | 41 unmoved; 39a no roach wipe (blue mean 8.04 → 7.88); 31 all decisive | pass |
+| (ii) harness, 11 predicted byte-identical families, and `stutter` | — | byte-identical | pass |
+| (ii) `enemy-press` give-ups | 3,059 [2,684, 3,427] | 4,636 | **fail** (unpredicted) |
+| (ii) `enemy-press` `fo_move_max` | 0.3632 | 0.4617 | **fail** |
+| (ii) `mirror` (may move) | 918 / 46 / 36 | 916 / 39 / 45 | reported |
+| (ii) `--permute 7` H-3 | — | 0 of 14,000 | pass |
+| (iii) showcase run clause | one run (P1 #20) | no run | pass |
+| (iii) walk-away clause; lane fight | none over; t296–616 P0, 3 left | none over; t296–620 P0, 4 left | pass (winner unchanged) |
+| (v) CS = S; `Legacy` | — | byte-identical | pass |
+
+- **The two failures have one root: the scope test admits reaches of 0.75–1.0.** §31.7 calls a chase ranged when its
+  weapon's `max_range` exceeds `FRONTIER_MELEE_REACH_CUTOFF` (0.55). The stag behemoth (the Ultralisk analogue,
+  `max_range` 1.0; a melee weapon in 5.0.14) and the harness's `enemy-press` scenes with `range=0.75` and `range=1` are
+  then ranged. In battle 27 the behemoths now keep a held target whose ring is full, and the frontier's spill-over
+  (`D-H7b`), which on B never fires for them (seed 1: 108 acquisition switches, 0 spill-overs), moves them instead: a
+  switch outside §31.7's items, which K3 names a defect of the rule. In `enemy-press` every scene of reach 0.75 or 1.0
+  moves (523 of 1,000; none of reach 0.25 or 0.5) and all the extra give-ups are there (+823, +754): such a unit keeps
+  an enemy inside the press it cannot route to, and its chase ends in `abandon_pursuit` (a `PursuitAbandoned` outcome,
+  counted as a give-up) instead of passing to the enemy its scan offers. §31.3 predicted that ranged pursuers switch
+  only by automatic targeting; the catalog's only unit with a reach between 0.55 and 1.5 is the stag behemoth
+  (battles 15 and 27), and none of its six traced runs had one.
+- **Decision (S-H85).** The probe failed a common bar and K3; the traces go to the orchestrator, nothing is tuned (no
+  other scope, cutoff, margin or cadence was tried), `WP75` does not run and `D-H11` is not built. Trial G stays
+  blocked (S-H88). B-293's check (§26.1) on both arms: not reproduced (P1 #23 stands at (25.47, 38.76) on B and
+  (24.94, 38.86) on BK in ticks 380–430, firing; `rock.py` finds no tick-by-tick alternation). On BK `rock2.py` also
+  finds P0 #7, a targetless attack-mover after the lane fight, rocking near (47.3, 52.3) in ticks 972–1,227 (walked
+  about 3 for a net under 0.25 per 30 ticks); it is not on B, where one fewer P0 unit survives the lane fight. Not a
+  bar of this trial; recorded for the orchestrator.
+- **For the orchestrator.** A re-plan would have to choose the scope from 5.0.14's own melee/ranged distinction (the
+  weapon's data, not a reach cutoff) or bound the keep by whether the held target's firing position can be reached;
+  either is a new rule and a new pre-registered trial, which this agent did not try.
