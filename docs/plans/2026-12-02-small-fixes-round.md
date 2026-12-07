@@ -324,3 +324,46 @@ children that run at once. **If H3:** a Bevy or Mesa defect, recorded with its s
 and on lavapipe in CI's environment with the heartbeat lines in each child's log; `cargo gate quick`. B-262's row
 in `DESIGN.md` §4 names this amendment for the `skirmish_match_tests` half. The proof is the next timeout on CI:
 its child log carries the heartbeat, and the follow-up note is written from it.
+
+**Outcome (built 2026-12-07, branch `b262-heartbeat`).** The heartbeat is built as written, with one field added
+(below). The skirmish children do not use Amendment 2's `shot_ready.rs`; they shoot after their own staging, and
+the stall is not in the shot.
+
+- *Reproduced.* 20 runs of the target on lavapipe in CI's environment (`SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe`,
+  Xvfb, `--test-threads=2`, pinned to four CPUs with `taskset -c 32-35`, the four the user slice may use, under
+  `flock ~/scratch/gate.lock`; logs and each child's whole log in `~/scratch/b262-skirmish/`). Run 2 is void: the
+  test binary was replaced under it, so the parent could not re-execute itself. Of the other 19 runs (38 children),
+  4 timed out (runs 5, 7, 13 and 19), 7 children in all; in runs 5, 7 and 19 both children of the run stalled, as on
+  CI. Every stalled child had logged `pilot: tick 5: Foundation` and then nothing but heartbeats until the
+  deadline.
+- *Not H1, H2 or H3.* In every stalled child the frames kept coming (1.0 to 1.6 main frames a second, render frames
+  one behind), no screenshot was pending and no `Screenshot` entity existed, and the staging phase stayed at
+  `await foundation` from its first lines to the deadline: the child never reached a shot. The passing children
+  reached `pilot: tick 90: Done` about 10 s after `Foundation`.
+- *Shown: the pilot's Resume click is lost.* A field was added to the line, the battle's last published tick and
+  whether its clock is paused (`battle tick <t> paused | running`), and the reproduction was rerun with it until a
+  stall (`~/scratch/b262-skirmish/diag/`, run 2). Both stalled children read `battle tick 5 paused` from before the
+  pilot's `Resume` to the deadline; in the passing run the clock read `running` at ticks 40 and 65 after `Resume`.
+  The staging stops the clock once the funded bank is published (`FundPublishing` → `AwaitFoundation`), the pilot's
+  `Resume` stage clicks the HUD's pause button to start it again, and the foundation, and so the pilot's `Done` and
+  the staging's shots, need the clock running. Nothing restarts it, so the child waits until the harness's deadline.
+- *Why the click is lost (mechanism, read from the code and the frame times).* The pause button is the only egui
+  widget the pilot clicks; the rest of its input is world clicks and keys. The pilot sends the button's press and
+  its release on consecutive frames, bevy_egui 0.33 stamps egui's input with `Time<Real>` (`input.rs:783`, `:808`),
+  and egui 0.31 counts a release as a click only if it comes within `max_click_duration`, 0.8 s, of the press
+  (`input_state/mod.rs:44`, `:1271`). A frame longer than 0.8 s therefore turns the click into a long press that
+  toggles nothing. Around the `Resume` line the stalled children ran 0.77 to 2.0 s a frame (ten-second averages from
+  the heartbeat); the passing children 0.43 to 0.71 s, except three at 0.83 to 1.0 s whose one release frame was
+  evidently shorter than the average. Two lavapipe clients on four loaded CPUs are what pushes the frame past
+  0.8 s, which is why both children of a run tend to stall together.
+
+**Decision.** The cause is none of the three this note planned a cure for, so no cure is built here: no threshold,
+limit, `test_threads`, assertion or retry changed. The heartbeat is landed with the added field, the diagnostic CI
+needs. The cure is a follow-up note: the pilot's click on an egui widget must not depend on frame time, for example
+by sending the press and the release within one frame, or by confirming that the clock is running (the HUD's
+button caption or `LabState::battle_paused`) before leaving `Resume`. Lowering `test_threads` to 1 (the H1 cure)
+would only make the long frame rarer.
+
+**Tested.** `the_heartbeat_names_each_phase_and_the_pending_screenshot` (every `StagePhase` name; a paused clock with
+a pending screenshot, and a running clock with none); the target passed on the physical GPU (radv) with the
+heartbeat lines in each child's log; `cargo gate quick` and the package tier.
