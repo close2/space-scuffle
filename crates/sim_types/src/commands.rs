@@ -603,6 +603,22 @@ pub struct AbilitySpec {
     /// when omitted.
     #[serde(default)]
     pub usage: AbilityUsage,
+    /// Whether a caster stops without decelerating for this ability (`StarCraft` II 5.0.14
+    /// `Flags NoDeceleration` of a `CAbilEffect` ability): it keeps its accelerated speed until
+    /// its cast reach and halts on the tick the range check passes. `false` (the engine default,
+    /// `core` AbilData:34–88): a caster with a finite deceleration brakes into its reach and
+    /// stops at its deceleration. Read only for a targeted cast
+    /// ([`AbilityEffectSpec::is_targeted_cast`]), as catalog validation checks (plan
+    /// `2026-12-07-ability-no-deceleration` D-1). Catalog data, not hashed.
+    #[serde(default)]
+    pub stops_without_deceleration: bool,
+    /// Whether the cast may begin while its caster still decelerates (`StarCraft` II 5.0.14
+    /// `Flags AllowMovement`): `true` casts on the tick the range check passes and lets the
+    /// caster glide on; `false` (the engine default) waits until the caster is at rest. Read only
+    /// for a targeted cast (plan `2026-12-07-ability-no-deceleration` D-1, D-3). Catalog data,
+    /// not hashed.
+    #[serde(default)]
+    pub casts_while_moving: bool,
 }
 
 impl AbilityEffectSpec {

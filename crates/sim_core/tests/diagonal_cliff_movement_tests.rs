@@ -318,6 +318,8 @@ fn author_blink(world: &mut SimWorld, kind: UnitTypeId) -> TestResult {
         target_filter: None,
         origin: None,
         usage: sim_types::AbilityUsage::default(),
+        stops_without_deceleration: false,
+        casts_while_moving: false,
     }];
     Ok(())
 }
