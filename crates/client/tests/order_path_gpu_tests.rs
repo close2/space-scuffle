@@ -27,6 +27,9 @@
 //!   selection: no tick runs between the shots.
 //! - The patches lie on the screen and away from the worker, whose own selection ring changes with
 //!   the selection.
+//! - No shot is taken before the scene could be drawn whole for some frames: no render
+//!   pipeline compiling and no map sprite loading (`support/shot_ready.rs`, B-262); such a frame
+//!   leaves their draws out.
 
 #![allow(
     clippy::expect_used,
@@ -49,6 +52,8 @@ mod battle_harness;
 )]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
+#[path = "support/shot_ready.rs"]
+mod shot_ready;
 
 use std::path::{Path, PathBuf};
 
@@ -81,7 +86,8 @@ const REPORT_FILE: &str = "order_path.ron";
 /// The viewer: the skirmish's first seat.
 const VIEWER: PlayerId = PlayerId(0);
 
-/// Rendered frames between a change and its capture.
+/// Rendered frames between a change and its capture, counted once the scene could be drawn whole
+/// for [`shot_ready::IDLE_FRAMES`] frames (B-262).
 const SETTLE_FRAMES: u32 = 3;
 /// Frames the camera's look height must hold still before staging.
 const STILL_CAMERA_FRAMES: u32 = 3;
@@ -460,6 +466,7 @@ fn stage_shots(
     mut selection: ResMut<'_, BattleSelection>,
     fog: Option<Res<'_, BattleFog>>,
     cameras: Query<'_, '_, (&Camera, &GlobalTransform, &RtsCamera)>,
+    readiness: Res<'_, shot_ready::ShotReadiness>,
 ) {
     let Some(fog) = fog else {
         panic!("the skirmish presents a player, so it keeps a fog");
@@ -471,6 +478,8 @@ fn stage_shots(
         return;
     };
     let tick = published_tick(&session);
+    // A pipeline still compiling or a sprite still loading leaves draws out of the frame (B-262).
+    let waiting = !shot_ready::ready(&readiness);
     staging.phase = match staging.phase {
         Phase::Boot if tick < 2 => Phase::Boot,
         Phase::Boot => Phase::Booting {
@@ -497,9 +506,9 @@ fn stage_shots(
             record(&mut staging, &session, (camera, camera_transform));
             Phase::Settling { shot: 0, frames: 0 }
         }
-        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES => Phase::Settling {
+        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES || waiting => Phase::Settling {
             shot,
-            frames: frames + 1,
+            frames: if waiting { 0 } else { frames + 1 },
         },
         Phase::Settling { shot, .. } => {
             capture(&mut commands, &staging.directory, shot);
@@ -557,6 +566,7 @@ fn order_path_display_child() {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    shot_ready::install(&mut app);
     app.insert_resource(Staging {
         directory: Path::new(&directory).to_path_buf(),
         ..Staging::default()

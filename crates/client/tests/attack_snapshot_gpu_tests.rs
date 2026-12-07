@@ -28,6 +28,9 @@
 //! # Invariants verified
 //! - The three shots differ only by the image and the attacker's reveal: the clock is stopped
 //!   for the first two, and the third is taken after one more published tick.
+//! - No shot is taken before the scene could be drawn whole for some frames: no render
+//!   pipeline compiling and no map sprite loading (`support/shot_ready.rs`, B-262); such a frame
+//!   leaves their draws out.
 //! - Setting `SPACE_SCUFFLE_ATTACK_SNAPSHOT_KEEP` to a directory makes the parent copy the shots
 //!   there, for review; it changes nothing the test asserts.
 
@@ -53,6 +56,8 @@ mod attack_snapshot_stage;
 )]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
+#[path = "support/shot_ready.rs"]
+mod shot_ready;
 
 use std::path::{Path, PathBuf};
 
@@ -88,7 +93,8 @@ const REPORT_FILE: &str = "snapshot.ron";
 /// Camera distance, in world units, that frames the fight from close by.
 const CAMERA_DISTANCE: f32 = 16.0;
 /// Rendered frames between a change and its capture, counted once the fog of war's fade settled
-/// (plan `2026-12-02-fog-of-war-presentation` D-7).
+/// (plan `2026-12-02-fog-of-war-presentation` D-7) and the scene could be drawn whole for
+/// [`shot_ready::IDLE_FRAMES`] frames (B-262).
 const SETTLE_FRAMES: u32 = 3;
 /// Frames the camera's look height must hold still before a shot.
 const STILL_CAMERA_FRAMES: u32 = 3;
@@ -359,12 +365,16 @@ fn stage_shots(
     pool: Option<Res<'_, AttackSnapshotPool>>,
     images: Query<'_, '_, (&GlobalTransform, &Visibility), With<AttackSnapshotBubble>>,
     mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
+    readiness: Res<'_, shot_ready::ShotReadiness>,
 ) {
     if !session.is_ready() {
         return;
     }
-    // A change of sight fades the ground over `fade_seconds`: frames are counted once it settled.
-    let fading = field.as_deref().is_some_and(FogField::is_fading);
+    // A change of sight fades the ground over `fade_seconds`, and a pipeline still compiling or
+    // a sprite still loading leaves draws out of the frame (B-262): frames are counted once both
+    // settled.
+    let waiting =
+        field.as_deref().is_some_and(FogField::is_fading) || !shot_ready::ready(&readiness);
     let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
@@ -409,9 +419,9 @@ fn stage_shots(
                 patch((camera, camera_transform), centre, radius * FOOTPRINT_HALF);
             Phase::Settling { shot: 0, frames: 0 }
         }
-        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES || fading => Phase::Settling {
+        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES || waiting => Phase::Settling {
             shot,
-            frames: if fading { 0 } else { frames + 1 },
+            frames: if waiting { 0 } else { frames + 1 },
         },
         Phase::Settling { shot, .. } => {
             capture(&mut commands, &staging.directory, shot);
@@ -555,6 +565,7 @@ fn run_staged_child<M>(mode: ClientMode, staging_system: impl IntoSystemConfigs<
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    shot_ready::install(&mut app);
     app.insert_resource(Staging {
         directory: Path::new(&directory).to_path_buf(),
         ..Staging::default()
@@ -886,12 +897,16 @@ fn stage_remembered(
     pool: Option<Res<'_, AttackSnapshotPool>>,
     images: Query<'_, '_, (&GlobalTransform, &Visibility), With<AttackSnapshotBubble>>,
     mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
+    readiness: Res<'_, shot_ready::ShotReadiness>,
 ) {
     if !session.is_ready() {
         return;
     }
-    // A change of sight fades the ground over `fade_seconds`: frames are counted once it settled.
-    let fading = field.as_deref().is_some_and(FogField::is_fading);
+    // A change of sight fades the ground over `fade_seconds`, and a pipeline still compiling or
+    // a sprite still loading leaves draws out of the frame (B-262): frames are counted once both
+    // settled.
+    let waiting =
+        field.as_deref().is_some_and(FogField::is_fading) || !shot_ready::ready(&readiness);
     let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
@@ -974,10 +989,10 @@ fn stage_remembered(
                 patch((camera, camera_transform), centre, radius * FOOTPRINT_HALF);
             RememberedPhase::Settling { shot: 0, frames: 0 }
         }
-        RememberedPhase::Settling { shot, frames } if frames < SETTLE_FRAMES || fading => {
+        RememberedPhase::Settling { shot, frames } if frames < SETTLE_FRAMES || waiting => {
             RememberedPhase::Settling {
                 shot,
-                frames: if fading { 0 } else { frames + 1 },
+                frames: if waiting { 0 } else { frames + 1 },
             }
         }
         RememberedPhase::Settling { shot, .. } => {
@@ -1128,6 +1143,7 @@ fn remembered_structure_child() {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    shot_ready::install(&mut app);
     app.insert_resource(RememberedStaging {
         directory: Path::new(&directory).to_path_buf(),
         ..RememberedStaging::default()
