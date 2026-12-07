@@ -136,14 +136,17 @@ pub enum GameCommandError {
     /// The entity is no carrier, or cannot carry what was asked.
     #[error("{0:?} cannot carry this")]
     NotACarrier(EntityId),
-    /// The passengers would not fit.
+    /// The passengers would not fit: too few free slots, or, when the slots fit, too few free
+    /// places under the carrier's passenger count (`max_cargo_count`; plan
+    /// `2026-12-07-transport-unload-cadence` D-2), in which case `free` and `needed` count
+    /// passengers.
     #[error("{carrier:?} has {free} free slots, {needed} are needed")]
     CarrierFull {
         /// Requested carrier.
         carrier: EntityId,
-        /// Slots still free.
+        /// Slots (or passenger places) still free.
         free: u32,
-        /// Slots the selection needs.
+        /// Slots (or passengers) the selection needs.
         needed: u32,
     },
     /// A passenger is larger than the carrier takes (5.0.14 `MaxCargoSize`; plan
