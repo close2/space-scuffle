@@ -8017,3 +8017,286 @@ scope); `WP70` does not run, the goldens and `DESIGN.md` §5 are untouched, and 
   harness bars; C's miss of C3 is the order effect §29.7 predicted, which `D-H9` removes in planning (SC: showcase
   exact touches 8), so the two trials interact through Q0187.
 - **Storyboard:** not taken (no arm was kept); the take owed for `D-H8` stays owed to the next kept movement package.
+
+## 30. Amendment 26 (planning agent, 2026-12-07) — Q0187 (c): `D-H10` Judged Beside `D-H9`; One Pre-Registered Arm, Trial SC, on `main` With `D-H9` Landed (`WP71`–`WP73`)
+
+- **Author:** a planning agent for the orchestrator, from the owner's answer to Q0187 ((c): "Ship `D-H9`, then trial
+  both `D-H9` and `D-H10` together as one new pre-registered arm … Accept `D-H9`'s three development-scene misses
+  (subject to the remaining extended-scene, speed, golden, and showcase bars), and judge `D-H10` only alongside
+  `D-H9` (including choke give-ups)"). Charter §6, full plan: the arm moves showcase positions, battle 40, the lane
+  fight's timing and goldens. **Branch:** `hz-a26-plan` from `origin/main` `53793103` (crates equal to `6e3fefb8`,
+  trials S's and C's base).
+- **Two packages, one order.** `D-H9` lands on its own, from `~/scratch/hz-a25s/patches/0001-*.patch` (sha256
+  `f13862f14a911a43…`), under §29.9's remaining bars for trial S as the owner bound them: XD on the built arm, C-0 and
+  the release bench, goldens, and the radv storyboard take with stills at site A (§29.11 `WP68`; a separate
+  implementation agent, in parallel with this amendment; its record is that package's, not this one's). **This
+  amendment's arm starts only once `D-H9` is on `main`** (S-H80). Its reference is `main` with `D-H9`; its arm adds
+  `D-H10` and nothing else.
+- **Inputs:** §29 (both rules, §29.5 and §29.6; the bars §29.9; the stop rules §29.10; the records §29.13 and §29.14),
+  evidence §10.38–§10.40, Q0187 and its two updates, B-300's row in `DESIGN.md` §4, the owner's movement rules
+  (2026-11-24, 2026-11-29: allies may nudge an attacker only within its weapon band; Hold Position never moves; enemies
+  never push; a flank walk round one's own firing line is normal), Q0162 (no fitting to a test set), the owner's
+  2026-11-20 note (simpler deviations allowed).
+- **Not reopened.** Both rules stay exactly as §29.5 and §29.6 word them; `D-H10`'s code is `~/scratch/hz-a25c/
+  patches/mkC.py` (sha256 `f6ae0a984b7cb9eb…`; `0001-D-H10-probe-mkC.patch`, sha256 `cc7bfc89d59a93e7…`), unchanged.
+  No band, clearance, cap, scope, share or constant is changed for the pair (S-H82). §16.1's binding constraints,
+  F31, §19.9's classifier, every kept rule (`D-H7t`, `D-H7s′`, `D-H7r′`, `D-B295`, `D-B303`, `D-B304′`, `D-H8`, and
+  `D-H9` once landed). `D-H7x` and the corner-scoped probe stay rejected.
+
+### 30.1 Why the pair, and what the trial must show
+
+Trial C failed for two kinds of reason (§29.14). One was the order effect §29.7 predicted: without `D-H9`, `D-H10`
+changes the order in which P1's column reaches its ramp, and co-walkers press #23 and #24 onto the face y = 52
+(cause 1 at A′; showcase exact touches 61 → 75). `D-H9` is the rule against exactly that press, so with `D-H9` on
+`main` that failure should not recur. The other was not predicted and is not obviously removed by `D-H9`: `D-H10`
+keeps a waypoint a little longer, and in a few narrow-gap and lane scenes that turns a walker into a give-up (`gap`
+12 → 14, `lanes` 8 → 10 on the base without `D-H9`), and one `corner` and one `lanes` scene reach a larger moving
+overlap. The owner made the second the decisive bar: `D-H10` ships only if the pair passes, "including choke
+give-ups". So the trial asks one question: **on `main` with `D-H9`, does adding `D-H10` remove the cut at the bend
+and keep `D-H9`'s gains, without a single extra give-up or deadlock at a choke and without any test-scene family
+getting worse than `main` with `D-H9`?** Everything else (XD, speed, goldens, the take) is asked only of a build
+that passes the probe.
+
+### 30.2 Arms and the base (registered now)
+
+- **B9** = `main` at the package's base with `D-H9` landed (the commit that lands it, and whatever else `main` has
+  then), re-measured first (S-H80). **SC** = B9 + `D-H10` (`mkC.py` applied as a scratch patch for the probe;
+  the built rule for `WP72`).
+- **The premise B9 must meet before any arm is run** (S-H80): its showcase `WS`/`WC` rows equal
+  `~/scratch/hz-a25s/o/BS/show.tr`'s, its battle 40 gives 214 / 160 / 160 (contacts / exact / pressed by a friend),
+  and its `corner` harness CSV equals `~/scratch/hz-a25s/o/BS/harness/corner.csv` (all three already shown for the
+  build `fa7327f3` in §29.13 and reproduced in §30.3); its other harness families are re-run on B9 (13 families and
+  the mirror, development 1–1,000) and become the reference, since §29.13 checked `SB` = `BS` on `corner` only. If
+  `main` has since gained another movement package (the B-283 build of plan `2026-12-07-ability-no-deceleration` is
+  in flight and predicted to move no battle; or any other), B9's figures are recorded as found before SC is run and
+  every bar below is read against them, not against §30.3.
+- **B** (`main` before `D-H9`, trials S's and C's reference, `~/scratch/hz-a25s/o/B/`) is reported beside B9 for the
+  owner, never barred against: the owner accepted `D-H9`'s misses, so B9 is the reference of every bar.
+
+### 30.3 Planning measurement (information; one run per arm, nothing iterated or tuned)
+
+Run on a scratch copy (`~/scratch/hz-a26-plan/`: `o/{S9,SC}/`, `o/rows-harness-SC-vs-S9.md`,
+`o/rows-harness-SC-vs-B.md`, `logs/`, `scripts/build-sc.sh`; no evidence section is written for it, this table is its
+record). The scratch worktree (removed after) was `origin/main` `25168400` (crates equal to `53793103` and `6e3fefb8`)
+with `D-H9`'s patch applied by `git am` (`29431bb4`), so its crates are the build `fa7327f3`'s; **S9** = that tree's
+tools (the copies of trial S's `SB` binaries, `~/scratch/hz-a25s/bin/*-SB`), **SC** = that tree plus `mkC.py` (tools
+built into `cargo-target/hz-a26-plan`, removed after; the binaries are kept in `bin/`). Scripts are §10.39's
+(`~/scratch/hz-a25c/scripts`, paths changed). Development seeds only: the showcase's own seed, the 24 F31 seeds of
+every battle (`Horizon` only), harness development 1–1,000 of the 13 families and the mirror. No held-out set (HZ-A,
+HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016) and no XD was played. S9's showcase `WS`/`WC` rows, `attr40.seeds`
+and `probe.txt` equal `~/scratch/hz-a25s/o/BS/` byte for byte, so BS's harness CSVs stand for S9's below. SC's
+showcase `WS`/`WC` rows equal §29.7's planning arm SC (`~/scratch/b300-plan/o/P3/show.tr`) byte for byte and its
+battle 40 gives §29.7's 161 / 130 / 125, so the prototype, the scratch patches and this base agree.
+
+| Measure (showcase unless named) | B (old `main`, information) | S9 (= B9) | SC |
+|---|---:|---:|---:|
+| Contacts eps 0.01 (pressed by a friend) | 98 (67) | 75 (34) | **12** (7) |
+| — site A / A′ / B / elsewhere | 66 / 3 / 10 / 19 | 37 / 11 / 2 / 25 | 10 / 1 / 1 / 0 |
+| Exact touches; at site A′ | 61; 0 | 32; 6 | **8**; 0 |
+| — per unit | #5 3, #7 5, #8 2, #10 1, #12 13, #13 35, #22 2 | #6 4, #7 2, #10 9, #12 1, #13 15, #23 1 | #7 1 (B), #13 7 (A's vertices) |
+| Eps 0.01: face presses by a friend / vertex presses by a friend | 48 / 26 | 10 / 31 | 0 / 9 |
+| Site B face `g < 0.05` share; its 10th percentile | 0.255; 0.039 | 0.189 (49/259); 0.038 | **0.000** (0/224); 0.181 |
+| Corner `g < 0.05` share: A / A′ / B | 0.104 / 0.057 / 0.065 | 0.096 / 0.072 / 0.068 | 0.032 / 0.008 / 0.020 |
+| Own-step contacts at vertices, showcase + battle 40 | 4 + 38 = 42 | 7 + 34 = 41 | 0 + 20 = 20 |
+| Battle 40 (24 seeds): contacts / exact / pressed by a friend | 449 / 311 / 366 | 214 / 160 / 160 | 161 / 130 / 125 |
+| — face presses / vertex presses by a friend; own-step at the ramp corner (44, 47) | 204 / 185; 37 | 5 / 165; 34 | 0 / 141; 20 |
+| — seeds ending with 1 tank (expectation 2–3); matrix misses | s18; 4 | s12, s18; 5 | s12 (t410), s13 (t465); 5 |
+| Matrix (`Horizon`, every battle, 24 seeds): flags; verdicts | 0; 1,279 / 150 / 10 / 25 | equal | equal; only battle 40 moved |
+| Lane fight (S-H51) | t296–616, P0, 3 left | t296–616, P0, 3 left | t298–649, P0, 3 left |
+| Tick-0 routes summed | 1,663.77 | 1,663.77 | 1,663.61 |
+| Harness dev 1–1,000: deadlocks + give-ups `gap` / `lanes` / `corner` | 12 / 8 / 0 | 10 / 8 / 0 | **8 / 6 / 0** |
+| — scenes newly giving up on SC (better) | — | — | `gap` 782 (325, 720); `lanes` 818, 871, 920 (208, 242, 488, 601); `corner` none |
+| — `fo_move_max` `gap` / `lanes` / `corner` / `enemy-press` | 0.1071 / 0.0770 / 0.1018 / 0.3632 | 0.1029 / 0.1015 / 0.0654 / 0.3930 | 0.1007 / 0.0920 / **0.0722** / 0.3930 |
+| — `corner` M1; M1-hi (S9's 95 % interval) | 918; 183 | 1,108; 209 | 1,140 [966, 1,270]; 232 [175, 244] |
+| — `mean_done_tick` `gap` / `lanes` / `corner` | 231,520.7 / 270,097.9 / 227,030.6 | 232,075.0 / 270,575.8 / 227,315.2 | 232,691.1 / 271,537.9 / 227,723.2 (each inside S9's interval) |
+| — `rows.py` against S9 | — | — | **`corner` `fo_move_max` 0.0654 → 0.0722** (scene 72, `w=2;r=0.5625;n=22;v=0.1875`: S9 0.0393; next 844, 0.0707, S9 0.0310); every other column of every family not worse; moved `gap` 954, `corner` 989, `lanes` 1,000; the 10 other families and the mirror byte-identical to S9 (`hallway`, `corridor`, `enemy-press` included) |
+| — `rows.py` against B (information) | — | — | `corner` M1 and M1-hi, `enemy-press` and `lanes` `fo_move_max` (`D-H9`'s accepted misses, `lanes` lower than S9's) |
+
+- **The pair does what both trials aimed at.** With `D-H9` on the base, `D-H10`'s order effect at A′ is gone (exact
+  touches there 6 → 0, contacts 11 → 1), the cut at B is gone (face `g < 0.05` 0.189 → 0), every face press by a
+  friend is gone on the showcase and battle 40, and the showcase's exact touches fall 32 → 8, all eight at vertices
+  pressed by a friend (#13 at A's jambs (29, 12) and (26, 12), #7 at B): the vertex slides §29.12 leaves out of scope.
+- **Chokes.** Unlike trial C on the base without `D-H9`, the pair's chokes improve in total (`gap` 10 → 8, `lanes`
+  8 → 6), though four scenes newly give up (one in `gap`, three in `lanes`) while six improve; the trial traces each.
+- **One column misses.** The largest moving-friend overlap in `corner` rises above S9's (0.0654 → 0.0722, two
+  scenes above S9's largest), still below old `main`'s 0.1018 and trial C's 0.1191; the mechanism is trial C's (a
+  unit that keeps its waypoint closes on the friend ahead), not traced here. Under `rows.py`'s strict maximum this
+  fails (ix) against B9. It is registered as a predicted miss in §30.4, not used to change any bar or the rule.
+- **Not measured in planning:** `Solver` and `Legacy` matrices, clashes, battle 41's stands, `--permute 7`, XD, C-0,
+  the bench, goldens. Trials S and C each left `Solver`, `Legacy`, clashes and battles 41, 39a and 31 byte-identical,
+  and both rules act only under `Horizon`; the prediction is the same for the pair.
+
+### 30.4 Bars (registered now, before any trial tool is built; development seeds, and XD on the built arm only)
+
+Release tools; one run per arm; the tools of §10.39 with the exact face test (§29.13: `wall_probe.rs`'s `|F` / `|V`
+flag); `sbars.py` for the contact splits, `cbars.py` for the clearance shares, `rows.py` (with `path` and
+`mean_done_tick`) for the harness. Every bar is **SC against B9**. Each carries its prediction from §30.3; "predicted
+miss" means the planning run already misses it, which does not change the bar (Q0162) and is the risk the
+orchestrator weighs before starting `WP71` (§30.9).
+
+**The hard bar (the owner's):**
+
+- **SC0 (chokes).** Harness development 1–1,000: in each of `gap`, `lanes` and `corner`, deadlocks plus give-ups not
+  above B9's, per family, whatever the bootstrap interval says (an increase inside B9's interval fails, as trial C's
+  did); in `hallway` and `corridor` byte-identical or not worse by `rows.py`. Every scene where a walker gives up or
+  deadlocks on SC and not on B9 is traced to the first `D-H10` refusal (scope fired, the clearance, the waypoint held,
+  the partner), and so is every scene that improves. *Prediction:* B9 10 / 8 / 0 → SC 8 / 6 / 0; four scenes newly
+  give up (`gap` 782; `lanes` 818, 871, 920) and six improve (`gap` 325, 720; `lanes` 208, 242, 488, 601); `hallway`
+  and `corridor` byte-identical to B9. **Pass**, with the four scenes to trace.
+
+**The cause, and that `D-H9`'s gains are kept:**
+
+- **SC1 (the bend).** Showcase face `g < 0.05` share at site B at most half of B9's, its 10th percentile not lower;
+  battle 40's own-step contacts at the ramp corner (44, 47) lower than B9's. *Prediction:* 0.189 → 0.000, 10th
+  percentile 0.038 → 0.181; 34 → 20. Pass.
+- **SC2 (the corners).** Showcase corner (vertex) `g < 0.05` share not above B9's at each of A, A′ and B; own-step
+  contacts at vertices, showcase and battle 40 summed, lower than B9's. *Prediction:* 0.096 / 0.072 / 0.068 → 0.032 /
+  0.008 / 0.020; 41 → 20. Pass.
+- **SC3 (`D-H9` kept).** Showcase and battle 40 face contacts pressed by a friend not above B9's (10; 5), and every
+  one left on SC traced to the §29.5 condition that left its pair out of scope (one in scope stops, S-H78); vertex
+  presses by a friend not above B9's (showcase 31, battle 40 165). *Prediction:* 10 → 0; 5 → 0; vertex 31 → 9,
+  165 → 141. Pass.
+
+**The look (what the owner sees in the showcase):**
+
+- **SC4 (exact touches).** Showcase exact touches at most half of B9's in total (32, so ≤ 16), and at site A′ not
+  above B9's (6): the order effect that sank trial C's C3 must not return. Eps-0.01 contacts lower than B9's (75).
+  Per unit reported; each unit above B9 traced (cause 1 at a face in `D-H9`'s scope stops under S-H78; a cut the rule
+  should have refused stops likewise). *Prediction:* 32 → **8** (planning's figure for the pair; #13 7 at site A's
+  vertices (29, 12) and (26, 12), #7 1 at B), A′ 6 → 0, eps 75 → 12. Pass.
+- **SC5 (battle 40's wall).** Battle 40 contacts at eps 0.01 and exact touches not above B9's in total.
+  *Prediction:* 214 → 161; 160 → 130. Pass.
+
+**Common bars (§29.9's, against B9; "no test-scene family worse" relative to B9, not to old `main`):**
+
+- **(i)–(vi)** of §24.10: matrix flags 0 and verdicts equal; no stall end where B9 is decisive; misses not above B9's
+  except restatements under §19.9 item 3; every moved battle attributed (first differing tick at or after the first
+  `D-H10` refusal); battle 41 all six alive and #4's longest out-of-reach stand ≤ 25 ticks; battle 39a no Roach wipe;
+  battle 31 0 time-outs; CS = S and `Legacy` unchanged (S-H57); goldens (built arm); clippy and C3, C8, C10–C14
+  (built arm). *Prediction:* flags 0, verdicts 1,279 / 150 / 10 / 25 equal; only battle 40 moves; its seeds below
+  the expectation change from s12 and s18 (B9) to s12 and s13 (SC, red wins with 1 tank at t410 and t465), so the
+  count of misses is B9's (5) and s13 is a new miss to attribute; whether s13's count lies inside the range
+  `matchup_matrix.ron` restates for battle 40 (red (1, 3), Amendment 18 `WP50`) is read, not assumed. Pass on the
+  count; s13 is the one battle reading to watch.
+- **(ix)** harness development 1–1,000, 13 families and the mirror, every family not worse than B9 by `rows.py` (the
+  bootstrap interval for the totals, and the strict largest moving-friend overlap `fo_move_max`), `gap`, `lanes`,
+  `corner`, `hallway`, `corridor`, `deep-queue` named; `--permute 7` H-3 0 of 14,000, run last and only if no other
+  probe bar has failed; XD on the built arm (below). *Prediction:* **one predicted miss, `corner`'s
+  `fo_move_max` 0.0654 → 0.0722** (scene 72; still below old `main`'s 0.1018); every other column of every family
+  not worse than B9 (`gap`, `lanes`, `corner` totals, M1, `path` and `mean_done_tick` inside B9's intervals); the 10
+  families other than `gap`, `lanes` and `corner`, and the mirror, byte-identical to B9; `lanes`' largest overlap
+  0.1015 → 0.0920 and `gap`'s 0.1029 → 0.1007 fall. `--permute 7`: not reached if the miss is confirmed (S-H82).
+- **(x)** the lane fight's winner (S-H51; a change goes to the owner with the take before any re-time).
+  *Prediction:* B9 t296–616, P0 wins, 3 left → SC t298–649, P0 wins, 3 left. No flip.
+- **(xi)** tick-0 routes summed within 2 % of B9's; the lane fight's first tick within 2 %. *Prediction:* 1,663.77 →
+  1,663.61; t296 → t298. Pass.
+- **(xii)** (built arm) C-0 every row ≥ 54 projected ticks per second; the release bench every scenario ≥ 25 (charter
+  §3.1). *Prediction:* not measured (no built arm); expected to pass: `D-H10` adds two `clearance` reads and one sweep
+  per hand-off candidate only (§29.6); B9's figures are `D-H9`'s landing record.
+- **XD (built arm only).** 7,000,001–7,010,000, the 13 families and the mirror, SC's build against B9's XD CSVs
+  (those of `D-H9`'s landing if B9's crates equal the build it measured, else re-run on B9): every family not worse by
+  `rows.py`, and in `gap`, `lanes` and `corner` deadlocks plus give-ups not above B9's (SC0's rule on XD).
+  *Prediction:* not measured (no built arm); the development run's direction says `corner`'s and `lanes`'
+  `fo_move_max` are the columns at risk (§29.14 and §30.3), and XD's 10,000 scenes per family make a single scene
+  above B9's largest overlap more likely, not less (`D-H8`'s fourth miss was exactly that, §24.14).
+
+### 30.5 Stop rules (fixed in advance)
+
+- **S-H80 (premise).** `WP71` starts only on a `main` that carries `D-H9`. If `D-H9`'s landing fails one of its
+  remaining bars and is reverted, this trial does not run: the owner's answer judges `D-H10` only beside `D-H9`, so
+  the orchestrator takes it back to the owner. If B9 does not reproduce §30.2's premise (or, on a base with another
+  movement package, its own figures are not recorded before any SC run), the implementer stops and reports.
+- **S-H81 (probe before build).** `PREREG.md` (this section's bars, the rule as §29.6 words it, the tools' readings)
+  is written and hashed before any trial tool is built; B9 is measured, then SC; **every probe bar is read and its
+  verdict written in the log before any production code of `D-H10` is written or any `WP72` branch exists.** Trial S
+  wrote its build alongside the probe's measurement, before (ix) was read (§29.13, "The build"); that is not repeated.
+- **S-H82 (probe result).** If SC fails any probe bar, `WP72` does not run and the traces go to the orchestrator for
+  the owner, whether or not the miss was predicted in §30.4: a predicted miss is a known risk, not a pass. Nothing is
+  tuned (no other clearance, cap, slack or scope; no change to `D-H9`). A predicted miss does not stop measurement:
+  the probe's other bars are still measured and reported, so the owner decides on the whole table (trial S stopped
+  before its other bars, which left Q0187 with less to decide on). An **unpredicted** miss stops measurement at once
+  (as S-H74 and S-H76); `--permute 7` runs only if no bar has failed.
+- **S-H83 (build).** The built `D-H10` must reproduce SC byte for byte on the showcase and battle 40 wall traces and
+  on `gap`, `lanes` and `corner` development 1–1,000 before XD, C-0 or the bench is run; a difference stops until
+  traced. A built `D-H10` that fails any bar (XD, C-0, the bench, goldens, the take's winner) is reverted; `D-H9`
+  stays on `main` either way.
+- **S-H78 (reach)** carries: a family or battle predicted byte-identical (§30.3: every family but `gap`, `corner`,
+  `lanes`; every battle but 40) that moves, or a moved scene whose trace shows no `D-H10` refusal, stops measurement
+  until traced.
+- **S-H79 (the owner's rules)** carries: a WP that would move a holder, let an enemy push, change an attacker's share
+  outside its weapon band, or keep a waypoint for an engaged unit stops. `D-H10` acts only on a walking unit's
+  waypoint hand-off under `Horizon`; `D-H9`'s scope already excludes enemies, holders and engaged units. A flank walk
+  round one's own firing line is normal and not a failure of any bar.
+- **S-H51** (a lane-fight winner change goes to the owner with the take before any re-time) and **S-H57** (CS ≠ S or
+  a `Legacy` change stops) carry.
+- **Held-out sets are forbidden** throughout (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016, HZ-C2's
+  showcase and crowd seeds); XD 7,000,001–7,010,000 is played only on the built arm, only for the XD bar; no figure
+  of this amendment may be changed to make a bar pass (Q0162).
+
+### 30.6 Tests (`WP72`)
+
+§29.8's `D-H10` tests 8–12, unchanged in intent, in `locomotion.rs` (units) and
+`crates/sim_core/tests/route_following_tests.rs` (integration), red on B9 where marked; `D-H9`'s tests 1–7
+(`wall_press_tests.rs` and the units landed with it) stay green unchanged. One test is added for the pair:
+
+13. **Red (integration, on B9):** in `wall_press_tests.rs`, a column of eight armed ground units chosen from the
+    shipped catalog by properties (smallest radius; no identity named, C5) walks along a straight wall and then rounds
+    an open plateau corner (battle 40's terrain, as §29.13's test 7): no walking body's contact-phase displacement
+    goes into a face it walks along while touching it (`D-H9`), and after the corner no walking body's clearance less
+    its terrain radius falls below `CORNER_SAFETY_MARGIN` within two cells of the next face, nor touches (`D-H10`).
+    Red on B9 by the second clause only.
+
+### 30.7 Goldens, the take and `DESIGN.md`
+
+- **Goldens.** `D-H10` acts on every walking unit's hand-off under `Horizon`, so `golden_replay` is predicted to move
+  (as `D-H8`'s did at script tick 5, §10.37): re-recorded once in `WP72`, with a scratch per-tick dump
+  (`mkgolden_dh8.py`'s) tracing the first differing checkpoint to a `D-H10` refusal; `golden_replay_orders` reproduced
+  or restated with its reason; green on native debug and release and `wasm32-wasip1` debug and release.
+  `CHECKSUM_SCHEMA_VERSION` unchanged (no state, no field).
+- **The take (S-H51).** `showcase take --take battle` on radv (the physical GPU, `with-gpu-lock` per command,
+  `WGPU_BACKEND=vulkan` and `VK_ICD_FILENAMES` radeon, as §10.40), with stills at sites A, A′ and B on the frames of
+  §10.40 and the ticks where §30.3's showcase changes most (site B ticks 257–292, A′ 189–208), and a side-by-side
+  sheet against `D-H9`'s landing take. The winner is checked against (x); a change goes to the owner before any
+  re-time.
+- **`DESIGN.md` §4, B-300.** `WP71` adds this amendment's probe figures to the row on a base that has `D-H9`'s landing
+  text. If `WP72` keeps `D-H10`, the row is marked **fixed** by `D-H8`, `D-H9` and `D-H10`, with what is left
+  recorded as a minor difference of detail (charter §8): the vertex presses at the jambs of the ramps the routes round
+  (§29.12's out of scope; showcase 8 exact touches, all at vertices), which are the slides chokes need. If SC fails,
+  the row stays open, narrowed to cause 2 (the chord at the bend) and the pair's figures, and the question goes to the
+  owner. New bugs found on the way take numbers from **B-306**.
+
+### 30.8 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP71` | Trial SC probe. Records (evidence, the next free §10 section: `D-H9`'s landing takes one); B9 re-measured (S-H80), the 13 families and the mirror on development 1–1,000 included; `PREREG.md` written and hashed first (S-H81); arm SC = B9 + `mkC.py`; every bar of §30.4 except XD, C-0, the bench and goldens, `--permute 7` last; verdicts written before any production code (S-H81); `DESIGN.md` B-300 figures | M | this amendment on `main`; `D-H9` landed on `main` | per-arm table recorded; probe passed, or S-H82 reported to the orchestrator |
+| `WP72` | Only after `WP71` passed: build `D-H10` (§29.6, `locomotion.rs` `drop_passed_waypoints`; docs and invariants; no `unwrap`; typed errors as `MovementInvariant`), tests 8–13; the built arm reproduces SC (S-H83); XD, C-0 and the bench; goldens re-recorded once | M | `WP71` passed | kept or reverted; a verifier's package gate green |
+| `WP73` | Only if `WP72` kept `D-H10`: the take on radv with stills at A, A′ and B (§30.7); `DESIGN.md` B-300 fixed (or narrowed); plan as-run section and evidence | S | `WP72` kept | take recorded; B-300's row final; records on the branch |
+
+### 30.9 Risks, decisions and out of scope
+
+- **Predicted to fail as registered.** The planning run (§30.3) is the probe's arm in all but name: if B9's
+  crates equal `fa7327f3`'s (what `D-H9`'s landing should give), `WP71` will reproduce it byte for byte, and then SC
+  fails (ix) on `corner`'s `fo_move_max` (0.0654 → 0.0722) and `WP72` does not run (S-H82). Every other bar measured
+  in planning passes, the owner's hard bar (SC0) included. The orchestrator can therefore put the one predicted miss
+  to the owner before `WP71` is spent, with this table; this amendment does not change the bar to pass it (Q0162).
+  If the owner accepts that miss in advance, it is recorded in `WP71`'s `PREREG.md` as the single accepted
+  exception, by value (scene 72 at 0.0722, no other scene above 0.0654), and any other miss still stops.
+- **Other risks.** (1) **XD on the built arm**: one scene in 10,000 above B9's largest overlap fails, as `D-H8`'s
+  fourth bar did; `corner` and `lanes` are the families at risk. (2) **Battle 40 s13** becomes a 1-tank seed while s18
+  recovers: the miss count holds but s13 must be attributed (S-H78 if its first difference is not a refusal). (3)
+  **Base drift**: a movement package that lands between this amendment and `WP71` (the B-283 build is in flight)
+  changes B9; S-H80 re-measures, and §30.3's figures stop being exact predictions. (4) **C-0**: not measured for the
+  pair; the lowest row has 1.3 projected ticks per second of headroom (55.3 on `D-H8`'s landing), and `D-H10`'s cost
+  is per hand-off candidate only. (5) **Goldens** move and are re-recorded once; a `wasm32-wasip1` mismatch stops.
+- **Decided (agent's call, charter §8):** the reference is B9, not old `main`, for every bar (the owner accepted
+  `D-H9`'s misses, so measuring `D-H10` against a tree without `D-H9` would charge it with `D-H9`'s accepted
+  changes, and would hide the overlaps `D-H10` adds on top); SC0 counts a choke increase inside the interval as a
+  failure (the owner's "including choke give-ups"); SC4's showcase bar is half of B9's touches and no rise at A′,
+  not the planning figure 8 (a bar is a judgement of what the rule must do, not a copy of a measurement); a predicted
+  miss does not stop the probe's measurement but does stop the build (S-H82).
+- **Out of scope:** any change to `D-H9` or `D-H10`, a variant of either (Q0187's option (c) of the first round was not
+  chosen); vertex presses at the jambs (§29.12); a return-to-route steering in open ground; XD or held-out sets in
+  planning.
+- **For the owner:** nothing to decide now. If the probe misses a bar, predicted or not, the orchestrator files the
+  question with the whole table (the next free number at that time).
