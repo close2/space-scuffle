@@ -27,3 +27,5 @@ Options:
 
 **Owner note (buildings / lifted Terran structures, 2026-12-07):** Buildings have the same unseen-navmesh issue, and for buildings (e.g. a Terran player lifting/moving a building in the fog) per-player route knowledge could matter more than for mined-out mineral fields; keep that in mind if/when building lift-off or per-player terrain knowledge is revisited.
 
+
+**Closed (orchestrator, 2026-12-07):** (b) applied: today's behaviour stays, recorded as a minor difference in B-153's register row together with the owner's note on buildings (lifted Terran structures), so per-player route knowledge is reconsidered if building lift-off or per-player terrain knowledge is planned.
