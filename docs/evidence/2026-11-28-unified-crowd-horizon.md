@@ -2447,3 +2447,23 @@ S's base). Development seeds only: the showcase skirmish (its own seed), the 24 
   every battle 40 seed (`scripts/cfirst.py` on `o/Ct/b40.tr`) the first differing tick is the first `D-H10` refusal.
   `--permute 7` was not run.
 - **Patch kept:** `patches/0001-D-H10-probe-mkC.patch` (sha256 `cc7bfc89d59a93e7…`) and `patches/mkC.py`; no build.
+
+### 10.40 Amendment 20 (the storyboard take owed for `D-H8`; plan §24, §24.16)
+
+Implementation agent, 2026-12-07, branch `hz-dh8-take` from `origin/main` `001dd12a` (crates and assets equal to
+`4bd15cf8`'s: `D-H8`, `D-B303`, `D-B304′`; `D-H9` and `D-H10` not applied). Development seed only: the showcase
+skirmish (its own seed). No XD and no held-out set was played, traced, replayed or read. Scratch in
+`~/scratch/hz-dh8-take/` (`build.sh`, `sheets.sh`; target `cargo-target/hz-dh8-take`).
+
+- **Build:** the release `showcase` binary and `~/scratch/hz-a24b/scripts/detour_probe.rs` as a scratch example
+  (removed after; the tree stays clean).
+- **Lane fight:** `detour_probe` on the worktree's assets, `lane.py`: t296–616, P0 wins, 3 left; `o/probe.txt`
+  byte-identical to `~/scratch/hz-dh8-land/o/D/probe.txt`.
+- **Storyboard (S-H51):** `showcase take --take battle` on radv (`with-gpu-lock`, `xvfb-run -a -s "-screen 0
+  1920x1080x24"`, `WGPU_BACKEND=vulkan`, `VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`) at `001dd12a`: complete,
+  1,233 frames in 194.3 s (`showcase/take/battle.mkv`, `battle.manifest.ron`; `logs/take.log`). Scene starts equal
+  §10.34's MD take (`clash` 573, tick 299; `march` 993, tick 722; `assault` 1,033, tick 880). Stills `fr/f{419,434,554,
+  990,1060,1120,1225}.png` (`ffmpeg` frame select) are pixel-identical (`compare -metric AE` 0) to the same frames of
+  `~/scratch/hz-dh8b/showcase/take/battle.mkv`. Sheets: `sheet_battle.png` (2×2, 990–1,225),
+  `sheet_dh8_MD_vs_main.png` (site A, hz-dh8b left), `sheet_battle_a24b_vs_main.png` (§10.36's take left). The
+  winner is unchanged; no re-time.
