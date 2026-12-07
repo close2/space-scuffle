@@ -1459,7 +1459,7 @@ rate; the glide reads the unit's own motion (`Entity::own_velocity`) instead of 
 
 ## Amendment 30 (planning, 2026-12-07): B-18, each strike searches its area
 
-Owner's answer to [Q0190](../questions/open/0190-colossus-double-sweep-flips-battle-12b.md) (a): fix B-18 and restate
+Owner's answer to [Q0190](../questions/closed/0190-colossus-double-sweep-flips-battle-12b.md) (a): fix B-18 and restate
 matrix battle 12b, with the standing rule that a genuine bug fix toward 5.0.14 always allows restating the matrix
 battles it moves, each with a trace showing the corrected behaviour. This amendment is the full plan (charter §6: it
 moves battle outcomes) for the last open part of B-18, re-diagnosed on `main` `4ecffbe9` (checksum schema 79). It
