@@ -504,7 +504,7 @@ fn load_and_unload_through_right_click_and_the_card() {
                 continue;
             }
             let run = i64::from(period) - i64::from(world.entities[&carrier].unload_cooldown);
-            let tick = i64::try_from(world.current_tick).expect("a small tick");
+            let tick = i64::from(world.current_tick);
             drops.push((passenger, tick - run));
         }
         if drops.len() == passengers.len() {
