@@ -453,3 +453,37 @@ S2, S3 and S10 are the agent's to make under Q0002, recorded here. If the orches
 - Wiki mirror pages of S2 and S3 (`~/scratch/sc2-wiki/sc2mapster/pages/`), read 2026-12-07, not quoted into
   shipped files.
 - Community threads of S5 (sc2mapster forums, searched 2026-12-07), anecdotal.
+
+---
+
+## As built
+
+Built on branch `b283-build` from `main` `74bbe140`, 2026-12-07. Evidence:
+[`docs/evidence/2026-12-07-ability-no-deceleration.md`](../evidence/2026-12-07-ability-no-deceleration.md).
+
+| WP | Commit | What |
+|---|---|---|
+| WP0 | `b140d0cf` | B-283's row restated as latent. The base trace confirms §3: every approach tick of the Viper analogue at its accelerated speed, the caster still on its cast tick (S-2 did not fire). No new row for Blinding Cloud's range: the orchestrator registered it as B-305 (plan `2026-11-10-spellcaster-mechanics` Amendment 10), and the row points there |
+| WP1.1 | `3a70c0db` | D-1 fields, validation (`cast_stopping_flags`, called from `mode_ability` for both ability lists of a unit and for structures), D-4 data; P-7, P-9 |
+| WP1.2 | `ec1568ca` | D-2 (`WalkGoal`, `SimWorld::cast_reach`, `cast_approach_goal` returning the reach), D-3 (`CastStart`, `cast_start`, `PreparedCast` carrying the glide, `start_cast`); P-1 to P-6, P-8, P-10 to P-12 |
+| WP2 | this commit | records |
+
+Decisions taken while building (Q0002):
+
+- **AB-1: the command-phase cast obeys D-3.** A non-queued cast order given while the caster already stands in range
+  ran at once in the command phase (`order_effect_cast`), before movement, so D-3's rule would never have seen it: a
+  caster moving fast in range would have halted whatever its flags. That path now casts at once only when the caster
+  would halt (`SimWorld::casts_at_once`, the same `cast_start`); otherwise it keeps the order for the movement phase of
+  the same tick, which casts while gliding or waits for rest. No shipped world changes (every shipped caster halts:
+  the Viper analogue by `NoDeceleration`, the rest by an instant deceleration). P-3 and P-6 test this path.
+- **AB-2: "at rest" read on the own speed.** `cast_start`'s rest test is `glide_step(entry)` zero, as D-3 says; no
+  constant was added.
+- **AB-3: P-12's two casters never cast on one tick.** Casts of one tick run in the movement phase's visit order and
+  number their effects in it, so a rotation probe of two simultaneous casts differs on the base already. The test's
+  second caster casts from a quarter further. This predates the plan and is not changed by it.
+- **AB-4: the braking floor.** No stall was found (S-4): the brake's floor `min(remaining, deceleration)` lands the
+  caster on its reach, which the exact range check accepts, in every swept geometry of P-2. No floor was added.
+
+Measured (S-1 to S-7): goldens native debug and release and `wasm32-wasip1` debug and release, the pinned Horizon
+checksums, the matrix's 244 runs and harness seeds 1 to 1,000 (14 families) byte-identical to the base; the 64x64,
+400 row −0.015 % instructions per tick. Schema stays 78. B-283 is fixed in `DESIGN.md` §4.

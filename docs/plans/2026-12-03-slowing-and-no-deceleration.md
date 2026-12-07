@@ -417,7 +417,7 @@ when it reaches its range (5.0.14, S2 to S5) or before it (today)?", default "wh
   BehaviorData:1133; Temporal Field's `DecelerationBonus`): no modelled status carries them.
 - **F-2: ability `Flags NoDeceleration`** (S9). A cast's approach is a walk that brakes into its goal; the flag would
   halt it at once. Registered as a new row in WP0; the Viper analogue's Abduct (`Yoink`, `swarm` AbilData:1228) is the
-  shipped case.
+  shipped case. Settled by plan [`2026-12-07-ability-no-deceleration`](2026-12-07-ability-no-deceleration.md) (B-283).
 - **F-3: acceleration from the achieved velocity.** `accelerated_speed` reads `actor.velocity` (pushes included). With
   `own_velocity` available it could read own motion; whether that is a difference from 5.0.14 is **verify**, and it
   is not changed here.
