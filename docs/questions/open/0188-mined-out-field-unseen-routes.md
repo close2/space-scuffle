@@ -23,3 +23,7 @@ Options:
 
 ## Answer
 
+(b) Keep today's behaviour — agreed for mineral fields and for now.
+
+**Owner note (buildings / lifted Terran structures, 2026-12-07):** Buildings have the same unseen-navmesh issue, and for buildings (e.g. a Terran player lifting/moving a building in the fog) per-player route knowledge could matter more than for mined-out mineral fields; keep that in mind if/when building lift-off or per-player terrain knowledge is revisited.
+

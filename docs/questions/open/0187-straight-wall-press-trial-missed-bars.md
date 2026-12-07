@@ -71,3 +71,5 @@ Revised options covering both rules:
 
 ## Answer
 
+(c) Ship `D-H9`, then trial both `D-H9` and `D-H10` together as one new pre-registered arm — agreed. Accept `D-H9`'s three development-scene misses (subject to the remaining extended-scene, speed, golden, and showcase bars), and judge `D-H10` only alongside `D-H9` (including choke give-ups).
+
