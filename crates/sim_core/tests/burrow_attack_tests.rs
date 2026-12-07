@@ -152,6 +152,8 @@ fn register_burrower(world: &mut SimWorld, cast: u16, leave: u16) -> UnitTypeId 
             target_filter: None,
             origin: None,
             usage: sim_types::AbilityUsage::default(),
+            stops_without_deceleration: false,
+            casts_while_moving: false,
         }];
     })
 }
@@ -415,6 +417,8 @@ fn register_burrow_body(
             target_filter: None,
             origin: None,
             usage: sim_types::AbilityUsage::default(),
+            stops_without_deceleration: false,
+            casts_while_moving: false,
         }];
     })
 }
@@ -604,6 +608,8 @@ fn b93_a_burrowing_cloak_toggle_burrows_and_a_mode_burrows_only_once_entered() {
             target_filter: None,
             origin: None,
             usage: sim_types::AbilityUsage::default(),
+            stops_without_deceleration: false,
+            casts_while_moving: false,
         }];
     });
     let slow = register_burrower(&mut world, 10, 4);

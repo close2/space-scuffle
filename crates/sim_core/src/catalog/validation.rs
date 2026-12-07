@@ -948,8 +948,8 @@ impl UnitArchetypeDef {
 }
 
 /// Checks the mode-toggle rule of [`UnitArchetypeDef::validate_mode_abilities`] for one ability
-/// at `field` of `definition`, whose archetype holds `modes`, and its usage
-/// ([`ability_usage`]).
+/// at `field` of `definition`, whose archetype holds `modes`, its usage ([`ability_usage`]) and
+/// its cast-stopping flags ([`cast_stopping_flags`]).
 fn mode_ability(
     definition: &str,
     field: &str,
@@ -957,6 +957,7 @@ fn mode_ability(
     modes: &[UnitModeSpecDef],
 ) -> SimResult<()> {
     ability_usage(definition, field, ability, modes)?;
+    cast_stopping_flags(definition, field, ability)?;
     if !matches!(ability.target_kind, AbilityTargetKind::ToggleMode) {
         return if ability.leave_name.is_some() {
             Err(invalid(
@@ -1006,6 +1007,31 @@ fn mode_ability(
         ));
     }
     Ok(())
+}
+
+/// Refuses a cast-stopping flag (`stops_without_deceleration`, `casts_while_moving`; plan
+/// `2026-12-07-ability-no-deceleration` D-1) on an ability at `field` of `definition` that is not
+/// a targeted cast ([`AbilityEffectSpec::is_targeted_cast`]): only a targeted cast approaches its
+/// target, so on any other ability the flag would claim an effect it does not have.
+fn cast_stopping_flags(definition: &str, field: &str, ability: &AbilitySpec) -> SimResult<()> {
+    if ability.effect.is_targeted_cast() {
+        return Ok(());
+    }
+    let flags = [
+        (
+            "stops_without_deceleration",
+            ability.stops_without_deceleration,
+        ),
+        ("casts_while_moving", ability.casts_while_moving),
+    ];
+    match flags.into_iter().find(|&(_, set)| set) {
+        Some((name, _)) => Err(invalid(
+            definition,
+            &format!("{field}.{name}"),
+            "only a targeted cast approaches its target",
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Checks the usage of one ability at `field` of `definition`, whose archetype holds `modes`
@@ -2287,6 +2313,8 @@ mod tests {
                 target_filter: None,
                 origin: None,
                 usage: sim_types::AbilityUsage::default(),
+                stops_without_deceleration: false,
+                casts_while_moving: false,
             };
             for capability_list in [false, true] {
                 let mut file: CatalogFile = ron::from_str(units)?;
@@ -5950,6 +5978,126 @@ mod splash_arc_tests {
             splash.offset_by_unit_radius = false;
         })?;
         assert!(field.ends_with("splash.impact"), "{field}");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod cast_stopping_flag_tests {
+    //! Plan `2026-12-07-ability-no-deceleration` P-7: the cast-stopping flags only on a targeted
+    //! cast.
+    use crate::catalog::{CatalogFile, UnitArchetypeDef};
+    use crate::error::SimCoreError;
+    use sim_types::{AbilityEffectSpec, AbilitySpec, AbilityTargetKind, OverclockSpec, SimScalar};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn shipped_units() -> Result<Vec<UnitArchetypeDef>, Box<dyn std::error::Error>> {
+        let file: CatalogFile =
+            ron::from_str(include_str!("../../../../assets/catalog/units.ron"))?;
+        Ok(file.units)
+    }
+
+    /// Both ability lists of `unit`.
+    fn abilities(unit: &mut UnitArchetypeDef) -> impl Iterator<Item = &mut AbilitySpec> {
+        unit.abilities
+            .iter_mut()
+            .chain(unit.capabilities.abilities.iter_mut())
+    }
+
+    /// The field validation refuses on `unit` after `edit` changes its first ability `pick`
+    /// chooses, "accepted" when the unit validates.
+    fn refused_field(
+        mut unit: UnitArchetypeDef,
+        pick: impl Fn(&AbilitySpec) -> bool,
+        edit: impl Fn(&mut AbilitySpec),
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        unit.validate()?;
+        edit(abilities(&mut unit).find(|a| pick(a)).ok_or("picked")?);
+        Ok(match unit.validate() {
+            Err(SimCoreError::CatalogInvalidValue { field, .. }) => field,
+            Ok(()) => "accepted".to_owned(),
+            Err(other) => format!("not a field refusal: {other}"),
+        })
+    }
+
+    /// The first shipped unit with an ability `pick` chooses.
+    fn shipped_with(
+        pick: impl Fn(&AbilitySpec) -> bool,
+    ) -> Result<UnitArchetypeDef, Box<dyn std::error::Error>> {
+        shipped_units()?
+            .into_iter()
+            .find(|unit| {
+                unit.abilities
+                    .iter()
+                    .chain(&unit.capabilities.abilities)
+                    .any(&pick)
+            })
+            .ok_or_else(|| "no shipped ability has the picked property".into())
+    }
+
+    fn toggle(ability: &AbilitySpec) -> bool {
+        ability.target_kind == AbilityTargetKind::ToggleMode
+    }
+
+    fn instant(ability: &AbilitySpec) -> bool {
+        ability.target_kind == AbilityTargetKind::InstantSelf
+    }
+
+    /// A shipped unit given a valid instant ability (no shipped unit row carries one).
+    fn with_instant() -> Result<UnitArchetypeDef, Box<dyn std::error::Error>> {
+        let mut unit = shipped_units()?
+            .into_iter()
+            .next()
+            .ok_or("unit catalog empty")?;
+        unit.abilities.push(AbilitySpec {
+            name: "validation-fixture".into(),
+            target_kind: AbilityTargetKind::InstantSelf,
+            energy_cost: SimScalar::ZERO,
+            cooldown_ticks: 1,
+            cast_range: SimScalar::ZERO,
+            effect: AbilityEffectSpec::Overclock(OverclockSpec {
+                hp_cost: SimScalar::ZERO,
+                duration_ticks: 1,
+                speed_multiplier: SimScalar::ONE,
+                attack_rate_multiplier: SimScalar::ONE,
+            }),
+            leave_name: None,
+            cast_backswing_ticks: 0,
+            single_caster: true,
+            target_filter: None,
+            origin: None,
+            usage: sim_types::AbilityUsage::default(),
+            stops_without_deceleration: false,
+            casts_while_moving: false,
+        });
+        Ok(unit)
+    }
+
+    #[test]
+    fn either_flag_on_a_mode_toggle_or_an_instant_ability_is_refused() -> TestResult {
+        type Unit = Result<UnitArchetypeDef, Box<dyn std::error::Error>>;
+        let cases: [(fn() -> Unit, fn(&AbilitySpec) -> bool); 2] =
+            [(|| shipped_with(toggle), toggle), (with_instant, instant)];
+        for (unit, pick) in cases {
+            let field = refused_field(unit()?, pick, |a| a.stops_without_deceleration = true)?;
+            assert!(field.ends_with(".stops_without_deceleration"), "{field}");
+            let field = refused_field(unit()?, pick, |a| a.casts_while_moving = true)?;
+            assert!(field.ends_with(".casts_while_moving"), "{field}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn either_flag_on_a_targeted_cast_is_accepted() -> TestResult {
+        let targeted = |a: &AbilitySpec| a.effect.is_targeted_cast();
+        for (stops, moving) in [(true, false), (false, true), (true, true), (false, false)] {
+            let field = refused_field(shipped_with(targeted)?, targeted, |a| {
+                a.stops_without_deceleration = stops;
+                a.casts_while_moving = moving;
+            })?;
+            assert_eq!(field, "accepted", "{stops} {moving}");
+        }
         Ok(())
     }
 }

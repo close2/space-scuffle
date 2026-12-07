@@ -6562,3 +6562,101 @@ fn stopping_options_follow_starcraft() {
     );
     assert!(carrier_weapons > 0, "the Carrier analogue is armed");
 }
+
+/// `StarCraft` II 5.0.14's `Flags NoDeceleration` and `Flags AllowMovement` of every shipped
+/// targeted cast (plan `2026-12-07-ability-no-deceleration` §2.1 S6 to S8, D-4): analogue,
+/// ability, `stops_without_deceleration`, `casts_while_moving`, source. The last writer of each
+/// flag along the layer chain `core → liberty → libertymulti → swarm → swarmmulti → void →
+/// voidmulti → balancemulti`.
+const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 6] = [
+    (
+        "Viper",
+        "Abduct",
+        true,
+        true,
+        "Yoink: swarm AbilData:1228, :1227",
+    ),
+    (
+        "Viper",
+        "Blinding Cloud",
+        true,
+        true,
+        "BlindingCloud: swarm AbilData:1200, :1199",
+    ),
+    (
+        "High Templar",
+        "Psionic Storm",
+        false,
+        true,
+        "PsiStorm: liberty AbilData:2065",
+    ),
+    (
+        "Infestor",
+        "Fungal Growth",
+        false,
+        false,
+        "FungalGrowth: neither flag in the chain",
+    ),
+    (
+        "Queen",
+        "Inject Larva",
+        false,
+        false,
+        "SpawnLarva: neither flag in the chain",
+    ),
+    (
+        "Queen",
+        "Spawn Creep Tumor",
+        false,
+        false,
+        "QueenBuild (CAbilBuild): no flag",
+    ),
+];
+
+/// P-9 (plan `2026-12-07-ability-no-deceleration` §6): every targeted cast of a shipped unit
+/// carries the cast-stopping flags of its `StarCraft` II ability, and every row has its ability.
+#[test]
+fn cast_stopping_flags_follow_starcraft() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let mut seen = std::collections::BTreeSet::new();
+    for archetype in catalogs.units.archetypes() {
+        if is_structure(archetype) {
+            continue;
+        }
+        let name = analogue(archetype);
+        for ability in archetype
+            .abilities
+            .iter()
+            .filter(|ability| ability.effect.is_targeted_cast())
+        {
+            let row = SC2_CAST_STOPPING
+                .iter()
+                .find(|row| row.0 == name && row.1 == ability.name);
+            assert!(
+                row.is_some(),
+                "{} {}: no StarCraft II row",
+                archetype.slug,
+                ability.name
+            );
+            let Some(&(_, _, stops, moving, source)) = row else {
+                continue;
+            };
+            assert_eq!(
+                (
+                    ability.stops_without_deceleration,
+                    ability.casts_while_moving
+                ),
+                (stops, moving),
+                "{} {}: NoDeceleration, AllowMovement as {source}",
+                archetype.slug,
+                ability.name,
+            );
+            seen.insert((name.to_owned(), ability.name.clone()));
+        }
+    }
+    let expected: std::collections::BTreeSet<(String, String)> = SC2_CAST_STOPPING
+        .iter()
+        .map(|row| (row.0.to_owned(), row.1.to_owned()))
+        .collect();
+    assert_eq!(seen, expected, "every row's ability is shipped");
+}
