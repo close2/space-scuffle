@@ -2493,3 +2493,58 @@ figures are reported (plan §31.6), including the forms not taken.
   `o/<arm>2/matrix.txt` the re-probes with the `rng` column for Kr, GrKr, GrLKr; `o/Kr/detour.md`,
   `o/GsKr/detour.md` the demo check). No probe code is in any commit; the scratch worktree `~/scratch/b294-plan/wt` is
   removed after the hand-back.
+
+### 10.42 Amendment 25 (`WP68` under Q0187 (c): rule `D-H9` built, measured on its remaining bars, and reverted under S-H75; plan §29, §29.15)
+
+Implementation agent, 2026-12-07, branch `hz-dh9-land` from `origin/main` `e2e4ff9d`, `main` `88179b0d` (B-283)
+merged. Development seeds and XD only: the showcase skirmish (its own seed), the 24 F31 seeds of every battle under
+`Horizon`, `Solver` and `Legacy`, clashes 1–4 and 7, harness development 1–1,000 of the 13 families and the mirror,
+XD 7,000,001–7,010,000 of `corner` (the run stopped at that family's failure). **No held-out set was played,
+traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016, HZ-C2's showcase and crowd
+seeds). Nothing was tuned: one run per arm, the patch unchanged.
+
+- **Arms** (release tools, `~/scratch/hz-dh9-land/scripts/build.sh` and `build-l.sh`, copied from
+  `~/scratch/hz-a25s/scripts` with their paths changed; targets `cargo-target/hz-dh9-land` and
+  `cargo-target/hz-dh9-land-b`): L0 = `0adfe6c4` (`e2e4ff9d` + the patch, before the merge); S2 = `16a1f1ea` (after
+  it); B2 = `88179b0d` (a detached scratch worktree `hz-dh9-land-b`, removed after). Catalogs
+  `assets/{L0,B2,S2}` (each tree's), `assets/S` and `assets/L` (S2's with `pipeline: Solver` / `Legacy`); fixture
+  `~/scratch/hz-a16/F31.ron`.
+- **Scratch:** `~/scratch/hz-dh9-land/`: `o/{L0,S2,B2}/` (`show.tr`, `attr*.txt`, `sbars.txt`, `b40.tr`, `b41.tr`,
+  `split40/`, `attr40.*`, `probe.txt`, `detour.md`, `stall.txt`, `cstall.txt`, `b41_*.rs`, `smatrix/`, `lmatrix/`,
+  `harness/`, `xd/corner.csv`, `bench.txt`), `o/rows-xd-corner.md`, `o/trace/` (the two XD give-up scenes, `BSt`
+  against `Bdbgh`), `o/pins/` (the two moved pins' scenes), `c0/{B2,S2}.raw`, `c0/keep/` (callgrind of the
+  `showcase_canyon` row on both arms), `logs/` (`goldens.log`, `gtrace-*.log`, `g[DM]-*.txt`, `tests-rel.log`,
+  `take.log`, `bench.log`), `showcase/` (`take/battle.mkv`, `battle.manifest.ron`, `fr/`,
+  `sheet_siteA_main_vs_dh9.png`, `sheet_battle_main_vs_dh9.png`), `patches/0001`–`0003-*.patch`.
+- **Faithful build:** L0's and S2's showcase, battle 40 and 41 traces, attributions, `sbars.txt` and probe equal
+  `~/scratch/hz-a25s/o/BS/` byte for byte (`detour.md` differs in its arm label only); S2's `stall.txt`,
+  `cstall.txt`, battle 41's stands, `Solver` and `Legacy` matrices and clashes (`matrix.csv`; `matrix.md` differs in
+  the catalog path only) and the 14 development harness files equal BS's; B2's equal `~/scratch/hz-a25s/o/B/`'s.
+- **XD `corner`** (`o/rows-xd-corner.md`, `rows.py` against B2): give-ups 0 → 2, deadlocks 0 → 2, known answers
+  10,000 → 9,998 (B2's interval [10,000, 10,000]), M1 8,458 → 9,920 [8,064, 8,834]: **fail**; M1-hi, `path`,
+  `mean_done_tick` inside; `fo_move_max` 0.1570 → 0.1038; 9,754 scenes moved. The give-ups: 7,000,331
+  (`w=3;r=1;n=24;v=0.1`, 23 of 24 done) and 7,009,660 (`w=3;r=1;n=21;v=0.1`, 20 of 21); first differing ticks 115
+  and 136, each the scene's first `D-H9` hand-off (`scripts/htrace.py`). The XD run of the other 12 families and the
+  mirror was stopped (their partial files deleted).
+- **C-0** (`c0sum.py`, M Ir per tick B2 → S2): `showcase_canyon` 400 119.488 → 128.467 (P 55.3 → **51.4**, below 54:
+  **fail**), creep 84.525 → 86.493 (P 66.9 → 65.4), power 26.982 → 25.366 (P 209.7 → 223.0), every other row within
+  0.9 %. Callgrind of the row (`c0/keep/`): `solve_horizon` 15.76 → 17.75 G, `horizon_terrain_step` 4.80 → 5.54 G,
+  `terrain_step` 3.93 → 4.54 G, `clearance` 3.32 → 3.79 G; the rule's own functions do not reach the listing.
+- **Release bench** (under the gate lock, back to back, load average 58 falling to 35): every scenario ≥ 25 on both;
+  lowest `showcase_canyon` 48 and 48, creep 58 and 59.
+- **Goldens** (on the build): a scratch per-tick dump (`scripts/mkgolden_dh9.py`: `mkgolden_dh8.py`'s, plus a `WT`
+  row per hand-off) on S2 and B2: `golden_replay` equal through script tick 307, first differing at tick 308, the
+  replay's first hand-off (open-side normal (1, 0), `red_psi` entities 30 and 31 walking their routes to entity 9);
+  `golden_replay_orders` first differing at world tick 120, its first hand-offs (seven in the tick, normal (0, −1),
+  the bodies moving to (32, 36)). Re-recorded lists green on native debug and release and `wasm32-wasip1` debug and
+  release (`logs/goldens.log`).
+- **Tests** (on the build, `cargo test -p sim_core -p sim_fixtures --release --no-fail-fast`): 153 binaries, 2,486
+  pass, 1 fail, 9 ignored; the failure, `the_extension_speed_up_is_bit_identical`, pins `corner` 7,013,232 and
+  `enemy-press` 311, whose first differing ticks (137, 427) are each the scene's first hand-off (`o/pins/`); re-pinned,
+  green.
+- **Storyboard** (S-H51): `showcase take --take battle` at `7c8b1827` on radv (`with-gpu-lock`, `xvfb-run -a -s
+  "-screen 0 1920x1080x24"`, `WGPU_BACKEND=vulkan`, `VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`): complete,
+  1,237 frames in 171.5 s; `clash` 573 / tick 299, `march` 993 / 722, `assault` 1,037 / 896. Lane fight t296–616, P0
+  wins with 3 left on S2 and B2 (`lane.py` on each `probe.txt`); winner unchanged, no re-time. Stills `fr/f{419,434,554,990,1060,1120,
+  1225}.png` beside §10.40's in the two sheets.
+- **Reverted** in `d046700e`; the branch carries the records only.
