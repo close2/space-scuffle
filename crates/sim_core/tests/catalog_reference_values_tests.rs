@@ -6664,3 +6664,69 @@ fn cast_stopping_flags_follow_starcraft() {
         .collect();
     assert_eq!(seen, expected, "every row's ability is shipped");
 }
+
+/// `StarCraft` II 5.0.14's autocast abilities that have a modelled analogue (plan
+/// `2026-12-07-autocast-toggle` §2.1, §2.3): analogue, source (`None` for the attack dash, else
+/// the morph target's analogue), button name, `AutoCastOn`, source.
+const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 2] = [
+    (
+        "Zealot",
+        None,
+        "Charge",
+        true,
+        "Charge: liberty AbilData:3829 (AutoCast), :3830 (AutoCastOn)",
+    ),
+    (
+        "Gateway",
+        Some("Warp Gate"),
+        "Transform to Warp Gate",
+        true,
+        "UpgradeToWarpGate: voidmulti AbilData:1134, :1135; balancemulti AbilData:976, :977",
+    ),
+];
+
+/// P-12 (plan `2026-12-07-autocast-toggle` §6): the Zealot analogue declares Charge's autocast
+/// and the Gateway analogue its morph's, each on at creation, and no other row declares one.
+#[test]
+fn autocasts_follow_starcraft() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalog = &catalogs.units;
+    let mut seen = Vec::new();
+    for archetype in catalog.archetypes() {
+        if archetype.capabilities.autocasts.is_empty() {
+            continue;
+        }
+        let name = analogue(archetype);
+        let row = SC2_AUTOCASTS.iter().find(|row| row.0 == name);
+        assert!(
+            row.is_some(),
+            "{}: no StarCraft II autocast row",
+            archetype.slug
+        );
+        let Some(&(_, morph_into, button, on, source)) = row else {
+            continue;
+        };
+        assert_eq!(
+            archetype.capabilities.autocasts.len(),
+            1,
+            "{}: one autocast",
+            archetype.slug
+        );
+        let spec = &archetype.capabilities.autocasts[0];
+        let authored_target = match &spec.source {
+            sim_types::AutocastSource::AttackDash => None,
+            sim_types::AutocastSource::Morph(slug) => catalog.get_by_slug(slug).map(analogue),
+        };
+        assert_eq!(
+            (authored_target, spec.name.as_str(), spec.on_at_creation),
+            (morph_into, button, on),
+            "{}: as {source}",
+            archetype.slug
+        );
+        seen.push(name.to_owned());
+    }
+    seen.sort();
+    let mut expected: Vec<String> = SC2_AUTOCASTS.iter().map(|r| r.0.to_owned()).collect();
+    expected.sort();
+    assert_eq!(seen, expected, "every row's analogue declares its autocast");
+}

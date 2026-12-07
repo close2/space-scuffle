@@ -518,12 +518,21 @@ impl SimWorld {
             .ok_or_else(|| overflow("morph provider total"))?;
         economy.supply_max = economy.supply_provided_total.min(STANDARD_SUPPLY_CAP);
         let energy = morph_energy(entity.energy, source, target);
-        // A finished declared reverse switches the structure's automatic morphs off (D-11;
-        // 5.0.14 `MorphBackToGateway` `Finish` `UpgradeToWarpGateAutoCastDisabler`).
-        let disables_autocast = self
+        // A finished declared reverse switches off, on the target, the automatic morph it
+        // reverses (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `MorphBackToGateway` `Finish`
+        // `UpgradeToWarpGateAutoCastDisabler`): the target's autocast whose source is the morph
+        // into the source.
+        let reversed_autocast = self
             .catalog
             .morph_spec(source, into)
-            .is_some_and(|spec| spec.back_morph);
+            .filter(|spec| spec.back_morph)
+            .and_then(|_| {
+                target
+                    .capabilities
+                    .autocasts
+                    .iter()
+                    .position(|autocast| autocast.source.is_morph_into(&source.slug))
+            });
         let Some(entity) = self.entities.get_mut(&producer) else {
             return Ok(());
         };
@@ -539,7 +548,9 @@ impl SimWorld {
         entity.energy = energy;
         entity.captured_supply_used = captured_used;
         entity.captured_supply_provided = target.supply_provided;
-        entity.auto_morph_disabled |= disables_autocast;
+        if let Some(index) = reversed_autocast {
+            entity.autocast = entity.autocast.with(index, false);
+        }
         self.player_resources[slot] = economy;
         // The turret's tracked enemy belongs to the old archetype's weapon (R-1).
         self.tracked_targets.release(producer);

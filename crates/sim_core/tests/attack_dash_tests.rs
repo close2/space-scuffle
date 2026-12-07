@@ -19,8 +19,9 @@
 use sim_core::{SimWorld, UnitArchetype, UpgradeCatalog, WeaponSpec};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AttackDashSpec, AttributeBonuses, AttributeFlags, EntityId, PlayerId, SimAngle, SimScalar,
-    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId, WeaponVisualKind,
+    AttackDashSpec, AttributeBonuses, AttributeFlags, AutocastSource, AutocastSpec, EntityId,
+    PlayerId, SimAngle, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+    WeaponVisualKind,
 };
 
 const DASHER: &str = "dash_test_runner";
@@ -136,6 +137,16 @@ fn register_dasher(world: &mut SimWorld, spec: Option<AttackDashSpec>) -> UnitTy
         arch.ground_weapon = None;
         arch.air_weapon = None;
         arch.capabilities.attack_dash = spec;
+        // The dash's autocast switch, on at creation (plan `2026-12-07-autocast-toggle` D-4: an
+        // archetype dashes by itself only through its `AttackDash` autocast).
+        arch.capabilities.autocasts = spec
+            .map(|_| AutocastSpec {
+                source: AutocastSource::AttackDash,
+                name: "Charge".to_owned(),
+                on_at_creation: true,
+            })
+            .into_iter()
+            .collect();
     })
 }
 

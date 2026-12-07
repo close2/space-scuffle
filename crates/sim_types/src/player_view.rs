@@ -21,6 +21,7 @@
 //! - Every list has a documented sort order, so equal worlds give equal views.
 //! - `visibility.len() == map_width * map_height`, in row-major order.
 
+use crate::autocast::AutocastMask;
 use crate::enums::VisibilityState;
 use crate::ids::{EntityId, PlayerId, ResourceNodeId, Tick, UnitTypeId};
 use crate::power::PowerNetworkId;
@@ -169,6 +170,12 @@ pub struct PlayerView {
     /// D-13, WP8): the card's warp-in entries read whether one is free. Skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warp_gates: Vec<WarpGateView>,
+    /// The viewer's living, completed, uncarried units whose archetype declares at least one
+    /// autocast, with their switches, by entity ID (plan `2026-12-07-autocast-toggle` D-7): the
+    /// card's autocast entries read them. Never holds another player's. Skipped when empty, so a
+    /// record without such units keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub autocasts: Vec<AutocastView>,
 }
 
 /// Whether a revision is the initial 0, for `skip_serializing_if`.
@@ -214,6 +221,7 @@ impl PlayerView {
         self.larva_spawners.clear();
         self.unit_morphs.clear();
         self.warp_gates.clear();
+        self.autocasts.clear();
     }
 
     /// The viewer's larva spawner `entity`, if the view lists it.
@@ -241,6 +249,17 @@ impl PlayerView {
             .binary_search_by_key(&entity, |gate| gate.entity)
             .ok()
             .and_then(|index| self.warp_gates.get(index))
+    }
+
+    /// The autocast switches of the viewer's unit `entity`, if the view lists it (plan
+    /// `2026-12-07-autocast-toggle` D-7).
+    #[must_use]
+    pub fn autocast(&self, entity: EntityId) -> Option<AutocastMask> {
+        self.autocasts
+            .binary_search_by_key(&entity, |view| view.entity)
+            .ok()
+            .and_then(|index| self.autocasts.get(index))
+            .map(|view| view.on)
     }
 
     /// The jobs of `queue`, front of the queue first.
@@ -393,6 +412,16 @@ pub struct CarrierView {
     pub slots_used: u32,
     /// Passenger slots in all.
     pub capacity: u32,
+}
+
+/// One of the viewer's units with autocast switches (plan `2026-12-07-autocast-toggle` D-7;
+/// 5.0.14 `Flags AutoCast`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutocastView {
+    /// The unit.
+    pub entity: EntityId,
+    /// Its switches: bit `i` is its archetype's `i`-th autocast, on when set.
+    pub on: AutocastMask,
 }
 
 /// One of the viewer's units with a creep generation switch (plan `2026-12-02-creep` WP6;
@@ -870,6 +899,10 @@ mod tests {
                 charge_ticks: 0,
                 unpowered: false,
             }],
+            autocasts: vec![AutocastView {
+                entity: EntityId(54),
+                on: AutocastMask::from_bits(0b1),
+            }],
         }
     }
 
@@ -1002,6 +1035,31 @@ mod tests {
         ] {
             assert!(!text.contains(field), "an empty {field} is skipped: {text}");
         }
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-07-autocast-toggle` P-15: a view without autocast units serializes without
+    /// the field, so its bytes are those of a view written before it; a non-empty list
+    /// round-trips, and the lookup finds a listed unit's switches.
+    #[test]
+    fn a_view_without_autocasts_keeps_its_bytes() {
+        let mut view = populated();
+        assert_eq!(
+            view.autocast(EntityId(54)),
+            Some(AutocastMask::from_bits(1))
+        );
+        assert_eq!(view.autocast(EntityId(55)), None);
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(with.contains("autocasts"), "a non-empty list is written");
+        let back: PlayerView = ron::from_str(&with).expect("its own output parses");
+        assert_eq!(back, view);
+        view.autocasts.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("autocasts"),
+            "an empty list is skipped: {text}"
+        );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
         assert_eq!(back, view);
     }

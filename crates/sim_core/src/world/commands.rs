@@ -270,6 +270,7 @@ impl SimWorld {
                 | UnitOrder::Morph { .. }
                 | UnitOrder::CancelMorph
                 | UnitOrder::WarpIn { .. }
+                | UnitOrder::SetAutocast { .. }
         ) {
             self.dispatch_game_command(command_index, cmd);
             return;

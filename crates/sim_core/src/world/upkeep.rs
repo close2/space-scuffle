@@ -116,8 +116,9 @@ impl SimWorld {
 /// Notes `entity` in `auto_morphs`, with the target, when it may start an automatic morph now
 /// (plan `2026-12-02-morphs-larva-warpin-power` D-11; 5.0.14 `UpgradeToWarpGate` `AutoCastOn`):
 /// it is a living, completed, powered structure with an empty queue, not stunned, not in a mode,
-/// its automatic morphs not switched off, and its archetype has an automatic morph whose
-/// researched requirements its owner meets (the first such morph). Admission decides the rest.
+/// and its archetype has a queued morph named by an autocast whose switch is on (plan
+/// `2026-12-07-autocast-toggle` D-5) and whose researched requirements its owner meets (the
+/// first such morph). Admission decides the rest.
 fn note_auto_morph(
     entity: &Entity,
     catalog: &UnitCatalog,
@@ -128,7 +129,6 @@ fn note_auto_morph(
     if !entity.is_alive()
         || !entity.is_completed
         || !entity.production_queue.is_empty()
-        || entity.auto_morph_disabled()
         || entity.is_morphing()
         || entity.active_mode.is_some()
         || entity.is_action_locked()
@@ -138,12 +138,20 @@ fn note_auto_morph(
     let Ok(arch) = catalog.get(entity.unit_type_id) else {
         return;
     };
+    let switches = entity.autocast();
+    let autocasts = &arch.capabilities.autocasts;
     let researched = &SimWorld::upgrades_of(upgrades, entity.owner).completed_upgrade_slugs;
     let Some(target) = arch
         .capabilities
         .morphs
         .iter()
-        .filter(|morph| morph.autocast && morph.queue)
+        .filter(|morph| morph.queue)
+        .filter(|morph| {
+            autocasts
+                .iter()
+                .position(|autocast| autocast.source.is_morph_into(&morph.into))
+                .is_some_and(|index| switches.is_on(index))
+        })
         .find(|morph| {
             morph
                 .requires_upgrades
