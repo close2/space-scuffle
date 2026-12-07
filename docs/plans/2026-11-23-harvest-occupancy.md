@@ -748,3 +748,24 @@ and every figure equal to the prototype's. Showcase slot 1 is not slot 0's exact
 one-worker periods of 121 and 135, so its `k` = 2 derivation is 893.22, not 892.9. Matrix, battles 31 and 33 and the
 showcase are byte-identical on WP1, WP2 and WP3; goldens unchanged on four builds; the skirmish match is won at tick
 6,486 on WP2 and WP3, every stage unchanged.
+
+## Amendment 2 (orchestrator's triage, 2026-12-07): B-160's register status corrected
+
+A short note under charter §6 (documentation only).
+
+**What changes.** `DESIGN.md` §4's B-160 row read "open; … **fixed** by this plan (`3f6fe99e`) …": WP4 added the fix
+but left the row's leading "open" from WP0. The row now starts **fixed**, names WP3 and its tests, and keeps the one
+point the data does not settle as a **verify** note: 5.0.14 marks `WaitToReturn` uninterruptible
+(`UninterruptibleArray WaitToReturn 1`, core AbilData:379), and D-5 defers an order given in it rather than refusing
+it. No other text, code, data or golden changes.
+
+**Why.** The register is read to pick work; an "open" row that is built sends a builder after a finished change. A
+triage on `001dd12a` checked that the fix is on `main`: `Entity::hold_through_return_wait`
+(`crates/sim_core/src/entity.rs:1410`), called from `commit_order` (`:1426`).
+
+**How it is tested.** Unchanged: `crates/sim_core/tests/harvest_timing_tests.rs`
+(`a_new_order_during_the_wait_starts_after_it`, `a_queued_order_during_the_wait_is_unchanged`,
+`return_cargo_during_the_wait_is_held_then_delivers`) pin D-5. A documentation change needs no gate tier beyond the
+charter checks that read `DESIGN.md` (`cargo gate quick`).
+
+**Goldens.** None.
