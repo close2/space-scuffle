@@ -351,6 +351,9 @@ changed; a verifier runs `cargo gate package` on the final tree (Q0061).
   11.** This data miss was found while planning: `swarmmulti` AbilData:78–80 overrides `swarm` :1204's `Range 10`
   with `Range index="0" value="11"`, and no later layer touches it. The `units.ron` comment cites only `swarm`. It is
   out of this plan's scope (§13 F-4).
+  *Done before this WP:* registered as **B-305** and planned by plan `2026-11-10-spellcaster-mechanics`
+  Amendment 10. WP0 adds no row. If B-305's WP10a has landed, the base trace is recorded on reach 12 (11 + 1);
+  otherwise Amendment 10 A10.7 re-records P-10's Blinding Cloud rows.
 - Base trace in scratch (`~/scratch/b283/`, a test binary with a unique name under the worktree's
   `CARGO_TARGET_DIR`): for the Viper analogue's two abilities at 12, 16 and 24 world units, against a still target,
   record per tick: own speed, the distance to the target, the step limit from `brake`, and the cast tick. This
@@ -426,7 +429,8 @@ S2, S3 and S10 are the agent's to make under Q0002, recorded here. If the orches
   file lists them.
 - **F-4: Blinding Cloud's range** (registered in WP0). This is a data correction that moves battles (the Viper
   analogue casts from 1 world unit further), so charter §6 requires a plan level for it. It is left to its own
-  plan or short note, so this plan's "no world moves" bar stays clean.
+  plan or short note, so this plan's "no world moves" bar stays clean. Registered as B-305; planned by plan
+  `2026-11-10-spellcaster-mechanics` Amendment 10, which confirms §3's margin (braking run 1.53 against reach 12).
 - **F-5: `CAbilBuild` and `CAbilHarvest` approaches** (worker builds and gathering, whose workers decelerate at a
   finite rate): these are not `CAbilEffect` abilities, and the census finds neither flag on them. They are not
   touched.
