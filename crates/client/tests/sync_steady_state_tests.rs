@@ -2481,12 +2481,12 @@ fn stage_mixed_group(harness: &mut Harness) -> MixedGroup {
         a.mover_type == sim_types::MoverType::Ground
             && a.capabilities.harvester.is_none()
             && !a.capabilities.can_construct
-            && a.capabilities.transport_capacity == 0
+            && a.capabilities.transport.is_none()
     });
-    let carrier_type = presentable_type(harness, |a| a.capabilities.transport_capacity > 0);
+    let carrier_type = presentable_type(harness, |a| a.capabilities.transport.is_some());
     let flyer_type = presentable_type(harness, |a| {
         a.mover_type == sim_types::MoverType::Air
-            && a.capabilities.transport_capacity == 0
+            && a.capabilities.transport.is_none()
             && client::battle_pipeline::commands::is_armed(a)
     });
     // Each body on its own open ground, clear of structures and cliffs, and the transport at

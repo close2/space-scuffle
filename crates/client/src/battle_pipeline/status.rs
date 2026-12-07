@@ -395,6 +395,13 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
             );
             return;
         }
+        GameCommandError::PassengerTooLarge { size, max, .. } => {
+            let _ = write!(
+                output,
+                "that unit is too large for the carrier (size {size}, at most {max})"
+            );
+            return;
+        }
         GameCommandError::NothingToUnload => "no selected carrier holds passengers",
         GameCommandError::NoCapableProducer => "no selected structure can set a rally",
         GameCommandError::RallyOutsideMap(_) => "the rally point lies outside the map",

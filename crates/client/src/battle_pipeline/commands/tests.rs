@@ -91,7 +91,7 @@ fn soldier(world: &mut SimWorld, slot: i32) -> Result<EntityId, Box<dyn std::err
         is_armed(a)
             && a.capabilities.harvester.is_none()
             && !a.capabilities.can_construct
-            && a.capabilities.transport_capacity == 0
+            && a.capabilities.transport.is_none()
             && a.mover_type == MoverType::Ground
     })
 }
@@ -765,7 +765,7 @@ fn cancel_production_needs_a_queued_job() -> TestResult {
 #[test]
 fn load_needs_a_mobile_ground_unit_other_than_the_carrier() -> TestResult {
     let (mut world, mut queue) = role_fixture()?;
-    let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport_capacity > 0)?;
+    let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport.is_some())?;
     let passenger = soldier(&mut world, 1)?;
     let flyer = unit_where(&mut world, 2, |a| a.mover_type == MoverType::Air)?;
     let order = UnitOrder::Load { carrier };
@@ -796,7 +796,7 @@ fn load_needs_a_mobile_ground_unit_other_than_the_carrier() -> TestResult {
 #[test]
 fn unload_needs_a_carrier() -> TestResult {
     let (mut world, mut queue) = role_fixture()?;
-    let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport_capacity > 0)?;
+    let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport.is_some())?;
     let other = soldier(&mut world, 1)?;
     assert_only_capable_receives(&world, &mut queue, carrier, other, &UnitOrder::UnloadAll)
 }

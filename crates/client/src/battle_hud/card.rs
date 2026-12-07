@@ -1903,7 +1903,7 @@ mod tests {
     #[test]
     fn a_carrier_offers_unload_only_with_passengers() -> TestResult {
         let mut world = flat_world()?;
-        let carrier = unit_where(&mut world, |a| a.capabilities.transport_capacity > 0)?;
+        let carrier = unit_where(&mut world, |a| a.capabilities.transport.is_some())?;
         assert_eq!(
             slot_with(&card_for(&world, &[carrier]), CardLabel::Unload),
             None

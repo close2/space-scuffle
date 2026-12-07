@@ -675,10 +675,11 @@ pub struct ArchetypeCapabilities {
     /// Whether this unit can raise structures of its own faction.
     #[serde(default)]
     pub can_construct: bool,
-    /// Passenger slots this unit carries; zero means it is no carrier. A passenger
-    /// fills as many slots as its supply cost, and at least one.
+    /// This unit's transport ability (5.0.14 `CAbilTransport`; plan
+    /// `2026-12-07-transport-unload-cadence` D-1): its slots, counts, load range, unload reach
+    /// and unload period. `None` for every archetype that carries nobody.
     #[serde(default)]
-    pub transport_capacity: u32,
+    pub transport: Option<crate::transport::TransportSpec>,
     /// Active abilities and spells available to this archetype.
     #[serde(default)]
     pub abilities: Vec<AbilitySpec>,
