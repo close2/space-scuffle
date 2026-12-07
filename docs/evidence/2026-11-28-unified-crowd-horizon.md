@@ -2580,3 +2580,37 @@ it). **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2
   with `range=0.75` (261) or `range=1` (262); give-ups +823 and +754 there, none elsewhere.
 - **Verdict:** fail on (ii) (`enemy-press`) and K3, both unpredicted, one root (the 0.55 cutoff makes reach 0.75–1.0
   ranged). S-H85: `WP75` not run; the worktree carries the records only.
+
+### 10.44 Amendment 28 (planning: trial K re-planned as trial K′, rule `D-H11′` scoped by `WeaponSpec::melee`; the harness's scratch weapons given the flag; plan §32)
+
+Planning agent, 2026-12-07, base `main` `bc378b95` (crates and assets equal to `d110c269`, trial K's base). Development
+seeds only: the showcase skirmish (its own seed), the matrix's 24 development seeds on the tree's fixture (1,464
+runs), clashes 1–4 and 7 of both units, harness development 1–1,000 of the 13 families and the mirror. XD was not
+played. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016). Nothing was tuned: arms Kf and HKf (and the instrument arm HB) were defined before any was run, one
+run each, all reported.
+
+- **Scratch** `~/scratch/hz-a28-plan/`: `scripts/` (trial K's tools of evidence §10.43, copied; `build.sh` sha256
+  `ad803aedf43cced5…` and `measure2.sh` `b7155d469271d749…` pointed at this directory; `mkKp.py` `a5fe8b82603d3ebc…`
+  = `mkK.py` plus parts `Kf` (the scope `!weapon.melee`), `dbgf`, `ab` (prints `ABANDON <tick> <unit> <target>
+  leash|stall|route` at the three `abandon_pursuit` calls); `mkH.py` `1dcc0ec99b849d0f…` (the harness patch of plan
+  §32.6); `buildH.sh` `c1d219b2cd56f258…`; `melee_scan.py` `2ccf736f215cccb8…` (the 5.0.14 `WeaponData` scan of plan
+  §32.2, over `~/scratch/combat_wp3_data/`)). Builds in the scratch worktree `wt/` (detached `bc378b95`), target
+  `cargo-target/hz-a28-plan`. Arms: Kf = B + `flag K Kf`; Kfd = Kf + `dbg dbgf ab`; BKab = BK + `dbg ab`; Bab = B +
+  `dbg ab`; HB = B + `mkH.py`; HKf = HB + `flag K Kf` (outputs `o/a28HKfp/`). B and BK are §10.43's outputs
+  (`~/scratch/hz-a27k/o/B`, `o/BK`).
+- **Kf** (`o/a28Kf/`): matrix (`stall.txt`, `matrix.txt`) byte-identical to B in battles 15 and 27 and to BK in every
+  other battle; clashes and showcase (`probe.txt`, `show.txt`, `detour.md`) byte-identical to BK; harness: 12 families
+  and the mirror equal to BK's files, `enemy-press` moved in all 1,000 scenes (`rows.py` against B: give-ups 3,059 →
+  6,334, `path` and `fo_move_max` worse). Ranged counts by the flag computed from `matrix.txt` less battles 15 and 27
+  (`swr.py`; every `rng 1` switch of those two battles is a stag behemoth's).
+- **Abandonment paths in `enemy-press`** (`o/<arm>/ep_abandon.txt`, development 1–1,000; Kfd's `ep.csv` equals Kf's):
+  leash / route 1,903 / 17 on Bab, 3,582 / 17 on BKab, 5,355 / 24 on Kfd; no stall-path abandonment on any.
+- **HB** (`o/a28HB/`, rows against B: plan §32.6's table): moved `arc` 590, `corridor` 316, `enemy-press` 1,000,
+  `deep-queue` 356, `surround-moving` 1,000 scenes; every other family byte-identical. The only reader of the flag
+  that acts in a harness scene is `nudge_radial` (Q0095); traced in `WP78`.
+- **HKf** (`o/a28HKfp/`): all 13 families byte-identical to HB; the mirror equal to Kf's; `rows.py` no family worse.
+- **The rocking of §31.14** (BK's `probe.txt`, `rock2.py` defaults): P0 #7 t972–1,227 without a target (attack-move to
+  (52.5, 52.5); route toggles; a 100-tick cycle; `NoProgress` at t1,218); P0 #10 t332–389 under a kept chase of #18;
+  P0 #11 t401–432; on B #10 t399–448 and #11 t403–453.
+- The scratch worktree `wt/` is removed after the hand-back; outputs stay under `~/scratch/hz-a28-plan/`.
