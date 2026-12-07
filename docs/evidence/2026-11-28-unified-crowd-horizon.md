@@ -2548,3 +2548,35 @@ seeds). Nothing was tuned: one run per arm, the patch unchanged.
   wins with 3 left on S2 and B2 (`lane.py` on each `probe.txt`); winner unchanged, no re-time. Stills `fr/f{419,434,554,990,1060,1120,
   1225}.png` beside §10.40's in the two sheets.
 - **Reverted** in `d046700e`; the branch carries the records only.
+
+### 10.43 Amendment 27 (`WP74`, trial K: rule `D-H11` probed on `main` `d110c269` and failed (ii) and K3; plan §31.14)
+
+Implementation agent, 2026-12-07, branch `hz-a27k` from `origin/main` `d110c269` (Q0187's default (b): `D-H9`
+withheld, trial SC not run). Development seeds only: the showcase skirmish (its own seed), the matrix's 24
+development seeds on the tree's fixture (1,464 runs) under `Horizon`, `Solver` and `Legacy`, clashes 1–4 and 7 of
+both units, harness development 1–1,000 of the 13 families and the mirror. XD was not played (only a built arm plays
+it). **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016). Nothing was tuned: one run per arm, the patch unchanged after its hash.
+
+- **Scratch** `~/scratch/hz-a27k/`: `PREREG.md` (sha256 `be909c4a89f53fe3…`, written and hashed before arm BK was
+  built), `scripts/mkK.py` (sha256 `8da3fc7d9abb6a11…`; parts `flag`, `K`, `dbg`), `scripts/build.sh`,
+  `scripts/measure.sh`, `scripts/k3.py` (K3's source classifier), `scripts/attr.sh` (moved-battle attribution), and the
+  tools of evidence §10.41 and §10.42 (`b294_probe.rs`, `stall_probe.rs`, `detour_probe.rs`, `detour18.py`, `rows.py`,
+  `table.py`, `swr.py`, `sum.py`, `matsum294.py`, `lane.py`, `rock.py`, `rock2.py`), identical to their sources by
+  sha256. `logs/verdicts.log` holds every verdict with its time, all logged before any production code (none was
+  written). Arms: B = the worktree's crates; Bdbg = B + `dbg` (prints only); BK = B + `flag K`; BKdbg = BK + `dbg`
+  (target `cargo-target/hz-a27k`). Fixture `FIX.ron` = the tree's `matchup_matrix.ron`; catalogs `assets/{B,S,L}`.
+- **Outputs** `o/<arm>/`: `show.txt`, `matrix.txt`, `cprobe.txt` (pursuit probe), `probe.txt`, `detour.md`,
+  `lane.txt` (showcase), `stall.txt`, `cstall.txt`, `b41_*.rs` (classifier), `hmatrix/`, `smatrix/`, `lmatrix/`
+  (`matchup_trace` under the three pipelines), `harness/`, `permute/` (BK); `o/Bdbg/` and `o/BKdbg/` (switch sources;
+  `*.src`), `o/attr/` (first differences of the 15 moved battles' first moved seeds), `o/BK/clock/` (battle 33's
+  three new clock ends, per-tick pursuit rows), `o/rows-harness.md`.
+- **S-H84:** B's pursuit probe equals §31.1's planning figures exactly (`o/B/` against `~/scratch/b294-plan/o/M2/`);
+  the scan-range release is 53 of 73 ranged switches between live out-of-reach targets in the showcase, battle 31
+  seed 8 and battle 34 seed 1; battle 31 has 192 losing walks. Premise holds.
+- **Figures:** plan §31.14's table. K3's trace: `o/BKdbg/27_s*.txt` and `.src` (seed 3,203,386,110: 8 spill-overs of
+  8 ranged switches; seed 1: 8 of 15, with 2 item 1 and 5 item 3; seeds 2–5: 6 of 8, 5 of 6, 10 of 10, 10 of 10);
+  `o/Bdbg/27_s1.src` (B: 108 acquisition switches, 0 spill-overs). `enemy-press`: the 523 moved scenes are every scene
+  with `range=0.75` (261) or `range=1` (262); give-ups +823 and +754 there, none elsewhere.
+- **Verdict:** fail on (ii) (`enemy-press`) and K3, both unpredicted, one root (the 0.55 cutoff makes reach 0.75–1.0
+  ranged). S-H85: `WP75` not run; the worktree carries the records only.
