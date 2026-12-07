@@ -190,6 +190,170 @@
 > `CBehavior` already, and the fix is the game's own data (§6.2 item 4 now reads "a unit that carries the mark").
 > Evidence §7.
 
+> **Amendment 10 (B-305: Blinding Cloud's range is 11, not 10; 2026-12-07; plan level under charter §6).**
+> Found by plan [`2026-12-07-ability-no-deceleration`](2026-12-07-ability-no-deceleration.md) (B-283) while it
+> read the Viper's ability flags (its S6 and §13 F-4). Verified and planned here.
+>
+> **Why an amendment and not a new plan.** The wrong value is this plan's own: §3.4's fact table cites `swarm`
+> AbilData:1204 and stops there. The catalog row, its reference test, the integration test that pins the reach,
+> and the only battles that cast the spell (39a/39b, §10.2) all come from this plan's WP5. The fix is one datum,
+> with no new rule, state or schema, so this plan's §12 measurement rules (matrix, battle 33 and both goldens in
+> debug, release and `wasm32-wasip1`, recorded in this plan's evidence) already cover it. Amendment 9 is the
+> precedent: a data correction inside this plan's spells. Charter §6 asks for plan level, not a short note,
+> because the change can move battles. This amendment gives that level: sources, a census, tests, predicted
+> movement with a probe, stop rules and a restatement procedure. A separate plan would repeat §3.4's sources and
+> split Blinding Cloud's record across two files.
+>
+> **A10.1 The finding, verified layer by layer.** Data: SC2GameData `5444e12f13` (5.0.14), the copy in
+> `~/scratch/combat_wp3_data/<layer>/AbilData.xml`. The layers apply in order `core`, `liberty`, `libertymulti`,
+> `swarm`, `swarmmulti`, `void`, `voidmulti`, `balancemulti`, and a later layer's field replaces an earlier one.
+>
+> | Layer | `CAbilEffectTarget id="BlindingCloud"` | Range |
+> |---|---|---|
+> | `core` | the `CAbilEffect` default (:34–88) sets no range; its `Flags RangeUseCasterRadius` (:48) measures from the caster's edge | — |
+> | `liberty`, `libertymulti` | no entry | — |
+> | `swarm` | :1197–1209 | `<Range value="10"/>`, :1204 |
+> | `swarmmulti` | :78–80, one field only | **`<Range index="0" value="11"/>`, :79** |
+> | `void`, `voidmulti`, `balancemulti` | no entry | — |
+>
+> `Range` is an indexed field. An unindexed value writes index 0, so `swarmmulti` :79 replaces `swarm` :1204
+> ([DATA] for the lines; [INF] for the index reading). **5.0.14's range is 11 from the caster's edge**, so a point
+> is in reach at 11 + the caster's radius 1.0 = **12** from its centre. Today the catalog has `cast_range: 10.0` (`units.ron`, row
+> `tongue_chameleon`). The catalog comment says "no entry in void or voidmulti AbilData", so the WP5 check left out
+> `swarmmulti`. The bug is registered as B-305 in `DESIGN.md` §4.
+>
+> **A10.2 Census of the neighbours (no further mismatch).** The script `~/scratch/b305-plan/range_census.py`
+> follows the parent chain of every entry through all eight layers, falls back to the `CWeapon` default (`core`
+> WeaponData:12, `Range 5`), and compares the result with the catalog. Its input is `rows.txt` and its output is
+> `range_census.txt` in the same folder. It covered 57 rows: every targeted `cast_range` and every weapon
+> `max_range` and nonzero `min_range` in `units.ron` and `structures.ron`, plus the Viper analogue's sight and
+> radius. The build ranges were checked by hand: `CreepTumorBuild` Range 10 (`liberty` :3755, with no later
+> range) and `QueenBuild`, which has none. Mode toggles have range 0. Only Blinding Cloud differs. Closest to the miss:
+>
+> - **The rest of the Viper analogue.** Abduct `Range 9` at `swarm` :1233; its later entries, `swarmmulti` :396–398
+>   (`UseMarkerArray Approach`) and `voidmulti` :1753–1756 (`CastOutroTime`, `TargetFilters`), set no range.
+>   `Sight 11` (`swarm` UnitData:2343) and `Radius 1` (:2370); the `swarmmulti`, `void`, `voidmulti` and
+>   `balancemulti` Viper entries set no sight or radius. `BlindingCloudSearch` radius 2 (`swarm` EffectData:247)
+>   has no later entry. Blinding Cloud's cost has no later entry either.
+> - **`BlindingCloudCP`'s `PeriodCount`** moves through five layers (`swarm` :239 19, `swarmmulti` :26 27,
+>   `void` :1013 27, `voidmulti` :158 15, `balancemulti` :138 15). The catalog's 15 is right. Its comment cites
+>   `voidmulti`, and the last writer is `balancemulti`, which agrees. WP10a adds that citation.
+> - **Other abilities that layers override:** Fungal Growth (9, 8, 10, 10 through `liberty` :489, `libertymulti`
+>   :39, `swarmmulti` :235, `void` :674; ours 10) and Psionic Storm (9, `liberty` :2061; its later entries set no
+>   range). Both are right.
+> - **Weapons that layers override,** all right: `FusionCutter`, `ParticleBeam`, `Spines` 0.2 (`voidmulti`);
+>   `AcidSaliva` 4; `IonCannons` 5; `P38ScytheGuassPistol` 5; `LanceMissileLaunchers` 11 (`balancemulti` :120);
+>   `ThermalLances` 7; `PrismaticBeam` 6; `LurkerMP` 8; `BroodlingStrike` 10; `Talons` 5 (the Queen analogue's
+>   ground weapon, with `AcidSpines` 7 for air); `HighTemplarWeapon` 6.
+>   `GuassRifle`, `InfernalFlameThrower`, `LiberatorMissileLaunchers`, `DisruptionBeam` and `NeedleSpines` set no
+>   `Range` in any layer and take the default 5, which is ours.
+>
+> Range upgrades (`upgrades.ron` `weapon_range_delta`) were not in the census (A10.9).
+>
+> **A10.3 The change (data only).** In `assets/catalog/units.ron`, row `tongue_chameleon`, ability
+> `Blinding Cloud`:
+>
+> - `cast_range: 10.0` → `cast_range: 11.0`, comment "Range 11 from the caster's edge, swarmmulti AbilData:79
+>   (over swarm :1204's 10); core AbilData:48".
+> - The ability's header comment names all its layers: "BlindingCloud, swarm AbilData:1197-1209
+>   (CAbilEffectTarget); swarmmulti AbilData:78-80 (Range only); no entry in void, voidmulti or balancemulti
+>   AbilData."
+> - `ability_effects.ron`, node `blinding_cloud`: the `count` comment adds `balancemulti` :138 (A10.2). The value
+>   does not change.
+>
+> §3.4's "Range" row now reads: game value "11, from the caster's edge"; source "`swarmmulti` AbilData:79 (over
+> `swarm` :1204's 10)"; ours "11 + caster radius 1.0". No Rust changes. The schema stays as it is, because the
+> checksum hashes world state, not catalog values.
+>
+> **A10.4 Tests.**
+>
+> - **T-1** `catalog_reference_values_tests::blinding_cloud_values_follow_starcraft` pins the value to its source:
+>   `assert_close(ability.cast_range, 11.0, "swarmmulti AbilData:79 (over swarm AbilData:1204)")`. It fails on
+>   `main`.
+> - **T-2** `blinding_cloud_tests::one_hundred_energy_range_ten_from_the_casters_edge_no_cooldown` is renamed
+>   `…_range_eleven_from_the_casters_edge_no_cooldown`. Its reach becomes 12 (11 + the caster's radius 1.0): a point
+>   12 from the caster's centre is admitted and executed, and 12.01 is refused. On `main`, 12 is refused, so the
+>   test fails.
+> - Nothing else pins the number. `runtime_catalog_tests` (the Blinding Cloud status edit), `abduct_tests` and
+>   `effect_tree_allocation_tests` do not depend on it, and `crates/gate/suites.ron` needs no new rule, because
+>   both files are already selected for `assets/catalog/` changes.
+>
+> **A10.5 Predicted movement: none outside the two tests.**
+>
+> - **Goldens:** neither `golden_replay.ron` nor `golden_replay_orders.ron` spawns the Viper analogue, and the
+>   checksum does not hash catalog values. Both stay bit-identical in debug, release and `wasm32-wasip1`.
+> - **Matrix:** only battle 39a casts Blinding Cloud (tick 40, `EnemyCentroid`). The caster stands at (47, 45.8)
+>   with no order, and the sieged tanks' centroid is (56, 45.8), about 9 away (± the spawn jitter). That is inside
+>   the old reach 11 and the new reach 12, so the cast runs on the same tick from the same place. 39b never
+>   casts, and 37a/37b cast only Abduct. No other battle, and not battle 33, has the analogue.
+>   **Probe** (scratch copy of `main` `74bbe140`, `~/scratch/b305-plan/probe`, release; 39a and 39b on the four
+>   seeds of record; per seed, the outcome, the cast tick and position, and a fold of every tick's world
+>   checksum, once with `cast_range` 10 and once with 11). The two runs are **identical on all eight**. In 39a the
+>   cloud is paid on the 41st step on every seed, from (47.0, 45.8) on the unjittered seed and within 0.11 of it
+>   on the others. Blue keeps 9, 7, 8 and 8 and red 0, and the checksum folds match (for example
+>   `730b20252396ac84` on seed 3203386110). In 39b blue keeps 1, red keeps 3, 2, 3 and 2, and the folds match.
+>   The probe test was never committed and the copy is scratch.
+> - **Throughput benchmark** (`throughput_scenarios.ron`, the spell scenario): its 29 Viper-analogue casters fly
+>   into cast range on their own, so each first cast comes up to about 6 ticks sooner (1 ÷ 0.1652 per tick). Not a
+>   golden. WP10a re-runs the scenario and records the figure in `DESIGN.md` §5 only if it changes beyond noise. It
+>   must stay at or above 25 ticks/s.
+> - **Client:** no code change. Its cast admission goes through the simulation's `would_accept_cast_order`, which
+>   reads the catalog at run time. No scenario (`assets/scenarios/`) and no AI casts the spell. In play the cloud reaches 1 world unit further, which is
+>   the fix.
+>
+> **A10.6 Stop rules and restatement.** WP10a measures the matrix on its seeds of record, battle 33, and both
+> goldens in debug, release and `wasm32-wasip1` (§12).
+>
+> - If a golden or any battle other than 39a moves, **stop**. This datum cannot reach it. Trace the cause and
+>   report it to the orchestrator before going further.
+> - If 39a moves (another cast tick, position or outcome on any seed): trace why. A caster that now casts from
+>   further away is the expected kind of cause. If the claim still holds on every seed (the roaches win, blue
+>   within (5, 9), red (0, 0)), restate under charter §8. The battle's comment names Amendment 10 and B-305 and
+>   gives the new range per seed, and `expect` is widened only to the measured values. A changed winner on any
+>   seed is a stop. §10.2's rule (Amendment 8) allows only the placement and the cast tick to be retuned, and any
+>   retune must be recorded with its reason. No seed outside the matrix's seeds of record is used to choose a
+>   retune.
+> - The evidence file gains §8, "B-305: Blinding Cloud's range". It records A10.1's lines, the census output, the
+>   probe and the WP's measurement.
+>
+> **A10.7 Interaction with B-283** (plan `2026-12-07-ability-no-deceleration`, proposed, not built).
+>
+> - **Its zero-movement claim still holds.** Its §3 rests on the Viper analogue's braking run, about **1.53**
+>   (0.1652² ÷ 0.018816 + 0.0826). That run is shorter than every reach of the unit: Abduct 10 or more (9 + 1 +
+>   the target's radius), and Blinding Cloud 11 + 1 = **12**, up from 11. So `brake` still never lowers a step
+>   before the range check passes. Blinding Cloud carries `NoDeceleration` (`swarm` :1200), so under B-283's D-2
+>   it does not brake at all. Under its D-3 it halts on the tick the range check passes, whatever the reach.
+> - **Order of landing.** B-283's WP0 records a base trace (orders at 12, 16 and 24) that its P-10 pins.
+>   - **Preferred: B-305 lands first.** B-283's WP0 then records on reach 12, and nothing of B-283 changes.
+>   - **If B-283's WP1 lands first,** WP10a re-records P-10's Blinding Cloud rows as a test restatement caused by
+>     B-305, and leaves Abduct's rows alone. The order at 12 becomes in reach at once, with no approach. The orders
+>     at 16 and 24 cast about 6 ticks sooner, 12 from the target.
+> - **Registration.** B-283's WP0 "register one new row" item is done here as B-305. B-283's WP0 points to B-305
+>   and adds no row.
+>
+> **A10.8 Work packages.**
+>
+> | WP | Content | Expected measurement | Size |
+> |---|---|---|---|
+> | WP10a | Commit 1: tests T-1, T-2 (failing on `main`). Commit 2: data, A10.3. Then the measurement and stop rules of A10.6, and, if B-283 landed first, its P-10 restatement (A10.7) | 39a/39b, all other battles, battle 33 and goldens bit-identical; T-1, T-2 green | XS |
+> | WP10b | Bookkeeping: `DESIGN.md` B-305 → fixed (commit, evidence §8); §3.4 row (A10.3); evidence §8; `docs/plans/README.md` row | — | XS |
+>
+> Files: `assets/catalog/units.ron`, `assets/catalog/ability_effects.ron` (comment only),
+> `crates/sim_core/tests/catalog_reference_values_tests.rs`, `crates/sim_core/tests/blinding_cloud_tests.rs`,
+> this plan, its evidence, `DESIGN.md` and `docs/plans/README.md`. `movement/locomotion.rs` is not touched, so
+> there is no ordering conflict with the Horizon work. The package hands back after `cargo gate quick` and the
+> tests it changed. A verifier runs `cargo gate package` (Q0061).
+>
+> **A10.9 Out of scope (recorded).** These were not checked layer by layer here, and each can be a census of its
+> own:
+>
+> - the range upgrades in `upgrades.ron`;
+> - the Viper's 5.0.14 abilities without an analogue (`ParasiticBomb`, `ViperConsumeStructure`);
+> - the other catalog fields beyond ranges.
+>
+> The SC2 data is not in the repository, so no CI check can replay the census. The script stays a planning tool
+> in scratch.
+
 The owner answered [Q0077](../questions/closed/0077-caster-spells.md) with option 1: the presentation contracts
 (`RenderSnapshot::areas` and `links`) stay as plan [`2026-11-09-effect-visualization`](2026-11-09-effect-visualization.md)
 landed them, and a dedicated plan builds the mechanics of the four missing caster spells, in StarCraft II order of
