@@ -782,6 +782,22 @@ pub(crate) fn targeting_press(
             queue.submit_selection(world, frame.owner, selection.ids(), rally, frame.shift)?;
             return Ok((OrderMarkerKind::Rally, target.ground()));
         }
+        // In the Unload All At mode a click on one of the selected carriers unloads it in place,
+        // and a click on any other unit unloads at the ground under it (plan
+        // `2026-12-07-transport-unload-cadence` D-8).
+        if *mode == CommandMode::UnloadAt {
+            if let Some(unit) = aim.unit {
+                let order = if selection.ids().contains(&unit.id) {
+                    UnitOrder::UnloadAll
+                } else {
+                    UnitOrder::UnloadAt {
+                        target: context_order::sim_point(unit.ground),
+                    }
+                };
+                queue.submit_selection(world, frame.owner, selection.ids(), order, frame.shift)?;
+                return Ok((OrderMarkerKind::Move, unit.ground));
+            }
+        }
         let ground = ground.ok_or(SubmissionError::NoDestination)?;
         let (order, kind, position) = mode.order_at(world, frame.owner, ground)?;
         queue.submit_selection(world, frame.owner, selection.ids(), order, frame.shift)?;

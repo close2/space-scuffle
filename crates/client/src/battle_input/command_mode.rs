@@ -80,6 +80,13 @@ pub enum CommandMode {
     /// next unit, as Shift keeps a targeting mode in 5.0.14. The minimap takes no warp-in
     /// (5.0.14 `CAbilWarpTrain` buttons `AllowMinimap 0`, `core` AbilData:1231-1245).
     WarpIn(UnitTypeId),
+    /// Unload All At, armed by the card's Unload entry (5.0.14's only unload button on the
+    /// Medivac and Warp Prism cards is the targeted `UnloadAt`; plan
+    /// `2026-12-07-transport-unload-cadence` D-8): the next left click on one of the selected
+    /// carriers unloads in place (`UnitOrder::UnloadAll`), and a click anywhere else, a unit
+    /// giving the ground under it, unloads at that point (`UnitOrder::UnloadAt`). Shift queues the
+    /// order and keeps the mode; the minimap takes the ground point.
+    UnloadAt,
 }
 
 impl CommandMode {
@@ -122,7 +129,8 @@ impl CommandMode {
             | Self::AttackMove
             | Self::Place(_)
             | Self::Rally { .. }
-            | Self::WarpIn(_) => None,
+            | Self::WarpIn(_)
+            | Self::UnloadAt => None,
         }
     }
 
@@ -167,6 +175,9 @@ impl CommandMode {
             Self::WarpIn(product) => Some(UnitOrder::WarpIn {
                 product,
                 point: SimVec2::new(SimScalar::ZERO, SimScalar::ZERO),
+            }),
+            Self::UnloadAt => Some(UnitOrder::UnloadAt {
+                target: SimVec2::new(SimScalar::ZERO, SimScalar::ZERO),
             }),
         }
     }
@@ -217,6 +228,16 @@ impl CommandMode {
                 UnitOrder::WarpIn {
                     product,
                     point: sim_point(ground),
+                },
+                OrderMarkerKind::Move,
+                ground,
+            )),
+            // The ground case of Unload All At; a click on a selected carrier is aimed by
+            // `targeting_press`, which can pick units. Whether a carrier holds passengers is the
+            // simulation's typed answer (`NothingToUnload`).
+            Self::UnloadAt => Ok((
+                UnitOrder::UnloadAt {
+                    target: sim_point(ground),
                 },
                 OrderMarkerKind::Move,
                 ground,
@@ -714,6 +735,46 @@ mod tests {
         let mut mode = CommandMode::Normal;
         mode.reconcile(None, None, &[]);
         assert_eq!(mode, CommandMode::Normal);
+    }
+
+    /// Plan `2026-12-07-transport-unload-cadence` C-2: an Unload All At click on the ground
+    /// orders `UnloadAt` at the point, the minimap may carry it out, and the mode lives while a
+    /// carrier is selected.
+    #[test]
+    fn unload_at_aims_at_the_ground_and_needs_a_carrier() -> TestResult {
+        let mut world = flat_world()?;
+        let carrier_type = world
+            .catalog
+            .archetypes()
+            .find(|a| a.capabilities.transport.is_some())
+            .ok_or("a carrier")?
+            .unit_type_id;
+        let carrier = world.spawn_unit(
+            carrier_type,
+            ME,
+            SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(10)),
+        )?;
+        let mode = CommandMode::UnloadAt;
+        assert!(mode.allows_minimap());
+        assert_eq!(mode.cast_key(), None);
+        let (order, kind, at) = mode.order_at(&world, ME, Vec3::new(12.5, 0.0, 9.25))?;
+        assert_eq!(
+            order,
+            UnitOrder::UnloadAt {
+                target: SimVec2::new(SimScalar::from_num(12.5), SimScalar::from_num(9.25)),
+            }
+        );
+        assert_eq!(kind, OrderMarkerKind::Move);
+        assert_eq!(at, Vec3::new(12.5, 0.0, 9.25));
+        let mut kept = mode;
+        kept.reconcile(Some(&world), Some(ME), &[carrier]);
+        assert_eq!(kept, mode, "a selected carrier keeps the mode");
+        let dome = plain_dome(&world)?;
+        let worker = builder_for(&mut world, &dome)?;
+        let mut ended = mode;
+        ended.reconcile(Some(&world), Some(ME), &[worker]);
+        assert_eq!(ended, CommandMode::Normal, "no carrier in the selection");
+        Ok(())
     }
 
     /// Plan `2026-12-02-morphs-larva-warpin-power` WP8: a warp-in click orders the product at
