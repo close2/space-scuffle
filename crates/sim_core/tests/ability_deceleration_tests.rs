@@ -656,7 +656,7 @@ fn viper_trace(name: &str, distance: i32) -> Result<(u32, u64), Box<dyn std::err
         .get_mut(&target)
         .ok_or("target")?
         .issue_order(UnitOrder::HoldPosition, false)?;
-    let mut step = |world: &mut SimWorld, commands: Vec<PlayerCommand>| {
+    let step = |world: &mut SimWorld, commands: Vec<PlayerCommand>| {
         let tick = Tick(world.current_tick);
         world.step(&TickBundle {
             tick,

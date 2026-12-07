@@ -6077,7 +6077,9 @@ mod cast_stopping_flag_tests {
     #[test]
     fn either_flag_on_a_mode_toggle_or_an_instant_ability_is_refused() -> TestResult {
         type Unit = Result<UnitArchetypeDef, Box<dyn std::error::Error>>;
-        let cases: [(fn() -> Unit, fn(&AbilitySpec) -> bool); 2] =
+        type Build = fn() -> Unit;
+        type Pick = fn(&AbilitySpec) -> bool;
+        let cases: [(Build, Pick); 2] =
             [(|| shipped_with(toggle), toggle), (with_instant, instant)];
         for (unit, pick) in cases {
             let field = refused_field(unit()?, pick, |a| a.stops_without_deceleration = true)?;
