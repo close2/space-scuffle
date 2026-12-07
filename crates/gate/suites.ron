@@ -459,6 +459,7 @@ SuiteCatalog(
                 "sim_core/load_orders_tests",
                 "sim_core/transport_pickup_tests",
                 "sim_core/transport_ownership_tests",
+                "sim_core/unload_cadence_tests",
                 "sim_core/runtime_catalog_tests",
                 "sim_core/catalog_reference_values_tests",
                 "client/lib",

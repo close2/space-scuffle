@@ -462,6 +462,8 @@ impl SimWorld {
             UnitOrder::AttackTarget { target, .. } => on_unit(OrderPathKind::Attack, target),
             UnitOrder::Follow { target, .. } => on_unit(OrderPathKind::Other, target),
             UnitOrder::LoadUnit { passenger } => on_unit(OrderPathKind::Other, passenger),
+            // Plan `2026-12-07-transport-unload-cadence` D-7: where the carrier will drop.
+            UnitOrder::UnloadAt { target } => Some((OrderPathKind::Other, target)),
             UnitOrder::Harvest { target } => self
                 .waypoint_point(RallyTarget::Node(target))
                 .map(|point| (OrderPathKind::Other, point)),

@@ -318,8 +318,11 @@ fn only_a_carrier_can_be_boarded_and_only_by_walkers() -> TestResult {
     Ok(())
 }
 
+/// Plan `2026-12-07-transport-unload-cadence` P-1's sibling (B-65): queued after a move, the
+/// unload sets the passengers down at the destination one per `unload_period_ticks`, each within
+/// `max_unload_range` of the carrier.
 #[test]
-fn unload_all_sets_everyone_down_near_the_carrier() -> TestResult {
+fn unload_all_sets_passengers_down_one_per_period_near_the_carrier() -> TestResult {
     let mut f = fixture()?;
     let carrier = f.carrier;
     f.order(vec![carrier], UnitOrder::UnloadAll, false);
@@ -327,23 +330,36 @@ fn unload_all_sets_everyone_down_near_the_carrier() -> TestResult {
         f.world.game_command_outcomes()[0].result,
         Err(GameCommandError::NothingToUnload)
     );
+    let spec = f.edit_spec(|_| {})?;
     let a = f.world.spawn_unit(f.soldier, ME, at(18, 20))?;
     let b = f.world.spawn_unit(f.soldier, ME, at(18, 22))?;
     f.order(vec![a, b], UnitOrder::Load { carrier }, false);
     f.idle(100);
     assert_eq!(f.aboard(), 2);
 
-    // Queued after a move, the unload happens at the destination.
     let landing = at(30, 30);
     f.order(vec![carrier], UnitOrder::Move { target: landing }, false);
     f.order(vec![carrier], UnitOrder::UnloadAll, true);
-    f.idle(400);
+    let mut left = Vec::new();
+    for tick in 0..400 {
+        let aboard = f.aboard();
+        let carrier_at = f.world.entities[&carrier].position;
+        f.idle(1);
+        for id in [a, b] {
+            if f.carried(id) || left.iter().any(|&(gone, _)| gone == id) {
+                continue;
+            }
+            assert!(aboard > f.aboard(), "one at a time");
+            left.push((id, tick));
+            let landed = f.world.entities[&id].position;
+            assert!(landed.distance(carrier_at) <= spec.max_unload_range);
+            assert!(landed.distance(landing) < SimScalar::from_num(3) + spec.max_unload_range);
+        }
+    }
     assert_eq!(f.aboard(), 0);
     assert!(f.world.entities[&carrier].order_queue.is_empty());
-    let reach = SimScalar::from_num(6);
-    for id in [a, b] {
-        assert!(f.world.entities[&id].position.distance(landing) < reach);
-    }
+    assert_eq!(left.len(), 2);
+    assert_eq!(left[1].1 - left[0].1, u32::from(spec.unload_period_ticks));
     Ok(())
 }
 
