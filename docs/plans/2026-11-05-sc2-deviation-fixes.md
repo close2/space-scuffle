@@ -1456,3 +1456,193 @@ Evidence: [`2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-devia
 Plan [`2026-12-03-slowing-and-no-deceleration`](2026-12-03-slowing-and-no-deceleration.md) WP2 (D-2) moves the start of
 a chase's deceleration from before the weapon's band to inside it (the 5.0.11 patch note on workers), keeping Q0067's
 rate; the glide reads the unit's own motion (`Entity::own_velocity`) instead of its achieved velocity.
+
+## Amendment 30 (planning, 2026-12-07): B-18, each strike searches its area
+
+Owner's answer to [Q0190](../questions/open/0190-colossus-double-sweep-flips-battle-12b.md) (a): fix B-18 and restate
+matrix battle 12b, with the standing rule that a genuine bug fix toward 5.0.14 always allows restating the matrix
+battles it moves, each with a trace showing the corrected behaviour. This amendment is the full plan (charter §6: it
+moves battle outcomes) for the last open part of B-18, re-diagnosed on `main` `4ecffbe9` (checksum schema 79). It
+supersedes D-4's "a winner flip is a stop" for this change only, under that answer; S-3 below keeps the stop for a
+battle that moves because behaviour is broken.
+
+### A30.1 What 5.0.14 does (sourced)
+
+SC2GameData `5444e12f13`, chain `core → liberty → swarm → void → voidmulti`; read again for this amendment.
+
+- **The Colossus' shot is two sweeps, each with its own marker.** `ThermalLances` is a `CEffectSet` of
+  `ThermalLancesForward` and `ThermalLancesReverse` (`liberty` EffectData:2357–2360). Each is a
+  `CEffectCreatePersistent` at the target with its own `Marker` (`MatchFlags Id`, :2366–2368, :2391–2393), 11 periods
+  whose offsets run −1.25 to 1.25 across the attack (:2373–2383) and back (:2398–2408), each period a
+  `ThermalLancesE` / `ThermalLancesEReverse` search of radius 0.15 that excludes the target (:2412–2418, :786–790), and
+  an `ExpireEffect` `ThermalLancesMU` on the target (:2385, :2410). The damage carries `noMarkers` (`voidmulti`
+  EffectData:964–970). So within a sweep a unit found by several searches is struck once, and the two sweeps strike
+  it twice: once per sweep, twice per shot. The target takes one `ThermalLancesMU` per sweep, twice per shot.
+  `DisplayAttackCount 2` (`liberty` WeaponData:503); Liquipedia shows "10 (+1) (x2)". Evidence §9.1 holds unchanged.
+- **The general structure.** In 5.0.14 a strike is one run of its damage chain, and the area belongs to that chain:
+  either the damage effect's own `AreaArray` (the Liberator's `LiberatorMissileDamage`, one per missile, `void`
+  EffectData:2932–2940) or the searches of the strike's persistent (the Colossus' sweeps). No 5.0.14 weapon in this
+  catalog lands several strikes that share one search. The rule is therefore **an area is searched once per strike**,
+  with the `noMarkers` marker scoped to that strike. It names no weapon and reads only `attacks_count` and the hit's
+  strike count.
+- **The other line weapons are not affected.** The Hellion's `InfernalFlameThrower` (`liberty` WeaponData:582–594) and
+  the Lurker's `LurkerMP` (`swarm` WeaponData:215–224) carry one marker on the weapon and make one attack (no
+  `DisplayAttackCount`); their damage effects carry `noMarkers` (`liberty` EffectData:2605, `swarm` :3035). A unit on
+  either line is struck once per attack, as today (`attacks_count: 1` for `napalm_wheeler` and the burrowed
+  `burrow_scorpion`). The Ultralisk's arc (one strike) and the Baneling's burst (one strike) are not affected either.
+  The Liberator's anti-air rockets space their two strikes (`strike_interval_ticks` 1), so each is already its own
+  shot with its own search, as 5.0.14's per-missile `AreaArray` has it; this rule leaves them unchanged.
+- **Timing is not changed.** The sweeps' 0.0227 s periods and the 0.25 s `ThermalLancesDamageDelay` stay on the
+  release tick by the owner's answer to [Q0064](../questions/closed/0064-colossus-damage-timing.md) (B-81's and
+  B-85's Colossus parts closed, Amendment 22 package F).
+
+### A30.2 Diagnosis on `main` `4ecffbe9`
+
+- **Who has more than one strike in one hit.** `begin_strikes` (`crates/sim_core/src/combat_resolution.rs`) returns
+  `attacks_count` for a weapon whose strikes land together (`strike_interval_ticks` 0) and no first-strike delay;
+  `advance_pending_strikes` lands every remaining strike of a delayed volley together. That count travels as
+  `PreparedShot::strikes`, `ActiveProjectile::strikes` and `HitSource::strikes`. In the shipped catalog the only
+  weapon with an area whose strikes land together is `tripod_annihilator`'s `Thermal Lance Sweep` (`attacks_count: 2`,
+  `strike_interval_ticks: 0`, line across at the target, `assets/catalog/units.ron`). The Liberator analogue
+  (`sky_bastion`, two strikes, `strike_interval_ticks: 1`) lands one strike per shot.
+- **The direct strike counts strikes, the area does not.** `apply_weapon_hit` strikes the target `source.strikes`
+  times. `apply_splash` lays out the search points once and calls `strike_area` once, for a circle, an arc or an
+  unspaced line. `strike_area` strikes each unit in reach once, at the fraction of its nearest search point, and
+  `land_area_hits` applies one `strike_through_barrier` per unit, ignoring `source.strikes`. So a unit beside the
+  Colossus' target on the sweep's line takes one strike per shot instead of two. This is the whole of B-18 today.
+- **The same one-search gap at every call site.** `apply_splash` is reached from `resolve_instant_shot` (target-centred
+  areas and `SplashImpact::Attacker` areas) and `resolve_projectile_impact` (an impact on a unit and on a lost
+  target's point). `strike_target_on_other_level` (the attacker-centred area's other-level strike) also strikes
+  once. A rule written in `apply_splash` and in `strike_target_on_other_level` covers every path. The pending-line
+  path (`advance_pending_lines`, `HitSource::strikes: 1`) already searches once per spaced search.
+- **A spaced line cannot carry two strikes today.** A line with `period_ticks > 0` keeps one `Entity::pending_line`
+  (one marker set, `PendingLine::struck`) and a new line replaces a pending one. A two-strike spaced line would need
+  two pending lines. No 5.0.14 weapon has one (the Lurker's spines are the only spaced line, one attack), so load
+  validation will reject the combination (D-30-3) instead of modelling it.
+- **Presentation.** `emit_search_visuals` publishes one `SplashVisual` per search point per shot. The client effect
+  `lance_sweep` (`assets/catalog/effects.ron`) is authored for that: "Two strikes of one attack land on one tick
+  along the same line and draw one sweep." No presentation change is needed.
+- **Hashed state.** The rule changes damage, which is hashed through life and shields. It adds no field, and the
+  encoding (`crates/sim_core/src/checksum/encoding.rs`, schema 79) is untouched.
+
+### A30.3 Decisions
+
+- **D-30-1. One search per strike.** `apply_splash` lays out its search points once (positions do not change within
+  the call) and then, for each strike the hit carries, runs one `strike_area` with no marker carried between strikes.
+  Within a strike a unit is still struck once (the per-strike marker). The primary target is still spared by the area
+  and struck directly `strikes` times. `strike_target_on_other_level` likewise strikes once per strike. A unit killed
+  by an earlier strike is skipped by the later ones because `area_may_strike` reads `is_damageable` (life above
+  zero). Each strike's landing records presentation and runs retaliation per struck unit, as one landing does today
+  (5.0.14 runs each damage effect's responses).
+- **D-30-2. No shortcut.** The loop re-scans the entities for each strike instead of landing one hit list twice. The
+  second scan is what the game does (a sweep searches again) and handles a unit killed by the first strike without a
+  special case. It costs one more pass over the entities per Colossus shot. No throughput scenario has a Colossus
+  analogue (`crates/sim_core/benches/throughput_scenarios.ron`), and the plain loop needs no `PERFORMANCE RATIONALE`.
+  `apply_splash` is about 86 lines today; if the loop pushes it past clippy's limit, the unspaced landing moves into
+  its own helper. No suppression is allowed.
+- **D-30-3. Bound.** Catalog validation rejects a line with `period_ticks > 0` on a weapon with `attacks_count >= 2`,
+  with a typed error naming `splash.shape.period_ticks` ("a spaced line belongs to a single-strike weapon"), because
+  no 5.0.14 weapon this catalog models combines them (A30.2). This is scope recorded under Q0002. A future weapon
+  that needs it gets its own plan for several pending lines.
+- **D-30-4. Visuals unchanged.** There is one `SplashVisual` set per shot, not one per strike (A30.2).
+- **D-30-5. No new data.** No catalog field is added. `attacks_count` already says how many strikes a hit carries,
+  and the rule asks for no identity (charter §3.3). An analogue whose game data scoped one marker across several
+  strikes would need a field, and none exists in this catalog (A30.1). That case is recorded here, not modelled.
+- **D-30-6. Checksum.** No schema bump is predicted. If the implementation finds it needs a hashed field, it stops
+  (S-4) and this plan is amended first. Such a field would take the next free schema number at merge: 80 is taken by
+  the transport build in flight.
+
+### A30.4 Acceptance: principled properties (fixed before implementation)
+
+P-1 to P-11 are tests written red first (recorded red run). They use scratch archetypes and `WeaponSpec`s in
+`crates/sim_core/tests/splash_strike_count_tests.rs`, and in `#[cfg(test)]` units where they need the workspace. No
+shipped slug is named.
+
+| # | Property |
+|---|---|
+| P-1 | A two-strike instant shot with a target-centred line across the attack: a bystander whose edge is within a search's zone takes exactly two strikes, each mitigated on its own (armour per strike); the target takes two direct strikes; a bystander outside every zone takes none. Red today: one strike. |
+| P-2 | The rule does not ask the shape: P-1 holds for a circle and for an arc of the same weapon. |
+| P-3 | For `attacks_count` k in {1, 2, 3}, a bystander in reach takes exactly k strikes. With k = 1 every unit's life and shields equal today's for the same world (single-strike weapons unchanged). |
+| P-4 | The marker is per strike: a bystander reached by several search points of one line (points 0.25 apart, unit radius 0.375) takes exactly k strikes, not k × points. |
+| P-5 | A bystander whose life is below one strike dies to the first strike and is not struck, revealed to or retaliated for by the second: the second search's hit list leaves it out (unit test on `CombatWorkspace::splash_hits`). |
+| P-6 | Two strikes in one hit equal two one-strike hits landed in sequence on an identical world: every bystander's life, shields and barrier state match, including a shielded bystander whose shields break on the first strike. |
+| P-7 | Retaliation does not compound: after a two-strike shot, every surviving unit's order queue and weapon target equal those after a one-strike shot on an identical world. |
+| P-8 | An attacker-centred two-strike area strikes its target and bystanders twice each; its other-level strike strikes a target on another level twice. |
+| P-9 | A two-strike projectile with an area searches twice on an impact on its target and on a lost target's point. |
+| P-10 | Load rejects a spaced line (`period_ticks > 0`) on a weapon of two or more strikes with the typed error of D-30-3; the shipped catalog loads (`runtime_catalog_tests.rs` unchanged and green). |
+| P-11 | One `SplashVisual` per search point per shot, whatever the strike count. |
+| P-12 (measured) | Every world without a ground fight of the Colossus analogue is byte-identical to WP0's base: every matrix battle other than 12a, 12b and 26 at the four seeds of record and development seeds 1 to 16 (12c and 35 included: their colossi have no ground target); battles 31 and 33; the showcase and showcase-effects worlds; the skirmish scenario for 6,000 ticks; both goldens and `DEFAULT_SANDBOX_CHECKSUM` on native debug and release and `wasm32-wasip1` debug and release; the movement harness families on seeds 1 to 1,000. |
+| P-13 (measured) | The 12b trace: on the first seed of record, at the Colossus' first shot that has two marauders beside its target on the line, each of those two loses exactly 18 life (2 × (10 − 1)) on that tick, where WP0's base trace shows 9, and the target loses 18 in both. |
+| P-14 (measured) | WP0's probe: across every measured world, the only hits that reach an area with `strikes >= 2` are the Colossus analogue's, with exactly 2; no hit reaches `apply_splash` with 0 strikes. |
+
+### A30.5 Worlds predicted to move
+
+- **12b `12b_colossus_vs_3_marauders`** ("Three armor-killers fell a colossus", today `blue (0, 0), red (1, 999)`).
+  **Predicted to flip to the Colossus** on most seeds. The three marauders stand in a column 1 apart across the
+  attack, exactly on the sweep's line (search points at 0 and ±1.0; marauder radius 0.5625), so all three take
+  2 × 9 per shot instead of the target 18 and the others 9. Evidence §9.3 measured 16 / 4 / 0 on the circle and §9.4
+  14 / 6 / 0 on the line, both before many later changes. **Restated** under the owner's answer: the expectation
+  becomes the measured outcome over the four seeds of record and seeds 1 to 16, with the smallest ranges that hold.
+  If the winner splits across seeds, the claim says so, as 16b's did under Amendment 29. The new claim names the
+  mechanism (for example, "A colossus's two sweeps strike all three marauders of a column each shot; the colossus
+  usually wins"). The fixture comment carries the P-13 trace, the per-seed table and this amendment's number.
+- **12a `12a_colossus_vs_6_marines`**: predicted to keep its winner and end sooner. A marine on the line takes 30
+  per shot instead of 15 (Light, 45 life: 2 shots instead of 3). Restated only if a range breaks, with its own trace.
+- **26 `26_100_lings_vs_6_colossi`** (zerglings win all 24 runs with 25 to 45 left): a zergling on a sweep's line
+  takes 30 per shot instead of 15 (35 life: 2 shots instead of 3). **Predicted: fewer zergling survivors; the winner
+  may flip on some seeds.** If the expectation `blue (1, 45)` breaks, the battle is restated under the owner's rule
+  with its own first-difference trace showing a zergling on the line struck by both sweeps. That holds only if the
+  trace shows no broken behaviour (S-3).
+- **Everything else: no movement** (P-12). No golden, scenario, sandbox, throughput scenario or harness mirror army
+  contains the Colossus analogue (mirror armies draw supply 1 to 4; the sandbox's turreted role finds the Siege Tank
+  analogue first), and 12c and 35 have no ground target for their colossi.
+
+### A30.6 Stop rules (fixed in advance)
+
+| # | Condition | Action |
+|---|---|---|
+| S-1 | Any world of P-12 differs | Stop. Report the first differing tick and entity with a trace. |
+| S-2 | P-13 fails: a marauder on the line is struck once, three times, or with damage other than 9 per strike | Stop. The rule is wrong, not the battle. |
+| S-3 | A moved battle's first-difference trace shows broken behaviour: a unit off every search struck, a dead unit struck, a struck count other than the hit's strikes, units stalling or not engaging reachable targets | Stop. The battle is not restated. |
+| S-4 | The change needs a hashed field or a schema bump | Stop. Amend the plan first (D-30-6). |
+| S-5 | P-7 fails (a second landing changes an order or a target) | Stop. Report the retaliation path; do not special-case it. |
+| S-6 | P-14 finds a hit with 0 strikes reaching an area, or a weapon other than the Colossus analogue with 2 or more | Stop. Report the hit. |
+| S-7 | Anyone runs a held-out set (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, seeds 500,001 to 500,016) | Forbidden. Measurement uses only the seeds of record, development seeds 1 to 16 and harness seeds 1 to 1,000. |
+
+### A30.7 Work packages (one implementation agent, one `package` gate)
+
+- **WP0 (XS; scratch only).** On `main`, build `matchup_trace` and `movement_harness` in release, and record the base
+  in `~/scratch/b18/base/`: the whole matrix at the seeds of record and development seeds 1 to 16; battles 31 and 33;
+  the showcase worlds; skirmish; both goldens and the sandbox on the four builds; harness family digests for seeds
+  1 to 1,000; and the 12b battle trace (`--battle 12b_colossus_vs_3_marauders`, units CSV) for P-13's "before". Add a
+  scratch-only probe (never committed; it may name slugs) that counts, per weapon, the hits reaching `apply_splash`
+  by `strikes` (P-14). Run heavy jobs one at a time, never beside a `cargo gate` or a workspace `cargo test`
+  (charter §7), under `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree-name>`.
+- **WP1 (S; the rule).** Red tests P-1 to P-11 first, with the red run recorded. Then D-30-1 to D-30-4 in
+  `combat_resolution.rs` and `catalog/validation.rs`. Update the module invariant 1 and the doc comments of
+  `apply_splash`, `strike_area` and `strike_target_on_other_level` ("once per strike"). One commit, or the tests then
+  the rule.
+- **WP2 (S; measure and restate).** Measure every world of WP0 against the base (P-12, P-14), write the P-13 trace,
+  and restate 12b, and 12a or 26 only if their expectations break. Each restatement goes in
+  `crates/sim_core/tests/fixtures/matchup_matrix.ron` with its comment (cause, this amendment, Q0190 (a), the traced
+  seed and tick, the per-seed table). Evidence goes in a new §21 of
+  [`docs/evidence/2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-deviation-fixes.md).
+- **WP3 (XS; bookkeeping).** DESIGN.md: the B-18 row becomes **fixed** (commit, tests, restated battles, evidence
+  §21). Plan: an "As built" note under this amendment. Q0190: its `## Resolution` names the fix commit (the orchestrator is closing Q0190 to `closed/` on `main`; this amendment's link to it follows the move at merge).
+
+### A30.8 File ownership
+
+| WP | Files |
+|---|---|
+| WP1 | `crates/sim_core/src/combat_resolution.rs`, `crates/sim_core/src/catalog/validation.rs` (and its unit tests), `crates/sim_core/tests/splash_strike_count_tests.rs` (new) |
+| WP2 | `crates/sim_core/tests/fixtures/matchup_matrix.ron` (12b; 12a and 26 only if they break), `docs/evidence/2026-11-05-sc2-deviation-fixes.md` (§21) |
+| WP3 | `DESIGN.md` (B-18 row), this plan (As built), Q0190's file (Resolution) |
+| Not touched | `sim_types`, the checksum encoding and both golden fixtures, `assets/catalog/*.ron`, `client`, `asset_baker` |
+
+### A30.9 Out of scope (Q0002)
+
+- A marker scoped across several strikes (D-30-5) and a spaced line with several strikes (D-30-3): rejected or not
+  modelled, because no 5.0.14 weapon this catalog models needs them.
+- The sweeps' timing (Q0064, closed) and drawing the two sweeps separately (D-30-4).
+- `ColossusAttackDamageMaxRange` (≤ 2 from the attack's target point, `voidmulti` EffectData:969) is already
+  recorded in evidence §5; it is not reopened here.
