@@ -258,3 +258,69 @@ limit there at about 1.5 s a frame, with the scene ready from frame 25 on and th
 (a temporary trace of `ShotReadiness`), so the limit is the host's load, not the wait; unpinned they pass. The gate's
 package tier runs every changed target on the physical GPU. The proof against regression is the next 30 main CI
 runs: none of the three shot flakes may recur.
+
+## Amendment 3 (triage, 2026-12-07): B-262's `skirmish_match_tests` timeouts — make the stall speak first
+
+Written against `main` `9e8ab426`. A short note (charter §6): test infrastructure only, `crates/client/tests/`, no
+simulation, client, data or golden change. The CI data were read with `gh` (read-only) into
+`~/scratch/triage1207/ci/` and `~/scratch/triage1207b/art/` (the run's `gate-logs-shard-2` artifact; not committed).
+
+**What is known.** In run 47693747529 (`main`, shard 2/3, lavapipe under Xvfb) both windowed children of
+`client/skirmish_match_tests` ran into the harness's 300 s limit while running at once (the target's
+`test_threads: Some(2)`, `crates/gate/suites.ron:242`; the children started 80 s apart and overlapped for
+about 220 s): `windowed skirmish` 301.21 s and `windowed construction look` 301.35 s, both `exit=124`. Each child's
+last line was the pilot's `tick 5: Foundation`, and the harness's phases put 300.7 s and 301.0 s "after the last log
+record". In the same artifact's ledgers the same children took 43.6 s to 44.3 s and 49.1 s to 56.8 s after that
+record in passing runs, and the target passed alone at once on the gate's rerun (120 s for the whole target). The
+creep children of the same shard ran 215 s and 220 s, not near their limit. So the children fall silent for their
+whole working life, the staging and the two screenshots (`skirmish_match_tests.rs` `stage_construction`,
+`capture_shots`, `capture_look_shots`), and nothing in the log can tell a slow child from a stuck one.
+
+**Hypotheses (none shown).**
+- **H1, a load-shaped slowdown.** Two whole lavapipe clients on CI's four CPUs, slowed by about 7× at once. The
+  local runs of Amendment 2 saw creep children at about 1.5 s a frame under load. Against it: the creep children
+  of the same shard were not slowed, and one executable runs at a time on CI.
+- **H2, a lost screenshot request.** Both children wait for `ScreenshotCaptured` with `capture.pending` set
+  (`skirmish_match_tests.rs:640`, `:659`, `:1008`, `:1033`) and, with `CHILD_FRAME_LIMIT` 100,000 (`:280`), only the
+  harness's deadline ends a child that never receives it. Bevy 0.15.3 extracts a `Screenshot` entity on one frame
+  only: `extract_screenshots` queries `Without<Capturing>` and inserts `Capturing` on it
+  (`bevy_render-0.15.3/src/view/window/screenshot.rs:215`, `:251`), and `prepare_screenshots` skips an entity whose
+  window has no surface in that frame (`:274`–`:277`) with only a `warn!` that the child's log level may hide.
+  Such a request is never retried.
+- **H3, a stalled frame.** The main or render thread blocks (surface acquire or present under Xvfb), so no system
+  runs at all.
+
+**What changes (test only).** A support module `crates/client/tests/support/child_heartbeat.rs`:
+- a system in `First` stores the main-world frame count, and one in the render world's `RenderSet::Cleanup` the
+  render frame count, each in an `AtomicU64`; the child stores its staging phase and, while a screenshot is pending,
+  the frame on which it was requested, in atomics the module exposes;
+- a plain `std::thread` started by `install` prints one line to stderr every 10 s of wall time:
+  `heartbeat: <s> s, main frame <n>, render frame <m>, phase <name>, screenshot pending since frame <k> | none`,
+  and the number of `Screenshot` entities with and without `Capturing` (sampled by the `First` system). The thread
+  reads atomics only, so it prints while either Bevy thread is blocked;
+- `windowed_skirmish_child` and `windowed_construction_look_child` install it. Their `Staging` writes the phase
+  and their capture systems the pending frame.
+
+The three hypotheses then read off the last lines of a timed-out child: frames advancing slowly (H1), frames
+advancing with one screenshot pending since a fixed frame and its entity marked `Capturing` (H2), or frame counts
+frozen while the wall clock runs (H3). The module formats the line in a pure function,
+with a test in the target for its phase names and the `none` case. No threshold, limit, `test_threads` or
+assertion changes, and no retry: the cure is a later note once a cause is shown (Amendment 1's rule).
+
+**Reproduction attempt (same package).** On the shared VM, `SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe` under Xvfb,
+the target alone with `--test-threads=2`, pinned to four CPUs (`taskset -c 0-3`) as CI's runner, 20 runs in a
+row, under `flock ~/scratch/gate.lock`; logs under `~/scratch/b262-skirmish/`. A stall seen locally is diagnosed
+from its heartbeat in the same package; none seen is recorded with the 20 runs' heartbeat spans (frames per second
+of each child after `Foundation`).
+
+**If H2 is shown** (for the follow-up note, not built here): the capture systems re-request a screenshot that
+has produced nothing within a bounded number of rendered frames, despawning the stale entity, and the same helper
+is offered to the other children that call `Screenshot::primary_window` (15 targets). **If H1:** the target's
+`test_threads` falls to 1 with the measured cost, the remedy `crates/gate/suites.ron` already names for lavapipe
+children that run at once. **If H3:** a Bevy or Mesa defect, recorded with its stack (the harness can add a
+`gdb -batch` thread dump at the deadline where `gdb` exists).
+
+**How it is tested.** The new line test; `client/skirmish_match_tests` passes on the physical GPU (package tier)
+and on lavapipe in CI's environment with the heartbeat lines in each child's log; `cargo gate quick`. B-262's row
+in `DESIGN.md` §4 names this amendment for the `skirmish_match_tests` half. The proof is the next timeout on CI:
+its child log carries the heartbeat, and the follow-up note is written from it.
