@@ -422,6 +422,12 @@ pub struct AutocastView {
     pub entity: EntityId,
     /// Its switches: bit `i` is its archetype's `i`-th autocast, on when set.
     pub on: AutocastMask,
+    /// The autocasts whose ability still needs research the viewer lacks (5.0.14 hides the
+    /// button behind its requirement: Charge's `UseCharge`, `UpgradeToWarpGate`'s
+    /// `UseWarpGate`): bit `i` set when the `i`-th does. The switch is not locked; the card
+    /// locks its entry by this. Skipped when none is, so the record keeps its bytes.
+    #[serde(default, skip_serializing_if = "AutocastMask::is_none")]
+    pub locked: AutocastMask,
 }
 
 /// One of the viewer's units with a creep generation switch (plan `2026-12-02-creep` WP6;
@@ -902,6 +908,7 @@ mod tests {
             autocasts: vec![AutocastView {
                 entity: EntityId(54),
                 on: AutocastMask::from_bits(0b1),
+                locked: AutocastMask::from_bits(0b10),
             }],
         }
     }

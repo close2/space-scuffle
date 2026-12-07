@@ -423,6 +423,25 @@ SuiteCatalog(
                 "sim_core/swarm_morph_tests",
                 "sim_core/warp_in_tests",
                 "sim_core/runtime_catalog_tests",
+                "sim_core/autocast_tests",
+                "client/lib",
+            ],
+        ),
+        (
+            // The autocast switch (plan 2026-12-07-autocast-toggle, B-94): the data, the per-unit
+            // switch word, the command's admission and the view; the dash and the automatic
+            // morph read the switch, and the client's card and feed show it.
+            name: "autocast",
+            paths: [
+                "crates/sim_types/src/autocast.rs",
+                "crates/sim_core/src/catalog/autocasts.rs",
+                "crates/sim_core/src/world/autocast.rs",
+            ],
+            targets: [
+                "sim_core/autocast_tests",
+                "sim_core/attack_dash_tests",
+                "sim_core/warp_in_tests",
+                "sim_core/runtime_catalog_tests",
                 "client/lib",
             ],
         ),

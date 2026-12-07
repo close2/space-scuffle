@@ -26,17 +26,18 @@
 
 use crate::production::construction::{BuildRejection, Knowledge};
 use crate::production::{ProductionBlock, ProductionItem};
-use crate::upgrades::OVERCLOCK_ABILITY_SLUG;
+use crate::upgrades::{ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABILITY_SLUG};
 use crate::{Entity, SimWorld, UnitCatalog};
 use sim_map::PlacementFailureReason;
 use sim_types::Supply;
 use sim_types::{
-    AbilityLockView, AttackSnapshotView, CarrierView, CastStateView, CommandOptionView,
-    CommandSubject, CreepGenerationView, EntityId, HangarView, LarvaSpawnerView, ModeStateView,
-    OptionLock, OrderPathKind, OrderPathView, PlacementFlag, PlayerId, PlayerStatusView,
-    PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView,
-    ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal, StructureQueueView, Tick,
-    UnitMorphView, UnitOrder, UnitTypeId, VisibilityState, VisibleNodeView, WarpGateView,
+    AbilityLockView, AttackSnapshotView, AutocastMask, AutocastSource, AutocastView, CarrierView,
+    CastStateView, CommandOptionView, CommandSubject, CreepGenerationView, EntityId, HangarView,
+    LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlacementFlag,
+    PlayerId, PlayerStatusView, PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView,
+    RememberedStructureView, ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal,
+    StructureQueueView, Tick, UnitMorphView, UnitOrder, UnitTypeId, VisibilityState,
+    VisibleNodeView, WarpGateView,
 };
 
 impl SimWorld {
@@ -71,6 +72,7 @@ impl SimWorld {
         out.completed_types.dedup();
         self.record_options(out);
         self.record_creep_generation(viewer, out);
+        self.record_autocasts(viewer, out);
         self.record_power_fields(viewer, &mut out.power_fields);
         // Entity-ID order, so the list is sorted (plan `2026-11-09-effect-visualization` D-5).
         out.revealed.extend(
@@ -338,6 +340,67 @@ impl SimWorld {
                     .missing_generation_structure(viewer, spec)
                     .map(OptionLock::MissingStructure),
             });
+        }
+    }
+
+    /// Fills `out.autocasts` with `viewer`'s living, completed units outside any carrier whose
+    /// archetype declares at least one autocast, by entity ID, with their switches (plan
+    /// `2026-12-07-autocast-toggle` D-7).
+    fn record_autocasts(&self, viewer: PlayerId, out: &mut PlayerView) {
+        for entity in self.entities.values().filter(|entity| {
+            entity.owner == viewer
+                && entity.is_alive()
+                && entity.is_completed
+                && !entity.is_loaded_in_transport()
+        }) {
+            let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
+                continue;
+            };
+            if arch.capabilities.autocasts.is_empty() {
+                continue;
+            }
+            let locked = arch.capabilities.autocasts.iter().enumerate().fold(
+                AutocastMask::NONE,
+                |mask, (index, spec)| {
+                    mask.with(index, !self.autocast_researched(arch, viewer, &spec.source))
+                },
+            );
+            out.autocasts.push(AutocastView {
+                entity: entity.id,
+                on: entity.autocast(),
+                locked,
+            });
+        }
+    }
+
+    /// Whether `viewer` has the research the ability behind an autocast `source` of `arch`
+    /// needs (plan `2026-12-07-autocast-toggle` D-7, D-8): the attack dash's unlock (5.0.14
+    /// Charge's `UseCharge`), or every upgrade the named morph requires (`UseWarpGate`). The
+    /// switch itself is never locked; the card locks its entry by this.
+    fn autocast_researched(
+        &self,
+        arch: &crate::UnitArchetype,
+        viewer: PlayerId,
+        source: &AutocastSource,
+    ) -> bool {
+        match source {
+            AutocastSource::AttackDash => {
+                self.is_ability_unlocked(arch, viewer, ATTACK_DASH_ABILITY_SLUG)
+            }
+            AutocastSource::Morph(_) => {
+                let researched =
+                    &Self::upgrades_of(&self.player_upgrades, viewer).completed_upgrade_slugs;
+                arch.capabilities
+                    .morphs
+                    .iter()
+                    .find(|morph| source.is_morph_into(&morph.into))
+                    .is_none_or(|morph| {
+                        morph
+                            .requires_upgrades
+                            .iter()
+                            .all(|slug| researched.contains(slug))
+                    })
+            }
         }
     }
 
