@@ -9,8 +9,8 @@
 //!
 //! The scene is the geometry of harness `deep-queue` development seed 655 (§13.2.2), written out
 //! by hand rather than generated: a corridor six cells wide along a 64 × 16 map, an immobile
-//! enemy pillar of radius 3 at (50, 8) that plugs it, and 66 ranged attackers of radius 0.375
-//! (weapon range 0.75, speed 0.1875) in 11 ranks of 6 files, told to attack it. The pillar's
+//! enemy pillar of radius 3 at (50, 8) that plugs it, and 66 attackers of radius 0.375
+//! (weapon range 0.75, a melee weapon since the harness's `WP78`, speed 0.1875) in 11 ranks of 6 files, told to attack it. The pillar's
 //! engagement ring (radius 4.105) leaves a corner pocket at about (46.84, 10.60), between the
 //! north wall and the attacker that settles at about (46.39, 9.95) on its own bearing point; a
 //! walker must pass that attacker 0.07 nearer the wall than it leaves.
@@ -60,10 +60,15 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
+/// Restated for plan `2026-11-28-unified-crowd-horizon` Amendment 28 `WP78` (§32.6): the scratch
+/// weapon of reach 0.75 now carries the melee flag, so under `Solver` the Q0095 nudge
+/// (`nudge_radial`) acts on the engaged attackers. Traced: the same tree with `nudge_radial`
+/// turned off reproduces the previous value `1_172_208_847_974_885_067` (evidence §10.44); the
+/// pocket rule is still not read under `Solver`.
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 16_684_258_332_970_005_037;
+const SOLVER_CHECKSUM: u64 = 8_711_203_268_880_673_167;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

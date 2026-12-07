@@ -180,8 +180,34 @@ impl ScratchArchetype {
 /// Ticks between two releases of the scratch weapon ([`weapon_ron`]).
 pub const WEAPON_PERIOD: u32 = 15;
 
+/// The longest reach, world units, of a scratch weapon that carries the melee flag
+/// ([`is_melee_reach`]).
+///
+/// Source: plan `2026-11-28-unified-crowd-horizon` §32.2. In `StarCraft` II 5.0.14's `WeaponData`
+/// (`liberty`, `libertymulti`, `swarm`, `swarmmulti`, `void`, `voidmulti`, `balancemulti`) every
+/// weapon of `Range` at most 1 that a playable unit uses carries `Options Melee` (the Ultralisk's
+/// `KaiserBlades` and the `Ram` at 1, the Zergling's `Claws` at 0.1, and so on), and no weapon of a
+/// greater `Range` does. The shipped catalog draws the same line in data (`WeaponSpec::melee`).
+pub const MELEE_REACH_LIMIT: f64 = 1.0;
+
+/// Whether a scratch weapon of `range` world units (a catalog decimal) is a melee weapon: its
+/// range is at most [`MELEE_REACH_LIMIT`] (plan `2026-11-28-unified-crowd-horizon` §32.2, §32.6).
+///
+/// The harness's touch-range attackers (`enemy-press`, `corridor`, `deep-queue`, `surround-moving`
+/// and `arc`'s reaches of 0.1 to 1) thereby carry the flag their 5.0.14 counterparts carry, so the
+/// rules that read `WeaponSpec::melee` treat them as the catalog's melee units. A `range` that is
+/// not a decimal is `false` here; the catalog loader rejects the same string when the archetype
+/// is loaded, so no scene runs with it.
+#[must_use]
+pub fn is_melee_reach(range: &str) -> bool {
+    range
+        .parse::<f64>()
+        .is_ok_and(|reach| reach <= MELEE_REACH_LIMIT)
+}
+
 /// A scratch weapon of `range` world units: hitscan, 6 damage every [`WEAPON_PERIOD`] ticks, no
-/// random delay.
+/// random delay, with the melee flag set by [`is_melee_reach`] (5.0.14 `Options Melee`, plan
+/// `2026-11-28-unified-crowd-horizon` §32.2).
 fn weapon_ron(range: &str) -> String {
     format!(
         r#"Some((name: "Scratch Rifle", visual_kind: Hitscan, target_flags: (bits: 255),
@@ -190,7 +216,8 @@ fn weapon_ron(range: &str) -> String {
         attribute_bonuses: [], attacks_count: 1, strike_interval_ticks: 0, period_ticks: {WEAPON_PERIOD},
         damage_point_ticks: 1, backswing_ticks: 13, random_delay_ticks: (0.0, 0.0), splash: None,
         projectile_speed: None, weapon_class: None, upgrade_bonus_per_level: 0.0,
-        bonus_upgrade_per_level: 0.0))"#
+        bonus_upgrade_per_level: 0.0, melee: {melee}))"#,
+        melee = is_melee_reach(range),
     )
 }
 
