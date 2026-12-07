@@ -73,3 +73,21 @@ Revised options covering both rules:
 
 (c) Ship `D-H9`, then trial both `D-H9` and `D-H10` together as one new pre-registered arm — agreed. Accept `D-H9`'s three development-scene misses (subject to the remaining extended-scene, speed, golden, and showcase bars), and judge `D-H10` only alongside `D-H9` (including choke give-ups).
 
+
+## Update (implementation agent, 2026-12-07): the landing stopped on two remaining bars
+
+Your answer was carried out up to its own stop condition (plan §29.15, evidence §10.42). `D-H9` was built on today's
+`main` (with B-283) and reproduced trial S exactly: showcase wall touches 61 → 32, battle 40 face presses 204 → 5,
+no battle worse, the lane fight still P0's, the goldens re-recorded and traced, the showcase take complete with the
+same winner, and the release benchmark at or above 25 ticks per second everywhere. Two of the remaining bars you kept
+binding failed:
+
+- **Extended scenes, `corner`:** two of 10,000 scenes now end with a walker that gives up deadlocked (none did
+  before), and the extra walking round corners rose 8,458 → 9,920, above its 95 % range (8,064–8,834). Both new
+  give-ups start at the rule's first hand-off.
+- **Speed (C-0):** the showcase canyon row fell from 55.3 to 51.4 projected ticks per second, below the floor of 54.
+  The extra cost is the contact solver doing more work in that crowd, not the rule's own bookkeeping.
+
+So the build was reverted, as the plan requires (S-H75), with its patches kept for a later decision; nothing was
+tuned. The orchestrator will put the choice back to you (accept these two misses as well, or keep `D-H9` withheld);
+trial SC (Amendment 26) waits on it. This file stays open until then.
