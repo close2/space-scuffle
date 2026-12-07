@@ -114,8 +114,18 @@ pub enum UnitOrder {
         /// Carrier to board.
         carrier: EntityId,
     },
-    /// Set every passenger down around this carrier.
+    /// Set every passenger down where this carrier is, one per its transport's
+    /// `unload_period_ticks`, gliding to rest meanwhile (5.0.14 `CAbilTransport`'s `UnloadAll`;
+    /// plan `2026-12-07-transport-unload-cadence` D-4).
     UnloadAll,
+    /// Unload All At (5.0.14 `CAbilTransport`'s targeted `UnloadAt`, the Medivac's and Warp
+    /// Prism's card button; plan `2026-12-07-transport-unload-cadence` D-4): the carrier goes to
+    /// `target` and sets its passengers down one per period from the first tick the point is
+    /// within its `max_unload_range` of its edge, holding at the point until it is empty.
+    UnloadAt {
+        /// The point to unload at, world units.
+        target: SimVec2,
+    },
     /// Set the rally of the selected production structures (plans `2026-11-23-production-queue`
     /// D-3 and `2026-11-25-rallies` D-3); a rally on the structure itself clears the slot's
     /// route. The command's `queue` (Shift) appends a waypoint to the slot's route.

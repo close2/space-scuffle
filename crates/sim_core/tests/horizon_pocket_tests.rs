@@ -60,7 +60,10 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// entity's autocast switches replace the automatic-morph switch and the schema number is
 /// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
 /// value).
-const SOLVER_CHECKSUM: u64 = 1_172_208_847_974_885_067;
+/// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
+/// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
+/// trace-identity probe at schema 79 reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 16_684_258_332_970_005_037;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {
