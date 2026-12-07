@@ -362,7 +362,13 @@ fn the_shipped_gateway_row_follows_starcraft() -> TestResult {
     );
     assert!(ticks_of(morph.ticks, 10.0), "{}", morph.ticks);
     assert_eq!(morph.whole_ticks(), 179);
-    assert!(morph.queue && morph.autocast && !morph.back_morph);
+    assert!(morph.queue && !morph.back_morph);
+    // AutoCast and AutoCastOn (balancemulti AbilData:976-977): the Gateway analogue's one
+    // autocast is this morph, on at creation (plan `2026-12-07-autocast-toggle` D-1).
+    let [autocast] = gateway.capabilities.autocasts.as_slice() else {
+        return Err("the Gateway analogue has one autocast".into());
+    };
+    assert!(autocast.source.is_morph_into(&morph.into) && autocast.on_at_creation);
     assert_eq!(morph.requires_structures, Vec::<String>::new());
     let [upgrade] = morph.requires_upgrades.as_slice() else {
         return Err("the morph requires one upgrade".into());
@@ -445,7 +451,8 @@ fn the_shipped_warp_gate_row_follows_starcraft() -> TestResult {
         Some(gateway.unit_type_id)
     );
     assert_eq!(back.whole_ticks(), 179);
-    assert!(back.queue && back.back_morph && !back.autocast);
+    assert!(back.queue && back.back_morph);
+    assert_eq!(warp_gate.capabilities.autocasts, []);
     // FastEnablerPowerSource (void BehaviorData:1143-1149).
     let [enabler] = warp_gate.capabilities.power_sources.as_slice() else {
         return Err("the Warp Gate analogue provides one field".into());
@@ -623,8 +630,16 @@ fn a_morph_back_switches_the_autocast_off() -> TestResult {
     f.idle(178)?;
     let entity = &f.world.entities[&gate];
     assert_eq!(entity.unit_type_id, gateway);
+    let into = f.gate_morph()?.into;
+    let switch = f
+        .arch("Gateway")?
+        .capabilities
+        .autocasts
+        .iter()
+        .position(|autocast| autocast.source.is_morph_into(&into))
+        .ok_or("the Gateway analogue's morph autocast")?;
     assert!(
-        entity.auto_morph_disabled(),
+        !entity.autocast().is_on(switch),
         "the finished reverse switches the autocast off"
     );
     f.idle(400)?;

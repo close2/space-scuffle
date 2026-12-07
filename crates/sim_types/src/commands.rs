@@ -189,6 +189,16 @@ pub enum UnitOrder {
     /// spec's `refund_percent` of a running morph's payment and all of a queued one's. An instant
     /// command.
     CancelMorph,
+    /// Switch the autocast `ability` of each selected unit that declares it on or off (5.0.14's
+    /// right click on an autocast button; plan `2026-12-07-autocast-toggle` D-2, D-6). An instant
+    /// command: it never enters an order queue, cancels no order, and Shift is ignored. It
+    /// carries the target state, not "toggle", so it is idempotent.
+    SetAutocast {
+        /// Which autocast.
+        ability: crate::autocast::AutocastKey,
+        /// On or off.
+        on: bool,
+    },
     /// Warp `product` in at `point` from one selected gate (`StarCraft` II 5.0.14
     /// `CAbilWarpTrain`; plan `2026-12-02-morphs-larva-warpin-power` D-13): the lowest-id
     /// selected gate whose warp ability lists the product and whose charge is ready. The unit
@@ -742,6 +752,12 @@ pub struct ArchetypeCapabilities {
     /// affected. `false` for every unit a player commands freely.
     #[serde(default)]
     pub morph_orders_only: bool,
+    /// The abilities this archetype uses by itself behind a per-unit switch the player toggles
+    /// (5.0.14 `Flags AutoCast`; plan `2026-12-07-autocast-toggle` D-1), in the order of the
+    /// unit's switch bits; at most [`crate::autocast::MAX_AUTOCASTS`]. Empty for every archetype
+    /// without one.
+    #[serde(default)]
+    pub autocasts: Vec<crate::autocast::AutocastSpec>,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):

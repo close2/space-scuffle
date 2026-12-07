@@ -18,6 +18,7 @@ use sim_core::{
         WarpInAdmissionError,
     },
     transport::TransportAdmissionError,
+    world::autocast::AutocastRejection,
 };
 use sim_map::PlacementFailureReason;
 use sim_types::{PlacementFlag, SiteRefusal};
@@ -304,6 +305,14 @@ const fn creep_generation_reason(rejection: CreepGenerationRejection) -> &'stati
     }
 }
 
+/// Why the simulation refused an autocast switch (plan `2026-12-07-autocast-toggle` D-6), in
+/// the feed's style.
+const fn autocast_reason(rejection: AutocastRejection) -> &'static str {
+    match rejection {
+        AutocastRejection::NoAutocast => "no selected unit has that automatic ability",
+    }
+}
+
 /// Why the simulation refused a morph or a morph cancel (plan
 /// `2026-12-02-morphs-larva-warpin-power` D-5, D-6), in the feed's style. The feed names no
 /// unit or structure.
@@ -397,6 +406,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::Transport(error) => transport_reason(error),
         GameCommandError::Hangar(rejection) => hangar_reason(*rejection),
         GameCommandError::CreepGeneration(rejection) => creep_generation_reason(*rejection),
+        GameCommandError::Autocast(rejection) => autocast_reason(*rejection),
         GameCommandError::Morph(rejection) => morph_reason(*rejection),
         GameCommandError::MorphingRecipient(_) => "a selected unit is morphing",
         GameCommandError::WarpIn(rejection) => warp_in_reason(*rejection),

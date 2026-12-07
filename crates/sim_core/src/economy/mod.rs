@@ -176,6 +176,9 @@ pub enum GameCommandError {
     /// A creep generation switch changed nothing; see the reason (plan `2026-12-02-creep` WP6).
     #[error(transparent)]
     CreepGeneration(#[from] crate::creep::CreepGenerationRejection),
+    /// An autocast switch changed nothing (plan `2026-12-07-autocast-toggle` D-6).
+    #[error(transparent)]
+    Autocast(#[from] crate::world::autocast::AutocastRejection),
     /// A morph or morph cancel changed nothing (plan `2026-12-02-morphs-larva-warpin-power`
     /// D-5, D-6).
     #[error(transparent)]
@@ -473,6 +476,9 @@ impl SimWorld {
             UnitOrder::CancelMorph => self.cancel_morphs(player, recipients),
             UnitOrder::WarpIn { product, point } => {
                 self.admit_warp_in(player, recipients, product, point)
+            }
+            UnitOrder::SetAutocast { ability, on } => {
+                self.admit_autocast_command(player, recipients, ability, on)
             }
             _ => Err(GameCommandError::UnsupportedOrder),
         }

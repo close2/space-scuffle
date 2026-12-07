@@ -27,6 +27,7 @@
 
 mod abilities;
 mod attack_dash;
+pub mod autocast;
 mod casts;
 mod commands;
 pub mod death_spawns;

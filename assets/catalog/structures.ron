@@ -1131,13 +1131,20 @@
             // Morph into the Warp Gate (plan 2026-12-02-morphs-larva-warpin-power D-11, WP6):
             // UpgradeToWarpGate (liberty AbilData:3255-3279), 10 Normal s = 178.571 ticks, a queue
             // job (Flags Produce), refund the 75 % default (core AbilData:505-527), button
-            // Requirements UseWarpGate (the Warp Gate Technology upgrade); AutoCast and AutoCastOn
-            // (balancemulti AbilData:975-981): an idle Gateway of an owner with the upgrade morphs
-            // by itself until a morph back switches it off. The totals are equal (both 150), so it
-            // costs nothing.
+            // Requirements UseWarpGate (the Warp Gate Technology upgrade). The totals are equal
+            // (both 150), so it costs nothing.
             morphs: [
                 (into: "phase_gate_dome", ticks: 178.571428571, queue: true,
-                 requires_upgrades: ["warp_gate_tech"], autocast: true),
+                 requires_upgrades: ["warp_gate_tech"]),
+            ],
+            // The morph's autocast switch (plan 2026-12-07-autocast-toggle D-1, D-5): Flags
+            // AutoCast 1 and AutoCastOn 1 (voidmulti AbilData:1134-1135; balancemulti
+            // AbilData:976-977), the Gateway's card button at row 2, column 0 (liberty
+            // UnitData:4438): an idle Gateway of an owner with the upgrade morphs by itself while
+            // the switch is on; a finished morph back switches it off, and the player may switch
+            // it on again.
+            autocasts: [
+                (source: Morph("phase_gate_dome"), name: "Transform to Warp Gate", on_at_creation: true),
             ],
             // FastEnablerGatewayMorphingPowerSource (balancemulti BehaviorData:559-568,
             // UnitData:334): radius 6.5, level 2 on the fast enabler network, not onto lower ground,
@@ -1202,7 +1209,8 @@
             // MorphBackToGateway (liberty AbilData:3280-3300): 10 Normal s, a queue job, the declared
             // reverse of the Gateway's morph. Its Finish applies UpgradeToWarpGateAutoCastDisabler
             // (balancemulti AbilData:595-599, BehaviorData:490-495), which switches the Gateway's
-            // autocast off; its Cost Cooldown Link WarpGateTrain refuses it while the charge recharges.
+            // autocast off (its 2 s window is not modelled, B-307); its Cost Cooldown Link
+            // WarpGateTrain refuses it while the charge recharges.
             morphs: [
                 (into: "warp_gate_dome", ticks: 178.571428571, queue: true, back_morph: true),
             ],

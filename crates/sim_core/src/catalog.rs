@@ -26,9 +26,9 @@ use sim_map::MAX_SIGHT_RADIUS_CELLS;
 use sim_types::{
     default_projectile_lifetime_ticks, AbilitySpec, AllowedMovement, AngleBand, AnimState,
     ArchetypeCapabilities, ArmorClassId, AttackCommand, AttackDashSpec, AttackVisibility,
-    Attribute, AttributeBonuses, AttributeFlags, AuthoredSupply, AutoRallySpec, BarrierSpec,
-    BounceSpec, BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec, FactionId,
-    FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, MagazineLaunch,
+    Attribute, AttributeBonuses, AttributeFlags, AuthoredSupply, AutoRallySpec, AutocastSpec,
+    BarrierSpec, BounceSpec, BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec,
+    FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, MagazineLaunch,
     MissileMover, MissilePhase, MissileValidation, MorphSpec, MoverType, OffCreepDamageSpec,
     OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior,
     ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2,
@@ -37,6 +37,7 @@ use sim_types::{
     TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
+mod autocasts;
 mod bounce_validation;
 mod collision_classes;
 mod creep_rules;
@@ -56,6 +57,7 @@ mod targeting;
 mod validation;
 mod warp;
 
+pub use autocasts::AutocastRefusal;
 pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CREEP_MASK_SIDE};
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
 pub use factions::{ArmorClassDef, FactionCatalog, FactionDef, WeaponClassDef};
@@ -1131,6 +1133,7 @@ impl UnitCatalog {
         self.validate_bounces()?;
         self.validate_death_spawns()?;
         self.validate_morphs()?;
+        self.validate_autocasts()?;
         self.validate_power()?;
         self.validate_warp_trains()?;
         self.validate_larva()?;
@@ -1595,6 +1598,9 @@ struct CapabilitiesDef {
     /// Whether a player's orders reach the unit only to morph it (B-298); omitted, `false`.
     #[serde(default)]
     morph_orders_only: bool,
+    /// The unit's autocast switches (plan `2026-12-07-autocast-toggle` D-1); omitted, none.
+    #[serde(default)]
+    autocasts: Vec<AutocastSpec>,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -2741,6 +2747,7 @@ impl UnitArchetypeDef {
             larva: None,
             larva_body: authored.larva_body,
             morph_orders_only: authored.morph_orders_only,
+            autocasts: authored.autocasts,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3097,6 +3104,10 @@ struct StructureArchetypeDef {
     /// `2026-12-02-morphs-larva-warpin-power` D-1, D-6); omitted, none.
     #[serde(default)]
     pub morphs: Vec<MorphSpec>,
+    /// The structure's autocast switches, beside its morphs (plan `2026-12-07-autocast-toggle`
+    /// D-1: the automatic morph); omitted, none.
+    #[serde(default)]
+    pub autocasts: Vec<AutocastSpec>,
     /// Whether the structure comes into being only by a morph (D-3); omitted, `false`.
     #[serde(default)]
     pub morph_only: bool,
@@ -3207,6 +3218,7 @@ impl StructureArchetypeDef {
             larva,
             larva_body: None,
             morph_orders_only: false,
+            autocasts: self.autocasts.clone(),
         })
     }
 

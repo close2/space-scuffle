@@ -99,6 +99,11 @@ fn strip_morphs(catalog: &mut UnitCatalog) -> TestResult {
     for id in ids {
         let archetype = catalog.get_mut(id)?;
         archetype.capabilities.morphs.clear();
+        // An automatic morph's autocast names a morph (plan `2026-12-07-autocast-toggle` D-1).
+        archetype
+            .capabilities
+            .autocasts
+            .retain(|autocast| !matches!(autocast.source, sim_types::AutocastSource::Morph(_)));
         archetype
             .capabilities
             .power_sources
@@ -175,7 +180,6 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
         cancel_kills: false,
         back_morph: false,
         requires_upgrades: Vec::new(),
-        autocast: false,
         hatch_range: None,
         count: 1,
     };
