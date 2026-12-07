@@ -70,7 +70,8 @@ pub fn min_missile_speed() -> SimScalar {
 /// A typed failure of the spell catalog (plan D-15, D-17), of a stance's authored orders
 /// (plan `2026-11-24-attack-orders` D-1), of a structure's hidden harvesters (plan
 /// `2026-11-24-hidden-harvesters` D-1), or of a unit's raised-body look (plan
-/// `2026-11-28-raised-bubble-mist-pillar` D-1).
+/// `2026-11-28-raised-bubble-mist-pillar` D-1), or of an archetype's autocasts (plan
+/// `2026-12-07-autocast-toggle` D-1).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CatalogError {
     /// `raised_body` is only allowed on `ShapeKind::UnitSphere` archetypes; structures and
@@ -324,6 +325,16 @@ pub enum CatalogError {
     EffectAbilityNeedsTarget {
         /// The ability, as `archetype/ability`.
         ability: String,
+    },
+    /// An archetype's autocast list breaks a rule (plan `2026-12-07-autocast-toggle` D-1).
+    #[error("'{definition}' autocasts[{entry}]: {refusal}")]
+    InvalidAutocast {
+        /// The archetype's slug.
+        definition: String,
+        /// The entry's index in the archetype's `autocasts`.
+        entry: usize,
+        /// The rule it breaks.
+        refusal: super::autocasts::AutocastRefusal,
     },
 }
 

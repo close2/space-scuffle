@@ -459,6 +459,12 @@
                     min_gap: 0.6,
                     max_distance: 4.0,
                 )),
+                // Charge's autocast switch (plan 2026-12-07-autocast-toggle D-1, D-4): Flags
+                // AutoCast 1 and AutoCastOn 1 (liberty AbilData:3829-3830), the Zealot's card
+                // button at row 2, column 0 (liberty UnitData:3215).
+                autocasts: [
+                    (source: AttackDash, name: "Charge", on_at_creation: true),
+                ],
                 is_resource_dropoff: false,
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.

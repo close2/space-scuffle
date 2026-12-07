@@ -56,7 +56,11 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const SOLVER_CHECKSUM: u64 = 15_764_263_472_583_663_316;
+/// Re-pinned for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each
+/// entity's autocast switches replace the automatic-morph switch and the schema number is
+/// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
+/// value).
+const SOLVER_CHECKSUM: u64 = 1_172_208_847_974_885_067;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

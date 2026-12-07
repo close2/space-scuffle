@@ -14,10 +14,11 @@
 //!
 //! # The rule, from the game data
 //! `SC2GameData` `5444e12f13`, chain `core → liberty → swarm → void → voidmulti`:
-//! - `Charge` is an autocast augment of the `attack` command, on by default, with a 10 Normal
-//!   s cooldown and the autocast validator `CasterNotHoldingPosition` (`liberty`
-//!   AbilData:3825-3834); its autocast filters admit only visible enemies (`core`
-//!   AbilData:146, `Visible;Player,Ally`).
+//! - `Charge` is an autocast augment of the `attack` command, on by default (`AutoCastOn`) and
+//!   switched by the player (`AutoCast`; the unit's `AttackDash` autocast, plan
+//!   `2026-12-07-autocast-toggle` D-4), with a 10 Normal s cooldown and the autocast validator
+//!   `CasterNotHoldingPosition` (`liberty` AbilData:3825-3834); its autocast filters admit only
+//!   visible enemies (`core` AbilData:146, `Visible;Player,Ally`).
 //! - Its effect applies `Charging` to the caster when the attack order's target is farther than
 //!   0.6 (`ChargeMinTriggerDistance`, `liberty` ValidatorData:183-190) and nearer than 4
 //!   (`ChargeMaxDistance`, :1697-1704) (`liberty` EffectData:2062-2068).
@@ -38,7 +39,7 @@
 //!
 //! # Invariants
 //! - A dash starts only for a living, completed unit in the world whose dash is unlocked for
-//!   its owner and off cooldown, whose front order attacks a visible, attackable enemy, and
+//!   its owner, switched on (its archetype's `AttackDash` autocast) and off cooldown, whose front order attacks a visible, attackable enemy, and
 //!   which is not holding position or channeling.
 //! - The decision reads every unit before any dash starts, so the result does not depend on the
 //!   order units are visited in.
@@ -49,7 +50,7 @@ use crate::upgrades::ATTACK_DASH_ABILITY_SLUG;
 use crate::weapon_timing::SimulationDiagnostic;
 use crate::SimWorld;
 use sim_map::{MapError, PathRequestWithVision};
-use sim_types::{AttackDashSpec, EntityId, SimScalar, Tick, UnitOrder};
+use sim_types::{AttackDashSpec, AutocastSource, EntityId, SimScalar, Tick, UnitOrder};
 
 impl SimWorld {
     /// Starts the attack dash of every unit whose trigger window holds this tick.
@@ -106,6 +107,16 @@ impl SimWorld {
         };
         let arch = self.catalog.get(entity.unit_type_id).ok()?;
         let spec = arch.capabilities.attack_dash?;
+        // The autocast switch (plan `2026-12-07-autocast-toggle` D-4, B-94): off, or not
+        // declared, the unit never dashes by itself.
+        let switch = arch
+            .capabilities
+            .autocasts
+            .iter()
+            .position(|autocast| autocast.source == AutocastSource::AttackDash)?;
+        if !entity.autocast().is_on(switch) {
+            return None;
+        }
         let target_entity = self.entities.get(target)?;
         let target_arch = self.catalog.get(target_entity.unit_type_id).ok()?;
         let distance = entity.position.distance(target_entity.position);

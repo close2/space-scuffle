@@ -19,6 +19,7 @@
 #![warn(missing_docs)]
 #![deny(clippy::unreachable)]
 
+pub mod autocast;
 pub mod commands;
 pub mod creep;
 pub mod effects;
@@ -43,6 +44,7 @@ pub mod warp;
 pub mod weapon;
 
 // Flat convenient re-exports
+pub use autocast::{AutocastKey, AutocastMask, AutocastSource, AutocastSpec, MAX_AUTOCASTS};
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, DeathSpawnSpec,
@@ -75,11 +77,11 @@ pub use math::{SimAngle, SimScalar, SimVec2};
 pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
-    AbilityLockView, AttackSnapshotView, CarrierView, CastStateView, CommandOptionView,
-    CommandSubject, CreepGenerationView, HangarView, LarvaSpawnerView, ModeStateView, OptionLock,
-    OrderPathKind, OrderPathView, PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView,
-    RememberedStructureView, SiteRefusal, StructureQueueView, UnitMorphView, VisibleNodeView,
-    WarpGateView,
+    AbilityLockView, AttackSnapshotView, AutocastView, CarrierView, CastStateView,
+    CommandOptionView, CommandSubject, CreepGenerationView, HangarView, LarvaSpawnerView,
+    ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlayerView, PowerFieldView,
+    QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SiteRefusal, StructureQueueView,
+    UnitMorphView, VisibleNodeView, WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{

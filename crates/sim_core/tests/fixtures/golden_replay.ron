@@ -677,8 +677,12 @@
 // 0.5625 from the vertex, r 0.375 plus the cap r / 2, where D-B304′'s list had 0.425), and the bodies' positions
 // differ from the same tick. Behaviour change, schema unchanged. Proved on native debug and release and wasm32-wasip1
 // debug and release.
+// Re-recorded for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each entity's autocast
+// switches (a `u8`) replace its automatic-morph switch (a `bool`) and the schema number is hashed. Behaviour: none.
+// The trace-identity probe (the switches encoded as the legacy `bool`, false since no back morph finishes here, at
+// schema 78) reproduces the previous list at every checkpoint, on native debug and release.
 (
-    checksum_schema: 78,
+    checksum_schema: 79,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -704,25 +708,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x1ea77a635142a138,
-        0x864b3a4820820d64,
-        0x2b8e3de78cad45c1,
-        0x53745a736c5a94b0,
-        0x138dcf24e8c46b7e,
-        0x7adf809113f79ee5,
-        0xaea17e867e034021,
-        0x547dda8b06fe9a61,
-        0xf1d2a7cf57059731,
-        0x8c9d0b8f89db52bd,
-        0x255f51baa26f378d,
-        0x6aa60419b402007a,
-        0x5bc997149ac80928,
-        0x6b26e01830bfbd5f,
-        0x685a437b2d1a768d,
-        0xef41805a267d82a8,
-        0xf7600f6df39bc4c2,
-        0x942e0f30acc2134d,
-        0xbbe3562902d4071e,
-        0x645308617a812d5c,
+        0x3bbc212ef602fef6,
+        0xb4818cb3768e2ead,
+        0x29a7dc3b507d6ee6,
+        0xca9b3801b2dc0947,
+        0xe02d082d9d02f6c2,
+        0xcd67cc0a1ced2b0e,
+        0x5e8efb57142dcd6d,
+        0x394a44eea4cff329,
+        0x4ea23415adf9763a,
+        0x823558de42f54a68,
+        0xf1540e7b256bdd3f,
+        0x3ab182c3b82162f3,
+        0x93b36bd8558516e1,
+        0xb61ffee22f6ac3e3,
+        0x8ccc74753bd6d506,
+        0x884ee3d8f9c2fab0,
+        0xb8404e1b2a500b43,
+        0x10cef268af02e805,
+        0x0bd3dab76463fe26,
+        0x374fe912259fa34e,
     ],
 )
