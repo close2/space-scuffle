@@ -520,15 +520,15 @@ fn a_structure_loses_every_weapon_range_and_its_detection() {
 }
 
 #[test]
-fn one_hundred_energy_range_ten_from_the_casters_edge_no_cooldown() {
+fn one_hundred_energy_range_eleven_from_the_casters_edge_no_cooldown() {
     let mut world = world();
     let caster = viper(&mut world, 8.0, 20.0);
     let index = cloud_index(&world, caster);
     world.entities.get_mut(&caster).expect("alive").energy = SimScalar::from_num(99.9);
     assert!(!cloud(&mut world, caster, 16.0, 20.0), "needs 100 energy");
     world.entities.get_mut(&caster).expect("alive").energy = n(200);
-    // 10 + the caster's radius 1.0.
-    let reach = SimScalar::from_num(11.0);
+    // 11 + the caster's radius 1.0 (swarmmulti AbilData:79, B-305).
+    let reach = SimScalar::from_num(12.0);
     let inside = SimVec2::new(n(8) + reach, n(20));
     let outside = SimVec2::new(inside.x + SimScalar::from_num(0.01), n(20));
     assert!(!world.would_admit_cast(caster, index, Some(outside), None));

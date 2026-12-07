@@ -4451,7 +4451,11 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
         ability.cooldown_ticks, 0,
         "no cooldown, swarm AbilData:1197-1209"
     );
-    assert_close(ability.cast_range, 10.0, "swarm AbilData:1204");
+    assert_close(
+        ability.cast_range,
+        11.0,
+        "swarmmulti AbilData:79 (over swarm AbilData:1204)",
+    );
     assert_eq!(
         ability.cast_backswing_ticks, 0,
         "no CastOutroTime in the chain"

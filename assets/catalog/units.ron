@@ -4626,15 +4626,16 @@
                     casts_while_moving: true,
                 ),
                 (
-                    // BlindingCloud, swarm AbilData:1197-1209 (CAbilEffectTarget); no entry in
-                    // void or voidmulti AbilData. No cooldown and no CastIntroTime or
+                    // BlindingCloud, swarm AbilData:1197-1209 (CAbilEffectTarget); swarmmulti
+                    // AbilData:78-80 (Range only); no entry in void, voidmulti or balancemulti
+                    // AbilData. No cooldown and no CastIntroTime or
                     // CastOutroTime in the chain or the CAbilEffect default (core AbilData:34-88):
                     // no backswing.
                     name: "Blinding Cloud",
                     target_kind: TargetPosition,
                     energy_cost: 100.0,                 // Cost Vital Energy 100, swarm :1202
                     cooldown_ticks: 0,
-                    cast_range: 10.0,                   // Range 10 from the caster's edge, swarm :1204; core AbilData:48
+                    cast_range: 11.0,                   // Range 11 from the caster's edge, swarmmulti AbilData:79 (over swarm :1204's 10); core AbilData:48
                     effect: Effect("blinding_cloud"),   // Effect BlindingCloudCP, swarm :1207
                     // Flags NoDeceleration, swarm :1200, and AllowMovement, :1199 (swarmmulti :78-80 sets
                     // only Range): the caster halts at its reach without decelerating (plan

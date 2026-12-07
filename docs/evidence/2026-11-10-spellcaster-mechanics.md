@@ -368,3 +368,70 @@ away in between is never reached: in the trace the second tongue trailed the fly
 distance for 20 ticks and landed two ticks after it stopped. By the same step rule a unit walking
 away from a tongue escapes it until it stops (not traced). Registered in `DESIGN.md`, not fixed here
 (it changes every tongue's timing).
+
+## 8. B-305: Blinding Cloud's range (plan Amendment 10)
+
+Base: `main` `88179b0d` (B-283 merged). Branch `b305-build`: `ce21516f` tests, `9db29168` data, `7d72c0ea` the
+B-283 P-10 restatement. Outputs under `~/scratch/b305-build/` (not committed).
+
+**What the game does** (SC2GameData 5.0.14, `5444e12f13`, the copy in `~/scratch/combat_wp3_data/`; layers apply
+in the order `core`, `liberty`, `libertymulti`, `swarm`, `swarmmulti`, `void`, `voidmulti`, `balancemulti`).
+`CAbilEffectTarget id="BlindingCloud"` sets `<Range value="10"/>` in `swarm` AbilData:1204 (entry :1197-1209).
+`swarmmulti` AbilData:78-80 has an entry with one field, `<Range index="0" value="11"/>` (:79). `void`,
+`voidmulti` and `balancemulti` have no entry, and the `CAbilEffect` default (`core` AbilData:34-88) sets no range
+but `Flags RangeUseCasterRadius` (:48). `Range` is indexed and an unindexed value writes index 0, so `swarmmulti`
+:79 replaces `swarm` :1204: the range is **11 from the caster's edge**, a reach of 12 from the Viper analogue's
+centre (radius 1.0). The catalog had 10; its comment named `void` and `voidmulti` only.
+
+**Census** (plan A10.2; the script `~/scratch/b305-plan/range_census.py` over `rows.txt`, output
+`range_census.txt`). It follows every entry's parent chain through the eight layers and compares 57 rows: every
+targeted `cast_range`, every weapon `max_range` and nonzero `min_range` in `units.ron` and `structures.ron`, and
+the Viper analogue's sight and radius. One mismatch, Blinding Cloud (`10@swarm:1204, 11@swarmmulti:79`); every
+other row agrees, among them Abduct 9 (`swarm` :1233), Fungal Growth 10 (`void` :674, after 9, 8 and 10),
+Psionic Storm 9 (`liberty` :2061) and the Viper's sight 11 and radius 1. `BlindingCloudCP`'s `PeriodCount` is
+15, last written by `balancemulti` :138 (after `voidmulti` :158), now cited in `ability_effects.ron`.
+
+**Change** (data only). `units.ron`, `tongue_chameleon`, Blinding Cloud: `cast_range` 10 → 11, cited to
+`swarmmulti` AbilData:79; its header comment names every layer. `ability_effects.ron`: the cloud's `count`
+comment adds `balancemulti` :138 (value unchanged). No Rust and no schema change.
+
+**Tests.** T-1, `catalog_reference_values_tests::blinding_cloud_values_follow_starcraft`, pins 11 to
+`swarmmulti` AbilData:79. T-2, `blinding_cloud_tests::one_hundred_energy_range_eleven_from_the_casters_edge_no_cooldown`
+(renamed from `…_range_ten_…`), admits and executes the cast at 12 from the caster's centre and refuses 12.01.
+Red on the base: T-1 found 10; T-2's cast at 12 was refused. Green with the data.
+
+**B-283's P-10, restated** (plan A10.7; B-283 landed first). `ability_deceleration_tests::the_viper_analogue_casts_as_before`
+records the Viper analogue's cast tick and an FNV-1a digest of its position and own motion from the order to the
+cast. Its Blinding Cloud rows were re-recorded for the reach 12; the Abduct rows are unchanged and still pass.
+
+| Order distance | Base (reach 11): cast tick, digest | B-305 (reach 12): cast tick, digest |
+|---:|---|---|
+| 12 | 17, `5b8d88367d85fd61` | 2, `0821b1cebe09f74d` (in reach at once, no approach) |
+| 16 | 41, `b9e9386a4bca830a` | 35, `ca28d33d269a0ae9` |
+| 24 | 89, `bf48a4d6223da30e` | 83, `491dff539133c887` |
+
+The orders at 16 and 24 cast 6 ticks sooner, the 1 world unit at the top speed 0.1652 per tick, as predicted.
+
+**Probe** (planning, scratch copy of `main` `74bbe140`, release; plan A10.5): battles 39a and 39b on the four seeds
+of record with `cast_range` 10 and 11 gave identical outcomes, cast ticks and positions and per-tick checksum folds
+on all eight runs. In 39a the cloud is paid on the 41st step from (47.0, 45.8) on seed 3203386110 (within 0.11 of
+it on seeds 11, 22, 33), about 9 from the tanks' centroid, inside both reaches; blue keeps 9, 7, 8 and 8, red 0
+(fold `730b20252396ac84` on seed 3203386110). In 39b blue keeps 1 and red 3, 2, 3 and 2.
+
+**Measurements** (one release `matchup_trace` binary of the branch, run with the base catalog through
+`--catalog-dir` and then with the new one, so the datum is the only difference).
+
+- **Matrix** (`--all-battles --seeds 16`, 1,220 runs): **bit-identical** to the base (`--compare`), 39a and 39b
+  included (every outcome, end tick and movement column). Expectation failures 0 on the seeds of record and 2 over
+  all seeds, the same as the base. No stop rule triggered and no restatement of 39a is needed: its `expect` is
+  unchanged.
+- **Battle 33** (`--seeds 64` plus the four of record, `--no-unit-csv`): all 138 files byte-identical apart from
+  the summary's line naming the catalog directory.
+- **Goldens** pass unchanged in debug, release and `wasm32-wasip1` (wasmtime): no Viper analogue in either
+  script, and the checksum does not hash catalog values.
+- **Throughput** (`cargo bench -p sim_core --bench throughput -- --floor 25`, one release binary run alternately
+  with the base catalog through `SPACE_SCUFFLE_ASSETS` and with the new one, base, new, base, new, each run under
+  the gate lock, at load average 36 to 58 from other agents' work). The spell scenario (64x64, 67 casters) ran at
+  73 and 106 ticks/s on the base and 102 and 85 with the fix, so the change is inside the run-to-run noise; its
+  casters reach range sooner, raising the live areas per measured tick from 20.6 to 21.9 and the statuses from 70.3
+  to 74.7. Every scenario met the floor of 25 ticks/s in all four runs. `DESIGN.md` §5 is not changed.
