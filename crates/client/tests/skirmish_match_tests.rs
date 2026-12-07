@@ -63,6 +63,8 @@
 )]
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
+#[path = "support/child_heartbeat.rs"]
+mod child_heartbeat;
 #[allow(
     dead_code,
     reason = "shared by several test binaries that each use a subset"
@@ -80,6 +82,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::PrimaryWindow;
+use child_heartbeat::Heartbeat;
 use client::battle_hud::card::{CardAction, CommandCard};
 use client::battle_hud::feed::BattleFeed;
 use client::battle_hud::model::HudModel;
@@ -461,6 +464,47 @@ enum StagePhase {
     Ready,
 }
 
+/// The names the windowed children's heartbeat prints for each [`StagePhase`], indexed by
+/// [`StagePhase::heartbeat_index`].
+const PHASE_NAMES: [&str; 6] = [
+    "fund",
+    "fund publishing",
+    "await foundation",
+    "share publishing",
+    "settling",
+    "ready",
+];
+
+impl StagePhase {
+    /// Index of this phase's name in [`PHASE_NAMES`].
+    fn heartbeat_index(self) -> usize {
+        match self {
+            Self::Fund => 0,
+            Self::FundPublishing { .. } => 1,
+            Self::AwaitFoundation => 2,
+            Self::SharePublishing { .. } => 3,
+            Self::Settling { .. } => 4,
+            Self::Ready => 5,
+        }
+    }
+}
+
+/// Stores the windowed child's staging phase, the battle's published tick and whether its clock
+/// is paused in its heartbeat (B-262, small fixes Amendment 3).
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a Bevy system with one declared parameter per dependency"
+)]
+fn report_phase(
+    staging: Res<'_, Staging>,
+    session: Res<'_, BattleSession>,
+    lab: Res<'_, LabState>,
+    heartbeat: Res<'_, Heartbeat>,
+) {
+    heartbeat.set_phase(staging.phase.heartbeat_index());
+    heartbeat.set_battle(published_tick(&session), lab.battle_paused);
+}
+
 /// The health a staged foundation is given with its construction share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StagedHealth {
@@ -624,6 +668,7 @@ fn capture_shots(
     staging: Res<'_, Staging>,
     mut capture: ResMut<'_, Capture>,
     pilot: Res<'_, Pilot>,
+    heartbeat: Res<'_, Heartbeat>,
     hud: Res<'_, HudGeometry>,
     ui: Res<'_, UiGeometry>,
     bubbles: Query<'_, '_, (&BubbleInstance, &GlobalTransform), With<LiveBattleBubble>>,
@@ -657,13 +702,16 @@ fn capture_shots(
         capture.report.pilot_log.clone_from(&pilot.log);
     }
     capture.pending = true;
+    heartbeat.screenshot_requested();
     let name = if staging.shot == 0 { "early" } else { "late" };
     let path = capture.directory.join(format!("{name}.png"));
     commands.spawn(Screenshot::primary_window()).observe(
         move |trigger: Trigger<'_, ScreenshotCaptured>,
               mut staging: ResMut<'_, Staging>,
               mut capture: ResMut<'_, Capture>,
+              heartbeat: Res<'_, Heartbeat>,
               mut exit: EventWriter<'_, AppExit>| {
+            heartbeat.screenshot_received();
             trigger
                 .event()
                 .0
@@ -822,6 +870,48 @@ fn a_staged_share_is_published_however_short_the_frame() {
     );
 }
 
+/// B-262 (small fixes Amendment 3): the windowed children's heartbeat names every staging
+/// phase, and its line reads both a pending screenshot and none.
+#[test]
+fn the_heartbeat_names_each_phase_and_the_pending_screenshot() {
+    let phases = [
+        (StagePhase::Fund, "fund"),
+        (StagePhase::FundPublishing { since: 3 }, "fund publishing"),
+        (StagePhase::AwaitFoundation, "await foundation"),
+        (StagePhase::SharePublishing { since: 7 }, "share publishing"),
+        (StagePhase::Settling { frames: 1 }, "settling"),
+        (StagePhase::Ready, "ready"),
+    ];
+    for (phase, name) in phases {
+        assert_eq!(PHASE_NAMES[phase.heartbeat_index()], name, "{phase:?}");
+    }
+    let mut sample = child_heartbeat::Sample {
+        seconds: 40,
+        main_frame: 812,
+        render_frame: 811,
+        phase: PHASE_NAMES[StagePhase::Ready.heartbeat_index()],
+        battle_tick: 95,
+        paused: true,
+        pending_since: Some(790),
+        capturing: 1,
+        waiting: 0,
+    };
+    assert_eq!(
+        child_heartbeat::heartbeat_line(&sample),
+        "heartbeat: 40 s, main frame 812, render frame 811, phase ready, battle tick 95 \
+         paused, screenshot pending since frame 790, screenshot entities 1 capturing / 0 not extracted"
+    );
+    sample.pending_since = None;
+    sample.capturing = 0;
+    sample.phase = PHASE_NAMES[StagePhase::AwaitFoundation.heartbeat_index()];
+    sample.paused = false;
+    assert_eq!(
+        child_heartbeat::heartbeat_line(&sample),
+        "heartbeat: 40 s, main frame 812, render frame 811, phase await foundation, battle \
+         tick 95 running, screenshot pending none, screenshot entities 0 capturing / 0 not extracted"
+    );
+}
+
 /// The child of [`the_skirmish_hud_and_foundation_render_cleanly_on_a_real_window`].
 #[test]
 #[ignore = "launched by the test above on a virtual display"]
@@ -833,6 +923,7 @@ fn windowed_skirmish_child() {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    child_heartbeat::install(&mut app, &PHASE_NAMES);
     app.add_plugins(SkirmishPilotPlugin {
         goal: PilotGoal::FoundationRaised,
     })
@@ -843,7 +934,7 @@ fn windowed_skirmish_child() {
     })
     .add_systems(
         Update,
-        (stage_construction, capture_shots)
+        (stage_construction, report_phase, capture_shots)
             .chain()
             .in_set(BattleSet::Present),
     );
@@ -989,6 +1080,7 @@ fn foundation_record(
 /// battle held paused between, then exits.
 #[allow(
     clippy::needless_pass_by_value,
+    clippy::too_many_arguments,
     reason = "a Bevy system with one declared parameter per dependency"
 )]
 fn capture_look_shots(
@@ -996,6 +1088,7 @@ fn capture_look_shots(
     staging: Res<'_, Staging>,
     mut capture: ResMut<'_, LookCapture>,
     time: Res<'_, Time>,
+    heartbeat: Res<'_, Heartbeat>,
     bubbles: Query<'_, '_, (&BubbleInstance, &GlobalTransform), With<LiveBattleBubble>>,
     cameras: Query<'_, '_, (&Camera, &GlobalTransform), With<RtsCamera>>,
     mut windows: Query<'_, '_, &mut Window, With<PrimaryWindow>>,
@@ -1031,11 +1124,14 @@ fn capture_look_shots(
         capture.report.rings = rings_at(camera, transform, centre, radius, &LOOK_RING_SHARES);
     }
     capture.pending = true;
+    heartbeat.screenshot_requested();
     let path = capture.directory.join(format!("look_{shot}.png"));
     commands.spawn(Screenshot::primary_window()).observe(
         move |trigger: Trigger<'_, ScreenshotCaptured>,
               mut capture: ResMut<'_, LookCapture>,
+              heartbeat: Res<'_, Heartbeat>,
               mut exit: EventWriter<'_, AppExit>| {
+            heartbeat.screenshot_received();
             trigger
                 .event()
                 .0
@@ -1067,6 +1163,7 @@ fn windowed_construction_look_child() {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    child_heartbeat::install(&mut app, &PHASE_NAMES);
     app.add_plugins(SkirmishPilotPlugin {
         goal: PilotGoal::FoundationRaised,
     })
@@ -1081,7 +1178,7 @@ fn windowed_construction_look_child() {
     })
     .add_systems(
         Update,
-        (stage_construction, capture_look_shots)
+        (stage_construction, report_phase, capture_look_shots)
             .chain()
             .in_set(BattleSet::Present),
     );
