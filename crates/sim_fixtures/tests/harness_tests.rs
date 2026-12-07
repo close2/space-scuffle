@@ -15,7 +15,9 @@
 //! # Invariants
 //! - Expected values are worked out by hand from the definitions of §6.3, not copied from a run.
 
-use sim_fixtures::harness::corpus::{generate, Answer, Role, RADII, SPEEDS};
+use sim_fixtures::harness::corpus::{
+    generate, is_melee_reach, Answer, Role, ScratchArchetype, RADII, SPEEDS,
+};
 use sim_fixtures::harness::metrics::{reverses, ScenarioMeter};
 use sim_fixtures::harness::report::{aggregate, parse_csv, sign_test, verdicts, wilson, Run};
 use sim_fixtures::harness::{build_world, run_range, Family, RunOptions};
@@ -337,6 +339,47 @@ fn an_attacker_held_short_of_an_empty_ring_is_stuck_with_room() -> TestResult {
     // Progress is set on the first tick observed (tick 1), so ticks 251 to 260 count: ten per
     // attacker.
     assert_eq!(meter.finish().stuck_with_room, attackers * 10);
+    Ok(())
+}
+
+/// Plan `2026-11-28-unified-crowd-horizon` §32.6, test 4 of §32.7: a scratch weapon of reach at
+/// most one world unit carries the melee flag, as every 5.0.14 weapon of `Range` ≤ 1 that a
+/// playable unit uses carries `Options Melee` (§32.2), and a longer one does not. Read back
+/// through the catalog loader, as the harness's worlds read it.
+#[test]
+fn a_scratch_weapon_of_touch_reach_parses_as_melee() -> TestResult {
+    let cases = [
+        ("0.1", true),
+        ("0.25", true),
+        ("0.5", true),
+        ("0.75", true),
+        ("1", true),
+        ("2", false),
+        ("4", false),
+    ];
+    let factions = sim_fixtures::shipped_factions();
+    let faction = factions
+        .factions()
+        .next()
+        .map(|f| f.slug.clone())
+        .ok_or("the shipped catalog has no faction")?;
+    for (range, melee) in cases {
+        let arch = ScratchArchetype {
+            radius: RADII[1],
+            speed: SPEEDS[0],
+            range: Some(range),
+            priority: 10,
+        };
+        let ron = format!("(units: [{}])", arch.ron("scratch_reach", 1, &faction));
+        let catalog = sim_core::UnitCatalog::from_ron_str(&factions, &ron)?;
+        let archetype = catalog.get(sim_types::UnitTypeId(1))?;
+        let weapon = archetype
+            .weapon
+            .as_ref()
+            .ok_or("an armed scratch archetype")?;
+        assert_eq!(weapon.melee, melee, "range {range}");
+        assert_eq!(is_melee_reach(range), melee, "range {range}");
+    }
     Ok(())
 }
 
