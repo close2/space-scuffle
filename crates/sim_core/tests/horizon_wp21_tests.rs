@@ -301,7 +301,12 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 5_736_463_704_211_580_478;
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const HORIZON_CORNER_CHECKSUM: u64 = 17_793_505_443_850_824_273;
+/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 25 (`D-H9`, the open-side co-walker
+/// takes the share a straight wall face refuses; landed under Q0187 (c); behaviour, schema 78
+/// unchanged; was `17_793_505_443_850_824_273`): the first differing tick is 137, the scene's first
+/// `D-H9` hand-off (body 7's share into its face given to its partner, body 10; 98 hand-offs on 36
+/// ticks in the scene; evidence §10.42).
+const HORIZON_CORNER_CHECKSUM: u64 = 51_651_993_355_731_396;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -319,4 +324,8 @@ const HORIZON_CORNER_CHECKSUM: u64 = 17_793_505_443_850_824_273;
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 2_156_123_132_217_660_220;
+/// Re-pinned for plan `2026-11-28-unified-crowd-horizon` Amendment 25 (`D-H9`, landed under Q0187 (c);
+/// behaviour, schema 78 unchanged; was `2_156_123_132_217_660_220`): the first differing tick is 427,
+/// the scene's first `D-H9` hand-off (body 39's share into its face given to its partner, body 40; 7
+/// hand-offs on 2 ticks in the scene; evidence §10.42).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 6_674_928_477_559_184_229;
