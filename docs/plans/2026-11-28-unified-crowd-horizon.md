@@ -8018,6 +8018,69 @@ scope); `WP70` does not run, the goldens and `DESIGN.md` §5 are untouched, and 
   exact touches 8), so the two trials interact through Q0187.
 - **Storyboard:** not taken (no arm was kept); the take owed for `D-H8` stays owed to the next kept movement package.
 
+### 29.15 As run: `WP68` under Q0187 (c): `D-H9` built and measured on its remaining bars; XD and C-0 missed; reverted under S-H75 (implementation agent, 2026-12-07)
+
+The owner answered Q0187 (c): ship `D-H9`, accepting the three development-scene misses of §29.13 under bar (ix)
+(`corner` M1 918 → 1,108; `enemy-press` `fo_move_max` 0.3632 → 0.3930; `lanes` `fo_move_max` 0.0770 → 0.1015),
+subject to the remaining bars: XD on the built arm, C-0 and the release bench, the goldens re-recorded once with
+their first differing checkpoints traced to a `D-H9` transfer, battle restatements under §19.9 item 3, and the radv
+take with stills at site A (S-H51). Any further miss stops the landing. Two further misses were found, XD `corner`
+and C-0's `showcase_canyon` row, so the build is reverted under S-H75 and nothing was tuned. Evidence §10.42.
+
+- **Base and build.** Branch `hz-dh9-land` from `origin/main` `e2e4ff9d` (crates equal to trial S's base `ec03116d`
+  and to `6e3fefb8`), the patch `~/scratch/hz-a25s/patches/0001-*.patch` (sha256 `f13862f14a911a43…`) applied with
+  `git am` unchanged (`0adfe6c4`), then `main` `88179b0d` merged (B-283, plan `2026-12-07-ability-no-deceleration`;
+  `16a1f1ea`). Arms: **B2** = `88179b0d`; **S2** = `16a1f1ea` (B2 + `D-H9`). Release tools as §10.38.
+- **The built arm reproduces trial S byte for byte.** Before the merge (`0adfe6c4`) and after it (S2): the showcase
+  wall trace `show.tr` (its `WS` / `WC` rows included), `attr.txt`, `attr_exact.txt`, `sbars.txt`, battle 40's and
+  41's traces, `attr40.seeds` and `attr40.all`, and the lane-fight probe equal `~/scratch/hz-a25s/o/BS/`'s; S2's
+  stall matrix, clashes, battle 41's `#4` stands, the `Solver` and `Legacy` matrices and clashes, and all 14
+  development harness files equal BS's. B2's equal trial S's B (`~/scratch/hz-a25s/o/B/`), so B-283 moves none of
+  these. Showcase exact touches 61 → 32, eps-0.01 contacts 98 → 75, face presses by a friend 48 → 10; battle 40
+  contacts 449 → 214, exact 311 → 160, face presses 204 → 5; lane fight t296–616, P0 wins with 3 left on both.
+
+| Remaining bar (S2 against B2) | B2 (`88179b0d`) | S2 (B2 + `D-H9`) | Verdict |
+|---|---|---|---|
+| XD `corner` 7,000,001–7,010,000: give-ups; deadlocks; known answers | 0; 0; 10,000 [10,000, 10,000] | **2; 2; 9,998** (7,000,331 and 7,009,660, one walker each) | **fail** |
+| — M1 (summed reversal amplitude) [B2's 95 % interval]; M1-hi; `path`; `mean_done_tick` | 8,458 [8,064, 8,834]; 1,952; 4,667,098; 2,288,508 | **9,920**; 1,974; 4,666,829; 2,289,126 (the last three inside) | **fail** (M1) |
+| — `fo_move_max`; scenes moved | 0.1570 (7,006,755) | 0.1038 (7,002,335); 9,754 of 10,000 | pass |
+| XD, the other 12 families and the mirror | — | not measured: the run stopped at the first failing family | — |
+| C-0 `showcase_canyon` 400 (M Ir per tick; projected ticks per second) | 119.488; 55.3 | **128.467; 51.4** | **fail** (< 54) |
+| C-0, every other row | creep 84.525 (P 66.9), power 26.982 (P 209.7), 64×64 400 79.071 (P 73.8) | creep 86.493 (P 65.4), power 25.366 (P 223.0), 64×64 400 79.328 (P 73.6); the rest within 0.9 % | pass |
+| Release bench, every scenario ≥ 25 (gate lock, back to back) | lowest `showcase_canyon` 48, creep 58 | lowest `showcase_canyon` 48, creep 59 | pass |
+| Goldens re-recorded once, first differing checkpoint traced | — | `golden_replay` checkpoint 7, script tick 308; `golden_replay_orders` checkpoint 13, world tick 120; each the replay's first `D-H9` hand-off | pass (reverted with the build) |
+| Pinned checksums | — | `horizon_wp21_tests` `HORIZON_CORNER_CHECKSUM` (corner 7,013,232) and `HORIZON_ENEMY_PRESS_CHECKSUM` (enemy-press 311) moved, each first at the scene's first hand-off (ticks 137, 427); every other `sim_core` and `sim_fixtures` test green (153 binaries, 2,486 pass, 9 ignored) | pass (reverted with the build) |
+| Battle restatements (§19.9 item 3) | misses 4 | 5: battle 40 s12 ends with 1 tank (red wins), inside the range `matchup_matrix.ron` already restates (red (1, 3)); flags 0, verdicts equal | none needed |
+| (x) take on radv, lane fight (S-H51) | t296–616, P0, 3 left | complete, 1,237 frames in 171.5 s; t296–616, P0, 3 left | no flip |
+
+- **The XD failure, traced.** Both new give-ups are `w=3;r=1` scenes (24 and 21 walkers, `v=0.1`) where one walker
+  ends deadlocked; in each the first differing tick is the scene's first `D-H9` hand-off (7,000,331: tick 115, body
+  22's share into its face given to body 24, 434 hand-offs on 70 ticks; 7,009,660: tick 136, body 17 to body 21, 609
+  hand-offs on 84 ticks), traced with trial S's hand-off-printing harness (`BSt`) against the base's (`Bdbgh`),
+  whose rows equal S2's. M1 rose in 2,003 scenes and fell in 1,638 (net +1,462): the development miss the owner
+  accepted (§29.13's 217 up, 166 down), larger on XD and outside B2's interval there too. The give-ups are new: no
+  `corner` scene gave up on development 1–1,000 on either arm.
+- **The C-0 failure, located.** Callgrind of the `showcase_canyon` row (ticks 0–300, kept `c0/keep/`): `step_into`
+  39.50 → 42.19 G instructions; the rise is inside the contact solver's own work (`solve_horizon` 15.76 → 17.75 G,
+  +12.6 %; its terrain steps `horizon_terrain_step` 4.80 → 5.54 G and `terrain_step` 3.93 → 4.54 G, +15 %;
+  `clearance` 3.32 → 3.79 G), while `D-H9`'s own functions (`straight_wall_face`, `horizon_wall_faces`,
+  `transfer_wall_shares`) do not reach the listing. So the cost is the crowd's changed contact work in that scene
+  under the transfer, not the per-pass face fill; it puts the row 2.6 projected ticks per second under the floor
+  (§24.15's landing left 1.3 of headroom).
+- **Reverted** in `d046700e` (S-H75): the rule, tests 1–7, the re-recorded goldens and the two re-pins.
+  Patches `~/scratch/hz-dh9-land/patches/0001-*.patch` (the rule, sha256 `a862cfe3335d6297…`, the same change as
+  `f13862f1…`), `0002-*.patch` (goldens, `38a751b87a487a07…`), `0003-*.patch` (pins, `659d8d0b03e13679…`).
+  `main`'s crates are unchanged by this branch; B-300 stays open; `DESIGN.md` §5 is unchanged.
+- **Storyboard (S-H51).** The take at `7c8b1827` (the build with goldens and pins), `with-gpu-lock`, `xvfb-run`,
+  `WGPU_BACKEND=vulkan`, `VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`: complete; scene starts `clash` frame 573,
+  tick 299 and `march` 993, tick 722 as §24.16; `assault` 1,037, tick 896 (main 1,033, tick 880); captions hold,
+  survivors 5 / 15 as main. Site A stills `f419`, `f434`, `f554` beside §24.16's (`sheet_siteA_main_vs_dh9.png`, main
+  left): the column's arrangement on the ramp differs (at `f434` it spreads to two files where main's runs single
+  along the side wall); the base-assault stills `f990`–`f1225` show the same scene and survivors. No re-time.
+- **Consequence for Amendment 26.** S-H80 fires: trial SC starts only on a `main` that carries `D-H9`, and this
+  landing failed two of its remaining bars, so the orchestrator takes it back to the owner (Q0187's follow-up).
+  `§30.3`'s premise (B9 = S9) is shown by S2 above, should the owner accept these misses too.
+
 ## 30. Amendment 26 (planning agent, 2026-12-07) — Q0187 (c): `D-H10` Judged Beside `D-H9`; One Pre-Registered Arm, Trial SC, on `main` With `D-H9` Landed (`WP71`–`WP73`)
 
 - **Author:** a planning agent for the orchestrator, from the owner's answer to Q0187 ((c): "Ship `D-H9`, then trial
