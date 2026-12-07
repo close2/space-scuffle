@@ -558,7 +558,7 @@ round halves up; periodic times are kept exact and rounded per pulse (D-4).
 |---|---|---|---|
 | Energy | 100 | `swarm` AbilData:1202 | 100 |
 | Cooldown | none | `swarm` AbilData:1197-1209 | 0 |
-| Range | 10, from the caster's edge | `swarm` AbilData:1204 | 10 + caster radius 1.0 |
+| Range | 11, from the caster's edge | `swarmmulti` AbilData:79 (over `swarm` :1204's 10; Amendment 10, B-305) | 11 + caster radius 1.0 |
 | Missile | none in the 5.0.14 chain (the ability's effect is the persistent itself) | `swarm` AbilData:1207 | the area opens on the cast tick |
 | Area | a search at once, then 15 more every 0.5 Normal s (`voidmulti` count 15) | `swarm` EffectData:236-242 (:241); `voidmulti` EffectData:157-159 | searches at k × 8.929 ticks, k = 0 … 15; area lasts 133.93 ticks |
 | Radius | 2 | `swarm` EffectData:247 | 2 |
