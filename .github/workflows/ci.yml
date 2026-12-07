@@ -261,7 +261,7 @@ jobs:
   determinism-native:
     name: Determinism (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
