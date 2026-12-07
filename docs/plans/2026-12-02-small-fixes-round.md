@@ -155,3 +155,52 @@ in B-262's row. Built at once (CI red on `main`).
 2. N-3 alone (shares `minimap/mod.rs` with N-4).
 3. N-4.
 Every round edits `DESIGN.md` §4: rebase onto the newest `main` before each merge.
+
+## Amendment 1 (orchestrator's triage, 2026-12-07): N-6, CI-2, and B-262's first captured flakes
+
+Written against `main` `001dd12a`. Figures from `gh` on the 30 newest `ci.yml` runs on `main` (runs 47581081303 to
+47707199560, 2026-12-05 to 2026-12-06), kept in `~/scratch/triage1207/ci/` (not committed).
+
+### N-6. CI-2: the native determinism jobs run out of their 30 minutes
+
+**What is wrong.** `determinism-native` (`.github/workflows/ci.yml`, `timeout-minutes: 30`) runs the debug test
+suites of `sim_types`, `sim_map` and `sim_core`, then the release golden replay. On the 30 runs, 58 of the 90 native
+jobs were cancelled at 30 minutes, every one inside "Test simulation crates (debug profile)", so the release replay
+never ran: Windows x86_64 27 of 30, Linux x86_64 19, macOS ARM64 12. 29 of the 30 runs had at least one. The jobs
+that passed took 21 to 27 min (Linux, mean 22.9), 26 to 29 (macOS, 27.4) and 29 (Windows, all three). Older runs
+(2026-12-04) show the same on Windows. The charter's determinism claim (§3.1, "in debug and release") is unchecked
+on the platforms where it matters most, and `main` is red on every push for a reason that is not a defect.
+
+**What changes.** `determinism-native`'s `timeout-minutes` 30 → 60. One line of CI configuration; no code, data or
+golden. The step list stays: the debug suites are the per-platform proof of every simulation test, not only of the
+golden replay.
+
+**Alternative considered.** Running only `golden_replay_tests` in debug would shorten the job to minutes, but drops
+the per-platform run of every other simulation test, a scope cut the charter's tag (`[CI: determinism jobs]`) does
+not ask for. Recorded here so it can be taken if runner minutes ever matter.
+
+**How it is tested.** The next push to `main`: all three native determinism jobs finish (success, not cancelled)
+and their "Replay golden fixture (release profile)" step runs. The implementation agent records CI-2 in B-262's row
+beside CI-1, with the first green run's number.
+
+### B-262: the gate's diagnostics captured eight flakes
+
+The failure printout of `d96925eb` worked: eight shards in the 30 runs were "red only by flaky target", each with
+its panic in the job log. Every one is a GPU child on lavapipe.
+
+| Target, test | Runs | Failure |
+|---|---|---|
+| `attack_snapshot_gpu_tests`, `a_remembered_structure_is_drawn_dimmed_on_the_real_shader` (`:696`) | 47589585087, 47592469130, 47633431947, 47656771861 | "0.219 of the ground's change shows through the image: not opaque"; all 12,100 footprint pixels changed, chroma 5.00 against 29.87. **The same figures on four runs** |
+| `concealment_gpu_tests`, `an_undetected_burrowed_enemy_changes_no_pixel` (`:163`) | 47638582647, 47667231459 | "the undetected burrowed enemy changed 5929 pixels of its patch": the empty shot differs from both later shots in every patch pixel (largest 225 and 219). **The same figures twice** |
+| `order_path_gpu_tests`, `a_selected_units_order_path_is_drawn_green_and_hidden_when_deselected` (`:185`) | 47630330178 | "most of the reticle's changed pixels are green: 134 of 900": every reticle and chain pixel changed, also in the deselected shot |
+| `skirmish_match_tests`, two windowed children | 47693747529 | Both "did not finish within 300 s", the slowest phase after the last log record |
+
+**Reading.** The first three are not noise near a bound: each failing run differs from its reference shot in every
+pixel of the patch, and the two that recur repeat their figures exactly. That points to a discrete race in which
+frame a shot reads (a whole frame from a different state, for example one before the scene, the fog or the camera
+settled), not to a threshold. The 300 s timeouts are a separate, load-shaped case.
+
+**Next step (not built here).** A diagnosis package, test infrastructure only (`crates/client/tests/`): reproduce
+on lavapipe with `SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe` under load, save the three shots of a failing child, and
+find which shot is the odd one and why. The fix is a short note once the cause is shown; no threshold is widened
+before then (charter §1.2).
