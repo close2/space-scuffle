@@ -510,3 +510,41 @@ are scoping calls recorded in §13 and are easy to change in the client alone.
 - `~/scratch/autocast-plan/census.py`: lists every `Flags AutoCast` / `AutoCastOn` by ability, class, layer and
   line (§2.3).
 - `~/scratch/autocast/` (WP0, WP1): base records, the probe's build and its comparison.
+
+---
+
+## As built
+
+Built on branch `autocast-build` from `main` `bc378b95` (schema 78; no schema had landed since planning, so this plan
+takes **79**; the `UnitOrder` tag is **28**, the next free; the transport plan takes the one after). Register numbers
+**B-306** and **B-307** were free and are registered (B-308 and B-309 stay reserved for plan
+`2026-12-07-transport-unload-cadence`). [Evidence](../evidence/2026-12-07-autocast-toggle.md).
+
+| WP | Commit | What |
+|---|---|---|
+| WP0 | `d182cde0` | B-94 points here; B-306, B-307 registered; base records in scratch |
+| WP1 (1) | `ddfbf0e4` | D-1, D-3, D-4, D-5, §5: types, data, validation, switch word, readers, schema 79; probe, goldens and pins |
+| WP1 (2) | `38f27260` | D-6, D-7: admission, `AutocastRejection`, `PlayerView::autocasts`, the feed's sentence, gate rule |
+| WP2 | `62b750c3` | D-8, D-9: the card's right click, autocast entries, the look |
+| WP3 | this commit | records |
+
+No stop rule fired (evidence §5). Decisions taken while building, each recorded under Q0002:
+
+- **D-1, resolution at use.** Keys are resolved through the catalog's slug index when read
+  (`UnitCatalog::autocast_key`, `autocast_index`), not stored in a table at load: a catalog edited after load
+  (`get_mut`, as tests grant capabilities) would leave a stored table stale, while the slug index rebuilds itself. The
+  switch word is created and rebound from the authored lists alone (sources compare by capability, morph slugs without
+  case), so the entity needs no catalog. Validation errors are one typed `CatalogError::InvalidAutocast { definition,
+  entry, refusal: AutocastRefusal }`.
+- **D-7, a lock mask in the view.** `AutocastView` also carries `locked: AutocastMask` (skipped when zero): the
+  autocasts whose ability still needs research the viewer lacks (the attack dash's unlock; the morph's
+  `requires_upgrades`). No other view field says whether the attack dash is researched, and D-8's lock needs it. The
+  switch itself is never locked (D-r1).
+- **D-9, the hangar's build entry** shows its switch by the selection stroke and the right click, without " (auto)" in
+  its caption, so `hc11` and its siblings pass unchanged (C-4); the separate Auto-build entry names the state in words.
+- **P-14.** `attack_dash_tests`' scratch dasher now declares its `AttackDash` autocast (on at creation): by D-4 an
+  archetype without the entry never dashes by itself, and the scratch row is cloned from a shipped unit without one.
+  No assertion changed. `morph_tests`' `strip_morphs` also drops morph autocasts, which name the morphs it strips.
+- **Test placement.** `autocast_tests` needs the command, so P-1 to P-6 landed with the second WP1 commit; the first
+  carried P-7, P-10 to P-12 and P-14. The gate rule "autocast" landed with `autocast_tests`.
+- **Throughput.** `64x64, 400`: +0.084 % instructions per tick (callgrind), far inside S-6.

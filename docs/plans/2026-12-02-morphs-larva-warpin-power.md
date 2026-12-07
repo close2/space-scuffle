@@ -126,6 +126,8 @@ producer; (V5) warp-in vitals per S11; (V6) a structure keeps giving supply and 
   "warp_gate_tech" })`: each tick a completed idle Gateway with an empty queue whose owner has the upgrade morphs for
   free. The morph back (179) sets a hashed `auto_morph_disabled`. Autocast reads the researched set, which gives
   `warp_gate_tech` its effect (B-68 part). `Produce` on a Warp Gate is refused (no queue).
+  (The automatic morph is now the Gateway's `AutocastSource::Morph` autocast, a per-unit switch the player toggles:
+  plan [`2026-12-07-autocast-toggle`](2026-12-07-autocast-toggle.md) D-1, D-5.)
 - **D-12 Power is derived, not stored.** `power_sources: Vec<PowerSourceSpec { network, radius, level, reach:
   CliffReach, while_under_construction, requires: Option<(network, level)>, only_while_morphing }>` on Pylon, Nexus,
   Warp Gate and Gateway rows; `power_user: Option<PowerUserSpec { network, place_level, unpowered }>` on the 13 S9
@@ -910,7 +912,9 @@ No code names a unit (C5); the Enclave is not playable in the client (Q-C), so n
   (5.0.14's Warp Gate has a rally button; whether warped units follow it is not settled here: **verify**, WP8).
   Settled by WP8 (AB8-1): the Warp Gate has no rally ability, so warped units take none.
 - **AB6-6 The autocast switch is never turned back on**: 5.0.14's autocast toggle command is out of scope; a
-  manual morph still works.
+  manual morph still works. *Superseded by plan [`2026-12-07-autocast-toggle`](2026-12-07-autocast-toggle.md)
+  (B-94): `auto_morph_disabled` became the per-unit `Entity::autocast` mask, a finished morph back clears the morph's
+  bit, and `UnitOrder::SetAutocast` turns it on again (its P-6).*
 - **AB6-7 An enemy may attack a warping unit**; it is not completed, so it neither attacks, acquires, casts,
   dashes nor boards (the existing `is_completed` gates). One killed by damage refunds nothing and leaves the
   gate recharging.

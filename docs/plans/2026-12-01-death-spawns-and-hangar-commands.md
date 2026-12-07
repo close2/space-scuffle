@@ -371,6 +371,8 @@ SetHangarAutoBuild {
 - `HangarSpec` gains `#[serde(default)] auto_build_toggle: bool` (`AutoBuild`, S12: whether the player may switch it);
   `auto_build` keeps its meaning, now documented as the state at creation (`AutoBuildOn`, S13). Validation:
   `auto_build_toggle` false requires nothing; the Carrier row authors `auto_build_toggle: true` with the S12 citation.
+  (The card's build entry also switches it by a right click, 5.0.14's autocast convention: plan
+  [`2026-12-07-autocast-toggle`](2026-12-07-autocast-toggle.md) D-9; the simulation is unchanged.)
 - `HangarState` gains `pub auto_build: bool`, set from the spec at creation (`HangarState::with_capacity` takes it),
   read by the hangar phase instead of the spec. **Hashed** after `channel` (`fields!(HangarState { …, channel,
   auto_build })`).
