@@ -204,3 +204,57 @@ settled), not to a threshold. The 300 s timeouts are a separate, load-shaped cas
 on lavapipe with `SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe` under load, save the three shots of a failing child, and
 find which shot is the odd one and why. The fix is a short note once the cause is shown; no threshold is widened
 before then (charter §1.2).
+
+## Amendment 2 (B-262 diagnosis, 2026-12-07): the first shot was taken before its pipelines compiled
+
+Written against `main` `6ada1b00`. A short note (charter §6): a single cause, test infrastructure only, with the
+evidence below. Runs and shots are kept in `~/scratch/b262-flakes/` (not committed).
+
+**Cause.** Bevy compiles render pipelines on worker threads, and a frame whose pipeline for some draw is still
+compiling is drawn without that draw; a material's pipeline is asked for only once its textures are loaded and
+prepared. The pixel children of `concealment_gpu_tests`, `order_path_gpu_tests` and `attack_snapshot_gpu_tests`
+took their first shot a fixed handful of frames after boot (frame 10 of the concealment child), counting frames
+but never asking whether the renderer had compiled what the scene needs. On a loaded lavapipe runner some of the
+skirmish's pipelines are still compiling then, so the first shot shows the scene with whole layers missing and the
+later shots the full scene: the reference shot differs from the others in every pixel of the patch, and since a
+missing layer is drawn the same way every time, the figures repeat exactly. Effect lab GPU tests met the same race
+for the lab's ground (B-287); the battle children `stance_gpu_tests`, `status_gpu_tests`, `weapon_battle_gpu_tests`
+and `area_link_gpu_tests` already wait for the renderer to be idle, the failing ones did not.
+
+**Shown.**
+- 16 runs of `concealment_gpu_tests` on lavapipe as CI runs it (`--test-threads=1`,
+  `SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe`, Xvfb), one CPU each, four at once, with the child writing the render
+  world's pipeline status at each shot: in 3 of them shot 0 was taken while pipelines were still compiling (21, 26
+  and 27 of the 28 the scene settles at, against 28 in the other 13). In the run at 21, the resource nodes' crystal
+  sprites are missing from the empty shot and present in the later ones (1,385 pixels of the frame differ from the
+  burrowed shot, against 726 in a normal run); the patch itself happened to be ground already drawn, so it passed.
+- CI's figures are those of a reference shot without the ground. The concealment patch's ground has channels of
+  101 to 228 in every pixel (228 in the brightest); drawn instead as the near-black backdrop it changes all 5,929
+  pixels, the largest by 225 against the burrowed shot and 219 against the unconcealed one (whose brightest
+  channel is 221): CI's exact figures. The order path's unselected shot likewise changed "every reticle and chain
+  pixel", also against the deselected shot, and the remembered structure's first shot all 12,100 footprint pixels.
+
+**What changes (test only).** A new support module, `crates/client/tests/support/shot_ready.rs`, counts the
+main-world frames in a row in which the scene can be drawn whole: the client's render-world idle counter
+(`effects::lab::driver::track_render_idle`, in `RenderSet::Cleanup` as the lab registers it) has seen 8 render
+frames in a row with no pipeline waiting, and every authored map sprite the battle loads from disk
+(`MapPresentation::sprite_images`, the images the client's own frame-limit capture waits for) is loaded. A shot is
+taken only after 8 such frames, besides each child's own settling frames; a frame that is not ready restarts the
+settling count, as the fog's fade already did. Applied to every windowed pixel child that settles a fixed number of
+frames before a shot: `attack_snapshot_gpu_tests` (both pixel children), `concealment_gpu_tests`,
+`order_path_gpu_tests`, and, with the same race though not yet seen failing, `rally_gpu_tests`,
+`mode_atlas_gpu_tests`, `creep_gpu_tests` and `fog_of_war_gpu_tests` (both children). No threshold, tolerance or
+assertion changes; no retry.
+
+**Not covered.** `minimap_gpu_tests` reads the minimap texture back before its one window shot and compares no
+shots of the scene with each other; `skirmish_match_tests`' two 300 s timeouts (run 47693747529, both children
+stuck after their last log record) are a separate, load-shaped case and stay open under B-262.
+
+**How it is tested.** On lavapipe in CI's environment, four targets at once pinned to four CPUs of the loaded shared
+VM: `attack_snapshot_gpu_tests` 4 runs (12 parents), `concealment_gpu_tests` 7, `order_path_gpu_tests` 7,
+`rally_gpu_tests`, `mode_atlas_gpu_tests` and `fog_of_war_gpu_tests` (2 parents) passed. The concealment child's
+first shot now falls on frames 23 to 33 instead of frame 10. `creep_gpu_tests`' two children hit the harness's 300 s
+limit there at about 1.5 s a frame, with the scene ready from frame 25 on and the readiness never waited for again
+(a temporary trace of `ShotReadiness`), so the limit is the host's load, not the wait; unpinned they pass. The gate's
+package tier runs every changed target on the physical GPU. The proof against regression is the next 30 main CI
+runs: none of the three shot flakes may recur.

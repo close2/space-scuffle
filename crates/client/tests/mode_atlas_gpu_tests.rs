@@ -25,6 +25,9 @@
 //! - Default stance: the default atlas; during the channel into a mode: that mode's atlas, its
 //!   enter morph; in the mode: the mode atlas.
 //! - Each world change is published by a tick before the clock stops for its shot.
+//! - No shot is taken before the scene could be drawn whole for some frames: no render
+//!   pipeline compiling and no map sprite loading (`support/shot_ready.rs`, B-262); such a frame
+//!   leaves their draws out.
 
 #![allow(
     clippy::expect_used,
@@ -47,6 +50,8 @@ mod battle_harness;
 )]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
+#[path = "support/shot_ready.rs"]
+mod shot_ready;
 
 use std::path::{Path, PathBuf};
 
@@ -85,7 +90,8 @@ const REPORT_FILE: &str = "pose.ron";
 /// The viewer, the skirmish's first seat, owns the staged units.
 const VIEWER: PlayerId = PlayerId(0);
 
-/// Rendered frames between a published change and its capture.
+/// Rendered frames between a published change and its capture, counted once the scene could be
+/// drawn whole for [`shot_ready::IDLE_FRAMES`] frames (B-262).
 const SETTLE_FRAMES: u32 = 3;
 /// Frames the camera's look height must hold still before the first shot.
 const STILL_CAMERA_FRAMES: u32 = 3;
@@ -548,6 +554,7 @@ fn stage_shots(
         With<LiveBattleBubble>,
     >,
     cameras: Query<'_, '_, (&Camera, &GlobalTransform, &RtsCamera)>,
+    readiness: Res<'_, shot_ready::ShotReadiness>,
 ) {
     let Some(fog) = fog else {
         panic!("the skirmish presents a player, so it keeps a fog");
@@ -559,6 +566,8 @@ fn stage_shots(
         return;
     };
     let tick = published_tick(&session);
+    // A pipeline still compiling or a sprite still loading leaves draws out of the frame (B-262).
+    let waiting = !shot_ready::ready(&readiness);
     let stances: Vec<(EntityId, sim_types::StanceView)> = bubbles
         .iter()
         .map(|(bubble, ..)| (bubble.0.entity_id, bubble.0.stance))
@@ -592,9 +601,9 @@ fn stage_shots(
             lab.battle_paused = true;
             Phase::Settling { shot, frames: 0 }
         }
-        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES => Phase::Settling {
+        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES || waiting => Phase::Settling {
             shot,
-            frames: frames + 1,
+            frames: if waiting { 0 } else { frames + 1 },
         },
         Phase::Settling { shot, .. } => {
             record_shot(
@@ -660,6 +669,7 @@ fn mode_atlas_pose_child() {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    shot_ready::install(&mut app);
     app.insert_resource(Staging {
         directory: Path::new(&directory).to_path_buf(),
         ..Staging::default()
