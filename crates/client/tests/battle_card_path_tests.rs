@@ -385,8 +385,8 @@ fn research_through_the_card_then_overclock_works() {
 }
 
 /// Spawns a carrier and two passengers for it beside the local player's first worker, and
-/// returns the carrier and one passenger.
-fn spawn_carrier_and_passengers(harness: &mut Harness) -> (EntityId, EntityId) {
+/// returns the carrier and both passengers.
+fn spawn_carrier_and_passengers(harness: &mut Harness) -> (EntityId, [EntityId; 2]) {
     let carrier_type = slug(harness, CARRIER);
     let passenger_type = slug(harness, OVERCLOCKED);
     let origin = harness.simulated_position(a_worker(harness));
@@ -405,13 +405,29 @@ fn spawn_carrier_and_passengers(harness: &mut Harness) -> (EntityId, EntityId) {
         passengers.push(passenger);
     }
     present(harness);
-    (carrier, passengers[0])
+    (carrier, [passengers[0], passengers[1]])
 }
 
+/// Slots of `carrier` the HUD's view shows taken.
+fn slots_used(harness: &Harness, carrier: EntityId) -> Option<u32> {
+    harness
+        .app
+        .world()
+        .resource::<HudModel>()
+        .view
+        .carriers
+        .iter()
+        .find(|view| view.entity == carrier)
+        .map(|view| view.slots_used)
+}
+
+/// Plan `2026-12-07-transport-unload-cadence` C-3: both passengers board by right click; the
+/// card's Unload entry arms Unload All At, a ground click orders it, and the passengers land one
+/// by one, exactly the carrier's `unload_period_ticks` apart.
 #[test]
 fn load_and_unload_through_right_click_and_the_card() {
     let mut harness = boot();
-    let (carrier, passenger) = spawn_carrier_and_passengers(&mut harness);
+    let (carrier, passengers) = spawn_carrier_and_passengers(&mut harness);
     harness.look_at_unit(carrier);
 
     harness.select(carrier);
@@ -424,42 +440,85 @@ fn load_and_unload_through_right_click_and_the_card() {
         "an empty carrier has nothing to unload"
     );
 
-    harness.select(passenger);
-    assert_eq!(harness.selection().ids(), [passenger]);
-    let on_carrier = harness.unit_on_screen(carrier);
-    harness.click(MouseButton::Right, on_carrier);
-    let orders = pending(&harness);
-    assert_eq!(orders.len(), 1, "status: {}", harness.status());
-    assert_eq!(orders[0].order, UnitOrder::Load { carrier });
-
-    run_until(&mut harness, "boarding", |harness| {
-        harness
-            .app
-            .world()
-            .resource::<HudModel>()
-            .view
-            .carriers
-            .iter()
-            .any(|view| view.entity == carrier && view.slots_used > 0)
+    for passenger in passengers {
+        harness.select(passenger);
+        assert_eq!(harness.selection().ids(), [passenger]);
+        let on_carrier = harness.unit_on_screen(carrier);
+        harness.click(MouseButton::Right, on_carrier);
+        let orders = pending(&harness);
+        assert_eq!(orders.len(), 1, "status: {}", harness.status());
+        assert_eq!(orders[0].order, UnitOrder::Load { carrier });
+        run_until(&mut harness, "boarding", |harness| {
+            harness.world().entities[&passenger].is_loaded_in_transport()
+        });
+    }
+    run_until(&mut harness, "the view shows both aboard", |harness| {
+        slots_used(harness, carrier) == Some(2)
     });
 
     let on_carrier = harness.unit_on_screen(carrier);
     harness.click(MouseButton::Left, on_carrier);
     assert_eq!(harness.selection().ids(), [carrier]);
+    let period = harness
+        .world()
+        .catalog
+        .get(harness.world().entities[&carrier].unit_type_id)
+        .expect("the carrier's archetype")
+        .capabilities
+        .transport
+        .expect("a carrier")
+        .unload_period_ticks;
     click_label(&mut harness, CardLabel::Unload);
+    assert!(pending(&harness).is_empty(), "the entry arms a mode");
+    assert_eq!(
+        *harness.app.world().resource::<CommandMode>(),
+        CommandMode::UnloadAt
+    );
+    let carrier_at = harness.simulated_position(carrier);
+    let drop_point = harness.ground_on_screen(harness.open_ground(carrier_at, 3.0));
+    harness.click(MouseButton::Left, drop_point);
     let orders = pending(&harness);
     assert_eq!(orders.len(), 1, "status: {}", harness.status());
-    assert_eq!(orders[0].order, UnitOrder::UnloadAll);
+    assert!(
+        matches!(orders[0].order, UnitOrder::UnloadAt { .. }),
+        "{:?}",
+        orders[0].order
+    );
+    assert_eq!(orders[0].entities, [carrier]);
+    assert_eq!(
+        *harness.app.world().resource::<CommandMode>(),
+        CommandMode::Normal
+    );
 
-    run_until(&mut harness, "unloading", |harness| {
-        harness
-            .app
-            .world()
-            .resource::<HudModel>()
-            .view
-            .carriers
-            .iter()
-            .any(|view| view.entity == carrier && view.slots_used == 0)
-    });
-    assert!(!harness.world().entities[&passenger].is_loaded_in_transport());
+    // Each drop's tick, from the frame it is first seen: the tick then less the period the
+    // carrier's countdown has already run (it is set to the period on the drop).
+    let mut drops: Vec<(EntityId, i64)> = Vec::new();
+    harness.resume();
+    for _ in 0..PATIENCE {
+        harness.step(1);
+        let world = harness.world();
+        for passenger in passengers {
+            if world.entities[&passenger].is_loaded_in_transport()
+                || drops.iter().any(|&(id, _)| id == passenger)
+            {
+                continue;
+            }
+            let run = i64::from(period) - i64::from(world.entities[&carrier].unload_cooldown);
+            let tick = i64::try_from(world.current_tick).expect("a small tick");
+            drops.push((passenger, tick - run));
+        }
+        if drops.len() == passengers.len() {
+            break;
+        }
+    }
+    harness.pause();
+    assert_eq!(drops.len(), 2, "both land: {}", harness.status());
+    assert_eq!(
+        drops[1].1 - drops[0].1,
+        i64::from(period),
+        "one passenger per period: {drops:?}"
+    );
+    assert!(passengers
+        .iter()
+        .all(|id| !harness.world().entities[id].is_loaded_in_transport()));
 }

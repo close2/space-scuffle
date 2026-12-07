@@ -1093,8 +1093,10 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
         emit(entry);
     }
     if facts.iter().any(|fact| carries_passengers(view, fact.id)) {
+        // 5.0.14's carriers have one unload button, the targeted Unload All At (plan
+        // `2026-12-07-transport-unload-cadence` D-8).
         emit(CardEntry::free(
-            CardAction::Order(UnitOrder::UnloadAll),
+            CardAction::Mode(CommandMode::UnloadAt),
             CardLabel::Unload,
         ));
     }
@@ -1914,7 +1916,7 @@ mod tests {
         let mut card = CommandCard::default();
         derive_card(&model, &[fact(&world, carrier)], &mut card);
         let slot = slot_with(&card, CardLabel::Unload).ok_or("no entry")?;
-        assert_eq!(slot.action, CardAction::Order(UnitOrder::UnloadAll));
+        assert_eq!(slot.action, CardAction::Mode(CommandMode::UnloadAt));
         Ok(())
     }
 
