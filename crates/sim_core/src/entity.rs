@@ -2417,6 +2417,10 @@ mod weapon_target_tests {
     };
 
     /// One order of every `UnitOrder` variant; the match keeps the list whole.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test data: one entry and one match arm per `UnitOrder` variant"
+    )]
     fn every_order(point: SimVec2) -> Vec<UnitOrder> {
         let orders = vec![
             UnitOrder::Idle,

@@ -5382,3 +5382,98 @@ fn an_edited_autocast_default_changes_the_dash() -> TestResult {
     bundle.finish()?;
     Ok(())
 }
+
+/// The steps, from an `UnloadAll` at step 0, on which a carrier of `catalogs` (the first air
+/// carrier) sets down each of its three passengers on an open map.
+fn unload_steps(catalogs: RuntimeCatalogs) -> Result<Vec<u32>, Box<dyn std::error::Error>> {
+    let mut world = SimWorld::with_catalogs(empty_map()?, 9, catalogs.units, catalogs.upgrades)?;
+    let find = |test: &dyn Fn(&sim_core::UnitArchetype) -> bool| {
+        world
+            .catalog
+            .archetypes()
+            .find(|arch| test(arch))
+            .map(|arch| arch.unit_type_id)
+    };
+    let carrier_type = find(&|arch| {
+        arch.capabilities.transport.is_some() && arch.mover_type == sim_types::MoverType::Air
+    })
+    .ok_or("an air carrier")?;
+    let walker_type = find(&|arch| {
+        arch.mover_type == sim_types::MoverType::Ground
+            && arch.max_speed > SimScalar::ZERO
+            && !arch.is_immobile_by_default()
+            && arch.capabilities.transport.is_none()
+            && arch.supply_cost == Supply::whole(1)
+    })
+    .ok_or("a walker")?;
+    let carrier = world.spawn_unit(
+        carrier_type,
+        PlayerId(0),
+        SimVec2::new(SimScalar::from_num(8.5), SimScalar::from_num(8.5)),
+    )?;
+    for x in [2.5, 4.5, 6.5] {
+        let walker = world.spawn_unit(
+            walker_type,
+            PlayerId(0),
+            SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(2.5)),
+        )?;
+        world.try_load_unit_into_transport(walker, carrier)?;
+    }
+    let aboard = |world: &SimWorld| {
+        world
+            .entities
+            .values()
+            .filter(|e| e.transport_carrier() == Some(carrier))
+            .count()
+    };
+    let mut steps = Vec::new();
+    for step in 0..100 {
+        let commands = if step == 0 {
+            vec![sim_types::PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![carrier],
+                order: sim_types::UnitOrder::UnloadAll,
+                queue: false,
+            }]
+        } else {
+            Vec::new()
+        };
+        let before = aboard(&world);
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(world.current_tick),
+            commands,
+            state_checksum: None,
+        });
+        if aboard(&world) < before {
+            steps.push(step);
+        }
+    }
+    Ok(steps)
+}
+
+/// Plan `2026-12-07-transport-unload-cadence` P-15 (charter §3.3, C6): the unload period is read
+/// from `units.ron` at run time. An edited period of 5 on the carriers loads in the same binary
+/// and sets passengers down 5 steps apart instead of the shipped period.
+#[test]
+fn an_edited_unload_period_changes_the_cadence() -> TestResult {
+    let bundle = Bundle::new("unload-period")?;
+    let shipped = bundle.load()?;
+    let period = shipped
+        .units
+        .archetypes()
+        .find_map(|arch| arch.capabilities.transport)
+        .ok_or("a shipped carrier")?
+        .unload_period_ticks;
+    assert_ne!(period, 5, "the edit differs from the shipped period");
+    let path = bundle.directory.join(FILES[0]);
+    let text = std::fs::read_to_string(&path)?;
+    let marker = format!("unload_period_ticks: {period},");
+    assert!(text.contains(&marker), "the shipped rows author the period");
+    std::fs::write(&path, text.replace(&marker, "unload_period_ticks: 5,"))?;
+    let edited = bundle.load()?;
+    bundle.finish()?;
+    let p = u32::from(period);
+    assert_eq!(unload_steps(shipped)?, [0, p, 2 * p]);
+    assert_eq!(unload_steps(edited)?, [0, 5, 10]);
+    Ok(())
+}

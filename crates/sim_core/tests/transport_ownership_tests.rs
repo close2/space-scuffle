@@ -881,3 +881,49 @@ fn prepared_mutual_lethal_shots_retain_actual_sparse_owners_and_origins() -> Tes
     );
     Ok(())
 }
+
+/// Plan `2026-12-07-transport-unload-cadence` P-11 (`CargoDeath`): a carrier that dies after two
+/// drops of an unload takes only the passengers still aboard with it; the two set down live on.
+#[test]
+fn carrier_death_mid_unload_kills_only_those_aboard() -> TestResult {
+    let mut f = Fixture::new()?;
+    let period = 18;
+    f.world.catalog.get_mut(f.kind)?.capabilities.transport = Some(sim_types::TransportSpec {
+        cargo_space: 8,
+        max_cargo_count: 8,
+        max_cargo_size: 8,
+        load_range: SimScalar::ONE,
+        max_unload_range: SimScalar::from_num(3),
+        unload_period_ticks: period,
+    });
+    let carrier = f.spawn(0, 20, 20)?;
+    let mut passengers = Vec::new();
+    for x in [4, 8, 12, 16] {
+        let passenger = f.spawn(0, x, 4)?;
+        f.world.try_load_unit_into_transport(passenger, carrier)?;
+        passengers.push(passenger);
+    }
+    f.tick(vec![command(carrier, UnitOrder::UnloadAll)]);
+    for _ in 0..period {
+        f.tick(Vec::new());
+    }
+    let landed: Vec<EntityId> = passengers
+        .iter()
+        .copied()
+        .filter(|id| !f.world.entities[id].is_loaded_in_transport())
+        .collect();
+    assert_eq!(landed, passengers[..2], "two drops, one period apart");
+    f.world.entities.get_mut(&carrier).ok_or("carrier")?.hp = SimScalar::ZERO;
+    f.world.reap_dead_and_emit_shatter();
+    assert!(!f.world.entities.contains_key(&carrier));
+    for id in &passengers[..2] {
+        assert!(
+            f.world.entities[id].is_alive(),
+            "{id:?} was set down and lives"
+        );
+    }
+    for id in &passengers[2..] {
+        assert!(!f.world.entities.contains_key(id), "{id:?} died aboard");
+    }
+    Ok(())
+}

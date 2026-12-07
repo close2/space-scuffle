@@ -470,7 +470,10 @@ impl SimWorld {
                 self.admit_cancel_production(player, recipients, job_index)
             }
             UnitOrder::Load { carrier } => self.admit_load(player, recipients, carrier, cmd.queue),
-            UnitOrder::UnloadAll => self.admit_unload(player, recipients, cmd.queue),
+            UnitOrder::UnloadAll => self.admit_unload(player, recipients, None, cmd.queue),
+            UnitOrder::UnloadAt { target } => {
+                self.admit_unload(player, recipients, Some(target), cmd.queue)
+            }
             UnitOrder::LoadUnit { passenger } => {
                 self.admit_load_unit(player, recipients, passenger, cmd.queue)
             }
@@ -625,6 +628,7 @@ impl SimWorld {
                 Some(UnitOrder::Construct { foundation }) => self.step_construct(id, foundation),
                 Some(UnitOrder::Load { carrier }) => self.step_load(id, carrier),
                 Some(UnitOrder::UnloadAll) => self.step_unload(id),
+                Some(UnitOrder::UnloadAt { target }) => self.step_unload_at(id, target),
                 Some(UnitOrder::LoadUnit { passenger }) => self.step_load_unit(id, passenger),
                 _ => {}
             }
@@ -826,6 +830,19 @@ impl SimWorld {
         actor.current_anim = AnimState::Idle;
         if let Some(kind) = kind {
             self.report_task_event(id, kind);
+        }
+    }
+
+    /// Ends the front task order of `id` without stopping it (plan
+    /// `2026-12-07-transport-unload-cadence` D-4): the order is popped and its leg forgotten, but
+    /// velocity and animation are left alone, so a unit in motion glides on by its deceleration
+    /// (B-39) or takes up the order queued behind. Reports nothing.
+    pub(crate) fn finish_task_gliding(&mut self, id: EntityId) {
+        if let Some(actor) = self.entities.get_mut(&id) {
+            actor.order_queue.pop_front();
+            actor.abandon_task_leg();
+            actor.current_funnel_waypoints.clear();
+            actor.movement.restart();
         }
     }
 
