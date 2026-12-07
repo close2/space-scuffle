@@ -706,7 +706,8 @@ point. So kill credit and responses on later pulses go to the first caster (SU-8
    (Abduct is uninterruptible) and starts after the lock. The lock is a new hashed `Entity::cast_lock_ticks`.
 5. **Moving casters.** No prior stop is needed (`AllowMovement` on Storm, Abduct and Blinding Cloud). Fungal lacks
    the flag in the data but has no cast time, so the difference is nil (**verify** at WP4 that no
-   `CastIntroTime` exists in the chain for it; the planning read found none).
+   `CastIntroTime` exists in the chain for it; the planning read found none). The flag is modelled since plan
+   [`2026-12-07-ability-no-deceleration`](2026-12-07-ability-no-deceleration.md) (B-283), with `NoDeceleration`.
 6. **One caster.** For a non-queued `single_caster` command the simulation picks one recipient: the commanded unit
    that would accept the order and is nearest the target (edge distance), ties broken by more energy, then the
    lowest `EntityId`; the others keep their orders. Queued commands go to every unit, as in the game where Shift

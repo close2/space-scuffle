@@ -8300,3 +8300,481 @@ orchestrator weighs before starting `WP71` (§30.9).
   planning.
 - **For the owner:** nothing to decide now. If the probe misses a bar, predicted or not, the orchestrator files the
   question with the whole table (the next free number at that time).
+
+## 31. Amendment 27 (planning agent, 2026-12-07) — B-294 Measured on Today's `main` and Separated: the Held Target Released When It Leaves Scan Range (Rule `D-H11`, StarCraft II's Keep for a Ranged Chase) and the Walk Round a Deep Rank to a Receding Slot (Rule `D-H12`, a Ranged Chase Whose Target Needs a Detour Takes an Enemy It Can Approach Directly); Two Pre-registered Trials (`WP74`–`WP77`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: both rules move battle outcomes, goldens
+  and the showcase. **Planning base:** `001dd12a` (crates of `84374751`: `D-H7t`, `D-H7s′`, `D-H7r′`, `D-B295`,
+  `D-B303`, `D-B304′`, `D-H8` kept; `D-H9` and `D-H10` not on `main`); every figure of §31.1–§31.6 is a planning
+  figure on that base. **Trial base and sequencing:** Q0187 is answered (c): `D-H9` lands on `main` next, then trial SC
+  (Amendment 26, §30: `D-H10` judged beside `D-H9`) runs. Trial K's base is therefore `main` after `D-H9`, and after
+  `D-H10` as well if trial SC keeps it, re-measured under S-H84 before any arm; **trial K's probe (`WP74`) starts only
+  after trial SC's outcome is recorded** (§30's `WP71`–`WP73` kept or withheld), so the two trials never share a moving
+  base. **Branch:** `b294-plan`.
+- **Inputs:** B-294's row and those of B-13, B-292, B-293 and B-296 in `DESIGN.md` §4; §19.3, §19.7, §20.3, §20.11,
+  §21 (Amendment 17: the three mechanisms, `D-H7w` and its revert under S-H38), §22 (Amendment 18: the step rule U,
+  the slot rule X, the reservation V, Q0180 (b) and the restated pursuit clause §22.13), §26.1 and §26.11 (B-293 not
+  reproduced); Q0164 (a), Q0180 (b); the owner's movement rules (2026-11-24: a matchup shift from better movement is
+  restated, a bug only when behaviour is broken; 2026-11-29: allies may nudge attackers only within their weapon
+  band, Hold Position never moves, enemies never push); Q0162 (no fitting); the owner's 2026-11-20 note (survey first,
+  simpler deviations allowed); `target_acquisition.rs` (`decide_acquisition`, `D-H7e`), `movement/frontier.rs`
+  (`frontier_aim`, `commits_to_current_target`, `collect_spillover_specs`, `spill_candidate_replaces`),
+  `movement/locomotion.rs` (`apply_horizon_frontier`, the chase step), `movement/horizon.rs` (`horizon_step`).
+- **Evidence** (scratch, never committed; evidence §10.41): `~/scratch/b294-plan/` — `scripts/` (`b294_probe.rs`, a
+  `sim_core` example run only from scratch: per armed mobile unit, every pursuit of a live target beyond weapon reach
+  as an episode (walked, net gain on the target, away-projection of its own steps, the frontier slot's offset round
+  the ring from the unit's own bearing read from `MovementMemory::slot`, the share of ticks behind its own firing
+  line, how it ended) and every switch between two live out-of-reach targets, with the two excesses beyond reach,
+  whether it returns to a target held within the last 25 ticks (a flip-flop; the stall classifier's `T` window) and
+  the switching unit's weapon class; `mkdbg.py` (prints only: the frontier's aim, the chase's waypoint, the horizon
+  step's goal, desired and chosen bearings and turn limit, and the source of every switch, acquisition or spill-over);
+  `mkproto.py` (the prototypes of §31.6); `build.sh`, `measure.sh`, `chain.sh`, `detour_arms.sh`, `reprobe.sh`,
+  `table.py`, `sum.py`, `swr.py`, `ffkind.py`, `matsum.py`), `bin/` (`b294_probe-<arm>`, `b294_stall_probe-<arm>`
+  (Amendment 25's `stall_probe.rs`, the registered classifier of §19.9), `matchup_trace-<arm>`,
+  `b294_detour_probe-<arm>` for M, Kr and GsKr), `o/<arm>/` (`show.txt`, `matrix.txt`, `stall.txt`, `cstall.txt`,
+  `b41_<seed>.rs`; `probe.txt` and `detour.md` from `detour_arms.sh` for Kr and GsKr), `o/M_detour.md` (`detour18.py`
+  on `main`), `o/dbg31_8.err`, `o/dbg_show20.err` (the traces of §31.2). Probe binaries were built in the scratch
+  worktree `~/scratch/b294-plan/wt` into `cargo-target/b294-plan-wt` (`b294_probe-M` in this branch's worktree into
+  `cargo-target/b294-plan`); no probe code is in any commit. **Development seeds only:** the showcase skirmish (its
+  own seed), the matrix's 24 development seeds (the tree's fixture, which is F31 with Amendment 18's restated
+  expectations), clashes 1–4 and 7 of both units. **No held-out set was played, traced, replayed or read** (HZ-A,
+  HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016, HZ-C2's showcase and crowd seeds); XD was not played; no harness
+  family was run (the families either rule can reach are named in §31.10 (ii)).
+- **Not reopened.** §16.1's binding constraints; the owner's movement rules; Q0164 (a) (no friend is pressed);
+  Q0180 (b) (a pursuer's flank walk round the end of its own firing line is normal and is not counted by the demo
+  check; §22.13's restated clause stands); §19.9's stall classifier as registered; every rule kept so far; the
+  rejected steering and slot rules (`D-H7u` and U2, `D-H7q`, X, V; §19.3, §22.3, §22.5, §22.12), none rebuilt in any
+  form.
+
+### 31.1 The base, measured (arm M; the planning base)
+
+`main` `001dd12a`, one run per measure, development seeds (planning figures; the trial base of §31.10 is re-measured):
+
+- **Showcase** (`b294_detour_probe-M` with `detour18.py`, §22.13's tools). Lane fight t296–616, P0 wins with 3 left
+  (as §24.15). The restated walk-away clause: none over. **The run clause** (`analyze.py`, 8 ticks, 1.0 away; §18.6
+  item 1, barred for every armed unit, pursuing or not) **finds one run**: P1 pulse bot #20, ticks 443–464, 1.23 away,
+  front order `AttackTarget` on #11, a pursuit out of reach. It is `D-H8`'s: the same file on `D-H8`'s own probe arm
+  (`~/scratch/hz-dh8b/o/MD/detour.md`), on its landing arm (`~/scratch/hz-dh8-land/o/D/`) and on Amendment 25's base
+  (`~/scratch/hz-a25s/o/B/`) shows it, and both arms without `D-H8` show none; §24.14 and §24.15 reported the lane
+  fight but not this clause, so the run has been on `main` unrecorded since `D-H8` landed. Pursuits out of reach,
+  reported not barred: #20 1.94, #10 0.60, #5 0.54, #11 0.49, #22 0.48 (bar 2r = 0.75).
+- **Matrix** (`b294_stall_probe-M`, 1,464 runs; `matsum.py` against the tree's fixture): no `R`/`T` flag; verdicts
+  1,279 decisive / 150 stall / 10 set-up / 25 clock (as §24.15); 2 expectation misses (16b seeds 5 and 8; the fixture
+  F31 file of earlier amendments counts 4, before Amendment 18's restatements); battle 41 all six alive on every
+  seed, #4's longest out-of-reach stand 5 / 2 / 3 / 3 ticks on seeds 4 / 7 / 16 / 20 (as §22.14); battle 39a no roach
+  wipe (blue mean 8.04); battle 31 every run decisive. Clashes 1–4 and 7, both units: no flag.
+- **Pursuits** (`b294_probe-M`): 110,189 pursuit episodes in the matrix. Switches between two live out-of-reach
+  targets: **4,239 by ranged units** (209 flip-flops, 77 of them two-cycles A → B → A) and 69,363 by melee units
+  (19,034 flip-flops, 10,133 two-cycles); the showcase 21, all by ranged units, none a flip-flop inside 25 ticks.
+  Pursuit episodes whose own steps project more than 0.75 away from the target: 521 in the battles without a melee
+  swarm (365 in battle 31, 110 in battle 34, 36 in battle 30), 151 of them more than 2.0; 2,911 in the melee-swarm
+  battles (26–29, 38a/b, 9a, 10). Battle 31 alone: 192 episodes in which the pursuer ends more than 1.0 farther from
+  its target than it began, 152 ended by a switch, 40 by the target's death, **none in reach**.
+
+B-294's two named mechanisms are both present on `main`, but at a scale and in places its row does not show: the
+showcase's instance is one unit (#20), while battle 31's stalker analogues walk 4–6 away from targets they were
+0.05–1.0 short of, in every one of its 24 seeds.
+
+### 31.2 Cause 1 traced: the walk round a deep rank to a receding slot
+
+**Battle 31 seed 8, P1 warp strider #19 → shock golem #3** (`o/dbg31_8.err`, ticks 98–197). At tick 103 #19 stands at
+(36.74, 44.98), 0.69 beyond its reach of #3 at (29.14, 44.38), behind its own rank (an ally standing in reach lies
+across the segment on 99 % of the episode's ticks). Its own bearing point on #3's ring is held, so the frontier aims
+it at a `Gap` 26.6° round the ring, (35.22, 48.18), 3.54 away (`queued`: an unyielding friend ahead, so no stall
+accrues, `D-H7g`). The horizon step's goal bears 115°–133°; its only free arc lies north-east, and the chosen
+bearing turns 26° → 70° → 93° → 130° (`HORIZON_MAX_TURN`, ~160°), ~90°–120° off the goal: #19 slides north along
+the back of the rank. By tick 140 it is level with the slot's latitude and past it; the frontier re-aims at points
+further round as the rank's north end fills (tick 176: (30.29, 51.44), 29°), and #19 keeps walking north (y 45 →
+56). It walks 12.98, ends **6.34** beyond its reach (net −6.29, away-projection 6.41), and at tick 197 switches to a
+golem near its new position. In ticks 98–197 it never fires.
+
+**Showcase, P1 pulse bot #20 → P0 #11** (`o/dbg_show20.err`, ticks 443–469; the run of §31.1). At tick 443 #20 takes
+#11 (0.42 beyond reach) from #6 (0.66 beyond) as #6 leaves its scan (§31.3); the frontier aims it 30° east round
+#11's ring; at tick 448 the slot changes side, to (23.04, 37.46) west; the step slides west along the back of its
+line at 90°–100° off the goal (`touchfront`); its excess grows 0.42 → 1.71, and at tick 470 it switches back to #6,
+which it left 27 ticks before.
+
+**The mechanism.** The frontier chooses the target first (acquisition's) and then the cheapest admissible slot round
+that one ring (§21.1 mechanism 1). Its score sees the chord to the slot, the arc round the ring and the chord's
+occlusion, but not that the way to the slot runs round a rank of standing friends several bodies deep; and the
+choice is never weighed against another enemy whose ring has a free slot near the pursuer, because the spill-over
+(`D-H7b`) runs only when the current ring is full (`commits_to_current_target`: any `Open` evaluation commits). The
+walk then recedes with the rank's end. This is the walk the owner ruled normal for a narrow line (Q0180 (b), battle
+41: #4 walks round one friend, 1.34–1.55 away, and reaches range or outlives its target); B-294's defect is the walk
+that never reaches: round a deep rank, after a slot that keeps receding, while another enemy is closer to fire at.
+
+### 31.3 Cause 2 traced: a held target that leaves scan range is released
+
+`mkdbg.py`'s source prints (`ACQSW`, `SPILLSW`) on six development runs: every switch of a ranged pursuer comes from
+automatic targeting (showcase: 74 acquisition switches, 0 spill-overs; battle 31 seed 8: 88 / 0; battle 34 seed 1: 71
+/ 0); melee pursuers switch by both (battle 29 seed 1: 1,245 / 1,385; battle 28 seed 2: 1,183 / 1,519). In 92 % of the
+switches in the battles without a melee swarm the held target is more than 0.5 beyond reach (74 % more than 1.0):
+beyond the switching unit's scan (a pulse bot's reach is 5.75 centre to centre, its scan 5.5 edge to edge, 6.25 centre
+to centre). `decide_acquisition` treats a held target that is no longer a scan candidate as outranked by any candidate
+(`scan.current` is `None`), so the chase is released to the nearest enemy inside scan, whatever the two distances. The
+call for help (`D-H7r′`) recruits units at up to radius 5 from the caller, so many chases start beyond scan; as the
+pursuer walks (cause 1) its held target leaves scan and another enters. `D-H7e` blocks only the straight return to
+`left_target`, and only while the slot is on the current target. Prototype Kr (§31.6) proves the attribution: keeping
+the held target while it is seen and valid removes **95 % of the ranged switches (4,239 → 203) and all but 3 of 209
+ranged flip-flops**, and every showcase switch (21 → 0).
+
+Melee pursuers are a different case: the frontier's spill-over (B-192, `D-H7b`) moves them between rings by design
+to wrap a target, and half their switches are its own. Amendment 17's `D-H7w` applied to them flipped battle 26
+(§21.12); prototype W (§31.6) applied to them here flips battle 38b on two seeds and raises the melee swarms'
+away-projection by half (9,686 → 14,620). They are out of this amendment's scope (§31.13).
+
+### 31.4 Survey of approaches
+
+**Target choice (cause 2).**
+
+1. **StarCraft II's own rule: an acquired target is kept** until it is dead, invalid, lost from sight, beyond the
+   leash, leaves the range it was in, or a target enters weapon range (§31.5). Built once as `D-H7w` (all units,
+   releasing a target no longer a scan candidate) and reverted under S-H38 on expectation misses, mainly battle 26's
+   zergling analogues, whose mechanism was not traced (§21.12). Corrected (scan range is not a release) and scoped to
+   ranged chases: **taken as `D-H11`**.
+2. **Distance hysteresis** (switch only for a candidate nearer by a margin). A new constant; B-9 deleted one. Not taken.
+3. **A slower re-scan cadence.** A new constant; 5.0.14 has no such period without `ContinuousScan`. Not taken.
+4. **Global assignment** of pursuers to targets or ring slots (Hungarian or auction assignment, as in formation and
+   attack-slot systems). Cross-unit state and super-linear cost per tick, no StarCraft II basis; Amendment 18's
+   reservation V, a weak form, raised a clash stall flag (§22.12). Not taken.
+
+**Where a blocked ranged pursuer goes (cause 1).**
+
+5. **The present frontier**: the target first, then the cheapest admissible slot on that one ring; other rings are
+   weighed only when it is full (§31.2).
+6. **One choice over (target, firing position)**: whenever the held target's ring offers only a detour, weigh the
+   other enemies' rings with the frontier's own score and take the cheapest. Prototypes G (any open candidate), Gr
+   (ranged only), with L (item 8) and with Kr (§31.6): the long walks go (ranged episodes over 0.75 away 521 → 46–75,
+   battle 31's away 755 → 200–229) but every form leaves 3–7 rear units standing 111–151 ticks out of reach (the
+   classifier's `R`), because a ring that is open on the tick of the switch is full a few ticks later and the
+   pursuer then stands at it. Not taken in these forms.
+7. **One choice over (target, firing position), restricted to a direct approach** (prototype Gs): a pursuer whose
+   held target needs a detour takes another enemy only if it can walk **straight** to that one's ring (its own bearing
+   point there is free, `Straight`, the frontier's existing classification); otherwise it keeps its walk. A full
+   ring's spill-over and melee chases are unchanged. **Taken as `D-H12`** (§31.6 measures it).
+8. **Commitment memory in the frontier** (prototype L: the spill-over never offers back `left_target`, `D-H7e`'s other
+   half). Removes two-cycles (ranged 440 → 1 with Gr and Kr) but not the stands of item 6, and with the melee
+   spill-over it raises the swarms' churn (melee flip-flops 19,034 → 29,195). Not taken.
+9. **Geodesic slot cost** (shortest path round the standing allies' discs on a tangent visibility graph,
+   Lozano-Pérez and Wesley 1979; a flow field toward the reach region, Treuille, Cooper and Popović 2006; Emerson,
+   *Crowd Pathfinding and Steering Using Flow Field Tiles*, Game AI Pro 2013): the exact price of a walk round a deep
+   rank. A second navigation structure rebuilt per pursuer per tick; item 7 gets the decision it matters for (walk
+   round, or take a directly reachable enemy) from the existing classification. Not built.
+10. **Steering bounds** (`D-H7u` and U2, `D-H7q`, X): rejected by evidence (§19.3, §22.3, §22.5); each breaks battle
+    41's flank walk or loses battle 39a. **Pressing the rank** (`D-H7v`): Q0164 (a). **Local avoidance alone**
+    (RVO/ORCA, van den Berg, Lin and Manocha 2008; van den Berg, Guy, Lin and Manocha 2011; StarCraft II's layer,
+    Anhalt, GDC 2011): chooses the step, not the enemy or the end of the rank. None retried.
+
+**One rule or two trials.** The causes are separable in code (`decide_acquisition` against `frontier_aim`) and in
+measurement (switch counts against walk lengths), and the probe shows each prototype of cause 1 *without* `D-H11`
+fights automatic targeting (G: ranged flip-flops 297 → 2,168; GL: 7,450), because the two choosers then use different
+measures (centre distance against slot cost) and undo each other every tick. So `D-H11` is a precondition of
+`D-H12`, not a partner to be judged with it: two pre-registered trials, K first, G on K's kept tree (§31.12).
+
+### 31.5 StarCraft II 5.0.14 basis
+
+- **Keeping an acquired target (cause 2).** 5.0.14 data: the weapon option `ContinuousScan` is set on two weapons
+  only, `PointDefenseLaser` (`liberty` WeaponData.xml:80) and `BuildingShield` (`swarm` WeaponData.xml:84); no unit
+  weapon the catalog models sets it. `RangeSlop` defaults to 1 (`core` WeaponData.xml:13): a target that moves that
+  far beyond the range it was in is lost. The sc2mapster account of `CWeapon` (mirror
+  `sc2mapster/pages/Data__Weapons__Legacy.wikitext`, *Acquire Target Sorts* and *Continuous Scan*, paraphrased, never
+  copied): without `ContinuousScan` a new target sort is requested only when the previous target is dead or invalid;
+  *Acquire Scan Filters* govern which units are *acquired* when outside weapon range. Liquipedia *Automatic
+  Targeting* (evidence `2026-11-05-…` §4.1): a target stays the target until it is no longer valid, leaves weapon range
+  or a higher-priority target enters weapon range. Nothing in either source releases a chase because its target has
+  moved beyond the **scan** range: scan range bounds acquisition; the leash (`AcquireLeashRadius`, B-142) and sight
+  bound the chase. §21.2 read the same sources; `D-H7w`'s item 3 nevertheless released a chase whose target "is no
+  longer a scan candidate", which on today's `main` is the trigger of most switches (§31.3). **Basis flagged** (§16.1
+  item 3): the re-sort rule is the wiki's account of the editor; the data supplies the options and `RangeSlop`.
+- **Where a blocked ranged unit goes (cause 1).** 5.0.14 has no engagement ring: a unit ordered or acquired to attack
+  out of range paths to attack range on terrain and structures, and local avoidance slides it round units that will
+  not move (§19.2, §21.2; Anhalt, GDC 2011, plan `2026-11-09-sc2-pathfinding` S1). The owner's observed-play note to
+  Q0180 (charter §8): a unit behind a narrow line routes round its flank; hemmed in with no forward or sideways gap it
+  waits or jitters. Neither source sends a unit on a long walk round a deep rank while it could fire at another enemy;
+  the acquisition sort is by distance among the units its scan sees (`AcquirePrioritization` default, `liberty`
+  WeaponData.xml sets `ByAngle` or `ByDistanceFromTarget` only for named weapons). The frontier's ring is Horizon's own
+  model of "attack range"; `D-H12` makes its choice of firing position consistent with the sort by distance by
+  measuring the distance the way the frontier already does, to a free slot rather than to a centre. **Basis:**
+  Horizon's own model, consistent with but not stated by 5.0.14; flagged.
+
+### 31.6 Planning measurement (information; one run per arm, nothing iterated or tuned)
+
+Prototypes (`mkproto.py`, applied to `001dd12a`'s crates): **W** = Amendment 17's W (an automatic out-of-reach chase
+kept against an equal-rank `best` not in reach, all units, the held target still a scan candidate); **Wr** = W for
+ranged chases; **K** = `D-H11` without its item 3 and for every unit, melee included; **Kr** = `D-H11` without its
+item 3 (§31.7: kept while seen and valid, scan candidate or not, unless `best` is in reach; ranged only); **G** = the
+spill-over also weighed when the held target's evaluation is an `Open` detour; **Gr** = G for ranged chases; **L** =
+the spill-over never offers back `left_target`; **Gs** = Gr, a candidate replacing a detour only if it is approached
+straight (`D-H12`). Arms combine them. Measures: §31.1's tools; "ranged" counts switches by units whose weapon against
+the held target is ranged (`b294_probe`'s `rng` column; the arms marked † were built before that column existed and
+give the battles-without-a-melee-swarm totals instead, which include the zealot analogues of battles 33 and 36); away
+> 0.75 counts pursuit episodes of the battles without a melee swarm whose own steps project more than 0.75 away from
+their target.
+
+| Arm | Showcase switches / flip-flops; pursuit away (largest) | Ranged switches / flip-flops / two-cycles | Episodes away > 0.75 (battle 31's away) | Melee-swarm flip-flops | Classifier flags | Verdicts (dec / stall / set-up / clock) | Misses | 39a blue mean |
+|---|---|---|---|---|---|---|---|---|
+| M | 21 / 0; 5.70 (#20 1.92) | 4,239 / 209 / 77 | 521 (755) | 18,946 | 0 | 1,279 / 150 / 10 / 25 | 2 | 8.04 |
+| W | 20 / 0; 9.18 (#22 2.88) | † 2,850 / 84 / 54 | 599 (771) | 8,937 | 0 | 1,281 / 148 / 10 / 25 | **4** (38b s3, s7: the lings win) | 7.96 |
+| Wr | 20 / 0; 9.18 | † 3,352 / 253 / 191 | 573 (771) | 17,256 | 0 | 1,277 / 150 / 10 / 27 | 2 | 7.96 |
+| K | 0 / 0; 6.64 (#10 1.34) | † 1,108 / 49 / 26 | 738 (759) | 4,784 | 0 | 1,278 / 149 / 10 / 27 | **4** (28 s12: the immortals win; 38b s7) | 7.88 |
+| **Kr** | **0 / 0**; 6.64 (#10 1.34) | **203 / 3 / 2** | 713 (759) | 17,251 | 0 | 1,277 / 150 / 10 / 27 | 2 | 7.88 |
+| G | 64 / 9; 6.47 | † 9,878 / 2,168 / 1,308 | 46 (201) | 92,080 | **7** | 1,282 / 145 / 10 / 27 | **7** (38b ×5) | 8.00 |
+| GL | 73 / 24; 3.94 | † 16,267 / 7,450 / 5,414 | 56 (218) | 202,868 | **3** | 1,276 / 150 / 10 / 28 | **4** | 7.88 |
+| GKr | 37 / 3; 3.79 (#12 0.68) | 7,898 (all units) / 1,220 / 776 | 68 (229) | 91,334 | **5** (31 ×2, 39a ×3) | 1,280 / 145 / 10 / 29 | **7** | 7.92 |
+| GrKr | 37 / 3; 3.79 (#12 0.68) | 5,509 / 664 / 440 | 70 (229) | 16,219 | **5** (31 ×2, 39a ×3) | 1,276 / 150 / 10 / 28 | 2 | 7.92 |
+| GrLKr | 36 / 2; 4.25 | 5,412 / 375 / 1 | 75 (222) | 28,719 | **4** (31, 39a ×3) | 1,275 / 150 / 10 / 29 | 2 | 7.96 |
+| **GsKr** | 22 / 0; **8.68 (#10 2.63)** | 2,654 / 166 / 117 | **361 (370)** | 17,365 | 0 | 1,274 / 150 / 10 / 30 | 2 | 7.96 |
+
+Every arm: battle 41 all six alive on every seed and #4's longest stands 5 / 2 / 3 / 3 (M's; the battle does not
+move: its hydra analogues have one target); battle 39a no roach wipe; battle 31 every run decisive; clashes no flag;
+the moved battles are those with a ranged pursuer (15 for Kr and GsKr; W and G also move the melee duels 10, 11a).
+
+- **Cause 2 is `D-H11`'s.** Kr removes 95 % of the ranged switches and 206 of 209 ranged flip-flops, and every
+  showcase switch, with no flag, no new miss and no melee change beyond the battles' own interplay. Wr (the held
+  target must still be a scan candidate) changes little (§31.3). The keep for melee flips close melee matchups (W:
+  38b on two seeds; K: 28 seed 12 and 38b seed 7) and lengthens the swarms' walks (melee away 9,686 → 15,349 on K).
+- **Cause 1 needs `D-H11` underneath.** Without it every G form multiplies flip-flops (acquisition and frontier
+  undo each other). With it, the permissive forms (GrKr, GrLKr) cut the long walks hardest (away > 0.75: 713 → 70–75)
+  but leave 4–5 rear units standing 111–151 ticks out of reach (39a s10 #5: switched to a tank's ring at tick 88 that
+  was open then and full at tick 90; it stands until tick 207); the straight-approach form GsKr has **no flag** and
+  halves the walks against Kr (713 → 361; battle 31's away 759 → 370, battle 30's episodes 116 → 22, battle 34's
+  168 → 142).
+- **The demo check on the two chosen arms** (`detour_arms.sh`: `b294_detour_probe` and `detour18.py` on Kr and
+  GsKr). Kr: **no run** (P1 #20's run of `main` is gone with the switch that started it), restated clause none over,
+  pursuits reported up to #10 1.40, lane fight t296–620, P0 wins with 4 left (M: 616, 3 left). GsKr: no run, restated
+  clause none over, pursuits reported up to #10 2.69 (#4 1.24, #24 1.15), **lane fight t296–642, P1 wins with 2
+  left** — a flip of the winner (S-H51).
+- **Predicted misses (recorded, not tuned for).** (a) GsKr's showcase pursuits walk farther than Kr's: #10's pursuit
+  of #18 projects 1.73 away (Kr 1.34; ended by #18's death) and its next, of #20, 0.87; pursuits out of reach are
+  reported, not barred (§22.13), and the run clause holds on GsKr. (b) clock ends rise in battle 33 (24 marine against
+  12 zealot analogues; M seed 7; Kr seeds 4, 20 and 3,203,386,110; GsKr six seeds), no stall flag on any: §22.15 item
+  2 reads these through the classifier, and each must be traced to units still fighting at the clock. (c) trial G is
+  predicted to flip the lane fight to P1 (GsKr above): it goes to the owner with the take before any re-time (S-H51),
+  as Q0180 (b) approved for `D-H7s′`'s flip. (d) Kr raises the long walks (521 → 713): a kept chase walks round where
+  the base would have switched; this is the base trial G starts from, and the reason G follows K. (e) Kr has no item 3
+  (§31.7); the re-sort of a target that leaves reach adds switches on BK, predicted still far below half of B's (K1).
+
+### 31.7 Rule `D-H11` (Horizon only): a ranged automatic chase keeps its target
+
+In `decide_acquisition`, under `MovementPipeline::Horizon`, for an `Engagement::Acquired(current)` whose target is
+not in reach (`reachable_current` is `None`) and whose unit's weapon against it is **ranged** (`max_range` above
+`FRONTIER_MELEE_REACH_CUTOFF`, the frontier's own melee test), the scan's `best` replaces `current` only when one of
+these holds:
+
+1. `best` is inside weapon reach (`reaches_from_here`): "a target enters the weapon range";
+2. `current` is lost: dead, invalid, not seen (`passes_weapon_filters` false; the existing `without_candidate` and
+   `AbandonAttack` paths, fog included), or beyond the leash (movement's `abandon_pursuit`, unchanged);
+3. `current` **left reach**: it was in reach at the end of the previous tick; B-9's re-sort by the whole key applies,
+   as today ("leaves the weapon range"), with `D-H7e` kept for that case.
+
+Otherwise `current` is kept, **whether or not it is still a scan candidate** and whatever `best`'s rank: 5.0.14
+re-sorts a weapon's target only when it is dead or invalid, lost, out of the range it was in, or when a candidate
+enters weapon range (§31.5); scan range bounds acquisition, not the chase.
+
+- **State.** Item 3 needs one fact from the previous tick. `WP75` uses an existing field if one records it exactly;
+  Amendment 17 found none (`engaged_target` is set by a swing, not by reach), so the expected form is `D-H7w`'s:
+  `MovementMemory::chase_in_reach`, written where `Pursuit::aim_if_in_range` settles (start of pursuit and frontier
+  switch), cleared by a new order, hashed in the checksum (schema bump, provisional). `WP74` probes the rule with that
+  flag in scratch; the planning prototype Kr (§31.6) has no item 3.
+- **Scope.** Ranged chases only. A melee chase keeps today's re-pick: its target choice is shared with the frontier's
+  spill-over, which moves it between rings by design to wrap (B-192, `D-H7b`); applied to melee, the keep flips battle
+  38b on two seeds (W) or battle 26 (§21.12) and lengthens the swarms' walks by half (§31.3). Explicit attacks, holds,
+  tracking and `Solver` and `Legacy` are unchanged (S-H57).
+- **Constants.** None. **Mechanics.** Integer comparisons on existing quantities; no allocation; `PermDiff == 0`.
+- **Interaction with `D-H7r′`.** The call for help recruits allies up to radius 5 from the caller, often beyond their
+  own scan; under `D-H11` a recruit keeps the enemy it was called to until it is lost or another enemy enters its
+  reach. B-13's "how far" stays open.
+
+### 31.8 Rule `D-H12` (Horizon only): a ranged chase whose target needs a detour takes an enemy it can approach directly
+
+In `frontier_aim`, for an automatic (`AttackOrigin::Acquired`) **ranged** chase (`TargetSpec::is_melee` false) whose
+own evaluation is `Open` but **not straight** (the ring point on its own bearing is held or unfit, so the frontier
+aims it at a `Gap`, a walk round), the spill-over candidates are evaluated as they are for a full ring today
+(`collect_spillover_specs`: seen, damageable, equal-or-higher rank, within the leash), and a candidate replaces the
+held target only if its own evaluation is `Open` **and straight** and its score is lower
+(`spill_candidate_replaces`'s comparison). Otherwise the held target and its gap stand. A full ring (`Standby`)
+keeps today's spill-over; a straight `Open` evaluation commits as today; melee chases and explicit attacks are
+unchanged.
+
+- **Why straight.** A candidate the pursuer can approach directly is one where nothing stands between it and a firing
+  position: the switch ends the detour at once, and the classifier's stands of §31.4 item 6 (switching to a ring that
+  is open now and full a few ticks later, then standing there) cannot follow, since a straight aim is the pursuer's
+  own bearing point, not a gap others are also racing for. A walk round its own rank to the held target is kept when no
+  enemy is directly approachable: the owner's flank walk (battle 41's #4 has one enemy; it walks round, §31.6).
+- **Why after `D-H11`.** Without it, automatic targeting re-picks by centre distance and undoes the frontier's switch on
+  the next tick (G, GL: §31.4's last paragraph).
+- **Constants.** None. The switch is the existing spill-over's, so `D-H7e`'s `left_target` is written by it as today.
+  **Mechanics.** One predicate in `commits_to_current_target`'s caller and one in the spill loop; the evaluations are
+  the ones a full ring already runs, so the cost is bounded by today's worst case (`FRONTIER_MAX_CANDIDATES`); C-0
+  is a bar.
+
+### 31.9 Tests
+
+`D-H11` (written in `WP75`; red on the base where marked; `crates/sim_core/tests/target_selection_tests.rs`, the
+scratch catalog's pipeline set per test, archetypes by properties, no identity named, C5):
+
+1. **Red:** a ranged chooser acquires an equal enemy at its scan edge, never in reach; the enemy steps beyond the
+   chooser's scan but stays seen and inside the leash; a second equal enemy enters scan, nearer, not in reach: the
+   chase is kept (on the base it is released to the second at once).
+2. **Red:** `D-H7w`'s test 1 restated for a ranged chooser: a closer equal candidate out of reach does not replace
+   the held chase.
+3. **Green before and after:** a candidate **in reach** replaces the held out-of-reach chase.
+4. **Green before and after:** a held target lost to fog, dead, or beyond the leash is given up as today
+   (`AbandonAttack`, `abandon_pursuit`).
+5. **Green before and after:** `b9_a_target_out_of_range_gives_way_to_the_closest_candidate` (the held target was in
+   reach and leaves it: item 3) and every other `b9_` and `b11_` test.
+6. **Green before and after:** a **melee** chooser in test 1's scene switches as today; `Solver` and `Legacy` in test
+   1's scene switch as today.
+7. **Red (integration, `crates/sim_core/tests/horizon_pursuit_detour_tests.rs`, new):** a ranged recruit called from
+   beyond its scan (`D-H7r′`) by an ally under fire keeps the caller's attacker until it is in reach or lost, while two
+   equal enemies alternate at the edge of its scan; no switch between two out-of-reach targets in 300 ticks.
+
+`D-H12` (written in `WP77`; same files plus `movement/frontier.rs`' test module):
+
+8. **Red:** a ranged pursuer 0.5 beyond reach behind a rank of four standing allied attackers three deep, its held
+   target's own bearing point held; a second equal enemy whose ring point on the pursuer's bearing is free: the
+   frontier switches to the second (`FrontierAim::Straight`).
+9. **Green before and after:** the same with the second enemy's own point held as well (only a gap round it): the
+   held target and its gap stand (no switch to another detour).
+10. **Green before and after:** battle 41's #4 scene in isolation (two hydra analogues firing 2.39 apart, a third 0.48
+    out of reach between them, one target over a cliff): it walks round the near end and reaches range (§22.8 test 1).
+11. **Green before and after:** a melee pursuer in test 8's scene: no switch (melee unchanged); a full ring's
+    spill-over (B-192's scene) unchanged; an explicit attack never switches.
+12. **Green before and after:** battle 39a's rear-rank scene (§22.8 test 3): the rear ranged units reach range.
+13. **Red (integration):** §21.7 test 15's line of four engaged ranged allies with a rear pursuer 0.4 out of reach
+    behind its middle and a second enemy directly approachable from the line's end: within 100 ticks the pursuer
+    fires, and it never stands 100 contiguous ticks out of reach.
+14. `solve_horizon_is_bit_identical_across_body_permutations` and the frontier's permutation tests with test 8's
+    scene: green.
+
+### 31.10 Bars (registered now, before any build; development seeds and XD only)
+
+**Arms.** **B** = `main` at the package's base (with `D-H9`, and with `D-H10` if trial SC kept it), re-measured first
+(S-H84), after trial SC's outcome is recorded; **BK** = B + `D-H11` (trial K); for the
+second trial **B′** = BK if `D-H11` was kept, and **B′G** = B′ + `D-H12` (trial G). Trial G does not run on a base
+without `D-H11` (§31.4's last paragraph; S-H88). Tools: `~/scratch/b294-plan/scripts` (`b294_probe.rs` with the
+`rng` column; `table.py`, `swr.py`, `matsum.py` against the tree's fixture), §22.13's `detour18.py` and
+`analyze.py`, the registered classifier (`stall_probe.rs` of `~/scratch/hz-a25s/scripts`), Amendment 25's harness
+tools (`rows.py`). One run each. Held-out sets are forbidden (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016); XD 7,000,001–7,010,000 only on a built arm.
+
+**Common bars (each trial against its own reference):**
+
+- (i) **Matrix** (1,464 runs, the tree's fixture) and clashes 1–4 and 7: no run shows a classifier flag (`R`/`T`); no
+  stall end where the reference is decisive; expectation misses not above the reference's except a restatement under
+  §19.9 item 3's terms and the owner's rule of 2026-11-24 (a shifted close matchup is restated when a trace shows its
+  units engaging, never when a unit stalls); every moved battle attributed to the rule by a trace of its first moved
+  seed; battle 41 all six alive and #4's longest out-of-reach stand ≤ 25 ticks per seed; battle 39a no roach wipe;
+  battle 31 every run decisive; every new clock end traced to units still fighting at the clock (§22.15 item 2).
+- (ii) **Harness** development 1–1,000, 13 families and the mirror, `rows.py` not worse in any family (with `path` and
+  `mean_done_tick`); deadlocks plus give-ups in `gap`, `lanes`, `corner`, `hallway`, `corridor`, `deep-queue` not
+  above the reference in total and inside each family's 95 % interval; **predicted byte-identical** in every family
+  without an automatic ranged chase (`gap`, `cross`, `corner`, `hold-line`, `wedge`, `hallway`, `lanes`: no enemy;
+  `arc`, `corridor`, `deep-queue`: explicit attacks on a pillar; `surround-moving`: melee): a move there stops
+  measurement (S-H89); `enemy-press`, `mirror` and `stutter` may move; `--permute 7` H-3 0 of 14,000; XD on the built
+  arm, the same rows.
+- (iii) **Showcase** (`detour18.py`, `analyze.py`): the **run clause**, no run for any armed unit (§18.6 item 1's
+  first bullet; B has one, P1 #20's pursuit, §31.1: the reference's run is not excused, the arm must have none); the
+  restated walk-away clause (§22.13), none over; pursuits out of reach reported; the lane fight's winner (a change goes
+  to the owner with the take before any re-time, S-H51).
+- (iv) C-0 every row ≥ 54 projected ticks per second; release bench every scenario ≥ 25. (v) CS = S; `Legacy`
+  byte-identical (S-H57). (vi) Goldens re-recorded once per kept rule, first differing checkpoint traced to the rule;
+  clippy, C3, C8, C10–C14.
+
+**Trial K (`D-H11`, BK against B):**
+
+- **K1 (the cause).** In the matrix, switches between two live out-of-reach targets by ranged units at most half of
+  B's, and their flip-flops (a return within 25 ticks) at most half of B's; on the showcase, ranged switches at most
+  half of B's.
+- **K2 (the scope).** Melee units' switches and flip-flops reported per battle; in the melee duels without a ranged
+  unit (9a, 10, 11a) every run byte-identical to B (`D-H11` reads no melee chase); a move there stops measurement
+  (S-H89).
+- **K3 (the release paths).** Every switch by a ranged unit left on BK is traced on the first moved seed of each
+  battle to item 1, 2 or 3 of §31.7 (a candidate in reach, the held target lost, or the held target left reach); one
+  outside them is a defect of the rule and stops measurement (S-H89).
+
+**Trial G (`D-H12`, B′G against B′):**
+
+- **G1 (the cause).** In the matrix, pursuit episodes by ranged units whose own steps project more than **the unit's
+  diameter** away from the target: at most two thirds of B′'s in total, and lower in each of battles 30, 31 and 34;
+  battle 31's summed away-projection at most two thirds of B′'s. (Planning, on the prototypes and with 0.75 for every
+  unit: 713 → 361 in total, 759 → 370 in battle 31; battle 34 168 → 142 is the narrowest.)
+- **G2 (no churn back).** Ranged flip-flops and two-cycles on B′G not above **B's** (today's `main`, before
+  `D-H11`: planning 209 and 77; GsKr 166 and 117, so the two-cycle count is a **predicted miss**, recorded here and not
+  tuned for); the first five ranged flip-flops per battle traced: a return made by `D-H12` (the old target's ring has
+  become directly approachable again) is the rule's choice, a return by automatic targeting is a defect of `D-H11`
+  and stops measurement (S-H89).
+- **G3 (the flank walk).** Battle 41 byte-identical to B′ (one target: `D-H12` has no candidate), and §31.9 tests 10
+  and 12 green.
+
+### 31.11 Stop rules (fixed in advance)
+
+- **S-H84 (premise).** `WP74` starts only once trial SC's outcome (§30) is recorded. It then measures B (`main` with
+  `D-H9`, and `D-H10` if kept) with this amendment's tools and records every figure of §31.1 on it before any arm; the
+  bars of §31.10 are read against that B, never against §31.1's planning figures. If a premise of §31.2 or §31.3 no
+  longer holds on B (battle 31's losing walks round the rank; the scan-range release as the trigger of most ranged
+  switches), the implementer stops and reports. P1 #20's showcase run (§31.1) may move with `D-H9` or `D-H10`;
+  whatever run B shows is recorded, and the run clause is still a bar on the arm (§31.10 (iii)).
+- **S-H85 (trial K probe, `WP74`).** `D-H11` is pre-registered in `WP74`'s log exactly as §31.7 words it (item 3 with
+  a scratch `chase_in_reach` flag) before it is built, and run once. If it fails a common bar or K1–K3, the traces go
+  to the orchestrator; nothing is tuned (no other scope, no distance margin, no cadence); `WP75` does not run.
+- **S-H86 (trial K build).** A built `D-H11` that fails any bar is reverted; cause 2 stays in B-294's row.
+- **S-H87 (trial G probe, `WP76`).** `D-H12` likewise, pre-registered as §31.8 words it, run once on B′. A failure goes
+  to the orchestrator with its traces; nothing is tuned (no other approach test, no hysteresis, no `L`).
+- **S-H88 (order).** `WP76` runs only on a base with `D-H11` kept. If trial K fails, trial G is not run on B; the
+  orchestrator decides with the owner (§31.13).
+- **S-H89 (reach).** A family or battle predicted byte-identical that moves, a switch outside §31.7's items (K3), a
+  return by automatic targeting under `D-H12` (G2), or a moved scene or battle whose trace shows no firing of the rule
+  stops measurement until traced.
+- **S-H90 (owner's rules).** A WP that needs a friend pressed (Q0164 (a)), a holder moved or an enemy's push changed
+  stops. Neither rule touches the contact pass.
+- **S-H51** carries (a lane-fight winner change goes to the owner with the take before any re-time); **S-H57**
+  carries (CS ≠ S or a `Legacy` change stops).
+
+### 31.12 Work packages, and the order of the two trials
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP74` | Trial K probe: records (evidence §10.41 extended); base B re-measured (S-H84); `PREREG.md` for K; arm BK from `mkproto.py`'s Kr plus item 3 (a scratch `chase_in_reach` flag, as `7f485f2b`–`91e36d89` built it); every bar of §31.10 for trial K except XD, C-0 and goldens | M | this amendment on `main`; `D-H9` on `main`; trial SC's outcome recorded (§30) | per-arm table recorded; probe passed, or S-H85 reported |
+| `WP75` | Only after `WP74` passes: build `D-H11` (the flag latent first, then hashed with the schema bump, then the rule, as `WP39` did; rustdoc citing §31.5; `D-H7e`'s doc restated), tests 1–7; every bar on the built arm with XD, C-0 and the bench (S-H86); goldens and pins once (first differing checkpoints traced to a kept chase); `DESIGN.md` B-294 (cause 2) and B-9's Horizon reading restated in the plan where B-9 lives | L | `WP74` passed | kept or reverted; records on the branch; a verifier's package gate green |
+| `WP76` | Trial G probe on B′ = BK kept: `PREREG.md` for G; arm B′G from `mkproto.py`'s Gs; every bar of §31.10 for trial G except XD, C-0 and goldens | M | `WP75` kept | per-arm table recorded; probe passed, or S-H87 reported |
+| `WP77` | Only after `WP76` passes: build `D-H12`, tests 8–14; every bar on the built arm with XD, C-0 and the bench; goldens and pins once; `DESIGN.md` B-294 fixed or narrowed; the storyboard take on radv (the lane fight and its stills; S-H51) | M | `WP76` passed | kept or reverted; records; a verifier's package gate green |
+
+**Order.** K runs first because every cause-1 prototype without `D-H11` multiplies flip-flops (§31.6: G, GL), and
+because `D-H11` alone is sourced in 5.0.14 data while `D-H12` is Horizon's own model. Each rule is kept or reverted
+on its own bars. New bugs take numbers from **B-306** (or the next free at merge).
+
+### 31.13 Records, decisions and out of scope
+
+- **`DESIGN.md` §4 (this branch).** B-294's row restated with §31.1–§31.3's facts: the run P1 #20 has made on the
+  showcase since `D-H8`, battle 31's walks, the scan-range release as cause 2's trigger, and this amendment's rules.
+  B-294 stays open.
+- **Decided (agent's call, charter §8).**
+  1. Cause 2's trigger is the scan-range release, not near-equal distances: the "near-equal" of the row is how it
+     looks on the showcase (#20: 0.66 against 0.42), but Kr removes the switches whatever the distances.
+  2. `D-H11` is ranged only; melee chases keep today's re-pick with the frontier's spill-over (W flips 38b, K flips 28
+     and 38b, `D-H7w` flipped 26; the swarms' walks grow by half). Recorded as a scope, not a deviation: 5.0.14's keep
+     rule is not applied to melee chases under Horizon, whose ring spill-over models a melee wrap that StarCraft II's
+     pathing does by itself. A melee-keep variant is out of scope; it is re-planned only if the owner asks.
+  3. Item 3 (the re-sort on leaving reach) is kept from B-9 rather than replaced by `RangeSlop`'s one-unit slack:
+     today's behaviour for a target that leaves reach, and B-9's tests, stay as they are; `RangeSlop` is recorded as
+     not modelled (a minor difference in detail).
+  4. Two trials, K first (§31.12). `D-H12` takes the straight-approach form; the permissive forms are recorded as
+     failing the classifier in planning (§31.6) and are not built.
+  5. The showcase's run (#20) is a bar for both trials (§31.10 (iii)), not an excused base defect: both rules act on
+     it (Kr removes the switch that starts it: no run on Kr or GsKr, §31.6).
+- **Q0187 (answered (c)) and trial SC (§30).** `D-H9` lands first, then trial SC judges `D-H10` beside it. This plan's
+  figures were taken on `main` without either; its trials run after both outcomes, on `main` as it then stands
+  (S-H84). The rules are independent in code (`D-H9` the contact pass's friend pairs, `D-H10` the waypoint hand-off;
+  `D-H11` and `D-H12` read neither), but both move the showcase's arrival order and battle 40's positions, so the
+  showcase's pursuits and its run may differ on the trial base; that is why B is re-measured and K does not start
+  while SC's base is still moving.
+- **B-13.** "How far" the call for help reaches stays open; under `D-H11` a recruit keeps the enemy it was called to,
+  so the radius decides more than before (reported in `WP75`).
+- **B-293** stays not reproduced; `WP74` and `WP76` re-run §26.1's check (P1 #23 at the plateau corner) and record it.
+- **Out of scope:** melee chases (decision 2); the steering of a walk round a rank (`HORIZON_MAX_TURN`, rejected rules
+  of §19, §22); slot reservation (V); the call for help's radius (B-13); the classifier itself (§19.9, as registered).
+- **For the owner:** nothing to decide now. Three predictions are recorded: K raises the long walks before G (§31.6
+  (d)); G's two-cycles may exceed today's `main` (G2, planning 117 against 77); G flips the showcase's lane fight to
+  P1 (§31.6 (c), S-H51). If trial G stops on G2 alone, the orchestrator files the question then (the planning agent's
+  handback carries a draft).
