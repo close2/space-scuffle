@@ -677,6 +677,13 @@
 // 0.5625 from the vertex, r 0.375 plus the cap r / 2, where D-B304′'s list had 0.425), and the bodies' positions
 // differ from the same tick. Behaviour change, schema unchanged. Proved on native debug and release and wasm32-wasip1
 // debug and release.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 25 (rule D-H9: beside a straight wall the open-side
+// co-walker takes the share of a friend pair's correction the face refuses, B-300), landed under Q0187 (c), on schema
+// 78. Checkpoints 1 to 6 are unchanged. The first difference is at checkpoint 7 (ticks 301 to 350): per-tick checksums
+// are equal through script tick 307; at tick 308 the first D-H9 hand-off of the replay moves the share of a friend
+// pair's correction into the face with open-side normal (1, 0) to the open-side partner (`red_psi` entities 30 and
+// 31, walking their routes to their target, entity 9), and the bodies' positions differ from the same tick. Behaviour
+// change, schema unchanged. Proved on native debug and release and wasm32-wasip1 debug and release.
 (
     checksum_schema: 78,
     seed: 0x5EED_0F_5CAFF1E,
@@ -710,19 +717,19 @@ checksums: [
         0x53745a736c5a94b0,
         0x138dcf24e8c46b7e,
         0x7adf809113f79ee5,
-        0xaea17e867e034021,
-        0x547dda8b06fe9a61,
-        0xf1d2a7cf57059731,
-        0x8c9d0b8f89db52bd,
-        0x255f51baa26f378d,
-        0x6aa60419b402007a,
-        0x5bc997149ac80928,
-        0x6b26e01830bfbd5f,
-        0x685a437b2d1a768d,
-        0xef41805a267d82a8,
-        0xf7600f6df39bc4c2,
-        0x942e0f30acc2134d,
-        0xbbe3562902d4071e,
-        0x645308617a812d5c,
+        0x8c82d10280a5c6fa,
+        0x8ad482e3fd5ac41c,
+        0x8864c94a6daee8ef,
+        0x5b3bffe1897aa304,
+        0xd0903e4163002d41,
+        0x71734055c84169f3,
+        0x3c5da6327b2ef232,
+        0xb716306083c13170,
+        0x252b32446c770bc0,
+        0x954690e50710904b,
+        0xde45fcd2c86826f0,
+        0xe92986802d44b3fb,
+        0x287d4fc8c1e71c12,
+        0x7224332809ef7c52,
     ],
 )
