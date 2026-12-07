@@ -389,3 +389,36 @@ bound. The reproduction of Amendment 3 (lavapipe, Xvfb, `--test-threads=2`, `tas
 `flock ~/scratch/gate.lock`) must show no stall; then the package tier. B-262's row: the skirmish timeouts fixed by
 this amendment if the reproduction is clean; the row then closes unless CI shows a new flake within the next 30 runs
 of `main`.
+
+**Outcome (built 2026-12-07, branch `b262-click`).** Built as written, in
+`crates/client/tests/support/skirmish_pilot.rs`:
+
+- *One-frame widget clicks.* `Pilot::click_widget` moves the cursor on one frame and sends the press and the release
+  together on the next (`Step::WidgetClick`). It serves both of the pilot's egui widget clicks: the pause button at
+  `Resume` and, in the whole-match test, the speed button at `Speed` (also an egui button, so the same limit applied
+  to it; this note named only the pause button). The pilot's world clicks and keys are unchanged.
+- *The clock must be seen running.* After its `Resume` click the pilot stays at `Resume` until the HUD's published
+  tick moves past the tick the click was planned on (the pilot may not read `LabState`, so it reads the tick, as a
+  player reads the clock). `ClockWatch` calls the click lost once the tick has stood still for both
+  `RESUME_MIN_FRAMES` (8) frames and `RESUME_GRACE` (1 s, 25 ticks at the slowest speed) of Bevy's `Time`, the
+  time the battle driver itself advances by; the pilot then panics with `the Resume click was lost: the battle clock
+  stayed paused at tick <t> for <n> frames (<ms> ms of frame time) after the pilot clicked the HUD's pause button`
+  and its stage log. *Decision:* the bound is frames and frame time together, because a frame count alone cannot
+  serve both a millisecond `radv` frame (a running clock needs about 40 of them for one tick) and a two-second
+  `lavapipe` frame (8 frames of at most 250 ms of `Time` each fail a stalled child within about 16 s, not 300 s).
+- *Other pilots.* The only other test that drives egui by synthetic input inside a windowed child,
+  `battle_result_window_tests` (its exit button), already sends the press and the release in one frame, for the same
+  reason. The headless `Harness` clicks (`battle_harness.rs`, `battle_hud_tests`, `battle_result_tests`,
+  `editor_app_tests`) press and release on consecutive updates, but run with no renderer and frames far below 0.8 s;
+  they are left as they are.
+
+**Tested.** `a_widget_click_presses_and_releases_in_one_frame` (the cursor frame, then one frame with both halves);
+`a_resume_click_that_never_starts_the_clock_is_lost_within_the_bound` (5 ms frames are lost after exactly 200
+frames, 2 s frames after 8, and a moving tick is seen running at once; the message's wording);
+`a_lost_resume_click_fails_the_pilot_by_name` (the headless match with every mouse button event dropped panics with
+the message within the bound instead of leaving `Resume`); `a_match_is_won_through_real_input_alone` and
+`a_staged_share_is_published_however_short_the_frame` pass with the new clicks. Amendment 3's reproduction (lavapipe,
+Xvfb, `--test-threads=2`, `taskset -c 32-35`, 20 runs under `flock ~/scratch/gate.lock`; logs in
+`~/scratch/b262-click/repro/`): 20 of 20 runs passed, all 40 children reached `pilot: tick 90: Done`, no stall and
+no lost click (base: 4 of 19 runs, 7 of 38 children). Around `Resume` the children ran 0.42 to 1.25 s a frame, 8 of
+the 40 above the 0.8 s that lost the click before. Then `cargo gate quick` and the package tier.

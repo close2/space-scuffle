@@ -12,13 +12,16 @@
 //! [`PlacementPreview`], [`ResultScreen`], the rectangles of [`HudGeometry`] and [`UiGeometry`],
 //! the map billboards of [`MapPresentation`], the camera, the map document (terrain, resource
 //! nodes and start locations are public before the match), and bubbles whose
-//! `InheritedVisibility` is true. It never reads the authoritative simulation: this file must not
-//! name the session's world accessor, and `skirmish_match_tests.rs` fails if it does.
+//! `InheritedVisibility` is true, and the frame time of Bevy's `Time`. It never reads the
+//! authoritative simulation: this file must not name the session's world accessor, and
+//! `skirmish_match_tests.rs` fails if it does.
 //!
 //! # What it may write
 //! Input events only: `CursorMoved`, `MouseButtonInput`, `MouseWheel` and `KeyboardInput`, at
-//! most one per frame, a pointer event also as its `WindowEvent` copy, as winit sends it. With a cursor move it also records the cursor on the `Window`, as a window backend
-//! does, because the headless client has no backend to do it.
+//! most one per frame, a pointer event also as its `WindowEvent` copy, as winit sends it. The one
+//! exception is a click on an egui widget, whose press and release share one frame (see
+//! [`Pilot::click_widget`]). With a cursor move it also records the cursor on the `Window`, as a
+//! window backend does, because the headless client has no backend to do it.
 //!
 //! # How it fits
 //! Its system runs in `Last`, after the frame has been drawn and every HUD rectangle recorded, so
@@ -32,9 +35,13 @@
 //! - The pilot is deterministic: under a fixed frame time its plans depend only on what the
 //!   client shows, which depends only on earlier input.
 //! - A stall is loud: past [`TICK_LIMIT`] the pilot panics with its stage and bank.
+//! - A lost `Resume` is loud: after clicking the pause button the pilot waits for the published
+//!   tick to move, and panics naming the lost click once [`ClockWatch`] gives up (B-262, plan
+//!   `2026-12-02-small-fixes-round`, Amendment 4).
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
+use std::time::Duration;
 
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
@@ -110,6 +117,19 @@ const MAX_ZOOM_STEPS: u32 = 20;
 /// Padding of the selection box around the army, in egui points.
 const BOX_PADDING: f32 = 24.0;
 
+/// Frames the pilot waits at least, after its `Resume` click, before it may call the click lost.
+/// The click reaches egui on the frame after it is sent, the button starts the clock in that
+/// frame's `Update`, and the HUD shows the new tick a frame or two later; eight frames covers
+/// that with room to spare.
+pub const RESUME_MIN_FRAMES: u32 = 8;
+
+/// Frame time (Bevy's `Time`, which the battle driver also advances by) the pilot waits at least,
+/// after its `Resume` click, before it may call the click lost: 25 ticks of 40 ms at the slowest
+/// simulation speed. A running clock publishes a tick every 40 ms of it, so a frame-time bound
+/// holds however long or short a frame is, where a frame count alone could not serve both a
+/// millisecond `radv` frame and a two-second `lavapipe` one.
+pub const RESUME_GRACE: Duration = Duration::from_millis(1_000);
+
 /// What the pilot is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PilotGoal {
@@ -174,10 +194,87 @@ pub enum Stage {
 enum Step {
     Cursor(Vec2),
     Mouse(MouseButton, ButtonState),
+    /// A click on an egui widget: the press and the release in one frame.
+    WidgetClick(MouseButton),
     Key(KeyCode, ButtonState),
     /// Wheel lines; negative zooms out.
     Scroll(f32),
     Wait(u32),
+}
+
+/// One input event the pilot sends, in window coordinates (logical pixels) for the cursor and in
+/// wheel lines for the scroll.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Input {
+    /// The cursor moves to this window position.
+    Cursor(Vec2),
+    /// A mouse button changes state.
+    Mouse(MouseButton, ButtonState),
+    /// A key changes state.
+    Key(KeyCode, ButtonState),
+    /// The wheel turns this many lines; negative zooms out.
+    Scroll(f32),
+}
+
+/// What [`ClockWatch::observe`] concludes from one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockVerdict {
+    /// The published tick moved past the one the click was sent on: the clock runs.
+    Running,
+    /// Still paused, within the bound.
+    Waiting,
+    /// Still paused past both [`RESUME_MIN_FRAMES`] and [`RESUME_GRACE`]: the click was lost.
+    Lost,
+}
+
+/// Watches the battle clock after the pilot's `Resume` click, from the screen alone: the clock
+/// runs once the HUD's published tick moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockWatch {
+    /// The published tick when the click was planned.
+    paused_at: u32,
+    /// Frames observed since.
+    frames: u32,
+    /// Frame time observed since.
+    waited: Duration,
+}
+
+impl ClockWatch {
+    /// Starts watching a clock paused at published tick `paused_at`.
+    #[must_use]
+    pub const fn new(paused_at: u32) -> Self {
+        Self {
+            paused_at,
+            frames: 0,
+            waited: Duration::ZERO,
+        }
+    }
+
+    /// Observes one frame that published `tick` and lasted `delta` of Bevy's `Time`.
+    pub fn observe(&mut self, tick: u32, delta: Duration) -> ClockVerdict {
+        if tick > self.paused_at {
+            return ClockVerdict::Running;
+        }
+        self.frames += 1;
+        self.waited += delta;
+        if self.frames >= RESUME_MIN_FRAMES && self.waited >= RESUME_GRACE {
+            ClockVerdict::Lost
+        } else {
+            ClockVerdict::Waiting
+        }
+    }
+
+    /// The failure message of a lost click, with the pilot's stage log.
+    #[must_use]
+    pub fn lost_message(&self, log: &str) -> String {
+        format!(
+            "the Resume click was lost: the battle clock stayed paused at tick {} for {} frames \
+             ({} ms of frame time) after the pilot clicked the HUD's pause button\n{log}",
+            self.paused_at,
+            self.frames,
+            self.waited.as_millis()
+        )
+    }
 }
 
 /// The pilot's state, readable by the test that runs it.
@@ -212,12 +309,16 @@ pub struct Pilot {
     march_target: Option<Vec2>,
     /// The result the window showed.
     result: Option<ViewerResult>,
+    /// The clock watch begun by the `Resume` click, until the clock is seen running.
+    resume: Option<ClockWatch>,
     /// Every stage entered, with the tick, for the record.
     pub log: String,
 }
 
 impl Pilot {
-    fn new(goal: PilotGoal) -> Self {
+    /// A pilot at [`Stage::Boot`] with nothing scripted.
+    #[must_use]
+    pub fn new(goal: PilotGoal) -> Self {
         Self {
             goal,
             stage: Stage::Boot,
@@ -236,6 +337,7 @@ impl Pilot {
             last_order_tick: 0,
             march_target: None,
             result: None,
+            resume: None,
             log: String::new(),
         }
     }
@@ -270,6 +372,36 @@ impl Pilot {
             .push_back(Step::Mouse(button, ButtonState::Pressed));
         self.script
             .push_back(Step::Mouse(button, ButtonState::Released));
+    }
+
+    /// Clicks the egui widget at window position `at`: the cursor moves there on one frame, and
+    /// the press and the release follow together on the next. egui stamps its input with real
+    /// time and takes a release more than 0.8 s after its press for a long press, not a click, so
+    /// a press and a release on consecutive frames are lost whenever a frame is that slow (B-262).
+    /// A person's click arrives within one frame however slow it is.
+    pub fn click_widget(&mut self, button: MouseButton, at: Vec2) {
+        self.script.push_back(Step::Cursor(at));
+        self.script.push_back(Step::WidgetClick(button));
+    }
+
+    /// Takes the next frame's input events from the script: none for a pause, two for a widget
+    /// click, otherwise one.
+    pub fn next_frame(&mut self) -> Vec<Input> {
+        match self.script.pop_front() {
+            Some(Step::Cursor(position)) => vec![Input::Cursor(position)],
+            Some(Step::Mouse(button, state)) => vec![Input::Mouse(button, state)],
+            Some(Step::WidgetClick(button)) => vec![
+                Input::Mouse(button, ButtonState::Pressed),
+                Input::Mouse(button, ButtonState::Released),
+            ],
+            Some(Step::Key(key, state)) => vec![Input::Key(key, state)],
+            Some(Step::Scroll(lines)) => vec![Input::Scroll(lines)],
+            Some(Step::Wait(frames)) if frames > 1 => {
+                self.script.push_front(Step::Wait(frames - 1));
+                Vec::new()
+            }
+            Some(Step::Wait(_)) | None => Vec::new(),
+        }
     }
 
     fn with_held(&mut self, modifier: KeyCode, steps: impl FnOnce(&mut Self)) {
@@ -320,6 +452,7 @@ struct Screen<'w, 's> {
     definition: Res<'w, BattleDefinition>,
     cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<RtsCamera>>,
     bubbles: VisibleBubbles<'w, 's>,
+    time: Res<'w, Time>,
 }
 
 impl Screen<'_, '_> {
@@ -493,8 +626,37 @@ fn fly(
     if pilot.script.is_empty() {
         plan(&mut pilot, &screen);
     }
-    match pilot.script.pop_front() {
-        Some(Step::Cursor(position)) => {
+    for input in pilot.next_frame() {
+        send_input(
+            input,
+            window,
+            &mut native,
+            &mut cursor,
+            &mut buttons,
+            &mut keys,
+            &mut wheel,
+            &mut window_events,
+        );
+    }
+}
+
+/// Sends one input event to `window` as winit delivers it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one writer per input event type, as `fly` holds them"
+)]
+fn send_input(
+    input: Input,
+    window: Entity,
+    native: &mut Mut<'_, Window>,
+    cursor: &mut EventWriter<'_, CursorMoved>,
+    buttons: &mut EventWriter<'_, MouseButtonInput>,
+    keys: &mut EventWriter<'_, KeyboardInput>,
+    wheel: &mut EventWriter<'_, MouseWheel>,
+    window_events: &mut EventWriter<'_, WindowEvent>,
+) {
+    match input {
+        Input::Cursor(position) => {
             native.set_cursor_position(Some(position));
             let moved = CursorMoved {
                 window,
@@ -505,7 +667,7 @@ fn fly(
             cursor.send(moved.clone());
             window_events.send(WindowEvent::CursorMoved(moved));
         }
-        Some(Step::Mouse(button, state)) => {
+        Input::Mouse(button, state) => {
             let input = MouseButtonInput {
                 button,
                 state,
@@ -514,7 +676,7 @@ fn fly(
             buttons.send(input);
             window_events.send(WindowEvent::MouseButtonInput(input));
         }
-        Some(Step::Key(key_code, state)) => {
+        Input::Key(key_code, state) => {
             keys.send(KeyboardInput {
                 key_code,
                 logical_key: Key::Unidentified(NativeKey::Unidentified),
@@ -523,7 +685,7 @@ fn fly(
                 window,
             });
         }
-        Some(Step::Scroll(lines)) => {
+        Input::Scroll(lines) => {
             wheel.send(MouseWheel {
                 unit: MouseScrollUnit::Line,
                 x: 0.0,
@@ -531,10 +693,6 @@ fn fly(
                 window,
             });
         }
-        Some(Step::Wait(frames)) if frames > 1 => {
-            pilot.script.push_front(Step::Wait(frames - 1));
-        }
-        Some(Step::Wait(_)) | None => {}
     }
 }
 
@@ -630,8 +788,21 @@ fn plan(pilot: &mut Pilot, screen: &Screen<'_, '_>) {
             pilot.click(MouseButton::Right, node_at);
         }
         Stage::Resume => {
-            let pause = screen.hud.pause.expect("the resource bar is up");
-            pilot.click(MouseButton::Left, centre(pause));
+            let Some(mut watch) = pilot.resume else {
+                let pause = screen.hud.pause.expect("the resource bar is up");
+                pilot.click_widget(MouseButton::Left, centre(pause));
+                pilot.resume = Some(ClockWatch::new(tick));
+                return;
+            };
+            match watch.observe(tick, screen.time.delta()) {
+                ClockVerdict::Running => {}
+                ClockVerdict::Waiting => {
+                    pilot.resume = Some(watch);
+                    return;
+                }
+                ClockVerdict::Lost => panic!("{}", watch.lost_message(&pilot.log)),
+            }
+            pilot.resume = None;
             pilot.enter(
                 match pilot.goal {
                     PilotGoal::MatchResult => Stage::Speed,
@@ -648,7 +819,7 @@ fn plan(pilot: &mut Pilot, screen: &Screen<'_, '_>) {
             }
             let button = screen.hud.speed_up.expect("the resource bar is up");
             pilot.speed_clicks += 1;
-            pilot.click(MouseButton::Left, centre(button));
+            pilot.click_widget(MouseButton::Left, centre(button));
         }
         Stage::Raise => plan_raise(pilot, screen),
         Stage::Site => plan_site(pilot, screen),
