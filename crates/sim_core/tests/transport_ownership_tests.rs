@@ -130,6 +130,8 @@ fn ability(effect: AbilityEffectSpec) -> AbilitySpec {
         target_filter: None,
         origin: None,
         usage: sim_types::AbilityUsage::default(),
+        stops_without_deceleration: false,
+        casts_while_moving: false,
     }
 }
 fn command(actor: EntityId, order: UnitOrder) -> PlayerCommand {
