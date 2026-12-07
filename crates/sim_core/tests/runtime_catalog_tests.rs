@@ -5257,3 +5257,128 @@ fn an_edited_cast_flag_changes_the_approach() -> TestResult {
     bundle.finish()?;
     Ok(())
 }
+
+/// P-13 (plan `2026-12-07-autocast-toggle` §6, charter §3.3, C6): an edited `units.ron` whose
+/// Charge row is off at creation loads in the same binary, and in a world built from it a
+/// researched dasher does not dash until `SetAutocast` switches it on; the shipped row dashes at
+/// once.
+#[test]
+fn an_edited_autocast_default_changes_the_dash() -> TestResult {
+    use sim_types::{AutocastKey, AutocastSource, PlayerCommand, Tick, TickBundle, UnitOrder};
+    let bundle = Bundle::new("autocast-default")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let source = units
+        .find("source: AttackDash")
+        .ok_or("the shipped AttackDash autocast")?;
+    let flag = "on_at_creation: true";
+    let at = source + units[source..].find(flag).ok_or("its default")?;
+    let edited = format!(
+        "{}on_at_creation: false{}",
+        &units[..at],
+        &units[at + flag.len()..]
+    );
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    for (catalogs, edited) in [
+        (
+            RuntimeCatalogs::load_from_directory(catalog_directory())?,
+            false,
+        ),
+        (bundle.load()?, true),
+    ] {
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, catalogs.upgrades)?;
+        let (dasher_kind, slug, on) = world
+            .catalog
+            .archetypes()
+            .find_map(|archetype| {
+                let spec = archetype
+                    .capabilities
+                    .autocasts
+                    .iter()
+                    .find(|spec| spec.source == AutocastSource::AttackDash)?;
+                Some((
+                    archetype.unit_type_id,
+                    archetype.slug.clone(),
+                    spec.on_at_creation,
+                ))
+            })
+            .ok_or("a shipped dasher")?;
+        assert_eq!(on, !edited, "the edited file's default is read");
+        let unlocks: Vec<String> = world
+            .upgrade_catalog
+            .upgrades()
+            .filter(|upgrade| {
+                upgrade.effects.iter().any(|effect| {
+                    matches!(effect, sim_types::UpgradeEffect::UnlockAbility {
+                        target_slug, ability_slug
+                    } if *target_slug == slug && ability_slug == "attack_dash")
+                })
+            })
+            .map(|upgrade| upgrade.slug.clone())
+            .collect();
+        for upgrade in &unlocks {
+            world.research_upgrade(PlayerId(0), upgrade)?;
+        }
+        let target_kind = world
+            .catalog
+            .archetypes()
+            .find(|archetype| {
+                archetype.max_speed > SimScalar::ZERO
+                    && archetype.weapon.is_none()
+                    && archetype.mover_type == sim_types::MoverType::Ground
+                    && archetype.collision_radius < SimScalar::ONE
+                    && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+            })
+            .ok_or("an unarmed ground unit")?
+            .unit_type_id;
+        let dasher = world.spawn_unit(dasher_kind, PlayerId(0), SimVec2::from_i32(20, 24))?;
+        let target = world.spawn_unit(
+            target_kind,
+            PlayerId(1),
+            SimVec2::new(SimScalar::from_num(23.5), SimScalar::from_i32(24)),
+        )?;
+        world
+            .entities
+            .get_mut(&target)
+            .ok_or("target")?
+            .issue_order(UnitOrder::HoldPosition, false)?;
+        world
+            .entities
+            .get_mut(&dasher)
+            .ok_or("dasher")?
+            .issue_order(UnitOrder::attack(target), false)?;
+        let step = |world: &mut SimWorld, commands: Vec<PlayerCommand>| {
+            world.step(&TickBundle {
+                tick: Tick(world.current_tick + 1),
+                commands,
+                state_checksum: None,
+            });
+        };
+        let mut dashed = false;
+        for _ in 0..3 {
+            step(&mut world, Vec::new());
+            dashed |= world.entities[&dasher].is_attack_dashing();
+        }
+        assert_eq!(dashed, !edited, "edited {edited}: dashes only when on");
+        if edited {
+            step(
+                &mut world,
+                vec![PlayerCommand {
+                    player_id: PlayerId(0),
+                    entities: vec![dasher],
+                    order: UnitOrder::SetAutocast {
+                        ability: AutocastKey::AttackDash,
+                        on: true,
+                    },
+                    queue: false,
+                }],
+            );
+            assert!(
+                world.entities[&dasher].is_attack_dashing(),
+                "switched on, it dashes"
+            );
+        }
+    }
+    bundle.finish()?;
+    Ok(())
+}

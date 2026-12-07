@@ -195,7 +195,11 @@ fn solver_is_unaffected_by_wp21() {
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const SOLVER_STUTTER_CHECKSUM: u64 = 17_068_534_673_689_163_919;
+/// Re-pinned for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each
+/// entity's autocast switches replace the automatic-morph switch and the schema number is
+/// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
+/// value).
+const SOLVER_STUTTER_CHECKSUM: u64 = 8_367_255_970_693_995_215;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -206,7 +210,11 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 17_068_534_673_689_163_919;
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const SOLVER_CORNER_CHECKSUM: u64 = 15_984_494_045_198_018_345;
+/// Re-pinned for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each
+/// entity's autocast switches replace the automatic-morph switch and the schema number is
+/// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
+/// value).
+const SOLVER_CORNER_CHECKSUM: u64 = 2_027_409_094_627_223_676;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -219,7 +227,11 @@ const SOLVER_CORNER_CHECKSUM: u64 = 15_984_494_045_198_018_345;
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 14_848_681_896_968_954_073;
+/// Re-pinned for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each
+/// entity's autocast switches replace the automatic-morph switch and the schema number is
+/// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
+/// value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 6_159_500_853_109_177_174;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -230,7 +242,11 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 14_848_681_896_968_954_073;
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 2_198_739_235_657_264_269;
+/// Re-pinned for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each
+/// entity's autocast switches replace the automatic-morph switch and the schema number is
+/// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
+/// value).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 17_271_708_045_863_126_838;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -273,7 +289,11 @@ fn the_extension_speed_up_is_bit_identical() {
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 2_247_839_863_194_056_640;
+/// Re-pinned for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each
+/// entity's autocast switches replace the automatic-morph switch and the schema number is
+/// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
+/// value).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 8_211_084_112_938_682_419;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -290,7 +310,11 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 2_247_839_863_194_056_640;
 /// longer reads them as engaged inside their band; behaviour moves by that rule alone (was
 /// `15_030_052_946_999_501_916`). The test's claim is re-checked: the other three rows
 /// reproduce, and the scene played on `D-B303` with the speed-up switched off gives this value.
-const HORIZON_STUTTER_CHECKSUM: u64 = 5_736_463_704_211_580_478;
+/// Re-pinned for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each
+/// entity's autocast switches replace the automatic-morph switch and the schema number is
+/// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
+/// value).
+const HORIZON_STUTTER_CHECKSUM: u64 = 16_354_778_650_940_480_174;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -301,7 +325,11 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 5_736_463_704_211_580_478;
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const HORIZON_CORNER_CHECKSUM: u64 = 17_793_505_443_850_824_273;
+/// Re-pinned for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each
+/// entity's autocast switches replace the automatic-morph switch and the schema number is
+/// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
+/// value).
+const HORIZON_CORNER_CHECKSUM: u64 = 3_726_069_248_041_311_506;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -319,4 +347,8 @@ const HORIZON_CORNER_CHECKSUM: u64 = 17_793_505_443_850_824_273;
 /// Re-pinned for checksum schema 78 (plans `2026-12-02-morphs-larva-warpin-power` WP7 and
 /// `2026-12-05-half-unit-supply` WP1): the larva state is hashed and supply is encoded in half
 /// units; behaviour unchanged (the latent form at schema 77 reproduces `main`'s value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 2_156_123_132_217_660_220;
+/// Re-pinned for checksum schema 79 (plan `2026-12-07-autocast-toggle` §5, 78 -> 79): each
+/// entity's autocast switches replace the automatic-morph switch and the schema number is
+/// hashed; behaviour unchanged (the trace-identity probe at schema 78 reproduces the previous
+/// value).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 8_032_508_329_433_219_797;

@@ -238,7 +238,13 @@ use std::collections::BTreeMap;
 /// `Entity::captured_supply_used` and `captured_supply_provided`, `ProductionJob::reserved_supply`,
 /// `MorphProgress::supply_delta`) is encoded as its count of half units (plan
 /// `2026-12-05-half-unit-supply`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 78;
+/// Schema 79 replaces each entity's automatic-morph switch, `Entity::auto_morph_disabled` (a
+/// `bool`), with its autocast switches, `Entity::autocast` (a `u8`, bit `i` the archetype's
+/// `i`-th autocast), at the same place after `warp_charge`; and adds the `UnitOrder` tag 28,
+/// `SetAutocast`, with its key (tag 0 the attack dash; tag 1 a morph, then its target) and its
+/// `bool` (plan `2026-12-07-autocast-toggle` §5). The number is provisional, the next free at
+/// merge (78 is the larva and half-unit supply schema, on `main`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 79;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

@@ -41,6 +41,15 @@
 //! or an egg) shows the cancel entry, as a morphing structure does (plan
 //! `2026-12-02-morphs-larva-warpin-power` WP8).
 //!
+//! A selection holding a unit with an autocast switch (plan `2026-12-07-autocast-toggle` D-8;
+//! 5.0.14's `Flags AutoCast`) shows the switch on the entry of its ability: a morph's entry
+//! keeps its morph as the left click and switches the automatic morph by a right click; an
+//! ability with no entry of its own (Charge) gets one after the cast entries, which switches by
+//! either click. The hangar's build entry switches automatic builds by a right click (D-9). An
+//! autocast that is on is drawn with the accent stroke and "(auto)" after its caption; the
+//! state shown is on only when every selected unit declaring it has it on, and a click sends the
+//! opposite to the whole selection. A locked entry issues nothing by either button.
+//!
 //! A selection holding production structures ends its root list with one rally entry per rally
 //! slot of their abilities, named by data, each arming [`CommandMode::Rally`] (plan
 //! `2026-11-25-rallies` D-8). Like every entry they take their position's key (S-rally-keys,
@@ -59,8 +68,8 @@ use std::fmt::Write;
 use bevy::prelude::*;
 use sim_types::Supply;
 use sim_types::{
-    AttackCommand, CommandOptionView, CommandSubject, EntityId, HangarView, OptionLock, PlayerView,
-    QueuedItem, UnitOrder, UnitTypeId, WarpGateView,
+    AttackCommand, AutocastKey, CommandOptionView, CommandSubject, EntityId, HangarView,
+    OptionLock, PlayerView, QueuedItem, UnitOrder, UnitTypeId, WarpGateView,
 };
 
 use super::catalog::{ArchetypeCommands, CastCommand, CastId, HangarCommands, ModeCommand, ModeId};
@@ -258,6 +267,9 @@ pub enum CardLabel {
         /// Whether every selected hangar unit that may switch builds by itself.
         on: bool,
     },
+    /// An autocast with no entry of its own, named by the catalog (plan
+    /// `2026-12-07-autocast-toggle` D-8: Charge).
+    Autocast(AutocastKey),
     /// The creep generation switch (5.0.14 `GenerateCreep`; plan `2026-12-02-creep` WP6):
     /// "Generate Creep" when `on` is false, "Stop Generating Creep" when it is true.
     CreepGeneration {
@@ -297,6 +309,10 @@ pub enum CardLock {
     /// Every selected gate that warps the unit in is unpowered (plan WP8).
     Unpowered,
 }
+
+/// Appended to the caption of an entry whose autocast is on (plan `2026-12-07-autocast-toggle`
+/// D-8).
+pub const AUTOCAST_SUFFIX: &str = " (auto)";
 
 /// Tooltip of a hangar build entry with no room in any selected hangar.
 pub const HANGAR_FULL_TEXT: &str = "The hangar is full";
@@ -351,6 +367,12 @@ pub struct CardSlot {
     pub lock: Option<CardLock>,
     /// What it costs, if it costs anything.
     pub price: Option<CardPrice>,
+    /// What a right click does, if anything (plan `2026-12-07-autocast-toggle` D-8: an autocast
+    /// switch). A locked slot issues it no more than its primary action.
+    pub secondary: Option<CardAction>,
+    /// The autocast state the slot shows, if it carries a switch: on when every selected unit
+    /// declaring it has it on.
+    pub autocast: Option<bool>,
 }
 
 /// The cached words of one slot.
@@ -402,6 +424,8 @@ struct CardEntry {
     label: CardLabel,
     lock: Option<CardLock>,
     price: Option<CardPrice>,
+    secondary: Option<CardAction>,
+    autocast: Option<bool>,
 }
 
 impl CardEntry {
@@ -411,8 +435,84 @@ impl CardEntry {
             label,
             lock: None,
             price: None,
+            secondary: None,
+            autocast: None,
         }
     }
+
+    /// This entry with the autocast switch `key` as its right click, showing `state` (plan
+    /// `2026-12-07-autocast-toggle` D-8).
+    fn with_switch(mut self, key: AutocastKey, state: AutocastState) -> Self {
+        self.secondary = Some(state.action(key));
+        self.autocast = Some(state.on);
+        self
+    }
+}
+
+/// What the selection shows of one autocast (plan `2026-12-07-autocast-toggle` D-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AutocastState {
+    /// Whether every selected completed unit declaring it has it on.
+    on: bool,
+    /// Whether every such unit still lacks the research its ability needs.
+    locked: bool,
+    /// The upgrade the first such unit's ability needs, for the lock's tooltip.
+    unlock: Option<u32>,
+}
+
+impl AutocastState {
+    /// The switch to the opposite of the state shown, for the whole selection.
+    const fn action(self, key: AutocastKey) -> CardAction {
+        CardAction::Order(UnitOrder::SetAutocast {
+            ability: key,
+            on: !self.on,
+        })
+    }
+}
+
+/// The state of the autocast `key` over the selected completed units that declare it and that
+/// the view lists, if any does (plan `2026-12-07-autocast-toggle` D-7, D-8).
+fn autocast_state(
+    model: &HudModel,
+    facts: &[SelectedFact],
+    key: AutocastKey,
+) -> Option<AutocastState> {
+    let mut holders = facts
+        .iter()
+        .filter(|fact| !fact.foundation)
+        .filter_map(|fact| {
+            let command = model
+                .catalog
+                .archetype(fact.unit_type)?
+                .autocasts
+                .iter()
+                .find(|command| command.key == key)?;
+            let view = model.view.autocasts.get(
+                model
+                    .view
+                    .autocasts
+                    .binary_search_by_key(&fact.id, |view| view.entity)
+                    .ok()?,
+            )?;
+            let index = usize::from(command.index);
+            Some((
+                view.on.is_on(index),
+                view.locked.is_on(index),
+                command.unlock,
+            ))
+        })
+        .peekable();
+    let &(_, _, unlock) = holders.peek()?;
+    let mut state = AutocastState {
+        on: true,
+        locked: true,
+        unlock,
+    };
+    for (on, locked, _) in holders {
+        state.on &= on;
+        state.locked &= locked;
+    }
+    Some(state)
 }
 
 /// A selected unit that can act on its archetype, which rules out a foundation.
@@ -588,6 +688,13 @@ fn hangar_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut
         return;
     };
     let room = hangar_holders(model, facts).any(|(_, view)| view.is_some_and(HangarView::has_room));
+    let switchable =
+        || hangar_holders(model, facts).filter(|(commands, _)| commands.auto_build_toggle);
+    let auto_build = switchable()
+        .next()
+        .map(|_| switchable().all(|(_, view)| view.is_some_and(|hangar| hangar.auto_build)));
+    // The build entry is the 5.0.14 `AutoBuild` button: a right click switches automatic builds
+    // (plan `2026-12-07-autocast-toggle` D-9), as the separate switch entry below does.
     emit(CardEntry {
         action: CardAction::Order(UnitOrder::HangarBuild),
         label: CardLabel::HangarBuild(first.member),
@@ -597,6 +704,9 @@ fn hangar_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut
             gas: first.gas,
             supply: Supply::ZERO,
         }),
+        secondary: auto_build
+            .map(|on| CardAction::Order(UnitOrder::SetHangarAutoBuild { enabled: !on })),
+        autocast: auto_build,
     });
     let recipient = hangar_cancel_recipient(model, facts);
     emit(CardEntry {
@@ -608,10 +718,7 @@ fn hangar_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut
             },
         )
     });
-    let switchable =
-        || hangar_holders(model, facts).filter(|(commands, _)| commands.auto_build_toggle);
-    if switchable().next().is_some() {
-        let on = switchable().all(|(_, view)| view.is_some_and(|hangar| hangar.auto_build));
+    if let Some(on) = auto_build {
         emit(CardEntry::free(
             CardAction::Order(UnitOrder::SetHangarAutoBuild { enabled: !on }),
             CardLabel::HangarAutoBuild { on },
@@ -693,6 +800,8 @@ fn option_entry(
             gas: option.gas,
             supply: option.supply,
         }),
+        secondary: None,
+        autocast: None,
     }
 }
 
@@ -894,6 +1003,23 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
     })
 }
 
+/// The entry of the autocast `key`, if it has no entry of its own and a selected unit declares
+/// it (plan `2026-12-07-autocast-toggle` D-8): either click switches it, since the ability has
+/// no manual use (F-5); locked by research while every declaring unit lacks it.
+fn autocast_entry(model: &HudModel, facts: &[SelectedFact], key: AutocastKey) -> Option<CardEntry> {
+    if matches!(key, AutocastKey::Morph { .. }) {
+        return None;
+    }
+    let state = autocast_state(model, facts, key)?;
+    let action = state.action(key);
+    Some(CardEntry {
+        lock: state
+            .locked
+            .then_some(CardLock::NeedsResearch(state.unlock)),
+        ..CardEntry::free(action, CardLabel::Autocast(key)).with_switch(key, state)
+    })
+}
+
 /// Calls `emit` with each root entry, in the order of the card's table.
 fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
     let view = &model.view;
@@ -938,6 +1064,15 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
     if completed(model, facts).any(|archetype| !archetype.casts.is_empty()) {
         for cast in model.catalog.cast_ids() {
             if let Some(entry) = cast_entry(model, facts, cast) {
+                emit(entry);
+            }
+        }
+    }
+    // Autocast entries follow the cast entries, by key: each autocast whose ability has no
+    // entry of its own (a morph's switch rides on the morph's entry).
+    if completed(model, facts).any(|archetype| !archetype.autocasts.is_empty()) {
+        for key in model.catalog.autocast_keys() {
+            if let Some(entry) = autocast_entry(model, facts, key) {
                 emit(entry);
             }
         }
@@ -1061,12 +1196,19 @@ fn morph_entry(
         } else {
             CardLabel::Morph(target)
         };
-        emit(option_entry(
+        let entry = option_entry(
             model,
             option,
             CardAction::Order(UnitOrder::Morph { into: target }),
             label,
-        ));
+        );
+        // An automatic morph's switch rides on its entry's right click (plan
+        // `2026-12-07-autocast-toggle` D-8).
+        let key = AutocastKey::Morph { into: target };
+        emit(match autocast_state(model, facts, key) {
+            Some(state) => entry.with_switch(key, state),
+            None => entry,
+        });
     }
 }
 
@@ -1169,6 +1311,7 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
             .and_then(|archetype| archetype.rally_labels.get(usize::from(slot)))
             .map_or("", String::as_str),
         CardLabel::HangarBuild(member) => model.catalog.label(member),
+        CardLabel::Autocast(key) => model.catalog.autocast_name(key),
         CardLabel::HangarCancel { .. } => "Cancel last build",
         CardLabel::HangarAutoBuild { on: true } => "Auto-build: On",
         CardLabel::HangarAutoBuild { on: false } => "Auto-build: Off",
@@ -1242,6 +1385,11 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
             let _ = write!(text.caption, " ×{count}");
         }
     }
+    // The hangar's build entry shows its switch by the stroke alone: its own "Auto-build" entry
+    // names the state in words (plan `2026-12-07-autocast-toggle` D-9, C-4).
+    if slot.autocast == Some(true) && !matches!(slot.label, CardLabel::HangarBuild(_)) {
+        text.caption.push_str(AUTOCAST_SUFFIX);
+    }
     if let Some(lock) = slot.lock {
         write_lock(&mut text.tooltip, lock, model);
     } else if let Some(price) = slot.price {
@@ -1275,6 +1423,8 @@ fn filled(entry: CardEntry, key: KeyCode) -> CardSlot {
         label: entry.label,
         lock: entry.lock,
         price: entry.price,
+        secondary: entry.secondary,
+        autocast: entry.autocast,
     }
 }
 
@@ -3472,6 +3622,224 @@ mod tests {
         let card = card_for(&bare, &[gate]);
         let slot = slot_with(&card, CardLabel::WarpIn(free)).ok_or("a warp-in")?;
         assert_eq!(slot.lock, Some(CardLock::Unpowered));
+        Ok(())
+    }
+
+    // --- Autocast switches (plan `2026-12-07-autocast-toggle` D-8, D-9) -------------------------
+
+    /// The first archetype with an autocast of `wanted` kind, by capability.
+    fn autocaster(world: &SimWorld, dash: bool) -> Outcome<UnitTypeId> {
+        type_where(world, |a| {
+            a.capabilities
+                .autocasts
+                .iter()
+                .any(|spec| matches!(spec.source, sim_types::AutocastSource::AttackDash) == dash)
+        })
+    }
+
+    /// Researches every upgrade that unlocks an ability of `unit_type` for `ME`.
+    fn research_unlocks(world: &mut SimWorld, unit_type: UnitTypeId) -> TestResult {
+        let slug = world.catalog.get(unit_type)?.slug.clone();
+        let upgrades: Vec<String> = world
+            .upgrade_catalog
+            .upgrades()
+            .filter(|upgrade| {
+                upgrade.effects.iter().any(|effect| {
+                    matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, .. }
+                        if *target_slug == slug)
+                })
+            })
+            .map(|upgrade| upgrade.slug.clone())
+            .collect();
+        for upgrade in upgrades {
+            world.research_upgrade(ME, &upgrade)?;
+        }
+        Ok(())
+    }
+
+    /// C-1: a researched dasher shows its autocast entry on, with "(auto)" and both clicks
+    /// switching it off; unresearched, the entry is locked by research and issues nothing.
+    #[test]
+    fn c1_a_dasher_shows_its_autocast_entry() -> TestResult {
+        let mut world = flat_world()?;
+        let dasher = autocaster(&world, true)?;
+        let at = SimVec2::new(SimScalar::from_i32(30), SimScalar::from_i32(30));
+        let unit = world.spawn_unit(dasher, ME, at)?;
+        let key = AutocastKey::AttackDash;
+        let card = card_for(&world, &[unit]);
+        let entry = slot_with(&card, CardLabel::Autocast(key)).ok_or("the entry")?;
+        assert!(matches!(entry.lock, Some(CardLock::NeedsResearch(_))));
+        assert!(
+            !entry.enabled,
+            "a locked entry issues nothing by either button"
+        );
+        research_unlocks(&mut world, dasher)?;
+        order(&mut world, Vec::new());
+        let card = card_for(&world, &[unit]);
+        let index = labels(&card)
+            .iter()
+            .position(|label| *label == CardLabel::Autocast(key))
+            .ok_or("position")?;
+        let entry = card.slots[index].as_ref().ok_or("slot")?;
+        let off = CardAction::Order(UnitOrder::SetAutocast {
+            ability: key,
+            on: false,
+        });
+        assert_eq!(entry.lock, None);
+        assert_eq!(entry.autocast, Some(true));
+        assert_eq!(entry.action, off);
+        assert_eq!(entry.secondary, Some(off));
+        let name = &world.catalog.get(dasher)?.capabilities.autocasts[0].name;
+        assert!(card.text[index]
+            .caption
+            .ends_with(&format!("{name}{AUTOCAST_SUFFIX}")));
+        Ok(())
+    }
+
+    /// C-2: a mixed selection where one unit is off shows the entry off, without "(auto)", and
+    /// sends `on: true` to the whole selection.
+    #[test]
+    fn c2_a_mixed_selection_shows_off_and_switches_all_on() -> TestResult {
+        let mut world = flat_world()?;
+        let dasher = autocaster(&world, true)?;
+        research_unlocks(&mut world, dasher)?;
+        let a = world.spawn_unit(dasher, ME, SimVec2::from_i32(30, 30))?;
+        let b = world.spawn_unit(dasher, ME, SimVec2::from_i32(34, 30))?;
+        let key = AutocastKey::AttackDash;
+        order(
+            &mut world,
+            vec![(
+                vec![b],
+                UnitOrder::SetAutocast {
+                    ability: key,
+                    on: false,
+                },
+            )],
+        );
+        let card = card_for(&world, &[a, b]);
+        let index = labels(&card)
+            .iter()
+            .position(|label| *label == CardLabel::Autocast(key))
+            .ok_or("position")?;
+        let entry = card.slots[index].as_ref().ok_or("slot")?;
+        let on = CardAction::Order(UnitOrder::SetAutocast {
+            ability: key,
+            on: true,
+        });
+        assert_eq!(entry.autocast, Some(false));
+        assert_eq!((&entry.action, entry.secondary.as_ref()), (&on, Some(&on)));
+        assert!(!card.text[index].caption.ends_with(AUTOCAST_SUFFIX));
+        Ok(())
+    }
+
+    /// C-3: a structure with an automatic morph keeps the morph as its entry's left click and
+    /// switches the automatic morph by the right click, showing the state.
+    #[test]
+    fn c3_a_morph_entry_carries_its_switch() -> TestResult {
+        let mut world = flat_world()?;
+        let gate = autocaster(&world, false)?;
+        let structure = world.spawn_structure(gate, ME, 20, 20)?;
+        order(&mut world, Vec::new());
+        let into = world
+            .catalog
+            .autocast_key(&world.catalog.get(gate)?.capabilities.autocasts[0])
+            .and_then(|key| match key {
+                AutocastKey::Morph { into } => Some(into),
+                AutocastKey::AttackDash => None,
+            })
+            .ok_or("a morph autocast")?;
+        let card = card_for(&world, &[structure]);
+        let entry = slot_with(&card, CardLabel::Morph(into)).ok_or("the morph entry")?;
+        assert_eq!(entry.action, CardAction::Order(UnitOrder::Morph { into }));
+        let key = AutocastKey::Morph { into };
+        assert_eq!(entry.autocast, Some(true));
+        assert_eq!(
+            entry.secondary,
+            Some(CardAction::Order(UnitOrder::SetAutocast {
+                ability: key,
+                on: false
+            }))
+        );
+        assert!(
+            slot_with(&card, CardLabel::Autocast(key)).is_none(),
+            "no entry of its own"
+        );
+        order(
+            &mut world,
+            vec![(
+                vec![structure],
+                UnitOrder::SetAutocast {
+                    ability: key,
+                    on: false,
+                },
+            )],
+        );
+        let card = card_for(&world, &[structure]);
+        let entry = slot_with(&card, CardLabel::Morph(into)).ok_or("the morph entry")?;
+        assert_eq!(entry.autocast, Some(false));
+        assert_eq!(
+            entry.secondary,
+            Some(CardAction::Order(UnitOrder::SetAutocast {
+                ability: key,
+                on: true
+            }))
+        );
+        Ok(())
+    }
+
+    /// C-4: the hangar's build entry switches automatic builds by a right click, showing the
+    /// state; its left click still builds.
+    #[test]
+    fn c4_the_hangar_build_entry_switches_auto_build() -> TestResult {
+        let mut world = flat_world()?;
+        let (carrier, member, _) = hangar_unit(&mut world, 30)?;
+        let card = card_for(&world, &[carrier]);
+        let build = slot_with(&card, CardLabel::HangarBuild(member)).ok_or("build")?;
+        assert_eq!(build.action, CardAction::Order(UnitOrder::HangarBuild));
+        assert_eq!(build.autocast, Some(true));
+        assert_eq!(
+            build.secondary,
+            Some(CardAction::Order(UnitOrder::SetHangarAutoBuild {
+                enabled: false
+            }))
+        );
+        order(
+            &mut world,
+            vec![(
+                vec![carrier],
+                UnitOrder::SetHangarAutoBuild { enabled: false },
+            )],
+        );
+        let card = card_for(&world, &[carrier]);
+        let build = slot_with(&card, CardLabel::HangarBuild(member)).ok_or("build")?;
+        assert_eq!(build.autocast, Some(false));
+        assert_eq!(
+            build.secondary,
+            Some(CardAction::Order(UnitOrder::SetHangarAutoBuild {
+                enabled: true
+            }))
+        );
+        Ok(())
+    }
+
+    /// C-6: a warm card with autocast entries rewrites no text when nothing changed.
+    #[test]
+    fn c6_a_warm_card_with_autocast_entries_allocates_no_new_text() -> TestResult {
+        let mut world = flat_world()?;
+        let dasher = autocaster(&world, true)?;
+        research_unlocks(&mut world, dasher)?;
+        let unit = world.spawn_unit(dasher, ME, SimVec2::from_i32(30, 30))?;
+        let model = model_of(&world, &[]);
+        let facts = [fact(&world, unit)];
+        let mut card = CommandCard::default();
+        derive_card(&model, &facts, &mut card);
+        let index = labels(&card)
+            .iter()
+            .position(|label| matches!(label, CardLabel::Autocast(_)))
+            .ok_or("an autocast entry")?;
+        let pointer = card.text[index].caption.as_ptr();
+        derive_card(&model, &facts, &mut card);
+        assert_eq!(card.text[index].caption.as_ptr(), pointer);
         Ok(())
     }
 }

@@ -239,6 +239,9 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
             WarpInAdmissionError::Supply { .. } => 69,
         },
         GameCommandError::MorphOrdersOnlyRecipient(_) => 70,
+        GameCommandError::Autocast(rejection) => match rejection {
+            AutocastRejection::NoAutocast => 71,
+        },
     }
 }
 
@@ -246,7 +249,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
     clippy::too_many_lines,
     reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
 )]
-fn game_errors() -> [GameCommandError; 71] {
+fn game_errors() -> [GameCommandError; 72] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -351,6 +354,7 @@ fn game_errors() -> [GameCommandError; 71] {
             capacity: Supply::whole(11),
         }),
         GameCommandError::MorphOrdersOnlyRecipient(ID),
+        GameCommandError::Autocast(AutocastRejection::NoAutocast),
     ]
 }
 

@@ -951,6 +951,11 @@ fn capable(
             .warp_train
             .as_ref()
             .is_some_and(|spec| spec.product(*product).is_some()),
+        // The autocast switch goes to every selected unit that declares the autocast (plan
+        // `2026-12-07-autocast-toggle` D-6); the simulation switches the completed ones.
+        UnitOrder::SetAutocast { ability, .. } => {
+            world.catalog.autocast_index(archetype, *ability).is_some()
+        }
         // The simulation's rule (plan `2026-11-23-production-queue` D-3): a completed structure
         // that trains units has a rally; completion is `can_receive_order`'s check.
         // A structure that trains units has a rally (plan `2026-11-23-production-queue` D-3); a
@@ -1088,6 +1093,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::Morph { .. }
         | UnitOrder::CancelMorph
         | UnitOrder::WarpIn { .. }
+        | UnitOrder::SetAutocast { .. }
         | UnitOrder::LoadUnit { .. } => return Ok(None),
     };
     let entity = entity.ok_or(SubmissionError::InvalidTarget(aimed_at))?;

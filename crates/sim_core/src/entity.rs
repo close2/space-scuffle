@@ -888,12 +888,13 @@ pub struct Entity {
     /// Amendment 1, D-13: a new Warp Gate holds a ready charge); read only on archetypes with a
     /// warp ability. Hashed.
     pub(crate) warp_charge: crate::production::WarpCharge,
-    /// Whether the entity's automatic morphs are switched off (plan D-11; 5.0.14
-    /// `MorphBackToGateway`'s finish applies `UpgradeToWarpGateAutoCastDisabler`, which turns the
-    /// Gateway's `UpgradeToWarpGate` autocast off). Set when a declared reverse morph finishes and
-    /// kept across archetype switches; never cleared (the autocast toggle is out of scope). False
-    /// at spawn. Hashed.
-    pub(crate) auto_morph_disabled: bool,
+    /// The entity's autocast switches (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `Flags
+    /// AutoCast`): bit `i` is its archetype's `i`-th autocast, on when set. Created with the
+    /// archetype's `on_at_creation` bits, carried across an archetype switch by
+    /// [`sim_types::AutocastMask::rebind`], cleared for the reversed morph by a finished declared
+    /// reverse (5.0.14 `MorphBackToGateway`'s `UpgradeToWarpGateAutoCastDisabler`), and set by
+    /// `UnitOrder::SetAutocast`. Bits at or beyond the archetype's count are zero. Hashed.
+    pub(crate) autocast: sim_types::AutocastMask,
     /// The larva spawner's state (plan `2026-12-02-morphs-larva-warpin-power` D-8, D-10): its
     /// natural and release accumulators, queued injects and standing larva. `Some` exactly on
     /// entities whose archetype spawns larva, kept across a morph between two such archetypes
@@ -1082,7 +1083,7 @@ impl Entity {
             morph: None,
             warp: None,
             warp_charge: crate::production::WarpCharge::READY,
-            auto_morph_disabled: false,
+            autocast: sim_types::AutocastMask::at_creation(&archetype.capabilities.autocasts),
             larva: archetype
                 .capabilities
                 .larva
@@ -1949,7 +1950,8 @@ impl Entity {
     /// attack dash; the hangar and the strike magazine (stocked anew); the hull turn budget; the
     /// animation; the creep generation switch, which stays on only if `to` has the switch; and
     /// the warp charge, made ready (plan `2026-12-02-morphs-larva-warpin-power` Amendment 1,
-    /// D-13). The automatic-morph switch is kept (D-11).
+    /// D-13). The autocast switches are carried by source: an autocast both archetypes declare
+    /// keeps its switch, any other takes `to`'s default (plan `2026-12-07-autocast-toggle` D-3).
     pub(crate) fn rebind_archetype(
         &mut self,
         from: &UnitArchetype,
@@ -1997,6 +1999,9 @@ impl Entity {
         self.generating_creep &= to.capabilities.creep_generation.is_some();
         // A gate holds a ready charge when its morph finishes (plan Amendment 1, D-13).
         self.warp_charge = crate::production::WarpCharge::READY;
+        self.autocast = self
+            .autocast
+            .rebind(&from.capabilities.autocasts, &to.capabilities.autocasts);
         // A spawner keeps its larva and timers into another spawner (V6); a row without the
         // capability holds no state.
         if to.capabilities.larva.is_none() {
@@ -2054,10 +2059,11 @@ impl Entity {
         self.warp_charge
     }
 
-    /// Whether a finished reverse morph switched this entity's automatic morphs off (plan D-11).
+    /// The entity's autocast switches (plan `2026-12-07-autocast-toggle` D-3): bit `i` is its
+    /// archetype's `i`-th autocast, on when set.
     #[must_use]
-    pub const fn auto_morph_disabled(&self) -> bool {
-        self.auto_morph_disabled
+    pub const fn autocast(&self) -> sim_types::AutocastMask {
+        self.autocast
     }
 
     /// Whether this entity is alive (`hp > 0`).
@@ -2244,7 +2250,8 @@ mod order_walks_tests {
             | UnitOrder::SetCreepGeneration { .. }
             | UnitOrder::Morph { .. }
             | UnitOrder::CancelMorph
-            | UnitOrder::WarpIn { .. } => false,
+            | UnitOrder::WarpIn { .. }
+            | UnitOrder::SetAutocast { .. } => false,
         }
     }
 
@@ -2462,6 +2469,10 @@ mod weapon_target_tests {
                 product: UnitTypeId(3),
                 point,
             },
+            UnitOrder::SetAutocast {
+                ability: sim_types::AutocastKey::AttackDash,
+                on: false,
+            },
         ];
         for order in &orders {
             match order {
@@ -2492,7 +2503,8 @@ mod weapon_target_tests {
                 | UnitOrder::SetCreepGeneration { .. }
                 | UnitOrder::Morph { .. }
                 | UnitOrder::CancelMorph
-                | UnitOrder::WarpIn { .. } => {}
+                | UnitOrder::WarpIn { .. }
+                | UnitOrder::SetAutocast { .. } => {}
             }
         }
         orders
@@ -3127,19 +3139,53 @@ mod rebind_tests {
     }
 
     /// Plan WP6: a rebind readies the warp charge (Amendment 1, D-13: a new Warp Gate holds a
-    /// ready charge) and keeps the automatic-morph switch (D-11).
+    /// ready charge).
     #[test]
-    fn rebind_readies_the_warp_charge_and_keeps_the_autocast_switch() -> TestResult {
+    fn rebind_readies_the_warp_charge() -> TestResult {
         let catalogs = shipped_catalogs();
         let (from, to) = pair(&catalogs.units)?;
         let mut entity = Entity::from_archetype(EntityId(7), PlayerId(1), SimVec2::ZERO, &from);
         entity.warp_charge = crate::production::WarpCharge {
             remaining: SimScalar::from_i32(77),
         };
-        entity.auto_morph_disabled = true;
         entity.rebind_archetype(&from, &to, to.max_hp);
         assert_eq!(entity.warp_charge, crate::production::WarpCharge::READY);
-        assert!(entity.auto_morph_disabled);
+        Ok(())
+    }
+
+    /// Plan `2026-12-07-autocast-toggle` P-1, P-7: a new entity's switches are its archetype's
+    /// defaults; across a rebind an autocast both archetypes declare keeps its switch, any other
+    /// takes the target's default, and no bit beyond the target's count survives.
+    #[test]
+    fn rebind_carries_the_autocast_switches_by_source() -> TestResult {
+        use sim_types::{AutocastMask, AutocastSource, AutocastSpec};
+        let entry = |source: AutocastSource, on_at_creation: bool| AutocastSpec {
+            source,
+            name: "Switch".to_owned(),
+            on_at_creation,
+        };
+        let catalogs = shipped_catalogs();
+        let (mut from, mut to) = pair(&catalogs.units)?;
+        from.capabilities.autocasts = vec![
+            entry(AutocastSource::Morph("x".to_owned()), false),
+            entry(AutocastSource::AttackDash, true),
+        ];
+        to.capabilities.autocasts = vec![
+            entry(AutocastSource::AttackDash, true),
+            entry(AutocastSource::Morph("y".to_owned()), true),
+        ];
+        let mut entity = Entity::from_archetype(EntityId(7), PlayerId(1), SimVec2::ZERO, &from);
+        assert_eq!(entity.autocast, AutocastMask::from_bits(0b10));
+        entity.autocast = AutocastMask::from_bits(0b01);
+        entity.rebind_archetype(&from, &to, to.max_hp);
+        assert_eq!(
+            entity.autocast,
+            AutocastMask::from_bits(0b10),
+            "the shared dash keeps its off switch; the new morph takes its default, on"
+        );
+        to.capabilities.autocasts.clear();
+        entity.rebind_archetype(&from, &to, to.max_hp);
+        assert_eq!(entity.autocast, AutocastMask::NONE);
         Ok(())
     }
 

@@ -878,6 +878,12 @@ fn dashes(radius: f64, distance: impl Fn(SimScalar) -> SimScalar) -> bool {
         arch.weapon = Some(weapon.clone());
         arch.ground_weapon = Some(weapon);
         arch.capabilities.attack_dash = Some(spec);
+        // The dash's autocast switch, on at creation (plan `2026-12-07-autocast-toggle` D-4).
+        arch.capabilities.autocasts = vec![sim_types::AutocastSpec {
+            source: sim_types::AutocastSource::AttackDash,
+            name: "Charge".to_owned(),
+            on_at_creation: true,
+        }];
     });
     let start = SimVec2::new(s(CENTRE) - distance(spec.min_gap), s(CENTRE));
     let dasher = world
