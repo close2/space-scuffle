@@ -1,0 +1,28 @@
+# Q0191: Generate Veo clips for the landed Viking analogue and the Liberator analogue's Defender Mode?
+
+- **Asked:** 2026-12-07 (plan [`2026-12-08-liberator-defender-viking-landing`](../../plans/2026-12-08-liberator-defender-viking-landing.md) §13)
+- **Blocking:** no. Nothing else in the plan depends on the answer.
+- **Default until answered:** (a). Both stances show the unit's existing clips with the stance looks (the client's
+  fallback for a mode without media), recorded as an interim presentation under Q0182.
+
+## Question
+
+After this plan is built, the Viking analogue can land and walk, and the Liberator analogue can hover in Defender
+Mode. Neither stance has its own clips: a landed Viking analogue would be drawn with its flying fighter's clips at
+ground height, and a defending Liberator with its flying clips.
+
+Real mode media would be 9 clips (landed Viking: idle, walk, attack, land, lift; Defender Liberator: idle, attack,
+enter, leave), about $3.60 at the list price of `veo-3.1-fast-generate-001` ($0.40 a clip) before retries. The ledger
+stands at $130.38 of your $230 cap. No Swarm units are involved.
+
+Options:
+
+- **(a) No spend now (default).** Keep the interim presentation; generate the clips with the next media batch.
+- **(b) Generate all 9 clips now** in their own small batch, reviewed as the siege and burrow clips were.
+- **(c) Generate only the landed Viking's 5 clips.** A walking air fighter on the ground is the more visible
+  mismatch.
+
+**Recommendation:** (b). The cost is small, a walking air fighter would show in every skirmish that lands Vikings,
+and the media pipeline for modes already exists.
+
+## Answer
