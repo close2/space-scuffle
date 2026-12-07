@@ -2614,3 +2614,81 @@ run each, all reported.
   (52.5, 52.5); route toggles; a 100-tick cycle; `NoProgress` at t1,218); P0 #10 t332–389 under a kept chase of #18;
   P0 #11 t401–432; on B #10 t399–448 and #11 t403–453.
 - The scratch worktree `wt/` is removed after the hand-back; outputs stay under `~/scratch/hz-a28-plan/`.
+
+**`WP78` (plan §32.6: the harness's scratch weapons carry the melee flag; HB recorded beside B).** Implementation
+agent, 2026-12-07, branch `hz-wp78` on `main` `5080ce28` (autocast toggle merged; the harness corpus, `sim_core`'s
+movement and the catalog's weapons are those of the planning base: B and HB below are byte-identical to §10.44's B
+(`~/scratch/hz-a27k/o/B`) and HB (`o/a28HB`) in all 13 families and the mirror). Development 1–1,000 only; XD not
+played. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016).
+
+- **The change** (`crates/sim_fixtures/src/harness/corpus.rs`): `weapon_ron` writes `melee: {is_melee_reach(range)}`;
+  `is_melee_reach` is `range <= MELEE_REACH_LIMIT` (1.0 world unit), its rustdoc citing plan §32.2. Test 4 of §32.7:
+  `harness_tests.rs` `a_scratch_weapon_of_touch_reach_parses_as_melee` (ranges 0.1, 0.25, 0.5, 0.75, 1 parse through
+  `UnitCatalog::from_ron_str` to `melee == true`; 2 and 4 to `false`; red on the base, which writes no flag). Every
+  test of `sim_fixtures` (156) and every `sim_core` test target that plays a harness scene (`contact_solver_tests`,
+  `horizon_battle_checks_tests`, `horizon_guard_tests`, `horizon_pocket_tests`, `horizon_wp21_tests`,
+  `horizon_wp23_tests`, `solver_pipeline_tests`, `stutter_step_tests`) pass on the patched instrument with no expected
+  value restated: no family test or known answer pins a scene that `nudge_radial` moves.
+- **Scratch** `~/scratch/hz-wp78/` (never committed): `bin/wp78_harness-<arm>`, `o/<arm>/harness/`, `tr/` (traces),
+  `rows-B-HB.md` (`rows.py` of §10.44, B against HB), `scripts/mkdbg78.py` (probe parts: `n` turns `nudge_radial` off;
+  `d` prints `NUDGE` in `nudge_radial`, and in the harness meter `OV` (a moving friend pair over 0.3 overlap), `STUCK`
+  and `GIVEUP`), `scripts/build78.sh`. Arms: **B** = `main` `5080ce28`; **HB** = B + `WP78`; **HBn** = HB with
+  `nudge_radial` off (`n`); HBd and HBnd = HB and HBn with the prints (`d`), each row equal to its arm's.
+
+**HB beside B** (development 1–1,000, `rows.py`; one run each; equal to plan §32.6's planning HB in every row):
+
+| family | moved | B | HB | outside B's 95 % interval |
+|---|---:|---|---|---|
+| `arc` | 590 | done 12,161; `stuck_with_room` 10,114; answers 652; `fo_move_max` 0.0399 | 11,800; 27,094; 569; 0.0468 | done [11,813, 12,508], stuck [6,609, 13,935], answers [623, 682], `fo_move_max` |
+| `corridor` | 316 | done 1,597; give-ups 4; answers 706; `stuck_with_room` 14,034 | 1,555; 0; 726; 11,109 | none |
+| `enemy-press` | 1,000 | done 254; give-ups 3,059; `fo_move_max` 0.3632; path 1,710,779 | 167; 3,233; **0.9889**; 1,582,075 | `fo_move_max` (done at the interval's edge, 167) |
+| `deep-queue` | 356 | done 3,658; `stuck_with_room` 122,077; answers 703; `fo_move_max` 0.1354 | 3,531; 425,777; 640; 0.0634 | done [3,565, 3,748], stuck [78,563, 172,601], answers [674, 731] |
+| `surround-moving` | 1,000 | give-ups 1,177; path 698,241; scenes passing the fill answer 167 | 1,242; 540,163; 269 | give-ups [1,134, 1,222] |
+
+The other eight families and the mirror are byte-identical (`gap`, `cross`, `corner`, `hold-line`, `wedge`, `hallway`,
+`stutter`, `lanes`, `mirror`). By reach: every `arc` scene of reach 0.1, 0.5 and 1 moved (213, 203, 174), none of
+reach 2 or 4; in `enemy-press` all four reaches moved, as did its attacking enemies (reach 1).
+
+**Attribution (S-H94).** HBn (HB with `nudge_radial` returning `None`) is byte-identical to B in all five moved
+families (`arc`, `corridor`, `enemy-press`, `deep-queue`, `surround-moving`, 1,000 scenes each): every move of HB is
+the Q0095 nudge (`D-δ`, `nudge_engaged_along_ring: true`) acting on the newly melee scratch weapons.
+`RangedWeaponRange` and the frontier's pocket tests (`!melee && max_range >= 4`) act in no harness scene. S-H94 did
+not fire.
+
+**Traces** (`tr/`, HBd against HBnd, scene by scene):
+
+- **`enemy-press` 907** (idle, 7 enemies of radius 1, 44 attackers of radius 0.5625 and reach 0.25): the nudge first
+  acts at tick 105 and 39 of the 44 attackers are nudged (12,738 actor-ticks) while they press the idle line. The
+  0.9889 is a pair of **idle enemies**, #6 and #7 (owner 1, no weapon), crushed together while moving: over 0.3 in 127
+  ticks from tick 392 to 747, peak at tick 437, with five attackers engaged on #6 or #7 nudged 207 times in the 50
+  ticks before it. Nudge off, no friend pair of either side passes 0.3 (B's maximum 0.0271). The same in seed 18
+  (0.7300: enemies #1 and #4 at tick 937; #1–#3 and #2–#3 also over 0.3; none with the nudge off). The line's bodies
+  are pushed into each other only while the attackers engaged on them are nudged along their rings; which push closes
+  the pair is for the bug's plan to trace. Give-ups move by ±1 per scene (907: 10 → 9; the family's sum 3,059 → 3,233
+  inside B's interval).
+- **`arc` 2** (first moved; reach 0.1, cap 13, 21 attackers): nudges from tick 72 on 12 attackers; one fewer attacker
+  in reach at the end (13 → 12; mean done tick 158.2 → 146.2: the twelve that arrive do so sooner). **`arc` 856**
+  (largest rise, reach 0.1, cap 7, 20 attackers): six attackers on the ring are nudged (3,346 actor-ticks from tick
+  65); done 7 → 6, and six others, never nudged themselves, count stuck with room from tick 338 to the end (2,009
+  ticks) while the meter finds a free point on the ring. Across `arc`, 35 scenes gain stuck ticks; 34 of them end 1 to
+  7 attackers short of their expected count. **`arc` 952** (the family's `fo_move_max`, reach 0.5): ten attackers
+  nudged (5,375 actor-ticks from tick 58); moving friend pair-ticks 2,880 → 4,473, path 309 → 378, `fo_move_max`
+  0.0252 → 0.0468, below the 0.05 moving-overlap bar (`fo_move_over` unchanged).
+- **`deep-queue` 2** (first moved; reach 1, 21 attackers): five front attackers nudged from tick 16; the scene's row
+  differs only in path (65.81 → 65.99), mean done tick and per-rank overlap; done 5 (= B). **`deep-queue` 316**
+  (largest rise, reach 0.25, cap 7, 48 attackers): six front attackers nudged from tick 22; done 8 → 6 and all 42
+  queued attackers stuck with room from tick 274 (17,817 ticks); the scene now fails the fill answer instead of rank
+  overlap. Across the family, 68 scenes gain stuck ticks; 62 of them end short of the ring's capacity (57 by one, 5 by
+  two).
+- **`surround-moving`** (all 1,000, HBd against HBnd): every give-up on both arms is the circling **target's** own
+  walk ending `NoProgress` (1,177 on HBn, 1,242 on HB), none an attacker's. With the nudge the ring packs round the
+  moving target more often (scenes passing the fill answer 167 → 269; seed 53: `fill_max` 6 → 12, the ring filled at
+  tick 206, the target's walk then given up twice): the family's "worse" give-ups are the surround succeeding, not
+  attackers failing.
+- **`corridor` 3**: two attackers nudged from tick 343, done 3 → 2; the family is inside B's intervals on every
+  column.
+
+**Filed:** DESIGN.md §4 **B-310** (the nudge leaves rings short with room in `arc` and `deep-queue`, and crushes idle
+enemy bodies together in `enemy-press`), against Q0095's deviation `D-δ`; not fixed here. HB is the reference of every
+later harness bar (plan §32.6, S-H91).
