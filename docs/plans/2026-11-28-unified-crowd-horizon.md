@@ -6150,6 +6150,29 @@ causes `D-H8` leaves are Amendment 25's trials (§29).
 - **Records.** `DESIGN.md` B-300 narrowed (open, with these figures); evidence §10.37; Q0186 and Q0181 closed.
   `DESIGN.md` §5 is unchanged (the bench's lowest scenario is 53 on both arms, every scenario ≥ 25).
 
+### 24.16 As run: the storyboard take owed for `D-H8` (`WP58`, S-H51) (implementation agent, 2026-12-07)
+
+§24.15 landed `D-H8` without the take `WP58` asks for, and §29.14 left it owed. Branch `hz-dh8-take` from `main`
+`001dd12a`, whose crates and assets equal `4bd15cf8`'s (`D-H8` with `D-B303` and `D-B304′`), so this one take covers
+all three rules; `D-H9` and `D-H10` are not on `main` and were not applied (Q0187 open). Evidence §10.40.
+
+- **Take.** `showcase take --take battle` on radv as §10.36 (`with-gpu-lock`, `xvfb-run`, `WGPU_BACKEND=vulkan`,
+  `VK_ICD_FILENAMES` radeon, `MESA_VK_WSI_DEBUG=sw`; adapter RX 580, Mesa 25.0.7): complete, 1,233 frames in 194.3 s.
+  Scene table equal to §24.14's MD take (`clash` frame 573, tick 299; `march` 993, tick 722; `assault` 1,033,
+  tick 880); captions hold; no re-time.
+- **Stills.** At M's frames `f419`, `f434`, `f554` (site A) and the base-assault frames 990, 1,060, 1,120 and 1,225,
+  every still is pixel-identical to the same frame of §24.14's MD take (`D-H8` alone on `9e9fe2be`): `D-B303` and
+  `D-B304′` change nothing the camera shows. Site A looks as §24.14's (vii)c reported: the column rounds the ramp
+  corner on the widened route, wall-side bubbles still beside the ramp's side wall along the straight face (B-300's
+  remaining cause 1, §29.2). Against §10.36's take (`D-B304′` without `D-H8`) the assault shows three survivors
+  (supply 5 / 15) where it showed four, and `assault` starts three frames and 12 ticks later.
+- **(x) Lane fight (S-H51):** t296–616, P0 wins, 3 left, as §24.15's D (the showcase probe byte-identical to
+  §24.15's); the winner is unchanged, so nothing goes to the owner.
+- **Records.** Media in `~/scratch/hz-dh8-take/showcase/` (never committed): `take/battle.mkv` and
+  `battle.manifest.ron`; `fr/` (the seven stills); `sheet_battle.png` (990, 1,060, 1,120, 1,225);
+  `sheet_dh8_MD_vs_main.png` (site A, §24.14's MD left, this take right); `sheet_battle_a24b_vs_main.png` (§10.36's
+  take left, this take right). The take owed since §24.15 is paid.
+
 ## 25. Amendment 21 (planning agent, 2026-12-06) — B-295: an Ended Attack Order Takes Its `current_target` With It; Battle 21 Restated; B-303 Registered (`WP59`–`WP60`)
 
 - **Author:** a planning agent for the orchestrator. An implementation agent built B-295's fix as a short note
