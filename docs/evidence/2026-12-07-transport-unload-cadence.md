@@ -68,6 +68,11 @@ and the pins (`horizon_pocket_tests` 1, `horizon_wp21_tests` 8, `horizon_wp23_te
 `fixture_tests::DEFAULT_SANDBOX_CHECKSUM`) were re-recorded for the schema only; the goldens are green on native debug
 and release and `wasm32-wasip1` (wasmtime) debug and release (S-6 does not fire).
 
+Merging `main` `5acd3df4` (Horizon WP78, which restated six pins at schema 79: the pocket pin, and in `wp21` and
+`wp23` the Solver and Horizon enemy-press and deep-queue pins) was checked the same way: under the probe the merged
+tree reproduces each of WP78's restated values and every other pin's schema-79 value; the five distinct values were
+then re-pinned for schema 80 (merge commit `02e839ac`).
+
 After WP2's rules (the final simulation), the matrix at its seeds of record is again byte-identical to the base
 (`final-matrix/`, `cmp`): no winner, survivor or end tick moved (P-18).
 
