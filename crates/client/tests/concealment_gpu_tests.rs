@@ -26,6 +26,9 @@
 //!   fog answers `Hidden` for it in the burrowed shot and `Shown` in the control shot.
 //! - Each world change is published by a tick before the clock stops for its shot, however short
 //!   a frame is (plan `2026-11-03-gpu-test-harness`, decision D9).
+//! - No shot is taken before the scene could be drawn whole for some frames: no render
+//!   pipeline compiling and no map sprite loading (`support/shot_ready.rs`, B-262); such a frame
+//!   leaves their draws out.
 
 #![allow(
     clippy::expect_used,
@@ -48,6 +51,8 @@ mod battle_harness;
 )]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
+#[path = "support/shot_ready.rs"]
+mod shot_ready;
 
 use std::path::{Path, PathBuf};
 
@@ -83,7 +88,8 @@ const VIEWER: PlayerId = PlayerId(0);
 /// The enemy whose unit burrows.
 const ENEMY: PlayerId = PlayerId(1);
 
-/// Rendered frames between a published change and its capture.
+/// Rendered frames between a published change and its capture, counted once the scene could be
+/// drawn whole for [`shot_ready::IDLE_FRAMES`] frames (B-262).
 const SETTLE_FRAMES: u32 = 3;
 /// Frames the camera's look height must hold still before the first shot.
 const STILL_CAMERA_FRAMES: u32 = 3;
@@ -403,6 +409,7 @@ fn stage_shots(
     fog: Option<Res<'_, BattleFog>>,
     bubbles: Query<'_, '_, (&BubbleInstance, &GlobalTransform), With<LiveBattleBubble>>,
     cameras: Query<'_, '_, (&Camera, &GlobalTransform, &RtsCamera)>,
+    readiness: Res<'_, shot_ready::ShotReadiness>,
 ) {
     let Some(fog) = fog else {
         panic!("the skirmish presents a player, so it keeps a fog");
@@ -414,6 +421,8 @@ fn stage_shots(
         return;
     };
     let tick = published_tick(&session);
+    // A pipeline still compiling or a sprite still loading leaves draws out of the frame (B-262).
+    let waiting = !shot_ready::ready(&readiness);
     staging.phase = match staging.phase {
         Phase::Boot if tick < 2 => Phase::Boot,
         Phase::Boot => Phase::Booting {
@@ -443,9 +452,9 @@ fn stage_shots(
             lab.battle_paused = true;
             Phase::Settling { shot, frames: 0 }
         }
-        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES => Phase::Settling {
+        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES || waiting => Phase::Settling {
             shot,
-            frames: frames + 1,
+            frames: if waiting { 0 } else { frames + 1 },
         },
         Phase::Settling { shot, .. } => {
             if shot > 0 {
@@ -505,6 +514,7 @@ fn concealment_pose_child() {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    shot_ready::install(&mut app);
     app.insert_resource(Staging {
         directory: Path::new(&directory).to_path_buf(),
         ..Staging::default()
