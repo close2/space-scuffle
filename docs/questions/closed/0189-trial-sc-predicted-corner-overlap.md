@@ -34,3 +34,7 @@ Options:
 
 (a) Accept scene 72's `corner` moving-friend overlap up to 0.0722 in `PREREG.md` before WP71 runs — agreed. Any other miss, or scene 72 exceeding 0.0722, still stops the trial.
 
+
+## Closed (orchestrator, 2026-12-07)
+
+Acted on: trial SC's `PREREG.md` records scene 72's `corner` moving-friend overlap bound of 0.0722 when WP71 runs. Trial SC itself still waits on Q0187's follow-up.
