@@ -48,6 +48,9 @@
 //! - Every shot is taken with the clock stopped, after the camera's look height held still, and
 //!   after the fog copied a view written after the staging, in which every cell of the patch
 //!   holds the shot's state.
+//! - No shot is taken before the scene could be drawn whole for some frames: no render
+//!   pipeline compiling and no map sprite loading (`support/shot_ready.rs`, B-262); such a frame
+//!   leaves their draws out.
 //! - Setting `SPACE_SCUFFLE_FOG_OF_WAR_KEEP` to a directory makes the parent copy the shots there,
 //!   for review; it changes nothing the test asserts.
 
@@ -67,6 +70,8 @@
 )]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
+#[path = "support/shot_ready.rs"]
+mod shot_ready;
 
 use std::path::{Path, PathBuf};
 
@@ -102,7 +107,8 @@ const LOCAL_PLAYER: PlayerId = PlayerId(0);
 /// Camera distance, in world units, that frames the patch and its border from close by.
 const CAMERA_DISTANCE: f32 = 16.0;
 /// Rendered frames between a change and its capture, counted once the fog of war's fade settled
-/// (plan `2026-12-02-fog-of-war-presentation` D-7).
+/// (plan `2026-12-02-fog-of-war-presentation` D-7) and the scene could be drawn whole for
+/// [`shot_ready::IDLE_FRAMES`] frames (B-262).
 const SETTLE_FRAMES: u32 = 4;
 /// Frames the camera's look height must hold still before a shot.
 const STILL_CAMERA_FRAMES: u32 = 3;
@@ -661,12 +667,16 @@ fn stage_shots(
     evidence: Res<'_, FogUploadEvidence>,
     mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
     mut exit: EventWriter<'_, AppExit>,
+    readiness: Res<'_, shot_ready::ShotReadiness>,
 ) {
     if !session.is_ready() {
         return;
     }
-    // A change of sight fades the ground over `fade_seconds`: frames are counted once it settled.
-    let fading = field.as_deref().is_some_and(FogField::is_fading);
+    // A change of sight fades the ground over `fade_seconds`, and a pipeline still compiling or
+    // a sprite still loading leaves draws out of the frame (B-262): frames are counted once both
+    // settled.
+    let waiting =
+        field.as_deref().is_some_and(FogField::is_fading) || !shot_ready::ready(&readiness);
     let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
@@ -733,9 +743,9 @@ fn stage_shots(
             }
             Phase::Settling { shot, frames: 0 }
         }
-        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES || fading => Phase::Settling {
+        Phase::Settling { shot, frames } if frames < SETTLE_FRAMES || waiting => Phase::Settling {
             shot,
-            frames: if fading { 0 } else { frames + 1 },
+            frames: if waiting { 0 } else { frames + 1 },
         },
         Phase::Settling { shot, .. } => {
             capture(&mut commands, &staging.directory, shot);
@@ -854,6 +864,7 @@ fn fog_of_war_child() {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    shot_ready::install(&mut app);
     app.insert_resource(Staging {
         directory: Path::new(&directory).to_path_buf(),
         ..Staging::default()
@@ -1120,12 +1131,16 @@ fn stage_billboard_shots(
     presentation: Option<Res<'_, client::runtime_battle::MapPresentation>>,
     look: Res<'_, client::fog_of_war::look::FogOfWarLook>,
     mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
+    readiness: Res<'_, shot_ready::ShotReadiness>,
 ) {
     if !session.is_ready() {
         return;
     }
-    // A change of sight fades the ground over `fade_seconds`: frames are counted once it settled.
-    let fading = field.as_deref().is_some_and(FogField::is_fading);
+    // A change of sight fades the ground over `fade_seconds`, and a pipeline still compiling or
+    // a sprite still loading leaves draws out of the frame (B-262): frames are counted once both
+    // settled.
+    let waiting =
+        field.as_deref().is_some_and(FogField::is_fading) || !shot_ready::ready(&readiness);
     let (Ok((camera, camera_transform, mut rts)), Some(presentation)) =
         (cameras.get_single_mut(), presentation)
     else {
@@ -1192,10 +1207,10 @@ fn stage_billboard_shots(
             }
             BillboardPhase::Settling { shot, frames: 0 }
         }
-        BillboardPhase::Settling { shot, frames } if frames < SETTLE_FRAMES || fading => {
+        BillboardPhase::Settling { shot, frames } if frames < SETTLE_FRAMES || waiting => {
             BillboardPhase::Settling {
                 shot,
-                frames: if fading { 0 } else { frames + 1 },
+                frames: if waiting { 0 } else { frames + 1 },
             }
         }
         BillboardPhase::Settling { shot, .. } => {
@@ -1313,6 +1328,7 @@ fn billboard_fog_child() {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
+    shot_ready::install(&mut app);
     app.insert_resource(BillboardStaging {
         directory: Path::new(&directory).to_path_buf(),
         ..BillboardStaging::default()
