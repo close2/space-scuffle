@@ -2,7 +2,7 @@
 
 Evidence for the mode media of plan
 [`2026-12-08-liberator-defender-viking-landing`](../../plans/2026-12-08-liberator-defender-viking-landing.md) §10
-and §13, approved by the owner in [Q0191](../../questions/open/0191-liberator-viking-mode-media.md) (b) with
+and §13, approved by the owner in [Q0191](../../questions/closed/0191-liberator-viking-mode-media.md) (b) with
 **relaxed review**: a clip that passes the basic pipeline checks is accepted even if it is mediocre. Task budget
 $8.00 including retries. Run on 2026-12-08 (UTC) from `origin/main` at `d618564b`, branch `liberator-media`.
 
