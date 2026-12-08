@@ -1708,7 +1708,20 @@
             research_ticks: 1429,
             researched_at: "burrow_spire_dome",
             requires_structures: ["primal_world_tree_dome"],
-            effects: [],
+            // DiggingClaws (voidmulti UpgradeData:773-787) shortens BurrowLurkerMPDown (swarm
+            // AbilData:1654-1674, void :149-155; plan 2026-11-05-sc2-deviation-fixes Amendment 31,
+            // R1). Stats delay -0.66 Normal s: the burrow's stats arrive at 1.8332 - 0.66 = 1.1732
+            // Normal s, 21 ticks instead of 33 (each rounded half up from x 17.857143). RandomDelayMax
+            // -0.125: 0.25 - 0.125 = 0.125 Normal s, 2.232143 ticks instead of 4.4643. The Actor and
+            // Collide sections are not modelled; unburrowing (BurrowLurkerMPUp) is unchanged.
+            effects: [
+                ModifyModeTiming(
+                    target_slug: "burrow_scorpion",
+                    mode_name: "burrowed",
+                    cast_ticks_delta: -12,
+                    cast_random_delay_max_delta: -2.232157,
+                ),
+            ],
         ),
         (
             upgrade_id: 77,
