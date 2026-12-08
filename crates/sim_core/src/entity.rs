@@ -2851,7 +2851,7 @@ mod can_attack_tests {
         assert!(burrower
             .stance_weapon_against(None, MoverType::Ground)
             .is_none());
-        assert!(world.execute_ability(unit, u8::try_from(switch)?, None, None));
+        assert!(world.switch_mode(unit, u8::try_from(switch)?, sim_types::ModeDirection::Enter, None));
         assert!(
             world.entities[&unit].channeling_remaining_ticks > 0,
             "switching"

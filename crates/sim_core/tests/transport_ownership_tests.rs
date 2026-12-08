@@ -66,9 +66,13 @@ impl Fixture {
                 cast_ticks: 3,
                 sieged_weapon: Box::new(weapon.clone()),
             }),
-            ability(AbilityEffectSpec::SwitchMode {
-                mode_name: "transport-fixture-mode".into(),
-            }),
+            AbilitySpec {
+                target_kind: AbilityTargetKind::ToggleMode,
+                leave_name: Some("transport fixture leave".into()),
+                ..ability(AbilityEffectSpec::SwitchMode {
+                    mode_name: "transport-fixture-mode".into(),
+                })
+            },
         ];
         arch.modes = vec![UnitModeSpec {
             mode_name: "transport-fixture-mode".into(),

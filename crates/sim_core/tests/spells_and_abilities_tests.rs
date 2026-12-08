@@ -374,7 +374,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         .expect("spawn secondary enemy");
 
     // Trigger Siege Mode transformation
-    let cast = world.switch_mode(tank_id, 0, ModeDirection::Enter, None);
+    let cast = world.execute_ability(tank_id, 0, None, None);
     assert!(cast, "Siege Mode cast must succeed");
 
     // Verify unit is channeling and immobile
@@ -429,7 +429,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
 
     // Unsiege unit
     world.entities.get_mut(&tank_id).unwrap().ability_cooldowns[0] = 0;
-    world.switch_mode(tank_id, 0, ModeDirection::Leave, None);
+    world.execute_ability(tank_id, 0, None, None);
     for tick in 21..=26 {
         world.step(&empty_bundle(tick));
     }

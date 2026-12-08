@@ -196,11 +196,9 @@ fn a_second_queued_enter_is_refused() -> TestResult {
             }
         }
         assert!(dropped_on.is_some(), "the second switch was dropped");
-        assert_eq!(
-            channel_ticks,
-            u32::from(ENTER_TICKS) - 1,
-            "one entering channel"
-        );
+        // The queued switch is cast in the movement phase, after that tick's upkeep, so the
+        // channel is seen on exactly its authored number of ticks.
+        assert_eq!(channel_ticks, u32::from(ENTER_TICKS), "one entering channel");
         let entity = &world.entities[&unit];
         assert_eq!(entity.active_mode.as_deref(), Some(MODE));
         assert!(entity.order_queue.is_empty());
@@ -221,25 +219,29 @@ fn enter_then_leave_runs_both() -> TestResult {
             (switch(ModeDirection::Leave), true),
         ],
     );
-    let entity = &world.entities[&unit];
-    assert_eq!(entity.channeling_remaining_ticks, ENTER_TICKS - 1);
-    let (mut entering, mut in_mode, mut leaving) = (1, 0, 0);
-    for _ in 0..100 {
-        run(&mut world, 1);
+    // Ticks counted from the command's tick: the switch is cast in the command phase, so its
+    // channel's first update is that tick's upkeep, and the stance applies on the tick of its
+    // last update. The queued Leave reaches the front on that same tick.
+    let (mut entered, mut left) = (None, None);
+    for tick in 1..100_u32 {
         let entity = &world.entities[&unit];
-        match (
-            entity.channeling_remaining_ticks > 0,
-            entity.active_mode.is_some(),
-        ) {
-            (true, false) => entering += 1,
-            (true, true) => leaving += 1,
-            (false, true) => in_mode += 1,
-            (false, false) => break,
+        if entered.is_none() && entity.active_mode.is_some() {
+            entered = Some(tick);
+            assert!(
+                entity.channeling_remaining_ticks > 0,
+                "the Leave starts on the tick the mode applies"
+            );
         }
+        if entered.is_some() && entity.active_mode.is_none() {
+            left = Some(tick);
+            break;
+        }
+        run(&mut world, 1);
     }
-    assert_eq!(entering, ENTER_TICKS, "the entering channel");
-    assert_eq!(leaving, LEAVE_TICKS, "the leaving channel follows at once");
-    assert_eq!(in_mode, 0, "no idle tick between the channels");
+    let entered = entered.ok_or("the unit entered")?;
+    let left = left.ok_or("the unit left")?;
+    assert_eq!(entered, u32::from(ENTER_TICKS), "the entering channel");
+    assert_eq!(left - entered, u32::from(LEAVE_TICKS), "the leaving channel");
     assert_eq!(world.entities[&unit].active_mode, None, "back in default");
     Ok(())
 }
@@ -250,13 +252,17 @@ fn enter_then_leave_runs_both() -> TestResult {
 #[test]
 fn a_satisfied_switch_changes_nothing() -> TestResult {
     for (direction, enter_first) in [(ModeDirection::Leave, false), (ModeDirection::Enter, true)] {
-        let (mut world, unit) = scratch_world(5)?;
-        if enter_first {
-            step(&mut world, unit, &[(switch(ModeDirection::Enter), false)]);
-            settle_in(&mut world, unit, Some(MODE))?;
-        }
-        let mut control = world.clone();
+        let prepared = || -> Result<(SimWorld, EntityId), Box<dyn Error>> {
+            let (mut world, unit) = scratch_world(5)?;
+            if enter_first {
+                step(&mut world, unit, &[(switch(ModeDirection::Enter), false)]);
+                settle_in(&mut world, unit, Some(MODE))?;
+            }
+            Ok((world, unit))
+        };
+        let (mut control, _) = prepared()?;
         run(&mut control, 1);
+        let (mut world, unit) = prepared()?;
         step(&mut world, unit, &[(switch(direction), false)]);
         assert_eq!(world.compute_checksum(), control.compute_checksum());
         assert_eq!(
@@ -265,9 +271,7 @@ fn a_satisfied_switch_changes_nothing() -> TestResult {
                 .iter()
                 .map(|outcome| outcome.result.clone())
                 .collect::<Vec<_>>(),
-            [Err(GameCommandError::ModeSwitch(
-                ModeRejection::StanceRefuses
-            ))]
+            [Err(GameCommandError::ModeSwitch(ModeRejection::StanceRefuses))]
         );
     }
     Ok(())
@@ -313,14 +317,14 @@ fn enter_during_leave_waits_and_enters() -> TestResult {
 /// nothing; `execute_ability` and `would_admit_cast` refuse it too.
 #[test]
 fn cast_ability_refuses_mode_toggles() -> TestResult {
+    let (mut control, _) = scratch_world(7)?;
+    run(&mut control, 1);
     let (mut world, unit) = scratch_world(7)?;
     let cast = UnitOrder::CastAbility {
         ability_index: 0,
         target_pos: None,
         target_entity: None,
     };
-    let mut control = world.clone();
-    run(&mut control, 1);
     step(&mut world, unit, &[(cast, false)]);
     assert_eq!(world.compute_checksum(), control.compute_checksum());
     assert_eq!(
