@@ -997,6 +997,7 @@ impl UnitCatalog {
             .collect();
         for definition in definitions {
             let archetype = definition?;
+            validation::transient_abilities(&archetype)?;
             if !ids.insert(usize::from(archetype.unit_type_id.0)) {
                 return Err(SimCoreError::CatalogDuplicateId {
                     kind: "unit or structure",

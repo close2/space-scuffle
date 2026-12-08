@@ -142,6 +142,7 @@ fn ability(caster: Caster) -> AbilitySpec {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: caster.stops,
         casts_while_moving: caster.moving,
+        transient: false,
     }
 }
 

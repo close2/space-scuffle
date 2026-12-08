@@ -49,6 +49,7 @@ fn ability(kind: AbilityTargetKind, effect: &str) -> AbilitySpec {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }
 }
 

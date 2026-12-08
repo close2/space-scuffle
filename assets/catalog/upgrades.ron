@@ -435,7 +435,15 @@
             research_ticks: 2143,
             researched_at: "covert_ops_nexus_dome",
             requires_structures: [],
-            effects: [],
+            // PersonalCloaking: the Ghost's Cloak button requires it (liberty UnitData:5023,
+            // :5039-5040); it unlocks the transient Cloak (plan 2026-11-05-sc2-deviation-fixes
+            // Amendment 31, R2, D-31-2).
+            effects: [
+                UnlockAbility(
+                    target_slug: "specter_android",
+                    ability_slug: "Cloak",
+                ),
+            ],
         ),
         (
             upgrade_id: 23,
@@ -449,7 +457,15 @@
             research_ticks: 1964,
             researched_at: "aerospace_hangar_dome",
             requires_structures: ["tech_module_pod"],
-            effects: [],
+            // BansheeCloak: the Banshee's Cloak button requires it (liberty UnitData:5405,
+            // :5412-5413); it unlocks the transient Cloak (plan 2026-11-05-sc2-deviation-fixes
+            // Amendment 31, R3, D-31-2).
+            effects: [
+                UnlockAbility(
+                    target_slug: "cloak_gunship",
+                    ability_slug: "Cloak",
+                ),
+            ],
         ),
         (
             upgrade_id: 24,
@@ -1031,7 +1047,14 @@
             research_ticks: 3036,
             researched_at: "templar_conclave_dome",
             requires_structures: [],
-            effects: [],
+            // BlinkTech: the Stalker's Blink requires it (UseBlink, liberty AbilData:3050-3063);
+            // it unlocks the ability (plan 2026-11-05-sc2-deviation-fixes Amendment 31, D-31-3).
+            effects: [
+                UnlockAbility(
+                    target_slug: "warp_strider",
+                    ability_slug: "Blink",
+                ),
+            ],
         ),
         (
             upgrade_id: 45,
@@ -1070,7 +1093,14 @@
             research_ticks: 2500,
             researched_at: "void_sanctuary_dome",
             requires_structures: [],
-            effects: [],
+            // DarkTemplarBlinkUpgrade: DarkTemplarBlink requires it (UseDarkTemplarBlink, voidmulti AbilData:1309);
+            // it unlocks the ability (plan 2026-11-05-sc2-deviation-fixes Amendment 31, D-31-3).
+            effects: [
+                UnlockAbility(
+                    target_slug: "shadow_visitor",
+                    ability_slug: "Shadow Stride",
+                ),
+            ],
         ),
         (
             upgrade_id: 47,
@@ -1694,7 +1724,15 @@
             research_ticks: 1607,
             researched_at: "spine_den_dome",
             requires_structures: ["primal_world_tree_dome"],
-            effects: [],
+            // Frenzy (voidmulti UpgradeData:969-977) unlocks the Hydralisk analogue's Lunge
+            // (HydraliskFrenzy, Requirements UseFrenzy; plan 2026-11-05-sc2-deviation-fixes
+            // Amendment 31, R6).
+            effects: [
+                UnlockAbility(
+                    target_slug: "thorn_viper",
+                    ability_slug: "Lunge",
+                ),
+            ],
         ),
         (
             upgrade_id: 76,
@@ -1823,20 +1861,10 @@
                 ),
             ],
         ),
-        (
-            upgrade_id: 81,
-            slug: "microbial_shroud",
-            name: "microbial_shroud",
-            display_name: "Microbial Shroud",
-            faction: "sylvan_swarm",
-            level: 1,
-            mineral_cost: 150,
-            gas_cost: 150,
-            research_ticks: 1964,
-            researched_at: "infestation_nursery_dome",
-            requires_structures: [],
-            effects: [],
-        ),
+        // Upgrade id 81 (Microbial Shroud) is unused: 5.0.14 has no such research. The ability's
+        // requirement is commented out (voidmulti AbilData:844) and the Infestation Pit offers no
+        // button for it (voidmulti UnitData:1821-1822; plan 2026-11-05-sc2-deviation-fixes
+        // Amendment 31, R7). The ability itself is B-69.
         (
             upgrade_id: 82,
             slug: "neural_parasite",

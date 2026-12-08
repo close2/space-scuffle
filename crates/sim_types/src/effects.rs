@@ -436,7 +436,8 @@ pub struct StatusSpec {
     /// Effect key run on the bearer at each pulse.
     #[serde(default)]
     pub periodic_effect: Option<String>,
-    /// Movement speed multiplier, `0..=1`.
+    /// Movement speed multiplier, non-negative: below 1 slows, above 1 speeds up (plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5).
     #[serde(default = "one")]
     pub move_speed_factor: SimScalar,
     /// Range change of ranged (non-melee) weapons, world units.
@@ -466,6 +467,11 @@ pub struct StatusSpec {
     /// The bearer cannot blink.
     #[serde(default)]
     pub suppress_blink: bool,
+    /// The bearer starts no weapon swing; it still moves, acquires and casts, and a swing it
+    /// had started goes on (5.0.14 `StateFlags SuppressAttack`; plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-4).
+    #[serde(default)]
+    pub suppress_attack: bool,
     /// Presentation flags the status raises.
     #[serde(default)]
     pub presentation: Vec<StatusKind>,

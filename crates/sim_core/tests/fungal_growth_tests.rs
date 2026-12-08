@@ -338,6 +338,8 @@ fn scratch_blink(world: &mut SimWorld, slug: &str) -> u8 {
         effect: AbilityEffectSpec::BlinkTeleport {
             max_range: n(8),
             cooldown_ticks: 0,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -347,6 +349,7 @@ fn scratch_blink(world: &mut SimWorld, slug: &str) -> u8 {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     });
     u8::try_from(arch.abilities.len() - 1).expect("few abilities")
 }

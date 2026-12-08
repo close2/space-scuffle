@@ -48,6 +48,14 @@ struct PreparedCast {
     /// The structure and site a `PlaceStructure` effect lays (plan `2026-12-02-creep` D-10);
     /// `None` for every other effect.
     site: Option<(UnitTypeId, Footprint)>,
+    /// Where a `BlinkTeleport` effect lands its caster (D-31-3); `None` for every other effect.
+    destination: Option<SimVec2>,
+    /// Whether the cast is a transient mode switch (`AbilitySpec::transient`, D-31-2): the unit
+    /// is not stopped.
+    transient: bool,
+    /// Whether the effect tree runs on the caster itself (an `InstantSelf` effect ability, plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5), whatever targets the command named.
+    self_target: bool,
 }
 
 /// What an ability effect's own admission prepared for the commit.
@@ -57,6 +65,8 @@ struct PreparedEffect {
     overclock: Option<PreparedOverclock>,
     /// The structure and site of a `PlaceStructure` effect.
     site: Option<(UnitTypeId, Footprint)>,
+    /// Where a `BlinkTeleport` effect lands its caster, world units.
+    destination: Option<SimVec2>,
 }
 
 /// The verdict of an ability effect's own admission checks.
@@ -318,6 +328,12 @@ impl SimWorld {
         else {
             return Ok(false);
         };
+        // An instant effect tree runs on its caster, as target unit (D-31-5).
+        let (target_pos, target_entity) = if cast.self_target {
+            (None, Some(entity_id))
+        } else {
+            (target_pos, target_entity)
+        };
         self.commit_cast(entity_id, cast, target_pos, target_entity)
     }
 
@@ -411,12 +427,21 @@ impl SimWorld {
                 source: MovementMathError::InvalidDistance,
             });
         }
-        if entity.energy < ability.energy_cost {
+        // A transient switch out of its mode is free (D-31-2: the game's `Off` command).
+        let leaves_transient_mode = ability.transient
+            && matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name }
+                if entity.active_mode.as_deref() == Some(mode_name.as_str()));
+        let cost = if leaves_transient_mode {
+            SimScalar::ZERO
+        } else {
+            ability.energy_cost
+        };
+        if entity.energy < cost {
             return Ok(None);
         }
 
         let mut origin = entity.position;
-        if ability.effect.is_targeted_cast() {
+        if ability.is_targeted_cast() {
             // The cast pipeline of plan `2026-11-10-spellcaster-mechanics` D-7: the target
             // suits the ability and is seen, it stands in range of the caster's edge, and the
             // origin finds a place (D-6).
@@ -444,7 +469,7 @@ impl SimWorld {
 
         let prepared_energy = entity
             .energy
-            .checked_sub(ability.energy_cost)
+            .checked_sub(cost)
             .ok_or_else(|| admission(crate::entity::EntityAdmissionError::PaymentOverflow))?;
         // Validate every fallible payment/rate/placement before any commit.
         let EffectAdmission::Admitted(prepared) =
@@ -462,6 +487,9 @@ impl SimWorld {
             origin,
             spends_use: ability.usage.charges.is_some(),
             site: prepared.site,
+            destination: prepared.destination,
+            transient: ability.transient,
+            self_target: ability.is_self_effect(),
         }))
     }
 
@@ -503,33 +531,32 @@ impl SimWorld {
             AbilityEffectSpec::SiegeModeToggle { .. }
             | AbilityEffectSpec::CloakToggle { .. }
             | AbilityEffectSpec::SwitchMode { .. } => {}
-            AbilityEffectSpec::BlinkTeleport { max_range, .. } => {
+            AbilityEffectSpec::BlinkTeleport {
+                max_range,
+                placement_range,
+                ..
+            } => {
                 // A status may forbid Blink (plan `2026-11-10-spellcaster-mechanics` §6.3).
-                let Some(dest) = target_pos.filter(|_| !entity.status_modifiers().suppress_blink)
+                let Some(aim) = target_pos.filter(|_| !entity.status_modifiers().suppress_blink)
                 else {
                     return Ok(EffectAdmission::Refused);
                 };
-                if *max_range < SimScalar::ZERO {
+                if *max_range < SimScalar::ZERO || *placement_range < SimScalar::ZERO {
                     return Err(MovementInvariant::Arithmetic {
                         entity: entity_id,
                         operation: "Blink range",
                         source: MovementMathError::InvalidDistance,
                     });
                 }
-                if !crate::movement::math::within_distance(
+                match self.blink_destination(
+                    entity_id,
                     entity.position,
-                    dest,
-                    i128::from(max_range.raw()),
-                ) {
-                    return Ok(EffectAdmission::Refused);
-                }
-                if let Err(error) =
-                    self.validate_displacement_destination_prevalidated(entity_id, dest)
-                {
-                    if let DisplacementAdmissionError::Invariant(source) = error {
-                        return Err(source);
-                    }
-                    return Ok(EffectAdmission::Refused);
+                    aim,
+                    *max_range,
+                    *placement_range,
+                )? {
+                    Some(destination) => prepared.destination = Some(destination),
+                    None => return Ok(EffectAdmission::Refused),
                 }
             }
             // The target, range and origin were admitted by `admit_cast` (`casts.rs`); the root
@@ -597,6 +624,9 @@ impl SimWorld {
             origin,
             spends_use,
             site,
+            destination,
+            transient,
+            self_target: _,
         } = cast;
         let owner = entity.owner;
         entity.cast_lock_ticks = backswing_ticks;
@@ -639,27 +669,31 @@ impl SimWorld {
                         &Self::upgrades_of(&self.player_upgrades, owner).completed_upgrade_slugs,
                     );
                     let channel_ticks = mode_channel_ticks(timing, &mut self.rng);
-                    let pending = (ability_index, target_pos, target_entity);
-                    start_mode_switch(entity, arch, &effect, channel_ticks, pending);
+                    if transient {
+                        // Validation gives a transient mode no channel, and the unit keeps its
+                        // orders, velocity and target (D-31-2).
+                        entity.apply_mode_transition(arch, &effect);
+                    } else {
+                        let pending = (ability_index, target_pos, target_entity);
+                        start_mode_switch(entity, arch, &effect, channel_ticks, pending);
+                    }
                 }
             }
             AbilityEffectSpec::BlinkTeleport { .. } => {
-                if let Some(dest) = target_pos {
+                if let Some(dest) = destination {
                     entity.teleport_to(dest);
                 }
             }
             AbilityEffectSpec::CloakToggle { is_burrow, .. } => toggle_cloak(entity, is_burrow),
         }
 
-        if let AbilityEffectSpec::Effect(key) = &effect {
-            self.start_cast_walk(
-                entity_id,
-                ability_index,
-                key,
-                origin,
-                (target_pos, target_entity),
-            );
-        }
+        self.start_effect_walks(
+            entity_id,
+            ability_index,
+            &effect,
+            (origin, destination),
+            (target_pos, target_entity),
+        );
         if let Some((structure, site)) = site {
             // The foundation raises itself from the next production phase on (plan
             // `2026-12-02-creep` D-10).
@@ -678,6 +712,101 @@ impl SimWorld {
                 })?;
         }
         Ok(true)
+    }
+
+    /// Starts the effect walks a committed cast of `effect` runs, once its caster is no longer
+    /// borrowed: an `Effect` ability's tree from `origin` at its targets, and a teleport's
+    /// `after_effect` on the caster where it landed (`destination`; plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-3). Any other effect runs none.
+    fn start_effect_walks(
+        &mut self,
+        caster: EntityId,
+        ability_index: u8,
+        effect: &AbilityEffectSpec,
+        (origin, destination): (SimVec2, Option<SimVec2>),
+        targets: (Option<SimVec2>, Option<EntityId>),
+    ) {
+        match effect {
+            AbilityEffectSpec::Effect(key) => {
+                self.start_cast_walk(caster, ability_index, key, origin, targets);
+            }
+            AbilityEffectSpec::BlinkTeleport {
+                after_effect: Some(key),
+                ..
+            } => self.start_cast_walk(
+                caster,
+                ability_index,
+                key,
+                destination.unwrap_or(origin),
+                (None, Some(caster)),
+            ),
+            _ => {}
+        }
+    }
+
+    /// Where a teleport of `entity_id` from `from` aimed at `aim` lands (plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-3, 5.0.14 `CEffectTeleport`): `aim`
+    /// itself when it lies within `max_range` of `from` and the unit's body fits there
+    /// ([`Self::validate_displacement_destination_prevalidated`]); otherwise, when
+    /// `placement_range` is above 0, the first point that fits of the rings of the displacement
+    /// placement search around `aim` drawn back to `placement_range` of `from`, keeping only
+    /// points within `placement_range` of `from`: on open ground the point `placement_range`
+    /// towards `aim`. `Ok(None)` when nothing fits. Distances are world units; read-only.
+    ///
+    /// # Errors
+    /// A malformed live state the placement checks report.
+    fn blink_destination(
+        &self,
+        entity_id: EntityId,
+        from: SimVec2,
+        aim: SimVec2,
+        max_range: SimScalar,
+        placement_range: SimScalar,
+    ) -> Result<Option<SimVec2>, MovementInvariant> {
+        let fits = |point: SimVec2| match self
+            .validate_displacement_destination_prevalidated(entity_id, point)
+        {
+            Ok(()) => Ok(true),
+            Err(DisplacementAdmissionError::Invariant(source)) => Err(source),
+            Err(_) => Ok(false),
+        };
+        let within = |point: SimVec2, range: SimScalar| {
+            crate::movement::math::within_distance(from, point, i128::from(range.raw()))
+        };
+        if within(aim, max_range) && fits(aim)? {
+            return Ok(Some(aim));
+        }
+        if placement_range <= SimScalar::ZERO {
+            return Ok(None);
+        }
+        // The aim drawn back onto the placement disc: on open ground the landing point itself.
+        let offset = aim - from;
+        let length = offset.length();
+        let centre = if length > placement_range {
+            from + offset * (placement_range / length)
+        } else {
+            aim
+        };
+        if within(centre, placement_range) && fits(centre)? {
+            return Ok(Some(centre));
+        }
+        // Rings of the displacement placement search (`first_valid_placement`): eight
+        // directions, counter-clockwise from +x, every half world unit; a point of the disc
+        // lies at most twice its radius from the centre.
+        let step = SimScalar::HALF;
+        let reach = placement_range.saturating_add(placement_range);
+        let mut distance = step;
+        while distance <= reach {
+            for direction in 0..8 {
+                let angle = sim_types::SimAngle::from_degrees(45 * direction);
+                let point = centre + SimVec2::new(angle.cos(), angle.sin()) * distance;
+                if within(point, placement_range) && fits(point)? {
+                    return Ok(Some(point));
+                }
+            }
+            distance = distance.saturating_add(step);
+        }
+        Ok(None)
     }
 
     /// Starts the walk of an `Effect` ability's root for a committed cast: the target unit if

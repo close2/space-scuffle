@@ -48,12 +48,16 @@ fn step(world: &mut SimWorld) {
 
 /// Every shipped unit that declares a mode, with each mode's switch ability index. A structure's
 /// mode (the Creep Tumor analogue's burrow, entered by itself; plan `2026-12-02-creep` D-10) has
-/// no command and no stance orders to switch between; `creep_tumor_tests` covers it.
+/// no command and no stance orders to switch between; `creep_tumor_tests` covers it. A unit whose
+/// modes are switched by a transient ability (a cloak, which keeps the default stance, takes
+/// no channel and is locked until researched; plan `2026-11-05-sc2-deviation-fixes` Amendment 31)
+/// has no stance to change either; `research_unlocks_tests` covers it.
 fn moded_archetypes(world: &SimWorld) -> Vec<(UnitArchetype, Vec<(usize, u8)>)> {
     world
         .catalog
         .archetypes()
         .filter(|arch| !arch.modes.is_empty() && !arch.is_immobile_by_default())
+        .filter(|arch| !arch.abilities.iter().any(|ability| ability.transient))
         .map(|arch| {
             let switches = arch
                 .modes
