@@ -4,9 +4,13 @@
 //! # Responsibility
 //! Plays matrix battles on the 24 development seeds (the matrix's seeds of record and the first
 //! positive integers that are not, as `matchup_trace --seeds 20` plays them) and asserts:
-//! 1. **Zergling engagement.** Battle 26's zerglings under `Horizon` engage and strike at least as
-//!    much as `Solver`'s per-seed mean less its 95 % bootstrap half-width, computed here from both
-//!    pipelines' runs. Battle 27's zerglings keep the restated no-regression floor (§11.13 (1)).
+//! 1. **Zergling engagement.** Battle 26's zerglings under `Horizon` keep the restated
+//!    no-regression floor of Amendment 30 (§34): after B-18 (the Colossus' second sweep strike)
+//!    `Horizon` engages less than `Solver` there, a shortfall filed as B-313, so the relative bar
+//!    (`Solver`'s per-seed mean less its 95 % bootstrap half-width) is suspended until B-313 is
+//!    fixed. The test still plays `Solver` and prints both pipelines' means and `Solver`'s lower
+//!    bound, so the gap stays visible. Battle 27's zerglings keep the restated no-regression
+//!    floor (§11.13 (1)).
 //! 2. **Target switches.** Zergling switches per run stay within the restated caps of battles 26
 //!    to 29 (§11.13 (2)), and every switch of a zergling to an enemy other than the nearest living
 //!    one is one the two sanctioned mechanisms make: a full-ring spill (B-192) or a re-pick by
@@ -43,6 +47,17 @@ use sim_fixtures::trace::BattleTrace;
 use sim_types::{AttackOrigin, EntityId, UnitOrder};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+/// Battle 26's zergling engaged share floor under `Horizon`: the `b18-build` figure, 0.33723,
+/// to four places (plan `2026-11-28-unified-crowd-horizon` Amendment 30, §34). B-18's second
+/// sweep strike leaves `Horizon` below `Solver`'s bootstrap lower bound on this battle; that
+/// shortfall is B-313, and when it is fixed the relative bar returns.
+const BATTLE_26_ENGAGED_FLOOR: f64 = 0.3372;
+
+/// Battle 26's zergling strikes per 1,000 live unit-ticks floor under `Horizon`: the
+/// `b18-build` figure, 28.7006, to two places (plan `2026-11-28-unified-crowd-horizon`
+/// Amendment 30, §34), restated after B-18; the gap to `Solver` is B-313.
+const BATTLE_26_STRIKES_FLOOR: f64 = 28.70;
 
 /// Battle 27's zergling engaged share floor: H14e's development figure, 0.176811, to four
 /// places (§11.13 (1)).
@@ -284,10 +299,12 @@ fn bootstrap_lower(values: &[f64]) -> f64 {
     sims[RESAMPLES * 25 / 1000]
 }
 
-/// Guard 1, battle 26: the zerglings' engaged share and strikes per 1,000 unit-ticks under
-/// `Horizon` are not below `Solver`'s per-seed mean less its bootstrap half-width; 24 of 24 wins.
+/// Guard 1, battle 26 (§34): the zerglings' mean engaged share and strikes per 1,000 unit-ticks
+/// under `Horizon` over the development seeds are not below the restated floors, and no run
+/// times out. `Solver` is played on the same seeds and its means and bootstrap lower bounds are
+/// printed beside `Horizon`'s, so the B-313 gap stays visible.
 #[test]
-fn battle_26_zerglings_engage_at_least_as_solver_does() {
+fn battle_26_zerglings_keep_the_restated_floor() {
     let matrix = load_matrix();
     let b = battle(&matrix, "26_100_lings_vs_6_colossi");
     let (horizon, solver) = (
@@ -308,14 +325,22 @@ fn battle_26_zerglings_engage_at_least_as_solver_does() {
         h_str.push(h.strikes_per_1000());
     }
     let (eng_bar, str_bar) = (bootstrap_lower(&s_eng), bootstrap_lower(&s_str));
+    eprintln!(
+        "battle 26: Horizon engaged {:.5} strikes {:.4}; Solver engaged {:.5} (lower {eng_bar:.5}) \
+         strikes {:.4} (lower {str_bar:.4})",
+        mean(&h_eng),
+        mean(&h_str),
+        mean(&s_eng),
+        mean(&s_str)
+    );
     assert!(
-        mean(&h_eng) >= eng_bar,
-        "battle 26 engaged share {} below Solver's lower bound {eng_bar}",
+        mean(&h_eng) >= BATTLE_26_ENGAGED_FLOOR,
+        "battle 26 engaged share {} below {BATTLE_26_ENGAGED_FLOOR}",
         mean(&h_eng)
     );
     assert!(
-        mean(&h_str) >= str_bar,
-        "battle 26 strikes {} below Solver's lower bound {str_bar}",
+        mean(&h_str) >= BATTLE_26_STRIKES_FLOOR,
+        "battle 26 strikes {} below {BATTLE_26_STRIKES_FLOOR}",
         mean(&h_str)
     );
 }

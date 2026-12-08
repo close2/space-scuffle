@@ -12,7 +12,9 @@
 //!
 //! ## Invariants Maintained
 //! 1. Every direct hit goes through [`SimWorld::apply_weapon_hit`] and all area damage goes
-//!    through [`SimWorld::apply_splash`], so a rule changes in one place.
+//!    through [`SimWorld::apply_splash`], so a rule changes in one place. A hit of several
+//!    strikes searches its area once per strike, each strike striking a unit at most once
+//!    (plan `2026-11-05-sc2-deviation-fixes` Amendment 30, B-18).
 //! 2. Shots are prepared in `EntityId` order, then applied in that same order; projectile
 //!    impacts apply in descending launch-list order. Both orders are deterministic.
 //! 3. No shot changes another entity's position, owner or lifecycle link during this phase.
@@ -135,7 +137,8 @@ struct HitSource<'a> {
     owner: PlayerId,
     attacker: Option<EntityId>,
     origin: SimVec2,
-    /// Strikes of `weapon` the hit applies to its target.
+    /// Strikes of `weapon` the hit applies to its target, and to each unit its area reaches
+    /// (one search per strike).
     strikes: u8,
     /// The attacker's type and weapon, for the hit's renderer events.
     effect: EffectSource,
@@ -1649,13 +1652,18 @@ impl SimWorld {
     }
 
     /// Applies `splash` around its search points (the impact point for a circle, each point of
-    /// a line laid out from the attack) on the plane of the primary target.
+    /// a line laid out from the attack) on the plane of the primary target, once per strike
+    /// `source` carries: the search points are laid out once and searched again for each
+    /// strike, a unit being struck at most once per strike (plan `2026-11-05-sc2-deviation-fixes`
+    /// Amendment 30 D-30-1, B-18: the Colossus' two sweeps strike a unit on the line twice per
+    /// shot). Its renderer events are published once per shot, one per search point (D-30-4).
     ///
     /// The impact point is the target's centre, or, for a splash with
     /// [`SplashSpec::offset_by_unit_radius`], the target's edge facing the attacker. A line
     /// whose searches are spaced in time ([`sim_types::SplashLine::period_ticks`], B-85) lands
     /// its first search now and leaves the rest to the attacker's [`Entity::pending_line`],
-    /// replacing any line still pending; every other area lands whole now. See
+    /// replacing any line still pending; validation keeps such a line to a single-strike weapon
+    /// (D-30-3). Every other area lands whole now. See
     /// [`Self::strike_area`] for who is struck.
     ///
     /// An area with [`SplashSpec::target_radius_below`] does not open at all, searching nothing
@@ -1736,7 +1744,12 @@ impl SimWorld {
                     (&points, direction),
                     (0, count),
                 );
-                self.strike_area(source, splash, area, (&points, direction), None);
+                // One search per strike (Amendment 30 D-30-1, B-18): each strike runs its own
+                // search with its own marker, and a unit an earlier strike killed is no longer
+                // damageable, so the later search leaves it out.
+                for _ in 0..source.strikes {
+                    self.strike_area(source, splash, area, (&points, direction), None);
+                }
             }
         }
         self.combat.splash_points = points;
@@ -1744,7 +1757,7 @@ impl SimWorld {
 
     /// Strikes every unit `splash` reaches from the search centres `points` on `area`'s plane,
     /// for an attack along the unit vector `direction` (`points` and `direction` come as one
-    /// pair).
+    /// pair): one strike of the hit, so [`Self::apply_splash`] calls it once per strike.
     ///
     /// A zone reaches a unit whose edge lies within it: the distance is measured from the search
     /// point to the unit's centre, less the unit's collision radius, and never below zero (owner
@@ -1838,7 +1851,8 @@ impl SimWorld {
     /// ramp spans both its landings and the air every level, plan
     /// `2026-11-24-owner-answers-cliff-and-vision` D-2), the target takes
     /// `splash`'s strike directly, at the fraction of the
-    /// first zone (distance zero), once, and runs its retaliation. It passes the area's own
+    /// first zone (distance zero), once per strike `source` carries (Amendment 30 D-30-1), and
+    /// runs its retaliation after each; a target an earlier strike killed is not struck again. It passes the area's own
     /// filters, as `strike_area` applies them, without their distance and level tests. It runs
     /// whether or not the area opened, and does nothing when the target is gone or on the
     /// attacker's level, where the area alone strikes it.
@@ -1849,29 +1863,32 @@ impl SimWorld {
         area: AreaStrike,
         target_id: EntityId,
     ) {
-        let Some(target) = self.entities.get(&target_id) else {
-            return;
-        };
-        let Ok(target_arch) = self.catalog.get(target.unit_type_id) else {
-            return;
-        };
-        if level_span(&self.map, target.position, target_arch.mover_type).overlaps(level_span(
-            &self.map,
-            source.origin,
-            area.plane,
-        )) || !Self::area_may_strike(source, splash, area, target_id, target)
-        {
-            return;
+        for _ in 0..source.strikes {
+            let Some(target) = self.entities.get(&target_id) else {
+                return;
+            };
+            let Ok(target_arch) = self.catalog.get(target.unit_type_id) else {
+                return;
+            };
+            if level_span(&self.map, target.position, target_arch.mover_type).overlaps(level_span(
+                &self.map,
+                source.origin,
+                area.plane,
+            )) || !Self::area_may_strike(source, splash, area, target_id, target)
+            {
+                return;
+            }
+            let Some(raw) =
+                self.area_raw_damage(source, splash, area, target_arch, SimScalar::ZERO)
+            else {
+                return;
+            };
+            let mut splash_hits = std::mem::take(&mut self.combat.splash_hits);
+            splash_hits.clear();
+            splash_hits.push((target_id, raw));
+            self.land_area_hits(source, area, &splash_hits, None);
+            self.combat.splash_hits = splash_hits;
         }
-        let Some(raw) = self.area_raw_damage(source, splash, area, target_arch, SimScalar::ZERO)
-        else {
-            return;
-        };
-        let mut splash_hits = std::mem::take(&mut self.combat.splash_hits);
-        splash_hits.clear();
-        splash_hits.push((target_id, raw));
-        self.land_area_hits(source, area, &splash_hits, None);
-        self.combat.splash_hits = splash_hits;
     }
 
     /// Whether an area of `source` may strike `other` (id `other_id`) at all, before its reach:
@@ -3493,5 +3510,191 @@ mod tests {
             windup(gone),
             "a carried unit's weapon is frozen"
         );
+    }
+
+    /// Amendment 30 (B-18): a flat world, the first small shipped mobile ground unit, and a
+    /// copy of the first shipped circular splash weapon made instant, centred on its target,
+    /// reaching every level, striking anything within 1.5 at the whole strike, 10 a strike.
+    fn strike_count_bench() -> (crate::SimWorld, crate::UnitArchetype, sim_types::WeaponSpec) {
+        use sim_types::{AttributeBonuses, AttributeFlags, SplashCliff, SplashImpact, SplashShape};
+        let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a flat map");
+        let world = world(map, 0xB018);
+        let arch = world
+            .catalog
+            .archetypes()
+            .find(|arch| {
+                arch.mover_type == MoverType::Ground
+                    && arch.max_speed > SimScalar::ZERO
+                    && arch.collision_radius <= SimScalar::HALF
+            })
+            .cloned()
+            .expect("the shipped catalog has a small mobile ground unit");
+        let mut weapon = world
+            .catalog
+            .archetypes()
+            .flat_map(|arch| [&arch.weapon, &arch.ground_weapon, &arch.air_weapon])
+            .flatten()
+            .find(|weapon| {
+                weapon
+                    .splash
+                    .as_ref()
+                    .is_some_and(|splash| splash.shape == SplashShape::Circle)
+            })
+            .cloned()
+            .expect("the shipped catalog has a circular splash weapon");
+        weapon.target_flags = AttributeFlags::all();
+        weapon.base_damage = SimScalar::from_i32(10);
+        weapon.attribute_bonuses = AttributeBonuses::NONE;
+        weapon.projectile_speed = None;
+        weapon.suicide_on_attack = false;
+        weapon.structure_strike = None;
+        let splash = weapon.splash.as_mut().expect("chosen for its splash");
+        splash.zones = vec![sim_types::SplashZone {
+            radius: SimScalar::from_num(1.5),
+            fraction: SimScalar::ONE,
+        }];
+        splash.impact = SplashImpact::Target;
+        splash.offset_by_unit_radius = false;
+        splash.friendly_fire = false;
+        splash.target_radius_below = None;
+        splash.cliff = SplashCliff::Any;
+        splash.strike_target_on_other_level = false;
+        (world, arch, weapon)
+    }
+
+    /// Dispatches one shot of `weapon` from `attacker` (player 0, a unit of `arch` at
+    /// `origin`) at `target`, carrying `strikes` strikes.
+    fn dispatch_strikes(
+        world: &mut crate::SimWorld,
+        arch: &crate::UnitArchetype,
+        weapon: &sim_types::WeaponSpec,
+        (attacker, origin, target): (sim_types::EntityId, SimVec2, sim_types::EntityId),
+        strikes: u8,
+    ) {
+        let source = super::weapon_source(arch, &world.entities[&attacker], weapon);
+        world.dispatch_shot(super::PreparedShot {
+            attacker,
+            target,
+            weapon: weapon.clone(),
+            source_slug: arch.slug.clone(),
+            origin,
+            owner: PlayerId(0),
+            strikes,
+            source,
+        });
+    }
+
+    /// Amendment 30 P-5: a bystander whose life is below one strike dies to the first strike
+    /// of a two-strike hit, and the second strike's search leaves it out (so it is not struck,
+    /// revealed to or retaliated for again), while a sturdy bystander is in both searches.
+    #[test]
+    fn a_unit_killed_by_the_first_strike_is_left_out_of_the_second_search() {
+        let (mut world, arch, weapon) = strike_count_bench();
+        let origin = SimVec2::from_i32(10, 10);
+        let attacker = world
+            .spawn_unit(arch.unit_type_id, PlayerId(0), origin)
+            .expect("open ground");
+        let target_at = SimVec2::from_i32(12, 10);
+        let target = world
+            .spawn_unit(arch.unit_type_id, PlayerId(1), target_at)
+            .expect("open ground");
+        let beside = |dy: f64| target_at + SimVec2::new(SimScalar::ZERO, SimScalar::from_num(dy));
+        let weak = world
+            .spawn_unit(arch.unit_type_id, PlayerId(1), beside(1.2))
+            .expect("open ground");
+        let sturdy = world
+            .spawn_unit(arch.unit_type_id, PlayerId(1), beside(-1.2))
+            .expect("open ground");
+        let full = world.entities[&sturdy].hp + world.entities[&sturdy].shields;
+        {
+            let weak = world.entities.get_mut(&weak).expect("spawned");
+            weak.hp = SimScalar::from_num(0.5);
+            weak.shields = SimScalar::ZERO;
+        }
+        dispatch_strikes(&mut world, &arch, &weapon, (attacker, origin, target), 2);
+        assert!(
+            !world.entities[&weak].is_alive(),
+            "the first strike kills the weak bystander"
+        );
+        let second: Vec<_> = world.combat.splash_hits.iter().map(|&(id, _)| id).collect();
+        assert!(
+            second.contains(&sturdy),
+            "the second search ran: {second:?}"
+        );
+        assert!(
+            !second.contains(&weak),
+            "the second search leaves the dead bystander out: {second:?}"
+        );
+        let lost = full - (world.entities[&sturdy].hp + world.entities[&sturdy].shields);
+        assert!(lost > SimScalar::ZERO);
+    }
+
+    /// Amendment 30 P-6: two strikes of one hit equal two one-strike hits landed in sequence
+    /// on an identical world: every bystander's life, shields and barrier state match,
+    /// including a shielded bystander whose shields break on the first strike and a bystander
+    /// whose barrier the first strike raises.
+    #[test]
+    fn two_strikes_of_one_hit_equal_two_one_strike_hits() {
+        let land = |shots: &[u8]| {
+            let (mut world, arch, weapon) = strike_count_bench();
+            let barrier = world
+                .catalog
+                .archetypes()
+                .find(|arch| {
+                    arch.mover_type == MoverType::Ground
+                        && arch.capabilities.barrier.is_some()
+                        && arch.collision_radius <= SimScalar::ONE
+                })
+                .map(|arch| arch.unit_type_id)
+                .expect("the shipped catalog has a ground unit with a barrier");
+            let origin = SimVec2::from_i32(10, 10);
+            let attacker = world
+                .spawn_unit(arch.unit_type_id, PlayerId(0), origin)
+                .expect("open ground");
+            let target_at = SimVec2::from_i32(12, 10);
+            let target = world
+                .spawn_unit(arch.unit_type_id, PlayerId(1), target_at)
+                .expect("open ground");
+            let at = |dx: f64, dy: f64| {
+                target_at + SimVec2::new(SimScalar::from_num(dx), SimScalar::from_num(dy))
+            };
+            let plain = world
+                .spawn_unit(arch.unit_type_id, PlayerId(1), at(0.0, 1.2))
+                .expect("open ground");
+            let shielded = world
+                .spawn_unit(arch.unit_type_id, PlayerId(1), at(0.0, -1.2))
+                .expect("open ground");
+            world.entities.get_mut(&shielded).expect("spawned").shields = SimScalar::from_i32(3);
+            let guarded = world
+                .spawn_unit(barrier, PlayerId(1), at(1.6, 0.0))
+                .expect("open ground");
+            for &strikes in shots {
+                dispatch_strikes(
+                    &mut world,
+                    &arch,
+                    &weapon,
+                    (attacker, origin, target),
+                    strikes,
+                );
+            }
+            [plain, shielded, guarded].map(|id| {
+                let entity = &world.entities[&id];
+                (entity.hp, entity.shields, entity.barrier)
+            })
+        };
+        let together = land(&[2]);
+        let in_sequence = land(&[1, 1]);
+        assert_eq!(
+            in_sequence[1].1,
+            SimScalar::ZERO,
+            "the control: the first strike breaks the shields"
+        );
+        assert_ne!(
+            in_sequence[2].2,
+            crate::entity::BarrierState::default(),
+            "the control: the strikes raise the barrier"
+        );
+        assert_eq!(together, in_sequence);
     }
 }
