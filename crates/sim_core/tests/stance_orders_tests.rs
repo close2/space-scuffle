@@ -132,8 +132,14 @@ fn a_unit_answers_for_the_stance_it_settles_in_through_both_channels() {
             let authored = arch.modes[mode].orders;
             assert_eq!(settled_orders(&world, unit), default, "{label}: default");
 
+            // A zoned mode is entered on a point: the unit's own (plan
+            // `2026-12-08-liberator-defender-viking-landing` D-3).
+            let point = arch.modes[mode]
+                .zone
+                .as_ref()
+                .map(|_| SimVec2::new(SimScalar::from_num(20), SimScalar::from_num(20)));
             assert!(
-                world.switch_mode(unit, ability, sim_types::ModeDirection::Enter, None),
+                world.switch_mode(unit, ability, sim_types::ModeDirection::Enter, point),
                 "{label}"
             );
             assert!(world.entities[&unit].channeling_remaining_ticks > 0);
@@ -227,6 +233,9 @@ fn unit_in(
     } else {
         world.spawn_unit(arch.unit_type_id, ME, at(20, 20))?
     };
+    // A zoned mode is entered on a point: the unit's own (plan
+    // `2026-12-08-liberator-defender-viking-landing` D-3).
+    let point = |mode: usize| arch.modes[mode].zone.as_ref().map(|_| at(20, 20));
     let switch_of = |mode: usize| {
         switches
             .iter()
@@ -241,7 +250,7 @@ fn unit_in(
                 unit,
                 switch_of(mode)?,
                 sim_types::ModeDirection::Enter,
-                None
+                point(mode)
             ));
         }
         Stance::Settled(mode) | Stance::Leaving(mode) => {
@@ -249,7 +258,7 @@ fn unit_in(
                 unit,
                 switch_of(mode)?,
                 sim_types::ModeDirection::Enter,
-                None
+                point(mode)
             ));
             finish_channel(&mut world, unit);
             if matches!(stance, Stance::Leaving(_)) {

@@ -757,3 +757,34 @@ remaining **verify** items are research in WP0 and the WPs.
 
 - `~/scratch/combat_wp3_data/<layer>/`: the 5.0.14 layers read for §2.
 - `~/scratch/libviking/` (WP0 onward): base records, the probe's build and its comparisons, the bench rows.
+
+---
+
+## As built (in progress; branch `liberator-build`)
+
+Built from `main` `efcb0728`. Evidence: [`docs/evidence/2026-12-08-liberator-defender-viking-landing.md`](../evidence/2026-12-08-liberator-defender-viking-landing.md).
+
+- **Numbers.** Checksum schema **81** and `UnitOrder` tag **30**, provisional: the next free on `main` at build time;
+  the transport build in flight may take them first, in which case this branch renumbers at its merge. Register rows
+  **B-330 to B-333** stand for the plan's B-311 to B-314 (B-311 to B-327 were taken on `main`, and B-328 and B-329 by
+  Horizon Amendment 32 in flight).
+- **WP0, WP1, WP2** as written, with these decisions recorded (Q0002):
+  - The refusal of `CastAbility` (D-1) applies to a `SwitchMode` effect; the legacy `SiegeModeToggle` and
+    `CloakToggle` effects, which no shipped row uses, stay casts (F-7). `execute_ability` refuses a mode switch too,
+    and `SimWorld::switch_mode` is its directional counterpart; `would_admit_switch` and `switch_order_admission`
+    are the read-only admissions the client shares.
+  - A queued switch is judged when it reaches the front, after any running channel; a switch joining a non-empty
+    queue is judged then, not when given. A non-queued switch given during a channel replaces the orders and runs
+    when the channel ends (P-4).
+  - Refusals are typed `ModeRejection` (`UseSwitchMode`, `NotAModeSwitch`, `StanceRefuses`, `PointRequired`,
+    `PointNotTaken`) wrapped by `GameCommandError::ModeSwitch`, reported as the command's outcome when no
+    recipient takes it. Catalog refusals use the existing typed `SimCoreError::CatalogInvalidValue` with the field.
+  - The zone's launch check ends a swing bound to a target outside the circle before the weapon cycles of each tick
+    (a launched missile lands); the reveal is the unit's second vision source, keyed by `(id, slot)` (S-7 did not
+    fire).
+  - Stance weapons: `StanceWeapons` (replacement ground weapon, air override) and
+    `UnitArchetype::weapon_in_stance`; `weapon_against` is unchanged for units without an air override.
+- **WP3 and WP4 not yet built**: Horizon Amendment 32's trial (WP86, `hz-wp86`) began building `movement/` during
+  this build, and WP3 must not run beside a movement trial (§11). WP4 needs WP3.
+- **WP5**: the Defender Mode parts (C-2, C-3, C-4, C-6) are built: `CommandMode::ZoneAtPoint`, the card's targeted
+  entry, the point carried by `submit_mode_switch`, `battle_hud/zone_rings.rs`. C-1 and C-5 wait for WP4.
