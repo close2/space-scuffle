@@ -6881,7 +6881,7 @@ fn transports_follow_starcraft() {
         let passengers: Vec<&str> = spec
             .passenger_types
             .iter()
-            .map(|&kind| catalogs.units.get(kind).map(analogue).unwrap_or_default())
+            .map(|&kind| catalogs.units.get(kind).map_or_default(analogue))
             .collect();
         assert_eq!(passengers, row.passengers, "{}: passengers", archetype.slug);
         for (value, expected, field) in [
@@ -6923,8 +6923,7 @@ fn neosteel_armor_adds_command_center_slots() {
                 let target = catalogs
                     .units
                     .get_by_slug(target_slug)
-                    .map(analogue)
-                    .unwrap_or_default();
+                    .map_or_default(analogue);
                 targets.push((
                     upgrade.display_name.clone(),
                     target.to_owned(),

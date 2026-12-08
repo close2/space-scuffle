@@ -593,7 +593,12 @@ fn a_town_hall_loads_and_unloads_its_workers_by_card() {
     harness.select(hall);
     click_label(&mut harness, CardLabel::Unload);
     let orders = pending(&harness);
-    assert_eq!(orders.len(), 1, "a direct order, no mode: {}", harness.status());
+    assert_eq!(
+        orders.len(),
+        1,
+        "a direct order, no mode: {}",
+        harness.status()
+    );
     assert_eq!(orders[0].order, UnitOrder::UnloadAll);
     assert_eq!(
         *harness.app.world().resource::<CommandMode>(),
