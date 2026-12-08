@@ -681,8 +681,12 @@
 // switches (a `u8`) replace its automatic-morph switch (a `bool`) and the schema number is hashed. Behaviour: none.
 // The trace-identity probe (the switches encoded as the legacy `bool`, false since no back morph finishes here, at
 // schema 78) reproduces the previous list at every checkpoint, on native debug and release.
+// Re-recorded for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80): each entity's unload
+// countdown (a `u16`) and the `UnitOrder` tag 29 (`UnloadAt`) are hashed and the schema number is hashed. Behaviour:
+// none. The trace-identity probe (the countdown and the tag unencoded, at schema 79) reproduces the previous list at
+// every checkpoint, on native release.
 (
-    checksum_schema: 79,
+    checksum_schema: 80,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -708,25 +712,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x3bbc212ef602fef6,
-        0xb4818cb3768e2ead,
-        0x29a7dc3b507d6ee6,
-        0xca9b3801b2dc0947,
-        0xe02d082d9d02f6c2,
-        0xcd67cc0a1ced2b0e,
-        0x5e8efb57142dcd6d,
-        0x394a44eea4cff329,
-        0x4ea23415adf9763a,
-        0x823558de42f54a68,
-        0xf1540e7b256bdd3f,
-        0x3ab182c3b82162f3,
-        0x93b36bd8558516e1,
-        0xb61ffee22f6ac3e3,
-        0x8ccc74753bd6d506,
-        0x884ee3d8f9c2fab0,
-        0xb8404e1b2a500b43,
-        0x10cef268af02e805,
-        0x0bd3dab76463fe26,
-        0x374fe912259fa34e,
+        0x126ba98a2ab321f7,
+        0xee2a76a6a21f8d99,
+        0x47b8db40cdfca4a3,
+        0xb9cb74f0bae48ac7,
+        0x225b63d79ab831ff,
+        0x463d87b5ebfe487b,
+        0x63e1875558df36c1,
+        0x4f9962268a805e9d,
+        0x797cc357529f982c,
+        0x356208503c07747e,
+        0x6c4de3a5d3ec10d4,
+        0x19876606eb6a2abc,
+        0x1532d4529e3acd95,
+        0x762971d9a2ed7d15,
+        0x756736004b0fa233,
+        0x08b11b604b4fbf59,
+        0x4f8fa281d779e7c8,
+        0x1da08798e66ac860,
+        0xa056039cbb20abf3,
+        0x61a8f9caee264f27,
     ],
 )

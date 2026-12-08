@@ -87,7 +87,7 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let map = GameMap::new(SIDE, SIDE, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = sim_fixtures::world(map, 41);
     let mobile = |a: &sim_core::UnitArchetype| {
-        !a.is_immobile_by_default() && a.capabilities.transport_capacity == 0
+        !a.is_immobile_by_default() && a.capabilities.transport.is_none()
     };
     let soldier = find(&world, |a| {
         mobile(a)
@@ -100,7 +100,7 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     })
     .ok_or("no mobile unarmed unit")?;
     let carrier = find(&world, |a| {
-        !a.is_immobile_by_default() && a.capabilities.transport_capacity > 0
+        !a.is_immobile_by_default() && a.capabilities.transport.is_some()
     })
     .ok_or("no carrier")?;
     let sprinter = find(&world, |a| {

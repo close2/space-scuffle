@@ -39,6 +39,7 @@ pub mod resource_kind_set;
 mod sin_table;
 pub mod snapshot;
 pub mod supply;
+pub mod transport;
 pub mod upgrades;
 pub mod warp;
 pub mod weapon;
@@ -96,6 +97,7 @@ pub use snapshot::{
     RenderSnapshot, ResourceNodeView,
 };
 pub use supply::{AuthoredSupply, Supply, SupplyRefusal};
+pub use transport::TransportSpec;
 pub use upgrades::{
     PlayerUpgradeState, UnitStatDeltas, UpgradeApplicationError, UpgradeEffect, UpgradeStat,
 };

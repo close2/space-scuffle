@@ -1195,7 +1195,7 @@ fn the_catalog_derives_labels_and_capabilities_from_data() {
         assert_eq!(entry.mobile, !archetype.is_immobile_by_default());
         assert_eq!(entry.overclock, archetype.overclock.is_some());
         assert_eq!(entry.harvester, archetype.capabilities.harvester.is_some());
-        assert_eq!(entry.carrier, archetype.capabilities.transport_capacity > 0);
+        assert_eq!(entry.carrier, archetype.capabilities.transport.is_some());
         assert_eq!(
             entry.structure,
             matches!(archetype.shape, ShapeKind::BuildingDome { .. })

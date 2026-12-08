@@ -1,17 +1,26 @@
 //! Player load and unload orders over the sole-carrier transaction.
 //!
 //! The lifecycle in the parent module knows nothing of range or capacity. These orders add
-//! both, driven by the `transport_capacity` capability.
+//! both, driven by the carrier's [`TransportSpec`] (5.0.14 `CAbilTransport`; plan
+//! `2026-12-07-transport-unload-cadence` D-1, D-2).
 //!
 //! # Rules
-//! - `Load` goes to the passengers, who walk to the carrier and board within
-//!   [`BOARDING_REACH`] of its edge. A carrier holding still is not required, only reached.
+//! - `Load` goes to the passengers, who walk to the carrier and board within the carrier's
+//!   `load_range` of its edge (`Range`). A carrier holding still is not required, only reached.
 //! - Only ground units board. A passenger fills one slot per supply it costs, at least one.
-//!   Capacity is checked at admission and again at the door.
-//! - `UnloadAll` goes to the carrier, which stops and sets everyone down on free ground
-//!   around itself, passengers in ID order. To drop elsewhere, queue it after a `Move`.
-//! - A carrier that finds no ground for a passenger keeps trying for
-//!   [`UNLOAD_PATIENCE_TICKS`], then gives up with the rest aboard.
+//!   Free slots (`cargo_space`), the passenger count (`max_cargo_count`) and the passenger's
+//!   size (`max_cargo_size`) are checked at admission and again at the door.
+//! - `UnloadAll` goes to the carrier, which sets its passengers down where it is, one per
+//!   `unload_period_ticks` (`UnloadPeriod`), in ID order, each on the legal point nearest the
+//!   carrier within `max_unload_range`, while it glides to rest; the order's end does not stop
+//!   it (plan `2026-12-07-transport-unload-cadence` D-3 to D-6, B-65).
+//! - `UnloadAt` (Unload All At) sends the carrier to a point and sets passengers down, one per
+//!   period, from the first tick the point is within its `max_unload_range` of its edge, so the
+//!   first drops fall while it still moves; it holds at the point until empty.
+//! - The period is the carrier's own countdown (`Entity::unload_cooldown`), which outlives the
+//!   order: re-issuing an unload does not reset it.
+//! - A passenger with no ground is skipped for the next. A carrier in reach that finds ground
+//!   for nobody keeps trying for [`UNLOAD_PATIENCE_TICKS`], then gives up with the rest aboard.
 //! - `LoadUnit` is the carrier's side of `Load` (`StarCraft` II 5.0.14 `CAbilTransport`
 //!   `AllowSmartCmd 1`; plan `2026-12-03-movement-work-on-solver` WP-T1, B-247): it goes to
 //!   the selection's completed, mobile carriers with room for the passenger, and each pursues
@@ -22,26 +31,88 @@
 
 use super::{TransportAdmissionError, TransportInvariant};
 use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
+use crate::movement::math::{squared_distance, within_distance};
 use crate::movement::{checked_distance, MovementLayer};
 use crate::scenario::ring_perimeter;
 use crate::{Entity, SimWorld};
-use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, Supply, UnitOrder};
+use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, Supply, TransportSpec, UnitOrder};
 
-/// How far from a carrier's edge a passenger can board, in world units.
-const BOARDING_REACH: SimScalar = SimScalar::from_raw(1 << 32);
+/// How far, in world units, a pursued unit may move from a pursuer's task goal before the goal
+/// is re-aimed at it: a mover's goal-staleness tolerance (B-67 (ii)), not a load range (plan
+/// `2026-12-07-transport-unload-cadence` D-2).
+const PURSUIT_REAIM_GAP: SimScalar = SimScalar::ONE;
 
-/// Ticks a carrier keeps looking for ground to set passengers on.
+/// Ticks in reach a carrier keeps looking for ground to set a passenger on before it gives up
+/// with the rest aboard (unsourced, kept from before plan `2026-12-07-transport-unload-cadence`;
+/// its D-6 and D-r3 count it only in reach).
 const UNLOAD_PATIENCE_TICKS: u16 = 50;
 
-/// Cell rings around the carrier searched for a place to set a passenger down.
-const UNLOAD_SEARCH_RINGS: i32 = 4;
-
 impl SimWorld {
-    /// Passenger slots of `carrier`, or `None` if it is no carrier.
-    fn carrier_capacity(&self, carrier: EntityId) -> Option<u32> {
+    /// The transport ability of `carrier`, or `None` if it is no carrier.
+    pub(crate) fn transport_spec(&self, carrier: EntityId) -> Option<TransportSpec> {
         let entity = self.entities.get(&carrier)?;
-        let arch = self.catalog.get(entity.unit_type_id).ok()?;
-        (arch.capabilities.transport_capacity > 0).then_some(arch.capabilities.transport_capacity)
+        self.catalog
+            .get(entity.unit_type_id)
+            .ok()?
+            .capabilities
+            .transport
+    }
+
+    /// Passengers registered aboard `carrier`, dead ones awaiting reap included.
+    fn carrier_passenger_count(&self, carrier: EntityId) -> u32 {
+        let count = self
+            .entities
+            .values()
+            .filter(|entity| entity.transport_carrier() == Some(carrier))
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// Why `carrier` cannot take `count` more passengers filling `slots` slots, if it cannot:
+    /// [`GameCommandError::CarrierFull`] with the free and needed slots, or, when the slots fit
+    /// but the passenger count (`max_cargo_count`) does not, with the free and needed places.
+    fn room_refusal(
+        &self,
+        carrier: EntityId,
+        spec: &TransportSpec,
+        count: u32,
+        slots: u32,
+    ) -> Option<GameCommandError> {
+        let free = spec
+            .cargo_space
+            .saturating_sub(self.carrier_slots_used(carrier));
+        if slots > free {
+            return Some(GameCommandError::CarrierFull {
+                carrier,
+                free,
+                needed: slots,
+            });
+        }
+        let places = spec
+            .max_cargo_count
+            .saturating_sub(self.carrier_passenger_count(carrier));
+        (count > places).then_some(GameCommandError::CarrierFull {
+            carrier,
+            free: places,
+            needed: count,
+        })
+    }
+
+    /// [`GameCommandError::PassengerTooLarge`] if `passenger` fills more slots than `carrier`'s
+    /// largest passenger (`max_cargo_size`).
+    fn size_refusal(
+        &self,
+        carrier: EntityId,
+        spec: &TransportSpec,
+        passenger: EntityId,
+    ) -> Option<GameCommandError> {
+        let size = self.passenger_slots(passenger);
+        (size > spec.max_cargo_size).then_some(GameCommandError::PassengerTooLarge {
+            carrier,
+            passenger,
+            size,
+            max: spec.max_cargo_size,
+        })
     }
 
     /// Slots `passenger` fills: its supply cost rounded up to whole units, and at least one
@@ -97,8 +168,8 @@ impl SimWorld {
         if !target.is_completed {
             return Err(TransportAdmissionError::IncompleteEntity(carrier).into());
         }
-        let capacity = self
-            .carrier_capacity(carrier)
+        let spec = self
+            .transport_spec(carrier)
             .ok_or(GameCommandError::NotACarrier(carrier))?;
         let mut passengers: Vec<EntityId> = recipients
             .iter()
@@ -107,17 +178,23 @@ impl SimWorld {
             .collect();
         passengers.sort_unstable();
         passengers.dedup();
+        // A passenger too large for the carrier is left out like one that cannot board; the
+        // command is refused for its size only when nobody else is left.
+        let mut too_large = None;
+        passengers.retain(|&id| match self.size_refusal(carrier, &spec, id) {
+            Some(refusal) => {
+                too_large.get_or_insert(refusal);
+                false
+            }
+            None => true,
+        });
         if passengers.is_empty() {
-            return Err(GameCommandError::NotACarrier(carrier));
+            return Err(too_large.unwrap_or(GameCommandError::NotACarrier(carrier)));
         }
         let needed: u32 = passengers.iter().map(|&id| self.passenger_slots(id)).sum();
-        let free = capacity.saturating_sub(self.carrier_slots_used(carrier));
-        if needed > free {
-            return Err(GameCommandError::CarrierFull {
-                carrier,
-                free,
-                needed,
-            });
+        let heads = u32::try_from(passengers.len()).unwrap_or(u32::MAX);
+        if let Some(refusal) = self.room_refusal(carrier, &spec, heads, needed) {
+            return Err(refusal);
         }
         let count = passengers.len();
         for id in passengers {
@@ -153,7 +230,7 @@ impl SimWorld {
         let mut carriers: Vec<EntityId> = recipients
             .iter()
             .copied()
-            .filter(|&id| self.carrier_capacity(id).is_some())
+            .filter(|&id| self.transport_spec(id).is_some())
             .collect();
         carriers.sort_unstable();
         carriers.dedup();
@@ -221,7 +298,8 @@ impl SimWorld {
     }
 
     /// Why the selected `carrier` cannot set off for `passenger` now, if it cannot: it is
-    /// unfinished, cannot move, or lacks room for the passenger's slots.
+    /// unfinished, cannot move, the passenger is too large for it, or it lacks room for the
+    /// passenger's slots or one more passenger.
     fn pickup_refusal(&self, carrier: EntityId, passenger: EntityId) -> Option<GameCommandError> {
         let entity = self.entities.get(&carrier)?;
         if !entity.is_completed {
@@ -235,35 +313,53 @@ impl SimWorld {
         if !mobile {
             return Some(GameCommandError::NotACarrier(carrier));
         }
-        let capacity = self.carrier_capacity(carrier)?;
-        let free = capacity.saturating_sub(self.carrier_slots_used(carrier));
-        let needed = self.passenger_slots(passenger);
-        (needed > free).then_some(GameCommandError::CarrierFull {
-            carrier,
-            free,
-            needed,
-        })
+        let spec = self.transport_spec(carrier)?;
+        self.size_refusal(carrier, &spec, passenger)
+            .or_else(|| self.room_refusal(carrier, &spec, 1, self.passenger_slots(passenger)))
     }
 
-    /// Admits `UnloadAll` for every selected carrier holding passengers.
+    /// Admits `UnloadAll` (`at` is `None`) or `UnloadAt { target }` for every selected carrier
+    /// holding passengers (plan `2026-12-07-transport-unload-cadence` D-4). An air carrier's
+    /// target is moved into its domain ([`Self::clamp_into_map`]); a ground carrier walks to the
+    /// target's free cell when it steps the order ([`Self::pursuit_goal`]).
     pub(crate) fn admit_unload(
         &mut self,
         player: PlayerId,
         recipients: &[EntityId],
+        at: Option<SimVec2>,
         queue: bool,
     ) -> Result<GameCommandReceipt, GameCommandError> {
         self.validate_selection(player, recipients)?;
         let mut count = 0;
         for &id in recipients {
-            if self.has_transport_passengers_prevalidated(id) {
-                self.commit_task_order(id, UnitOrder::UnloadAll, queue)?;
-                count += 1;
+            if !self.has_transport_passengers_prevalidated(id) {
+                continue;
             }
+            let order = match at {
+                None => UnitOrder::UnloadAll,
+                Some(target) => UnitOrder::UnloadAt {
+                    target: self.unload_target_for(id, target),
+                },
+            };
+            self.commit_task_order(id, order, queue)?;
+            count += 1;
         }
         if count == 0 {
             return Err(GameCommandError::NothingToUnload);
         }
         Ok(GameCommandReceipt::Accepted { recipients: count })
+    }
+
+    /// `target` as carrier `id` unloads at it: moved into the domain of an air carrier, as is
+    /// for a ground one.
+    fn unload_target_for(&self, id: EntityId, target: SimVec2) -> SimVec2 {
+        self.entities
+            .get(&id)
+            .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
+            .filter(|arch| MovementLayer::from_mover(arch.mover_type) == MovementLayer::Air)
+            .map_or(target, |arch| {
+                self.clamp_into_map(target, arch.terrain_radius)
+            })
     }
 
     /// One tick of a `Load` order at the front of `id`'s queue.
@@ -275,18 +371,17 @@ impl SimWorld {
             .entities
             .get(&carrier)
             .filter(|target| target.is_alive() && target.owner == actor.owner);
-        let (Some(target), Some(capacity)) = (target, self.carrier_capacity(carrier)) else {
+        let (Some(target), Some(spec)) = (target, self.transport_spec(carrier)) else {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         };
-        if !self.within_boarding_reach(actor, target) {
+        if !self.within_boarding_reach(actor, target, spec.load_range) {
             let to = target.position;
             self.pursue_unit(id, to);
             return;
         }
         self.halt_task(id);
-        let needed = self.passenger_slots(id);
-        if self.carrier_slots_used(carrier) + needed > capacity {
+        if self.door_refusal(carrier, &spec, id) {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
@@ -307,7 +402,7 @@ impl SimWorld {
         let Some(actor) = self.entities.get(&id) else {
             return;
         };
-        let Some(capacity) = self.carrier_capacity(id) else {
+        let Some(spec) = self.transport_spec(id) else {
             self.end_task(id, Some(TaskEventKind::NotCapable));
             return;
         };
@@ -318,14 +413,14 @@ impl SimWorld {
             self.end_task(id, None);
             return;
         };
-        if self.carrier_slots_used(id) + self.passenger_slots(passenger) > capacity {
+        if self.door_refusal(id, &spec, passenger) {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
         if target.is_housed() {
             return;
         }
-        if !self.within_boarding_reach(actor, target) {
+        if !self.within_boarding_reach(actor, target, spec.load_range) {
             let to = target.position;
             self.pursue_unit(id, to);
             return;
@@ -336,8 +431,18 @@ impl SimWorld {
         }
     }
 
-    /// Whether `a` and `b` are within [`BOARDING_REACH`] of each other's edge.
-    fn within_boarding_reach(&self, a: &Entity, b: &Entity) -> bool {
+    /// Whether `passenger` no longer fits `carrier` at the door: too large, or no room for its
+    /// slots or for one more passenger.
+    fn door_refusal(&self, carrier: EntityId, spec: &TransportSpec, passenger: EntityId) -> bool {
+        self.size_refusal(carrier, spec, passenger).is_some()
+            || self
+                .room_refusal(carrier, spec, 1, self.passenger_slots(passenger))
+                .is_some()
+    }
+
+    /// Whether the edges of `a` and `b` are at most `load_range` (world units, the carrier's
+    /// `TransportSpec::load_range`) apart.
+    fn within_boarding_reach(&self, a: &Entity, b: &Entity, load_range: SimScalar) -> bool {
         let radii = self
             .catalog
             .get(a.unit_type_id)
@@ -346,7 +451,7 @@ impl SimWorld {
             .map_or(SimScalar::ZERO, |(a, b)| {
                 a.collision_radius + b.collision_radius
             });
-        checked_distance(a.position, b.position).is_some_and(|gap| gap <= radii + BOARDING_REACH)
+        checked_distance(a.position, b.position).is_some_and(|gap| gap <= radii + load_range)
     }
 
     /// Loads `passenger` into `carrier` once they meet, for the task of `actor` (one of the
@@ -374,13 +479,13 @@ impl SimWorld {
 
     /// Keeps a pursuing unit's task goal on a unit that may have moved, now at `target_at`: a
     /// walking passenger's on its carrier, a carrier's on the passenger it picks up. The goal
-    /// is re-aimed only once the target is more than [`BOARDING_REACH`] from it.
+    /// is re-aimed only once the target is more than [`PURSUIT_REAIM_GAP`] from it.
     fn pursue_unit(&mut self, id: EntityId, target_at: SimVec2) {
         let Some(actor) = self.entities.get(&id) else {
             return;
         };
         let stale = actor.task.goal.is_none_or(|goal| {
-            checked_distance(goal, target_at).is_none_or(|gap| gap > BOARDING_REACH)
+            checked_distance(goal, target_at).is_none_or(|gap| gap > PURSUIT_REAIM_GAP)
         });
         if !stale {
             return;
@@ -434,8 +539,32 @@ impl SimWorld {
         )
     }
 
-    /// One tick of an `UnloadAll` order at the front of `id`'s queue.
+    /// One tick of an `UnloadAll` order at the front of `id`'s queue: unload here (plan
+    /// `2026-12-07-transport-unload-cadence` D-4). The carrier has no task goal, so the movement
+    /// phase glides it to rest by its deceleration while it sets passengers down.
     pub(crate) fn step_unload(&mut self, id: EntityId) {
+        self.step_unload_toward(id, None);
+    }
+
+    /// One tick of an `UnloadAt { target }` order at the front of `id`'s queue: Unload All At
+    /// (plan `2026-12-07-transport-unload-cadence` D-4). The carrier flies (or walks) to
+    /// `target` and sets passengers down from the first tick the point is within its unload
+    /// reach, so the first drops fall while it still moves; it holds at the point until empty.
+    pub(crate) fn step_unload_at(&mut self, id: EntityId, target: SimVec2) {
+        self.step_unload_toward(id, Some(target));
+    }
+
+    /// The shared step of both unload orders: `target` is `None` for an unload here.
+    ///
+    /// At most one passenger is set down per step, and only while the carrier's
+    /// [`Entity::unload_cooldown`] is zero (D-3). The order ends gliding
+    /// ([`Self::finish_task_gliding`]) once nobody is left aboard. Ticks in reach without ground
+    /// for anyone count toward [`UNLOAD_PATIENCE_TICKS`] (D-6).
+    fn step_unload_toward(&mut self, id: EntityId, target: Option<SimVec2>) {
+        let Some(spec) = self.transport_spec(id) else {
+            self.end_task(id, Some(TaskEventKind::NotCapable));
+            return;
+        };
         // PERFORMANCE RATIONALE:
         // Why: Unloading mutates entities, so it cannot run while scanning for passengers.
         // What: Collect them into one retained buffer rather than a fresh list per tick.
@@ -448,57 +577,196 @@ impl SimWorld {
                 .filter(|entity| entity.transport_carrier() == Some(id) && entity.is_alive())
                 .map(|entity| entity.id),
         );
-        let finished = passengers.is_empty() || self.set_passengers_down(id, &passengers);
+        let outcome = self.unload_step(id, &spec, target, &passengers);
+        let left = passengers.len();
         self.economy.passengers = passengers;
-        if finished {
-            self.end_task(id, None);
-            return;
-        }
-        let waited = self.entities.get_mut(&id).map_or(u16::MAX, |carrier| {
-            carrier.task.wait_ticks = carrier.task.wait_ticks.saturating_add(1);
-            carrier.task.wait_ticks
-        });
-        if waited > UNLOAD_PATIENCE_TICKS {
-            self.end_task(id, Some(TaskEventKind::NoUnloadSpace));
+        match outcome {
+            UnloadStep::Dropped if left <= 1 => self.finish_task_gliding(id),
+            UnloadStep::Dropped => {
+                if let Some(carrier) = self.entities.get_mut(&id) {
+                    carrier.task.wait_ticks = 0;
+                }
+            }
+            UnloadStep::Empty => self.finish_task_gliding(id),
+            UnloadStep::Waiting => {}
+            UnloadStep::NoGround => {
+                let waited = self.entities.get_mut(&id).map_or(u16::MAX, |carrier| {
+                    carrier.task.wait_ticks = carrier.task.wait_ticks.saturating_add(1);
+                    carrier.task.wait_ticks
+                });
+                if waited > UNLOAD_PATIENCE_TICKS {
+                    self.end_task(id, Some(TaskEventKind::NoUnloadSpace));
+                }
+            }
+            UnloadStep::Unreachable => self.end_task(id, Some(TaskEventKind::Unreachable)),
         }
     }
 
-    /// Sets `passengers` down around `carrier`; true if all of them found ground.
-    fn set_passengers_down(&mut self, carrier: EntityId, passengers: &[EntityId]) -> bool {
+    /// What one step of an unload order did for carrier `id`, with `passengers` aboard in
+    /// ascending id: approach `target` (an `UnloadAt`), then, in reach and with the period
+    /// elapsed, set down one passenger.
+    fn unload_step(
+        &mut self,
+        id: EntityId,
+        spec: &TransportSpec,
+        target: Option<SimVec2>,
+        passengers: &[EntityId],
+    ) -> UnloadStep {
+        if passengers.is_empty() {
+            return UnloadStep::Empty;
+        }
+        if let Some(point) = target {
+            match self.approach_unload_point(id, spec, point) {
+                None => return UnloadStep::Unreachable,
+                Some(false) => return UnloadStep::Waiting,
+                Some(true) => {}
+            }
+        }
+        let ready = self
+            .entities
+            .get(&id)
+            .is_some_and(|carrier| carrier.unload_cooldown == 0);
+        if !ready {
+            return UnloadStep::Waiting;
+        }
+        if self.set_one_passenger_down(id, spec, passengers) {
+            if let Some(carrier) = self.entities.get_mut(&id) {
+                carrier.unload_cooldown = spec.unload_period_ticks;
+            }
+            UnloadStep::Dropped
+        } else {
+            UnloadStep::NoGround
+        }
+    }
+
+    /// Keeps carrier `id` on its way to the unload point `point` (D-4 steps 1, 2 and 4):
+    /// `Some(true)` when the point is within its unload reach (`max_unload_range` from its
+    /// edge), `Some(false)` while it is still out of reach and on its way, `None` when it can
+    /// never get there (immobile out of reach, or out of task legs).
+    ///
+    /// A mobile carrier with no task goal sets one at the point, unless the walk it already
+    /// took ended in reach: then it holds there until empty. The walk brakes into the point
+    /// itself (`walking_goal`'s task arm); arrival clears the goal.
+    fn approach_unload_point(
+        &mut self,
+        id: EntityId,
+        spec: &TransportSpec,
+        point: SimVec2,
+    ) -> Option<bool> {
+        let actor = self.entities.get(&id)?;
+        let arch = self.catalog.get(actor.unit_type_id).ok()?;
+        let reach = spec.max_unload_range.saturating_add(arch.collision_radius);
+        let in_reach = within_distance(actor.position, point, i128::from(reach.raw()));
+        let mobile = !actor.is_immobile && arch.max_speed > SimScalar::ZERO;
+        if !mobile {
+            return in_reach.then_some(true);
+        }
+        let walked = actor.task.legs > 0;
+        if actor.task.goal.is_some() || actor.position == point || (in_reach && walked) {
+            return Some(in_reach);
+        }
+        if actor.task.legs >= crate::economy::MAX_TASK_LEGS {
+            return in_reach.then_some(true);
+        }
+        let goal = self.pursuit_goal(actor, point)?;
+        self.set_task_goal(id, goal);
+        Some(in_reach)
+    }
+
+    /// Sets down the first of `passengers` (ascending id) that has ground near carrier `id`
+    /// (D-5, D-6); true if one landed. A passenger without ground is skipped for the next, and
+    /// an invariant failure is reported and counts as no ground for that passenger.
+    fn set_one_passenger_down(
+        &mut self,
+        carrier: EntityId,
+        spec: &TransportSpec,
+        passengers: &[EntityId],
+    ) -> bool {
         let Some(centre) = self.entities.get(&carrier).map(|c| c.position) else {
             return false;
         };
-        let mut placed_all = true;
         for &passenger in passengers {
-            match self.unload_spot(passenger, centre) {
-                Some(spot) => match self.unload_transport_prevalidated(passenger, spot) {
-                    Ok(_) => {}
-                    Err(TransportAdmissionError::Invariant(source)) => {
-                        self.report_transport_invariant(source);
-                        placed_all = false;
-                    }
-                    Err(_) => placed_all = false,
-                },
-                None => placed_all = false,
+            let Some(spot) = self.unload_spot(passenger, centre, spec.max_unload_range) else {
+                continue;
+            };
+            match self.unload_transport_prevalidated(passenger, spot) {
+                Ok(_) => return true,
+                Err(TransportAdmissionError::Invariant(source)) => {
+                    self.report_transport_invariant(source);
+                }
+                Err(_) => {}
             }
         }
-        placed_all
+        false
     }
 
-    /// The first legal cell centre for `passenger` in rings around `centre`.
-    fn unload_spot(&self, passenger: EntityId, centre: SimVec2) -> Option<SimVec2> {
+    /// The legal point for `passenger` nearest `centre` (the carrier's position, world units)
+    /// within `range` of it (D-5): `centre` itself if legal, otherwise the nearest legal cell
+    /// centre within `range`, ties in ring order ([`ring_perimeter`]) over rings 0 to
+    /// ⌈`range`⌉. Legal is what `validate_displacement_destination_prevalidated` accepts.
+    // PERFORMANCE RATIONALE:
+    // Why: The nearest legal point needs every candidate within reach compared, and a drop
+    //      happens at most once per carrier per unload period.
+    // What: One pass over the rings keeps the best candidate so far and validates only a cell
+    //      nearer than it, with no list built or sorted.
+    // Trade-off: At most (2⌈r⌉ + 1)² cells visited (49 for the shipped reach of 3) instead of a
+    //      sorted candidate list that would allocate.
+    fn unload_spot(
+        &self,
+        passenger: EntityId,
+        centre: SimVec2,
+        range: SimScalar,
+    ) -> Option<SimVec2> {
+        if self
+            .validate_displacement_destination_prevalidated(passenger, centre)
+            .is_ok()
+        {
+            return Some(centre);
+        }
         let (x, y) = self.map.world_to_cell(centre).ok()?;
         let (x, y) = (i32::try_from(x).ok()?, i32::try_from(y).ok()?);
-        (0..=UNLOAD_SEARCH_RINGS).find_map(|ring| {
-            ring_perimeter(x - ring, x + ring, y - ring, y + ring).find_map(|(cx, cy)| {
-                let cell = (u32::try_from(cx).ok()?, u32::try_from(cy).ok()?);
-                let spot = Footprint::cell(cell).centre();
-                self.validate_displacement_destination_prevalidated(passenger, spot)
-                    .ok()
-                    .map(|()| spot)
-            })
-        })
+        let rings =
+            i32::try_from(range.raw().saturating_add(SimScalar::ONE.raw() - 1) >> 32).ok()?;
+        let limit = i128::from(range.raw());
+        let mut best: Option<((u128, u128), SimVec2)> = None;
+        for ring in 0..=rings {
+            for (cx, cy) in ring_perimeter(x - ring, x + ring, y - ring, y + ring) {
+                let (Ok(cx), Ok(cy)) = (u32::try_from(cx), u32::try_from(cy)) else {
+                    continue;
+                };
+                let spot = Footprint::cell((cx, cy)).centre();
+                if !within_distance(centre, spot, limit) {
+                    continue;
+                }
+                let key = squared_distance(centre, spot);
+                if best.is_some_and(|(nearest, _)| nearest <= key) {
+                    continue;
+                }
+                if self
+                    .validate_displacement_destination_prevalidated(passenger, spot)
+                    .is_ok()
+                {
+                    best = Some((key, spot));
+                }
+            }
+        }
+        best.map(|(_, spot)| spot)
     }
+}
+
+/// What one step of an unload order did (plan `2026-12-07-transport-unload-cadence` D-4 to D-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnloadStep {
+    /// Nobody is aboard: the order ends.
+    Empty,
+    /// One passenger landed, which starts the period.
+    Dropped,
+    /// Out of reach on the way, or within the period: nothing to count.
+    Waiting,
+    /// In reach with the period elapsed, but no passenger had ground: a tick of patience.
+    NoGround,
+    /// The carrier can never reach the point.
+    Unreachable,
 }
 
 /// The cargo slots a passenger of supply cost `supply` fills: the cost rounded up to whole
@@ -522,7 +790,7 @@ impl From<TransportInvariant> for GameCommandError {
 #[cfg(test)]
 mod tests {
     use sim_map::{CliffLevel, GameMap, MapCell};
-    use sim_types::{MoverType, PlayerId, SimScalar, SimVec2};
+    use sim_types::{EntityId, MoverType, PlayerId, SimScalar, SimVec2, TransportSpec};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -554,6 +822,75 @@ mod tests {
         let one = SimScalar::ONE;
         assert_eq!(world.clamp_into_map(v(7.25, 1.0), one), v(7.25, 1.0));
         assert_eq!(world.clamp_into_map(v(19.5, 2.5), one), v(19.0, 2.0));
+        Ok(())
+    }
+
+    /// A world with an air carrier at `carrier_at` holding one walker; the carrier, the walker
+    /// and the spec.
+    fn loaded_carrier(
+        carrier_at: SimVec2,
+    ) -> Result<(crate::SimWorld, EntityId, EntityId, TransportSpec), Box<dyn std::error::Error>>
+    {
+        let map = GameMap::new(24, 24, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = crate::test_support::world(map, 5);
+        let find = |world: &crate::SimWorld, wanted: &dyn Fn(&crate::UnitArchetype) -> bool| {
+            world
+                .catalog
+                .archetypes()
+                .find(|a| wanted(a))
+                .map(|a| a.unit_type_id)
+                .ok_or("the shipped catalog has the role")
+        };
+        let carrier_type = find(&world, &|a| {
+            a.capabilities.transport.is_some() && a.mover_type == MoverType::Air
+        })?;
+        let walker_type = find(&world, &|a| {
+            a.mover_type == MoverType::Ground
+                && a.max_speed > SimScalar::ZERO
+                && !a.is_immobile_by_default()
+                && a.capabilities.transport.is_none()
+                && a.collision_radius <= SimScalar::HALF
+        })?;
+        let carrier = world.spawn_unit(carrier_type, PlayerId(0), carrier_at)?;
+        let walker = world.spawn_unit(walker_type, PlayerId(0), v(2.5, 2.5))?;
+        world.try_load_unit_into_transport(walker, carrier)?;
+        let spec = world.transport_spec(carrier).ok_or("a spec")?;
+        Ok((world, carrier, walker, spec))
+    }
+
+    /// Plan `2026-12-07-transport-unload-cadence` P-5, D-5: on open ground the spot is the
+    /// carrier's own position, even off a cell centre.
+    #[test]
+    fn unload_spot_is_the_carriers_position_on_open_ground() -> TestResult {
+        let centre = v(10.9, 10.2);
+        let (world, _, walker, spec) = loaded_carrier(centre)?;
+        assert_eq!(
+            world.unload_spot(walker, centre, spec.max_unload_range),
+            Some(centre)
+        );
+        Ok(())
+    }
+
+    /// Plan P-5, D-5: with the carrier's position taken, the spot is the nearest legal cell
+    /// centre, not the first legal one of the ring order; and a reach too short for any legal
+    /// centre finds none.
+    #[test]
+    fn unload_spot_is_the_nearest_legal_cell_centre() -> TestResult {
+        let centre = v(10.9, 10.5);
+        let (mut world, _, walker, spec) = loaded_carrier(centre)?;
+        let kind = world.entities[&walker].unit_type_id;
+        world.spawn_unit(kind, PlayerId(0), centre)?;
+        let spot = world
+            .unload_spot(walker, centre, spec.max_unload_range)
+            .ok_or("a spot")?;
+        // (10.5, 10.5) and (11.5, 10.5) overlap the body at the centre; the next nearest are
+        // (10.5, 9.5) and (10.5, 11.5), 1.077 away, nearer than any corner of the ring (1.166).
+        assert!(
+            spot == v(10.5, 9.5) || spot == v(10.5, 11.5),
+            "the nearest legal centre: {spot:?}"
+        );
+        let short = SimScalar::from_num(1);
+        assert_eq!(world.unload_spot(walker, centre, short), None);
         Ok(())
     }
 

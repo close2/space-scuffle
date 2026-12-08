@@ -1,5 +1,7 @@
 # Round9: Authoritative transport ownership and passenger lifecycle
 
+Forward pointer: the unload cadence, Unload All At and the carrier's `TransportSpec` are planned in [`2026-12-07-transport-unload-cadence`](2026-12-07-transport-unload-cadence.md); this ownership contract is unchanged.
+
 Status: architecture approved by root; simulation implementation released after the passing combined gate and independently accepted post50 snapshot. Implementation is frozen after full sim_core242 passes, focused capture/transaction checks, strict sim_core Clippy and bounded native01/final-source native02 lifecycle evidence. Both real capture sequences passed with exact image/checksum/membership agreement; coordinated workspace gates remain pending; see the round10 transport verification report. Preserve50 math/proposal behavior. No construction implementation, map-editor development, new transport media or player boarding UI is authorized by this document. The capture-only adapter below is approved; native execution still requires a coordinated interval.
 
 This is the separately staged prerequisite identified in [plan48's reviewed transport appendix](48-round7-capability-driven-construction.md#narrow-transport-identity-prerequisite-blueprint-scope). The reviewed policy is the appendix headed “Narrow transport-identity prerequisite blueprint scope.” Its purpose is to make “this actor is carried by X” and “this actor carries passengers” trustworthy enough for later consumed-builder admission. It is not a complete transport gameplay feature.

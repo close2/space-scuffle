@@ -246,7 +246,7 @@ plan.
 | B-62 | One Terran-style construction model for every faction | `production/construction.rs` | Probe warps in and leaves; Drone is consumed; Protoss needs power, Zerg needs creep |
 | B-63 | No larva, warp-in, creep or power | none | faction mechanics |
 | B-64 | Cargo size equals supply | `transport/orders.rs` | a separate `Cargo` size (Zergling 1, Baneling 2, Thor 8) **(verify)** |
-| B-65 | Unload sets every passenger down at once and stops the carrier | `transport/orders.rs` `set_passengers_down` | one at a time, also while moving **(unsourced)** |
+| B-65 | Unload sets every passenger down at once and stops the carrier | `transport/orders.rs` `set_passengers_down` | one at a time, also while moving **(unsourced)**; planned and fixed by plan [`2026-12-07-transport-unload-cadence`](2026-12-07-transport-unload-cadence.md) (`UnloadPeriod 1`) |
 | B-66 | A blocked exit stalls production | `production/lifecycle.rs` | **(unsourced)** |
 | B-67 | Next-patch radius 12, task reach 0.75, site patience 50 ticks, boarding reach 1.0 | `economy/`, `production/`, `transport/` | **(unsourced)** |
 
@@ -329,7 +329,7 @@ recorded". Nothing is guessed.
 | U-16 | Does the target's radius count toward weapon range? (investigation §1.11) | — (ours counts it) | WP9 research |
 | U-17 | Are shots fired in one game loop at a target killed earlier in that loop wasted? | — (ours wastes them) | WP14 |
 | U-18 | Does Psionic Storm hit structures, and do units dodge it? | B-23 | WP18 |
-| U-19 | Queue size, supply timing, blocked exits and unload interval | B-58, B-59, B-65, B-66 | WP17 |
+| U-19 | Queue size, supply timing, blocked exits and unload interval | B-58, B-59, B-65, B-66 | WP17; the unload interval: plan [`2026-12-07-transport-unload-cadence`](2026-12-07-transport-unload-cadence.md) |
 | U-20 | Neosteel Armor's targets at 5.0.14 | B-51 | WP9 |
 | U-21 | `EnergyRegenDelay` per unit | B-35 | WP15 |
 | U-22 | The Siege Mode transformation: are the section delay and duration additive? (audit §8) | B-4 | WP11 |

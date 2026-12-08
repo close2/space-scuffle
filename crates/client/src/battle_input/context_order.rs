@@ -295,7 +295,7 @@ fn friendly_rows(world: &SimWorld, friend: EntityId, ground: Vec3) -> Vec<UnitOr
     [
         (entity.construction.is_some() && !(extractor && worked))
             .then_some(UnitOrder::Construct { foundation: friend }),
-        (completed && archetype.capabilities.transport_capacity > 0)
+        (completed && archetype.capabilities.transport.is_some())
             .then_some(UnitOrder::Load { carrier: friend }),
         (completed && archetype.is_resource_dropoff).then_some(UnitOrder::ReturnCargo),
         (extractor && (completed || worked))
@@ -418,7 +418,7 @@ mod tests {
         unit_where(world, slot, |a| {
             a.capabilities.harvester.is_none()
                 && !a.capabilities.can_construct
-                && a.capabilities.transport_capacity == 0
+                && a.capabilities.transport.is_none()
                 && a.mover_type == MoverType::Ground
         })
     }
@@ -470,7 +470,7 @@ mod tests {
         world: &mut SimWorld,
         slot: i32,
     ) -> Result<EntityId, Box<dyn std::error::Error>> {
-        let carrier = unit_where(world, slot, |a| a.capabilities.transport_capacity > 0)?;
+        let carrier = unit_where(world, slot, |a| a.capabilities.transport.is_some())?;
         let carrier_type = world.entities.get(&carrier).ok_or("absent")?.unit_type_id;
         world.catalog.get_mut(carrier_type)?.mover_type = MoverType::Ground;
         Ok(carrier)
@@ -687,11 +687,11 @@ mod tests {
     #[test]
     fn an_own_carrier_is_boarded_by_ground_units_and_followed_by_air_units() -> TestResult {
         let mut world = flat_world()?;
-        let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport_capacity > 0)?;
+        let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport.is_some())?;
         let passenger = soldier(&mut world, 1)?;
         let flyer = unit_where(&mut world, 2, |a| {
             a.mover_type == MoverType::Air
-                && a.capabilities.transport_capacity == 0
+                && a.capabilities.transport.is_none()
                 && a.max_speed > SimScalar::ZERO
         })?;
         let target = PointerTarget::Friendly(carrier, POINT);
@@ -731,12 +731,12 @@ mod tests {
     #[test]
     fn a_carrier_picks_up_an_own_walker_and_follows_an_own_flyer() -> TestResult {
         let mut world = flat_world()?;
-        let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport_capacity > 0)?;
+        let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport.is_some())?;
         let friend = soldier(&mut world, 1)?;
         let walker = soldier(&mut world, 2)?;
         let flyer = unit_where(&mut world, 3, |a| {
             a.mover_type == MoverType::Air
-                && a.capabilities.transport_capacity == 0
+                && a.capabilities.transport.is_none()
                 && a.max_speed > SimScalar::ZERO
         })?;
 

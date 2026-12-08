@@ -566,7 +566,7 @@ fn no_enemy_data_reaches_the_view() -> TestResult {
     let carrier_type = world
         .catalog
         .archetypes()
-        .find(|arch| arch.capabilities.transport_capacity > 0)
+        .find(|arch| arch.capabilities.transport.is_some())
         .ok_or("no carrier in the catalog")?
         .unit_type_id;
     let hall = world.entities[&enemy_base].position;
@@ -621,9 +621,12 @@ fn the_view_reports_the_viewers_own_queue_cargo_and_carrier() -> TestResult {
     let carrier_type = world
         .catalog
         .archetypes()
-        .find(|arch| arch.capabilities.transport_capacity > 0)
+        .find(|arch| arch.capabilities.transport.is_some())
         .ok_or("no carrier in the catalog")?;
-    let capacity = carrier_type.capabilities.transport_capacity;
+    let capacity = carrier_type
+        .capabilities
+        .transport
+        .map_or(0, |spec| spec.cargo_space);
     let carrier_type = carrier_type.unit_type_id;
     let passenger = crew[1];
     let carrier = world.spawn_unit(carrier_type, HOME, world.entities[&passenger].position)?;

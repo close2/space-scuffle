@@ -109,7 +109,8 @@ pub fn ring_request(
         | CommandMode::AttackMove
         | CommandMode::CastAtPoint(_)
         | CommandMode::CastOnUnit(_)
-        | CommandMode::Rally { .. } => None,
+        | CommandMode::Rally { .. }
+        | CommandMode::UnloadAt => None,
     }
 }
 
