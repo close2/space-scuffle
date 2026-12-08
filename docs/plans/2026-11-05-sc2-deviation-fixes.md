@@ -1646,3 +1646,308 @@ shipped slug is named.
 - The sweeps' timing (Q0064, closed) and drawing the two sweeps separately (D-30-4).
 - `ColossusAttackDamageMaxRange` (≤ 2 from the attack's target point, `voidmulti` EffectData:969) is already
   recorded in evidence §5; it is not reopened here.
+
+### A30.10 As built (2026-12-08)
+
+Evidence: [`2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-deviation-fixes.md) §21. Branch `b18-build`
+on `main` `5acd3df4` (schema 79, unchanged).
+
+- **WP1** (`12f8408e`): D-30-1 to D-30-4 as written, in `combat_resolution.rs` and `catalog/validation.rs`. P-1 to
+  P-11 pass; the red run failed P-1 to P-6, P-8, P-9 and P-10's refusal, while P-7, P-11 and P-10's shipped-catalog
+  check are guards that hold before and after. No hashed field (S-4 did not fire).
+- **WP2.** Only 12a, 12b and 26 moved (P-12 holds for every other world; S-1 did not fire). P-13 holds: on seed
+  3203386110 tick 2 the two marauders beside the target lose 18 each (9 on `main`), the target 18 on both. P-14
+  holds: only the Colossus analogue reaches an area with 2 strikes, none with 0. Every moved battle's first
+  difference is the Colossus' first shot, with the same units struck, and every non-lethal loss is exactly two
+  strikes (S-2, S-3, S-6 did not fire).
+  - 12a keeps its expectation and ends sooner; not restated.
+  - 12b is restated (Q0190 (a)): the colossus wins 6 of 20 seeds, both sides die on 3, the marauders win 11. The plan
+    predicted the colossus would win most seeds; the claim now says the trade is even. Expectation
+    `blue (0, 1), red (0, 3)`.
+  - 26 is restated under the owner's standing rule (Q0190 (a)): the colossi win 16 of 20 (3 of the 4 seeds of
+    record), more than the plan's "may flip on some seeds". Expectation `blue (0, 17), red (0, 5)`.
+- **WP3.** DESIGN.md's B-18 row is fixed; Q0190 has its resolution.
+
+## Amendment 31 (planning, 2026-12-08): B-68, the researches that change nothing
+
+B-68 (`DESIGN.md` §4) lists eleven researches of `assets/catalog/upgrades.ron` that complete and change nothing:
+Drilling Claws, Smart Servos, Personal Cloaking, Cloaking Field, Phase Blink, Shadow Stride, Tunneling Claws,
+Nanomuscular Swell, Adaptive Talons, Microbial Shroud and Neural Parasite (`effects: []`). This amendment is the full
+plan (charter §6: a new mechanic and several packages) for the part of WP18 that B-68 names. It decides the scope of the
+neighbouring WP18 rows (B-38, B-69, B-70, B-97), gives each research its 5.0.14 value and behaviour, says what is data
+and what needs a capability mechanic, and defers the rest with reasons. Planned on `main` `0fc96ef8` (checksum schema
+80).
+
+### A31.1 Sources
+
+`SC2GameData` `5444e12f13`, chain `core → liberty → swarm → void → voidmulti` (catalog time audit §2.2: `libertymulti`,
+`swarmmulti` and `balancemulti` are not 5.0.14), local copies in `~/scratch/combat_wp3_data/<layer>/`. Normal seconds
+become ticks by × 25 ÷ 1.4 (17.857 per Normal s); a regeneration rate per Normal s becomes per tick by × 1.4 ÷ 25;
+cooldowns round half up to whole ticks (Q0052 S-5), status durations stay exact. Secondary, for confirmation only and
+never copied into shipped files: `~/scratch/sc2-wiki/` (`starcraft-fandom/pages/Infestor__Development.wikitext`,
+`Hydralisk__StarCraft_II_.wikitext`, `sc2mapster/pages/Data__Effects__Teleport.wikitext`).
+
+### A31.2 What each research does in 5.0.14, and what it needs here
+
+"Gate" is the research's unlock of an ability: the ability's command carries `Requirements="Use…"` on the research
+(the requirement table itself is not in the local copy; the upgrade's `AffectedUnitArray` and the button name it).
+"Data" means the catalog can express it with the mechanics on `main` plus this amendment's rules; "rule" names the
+capability mechanic it needs.
+
+| # | Research (5.0.14 id) | Analogue | 5.0.14 behaviour and values (cited) | Needs | Here |
+|---|---|---|---|---|---|
+| R1 | Adaptive Talons (`DiggingClaws`) | `burrow_scorpion` (Lurker) | Shortens `BurrowLurkerMPDown` (`voidmulti` UpgradeData:773–787): `RandomDelayMax` −0.125, `Actor` duration −1, `Collide` delay −0.66 and `Stats` delay −0.66 Normal s. Base (`swarm` AbilData:1654–1674, `void` :149–155): `Stats` 1.8332, random 0.25, `Actor` 2.5. So the burrow's stats arrive at 1.1732 Normal s = **21 ticks** (today 33) and its random extra is at most 0.125 Normal s = **2.232143 ticks** (today 4.4643); unburrowing (`BurrowLurkerMPUp`) is unchanged | Rule M1 (a research changes a mode's channel) + data | **Built** (WP1) |
+| R2 | Personal Cloaking (`PersonalCloaking`) | `specter_android` (Ghost) | Gates `GhostCloak` (`liberty` AbilData:1241–1256: `CAbilBehavior`, `Toggle`, `Transient`, On costs 25 energy, Off free), which applies `GhostCloak` (`liberty` BehaviorData:687–697): `Cloak`, energy regeneration −1.4765 per Normal s (= **−0.082684 per tick** on top of the unit's own +0.0315), removed when the unit has no energy (`RemoveValidatorArray hasEnergy`). Unit: `liberty` UnitData:5023, :5039–5040 | Rule M2 (transient cloak mode) + data | **Built** (WP2) |
+| R3 | Cloaking Field (`BansheeCloak`) | `cloak_gunship` (Banshee) | Gates `BansheeCloak` (`liberty` AbilData:1343–1358), identical to R2's: 25 energy, `BansheeCloak` behaviour −1.4765 per Normal s, removed at no energy (`liberty` BehaviorData:698–708). Unit: `liberty` UnitData:5405, :5412–5413 | Rule M2 + data | **Built** (WP2) |
+| R4 | Phase Blink (`BlinkTech`) | `warp_strider` (Stalker) | Gates `Blink` (`liberty` AbilData:3050–3063: order range 500, cooldown 10 Normal s = **179 ticks**, `ToSelection`, no vision needed), whose `CEffectTeleport` `Blink` (`liberty` EffectData:2347–2356) moves the caster to the target point within `Range 8`, placing it within `PlacementRange 8` around the caster (`PlacementAround CasterUnit`) when the point is not valid, keeps its queued orders (`ClearQueuedOrders 0`), tests `TestCliff`, and is refused under Fungal Growth (`swarm` EffectData:2180–2182, already `suppress_blink`) | Rule M3 (teleport placement and follow-up effect) + data | **Built** (WP3) |
+| R5 | Shadow Stride (`DarkTemplarBlinkUpgrade`) | `shadow_visitor` (Dark Templar) | Gates `DarkTemplarBlink` (`voidmulti` AbilData:1301–1315: order range 500, cooldown 20 Normal s = **357 ticks**), whose teleport (`voidmulti` EffectData:1474–1485) has R4's range 8, placement 8, `TestCliff` and Fungal validator, and then runs `DarkTemplarBlinkAB` (:231–235): the behaviour `DarkTemplarBlinkAttackDelay` (`voidmulti` BehaviorData:40–48), `SuppressAttack` for 1 Normal s = **17.857143 ticks**. Unit: `voidmulti` UnitData:315, :317 | Rule M3 + rule M4 (a status suppresses attacks) + data | **Built** (WP3) |
+| R6 | Nanomuscular Swell (`Frenzy`; the ability is Lunge) | `thorn_viper` (Hydralisk) | Research at the Hydralisk Den, 90 Normal s (`voidmulti` AbilData:542–546; catalog audit §2.2), upgrade `voidmulti` UpgradeData:969–977. Gates `HydraliskFrenzy` (`voidmulti` AbilData:560–568: `CAbilEffectInstant`, `Transient`, no energy, cooldown 14 Normal s = **250 ticks**), which applies `HydraliskFrenzy` to the caster (`voidmulti` EffectData:2484–2488; BehaviorData:1070–1076): move speed × **2** for 1 Normal s = **17.857143 ticks**. Unit: `voidmulti` UnitData:704, :730. (The unused `HydraliskFrenzySet`, EffectData:242–254, also orders a move; the ability does not run it) | Rule M5 (an instant self effect; a status may speed up) + data | **Built** (WP4) |
+| R7 | Microbial Shroud (`MicrobialShroud`) | `mycelium_shaman` (Infestor) | **No research in 5.0.14.** The ability `AmorphousArmorcloud` (`voidmulti` AbilData:833–846) has its requirement commented out (:844) and its button carries none (:845); the Infestation Pit's card has no button for `Research6` (`voidmulti` UnitData:1821–1822 keep only Neural Parasite), so the research entry at `voidmulti` AbilData:598–604 is unreachable. The wiki's history agrees (research dropped in patch 4.12). The ability itself (75 energy, range 9, a persistent cloud) is not modelled (B-69) | Data: delete the research | **Built** (WP5): the row leaves `upgrades.ron`; the ability stays B-69 |
+| R8 | Neural Parasite (`NeuralParasite`) | `mycelium_shaman` (Infestor) | Researched at the pit (`swarm` AbilData:1071–1078, 110 Normal s; `voidmulti` UnitData:1821); gates `NeuralParasite` (`liberty` AbilData:946–963, `swarm` :1098–1104, `voidmulti` :789–797): 100 energy, range 8, a channelled control of one ground, non-heroic enemy, interruptible and cancellable | A whole ability (channel, control transfer, B-69) | **Deferred** (A31.10) |
+| R9 | Tunneling Claws (`TunnelingClaws`) | `rhino_beetle` (Roach) | Lets a burrowed Roach move: `RoachBurrowed` speed 1.4062 Normal (= 0.078747 per tick), acceleration 1000, collision `Land1` off and `Land7` on; its burrowed regeneration bonus is set to 0 (`liberty` UpgradeData:778–787, `swarm` :318–323, `voidmulti` :552–559) | The Roach's burrow (B-38) and the Burrow research, neither shipped | **Deferred** (A31.10) |
+| R10 | Smart Servos (`SmartServos`) | Viking (`vector_interceptor`), Hellion (`napalm_wheeler`), Thor (`colossus_mech`) | Shortens the Viking's `AssaultMode` and `FighterMode` (`Stats` 2.34 and 2.333 Normal s, `liberty` AbilData:1410–1453, each −1.34 / −1.333, so **18 ticks** each instead of 42; `Mover` delays to 0, durations 1.0; `Collide` delay to 0; random delays unchanged), the Hellion↔Hellbat morphs and the Thor's mode switches (`voidmulti` UpgradeData:788–833) | M1 on the Assault Mode of plan `2026-12-08-liberator-defender-viking-landing` (not yet built); no Hellbat analogue; no Thor modes | **Deferred**, dependent WP-S (A31.7) |
+| R11 | Drilling Claws (`DrillClaws`) | none (Widow Mine) | Shortens `WidowMineBurrow` and `WidowMineUnburrow` (`void` UpgradeData:452–465, `voidmulti` :86–93) | A Widow Mine analogue, which the roster lacks | **Deferred**; owner question drafted (A31.10) |
+
+After WP1 to WP5, B-68 keeps four researches: Smart Servos (until WP-S), Drilling Claws (Q-draft), Tunneling Claws and
+Neural Parasite (their abilities' own plans).
+
+### A31.3 Diagnosis on `main` `0fc96ef8`
+
+- **The unlock already exists.** `UpgradeEffect::UnlockAbility { target_slug, ability_slug }` and
+  `SimWorld::is_ability_unlocked` (`world/upgrade_stats.rs`) refuse an ability that some upgrade unlocks until the owner
+  has it; the card already publishes the lock (`AbilityLockView`, `player_view.rs`). Psionic Storm and Charge use it.
+  R2 to R6 need only an ability on their archetype and an `UnlockAbility` row; the mechanics below are what those
+  abilities need to behave as 5.0.14's do.
+- **Mode channels** (`world/abilities.rs` `mode_channel_ticks`) read `UnitModeSpec::cast_ticks`,
+  `leave_cast_ticks` and the two random maxima straight from the catalog; no upgrade can change them (R1, R10, R11).
+- **Cloak.** `AbilityEffectSpec::CloakToggle { energy_cost_per_second, is_burrow }` flips `Entity::is_cloaked`, but
+  its `energy_cost_per_second` is read nowhere, it charges its `energy_cost` in both directions, and no shipped unit
+  carries it. A mode, by contrast, already drains `UnitModeSpec::energy_cost_per_second` (per 25 ticks) in
+  `world/upkeep.rs` and leaves itself when the energy runs out, and `is_cloaked` on a mode already conceals the unit
+  through the vision and detection rules of plan `2026-11-23-vision-and-detection`. What a mode switch does that 5.0.14's
+  cloak does not: a non-queued switch replaces the unit's orders (`replace_orders_after_mode_switch`, correct for
+  morphs, not for a `Transient` ability), stops the unit (`velocity = 0`), and pays the ability's cost on leaving too.
+- **Blink.** `AbilityEffectSpec::BlinkTeleport { max_range, cooldown_ticks }` refuses a point farther than
+  `max_range` and an invalid point (`validate_displacement_destination_prevalidated`), and runs nothing after the
+  teleport. 5.0.14 accepts any point (order range 500) and places the caster within 8 of itself.
+- **Statuses** (`StatusSpec`, `effects/modifiers.rs`) combine `move_speed_factor` by product but validation bounds it
+  to `0..=1` (`catalog/spells/flatten.rs`), and no status flag suppresses attacks alone (`stun` suppresses everything).
+- **An `Effect` ability** must target a point or a unit (`CatalogError::EffectAbilityNeedsTarget`,
+  `catalog/spells.rs`); an `InstantSelf` ability cannot run an effect tree on its caster.
+- **Hashed state.** The entity's mode, cloak flag, energy, statuses, cooldowns (`[u16; 4]`) and ability uses are all
+  hashed already. None of the rules below adds a field (D-31-8).
+- **No world researches any of the eleven.** The matrix researches only `psionic_storm`, `chitinous_plating`,
+  `ground_weapons_1`, `missile_attacks_1`, `combat_shield` and `overclock_stim`; the goldens only `overclock_stim`; no
+  scenario or AI researches anything. Every new ability is locked in every shipped world.
+
+### A31.4 Decisions
+
+- **D-31-1. M1, a research changes a mode's channel.** A new effect `UpgradeEffect::ModifyModeTiming { target_slug,
+  mode_name, cast_ticks_delta: i32, leave_cast_ticks_delta: i32, cast_random_delay_max_delta: SimScalar,
+  leave_random_delay_max_delta: SimScalar }` (the deltas default to 0). Like `WeaponHitEffect` it adds no per-player
+  state: the upgrade catalog indexes these effects by (archetype slug, mode name) in catalog order at load, and
+  `mode_channel_ticks` sums the deltas of the owner's completed upgrades when a channel starts. Load validation
+  (typed errors naming the upgrade) requires the archetype and mode to exist and every adjusted value to stay
+  non-negative with all of the target's upgrades applied. 5.0.14 subtracts Normal seconds from each section; the delta
+  is authored in ticks as base rounded minus adjusted rounded (R1: 33 − 21 = −12; the random maximum is exact), and the
+  comment carries both seconds values. The random draw happens whenever the adjusted maximum is above 0, as today, so
+  the stream of draws does not change with the research.
+- **D-31-2. M2, a transient cloak is a mode.** A cloak toggle is authored as a `ToggleMode` ability whose
+  `SwitchMode` enters a mode with `is_cloaked: true`, `cast_ticks` and `leave_cast_ticks` 0, and the drain as
+  `energy_cost_per_second` (R2, R3: 0.082684 × 25 = 2.0671). A new `AbilitySpec::transient: bool` (5.0.14 `Flags
+  Transient`, default false) makes the switch leave the unit's orders, velocity and funnel waypoints alone, and pays
+  the ability's `energy_cost` on entering only (the game's `Off` command is free). Validation allows `transient` only
+  on a `ToggleMode` ability whose mode keeps the default stance: no weapon override, not immobile, not unpushable, not
+  burrowed, no collision class, channels 0, orders equal to the default stance's. Why a mode rather than
+  `CloakToggle`: the drain, the leave on exhaustion, concealment, the snapshot's stance and the card's two commands
+  already exist for modes; a unit cannot be in two modes at once, and no 5.0.14 unit with a cloak toggle (Ghost,
+  Banshee) has a morph. `CloakToggle { is_burrow: false }` keeps its current meaning and gets a register row for its
+  unread drain (B-316 below); it is not removed here. The queued-toggle defect B-95 applies to these modes as it does
+  to every toggle; plan `2026-12-08-liberator-defender-viking-landing` WP1's directional switch closes it for all.
+  The mode's exhaustion rule is today's (energy below one tick's drain: energy 0 and the mode left), which matches
+  `hasEnergy` to within one tick (minor detail, charter §8).
+- **D-31-3. M3, a teleport places within its range and may run an effect.** `BlinkTeleport` gains `placement_range:
+  SimScalar` (`PlacementRange`) and `after_effect: Option<String>` (`TeleportEffect`, an `ability_effects.ron` key run
+  with the caster as target after the move). The order is accepted at any distance. The destination is the target
+  point if it is within `max_range` of the caster and valid for the caster's body; otherwise the valid point within
+  `placement_range` of the caster nearest to the target point, found by the existing displacement placement search;
+  no valid point refuses the cast before payment. The sourced fields (range 8, placement 8 around the caster) give
+  this; that an out-of-range click blinks 8 toward it rather than failing is the reading of `PlacementAround
+  CasterUnit`, and a deviation would only allow more (charter §8), so it is recorded, not asked. `TestCliff` is not
+  modelled: what it tests is not sourced (the sc2mapster page marks it unknown); B-315 records it. `ClearQueuedOrders
+  0`: Blink keeps its immediate path (spellcaster plan D-7), which already leaves the orders.
+- **D-31-4. M4, a status may suppress attacks only.** `StatusSpec::suppress_attack: bool`, combined by OR in
+  `StatusModifiers`; while set the unit starts no weapon strike (the gate in `combat_resolution.rs` that
+  `is_action_locked` already guards), and still moves, acquires and casts (5.0.14 `SuppressAttack`). A strike already
+  released lands. Movement and locomotion code is not touched.
+- **D-31-5. M5, an instant ability may run an effect on its caster; a status may speed up.** An `InstantSelf`
+  ability with `AbilityEffectSpec::Effect(key)` runs its tree at once with the caster as target unit and origin, and
+  is not a targeted cast (no approach walk, no single caster). `move_speed_factor` may be any non-negative value; the
+  product stays saturating as today. If any movement code is found to assume a factor at most 1, the WP stops (S-5):
+  Horizon trials are running and movement code is not changed by this amendment.
+- **D-31-6. Data only for the rest.** R1 to R6 add abilities at the end of each archetype's list (no index moves) and
+  `UnlockAbility` rows; R7 deletes a row. No identity enters Rust (charter §3.3, C5): every rule reads specs. Ability
+  names are 5.0.14's button names ("Cloak", "Decloak" for `leave_name`, "Blink", "Shadow Stride", "Lunge"). The four
+  ability slots of `Entity::ability_cooldowns` suffice for every archetype touched (most is one); the Ghost's later
+  spells will need more (risk, A31.9).
+- **D-31-7. Presentation.** No new media. A cloak mode without its own atlas falls back to the unit's own clips with
+  the stance looks, which is how 5.0.14 draws a cloaked unit (its own model, shimmering); the snapshot presents it as
+  cloaked because the mode is not `burrowed`. Blink draws no flash (the client has no teleport effect); Lunge shows no
+  status mark. Both are recorded as B-317 (presentation, below), not built. WP1 checks whether the Lurker analogue's
+  burrow clip follows the shortened channel (the published channel) or the catalog's `cast_ticks`; if the latter, it
+  files a presentation bug instead of fixing it.
+- **D-31-8. Checksum.** No hashed field is added and the encoding (schema 80) is untouched: catalog fields are not
+  hashed, and the state these rules write (mode, cloak, energy, statuses, cooldowns, position) already is. If a WP
+  needs a hashed field it stops (S-4) and this amendment is amended first; the field would take schema **81**
+  (provisional, the next free at merge).
+
+### A31.5 Acceptance: principled properties (fixed before implementation)
+
+P-1 to P-14 are tests written red first (recorded red run), in a new `crates/sim_core/tests/research_unlocks_tests.rs`
+with scratch archetypes, `UpgradeDef`s and statuses, and in `#[cfg(test)]` units; no shipped slug is named. P-15 to
+P-17 load the shipped catalog through its runtime path.
+
+| # | Property |
+|---|---|
+| P-1 | M1: with a `ModifyModeTiming` research completed, a unit's entering channel is `cast_ticks + delta` (+ its random extra drawn from the adjusted maximum); without it, today's; the leaving channel follows its own delta; another player's unit and another archetype are unaffected. |
+| P-2 | M1: two such researches on one mode add up; load rejects a delta that takes a channel or a maximum below 0, a mode or archetype that does not exist, each with a typed error naming the upgrade. |
+| P-3 | M1: with an adjusted maximum above 0 the world draws exactly as many random numbers as without the research (RNG state equal after the cast). |
+| P-4 | M2: a transient cloak mode, entered with energy ≥ cost, costs the cost once; leaving costs nothing; neither changes the unit's order queue, velocity, current target or Hold Position, including a non-queued command given while it walks and while it attacks. |
+| P-5 | M2: while cloaked the unit's energy changes by `regen − drain` per tick (scratch values; for R2's: +0.0315 − 0.082684); on the tick the energy can no longer pay one tick's drain the mode ends with energy 0, and the unit is visible to enemies without detection from that tick. |
+| P-6 | M2: an enemy without detection neither sees nor targets the cloaked unit; a detector in range does (existing vision rules, end to end). |
+| P-7 | M2: load rejects `transient` on a non-toggle ability and on a toggle whose mode changes the stance (each listed field), with typed errors. |
+| P-8 | M3: a point within `max_range` and valid: the caster lands on it. A point beyond: the caster lands on the valid point within `placement_range` nearest to it (on the line toward it on open ground). No valid point: refused, no cooldown or energy spent. The caster's queued orders survive. |
+| P-9 | M3: `after_effect` runs once on the caster after the move, and not when the cast is refused; Fungal's `suppress_blink` still refuses. |
+| P-10 | M4: a unit with a `suppress_attack` status starts no strike for exactly the status's duration, then fires on the next ready tick; it moves and acquires meanwhile; a strike released before the status lands. |
+| P-11 | M5: an `InstantSelf` `Effect` ability applies its status to the caster on the command's tick without changing its orders; with a factor 2 status its achieved top speed is twice its base on open ground for the status's ticks, then base again. |
+| P-12 | M5: load accepts `move_speed_factor` 2, rejects a negative one; Fungal Growth's 0.25 slow and a factor 2 status on one unit give 0.5 (product). |
+| P-13 | Locks: every new ability is refused, and the card shows it locked, until its research completes; it is then usable by every unit of the type, including units created before the research. |
+| P-14 | R7: the shipped catalog has no upgrade without an effect except those a morph requires (`requires_upgrades`, Warp Gate) and those this amendment defers (read from a list in the test's fixture, each with its register row), so a new inert research fails the test. |
+| P-15 | Runtime catalog: each of R1 to R6 loads with the values of A31.2 (21 ticks and 2.232143; cost 25, drain 2.0671, regeneration 0.0315; 179 and 357 ticks, range and placement 8, 17.857143-tick suppression; 250 ticks, factor 2, 17.857143 ticks), each gated by its research (`runtime_catalog_tests.rs` or `catalog_reference_values_tests.rs`). |
+| P-16 (measured) | Every world is byte-identical to WP0's base: the whole matrix at the four seeds of record and development seeds 1 to 16; battles 31 and 33; the showcase and showcase-effects worlds; the skirmish scenario for 6,000 ticks; both goldens and `DEFAULT_SANDBOX_CHECKSUM` on native debug and release and `wasm32-wasip1` debug and release; the movement harness families on seeds 1 to 1,000. |
+| P-17 (measured) | The throughput benchmark's scenarios stay within noise of WP0's base (no scenario researches anything). |
+
+### A31.6 Worlds predicted to move
+
+**None.** No world researches any of R1 to R7 (A31.3), every new ability is locked without its research, R7 deletes a
+research nobody completes, and no rule acts on a unit that has none of the new specs. No matrix battle, golden,
+scenario, sandbox or harness world is predicted to move, so there is nothing to restate under the owner's answer to
+Q0190 (a). If one moves, that is a stop (S-1), not a restatement: the first-difference trace goes in the evidence and
+the cause is found before anything continues.
+
+### A31.7 Work packages
+
+Two packages, built one after the other by one implementation agent each (they share `units.ron`, `upgrades.ron`
+and `world/abilities.rs`); each ends with `git merge origin/main` and `cargo gate package`.
+
+**Package A.**
+
+- **WP0 (XS; scratch only).** On `main`, record the base of P-16 and P-17 in `~/scratch/b68/base/` with release
+  `matchup_trace` and `movement_harness`, one heavy job at a time and never beside a gate (charter §7). Confirm on
+  Liquipedia's Infestor and Hydralisk pages (secondary) R6's and R7's 5.0.14 facts; record any disagreement with the
+  data in the evidence and follow the data.
+- **WP1 (S; M1, R1).** Red tests P-1 to P-3, then `ModifyModeTiming` in `sim_types/src/upgrades.rs`,
+  `sim_core/src/upgrades.rs` (definition, resolution, index), `mode_channel_ticks` in `world/abilities.rs`,
+  validation; then R1's row (`adaptive_talons`) with both seconds values in its comment. The burrow-clip check of
+  D-31-7.
+- **WP4 (S; M5, R6).** Red tests P-11, P-12, then `catalog/spells.rs` (an `InstantSelf` `Effect`),
+  `catalog/spells/flatten.rs` (the factor's bound), `world/abilities.rs` and `world/casts.rs` (the caster as target,
+  not a targeted cast); a `lunge` status and effect in `statuses.ron` and `ability_effects.ron`; `thorn_viper`'s
+  "Lunge" and `nanomuscular_swell`'s `UnlockAbility`. The client card gets an entry for an `InstantSelf` effect
+  ability only if it has none (`client/src/battle_hud/card.rs`), with its test.
+- **WP5 (XS; R7).** Delete `microbial_shroud` from `upgrades.ron`, from the Infestation Pit analogue's
+  `researches_upgrades` in `structures.ron` and from `catalog_reference_values_tests.rs`; P-14 with its deferred list.
+  Its id (81) stays unused: the upgrade catalog rejects only duplicate ids (`UpgradeCatalog` load, `upgrades.rs`),
+  and player state names completed researches by slug.
+
+**Package B.**
+
+- **WP2 (M; M2, R2, R3).** Red tests P-4 to P-7, then `AbilitySpec::transient` (`sim_types/src/commands.rs`), the
+  transient path in `world/commands.rs` (`dispatch_cast`) and `world/abilities.rs` (no stop, cost on entering),
+  validation; then the "Cloak" / "Decloak" toggle and its `cloaked` mode on `specter_android` and `cloak_gunship`, and
+  the two `UnlockAbility` rows.
+- **WP3 (M; M3, M4, R4, R5).** Red tests P-8 to P-10, then `BlinkTeleport`'s placement and `after_effect`
+  (`sim_types/src/commands.rs`, `world/abilities.rs`), `StatusSpec::suppress_attack` (`sim_types/src/effects.rs`,
+  `effects/modifiers.rs`, the strike gate in `combat_resolution.rs`), validation; then "Blink" on `warp_strider`,
+  "Shadow Stride" on `shadow_visitor` with a `shadow_stride_attack_delay` status and its effect, and the two
+  `UnlockAbility` rows.
+- **WP6 (S; measure and records).** P-15 to P-17 against WP0's base; evidence in a new section of
+  [`docs/evidence/2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-deviation-fixes.md) (§22, or the next
+  free: §21 belongs to Amendment 30). `DESIGN.md`: B-68 narrowed to the four deferred researches; B-69 narrowed (the
+  Ghost's and Banshee's cloaks, Blink, Shadow Stride and Lunge shipped; Microbial Shroud and Neural Parasite added to
+  its list of missing abilities); B-315 to B-317 filed (A31.9); the doc 08 tables for the seven researches. This
+  plan: "As built" under this amendment.
+
+**WP-S (XS; after plan `2026-12-08-liberator-defender-viking-landing` WP4 is on `main`).** Smart Servos' Viking part
+is then data on M1: the Viking analogue's assault mode enters and leaves in 18 ticks instead of 42, random maxima
+unchanged. If that plan's `LandingSpec` times its glide in fields of its own (`Mover` delay and duration), WP-S
+extends `ModifyModeTiming` with them by a short note first. The Hellion and Thor parts stay deferred (A31.10).
+
+### A31.8 File ownership
+
+| WP | Files |
+|---|---|
+| WP1 | `crates/sim_types/src/upgrades.rs`, `crates/sim_core/src/upgrades.rs`, `crates/sim_core/src/world/abilities.rs` (`mode_channel_ticks`), `crates/sim_core/src/catalog/validation.rs`, `assets/catalog/upgrades.ron` (`adaptive_talons`), `crates/sim_core/tests/research_unlocks_tests.rs` (new) |
+| WP4 | `crates/sim_core/src/catalog/spells.rs`, `crates/sim_core/src/catalog/spells/flatten.rs`, `crates/sim_core/src/world/abilities.rs`, `crates/sim_core/src/world/casts.rs`, `assets/catalog/statuses.ron`, `assets/catalog/ability_effects.ron`, `assets/catalog/units.ron` (`thorn_viper`), `assets/catalog/upgrades.ron` (`nanomuscular_swell`); `crates/client/src/battle_hud/card.rs` only if needed |
+| WP5 | `assets/catalog/upgrades.ron`, `assets/catalog/structures.ron` (one list), `crates/sim_core/tests/catalog_reference_values_tests.rs` |
+| WP2 | `crates/sim_types/src/commands.rs` (`AbilitySpec`), `crates/sim_core/src/world/commands.rs`, `crates/sim_core/src/world/abilities.rs`, `crates/sim_core/src/catalog/validation.rs`, `assets/catalog/units.ron` (`specter_android`, `cloak_gunship`), `assets/catalog/upgrades.ron` |
+| WP3 | `crates/sim_types/src/commands.rs` (`BlinkTeleport`), `crates/sim_types/src/effects.rs`, `crates/sim_core/src/effects/modifiers.rs`, `crates/sim_core/src/combat_resolution.rs` (the strike gate only), `crates/sim_core/src/world/abilities.rs`, `crates/sim_core/src/catalog/validation.rs`, `assets/catalog/{units,upgrades,statuses,ability_effects}.ron` |
+| WP6 | `docs/evidence/2026-11-05-sc2-deviation-fixes.md`, `DESIGN.md` (B-68, B-69, new rows), `docs/08-sc2-structures-tech-tree-and-upgrades.md`, this plan |
+| Not touched | `crates/sim_core/src/movement/**` and `steering.rs` (Horizon trials), the checksum encoding and both golden fixtures, `asset_baker`, every media file |
+
+Plan `2026-12-08-liberator-defender-viking-landing` (Proposed) also edits mode switching in `world/commands.rs` and
+`world/abilities.rs`. Whichever lands second merges onto the other: if its WP1 is first, WP2's transient flag rides on
+its `UnitOrder::SwitchMode`; if WP2 is first, its WP1 keeps the transient path.
+
+### A31.9 Stop rules (fixed in advance)
+
+| # | Condition | Action |
+|---|---|---|
+| S-1 | Any world of P-16 differs | Stop. Report the first differing tick and entity with a trace; nothing is restated. |
+| S-2 | A new ability is usable before its research (P-13 red after the data) | Stop. The data or the lock is wrong. |
+| S-3 | A transient switch changes an order, a target or a velocity (P-4) | Stop. Report the path; do not special-case a unit. |
+| S-4 | A rule needs a hashed field or a schema bump | Stop. Amend this plan first (D-31-8; schema 81 provisional). |
+| S-5 | A speed factor above 1 needs a change in movement or steering code | Stop. Report; WP4's status part waits for the Horizon trials. |
+| S-6 | A 5.0.14 value of A31.2 disagrees with the data on a re-read | Stop. Correct this table first. |
+| S-7 | Anyone runs a held-out set (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, seeds 500,001 to 500,016) | Forbidden. Measurement uses the seeds of record, development seeds 1 to 16 and harness seeds 1 to 1,000. |
+
+**New register rows** (numbers from B-315, or the next free at merge; filed by WP6):
+
+- **B-315** (unsourced): Blink and Shadow Stride ignore their teleport's `TeleportFlags TestCliff` (`liberty`
+  EffectData:2355, `voidmulti` :1482); what the flag tests is not sourced. Research item.
+- **B-316**: `AbilityEffectSpec::CloakToggle::energy_cost_per_second` is read nowhere, and a `CloakToggle` charges its
+  energy cost on both switches; no shipped unit carries a non-burrow `CloakToggle` (cloaks are modes, D-31-2).
+- **B-317** (presentation): a Blink or Shadow Stride draws no teleport effect and Lunge no status mark.
+
+**Risk.** `Entity::ability_cooldowns` and `ability_uses` hold four slots. The Ghost analogue's later Snipe, EMP and
+Nuke plus its cloak toggle reach four; any more needs the arrays widened (hashed, a schema bump) in that plan.
+
+### A31.10 Scope of the neighbouring WP18 rows, and what is deferred (Q0002)
+
+- **B-38** (burrowed Roach regeneration, Tunneling Claws) and **R9**: deferred to a Zerg burrow plan. 5.0.14's Roach
+  burrows behind the Burrow research (`BurrowRoachDown` `Requirements="UseBurrow"`, `liberty` AbilData:2688–2710), and
+  the catalog has neither that research nor any Zerg burrow but the Lurker's; Tunneling Claws only extends it. It is a new subsystem (burrow for many units, burrowed movement and
+  collision, the burrowed regeneration of plan `2026-11-23-regeneration` §14 F-1), not an upgrade effect.
+- **B-69** (missing abilities): narrowed by WP2 to WP4 (Ghost and Banshee cloaks, Blink, Shadow Stride, Lunge).
+  **R8** Neural Parasite and the Microbial Shroud ability stay in it: each is a spell of its own (a channelled control
+  transfer; a persistent cloud that halves air damage below it), for its own plan. Permanent cloak (Dark Templar,
+  Observer) stays in it too: it is not behind a research.
+- **B-70** (Graviton Beam): out of scope; no research is involved.
+- **B-97** (the Lurker's burrow cannot be cancelled): out of scope. Cancelling a channel is a new command (an order
+  tag and probably a hashed field) that WP1's timing does not need; it belongs with B-95 and B-96 to the mode-switch
+  work of plan `2026-12-08-liberator-defender-viking-landing` or its successor.
+- **R10** Smart Servos: the Viking part is WP-S, after that plan's Assault Mode. The Hellion↔Hellbat morph needs a
+  Hellbat analogue the roster lacks, and the Thor's modes are a B-69 ability; both parts stay in B-68 and in the
+  draft question below.
+- **R11** Drilling Claws: no Widow Mine analogue. Draft question below.
+- **Not reopened:** research costs and times (catalog time audit), Advanced Ballistics (B-311 of the Liberator plan,
+  which renumbers at merge), Warp Gate Technology (a morph requirement since plan
+  `2026-12-02-morphs-larva-warpin-power` WP6).
+
+**Draft owner question (proposed Q0194, for the orchestrator to file).** *Researches whose units are not in the
+roster.* Drilling Claws (Widow Mine) and two of Smart Servos' three parts (Hellbat, Thor modes) can never act,
+because their units or abilities do not exist. Options: (a) delete Drilling Claws until a Widow Mine analogue exists,
+and keep Smart Servos for its Viking part; (b) add a Widow Mine analogue (and later a Hellbat) under a roster plan,
+with media; (c) no change: the researches stay listed in B-68. **Default until answered: (c)**; nothing in this
+amendment depends on the answer. Recommendation: (a), since a research that can never act is a placeholder, with (b)
+recorded as the route back.

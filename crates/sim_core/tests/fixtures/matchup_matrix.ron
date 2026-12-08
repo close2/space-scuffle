@@ -416,9 +416,18 @@
         ),
         expect: (blue: (1, 1), red: (0, 0)),
     ),
+    // Restated for plan 2026-11-05-sc2-deviation-fixes Amendment 30 (B-18, one area search per strike) under the
+    // owner's answer to Q0190 (a); the claim was "Three armor-killers fell a colossus" and the expectation
+    // blue (0, 0), red (1, 999). In 5.0.14 a Colossus shot is two sweeps, each with its own marker (liberty
+    // EffectData:2357-2418), so a marauder on the line beside the target is struck by both: 2 x (10 - 1) = 18 a shot
+    // where it took 9. Trace, seed 3203386110 tick 2 (the colossus' first shot, all three marauders on the line):
+    // marauders 2 and 4 beside the target lose 18 each (9 before), the target 3 loses 18 (as before); every later
+    // shot strikes all three for 18. Over the seeds of record and 1 to 16 the colossus wins 6 (3203386110, 33, 3, 5,
+    // 8, 12; 3 life left), both sides die on the same tick on 3 (11, 4, 14), and the marauders win 11 (22 and 2
+    // with 1 left, the rest with 3). Evidence 2026-11-05-sc2-deviation-fixes section 21.
     (
         name: "12b_colossus_vs_3_marauders",
-        claim: "Three armor-killers fell a colossus",
+        claim: "A colossus's two sweeps strike every marauder on its line each shot; three marauders and a colossus trade evenly",
         map_cells: 64,
         ticks: 300,
         blue: (
@@ -433,7 +442,7 @@
             ],
             order: AttackMove(10, 32),
         ),
-        expect: (blue: (0, 0), red: (1, 999)),
+        expect: (blue: (0, 1), red: (0, 3)),
     ),
     (
         name: "12c_viking_vs_colossus",
@@ -887,7 +896,7 @@
         // seeds of record still hold, the winner changes on seeds 4, 6 and 8 and seed 13 leaves
         // 33 zerglings, above the range (not a seed of record; the range is kept).
         name: "26_100_lings_vs_6_colossi",
-        claim: "A hundred zerglings walk beneath six colossi and overwhelm them",
+        claim: "Six colossi's two sweeps a shot mostly burn down a hundred zerglings walking beneath them; the zerglings win some runs",
         map_cells: 96,
         ticks: 700,
         blue: (
@@ -950,7 +959,19 @@
         // zergling standing within the radius sum of a colossus; no body of another class is ever
         // corrected (evidence 2026-11-25-collision-classes sections 5 and 6). The lower bound 1 is
         // the claim; the upper bound is the largest count over the 24 seeds.
-        expect: (blue: (1, 45), red: (0, 0)),
+        // Restated for plan 2026-11-05-sc2-deviation-fixes Amendment 30 (B-18, one area search per strike) under the
+        // owner's standing rule of Q0190 (a) (a bug fix toward 5.0.14 may restate the matrix battles it moves, each with
+        // a trace); the claim was "A hundred zerglings walk beneath six colossi and overwhelm them" and the expectation
+        // blue (1, 45), red (0, 0). A Colossus shot is two sweeps, each with its own marker (liberty EffectData:2357-2418),
+        // so a zergling on a sweep's line takes 2 x 15 = 30 a shot where it took 15 (35 life: two shots instead of three).
+        // Trace, seed 3203386110 tick 5 (the colossi's first volley): the zerglings struck are the same ones as before;
+        // each one on a line beside a target loses 30 (15 before), each target 30 (as before), and four standing on two
+        // lines (30 before) die. On every seed the first difference is that volley, and over the whole battle every
+        // zergling's non-lethal loss on a tick is exactly two strikes (no unit struck once, off a line, or after death).
+        // Over the seeds of record and 1 to 16 the colossi win 16 with 1 to 5 left (seeds of record 11, 22 and 33 with
+        // 4, 4 and 2), and the zerglings 4 with 9 to 17 left (3203386110 with 9; seeds 1, 9 and 16). Evidence
+        // 2026-11-05-sc2-deviation-fixes section 21.
+        expect: (blue: (0, 17), red: (0, 5)),
     ),
     (
         name: "27_100_lings_vs_8_ultralisks",
