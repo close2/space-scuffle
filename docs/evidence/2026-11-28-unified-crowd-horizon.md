@@ -2701,3 +2701,70 @@ not fire.
 **Filed:** DESIGN.md §4 **B-310** (the nudge leaves rings short with room in `arc` and `deep-queue`, and crushes idle
 enemy bodies together in `enemy-press`), against Q0095's deviation `D-δ`; not fixed here. HB is the reference of every
 later harness bar (plan §32.6, S-H91).
+
+**`WP79` (plan §32.9: trial K′, rule `D-H11′` probed on `main` `5acd3df4`; passed).** Implementation agent,
+2026-12-08, branch `hz-wp79` from `origin/main` `5acd3df4` (`WP78` merged; Q0187's follow-up unanswered, its default
+(b) holds: `D-H9` is **not** on `main`, so HB is today's `main` without it; `D-H10` not on `main`; Amendment 29 planned
+on `b310-plan`, not on `main`, its `WP81` not running). Development seeds only: the showcase skirmish (its own seed), the
+matrix's 24 development seeds on the tree's fixture (1,464 runs) under `Horizon`, `Solver` and `Legacy`, clashes 1–4 and
+7 of both units, harness development 1–1,000 of the 13 families and the mirror (with `--permute 7` on HBK′). XD, C-0, the
+bench and goldens were not run (`WP80` only). **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H,
+HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). Nothing was tuned: one run per arm, the patch unchanged after its hash.
+
+- **Scratch** `~/scratch/hz-wp79/` (never committed): `PREREG.md` (sha256 `9d0ece625a280c8a…`, written and hashed before
+  arm HBK′ was built), `scripts/` (the tools of §10.44's planning, copied and pointed here; `mkKp.py`
+  `a5fe8b82603d3ebc…`, `mkKeep.py` `140dffa204657ef2…`, `b294_probe.rs` `a4066b845dc84cff…`, `rock2.py`
+  `0cdb22a5da039e3e…`, `attr79.sh` `22ee2a898fad42f3…`; of these `mkKeep.py` and `attr79.sh` are new: `mkKeep.py` prints
+  `KEEP <tick> <unit> <current> <best>` where the keep holds a target against a different best, and `attr79.sh` replays
+  each moved battle's first moved seed on the two print arms; `b294_probe.rs` carries the one-line instrument change of
+  §32.9, its `rng` column read from `!melee`). Builds in the scratch worktree `wt/` (detached `5acd3df4`), target
+  `cargo-target/hz-wp79`. Arms: **HB** = the tree; HBd = HB + `dbg dbgf ab` (prints only); **HBK′** = HB + `mkKp.py flag
+  K Kf`; HBK′d = HBK′ + `dbg dbgf ab` + `mkKeep.py`. Catalogs `wt/assets` and `assets/{S,L}` (pipeline only); fixture
+  `FIX.ron` = the tree's `matchup_matrix.ron`. Outputs `o/HB`, `o/HBK` (as §10.43's), `o/HBd`, `o/HBKd` (`*.src`
+  streams), `o/attr/` and `o/attr.txt`, `o/rows-HB-HBK.md`; `logs/verdicts.log` holds each verdict with its time.
+- **S-H91 (premise):** HB's showcase (`probe.txt`, `show.txt`), matrix classifier (`stall.txt`), battle-41 stand files,
+  clashes (`cstall.txt`, `cprobe.txt`) and `Horizon` matrix (`hmatrix/matrix.csv`) are byte-identical to trial K's B
+  (`~/scratch/hz-a27k/o/B`); its pursuit probe differs only in the `rng` column (2,221 lines of battles 15 and 27, the stag
+  behemoth's, 1 → 0). Its harness is `WP78`'s HB file for file (14 of 14). The packages merged since `bc378b95`
+  (autocast toggle, B-18, `WP78`) move none of them. On HB: switches between two live out-of-reach targets by non-melee
+  weapons 2,018, flip-flops 41, two-cycles 36; melee 71,584 / 19,202 / 10,174; showcase 21; verdicts 1,279 / 150 / 10 / 25,
+  no flag, misses 2 (16b s5, s8); scan-range releases (HBd) 18 of 23 (showcase), 25 of 31 (battle 31 s8), 10 of 19 (battle
+  34 s1): 53 of 73. Premise holds.
+- **Bars, HBK′ against HB:**
+
+| Bar | HB | HBK′ | Verdict |
+|---|---|---|---|
+| K1′ matrix non-melee switches / flip-flops / two-cycles | 2,018 / 41 / 36 | 0 / 0 / 0 | pass |
+| K1′ showcase non-melee switches | 21 | 0 | pass |
+| K2′ battles 9a, 10, 11a, 14, 15, 27 | — | every run byte-identical (classifier and pursuit lines) | pass |
+| K2′ melee switches / flip-flops / two-cycles (reported) | 71,584 / 19,202 / 10,174 | 70,192 / 17,969 / 9,645 | — |
+| K3′ non-melee switches left, traced | — | none (spill-overs included) | pass |
+| (i) classifier flags (matrix, clashes) | 0 | 0 | pass |
+| (i) verdicts dec / stall / set-up / clock | 1,279 / 150 / 10 / 25 | 1,277 / 150 / 10 / 27 | pass (no stall where HB decisive) |
+| (i) new clock ends | — | battle 33 seeds 4, 20, 3,203,386,110 (seed 7 clock → decisive) | pass (battle 33's runs = trial K's BK, traced in §31.14: a zealot analogue closing to reach in the last 20 ticks) |
+| (i) expectation misses | 2 | 2 (the same) | pass |
+| (i) moved battles attributed | — | 13: 26, 28, 29, 30, 31, 32, 33, 34, 36a, 36b, 39a, 39b, 40 | pass (each first difference an HB switch by a non-melee weapon between live out-of-reach targets that HBK′ keeps, `o/attr.txt`) |
+| (i) battles 41, 39a, 31 | — | 41 unmoved; 39a no wipe (8.04 → 7.88); 31 all decisive | pass |
+| (ii) 13 families predicted byte-identical | — | byte-identical | pass |
+| (ii) `mirror` (may move) | 918 / 46 / 36 | 916 / 39 / 45 (452 scenes moved; = planning Kf) | reported |
+| (ii) `rows.py` not worse; six families' deadlocks + give-ups | — | no family worse; unchanged | pass |
+| (ii) `--permute 7` H-3 | — | 0 of 14,000 | pass |
+| (iii-a) run clause | one run (P1 #20 t443–464) | no run | pass |
+| (iii-a) walk-away; lane fight | none over; t296–616 P0, 3 left | none over; t296–620 P0, 4 left | pass (winner unchanged, S-H51 not triggered) |
+| (iii-b) rocking of a kept chase ≥ 100 ticks | — | #10 t332–389 (57 ticks, kept #18 against #26 at t345–382) | pass (reported) |
+| (iii-b) other new windows | #10 t399–448; #11 t403–433, t418–453 | #11 t401–432 (no keep of #11); #7 t972–1,227 (no target) | traced; #7 filed B-312 |
+| (v) CS = S; `Legacy` | — | matrix and clash files byte-identical | pass |
+
+- **Pursuits out of reach** (showcase, reported, not barred): HB #20 1.94, #10 0.60, #5 0.54, #11 0.49, #22 0.48; HBK′
+  #10 1.40, #22 1.10, #4 0.82, #5 0.77, #21 0.52, #20 0.51.
+- **P0 #7's rocking** (HBK′ `probe.txt`; plan §32.8): from tick 950 #7 has no target and walks its attack-move to (52.5,
+  52.5) behind #4, #5 and #8, which fire at structure #14 from about 8.0 centre to centre, beyond #7's scan for it. The
+  stall rule drops its route at 25, 75, 125, 175 and 225 stalled ticks; the direct goal carries it about 1.4 into the
+  pocket by the friends, and 14 ticks later the corner funnel (`corner` −1, two waypoints by (48.7, 51.5)) is re-taken
+  and walks it back: a 50-tick cycle between (47.92, 51.03) and (47.27, 52.28), 2.3–3.2 walked for a net under 0.25
+  per 30 ticks, until `NoProgress` at tick 1,218. Its only kept chase is ticks 344–349. B-304's 50-tick, 1.4 cycle in a
+  targetless walker, not B-293's tick-by-tick alternation: filed as **B-312** (B-311 is Amendment 29's; the Liberator
+  plan's provisional B-311–B-314 are not built). On HB #7 reaches #14 and fires (no rocking).
+- **Verdict:** every bar of §32.9 run in `WP79` passes; predictions held figure for figure (HBK′'s classifier and
+  showcase files equal planning Kf's, its harness files planning HKf's). S-H92 not fired. `WP80` is the orchestrator's
+  to launch.

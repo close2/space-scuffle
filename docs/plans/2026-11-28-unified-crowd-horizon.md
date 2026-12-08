@@ -9241,6 +9241,20 @@ planning HB in every row, and HB with `nudge_radial` off equals B scene for scen
 move traces to the Q0095 nudge (S-H94 not fired). Filed as **B-310**; `surround-moving`'s give-ups are the circling
 target's own walk, not a defect (evidence §10.44, `WP78`).
 
+**`WP79` as run** (branch `hz-wp79`, on `main` `5acd3df4`; evidence §10.44, `WP79`). Q0187's follow-up is unanswered,
+so its default (b) holds: `D-H9` is not on `main`, and HB is today's `main` without it (§32.12's first case did not
+occur). `PREREG.md` (sha256 `9d0ece625a280c8a…`) and the arm's patch (`mkKp.py flag K Kf`, unchanged, `a5fe8b82603d3ebc…`)
+were hashed before HBK′ was built. **S-H91 holds:** HB's matrix, clashes and showcase are trial K's B byte for byte (the
+autocast toggle, B-18 and `WP78` move none of them), its harness is `WP78`'s HB file for file, and every figure of §31.1
+and §32.4 recurs (non-melee switches 2,018 / 41 / 36; scan-range releases 53 of 73). **Every bar run in `WP79` passes**,
+each prediction of §32.9 met: K1′ 2,018 / 41 → 0 / 0, showcase 21 → 0; K2′ battles 9a, 10, 11a, 14, 15 and 27
+byte-identical; K3′ nothing left to trace; (i) no flag, verdicts 1,277 / 150 / 10 / 27 with battle 33's three clock
+ends, misses 2, 13 moved battles each attributed to a kept non-melee switch; (ii) the 13 families byte-identical to HB,
+the mirror 916 / 39 / 45, `--permute 7` H-3 0 of 14,000; (iii-a) no run, lane fight t296–620 P0 with 4 left; (iii-b) the
+one kept chase that rocks is #10's, 57 ticks (under the 100-tick bar); (v) `Solver` and `Legacy` byte-identical. P0
+#7's rocking (ticks 972–1,227, no target, no keep) is filed as **B-312** against the attack-move (B-311 is Amendment
+29's). S-H92 not fired; `WP80` waits for the orchestrator.
+
 ### 32.12 If the owner later accepts `D-H9` (Q0187)
 
 `D-H9` acts in the contact pass on friend pairs beside a straight wall; `D-H11′` in `decide_acquisition`. Neither
