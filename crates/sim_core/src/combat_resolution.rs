@@ -679,8 +679,39 @@ impl SimWorld {
         self.combat.lost_swings = lost;
     }
 
+    /// Ends the swing of every unit in a zoned mode bound to a target outside its zone (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-3, 5.0.14 `LiberatorAGTargets` checked at
+    /// launch): it cannot launch, and a missile already launched lands. Runs before the weapon
+    /// cycles, so the swing never reaches its damage point.
+    fn end_zone_refused_swings(&mut self) {
+        for id in self.zone_refused_swings() {
+            if let Some(entity) = self.entities.get_mut(&id) {
+                entity.weapon_phase = WeaponPhase::Ready;
+            }
+        }
+    }
+
+    /// The units in a zoned mode whose swing is bound to a target outside their zone. Empty,
+    /// and so unallocated, in every tick no such swing runs.
+    fn zone_refused_swings(&self) -> Vec<EntityId> {
+        let mut refused = Vec::new();
+        for (&id, entity) in &self.entities {
+            let WeaponPhase::Windup { target_id, .. } = entity.weapon_phase else {
+                continue;
+            };
+            if entity.active_mode.is_none() {
+                continue;
+            }
+            if !self.zone_admits_ids(id, target_id) {
+                refused.push(id);
+            }
+        }
+        refused
+    }
+
     /// Advances each armed entity's weapon state machine, queueing the shots that discharge.
     fn advance_weapon_cycles(&mut self) {
+        self.end_zone_refused_swings();
         let combat = &mut self.combat;
         let rng = &mut self.rng;
         let power = &self.power;
@@ -731,11 +762,15 @@ impl SimWorld {
             // A mode weapon lives in the entity the step mutates, so a unit in such a mode steps
             // a copy of it; every other weapon is borrowed from the catalog.
             let mode_weapon = entity.active_siege_weapon().cloned();
+            let stance = crate::catalog::StanceWeapons {
+                ground: mode_weapon.as_ref(),
+                air: arch.air_override(entity.active_mode.as_deref()),
+            };
             let Some(weapon) = Self::resolve_weapon(
                 &self.player_upgrades,
                 entity,
                 arch,
-                mode_weapon.as_ref(),
+                stance,
                 target_mover,
                 attack_mult,
             ) else {
@@ -805,7 +840,7 @@ impl SimWorld {
         tracked: Option<EntityId>,
     ) -> Option<TrackingAim> {
         let snapshot = combat.snapshot(tracked?)?;
-        let weapon = arch.weapon_against(snapshot.mover, entity.active_siege_weapon())?;
+        let weapon = arch.weapon_in_stance(snapshot.mover, entity.stance_weapons(arch))?;
         (weapon.turret_tracks_any_enemy
             && weapon.has_turret
             && Self::swing_target_live(context, entity, snapshot))
@@ -841,7 +876,7 @@ impl SimWorld {
             return ordered;
         }
         let licensed = combat.snapshot(own).is_some_and(|snapshot| {
-            arch.weapon_against(snapshot.mover, entity.active_siege_weapon())
+            arch.weapon_in_stance(snapshot.mover, entity.stance_weapons(arch))
                 .is_some_and(|weapon| weapon.fires_at_other_targets)
         });
         if licensed {
@@ -910,7 +945,7 @@ impl SimWorld {
             return Some((current, Mandate::AttackOrder));
         }
         let mover = combat.snapshot(current)?.mover;
-        let weapon = arch.weapon_against(mover, entity.active_siege_weapon())?;
+        let weapon = arch.weapon_in_stance(mover, entity.stance_weapons(arch))?;
         fires_without_attack_order(weapon, entity.order_walks())
             .then_some((current, Mandate::OwnInitiative))
     }
@@ -1041,7 +1076,7 @@ impl SimWorld {
     /// next had a target (plan `2026-11-05-sc2-deviation-fixes` B-79).
     fn idle_weapon_plane(entity: &Entity, arch: &UnitArchetype) -> MoverType {
         if arch
-            .weapon_against(MoverType::Ground, entity.active_siege_weapon())
+            .weapon_in_stance(MoverType::Ground, entity.stance_weapons(arch))
             .is_some()
         {
             MoverType::Ground
@@ -1069,24 +1104,25 @@ impl SimWorld {
             upgrades,
             entity,
             arch,
-            entity.active_siege_weapon(),
+            entity.stance_weapons(arch),
             target_mover,
             attack_rate,
         )
     }
 
-    /// [`Self::resolved_weapon`] with `entity`'s mode weapon given apart (`mode_weapon`, its
-    /// [`Entity::active_siege_weapon`] or a copy of it), so the result borrows `arch` and the
-    /// mode weapon but not `entity`, which the weapon step then mutates.
+    /// [`Self::resolved_weapon`] with `entity`'s stance weapons given apart (`stance`: its
+    /// [`Entity::active_siege_weapon`] or a copy of it, and its mode's air override), so the
+    /// result borrows `arch` and the mode weapon but not `entity`, which the weapon step then
+    /// mutates.
     fn resolve_weapon<'a>(
         upgrades: &PerPlayer<PlayerUpgradeState>,
         entity: &Entity,
         arch: &'a UnitArchetype,
-        mode_weapon: Option<&'a WeaponSpec>,
+        stance: crate::catalog::StanceWeapons<'a>,
         target_mover: MoverType,
         attack_rate: AttackRate,
     ) -> Option<ResolvedWeapon<'a>> {
-        let spec = arch.weapon_against(target_mover, mode_weapon)?;
+        let spec = arch.weapon_in_stance(target_mover, stance)?;
         // Statuses change the range after upgrades (plan `2026-11-10-spellcaster-mechanics`
         // §6.4); neutral modifiers leave it as it is.
         let max_range = entity.status_modifiers().weapon_range(

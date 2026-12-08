@@ -114,6 +114,10 @@ impl SimWorld {
 
         self.step_effects();
 
+        // A zone ends on the tick its unit is carried, displaced (Abduct, cast this tick or
+        // earlier) or leashed away (plan `2026-12-08-liberator-defender-viking-landing` D-3).
+        self.hold_mode_zones();
+
         // Effects may have killed a ready producer; completion rechecks its life.
         self.complete_production();
     }

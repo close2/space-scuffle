@@ -640,6 +640,7 @@ fn author_stances(arena: &mut Arena, cast_ticks: u16) -> EntityId {
         sight_radius_override: None,
         ground_weapon_override,
         air_weapon_override: None,
+        zone: None,
         energy_cost_per_second: SimScalar::ZERO,
         orders: sim_types::StanceOrders::ALL,
     };

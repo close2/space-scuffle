@@ -532,6 +532,29 @@ impl StanceOrders {
     };
 }
 
+/// A circle on the ground a mode is entered on and confined to (5.0.14 Defender Mode: the
+/// Liberator's `LiberatorTargetMorphPersistent`, `void` EffectData:3020–3053; plan
+/// `2026-12-08-liberator-defender-viking-landing` D-3). The point is the switch's target,
+/// remembered in the hashed `Entity::mode_zone`. Catalog data, not hashed. Distances are world
+/// units between centres.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeZoneSpec {
+    /// Radius of the circle around the point (`LiberatorTargetMorphSearchArea`, 5): a target's
+    /// centre must lie within it.
+    pub radius: SimScalar,
+    /// Which units inside the circle the mode's weapons may target (`SearchFilters`): the
+    /// effect engine's filter (owners, planes, structures, statuses), judged against the
+    /// target's stance plane.
+    pub filter: crate::effects::TargetFilter,
+    /// Greatest distance from the unit's centre to the point at which the zone holds
+    /// (`LiberatorAGNotOutOfRange`, 9); beyond it the zone ends and the unit leaves the mode.
+    pub leash: SimScalar,
+    /// Radius revealed to the unit's owner around the point from the entering channel's start
+    /// to the zone's end (`RevealRadius 5.5`, `Unfog`); `None` reveals nothing.
+    pub reveal_radius: Option<SimScalar>,
+}
+
 /// Declarative specification of a toggleable unit stance or transformation mode
 /// (e.g., Siege Mode, Burrowed Mode, Fighter/Assault Mode, High-Impact Payload, Surveillance Mode, Cloak).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -595,9 +618,16 @@ pub struct UnitModeSpec {
     /// Optional replacement ground weapon while in this mode (`Some(Some(w))` replaces weapon, `Some(None)` disables ground weapon e.g. when burrowed without spines, `None` keeps default weapon).
     #[serde(default)]
     pub ground_weapon_override: Option<Option<WeaponSpec>>,
-    /// Optional replacement air weapon while in this mode.
+    /// Optional replacement air weapon while in this mode: `Some(None)` removes the air weapon,
+    /// `Some(Some(w))` replaces it, `None` keeps the archetype's (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-2).
     #[serde(default)]
     pub air_weapon_override: Option<Option<WeaponSpec>>,
+    /// The circle on the ground this mode is entered on and confined to (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-3); `None` for every unzoned mode. A
+    /// zoned mode is entered only with a target point, which its switch approaches first.
+    #[serde(default)]
+    pub zone: Option<ModeZoneSpec>,
     /// Continuous energy drain per second (25 ticks) while this mode is active; mode deactivates if energy hits 0.
     #[serde(default)]
     pub energy_cost_per_second: SimScalar,

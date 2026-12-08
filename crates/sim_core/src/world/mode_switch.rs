@@ -90,7 +90,7 @@ pub(crate) fn switch_rejection(
     let Some((_, mode)) = switch_parts(arch, ability_index) else {
         return Some(ModeRejection::NotAModeSwitch);
     };
-    if let Some(rejection) = point_rejection(direction, target) {
+    if let Some(rejection) = point_rejection(mode, direction, target) {
         return Some(rejection);
     }
     let settled = entity
@@ -103,17 +103,30 @@ pub(crate) fn switch_rejection(
     (!admitted).then_some(ModeRejection::StanceRefuses)
 }
 
-/// Whether a switch in `direction` takes the point `target`: no mode declares a zone yet, so no
-/// switch takes one.
+/// Why a switch of `mode` in `direction` refuses the point `target`: entering a zoned mode needs
+/// one (plan D-3: the circle's centre), and every other switch takes none.
 const fn point_rejection(
-    _direction: ModeDirection,
+    mode: &UnitModeSpec,
+    direction: ModeDirection,
     target: Option<SimVec2>,
 ) -> Option<ModeRejection> {
-    if target.is_some() {
-        Some(ModeRejection::PointNotTaken)
-    } else {
-        None
+    let takes_point = mode.zone.is_some() && matches!(direction, ModeDirection::Enter);
+    match (takes_point, target) {
+        (true, None) => Some(ModeRejection::PointRequired),
+        (false, Some(_)) => Some(ModeRejection::PointNotTaken),
+        _ => None,
     }
+}
+
+/// Whether the switch at `ability_index` of `arch` in `direction` enters a zoned mode, so it
+/// approaches its point before it is cast (plan D-3).
+pub(crate) fn approaches_point(
+    arch: &UnitArchetype,
+    ability_index: u8,
+    direction: ModeDirection,
+) -> bool {
+    matches!(direction, ModeDirection::Enter)
+        && switch_parts(arch, ability_index).is_some_and(|(_, mode)| mode.zone.is_some())
 }
 
 impl SimWorld {
@@ -196,11 +209,11 @@ impl SimWorld {
         let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
             return Ok(false);
         };
-        match switch_parts(arch, ability_index) {
-            Some((ability, _)) if !ability.usage.automatic => {}
+        let mode = match switch_parts(arch, ability_index) {
+            Some((ability, mode)) if !ability.usage.automatic => mode,
             _ => return Err(ModeRejection::NotAModeSwitch),
-        }
-        if let Some(rejection) = point_rejection(direction, target) {
+        };
+        if let Some(rejection) = point_rejection(mode, direction, target) {
             return Err(rejection);
         }
         if queued && !entity.order_queue.is_empty() {
@@ -209,7 +222,9 @@ impl SimWorld {
         if let Some(rejection) = switch_rejection(entity, arch, ability_index, direction, target) {
             return Err(rejection);
         }
+        // A switch into a zoned mode walks to its point first; the cast judges readiness there.
         Ok(entity.channeling_remaining_ticks > 0
+            || approaches_point(arch, ability_index, direction)
             || self.would_admit_switch(entity_id, ability_index, direction, target))
     }
 
@@ -227,10 +242,10 @@ impl SimWorld {
         let mut took = false;
         let mut refusal = None;
         for &id in &cmd.entities {
-            if !self
+            if self
                 .entities
                 .get(&id)
-                .is_some_and(|entity| entity.owner == cmd.player_id)
+                .is_none_or(|entity| entity.owner != cmd.player_id)
             {
                 continue;
             }
@@ -288,10 +303,18 @@ impl SimWorld {
             self.issue_switch_order(id, order, true);
             return;
         }
-        if entity.channeling_remaining_ticks > 0 {
-            // The switch runs when the channel ends, as a queued switch reaching the front does.
+        let approaches = self
+            .catalog
+            .get(entity.unit_type_id)
+            .is_ok_and(|arch| approaches_point(arch, ability_index, direction));
+        if entity.channeling_remaining_ticks > 0 || approaches {
+            // The switch runs when the channel ends, or once the unit stands in reach of its
+            // point, as a queued switch reaching the front does (plan D-3).
             entity.replace_orders_after_mode_switch();
             self.issue_switch_order(id, order, false);
+            if approaches {
+                self.movement.fresh_command_ids.push(id);
+            }
             return;
         }
         if self.execute_switch_now(id, ability_index, direction, target) {

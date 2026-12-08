@@ -50,6 +50,7 @@ fn scratch_world(seed: u64) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         sight_radius_override: None,
         ground_weapon_override: None,
         air_weapon_override: None,
+        zone: None,
         energy_cost_per_second: SimScalar::ZERO,
         orders: StanceOrders::ALL,
     }];
@@ -198,7 +199,11 @@ fn a_second_queued_enter_is_refused() -> TestResult {
         assert!(dropped_on.is_some(), "the second switch was dropped");
         // The queued switch is cast in the movement phase, after that tick's upkeep, so the
         // channel is seen on exactly its authored number of ticks.
-        assert_eq!(channel_ticks, u32::from(ENTER_TICKS), "one entering channel");
+        assert_eq!(
+            channel_ticks,
+            u32::from(ENTER_TICKS),
+            "one entering channel"
+        );
         let entity = &world.entities[&unit];
         assert_eq!(entity.active_mode.as_deref(), Some(MODE));
         assert!(entity.order_queue.is_empty());
@@ -241,7 +246,11 @@ fn enter_then_leave_runs_both() -> TestResult {
     let entered = entered.ok_or("the unit entered")?;
     let left = left.ok_or("the unit left")?;
     assert_eq!(entered, u32::from(ENTER_TICKS), "the entering channel");
-    assert_eq!(left - entered, u32::from(LEAVE_TICKS), "the leaving channel");
+    assert_eq!(
+        left - entered,
+        u32::from(LEAVE_TICKS),
+        "the leaving channel"
+    );
     assert_eq!(world.entities[&unit].active_mode, None, "back in default");
     Ok(())
 }
@@ -271,7 +280,9 @@ fn a_satisfied_switch_changes_nothing() -> TestResult {
                 .iter()
                 .map(|outcome| outcome.result.clone())
                 .collect::<Vec<_>>(),
-            [Err(GameCommandError::ModeSwitch(ModeRejection::StanceRefuses))]
+            [Err(GameCommandError::ModeSwitch(
+                ModeRejection::StanceRefuses
+            ))]
         );
     }
     Ok(())

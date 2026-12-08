@@ -126,46 +126,7 @@ fn every_archetype_fighting_and_casting_publishes_only_what_the_rule_allows() ->
             }
         }
         if CAST_TICKS.contains(&tick) {
-            for (side, &(owner, _)) in sides.iter().enumerate() {
-                for &id in &armies[side] {
-                    let Some(entity) = world.entities.get(&id) else {
-                        continue;
-                    };
-                    let abilities = &catalog.get(entity.unit_type_id)?.abilities;
-                    for (index, ability) in abilities.iter().enumerate() {
-                        let ability_index = u8::try_from(index)?;
-                        // A mode is switched each way by its own order (plan
-                        // `2026-12-08-liberator-defender-viking-landing` D-1); the stance the
-                        // unit is in refuses one of the two.
-                        if matches!(
-                            ability.effect,
-                            sim_types::AbilityEffectSpec::SwitchMode { .. }
-                        ) {
-                            for direction in [ModeDirection::Enter, ModeDirection::Leave] {
-                                commands.push(command(
-                                    owner,
-                                    vec![id],
-                                    UnitOrder::SwitchMode {
-                                        ability_index,
-                                        direction,
-                                        target: None,
-                                    },
-                                ));
-                            }
-                            continue;
-                        }
-                        commands.push(command(
-                            owner,
-                            vec![id],
-                            UnitOrder::CastAbility {
-                                ability_index,
-                                target_pos: Some(entity.position),
-                                target_entity: None,
-                            },
-                        ));
-                    }
-                }
-            }
+            commands.extend(every_cast(&world, &catalog, &sides, &armies)?);
         }
         world.step_into(
             &TickBundle {
@@ -188,4 +149,52 @@ fn every_archetype_fighting_and_casting_publishes_only_what_the_rule_allows() ->
     });
     assert!(structures_seen, "structures must take part");
     Ok(())
+}
+
+/// Every unit of both armies casts each of its abilities at its own position; a mode is switched
+/// each way by its own order (plan `2026-12-08-liberator-defender-viking-landing` D-1), and the
+/// stance the unit is in refuses one of the two.
+fn every_cast(
+    world: &sim_core::SimWorld,
+    catalog: &UnitCatalog,
+    sides: &[(PlayerId, i32); 2],
+    armies: &[Vec<sim_types::EntityId>; 2],
+) -> Result<Vec<PlayerCommand>, Box<dyn Error>> {
+    let mut commands = Vec::new();
+    for (side, &(owner, _)) in sides.iter().enumerate() {
+        for &id in &armies[side] {
+            let Some(entity) = world.entities.get(&id) else {
+                continue;
+            };
+            for (index, ability) in catalog
+                .get(entity.unit_type_id)?
+                .abilities
+                .iter()
+                .enumerate()
+            {
+                let ability_index = u8::try_from(index)?;
+                if matches!(
+                    ability.effect,
+                    sim_types::AbilityEffectSpec::SwitchMode { .. }
+                ) {
+                    for direction in [ModeDirection::Enter, ModeDirection::Leave] {
+                        let order = UnitOrder::SwitchMode {
+                            ability_index,
+                            direction,
+                            target: None,
+                        };
+                        commands.push(command(owner, vec![id], order));
+                    }
+                    continue;
+                }
+                let order = UnitOrder::CastAbility {
+                    ability_index,
+                    target_pos: Some(entity.position),
+                    target_entity: None,
+                };
+                commands.push(command(owner, vec![id], order));
+            }
+        }
+    }
+    Ok(commands)
 }

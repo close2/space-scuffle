@@ -29,13 +29,13 @@ use sim_types::{
     Attribute, AttributeBonuses, AttributeFlags, AuthoredSupply, AutoRallySpec, AutocastSpec,
     BarrierSpec, BounceSpec, BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec,
     FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, MagazineLaunch,
-    MissileMover, MissilePhase, MissileValidation, MorphSpec, MoverType, OffCreepDamageSpec,
-    OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags, ProjectileTargetLossBehavior,
-    ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2,
-    SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin,
-    SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec,
-    TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
-    WeaponVisualKind,
+    MissileMover, MissilePhase, MissileValidation, ModeZoneSpec, MorphSpec, MoverType,
+    OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
+    ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
+    SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
+    SplashLineAxis, SplashLineOrigin, SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec,
+    StructureStrike, Supply, ThrowSpec, TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec,
+    UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
@@ -46,6 +46,7 @@ mod effects;
 mod factions;
 mod hangar_validation;
 mod larva;
+mod modes;
 mod morphs;
 mod movement_rules;
 mod placement_rules;
@@ -518,15 +519,25 @@ impl UnitArchetype {
         let replaced = stance
             .and_then(|mode| mode.ground_weapon_override.as_ref())
             .and_then(Option::as_ref);
-        self.weapon_against(target_mover, replaced)
+        let air = stance
+            .and_then(|mode| mode.air_weapon_override.as_ref())
+            .map(Option::as_ref);
+        self.weapon_in_stance(
+            target_mover,
+            StanceWeapons {
+                ground: replaced,
+                air,
+            },
+        )
     }
 
     /// Whether a unit of this archetype carries a weapon in `stance` (`None` is the default
     /// stance): the mode's replacement ground weapon when it sets one, otherwise the
-    /// archetype's ground, single or air weapon, by the rule `Entity::apply_mode_transition`
-    /// and [`Self::weapon_against`] apply to a live unit. A mode's `Some(None)` ground override
-    /// and its `air_weapon_override` are not applied to a live unit, so they do not change the
-    /// answer either (plan `2026-11-23-stance-checked-orders` D-3, §14).
+    /// archetype's ground or single weapon, or the stance's air weapon (the mode's
+    /// `air_weapon_override` when it sets one, else the archetype's), by the rule
+    /// [`Self::weapon_in_stance`] applies to a live unit (plan `2026-11-23-stance-checked-orders`
+    /// D-3; plan `2026-12-08-liberator-defender-viking-landing` D-2). A `Some(None)` ground
+    /// override is refused by catalog validation.
     ///
     /// Pure and allocation-free; the one rule for the default stance's Stop
     /// ([`Self::stance_orders`]), the client's Attack entry and its admission of attacks.
@@ -535,10 +546,11 @@ impl UnitArchetype {
     pub fn stance_armed(&self, stance: Option<&UnitModeSpec>) -> bool {
         let replaced =
             stance.is_some_and(|mode| matches!(mode.ground_weapon_override, Some(Some(_))));
-        replaced
-            || self.ground_weapon.is_some()
-            || self.weapon.is_some()
-            || self.air_weapon.is_some()
+        let air = match stance.and_then(|mode| mode.air_weapon_override.as_ref()) {
+            Some(overridden) => overridden.is_some(),
+            None => self.air_weapon.is_some(),
+        };
+        replaced || self.ground_weapon.is_some() || self.weapon.is_some() || air
     }
 
     /// Looks up a declarative mode specification by canonical mode name.
@@ -567,6 +579,34 @@ impl UnitArchetype {
         self.detection_radius.is_some()
     }
 
+    /// The air weapon override of this archetype's mode `active_mode` (`None` for the default
+    /// stance or a mode without one): `Some(None)` removes the air weapon, `Some(Some(w))`
+    /// replaces it (plan `2026-12-08-liberator-defender-viking-landing` D-2).
+    #[must_use]
+    pub fn air_override(&self, active_mode: Option<&str>) -> Option<Option<&WeaponSpec>> {
+        let mode = self.get_mode(active_mode?)?;
+        mode.air_weapon_override.as_ref().map(Option::as_ref)
+    }
+
+    /// The weapon against a target of locomotion `target_mover` for a unit whose stance has the
+    /// weapons `stance` (its replacement ground weapon and its air override, plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-2): as [`Self::weapon_against`], with
+    /// the air weapon replaced or removed when the stance overrides it.
+    #[must_use]
+    pub fn weapon_in_stance<'a>(
+        &'a self,
+        target_mover: MoverType,
+        stance: StanceWeapons<'a>,
+    ) -> Option<&'a WeaponSpec> {
+        let Some(air) = stance.air else {
+            return self.weapon_against(target_mover, stance.ground);
+        };
+        let ground = stance
+            .ground
+            .or_else(|| self.ground_weapon.as_ref().or(self.weapon.as_ref()));
+        pick_weapon(target_mover, ground, air)
+    }
+
     /// Selects the optimal weapon against a target with specified locomotion and optional siege stance weapon.
     ///
     /// Against [`MoverType::CliffWalker`] (e.g., Colossus), the target can be hit by both ground and air
@@ -583,28 +623,7 @@ impl UnitArchetype {
         } else {
             self.ground_weapon.as_ref().or(self.weapon.as_ref())
         };
-        let air = self.air_weapon.as_ref();
-
-        match target_mover {
-            MoverType::Ground | MoverType::CliffJumper => ground,
-            MoverType::Air => air,
-            MoverType::CliffWalker => match (ground, air) {
-                (Some(g), Some(a)) => {
-                    let dps_g = (g.base_damage.raw() * i64::from(g.attacks_count) * 1000)
-                        / i64::from(g.period_ticks.max(1));
-                    let dps_a = (a.base_damage.raw() * i64::from(a.attacks_count) * 1000)
-                        / i64::from(a.period_ticks.max(1));
-                    if dps_a > dps_g {
-                        Some(a)
-                    } else {
-                        Some(g)
-                    }
-                }
-                (Some(g), None) => Some(g),
-                (None, Some(a)) => Some(a),
-                (None, None) => None,
-            },
-        }
+        pick_weapon(target_mover, ground, self.air_weapon.as_ref())
     }
 
     /// Selects weapon for target locomotion and attribute flags.
@@ -1742,6 +1761,25 @@ pub(crate) struct UnitModeSpecDef {
     /// The stance's plain orders; required, so a mode written without them fails to load
     /// (plan `2026-11-23-anchored-commands` D-1).
     orders: StanceOrders,
+    /// The zone of a zoned mode (plan `2026-12-08-liberator-defender-viking-landing` D-3).
+    #[serde(default)]
+    zone: Option<ModeZoneDef>,
+}
+
+/// A mode's zone as authored in RON (plan `2026-12-08-liberator-defender-viking-landing` D-3);
+/// distances in world units.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModeZoneDef {
+    /// Radius of the circle around the point.
+    radius: f32,
+    /// Which units inside the circle the mode's weapons may target.
+    filter: sim_types::TargetFilter,
+    /// Greatest distance from the unit to the point at which the zone holds.
+    leash: f32,
+    /// Radius revealed around the point while the zone holds; omitted reveals nothing.
+    #[serde(default)]
+    reveal_radius: Option<f32>,
 }
 
 impl UnitModeSpecDef {
@@ -1789,6 +1827,12 @@ impl UnitModeSpecDef {
             air_weapon_override: resolve(self.air_weapon_override)?,
             energy_cost_per_second: SimScalar::from_f32_lossy(self.energy_cost_per_second),
             orders: self.orders,
+            zone: self.zone.map(|zone| ModeZoneSpec {
+                radius: SimScalar::from_f32_lossy(zone.radius),
+                filter: zone.filter,
+                leash: SimScalar::from_f32_lossy(zone.leash),
+                reveal_radius: zone.reveal_radius.map(SimScalar::from_f32_lossy),
+            }),
         })
     }
 }
@@ -3897,5 +3941,47 @@ mod tests {
         assert_eq!(host.created_units(), before, "the same unit once");
         host.capabilities.death_spawn = Some(death(UnitTypeId(999)));
         assert_eq!(host.created_units(), [before[0], UnitTypeId(999)]);
+    }
+}
+/// The weapons a unit's stance puts in place of its archetype's (plan
+/// `2026-12-08-liberator-defender-viking-landing` D-2): a replacement ground weapon, and an air
+/// override (`Some(None)` removes the air weapon, `Some(Some(w))` replaces it, `None` keeps the
+/// archetype's). Built by `Entity::stance_weapons`; read by [`UnitArchetype::weapon_in_stance`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct StanceWeapons<'a> {
+    /// The ground weapon replacing the archetype's, if any.
+    pub ground: Option<&'a WeaponSpec>,
+    /// The air weapon override, if the stance has one.
+    pub air: Option<Option<&'a WeaponSpec>>,
+}
+
+/// The weapon against a target of locomotion `target_mover` from the ground and air weapons at
+/// hand: the ground one against ground units and cliff jumpers, the air one against air units,
+/// and against a cliff walker whichever deals more damage per tick (ties to the ground weapon):
+/// `DPS = base_damage * attacks_count * 1000 / period_ticks`.
+fn pick_weapon<'a>(
+    target_mover: MoverType,
+    ground: Option<&'a WeaponSpec>,
+    air: Option<&'a WeaponSpec>,
+) -> Option<&'a WeaponSpec> {
+    match target_mover {
+        MoverType::Ground | MoverType::CliffJumper => ground,
+        MoverType::Air => air,
+        MoverType::CliffWalker => match (ground, air) {
+            (Some(g), Some(a)) => {
+                let dps_g = (g.base_damage.raw() * i64::from(g.attacks_count) * 1000)
+                    / i64::from(g.period_ticks.max(1));
+                let dps_a = (a.base_damage.raw() * i64::from(a.attacks_count) * 1000)
+                    / i64::from(a.period_ticks.max(1));
+                if dps_a > dps_g {
+                    Some(a)
+                } else {
+                    Some(g)
+                }
+            }
+            (Some(g), None) => Some(g),
+            (None, Some(a)) => Some(a),
+            (None, None) => None,
+        },
     }
 }

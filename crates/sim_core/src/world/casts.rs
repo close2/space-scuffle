@@ -256,6 +256,21 @@ impl SimWorld {
             .map(|(point, radius)| (point, self.cast_reach(caster, ability, radius)))
     }
 
+    /// The point a unit whose front order is a switch into a zoned mode walks to, with the reach
+    /// it brakes into (world units between centres: the switch's `cast_range` plus the unit's
+    /// radius, plan `2026-12-08-liberator-defender-viking-landing` D-3), or `None` when it stands
+    /// in reach and should try the switch now.
+    pub(crate) fn switch_approach_goal(
+        &self,
+        caster: &Entity,
+        ability: &AbilitySpec,
+        point: SimVec2,
+    ) -> Option<(SimVec2, SimScalar)> {
+        let reach = self.cast_reach(caster, ability, SimScalar::ZERO);
+        (!crate::movement::math::within_distance(caster.position, point, i128::from(reach.raw())))
+            .then_some((point, reach))
+    }
+
     /// The ability at `ability_index` of `caster`'s archetype, if both exist.
     pub(crate) fn cast_ability(&self, caster: &Entity, ability_index: u8) -> Option<&AbilitySpec> {
         self.cast_parts(caster.id, ability_index)

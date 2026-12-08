@@ -1350,22 +1350,30 @@ impl Canonical for UnitOrder {
             Self::SetAutocast { ability, on } => (28_u8, *ability, *on).encode(encoder),
             // Plan `2026-12-07-transport-unload-cadence` §6 (schema 80): Unload All At.
             Self::UnloadAt { target } => (29_u8, *target).encode(encoder),
-            // Plan `2026-12-08-liberator-defender-viking-landing` §6 (schema 81): a directional
-            // mode switch, its ability, its direction (0 `Enter`, 1 `Leave`) and its point.
-            Self::SwitchMode {
-                ability_index,
-                direction,
-                target,
-            } => {
-                let direction: u8 = match direction {
-                    sim_types::ModeDirection::Enter => 0,
-                    sim_types::ModeDirection::Leave => 1,
-                };
-                (30_u8, *ability_index, direction).encode(encoder);
-                target.encode(encoder);
-            }
+            // Plan `2026-12-08-liberator-defender-viking-landing` §6 (schema 81).
+            Self::SwitchMode { .. } => encode_switch(self, encoder),
         }
     }
+}
+
+/// Encodes a directional mode switch (plan `2026-12-08-liberator-defender-viking-landing` §6,
+/// schema 81): the tag 30, its ability index, its direction (0 `Enter`, 1 `Leave`) and its
+/// optional point. Any other order encodes nothing here.
+fn encode_switch(order: &UnitOrder, encoder: &mut Encoder) {
+    let UnitOrder::SwitchMode {
+        ability_index,
+        direction,
+        target,
+    } = order
+    else {
+        return;
+    };
+    let direction: u8 = match direction {
+        sim_types::ModeDirection::Enter => 0,
+        sim_types::ModeDirection::Leave => 1,
+    };
+    (30_u8, *ability_index, direction).encode(encoder);
+    target.encode(encoder);
 }
 
 #[cfg(test)]

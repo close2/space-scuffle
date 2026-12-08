@@ -598,7 +598,7 @@ impl SimWorld {
             };
             let can_answer = called
                 && arch
-                    .weapon_against(attacker_arch.mover_type, entity.active_siege_weapon())
+                    .weapon_in_stance(attacker_arch.mover_type, entity.stance_weapons(arch))
                     .is_some_and(|w| w.target_flags.intersects(attacker_arch.attributes));
             if can_answer {
                 answering.push(id);
@@ -875,18 +875,24 @@ impl SimWorld {
         self.catalog
             .get(target.unit_type_id)
             .is_ok_and(|target_arch| {
-                arch.weapon_against(target_arch.mover_type, entity.active_siege_weapon())
+                arch.weapon_in_stance(target_arch.mover_type, entity.stance_weapons(arch))
                     .is_some_and(|weapon| fires_without_attack_order(weapon, walking))
             })
     }
 
-    /// Whether `entity`'s weapon can engage `target` from where it stands right now.
+    /// Whether `entity`'s weapon can engage `target` from where it stands right now: in reach
+    /// and, for a unit in a zoned mode, inside its zone ([`SimWorld::zone_admits`], plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-3: an anchored unit's attack on a unit
+    /// it cannot engage ends, so does one on a unit outside the zone).
     fn reaches_from_here(&self, entity: &Entity, arch: &UnitArchetype, target: &Entity) -> bool {
         let Ok(target_arch) = self.catalog.get(target.unit_type_id) else {
             return false;
         };
+        if !self.zone_admits(entity, arch, target) {
+            return false;
+        }
         let Some(weapon) =
-            arch.weapon_against(target_arch.mover_type, entity.active_siege_weapon())
+            arch.weapon_in_stance(target_arch.mover_type, entity.stance_weapons(arch))
         else {
             return false;
         };
@@ -1265,7 +1271,7 @@ impl SimWorld {
                 continue;
             };
             let Some(weapon) =
-                arch.weapon_against(target_arch.mover_type, entity.active_siege_weapon())
+                arch.weapon_in_stance(target_arch.mover_type, entity.stance_weapons(arch))
             else {
                 continue;
             };
@@ -1276,7 +1282,9 @@ impl SimWorld {
             if dist > scan_range + radii {
                 continue;
             }
-            if !weapon.target_flags.intersects(target_arch.attributes) {
+            if !weapon.target_flags.intersects(target_arch.attributes)
+                || !self.zone_admits(entity, arch, neighbor)
+            {
                 continue;
             }
             if scope

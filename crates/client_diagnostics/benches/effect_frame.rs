@@ -243,6 +243,7 @@ fn units_at(units: &mut Vec<BubbleRenderInstance>, now: f64) {
             construction_hp_ratio: None,
             barrier_ratio: 0.0,
             housed: false,
+            mode_zone: None,
         });
     }
 }

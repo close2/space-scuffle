@@ -489,9 +489,9 @@ pub fn is_threat_to(
         return false;
     }
     candidate_archetype
-        .weapon_against(
+        .weapon_in_stance(
             chooser_archetype.mover_type,
-            candidate.active_siege_weapon(),
+            candidate.stance_weapons(candidate_archetype),
         )
         .is_some_and(|weapon| weapon.target_flags.intersects(chooser_archetype.attributes))
 }
