@@ -48,7 +48,10 @@
 //! either click. The hangar's build entry switches automatic builds by a right click (D-9). An
 //! autocast that is on is drawn with the accent stroke and "(auto)" after its caption; the
 //! state shown is on only when every selected unit declaring it has it on, and a click sends the
-//! opposite to the whole selection. A locked entry issues nothing by either button.
+//! opposite to the whole selection. A locked entry issues nothing by either button. A toggle
+//! (an autocast whose catalog entry names two captions, 5.0.14 `CAbilBehavior` `Flags Toggle`:
+//! Enable Building Attack; Amendment 1, D-A7) gets one entry captioned with the action it takes,
+//! switched by its left click alone, without the stroke or "(auto)".
 //!
 //! A selection holding production structures ends its root list with one rally entry per rally
 //! slot of their abilities, named by data, each arming [`CommandMode::Rally`] (plan
@@ -274,6 +277,15 @@ pub enum CardLabel {
     /// An autocast with no entry of its own, named by the catalog (plan
     /// `2026-12-07-autocast-toggle` D-8: Charge).
     Autocast(AutocastKey),
+    /// A toggle autocast, captioned by the catalog with the action it takes: its `enable`
+    /// caption when `on` is false, its `disable` caption when it is true (plan
+    /// `2026-12-07-autocast-toggle` Amendment 1, D-A7: Enable Building Attack).
+    Toggle {
+        /// The autocast's key.
+        key: AutocastKey,
+        /// Whether every selected unit declaring it has it on, so the entry turns it off.
+        on: bool,
+    },
     /// The creep generation switch (5.0.14 `GenerateCreep`; plan `2026-12-02-creep` WP6):
     /// "Generate Creep" when `on` is false, "Stop Generating Creep" when it is true.
     CreepGeneration {
@@ -1010,17 +1022,28 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
 
 /// The entry of the autocast `key`, if it has no entry of its own and a selected unit declares
 /// it (plan `2026-12-07-autocast-toggle` D-8): either click switches it, since the ability has
-/// no manual use (F-5); locked by research while every declaring unit lacks it.
+/// no manual use (F-5); locked by research while every declaring unit lacks it. A toggle
+/// (Amendment 1, D-A7) is switched by its left click alone, which names the action: no right
+/// click and no "(auto)" look, since 5.0.14 shows it as two command buttons, not an `AutoCast`
+/// button.
 fn autocast_entry(model: &HudModel, facts: &[SelectedFact], key: AutocastKey) -> Option<CardEntry> {
     if matches!(key, AutocastKey::Morph { .. }) {
         return None;
     }
     let state = autocast_state(model, facts, key)?;
     let action = state.action(key);
+    let lock = state
+        .locked
+        .then_some(CardLock::NeedsResearch(state.unlock));
+    if model.catalog.autocast_toggle(key).is_some() {
+        let label = CardLabel::Toggle { key, on: state.on };
+        return Some(CardEntry {
+            lock,
+            ..CardEntry::free(action, label)
+        });
+    }
     Some(CardEntry {
-        lock: state
-            .locked
-            .then_some(CardLock::NeedsResearch(state.unlock)),
+        lock,
         ..CardEntry::free(action, CardLabel::Autocast(key)).with_switch(key, state)
     })
 }
@@ -1319,6 +1342,13 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
             .map_or("", String::as_str),
         CardLabel::HangarBuild(member) => model.catalog.label(member),
         CardLabel::Autocast(key) => model.catalog.autocast_name(key),
+        CardLabel::Toggle { key, on } => model.catalog.autocast_toggle(key).map_or("", |toggle| {
+            if on {
+                toggle.disable.as_str()
+            } else {
+                toggle.enable.as_str()
+            }
+        }),
         CardLabel::HangarCancel { .. } => "Cancel last build",
         CardLabel::HangarAutoBuild { on: true } => "Auto-build: On",
         CardLabel::HangarAutoBuild { on: false } => "Auto-build: Off",
@@ -3717,6 +3747,10 @@ mod tests {
         matches!(source, sim_types::AutocastSource::Morph(_))
     }
 
+    fn toggle_source(source: &sim_types::AutocastSource) -> bool {
+        matches!(source, sim_types::AutocastSource::AcquireExcluded)
+    }
+
     /// Researches every upgrade that unlocks an ability of `unit_type` for `ME`.
     fn research_unlocks(world: &mut SimWorld, unit_type: UnitTypeId) -> TestResult {
         let slug = world.catalog.get(unit_type)?.slug.clone();
@@ -3917,6 +3951,140 @@ mod tests {
             .iter()
             .position(|label| matches!(label, CardLabel::Autocast(_)))
             .ok_or("an autocast entry")?;
+        let pointer = card.text[index].caption.as_ptr();
+        derive_card(&model, &facts, &mut card);
+        assert_eq!(card.text[index].caption.as_ptr(), pointer);
+        Ok(())
+    }
+
+    // --- Toggles (plan `2026-12-07-autocast-toggle` Amendment 1, D-A7) ------------------------
+
+    /// The first archetype with a toggle autocast, its key and its captions.
+    fn toggler(world: &SimWorld) -> Outcome<(UnitTypeId, AutocastKey, sim_types::ToggleNames)> {
+        let kind = autocaster(world, toggle_source)?;
+        let spec = world
+            .catalog
+            .get(kind)?
+            .capabilities
+            .autocasts
+            .iter()
+            .find(|spec| toggle_source(&spec.source))
+            .ok_or("the toggle")?
+            .clone();
+        let key = world.catalog.autocast_key(&spec).ok_or("its key")?;
+        Ok((kind, key, spec.toggle.ok_or("toggle captions")?))
+    }
+
+    /// The toggle entry of `card` and its caption.
+    fn toggle_entry(card: &CommandCard, key: AutocastKey) -> Outcome<(&CardSlot, &str)> {
+        let index = labels(card)
+            .iter()
+            .position(|label| matches!(label, CardLabel::Toggle { key: k, .. } if *k == key))
+            .ok_or("the toggle entry")?;
+        let slot = card.slots[index].as_ref().ok_or("slot")?;
+        Ok((slot, card.text[index].caption.as_str()))
+    }
+
+    /// C-A1, C-A4: a selection of the toggle's units shows the enable caption with the primary
+    /// action switching on and no secondary action (a right click asks nothing); switched on, the
+    /// disable caption switching off. No "(auto)" look either way.
+    #[test]
+    fn ca1_a_toggle_names_its_action() -> TestResult {
+        let mut world = flat_world()?;
+        let (kind, key, names) = toggler(&world)?;
+        let unit = world.spawn_unit(kind, ME, SimVec2::from_i32(30, 30))?;
+        order(&mut world, Vec::new());
+        let card = card_for(&world, &[unit]);
+        let (slot, caption) = toggle_entry(&card, key)?;
+        assert_eq!(slot.label, CardLabel::Toggle { key, on: false });
+        assert_eq!(
+            slot.action,
+            CardAction::Order(UnitOrder::SetAutocast {
+                ability: key,
+                on: true
+            })
+        );
+        assert_eq!(slot.secondary, None, "C-A4: a right click issues nothing");
+        assert_eq!(slot.autocast, None);
+        assert!(slot.enabled);
+        assert!(caption.ends_with(&names.enable), "{caption}");
+        assert!(!caption.ends_with(AUTOCAST_SUFFIX));
+        order(
+            &mut world,
+            vec![(
+                vec![unit],
+                UnitOrder::SetAutocast {
+                    ability: key,
+                    on: true,
+                },
+            )],
+        );
+        let card = card_for(&world, &[unit]);
+        let (slot, caption) = toggle_entry(&card, key)?;
+        assert_eq!(slot.label, CardLabel::Toggle { key, on: true });
+        assert_eq!(
+            slot.action,
+            CardAction::Order(UnitOrder::SetAutocast {
+                ability: key,
+                on: false
+            })
+        );
+        assert_eq!(slot.secondary, None);
+        assert!(caption.ends_with(&names.disable), "{caption}");
+        assert!(
+            slot_with(&card, CardLabel::Autocast(key)).is_none(),
+            "no autocast-style entry"
+        );
+        Ok(())
+    }
+
+    /// C-A2: a mixed selection (one unit on) shows the enable caption and sends `on: true` to
+    /// all.
+    #[test]
+    fn ca2_a_mixed_toggle_selection_enables_all() -> TestResult {
+        let mut world = flat_world()?;
+        let (kind, key, names) = toggler(&world)?;
+        let a = world.spawn_unit(kind, ME, SimVec2::from_i32(30, 30))?;
+        let b = world.spawn_unit(kind, ME, SimVec2::from_i32(34, 30))?;
+        order(
+            &mut world,
+            vec![(
+                vec![b],
+                UnitOrder::SetAutocast {
+                    ability: key,
+                    on: true,
+                },
+            )],
+        );
+        let card = card_for(&world, &[a, b]);
+        let (slot, caption) = toggle_entry(&card, key)?;
+        assert_eq!(slot.label, CardLabel::Toggle { key, on: false });
+        assert_eq!(
+            slot.action,
+            CardAction::Order(UnitOrder::SetAutocast {
+                ability: key,
+                on: true
+            })
+        );
+        assert!(caption.ends_with(&names.enable), "{caption}");
+        Ok(())
+    }
+
+    /// C-A3: a warm card with the toggle entry rewrites no text when nothing changed.
+    #[test]
+    fn ca3_a_warm_card_with_a_toggle_allocates_no_new_text() -> TestResult {
+        let mut world = flat_world()?;
+        let (kind, key, _) = toggler(&world)?;
+        let unit = world.spawn_unit(kind, ME, SimVec2::from_i32(30, 30))?;
+        order(&mut world, Vec::new());
+        let model = model_of(&world, &[]);
+        let facts = [fact(&world, unit)];
+        let mut card = CommandCard::default();
+        derive_card(&model, &facts, &mut card);
+        let index = labels(&card)
+            .iter()
+            .position(|label| matches!(label, CardLabel::Toggle { key: k, .. } if *k == key))
+            .ok_or("the toggle entry")?;
         let pointer = card.text[index].caption.as_ptr();
         derive_card(&model, &facts, &mut card);
         assert_eq!(card.text[index].caption.as_ptr(), pointer);

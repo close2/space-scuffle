@@ -26,7 +26,9 @@ use std::collections::BTreeMap;
 use sim_core::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABILITY_SLUG};
 use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::enums::ShapeKind;
-use sim_types::{AutocastKey, AutocastSource, SimScalar, StanceOrders, UnitTypeId, UpgradeEffect};
+use sim_types::{
+    AutocastKey, AutocastSource, SimScalar, StanceOrders, ToggleNames, UnitTypeId, UpgradeEffect,
+};
 
 use crate::battle_pipeline::commands::{
     cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget,
@@ -207,8 +209,19 @@ pub struct CommandCatalog {
     modes: Vec<ModeLabels>,
     /// Every cast, indexed by [`CastId`]; labels from the first archetype that declares it.
     casts: Vec<CastLabels>,
-    /// Every autocast's card name, by key; from the first archetype that declares it.
-    autocasts: BTreeMap<AutocastKey, String>,
+    /// Every autocast's card name and toggle captions, by key; from the first archetype that
+    /// declares it.
+    autocasts: BTreeMap<AutocastKey, AutocastLabels>,
+}
+
+/// The card's words for one autocast (plan `2026-12-07-autocast-toggle` D-8, Amendment 1 D-A3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutocastLabels {
+    /// The ability's card name.
+    pub name: String,
+    /// For a toggle, its two captions: the action that switches it on and the one that switches
+    /// it off. `None` for a right-click `AutoCast` switch.
+    pub toggle: Option<ToggleNames>,
 }
 
 impl CommandCatalog {
@@ -251,7 +264,16 @@ impl CommandCatalog {
     /// The card name of the autocast `key`, or an empty string for one the catalog lacks.
     #[must_use]
     pub fn autocast_name(&self, key: AutocastKey) -> &str {
-        self.autocasts.get(&key).map_or("", String::as_str)
+        self.autocasts
+            .get(&key)
+            .map_or("", |labels| labels.name.as_str())
+    }
+
+    /// The toggle captions of the autocast `key`, if it is a toggle (plan
+    /// `2026-12-07-autocast-toggle` Amendment 1, D-A3, D-A7).
+    #[must_use]
+    pub fn autocast_toggle(&self, key: AutocastKey) -> Option<&ToggleNames> {
+        self.autocasts.get(&key)?.toggle.as_ref()
     }
 
     /// Every autocast's key, in key order.
@@ -420,13 +442,17 @@ fn autocast_commands(
         .collect()
 }
 
-/// Every autocast's card name, by key, from the first archetype that declares it.
-fn intern_autocasts(units: &UnitCatalog) -> BTreeMap<AutocastKey, String> {
+/// Every autocast's card name and toggle captions, by key, from the first archetype that
+/// declares it.
+fn intern_autocasts(units: &UnitCatalog) -> BTreeMap<AutocastKey, AutocastLabels> {
     let mut names = BTreeMap::new();
     for archetype in units.archetypes() {
         for spec in &archetype.capabilities.autocasts {
             if let Some(key) = units.autocast_key(spec) {
-                names.entry(key).or_insert_with(|| spec.name.clone());
+                names.entry(key).or_insert_with(|| AutocastLabels {
+                    name: spec.name.clone(),
+                    toggle: spec.toggle.clone(),
+                });
             }
         }
     }
