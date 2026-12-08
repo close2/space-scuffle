@@ -84,6 +84,7 @@ impl Fixture {
             usage: sim_types::AbilityUsage::default(),
             stops_without_deceleration: false,
             casts_while_moving: false,
+            transient: false,
         }];
         Ok(())
     }
@@ -485,6 +486,8 @@ fn widened_blink_and_flee_queries_preserve_exact_admission_and_payments() -> Tes
         effect: AbilityEffectSpec::BlinkTeleport {
             max_range: SimScalar::from_num(50_000),
             cooldown_ticks: 20,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -494,6 +497,7 @@ fn widened_blink_and_flee_queries_preserve_exact_admission_and_payments() -> Tes
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }];
     let id = f.spawn(f.air, point(2, 2))?;
     f.world.entities.get_mut(&id).ok_or("actor")?.energy = SimScalar::from_num(10);
@@ -680,6 +684,8 @@ fn queued_blink_commits_pre_cast_origin_with_exact_destination_and_payment() -> 
         effect: AbilityEffectSpec::BlinkTeleport {
             max_range: SimScalar::from_num(12),
             cooldown_ticks: 20,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -689,6 +695,7 @@ fn queued_blink_commits_pre_cast_origin_with_exact_destination_and_payment() -> 
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }];
     let origin = point(8, 8);
     let destination = point(18, 8);

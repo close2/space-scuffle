@@ -346,6 +346,8 @@ fn a_unit_that_may_not_blink_is_refused_the_blink() {
         effect: AbilityEffectSpec::BlinkTeleport {
             max_range: SimScalar::from_i32(8),
             cooldown_ticks: 0,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -355,6 +357,7 @@ fn a_unit_that_may_not_blink_is_refused_the_blink() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     });
     let index = u8::try_from(arch.abilities.len() - 1).expect("few abilities");
     let blinker = spawn(&mut w, kind, 0, SimVec2::from_i32(20, 20));
