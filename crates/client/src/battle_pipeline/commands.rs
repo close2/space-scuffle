@@ -125,14 +125,10 @@ impl SubmissionError {
     }
 }
 
-/// Which way a mode command switches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ModeDirection {
-    /// Into the mode: the ability's `name`, for example Siege Mode or Burrow.
-    Enter,
-    /// Out of the mode: the ability's `leave_name`, for example Tank Mode or Unburrow.
-    Leave,
-}
+/// Which way a mode command switches: the simulation's own direction (plan
+/// `2026-12-08-liberator-defender-viking-landing` D-1), re-exported where the card and the
+/// command mode have always named it.
+pub use sim_types::ModeDirection;
 
 /// What a targeted effect-tree ability aims at (plan `2026-11-10-spellcaster-mechanics` D-10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -332,10 +328,12 @@ impl BattleCommandQueue {
     ///
     /// A member is a recipient when the player may still give orders, it is owned, alive,
     /// finished and not carried, its archetype has a mode ability for `mode_name` (the first,
-    /// by index), the simulation would admit that cast now ([`SimWorld::would_admit_cast`]:
-    /// channel, unlock, cooldown, energy) and its settled mode matches `direction`: `Leave`
-    /// exactly when it settles in `mode_name` ([`Entity::settled_mode`]). Each command keeps
-    /// its direction, and [`Self::prepare_tick`] checks it again against the tick's world.
+    /// by index), and the simulation would take the order
+    /// ([`SimWorld::switch_order_admission`]: the settled stance suits `direction`, and the
+    /// switch is cast now or after a running channel; a switch Shift queues behind other orders
+    /// is judged when it reaches the front). Each command carries its direction
+    /// (`UnitOrder::SwitchMode`), and [`Self::prepare_tick`] checks it again against the tick's
+    /// world.
     /// Returns the sequence of the last command. Allocation belongs to the user action.
     /// # Errors
     /// [`SubmissionError::EmptySelection`] if no member qualifies, a closed match, a missing
@@ -369,7 +367,7 @@ impl BattleCommandQueue {
             let Some(index) = mode_ability_index(archetype, mode_name) else {
                 continue;
             };
-            if !can_switch(world, entity, archetype, index, mode_name, direction) {
+            if !can_switch(world, entity, index, direction, queued) {
                 continue;
             }
             match groups.binary_search_by_key(&index, |(group, _)| *group) {
@@ -382,10 +380,10 @@ impl BattleCommandQueue {
             let command = PlayerCommand {
                 player_id: player,
                 entities,
-                order: UnitOrder::CastAbility {
+                order: UnitOrder::SwitchMode {
                     ability_index,
-                    target_pos: None,
-                    target_entity: None,
+                    direction,
+                    target: None,
                 },
                 queue: queued,
             };
@@ -976,10 +974,12 @@ fn capable(
                             .map_or(1, |rally| rally.slots.len())
                 })
         }
+        // A mode switch is sent and checked again at its tick only by `submit_mode_switch` (plan
+        // `2026-11-09-client-mode-commands` D-4; plan
+        // `2026-12-08-liberator-defender-viking-landing` D-1).
+        UnitOrder::SwitchMode { .. } => false,
         // Only a targeted effect-tree cast (plan `2026-11-10-spellcaster-mechanics` D-10). A
-        // mode switch needs a direction, which only `submit_mode_switch` carries and checks
-        // again at its tick (plan `2026-11-09-client-mode-commands` D-4). Other abilities have
-        // no command yet (B-69).
+        // mode toggle is never cast; other abilities have no command yet (B-69).
         UnitOrder::CastAbility {
             ability_index,
             target_pos,
@@ -1084,6 +1084,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::Harvest { .. }
         | UnitOrder::ReturnCargo
         | UnitOrder::CastAbility { .. }
+        | UnitOrder::SwitchMode { .. }
         | UnitOrder::CancelConstruction
         | UnitOrder::Research { .. }
         | UnitOrder::CancelProduction { .. }
@@ -1212,22 +1213,18 @@ fn retain_casters(world: &SimWorld, pending: &mut PendingCommand) {
         .retain(|id| world.would_accept_cast_order(*id, ability_index, target_pos, target_entity));
 }
 
-/// Whether `entity`, of `archetype`, can switch `mode_name` in `direction` now with the ability
-/// at `ability_index`: the simulation would admit the cast, and the unit's settled mode is the
-/// one the direction leaves from.
+/// Whether `entity` would take a switch of the mode of its ability at `ability_index` in
+/// `direction`, given with `queued` (Shift): the simulation's own order admission
+/// ([`SimWorld::switch_order_admission`], plan `2026-12-08-liberator-defender-viking-landing`
+/// D-1), so the card cannot drift from the tick.
 fn can_switch(
     world: &SimWorld,
     entity: &Entity,
-    archetype: &UnitArchetype,
     ability_index: u8,
-    mode_name: &str,
     direction: ModeDirection,
+    queued: bool,
 ) -> bool {
-    let settles_in_mode = entity
-        .settled_mode(archetype)
-        .is_some_and(|mode| mode.mode_name == mode_name);
-    world.would_admit_cast(entity.id, ability_index, None, None)
-        && settles_in_mode == (direction == ModeDirection::Leave)
+    world.switch_order_admission(entity.id, ability_index, direction, None, queued) == Ok(true)
 }
 
 /// Revalidates a pending command against the world of the tick that will execute it.
@@ -1248,7 +1245,7 @@ fn validate_mode_switch(
     direction: ModeDirection,
 ) -> Result<(), SubmissionError> {
     accepts_orders(world, command.player_id)?;
-    let UnitOrder::CastAbility { ability_index, .. } = command.order else {
+    let UnitOrder::SwitchMode { ability_index, .. } = command.order else {
         return Err(SubmissionError::UnsupportedOrder);
     };
     if command.player_id.slot().is_none() {
@@ -1278,14 +1275,7 @@ fn validate_mode_switch(
             .and_then(|ability| mode_of_ability(archetype, ability))
             .is_some_and(|mode_name| {
                 mode_ability_index(archetype, mode_name) == Some(ability_index)
-                    && can_switch(
-                        world,
-                        entity,
-                        archetype,
-                        ability_index,
-                        mode_name,
-                        direction,
-                    )
+                    && can_switch(world, entity, ability_index, direction, command.queue)
             });
         if !qualifies {
             return Err(SubmissionError::Capability(*id));

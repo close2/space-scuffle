@@ -72,8 +72,8 @@ use crate::steering::{
 use crate::{SimWorld, WeaponPhase};
 use sim_map::{MapError, PathRequestWithVision, PathResult, Pathfinder, PlayerVisionMap, SimMap};
 use sim_types::{
-    AbilitySpec, AllowedMovement, AnimState, AttackOrigin, EntityId, MoverType, PerPlayer,
-    PlayerSlot, SimAngle, SimScalar, SimVec2, Tick, UnitOrder, MAX_PLAYERS,
+    AbilitySpec, AllowedMovement, AnimState, AttackOrigin, EntityId, ModeDirection, MoverType,
+    PerPlayer, PlayerSlot, SimAngle, SimScalar, SimVec2, Tick, UnitOrder, MAX_PLAYERS,
 };
 use std::ops::ControlFlow;
 
@@ -331,6 +331,9 @@ pub(crate) type CastRequest = (EntityId, u8, Option<SimVec2>, Option<EntityId>);
 pub(crate) struct PreparedCast {
     /// The caster, the ability index and the cast's targets.
     request: CastRequest,
+    /// The direction of a mode switch (plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-1); `None` for every other cast.
+    switch: Option<ModeDirection>,
     /// The caster's glide this tick, or `None` when it halts.
     glide: Option<MotionProposal>,
 }
@@ -363,6 +366,10 @@ struct WalkGoal {
 
 enum MotionAction {
     Commit(MotionProposal),
+    /// The front order is a mode switch the unit's settled stance refuses: it is dropped and the
+    /// next order is prepared on the same tick (plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-1).
+    DropSwitch,
     Pursue(EntityId, AttackOrigin),
     Cast(PreparedCast),
     /// The unit follows its front order's target ([`follow`]); prepared in entity order.
@@ -1209,7 +1216,16 @@ impl SimWorld {
         // The determinism probe (`set_movement_order_rotation`): the visit starts `offset` places
         // in and wraps round; offset 0 visits in entity order, as shipped.
         for &entry in super::rotated(&entries, self.movement.order_rotation) {
-            match self.prepare_actor_motion(entry) {
+            let mut action = self.prepare_actor_motion(entry);
+            // Each drop shortens the queue, so this ends.
+            while matches!(action, Ok(MotionAction::DropSwitch)) {
+                if let Some(actor) = self.entities.get_mut(&entry.id) {
+                    actor.order_queue.pop_front();
+                }
+                action = self.prepare_actor_motion(entry);
+            }
+            match action {
+                Ok(MotionAction::DropSwitch) => {}
                 Ok(MotionAction::Commit(proposal)) => self.commit_motion(entry, proposal),
                 Ok(MotionAction::Pursue(target, origin)) => {
                     pursuits.push((entry, target, origin));
@@ -1224,6 +1240,7 @@ impl SimWorld {
         }
         for (entry, cast) in casts.drain(..) {
             let (_, ability, pos, target) = cast.request;
+            let switch = cast.switch;
             let Some(origin) = self.entities.get(&entry.id).map(|actor| actor.position) else {
                 self.report_movement_invariant(MovementInvariant::InvalidState {
                     entity: entry.id,
@@ -1231,7 +1248,11 @@ impl SimWorld {
                 });
                 continue;
             };
-            match self.try_execute_ability_prevalidated(entry.id, ability, pos, target) {
+            let attempt = match switch {
+                Some(direction) => self.try_switch_prevalidated(entry.id, ability, direction, pos),
+                None => self.try_execute_ability_prevalidated(entry.id, ability, pos, target),
+            };
+            match attempt {
                 Ok(_) => {
                     if let Some(actor) = self.entities.get_mut(&entry.id) {
                         actor.pos_at_tick_start = origin;
@@ -1437,16 +1458,33 @@ impl SimWorld {
             // then, with Shift, to unsiege, unsieges once the target is gone. A channelling unit
             // finishes its channel first, as the cast's own admission requires.
             if actor.channeling_remaining_ticks == 0 {
-                if let Some(&UnitOrder::CastAbility {
-                    ability_index,
-                    target_pos,
-                    target_entity,
-                }) = actor.order_queue.front()
-                {
-                    return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
-                        request: (id, ability_index, target_pos, target_entity),
-                        glide: None,
-                    })));
+                if self.front_switch_refused(actor) {
+                    return Ok(ControlFlow::Break(MotionAction::DropSwitch));
+                }
+                match actor.order_queue.front() {
+                    Some(&UnitOrder::CastAbility {
+                        ability_index,
+                        target_pos,
+                        target_entity,
+                    }) => {
+                        return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                            request: (id, ability_index, target_pos, target_entity),
+                            switch: None,
+                            glide: None,
+                        })));
+                    }
+                    Some(&UnitOrder::SwitchMode {
+                        ability_index,
+                        direction,
+                        target,
+                    }) => {
+                        return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                            request: (id, ability_index, target, None),
+                            switch: Some(direction),
+                            glide: None,
+                        })));
+                    }
+                    _ => {}
                 }
             }
             proposal.clear_route = false;
@@ -1502,6 +1540,7 @@ impl SimWorld {
                 let Some(ability) = self.cast_ability(actor, ability_index) else {
                     return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
                         request,
+                        switch: None,
                         glide: None,
                     })));
                 };
@@ -1509,10 +1548,32 @@ impl SimWorld {
                     self.cast_approach_goal(actor, ability, target_pos, target_entity)
                 else {
                     let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
-                    return self.start_cast(entry, actor, request, start, proposal);
+                    return self.start_cast(entry, actor, (request, None), start, proposal);
                 };
                 brake_short = (!ability.stops_without_deceleration).then_some(reach);
                 clamp_into_domain(entry.policy, &self.map, goal)
+            }
+            Some(&UnitOrder::SwitchMode {
+                ability_index,
+                direction,
+                target,
+            }) => {
+                // A queued switch the settled stance refuses is dropped here (plan
+                // `2026-12-08-liberator-defender-viking-landing` D-1); any other waits for rest and
+                // casts where the unit stands, as a mode toggle always has.
+                if self.front_switch_refused(actor) {
+                    return Ok(ControlFlow::Break(MotionAction::DropSwitch));
+                }
+                let request = (id, ability_index, target, None);
+                let Some(ability) = self.cast_ability(actor, ability_index) else {
+                    return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                        request,
+                        switch: Some(direction),
+                        glide: None,
+                    })));
+                };
+                let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
+                return self.start_cast(entry, actor, (request, Some(direction)), start, proposal);
             }
             _ => {
                 self.coast(entry, actor, &mut proposal)?;
@@ -1540,13 +1601,14 @@ impl SimWorld {
         &self,
         entry: MotionEntry,
         actor: &Entity,
-        request: CastRequest,
+        (request, switch): (CastRequest, Option<ModeDirection>),
         start: CastStart,
         mut proposal: MotionProposal,
     ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
         if start == CastStart::Halt {
             return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
                 request,
+                switch,
                 glide: None,
             })));
         }
@@ -1557,6 +1619,7 @@ impl SimWorld {
         Ok(ControlFlow::Break(match start {
             CastStart::CastGliding => MotionAction::Cast(PreparedCast {
                 request,
+                switch,
                 glide: Some(proposal),
             }),
             CastStart::Halt | CastStart::WaitForRest => MotionAction::Commit(proposal),

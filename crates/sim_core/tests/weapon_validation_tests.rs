@@ -1588,7 +1588,7 @@ fn a_sieged_tank_needs_a_spotter_beyond_its_sight() -> TestResult {
         cell_centre(SHOOTER_CELL.0, SHOOTER_CELL.1),
     )?;
     assert!(
-        world.execute_ability(tank_id, mode_ability, None, None),
+        world.switch_mode(tank_id, mode_ability, sim_types::ModeDirection::Enter, None),
         "the siege is admitted"
     );
     let mut tick = 0;

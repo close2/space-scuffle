@@ -1872,7 +1872,12 @@ fn edited_stance_orders_change_the_loaded_rule() -> TestResult {
                     PlayerId(0),
                     SimVec2::new(SimScalar::from_num(12), SimScalar::from_num(12)),
                 )?;
-                assert!(world.execute_ability(unit, u8::try_from(ability)?, None, None));
+                assert!(world.switch_mode(
+                    unit,
+                    u8::try_from(ability)?,
+                    sim_types::ModeDirection::Enter,
+                    None
+                ));
                 let entity = &world.entities[&unit];
                 assert_eq!(entity.settled_stance_orders(loaded), expected);
             }
@@ -2214,7 +2219,12 @@ fn settled_in(
         PlayerId(0),
         SimVec2::new(SimScalar::from_num(12), SimScalar::from_num(12)),
     )?;
-    assert!(world.execute_ability(unit, switch_of(arch, mode)?, None, None));
+    assert!(world.switch_mode(
+        unit,
+        switch_of(arch, mode)?,
+        sim_types::ModeDirection::Enter,
+        None
+    ));
     for _ in 0..400 {
         if world.entities[&unit].channeling_remaining_ticks == 0 {
             return Ok(unit);

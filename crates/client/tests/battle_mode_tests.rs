@@ -317,7 +317,7 @@ fn in_mode(harness: &Harness, unit: EntityId) -> bool {
 }
 
 fn is_cast(command: &PlayerCommand, index: u8) -> bool {
-    matches!(command.order, UnitOrder::CastAbility { ability_index, .. } if ability_index == index)
+    matches!(command.order, UnitOrder::SwitchMode { ability_index, .. } if ability_index == index)
 }
 
 fn point(rect: egui::Rect) -> Vec2 {

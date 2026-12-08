@@ -31,8 +31,8 @@ use sim_map::{
     MapStartLocation, MapValidationError, TerrainKind,
 };
 use sim_types::{
-    AbilityTargetKind, AttackCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2,
-    UnitOrder, UnitTypeId,
+    AbilityTargetKind, AttackCommand, ModeDirection, PlayerId, PlayerSlot, ShapeKind, SimScalar,
+    SimVec2, UnitOrder, UnitTypeId,
 };
 
 use crate::catalog::{RuntimeCatalogs, UnitCatalog};
@@ -465,8 +465,10 @@ fn standable_cell_centre(
     ))
 }
 
-/// Queues, for every unit of `player_slot` whose archetype has a mode-switch ability, a cast of
-/// its first such ability behind the orders it already has ([`InitialOrder::EnterModes`]).
+/// Queues, for every unit of `player_slot` whose archetype has a mode-switch ability, a switch
+/// into the mode of its first such ability (`SwitchMode` with [`ModeDirection::Enter`], plan
+/// `2026-12-08-liberator-defender-viking-landing` D-1) behind the orders it already has
+/// ([`InitialOrder::EnterModes`]).
 fn enter_modes(world: &mut SimWorld, player_slot: u8) -> Result<(), ScenarioError> {
     let mut ordered = 0_usize;
     for entity in world.entities.values_mut() {
@@ -482,10 +484,10 @@ fn enter_modes(world: &mut SimWorld, player_slot: u8) -> Result<(), ScenarioErro
         else {
             continue;
         };
-        let order = UnitOrder::CastAbility {
+        let order = UnitOrder::SwitchMode {
             ability_index,
-            target_pos: None,
-            target_entity: None,
+            direction: ModeDirection::Enter,
+            target: None,
         };
         let queued = !entity.order_queue.is_empty();
         entity

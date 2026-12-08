@@ -19,8 +19,8 @@
 use sim_core::UnitCatalog;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AnimState, PlayerCommand, PlayerId, RenderSnapshot, ShapeKind, SimScalar, SimVec2, Tick,
-    TickBundle, UnitOrder, UnitTypeId,
+    AnimState, ModeDirection, PlayerCommand, PlayerId, RenderSnapshot, ShapeKind, SimScalar,
+    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -131,13 +131,34 @@ fn every_archetype_fighting_and_casting_publishes_only_what_the_rule_allows() ->
                     let Some(entity) = world.entities.get(&id) else {
                         continue;
                     };
-                    let abilities = catalog.get(entity.unit_type_id)?.abilities.len();
-                    for index in 0..abilities {
+                    let abilities = &catalog.get(entity.unit_type_id)?.abilities;
+                    for (index, ability) in abilities.iter().enumerate() {
+                        let ability_index = u8::try_from(index)?;
+                        // A mode is switched each way by its own order (plan
+                        // `2026-12-08-liberator-defender-viking-landing` D-1); the stance the
+                        // unit is in refuses one of the two.
+                        if matches!(
+                            ability.effect,
+                            sim_types::AbilityEffectSpec::SwitchMode { .. }
+                        ) {
+                            for direction in [ModeDirection::Enter, ModeDirection::Leave] {
+                                commands.push(command(
+                                    owner,
+                                    vec![id],
+                                    UnitOrder::SwitchMode {
+                                        ability_index,
+                                        direction,
+                                        target: None,
+                                    },
+                                ));
+                            }
+                            continue;
+                        }
                         commands.push(command(
                             owner,
                             vec![id],
                             UnitOrder::CastAbility {
-                                ability_index: u8::try_from(index)?,
+                                ability_index,
                                 target_pos: Some(entity.position),
                                 target_entity: None,
                             },

@@ -19,6 +19,7 @@ use sim_core::{
     },
     transport::TransportAdmissionError,
     world::autocast::AutocastRejection,
+    world::mode_switch::ModeRejection,
 };
 use sim_map::PlacementFailureReason;
 use sim_types::{PlacementFlag, SiteRefusal};
@@ -313,6 +314,18 @@ const fn autocast_reason(rejection: AutocastRejection) -> &'static str {
     }
 }
 
+/// Why the simulation refused a mode switch, or a cast naming a mode toggle (plan
+/// `2026-12-08-liberator-defender-viking-landing` D-1), in the feed's style.
+const fn mode_reason(rejection: ModeRejection) -> &'static str {
+    match rejection {
+        ModeRejection::UseSwitchMode => "that stance change needs its own command",
+        ModeRejection::NotAModeSwitch => "no selected unit can change to that stance",
+        ModeRejection::StanceRefuses => "the selected units are already in that stance",
+        ModeRejection::PointRequired => "that stance needs a target point",
+        ModeRejection::PointNotTaken => "that stance takes no target point",
+    }
+}
+
 /// Why the simulation refused a morph or a morph cancel (plan
 /// `2026-12-02-morphs-larva-warpin-power` D-5, D-6), in the feed's style. The feed names no
 /// unit or structure.
@@ -414,6 +427,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::Hangar(rejection) => hangar_reason(*rejection),
         GameCommandError::CreepGeneration(rejection) => creep_generation_reason(*rejection),
         GameCommandError::Autocast(rejection) => autocast_reason(*rejection),
+        GameCommandError::ModeSwitch(rejection) => mode_reason(*rejection),
         GameCommandError::Morph(rejection) => morph_reason(*rejection),
         GameCommandError::MorphingRecipient(_) => "a selected unit is morphing",
         GameCommandError::WarpIn(rejection) => warp_in_reason(*rejection),

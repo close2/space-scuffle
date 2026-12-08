@@ -428,6 +428,23 @@ SuiteCatalog(
             ],
         ),
         (
+            // Mode switches (plan 2026-12-08-liberator-defender-viking-landing, B-27, B-46, B-95):
+            // the directional switch's admission and dispatch, a mode's zone and landing, and the
+            // mode data's checks. The client's card, command mode and feed send and show them.
+            name: "mode switches",
+            paths: [
+                "crates/sim_core/src/world/abilities.rs",
+                "crates/sim_core/src/world/mode_switch.rs",
+            ],
+            targets: [
+                "sim_core/mode_switch_direction_tests",
+                "sim_core/stance_orders_tests",
+                "sim_core/spells_and_abilities_tests",
+                "sim_core/burrow_attack_tests",
+                "client/lib",
+            ],
+        ),
+        (
             // The autocast switch (plan 2026-12-07-autocast-toggle, B-94): the data, the per-unit
             // switch word, the command's admission and the view; the dash and the automatic
             // morph read the switch, and the client's card and feed show it.

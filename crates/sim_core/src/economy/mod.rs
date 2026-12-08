@@ -195,6 +195,10 @@ pub enum GameCommandError {
     /// An autocast switch changed nothing (plan `2026-12-07-autocast-toggle` D-6).
     #[error(transparent)]
     Autocast(#[from] crate::world::autocast::AutocastRejection),
+    /// A mode switch, or a cast naming a mode toggle, changed nothing (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1).
+    #[error(transparent)]
+    ModeSwitch(#[from] crate::world::mode_switch::ModeRejection),
     /// A morph or morph cancel changed nothing (plan `2026-12-02-morphs-larva-warpin-power`
     /// D-5, D-6).
     #[error(transparent)]

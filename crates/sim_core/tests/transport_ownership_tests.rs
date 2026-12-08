@@ -15,8 +15,8 @@ use sim_core::{SimWorld, UnitCatalog, UpgradeCatalog, WeaponPhase, WeaponSpec};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AnimState, CombatEventVisual, EntityId,
-    MoverType, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick,
-    TickBundle, UnitModeSpec, UnitOrder, UnitTypeId, VisibilityState,
+    ModeDirection, MoverType, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2,
+    Tick, TickBundle, UnitModeSpec, UnitOrder, UnitTypeId, VisibilityState,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -250,6 +250,33 @@ fn invalid_requests_and_exact_occupied_unload_preserve_world() -> TestResult {
     Ok(())
 }
 
+/// Starts `id`'s channel of the fixture's ability `index`: the legacy siege toggle (0) is cast,
+/// the mode (1) is switched into (plan `2026-12-08-liberator-defender-viking-landing` D-1).
+fn start_channel(world: &mut SimWorld, id: EntityId, index: u8) -> bool {
+    if index == 0 {
+        world.execute_ability(id, index, None, None)
+    } else {
+        world.switch_mode(id, index, ModeDirection::Enter, None)
+    }
+}
+
+/// The order that starts the channel of the fixture's ability `index`, as [`start_channel`].
+fn channel_order(index: u8) -> UnitOrder {
+    if index == 0 {
+        UnitOrder::CastAbility {
+            ability_index: index,
+            target_pos: None,
+            target_entity: None,
+        }
+    } else {
+        UnitOrder::SwitchMode {
+            ability_index: index,
+            direction: ModeDirection::Enter,
+            target: None,
+        }
+    }
+}
+
 #[test]
 fn passenger_commands_are_rejected_but_carrier_work_and_passive_timers_continue() -> TestResult {
     for ability_index in [0, 1] {
@@ -258,7 +285,7 @@ fn passenger_commands_are_rejected_but_carrier_work_and_passive_timers_continue(
         let carrier = f.spawn(0, 24, 24)?;
         f.world
             .try_queue_production(PlayerId(0), &[carrier], f.kind)?;
-        assert!(f.world.execute_ability(carrier, ability_index, None, None));
+        assert!(start_channel(&mut f.world, carrier, ability_index));
         f.world.try_load_unit_into_transport(passenger, carrier)?;
         let actor = f.world.entities.get_mut(&passenger).ok_or("passenger")?;
         actor.hp = SimScalar::from_num(50);
@@ -266,9 +293,7 @@ fn passenger_commands_are_rejected_but_carrier_work_and_passive_timers_continue(
         actor.ability_cooldowns[0] = 2;
         actor.weapon_cooldown_remaining = 9;
         let before = actor.clone();
-        assert!(!f
-            .world
-            .execute_ability(passenger, ability_index, None, None));
+        assert!(!start_channel(&mut f.world, passenger, ability_index));
         assert_eq!(f.world.entities[&passenger], before);
         let kind = f.kind;
         f.tick(vec![
@@ -279,14 +304,7 @@ fn passenger_commands_are_rejected_but_carrier_work_and_passive_timers_continue(
                     target: point(8, 4),
                 },
             ),
-            command(
-                passenger,
-                UnitOrder::CastAbility {
-                    ability_index,
-                    target_pos: None,
-                    target_entity: None,
-                },
-            ),
+            command(passenger, channel_order(ability_index)),
         ]);
         assert_eq!(
             f.world.production_outcomes()[0].result,

@@ -244,7 +244,7 @@ fn an_attack_order_on_an_unburrowed_unit_without_a_weapon_deals_nothing() {
 fn burrowing_arms_the_unit_only_after_its_cast_time() {
     let (mut world, shooter, victim) = duel(10, 4);
     assert!(
-        world.execute_ability(shooter, 0, None, None),
+        world.switch_mode(shooter, 0, sim_types::ModeDirection::Enter, None),
         "burrow admitted"
     );
     let hits = losses(&mut world, victim, 0, 60);
@@ -266,13 +266,13 @@ fn burrowing_arms_the_unit_only_after_its_cast_time() {
 fn unburrowing_disarms_the_unit_and_frees_it_to_move() {
     let (mut world, shooter, victim) = duel(10, 4);
     assert!(
-        world.execute_ability(shooter, 0, None, None),
+        world.switch_mode(shooter, 0, sim_types::ModeDirection::Enter, None),
         "burrow admitted"
     );
     let armed = losses(&mut world, victim, 0, 40);
     assert!(!armed.is_empty(), "burrowed, it attacks");
     assert!(
-        world.execute_ability(shooter, 0, None, None),
+        world.switch_mode(shooter, 0, sim_types::ModeDirection::Leave, None),
         "unburrow admitted"
     );
     let after = losses(&mut world, victim, 40, 60);
@@ -436,7 +436,7 @@ fn burrow_at(
         .spawn_unit(unit_type, owner, position)
         .expect("spawn body");
     assert!(
-        world.execute_ability(body, 0, None, None),
+        world.switch_mode(body, 0, sim_types::ModeDirection::Enter, None),
         "burrow admitted"
     );
     while world.entities[&body].active_mode.is_none() {
@@ -629,7 +629,7 @@ fn b93_a_burrowing_cloak_toggle_burrows_and_a_mode_burrows_only_once_entered() {
         "toggle admitted"
     );
     assert!(
-        world.execute_ability(channelling, 0, None, None),
+        world.switch_mode(channelling, 0, sim_types::ModeDirection::Enter, None),
         "burrow admitted"
     );
     world.step(&empty(0));

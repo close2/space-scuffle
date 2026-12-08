@@ -2219,7 +2219,12 @@ mod tests {
     /// Switches `unit` with its ability 0 (the shipped mode units' only ability) and steps until
     /// the channel ends.
     fn switch(world: &mut SimWorld, unit: EntityId) {
-        assert!(world.execute_ability(unit, 0, None, None));
+        let direction = if world.entities[&unit].active_mode.is_some() {
+            sim_types::ModeDirection::Leave
+        } else {
+            sim_types::ModeDirection::Enter
+        };
+        assert!(world.switch_mode(unit, 0, direction, None));
         while world.entities[&unit].channeling_remaining_ticks > 0 {
             let tick = world.current_tick;
             world.step(&sim_types::TickBundle {
@@ -2332,7 +2337,7 @@ mod tests {
     fn a_switching_unit_shows_its_entry_locked_as_transforming() -> TestResult {
         let mut world = flat_world()?;
         let tank = mode_unit(&mut world, true)?;
-        assert!(world.execute_ability(tank, 0, None, None));
+        assert!(world.switch_mode(tank, 0, sim_types::ModeDirection::Enter, None));
         let model = model_of(&world, &[]);
         let mode = command_of(&model, &world, tank)?.mode;
         let mut card = CommandCard::default();
@@ -2450,7 +2455,7 @@ mod tests {
     fn a_sieging_tank_answers_for_the_stance_it_settles_in() -> TestResult {
         let mut world = flat_world()?;
         let tank = anchoring_unit(&mut world, false)?;
-        assert!(world.execute_ability(tank, 0, None, None));
+        assert!(world.switch_mode(tank, 0, sim_types::ModeDirection::Enter, None));
         assert!(world.entities[&tank].channeling_remaining_ticks > 0);
         assert_eq!(fixed_shown(&card_for(&world, &[tank])), (true, false));
         Ok(())
@@ -2461,7 +2466,7 @@ mod tests {
         let mut world = flat_world()?;
         let tank = anchoring_unit(&mut world, false)?;
         switch(&mut world, tank);
-        assert!(world.execute_ability(tank, 0, None, None));
+        assert!(world.switch_mode(tank, 0, sim_types::ModeDirection::Leave, None));
         assert!(
             world.entities[&tank].is_immobile,
             "anchored while it leaves"
@@ -2538,7 +2543,7 @@ mod tests {
             shows_attack(&card_for(&world, &[lurker])),
             "unburrowed: Attack without a weapon"
         );
-        assert!(world.execute_ability(lurker, 0, None, None));
+        assert!(world.switch_mode(lurker, 0, sim_types::ModeDirection::Enter, None));
         assert!(
             shows_attack(&card_for(&world, &[lurker])),
             "burrowing: armed in the stance it settles in"
@@ -2553,7 +2558,7 @@ mod tests {
         }
         assert!(world.entities[&lurker].active_mode.is_some());
         assert!(shows_attack(&card_for(&world, &[lurker])), "burrowed");
-        assert!(world.execute_ability(lurker, 0, None, None));
+        assert!(world.switch_mode(lurker, 0, sim_types::ModeDirection::Leave, None));
         assert!(world.entities[&lurker].channeling_remaining_ticks > 0);
         assert!(
             shows_attack(&card_for(&world, &[lurker])),
