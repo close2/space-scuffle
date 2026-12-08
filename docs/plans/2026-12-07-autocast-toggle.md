@@ -801,7 +801,7 @@ in flight, the orchestrator sequences the two schema steps (A1.5).
 
 ### A1.10 Owner question (draft; filed by the orchestrator)
 
-**Q0199 (proposed): When a Baneling analogue's Building Attack is switched off while it runs at a structure it
+**Q0199 (filed 2026-12-08): When a Baneling analogue's Building Attack is switched off while it runs at a structure it
 acquired by itself, does it keep going?**
 
 - **Blocking:** no. **Default until answered:** (a).
