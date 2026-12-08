@@ -9749,3 +9749,365 @@ withholds the nudge. B-319 is a band-guard tolerance defect of HB itself.
   `Horizon` share is lowest, 0.285 to 0.302, against `Solver`'s 0.306 to 0.386).
 
 New bugs take numbers from **B-314**; the next `Horizon` amendment is **Amendment 31** (§35).
+
+## 35. Amendment 31 (planning agent, 2026-12-08) — B-311 Traced: a Friend Pair the Contact Pass Cannot Part Is Deepened Every Tick by Its Own Tick's Motion; Rule `D-H14`, a Contact Island the Pass Leaves Deeper Than Its Tick Start Is Rolled Back Towards It Together (Conservative Advancement); One Pre-registered Trial, Trial P (`WP83`–`WP85`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves harness rows, golden
+  replays and matrix battles. **Planning base:** `main` `0fc96ef8`. Its movement code equals `5acd3df4`'s (nothing
+  under `crates/sim_core/src/movement/`, `target_acquisition.rs` or the harness changed since), and its harness is
+  §10.44's HB file for file: `enemy-press`, `arc` and `corridor` were re-run here and are byte-identical. `D-H11′`
+  (trial K′, `WP80` building) and `D-H13` (trial N, `WP81` probe running) are not on `main`; `D-H9` is withheld
+  (Q0187's default). **Branch:** `b311-plan`.
+- **Inputs:** `DESIGN.md` B-311 and B-310; §33.1 item 3, §33.3 item 6, §33.4 (arms HBw, HBt) and §33.10 item 3;
+  evidence §10.45; `movement/solver/horizon_pass.rs` (`solve_horizon`, `accumulate_horizon_pair`,
+  `horizon_pair_action`, `enemy_pair_action`), `movement/solver/horizon_primitives.rs` (`place_committed`,
+  `move_body`, `closes_too_far`, `band_admits`), `movement/solver/horizon_band.rs` (`run_horizon_subpass_b`,
+  `restore_bands`), `movement/collision.rs` (`horizon_terrain_step`), `movement/flee.rs` and `target_acquisition.rs`
+  (`flee_from_attacker`); the owner's rules (2026-11-20 survey first, Q0162 no fitting, 2026-11-24 movement over
+  matchup claims, Q0190 (a) a genuine fix restates the battles it moves with a trace, 2026-11-29 attackers pushable by
+  allies within their band, Hold Position never moved, enemies never push).
+- **Evidence** (scratch, never committed; evidence §10.46): `~/scratch/b311-plan/` — see §35.4.
+
+### 35.1 What B-311 is, traced (development seeds only)
+
+Probe tree `~/scratch/b311-plan/wt` (detached `0fc96ef8`), Amendment 29's probe parts (`mkprobe.py` part `d`: per
+tick each body's order and target; the solver's bodies at each stage of `solve_horizon` with their `held`,
+`held_by_enemy`, `pinned` and `held_by_terrain` flags; pair contributions; `move_body`'s attempted, settled and
+admitted step). With the prints on, `enemy-press` 907 reproduces HB's row (`fo_move_max` 0.98887).
+
+1. **`enemy-press` 907 (idle stance, unarmed enemies of radius 1): two bodies walking head-on along the north edge
+   (y = 47) into a pocket no wider than one of them.** As §33.1 item 3 traced: #6 flees east to (47, 47), #7 west to
+   (45.19, 47); attackers stand west of #6 (#28, gap 0.03), south of both (#11, #45) and south-east of #7 (#26). From
+   tick 384 both are `held`, and every tick their `Move` steps (0.028 and 0.156) are applied by `place_committed`,
+   which bounds walks against enemies only (`E-2`). The pass then plans the separation along x (±0.37 per body per
+   iteration) and refuses it for both: #7's step is slid by the edge (its +y part removed) and the slid point closes
+   on #26 beyond `E-2`'s allowance, so `move_body` keeps #7 where it is; #6 can go back only to its own tick start
+   (#28's limit). Nothing undoes the walks: 1.55 apart at tick 428, 0.022 at tick 437.
+2. **`enemy-press` 18: a walker pressing an idle friend pinned on the east edge, its correction short of its walk.**
+   #1 (`Move` to (47.13, 28.33)) walks 0.186 per tick into idle #3, `held` and `pinned` against the edge; `A-2` hands
+   the whole separation to #1, whose correction enemies #53 and #47 (gaps 0.00 and 0.09) bound to 0.169–0.185, so the
+   pair ends 0.002–0.02 deeper every tick. #1 is not `held` (it took more than half its correction).
+3. **`enemy-press` 968 and 484: head-on walkers along the east edge whose step the pass undoes on most ticks, not
+   all.** 968: #2 and #4 walk 0.034 per tick at each other; the pass returns #4's walk every tick and #2's on three
+   ticks of four; on the fourth, #2's correction is refused (`closes_too_far` against #16) and the pair closes 0.033.
+   484 is the same, plus the engaged attackers' enemy share (`enemy_pair_action` gives an unengaged body the whole
+   separation from an engaged attacker) pressing the pair together (§33.3 item 6, arm HBt).
+4. **The common defect.** In every traced scene the overlap grows only on ticks on which the contact pass, for
+   whatever reason (a terrain slide then `E-2`, a band, a partner that cannot move), fails to give back the closing
+   its own tick's motion produced; the next tick starts from the deeper pair and the walks close it again. The pass
+   has no rule that a friend pair it cannot part must at least not end a tick deeper than it began it. `B` (= HBn,
+   the nudge off) shows the same mechanism in its family maximum (874, 0.363; §33.1 item 3); the nudge is not
+   involved (§33.4: `D-H13` moves the crush between scenes without changing its count).
+5. **What the rule arms' traces added** (§35.4; each trace preceded the arm it motivated): (a) a "both `held`" test
+   misses item 2 (#1 is not `held`); (b) a pair that comes into contact in the pass's last iteration is missing from
+   a list read before the final refresh (64, pair (1, 2)); (c) judging `E-2` from the current position counts a
+   return towards the tick start as new closing (968: #2 refused 165 times against #16, which it had walked away
+   from); (d) **pair-wise rollbacks do not compose**: in 64 pair (1, 2) is restored, then pair (1, 4)'s rollback
+   returns #1 to its tick start, back into #2 (tick 283); (e) a free body rolled back into a partner that moved but
+   cannot return leaves that pair deep (`surround-moving` 625, tick 130: walker #31 back at its start beside engaged
+   #30, whose return the band refuses; 0.122); (f) **freedom is judged at the tick start but admission at the
+   island's fraction**: in `lanes` 333 (no enemy) #21's fractional point is slid by terrain and refused while #13
+   rolls back into it (tick 182, 0.119).
+
+### 35.2 StarCraft II 5.0.14 basis
+
+Unarmed units fleeing an attacker are 5.0.14's behaviour and stay as they are (§33.10, out of scope). StarCraft II
+does not let two ground units of one player come to share a position by walking into each other: separation keeps
+friendly units apart, and a unit whose way is blocked by a friend that cannot move stops at contact. No 5.0.14 data
+value governs this; it is an internal property of the contact pass, and the fix is a correction of `Horizon`'s
+solver, not a deviation. The owner's rules are untouched by construction: Hold Position and immobile bodies never
+roll back, enemies' pushes are unchanged (`E-2` and `enemy_pair_action` are not touched), and a rolled-back body never
+leaves its weapon band (§35.5 item 6).
+
+### 35.3 Survey (owner, 2026-11-20: survey first; no fitting)
+
+1. **Velocity-level contact constraints** (sequential impulses with Baumgarte stabilisation; Catto, "Iterative
+   Dynamics with Temporal Coherence", GDC 2005): a contact allows no relative approach along its normal. Applied to
+   every friend contact it would forbid a mover's walk from pressing an idle friend at all, which the pass's
+   mover/idle shares (`D-4`) and the owner's 2026-11-29 nudge rely on. Too broad; rejected.
+2. **ORCA / RVO** (van den Berg, Lin and Manocha, ICRA 2008; van den Berg, Guy, Lin and Manocha, ISRR 2009): each
+   agent picks a velocity outside its neighbours' velocity obstacles, sharing responsibility, and in an infeasible
+   dense case the velocity of least penetration. It would prevent item 1's head-on walks at their source, but it is a
+   steering layer for every unit, replacing `Horizon`'s locomotion; out of this bug's scope.
+3. **Position-based dynamics** (Müller, Heidelberger, Hennix and Ratcliff, JVCIR 2007; Weiss, Litteneker, Jiang and
+   Terzopoulos, "Position-Based Multi-Agent Dynamics for Real-Time Crowd Simulation", MIG 2017): `Horizon`'s Jacobi
+   pass is already a position-based solver with inverse-mass-like shares. PBD has no answer for a constraint whose two
+   bodies are both immovable under the other constraints: it is left violated, which is B-311.
+4. **Social-force compression** (Helbing, Farkas and Vicsek, Nature 2000): a body force grows with overlap until it
+   wins. Needs a stiffness constant (tuning) and would move enemies' and holders' balance; rejected.
+5. **Amendment 29's withdrawal** (HBw, §33.3 item 6): removes the walks' closing component along the pair's line
+   after `restore_bands`. Partial (it does not undo the tick's other shares, item 3's enemy share) and unguarded (59
+   band-leaving ticks). Rejected as worded.
+6. **Conservative advancement / time of impact** (Mirtich, "Impulse-based Dynamic Simulation of Rigid Body Systems",
+   PhD thesis, UC Berkeley 1996, and "Timewarp Rigid Body Simulation", SIGGRAPH 2000; Redon, Kheddar and Coquillart,
+   "Fast Continuous Collision Detection between Rigid Bodies", Eurographics 2002; Catto, "Continuous Collision",
+   GDC 2013, Box2D's time-of-impact islands): a step that would leave bodies interpenetrating beyond tolerance is
+   taken only up to the time the bodies reach the tolerance; the bodies of a contact island are rolled back
+   **together**, because rolling back one pair can create a penetration with a third body, and a body that cannot
+   move is frozen and holds its contacts. **Chosen**, restricted to what the pass failed: friend pairs it leaves
+   deeper than both their tick-start distance and `D-α`'s moving bound. The island and the frozen body are not
+   options: arms HBR and HBI measured the failures without them (§35.1 item 5 (d), (e)).
+7. **Change the unarmed flee** (along the edge, or not into a friend): 5.0.14's behaviour; not this bug's subject, and
+   the pass must part such pairs whatever walks them together.
+
+### 35.4 Planning measurement (information; one run per arm, each defined before its rows ran, nothing tuned)
+
+Arms on the planning base. Their definitions and the bars were written to `~/scratch/b311-plan/PREBARS.md` before any
+rule arm's family rows; each later arm is a dated addendum written before that arm ran, stating the trace that
+motivated it and which earlier rows had been read (final file sha256 `d8e07a3ac9e27327…`; scripts' hashes in
+`logs/hashes.txt`). **HB** (`main`; §10.44's rows, three families re-run byte-identical); **HBn** (§10.44's B);
+**HBw** (Amendment 29's `mkrule3.py`, §10.45's rows on the identical harness); **HBP** (`mkruleP.py`: a friend pair
+both `held` in `A-2`'s sense that ends closer than min(tick-start distance, min_d − moving bound) rolls back towards
+its tick start by the smallest common fraction, each body admitted by exact terrain, `E-2` from its current position
+and its band, before the final pair refresh); **HBQ** (HBP without "both held", item 5 (a)); **HBR** (HBQ with item 5
+(b)–(c) and a partner taking the whole restoration when one body cannot return); **HBI** (HBR with the island
+closure, item 5 (d)); **HBJ** (HBI with the frozen-body clause, item 5 (e); **the registered form**, §35.5); **HBL**
+(HBJ with an island moving all-or-nothing, item 5 (f); rejected below). HBP and HBQ were cut to `enemy-press` (HBP
+also `arc` and `corridor`) and HBR to five families for the machine's load (load average about 90 on 16 cores, other
+agents' runs); HBI and HBJ ran every family, the mirror and the matrix; HBL its five moved families and the matrix.
+Harness development 1–1,000 (`rows.py` of §10.44); matrix 1,464 runs (`matchup_trace --all-battles --seeds 20`, the
+tree's fixture).
+
+| `enemy-press` (development 1–1,000) | HBn | HB | HBw | HBP | HBQ | HBR | HBI | **HBJ (`D-H14`)** | HBL |
+|---|---|---|---|---|---|---|---|---|---|
+| `fo_move_max` (seed) | 0.3632 (874) | 0.9889 (907) | 0.7319 (18) | 0.9493 (18) | 0.9577 (472) | 0.6639 (472) | 0.4916 (560) | **0.4916 (560)** | 0.4916 (560) |
+| scenes over 0.3 | 4 | 17 | 7 | 11 | 19 | 14 | 2 | **2** (560, 428) | 1 |
+| `fo_move_over` (moving friend pair-ticks over the bar) | 5,124 | 7,875 | 4,403 | 6,060 | 2,578 | 1,672 | 360 | **378** | 332 |
+| give-ups / done | 3,059 / 254 | 3,233 / 167 | 3,227 / 167 | 3,246 / 167 | 3,227 / 172 | 3,233 / 167 | 3,224 / 169 | **3,222 / 169** | 3,230 / 167 |
+| attacker band-leaving / holder-moved ticks | 0 / 0 | 0 / 0 | 59 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | **0 / 0** | 0 / 0 |
+
+Traced `enemy-press` scenes, HB → HBR → HBJ (`fo_move_max`): 907 0.989 → 0.046 → 0.046; 18 0.730 → 0.458 → 0.204;
+484 0.657 → 0.085 → 0.085; 968 0.648 → 0.039 → 0.039; 64 0.612 → 0.614 → 0.040; 560 0.631 → 0.492 → 0.492; 428
+0.176 → 0.232 → 0.303. HBJ moves 172 of the 1,000 `enemy-press` scenes.
+
+| Other families, `fo_move_max` / `fo_move_over` (scenes moved) | HB | HBI | **HBJ** | HBL |
+|---|---|---|---|---|
+| `surround-moving` | 0.0631 / 12 | 0.1218 / 2 (24) | **0.0597 / 1 (23)** | 0.0597 / 1 (23) |
+| `corner` | 0.1018 / 80 | 0.1134 / 31 (52) | **0.1134 / 31 (52)** | 0.1231 / 47 (52) |
+| `lanes` | 0.0770 / 63 | 0.1193 / 62 (94) | **0.1193 / 62 (94)** | 0.1602 / 103 (94) |
+| `gap` | 0.1071 / 709 | 0.1068 / 665 (18) | **0.1068 / 665 (18)** | 0.1407 / 669 (18) |
+| `hold-line` | 0.1854 / 4,103 | = HBJ | **0.1854 / 4,043 (6)** | — |
+| `arc` / `deep-queue` / `cross` | 0.0468 / 0; 0.0634 / 8; 0.0571 / 2 | = HBJ | **0.0400 / 0 (7); 0.0565 / 1 (3); 0.0400 / 0 (1)** | — |
+| `corridor`, `wedge`, `hallway`, `stutter`, mirror | — | = HB | **byte-identical to HB** | — |
+
+On HBJ every family's done, give-ups, deadlocks, answers, M1, `path` and `mean_done_tick` are inside HB's 95 %
+intervals (`rows.py`); its only "not worse" failures are `corner`'s and `lanes`'s `fo_move_max`. No family has an
+attacker out of band or a holder moved.
+
+| Matrix (1,464 runs) | HB | HBI | **HBJ** | HBL |
+|---|---|---|---|---|
+| battles moved | — | 7 | **7**: 26 (1 seed), 27 (7), 28 (24), 29 (24), 35 (2), 38a (4), 38b (4) | 7 |
+| expectation misses | 2 (16b s5, s8) | 3 | **3**: + 27 seed 19 | 3 |
+| new clock ends | — | 27 s19, 38b s15 | **27 s19** (tick 500, 2 zerglings and 7 ultralisks alive; HB: ultralisks win at 355); **38b s15** (tick 400, 1 marine and 7 zerglings alive; HB: zerglings win at 298) | the same |
+| battle 26 zergling wins / mean left | 24 / 29.83 | 24 / 29.50 | **24 / 29.50** | 24 / 29.50 |
+
+- **The rollback removes the crush wherever it is admitted.** HBJ cuts `enemy-press`'s moving pair-ticks over the bar
+  by 95 % (7,875 → 378, against HBn's 5,124), its scenes over 0.3 from 17 to 2 and every traced crush but 560 to
+  0.21 or less; give-ups, done and `path` stay inside HB's intervals. Pair-ticks over the bar also fall in every other
+  moved family (`corner` 80 → 31, `surround-moving` 12 → 1, `deep-queue` 8 → 1, `gap` 709 → 665, `hold-line` 4,103 →
+  4,043, `cross` 2 → 0).
+- **Residuals, two of four traced.** (i) `enemy-press` 560 (0.492, above HBn's 0.3632): the pair (#1, #2) ends
+  Sub-Pass A at 1.020 against a tick-start distance of 1.098 (radius sum 1.5); at the tick's end #2 stands exactly at
+  its tick start and #1 part of the way back, so either #1's fractional point was refused or Sub-Pass B moved it
+  after the rollback; not traced further in planning. (ii) `lanes` 333 and `corner` 750 (single-scene maxima 0.077 →
+  0.119 and 0.102 → 0.113, while pair-ticks over the bar fall): 333 is item 5 (f); 750 has the same signature and is
+  not traced. HBL, which makes an island all-or-nothing to answer (f), makes `gap`, `corner` and `lanes` worse (0.141,
+  0.123, 0.160): returning a whole island to its tick start because one member is refused costs more than it saves;
+  rejected. (iii) The matrix's new clock ends (27 seed 19, 38b seed 15): not traced in planning.
+
+### 35.5 Rule `D-H14` (Horizon only): a contact island the pass leaves deeper than its tick start rolls back together
+
+At the end of the `Horizon` contact pass's Sub-Pass A, after its final pair-list refresh and before Sub-Pass B and
+`restore_bands`:
+
+1. **Deepened pairs.** A friend pair (A, B) of the pass's pair list, neither body fixed, holding (Hold Position) nor a
+   ghost, is *deepened* when its centre distance d is below want = min(d₀, min_d − m): d₀ the distance of the two
+   bodies' tick-start positions (`SolverBody::start`), min_d their radius sum, m `D-α`'s moving bound
+   (`friend_moving_bound`). A pair deeper than m at tick start is held at d₀; one that was not is held at the bound.
+2. **Free bodies.** A body of a deepened pair is *free* when it moved this tick and its tick-start position is
+   admitted (item 6) from where it stands. A body that is not free stays where it is, and its partners take the whole
+   restoration (`A-2`'s transfer, applied to the rollback).
+3. **Frozen partners.** A free body paired in a deepened pair with a body that moved but is not free, where the pair
+   would still be below want with the free body at its own tick start, is not free either (it is frozen against the
+   body that cannot return); repeat to a fixed point.
+4. **Islands and one fraction each.** Deepened pairs join their bodies into islands (union of pairs, smaller slot
+   index as root). Each island takes one fraction f ∈ [0, 1]: the largest, over its deepened pairs with at least one
+   free body, of the smallest f at which the pair's distance — each free body moved from its position towards its
+   tick start by f, the other bodies where they stand — reaches want (16 bisections of [0, 1], as
+   `BAND_BISECTIONS`). With items 2–3 every such pair reaches want at f = 1, and d is the norm of an affine function
+   of f, so the set where it does is an interval ending at 1, and the island's f satisfies all its pairs at once.
+5. **Closure.** With every island's free bodies at their rolled-back points, a friend pair with exactly one body in an
+   island whose distance falls below min(its distance before the rollback, min_d − m) joins that island (its outside
+   body becomes a member, free or not by items 2–3), and items 3–4 are recomputed; repeat until no pair joins (at
+   most n rounds).
+6. **Admission.** Each free body then takes its point P = position + f·(start − position) only when the terrain probe
+   returns P exactly, `E-2` admits P as a step from the body's tick start (`closes_too_far(limits, slot, start, P)`:
+   the rolled-back body closes on no enemy more than the tick's own motion already did) and its weapon band admits P
+   (`band_admits` round `move_body`'s three centres); otherwise it stays (§35.1 item 5 (f) is this clause's known
+   limit, §35.4 (ii)).
+
+- **No constant, no identity.** want is the pass's own tolerance (`moving_overlap_permille`) or the pair's tick-start
+  distance; the bisection count is the existing `BAND_BISECTIONS`. Nothing tunable is added.
+- **Owner's rules.** Hold Position, immobile and ghost bodies never move (item 1); enemies' pushes are untouched; no
+  body leaves its band through the rollback (item 6); `D-δ`'s nudge, `D-H13`, `Solver` and `Legacy` are not read or
+  changed (S-H7, S-H57).
+- **Determinism.** Every input is the end-of-Sub-Pass-A snapshot and the canonical pair list; islands are a
+  union-find over slot indices with the smaller root kept; maxima and fixed points are order-free; each body's
+  admission reads only its own position, start and ring and the frozen `E-2` limits. Integer arithmetic only.
+- **Where it lives (for `WP85`).** A new module `crates/sim_core/src/movement/solver/horizon_rollback.rs` (a
+  `ContactSolver` method called from `solve_horizon` after the loop's final `rebuild_horizon_pairs` and before
+  `run_horizon_subpass_b`), so that `horizon_pass.rs` and every function stay inside the charter's norms. Its buffers
+  (deepened pairs, union-find parents, per-body fraction and freedom) are retained in `HorizonSolverScratch`, cleared,
+  not reallocated (`sync_allocation_count_tests` unchanged); the per-body admission shares `move_body`'s band test
+  through one helper in `horizon_primitives.rs`. Rustdoc cites §35.1, §35.3 item 6 and B-311; the island loop carries
+  a `PERFORMANCE RATIONALE` block wherever it diverges from the plain form.
+
+### 35.6 Tests (written in `WP84` red where marked, kept in `WP85`; scenes chosen by properties, no identity, C5)
+
+New file `crates/sim_core/tests/horizon_contact_rollback_tests.rs` (`Horizon`, shipped settings; scratch archetypes
+from `sim_fixtures`):
+
+1. **Red: two friends walking head-on into a pocket do not merge** (§35.1 item 1, small): a map edge, two unarmed
+   friends of radius 1 ordered past each other along it, enemy bodies at the pocket's ends and beneath it so neither
+   can step aside. Over 200 ticks the pair's overlap never exceeds max(its overlap when both first stopped, the
+   moving bound) by more than 2⁻²⁰. Red on the base.
+2. **Red: a walker into a pinned idle friend** (item 2): an idle friend against a wall, a second friend ordered to a
+   point inside it, enemies limiting the walker's sideways correction; the same assertion.
+3. **Red: a rollback that would cascade** (item 5 (d)): three friends in a line against a wall, the middle one idle,
+   both outer ones walking in; no pair ends deeper than its tick start beyond the bound.
+4. **Green before and after: the owner's rules.** A Hold Position body inside a deepened island never moves; a
+   rolled-back attacker never leaves its band (H-1b, every tick); enemy pairs' positions are those `E-2` gives,
+   whatever the friend rollback does (each over 200 ticks).
+5. **Green before and after: crowds still flow.** `corridor` and `deep-queue` development seeds 1–50 keep done and
+   give-ups not worse than HB's (the rollback acts only on pairs the pass failed).
+6. **Unit (`horizon_rollback.rs`):** item 1's want (deeper and fresh pairs); item 3's freezing; item 4's fraction on
+   hand-placed bodies (both free; one free; none); item 5's closure (a third body joins; an unaffected neighbour does
+   not); item 6's three refusals; bit-identical under body permutation (H-3), as
+   `solve_horizon_is_bit_identical_across_body_permutations` does.
+7. **Red: the harness's traced scenes** (`sim_fixtures` corpus, development seeds): `enemy-press` 907, 484, 968 and
+   64 each end with `fo_move_max` at most HBn's family maximum 0.3632. Red on the base.
+8. **Restated, not weakened:** the checksum pins of `horizon_pocket_tests`, `horizon_wp21_tests` and
+   `horizon_wp23_tests` and the golden replay are restated once if they move, each reproduced by the tree with the
+   rollback disabled.
+
+### 35.7 Worlds predicted to move
+
+`D-H14` changes positions only on ticks on which a friend pair ends Sub-Pass A deeper than both its tick start and
+the moving bound, so it moves exactly the worlds where the pass already fails a friend pair:
+
+- **Harness:** `enemy-press` (172 scenes), `lanes` (94), `corner` (52), `surround-moving` (23), `gap` (18), `arc`
+  (7), `hold-line` (6), `deep-queue` (3), `cross` (1) on HBJ; `corridor`, `wedge`, `hallway`, `stutter` and the
+  mirror byte-identical.
+- **Matrix:** 26 (1 seed), 27 (7), 28 (24), 29 (24), 35 (2), 38a (4), 38b (4); every other battle byte-identical.
+  Battle 26's zerglings still win every seed (29.83 → 29.50 left).
+- **Showcase and goldens:** move wherever a friend pair is jammed (the lane fight and the base assault are
+  candidates); the golden replay and the touch-range checksum pins are predicted to move and are restated once (§35.6
+  item 8).
+- **Unchanged by construction:** `Solver`, `Legacy`, enemy pairs, Hold Position bodies, any world in which no friend
+  pair ends a tick deeper than its start and the bound.
+
+### 35.8 Bars (registered before any rule arm's rows; development seeds and XD only)
+
+The bars below were written to `PREBARS.md` before any rule arm's family rows were read and are carried here
+unchanged. **Arms.** **HB** = `main` at the trial's base, re-measured first (S-H100); **HBn** = HB with
+`nudge_radial` off; **HBP** (the trial's arm; its rule is §35.5, i.e. planning arm HBJ) = HB + `D-H14` as the
+scratch patch `mkruleJ.py` (sha256 `9b501355f890f1c1…`), re-applied on the base and hashed in `PREREG.md`. Tools:
+§33.8's. One run each. Held-out sets forbidden (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD
+7,000,001–7,010,000 only on the built arm (`WP85`), with the same harness bars.
+
+- **P1 (the defect).** `enemy-press`: `fo_move_max` not above HBn's 0.3632 and scenes over 0.3 not above HBn's 4;
+  every scene over 0.3 traced to a pair the rule does not reach. **Predicted:** scenes over 0.3 2 (pass);
+  `fo_move_max` 0.4916 (seed 560) — **a predicted miss**.
+- **P2 (no cost to the family).** `enemy-press`: give-ups, done and answers not worse than HB (point, or inside HB's
+  95 % interval). **Predicted:** pass (3,222 / 169 against 3,233 / 167).
+- **P3 (owner's rules, every family).** `attack_left_band_ticks` 0, `hold_moved_clean_ticks` 0, `shove_e_pair` 0.
+  **Predicted:** pass.
+- **P4 (reach).** Every other family: `rows.py` not worse than HB; a moved family's first moved scene traced to a
+  rollback. **Predicted:** `corner` and `lanes` `fo_move_max` **predicted misses** (0.1018 → 0.1134, 0.0770 →
+  0.1193; §35.4 (ii)); every other column and family passes.
+- **P5 (matrix).** Expectation misses not above HB's except a Q0190 restatement traced to a rollback; no classifier
+  flag; battle 26's restated floor (0.3372, 28.70; §34) and battle 27's floors hold; each moved battle's first moved
+  seed traced to a rollback; every new clock end traced to units still fighting at the clock (§22.15 item 2).
+  **Predicted:** misses 2 → 3, **a predicted miss** (27 seed 19, untraced); 38b seed 15's clock end untraced; the
+  guard floors not measured in planning.
+- **P6 (permutation).** `--permute 7`: H-3 0 of 14,000.
+- **P7 (cost).** C-0 every row ≥ 54 projected ticks per second; the release bench every scenario ≥ 25; the
+  sync/allocation tests unchanged (retained buffers).
+
+### 35.9 Stop rules (fixed in advance)
+
+- **S-H100 (premise and residual traces, `WP83`).** `WP83` starts from `main` as it then stands, re-measures HB and
+  HBn with §35.8's tools, and confirms 907's crush on HB (a pair over 0.9 whose corrections the pass refuses); if it
+  no longer reproduces, it stops and reports. It then traces, on the scratch arm HBP and before any bar is read, the
+  predicted misses — `enemy-press` 560, `corner` 750 (`lanes` 333 is §35.1 item 5 (f)), battle 27 seed 19 and battle
+  38b seed 15 — and classifies each for the orchestrator as **(R)** a defect of `D-H14` as worded (the rule moves a
+  body into a deeper pair, freezes a pair it could restore, or stalls units with a reachable target) or **(O)**
+  another stage (Sub-Pass B, `restore_bands`, the walk) re-closing a pair `D-H14` restored, or a battle whose units
+  still fight at the clock. Any (R) stops trial P: B-311 stays open with the traces and a further amendment revises
+  the rule. With every residual (O), the orchestrator decides whether the probe runs (§35.10 item 4).
+- **S-H101 (probe, `WP84`).** `D-H14` is pre-registered in `WP84`'s `PREREG.md` exactly as §35.5 words it, the patch
+  hashed before the arm is built, and run once. A failed bar other than the predicted misses the orchestrator
+  accepted under S-H100 sends the traces to the orchestrator; nothing is tuned (no other want, tolerance, partial
+  island or constant); `WP85` does not run.
+- **S-H102 (build, `WP85`).** The built rule reproduces HBP's harness and matrix rows byte for byte on the same base;
+  a difference stops and is traced. A built `D-H14` that fails any bar, XD included, is reverted; B-311 stays open.
+- **S-H103 (owner's rules).** A Hold Position unit moved, an enemy's push changed, an attacker out of its band or
+  §35.6 test 4 red stops the WP and goes to the orchestrator.
+- **S-H104 (order with trials K′ and N).** §35.11.
+- **S-H51, S-H57, S-H89, S-H90** carry (S-H89 reads "a family or battle predicted byte-identical that moves, or a
+  moved scene or battle whose trace shows no rollback").
+
+### 35.10 Records, decisions and out of scope
+
+- **Decided (agent's call, charter §8).**
+  1. B-311 is a solver defect, not a deviation (§35.2); no owner question is needed for the rule. `D-H14` restores
+     the non-penetration the pass already intends, only where it failed.
+  2. **Seven planning arms**, each defined from the trace of single development scenes and recorded in `PREBARS.md`
+     before it ran; HBR's to HBL's definitions followed reading earlier arms' rows (dated in the file). The bars were
+     fixed before any rule arm's rows and are unchanged; the predicted misses are recorded, not tuned for. The
+     registered rule is the published method's form (islands, frozen bodies), which the arms showed is needed; it
+     adds no constant. HBL's all-or-nothing island is rejected on its rows (§35.4 (ii)).
+  3. Amendment 29's withdrawal (HBw) is rejected as worded (§35.3 item 5). The attackers' enemy share of 484 is
+     handled by the rollback, which restores the pair whatever share deepened it, so `enemy_pair_action` is
+     unchanged.
+  4. **The predicted misses are the orchestrator's call.** Default followed meanwhile: `WP83` runs (S-H100's traces
+     only, no bar verdict); the probe `WP84` waits on the orchestrator's reading of those traces.
+- **Out of scope:** the unarmed flee (5.0.14's); ORCA-style steering (§35.3 item 2); `Solver`'s contact pass; the
+  frontier; B-310's nudge (`D-H13`, trial N); B-313.
+
+### 35.11 Ordering with trials K′ (`WP80`) and N (`WP81`–`WP82`)
+
+`D-H14` acts at the end of Sub-Pass A on friend pairs; `D-H11′` in `decide_acquisition`; `D-H13` in
+`accumulate_horizon_pair` on melee members' friend pairs. None reads another's state, but all three move matrix
+battles and goldens, and `D-H13` moves `enemy-press`'s crush between scenes (§33.4).
+
+- **`WP83` and `WP84` run on `main` as it stands when each starts** and do not move their base mid-WP; they may run
+  while `WP80` builds or `WP82` waits (the harness is K′-invariant, §33.11). Their bars are read against their own HB.
+- **`WP85` (the build) starts only after trials K′ and N are resolved on `main`** (each kept and merged, or stopped
+  or reverted): HB is re-measured on that `main` (S-H100 again) and every bar is read against it; §35.7's predictions
+  stand in form and are void as numbers, and P1 is re-read with `D-H13`, which moves the crush between scenes, the
+  rollback acting on whichever scenes then hold it. Goldens are re-recorded once by `WP85`, on top of `WP80`'s and
+  `WP82`'s.
+- One building agent per rule, never two merging at once; one `cargo gate` at a time (charter §4, §7).
+
+### 35.12 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP83` | Trial P premise and residual traces (S-H100): HB and HBn re-measured; 907 confirmed on HB; arm HBP built from `mkruleJ.py` on the base; `enemy-press` 560, `corner` 750, battle 27 seed 19 and battle 38b seed 15 traced and classified (R)/(O); no bar verdict; evidence §10.46 (the traces' block) | S | this amendment on `main` | traces reported; the orchestrator's decision recorded |
+| `WP84` | Trial P probe, only on the orchestrator's go under S-H100: `PREREG.md` (§35.5 verbatim, the patch hashed); arm HBP; every bar of §35.8 except XD, C-0 and goldens; traces of the first moved scene of each moved family and the first moved seed of each moved battle; tests 1–3, 6 and 7 of §35.6 written and shown red on HB; evidence §10.46 (the probe's block) | M | `WP83` and the orchestrator's go | per-arm table recorded; probe passed, or S-H101 reported |
+| `WP85` | Only after `WP84` passes and trials K′ and N are resolved on `main` (§35.11): build `D-H14` (§35.5) in `horizon_rollback.rs` with rustdoc citing §35.1, §35.3 item 6 and B-311; tests 1–8 of §35.6; HBP reproduced byte for byte (S-H102); every bar with XD, C-0 and the bench; goldens and pins once; matrix restatements under Q0190 with traces; `DESIGN.md` B-311 fixed (or left open with S-H102's traces) | L | `WP84` passed; K′ and N resolved | kept or reverted; records; a verifier's package gate green |
+
+**File ownership.** `WP83`: scratch only and evidence §10.46. `WP84`: scratch,
+`crates/sim_core/tests/horizon_contact_rollback_tests.rs` (new, red tests; on a branch, merged only with `WP85`),
+evidence §10.46. `WP85`: `crates/sim_core/src/movement/solver/horizon_rollback.rs` (new),
+`crates/sim_core/src/movement/solver/horizon_pass.rs` (`solve_horizon`'s call, `HorizonSolverScratch`'s buffers),
+`crates/sim_core/src/movement/solver.rs` (the module declaration), `crates/sim_core/src/movement/solver/
+horizon_primitives.rs` (the shared band-admission helper only); the tests of §35.6, the pins and goldens,
+`crates/sim_core/tests/fixtures/matchup_matrix.ron` (restatements only), `DESIGN.md` (B-311), this plan's "as built"
+note and evidence §10.46. No WP touches `locomotion.rs`, `frontier.rs`, `flee.rs`, `target_acquisition.rs`,
+`accumulate_horizon_pair` or `collision.rs` (trial N's `WP82` owns the last two, `WP80` owns `target_acquisition.rs`
+and the schema bump), or the catalog; `WP85` shares with them only `HorizonSolverScratch` (a new field beside
+`D-H13`'s, merged after `WP82`), the goldens and the matrix fixture.
+
+New bugs take numbers from **B-314**; the next `Horizon` amendment is **Amendment 32** (§36).
