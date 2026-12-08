@@ -2763,8 +2763,9 @@ HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). Nothing was tuned: one run per arm
   pocket by the friends, and 14 ticks later the corner funnel (`corner` −1, two waypoints by (48.7, 51.5)) is re-taken
   and walks it back: a 50-tick cycle between (47.92, 51.03) and (47.27, 52.28), 2.3–3.2 walked for a net under 0.25
   per 30 ticks, until `NoProgress` at tick 1,218. Its only kept chase is ticks 344–349. B-304's 50-tick, 1.4 cycle in a
-  targetless walker, not B-293's tick-by-tick alternation: filed as **B-312** (B-311 is Amendment 29's; the Liberator
-  plan's provisional B-311–B-314 are not built). On HB #7 reaches #14 and fires (no rocking).
+  targetless walker, not B-293's tick-by-tick alternation: filed as **B-312**, the next free on `main` `3508738c` (B-311
+  is Amendment 29's; the Liberator plan's provisional B-312–B-314 are not built). On HB #7 reaches #14 and fires (no
+  rocking).
 - **Verdict:** every bar of §32.9 run in `WP79` passes; predictions held figure for figure (HBK′'s classifier and
   showcase files equal planning Kf's, its harness files planning HKf's). S-H92 not fired. `WP80` is the orchestrator's
   to launch.
