@@ -29,3 +29,10 @@ Options:
 ## Closed (orchestrator, 2026-12-07)
 
 Acted on: a planning agent writes the B-18 amendment to plan `2026-11-05-sc2-deviation-fixes` (re-diagnosed on today's `main`), with battle 12b's restatement and its trace; an implementation agent builds it. The standing rule (bug fixes toward 5.0.14 may restate affected matrix battles, each with a trace) applies to later plans too.
+
+## Resolution
+
+Fixed by commit `12f8408e` (plan `2026-11-05-sc2-deviation-fixes` Amendment 30): an area is searched once per strike,
+so the Colossus analogue's two sweeps strike a unit on the line twice per shot. Battle 12b is restated with its trace
+(the colossus wins 6 of 20 seeds, both sides die on 3, the marauders win 11), and under the standing rule battle 26 is
+restated with its own trace (the colossi win 16 of 20). Evidence `2026-11-05-sc2-deviation-fixes` §21.
