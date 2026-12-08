@@ -9278,3 +9278,387 @@ reads the other, but both move the showcase and battle 40, and Q0187 records `D-
   and S-H94 holds `WP79` meanwhile.
 - **Out of scope:** melee chases (§31.13 item 2); the frontier's melee test (decision 3); B-13's radius; trial G's
   rule; the attack-move rocking itself (its own fix, after it is filed).
+
+## 33. Amendment 29 (planning agent, 2026-12-07) — B-310 Traced: the Nudge Is Given by Allies That Do Not Need Room; Rule `D-H13`, an Engaged Melee Attacker Is Nudged Along Its Ring Only by an Ally Seeking Room on That Ring; the `enemy-press` Crush Re-attributed to B-311; One Pre-registered Trial, Trial N (`WP81`–`WP82`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves battle outcomes, goldens,
+  harness rows and (through melee battles) the matrix. **Planning base:** `main` `5acd3df4` (`WP78` merged; its crates
+  equal `5080ce28` + `WP78`, so this base's harness is §10.44's HB, file for file). `D-H11′` (trial K′, `WP79`–`WP80`)
+  is not on `main`; `D-H9` is withheld (Q0187's default). **Branch:** `b310-plan`.
+- **Inputs:** Q0095 (option (b)) and Q0052's addendum (`D-δ`: "allies who need room may nudge an attacking unit
+  sideways along its attack ring … never pushed out of attack range and never by enemies. A unit on Hold Position is
+  never nudged"); Q0121's owner addendum (2026-11-29) and Q0164 (a) ("the 2026-11-29 rule is a permission, not a
+  requirement to shove settled … allies"); Q0103 (battle 26's claim restated to the nudge); Q0190 (a genuine fix may
+  restate the matrix battles it moves, each with a trace); `DESIGN.md` B-310; §32.6 and `WP78` as built; evidence
+  §10.44 (`WP78` block); `movement/locomotion.rs` (`nudge_radial`, `apply_horizon_frontier`), `movement/collision.rs`
+  (`solver_body`, `horizon_bodies`), `movement/solver/horizon_pass.rs` (`horizon_pair_action`,
+  `accumulate_horizon_pair`), `movement/solver/horizon_band.rs` (`keep_horizon_rings`, `move_body` via
+  `horizon_primitives.rs`), `movement/frontier.rs` (`FrontierAim`), `target_acquisition.rs` (`flee_from_attacker`);
+  the owner's rules (2026-11-20 survey first, Q0162 no fitting, 2026-11-24 movement over matchup claims, 2026-11-29
+  attackers pushable, holders never).
+- **Evidence** (scratch, never committed; evidence §10.45): `~/scratch/b310-plan/` — see §33.4.
+
+### 33.1 What B-310 is, traced (development seeds only)
+
+Probe tree `~/scratch/b310-plan/wt` (detached `5acd3df4`), scratch prints only (`scripts/mkprobe.py`, part `d`: per tick
+each watched entity's order and target; the solver's bodies at each stage of `solve_horizon` with their `held`,
+`held_by_enemy`, `pinned` and `held_by_terrain` flags; every friend or enemy pair's contribution to a watched body;
+`move_body`'s attempted, settled and admitted step; each pursuer's `FrontierAim`; part `n` turns `nudge_radial` off).
+With the prints on, every row equals HB's (`enemy-press` 907 checked column for column). Three mechanisms, one per
+family; the first two are the nudge's, the third is not a push at all.
+
+1. **`arc` 856 (reach 0.1, cap 7, 20 attackers): the walker to a free slot carries the member along the ring into
+   that slot — a bow wave.** From tick 76 attacker #15 walks clockwise round the outside of the ring (centre distance
+   1.52–1.55, the ring's band ends at 0.975) to a free ring point; its frontier aim is `Gap` on every tick 80–89, as are
+   those of #14 and #10. #15 touches ring member #21 from behind its counter-clockwise flank every tick (the pair is
+   active on ticks 84–95), `horizon_pair_action` gives the engaged, nudge-carrying #21 half the separation
+   (`a.party.engaged || b.party.engaged` → (50, 50)) and `keep_horizon_rings` curves it onto #21's circle: #21 slides
+   38° → −11° (ticks 82–96), always about 24° ahead of #15, and ends on the bearing #15 was walking to (with the nudge
+   off #15 stands there at −11° from tick 101, and #21 never moves from 39°). #20 is carried the same way by #14 and
+   #10 (87° → 34°). The ring ends with six members and a 96.4° gap between #17 (−107°) and #21 (−11°); from tick 97
+   every queued attacker's aim is `Stand` (the frontier's arcs, with their margins, hold no free point; the meter's
+   `ring_has_room` finds one) and nobody moves again; done 7 → 6, `stuck_with_room` 0 → 2,009.
+2. **`deep-queue` 316 (reach 0.25, 48 attackers, corridor 6 cells): the queue's walker to the corner slot presses the
+   front, and the front slides into the corner.** Six attackers stand on the pillar's west arc at about 12° spacing
+   (touching) by tick 30; the arc's two end slots against the corridor walls (−135° and 135°) are still free and the
+   rear attackers' aims are `Gap` towards them (ticks 34–44). Second-rank #9, walking to the south corner, presses
+   member #3 from behind (pair active every tick 36–44): #3 slides −161.8° → −159.1° and, member against member (the
+   pre-existing (50, 50) of two engaged friends), carries #2 −148.8° → −147.3°, onto the edge of the corner slot; #7
+   likewise closes the north corner (148.7° → 147.9°). From tick 45 every rear attacker's aim is `Stand`. With the nudge
+   off #8 walks into −135° (tick 86) and #13 into 135° (tick 133): done 8; with it done 6 and all 42 queued attackers
+   stuck with room from tick 274 (17,817 unit-ticks).
+3. **`enemy-press` 907 (idle stance, 7 unarmed enemies of radius 1, 44 attackers of reach 0.25): no push closes the
+   pair; two fleeing bodies walk into each other and the solver cannot part them.** Enemies #6 and #7 have no weapon, so
+   each strike makes the struck one flee 5 world units straight away from its attacker (`flee_from_attacker`,
+   `HELPLESS_FLEE_DISTANCE`). By tick 380 both stand against the map's north edge (y = 47, the edge less their radius)
+   with attackers on their flanks along it — ring member #28 was slid round #6 from −119° to −179° (ticks 329–338,
+   pressed by member #35, both engaged), #45 sits south-east of #7 — so the strikes come from the side and the flee
+   goals point along the edge at each other: #6 to (47, 47), #7 to (45.82, 47) and, after a new strike at tick 429, to
+   (45.19, 47). Their own `Move` steps (0.028 and 0.156 per tick) close the pair, 1.55 apart at tick 428 to 0.022 at
+   tick 437 (the meter's 0.9889). Each tick the separation is planned (#6 −0.71, #7 +0.71 along x) and refused for both:
+   the terrain probe slides each step along the edge, `closes_too_far` (`E-2`) then rejects the slid position against an
+   attacker 0.06–0.07 away (#28 west of #6, #45 south-east of #7), `move_body` marks both `held`, and `A-2` hands each
+   one's share to a partner that cannot take it. The same shape is the first friend pair over 0.3 in seeds 18, 484, 968,
+   560 and 64 (all `idle` stance: fleeing bodies on `Move` orders along the east or south edge, both or one `held`), and
+   B's own family maximum (seed 874, 0.363, nudge off) is this mechanism too. The nudge's part is indirect: the slides
+   of mechanisms 1–2 change where the attackers stand round a fleeing body, hence where it flees and which side `E-2`
+   closes. The solver's failure (two friends whose own walks deepen an overlap neither can take) exists without the
+   nudge and is filed separately (§33.10, **B-311**). Seeds 554, 957, 526, 324 and 315, the family's worst on the
+   `D-H13` arm, show the same shape (`enemy-press` 554: #5 and #6 walking head-on along the east edge, both `held`).
+
+So the defect of mechanisms 1 and 2 is the same act: **an ally that has a free point of its own on the ring, and is
+walking to it, slides the member it brushes towards that point**, so the member takes the room the ally was going to
+use. Neither ally "needs room" from that member in Q0095's sense; the nudge gives the member the ally's room.
+
+### 33.2 `D-δ`'s wording, and where today's code exceeds it
+
+Q0095 asked whether an engaged melee unit may be "pushed a little sideways along its attack ring" so that a second
+attacker, which otherwise "finds no room beside it", can stand beside it; the owner answered (b): "An attacking melee
+unit may be nudged sideways along its attack ring by allies who need room, never pushed out of attack range and never
+pushed by enemies", Hold Position never nudged (Q0052's `D-δ`: "allies who need room may nudge an attacking unit
+sideways along its attack ring"). Q0121's addendum lets friends nudge attacking units within their band, and Q0164 (a)
+reads that as "a permission, not a requirement". Today's `Horizon` contact pass gives the nudge to **every** friend in
+contact: a mover passing by, an attacker of another enemy, an idle unit, and an ally walking past the member to a free
+point elsewhere on the ring (`horizon_pair_action`, the branch `a.party.engaged || b.party.engaged` → (50, 50), reached
+whenever the engaged member carries a nudge). The wording's condition, "who need room", is not implemented. Implementing
+it narrows nothing the owner sanctioned: every ally that needs room on the member's ring keeps the nudge, never out of
+range, never by an enemy, never on Hold Position; the switch (`contact.nudge_engaged_along_ring`, default on) and
+`Solver`'s nudge are unchanged. It does change what the nudge did for allies that did not need room: battle 26's
+zerglings still win every seed but with fewer left (29.8 → 17.4, §33.4), since fewer are carried round a colossus by
+walkers making for points elsewhere; the owner's 2026-11-24 rule and Q0190 cover that restatement.
+
+**What "needs room" means, read from the pursuer's own state.** Under `Horizon` every pursuer out of its band
+records, each tick, the point of the target's ring it is making for (`apply_horizon_frontier` writes the `SlotClaim`):
+its own bearing point when that is free (`FrontierAim::Straight`), the nearest free point when its own is blocked
+(`Gap`), or where it stands when the ring holds none (`Stand`). An ally needs room from a member exactly when the
+member stands where that ally's point needs space; the room a nudge makes is on the side of the member away from the
+ally. So the nudge makes room for the ally when that slide moves the member **away from** the ally's point, and takes
+the ally's room when it moves the member **towards** it (mechanisms 1–2). A friend with no point on the member's ring
+this tick (a mover, an idle unit, an attacker of another enemy, a member already in its band) needs no room there.
+
+### 33.3 Survey (owner, 2026-11-20: survey first; no fitting)
+
+1. **Switch the nudge off, or narrow `D-δ`.** Forbidden by the orchestrator's brief and the owner's answer; not
+   planned.
+2. **Exclude walkers to a free point (`Gap`) altogether** (arm **HBr**, measured, §33.4): fixes `arc` 856,
+   `deep-queue` 316 and `enemy-press` 907, but battle 26 (100 zerglings against 6 colossi), whose claim the owner had
+   restated to the nudge (Q0103: "zerglings that pack round each colossus mostly overwhelm six colossi"), flips from 24
+   zergling wins to 3 (21 expectation misses): zerglings walking round a colossus to free points pack the ring by
+   sliding members **away** from their points. Excluding a whole aim removes room the owner's deviation gives;
+   rejected.
+3. **Exclude a member pushing a member** (no chain): leaves the bow wave of mechanism 1, where the walker is not a
+   member; rejected as incomplete.
+4. **A radial test** (the ally must walk at the target, not round it): needs a cone constant (tuning), and the
+   `deep-queue` presser of mechanism 2 walks inward; rejected.
+5. **The direction test** (chosen, arm **HBs**): the member slides only away from the point the ally is making for on
+   that same ring. No constant: the sign of one dot product of quantities the tick already holds.
+6. **Part two held friends whose own walks close on each other** (arm **HBw**, information, §33.4: at the end of the
+   contact pass each body of a friend pair that `A-2` cannot part withdraws its own walk's closing part). That is
+   mechanism 3's solver half; it is not the nudge, it acts with the nudge off, and it changes a pass outside `D-δ`.
+   HBw halves the crush but leaves scenes over 0.3 (seed 484 on HBw + `D-H13`: the remaining closure is the engaged
+   attackers' (0, 100) enemy share pressing the fleeing pair together), and as probed it lets attackers leave their
+   band (no `band_admits` guard). Filed as **B-311** with these traces for its own plan (§33.10), not folded in here.
+
+### 33.4 Planning measurement (information; one run per arm, each defined before it ran, nothing iterated on rows)
+
+Arms on the planning base: **HB** (`main`; §10.44's rows, `arc`, `corridor` and `enemy-press` re-run here and
+byte-identical); **HBn** (HB with `nudge_radial` off; = B in the harness, §10.44); **HBr** (excludes `Gap` walkers,
+§33.3 item 2; matrix and six traced scenes only, rejected on the matrix before its harness ran); **HBs** = HB +
+`D-H13` as §33.5 words it (`mkrule2.py`); **HBw** = HB + the held-pair withdrawal of §33.3 item 6 (`mkrule3.py`,
+information for B-311; matrix and harness: it moves only `enemy-press`, 88 scenes, and one `surround-moving` scene);
+**HBt** = HBs + HBw (the same). Harness development 1–1,000
+(`rows.py` of §10.44); matrix 1,464 runs (`matchup_trace --all-battles --seeds 20`, the tree's fixture).
+
+| Measure | HBn (nudge off) | HB | HBr | **HBs (`D-H13`)** | HBw | HBt |
+|---|---|---|---|---|---|---|
+| `arc` done / `stuck_with_room` / answers | 12,161 / 10,114 / 652 | 11,800 / 27,094 / 569 | — | **12,380 / 12,633 / 805** | — | = HBs |
+| `deep-queue` done / stuck / answers | 3,658 / 122,077 / 703 | 3,531 / 425,777 / 640 | — | **3,649 / 89,634 / 709** | — | — |
+| `corridor` done / give-ups / answers | 1,597 / 4 / 706 | 1,555 / 0 / 726 | — | **1,571 / 1 / 718** | — | = HBs |
+| `surround-moving` give-ups / fill answers | 1,177 / 167 | 1,242 / 269 | — | **1,178 / 376** | — | — |
+| `enemy-press` `fo_move_max` (scenes > 0.3) | 0.363 (4) | 0.989 (17) | — | **0.997 (16)** | 0.732 (7) | 0.641 (7) |
+| `enemy-press` give-ups / done / `path` | 3,059 / 254 / 1,710,779 | 3,233 / 167 / 1,582,075 | — | **2,994 / 205 / 1,639,438** | 3,227 / 167 / 1,583,761 | 2,982 / 205 / 1,639,392 |
+| `enemy-press` attacker band-leaving ticks | 0 | 0 | — | 1 | 59 | 44 |
+| other 8 families | = B | — | — | **byte-identical to HB** | — | — |
+| mirror (winners by column) | — | 918 / 46 / 36 | — | 920 / 43 / 37 (91 scenes moved) | — | — |
+| Matrix: battles moved / expectation misses | — | — / 2 (16b s5, s8) | 18 / 25 (battle 26: 21) | **11 / 4** (38b s3, s15) | 3 / 2 | 11 / 4 |
+| Battle 26 zergling wins / mean zerglings left | — | 24 / 29.8 | 3 / 1.4 | **24 / 17.4** | 24 / 29.8 | 24 / 17.4 |
+
+Traced single scenes (HB → HBs): `arc` 856 done 6 → 7, stuck 2,009 → 0; `arc` 2 12 → 13; `deep-queue` 316 done 6 →
+7, stuck 17,817 → 6,185; `corridor` 3 2 → 2; `enemy-press` 907 0.989 → 0.039, 18 0.730 → 0.035 (the crush moves to
+other scenes: 554 0.997, 957, 526 — mechanism 3 each, §33.1).
+
+- **`D-H13` removes the nudge's cost to the rings:** `arc` and `deep-queue` end at or better than the nudge-off world
+  on done, stuck and answers (arc answers 805 against HBn's 652 and HB's 569), and `surround-moving` packs more often
+  than on HB (fill answers 376) with fewer give-ups. `corridor`, Q0095's own family, keeps HB's figures inside HB's
+  intervals except one give-up: `corridor` 314 (cap 4, five attackers): done equals expected, and the fifth attacker,
+  for whom the ring holds no point (`Stand`), presses a member that may now slide away from it, makes no progress and
+  gives its explicit order up (`NoProgress`), re-acquiring the pillar; on HB it stood without stall. A predicted miss
+  of the standard give-up bar by one, recorded here and not tuned for (§33.8).
+- **`enemy-press`'s crush is not the nudge's** (§33.1 item 3): with `D-H13` the family's worst pairs change scene but
+  not count (16 scenes over 0.3); with the withdrawal of item 6 they halve. It goes to B-311.
+- **The matrix:** 11 battles move, every one with melee units (9a, 10, 26, 27, 28, 29, 33, 36a, 36b, 38a, 38b); no
+  winner changes except two seeds of 38b, where the marines now beat the zerglings (blue 0–1 survivors expected;
+  StarCraft II's claim for 38b is that the marines win, so the move is toward 5.0.14); 33 has three clock ends against
+  one. Battle 26's zerglings still win every seed, with fewer left (29.8 → 17.4): fewer zerglings are carried round a
+  colossus by walkers making for points elsewhere. Showcase, clashes, `--permute`, C-0 and XD were not run (`WP81`).
+
+### 33.5 Rule `D-H13` (Horizon only): an engaged melee attacker is nudged only by an ally that needs room on its ring
+
+In a **friend** pair (A, B) of the `Horizon` contact pass in which A is engaged and carries `D-δ`'s nudge (an engaged
+melee attacker within its band of a live target T, not holding, `nudge_engaged_along_ring` on) and B is **not**
+engaged, A keeps its nudge for that pair — and so takes its share and slides along its ring as today — only when both
+hold:
+
+1. **B makes for a point of T's ring this tick:** B's chase ran this tick against T (it is out of its band and its
+   frontier decided `Straight`, `Gap` or `Stand` on T) and recorded the point P it makes for (`SlotClaim::point`: the
+   ring point of `Straight` and `Gap`, B's own position for `Stand`); and
+2. **the slide makes room at P rather than taking it:** with r the vector from T's centre to A, t its left normal (the
+   ring's tangent at A) and n = A − B (the direction in which the pair pushes A), the slide's tangential sense
+   sign(n · t) and the direction to the ally's point sign((P − A) · t) are not the same (their product is ≤ 0); a zero
+   tangential sense (B straight behind A on its radius) slides nothing and keeps no nudge.
+
+Otherwise A is firm against B for that pair exactly as an engaged unit without a nudge is today (`horizon_pair_action`
+gives (0, 100): B takes the separation; `keep_horizon_rings` treats A as `nudge.is_none()`). Everything else is
+unchanged: two engaged friends keep their (50, 50); enemies never move A through this pass's friend rule; Hold
+Position, immobile and unpushable units never carry a nudge (`nudge_radial`); a nudged slide never leaves the band
+(`ring_step`, `band_admits`); `Solver` (`contact_shares`) and `Legacy` read none of it (S-H7, S-H57); the switch off
+gives today's no-nudge behaviour bit for bit.
+
+- **No constant, no identity.** One sign test of positions, the ring centre and the ally's own recorded point, read in
+  the contact pass from data the movement phase already wrote this tick; nothing tunable. A `Stand` ally (the ring has
+  no free point for it: Q0095's case, fragments of free arc on both sides of a member) always passes item 2 (P is its
+  own position, so the slide is away from it); a `Straight` ally passes when the member slides off its bearing point;
+  a `Gap` ally passes when the slide opens its way and fails when it carries the member ahead into its slot.
+- **Determinism.** The ally's point is the tick's `SlotClaim`, written from the tick-start snapshot
+  (`frontier_aim`), so it does not depend on the order pairs are visited; the test is integer signs of `i128`
+  products, permutation-invariant (H-3).
+- **Where it lives (for `WP82`).** The contact pass needs, per solver body, the ring point it makes for this tick and
+  its target: a parallel slice of `HorizonSolverScratch` (beside `follows`), filled in `populate_solver_bodies` from the
+  `SlotClaim` that `apply_horizon_frontier` wrote this tick for a body whose chase ran (a retained, sorted per-tick
+  buffer of the movement workspace, cleared after the contact pass, like `fresh_command_ids`; no allocation in steady
+  state). The test sits in `accumulate_horizon_pair` before `horizon_pair_action`, on the pair's copies of A and B
+  (A's nudge cleared for that pair only). Rustdoc cites §33.1–§33.2, Q0095 and Q0052's `D-δ`.
+
+### 33.6 Tests (written in `WP81` red where marked, kept in `WP82`; scenes chosen by properties, no identity, C5)
+
+New file `crates/sim_core/tests/horizon_nudge_room_tests.rs` (`Horizon`, the shipped switch on; scratch archetypes
+from `sim_fixtures`, a melee weapon by its flag):
+
+1. **Red: a walker to a free point does not carry the member into it** (mechanism 1, small): an immobile enemy pillar,
+   one engaged melee member A on its ring, a second attacker B ordered to attack the pillar from outside the ring on
+   A's counter-clockwise side with the ring's free point beyond A clockwise (B's aim `Gap`). Over the walk, A's bearing
+   round the pillar changes by less than one binary-angle sample of the ring walk, and B ends in its band. Red on the
+   base (A is carried clockwise ahead of B).
+2. **Green before and after: an ally with no free point still makes room** (Q0095's case): a corridor two bodies wide
+   ending at an enemy, A engaged on the corridor's centre line, B behind and beside it (aim `Stand`). B ends within its
+   band beside A, A never leaves its band (H-1b) and A's bearing changes away from B. With the switch off B stays
+   behind (control: the nudge is what lets it in).
+3. **Green before and after: the owner's rules**: a Hold Position member is never moved by a `Stand` ally; an enemy
+   pressing a member never moves it along its ring through the friend rule; a nudged member never leaves its band
+   (each over 200 ticks, every tick).
+4. **Red: the harness's two traced scenes** (`sim_fixtures` corpus, development seeds): `arc` 856 ends with done
+   equal to its expected count and no stuck-with-room tick; `deep-queue` 316 ends with done at least its expected
+   count. Red on the base (6 of 7; 6).
+5. **Unit (`horizon_pass.rs`):** the sign test of §33.5 item 2 on hand-placed bodies: slide away from P keeps the nudge,
+   towards P drops it, n on A's radius drops it, an ally whose target differs drops it; bit-identical under body
+   permutation (H-3), as `solve_horizon_is_bit_identical_across_body_permutations` does.
+6. **Restated, not weakened:** `deceleration_attack_tests` `a_nudge_is_not_own_motion` and
+   `a_nudge_never_delays_a_stopped_swing` nudge an attacker with a friend under a `Move` order, which `D-H13` no
+   longer lets nudge it; their friend becomes an attacker of the same target that has no free point on the ring
+   (`Stand`), and each test asserts at least one tick on which the attacker was moved by contact (so the property is
+   exercised, not vacuous). The checksum pins of `horizon_pocket_tests`, `horizon_wp21_tests` and `horizon_wp23_tests`
+   that `WP78` restated are restated again if they move, each reproduced by the tree with `D-H13` off.
+
+### 33.7 Worlds predicted to move
+
+`D-H13` changes a pair's shares only when an engaged member carries `D-δ`'s nudge and its non-engaged friend fails
+§33.5, so it moves exactly the worlds in which such a pair touches:
+
+- **Harness:** `arc` (reaches 0.1, 0.5 and 1), `corridor`, `enemy-press`, `deep-queue`, `surround-moving` and the
+  mirror move; `gap`, `cross`, `corner`, `hold-line`, `wedge`, `hallway`, `lanes` (no enemy, no engaged unit) and
+  `stutter` (no melee member) are byte-identical (HBs: so they are). Rows as §33.4's HBs column.
+- **Matrix:** the battles with melee members (HBs: 9a, 10, 26, 27, 28, 29, 33, 36a, 36b, 38a, 38b); the melee duels
+  of one attacker per side and every all-ranged battle are byte-identical (no friend of a member, or no member). After
+  `D-H11′` lands the same battles move in form; the numbers are re-measured (§33.11).
+- **Restatements (Q0190):** 38b on the seeds where the marines win (HBs: seeds 3 and 15), toward 5.0.14's claim,
+  each with the trace of its first moved seed; battle 26's claim holds (no restatement); 33's new clock ends traced
+  (§22.15 item 2).
+- **Showcase and goldens:** move where a melee member is brushed by a friend that does not need room (the showcase's
+  zealot analogues); the golden replay and the checksum pins of `horizon_pocket_tests`, `horizon_wp21_tests` and
+  `horizon_wp23_tests` (all touch-range scratch scenes) are predicted to move, each restated once with the tree with
+  `D-H13` off reproducing the old value.
+- **Unchanged by construction:** `Solver`, `Legacy` (S-H57), the switch-off world, any battle or scene without an
+  engaged melee member, Hold Position units, enemy pairs.
+
+### 33.8 Bars (registered now, before any build; development seeds and XD only)
+
+The harness bars below were written to `~/scratch/b310-plan/PREBARS.md` (sha256 `f55cc0664d30faa0…`) after six single
+traced scenes of arm HBr and before any family run of a rule arm, and are carried here unchanged in substance; the
+matrix bars N1–N3 follow from Q0095, Q0103 and Q0190; N5's change is recorded where it is made. **Arms.** **HB** =
+`main` at `WP81`'s base (the harness instrument of `WP78`), re-measured first (S-H95); **HBn** = HB with `nudge_radial`
+off (the nudge-off world; = B in the harness); **HBN** = HB + `D-H13` (`WP81`: the scratch patch `mkrule2.py`'s rule,
+re-applied on the base and hashed in `PREREG.md`). Tools: §32.9's (`rows.py`, the classifier, `detour18.py`, `rock2.py`)
+and `matchup_trace --all-battles --seeds 20` (1,464 runs, the tree's fixture). One run each. Held-out sets forbidden
+(HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD 7,000,001–7,010,000 only on the built arm (`WP82`), with the
+same harness bars.
+
+**Common bars** (§31.10 (i)–(vi), carried word for word against HB, (ii) with N4–N7's readings). **Predicted misses,
+recorded and not tuned for:** (ii)'s give-up total over `gap`, `lanes`, `corner`, `hallway`, `corridor`, `deep-queue` by
+one (`corridor` 314, §33.4: a fifth attacker beyond a full ring of four, done equal to expected); and `rows.py`'s
+`path`, `mean_done_tick`, M1 and `fo_move_max` columns in `arc`, `deep-queue`, `enemy-press` and `surround-moving` (more
+attackers reach the ring and more walk round it: `arc` `mean_done_tick` 98,646 → 102,541 with done 11,800 → 12,380;
+`deep-queue` M1 0 → 3; `surround-moving` M1 0 → 1; `fo_move_max` `arc` 0.047 → 0.052 and `deep-queue` 0.063 → 0.093,
+with `fo_move_over` `arc` 0 → 1 and `deep-queue` 8 → 54 against HBn's 0 and 235). Each is traced in `WP81` on its worst
+scene; one whose trace shows a unit stalled with a reachable point, a holder moved or a member out of band fails the
+trial (S-H98).
+
+**Trial N (`D-H13`, HBN against HB):**
+
+- **N1 (the deviation's own case).** §33.6 test 2 green on HBN and red with the switch off; §33.6 test 3 green.
+  `corridor` (Q0095's family): done, answers and give-ups not worse than HB (point, or inside HB's 95 % interval).
+  **Predicted:** done 1,571 and answers 718 pass; give-ups 0 → 1 the predicted miss above (`corridor` 314).
+- **N2 (the deviation's documented outcome).** Battle 26's restated claim (Q0103) holds on every one of its 24 seeds
+  (expectation met; zerglings win), and its zerglings' summed engaged ticks are reported beside HB's. **Predicted:**
+  pass, 24 of 24, zerglings left 29.8 → 17.4 (HBr, which failed this, is why §33.5 is not an aim exclusion).
+- **N3 (the matrix).** Expectation misses not above HB's except a battle restated under Q0190 with the trace of its
+  first moved seed showing `D-H13` withholding a share and the units then engaging (never a stall, never a unit left
+  standing with a reachable target); no classifier flag; every moved battle attributed on its first moved seed to a
+  pair in which `D-H13` withheld a share (a first difference at a contact pair whose member carried a nudge and whose
+  partner did not pass §33.5); every new clock end traced to units still fighting at the clock (§22.15 item 2).
+  **Predicted:** 11 battles moved (§33.7); misses 2 → 4, the two new ones 38b seeds 3 and 15 (the marines win,
+  toward 5.0.14's claim), restated with their traces; 33's two new clock ends traced.
+- **N4 (the cause, `arc` and `deep-queue`).** done, `stuck_with_room` and answers each no worse than **HBn** (point, or
+  inside HBn's 95 % interval) and no worse than HB: a nudge given only to allies who need room never leaves a ring
+  shorter than no nudge. **Predicted:** pass (§33.4).
+- **N5 (`enemy-press`).** give-ups and done not worse than HB (point, or inside HB's 95 % interval); `fo_move_max` and
+  the scenes over 0.3 reported beside HBn's and HB's, not barred here: §33.1 item 3 and HBs show the crush is not the
+  nudge's (B-311). `PREBARS.md` had barred `fo_move_max` at HBn's 0.3632 on B-310's attribution to the nudge; the trace
+  overturned that attribution, so the bar goes to B-311's plan with the mechanism, and this change is recorded here
+  rather than made silently. **Predicted:** pass (give-ups 2,994, done 205); `fo_move_max` 0.997 reported.
+- **N6 (`surround-moving`).** fill answers not below HB's 95 % interval; attackers' give-ups (the circling target's own
+  `NoProgress`, §10.44, excluded) not above HB's.
+- **N7 (reach).** `gap`, `cross`, `corner`, `hold-line`, `wedge`, `hallway`, `lanes` (no enemy) and `stutter` (no
+  melee member) byte-identical to HB; the mirror may move, `rows.py` not worse; `--permute 7` H-3 0 of 14,000.
+- **N8 (cost).** C-0 every row ≥ 54 projected ticks per second; the release bench every scenario ≥ 25; the
+  sync/allocation tests unchanged (the per-tick buffer is retained).
+
+### 33.9 Stop rules (fixed in advance)
+
+- **S-H95 (premise).** `WP81` starts from `main` as it then stands and re-measures HB and HBn with §33.8's tools before
+  any arm; every bar is read against that HB (and N4–N5 against that HBn). If mechanisms 1–2 no longer reproduce on HB
+  (`arc` 856 and `deep-queue` 316 short, their pushers' aims `Gap`), the implementer stops and reports.
+- **S-H96 (probe, `WP81`).** `D-H13` is pre-registered in `WP81`'s `PREREG.md` exactly as §33.5 words it, the patch
+  hashed before the arm is built, and run once. A failed bar sends the traces to the orchestrator; nothing is tuned
+  (no other direction test, no margin or cone, no aim excluded or added, no constant); `WP82` does not run.
+- **S-H97 (build, `WP82`).** The built rule must reproduce HBN's harness rows and matrix rows byte for byte on the
+  same base (the probe's per-tick list and the build's slice are the same data); a difference stops and is traced. A
+  built `D-H13` that fails any bar, XD included, is reverted; B-310 stays open with this amendment's traces.
+- **S-H98 (owner's rules).** A Hold Position unit moved, an enemy's push changed, a member pushed out of its band by
+  a friend (HBs shows one attacker-tick outside its band in `enemy-press` 794, HB none: `WP81` traces it; a fleeing
+  target walking off its attackers is not a push), or test 2
+  red stops the WP and goes to the orchestrator (the deviation's own case must never be lost).
+- **S-H99 (order with trial K′).** §33.11.
+- **S-H51, S-H57, S-H89, S-H90** carry (S-H89 reads "a family or battle predicted byte-identical that moves, or a moved
+  scene or battle whose trace shows no share withheld by `D-H13`").
+
+### 33.10 Records, decisions and out of scope
+
+- **Decided (agent's call, charter §8).**
+  1. `D-δ`'s wording is unchanged and so is its switch; `D-H13` implements its condition "allies who need room"
+     (§33.2). No owner question is filed: the reading keeps every case the owner named (Q0095's second attacker, a
+     `Stand` ally) and Q0164 (a) already reads the nudge as a permission. If the orchestrator reads "need room" to
+     include an ally walking past the member to a free point of its own, the question in the hand-back is filed instead
+     and `WP81` waits on it.
+  2. Arm HBr (exclude `Gap` walkers) is recorded and rejected for battle 26 (§33.3 item 2); the direction test is the
+     rule, defined from mechanism 1 and the owner's battle-26 outcome, not from any family's rows; it was fixed before
+     HBs's harness rows were read, and §33.8's harness bars (but N5, changed with its reason) before any rule arm's
+     family rows (`PREBARS.md`).
+  3. Mechanism 3's solver half (two friends whose own walks close on each other while `E-2` and terrain refuse both
+     corrections) is not the nudge: filed as **B-311** in `DESIGN.md` by this amendment, with §33.1 item 3's trace, B's
+     own instance (seed 874, 0.363, nudge off) and arms HBw and HBt (§33.4), for its own plan. B-310's `enemy-press`
+     clause is re-attributed to it; `D-H13` does not claim to fix it (N5).
+  4. The planner's same-target shadow shrink (`nudges_same_target`, reach-based) is left as it is: B ran with it and
+     the anchored member, and its rows are the nudge-off world.
+- **Out of scope:** `Solver`'s nudge (`contact_shares`; `Solver` is kept for regression runs only); the frontier's
+  arc margins against the meter's `ring_has_room` (the `Stand` of mechanism 1 with a 96° gap is the frontier's own
+  geometry; reported, not changed); the flee rule of unarmed units (5.0.14's); B-311's fix; `D-H9`, `D-H11′`, trial G.
+
+### 33.11 Ordering with trial K′ (`WP79`–`WP80`), which may run concurrently
+
+`D-H11′` acts in `decide_acquisition` on non-melee automatic chases; `D-H13` in the contact pass on melee members'
+friend pairs. Neither reads the other's state, but both move matrix battles (K′'s 13 battles with a non-melee automatic
+chase; trial N's melee battles, of which 26, 28, 29, 33, 36a/b and 38a/b also hold ranged units) and both re-record
+goldens.
+
+- **The harness is K′-invariant:** HKf equals HB in all 13 families (§32.6), so N4–N7 read the same on a base with or
+  without `D-H11′`; `WP81` may measure them concurrently with `WP79`–`WP80`.
+- **`WP81` runs on `main` as it stands when it starts** and does not move its base mid-trial. If `WP80` lands while
+  `WP81` runs, `WP81` finishes on its base and its matrix verdicts are re-read by `WP82` (below).
+- **`WP82` (the build) starts only after trial K′'s outcome is on `main`** (`WP80` kept and merged, or K′ stopped or
+  reverted): its HB is then re-measured on that `main` (S-H95 again) and N2–N3 and the common bars are read against
+  it; §33.7's matrix predictions stand in form (which battles, why) and are void as numbers. Goldens are re-recorded
+  once by `WP82`, on top of `WP80`'s.
+- **If `WP82` were to land first** (K′ stopped before `WP80`), `WP80`'s S-H91 re-measure includes `D-H13`; K2′'s
+  byte-identity of the melee battles (9a, 10, 11a, 14, 15, 27) is then read against that re-measured HB, where `D-H13`
+  has already acted, so it still holds as worded.
+- One building agent per rule, never both merging at once; one `cargo gate` at a time (charter §4, §7).
+
+### 33.12 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP81` | Trial N probe: `PREREG.md` (§33.5 verbatim, the patch hashed); HB and HBn re-measured (S-H95); arm HBN; every bar of §33.8 except XD, C-0 and goldens; traces of the first moved seed of each moved battle and of `arc` 856, `deep-queue` 316, `enemy-press` 907; tests 1, 4 and 5 of §33.6 written and shown red on HB; evidence §10.45 (the probe's block) | M | this amendment on `main` | per-arm table recorded; probe passed, or S-H96 reported |
+| `WP82` | Only after `WP81` passes and trial K′'s outcome is on `main` (§33.11): build `D-H13` (§33.5) with rustdoc citing §33.1–§33.2, Q0095 and Q0052; tests 1–6 of §33.6; HBN reproduced byte for byte (S-H97); every bar with XD, C-0 and the bench; goldens and pins once; matrix restatements under Q0190 with traces; `DESIGN.md` B-310 fixed (or left open with S-H97's traces) | L | `WP81` passed; K′ resolved | kept or reverted; records; a verifier's package gate green |
+
+**File ownership.** `WP81`: scratch only, `crates/sim_core/tests/horizon_nudge_room_tests.rs` (new, red tests; on a
+branch, merged only with `WP82`), evidence §10.45. `WP82`: `crates/sim_core/src/movement/solver/horizon_pass.rs`
+(`HorizonSolverScratch`, `accumulate_horizon_pair`), `crates/sim_core/src/movement/collision.rs`
+(`populate_solver_bodies`), `crates/sim_core/src/movement/locomotion.rs` (`apply_horizon_frontier` records the
+tick's point), `crates/sim_core/src/movement/mod.rs` (the retained per-tick buffer), the tests of §33.6, the pins and
+goldens, `crates/sim_core/tests/fixtures/matchup_matrix.ron` (restatements only), `DESIGN.md` (B-310), this plan's
+"as built" note and evidence §10.45. Neither WP touches `frontier.rs`, `horizon.rs`, `target_acquisition.rs` or the
+catalog; `WP80` owns `target_acquisition.rs`, `sim_types` and the schema bump, so the two builds share only the goldens
+and the matrix fixture, which `WP82` re-records after `WP80` (§33.11).
+
+New bugs take numbers from **B-312** (B-311 is taken by §33.10 item 3).
+
