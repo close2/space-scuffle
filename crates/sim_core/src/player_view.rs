@@ -241,6 +241,8 @@ impl SimWorld {
                     entity: entity.id,
                     slots_used: self.carrier_slots_used(entity.id),
                     capacity: spec.cargo_space,
+                    unloading: entity.unload_here.is_some()
+                        || matches!(entity.order_queue.front(), Some(UnitOrder::UnloadAt { .. })),
                 });
             }
             if let (Some(state), Some(spec)) = (entity.hangar(), arch.capabilities.hangar) {

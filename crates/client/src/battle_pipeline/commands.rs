@@ -927,6 +927,9 @@ fn capable(
         UnitOrder::UnloadAll | UnitOrder::UnloadAt { .. } => {
             archetype.capabilities.transport.is_some()
         }
+        // Load All goes to every selected carrier (plan `2026-12-07-transport-unload-cadence`
+        // Amendment 1, D-A6); whether it has a Load All radius is the simulation's typed answer.
+        UnitOrder::LoadAll => archetype.capabilities.transport.is_some(),
         // A transport's pickup of a unit (5.0.14 `CAbilTransport` `AllowSmartCmd 1`; plan
         // `2026-12-03-movement-work-on-solver` WP-T1): a mobile carrier other than the unit;
         // whether the unit boards and fits is the simulation's typed answer.
@@ -1090,6 +1093,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::Load { .. }
         | UnitOrder::UnloadAll
         | UnitOrder::UnloadAt { .. }
+        | UnitOrder::LoadAll
         | UnitOrder::SetRally { .. }
         | UnitOrder::Follow { .. }
         | UnitOrder::HangarBuild

@@ -10,7 +10,7 @@ use crate::effects::{
 };
 use crate::entity::{
     ActiveBuff, ActiveProjectile, BarrierState, Entity, LastSeen, MovementMemory, PendingLine,
-    PendingStrikes, SlotClaim, StrikeMagazineState, ThrowDraw, WeaponPhase,
+    PendingStrikes, SlotClaim, StrikeMagazineState, ThrowDraw, UnloadHere, WeaponPhase,
 };
 use crate::entity::{Cargo, UnitTask};
 use crate::hangar::{DockedMember, HangarLink, HangarState, LaunchChannel};
@@ -350,6 +350,7 @@ fields!(ActiveBuff {
     speed_multiplier,
     attack_rate_multiplier
 });
+fields!(UnloadHere { idle_ticks });
 fields!(BarrierState {
     raised_ticks,
     absorb_left,
@@ -487,6 +488,8 @@ fields!(Entity {
     larva,
     larva_of,
 } unhashed {
+    boarding_seq,
+    unload_here,
     hull_turn_budget,
     status_modifiers,
 });
@@ -1347,6 +1350,8 @@ impl Canonical for UnitOrder {
             Self::SetAutocast { ability, on } => (28_u8, *ability, *on).encode(encoder),
             // Plan `2026-12-07-transport-unload-cadence` §6 (schema 80): Unload All At.
             Self::UnloadAt { target } => (29_u8, *target).encode(encoder),
+            // Plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A6 (schema 81): Load All.
+            Self::LoadAll => 30_u8.encode(encoder),
         }
     }
 }

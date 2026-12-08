@@ -480,6 +480,7 @@ impl SimWorld {
             UnitOrder::LoadUnit { passenger } => {
                 self.admit_load_unit(player, recipients, passenger, cmd.queue)
             }
+            UnitOrder::LoadAll => self.admit_load_all(player, recipients, cmd.queue),
             UnitOrder::SetRally { target, slot } => {
                 self.admit_set_rally(player, recipients, target, slot, cmd.queue)
             }
@@ -633,6 +634,7 @@ impl SimWorld {
                 Some(UnitOrder::UnloadAll) => self.step_unload(id),
                 Some(UnitOrder::UnloadAt { target }) => self.step_unload_at(id, target),
                 Some(UnitOrder::LoadUnit { passenger }) => self.step_load_unit(id, passenger),
+                Some(UnitOrder::LoadAll) => self.step_load_all(id),
                 _ => {}
             }
         }

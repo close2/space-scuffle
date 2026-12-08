@@ -10,10 +10,12 @@
 //! - Only ground units board. A passenger fills one slot per supply it costs, at least one.
 //!   Free slots (`cargo_space`), the passenger count (`max_cargo_count`) and the passenger's
 //!   size (`max_cargo_size`) are checked at admission and again at the door.
-//! - `UnloadAll` goes to the carrier, which sets its passengers down where it is, one per
-//!   `unload_period_ticks` (`UnloadPeriod`), in ID order, each on the legal point nearest the
-//!   carrier within `max_unload_range`, while it glides to rest; the order's end does not stop
-//!   it (plan `2026-12-07-transport-unload-cadence` D-3 to D-6, B-65).
+//! - `UnloadAll` goes to the carrier and starts an unload here ([`Entity::unload_here`]): the
+//!   carrier sets its passengers down where it is, one per `unload_period_ticks`
+//!   (`UnloadPeriod`), in load order, each on the legal point nearest the carrier within
+//!   `max_unload_range`, whatever order it holds, so a later `Move` drops them along its path
+//!   (plan `2026-12-07-transport-unload-cadence` D-3 to D-6, B-65; Amendment 1 D-A1, D-A2,
+//!   B-314). `Stop`, an `UnloadAt`, a load order involving the carrier or emptying ends it.
 //! - `UnloadAt` (Unload All At) sends the carrier to a point and sets passengers down, one per
 //!   period, from the first tick the point is within its `max_unload_range` of its edge, so the
 //!   first drops fall while it still moves; it holds at the point until empty.
@@ -34,7 +36,7 @@ use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventK
 use crate::movement::math::{squared_distance, within_distance};
 use crate::movement::{checked_distance, MovementLayer};
 use crate::scenario::ring_perimeter;
-use crate::{Entity, SimWorld};
+use crate::{Entity, SimWorld, UnloadHere};
 use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, Supply, TransportSpec, UnitOrder};
 
 /// How far, in world units, a pursued unit may move from a pursuer's task goal before the goal
@@ -200,6 +202,7 @@ impl SimWorld {
         for id in passengers {
             self.commit_task_order(id, UnitOrder::Load { carrier }, queue)?;
         }
+        self.end_unload_here(carrier);
         Ok(GameCommandReceipt::Accepted { recipients: count })
     }
 
@@ -257,8 +260,18 @@ impl SimWorld {
         let count = carriers.len();
         for id in carriers {
             self.commit_task_order(id, UnitOrder::LoadUnit { passenger }, queue)?;
+            self.end_unload_here(id);
         }
         Ok(GameCommandReceipt::Accepted { recipients: count })
+    }
+
+    /// Ends `carrier`'s unload here, if any: a load order involving it was admitted, so it
+    /// never drops a unit it is picking up (plan `2026-12-07-transport-unload-cadence`
+    /// Amendment 1, D-A2 rule 4; Q0195 U-4).
+    fn end_unload_here(&mut self, carrier: EntityId) {
+        if let Some(entity) = self.entities.get_mut(&carrier) {
+            entity.unload_here = None;
+        }
     }
 
     /// Refuses `passenger` as the unit a pickup by `player`'s `carrier` is for, unless
@@ -316,6 +329,28 @@ impl SimWorld {
         let spec = self.transport_spec(carrier)?;
         self.size_refusal(carrier, &spec, passenger)
             .or_else(|| self.room_refusal(carrier, &spec, 1, self.passenger_slots(passenger)))
+    }
+
+    /// Admits `LoadAll` (plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A6). No
+    /// carrier has a Load All radius yet, so every selection is refused.
+    ///
+    /// # Errors
+    /// The selection's own refusals; otherwise `NotACarrier` naming the first recipient.
+    pub(crate) fn admit_load_all(
+        &mut self,
+        player: PlayerId,
+        recipients: &[EntityId],
+        _queue: bool,
+    ) -> Result<GameCommandReceipt, GameCommandError> {
+        self.validate_selection(player, recipients)?;
+        let named = recipients.first().copied().unwrap_or(EntityId(0));
+        Err(GameCommandError::NotACarrier(named))
+    }
+
+    /// One tick of a `LoadAll` order at the front of `id`'s queue: no carrier has a Load All
+    /// radius yet, so it ends as not capable.
+    pub(crate) fn step_load_all(&mut self, id: EntityId) {
+        self.end_task(id, Some(TaskEventKind::NotCapable));
     }
 
     /// Admits `UnloadAll` (`at` is `None`) or `UnloadAt { target }` for every selected carrier
@@ -540,49 +575,47 @@ impl SimWorld {
     }
 
     /// One tick of an `UnloadAll` order at the front of `id`'s queue: unload here (plan
-    /// `2026-12-07-transport-unload-cadence` D-4). The carrier has no task goal, so the movement
-    /// phase glides it to rest by its deceleration while it sets passengers down.
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A2). The order sets the carrier's
+    /// [`Entity::unload_here`] and ends at once without stopping it
+    /// ([`Self::finish_task_gliding`]): the drops are carrier state, which
+    /// [`Self::step_unload_here`] steps whatever order the carrier takes up next, so a later
+    /// `Move` does not end them. A carrier with nobody aboard is left as it was.
     pub(crate) fn step_unload(&mut self, id: EntityId) {
-        self.step_unload_toward(id, None);
+        if self.transport_spec(id).is_none() {
+            self.end_task(id, Some(TaskEventKind::NotCapable));
+            return;
+        }
+        let aboard = self.has_transport_passengers_prevalidated(id);
+        if let Some(carrier) = self.entities.get_mut(&id) {
+            if aboard {
+                carrier.unload_here = Some(UnloadHere::default());
+            }
+        }
+        self.finish_task_gliding(id);
     }
 
     /// One tick of an `UnloadAt { target }` order at the front of `id`'s queue: Unload All At
     /// (plan `2026-12-07-transport-unload-cadence` D-4). The carrier flies (or walks) to
     /// `target` and sets passengers down from the first tick the point is within its unload
     /// reach, so the first drops fall while it still moves; it holds at the point until empty.
+    /// It takes over from an unload here, which it ends (Amendment 1, D-A2 rule 3); the
+    /// carrier's countdown keeps the period.
     pub(crate) fn step_unload_at(&mut self, id: EntityId, target: SimVec2) {
-        self.step_unload_toward(id, Some(target));
-    }
-
-    /// The shared step of both unload orders: `target` is `None` for an unload here.
-    ///
-    /// At most one passenger is set down per step, and only while the carrier's
-    /// [`Entity::unload_cooldown`] is zero (D-3). The order ends gliding
-    /// ([`Self::finish_task_gliding`]) once nobody is left aboard. Ticks in reach without ground
-    /// for anyone count toward [`UNLOAD_PATIENCE_TICKS`] (D-6).
-    fn step_unload_toward(&mut self, id: EntityId, target: Option<SimVec2>) {
+        if let Some(carrier) = self.entities.get_mut(&id) {
+            carrier.unload_here = None;
+        }
         let Some(spec) = self.transport_spec(id) else {
             self.end_task(id, Some(TaskEventKind::NotCapable));
             return;
         };
-        // PERFORMANCE RATIONALE:
-        // Why: Unloading mutates entities, so it cannot run while scanning for passengers.
-        // What: Collect them into one retained buffer rather than a fresh list per tick.
-        // Trade-off: A little workspace state in exchange for no allocation on retried ticks.
         let mut passengers = std::mem::take(&mut self.economy.passengers);
-        passengers.clear();
-        passengers.extend(
-            self.entities
-                .values()
-                .filter(|entity| entity.transport_carrier() == Some(id) && entity.is_alive())
-                .map(|entity| entity.id),
-        );
-        let outcome = self.unload_step(id, &spec, target, &passengers);
+        self.collect_passengers_in_load_order(id, &mut passengers);
+        let outcome = self.unload_step(id, &spec, Some(target), &passengers);
         let left = passengers.len();
         self.economy.passengers = passengers;
         match outcome {
-            UnloadStep::Dropped if left <= 1 => self.finish_task_gliding(id),
-            UnloadStep::Dropped => {
+            UnloadStep::Dropped(landed) if landed >= left => self.finish_task_gliding(id),
+            UnloadStep::Dropped(_) => {
                 if let Some(carrier) = self.entities.get_mut(&id) {
                     carrier.task.wait_ticks = 0;
                 }
@@ -602,8 +635,96 @@ impl SimWorld {
         }
     }
 
+    /// The task phase's unload-here pass (plan `2026-12-07-transport-unload-cadence`
+    /// Amendment 1, D-A2): every carrier with [`Entity::unload_here`] set, in ascending id, sets
+    /// passengers down at its own position, one per period, whatever order it holds. It runs
+    /// right after the unit tasks and before movement.
+    // PERFORMANCE RATIONALE:
+    // Why: A drop mutates the world, so the flagged carriers cannot be stepped while scanning.
+    // What: Collect their ids into one retained buffer, and their passengers into another.
+    // Trade-off: An O(N) scan per tick for a flag no benchmark scenario sets, with no allocation
+    //            once the buffers have grown.
+    pub(crate) fn step_unload_here(&mut self) {
+        let mut carriers = std::mem::take(&mut self.transport.unloading);
+        carriers.clear();
+        carriers.extend(
+            self.entities
+                .values()
+                .filter(|entity| entity.unload_here.is_some())
+                .map(|entity| entity.id),
+        );
+        for &id in &carriers {
+            self.step_one_unload_here(id);
+        }
+        carriers.clear();
+        self.transport.unloading = carriers;
+    }
+
+    /// One tick of carrier `id`'s unload here: one drop at most while the period runs (all
+    /// with ground at once for a period of 0, D-A8). It ends once the hold is empty, or, after
+    /// [`UNLOAD_PATIENCE_TICKS`] ticks at rest with ground for nobody, with
+    /// [`TaskEventKind::NoUnloadSpace`] and the rest aboard. A moving carrier never gives up.
+    fn step_one_unload_here(&mut self, id: EntityId) {
+        let Some(spec) = self.transport_spec(id) else {
+            if let Some(carrier) = self.entities.get_mut(&id) {
+                carrier.unload_here = None;
+            }
+            return;
+        };
+        let mut passengers = std::mem::take(&mut self.economy.passengers);
+        self.collect_passengers_in_load_order(id, &mut passengers);
+        let outcome = self.unload_step(id, &spec, None, &passengers);
+        let left = passengers.len();
+        self.economy.passengers = passengers;
+        let Some(carrier) = self.entities.get_mut(&id) else {
+            return;
+        };
+        let at_rest = carrier.velocity == SimVec2::ZERO && !carrier.order_walks();
+        let Some(state) = carrier.unload_here.as_mut() else {
+            return;
+        };
+        if !at_rest {
+            state.idle_ticks = 0;
+        }
+        match outcome {
+            UnloadStep::Dropped(landed) if landed >= left => carrier.unload_here = None,
+            UnloadStep::Empty => carrier.unload_here = None,
+            UnloadStep::Dropped(_) => state.idle_ticks = 0,
+            UnloadStep::NoGround if at_rest => {
+                state.idle_ticks = state.idle_ticks.saturating_add(1);
+                if state.idle_ticks > UNLOAD_PATIENCE_TICKS {
+                    carrier.unload_here = None;
+                    self.report_task_event(id, TaskEventKind::NoUnloadSpace);
+                }
+            }
+            UnloadStep::NoGround | UnloadStep::Waiting | UnloadStep::Unreachable => {}
+        }
+    }
+
+    /// Fills `out` with the living passengers aboard `carrier` in load order: ascending
+    /// [`Entity::boarding_seq`], first aboard first out (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A1), ties (none in a valid world)
+    /// by id.
+    fn collect_passengers_in_load_order(&self, carrier: EntityId, out: &mut Vec<EntityId>) {
+        out.clear();
+        out.extend(
+            self.entities
+                .values()
+                .filter(|entity| entity.transport_carrier() == Some(carrier) && entity.is_alive())
+                .map(|entity| entity.id),
+        );
+        out.sort_unstable_by_key(|id| {
+            (
+                self.entities
+                    .get(id)
+                    .map_or(u64::MAX, |entity| entity.boarding_seq),
+                *id,
+            )
+        });
+    }
+
     /// What one step of an unload order did for carrier `id`, with `passengers` aboard in
-    /// ascending id: approach `target` (an `UnloadAt`), then, in reach and with the period
+    /// load order: approach `target` (an `UnloadAt`), then, in reach and with the period
     /// elapsed, set down one passenger.
     fn unload_step(
         &mut self,
@@ -633,7 +754,7 @@ impl SimWorld {
             if let Some(carrier) = self.entities.get_mut(&id) {
                 carrier.unload_cooldown = spec.unload_period_ticks;
             }
-            UnloadStep::Dropped
+            UnloadStep::Dropped(1)
         } else {
             UnloadStep::NoGround
         }
@@ -673,8 +794,8 @@ impl SimWorld {
         Some(in_reach)
     }
 
-    /// Sets down the first of `passengers` (ascending id) that has ground near carrier `id`
-    /// (D-5, D-6); true if one landed. A passenger without ground is skipped for the next, and
+    /// Sets down the first of `passengers` (load order) that has ground near carrier `id`
+    /// (D-A1, D-6); true if one landed. A passenger without ground is skipped for the next, and
     /// an invariant failure is reported and counts as no ground for that passenger.
     fn set_one_passenger_down(
         &mut self,
@@ -759,8 +880,9 @@ impl SimWorld {
 enum UnloadStep {
     /// Nobody is aboard: the order ends.
     Empty,
-    /// One passenger landed, which starts the period.
-    Dropped,
+    /// This many passengers landed (one, or for a period of 0 all with ground), which starts
+    /// the period.
+    Dropped(usize),
     /// Out of reach on the way, or within the period: nothing to count.
     Waiting,
     /// In reach with the period elapsed, but no passenger had ground: a tick of patience.
