@@ -11,6 +11,12 @@
 //! automatic morph and its declared reverse. No test names a shipped unit. Every scenario of
 //! P-2 to P-6 is replayed under the movement order rotations 0, 1 and 7 and must give one
 //! checksum (P-16).
+//!
+//! Amendment 1 (B-306, A-1 to A-6, A-12): a scratch excluder (a melee suicide weapon whose
+//! `acquire_excludes` is `STRUCTURE`, with a structure strike of 80 that ignores armour, and the
+//! `AcquireExcluded` autocast) against scratch structures cloned from a shipped one (a passive
+//! wall and an armed tower) and the passive target. Switched off it never acquires a structure by
+//! itself; a player's attack on one detonates in full; switched on it acquires as any weapon.
 
 #![allow(
     clippy::unwrap_used,
@@ -54,6 +60,7 @@ fn blades() -> WeaponSpec {
         name: "AutocastTestBlades".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
+        acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(0.1),
         firing_arc: SimAngle::from_degrees(360),
@@ -172,6 +179,7 @@ fn autocast(source: AutocastSource, on_at_creation: bool) -> AutocastSpec {
         source,
         name: "Switch".to_owned(),
         on_at_creation,
+        toggle: None,
     }
 }
 
@@ -305,6 +313,17 @@ impl Arena {
             .expect("a game command outcome")
             .result
             .clone()
+    }
+
+    /// Steps one tick with `order` from `ME` for `entities`, an order that reports no game
+    /// command outcome (an attack, an attack-move).
+    fn order(&mut self, entities: &[EntityId], order: UnitOrder) {
+        self.step(vec![PlayerCommand {
+            player_id: ME,
+            entities: entities.to_vec(),
+            order,
+            queue: false,
+        }]);
     }
 
     /// Steps one tick switching `key` of `entities` to `on`; returns the outcome.
@@ -869,4 +888,474 @@ fn the_view_lists_the_viewers_switches() -> TestResult {
         "dead and unfinished units are left out"
     );
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Amendment 1 (B-306): the acquisition exclusion and its switch.
+// ---------------------------------------------------------------------------------------------
+
+/// The scratch excluder's weapon: a melee suicide burst (range 0.25, 16 damage, every 15 ticks)
+/// whose acquisition excludes structures and whose structure strike is 80, armour ignored.
+fn burst() -> WeaponSpec {
+    WeaponSpec {
+        name: "AutocastTestBurst".to_string(),
+        acquire_excludes: AttributeFlags::STRUCTURE,
+        max_range: SimScalar::from_num(0.25),
+        allowed_movement: sim_types::AllowedMovement::Moving,
+        base_damage: SimScalar::from_num(16),
+        period_ticks: 15,
+        suicide_on_attack: true,
+        structure_strike: Some(sim_types::StructureStrike {
+            damage: SimScalar::from_num(80),
+            upgrade_per_level: SimScalar::from_num(5),
+            ignores_armor: true,
+        }),
+        melee: true,
+        ..blades()
+    }
+}
+
+/// The scratch excluder: [`burst`], scan range 5, and its `AcquireExcluded` autocast with the
+/// given default. With `exclusion` false the weapon excludes nothing and the archetype declares
+/// no autocast: the control of A-4's ranking.
+fn register_excluder(world: &mut SimWorld, on_at_creation: bool, exclusion: bool) -> UnitTypeId {
+    let slug = if exclusion {
+        "autocast_test_excluder"
+    } else {
+        "autocast_test_control"
+    };
+    register_mobile(world, slug, |arch| {
+        arch.ground_weapon = None;
+        arch.air_weapon = None;
+        arch.scan_range = SimScalar::from_num(5);
+        arch.attack_target_priority = 20;
+        arch.acquire_level = sim_core::catalog::AcquireLevel::Offensive;
+        if exclusion {
+            arch.weapon = Some(burst());
+            arch.capabilities.autocasts = vec![AutocastSpec {
+                toggle: Some(sim_types::ToggleNames {
+                    enable: "Enable".to_owned(),
+                    disable: "Disable".to_owned(),
+                }),
+                ..autocast(AutocastSource::AcquireExcluded, on_at_creation)
+            }];
+        } else {
+            arch.weapon = Some(WeaponSpec {
+                acquire_excludes: AttributeFlags::empty(),
+                ..burst()
+            });
+        }
+    })
+}
+
+/// A scratch structure cloned from the first shipped structure that needs no power and trains
+/// nothing: 1000 life, life armour 3, no regeneration, attack target priority 50 (above the
+/// units'), changed by `edit`.
+fn register_structure(
+    world: &mut SimWorld,
+    slug: &str,
+    edit: impl FnOnce(&mut UnitArchetype),
+) -> UnitTypeId {
+    let base = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            matches!(arch.shape, ShapeKind::BuildingDome { .. })
+                && arch.capabilities.power_user.is_none()
+                && arch.trains_units.is_empty()
+                && arch.weapon.is_none()
+                && arch.capabilities.larva.is_none()
+                && arch.capabilities.creep_source.is_none()
+                && arch.capabilities.hangar.is_none()
+        })
+        .expect("a shipped structure needing no power")
+        .clone();
+    register_clone(world, &base, slug, |arch| {
+        arch.capabilities.morphs.clear();
+        arch.capabilities.power_sources.clear();
+        arch.capabilities.warp_train = None;
+        arch.capabilities.autocasts.clear();
+        arch.researches_upgrades.clear();
+        arch.morph_only = false;
+        arch.max_hp = SimScalar::from_num(1000);
+        arch.max_shields = SimScalar::ZERO;
+        arch.shield_regen_per_tick = SimScalar::ZERO;
+        arch.shield_regen_delay_ticks = None;
+        arch.hp_regen_per_tick = SimScalar::ZERO;
+        arch.life_armor = SimScalar::from_num(3);
+        arch.attack_target_priority = 50;
+        edit(arch);
+    })
+}
+
+/// The passive scratch wall.
+fn register_wall(world: &mut SimWorld) -> UnitTypeId {
+    register_structure(world, "autocast_test_wall", |_| {})
+}
+
+/// The armed scratch tower: [`blades`] on a turret (a structure does not turn), reaching 6 in
+/// every direction, scanning 6.
+fn register_tower(world: &mut SimWorld) -> UnitTypeId {
+    register_structure(world, "autocast_test_tower", |arch| {
+        arch.weapon = Some(WeaponSpec {
+            max_range: SimScalar::from_num(6),
+            firing_arc: SimAngle::DEG_180,
+            acquire_arc: SimAngle::DEG_180,
+            has_turret: true,
+            turret_turn_rate: SimAngle::DEG_180,
+            ..blades()
+        });
+        arch.scan_range = SimScalar::from_num(6);
+    })
+}
+
+/// A world with a structure of `FOE` whose footprint starts at cell (30, 30), and its centre
+/// and radius in world units.
+struct Siege {
+    arena: Arena,
+    structure: EntityId,
+    centre: SimVec2,
+    radius: SimScalar,
+}
+
+impl Siege {
+    fn new(rotation: u32, register: impl FnOnce(&mut SimWorld) -> UnitTypeId) -> Self {
+        let mut arena = Arena::new(rotation);
+        let kind = register(&mut arena.world);
+        let structure = arena
+            .world
+            .spawn_structure(kind, FOE, 30, 30)
+            .expect("spawn the structure");
+        let centre = arena.world.entities[&structure].position;
+        let radius = arena.world.catalog.get(kind).expect("row").collision_radius;
+        Self {
+            arena,
+            structure,
+            centre,
+            radius,
+        }
+    }
+
+    /// The point `gap` world units west of the structure's edge for a unit of radius 0.5,
+    /// shifted `dy` along y.
+    fn west(&self, gap: f64, dy: f64) -> SimVec2 {
+        let offset = self.radius + SimScalar::from_num(0.5) + SimScalar::from_num(gap);
+        SimVec2::new(
+            self.centre.x - offset,
+            self.centre.y + SimScalar::from_num(dy),
+        )
+    }
+
+    fn spawn(&mut self, kind: UnitTypeId, owner: PlayerId, position: SimVec2) -> EntityId {
+        self.arena
+            .world
+            .spawn_unit(kind, owner, position)
+            .expect("spawn a unit")
+    }
+
+    fn structure_hp(&self) -> SimScalar {
+        self.arena.world.entities[&self.structure].hp
+    }
+
+    fn front(&self, id: EntityId) -> Option<UnitOrder> {
+        self.arena
+            .world
+            .entities
+            .get(&id)
+            .and_then(|unit| unit.order_queue.front().cloned())
+    }
+
+    /// Whether `id`'s front order is an attack on the structure.
+    fn attacks_structure(&self, id: EntityId) -> bool {
+        matches!(
+            self.front(id),
+            Some(UnitOrder::AttackTarget { target, .. }) if target == self.structure
+        )
+    }
+
+    fn alive(&self, id: EntityId) -> bool {
+        self.arena
+            .world
+            .entities
+            .get(&id)
+            .is_some_and(sim_core::Entity::is_alive)
+    }
+
+    fn checksum(&self) -> u64 {
+        self.arena.world.compute_checksum()
+    }
+}
+
+/// The holding passive target of `FOE` at `position`.
+fn spawn_target(siege: &mut Siege, position: SimVec2) -> EntityId {
+    let kind = register_target(&mut siege.arena.world);
+    let target = siege.spawn(kind, FOE, position);
+    siege
+        .arena
+        .world
+        .entities
+        .get_mut(&target)
+        .expect("target")
+        .issue_order(UnitOrder::HoldPosition, false)
+        .expect("hold admitted");
+    target
+}
+
+/// A-1: switched off (the default), an idle excluder 2 from an enemy structure, and an
+/// attack-moving one walking past it, never acquire it in 500 ticks: no attack on it, no damage
+/// to it; the attack-mover walks on to its point. A-12: one checksum under rotations 0, 1, 7.
+#[test]
+fn an_excluder_switched_off_ignores_structures() {
+    rotation_free(|rotation| {
+        let mut siege = Siege::new(rotation, register_wall);
+        let kind = register_excluder(&mut siege.arena.world, false, true);
+        let idle = siege.spawn(kind, ME, siege.west(2.0, 0.0));
+        let walker = siege.spawn(kind, ME, siege.west(6.0, -4.0));
+        // East of the structure: past its far edge by 6 more than its diameter.
+        let goal = SimVec2::new(
+            siege.centre.x + siege.radius + SimScalar::from_num(8),
+            siege.centre.y - SimScalar::from_num(4),
+        );
+        siege
+            .arena
+            .order(&[walker], UnitOrder::AttackMove { target: goal });
+        let full = siege.structure_hp();
+        for tick in 0..500 {
+            siege.arena.idle(1);
+            assert!(
+                !siege.attacks_structure(idle) && !siege.attacks_structure(walker),
+                "tick {tick}: no automatic attack on the structure"
+            );
+        }
+        assert_eq!(siege.structure_hp(), full, "the structure is never struck");
+        assert!(siege.alive(idle) && siege.alive(walker));
+        let reached = siege.arena.world.entities[&walker].position.distance(goal);
+        assert!(
+            reached < SimScalar::from_num(1),
+            "the attack-mover reaches its point ({reached})"
+        );
+        siege.checksum()
+    });
+}
+
+/// A-2: switched off, with an enemy unit and a structure in scan range, it acquires the unit,
+/// though the structure is nearer and of higher attack target priority; the structure is never
+/// struck.
+#[test]
+fn an_excluder_takes_the_unit_over_the_structure() {
+    rotation_free(|rotation| {
+        let mut siege = Siege::new(rotation, register_wall);
+        let kind = register_excluder(&mut siege.arena.world, false, true);
+        let excluder = siege.spawn(kind, ME, siege.west(1.5, 0.0));
+        let unit_at = siege.west(5.0, 0.0);
+        let target = spawn_target(&mut siege, unit_at);
+        let full = siege.structure_hp();
+        siege.arena.idle(1);
+        assert_eq!(
+            siege.front(excluder),
+            Some(UnitOrder::AttackTarget {
+                target,
+                origin: sim_types::AttackOrigin::Acquired
+            }),
+            "the unit is acquired"
+        );
+        for _ in 0..200 {
+            siege.arena.idle(1);
+            assert!(!siege.attacks_structure(excluder));
+        }
+        assert!(!siege.alive(excluder), "it detonated on the unit");
+        assert!(
+            siege.arena.world.entities[&target].hp < siege.arena.world.entities[&target].max_hp,
+            "the unit took the burst"
+        );
+        assert_eq!(siege.structure_hp(), full, "the structure is never struck");
+        siege.checksum()
+    });
+}
+
+/// A-3 (B-306's verify): switched off, a player's attack on a structure walks, detonates and
+/// deals the structure strike, 80, armour (3) ignored; the order is kept throughout.
+#[test]
+fn an_explicit_attack_on_a_structure_detonates() {
+    rotation_free(|rotation| {
+        let mut siege = Siege::new(rotation, register_wall);
+        let kind = register_excluder(&mut siege.arena.world, false, true);
+        let excluder = siege.spawn(kind, ME, siege.west(4.0, 0.0));
+        let full = siege.structure_hp();
+        let structure = siege.structure;
+        siege.arena.order(&[excluder], UnitOrder::attack(structure));
+        let mut ticks = 0;
+        while siege.alive(excluder) {
+            assert_eq!(
+                siege.front(excluder),
+                Some(UnitOrder::attack(structure)),
+                "the order is never dropped"
+            );
+            siege.arena.idle(1);
+            ticks += 1;
+            assert!(ticks < 300, "it detonates within 300 ticks");
+        }
+        assert_eq!(full - siege.structure_hp(), SimScalar::from_num(80));
+        siege.checksum()
+    });
+}
+
+/// A-4: switched on, the world of A-1 acquires the structure and detonates on it (80); with a
+/// unit and a structure in scan range the choice is the ordinary ranking, the one a weapon
+/// without the exclusion makes (here the structure: its priority is higher).
+#[test]
+fn switched_on_it_acquires_structures() {
+    rotation_free(|rotation| {
+        let mut siege = Siege::new(rotation, register_wall);
+        let kind = register_excluder(&mut siege.arena.world, true, true);
+        let idle = siege.spawn(kind, ME, siege.west(2.0, 0.0));
+        let full = siege.structure_hp();
+        siege.arena.idle(1);
+        assert!(siege.attacks_structure(idle), "the structure is acquired");
+        siege.arena.idle(200);
+        assert!(!siege.alive(idle));
+        assert_eq!(full - siege.structure_hp(), SimScalar::from_num(80));
+        siege.checksum()
+    });
+    let first_choice = |exclusion: bool| {
+        let mut siege = Siege::new(0, register_wall);
+        let kind = register_excluder(&mut siege.arena.world, true, exclusion);
+        let unit = siege.spawn(kind, ME, siege.west(1.5, 0.0));
+        let unit_at = siege.west(5.0, 0.0);
+        let target = spawn_target(&mut siege, unit_at);
+        siege.arena.idle(1);
+        let chosen = match siege.front(unit) {
+            Some(UnitOrder::AttackTarget { target: chosen, .. }) => Some(chosen),
+            _ => None,
+        };
+        (chosen, siege.structure, target)
+    };
+    let (on, structure, _) = first_choice(true);
+    let (control, control_structure, _) = first_choice(false);
+    assert_eq!(on, Some(structure), "switched on, the higher priority wins");
+    assert_eq!(
+        control,
+        Some(control_structure),
+        "as a weapon without the exclusion chooses"
+    );
+}
+
+/// A-5 (Q0199 default (a)): switched off while running at a structure under an automatic
+/// attack, the next acquisition drops the attack (an attack-move resumes) or engages the best
+/// unit candidate; an explicit attack in the same state continues and detonates.
+#[test]
+fn switching_off_drops_an_automatic_structure_attack() {
+    rotation_free(|rotation| {
+        let mut siege = Siege::new(rotation, register_wall);
+        let kind = register_excluder(&mut siege.arena.world, true, true);
+        let mover = siege.spawn(kind, ME, siege.west(4.0, 0.0));
+        let goal = siege.west(4.0, -20.0);
+        siege
+            .arena
+            .order(&[mover], UnitOrder::AttackMove { target: goal });
+        assert!(siege.attacks_structure(mover), "the structure is acquired");
+        siege.arena.idle(2);
+        assert!(siege.attacks_structure(mover), "still running at it");
+        assert_eq!(
+            siege
+                .arena
+                .switch(&[mover], AutocastKey::AcquireExcluded, false),
+            accepted(1)
+        );
+        assert_eq!(
+            siege.front(mover),
+            Some(UnitOrder::AttackMove { target: goal }),
+            "the attack is dropped in the switch's own tick; the attack-move resumes"
+        );
+        let full = siege.structure_hp();
+        for _ in 0..200 {
+            siege.arena.idle(1);
+            assert!(!siege.attacks_structure(mover));
+        }
+        assert_eq!(siege.structure_hp(), full);
+        siege.checksum()
+    });
+    rotation_free(|rotation| {
+        let mut siege = Siege::new(rotation, register_wall);
+        let kind = register_excluder(&mut siege.arena.world, true, true);
+        let runner = siege.spawn(kind, ME, siege.west(2.0, 0.0));
+        let unit_at = siege.west(6.0, 0.0);
+        let target = spawn_target(&mut siege, unit_at);
+        siege.arena.idle(1);
+        assert!(
+            siege.attacks_structure(runner),
+            "switched on, the structure first"
+        );
+        assert_eq!(
+            siege
+                .arena
+                .switch(&[runner], AutocastKey::AcquireExcluded, false),
+            accepted(1)
+        );
+        assert_eq!(
+            siege.front(runner),
+            Some(UnitOrder::AttackTarget {
+                target,
+                origin: sim_types::AttackOrigin::Acquired
+            }),
+            "the best unit candidate replaces it"
+        );
+        siege.checksum()
+    });
+    rotation_free(|rotation| {
+        let mut siege = Siege::new(rotation, register_wall);
+        let kind = register_excluder(&mut siege.arena.world, true, true);
+        let striker = siege.spawn(kind, ME, siege.west(4.0, 0.0));
+        let structure = siege.structure;
+        let full = siege.structure_hp();
+        siege.arena.order(&[striker], UnitOrder::attack(structure));
+        siege.arena.idle(2);
+        assert_eq!(
+            siege
+                .arena
+                .switch(&[striker], AutocastKey::AcquireExcluded, false),
+            accepted(1)
+        );
+        assert_eq!(siege.front(striker), Some(UnitOrder::attack(structure)));
+        siege.arena.idle(200);
+        assert!(!siege.alive(striker), "the player's attack goes on");
+        assert_eq!(full - siege.structure_hp(), SimScalar::from_num(80));
+        siege.checksum()
+    });
+}
+
+/// A-6: an idle excluder whose ally is struck by an enemy structure answers the call for help
+/// only while switched on; switched off it never attacks the structure.
+#[test]
+fn help_is_answered_only_when_switched_on() {
+    let answers = |rotation: u32, on: bool| {
+        let mut siege = Siege::new(rotation, register_tower);
+        let kind = register_excluder(&mut siege.arena.world, on, true);
+        let plain = register_target(&mut siege.arena.world);
+        // The ally stands 2 from the tower's edge, inside its reach (6); the excluder 4.8
+        // further west, beyond the tower's reach and its own scan range (5) of the tower,
+        // within the call radius (5, centre to centre) of the ally.
+        let ally_at = siege.west(2.0, 0.0);
+        let ally = siege.spawn(plain, ME, ally_at);
+        let excluder = siege.spawn(kind, ME, siege.west(6.8, 0.0));
+        let mut answered = false;
+        for _ in 0..100 {
+            siege.arena.idle(1);
+            answered |= siege.attacks_structure(excluder);
+        }
+        let struck =
+            siege.arena.world.entities[&ally].hp < siege.arena.world.entities[&ally].max_hp;
+        assert!(struck, "premise: the tower strikes the ally");
+        (answered, siege.checksum())
+    };
+    rotation_free(|rotation| {
+        let (answered, sum) = answers(rotation, false);
+        assert!(!answered, "switched off, the call is not answered");
+        sum
+    });
+    rotation_free(|rotation| {
+        let (answered, sum) = answers(rotation, true);
+        assert!(answered, "switched on, the call is answered");
+        sum
+    });
 }

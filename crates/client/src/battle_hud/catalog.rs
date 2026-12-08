@@ -404,6 +404,8 @@ fn autocast_commands(
                 AutocastSource::AttackDash => {
                     unlock_of(archetype, ATTACK_DASH_ABILITY_SLUG, upgrades)
                 }
+                // 5.0.14 `VolatileBurstBuilding` needs no research (plan Amendment 1, D-A5).
+                AutocastSource::AcquireExcluded => None,
                 AutocastSource::Morph(_) => archetype
                     .capabilities
                     .morphs
