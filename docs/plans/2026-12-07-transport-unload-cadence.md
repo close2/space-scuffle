@@ -606,3 +606,32 @@ rule.
 - `~/scratch/b65-plan/probe.sh`: the static probe of §8 (carriers in the catalog; transport orders and carrier slugs
   in goldens, matrix, scenarios, benches and sandbox; production callers of the orders).
 - `~/scratch/b65/` (WP0, WP2): base records, the trace-identity probe's build and its comparison.
+
+---
+
+## As built
+
+Built on branch `transport-build` from `main` `67c248e2` (after the autocast build), in §11's commit order. Evidence:
+[`docs/evidence/2026-12-07-transport-unload-cadence.md`](../evidence/2026-12-07-transport-unload-cadence.md).
+
+- **Numbers.** Checksum schema **80** and `UnitOrder` tag **29** (the next free after autocast's 79 and 28); bugs
+  **B-308** and **B-309** as reserved.
+- **WP0** (`b208b835`): B-65 points here; B-308 and B-309 registered. The research step settled none of U-1 to U-3
+  (evidence §2); S-5 did not fire, the defaults stand, and §13's draft question goes to the orchestrator.
+- **WP1** (`7af11d5d`): `TransportSpec` and its catalog checks (`TransportRefusal`, `CatalogError::InvalidTransport`),
+  the two data rows, every reader migrated, `PassengerTooLarge` with its feed sentence, `BOARDING_REACH` removed and
+  `PURSUIT_REAIM_GAP` (1.0) named. B-308 fixed by data. A selection's too-large passengers are left out of a `Load`
+  like non-walkers; `PassengerTooLarge` refuses the command only when nobody else is left. When the passenger count
+  (`max_cargo_count`) binds before the slots, `CarrierFull` carries free and needed places instead of slots. Goldens
+  green unchanged at schema 79.
+- **WP2** (`55570dd6`, then `25be3667`): the countdown, `UnloadAt`, schema 80; the trace-identity probe reproduced
+  every golden checkpoint and pin at schema 79 and the matrix byte for byte (S-1 did not fire); goldens and pins
+  re-recorded for the schema only, green on the four builds. Then the rules of D-3 to D-7. `transport_spec` returns
+  the spec by value (it is `Copy`) rather than a reference. "At the point" (D-4 step 2) is read as: the carrier
+  walked a leg that ended in reach; then it holds. No movement file changed (S-4 did not fire). The final matrix is
+  byte-identical to the base (P-18). Throughput floor held on every row (S-7).
+- **WP3** (`ce427fde`): `CommandMode::UnloadAt`; the card's Unload entry arms it; a click on a selected carrier orders `UnloadAll`,
+  on another unit the ground under it, on the ground `UnloadAt`; Shift queues and keeps the mode (the shared
+  targeting rule); the minimap takes the point.
+- **WP4**: `DESIGN.md` B-65 and B-308 fixed, the Transport row and B-67's clause; pointers from the deviation-fixes
+  plan (B-65 row, U-19) and round 9; this section; the evidence file.

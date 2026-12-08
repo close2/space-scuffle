@@ -244,7 +244,10 @@ use std::collections::BTreeMap;
 /// `SetAutocast`, with its key (tag 0 the attack dash; tag 1 a morph, then its target) and its
 /// `bool` (plan `2026-12-07-autocast-toggle` §5). The number is provisional, the next free at
 /// merge (78 is the larva and half-unit supply schema, on `main`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 79;
+/// Schema 80 adds each entity's unload countdown, `Entity::unload_cooldown` (a `u16`), after
+/// `attack_dash_cooldown`; and the `UnitOrder` tag 29, `UnloadAt`, with its target point (plan
+/// `2026-12-07-transport-unload-cadence` §6).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 80;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

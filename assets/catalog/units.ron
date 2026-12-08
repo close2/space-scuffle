@@ -1427,7 +1427,17 @@
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
-                transport_capacity: 8,
+                // 5.0.14 `MedivacTransport` (plan `2026-12-07-transport-unload-cadence` §2.3): `TotalCargoSpace`,
+                // `MaxCargoCount`, `MaxCargoSize` 8 and `UnloadPeriod` 1 Normal s = 18 ticks (`liberty` AbilData:1361–1364);
+                // load `Range` 1 (`core` AbilData:1200); `MaxUnloadRange` 3 (`core` AbilData:1201).
+                transport: Some((
+                    cargo_space: 8,
+                    max_cargo_count: 8,
+                    max_cargo_size: 8,
+                    load_range: 1.0,
+                    max_unload_range: 3.0,
+                    unload_period_ticks: 18,
+                )),
             ),
             veo_prompts: {
                 Idle: "Repair Shuttle: a single compact armored twin-engine dropship with slate-steel hull plates, glowing green nanite healing emitters and two vectoring VTOL thrusters, hovering steady in mid-air, one aircraft in the middle of the frame and fully visible, with wide empty space on both sides, no characters, no other vehicles.",
@@ -2627,7 +2637,17 @@
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
-                transport_capacity: 8,
+                // 5.0.14 `WarpPrismTransport` (plan `2026-12-07-transport-unload-cadence` §2.3): `TotalCargoSpace`,
+                // `MaxCargoCount`, `MaxCargoSize` 8 and `UnloadPeriod` 1 Normal s = 18 ticks (`liberty` AbilData:1972–1975);
+                // load `Range` 5 (`voidmulti` AbilData:1166); `MaxUnloadRange` 3 (`core` AbilData:1201).
+                transport: Some((
+                    cargo_space: 8,
+                    max_cargo_count: 8,
+                    max_cargo_size: 8,
+                    load_range: 5.0,
+                    max_unload_range: 3.0,
+                    unload_period_ticks: 18,
+                )),
             ),
             veo_prompts: {
                 Idle: "Phase Transporter: Levitating faceted purple crystal vessel surrounded by floating containment pylons.",

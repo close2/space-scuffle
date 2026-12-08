@@ -236,12 +236,11 @@ impl SimWorld {
         }
         self.record_order_paths(entity, out);
         if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
-            let capacity = arch.capabilities.transport_capacity;
-            if capacity > 0 {
+            if let Some(spec) = arch.capabilities.transport {
                 out.carriers.push(CarrierView {
                     entity: entity.id,
                     slots_used: self.carrier_slots_used(entity.id),
-                    capacity,
+                    capacity: spec.cargo_space,
                 });
             }
             if let (Some(state), Some(spec)) = (entity.hangar(), arch.capabilities.hangar) {
@@ -463,6 +462,8 @@ impl SimWorld {
             UnitOrder::AttackTarget { target, .. } => on_unit(OrderPathKind::Attack, target),
             UnitOrder::Follow { target, .. } => on_unit(OrderPathKind::Other, target),
             UnitOrder::LoadUnit { passenger } => on_unit(OrderPathKind::Other, passenger),
+            // Plan `2026-12-07-transport-unload-cadence` D-7: where the carrier will drop.
+            UnitOrder::UnloadAt { target } => Some((OrderPathKind::Other, target)),
             UnitOrder::Harvest { target } => self
                 .waypoint_point(RallyTarget::Node(target))
                 .map(|point| (OrderPathKind::Other, point)),

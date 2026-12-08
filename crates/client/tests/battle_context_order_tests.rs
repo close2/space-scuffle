@@ -502,12 +502,12 @@ fn a_mixed_selection_right_clicking_its_transport_boards_and_follows_it() {
         a.mover_type == sim_types::MoverType::Ground
             && a.capabilities.harvester.is_none()
             && !a.capabilities.can_construct
-            && a.capabilities.transport_capacity == 0
+            && a.capabilities.transport.is_none()
     });
-    let carrier_type = presentable_type(&harness, |a| a.capabilities.transport_capacity > 0);
+    let carrier_type = presentable_type(&harness, |a| a.capabilities.transport.is_some());
     let flyer_type = presentable_type(&harness, |a| {
         a.mover_type == sim_types::MoverType::Air
-            && a.capabilities.transport_capacity == 0
+            && a.capabilities.transport.is_none()
             && client::battle_pipeline::commands::is_armed(a)
     });
     // Each body on its own open ground, clear of structures and cliffs.
@@ -600,9 +600,9 @@ fn a_transport_right_clicking_an_own_soldier_picks_it_up() {
         a.mover_type == sim_types::MoverType::Ground
             && a.capabilities.harvester.is_none()
             && !a.capabilities.can_construct
-            && a.capabilities.transport_capacity == 0
+            && a.capabilities.transport.is_none()
     });
-    let carrier_type = presentable_type(&harness, |a| a.capabilities.transport_capacity > 0);
+    let carrier_type = presentable_type(&harness, |a| a.capabilities.transport.is_some());
     let spots = [5.0, 7.0, 10.0].map(|distance| harness.open_ground(origin, distance));
     let escort = spawn_shown(&mut harness, soldier_type, LOCAL_PLAYER, spots[0]);
     let passenger = spawn_shown(&mut harness, soldier_type, LOCAL_PLAYER, spots[1]);

@@ -34,7 +34,8 @@ use sim_types::{
     ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass, SimAngle, SimScalar, SimVec2,
     SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin,
     SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec,
-    TimedLifeSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
+    WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
@@ -54,6 +55,7 @@ mod runtime;
 mod spells;
 mod strike_validation;
 mod targeting;
+mod transport_validation;
 mod validation;
 mod warp;
 
@@ -76,6 +78,7 @@ pub use spells::{
     MAX_TREE_NODES,
 };
 pub use targeting::{AcquireLevel, AcquireTieBreak, PrimaryWeapon};
+pub use transport_validation::TransportRefusal;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -1134,6 +1137,7 @@ impl UnitCatalog {
         self.validate_death_spawns()?;
         self.validate_morphs()?;
         self.validate_autocasts()?;
+        self.validate_transports()?;
         self.validate_power()?;
         self.validate_warp_trains()?;
         self.validate_larva()?;
@@ -1560,6 +1564,40 @@ struct AttackDashSpecDef {
     max_distance: f32,
 }
 
+/// An authored transport ability (`StarCraft` II 5.0.14 `CAbilTransport`; plan
+/// `2026-12-07-transport-unload-cadence` D-1); see [`TransportSpec`]. Distances in world units.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransportSpecDef {
+    /// Slots for passengers (`TotalCargoSpace`).
+    cargo_space: u32,
+    /// Most passengers aboard at once (`MaxCargoCount`).
+    max_cargo_count: u32,
+    /// Largest passenger, in slots (`MaxCargoSize`).
+    max_cargo_size: u32,
+    /// Edge gap at which a passenger boards (`Range`), world units.
+    load_range: f32,
+    /// Reach of an unload (`MaxUnloadRange`), world units.
+    max_unload_range: f32,
+    /// Ticks between two passengers set down (`UnloadPeriod`).
+    unload_period_ticks: u16,
+}
+
+impl TransportSpecDef {
+    /// The spec with its distances converted to fixed point, as the loader converts other
+    /// authored distances.
+    fn into_spec(self) -> TransportSpec {
+        TransportSpec {
+            cargo_space: self.cargo_space,
+            max_cargo_count: self.max_cargo_count,
+            max_cargo_size: self.max_cargo_size,
+            load_range: SimScalar::from_f32_lossy(self.load_range),
+            max_unload_range: SimScalar::from_f32_lossy(self.max_unload_range),
+            unload_period_ticks: self.unload_period_ticks,
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct CapabilitiesDef {
     #[serde(default)]
@@ -1575,7 +1613,7 @@ struct CapabilitiesDef {
     #[serde(default)]
     can_construct: bool,
     #[serde(default)]
-    transport_capacity: u32,
+    transport: Option<TransportSpecDef>,
     #[serde(default)]
     abilities: Vec<AbilitySpec>,
     #[serde(default)]
@@ -2731,7 +2769,7 @@ impl UnitArchetypeDef {
             is_gas_extractor: false,
             hides_harvesters: false,
             can_construct: authored.can_construct,
-            transport_capacity: authored.transport_capacity,
+            transport: authored.transport.map(TransportSpecDef::into_spec),
             abilities: abilities.clone(),
             modes: modes.clone(),
             hangar,
@@ -3202,7 +3240,7 @@ impl StructureArchetypeDef {
             is_gas_extractor: self.is_gas_extractor,
             hides_harvesters: self.hides_harvesters,
             can_construct: false,
-            transport_capacity: 0,
+            transport: None,
             abilities: self.abilities.clone(),
             modes: modes.to_vec(),
             hangar: None,
