@@ -310,11 +310,17 @@ fn fire(shipped: &ShippedWeapon, seed: u64) -> Duel {
         .spawn_unit(shipped.arch.unit_type_id, ATTACKER, at(20.0, 20.0))
         .expect("spawn the attacker");
     if let Some(mode) = &shipped.mode {
+        // A zoned mode is entered on a point: the attacker's own, which its target stands
+        // within (plan `2026-12-08-liberator-defender-viking-landing` D-3).
+        let zoned = shipped
+            .arch
+            .get_mode(mode)
+            .is_some_and(|spec| spec.zone.is_some());
         assert!(world.switch_mode(
             attacker,
             switch_ability(&shipped.arch, mode),
             sim_types::ModeDirection::Enter,
-            None
+            zoned.then(|| at(20.0, 20.0))
         ));
         for _ in 0..PATIENCE {
             if world.entities[&attacker].channeling_remaining_ticks == 0 {

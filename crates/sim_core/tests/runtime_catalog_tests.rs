@@ -1872,11 +1872,16 @@ fn edited_stance_orders_change_the_loaded_rule() -> TestResult {
                     PlayerId(0),
                     SimVec2::new(SimScalar::from_num(12), SimScalar::from_num(12)),
                 )?;
+                // A zoned mode is entered on a point: the unit's own.
+                let point = after
+                    .zone
+                    .as_ref()
+                    .map(|_| SimVec2::new(SimScalar::from_num(12), SimScalar::from_num(12)));
                 assert!(world.switch_mode(
                     unit,
                     u8::try_from(ability)?,
                     sim_types::ModeDirection::Enter,
-                    None
+                    point
                 ));
                 let entity = &world.entities[&unit];
                 assert_eq!(entity.settled_stance_orders(loaded), expected);
@@ -2680,7 +2685,9 @@ fn a_stance_with_scan_move_and_no_hold_position_is_refused() -> TestResult {
     let units = std::fs::read_to_string(catalog_directory().join(FILES[0]))?;
     let factions = sim_fixtures::shipped_factions();
     let mode = "orders: (stop: true, hold_position: false, attack: Attack)";
-    assert_eq!(units.matches(mode).count(), 1, "the shipped anchoring set");
+    // The sieged tank's and the defending Liberator's stances (plan
+    // `2026-12-08-liberator-defender-viking-landing` D-4).
+    assert_eq!(units.matches(mode).count(), 2, "the shipped anchoring sets");
     let authored = "default_stance_orders: Some((stop: true, hold_position: true, attack: Attack))";
     assert_eq!(
         units.matches(authored).count(),
