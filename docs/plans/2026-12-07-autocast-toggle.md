@@ -548,3 +548,265 @@ No stop rule fired (evidence §5). Decisions taken while building, each recorded
 - **Test placement.** `autocast_tests` needs the command, so P-1 to P-6 landed with the second WP1 commit; the first
   carried P-7, P-10 to P-12 and P-14. The gate rule "autocast" landed with `autocast_tests`.
 - **Throughput.** `64x64, 400`: +0.084 % instructions per tick (callgrind), far inside S-6.
+
+---
+
+## Amendment 1 (orchestrator, 2026-12-08): the Baneling analogue's Enable Building Attack switch (B-306)
+
+Written on 2026-12-08 against `main` `68e77054` (checksum schema 80, `UnitOrder` tags to 29). It settles B-306,
+which F-3 left to "an own plan on the `SetCreepGeneration` pattern", and the row's **verify** item.
+
+### A1.1 Why an amendment and not a plan of its own
+
+The 5.0.14 toggle (`CAbilBehavior VolatileBurstBuilding`, `Flags Toggle`) is not an `AutoCast` ability, but what it
+does in the data is exactly rule 3 of §2.2: switched off, the unit never uses the capability **by itself** (its
+weapon never acquires a structure), and a player's explicit use is unaffected (an attack order on a structure
+detonates as before, A1.2 rule 3). The switch is per unit (each Baneling carries the ability and the behaviour), it
+has a creation default (off), the player sets it for the selection (`Flags ToSelection`), and it lives across nothing
+but the unit's own life. D-1 to D-3 already model such a switch, keyed by a capability kind: one more
+`AutocastSource` variant, its reader, and a weapon field the reader lifts are the whole change. A separate order
+(`SetCreepGeneration`'s pattern) would add a second hashed per-unit bool, a `UnitOrder` tag, a view list and a card
+path that duplicate D-2, D-3, D-7 and D-8. F-3's "own plan" predates the built mask; this amendment supersedes it.
+
+Consequences for the numbers the brief reserved: **no `UnitOrder` tag** is taken (30 stays free; the order is
+`SetAutocast`, tag 28); **no per-entity field** is added (the switch is a bit of `Entity::autocast`); the schema
+steps once, to **81 provisional** (the next free at merge), for one weapon field and one key tag (A1.5).
+
+### A1.2 What StarCraft II 5.0.14 does
+
+Sources as §2.1 (`SC2GameData` `5444e12f13`, layers in `~/scratch/combat_wp3_data/<layer>/`); the last layer that
+sets a field wins.
+
+| # | Fact | Source |
+|---|---|---|
+| B1 | `VolatileBurst` (the Baneling's unit weapon): `TargetFilters Ground,Visible;Missile,Stasis,Dead,Hidden,Invulnerable` (structures **admitted**); `AcquireFilters Ground,Visible;Self,Player,Ally,Neutral,Structure,Missile,Stasis,Dead,Hidden,Invulnerable` (structures **excluded**); no `Effect` of its own, so the `CWeaponLegacy` default `Effect ##id##` fires the effect set `VolatileBurst` (B8) | `liberty` WeaponData:463–475 (TargetFilters :466, AcquireFilters :474); default `core` WeaponData:33–39 (:37) |
+| B2 | `VolatileBurstBuilding` (the structure weapon): the same range 0.25, period 0.833, damage point 0, `AllowedMovement Moving`, `NoDeceleration`, `Melee`; `TargetFilters` as B1; `AcquireFilters Ground,Visible;Self,Player,Ally,Neutral,Missile,Stasis,Dead,Hidden,Invulnerable` (**no** `Structure` exclusion: it acquires units and structures alike); `Effect VolatileBurst` | `libertymulti` WeaponData:43–58 (AcquireFilters :51, Effect :57); `swarm` :200–214 |
+| B3 | Net enable state in 5.0.14: `VolatileBurst` enabled (`Options Disabled 0`), `VolatileBurstBuilding` disabled (`Options Disabled 1`). `swarm` had inverted both (and the behaviour, B4); `swarmmulti` and `void` set them back | `libertymulti` WeaponData:45; `swarm` :197–199; `swarmmulti` :135–140; `void` :198–203; `voidmulti` :365–374 (markers only) |
+| B4 | Behaviour `VolatileBurstBuilding` (a hidden buff): `WeaponEnableArray VolatileBurstBuilding`, `WeaponDisableArray VolatileBurst`. While it is on the unit, the structure-acquiring weapon replaces the unit weapon; off, the reverse | `libertymulti` BehaviorData:22–29; `swarmmulti` :204–209; `void` :590–595 (the brief's citation) |
+| B5 | The ability `VolatileBurstBuilding`: `CAbilBehavior`, `Flags Toggle 1`, `Transient 1` (it interrupts no order), `CmdButtonArray On` = `EnableBuildingAttack`, `Off` = `DisableBuildingAttack`, both `Flags ToSelection`; `BehaviorArray VolatileBurstBuilding`. `swarm` swapped the faces; `swarmmulti` and `void` restore them | `libertymulti` AbilData:269–284 (Toggle :277, Transient :278); `swarm` :1341–1352; `swarmmulti` :373–376; `void` :894–897 |
+| B6 | Off at creation: the Baneling's `AbilArray` links the ability and its `WeaponArray` both weapons, but no `BehaviorArray` applies the behaviour (`voidmulti` clears the array: `<BehaviorArray/>`), and a `CAbilBehavior` applies its behaviour only when its `On` command runs | `libertymulti` UnitData:98–112 (:105, :106); `swarmmulti` :796–798; `voidmulti` :2161–2163, :2191; `balancemulti` :2014–2016 |
+| B7 | The card: `EnableBuildingAttack` at row 2, column 1 and `DisableBuildingAttack` at row 2, column 2 | `voidmulti` UnitData:2166–2167; `balancemulti` :2018–2019 |
+| B8 | Both weapons fire the same effect set `VolatileBurst`: `VolatileBurstU2` (80, structures only, `SearchFilters Ground,Structure;…`, `ArmorReduction 0`), `VolatileBurstU` (16, +19 Light, non-structures), the cliff fallback set, then `Suicide` | `liberty` EffectData:1739–1765, :1052–1064 (Amount :1058); `voidmulti` :1025–1028, :2333–2358 |
+| B9 | Secondary: the toggle was introduced in patch 1.4 so that Banelings stop preferring buildings over units; Banelings do not target buildings by accident when ordered against units | StarCraft Wiki mirror, `Baneling__Development.wikitext`:34; `Baneling.wikitext`:181 (confirmation only) |
+
+**The rules that follow.**
+
+1. **The switch changes acquisition only.** B1 and B2 differ in nothing but `AcquireFilters` (and their enable
+   state); both fire B8's effect set. Off (the default), the unit's weapon never acquires a structure by itself; on,
+   it acquires units and structures alike, ranked as any weapon ranks them (threat, then attack target priority).
+2. **Off at creation** (B6), for every Baneling, including one just morphed from a Zergling.
+3. **The verify item of B-306, answered: an explicit attack on a structure with the switch off detonates in full.**
+   `VolatileBurst`'s `TargetFilters` admit structures (B1); `AcquireFilters` govern automatic acquisition only, so a
+   player's attack order on a structure is carried out by the unit weapon, and its effect set deals `VolatileBurstU2`'s
+   80 to the structures within 2.2 (B8). Our `structure_strike` (80, +5 per level, ignores armour) already models
+   this: the existing explicit-attack path is right and stays untouched (property A-3 pins it).
+4. **Switching is instant and interrupts nothing** (`Transient`, B5): an order in progress continues.
+5. **The selection takes the command** (`ToSelection`, B5): `SetAutocast`'s admission (D-6) already applies to every
+   declaring recipient.
+
+### A1.3 Diagnosis (on `main` `68e77054`)
+
+- `volatile_tick` has one weapon, `target_flags (bits: 255)` (every attribute, `STRUCTURE` included) and a
+  `structure_strike` of 80 (`assets/catalog/units.ron`, the row's weapon). Acquisition
+  (`SimWorld::scan_candidates`, `target_acquisition.rs`) admits any candidate whose attributes intersect
+  `target_flags`, so the Baneling analogue acquires structures by itself: B-306.
+- `WeaponSpec` has no acquisition filter separate from `target_flags`: in all of 5.0.14 only `VolatileBurst`'s
+  `AcquireFilters` exclude `Structure` (a search of every layer's WeaponData; B1 is the one hit).
+- Three places choose an automatic target: `scan_candidates` (seek, hold, track, a weapon's own target, a tracked
+  turret target), `call_for_help` (the victim's answer and its allies', `AttackOrigin::Acquired`), and nothing else.
+  Retaliation's flight test (`apply_combat_retaliation_prevalidated`, `victim_can_hit`) asks whether the victim's
+  weapon *can strike* the attacker, not whether it acquires it.
+- No shipped world puts a Baneling analogue near an enemy structure: `volatile_tick` is `morph_only`; it appears in
+  three matrix battles (`11a_2_banelings_vs_5_marines`, `11b_2_banelings_vs_marauder`,
+  `32_30_marines_vs_15_banelings`), all against units only, and in no scenario, golden script, sandbox or harness
+  family (the harness uses scratch archetypes). No client AI morphs one.
+
+### A1.4 Design decisions
+
+**D-A1. An acquisition exclusion on the weapon (data).** `WeaponSpec::acquire_excludes: AttributeFlags`
+(`#[serde(default)]`, empty): attributes a target may carry that this weapon strikes when ordered but never acquires
+by itself (5.0.14 `AcquireFilters` exclusions beyond `TargetFilters`). Authored on `volatile_tick`'s weapon as
+`acquire_excludes: (bits: 64)` (`STRUCTURE`) with the B1 citation. Validation (typed `CatalogError`, in the weapon
+checks of `catalog/validation.rs`): `acquire_excludes` is a subset of `target_flags` (an exclusion of something the
+weapon cannot strike is meaningless). Every other weapon keeps it empty: no behaviour changes elsewhere.
+
+**D-A2. A switch that lifts it.** `AutocastSource::AcquireExcluded` and `AutocastKey::AcquireExcluded`: while the
+unit's bit is on, its weapons also acquire what their `acquire_excludes` names (B4: the behaviour swaps in the weapon
+without the exclusion). `same_capability` gains the arm (two `AcquireExcluded` are the same capability). Validation
+in `catalog/autocasts.rs`: the archetype has at least one weapon (ground, air or a mode's) with non-empty
+`acquire_excludes` (`AutocastRefusal::NoAcquireExclusion`). The row declares
+
+```ron
+autocasts: [(
+    // 5.0.14 VolatileBurstBuilding: CAbilBehavior Flags Toggle (libertymulti AbilData:269-284), off at
+    // creation (no BehaviorArray applies it, voidmulti UnitData:2191); plan 2026-12-07-autocast-toggle A1.
+    source: AcquireExcluded,
+    name: "Building Attack",
+    on_at_creation: false,
+    toggle: Some((enable: "Enable Building Attack", disable: "Disable Building Attack")),
+)],
+```
+
+**D-A3. A toggle's look (display data).** `AutocastSpec::toggle: Option<ToggleNames>` (`#[serde(default)]`;
+`ToggleNames { enable: String, disable: String }`, neither empty, validated): an ability the player switches with a
+left click on a button that names the action (5.0.14 `CAbilBehavior` `Flags Toggle` with `On`/`Off` command buttons,
+B5, B7), rather than a right click on an `AutoCast` button. It is presentation data only: the simulation reads the
+source and the bit, never `toggle`. Which sources may carry it is not restricted.
+
+**D-A4. The reader: one acquisition predicate.** A `pub(crate)` helper in `target_acquisition.rs`,
+`acquire_lifted(entity, arch) -> bool`, evaluated **once per scanning unit**, read as
+`lifted`: whether the archetype declares `AcquireExcluded` and the unit's bit for it is on
+(`UnitCatalog::autocast_index`, then `Entity::autocast().is_on`). A candidate is then refused when
+`!lifted && weapon.acquire_excludes.intersects(target_arch.attributes)`, on the weapon `weapon_against` chose, after
+the existing `target_flags` test. It is applied in:
+- `scan_candidates`, so every automatic choice it serves (seek, hold, track, own weapon target, tracked turret
+  target) excludes the attributes;
+- `call_for_help`'s `can_answer`, for the victim and its allies (their answer is an `Acquired` attack);
+- `decide_acquisition`'s `reachable_current` for an `Engagement::Acquired`, `Hold` or `Track` target (the `licensed`
+  test gains the exclusion for those engagements), so an automatic attack on a structure the weapon may no longer
+  acquire is no longer held: the best candidate replaces it, or, with none, the automatic attack ends and the order
+  below it resumes (`without_candidate` gains that arm beside the fog arm). **An explicit attack
+  (`Engagement::Explicit`) is never touched** (rule 3).
+
+Not applied in: the weapon phase and pursuit (they strike what the order names: rule 3), retaliation's flight test
+(the victim can strike the attacker, so it is not helpless: see A1.9 D-r3), and splash (B8's area damage hits every
+structure in reach whatever the switch).
+
+**PERFORMANCE RATIONALE** (to be carried in the code): Why: `scan_candidates` is the hottest loop of acquisition.
+What: the switch is read once per scanning unit, and per candidate the test is one `AttributeFlags` intersection on
+a field that is empty for every weapon but one. Trade-off: the helper's result is threaded through `ScanScope`
+rather than re-derived per candidate.
+
+**D-A5. Switching, the tick and the view.** Admission, receipts and refusals are D-6's, unchanged
+(`AutocastRejection::NoAutocast` when no recipient declares the key). Commands run before acquisition (phase 4), so a
+switch given for tick T acts on T's acquisition. `PlayerView::autocasts` lists the viewer's Baneling analogues (they
+now declare one autocast); `AutocastView::locked` is never set for this key (no research gates it).
+
+**D-A6. Creation and morphs.** D-3 holds as built: `AutocastMask::at_creation` gives off; the Zergling analogue's
+morph into `volatile_tick` rebinds to the target's default (off), as the Zergling declares no such key; a burrowed
+stance (plan `2026-12-08-zerg-burrow`, a mode) keeps the mask unchanged.
+
+**D-A7. The card.** For a key whose spec carries `toggle`: an entry after the cast entries (as `AttackDash`'s),
+captioned `enable` when the selection's shown state is off and `disable` when on (D-8's "on = every declaring unit
+on"); its **primary** action is `SetAutocast { AcquireExcluded, on: !shown }`; no secondary action and no "(auto)"
+look (B5 is not an autocast button). Captions are cached in `SlotText` (the card's no-allocation invariant). 5.0.14
+lays out two buttons (B7); whether it shows both at once or only the applicable one is not in the data read
+(**verify** against `ButtonData` if a copy is found); one entry naming the action is a recorded UI call (D-r1 below).
+
+### A1.5 Determinism and checksum
+
+- **Integer state only;** no new per-entity state.
+- **Schema 81** (provisional, the next free at merge; plan `2026-12-08-liberator-defender-viking-landing` WP1 also
+  claims 81, so whichever merges second takes the next):
+  - `WeaponSpec::acquire_excludes` (a `u16`) after `target_flags` in `fields!(WeaponSpec { … })`
+    (`checksum/encoding.rs`);
+  - `AutocastKey` tag **2**, `AcquireExcluded` (no payload); tags 0 and 1 unchanged;
+  - the `CHECKSUM_SCHEMA_VERSION` doc comment gains the schema 81 paragraph.
+- **Trace-identity probe (before re-recording):** a scratch-only build whose encoding omits the new field and states
+  schema 80 must reproduce every golden checkpoint and pinned checksum byte for byte (no shipped world has a Baneling
+  analogue near a structure, A1.3). Then the goldens, the sandbox constant and the pinned Horizon checksums are
+  re-recorded **for the schema only**, on native debug and release and `wasm32-wasip1` debug and release.
+- **Order independence:** the predicate reads only the scanning unit, its own mask and the catalog; the movement
+  order-rotation probe gives identical checksums for offsets 0, 1 and 7 on A-1 to A-6's worlds.
+- **Throughput:** WP-A1 reports every release benchmark row (callgrind instructions per tick); a row more than 0.5 %
+  above base is stop rule SA-4.
+
+### A1.6 Acceptance: properties (fixed before implementation)
+
+Mechanism tests use scratch archetypes (a melee suicide weapon with `acquire_excludes: STRUCTURE` and the
+`AcquireExcluded` autocast, built with the `grant` pattern); only A-8 and A-9 name the shipped row.
+
+| # | Property | Test |
+|---|---|---|
+| A-1 | Off (default): an attack-moving or idle excluder beside an enemy structure and no enemy unit never acquires it for 500 ticks (no `Acquired` attack, no damage to the structure); an attack-mover walks on to its point | `autocast_tests::an_excluder_switched_off_ignores_structures` |
+| A-2 | Off, with an enemy unit and a structure in scan range: it acquires the unit, even when the structure is nearer or of higher attack target priority | `…::an_excluder_takes_the_unit_over_the_structure` |
+| A-3 | Off, explicit attack on a structure: it walks, detonates and the structure takes `structure_strike` (80, armour ignored); the order is never dropped for the exclusion | `…::an_explicit_attack_on_a_structure_detonates` (B-306's verify) |
+| A-4 | On: the same world as A-1 acquires and detonates on the structure; with a unit and a structure in range the choice is the ordinary ranking (as a weapon without exclusion) | `…::switched_on_it_acquires_structures` |
+| A-5 | Switched off while running at a structure under an `Acquired` attack: the next acquisition drops the attack (or engages the best unit candidate); an explicit attack in the same state continues | `…::switching_off_drops_an_automatic_structure_attack` |
+| A-6 | Call for help: an idle excluder (off) whose ally is struck by an enemy structure does not answer; on, it answers | `…::help_is_answered_only_when_switched_on` |
+| A-7 | Validation: `acquire_excludes` outside `target_flags`; `AcquireExcluded` on an archetype with no excluding weapon; a `toggle` with an empty name; each refused with its typed error | `catalog` unit tests |
+| A-8 | Shipped data: `volatile_tick`'s weapon excludes exactly `STRUCTURE` and the row declares `(AcquireExcluded, "Building Attack", off, toggle)` with the A1.2 citations; no other row declares an exclusion or the key | `catalog_reference_values_tests::the_building_attack_switch_follows_starcraft` |
+| A-9 | Morph and creation: a Zergling analogue morphed into the Baneling analogue starts off; `SetAutocast` on switches the selection; the receipt counts it | `…::a_morphed_baneling_starts_off` |
+| A-10 | Runtime data (C6): an edited `units.ron` with `on_at_creation: true` loads in the same binary and its Baneling analogue acquires a structure without a command | `runtime_catalog_tests::an_edited_building_attack_default_acquires_structures` |
+| A-11 | Checksum: tag 2 digests differ from tags 0 and 1 in both states; two worlds differing only in one weapon's `acquire_excludes` differ; schema 81 | `checksum/encoding.rs` unit tests |
+| A-12 | Determinism: identical checksums for movement-order rotations 0, 1 and 7 on A-1 to A-6 | each test |
+| A-13 (measured) | Trace identity on every shipped world: the probe of A1.5; the three matrix battles at their seeds of record give the same winner, survivors and end tick; harness seeds 1 to 1,000 give the same family digests | WP-A1 evidence |
+
+**Client (WP-A2), `card.rs` unit tests:** C-A1 a Baneling analogue selection shows "Enable Building Attack" with
+primary `SetAutocast { AcquireExcluded, on: true }` and no secondary; switched on, "Disable Building Attack" and
+`on: false`; C-A2 a mixed selection (one on) shows Enable and sends `on: true` to all; C-A3 the warm derive stays
+allocation-free with the entry present; C-A4 a secondary click on the entry issues nothing.
+
+### A1.7 Worlds that move (predicted)
+
+- **None.** No shipped world puts a Baneling analogue within scan range of an enemy structure (A1.3), so its
+  acquisition is unchanged everywhere; A-13 proves it. Goldens and pinned checksums change **for the schema only**.
+- **Matrix battles with Baneling analogues** (`11a`, `11b`, `32`): predicted unchanged (no structure in them). If
+  one moves, it is stop rule SA-1 first: the trace's first difference is read; if it is this amendment's 5.0.14
+  rule working as intended, the battle is restated with that trace under Q0190 (a) (claim, expectation and the
+  evidence line, as the `32_…` battle's comment does), never tuned.
+- **Client views:** a view with a Baneling analogue gains its `autocasts` record (**verify**: no pinned view holds
+  one).
+
+### A1.8 Stop rules (fixed in advance)
+
+| # | Condition | Action |
+|---|---|---|
+| SA-1 | The probe differs from any schema-80 golden checkpoint or pinned checksum, or a matrix battle or harness family differs | Stop; report the first difference with its trace (restate under Q0190 (a) only after the orchestrator reads it) |
+| SA-2 | An excluder switched off acquires a structure by any path, or an explicit attack on a structure is refused, dropped or deals other damage than before | Stop |
+| SA-3 | Any production code names a unit, weapon or ability identity for this rule (C5) | Stop; the rule reads `acquire_excludes` and `AutocastSource` |
+| SA-4 | A release benchmark row more than 0.5 % above base | Stop; report the row |
+| SA-5 | Any new per-entity hashed state turns out to be needed | Stop; amend |
+| SA-6 | A determinism difference between the four builds or between rotations | Stop |
+
+### A1.9 Work packages, file ownership and out of scope
+
+Base: `main` at or after `68e77054`. Each implementation package hands back after `cargo gate quick` and the tests it
+changed; a verifier runs `cargo gate package` (Q0061). If plan `2026-12-08-liberator-defender-viking-landing` WP1 is
+in flight, the orchestrator sequences the two schema steps (A1.5).
+
+- **WP-A0 (XS; docs, scratch):** B-306's row points here; base records in `~/scratch/b306/` (matrix results at the
+  seeds of record, harness digests 1 to 1,000, release benchmark rows).
+- **WP-A1 (S–M; `sim_types`, `sim_core`, data):** D-A1 to D-A6, §A1.5. Every `WeaponSpec` struct literal (11 files
+  today: `sim_types/src/weapon.rs`, `sim_core/src/catalog.rs`, `combat_resolution/bounce.rs` and eight test files;
+  the compiler lists them) gains `acquire_excludes: AttributeFlags::empty()`. The probe, then goldens and pins for
+  the schema. Tests A-1 to A-13. The gate rule "autocast" gains `crates/sim_core/src/target_acquisition.rs` only if
+  the catalog does not already route it to `autocast_tests` (**verify** in `crates/gate/suites.ron`).
+- **WP-A2 (S; `client`):** D-A7, the `AcquireExcluded` arms in `battle_hud/catalog.rs` and `card.rs`; C-A1 to C-A4.
+- **WP-A3 (XS; docs):** B-306 **fixed** with commits and evidence (`docs/evidence/2026-12-07-autocast-toggle.md`
+  gains an Amendment 1 section: the probe, A-13, bench rows); this plan's As built gains an Amendment 1 table; the
+  README row's notes gain it.
+
+| File | WP | Change |
+|---|---|---|
+| `crates/sim_types/src/autocast.rs` (`AutocastSource`/`AutocastKey::AcquireExcluded`, `ToggleNames`, `AutocastSpec::toggle`), `weapon.rs` (`acquire_excludes`) | A1 | D-A1 to D-A3 |
+| `crates/sim_core/src/catalog.rs` (`WeaponSpecDef`), `catalog/validation.rs`, `catalog/autocasts.rs` | A1 | D-A1, D-A2, A-7 |
+| `crates/sim_core/src/target_acquisition.rs` | A1 | D-A4 |
+| `crates/sim_core/src/checksum.rs`, `checksum/encoding.rs` | A1 | §A1.5 |
+| `assets/catalog/units.ron` (`volatile_tick`) | A1 | D-A1, D-A2 |
+| `crates/sim_core/tests/autocast_tests.rs`, `catalog_reference_values_tests.rs`, `runtime_catalog_tests.rs`, the `WeaponSpec` literals, goldens and pins | A1 | §A1.6 |
+| `crates/client/src/battle_hud/card.rs`, `battle_hud/catalog.rs` | A2 | D-A7 |
+| `DESIGN.md`, this plan, `docs/plans/README.md`, evidence | A0, A3 | records |
+
+**Out of scope and decisions recorded (Q0002).**
+
+| # | Item | Why | Brought back by |
+|---|---|---|---|
+| D-r1 | One card entry naming the action, not two buttons | B7 lays out two; which are shown at once is a `ButtonData` question; one entry is the creep switch's established look (`CardLabel::CreepGeneration`) | A `ButtonData` copy, then a client note |
+| D-r2 | An exclusion field plus a lifting switch, not two weapons with enable and disable arrays | B1 and B2 differ only in `AcquireFilters` and fire one effect set (B8); two weapons would duplicate every field and need a weapon-enable state per unit | A unit whose toggled weapons differ in more than acquisition |
+| D-r3 | Retaliation's flight test is unchanged: a Baneling analogue switched off and struck by a structure is not helpless and does not flee | The data read do not say whether 5.0.14's `Flee` response reads `AcquireFilters`; the unit *can* strike its attacker (B1 `TargetFilters`) (**verify**) | A source showing the flight reads acquisition |
+| D-r4 | A-5: an automatic attack on a structure ends when the switch goes off | 5.0.14's weapon swap (B4) leaves an acquired order on a target its new weapon would not acquire; whether the engine keeps it is not in the data. Dropping it keeps invariant 3 of acquisition (automatic targets are only what the weapon may acquire). Owner question below | Q0199 (draft) |
+| F-A1 | **Explode** (B-322, `CAbilEffectInstant Explode`, `liberty` AbilData:460–464; on the Baneling's card at row 2, column 0, `liberty` UnitData:9346, :9355) | **Not in this amendment.** It is a separate instant self-cast (the effect set without a target), independent of acquisition; its main use is the burrowed Baneling's detonation, which needs plan `2026-12-08-zerg-burrow`'s stance ability list (D-2) and its WP3 rows. It needs a new ability effect kind (an instant self-cast that fires the weapon's detonation), not a switch | B-322: a short note on plan `2026-12-08-zerg-burrow` after its WP3, or that plan's amendment |
+| F-A2 | `VolatileBurstBuilding`'s marker match (`voidmulti` WeaponData:370–374) | Markers stop several attackers committing to one target at once; not modelled for any weapon | — |
+
+### A1.10 Owner question (draft; filed by the orchestrator)
+
+**Q0199 (filed 2026-12-08): When a Baneling analogue's Building Attack is switched off while it runs at a structure it
+acquired by itself, does it keep going?**
+
+- **Blocking:** no. **Default until answered:** (a).
+- **(a)** It stops: the automatic attack ends at the next acquisition (or it takes the best enemy unit in range),
+  and an attack-move resumes. An attack the player ordered on the structure is never affected.
+- **(b)** It keeps the target it already has until that attack ends; only new choices exclude structures.
+- The 5.0.14 data swap the weapon (B4) but do not say what happens to an attack already acquired; (a) is what a player
+  switching off expects and keeps one rule for every automatic target. Either is one arm in `decide_acquisition`.

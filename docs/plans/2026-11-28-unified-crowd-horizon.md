@@ -9676,6 +9676,34 @@ and the matrix fixture, which `WP82` re-records after `WP80` (§33.11).
 
 New bugs take numbers from **B-312** (B-311 is taken by §33.10 item 3).
 
+**`WP81` as run** (orchestrator's record, 2026-12-08; branch `hz-wp81` `616689ec` on `main` `0fc96ef8`; evidence
+§10.45, `WP81`; records `~/scratch/hz-wp81/`). S-H95 held: HB equals the planning HB file for file, and HBN reproduces
+the planning arm. **The probe failed: S-H98 fired twice.** By S-H96, nothing was tuned, `WP82` does not run, and B-310
+stays open.
+- **Stall with a reachable point.** `corridor` 314 carries the predicted give-up. Its fifth attacker aims `Gap` at a
+  free corner point past ring member #2 by the wall, for 922 ticks. On HB its push slides #2 into that passage. On
+  HBN, `D-H13` withholds the slide as designed, and the passage stays open (0.835 wide for a 0.75 body). The attacker
+  rocks on a 40-tick cycle without entering, and its stuck-with-room ticks rise 28 → 547. `corridor` 96 has the same
+  shape (0 → 546). The rocking exists on HB while that corner is open; `D-H13` prolongs it. Filed as **B-318**.
+- **Out-of-band push.** In `enemy-press` 794 at tick 376, two allies push attacker #16 0.0144, to 1.570 from its
+  target against a band edge of 1.5625. One push is the 50/50 share between two engaged members, and the other is a
+  share `D-H13` keeps. HB allows both, and the band guard passes the sum 0.008 past the edge. Filed as **B-319**.
+- **Bars.** Every other bar run passed: N2 battle 26 24/24; N4 `arc` stuck-with-room 27,094 → 12,633 and
+  `deep-queue` 425,777 → 89,634; N5; N6; N7's eight families byte-identical; the showcase byte-identical. The
+  predicted column misses came in exactly at their predicted values, which Q0192 (a) accepted in advance.
+- **Q0192 (a) does not reach these.** It accepted the predicted misses only "as long as no trace shows a real stall
+  with a reachable point … or an out-of-band push". Both fired.
+- **A correction to §33.4 and §33.7.** Battle 38b's move under `D-H13` reads the wrong way there. On HBN seeds 3 and
+  15, the **zerglings** (blue) beat the marines on Hold Position. That is away from 5.0.14's claim, not toward it.
+- **Test 1 (§33.6).** Its bound ("changes by less than one ring-walk sample") is red on HBN too: once past the
+  member, the walker pushes it 13.8° away from the walker's own point, which §33.5 allows. A directional bound would
+  read HB red (−14.3°) and HBN green (0.0°). Any successor plan words the test that way.
+- **The red tests.** Tests 1, 4 and 5 stay on `hz-wp81`, not merged. Test 5 needs the per-body ring point `WP82`
+  would add.
+
+A successor to trial N must handle B-318, keeping a corner a ring walker cannot enter from being offered, before it
+withholds the nudge. B-319 is a band-guard tolerance defect of HB itself.
+
 
 ## 34. Amendment 30 (orchestrator, 2026-12-08) — Guard 1's Battle-26 Bar After B-18: Restated to a Fixed Floor; the Shortfall Against `Solver` Filed as B-313
 
