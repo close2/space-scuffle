@@ -483,14 +483,15 @@ impl SimWorld {
         }
     }
 
-    /// Adds the readiness of each targeted ability of `entity` (an effect tree or a placed
-    /// structure) to `out.cast_states`, in ability order (plan `2026-11-10-spellcaster-mechanics`
+    /// Adds the readiness of each cast ability of `entity` (`AbilitySpec::is_cast_command`: a
+    /// targeted effect tree or placed structure, an effect tree on the caster, a teleport) to
+    /// `out.cast_states`, in ability order (plan `2026-11-10-spellcaster-mechanics`
     /// D-10). The cooldown is the one `would_accept_cast_order` reads, and the energy test is
     /// its comparison. An ability whose charges are spent, or whose mode the unit is neither in
     /// nor switching to, is `unavailable` (plan `2026-12-02-creep` D-10).
     fn record_cast_states(entity: &Entity, arch: &crate::UnitArchetype, out: &mut PlayerView) {
         for (ability, index) in arch.abilities.iter().zip(0_u8..) {
-            if !ability.effect.is_targeted_cast() {
+            if !ability.is_cast_command() {
                 continue;
             }
             let slot = usize::from(index);

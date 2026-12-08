@@ -997,6 +997,7 @@ impl UnitCatalog {
             .collect();
         for definition in definitions {
             let archetype = definition?;
+            validation::transient_abilities(&archetype)?;
             if !ids.insert(usize::from(archetype.unit_type_id.0)) {
                 return Err(SimCoreError::CatalogDuplicateId {
                     kind: "unit or structure",
@@ -1261,6 +1262,7 @@ impl UnitCatalog {
                 self.validate_upgrade_effect(&upgrade.slug, effect)?;
             }
         }
+        self.validate_mode_timings(upgrades)?;
         self.validate_upgraded_sight(upgrades)
     }
 
@@ -1374,8 +1376,133 @@ impl UnitCatalog {
                 }
                 Ok(())
             }
+            UpgradeEffect::ModifyModeTiming {
+                target_slug,
+                mode_name,
+                ..
+            } => {
+                let target = self.get_by_slug(target_slug).ok_or_else(|| {
+                    unresolved(
+                        "ModifyModeTiming.target_slug",
+                        "must reference an archetype in the unit catalog",
+                    )
+                })?;
+                if target.get_mode(mode_name).is_none() {
+                    return Err(unresolved(
+                        "ModifyModeTiming.mode_name",
+                        "must name a mode the target archetype has",
+                    ));
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
+    }
+
+    /// Rejects mode re-timings ([`UpgradeEffect::ModifyModeTiming`]) that could take a channel's
+    /// fixed time or random maximum below 0, or its fixed time above `u16::MAX` ticks, under
+    /// any set of completed upgrades: for each target mode, every negative delta summed onto
+    /// the authored value must stay at or above 0, and every positive delta summed must stay
+    /// representable (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-1). The error
+    /// names the upgrade whose delta first crosses the bound, in upgrade-id order. Run after
+    /// [`Self::validate_upgrade_effect`] has resolved every target and mode.
+    fn validate_mode_timings(&self, upgrades: &UpgradeCatalog) -> SimResult<()> {
+        // (least, greatest) fixed time and least random maximum per direction, per target mode.
+        #[derive(Clone, Copy)]
+        struct Reach {
+            ticks: [(i64, i64); 2],
+            max: [SimScalar; 2],
+        }
+        let mut reach: BTreeMap<(&str, &str), Reach> = BTreeMap::new();
+        for upgrade in upgrades.upgrades() {
+            for effect in &upgrade.effects {
+                let UpgradeEffect::ModifyModeTiming {
+                    target_slug,
+                    mode_name,
+                    cast_ticks_delta,
+                    leave_cast_ticks_delta,
+                    cast_random_delay_max_delta,
+                    leave_random_delay_max_delta,
+                } = effect
+                else {
+                    continue;
+                };
+                let Some(mode) = self
+                    .get_by_slug(target_slug)
+                    .and_then(|target| target.get_mode(mode_name))
+                else {
+                    continue;
+                };
+                let entry = reach
+                    .entry((target_slug.as_str(), mode_name.as_str()))
+                    .or_insert_with(|| Reach {
+                        ticks: [
+                            (i64::from(mode.cast_ticks), i64::from(mode.cast_ticks)),
+                            (
+                                i64::from(mode.leave_cast_ticks),
+                                i64::from(mode.leave_cast_ticks),
+                            ),
+                        ],
+                        max: [
+                            mode.cast_random_delay_max_ticks,
+                            mode.leave_random_delay_max_ticks,
+                        ],
+                    });
+                let deltas = [
+                    (*cast_ticks_delta, *cast_random_delay_max_delta),
+                    (*leave_cast_ticks_delta, *leave_random_delay_max_delta),
+                ];
+                for (direction, (ticks_delta, max_delta)) in deltas.into_iter().enumerate() {
+                    let (least, greatest) = &mut entry.ticks[direction];
+                    let delta = i64::from(ticks_delta);
+                    if delta < 0 {
+                        *least += delta;
+                    } else {
+                        *greatest += delta;
+                    }
+                    if max_delta < SimScalar::ZERO {
+                        entry.max[direction] = entry.max[direction].saturating_add(max_delta);
+                    }
+                }
+                let invalid = |field: &str, reason| SimCoreError::CatalogInvalidValue {
+                    definition: upgrade.slug.clone(),
+                    field: field.to_owned(),
+                    reason,
+                };
+                let fields = [
+                    (
+                        "ModifyModeTiming.cast_ticks_delta",
+                        "ModifyModeTiming.cast_random_delay_max_delta",
+                    ),
+                    (
+                        "ModifyModeTiming.leave_cast_ticks_delta",
+                        "ModifyModeTiming.leave_random_delay_max_delta",
+                    ),
+                ];
+                for (direction, (ticks_field, max_field)) in fields.into_iter().enumerate() {
+                    let (least, greatest) = entry.ticks[direction];
+                    if least < 0 {
+                        return Err(invalid(
+                            ticks_field,
+                            "must not take the mode's channel below 0 ticks",
+                        ));
+                    }
+                    if greatest > i64::from(u16::MAX) {
+                        return Err(invalid(
+                            ticks_field,
+                            "must keep the mode's channel within u16::MAX ticks",
+                        ));
+                    }
+                    if entry.max[direction] < SimScalar::ZERO {
+                        return Err(invalid(
+                            max_field,
+                            "must not take the mode's random maximum below 0 ticks",
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Checks that every weapon hit effect of `upgrades` ([`UpgradeEffect::WeaponHitEffect`])

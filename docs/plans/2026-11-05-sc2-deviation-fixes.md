@@ -1951,3 +1951,55 @@ and keep Smart Servos for its Viking part; (b) add a Widow Mine analogue (and la
 with media; (c) no change: the researches stay listed in B-68. **Default until answered: (c)**; nothing in this
 amendment depends on the answer. Recommendation: (a), since a research that can never act is a placeholder, with (b)
 recorded as the route back.
+
+### A31.11 As built (2026-12-08)
+
+Evidence: [`2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-deviation-fixes.md) §22. Branch `b68-build`
+on `main` `b2cb9a40` (checksum schema 80, unchanged: no hashed field was added and S-4 did not fire). Both packages
+were built by one agent in one branch, in the plan's order; WP2 to WP5 share one commit because their edits share
+`units.ron`, `upgrades.ron` and `world/abilities.rs`.
+
+- **WP0.** The base of P-16 was recorded with `main`'s release `matchup_trace`, `route_trace` and `movement_harness`
+  (`~/scratch/b68-build/world-base/`). Liquipedia refused the fetch (HTTP 429); R6 and R7 were confirmed on the
+  local wiki mirror instead (`Infestor__Development`: Microbial Shroud "no longer required an upgrade" from patch
+  4.12; `Hydralisk__StarCraft_II_`: Lunge and Nanomuscular Swell). Nothing disagreed with the data, and a re-read of
+  the data for R1, R5 and R6 matched A31.2 (S-6 did not fire).
+- **WP1** (`780394d4`): D-31-1 as written, with one change of mechanism, recorded here: the random extra is drawn
+  over the mode's *authored* range and scaled to the researched maximum (exact integer arithmetic), not drawn over
+  the researched range. `rand`'s `gen_range` rejects a range-dependent number of words, so drawing over a shortened
+  range changes how many words the generator consumes: P-3 failed that way (16 words against 4 on seed 2). With the
+  scale the stream is identical with and without the research, and without research the scale is 1, so every
+  unresearched channel is bit-identical to `main`'s. The validation lives in `catalog.rs`
+  (`validate_mode_timings`), beside the other upgrade-effect checks, rather than in `catalog/validation.rs`. The
+  burrow-clip check of D-31-7: the clip follows the catalog's `cast_ticks` (`ModeTransitionView::nominal_ticks`), not
+  the researched channel; filed as **B-320** (presentation), not fixed.
+- **WP4**: D-31-5 as written. `AbilitySpec::is_targeted_cast` (new, in `sim_types`) reads the target kind, so an
+  `InstantSelf` effect tree is cast at once on its caster; every reader of the old effect-only test now reads it.
+  A factor above 1 needed no movement change (S-5 did not fire). The client had no entry for an instant effect
+  ability: `CastTarget::Instant` and `CardAction::CastNow` submit it at once (`card.rs`, `actions.rs`), and the
+  view's cast readiness (`cast_states`) now covers every cast the card offers (`AbilitySpec::is_cast_command`).
+- **WP5**: as written. P-14's list of inert researches also names Advanced Ballistics, which this amendment does
+  not reopen (plan `2026-12-08-liberator-defender-viking-landing` F-1; no register row on `main` yet).
+- **WP2**: D-31-2 as written. The transient check runs on the resolved archetype
+  (`catalog/validation.rs` `transient_abilities`, called as each archetype registers), so "orders equal to the
+  default stance's" compares with the derived default; it also refuses a `mover_type_override`, which changes the
+  stance as the listed fields do.
+- **WP3**: D-31-3 and D-31-4 as written. A `BlinkTeleport` with `placement_range` 0 keeps the old rule (refused out
+  of `max_range` or where the body does not fit), so the scratch teleports of older tests are unchanged. The
+  placement search is the ring search of `first_valid_placement` (eight directions, every half world unit) around
+  the aim drawn back to the placement disc, keeping points within `placement_range` of the caster and testing the
+  whole destination rule (terrain and bodies). A suppressed weapon steps without a target, so its cooldown runs; a
+  swing already winding up goes on. The client offers a teleport as a point cast (`cast_of_ability`), since a
+  shipped ability the card could not command would be a button that does nothing.
+- **WP6**: P-15 in `runtime_catalog_tests.rs`. DESIGN.md: B-68 narrowed to Drilling Claws, Smart Servos, Tunneling
+  Claws and Neural Parasite; B-69 narrowed; B-315 to B-317 and B-320 filed (B-318 and B-319 were taken on `main` meanwhile). Doc 08's rows of the seven researches.
+- **Tests adjusted** (shipped data changed, not their rules): the shipped status count (8 → 10) and the effect
+  ability test's stripped abilities (`catalog/spells/tests.rs`), the hangar test's choice of air units
+  (`hangar_validation.rs`: a mode that keeps the default stance is allowed), `stance_orders_tests.rs` (units whose
+  modes are transient switches are left to `research_unlocks_tests.rs`), `hangar_tests.rs` (a unit whose only modes are
+  transient cloaks is still a plain unit), the matchup fixture's mode picker (`sim_fixtures`, transient switches left
+  aside), `turret_tracking_tests.rs` (its two worlds move to the heap: the larger upgrade catalog pushed a stack array
+  past clippy's `large_stack_arrays`), and two runtime-catalog tests (the count of speed factors; the edited
+  stance-orders copy drops `transient` and researches a locked switch).
+- **Observation, out of scope:** a scenario's `EnterModes` gives every unit its first `ToggleMode` ability, so a
+  future scenario with a Ghost or Banshee analogue would queue a (locked) cloak. No shipped scenario has one.

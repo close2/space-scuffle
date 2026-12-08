@@ -13,6 +13,9 @@
 //!    ([`UpgradeEffect::ModifyTransport`]) are also indexed by target archetype slug in catalog
 //!    order, so a hit or a carrier's spec query finds its archetype's entries without scanning
 //!    every upgrade.
+//! 6. The mode timings ([`UpgradeEffect::ModifyModeTiming`]) are indexed the same way, so a mode
+//!    channel finds its archetype's re-timings without scanning every upgrade (plan
+//!    `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-1).
 
 use crate::catalog::FactionCatalog;
 use crate::error::{SimCoreError, SimResult};
@@ -99,6 +102,18 @@ enum UpgradeEffectDef {
         cargo_space_delta: u32,
         max_cargo_count_delta: u32,
     },
+    ModifyModeTiming {
+        target_slug: String,
+        mode_name: String,
+        #[serde(default)]
+        cast_ticks_delta: i32,
+        #[serde(default)]
+        leave_cast_ticks_delta: i32,
+        #[serde(default)]
+        cast_random_delay_max_delta: SimScalar,
+        #[serde(default)]
+        leave_random_delay_max_delta: SimScalar,
+    },
 }
 
 impl UpgradeEffectDef {
@@ -158,6 +173,21 @@ impl UpgradeEffectDef {
                 target_slug,
                 cargo_space_delta,
                 max_cargo_count_delta,
+            },
+            Self::ModifyModeTiming {
+                target_slug,
+                mode_name,
+                cast_ticks_delta,
+                leave_cast_ticks_delta,
+                cast_random_delay_max_delta,
+                leave_random_delay_max_delta,
+            } => UpgradeEffect::ModifyModeTiming {
+                target_slug,
+                mode_name,
+                cast_ticks_delta,
+                leave_cast_ticks_delta,
+                cast_random_delay_max_delta,
+                leave_random_delay_max_delta,
             },
         })
     }
@@ -240,6 +270,23 @@ pub struct TransportUnlock {
     pub max_cargo_count_delta: u32,
 }
 
+/// One mode re-timing an upgrade makes for an archetype ([`UpgradeEffect::ModifyModeTiming`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeTimingUnlock {
+    /// Slug of the upgrade whose completion applies the re-timing.
+    pub upgrade_slug: String,
+    /// Name of the re-timed mode.
+    pub mode_name: String,
+    /// Change of the entering channel's fixed time, ticks.
+    pub cast_ticks_delta: i32,
+    /// Change of the leaving channel's fixed time, ticks.
+    pub leave_cast_ticks_delta: i32,
+    /// Change of the entering channel's greatest random extra, ticks.
+    pub cast_random_delay_max_delta: SimScalar,
+    /// Change of the leaving channel's greatest random extra, ticks.
+    pub leave_random_delay_max_delta: SimScalar,
+}
+
 /// Read-only indexed catalog of all registered game upgrades.
 #[derive(Debug, Clone, Default)]
 pub struct UpgradeCatalog {
@@ -249,6 +296,8 @@ pub struct UpgradeCatalog {
     hit_effects_by_target: BTreeMap<String, Vec<WeaponHitUnlock>>,
     /// Transport deltas by target archetype slug, in upgrade-id then effect order.
     transport_deltas_by_target: BTreeMap<String, Vec<TransportUnlock>>,
+    /// Mode re-timings by target archetype slug, in upgrade-id then effect order.
+    mode_timings_by_target: BTreeMap<String, Vec<ModeTimingUnlock>>,
 }
 
 impl UpgradeCatalog {
@@ -330,6 +379,25 @@ impl UpgradeCatalog {
                             cargo_space_delta: *cargo_space_delta,
                             max_cargo_count_delta: *max_cargo_count_delta,
                         }),
+                    UpgradeEffect::ModifyModeTiming {
+                        target_slug,
+                        mode_name,
+                        cast_ticks_delta,
+                        leave_cast_ticks_delta,
+                        cast_random_delay_max_delta,
+                        leave_random_delay_max_delta,
+                    } => catalog
+                        .mode_timings_by_target
+                        .entry(target_slug.clone())
+                        .or_default()
+                        .push(ModeTimingUnlock {
+                            upgrade_slug: def.slug.clone(),
+                            mode_name: mode_name.clone(),
+                            cast_ticks_delta: *cast_ticks_delta,
+                            leave_cast_ticks_delta: *leave_cast_ticks_delta,
+                            cast_random_delay_max_delta: *cast_random_delay_max_delta,
+                            leave_random_delay_max_delta: *leave_random_delay_max_delta,
+                        }),
                     _ => {}
                 }
             }
@@ -395,6 +463,15 @@ impl UpgradeCatalog {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The mode re-timings upgrades make for the archetype `target_slug`, every mode's, in
+    /// upgrade-id order; empty when none does. A reader keeps those of its mode.
+    #[must_use]
+    pub fn mode_timings(&self, target_slug: &str) -> &[ModeTimingUnlock] {
+        self.mode_timings_by_target
+            .get(target_slug)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Iterates over all registered upgrade definitions.
     pub fn upgrades(&self) -> impl Iterator<Item = &UpgradeDef> {
         self.upgrades_by_id.values()
@@ -444,6 +521,55 @@ mod tests {
         assert_eq!(effects, [("early", "first"), ("late", "second")]);
         assert_eq!(catalog.weapon_hit_effects("b").len(), 1);
         assert_eq!(catalog.weapon_hit_effects("none"), []);
+        Ok(())
+    }
+
+    fn retime(target: &str, mode: &str, enter: i32) -> UpgradeEffect {
+        UpgradeEffect::ModifyModeTiming {
+            target_slug: target.to_owned(),
+            mode_name: mode.to_owned(),
+            cast_ticks_delta: enter,
+            leave_cast_ticks_delta: 0,
+            cast_random_delay_max_delta: SimScalar::ZERO,
+            leave_random_delay_max_delta: SimScalar::ZERO,
+        }
+    }
+
+    #[test]
+    fn mode_timings_are_indexed_by_target_in_upgrade_id_order() -> SimResult<()> {
+        let catalog = UpgradeCatalog::from_definitions([
+            upgrade(9, "late", vec![retime("a", "m", -1)]),
+            upgrade(2, "early", vec![retime("a", "n", -2), hit("a", "e")]),
+        ])?;
+        let timings: Vec<_> = catalog
+            .mode_timings("a")
+            .iter()
+            .map(|unlock| {
+                (
+                    unlock.upgrade_slug.as_str(),
+                    unlock.mode_name.as_str(),
+                    unlock.cast_ticks_delta,
+                )
+            })
+            .collect();
+        assert_eq!(timings, [("early", "n", -2), ("late", "m", -1)]);
+        assert_eq!(
+            catalog.weapon_hit_effects("a").len(),
+            1,
+            "hit effects are kept apart"
+        );
+        assert_eq!(catalog.mode_timings("b"), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_mode_timing_is_parsed_from_ron_with_its_deltas_defaulting_to_zero() -> SimResult<()> {
+        let effect: UpgradeEffectDef = ron::from_str(
+            r#"ModifyModeTiming(target_slug: "a", mode_name: "m", cast_ticks_delta: -12)"#,
+        )
+        .map_err(|error| SimCoreError::RonDeserializationError(error.to_string()))?;
+        let resolved = effect.resolve(&FactionCatalog::default(), "u")?;
+        assert_eq!(resolved, retime("a", "m", -12));
         Ok(())
     }
 
