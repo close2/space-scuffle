@@ -42,7 +42,7 @@ use sim_types::{
 use super::context_order::sim_point;
 use super::order_marker::OrderMarkerKind;
 use crate::battle_pipeline::commands::{
-    any_attacker, any_caster, any_recipient, CastKey, SubmissionError,
+    any_attacker, any_caster, any_recipient, any_zoner, CastKey, SubmissionError, ZoneKey,
 };
 
 /// How far from a click an extractor looks for a gas node to cover, in cells on either axis.
@@ -87,6 +87,12 @@ pub enum CommandMode {
     /// giving the ground under it, unloads at that point (`UnitOrder::UnloadAt`). Shift queues the
     /// order and keeps the mode; the minimap takes the ground point.
     UnloadAt,
+    /// The next left click on the ground enters the selected units that hold this zoned mode
+    /// into it there (5.0.14's Defender Mode, `LiberatorAGTarget`; plan
+    /// `2026-12-08-liberator-defender-viking-landing` C-2): each walks until the point is in
+    /// reach and holds the circle around it. A ring of the zone's radius follows the cursor.
+    /// Shift queues the switch and keeps the mode.
+    ZoneAtPoint(ZoneKey),
 }
 
 impl CommandMode {
@@ -100,6 +106,15 @@ impl CommandMode {
         owner: Option<PlayerId>,
         selection: &[EntityId],
     ) {
+        if let Self::ZoneAtPoint(key) = *self {
+            let viable = world.zip(owner).is_some_and(|(world, owner)| {
+                orders_open(world) && any_zoner(world, owner, selection, key)
+            });
+            if !viable {
+                *self = Self::Normal;
+            }
+            return;
+        }
         let viable = match (self.cast_key(), self.eligibility_order()) {
             (Some(key), _) => world.zip(owner).is_some_and(|(world, owner)| {
                 orders_open(world) && any_caster(world, owner, selection, key)
@@ -130,7 +145,17 @@ impl CommandMode {
             | Self::Place(_)
             | Self::Rally { .. }
             | Self::WarpIn(_)
-            | Self::UnloadAt => None,
+            | Self::UnloadAt
+            | Self::ZoneAtPoint(_) => None,
+        }
+    }
+
+    /// The zoned mode this mode enters, if it is the zone mode.
+    #[must_use]
+    pub const fn zone_key(self) -> Option<ZoneKey> {
+        match self {
+            Self::ZoneAtPoint(key) => Some(key),
+            _ => None,
         }
     }
 
@@ -159,7 +184,9 @@ impl CommandMode {
     /// An order of this mode's kind, for asking who could carry it out. Its place is irrelevant.
     const fn eligibility_order(self) -> Option<UnitOrder> {
         match self {
-            Self::Normal | Self::CastAtPoint(_) | Self::CastOnUnit(_) => None,
+            Self::Normal | Self::CastAtPoint(_) | Self::CastOnUnit(_) | Self::ZoneAtPoint(_) => {
+                None
+            }
             Self::AttackMove => Some(UnitOrder::AttackMove {
                 target: SimVec2::new(SimScalar::ZERO, SimScalar::ZERO),
             }),
@@ -203,7 +230,7 @@ impl CommandMode {
         ground: Vec3,
     ) -> Result<(UnitOrder, OrderMarkerKind, Vec3), SubmissionError> {
         match self {
-            Self::Normal | Self::CastAtPoint(_) | Self::CastOnUnit(_) => {
+            Self::Normal | Self::CastAtPoint(_) | Self::CastOnUnit(_) | Self::ZoneAtPoint(_) => {
                 Err(SubmissionError::UnsupportedOrder)
             }
             Self::AttackMove => {

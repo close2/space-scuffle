@@ -681,7 +681,7 @@ fn the_batching_marker_follows_the_shell_on_every_frame() {
                 LOCAL_PLAYER,
                 &[id],
                 &mode,
-                direction,
+                (direction, None),
                 false,
             )
             .expect("the unit can switch now");
