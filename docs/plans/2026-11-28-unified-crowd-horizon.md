@@ -9241,6 +9241,20 @@ planning HB in every row, and HB with `nudge_radial` off equals B scene for scen
 move traces to the Q0095 nudge (S-H94 not fired). Filed as **B-310**; `surround-moving`'s give-ups are the circling
 target's own walk, not a defect (evidence §10.44, `WP78`).
 
+**`WP79` as run** (branch `hz-wp79`, on `main` `5acd3df4`; evidence §10.44, `WP79`). Q0187's follow-up is unanswered,
+so its default (b) holds: `D-H9` is not on `main`, and HB is today's `main` without it (§32.12's first case did not
+occur). `PREREG.md` (sha256 `9d0ece625a280c8a…`) and the arm's patch (`mkKp.py flag K Kf`, unchanged, `a5fe8b82603d3ebc…`)
+were hashed before HBK′ was built. **S-H91 holds:** HB's matrix, clashes and showcase are trial K's B byte for byte (the
+autocast toggle, B-18 and `WP78` move none of them), its harness is `WP78`'s HB file for file, and every figure of §31.1
+and §32.4 recurs (non-melee switches 2,018 / 41 / 36; scan-range releases 53 of 73). **Every bar run in `WP79` passes**,
+each prediction of §32.9 met: K1′ 2,018 / 41 → 0 / 0, showcase 21 → 0; K2′ battles 9a, 10, 11a, 14, 15 and 27
+byte-identical; K3′ nothing left to trace; (i) no flag, verdicts 1,277 / 150 / 10 / 27 with battle 33's three clock
+ends, misses 2, 13 moved battles each attributed to a kept non-melee switch; (ii) the 13 families byte-identical to HB,
+the mirror 916 / 39 / 45, `--permute 7` H-3 0 of 14,000; (iii-a) no run, lane fight t296–620 P0 with 4 left; (iii-b) the
+one kept chase that rocks is #10's, 57 ticks (under the 100-tick bar); (v) `Solver` and `Legacy` byte-identical. P0
+#7's rocking (ticks 972–1,227, no target, no keep) is filed as **B-312** against the attack-move (the next free
+number on `main`; B-311 is Amendment 29's). S-H92 not fired; `WP80` waits for the orchestrator.
+
 ### 32.12 If the owner later accepts `D-H9` (Q0187)
 
 `D-H9` acts in the contact pass on friend pairs beside a straight wall; `D-H11′` in `decide_acquisition`. Neither
@@ -9662,3 +9676,48 @@ and the matrix fixture, which `WP82` re-records after `WP80` (§33.11).
 
 New bugs take numbers from **B-312** (B-311 is taken by §33.10 item 3).
 
+
+## 34. Amendment 30 (orchestrator, 2026-12-08) — Guard 1's Battle-26 Bar After B-18: Restated to a Fixed Floor; the Shortfall Against `Solver` Filed as B-313
+
+- **Author:** the orchestrator. Charter §6, short note: a test bar restated, no code or rule change. **Base:** `main`
+  `b4d4f297`.
+- **Trigger.** sc2-deviation-fixes Amendment 30 (B-18, the Colossus' second sweep strikes, branch `b18-build`) makes
+  each Colossus shot strike every unit on its line twice, as 5.0.14 does. Its package gate is red on one test only,
+  `horizon_guard_tests::battle_26_zerglings_engage_at_least_as_solver_does` (guard 1 of §11.13, `WP18`), which asks
+  `Horizon`'s mean zergling engaged share and strikes per 1,000 live unit-ticks over the 24 development seeds to
+  reach `Solver`'s per-seed mean less its 95 % bootstrap half-width. Figures (evidence of the sc2-deviation-fixes plan,
+  §21.5; logs `~/scratch/b18-build/guard-branch.log`, `guard-main.log`):
+
+  | Tree | `Horizon` engaged share | `Solver` mean (lower bound) | `Horizon` strikes / 1,000 | `Solver` mean (lower bound) |
+  |---|---:|---:|---:|---:|
+  | `main` `5acd3df4` | 0.3272 | 0.3147 (0.3078) | 27.74 | 26.69 (26.10) |
+  | `b18-build` `12f8408e` | 0.33723 | 0.35400 (0.34576) | 28.7006 | 30.2086 (29.5942) |
+
+  Both pipelines' zerglings engage and strike more than on `main` (the colossi kill faster, so fewer zerglings stand
+  blocked in the rear); `Solver`'s rise more. No `Horizon` run times out and no seed shows a stall (the B-18 traces,
+  §21.4 there), so this is not the behaviour the guard was written to catch, but `Horizon` now engages less than
+  `Solver` on this battle, which the guard's intent forbids.
+
+- **Decision.** The B-18 fix is a genuine 5.0.14 fix and is not held (Q0190 (a)). The guard keeps its intent and is
+  not loosened to a margin: its battle-26 bar becomes a **fixed no-regression floor at the fixed tree's `Horizon`
+  figures**, as battle 27's already is (§11.13 (1), `BATTLE_27_*_FLOOR`), and the shortfall against `Solver` is filed
+  as **B-313** (`DESIGN.md` §4). When B-313 is fixed, the relative bar returns.
+  1. `battle_26_zerglings_engage_at_least_as_solver_does` is renamed
+     `battle_26_zerglings_keep_the_restated_floor` and asserts, over the 24 development seeds, mean engaged share
+     ≥ `BATTLE_26_ENGAGED_FLOOR = 0.3372` and mean strikes per 1,000 live unit-ticks ≥
+     `BATTLE_26_STRIKES_FLOOR = 28.70` (the `b18-build` figures truncated to four and two places), plus the existing
+     no-time-out assertion. Each constant's rustdoc cites this section, B-18 and B-313.
+  2. The test still plays `Solver` on the same seeds and prints both pipelines' means and `Solver`'s bootstrap lower
+     bound (one `eprintln!` line), so the gap B-313 names stays visible on every package and full gate.
+  3. The module's `//!` paragraph on guard 1 is reworded to match (battle 26: restated floor pending B-313; battle 27
+     unchanged). No other guard changes.
+  4. If a later `Horizon` trial (K′ `WP80`, N `WP82`) moves battle 26, its bars already include this guard; a trial
+     that lowers either figure below the floor fails it, and one that closes the gap to `Solver` reports it so the
+     relative bar can be restored with B-313 fixed.
+- **Who builds it.** The B-18 branch (`b18-build`), in the same package as Amendment 30 of the sc2-deviation-fixes
+  plan: the test change, `cargo gate package` after merging `main`, and B-18's merge.
+- **Out of scope.** Tracing B-313's mechanism (a planning item: which `Horizon` stage leaves battle 26's zerglings
+  less engaged than `Solver`'s once the colossi strike twice; the per-seed figures single out development seeds whose
+  `Horizon` share is lowest, 0.285 to 0.302, against `Solver`'s 0.306 to 0.386).
+
+New bugs take numbers from **B-314**; the next `Horizon` amendment is **Amendment 31** (§35).

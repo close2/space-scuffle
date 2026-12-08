@@ -835,18 +835,18 @@ fn stage_mixed_group(
             a.mover_type == sim_types::MoverType::Ground
                 && a.capabilities.harvester.is_none()
                 && !a.capabilities.can_construct
-                && a.capabilities.transport_capacity == 0
+                && a.capabilities.transport.is_none()
         },
         "a presentable ground soldier",
     )?;
     let carrier = find(
-        &|a| a.capabilities.transport_capacity > 0,
+        &|a| a.capabilities.transport.is_some(),
         "a presentable transport",
     )?;
     let flyer = find(
         &|a| {
             a.mover_type == sim_types::MoverType::Air
-                && a.capabilities.transport_capacity == 0
+                && a.capabilities.transport.is_none()
                 && client::battle_pipeline::commands::is_armed(a)
         },
         "a presentable armed air unit",

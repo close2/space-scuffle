@@ -261,6 +261,7 @@ impl SimWorld {
                 | UnitOrder::CancelProduction { .. }
                 | UnitOrder::Load { .. }
                 | UnitOrder::UnloadAll
+                | UnitOrder::UnloadAt { .. }
                 | UnitOrder::LoadUnit { .. }
                 | UnitOrder::SetRally { .. }
                 | UnitOrder::HangarBuild

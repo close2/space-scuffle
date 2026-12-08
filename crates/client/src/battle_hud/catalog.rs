@@ -324,7 +324,7 @@ fn commands_of(
         overclock_unlock: unlock_of(archetype, OVERCLOCK_ABILITY_SLUG, upgrades),
         modes: Vec::new(),
         casts: Vec::new(),
-        carrier: archetype.capabilities.transport_capacity > 0,
+        carrier: archetype.capabilities.transport.is_some(),
         structure: is_structure(archetype),
         shielded: archetype.max_shields > SimScalar::ZERO,
         // Structures in a production list are raised by builders, not trained.

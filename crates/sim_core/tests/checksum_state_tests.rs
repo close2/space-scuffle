@@ -296,6 +296,10 @@ fn every_public_entity_field_changes_the_world_checksum() {
             },
             // Plan `2026-11-24-weapon-validation` D-7: the teleport count.
             teleport_count => 1,
+            // Plan `2026-12-07-transport-unload-cadence` D-3, P-16: the carrier's unload period.
+            unload_cooldown => 18,
+            // Plan `2026-12-07-transport-unload-cadence` P-16: the Unload All At point.
+            order_queue => [UnitOrder::UnloadAt { target: point(6, 2) }].into(),
         },
         |entity| {
             world.entities.insert(EntityId(1), entity.clone());

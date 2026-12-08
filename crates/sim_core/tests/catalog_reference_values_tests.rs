@@ -6730,3 +6730,90 @@ fn autocasts_follow_starcraft() {
     expected.sort();
     assert_eq!(seen, expected, "every row's analogue declares its autocast");
 }
+
+/// A `StarCraft` II 5.0.14 transport that has a modelled analogue (plan
+/// `2026-12-07-transport-unload-cadence` §2.1, §2.3).
+struct Sc2Transport {
+    /// The analogue's name.
+    analogue: &'static str,
+    /// `TotalCargoSpace`, `MaxCargoCount`, `MaxCargoSize`.
+    counts: (u32, u32, u32),
+    /// Load `Range` and `MaxUnloadRange`, world units.
+    ranges: (f64, f64),
+    /// `UnloadPeriod` in ticks (1 Normal s × 25 / 1.4 = 17.857, rounded half up).
+    period: u16,
+    /// Where the values are.
+    source: &'static str,
+}
+
+/// The shipped transports' 5.0.14 values.
+const SC2_TRANSPORTS: [Sc2Transport; 2] = [
+    Sc2Transport {
+        analogue: "Medivac",
+        counts: (8, 8, 8),
+        ranges: (1.0, 3.0),
+        period: 18,
+        source: "MedivacTransport: liberty AbilData:1361-1364; Range core :1200; \
+                 MaxUnloadRange core :1201",
+    },
+    Sc2Transport {
+        analogue: "Warp Prism",
+        counts: (8, 8, 8),
+        ranges: (5.0, 3.0),
+        period: 18,
+        source: "WarpPrismTransport: liberty AbilData:1972-1975; Range voidmulti :1166 (B-308); \
+                 MaxUnloadRange core :1201",
+    },
+];
+
+/// P-14 (plan `2026-12-07-transport-unload-cadence` §7): the Medivac and Warp Prism analogues'
+/// transport specs equal 5.0.14's, and no other row has one.
+#[test]
+fn transports_follow_starcraft() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let mut seen = Vec::new();
+    for archetype in catalogs.units.archetypes() {
+        let Some(spec) = archetype.capabilities.transport else {
+            continue;
+        };
+        let name = analogue(archetype);
+        let row = SC2_TRANSPORTS.iter().find(|row| row.analogue == name);
+        assert!(
+            row.is_some(),
+            "{}: no StarCraft II transport row",
+            archetype.slug
+        );
+        let Some(row) = row else {
+            continue;
+        };
+        assert_eq!(
+            (
+                (spec.cargo_space, spec.max_cargo_count, spec.max_cargo_size),
+                spec.unload_period_ticks
+            ),
+            (row.counts, row.period),
+            "{}: as {}",
+            archetype.slug,
+            row.source
+        );
+        for (value, expected, field) in [
+            (spec.load_range, row.ranges.0, "load_range"),
+            (spec.max_unload_range, row.ranges.1, "max_unload_range"),
+        ] {
+            assert!(
+                (f64::from(f(value)) - expected).abs() < 0.001,
+                "{} {field}: {value} vs {expected} ({})",
+                archetype.slug,
+                row.source
+            );
+        }
+        seen.push(name.to_owned());
+    }
+    seen.sort();
+    let mut expected: Vec<String> = SC2_TRANSPORTS
+        .iter()
+        .map(|row| row.analogue.to_owned())
+        .collect();
+    expected.sort();
+    assert_eq!(seen, expected, "every row's analogue carries its transport");
+}

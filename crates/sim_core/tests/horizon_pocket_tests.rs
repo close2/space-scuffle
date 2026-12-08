@@ -65,7 +65,10 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// (`nudge_radial`) acts on the engaged attackers. Traced: the same tree with `nudge_radial`
 /// turned off reproduces the previous value `1_172_208_847_974_885_067` (evidence §10.44); the
 /// pocket rule is still not read under `Solver`.
-const SOLVER_CHECKSUM: u64 = 3_084_593_411_771_897_210;
+/// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
+/// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
+/// trace-identity probe at schema 79 reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 8_711_203_268_880_673_167;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

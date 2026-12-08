@@ -179,7 +179,7 @@ fn armed_ground(world: &SimWorld, not: UnitTypeId) -> Result<UnitTypeId, Box<dyn
                 && a.max_speed > SimScalar::ZERO
                 && a.weapon.is_some()
                 && a.capabilities.hangar.is_none()
-                && a.capabilities.transport_capacity == 0
+                && a.capabilities.transport.is_none()
                 && a.harvester.is_none()
         })
         .map(|a| a.unit_type_id)

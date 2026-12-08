@@ -336,6 +336,15 @@ pub enum CatalogError {
         /// The rule it breaks.
         refusal: super::autocasts::AutocastRefusal,
     },
+    /// An archetype's transport spec breaks a rule (plan `2026-12-07-transport-unload-cadence`
+    /// D-1).
+    #[error("'{definition}' transport: {refusal}")]
+    InvalidTransport {
+        /// The archetype's slug.
+        definition: String,
+        /// The rule it breaks.
+        refusal: super::transport_validation::TransportRefusal,
+    },
 }
 
 /// A [`sim_types::TargetFilter`] with its status key resolved and its planes as flags.
