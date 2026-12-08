@@ -46,8 +46,21 @@ fn is_plain_unit(arch: &UnitArchetype) -> bool {
         && arch.max_speed > SimScalar::ZERO
         && arch.capabilities.transport.is_none()
         && arch.harvester.is_none()
-        && arch.capabilities.modes.is_empty()
-        && arch.modes.is_empty()
+        && arch
+            .modes
+            .iter()
+            .chain(&arch.capabilities.modes)
+            .all(|mode| transient_mode(arch, &mode.mode_name))
+}
+
+/// Whether `arch`'s mode `mode` is switched by a transient ability (a cloak, which keeps the
+/// default stance; plan `2026-11-05-sc2-deviation-fixes` Amendment 31), so the unit stays plain.
+fn transient_mode(arch: &UnitArchetype, mode: &str) -> bool {
+    arch.abilities.iter().any(|ability| {
+        ability.transient
+            && matches!(&ability.effect,
+                sim_types::AbilityEffectSpec::SwitchMode { mode_name } if mode_name == mode)
+    })
 }
 
 /// The first two plain armed air units and the first two plain ground units, by id.

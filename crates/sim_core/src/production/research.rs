@@ -37,7 +37,8 @@ fn tier_locked(def: &UpgradeDef, state: &PlayerUpgradeState) -> bool {
             UpgradeEffect::ModifyUnitStat { .. }
             | UpgradeEffect::UnlockAbility { .. }
             | UpgradeEffect::WeaponHitEffect { .. }
-            | UpgradeEffect::ModifyTransport { .. } => return false,
+            | UpgradeEffect::ModifyTransport { .. }
+            | UpgradeEffect::ModifyModeTiming { .. } => return false,
         };
         held.unwrap_or(0).saturating_add(1) < level
     })

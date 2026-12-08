@@ -2952,7 +2952,7 @@
             // morph of the larva analogue that requires this row, as 5.0.14's LarvaTrain button does. Training
             // nothing, it has no rally, as in 5.0.14.
             trains_units: [],
-            researches_upgrades: ["microbial_shroud", "neural_parasite"],
+            researches_upgrades: ["neural_parasite"],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],

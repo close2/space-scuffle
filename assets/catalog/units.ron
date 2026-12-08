@@ -1021,6 +1021,36 @@
                 is_resource_dropoff: false,
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
+            // A transient cloak (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R2, D-31-2):
+            // the toggle GhostCloak (liberty AbilData:1241-1256) costs 25 energy on, nothing off, and its behaviour
+            // GhostCloak (liberty BehaviorData:687-697) cloaks the unit and lowers its energy regeneration by 1.4765 per
+            // Normal s (0.082684 per tick, 2.0671 per 25 ticks) until it is turned off or the energy
+            // runs out. The mode keeps the default stance. Locked until researched.
+            modes: [
+                (
+                    mode_name: "cloaked",
+                    // Transient: no channel either way (CAbilBehavior, no morph).
+                    cast_ticks: 0,
+                    leave_cast_ticks: 0,
+                    cast_random_delay_max_ticks: 0.0,
+                    leave_random_delay_max_ticks: 0.0,
+                    is_cloaked: true,
+                    energy_cost_per_second: 2.0671,
+                    orders: (stop: true, hold_position: true, attack: Attack),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Cloak",
+                    target_kind: ToggleMode,
+                    energy_cost: 25.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(mode_name: "cloaked"),
+                    leave_name: Some("Decloak"),
+                    transient: true,
+                ),
+            ],
             effects: (
                 weapons: [(weapon: Primary, travel: Some("sniper_tracer"), impact: Some("bullet_hit"))],
             ),
@@ -1675,6 +1705,36 @@
                 is_resource_dropoff: false,
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
+            // A transient cloak (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R3, D-31-2):
+            // the toggle BansheeCloak (liberty AbilData:1343-1358) costs 25 energy on, nothing off, and its behaviour
+            // BansheeCloak (liberty BehaviorData:698-708) cloaks the unit and lowers its energy regeneration by 1.4765 per
+            // Normal s (0.082684 per tick, 2.0671 per 25 ticks) until it is turned off or the energy
+            // runs out. The mode keeps the default stance. Locked until researched.
+            modes: [
+                (
+                    mode_name: "cloaked",
+                    // Transient: no channel either way (CAbilBehavior, no morph).
+                    cast_ticks: 0,
+                    leave_cast_ticks: 0,
+                    cast_random_delay_max_ticks: 0.0,
+                    leave_random_delay_max_ticks: 0.0,
+                    is_cloaked: true,
+                    energy_cost_per_second: 2.0671,
+                    orders: (stop: true, hold_position: true, attack: Attack),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Cloak",
+                    target_kind: ToggleMode,
+                    energy_cost: 25.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(mode_name: "cloaked"),
+                    leave_name: Some("Decloak"),
+                    transient: true,
+                ),
+            ],
             effects: (
                 weapons: [(weapon: Primary, travel: Some("rocket_trail"), impact: Some("rocket_hit"))],
             ),
@@ -1940,6 +2000,22 @@
                 harvester: None,
                 is_resource_dropoff: false,
             ),
+            abilities: [
+                (
+                    // Blink (liberty AbilData:3050-3063): order range 500, so any point (cast range 0
+                    // asks none), cooldown 10 Normal s = 178.57, 179 ticks; its CEffectTeleport
+                    // (liberty EffectData:2347-2356) lands within Range 8 or, placed around the
+                    // caster, within PlacementRange 8; Fungal Growth refuses it (suppress_blink).
+                    // Unlocked by Phase Blink (BlinkTech; plan 2026-11-05-sc2-deviation-fixes
+                    // Amendment 31, R4, D-31-3). TestCliff is not modelled (B-315).
+                    name: "Blink",
+                    target_kind: TargetPosition,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 179,
+                    cast_range: 0.0,
+                    effect: BlinkTeleport(max_range: 8.0, cooldown_ticks: 179, placement_range: 8.0),
+                ),
+            ],
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [
@@ -2311,6 +2387,27 @@
                 harvester: None,
                 is_resource_dropoff: false,
             ),
+            abilities: [
+                (
+                    // Shadow Stride: DarkTemplarBlink (voidmulti AbilData:1301-1315): order range 500,
+                    // cooldown 20 Normal s = 357.14, 357 ticks; its teleport (voidmulti
+                    // EffectData:1474-1485) has Blink's range and placement 8 and then runs
+                    // DarkTemplarBlinkAB (:231-235), the attack delay. Unlocked by Shadow Stride
+                    // (DarkTemplarBlinkUpgrade; plan 2026-11-05-sc2-deviation-fixes Amendment 31, R5,
+                    // D-31-3). TestCliff is not modelled (B-315).
+                    name: "Shadow Stride",
+                    target_kind: TargetPosition,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 357,
+                    cast_range: 0.0,
+                    effect: BlinkTeleport(
+                        max_range: 8.0,
+                        cooldown_ticks: 357,
+                        placement_range: 8.0,
+                        after_effect: Some("shadow_stride_attack_delay"),
+                    ),
+                ),
+            ],
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [(weapon: Primary, impact: Some("psi_slash"))],
@@ -3642,6 +3739,21 @@
                     heal_on_finish: true,
                 )],
             ),
+            abilities: [
+                (
+                    // Lunge: HydraliskFrenzy, a Transient CAbilEffectInstant without cost but its
+                    // cooldown, 14 Normal s = 250 ticks (voidmulti AbilData:560-568), unlocked by
+                    // Nanomuscular Swell (UseFrenzy). Its effect applies the lunge status to the
+                    // caster (HydraliskFrenzyApplyBehavior, voidmulti EffectData:2484-2488; plan
+                    // 2026-11-05-sc2-deviation-fixes Amendment 31, R6).
+                    name: "Lunge",
+                    target_kind: InstantSelf,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 250,
+                    cast_range: 0.0,
+                    effect: Effect("lunge"),
+                ),
+            ],
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [
