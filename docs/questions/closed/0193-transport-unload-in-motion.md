@@ -36,3 +36,10 @@ Options:
 **Verified SC2 5.0.14 notes (for completeness):**
 - **U-1 / U-2:** Ground-targeted `Unload All At` flies to the point, stops, and unloads, and a later `Move` cancels it (matching the built default). Self-targeted `Unload All` (clicking the transport itself) drops continuously while flying and is not cancelled by a later `Move`.
 - **U-3:** Unloads sequentially by cargo slot/load order; the 50-tick give-up guard over unpathable terrain is fine.
+
+## Resolution (orchestrator, 2026-12-08)
+
+Acted on: the built defaults stay for U-1 to U-3 (ground-targeted `UnloadAt` flies to the point, a later `Move` ends it, and there is a 50-tick give-up). The owner's 5.0.14 notes name two behaviours the build does not have. Both are filed together as **B-314** in `DESIGN.md` §4 for a follow-up note:
+
+- Self-targeted Unload All drops continuously while the transport flies and is not cancelled by a later `Move`. The build unloads in place, and `Move` replaces it.
+- Passengers leave in load order (cargo slot). The build uses ascending `EntityId`.

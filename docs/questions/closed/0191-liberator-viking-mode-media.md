@@ -28,3 +28,7 @@ and the media pipeline for modes already exists.
 ## Answer
 
 (b) Generate all 9 clips now — agreed, with relaxed review: the owner will likely regenerate them later, so do not spend excessive retries/budget trying to perfect them and accept imperfect/mediocre clips as long as they pass basic pipeline/keying.
+
+## Resolution (orchestrator, 2026-12-08)
+
+Acted on: a media agent (branch `liberator-media`) generates the 9 clips with relaxed review. It accepts a clip that passes the pipeline's basic checks and makes few retries. The task's budget is at most $8. The clips, atlases and media entries are prepared under the mode names of plan `2026-12-08-liberator-defender-viking-landing`, and are wired in when that plan's build lands. The stances' interim fallback presentation is replaced at that point.
