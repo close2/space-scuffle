@@ -667,7 +667,11 @@ fn local_foundation_failure_keeps_live_cargo_and_allows_unrelated_group_reap() -
         .world
         .catalog
         .archetypes()
-        .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }))
+        // A foundation whose death takes its cargo (no transport of its own, so no release by
+        // plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A10).
+        .find(|a| {
+            matches!(a.shape, ShapeKind::BuildingDome { .. }) && a.capabilities.transport.is_none()
+        })
         .ok_or("foundation catalog fixture missing")?
         .unit_type_id;
     let carrier = f.world.spawn_structure(dome_kind, PlayerId(0), 20, 20)?;
@@ -895,6 +899,11 @@ fn carrier_death_mid_unload_kills_only_those_aboard() -> TestResult {
         load_range: SimScalar::ONE,
         max_unload_range: SimScalar::from_num(3),
         unload_period_ticks: period,
+        cargo_death: true,
+        smart_load: true,
+        load_all_radius: None,
+        passenger_types: std::sync::Arc::from([]),
+        targeted_unload: true,
     });
     let carrier = f.spawn(0, 20, 20)?;
     let mut passengers = Vec::new();

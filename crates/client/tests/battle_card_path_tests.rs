@@ -466,6 +466,7 @@ fn load_and_unload_through_right_click_and_the_card() {
         .expect("the carrier's archetype")
         .capabilities
         .transport
+        .as_ref()
         .expect("a carrier")
         .unload_period_ticks;
     click_label(&mut harness, CardLabel::Unload);

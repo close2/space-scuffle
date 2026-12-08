@@ -478,6 +478,11 @@ mod tests {
                     load_range: sim_types::SimScalar::ONE,
                     max_unload_range: sim_types::SimScalar::from_num(3),
                     unload_period_ticks: 18,
+                    cargo_death: true,
+                    smart_load: true,
+                    load_all_radius: None,
+                    passenger_types: std::sync::Arc::from([]),
+                    targeted_unload: true,
                 });
             },
             |a| {

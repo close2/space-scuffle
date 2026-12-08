@@ -1303,6 +1303,37 @@ impl UnitCatalog {
                     ))
                 }
             }
+            UpgradeEffect::ModifyTransport {
+                target_slug,
+                cargo_space_delta,
+                max_cargo_count_delta,
+            } => {
+                let target = self.get_by_slug(target_slug).ok_or_else(|| {
+                    unresolved(
+                        "ModifyTransport.target_slug",
+                        "must reference an archetype in the unit catalog",
+                    )
+                })?;
+                let spec = target.capabilities.transport.as_ref().ok_or_else(|| {
+                    unresolved(
+                        "ModifyTransport.target_slug",
+                        "must reference an archetype with a transport",
+                    )
+                })?;
+                let fits = spec.cargo_space.checked_add(*cargo_space_delta).is_some()
+                    && spec
+                        .max_cargo_count
+                        .checked_add(*max_cargo_count_delta)
+                        .is_some();
+                if fits {
+                    Ok(())
+                } else {
+                    Err(unresolved(
+                        "ModifyTransport",
+                        "the deltas must keep the carrier's counts within u32",
+                    ))
+                }
+            }
             UpgradeEffect::WeaponHitEffect { target_slug, .. } => {
                 let target = self.get_by_slug(target_slug).ok_or_else(|| {
                     unresolved(
@@ -1566,9 +1597,9 @@ struct AttackDashSpecDef {
 
 /// An authored transport ability (`StarCraft` II 5.0.14 `CAbilTransport`; plan
 /// `2026-12-07-transport-unload-cadence` D-1); see [`TransportSpec`]. Distances in world units.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TransportSpecDef {
+pub(crate) struct TransportSpecDef {
     /// Slots for passengers (`TotalCargoSpace`).
     cargo_space: u32,
     /// Most passengers aboard at once (`MaxCargoCount`).
@@ -1579,22 +1610,58 @@ struct TransportSpecDef {
     load_range: f32,
     /// Reach of an unload (`MaxUnloadRange`), world units.
     max_unload_range: f32,
-    /// Ticks between two passengers set down (`UnloadPeriod`).
+    /// Ticks between two passengers set down (`UnloadPeriod`); 0 sets all down at once.
     unload_period_ticks: u16,
+    /// Whether passengers die with the carrier (`CargoDeath`).
+    cargo_death: bool,
+    /// Whether a right click boards (`AllowSmartCmd`, `AllowPassengerSmartCmd`).
+    smart_load: bool,
+    /// Load All's search radius (`SearchRadius`), world units; `None` without Load All.
+    load_all_radius: Option<f32>,
+    /// Slugs of the only archetypes that may board; empty means any.
+    passenger_types: Vec<String>,
+    /// Whether the card's unload is the targeted Unload All At.
+    targeted_unload: bool,
 }
 
 impl TransportSpecDef {
     /// The spec with its distances converted to fixed point, as the loader converts other
-    /// authored distances.
-    fn into_spec(self) -> TransportSpec {
-        TransportSpec {
+    /// authored distances, and its passenger slugs resolved against `unit_ids` (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A4).
+    ///
+    /// # Errors
+    /// [`CatalogError::InvalidTransport`] with [`TransportRefusal::UnknownPassengerType`] when a
+    /// passenger slug names no archetype of `unit_ids`.
+    fn into_spec(
+        self,
+        definition: &str,
+        unit_ids: &BTreeMap<String, UnitTypeId>,
+    ) -> SimResult<TransportSpec> {
+        let passenger_types = self
+            .passenger_types
+            .iter()
+            .map(|slug| {
+                unit_ids.get(slug).copied().ok_or_else(|| {
+                    SimCoreError::from(CatalogError::InvalidTransport {
+                        definition: definition.to_owned(),
+                        refusal: TransportRefusal::UnknownPassengerType,
+                    })
+                })
+            })
+            .collect::<SimResult<Arc<[_]>>>()?;
+        Ok(TransportSpec {
             cargo_space: self.cargo_space,
             max_cargo_count: self.max_cargo_count,
             max_cargo_size: self.max_cargo_size,
             load_range: SimScalar::from_f32_lossy(self.load_range),
             max_unload_range: SimScalar::from_f32_lossy(self.max_unload_range),
             unload_period_ticks: self.unload_period_ticks,
-        }
+            cargo_death: self.cargo_death,
+            smart_load: self.smart_load,
+            load_all_radius: self.load_all_radius.map(SimScalar::from_f32_lossy),
+            passenger_types,
+            targeted_unload: self.targeted_unload,
+        })
     }
 }
 
@@ -2769,7 +2836,10 @@ impl UnitArchetypeDef {
             is_gas_extractor: false,
             hides_harvesters: false,
             can_construct: authored.can_construct,
-            transport: authored.transport.map(TransportSpecDef::into_spec),
+            transport: authored
+                .transport
+                .map(|spec| spec.into_spec(&self.slug, unit_ids))
+                .transpose()?,
             abilities: abilities.clone(),
             modes: modes.clone(),
             hangar,
@@ -3164,6 +3234,11 @@ struct StructureArchetypeDef {
     /// omitted, it spawns no larva.
     #[serde(default)]
     pub(crate) larva: Option<larva::LarvaSpecDef>,
+    /// The structure's transport ability (plan `2026-12-07-transport-unload-cadence`
+    /// Amendment 1, D-A4: the Command Center's `CommandCenterTransport`); omitted, it carries
+    /// nobody.
+    #[serde(default)]
+    pub(crate) transport: Option<TransportSpecDef>,
     /// Whether this structure is featured in the Visual Lab hero showcase.
     #[serde(default)]
     pub showcase_hero: bool,
@@ -3240,7 +3315,11 @@ impl StructureArchetypeDef {
             is_gas_extractor: self.is_gas_extractor,
             hides_harvesters: self.hides_harvesters,
             can_construct: false,
-            transport: None,
+            transport: self
+                .transport
+                .as_ref()
+                .map(|spec| spec.clone().into_spec(&self.slug, unit_ids))
+                .transpose()?,
             abilities: self.abilities.clone(),
             modes: modes.to_vec(),
             hangar: None,

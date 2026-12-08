@@ -128,7 +128,7 @@ impl Drop {
             .as_mut()
             .ok_or("a carrier")?;
         edit(spec);
-        Ok(*spec)
+        Ok(spec.clone())
     }
 
     fn spec(&mut self) -> Result<TransportSpec, Box<dyn Error>> {
