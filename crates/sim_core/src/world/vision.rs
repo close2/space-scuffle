@@ -32,7 +32,7 @@
 //! - The remembered structures are presentation: refreshed only from a player's own sight
 //!   ([`SimWorld::shown_to`]) and dropped only on it, written to the unhashed presentation
 //!   workspace and read by no tick decision.
-//! - Sight lists are sorted by ID, with watchtowers at the top of the ID range.
+//! - Sight lists are sorted by ID and slot (a zoned unit's reveal after its own sight), with watchtowers at the top of the ID range.
 
 use crate::world::presentation::RememberedStructureRecord;
 use crate::SimWorld;
@@ -43,6 +43,9 @@ use sim_types::{EntityId, PerPlayer, PlayerId, PlayerSlot, SimScalar, SimVec2, V
 #[derive(Clone, Copy)]
 struct AppliedSight {
     id: EntityId,
+    /// Which of the entity's sources: 0 its own sight, 1 its zone's reveal (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-3). Lists sort by `(id, slot)`.
+    slot: u8,
     owner: PlayerSlot,
     source: VisionSource,
 }
@@ -55,9 +58,9 @@ struct AppliedSight {
 pub(crate) struct VisionWorkspace {
     /// Ground units able to hold a watchtower this tick, as `(owner, position)`.
     watchtower_units: Vec<(PlayerId, SimVec2)>,
-    /// This tick's sight sources, sorted by ID; reused across ticks.
+    /// This tick's sight sources, sorted by (ID, slot); reused across ticks.
     sights: Vec<AppliedSight>,
-    /// Sources currently included in `vision_maps`, sorted by ID.
+    /// Sources currently included in `vision_maps`, sorted by (ID, slot).
     counted: Vec<AppliedSight>,
     /// Map cell revision `counted` was cast on; `None` until the first count.
     counted_cell_revision: Option<u64>,
@@ -126,6 +129,7 @@ impl SimWorld {
             if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
                 sights.push(AppliedSight {
                     id: entity.id,
+                    slot: 0,
                     owner,
                     source: VisionSource {
                         pos: entity.position,
@@ -157,6 +161,23 @@ impl SimWorld {
                             .unwrap_or(SimScalar::ZERO),
                     },
                 });
+                // A zoned mode reveals its point to the owner while the zone holds (plan
+                // `2026-12-08-liberator-defender-viking-landing` D-3, 5.0.14 `RevealRadius`
+                // with `Unfog`): a second source of the unit, seen as from the air, as a
+                // watchtower's is.
+                if let Some((pos, sight_radius)) = Self::zone_reveal(entity, arch) {
+                    sights.push(AppliedSight {
+                        id: entity.id,
+                        slot: 1,
+                        owner,
+                        source: VisionSource {
+                            pos,
+                            mover_type: sim_types::MoverType::Air,
+                            sight_radius,
+                            detection_radius: SimScalar::ZERO,
+                        },
+                    });
+                }
             }
         }
         // Towers take the top of the ID range, in ascending order to keep the list sorted.
@@ -169,6 +190,7 @@ impl SimWorld {
             };
             sights.push(AppliedSight {
                 id: EntityId(u32::MAX - offset),
+                slot: 0,
                 owner,
                 source: watchtower_source(tower),
             });
@@ -351,11 +373,15 @@ impl SimWorld {
         let (mut old, mut new) = (counted.iter().peekable(), sights.iter().peekable());
         loop {
             match (old.peek().copied(), new.peek().copied()) {
-                (Some(gone), next) if next.is_none_or(|n| gone.id < n.id) => {
+                (Some(gone), next)
+                    if next.is_none_or(|n| (gone.id, gone.slot) < (n.id, n.slot)) =>
+                {
                     self.vision_maps[gone.owner].remove_vision_source(&self.map, &gone.source);
                     old.next();
                 }
-                (Some(before), Some(after)) if before.id == after.id => {
+                (Some(before), Some(after))
+                    if (before.id, before.slot) == (after.id, after.slot) =>
+                {
                     if before.owner != after.owner
                         || !self.sees_the_same(&before.source, &after.source)
                     {

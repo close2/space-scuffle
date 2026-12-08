@@ -487,6 +487,7 @@ fn bubble_instance(
         barrier_ratio: presentation::barrier_ratio(entity, arch),
         speed_boosted,
         housed: entity.is_housed(),
+        mode_zone: entity.mode_zone.map(SimVec2::to_f32_array),
     }
 }
 
@@ -561,6 +562,7 @@ pub(crate) fn snapshot_bubble(
         barrier_ratio: 0.0,
         speed_boosted: false,
         housed: false,
+        mode_zone: None,
     }
 }
 

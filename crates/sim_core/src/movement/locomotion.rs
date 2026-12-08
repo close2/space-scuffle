@@ -1025,12 +1025,8 @@ impl SimWorld {
         let target = self.entities.get(&target_id)?;
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let target_arch = self.catalog.get(target.unit_type_id).ok()?;
-        let siege = actor
-            .is_sieged
-            .then_some(actor.siege_weapon.as_deref())
-            .flatten();
         let melee = arch
-            .weapon_against(target_arch.mover_type, siege)
+            .weapon_in_stance(target_arch.mover_type, actor.stance_weapons(arch))
             .is_some_and(|weapon| weapon.melee);
         if !melee {
             return None;
@@ -1457,35 +1453,8 @@ impl SimWorld {
             // (plan `2026-11-09-client-mode-commands` D-6b): a sieged tank told to focus and
             // then, with Shift, to unsiege, unsieges once the target is gone. A channelling unit
             // finishes its channel first, as the cast's own admission requires.
-            if actor.channeling_remaining_ticks == 0 {
-                if self.front_switch_refused(actor) {
-                    return Ok(ControlFlow::Break(MotionAction::DropSwitch));
-                }
-                match actor.order_queue.front() {
-                    Some(&UnitOrder::CastAbility {
-                        ability_index,
-                        target_pos,
-                        target_entity,
-                    }) => {
-                        return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
-                            request: (id, ability_index, target_pos, target_entity),
-                            switch: None,
-                            glide: None,
-                        })));
-                    }
-                    Some(&UnitOrder::SwitchMode {
-                        ability_index,
-                        direction,
-                        target,
-                    }) => {
-                        return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
-                            request: (id, ability_index, target, None),
-                            switch: Some(direction),
-                            glide: None,
-                        })));
-                    }
-                    _ => {}
-                }
+            if let Some(action) = self.anchored_front_cast(id, actor) {
+                return Ok(ControlFlow::Break(action));
             }
             proposal.clear_route = false;
             if actor.is_immobile || actor.channeling_remaining_ticks > 0 {
@@ -1558,22 +1527,12 @@ impl SimWorld {
                 direction,
                 target,
             }) => {
-                // A queued switch the settled stance refuses is dropped here (plan
-                // `2026-12-08-liberator-defender-viking-landing` D-1); any other waits for rest and
-                // casts where the unit stands, as a mode toggle always has.
-                if self.front_switch_refused(actor) {
-                    return Ok(ControlFlow::Break(MotionAction::DropSwitch));
-                }
-                let request = (id, ability_index, target, None);
-                let Some(ability) = self.cast_ability(actor, ability_index) else {
-                    return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
-                        request,
-                        switch: Some(direction),
-                        glide: None,
-                    })));
-                };
-                let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
-                return self.start_cast(entry, actor, (request, Some(direction)), start, proposal);
+                return self.switch_motion(
+                    entry,
+                    actor,
+                    (ability_index, direction, target),
+                    proposal,
+                )
             }
             _ => {
                 self.coast(entry, actor, &mut proposal)?;
@@ -1588,6 +1547,82 @@ impl SimWorld {
             WalkGoal {
                 point: target,
                 brake_short,
+            },
+        )))
+    }
+
+    /// The cast an anchored unit (holding, immobile or channelling) makes of its front order
+    /// (plan `2026-11-09-client-mode-commands` D-6b: a sieged tank told to focus and then, with
+    /// Shift, to unsiege, unsieges once the target is gone): a cast or a mode switch, once no
+    /// channel runs; a switch its settled stance refuses is dropped (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1). `None` for any other front order.
+    fn anchored_front_cast(&self, id: EntityId, actor: &Entity) -> Option<MotionAction> {
+        if actor.channeling_remaining_ticks > 0 {
+            return None;
+        }
+        if self.front_switch_refused(actor) {
+            return Some(MotionAction::DropSwitch);
+        }
+        let (request, switch) = match actor.order_queue.front() {
+            Some(&UnitOrder::CastAbility {
+                ability_index,
+                target_pos,
+                target_entity,
+            }) => ((id, ability_index, target_pos, target_entity), None),
+            Some(&UnitOrder::SwitchMode {
+                ability_index,
+                direction,
+                target,
+            }) => ((id, ability_index, target, None), Some(direction)),
+            _ => return None,
+        };
+        Some(MotionAction::Cast(PreparedCast {
+            request,
+            switch,
+            glide: None,
+        }))
+    }
+
+    /// The motion of a mobile unit whose front order is a mode switch (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1, D-3): dropped when its settled stance
+    /// refuses it; a switch into a zoned mode first walks until its point is in reach, as a
+    /// targeted cast does; any other waits for rest and is cast where the unit stands, as a mode
+    /// toggle always has.
+    fn switch_motion(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        (ability_index, direction, target): (u8, ModeDirection, Option<SimVec2>),
+        proposal: MotionProposal,
+    ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
+        let id = entry.id;
+        if self.front_switch_refused(actor) {
+            return Ok(ControlFlow::Break(MotionAction::DropSwitch));
+        }
+        let request = (id, ability_index, target, None);
+        let Some(ability) = self.cast_ability(actor, ability_index) else {
+            return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                request,
+                switch: Some(direction),
+                glide: None,
+            })));
+        };
+        let approach = target
+            .filter(|_| {
+                self.catalog.get(actor.unit_type_id).is_ok_and(|arch| {
+                    crate::world::mode_switch::approaches_point(arch, ability_index, direction)
+                })
+            })
+            .and_then(|point| self.switch_approach_goal(actor, ability, point));
+        let Some((goal, reach)) = approach else {
+            let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
+            return self.start_cast(entry, actor, (request, Some(direction)), start, proposal);
+        };
+        Ok(ControlFlow::Continue((
+            proposal,
+            WalkGoal {
+                point: clamp_into_domain(entry.policy, &self.map, goal),
+                brake_short: (!ability.stops_without_deceleration).then_some(reach),
             },
         )))
     }
@@ -1679,7 +1714,7 @@ impl SimWorld {
             .catalog
             .get(target.unit_type_id)
             .map_or(MoverType::Ground, |target| target.mover_type);
-        let Some(weapon) = arch.weapon_against(plane, actor.active_siege_weapon()) else {
+        let Some(weapon) = arch.weapon_in_stance(plane, actor.stance_weapons(arch)) else {
             return Ok(WindUp::Hold);
         };
         Ok(match weapon.allowed_movement {
@@ -2084,13 +2119,9 @@ impl SimWorld {
             .catalog
             .get(target.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(target_id))?;
-        let Some(weapon) = arch.weapon_against(
-            target_arch.mover_type,
-            actor
-                .is_sieged
-                .then_some(actor.siege_weapon.as_deref())
-                .flatten(),
-        ) else {
+        let Some(weapon) =
+            arch.weapon_in_stance(target_arch.mover_type, actor.stance_weapons(arch))
+        else {
             return Ok(None);
         };
         let delta = self

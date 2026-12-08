@@ -1241,6 +1241,7 @@ mod raised_pick_tests {
             construction_hp_ratio: None,
             barrier_ratio: 0.0,
             housed: false,
+            mode_zone: None,
         };
         let center = Vec3::new(x, altitude + radius, y);
         (center, instance)

@@ -1904,6 +1904,22 @@ impl Entity {
             .flatten()
     }
 
+    /// The weapons this unit's stance puts in place of its archetype's (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-2): its active replacement ground weapon
+    /// and its active mode's air override. `arch` must be this unit's. A unit in no mode reads
+    /// one `Option`.
+    #[must_use]
+    #[inline]
+    pub fn stance_weapons<'a>(
+        &'a self,
+        arch: &'a UnitArchetype,
+    ) -> crate::catalog::StanceWeapons<'a> {
+        crate::catalog::StanceWeapons {
+            ground: self.active_siege_weapon(),
+            air: arch.air_override(self.active_mode.as_deref()),
+        }
+    }
+
     /// Whether the front order keeps this unit anchored in place.
     #[must_use]
     #[inline]
@@ -2851,7 +2867,12 @@ mod can_attack_tests {
         assert!(burrower
             .stance_weapon_against(None, MoverType::Ground)
             .is_none());
-        assert!(world.switch_mode(unit, u8::try_from(switch)?, sim_types::ModeDirection::Enter, None));
+        assert!(world.switch_mode(
+            unit,
+            u8::try_from(switch)?,
+            sim_types::ModeDirection::Enter,
+            None
+        ));
         assert!(
             world.entities[&unit].channeling_remaining_ticks > 0,
             "switching"

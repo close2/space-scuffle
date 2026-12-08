@@ -943,7 +943,14 @@ impl UnitArchetypeDef {
                 mode_ability(&self.slug, &format!("{prefix}[{index}]"), ability, modes)?;
             }
         }
-        Ok(())
+        super::modes::validate_mode_zones(
+            &self.slug,
+            modes,
+            &[
+                ("abilities", &self.abilities),
+                ("capabilities.abilities", &self.capabilities.abilities),
+            ],
+        )
     }
 }
 
@@ -1697,15 +1704,15 @@ impl UnitModeSpecDef {
                 weapon.validate(definition, &format!("{prefix}.{name}"))?;
             }
         }
-        // The simulation applies a mode's stance flags and a replacement ground weapon. Data
-        // asking for anything else must fail here rather than silently do nothing in a match.
+        // The simulation applies a mode's stance flags, zone and replacement weapons (plan
+        // `2026-12-08-liberator-defender-viking-landing` D-2). Data asking for anything else must
+        // fail here rather than silently do nothing in a match.
         let unsupported = [
             ("mover_type_override", self.mover_type_override.is_some()),
             (
                 "sight_radius_override",
                 self.sight_radius_override.is_some(),
             ),
-            ("air_weapon_override", self.air_weapon_override.is_some()),
             (
                 "ground_weapon_override",
                 matches!(self.ground_weapon_override, Some(None)),
@@ -2011,11 +2018,13 @@ impl StructureArchetypeDef {
                 || mode.mover_type_override.is_some()
                 || mode.sight_radius_override.is_some()
                 || mode.collision_class.is_some()
+                || mode.zone.is_some()
             {
                 return Err(invalid(
                     &self.slug,
                     &format!("modes.{}", mode.mode_name),
-                    "a structure's mode overrides no weapon, mover, sight or collision class",
+                    "a structure's mode overrides no weapon, mover, sight or collision class and \
+                     has no zone",
                 ));
             }
         }

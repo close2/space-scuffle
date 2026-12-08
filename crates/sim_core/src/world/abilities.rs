@@ -103,6 +103,83 @@ fn mode_channel_ticks(spec: &UnitModeSpec, leaving: bool, rng: &mut impl Rng) ->
     u16::try_from(i64::from(base).saturating_add(whole)).unwrap_or(u16::MAX)
 }
 
+/// Commits an admitted switch of `entity` (of archetype `arch`) into `mode_name`, or out of it
+/// when `leaving`: a zoned mode's point is set when the entering channel starts and cleared when
+/// the leaving one starts (plan `2026-12-08-liberator-defender-viking-landing` D-3, 5.0.14 L3 and
+/// L13), then the channel starts ([`start_switch_channel`]). Admission passed only for a
+/// direction the stance does not satisfy, so the order's direction and the toggle at the
+/// channel's end agree (D-1).
+fn commit_switch(
+    entity: &mut Entity,
+    arch: &UnitArchetype,
+    mode_name: &str,
+    (ability_index, leaving): (u8, bool),
+    rng: &mut impl Rng,
+    targets: (Option<SimVec2>, Option<EntityId>),
+) {
+    let Some(spec) = arch.get_mode(mode_name) else {
+        return;
+    };
+    debug_assert_eq!(
+        leaving,
+        entity.active_mode.as_deref() == Some(mode_name),
+        "invariant: an admitted switch leaves exactly the active mode"
+    );
+    entity.mode_zone = if leaving {
+        None
+    } else {
+        spec.zone.as_ref().and(targets.0)
+    };
+    start_switch_channel(entity, arch, spec, (ability_index, leaving), rng, targets);
+}
+
+/// Starts `entity`'s channel of the switch at `ability_index` (of archetype `arch`) into mode
+/// `spec`, or out of it when `leaving`, drawing its random extra from `rng`, the world's seeded
+/// generator; a channel of 0 ticks changes the stance at once. The unit halts and forgets its
+/// route. `targets` ride in `pending_ability` as the switch's.
+fn start_switch_channel(
+    entity: &mut Entity,
+    arch: &UnitArchetype,
+    spec: &UnitModeSpec,
+    (ability_index, leaving): (u8, bool),
+    rng: &mut impl Rng,
+    (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
+) {
+    let channel_ticks = mode_channel_ticks(spec, leaving, rng);
+    if channel_ticks > 0 {
+        entity.begin_mode_channel(channel_ticks, ability_index, target_pos, target_entity);
+    } else if let Some(ability) = arch.abilities.get(usize::from(ability_index)) {
+        entity.apply_mode_transition(arch, &ability.effect);
+    }
+    entity.velocity = SimVec2::ZERO;
+    entity.current_funnel_waypoints.clear();
+}
+
+/// Whether a cast of the ability at `ability_index` of `arch` by `entity` with the mode switch
+/// direction `switch` passes the directional rule (plan
+/// `2026-12-08-liberator-defender-viking-landing` D-1): a `SwitchMode` effect is cast only with a
+/// direction, in one the unit's stance does not already satisfy and with the point its zone
+/// needs; any other ability only without one.
+fn switch_admitted(
+    entity: &Entity,
+    arch: &UnitArchetype,
+    ability_index: u8,
+    switch: Option<ModeDirection>,
+    target_pos: Option<SimVec2>,
+) -> bool {
+    let mode_switch = arch
+        .abilities
+        .get(usize::from(ability_index))
+        .is_some_and(|ability| matches!(ability.effect, AbilityEffectSpec::SwitchMode { .. }));
+    match switch {
+        None => !mode_switch,
+        Some(direction) => {
+            super::mode_switch::switch_rejection(entity, arch, ability_index, direction, target_pos)
+                .is_none()
+        }
+    }
+}
+
 /// Toggles `entity`'s cloak; a burrowing cloak also anchors it while hidden and stops it.
 fn toggle_cloak(entity: &mut Entity, is_burrow: bool) {
     entity.is_cloaked = !entity.is_cloaked;
@@ -347,25 +424,8 @@ impl SimWorld {
         {
             return Ok(None);
         }
-        // A mode toggle is cast only as a directional switch, in a direction the unit's stance
-        // does not already satisfy (plan `2026-12-08-liberator-defender-viking-landing` D-1).
-        let mode_switch = matches!(ability.effect, AbilityEffectSpec::SwitchMode { .. });
-        match switch {
-            None if mode_switch => return Ok(None),
-            None => {}
-            Some(direction) => {
-                if super::mode_switch::switch_rejection(
-                    entity,
-                    arch,
-                    ability_index,
-                    direction,
-                    target_pos,
-                )
-                .is_some()
-                {
-                    return Ok(None);
-                }
-            }
+        if !switch_admitted(entity, arch, ability_index, switch, target_pos) {
+            return Ok(None);
         }
 
         let admission = |source| MovementInvariant::Admission {
@@ -401,16 +461,8 @@ impl SimWorld {
                 Some(placed) => origin = placed,
                 None => return Ok(None),
             }
-        } else if ability.cast_range > SimScalar::ZERO {
-            if let Some(pos) = target_pos {
-                if !crate::movement::math::within_distance(
-                    entity.position,
-                    pos,
-                    i128::from(ability.cast_range.raw()),
-                ) {
-                    return Ok(None);
-                }
-            }
+        } else if !self.untargeted_in_range(entity, ability, target_pos, switch.is_some()) {
+            return Ok(None);
         }
 
         let prepared_energy = entity
@@ -435,6 +487,28 @@ impl SimWorld {
             site: prepared.site,
             switch,
         }))
+    }
+
+    /// Whether an ability outside the targeted cast pipeline reaches `target_pos` (world units)
+    /// from `entity`: always without a cast range or a point; a zoned mode's switch (`switch`)
+    /// from the unit's edge, as a targeted point cast does (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-3); any other from its centre.
+    fn untargeted_in_range(
+        &self,
+        entity: &Entity,
+        ability: &sim_types::AbilitySpec,
+        target_pos: Option<SimVec2>,
+        switch: bool,
+    ) -> bool {
+        let Some(pos) = target_pos.filter(|_| ability.cast_range > SimScalar::ZERO) else {
+            return true;
+        };
+        let reach = if switch {
+            self.cast_reach(entity, ability, SimScalar::ZERO)
+        } else {
+            ability.cast_range
+        };
+        crate::movement::math::within_distance(entity.position, pos, i128::from(reach.raw()))
     }
 
     /// Checks the effect-specific conditions of a cast without mutation.
@@ -603,30 +677,15 @@ impl SimWorld {
                 entity.current_funnel_waypoints.clear();
             }
             AbilityEffectSpec::SwitchMode { ref mode_name } => {
-                if let Some(spec) = arch.get_mode(mode_name) {
-                    // Admission passed only for a direction the stance does not satisfy, so the
-                    // order's direction and the toggle at the channel's end agree (plan
-                    // `2026-12-08-liberator-defender-viking-landing` D-1).
-                    let leaving = switch == Some(ModeDirection::Leave);
-                    debug_assert_eq!(
-                        leaving,
-                        entity.active_mode.as_deref() == Some(mode_name.as_str()),
-                        "invariant: an admitted switch leaves exactly the active mode"
-                    );
-                    let channel_ticks = mode_channel_ticks(spec, leaving, &mut self.rng);
-                    if channel_ticks > 0 {
-                        entity.begin_mode_channel(
-                            channel_ticks,
-                            ability_index,
-                            target_pos,
-                            target_entity,
-                        );
-                    } else {
-                        entity.apply_mode_transition(arch, &effect);
-                    }
-                    entity.velocity = SimVec2::ZERO;
-                    entity.current_funnel_waypoints.clear();
-                }
+                let leaving = switch == Some(ModeDirection::Leave);
+                commit_switch(
+                    entity,
+                    arch,
+                    mode_name,
+                    (ability_index, leaving),
+                    &mut self.rng,
+                    (target_pos, target_entity),
+                );
             }
             AbilityEffectSpec::BlinkTeleport { .. } => {
                 if let Some(dest) = target_pos {
@@ -663,6 +722,44 @@ impl SimWorld {
                 })?;
         }
         Ok(true)
+    }
+
+    /// Ends the zone of unit `id` (plan `2026-12-08-liberator-defender-viking-landing` D-3): its
+    /// point is cleared and, if it is in its zoned mode, it starts leaving it now, its orders
+    /// replaced as by a switch (5.0.14 orders the morph back, L6). Called by
+    /// `hold_mode_zones` for a zone that no longer holds.
+    pub(super) fn break_mode_zone(&mut self, id: EntityId) {
+        let Some(entity) = self.entities.get_mut(&id) else {
+            return;
+        };
+        entity.mode_zone = None;
+        let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
+            return;
+        };
+        if entity.channeling_remaining_ticks > 0 || !entity.is_alive() || entity.is_hidden() {
+            return;
+        }
+        let Some(mode_name) = entity.active_mode.as_deref() else {
+            return;
+        };
+        let switch = arch.abilities.iter().position(|ability| {
+            matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name: name } if name == mode_name)
+        });
+        let (Some(index), Some(spec)) = (
+            switch.and_then(|index| u8::try_from(index).ok()),
+            arch.get_mode(mode_name),
+        ) else {
+            return;
+        };
+        start_switch_channel(
+            entity,
+            arch,
+            spec,
+            (index, true),
+            &mut self.rng,
+            (None, None),
+        );
+        entity.replace_orders_after_mode_switch();
     }
 
     /// Starts the walk of an `Effect` ability's root for a committed cast: the target unit if

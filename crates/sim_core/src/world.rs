@@ -32,6 +32,7 @@ mod casts;
 mod commands;
 pub mod death_spawns;
 pub mod mode_switch;
+pub(crate) mod mode_zone;
 pub(crate) mod presentation;
 pub(crate) mod snapshot;
 pub(crate) mod spawns;

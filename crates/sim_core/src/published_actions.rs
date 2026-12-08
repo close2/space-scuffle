@@ -226,6 +226,7 @@ mod tests {
             sight_radius_override: None,
             ground_weapon_override: None,
             air_weapon_override: None,
+            zone: None,
             energy_cost_per_second: sim_types::SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
         });
