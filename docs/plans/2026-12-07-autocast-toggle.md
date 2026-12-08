@@ -810,3 +810,39 @@ acquired by itself, does it keep going?**
 - **(b)** It keeps the target it already has until that attack ends; only new choices exclude structures.
 - The 5.0.14 data swap the weapon (B4) but do not say what happens to an attack already acquired; (a) is what a player
   switching off expects and keeps one rule for every automatic target. Either is one arm in `decide_acquisition`.
+
+### Amendment 1 as built
+
+Built on branch `b306-build` from `main` `0b3b6c2c` (schema 80; no schema had landed since the amendment was written,
+so it takes **81**, the next free; no `UnitOrder` tag). [Evidence](../evidence/2026-12-07-autocast-toggle.md) §6.
+
+| WP | Commit | What |
+|---|---|---|
+| WP-A0 | (none) | B-306's row already pointed here; base records in `~/scratch/b306-build/` |
+| WP-A1 | `51b4396f` | D-A1 to D-A6, §A1.5: the weapon field, the source and key, the toggle captions, validation, the acquisition reader, schema 81; probe, goldens and pins; A-1 to A-13 |
+| WP-A2 | `c5139e85` | D-A7: the card's toggle entry; C-A1 to C-A4 |
+| WP-A3 | this commit | records |
+
+SA-1, SA-2, SA-3, SA-5 and SA-6 did not fire (evidence §6.2, §6.3; no production code names a unit: the reader
+reads `acquire_excludes` and `AutocastSource::AcquireExcluded`; no per-entity state was added). SA-4's callgrind rows
+are measured under the gate lock after hand-back and recorded in evidence §6.4. Decisions taken while building, each
+recorded under Q0002:
+
+- **D-A1, the authored form.** `WeaponSpecDef::acquire_excludes` is an `AttributeFlagsDef` defaulting to no bits
+  (the catalog's RON reads no implicit `Some`), written `acquire_excludes: (bits: 64)` as the amendment shows. The
+  subset check compares the authored bits, so an unknown bit is refused with it.
+- **D-A4, the fast path.** `SimWorld::acquire_lifted` answers "no exclusion is in force": true at once when none of
+  the unit's weapons (its own, or its active siege weapon) excludes anything, which is every unit but the Baneling
+  analogue; otherwise the switch bit (`UnitCatalog::autocast_index`, `Entity::autocast`). Each scan's `ScanScope`
+  carries it as `lifted`. The kept-target test sits beside `licensed` in `decide_acquisition` as
+  `current_excluded` (computed once and also handed to `without_candidate`, whose new arm drops the automatic
+  attack) rather than inside `licensed`, which keeps its one-engagement meaning.
+- **Test placement.** A-9 is `swarm_morph_tests::a_morphed_baneling_starts_off`, not in `autocast_tests`: it plays the
+  shipped morph and reuses that file's field (rows found by their analogue, the nest built). A-8's
+  `the_building_attack_switch_follows_starcraft` accepts the one authored weapon read twice (the loader copies
+  `weapon` into `ground_weapon`), and `autocasts_follow_starcraft` (P-12) gains the Baneling row. C-A4 asserts that
+  the entry has no secondary action, which is what the panel's right click asks (C-5).
+- **Scratch worlds.** The armed scratch structure of A-6 carries its weapon on a turret, since a structure does not
+  turn; the scratch excluder acquires offensively (the shipped row it is cloned from may be a worker's).
+- **Gate rule.** Unchanged: any path under `crates/sim_core/` already selects every `sim_core` target, so
+  `target_acquisition.rs` routes to `autocast_tests` (verified in `crates/gate/suites.ron`).

@@ -182,3 +182,65 @@ measured ticks less those at 0, over 300.
 No stop rule fired: S-1 (§3), S-2 and S-3 (§4), S-4 (no state beyond the mask; the 2 s window stays B-307), S-5
 (four builds and three rotations agree), S-6 (+0.084 %), S-7 (C-5), S-8 (no production code names a unit; the dash
 reads `AutocastSource::AttackDash`, the morph `AutocastSource::Morph`).
+
+## 6. Amendment 1: the Building Attack switch (B-306)
+
+Plan Amendment 1 (A1.x). Measured on branch `b306-build` from `main` `0b3b6c2c` (checksum schema 80 before, 81
+after), 2026-12-08, on the shared VM. Scratch material lives under `~/scratch/b306-build/` (`base-tree/` the exported
+base, `bin-base/` and `bin-probe/` tool binaries, `base-matrix/`, `probe-matrix/`, `base-harness/`,
+`probe-harness/`, `probe-tree/` the probe's tree, `probe.py` its edits, `schema81-*.log` and `golden81*.log` the
+re-recording, `cg/` the callgrind runs; never committed).
+
+### 6.1 WP-A0: base records
+
+On `main` `0b3b6c2c`, release tools built from that tree and run from its exported copy:
+
+- Matrix, seeds of record (`matchup_trace --all-battles`): 244 runs, 0 expectation failures; `base-matrix/matrix.csv`
+  (md5 `2402acbb0e50e16e727d5cac2e65228b`), the three battles with Baneling analogues (`11a`, `11b`, `32`) among them.
+- Harness, `movement_harness --from 1 --count 1000`, all 14 families: `base-harness/<family>.csv`.
+
+No held-out set is played: every bar is byte identity.
+
+### 6.2 WP-A1: the trace-identity probe (A1.5, SA-1)
+
+The probe is the WP-A1 tree with two scratch edits (`probe.py`, applied to a copy, never committed): the weapon's
+`acquire_excludes` is listed `unhashed` in `fields!(WeaponSpec …)` and the schema states 80. `AutocastKey` tag 2 is
+encoded only by a `SetAutocast` with the new key, which no recorded world carries.
+
+| Check (probe, schema 80) | Result |
+|---|---|
+| `golden_replay_tests` (both fixtures), native debug and release | green: every checkpoint reproduces |
+| `horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`, `checksum_state_tests`, `determinism_lockstep_tests`, release | green: every pinned checksum reproduces |
+| `sim_fixtures` (the sandbox constant and the harness pins), release | green |
+| Matrix, seeds of record, 244 runs | `probe-matrix/matrix.csv` and `matrix.md` byte-identical to the base (`cmp`) |
+| Harness, seeds 1 to 1,000, 14 families | all 14 CSVs byte-identical to the base (`cmp`) |
+
+**SA-1 does not fire** (A-13): no world moves, and the three Baneling battles keep their winner, survivors and end
+tick at every seed of record. Then, at schema 81, the goldens (`golden_replay.ron` 20 checkpoints,
+`golden_replay_orders.ron` 60) and the pinned checksums (`horizon_pocket_tests` 1, `horizon_wp21_tests` 8,
+`horizon_wp23_tests` 5, `fixture_tests::DEFAULT_SANDBOX_CHECKSUM`) were re-recorded for the schema only; the goldens
+are green on native debug and release and `wasm32-wasip1` (wasmtime) debug and release, and the simulation crates
+check for `wasm32-unknown-unknown`.
+
+### 6.3 Properties
+
+| Property | Test | Result |
+|---|---|---|
+| A-1, SA-2 | `autocast_tests::an_excluder_switched_off_ignores_structures` (idle and attack-moving, 500 ticks) | green |
+| A-2 | `…::an_excluder_takes_the_unit_over_the_structure` (the structure nearer and of priority 50 against 20) | green |
+| A-3, SA-2 | `…::an_explicit_attack_on_a_structure_detonates` (80, life armour 3 ignored; the order kept every tick) | green |
+| A-4 | `…::switched_on_it_acquires_structures` (and the same first choice as a weapon without the exclusion) | green |
+| A-5 | `…::switching_off_drops_an_automatic_structure_attack` (attack-move resumes in the switch's own tick; the best unit replaces it; an explicit attack goes on) | green |
+| A-6 | `…::help_is_answered_only_when_switched_on` | green |
+| A-7 | `catalog::validation::acquire_exclusion_tests::exclusions_must_be_a_subset_of_the_target_flags`; `catalog::autocasts::tests::the_acquisition_switch_and_the_toggle_are_validated` | green |
+| A-8 | `catalog_reference_values_tests::the_building_attack_switch_follows_starcraft`; `autocasts_follow_starcraft` gains the Baneling row | green |
+| A-9 | `swarm_morph_tests::a_morphed_baneling_starts_off` | green |
+| A-10 | `runtime_catalog_tests::an_edited_building_attack_default_acquires_structures` | green |
+| A-11 | `checksum::encoding` tests `the_acquisition_switch_encodes_its_key_tag`, `a_weapon_hashes_its_acquisition_exclusions`, `the_schema_is_81` | green |
+| A-12, SA-6 | A-1 to A-6 under movement order rotations 0, 1 and 7 | green: one checksum each |
+| A-13 | §6.2 | identical |
+| C-A1, C-A4 | `battle_hud::card::tests::ca1_a_toggle_names_its_action` | green |
+| C-A2 | `…::ca2_a_mixed_toggle_selection_enables_all` | green |
+| C-A3 | `…::ca3_a_warm_card_with_a_toggle_allocates_no_new_text` | green |
+
+A mutation check (not committed): with `SimWorld::acquire_lifted` forced to `true`, A-1, A-2, A-5 and A-6 fail.
