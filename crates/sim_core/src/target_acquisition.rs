@@ -30,6 +30,11 @@
 //!    priority) is in scan range; once the target is lost or out of reach, the unit takes the
 //!    best candidate by the whole key; among equals, the archetype's tie-break decides (closest,
 //!    least turning, or closest to the previous target).
+//!    Under `MovementPipeline::Horizon` an automatic chase that is not in reach, with a weapon
+//!    against its target that is not a melee weapon, keeps its target until a candidate enters
+//!    weapon reach, the target is lost, or the target leaves the reach it was in (rule `D-H11′`,
+//!    plan `2026-11-28-unified-crowd-horizon` Amendment 28; [`SimWorld::keeps_non_melee_chase`]):
+//!    `StarCraft` II 5.0.14's scan range bounds acquisition, not the chase.
 //! 4. Damage from a unit's own side never causes retaliation, flight or alerts.
 //! 5. Scan range, like weapon reach, is measured between the two units' edges: the centre
 //!    distance minus both collision radii (`StarCraft` II `MinScanRange`, Q0057). A weapon
@@ -982,6 +987,15 @@ impl SimWorld {
         let Some(best) = scan.best else {
             return self.without_candidate(engagement, entity, reachable_current.is_some());
         };
+        if self.keeps_non_melee_chase(
+            entity,
+            arch,
+            engagement,
+            reachable_current.is_some(),
+            best.entity_id,
+        ) {
+            return None;
+        }
         if current == Some(best.entity_id) {
             return None;
         }
@@ -1012,6 +1026,83 @@ impl SimWorld {
             return None;
         }
         Some(Acquisition::Engage(best.entity_id))
+    }
+
+    /// Whether `entity`'s automatic chase of its held target is kept against the scan's `best`
+    /// (rule `D-H11′`, plan `2026-11-28-unified-crowd-horizon` Amendment 28, §32.5: Amendment
+    /// 27's §31.7 scoped by the weapon's melee flag). It applies under
+    /// `MovementPipeline::Horizon` only, to an [`Engagement::Acquired`] chase whose target is not
+    /// in reach (`current_in_reach` is false: not reachable from where the unit stands) and whose
+    /// unit's weapon against that target is not a melee weapon (`WeaponSpec::melee` is false;
+    /// the weapon of the unit's stance against the target's present locomotion,
+    /// [`UnitArchetype::weapon_in_stance`]; a unit with no weapon against it is outside the
+    /// rule). Such a chase
+    /// keeps its target, whether or not the target is still a scan candidate and whatever
+    /// `best`'s rank, unless
+    /// 1. `best` is inside weapon reach from where the unit stands (a target enters the weapon
+    ///    range);
+    /// 2. the held target is lost: dead, gone, or failing the weapon's filters (not seen); the
+    ///    fog path ([`Self::without_candidate`]) and movement's leash (`abandon_pursuit`) are
+    ///    unchanged;
+    /// 3. the held target left reach: the pursuit stood in its weapon's band of it at the end of
+    ///    the previous tick (`MovementMemory::chase_in_reach`), so B-9's re-sort by the whole key
+    ///    applies, with `D-H7e`, as before the rule.
+    ///
+    /// Source, the keep (§31.5): in `StarCraft` II 5.0.14 no unit weapon the catalog models sets
+    /// `ContinuousScan` (only `PointDefenseLaser` and `BuildingShield` do), and without it a
+    /// weapon asks for a new target only when its target is dead or invalid, lost, out of the
+    /// range it was in, or when a candidate enters weapon range: scan range bounds acquisition,
+    /// not the chase. Source, the scope (§32.2): 5.0.14 marks every weapon that must touch its
+    /// target `Options Melee` (all of `Range` at most 1 that a playable unit uses, none longer),
+    /// which the catalog carries as `WeaponSpec::melee`; a melee chase keeps the re-pick and the
+    /// frontier's spill-over that wrap a full ring (§31.13 item 2). `Solver` and `Legacy`,
+    /// explicit attacks, holds and tracking are unchanged.
+    fn keeps_non_melee_chase(
+        &self,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        engagement: Engagement,
+        current_in_reach: bool,
+        best: EntityId,
+    ) -> bool {
+        let Engagement::Acquired(current) = engagement else {
+            return false;
+        };
+        if current_in_reach
+            || entity.movement.chase_in_reach
+            || !self
+                .catalog
+                .movement_rules()
+                .contact()
+                .pipeline
+                .runs_horizon()
+        {
+            return false;
+        }
+        let Some(target) = self.entities.get(&current) else {
+            return false;
+        };
+        if !target.is_alive()
+            || !Self::passes_weapon_filters(target, &self.map, &self.vision_maps, entity.owner)
+        {
+            return false;
+        }
+        let non_melee = self
+            .catalog
+            .get(target.unit_type_id)
+            .ok()
+            .and_then(|target_arch| {
+                arch.weapon_in_stance(
+                    target.locomotion(target_arch).mover_type,
+                    entity.stance_weapons(arch),
+                )
+            })
+            .is_some_and(|weapon| !weapon.melee);
+        non_melee
+            && self
+                .entities
+                .get(&best)
+                .is_none_or(|candidate| !self.reaches_from_here(entity, arch, candidate))
     }
 
     /// What changes for `entity` under `engagement` when its scan found no candidate, given
@@ -2074,6 +2165,203 @@ mod call_for_help_tests {
             "the harvester beside it does not answer"
         );
         assert_eq!(world.entities[&ally].current_target, None);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod melee_scope_tests {
+    //! Plan `2026-11-28-unified-crowd-horizon` Amendment 28, rule `D-H11′` (§32.7 tests 2 and 3):
+    //! the keep of a non-melee chase never reaches a chase whose weapon carries `StarCraft` II's
+    //! `Options Melee` flag (`WeaponSpec::melee`), whatever its reach. Scenes on a flat world with
+    //! the shipped catalog (`Horizon`), archetypes chosen by their properties (C5): the melee
+    //! weapon of reach above the frontier's melee cutoff is the Ultralisk analogue's class
+    //! (§32.2), the only catalog weapon on which the cutoff and the flag disagree.
+    use crate::movement::tuning::FRONTIER_MELEE_REACH_CUTOFF;
+    use crate::test_support::world;
+    use crate::world::SimWorld;
+    use sim_map::{CliffLevel, GameMap, MapCell};
+    use sim_types::{
+        AttackOrigin, EntityId, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick,
+        TickBundle, UnitOrder, UnitTypeId,
+    };
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The shipped mobile ground archetype of lowest type id whose ground weapon carries the
+    /// melee flag and whose reach satisfies `reach` (`max_range`, world units).
+    fn melee_kind(
+        world: &SimWorld,
+        reach: impl Fn(SimScalar) -> bool,
+    ) -> Result<UnitTypeId, String> {
+        world
+            .catalog
+            .archetypes()
+            .filter(|arch| {
+                arch.default_locomotion().mover_type == MoverType::Ground
+                    && arch.default_locomotion().max_speed > SimScalar::ZERO
+            })
+            .filter(|arch| arch.harvester.is_none())
+            .filter(|arch| {
+                arch.weapon_against(MoverType::Ground, None)
+                    .is_some_and(|w| w.melee && reach(w.max_range))
+            })
+            .map(|arch| arch.unit_type_id)
+            .min()
+            .ok_or_else(|| "a shipped melee ground archetype of that reach".to_owned())
+    }
+
+    /// A flat 64 × 64 world with the shipped catalog.
+    fn flat() -> Result<SimWorld, Box<dyn std::error::Error>> {
+        Ok(world(
+            GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?,
+            11,
+        ))
+    }
+
+    /// One whole tick with `commands`.
+    fn step(world: &mut SimWorld, commands: Vec<PlayerCommand>) {
+        world.step(&TickBundle {
+            tick: Tick(world.current_tick),
+            commands,
+            state_checksum: None,
+        });
+    }
+
+    /// The target of `unit`'s automatic attack, if its front order is one.
+    fn acquired(world: &SimWorld, unit: EntityId) -> Option<EntityId> {
+        match world.entities.get(&unit)?.order_queue.front()? {
+            UnitOrder::AttackTarget {
+                target,
+                origin: AttackOrigin::Acquired,
+            } => Some(*target),
+            _ => None,
+        }
+    }
+
+    /// Test 2 (green before and after `D-H11′`), in the scene of §32.7 test 1: a chooser whose
+    /// weapon is melee with a reach above the frontier's melee cutoff acquires an enemy of its
+    /// own kind, holding, between its reach and its scan; the enemy steps beyond the scan but
+    /// stays seen; a second enemy of that kind appears inside the scan, out of reach. The chooser
+    /// switches to it as before the rule: the held target is no longer a scan candidate, and the
+    /// keep does not reach a melee chase.
+    #[test]
+    fn a_melee_chooser_of_long_reach_switches_as_before() -> TestResult {
+        let mut world = flat()?;
+        let kind = melee_kind(&world, |r| r > FRONTIER_MELEE_REACH_CUTOFF)?;
+        let arch = world.catalog.get(kind)?;
+        let weapon = arch
+            .weapon_against(MoverType::Ground, None)
+            .ok_or("the chooser's weapon")?;
+        let reach = weapon.max_range + arch.collision_radius * 2;
+        let scan = arch.scan_range.max(weapon.max_range) + arch.collision_radius * 2;
+        let beyond = scan + SimScalar::ONE;
+        assert!(
+            scan > reach + SimScalar::ONE,
+            "premise: room between reach and scan"
+        );
+        assert!(arch.sight_radius > beyond, "premise: seen beyond the scan");
+        let far = (reach + scan) / 2;
+        let near = reach + (far - reach) / 2;
+        let origin = SimVec2::from_i32(16, 32);
+        let chooser = world.spawn_unit(kind, PlayerId(0), origin)?;
+        let first = world.spawn_unit(kind, PlayerId(1), SimVec2::new(origin.x + far, origin.y))?;
+        world.entities.get_mut(&first).ok_or("first")?.order_queue =
+            [UnitOrder::HoldPosition].into_iter().collect();
+        step(&mut world, Vec::new());
+        assert_eq!(acquired(&world, chooser), Some(first));
+        let at = world.entities.get(&chooser).ok_or("chooser")?.position;
+        let gone = world.entities.get_mut(&first).ok_or("first")?;
+        gone.position = SimVec2::new(at.x + beyond, at.y);
+        gone.pos_at_tick_start = gone.position;
+        let second = world.spawn_unit(kind, PlayerId(1), SimVec2::new(at.x, at.y + near))?;
+        world.entities.get_mut(&second).ok_or("second")?.order_queue =
+            [UnitOrder::HoldPosition].into_iter().collect();
+        step(&mut world, Vec::new());
+        assert_eq!(acquired(&world, chooser), Some(second));
+        Ok(())
+    }
+
+    /// Test 3's world checksum after [`SMALL_BATTLE_27_TICKS`] ticks, recorded on the tree
+    /// before `D-H11′` (branch `hz-wp80`, checksum schema 81, the flag hashed and read by no
+    /// rule): the rule leaves the scene's every switch as it was.
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 14_661_745_974_711_998_972;
+
+    /// Ticks test 3 plays.
+    const SMALL_BATTLE_27_TICKS: u32 = 200;
+
+    /// Test 3 (green before and after `D-H11′`): battle 27 in small, four choosers of the long
+    /// melee class against twelve touch-range melee enemies, attack-moving through each other:
+    /// the choosers' rings fill and they switch targets, by automatic targeting and the
+    /// frontier's spill-over, exactly as before the rule (the world checksum after
+    /// [`SMALL_BATTLE_27_TICKS`] ticks equals the one recorded without it).
+    #[test]
+    fn battle_27_in_small_switches_as_before() -> TestResult {
+        let mut world = flat()?;
+        let big = melee_kind(&world, |r| r > FRONTIER_MELEE_REACH_CUTOFF)?;
+        let small = melee_kind(&world, |r| r <= FRONTIER_MELEE_REACH_CUTOFF)?;
+        let big_gap = world.catalog.get(big)?.collision_radius * 2 + SimScalar::from_num(0.5);
+        let small_gap = world.catalog.get(small)?.collision_radius * 2 + SimScalar::from_num(0.2);
+        let mut choosers = Vec::new();
+        for row in 0..4_i32 {
+            let y = SimScalar::from_i32(28) + big_gap * row;
+            choosers.push(world.spawn_unit(
+                big,
+                PlayerId(0),
+                SimVec2::new(SimScalar::from_i32(24), y),
+            )?);
+        }
+        let mut enemies = Vec::new();
+        for index in 0..12_i32 {
+            let x = SimScalar::from_i32(36) + small_gap * (index % 2);
+            let y = SimScalar::from_i32(26) + small_gap * (index / 2);
+            enemies.push(world.spawn_unit(small, PlayerId(1), SimVec2::new(x, y))?);
+        }
+        let orders = vec![
+            PlayerCommand {
+                player_id: PlayerId(0),
+                entities: choosers.clone(),
+                order: UnitOrder::AttackMove {
+                    target: SimVec2::from_i32(48, 32),
+                },
+                queue: false,
+            },
+            PlayerCommand {
+                player_id: PlayerId(1),
+                entities: enemies,
+                order: UnitOrder::AttackMove {
+                    target: SimVec2::from_i32(12, 32),
+                },
+                queue: false,
+            },
+        ];
+        step(&mut world, orders);
+        let mut held: Vec<Option<EntityId>> =
+            choosers.iter().map(|&c| acquired(&world, c)).collect();
+        let mut switches = 0_u32;
+        for _ in 1..SMALL_BATTLE_27_TICKS {
+            step(&mut world, Vec::new());
+            for (index, &chooser) in choosers.iter().enumerate() {
+                let now = acquired(&world, chooser);
+                let alive = |id: Option<EntityId>| {
+                    id.and_then(|id| world.entities.get(&id))
+                        .is_some_and(crate::entity::Entity::is_alive)
+                };
+                if now.is_some() && now != held[index] && alive(held[index]) {
+                    switches += 1;
+                }
+                held[index] = now;
+            }
+        }
+        assert!(
+            switches > 0,
+            "premise: the choosers switch between live targets"
+        );
+        assert_eq!(
+            world.compute_checksum(),
+            SMALL_BATTLE_27_CHECKSUM,
+            "{switches} switches"
+        );
         Ok(())
     }
 }
