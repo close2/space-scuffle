@@ -2907,3 +2907,74 @@ the patch unchanged after its hash.
   Every other bar of §33.8 run here passes or misses exactly as predicted. S-H96: nothing tuned, `WP82` does not run,
   B-310 stays open with these traces. After S-H98 fired, the measurement queued in the pre-registration finished as
   information: the matrix, clashes, showcase, `Solver` and `Legacy`. `--permute 7` was stopped after three families.
+
+### 10.46 Amendment 28 (`WP80`, trial K′: rule `D-H11′` built, measured and reverted under S-H93; plan §32.11)
+
+Implementation agent, 2026-12-08, branch `hz-wp80` from `origin/main` `0fc96ef8`; `main` `b2cb9a40` (B-18, sc2-deviation
+fixes Amendment 30, and Horizon Amendment 30's guard) merged at `3d453192` before the final measurements, `6842c55f`
+(documents only) after the revert. Q0187's default (b) holds: `D-H9` is not on `main`. Trial N (`WP81`) ran on its own
+branch and stopped (§10.45); nothing of it is on `main`'s crates. Development seeds only: the showcase skirmish (its own
+seed), the matrix's 24 development seeds on the tree's fixture (1,464 runs) under `Horizon`, `Solver` and `Legacy`,
+clashes 1–4 and 7 of both units, harness development 1–1,000 of the 13 families and the mirror. **No held-out set was
+played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). XD was started on the
+pre-merge base for one family and stopped at the merge; it was not run on the built arm, nor C-0 or the bench (stopped
+under S-H93). Nothing was tuned.
+
+- **Scratch** `~/scratch/hz-wp80/` (never committed): `PREREG80.md` (sha256 `ff45649d268ed053…`, the arms and bars,
+  written before arm K2 was measured), `scripts/` (`WP79`'s tools pointed here; new: `mkdbg80.py` `678fe215ddd76f48…`,
+  `mkKp.py`'s print parts plus the `KEEP` line on the built keep; `attr80.sh` `288186ce7c4d1f73…` and `attr80m.sh`
+  `8e2e4d6c0db4e2b0…`, `attr79.sh` on this branch's print arms before and after the merge; `gtrace80.sh`
+  `63286733c1cc0b3f…`, per-tick golden checksums with the print instrument), scratch worktrees `wt/` (`main`) and `wtK/`
+  (the branch), outputs `o/pre/{HB,K}` (`0fc96ef8`, `913622e7`), `o/HB2`, `o/K2` (`b2cb9a40`, `3d453192`), `o/attr80.txt`,
+  `o/attr80m.txt`; logs in `logs/` (`guard-K2.log`, `guard-HB2-clean.log`, `pins-*.log`, `gtrace-*.log`).
+- **Build** (commits on the branch, all reverted by `18d8c1f9`): (1) `3b6162fc` `MovementMemory::chase_in_reach`, written
+  where `Pursuit::aim_if_in_range` settles under `Horizon`, latent and unhashed: both goldens, the 14 Horizon and
+  Solver pins and `DEFAULT_SANDBOX_CHECKSUM` reproduce `main` (native release). (2) `30395cdf` hashed after
+  `strafe_exit`, schema 80 → 81: those 16 values re-recorded for the schema bytes only. (3) `0fc1224e` the rule
+  (`keeps_non_melee_chase`, `mkKp.py flag K Kf`'s code word for word, rustdoc citing §31.5 and §32.2) with tests 1–3 of
+  §32.7: `a_non_melee_chase_is_kept_when_its_target_leaves_scan`,
+  `a_non_melee_chase_out_of_reach_is_kept_against_a_closer_equal_candidate` and
+  `a_recruit_called_from_beyond_its_scan_keeps_the_callers_attacker` red on (2), green on (3); the in-reach, fog, death,
+  leash and left-reach tests and the melee (reach 1.0 and 0.1), `Solver` and `Legacy` choosers green on both; the
+  shipped long-reach melee class (`melee_scope_tests`, chosen by `melee` and reach above the frontier's cutoff) switching
+  as before; battle 27 in small, its world checksum after 200 ticks pinned on (2) and unchanged on (3). (4) `ba7f0657`
+  `golden_replay` re-recorded (checkpoints 1–3 unchanged; first per-tick difference at world tick 166, `KEEP 166 13 34
+  21`); `golden_replay_orders` and every pin unchanged by the rule; goldens green on native and `wasm32-wasip1`, debug and
+  release.
+- **The built arm is the probe.** Before the merge, K (`913622e7`) equals `WP79`'s HBK′ and HB (`0fc96ef8`) `WP79`'s HB byte
+  for byte: `show.txt`, `matrix.txt`, `probe.txt`, `stall.txt`, `cstall.txt`, `cprobe.txt`, `lane.txt`, the battle-41 stand
+  files and the `Horizon` matrix CSV. B-18 moves battles 12a, 12b and 26 only, on both arms.
+- **Bars, K2 against HB2 (after B-18):**
+
+| Bar | HB2 | K2 | Verdict |
+|---|---|---|---|
+| K1′ matrix non-melee switches / flip-flops / two-cycles | 2,020 / 41 / 36 | 0 / 0 / 0 | pass |
+| K1′ showcase non-melee switches | 21 | 0 | pass |
+| K2′ melee switches / flip-flops / two-cycles (reported) | 70,383 / 19,090 / 10,076 | 69,232 / 17,925 / 9,610 | — |
+| (i) classifier flags; stall where HB2 decisive | 0 | 0; none | pass |
+| (i) clock ends | 25 | 27: battle 33 seeds 3,203,386,110, 4, 20 new, seed 7 decisive | as predicted (traced in §31.14) |
+| (i) expectation misses | 2 (16b s5, s8) | 2 (the same) | pass |
+| (i) moved battles attributed | — | 13 (26, 28–34, 36a, 36b, 39a, 39b, 40), each first difference an HB2 switch by a non-melee weapon between live out-of-reach targets that K2 keeps (`o/attr80m.txt`) | pass |
+| (i) battles 41, 39a, 31 | — | 41 all alive; 39a no wipe (7.88); 31 all decisive | pass |
+| (i) guard 1, battle 26 floor (§34 item 4) | 0.33723 / 28.7006 | **0.33446 / 28.3964** (floor 0.3372 / 28.70) | **fail** |
+| (i) guard 3, time-outs where `Solver` resolves | none beyond the list | battle 33 seeds 3,203,386,110, 4, 20 | restatable with §31.14's trace; not restated (reverted) |
+| (ii) 13 families byte-identical; mirror | — | identical; mirror 452 scenes moved | pass; reported |
+| (ii) `rows.py` not worse | — | no family worse | pass |
+| (iii-a), (iii-b) showcase | as `WP79`'s HB | `probe.txt` = `WP79`'s HBK′ (no run; lane fight t296–620 P0, 4 left; #10's kept chase 57 ticks) | pass |
+| (v) CS = S; `Legacy` | — | matrix and clash files byte-identical | pass |
+| XD, C-0, bench | — | not run | stopped (S-H93) |
+
+- **Battle 26 traced.** Its first moved seed, 3,203,386,110, first differs at tick 20: colossus analogue #104, whose
+  acquired zergling #69 is out of reach, keeps it where HB2 switches to #59 (`KEEP 20 104 69 59`). Under B-18 each
+  colossus line strikes twice; with the colossi keeping their out-of-reach chases instead of re-sorting to the nearest
+  zergling, `Horizon`'s zerglings engage on 0.33446 of their live ticks (HB2 0.33723) and strike 28.40 times per 1,000
+  (HB2 28.70), below the floor Amendment 30 fixed at HB2's own figures. No battle-26 run times out or stalls; all 24
+  seeds stay blue wins.
+- **A measuring hazard found and avoided:** a first run of `main`'s guard in the target directory the branch's tools
+  shared reused the branch's artifacts (3.7 s "build") and reported the rule's figures for `main`; the figures above for
+  HB2 come from a clean build in its own target directory (`guard-HB2-clean.log`, 3 min build).
+- **Verdict:** `D-H11′` passes every bar of §32.9 except Amendment 30's battle-26 floor, which it misses by 0.0027 in
+  engaged share and 0.30 strikes per 1,000. **S-H93 fired:** the rule, its state and schema 81 are reverted
+  (`18d8c1f9`); cause 2 stays in B-294's row; trial G stays blocked (S-H88). Proposed to the owner through the
+  orchestrator (Q0199, default: stays reverted): may a 5.0.14-sourced rule restate guard 1's battle-26 floor under Q0190
+  (a), as B-18 did?
