@@ -136,15 +136,31 @@ pub enum GameCommandError {
     /// The entity is no carrier, or cannot carry what was asked.
     #[error("{0:?} cannot carry this")]
     NotACarrier(EntityId),
-    /// The passengers would not fit.
+    /// The passengers would not fit: too few free slots, or, when the slots fit, too few free
+    /// places under the carrier's passenger count (`max_cargo_count`; plan
+    /// `2026-12-07-transport-unload-cadence` D-2), in which case `free` and `needed` count
+    /// passengers.
     #[error("{carrier:?} has {free} free slots, {needed} are needed")]
     CarrierFull {
         /// Requested carrier.
         carrier: EntityId,
-        /// Slots still free.
+        /// Slots (or passenger places) still free.
         free: u32,
-        /// Slots the selection needs.
+        /// Slots (or passengers) the selection needs.
         needed: u32,
+    },
+    /// A passenger is larger than the carrier takes (5.0.14 `MaxCargoSize`; plan
+    /// `2026-12-07-transport-unload-cadence` D-2).
+    #[error("{passenger:?} fills {size} slots; {carrier:?} takes passengers of at most {max}")]
+    PassengerTooLarge {
+        /// Requested carrier.
+        carrier: EntityId,
+        /// The passenger refused.
+        passenger: EntityId,
+        /// Slots the passenger fills.
+        size: u32,
+        /// The carrier's largest passenger, in slots.
+        max: u32,
     },
     /// The carrier holds nobody to unload.
     #[error("no selected carrier holds passengers")]
@@ -457,7 +473,10 @@ impl SimWorld {
                 self.admit_cancel_production(player, recipients, job_index)
             }
             UnitOrder::Load { carrier } => self.admit_load(player, recipients, carrier, cmd.queue),
-            UnitOrder::UnloadAll => self.admit_unload(player, recipients, cmd.queue),
+            UnitOrder::UnloadAll => self.admit_unload(player, recipients, None, cmd.queue),
+            UnitOrder::UnloadAt { target } => {
+                self.admit_unload(player, recipients, Some(target), cmd.queue)
+            }
             UnitOrder::LoadUnit { passenger } => {
                 self.admit_load_unit(player, recipients, passenger, cmd.queue)
             }
@@ -612,6 +631,7 @@ impl SimWorld {
                 Some(UnitOrder::Construct { foundation }) => self.step_construct(id, foundation),
                 Some(UnitOrder::Load { carrier }) => self.step_load(id, carrier),
                 Some(UnitOrder::UnloadAll) => self.step_unload(id),
+                Some(UnitOrder::UnloadAt { target }) => self.step_unload_at(id, target),
                 Some(UnitOrder::LoadUnit { passenger }) => self.step_load_unit(id, passenger),
                 _ => {}
             }
@@ -813,6 +833,19 @@ impl SimWorld {
         actor.current_anim = AnimState::Idle;
         if let Some(kind) = kind {
             self.report_task_event(id, kind);
+        }
+    }
+
+    /// Ends the front task order of `id` without stopping it (plan
+    /// `2026-12-07-transport-unload-cadence` D-4): the order is popped and its leg forgotten, but
+    /// velocity and animation are left alone, so a unit in motion glides on by its deceleration
+    /// (B-39) or takes up the order queued behind. Reports nothing.
+    pub(crate) fn finish_task_gliding(&mut self, id: EntityId) {
+        if let Some(actor) = self.entities.get_mut(&id) {
+            actor.order_queue.pop_front();
+            actor.abandon_task_leg();
+            actor.current_funnel_waypoints.clear();
+            actor.movement.restart();
         }
     }
 

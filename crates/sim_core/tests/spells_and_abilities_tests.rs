@@ -939,7 +939,7 @@ fn would_admit_cast_agrees_with_execute_ability_on_every_refusal() {
     let carrier_type = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.transport_capacity > 0)
+        .find(|a| a.capabilities.transport.is_some())
         .map(|a| a.unit_type_id)
         .expect("a carrier in the catalog");
     let carrier = world

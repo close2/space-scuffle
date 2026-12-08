@@ -14,7 +14,7 @@
 //! rules the carrier's side shares; `transport_ownership_tests` covers the transaction both use.
 //!
 //! # Invariants
-//! Carriers and passengers are found by capability (`transport_capacity`, the mover type),
+//! Carriers and passengers are found by capability (`transport`, the mover type),
 //! never by identity.
 
 use sim_core::economy::{GameCommandError, GameCommandReceipt, TaskEventKind};
@@ -60,7 +60,7 @@ fn soldier_kind(world: &SimWorld, mover: MoverType) -> Result<UnitTypeId, Box<dy
         arch.mover_type == mover
             && arch.max_speed > SimScalar::ZERO
             && !arch.is_immobile_by_default()
-            && arch.capabilities.transport_capacity == 0
+            && arch.capabilities.transport.is_none()
             && arch.capabilities.harvester.is_none()
             && arch.capabilities.hangar.is_none()
             && arch.supply_cost == Supply::whole(1)
@@ -81,13 +81,14 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = sim_fixtures::world(map, 47);
     let carrier_type = kind_where(&world, |arch| {
-        arch.capabilities.transport_capacity > 0 && arch.mover_type == MoverType::Air
+        arch.capabilities.transport.is_some() && arch.mover_type == MoverType::Air
     })?;
     let capacity = world
         .catalog
         .get(carrier_type)?
         .capabilities
-        .transport_capacity;
+        .transport
+        .map_or(0, |spec| spec.cargo_space);
     let carrier = world.spawn_unit(carrier_type, ME, at(24, 24))?;
     let soldier = soldier_kind(&world, MoverType::Ground)?;
     Ok(Fixture {
@@ -516,15 +517,18 @@ fn a_ground_carrier_walks_to_its_passenger() -> TestResult {
     let walker = kind_where(&f.world, |arch| {
         arch.mover_type == MoverType::Ground
             && arch.max_speed > SimScalar::ZERO
-            && arch.capabilities.transport_capacity == 0
+            && arch.capabilities.transport.is_none()
             && arch.capabilities.harvester.is_none()
             && arch.supply_cost >= Supply::whole(2)
     })?;
-    f.world
-        .catalog
-        .get_mut(walker)?
-        .capabilities
-        .transport_capacity = 4;
+    f.world.catalog.get_mut(walker)?.capabilities.transport = Some(sim_types::TransportSpec {
+        cargo_space: 4,
+        max_cargo_count: 4,
+        max_cargo_size: 4,
+        load_range: SimScalar::ONE,
+        max_unload_range: SimScalar::from_num(3),
+        unload_period_ticks: 18,
+    });
     let carrier = f.world.spawn_unit(walker, ME, at(30, 30))?;
     let soldier = f.world.spawn_unit(f.soldier, ME, at(12, 30))?;
     assert!(f.pick_up(carrier, soldier).is_ok());

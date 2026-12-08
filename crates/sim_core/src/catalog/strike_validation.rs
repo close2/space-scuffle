@@ -566,7 +566,7 @@ mod tests {
             .archetypes()
             .filter(|a| a.mover_type == MoverType::Ground && a.weapon.is_some())
             .filter(|a| a.capabilities.modes.is_empty() && a.harvester.is_none())
-            .filter(|a| a.capabilities.transport_capacity == 0)
+            .filter(|a| a.capabilities.transport.is_none())
             .map(|a| a.unit_type_id)
             .collect();
         ground.sort();
@@ -750,7 +750,7 @@ mod tests {
             .archetypes()
             .filter(|a| a.mover_type == MoverType::Ground && a.weapon.is_some())
             .filter(|a| a.capabilities.modes.is_empty() && a.harvester.is_none())
-            .filter(|a| a.capabilities.transport_capacity == 0)
+            .filter(|a| a.capabilities.transport.is_none())
             .map(|a| a.unit_type_id)
             .collect();
         ground.sort();

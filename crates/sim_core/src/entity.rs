@@ -718,6 +718,12 @@ pub struct Entity {
     /// Ticks until the attack dash may start again ([`AttackDashSpec::cooldown_ticks`], B-43);
     /// 0 when it is ready and for a unit without the capability.
     pub attack_dash_cooldown: u16,
+    /// Ticks until this carrier may set its next passenger down
+    /// ([`sim_types::TransportSpec::unload_period_ticks`]; plan
+    /// `2026-12-07-transport-unload-cadence` D-3); 0 when it may and for a unit that carries
+    /// nobody. It belongs to the carrier, not to an unload order, so re-issuing the order does not
+    /// reset it.
+    pub unload_cooldown: u16,
     /// FIFO production jobs: archetype, remaining 25 Hz updates and reserved supply.
     /// Only the front job advances per update, preserving the authored `u32` duration.
     pub production_queue: VecDeque<crate::production::ProductionJob>,
@@ -1026,6 +1032,7 @@ impl Entity {
             weapon_delay_carry: SimScalar::ZERO,
             barrier: BarrierState::default(),
             attack_dash_cooldown: 0,
+            unload_cooldown: 0,
             pending_strikes: None,
             pending_line: None,
             active_buffs: Vec::new(),
@@ -1252,6 +1259,7 @@ impl Entity {
                     | UnitOrder::Construct { .. }
                     | UnitOrder::Load { .. }
                     | UnitOrder::UnloadAll
+                    | UnitOrder::UnloadAt { .. }
                     | UnitOrder::LoadUnit { .. }
             )
         )
@@ -2233,6 +2241,7 @@ mod order_walks_tests {
             | UnitOrder::Construct { .. }
             | UnitOrder::Load { .. }
             | UnitOrder::UnloadAll
+            | UnitOrder::UnloadAt { .. }
             | UnitOrder::LoadUnit { .. } => task_goal,
             UnitOrder::Idle
             | UnitOrder::AttackTarget { .. }
@@ -2306,6 +2315,7 @@ mod order_walks_tests {
                 carrier: EntityId(99),
             },
             UnitOrder::UnloadAll,
+            UnitOrder::UnloadAt { target: point },
             UnitOrder::SetRally {
                 target: RallyTarget::Point(point),
                 slot: None,
@@ -2407,6 +2417,10 @@ mod weapon_target_tests {
     };
 
     /// One order of every `UnitOrder` variant; the match keeps the list whole.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test data: one entry and one match arm per `UnitOrder` variant"
+    )]
     fn every_order(point: SimVec2) -> Vec<UnitOrder> {
         let orders = vec![
             UnitOrder::Idle,
@@ -2446,6 +2460,7 @@ mod weapon_target_tests {
                 carrier: EntityId(99),
             },
             UnitOrder::UnloadAll,
+            UnitOrder::UnloadAt { target: point },
             UnitOrder::SetRally {
                 target: RallyTarget::Point(point),
                 slot: None,
@@ -2494,6 +2509,7 @@ mod weapon_target_tests {
                 | UnitOrder::CancelProduction { .. }
                 | UnitOrder::Load { .. }
                 | UnitOrder::UnloadAll
+                | UnitOrder::UnloadAt { .. }
                 | UnitOrder::SetRally { .. }
                 | UnitOrder::Follow { .. }
                 | UnitOrder::HangarBuild

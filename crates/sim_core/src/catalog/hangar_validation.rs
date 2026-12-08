@@ -221,7 +221,7 @@ impl UnitCatalog {
                     "the member has no hangar of its own",
                 ),
                 (
-                    member.capabilities.transport_capacity == 0,
+                    member.capabilities.transport.is_none(),
                     "the member carries no passengers",
                 ),
                 (member.harvester.is_none(), "the member harvests nothing"),
@@ -428,7 +428,7 @@ mod tests {
             .archetypes()
             .filter(|a| a.mover_type == MoverType::Air && a.weapon.is_some())
             .filter(|a| a.capabilities.modes.is_empty() && a.harvester.is_none())
-            .filter(|a| a.capabilities.transport_capacity == 0)
+            .filter(|a| a.capabilities.transport.is_none())
             .map(|a| a.unit_type_id)
             .collect();
         air.sort();
@@ -470,7 +470,16 @@ mod tests {
             |a| a.selectable = true,
             |a| a.order_targetable = true,
             |a| a.max_speed = sim_types::SimScalar::ZERO,
-            |a| a.capabilities.transport_capacity = 4,
+            |a| {
+                a.capabilities.transport = Some(sim_types::TransportSpec {
+                    cargo_space: 4,
+                    max_cargo_count: 4,
+                    max_cargo_size: 4,
+                    load_range: sim_types::SimScalar::ONE,
+                    max_unload_range: sim_types::SimScalar::from_num(3),
+                    unload_period_ticks: 18,
+                });
+            },
             |a| {
                 a.weapon = None;
                 a.ground_weapon = None;

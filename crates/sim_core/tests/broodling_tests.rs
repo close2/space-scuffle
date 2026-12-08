@@ -67,7 +67,7 @@ struct Release {
 fn is_plain_unit(arch: &UnitArchetype) -> bool {
     !arch.attributes.contains(AttributeFlags::STRUCTURE)
         && arch.max_speed > SimScalar::ZERO
-        && arch.capabilities.transport_capacity == 0
+        && arch.capabilities.transport.is_none()
         && arch.capabilities.hangar.is_none()
         && arch.harvester.is_none()
         && arch.capabilities.modes.is_empty()
