@@ -2907,3 +2907,43 @@ the patch unchanged after its hash.
   Every other bar of §33.8 run here passes or misses exactly as predicted. S-H96: nothing tuned, `WP82` does not run,
   B-310 stays open with these traces. After S-H98 fired, the measurement queued in the pre-registration finished as
   information: the matrix, clashes, showcase, `Solver` and `Legacy`. `--permute 7` was stopped after three families.
+
+### 10.46 Amendment 31 (planning: B-311 traced; rule `D-H14`, a contact island the pass leaves deeper than its tick start rolled back together; plan §35)
+
+Planning agent, 2026-12-08, base `main` `0fc96ef8` (movement code equal to `5acd3df4`; harness = §10.44's HB file for
+file: `enemy-press`, `arc`, `corridor` re-run and byte-identical). Development seeds only: harness development 1–1,000
+of the 13 families and the mirror, the matrix's 24 development seeds on the tree's fixture (1,464 runs). XD was not
+played. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016). Nothing was tuned: each arm was defined before it ran (`PREBARS.md`, dated addenda), run once, and
+every arm is reported.
+
+- **Scratch** `~/scratch/b311-plan/` (never committed): `wt/` (detached `0fc96ef8`), `scripts/` (`build.sh`,
+  `measure.sh`, `run*.sh`; `mkprobe.py` and `mkrule3.py` copied from `~/scratch/b310-plan/`; rule arms `mkruleP.py`
+  `c9c5896f8fc3b405…`, `mkruleQ.py` (HBQ built from the first version, hash in `logs/hashes.txt`; refusal prints added
+  afterwards for HBQd), `mkruleR.py` `767838f069bec70c…`, `mkruleI.py` `243d8c6512e28972…`, `mkruleJ.py`
+  `9b501355f890f1c1…` (the registered form), `mkruleL.py` `53be7664669cea04…`; probe parts `mkconn.py`, `mkdbgR.py`),
+  `py/` (`parse.py`, `crush.py`, `rows.py` of §10.44, `ep.py`, `mcmp311.py`), `PREBARS.md` (sha256
+  `d8e07a3ac9e27327…`: bars and arm HBP/HBw before any rule arm's family rows; addenda for HBQ, HBR, the runs cut for
+  load, HBI, HBJ and HBL, each before that arm ran), `amendment31.md`, `tr/` (traces), `o/<arm>/` (outputs).
+- **Arms:** HB, HBn (§10.44's), HBw (§10.45's), HBP, HBQ (`enemy-press`; HBP also `arc`, `corridor`), HBR (five
+  families), HBI and HBJ (13 families, mirror, matrix), HBL (five families, matrix); HB's matrix re-run on this base.
+  Probe builds HBd, HBPd, HBQd, HBRd, HBRc, HBRx, HBId, HBJd (prints) reproduce their arms' rows on the traced scenes.
+- **Mechanism traces** (`tr/`, plan §35.1): `enemy-press` 907 (`ep907.err`: `MB` lines, #7's slid step refused by
+  `closes_too_far` against #26, #6 bounded at its tick start by #28, ticks 430–437), 18 (`ep18Pd.err`), 968
+  (`ep968Qd.err`, `REFUSE … e2`), 64 (`ep64Qd.err`, `ep64Rd.err`, `ep64Rx.err`: the pair (1, 2) restored, then (1, 4)
+  rolling #1 back into #2, tick 283), 560 (`ep560Rd.err`, `ep560Id.err`), `surround-moving` 625 (`sm625Id.err`, tick
+  130), `lanes` 333 (`ln333Jd.err`, tick 182, `REFUSE 21 slid`); single-scene rows of 907, 18, 484, 968, 560, 794, 64,
+  522 on HBP, HBQ and HBR (`tr/ep*{P,Q,R}.csv`).
+- **Rows** (plan §35.4): `enemy-press` `fo_move_max` / scenes over 0.3 / `fo_move_over` / give-ups / done — HBn 0.3632
+  / 4 / 5,124 / 3,059 / 254; HB 0.9889 / 17 / 7,875 / 3,233 / 167; HBw 0.7319 / 7 / 4,403 / 3,227 / 167; HBP 0.9493 /
+  11 / 6,060 / 3,246 / 167; HBQ 0.9577 / 19 / 2,578 / 3,227 / 172; HBR 0.6639 / 14 / 1,672 / 3,233 / 167; HBI 0.4916 /
+  2 / 360 / 3,224 / 169; **HBJ 0.4916 / 2 / 378 / 3,222 / 169**; HBL 0.4916 / 1 / 332 / 3,230 / 167. HBJ against HB
+  (`rows.py`): not worse in every family and column but `corner` `fo_move_max` 0.1018 → 0.1134 and `lanes` 0.0770 →
+  0.1193; `surround-moving` 0.0631 → 0.0597 (HBI 0.1218); `corridor`, `wedge`, `hallway`, `stutter`, mirror
+  byte-identical; no attacker out of band, no holder moved. HBL: `gap` 0.1407, `corner` 0.1231, `lanes` 0.1602.
+  Matrix (HBJ against HB on this base): 7 battles moved (26 one seed, 27, 28, 29, 35, 38a, 38b), misses 2 → 3 (27 seed
+  19 ends at the clock, tick 500, 2 zerglings and 7 ultralisks alive), 38b seed 15 ends at tick 400 (1 marine, 7
+  zerglings); battle 26 24 of 24 zergling wins, 29.83 → 29.50 left. HBI and HBL: the same seven battles and misses.
+- Not run: showcase, clashes, `--permute`, C-0, the bench, the guard tests, XD (plan §35.12, `WP84`/`WP85`). HBP's and
+  HBQ's other families and HBR's other eight were cut for the machine's load (plan §35.4). The scratch worktree `wt/`
+  is removed after the hand-back; outputs stay under `~/scratch/b311-plan/`.
