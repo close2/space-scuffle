@@ -2812,3 +2812,98 @@ Nothing was tuned: each arm was defined before it was run, run once, and every a
   battles 28 and 29's survivors, `enemy-press` 0.641 (7), 44 band-leaving ticks.
 - Not run: showcase, clashes, `--permute`, C-0, the bench, XD (plan §33.12, `WP81`/`WP82`). The scratch worktree `wt/`
   is removed after the hand-back; outputs stay under `~/scratch/b310-plan/`.
+
+**`WP81` (plan §33.8: trial N, rule `D-H13` probed on `main` `0fc96ef8`; failed S-H98).** Measurement agent,
+2026-12-08, branch `hz-wp81` from `origin/main` `0fc96ef8` (Amendment 30 on top of B-65's transport, schema 80; since
+the planning base `5acd3df4` only transport files changed, no file of `movement/`; `D-H9` withheld (Q0187's default);
+`D-H11′` not on `main`, `WP80` running concurrently on `hz-wp80`; Q0192 open, its default (b): predicted misses count
+as misses). Development seeds only: harness development 1–1,000 of the 13 families and the mirror, the matrix's 24
+development seeds on the tree's fixture (1,464 runs) under `Horizon`, `Solver` and `Legacy`, clashes 1–4 and 7 of both
+units, the showcase skirmish. XD, C-0, the bench and goldens were not run (`WP82` only). **No held-out set was played,
+traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). Nothing was tuned: one run per arm,
+the patch unchanged after its hash.
+
+- **Scratch** `~/scratch/hz-wp81/` (never committed): `PREREG.md` (sha256 `812618b65d715442…`, §33.5 verbatim, written
+  and hashed before arm HBN was built), `HBN.patch` (`26eaa65b301a0a7c…`, `mkrule2.py` `59970d8ad0352887…` re-applied on
+  the base), `scripts/` (§10.44's and §10.45's tools copied: `rows.py`, `stall_probe.rs`, `detour_probe.rs`,
+  `detour18.py`, `rock2.py`, `matsum.py`, `mkprobe.py`; new: `mkdbg81.py` print parts `h` (`TH` per-tick world hash),
+  `w` (`WH <member> <partner>` when `D-H13` clears a member's nudge for a pair in contact), and, added after the
+  pre-registration for two traces, `g` (`GU`, the harness meter's give-ups by entity) and `b` (`LB`, its H-1b
+  band-leave ticks); `attr81.py` (first differing world hash of each moved battle's first moved seed on HBd/HBNd and the
+  `WH` lines of that tick); `testarm.sh` (§33.6 tests on the scratch tree with and without the rule)). Arms, builds of
+  a plain copy of `0fc96ef8` (`wt/`, target `cargo-target/hz-wp81`): **HB**; **HBn** = HB + `mkprobe.py n` (nudge off);
+  **HBN** = HB + `mkrule2.py`; print arms HBd, HBNd, HBg, HBNg reproduce their arms' rows. `logs/verdicts.log` holds
+  each verdict with its time; traces in `tr/`, outputs in `o/<arm>/`, `rows-HB-HBN.md`, `rows-HBn-HBN.md`, `o/attr.txt`.
+- **S-H95 (premise):** HB's harness equals §10.44's HB file for file (14 of 14), its `Horizon` matrix equals the
+  planning HB0, its classifier, clashes, battle-41 stand files and showcase equal `WP79`'s HB; HBn's harness equals the
+  planning nudge-off rows in 13 of 14 files (the mirror differs: the planning file predates `WP78`'s instrument; no bar
+  reads HBn's mirror). Mechanisms 1–2 reproduce on HB: `arc` 856 done 6 of 7, 2,009 stuck with room, #10, #14 and #15
+  aim `Gap` on ticks 80–89, #21 slides 38.3° → −11.0° (ticks 82–96), #20 85.2° → 34.1°, 1,160 of 1,161 queued aims
+  `Stand` from tick 97; `deep-queue` 316 done 6 of 7, #9 `Gap` on ticks 34–44. Premise holds.
+- **HBN reproduces the planning arm HBs exactly:** harness 14 of 14 files and the `Horizon` matrix byte-identical, so
+  every row is §33.4's HBs column.
+- **Bars, HBN against HB** (HBn for N4):
+
+| Bar | HB (HBn) | HBN | Verdict |
+|---|---|---|---|
+| N1 `corridor` done / answers / give-ups | 1,555 / 726 / 0 | 1,571 / 718 / 1 | done, answers pass; give-ups the predicted miss, **its trace fires S-H98** (below) |
+| N1 tests 2, 3 | — | written in `WP82` (green-before-and-after tests) | not run |
+| N2 battle 26 expectation; zerglings left; blocked attacker-ticks | 24 / 24; 29.8; 236,334 | 24 / 24; 17.4; 257,215 | pass |
+| N3 moved battles, each attributed | — | 11 (9a, 10, 26, 27, 28, 29, 33, 36a, 36b, 38a, 38b): on each first moved seed the worlds are equal until the first tick `D-H13` withholds a share and part on it (`o/attr.txt`) | pass (S-H89 not fired) |
+| N3 expectation misses | 2 (16b s5, s8) | 4: + 38b seeds 3 and 15 | miss, restatement for the orchestrator (below: the move is **away** from 5.0.14's claim) |
+| N3 / (i) flags; verdicts dec / stall / set-up / clock; stall where HB decisive | 0; 1,279 / 150 / 10 / 25 | 0; 1,278 / 149 / 10 / 27; none | pass |
+| N3 new clock ends | battle 33 s7 | battle 33 s3, s22, s3,203,386,110 (s7 → decisive) | pass: `last_release` 497, 496, 499 of 500, still fighting |
+| (i) battles 41, 39a, 31; clashes | — | 41 unmoved; 39a blue 8.04, no wipe; 31 all decisive; `pulse_bot` clash unmoved, `razor_mantis` clash moved, every run a clock end with a release at 300, no flag | pass |
+| N4 `arc` done / stuck / answers | 11,800 / 27,094 / 569 (12,161 / 10,114 / 652) | 12,380 / 12,633 / 805 | pass (stuck inside HBn's [6,609, 13,935]) |
+| N4 `deep-queue` done / stuck / answers | 3,531 / 425,777 / 640 (3,658 / 122,077 / 703) | 3,649 / 89,634 / 709 | pass (done inside HBn's [3,565, 3,748]) |
+| N5 `enemy-press` give-ups / done | 3,233 / 167 | 2,994 / 205 | pass |
+| N5 `fo_move_max` (scenes > 0.3), reported | 0.9889 (17); HBn 0.3632 (4) | 0.9968 (16; seed 554, B-311's mechanism); 907 0.9889 → 0.0388 | reported |
+| N6 `surround-moving` fill answers; attackers' give-ups | 269 [243, 296]; 0 | 376; 0 (all 1,242 / 1,178 give-ups are the circling target's `NoProgress`, `GU` prints) | pass |
+| N7 eight families byte-identical | — | `gap`, `cross`, `corner`, `hold-line`, `wedge`, `hallway`, `lanes`, `stutter` byte-identical | pass |
+| N7 mirror | 918 / 46 / 36 | 920 / 43 / 37 (91 scenes moved) | reported |
+| N7 `--permute 7` | — | 0 of 3,000 (`gap`, `arc`, `cross`; stopped after S-H98 fired) | partial |
+| (ii) `rows.py` not worse | — | the predicted misses exactly at their predicted values: `arc` `mean_done_tick`, `fo_move_max`; `deep-queue` M1, `path`, `mean_done_tick`, `fo_move_max`; `surround-moving` M1, `path`, `fo_move_max`; `enemy-press` `path`, `mean_done_tick`, `fo_move_max`; `corridor` give-ups | misses (Q0192 (b)) |
+| (ii) six families' deadlocks + give-ups | 10 | 11 (`corridor` +1, outside [0, 0]) | miss (predicted) |
+| (iii) showcase | — | byte-identical to HB (lane fight t296–616 P0, 3 left; HB's own run P1 #20 t443–464 kept; `rock2.py` windows equal) | `D-H13` does not act there |
+| (v) CS = S; `Legacy` | — | `Solver` and `Legacy` matrices and clashes byte-identical | pass |
+| §33.6 tests 1, 4, 5 on HB | — | red: test 1 (the member carried 14.3° clockwise ahead of the walker by tick 10), `arc` 856 (6 of 7, 2,009), `deep-queue` 316 (6 of 7), test 5 does not compile (no per-body ring point) | red as required |
+| §33.6 tests on HBN | — | test 4 both green, test 5 green; **test 1 red** (below) | — |
+
+- **S-H98 fires on the corridor give-up's trace** (`tr/c314-*`; §33.8: a trace showing a unit stalled with a reachable
+  point fails the trial). `corridor` 314 (w 4, reach 0.25, r 0.375, k 5, capacity 4): the fifth attacker #3 aims `Gap`
+  on 922 ticks at the free corner point (46.90, 6.45) beyond member #2 (46.58, 7.21) by the south wall. On HB #3 rocks
+  with the same aim from tick 360 until #2, nudged by it, has slid to y 7.09 and closed the passage; its aim then turns
+  `Stand` (494 ticks) and it is stuck with room 28 ticks. On HBN #2 is never slid towards #3's point (the share is
+  withheld, as `D-H13` intends), the passage between #2 and the wall stays 0.835 for a 0.75 body, the frontier (with
+  `D-H7h`'s pocket test) keeps offering the point and the meter's D-S counts it reachable; #3 rocks on a 40-tick cycle in
+  (45.1–45.7, 7.1–8.2), never towards the wall, pressing #6 (`WH` (6, 3) on 153 ticks), gives its explicit order up at
+  tick 825 (`NoProgress`), stands to tick 876, re-acquires the pillar and rocks to the end: stuck with room 28 → 547.
+  `corridor` 96 (the same parameters) shows the same shape (0 → 546, no give-up). The stall's motion is not `D-H13`'s:
+  HB shows it while the corner is open. `D-H13` keeps the corner open, so it lasts.
+- **S-H98's band clause fires too** (`tr/ep794-*`): the one attacker-tick HBN counts out of band in `enemy-press` 794 (HB
+  none) is #16 at tick 376, attacking #3, an unarmed enemy whose flee step was refused that tick (`held_by_enemy`: it ends
+  0.0005 from its tick start, so the target did not walk off). #16 was displaced 0.0144 by friends #11 (an engaged
+  attacker of #7: the member-member (50, 50), unchanged by `D-H13`) and #44 (not engaged, making for #3's ring; `D-H13`
+  kept #16's nudge for that pair), from 1.560 to 1.570 of #3 against a band of 1.5625. Both pushes are ones HB also
+  allows; the step out of band passes the solver's own band guard (`ring_step`, `band_admits`) by 0.008 in a world
+  `D-H13` changed.
+- **Test 1 as §33.6 words it is stricter than §33.5.** The first scene written (walker at bearing 12°, distance 3) was
+  red on HB for the wrong reason: the walker passed outside the member and pushed it counter-clockwise. It was restated,
+  from the mechanism's geometry and before either arm ran on it, with the walker just behind the member's
+  counter-clockwise flank (bearing 18.2°, distance 2.35). On HB the member is carried 14.3° clockwise ahead of the walker
+  (mechanism 1). On HBN the member is firm while the walker is counter-clockwise of it (`D-H13` withholds), and once
+  the walker has passed to its clockwise side the walker pushes it 13.8° counter-clockwise, away from its own point,
+  which §33.5 item 2 permits. The test's bound, "the bearing changes by less than one sample of the ring walk", fails on
+  HBN. A directional form (never carried towards the walker's point by one sample) reads HB −14.3° (red) and HBN 0.0°
+  (green). It is reported, not reworded: the test is the plan's.
+- **Battle 38b's restatement reads the wrong way in §33.4 and §33.7.** The fixture's blue side is 16 zergling analogues
+  and a caster, red 10 marine analogues on Hold Position; the expectation (blue 0–1, red 1–10) is that the marines win.
+  On HBN seeds 3 and 15 end blue 5, red 0 and blue 3, red 0 (HB: blue 1, red 7, a stall end with the expectation met;
+  blue 0, red 5): the **zerglings** win, away from 5.0.14's claim. Both runs are decisive, without a flag; the battle's
+  first moved seed (3,203,386,110) parts at tick 109 on `D-H13`'s first withheld shares ((4, 8), (4, 12), (17, 1)). The
+  restatement is the orchestrator's (Q0190; charter §8's movement rule).
+- **Verdict:** the probe fails. S-H98 fires twice (a unit stalled with a reachable point on the traced predicted miss
+  `corridor` 314; a member pushed out of its band by friends in `enemy-press` 794), and test 1 is red on HBN as worded.
+  Every other bar of §33.8 run here passes or misses exactly as predicted. S-H96: nothing tuned, `WP82` does not run,
+  B-310 stays open with these traces. After S-H98 fired, the measurement queued in the pre-registration finished as
+  information: the matrix, clashes, showcase, `Solver` and `Legacy`. `--permute 7` was stopped after three families.
