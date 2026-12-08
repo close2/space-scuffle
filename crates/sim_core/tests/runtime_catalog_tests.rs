@@ -5487,3 +5487,90 @@ fn an_edited_unload_period_changes_the_cadence() -> TestResult {
     assert_eq!(unload_steps(edited)?, [0, 5, 10]);
     Ok(())
 }
+
+/// P-20 of plan `2026-12-08-liberator-defender-viking-landing` (charter §3.3, C6): an edited
+/// `units.ron` whose Defender Mode zone has radius 3 loads in the same binary, and an enemy 4 from
+/// the point is then never shot, while the shipped radius 5 shoots it.
+#[test]
+fn an_edited_zone_radius_changes_targets() -> TestResult {
+    use sim_types::{ModeDirection, PlayerCommand, Tick, TickBundle, UnitOrder};
+    let bundle = Bundle::new("zone-radius")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let zone = units.find("zone: Some((").ok_or("the shipped zone")?;
+    let radius = "radius: 5.0,";
+    let at = zone + units[zone..].find(radius).ok_or("its radius")?;
+    let edited = format!(
+        "{}radius: 3.0,{}",
+        &units[..at],
+        &units[at + radius.len()..]
+    );
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    for (catalogs, edited) in [
+        (
+            RuntimeCatalogs::load_from_directory(catalog_directory())?,
+            false,
+        ),
+        (bundle.load()?, true),
+    ] {
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, catalogs.upgrades)?;
+        let (kind, index) = world
+            .catalog
+            .archetypes()
+            .find_map(|archetype| {
+                let index = archetype.abilities.iter().position(|ability| {
+                    matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name }
+                        if archetype.get_mode(mode_name).is_some_and(|mode| mode.zone.is_some()))
+                })?;
+                Some((archetype.unit_type_id, u8::try_from(index).ok()?))
+            })
+            .ok_or("a shipped zoned mode")?;
+        let target_kind = world
+            .catalog
+            .archetypes()
+            .find(|archetype| {
+                archetype.max_speed > SimScalar::ZERO
+                    && archetype.mover_type == sim_types::MoverType::Ground
+                    && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+                    && archetype.modes.is_empty()
+            })
+            .ok_or("a ground unit")?
+            .unit_type_id;
+        let point = SimVec2::from_i32(24, 24);
+        let defender = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(20, 24))?;
+        let target = world.spawn_unit(target_kind, PlayerId(1), SimVec2::from_i32(24, 28))?;
+        let entity = world.entities.get_mut(&target).ok_or("target")?;
+        entity.issue_order(UnitOrder::HoldPosition, false)?;
+        entity.max_hp = SimScalar::from_num(10_000);
+        entity.hp = entity.max_hp;
+        let life = entity.hp;
+        world.step(&TickBundle {
+            tick: Tick(world.current_tick),
+            commands: vec![PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![defender],
+                order: UnitOrder::SwitchMode {
+                    ability_index: index,
+                    direction: ModeDirection::Enter,
+                    target: Some(point),
+                },
+                queue: false,
+            }],
+            state_checksum: None,
+        });
+        for _ in 0..200 {
+            world.step(&TickBundle {
+                tick: Tick(world.current_tick),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+        }
+        assert_eq!(world.entities[&defender].mode_zone, Some(point));
+        let shot = world
+            .entities
+            .get(&target)
+            .is_none_or(|target| target.hp < life);
+        assert_eq!(shot, !edited, "edited {edited}: a unit 4 from the point");
+    }
+    Ok(())
+}

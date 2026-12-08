@@ -1554,6 +1554,102 @@
                 bonus_upgrade_per_level: 0.0,
             )),
             weapon: None,
+            // Defender Mode (plan 2026-12-08-liberator-defender-viking-landing D-3, D-4; B-27): 5.0.14's
+            // LiberatorAG stance. SC2GameData 5444e12f13; times x 25 / 1.4 rounded up to whole ticks for
+            // channels and half up for weapon times.
+            modes: [
+                (
+                    mode_name: "defender_mode",
+                    // LiberatorMorphtoAG: Stats Delay 0.5 + Duration 3.5417 = 4.0417 Normal s = 72.17 ->
+                    // 73 ticks (void AbilData:1647-1669; voidmulti AbilData:647-653 zeroes only Abils).
+                    cast_ticks: 73,
+                    // LiberatorMorphtoAA: Stats Duration 1.5417 s = 27.53 -> 28 ticks (void
+                    // AbilData:1670-1694; voidmulti AbilData:634-646 zeroes its delays).
+                    leave_cast_ticks: 28,
+                    // Neither morph has a RandomDelayMax (L7, L8).
+                    cast_random_delay_max_ticks: 0.0,
+                    leave_random_delay_max_ticks: 0.0,
+                    // LiberatorAG: no Speed (immobile), Turnable 0 (void UnitData:3347-3415).
+                    is_immobile: true,
+                    unpushable: true,
+                    // LiberatorAG's card: Stop, Fighter Mode, Attack; no move (void UnitData:3347-3415).
+                    orders: (stop: true, hold_position: false, attack: Attack),
+                    // LiberatorAG carries no LiberatorMissileLaunchers (void UnitData:3347-3415).
+                    air_weapon_override: Some(None),
+                    // LiberatorTargetMorphPersistent: SearchArea radius 5, SearchFilters
+                    // Ground,Visible;Structure,Missile,Stasis,Dead,Hidden,Invulnerable (void
+                    // EffectData:3020-3053); LiberatorAGNotOutOfRange LE 9 (void ValidatorData:630-664);
+                    // RevealRadius 5.5, Unfog (voidmulti EffectData:278-281, :1732-1735).
+                    zone: Some((
+                        radius: 5.0,
+                        filter: (planes: [Ground], structures: Exclude),
+                        leash: 9.0,
+                        reveal_radius: Some(5.5),
+                    )),
+                    ground_weapon_override: Some(Some((
+                        name: "Concord Cannon",
+                        // LiberatorAGDamage: Visibility Visible (void EffectData:3004-3012); AttackReveal
+                        // 3 Normal s -> 54 ticks, as every visible attack (Q0052 S-5).
+                        attack_visibility: Visible(reveal_ticks: 54),
+                        visual_kind: Projectile,
+                        // LiberatorAGWeapon TargetFilters Ground,Visible;Structure,... (void
+                        // WeaponData:331-341); the zone's filter keeps structures out.
+                        target_flags: (bits: 255),
+                        min_range: 0.0,
+                        // Range 10, RangeSlop 0 (balancemulti WeaponData:123-126).
+                        max_range: 10.0,
+                        // Arc 360 (void WeaponData:331-341).
+                        firing_arc_deg: 360.0,
+                        acquire_arc_deg: 360.0,
+                        // Turret LiberatorAG: FreeRotate, 720 degrees per Normal s x 0.056 = 40.32 per
+                        // tick (liberty TurretData:22-27; void TurretData:28-35).
+                        has_turret: true,
+                        turret_turn_rate_deg_per_tick: 40.32,
+                        turret_idle: ResetIfMoving(40.32),
+                        // LiberatorAGDamage Amount 75 (balancemulti EffectData:352-355).
+                        base_damage: 75.0,
+                        attribute_bonuses: [],
+                        attacks_count: 1,
+                        strike_interval_ticks: 0,
+                        // Period 1.6 s = 28.57 -> 29; DamagePoint 0.125 s = 2.23 -> 2 (void
+                        // WeaponData:331-341); Backswing and RandomDelay the CWeapon defaults (core
+                        // WeaponData:16-18).
+                        period_ticks: 29,
+                        damage_point_ticks: 2,
+                        backswing_ticks: 9,
+                        random_delay_ticks: (-1.1161, 2.2321),
+                        // LiberatorAGMissile: one Guidance phase, Acceleration 3200 to MaxSpeed 40 x
+                        // 0.056 = 2.24 per tick, reached within the first tick (void MoverData:423-434).
+                        projectile_speed: Some(2.24),
+                        missile_movers: [
+                            (up_to_range: None, phases: [
+                                (speed: Some(2.24), acceleration: 0.0, max_speed: 2.24, ends: None),
+                            ]),
+                        ],
+                        weapon_class: Some("directorate_ship_weapons"),
+                        // Ship weapon upgrades add 5 per level (void UpgradeData:206, :214, :222).
+                        upgrade_bonus_per_level: 5.0,
+                        bonus_upgrade_per_level: 0.0,
+                    ))),
+                ),
+            ],
+            abilities: [
+                (
+                    // LiberatorAGTarget: Range 5, Arc 0 (voidmulti AbilData:630-633; balancemulti
+                    // AbilData:556-559); no ToSelection or BestUnit flag, so every selected Liberator
+                    // takes the order (void AbilData:1695-1700).
+                    name: "Defender Mode",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 5.0,
+                    effect: SwitchMode(
+                        mode_name: "defender_mode",
+                    ),
+                    leave_name: Some("Fighter Mode"),
+                    single_caster: false,
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,

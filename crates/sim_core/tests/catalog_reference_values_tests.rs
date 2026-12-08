@@ -1821,7 +1821,7 @@ fn b47_unit_attributes_follow_starcraft() -> TestResult {
 
 /// Damage per strike of every armed unit (the weapon's first `CEffectDamage` `Amount`). The Brood
 /// Lord deals its damage through Broodlings (B-21) and has no row.
-const SC2_UNIT_DAMAGE: [WeaponRow; 46] = [
+const SC2_UNIT_DAMAGE: [WeaponRow; 47] = [
     (
         "SCV",
         "weapon",
@@ -1911,6 +1911,12 @@ const SC2_UNIT_DAMAGE: [WeaponRow; 46] = [
         "air_weapon",
         5.0,
         "LiberatorMissileDamage, voidmulti EffectData:753",
+    ),
+    (
+        "Liberator",
+        "weapon",
+        75.0,
+        "LiberatorAGDamage, balancemulti EffectData:352-355 (Defender Mode's cannon)",
     ),
     (
         "Banshee",
@@ -2563,7 +2569,7 @@ fn b47_unit_sight_follows_starcraft() -> TestResult {
 
 /// Maximum range of every armed unit's weapon (`CWeapon` `Range`; `core` WeaponData:12 is the class
 /// default 5).
-const SC2_UNIT_RANGE: [WeaponRow; 48] = [
+const SC2_UNIT_RANGE: [WeaponRow; 49] = [
     ("SCV", "weapon", 0.2, "voidmulti WeaponData:105"),
     ("Marine", "weapon", 5.0, "core WeaponData:12"),
     ("Marine", "air_weapon", 5.0, "core WeaponData:12"),
@@ -2579,6 +2585,12 @@ const SC2_UNIT_RANGE: [WeaponRow; 48] = [
     ("Thor", "air_weapon", 11.0, "voidmulti WeaponData:130"),
     ("Viking", "air_weapon", 9.0, "liberty WeaponData:272"),
     ("Liberator", "air_weapon", 5.0, "core WeaponData:12"),
+    (
+        "Liberator",
+        "weapon",
+        10.0,
+        "LiberatorAGWeapon, balancemulti WeaponData:123-126",
+    ),
     ("Banshee", "weapon", 6.0, "liberty WeaponData:555"),
     ("Probe", "weapon", 0.2, "voidmulti WeaponData:197"),
     ("Stalker", "weapon", 6.0, "liberty WeaponData:490"),
@@ -2999,7 +3011,7 @@ const ARC_UNSET: &str = "Arc not set: engine 0 (core WeaponData:3-31)";
 /// in binary angle units (65 536 a turn; 32 768 is 180°, every direction). Plan
 /// `2026-11-05-sc2-deviation-fixes` WP10, B-29; weapons per catalog-time audit §10.3. The row
 /// with block `siege_mode` is the Siege Tank's Siege Mode cannon, checked through its mode.
-const SC2_UNIT_ACQUIRE_ARC: [WeaponRow; 44] = [
+const SC2_UNIT_ACQUIRE_ARC: [WeaponRow; 45] = [
     ("SCV", "weapon", 0.0, ARC_UNSET),
     ("Marine", "weapon", 0.0, ARC_UNSET),
     ("Marine", "air_weapon", 0.0, ARC_UNSET),
@@ -3025,6 +3037,12 @@ const SC2_UNIT_ACQUIRE_ARC: [WeaponRow; 44] = [
     ),
     ("Viking", "air_weapon", 0.0, ARC_UNSET),
     ("Liberator", "air_weapon", 0.0, ARC_UNSET),
+    (
+        "Liberator",
+        "weapon",
+        32_768.0,
+        "LiberatorAGWeapon Arc 360, void WeaponData:331-341",
+    ),
     ("Banshee", "weapon", 0.0, ARC_UNSET),
     ("Probe", "weapon", 0.0, ARC_UNSET),
     ("Stalker", "weapon", 0.0, ARC_UNSET),
@@ -3219,7 +3237,7 @@ fn b28_weapon_mounts_follow_starcraft() -> TestResult {
 /// TurretData:24), unless its row says otherwise (B-30). A `ResetIfMoving` turret with no
 /// `YawIdleRate` in any layer (no `CTurret` default sets it, `core` TurretData:3-10) returns at
 /// its `YawRate` (owner answer to Q0065).
-const SC2_TURRET_IDLE: [(&str, &str, TurretIdleRef, &str); 13] = [
+const SC2_TURRET_IDLE: [(&str, &str, TurretIdleRef, &str); 14] = [
     (
         "Siege Tank",
         "weapon",
@@ -3255,6 +3273,12 @@ const SC2_TURRET_IDLE: [(&str, &str, TurretIdleRef, &str); 13] = [
         "weapon",
         TurretIdleRef::Hold,
         "Lurker turret, Hold, void TurretData:16",
+    ),
+    (
+        "Liberator",
+        "weapon",
+        TurretIdleRef::ResetIfMoving(40.32),
+        "LiberatorAG turret, void TurretData:28-35, parent FreeRotate YawRate 720 (liberty TurretData:22-27); no YawIdleRate, returns at YawRate (Q0065)",
     ),
     (
         "Phoenix",
@@ -6088,7 +6112,7 @@ type MoverRow = (Option<f32>, &'static [PhaseRow]);
 
 /// W-18 (plan `2026-11-27-weapon-delivery` D-2): every shipped weapon with missile movers, by
 /// analogue and block, with the 5.0.14 movers of its launch effect.
-const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
+const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 8] = [
     (
         "Phoenix",
         "air_weapon",
@@ -6156,6 +6180,18 @@ const SC2_MISSILE_MOVERS: [(&str, &str, &[MoverRow], f32, &str); 7] = [
         ],
         1.568,
         "LanzerTorpedoesLM, liberty EffectData:1707-1712 (plan 2026-11-28-missile-movers-b52 S2, S3)",
+    ),
+    (
+        "Liberator",
+        "weapon",
+        &[
+            // LiberatorAGMissile (void MoverData:423-434): one Guidance phase, Acceleration 3200 to
+            // MaxSpeed 40 (2.24 per tick, reached within a tick, rule 4). Defender Mode's cannon,
+            // plan 2026-12-08-liberator-defender-viking-landing D-4.
+            (None, &[(Some(2.24), 0.0, 2.24, None, None, None)]),
+        ],
+        2.24,
+        "LiberatorAGMissile, void MoverData:423-434",
     ),
     (
         "Liberator",
@@ -6816,4 +6852,72 @@ fn transports_follow_starcraft() {
         .collect();
     expected.sort();
     assert_eq!(seen, expected, "every row's analogue carries its transport");
+}
+
+/// P-19 of plan `2026-12-08-liberator-defender-viking-landing` (D-4, B-27): the Liberator
+/// analogue's Defender Mode, its cannon and its switch follow 5.0.14 (§2.1 L1 to L12).
+#[test]
+fn defender_mode_follows_starcraft() -> TestResult {
+    use sim_types::{
+        AbilityEffectSpec, AbilityTargetKind, AttackCommand, StructureRule, TargetPlane,
+    };
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let liberator = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Liberator")
+        .ok_or("the Liberator analogue")?;
+    let [mode] = liberator.modes.as_slice() else {
+        return Err("one mode".into());
+    };
+    // LiberatorMorphtoAG 4.0417 s, LiberatorMorphtoAA 1.5417 s, no random extra (L7, L8).
+    assert_eq!((mode.cast_ticks, mode.leave_cast_ticks), (73, 28));
+    assert_eq!(mode.cast_random_delay_max_ticks, SimScalar::ZERO);
+    assert_eq!(mode.leave_random_delay_max_ticks, SimScalar::ZERO);
+    // LiberatorAG: immobile, Stop and Attack only (L9).
+    assert!(mode.is_immobile && mode.unpushable);
+    assert!(mode.orders.stop && !mode.orders.hold_position);
+    assert_eq!(mode.orders.attack, AttackCommand::Attack);
+    assert_eq!(mode.air_weapon_override, Some(None), "no rockets (L9)");
+    // The zone: radius 5, ground non-structures, leash 9, reveal 5.5 (L4 to L6).
+    let zone = mode.zone.as_ref().ok_or("the zone")?;
+    assert_eq!(zone.radius, SimScalar::from_num(5));
+    assert_eq!(zone.leash, SimScalar::from_num(9));
+    assert_eq!(zone.reveal_radius, Some(SimScalar::from_num(5.5)));
+    assert_eq!(zone.filter.planes, [TargetPlane::Ground]);
+    assert_eq!(zone.filter.structures, StructureRule::Exclude);
+    // The cannon (L10 to L12).
+    let cannon = mode
+        .ground_weapon_override
+        .as_ref()
+        .and_then(Option::as_ref)
+        .ok_or("the cannon")?;
+    assert_eq!(cannon.max_range, SimScalar::from_num(10));
+    assert_eq!(cannon.base_damage, SimScalar::from_num(75));
+    assert_eq!(
+        (
+            cannon.period_ticks,
+            cannon.damage_point_ticks,
+            cannon.backswing_ticks
+        ),
+        (29, 2, 9)
+    );
+    assert_eq!(cannon.firing_arc, SimAngle::DEG_180, "Arc 360");
+    assert!(cannon.has_turret);
+    assert!((cannon.turret_turn_rate.to_degrees_f32() - 40.32).abs() < 0.01);
+    assert!((f(cannon.projectile_speed.ok_or("a missile")?) - 2.24).abs() < 0.001);
+    assert_eq!(cannon.upgrade_bonus_per_level, SimScalar::from_num(5));
+    // The switch: LiberatorAGTarget, range 5, every selected Liberator (L1, L2).
+    let [switch] = liberator.abilities.as_slice() else {
+        return Err("one ability".into());
+    };
+    assert_eq!(switch.target_kind, AbilityTargetKind::ToggleMode);
+    assert_eq!(switch.cast_range, SimScalar::from_num(5));
+    assert!(!switch.single_caster);
+    assert_eq!(switch.name, "Defender Mode");
+    assert_eq!(switch.leave_name.as_deref(), Some("Fighter Mode"));
+    assert!(
+        matches!(&switch.effect, AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
+    );
+    Ok(())
 }
