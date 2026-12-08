@@ -449,14 +449,6 @@ pub struct MovementMemory {
     /// when it reaches it. `None` between passes, and under any weapon without a strafe; a new
     /// order clears it with the rest of the order's memory.
     pub strafe_exit: Option<SimVec2>,
-    /// Whether this unit's pursuit of its attack target ended the last movement phase that ran
-    /// it standing inside its weapon's band of that target (`Pursuit::aim_if_in_range` settled):
-    /// the target was in reach at the end of the previous tick. Automatic targeting reads it to
-    /// tell a target that left reach (re-sorted, B-9) from a chase never in reach (kept, plan
-    /// `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`). Written only by the horizon
-    /// pipeline, on every tick the pursuit runs; a swing in progress leaves it as it was, and a
-    /// new order clears it with the rest of the order's memory.
-    pub chase_in_reach: bool,
 }
 
 /// The last sighting of an attack order's target by the attacker's player (plan
