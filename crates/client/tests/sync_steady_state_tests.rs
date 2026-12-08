@@ -2483,7 +2483,11 @@ fn stage_mixed_group(harness: &mut Harness) -> MixedGroup {
             && !a.capabilities.can_construct
             && a.capabilities.transport.is_none()
     });
-    let carrier_type = presentable_type(harness, |a| a.capabilities.transport.is_some());
+    // A unit carrier: the town halls carry too (plan `2026-12-07-transport-unload-cadence`
+    // Amendment 1).
+    let carrier_type = presentable_type(harness, |a| {
+        a.capabilities.transport.is_some() && a.mover_type == sim_types::MoverType::Air
+    });
     let flyer_type = presentable_type(harness, |a| {
         a.mover_type == sim_types::MoverType::Air
             && a.capabilities.transport.is_none()
