@@ -10159,4 +10159,4 @@ rollback; no bar was read and nothing was added or tuned.
 - **Decision (the orchestrator's standing default, §35.10 item 4):** two residuals are (R), so S-H100 stops trial P.
   `WP84` and `WP85` do not run; B-311 stays open with these traces; a further amendment (Amendment 32, §36) revises
   `D-H14` where a member refused at the island's fraction leaves a partner rolled back into it (items 4–6).
-  HB's and HBn's full re-measurement on this base is recorded in §10.48 when it completes.
+  HB's and HBn's full re-measurement on this base was cancelled by the orchestrator: trial P has stopped, and Amendment 32 re-measures on its own base.
