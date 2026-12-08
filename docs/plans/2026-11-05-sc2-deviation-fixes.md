@@ -1741,7 +1741,7 @@ Neural Parasite (their abilities' own plans).
   `CloakToggle`: the drain, the leave on exhaustion, concealment, the snapshot's stance and the card's two commands
   already exist for modes; a unit cannot be in two modes at once, and no 5.0.14 unit with a cloak toggle (Ghost,
   Banshee) has a morph. `CloakToggle { is_burrow: false }` keeps its current meaning and gets a register row for its
-  unread drain (B-315 below); it is not removed here. The queued-toggle defect B-95 applies to these modes as it does
+  unread drain (B-316 below); it is not removed here. The queued-toggle defect B-95 applies to these modes as it does
   to every toggle; plan `2026-12-08-liberator-defender-viking-landing` WP1's directional switch closes it for all.
   The mode's exhaustion rule is today's (energy below one tick's drain: energy 0 and the mode left), which matches
   `hasEnergy` to within one tick (minor detail, charter §8).
@@ -1753,7 +1753,7 @@ Neural Parasite (their abilities' own plans).
   no valid point refuses the cast before payment. The sourced fields (range 8, placement 8 around the caster) give
   this; that an out-of-range click blinks 8 toward it rather than failing is the reading of `PlacementAround
   CasterUnit`, and a deviation would only allow more (charter §8), so it is recorded, not asked. `TestCliff` is not
-  modelled: what it tests is not sourced (the sc2mapster page marks it unknown); B-314 records it. `ClearQueuedOrders
+  modelled: what it tests is not sourced (the sc2mapster page marks it unknown); B-315 records it. `ClearQueuedOrders
   0`: Blink keeps its immediate path (spellcaster plan D-7), which already leaves the orders.
 - **D-31-4. M4, a status may suppress attacks only.** `StatusSpec::suppress_attack: bool`, combined by OR in
   `StatusModifiers`; while set the unit starts no weapon strike (the gate in `combat_resolution.rs` that
@@ -1772,7 +1772,7 @@ Neural Parasite (their abilities' own plans).
 - **D-31-7. Presentation.** No new media. A cloak mode without its own atlas falls back to the unit's own clips with
   the stance looks, which is how 5.0.14 draws a cloaked unit (its own model, shimmering); the snapshot presents it as
   cloaked because the mode is not `burrowed`. Blink draws no flash (the client has no teleport effect); Lunge shows no
-  status mark. Both are recorded as B-316 (presentation, below), not built. WP1 checks whether the Lurker analogue's
+  status mark. Both are recorded as B-317 (presentation, below), not built. WP1 checks whether the Lurker analogue's
   burrow clip follows the shortened channel (the published channel) or the catalog's `cast_ticks`; if the latter, it
   files a presentation bug instead of fixing it.
 - **D-31-8. Checksum.** No hashed field is added and the encoding (schema 80) is untouched: catalog fields are not
@@ -1854,7 +1854,7 @@ and `world/abilities.rs`); each ends with `git merge origin/main` and `cargo gat
   [`docs/evidence/2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-deviation-fixes.md) (§22, or the next
   free: §21 belongs to Amendment 30). `DESIGN.md`: B-68 narrowed to the four deferred researches; B-69 narrowed (the
   Ghost's and Banshee's cloaks, Blink, Shadow Stride and Lunge shipped; Microbial Shroud and Neural Parasite added to
-  its list of missing abilities); B-314 to B-316 filed (A31.9); the doc 08 tables for the seven researches. This
+  its list of missing abilities); B-315 to B-317 filed (A31.9); the doc 08 tables for the seven researches. This
   plan: "As built" under this amendment.
 
 **WP-S (XS; after plan `2026-12-08-liberator-defender-viking-landing` WP4 is on `main`).** Smart Servos' Viking part
@@ -1890,13 +1890,13 @@ its `UnitOrder::SwitchMode`; if WP2 is first, its WP1 keeps the transient path.
 | S-6 | A 5.0.14 value of A31.2 disagrees with the data on a re-read | Stop. Correct this table first. |
 | S-7 | Anyone runs a held-out set (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, seeds 500,001 to 500,016) | Forbidden. Measurement uses the seeds of record, development seeds 1 to 16 and harness seeds 1 to 1,000. |
 
-**New register rows** (numbers from B-314, or the next free at merge; filed by WP6):
+**New register rows** (numbers from B-315, or the next free at merge; filed by WP6):
 
-- **B-314** (unsourced): Blink and Shadow Stride ignore their teleport's `TeleportFlags TestCliff` (`liberty`
+- **B-315** (unsourced): Blink and Shadow Stride ignore their teleport's `TeleportFlags TestCliff` (`liberty`
   EffectData:2355, `voidmulti` :1482); what the flag tests is not sourced. Research item.
-- **B-315**: `AbilityEffectSpec::CloakToggle::energy_cost_per_second` is read nowhere, and a `CloakToggle` charges its
+- **B-316**: `AbilityEffectSpec::CloakToggle::energy_cost_per_second` is read nowhere, and a `CloakToggle` charges its
   energy cost on both switches; no shipped unit carries a non-burrow `CloakToggle` (cloaks are modes, D-31-2).
-- **B-316** (presentation): a Blink or Shadow Stride draws no teleport effect and Lunge no status mark.
+- **B-317** (presentation): a Blink or Shadow Stride draws no teleport effect and Lunge no status mark.
 
 **Risk.** `Entity::ability_cooldowns` and `ability_uses` hold four slots. The Ghost analogue's later Snipe, EMP and
 Nuke plus its cloak toggle reach four; any more needs the arrays widened (hashed, a schema bump) in that plan.
