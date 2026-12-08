@@ -1,6 +1,6 @@
 //! The combined modifiers of the statuses a unit carries (plan
 //! `2026-11-10-spellcaster-mechanics` D-3, §6): stun, movement speed, weapon range, reveal and
-//! the suppressions of detection, collision, boarding and Blink.
+//! the suppressions of detection, collision, boarding, Blink and attacks.
 //!
 //! # Responsibility
 //! Folds a unit's statuses into one [`StatusModifiers`] and states how each modifier changes
@@ -28,13 +28,14 @@ use sim_types::{EntityId, SimScalar, StatusSpec};
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent modifiers of the status data (stun, reveal, four suppressions), each read \
+    reason = "independent modifiers of the status data (stun, reveal, five suppressions), each read \
               by a different system"
 )]
 pub struct StatusModifiers {
     /// The unit cannot move, attack or cast (its orders wait).
     pub stun: bool,
-    /// Product of the statuses' movement speed factors, `0..=1`.
+    /// Product of the statuses' movement speed factors, non-negative: below 1 slows, above 1
+    /// speeds up (saturating).
     pub move_speed_factor: SimScalar,
     /// Sum of the range changes of ranged (non-melee) weapons, world units.
     pub ranged_weapon_range_delta: SimScalar,
@@ -53,6 +54,9 @@ pub struct StatusModifiers {
     pub suppress_boarding: bool,
     /// The unit cannot Blink.
     pub suppress_blink: bool,
+    /// The unit starts no weapon swing (plan `2026-11-05-sc2-deviation-fixes` Amendment 31,
+    /// D-31-4).
+    pub suppress_attack: bool,
 }
 
 impl Default for StatusModifiers {
@@ -74,6 +78,7 @@ impl StatusModifiers {
         suppress_collision: false,
         suppress_boarding: false,
         suppress_blink: false,
+        suppress_attack: false,
     };
 
     /// Folds the statuses `entity` carries in `effects`, reading their specs from `spells`.
@@ -112,6 +117,7 @@ impl StatusModifiers {
             suppress_collision: self.suppress_collision || spec.suppress_collision,
             suppress_boarding: self.suppress_boarding || spec.suppress_boarding,
             suppress_blink: self.suppress_blink || spec.suppress_blink,
+            suppress_attack: self.suppress_attack || spec.suppress_attack,
         }
     }
 

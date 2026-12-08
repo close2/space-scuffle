@@ -140,6 +140,7 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }];
     Ok(kind)
 }

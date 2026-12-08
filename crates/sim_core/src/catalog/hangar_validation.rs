@@ -427,7 +427,16 @@ mod tests {
             .units
             .archetypes()
             .filter(|a| a.mover_type == MoverType::Air && a.weapon.is_some())
-            .filter(|a| a.capabilities.modes.is_empty() && a.harvester.is_none())
+            // A mode that keeps the default stance (a transient cloak, plan
+            // `2026-11-05-sc2-deviation-fixes` Amendment 31) changes nothing a hangar reads.
+            .filter(|a| {
+                a.capabilities.modes.iter().all(|mode| {
+                    mode.mover_type_override.is_none()
+                        && !mode.is_immobile
+                        && mode.ground_weapon_override.is_none()
+                        && mode.air_weapon_override.is_none()
+                }) && a.harvester.is_none()
+            })
             .filter(|a| a.capabilities.transport.is_none())
             .map(|a| a.unit_type_id)
             .collect();

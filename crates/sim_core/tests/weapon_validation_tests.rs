@@ -96,6 +96,8 @@ fn blink_ability() -> AbilitySpec {
         effect: AbilityEffectSpec::BlinkTeleport {
             max_range: SimScalar::from_num(30),
             cooldown_ticks: 0,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -105,6 +107,7 @@ fn blink_ability() -> AbilitySpec {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }
 }
 
