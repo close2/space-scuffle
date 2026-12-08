@@ -40,3 +40,5 @@ Options:
 traces still guard against real stalls.
 
 ## Answer
+
+(a) Accept these predicted misses in advance — agreed (give-ups +1 at `corridor` 314 and the listed column shifts at or below the plan's predicted values). Any other miss, or any trace showing a real stall with a reachable point / Hold Position unit moved / out-of-band push, still stops the trial.

@@ -30,3 +30,9 @@ Options:
 **Recommendation:** (a) unless you know the engine differs.
 
 ## Answer
+
+(a) Keep the defaults — agreed.
+
+**Verified SC2 5.0.14 notes (for completeness):**
+- **U-1 / U-2:** Ground-targeted `Unload All At` flies to the point, stops, and unloads, and a later `Move` cancels it (matching the built default). Self-targeted `Unload All` (clicking the transport itself) drops continuously while flying and is not cancelled by a later `Move`.
+- **U-3:** Unloads sequentially by cargo slot/load order; the 50-tick give-up guard over unpathable terrain is fine.

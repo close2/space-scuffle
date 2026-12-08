@@ -26,3 +26,5 @@ Options:
 and the media pipeline for modes already exists.
 
 ## Answer
+
+(b) Generate all 9 clips now — agreed, with relaxed review: the owner will likely regenerate them later, so do not spend excessive retries/budget trying to perfect them and accept imperfect/mediocre clips as long as they pass basic pipeline/keying.
