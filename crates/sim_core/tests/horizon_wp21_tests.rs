@@ -202,7 +202,7 @@ fn solver_is_unaffected_by_wp21() {
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_STUTTER_CHECKSUM: u64 = 17_616_291_480_021_708_865;
+const SOLVER_STUTTER_CHECKSUM: u64 = 10_388_830_820_182_135_680;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -220,7 +220,7 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 17_616_291_480_021_708_865;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_CORNER_CHECKSUM: u64 = 14_709_894_779_736_039_586;
+const SOLVER_CORNER_CHECKSUM: u64 = 11_988_469_243_583_508_464;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -244,7 +244,7 @@ const SOLVER_CORNER_CHECKSUM: u64 = 14_709_894_779_736_039_586;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 16_921_018_755_190_251_071;
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 5_151_081_210_307_853_473;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -266,7 +266,7 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 16_921_018_755_190_251_071;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 8_407_373_587_301_027_569;
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 10_535_939_204_608_310_185;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -320,7 +320,7 @@ fn the_extension_speed_up_is_bit_identical() {
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 14_418_625_619_238_311_502;
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 15_067_306_777_393_982_455;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -344,7 +344,7 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 14_418_625_619_238_311_502;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const HORIZON_STUTTER_CHECKSUM: u64 = 4_416_740_025_546_099_846;
+const HORIZON_STUTTER_CHECKSUM: u64 = 10_498_614_878_181_564_752;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -362,7 +362,7 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 4_416_740_025_546_099_846;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const HORIZON_CORNER_CHECKSUM: u64 = 1_624_724_686_868_096_007;
+const HORIZON_CORNER_CHECKSUM: u64 = 13_161_064_609_523_349_524;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -391,4 +391,4 @@ const HORIZON_CORNER_CHECKSUM: u64 = 1_624_724_686_868_096_007;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 2_820_751_947_095_468_959;
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 16_032_523_892_054_666_687;

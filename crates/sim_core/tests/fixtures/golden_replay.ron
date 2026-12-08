@@ -685,8 +685,12 @@
 // countdown (a `u16`) and the `UnitOrder` tag 29 (`UnloadAt`) are hashed and the schema number is hashed. Behaviour:
 // none. The trace-identity probe (the countdown and the tag unencoded, at schema 79) reproduces the previous list at
 // every checkpoint, on native release.
+// Re-recorded for checksum schema 81 (plan `2026-12-08-liberator-defender-viking-landing` §6, 80 -> 81): each
+// entity's zone point (`Entity::mode_zone`, an option tag) and the `UnitOrder` tag 30 (`SwitchMode`) are hashed and
+// the schema number is hashed. Behaviour: none. The trace-identity probe (the point unhashed, a switch encoded as the
+// `CastAbility` it replaced, at schema 80) reproduces the previous list at every checkpoint, on native release.
 (
-    checksum_schema: 80,
+    checksum_schema: 81,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -712,25 +716,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x126ba98a2ab321f7,
-        0xee2a76a6a21f8d99,
-        0x47b8db40cdfca4a3,
-        0xb9cb74f0bae48ac7,
-        0x225b63d79ab831ff,
-        0x463d87b5ebfe487b,
-        0x63e1875558df36c1,
-        0x4f9962268a805e9d,
-        0x797cc357529f982c,
-        0x356208503c07747e,
-        0x6c4de3a5d3ec10d4,
-        0x19876606eb6a2abc,
-        0x1532d4529e3acd95,
-        0x762971d9a2ed7d15,
-        0x756736004b0fa233,
-        0x08b11b604b4fbf59,
-        0x4f8fa281d779e7c8,
-        0x1da08798e66ac860,
-        0xa056039cbb20abf3,
-        0x61a8f9caee264f27,
+        0x301c3658defb0749,
+        0xc418484103ee8093,
+        0x2dfc49a63164b7a4,
+        0x975bdbce52c1e606,
+        0x8bdbd434f4638e71,
+        0x769ebafad8f34735,
+        0xee2fe2d7eed1a4d0,
+        0xed85088b2d975cb9,
+        0xe6b19c83f98ed9fc,
+        0x2bb846f4ae91790e,
+        0x314ab53e65ca135c,
+        0x35866a9cf4aee914,
+        0x99a92cfcf4510b0c,
+        0x671a9899d2154d64,
+        0xae1b06afa4592f03,
+        0x2ddb543ce0c5c0e4,
+        0x388dd39aee7e6756,
+        0xf58ecac5b429c9ed,
+        0x2a8fd4054d5aefab,
+        0x6bdda3d0f167b4ad,
     ],
 )
