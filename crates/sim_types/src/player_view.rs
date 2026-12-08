@@ -82,10 +82,11 @@ pub struct PlayerView {
     /// own entities.
     #[serde(default)]
     pub revealed: Vec<EntityId>,
-    /// Readiness of every effect-tree ability (`AbilityEffectSpec::Effect`) of the viewer's
-    /// living, uncarried, completed units, sorted by entity ID and then ability index (plan
-    /// `2026-11-10-spellcaster-mechanics` D-10). The command card reads its cooldown and energy
-    /// locks here.
+    /// Readiness of every cast the command card offers (`AbilitySpec::is_cast_command`: a
+    /// targeted effect tree or placed structure, an effect tree on the caster, a teleport) of the
+    /// viewer's living, uncarried, completed units, sorted by entity ID and then ability index
+    /// (plan `2026-11-10-spellcaster-mechanics` D-10). The command card reads its cooldown and
+    /// energy locks here.
     #[serde(default)]
     pub cast_states: Vec<CastStateView>,
     /// The viewer's production structures' rally waypoints that resolve to a point, one entry
@@ -589,8 +590,9 @@ pub struct AbilityLockView {
     pub ability_index: u8,
 }
 
-/// Whether one of the viewer's units could pay for and repeat one of its targeted abilities (an
-/// effect tree or a placed structure).
+/// Whether one of the viewer's units could pay for and repeat one of the casts its command card
+/// offers (a targeted effect tree or placed structure, an effect tree on the caster, a
+/// teleport).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CastStateView {
     /// The unit.

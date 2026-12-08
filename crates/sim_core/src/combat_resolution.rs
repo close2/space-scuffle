@@ -747,7 +747,12 @@ impl SimWorld {
             };
 
             let source = weapon_source_with_mode(arch, entity, mode_weapon.as_ref(), weapon.spec);
-            let target_info = target_opt_id.and_then(|id| {
+            // A unit whose statuses suppress attacks starts no swing: its weapon steps without
+            // a target, so the cooldown still runs, unless a swing is already winding up (plan
+            // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-4; 5.0.14 `SuppressAttack`).
+            let suppressed = entity.status_modifiers().suppress_attack
+                && !matches!(entity.weapon_phase, WeaponPhase::Windup { .. });
+            let target_info = target_opt_id.filter(|_| !suppressed).and_then(|id| {
                 let snapshot = target_snapshot?;
                 Self::swing_target_live(&context, entity, snapshot).then_some(WeaponTarget {
                     id,
