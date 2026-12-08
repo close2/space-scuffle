@@ -282,7 +282,8 @@ impl SimWorld {
 
     /// Gives one admitted recipient its switch: queued behind a busy queue; after the running
     /// channel, in place of its orders; or cast now, in place of its orders (`StarCraft` II's
-    /// morphs are not `Transient`, plan `2026-11-09-client-mode-commands` D-6a).
+    /// morphs are not `Transient`, plan `2026-11-09-client-mode-commands` D-6a), except for a
+    /// transient switch, which keeps them.
     fn order_switch(
         &mut self,
         cmd: &PlayerCommand,
@@ -317,7 +318,15 @@ impl SimWorld {
             }
             return;
         }
-        if self.execute_switch_now(id, ability_index, direction, target) {
+        // A transient switch (a cloak, plan `2026-11-05-sc2-deviation-fixes` Amendment 31,
+        // D-31-2) leaves the unit's orders as they are.
+        let transient = self
+            .entities
+            .get(&id)
+            .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
+            .and_then(|arch| switch_parts(arch, ability_index))
+            .is_some_and(|(ability, _)| ability.transient);
+        if self.execute_switch_now(id, ability_index, direction, target) && !transient {
             if let Some(entity) = self.entities.get_mut(&id) {
                 entity.replace_orders_after_mode_switch();
             }

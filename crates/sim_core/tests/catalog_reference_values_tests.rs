@@ -831,7 +831,7 @@ const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 5] = [
 
 /// Research cost of every upgrade: `(upgrade slug, [minerals, gas], source)`, the research ability's
 /// `InfoArray` `Resource` entries.
-const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 82] = [
+const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 81] = [
     (
         "infantry_weapons_1",
         [100, 100],
@@ -1231,11 +1231,6 @@ const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 82] = [
         "anabolic_synthesis",
         [150, 150],
         "voidmulti AbilData:1105 (UltraliskCavernResearch Research1)",
-    ),
-    (
-        "microbial_shroud",
-        [150, 150],
-        "voidmulti AbilData:599 (InfestationPitResearch Research6)",
     ),
     (
         "neural_parasite",
@@ -6667,7 +6662,7 @@ fn cast_stopping_flags_follow_starcraft() {
         for ability in archetype
             .abilities
             .iter()
-            .filter(|ability| ability.effect.is_targeted_cast())
+            .filter(|ability| ability.is_targeted_cast())
         {
             let row = SC2_CAST_STOPPING
                 .iter()

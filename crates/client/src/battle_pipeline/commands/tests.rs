@@ -1452,6 +1452,7 @@ fn install_scratch_cast(
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     });
     Ok((kind, u8::try_from(archetype.abilities.len() - 1)?))
 }
@@ -1526,6 +1527,147 @@ fn a_cast_is_sent_to_the_capable_members_and_revalidated_member_by_member() -> T
         Err(SubmissionError::EmptySelection),
         "nobody holds the cast"
     );
+    Ok(())
+}
+
+/// Plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-3: every shipped teleport aimed at a
+/// point (Blink, Shadow Stride) is a point cast the card offers, and the simulation would take
+/// its order once researched, at any distance.
+#[test]
+fn a_shipped_teleport_is_a_point_cast_accepted_at_any_distance_once_researched() -> TestResult {
+    let (mut world, _) = role_fixture()?;
+    let teleports: Vec<(UnitTypeId, u8, String)> = world
+        .catalog
+        .archetypes()
+        .flat_map(|archetype| {
+            archetype
+                .abilities
+                .iter()
+                .zip(0_u8..)
+                .filter(|(ability, _)| {
+                    matches!(ability.effect, AbilityEffectSpec::BlinkTeleport { .. })
+                })
+                .map(|(ability, index)| (archetype.unit_type_id, index, ability.name.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        teleports.len() >= 2,
+        "Blink and Shadow Stride: {teleports:?}"
+    );
+    for (kind, index, name) in teleports {
+        let archetype = world.catalog.get(kind)?;
+        let ability = &archetype.abilities[usize::from(index)];
+        assert_eq!(cast_of_ability(ability), Some(CastTarget::Point), "{name}");
+        let slug = archetype.slug.clone();
+        let research = world
+            .upgrade_catalog
+            .upgrades()
+            .find(|upgrade| {
+                upgrade.effects.iter().any(|effect| {
+                    matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, ability_slug }
+                        if *target_slug == slug && *ability_slug == name)
+                })
+            })
+            .map(|upgrade| upgrade.slug.clone())
+            .ok_or("its research")?;
+        let at = SimVec2::new(SimScalar::from_i32(20), SimScalar::from_i32(20));
+        let unit = world.spawn_unit(kind, ME, at)?;
+        let far = Some(SimVec2::new(
+            SimScalar::from_i32(60),
+            SimScalar::from_i32(20),
+        ));
+        assert!(
+            !world.would_accept_cast_order(unit, index, far, None),
+            "{name}: locked"
+        );
+        if !world.player_upgrades[ME.slot().ok_or("slot")?]
+            .completed_upgrade_slugs
+            .contains(&research)
+        {
+            world.research_upgrade(ME, &research)?;
+        }
+        assert!(
+            world.would_accept_cast_order(unit, index, far, None),
+            "{name}: 40 away"
+        );
+    }
+    Ok(())
+}
+
+/// Plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5: an `InstantSelf` effect tree is
+/// an instant cast; it is sent without a target, and the tick runs it on each caster.
+#[test]
+fn an_instant_cast_is_sent_without_a_target_and_runs_on_each_caster() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let spells = sim_fixtures::spells_with(
+        "(statuses: [(name: \"scratch_haste\", duration_ticks: 5.0, move_speed_factor: 2.0)])",
+        "(effects: [(name: \"scratch_haste\", node: ApplyStatus((status: \"scratch_haste\")))])",
+    )?;
+    world.catalog.set_spell_catalog(spells)?;
+    let kind = type_where(&world, |a| {
+        !is_dome(a)
+            && a.max_speed > SimScalar::ZERO
+            && a.abilities.len() <= 3
+            && !a.capabilities.can_construct
+    })?;
+    let archetype = world.catalog.get_mut(kind)?;
+    archetype.abilities.push(AbilitySpec {
+        name: "Scratch haste".to_owned(),
+        target_kind: AbilityTargetKind::InstantSelf,
+        energy_cost: SimScalar::ZERO,
+        cooldown_ticks: 10,
+        cast_range: SimScalar::ZERO,
+        effect: AbilityEffectSpec::Effect("scratch_haste".to_owned()),
+        leave_name: None,
+        cast_backswing_ticks: 0,
+        single_caster: true,
+        target_filter: None,
+        origin: None,
+        usage: sim_types::AbilityUsage::default(),
+        stops_without_deceleration: false,
+        casts_while_moving: false,
+        transient: false,
+    });
+    let index = u8::try_from(archetype.abilities.len() - 1)?;
+    assert_eq!(
+        cast_of_ability(&archetype.abilities[usize::from(index)]),
+        Some(CastTarget::Instant)
+    );
+    let a = scratch_caster(&mut world, kind, 0, 0)?;
+    let b = scratch_caster(&mut world, kind, 1, 0)?;
+    let key = CastKey {
+        holder: kind,
+        ability_index: index,
+    };
+    let cast = CastOrder {
+        key,
+        target_pos: None,
+        target_entity: None,
+        queued: false,
+    };
+    queue.submit_cast(&world, ME, &[a, b], cast)?;
+    let sent: Vec<_> = queue.pending_commands().map(|(_, c)| c.clone()).collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].entities, [a, b], "every caster, not one");
+    assert_eq!(
+        sent[0].order,
+        UnitOrder::CastAbility {
+            ability_index: index,
+            target_pos: None,
+            target_entity: None,
+        }
+    );
+    let (mut input, mut sequences, mut rejected) = (bundle(), Vec::new(), Vec::new());
+    queue.prepare_tick(&world, &mut input, &mut sequences, &mut rejected)?;
+    world.step(&input);
+    for unit in [a, b] {
+        assert_eq!(
+            world.entities[&unit].status_modifiers().move_speed_factor,
+            SimScalar::from_i32(2),
+            "the tick ran the tree on each caster"
+        );
+    }
     Ok(())
 }
 
