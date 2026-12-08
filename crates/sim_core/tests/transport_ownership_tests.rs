@@ -506,6 +506,13 @@ fn carrier_identity_changes_checksum_and_schedule_replays_for_two_thousand_ticks
     right
         .world
         .try_load_unit_into_transport(ids[1][0], ids[1][1])?;
+    // The boarding order is hashed (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+    // D-A1, schema 81): the left world boards as often, to the same carrier, so the two
+    // differ in nothing.
+    left.world
+        .try_unload_unit_from_transport(ids[0][0], point(4, 4))?;
+    left.world
+        .try_load_unit_into_transport(ids[0][0], ids[0][1])?;
     for tick in 0..2000 {
         for (f, ids) in [(&mut left, ids[0]), (&mut right, ids[1])] {
             if tick % 100 == 25 {
