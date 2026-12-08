@@ -162,6 +162,16 @@ pub enum GameCommandError {
         /// The carrier's largest passenger, in slots.
         max: u32,
     },
+    /// The carrier takes only the archetypes its passenger list names, and this passenger's is
+    /// not one (5.0.14's `CValidatorUnitType` load validator; plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A5).
+    #[error("{carrier:?} does not take {passenger:?} aboard")]
+    PassengerNotAccepted {
+        /// Requested carrier.
+        carrier: EntityId,
+        /// The passenger refused.
+        passenger: EntityId,
+    },
     /// The carrier holds nobody to unload.
     #[error("no selected carrier holds passengers")]
     NothingToUnload,

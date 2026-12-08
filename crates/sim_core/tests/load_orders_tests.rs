@@ -40,11 +40,14 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let (carrier_type, capacity) = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.transport.is_some())
+        .find(|a| a.capabilities.transport.is_some() && a.mover_type == MoverType::Air)
         .map(|a| {
             (
                 a.unit_type_id,
-                a.capabilities.transport.map_or(0, |spec| spec.cargo_space),
+                a.capabilities
+                    .transport
+                    .as_ref()
+                    .map_or(0, |spec| spec.cargo_space),
             )
         })
         .ok_or("no carrier in the catalog")?;
@@ -108,7 +111,7 @@ impl Fixture {
         let arch = self.world.catalog.get_mut(kind)?;
         let spec = arch.capabilities.transport.as_mut().ok_or("a carrier")?;
         edit(spec);
-        Ok(*spec)
+        Ok(spec.clone())
     }
 
     /// The sum of the carrier's and `kind`'s collision radii, world units.

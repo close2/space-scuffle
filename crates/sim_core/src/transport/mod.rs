@@ -111,6 +111,8 @@ pub(crate) struct TransportWorkspace {
     death_members: Vec<(EntityId, EntityId)>,
     // Carriers unloading here, ascending; rebuilt by each unload-here pass.
     pub(crate) unloading: Vec<EntityId>,
+    // Load All candidates as (squared centre distance, id); rebuilt by each Load All order.
+    pub(crate) load_all_candidates: Vec<((u128, u128), EntityId)>,
 }
 
 impl SimWorld {
@@ -330,6 +332,18 @@ impl SimWorld {
             }
         }
         self.validate_displacement_destination_prevalidated(passenger, destination)?;
+        self.commit_unload(passenger, carrier, destination)
+    }
+
+    /// Sets the validated `passenger` of `carrier` down at `destination`: the commit shared by
+    /// an unload and the release of a dead carrier's cargo (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A10).
+    fn commit_unload(
+        &mut self,
+        passenger: EntityId,
+        carrier: EntityId,
+        destination: SimVec2,
+    ) -> Result<TransportReceipt, TransportAdmissionError> {
         let actor = self
             .entities
             .get_mut(&passenger)

@@ -9,8 +9,9 @@
 //! 4. Authored upgrades name their faction and weapon or armor classes by slug; loading resolves
 //!    them against a [`FactionCatalog`] into [`UpgradeDef`] and [`UpgradeEffect`], which carry
 //!    only the numeric IDs, and fails with a typed error naming the upgrade for an unknown slug.
-//! 5. The weapon hit effects ([`UpgradeEffect::WeaponHitEffect`]) are also indexed by target
-//!    archetype slug in catalog order, so a hit finds its archetype's effects without scanning
+//! 5. The weapon hit effects ([`UpgradeEffect::WeaponHitEffect`]) and transport deltas
+//!    ([`UpgradeEffect::ModifyTransport`]) are also indexed by target archetype slug in catalog
+//!    order, so a hit or a carrier's spec query finds its archetype's entries without scanning
 //!    every upgrade.
 
 use crate::catalog::FactionCatalog;
@@ -93,6 +94,11 @@ enum UpgradeEffectDef {
         target_slug: String,
         effect: String,
     },
+    ModifyTransport {
+        target_slug: String,
+        cargo_space_delta: u32,
+        max_cargo_count_delta: u32,
+    },
 }
 
 impl UpgradeEffectDef {
@@ -143,6 +149,15 @@ impl UpgradeEffectDef {
             } => UpgradeEffect::WeaponHitEffect {
                 target_slug,
                 effect,
+            },
+            Self::ModifyTransport {
+                target_slug,
+                cargo_space_delta,
+                max_cargo_count_delta,
+            } => UpgradeEffect::ModifyTransport {
+                target_slug,
+                cargo_space_delta,
+                max_cargo_count_delta,
             },
         })
     }
@@ -212,6 +227,19 @@ pub struct WeaponHitUnlock {
     pub effect: String,
 }
 
+/// Slots and places an upgrade adds to a carrier archetype's transport
+/// ([`UpgradeEffect::ModifyTransport`]; plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// D-A9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransportUnlock {
+    /// Slug of the upgrade whose completion adds them.
+    pub upgrade_slug: String,
+    /// Slots added to `cargo_space`.
+    pub cargo_space_delta: u32,
+    /// Places added to `max_cargo_count`.
+    pub max_cargo_count_delta: u32,
+}
+
 /// Read-only indexed catalog of all registered game upgrades.
 #[derive(Debug, Clone, Default)]
 pub struct UpgradeCatalog {
@@ -219,6 +247,8 @@ pub struct UpgradeCatalog {
     upgrades_by_slug: BTreeMap<String, UpgradeId>,
     /// Weapon hit effects by target archetype slug, in upgrade-id then effect order.
     hit_effects_by_target: BTreeMap<String, Vec<WeaponHitUnlock>>,
+    /// Transport deltas by target archetype slug, in upgrade-id then effect order.
+    transport_deltas_by_target: BTreeMap<String, Vec<TransportUnlock>>,
 }
 
 impl UpgradeCatalog {
@@ -275,19 +305,32 @@ impl UpgradeCatalog {
         }
         for def in catalog.upgrades_by_id.values() {
             for effect in &def.effects {
-                if let UpgradeEffect::WeaponHitEffect {
-                    target_slug,
-                    effect,
-                } = effect
-                {
-                    catalog
+                match effect {
+                    UpgradeEffect::WeaponHitEffect {
+                        target_slug,
+                        effect,
+                    } => catalog
                         .hit_effects_by_target
                         .entry(target_slug.clone())
                         .or_default()
                         .push(WeaponHitUnlock {
                             upgrade_slug: def.slug.clone(),
                             effect: effect.clone(),
-                        });
+                        }),
+                    UpgradeEffect::ModifyTransport {
+                        target_slug,
+                        cargo_space_delta,
+                        max_cargo_count_delta,
+                    } => catalog
+                        .transport_deltas_by_target
+                        .entry(target_slug.clone())
+                        .or_default()
+                        .push(TransportUnlock {
+                            upgrade_slug: def.slug.clone(),
+                            cargo_space_delta: *cargo_space_delta,
+                            max_cargo_count_delta: *max_cargo_count_delta,
+                        }),
+                    _ => {}
                 }
             }
         }
@@ -339,6 +382,15 @@ impl UpgradeCatalog {
     #[must_use]
     pub fn weapon_hit_effects(&self, target_slug: &str) -> &[WeaponHitUnlock] {
         self.hit_effects_by_target
+            .get(target_slug)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The transport deltas upgrades add to the archetype `target_slug`, in upgrade-id order;
+    /// empty when none does (plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A9).
+    #[must_use]
+    pub fn transport_deltas(&self, target_slug: &str) -> &[TransportUnlock] {
+        self.transport_deltas_by_target
             .get(target_slug)
             .map_or(&[], Vec::as_slice)
     }

@@ -111,6 +111,20 @@ pub enum UpgradeEffect {
         /// Effect key of `ability_effects.ron`, run with the struck unit as its target.
         effect: String,
     },
+    /// Adds slots and places to a carrier archetype's transport, once the owner has completed
+    /// the upgrade (5.0.14 Neosteel Armor's `Abil,CommandCenterTransport,MaxCargoCount` and
+    /// `TotalCargoSpace` deltas; plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A9).
+    ///
+    /// Adds no per-player state: the completed upgrade slug is the unlock, read by the
+    /// carrier's spec query.
+    ModifyTransport {
+        /// Target carrier archetype slug.
+        target_slug: String,
+        /// Slots added to `TransportSpec::cargo_space`.
+        cargo_space_delta: u32,
+        /// Places added to `TransportSpec::max_cargo_count`.
+        max_cargo_count_delta: u32,
+    },
 }
 
 /// Cumulative stat modifications applied to a specific unit type for a player.
@@ -252,7 +266,8 @@ impl PlayerUpgradeState {
                         .insert(ability_slug.clone());
                 }
                 // The completed slug inserted above is the whole unlock; the hit reads it.
-                UpgradeEffect::WeaponHitEffect { .. } => {}
+                // Likewise: the carrier's spec query reads the completed slug (D-A9).
+                UpgradeEffect::WeaponHitEffect { .. } | UpgradeEffect::ModifyTransport { .. } => {}
             }
         }
         *self = staged;

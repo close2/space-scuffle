@@ -236,7 +236,9 @@ impl SimWorld {
         }
         self.record_order_paths(entity, out);
         if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
-            if let Some(spec) = arch.capabilities.transport {
+            // The effective spec, with the owner's upgrades' slots (plan
+            // `2026-12-07-transport-unload-cadence` Amendment 1, D-A9).
+            if let Some(spec) = self.transport_spec(entity.id) {
                 out.carriers.push(CarrierView {
                     entity: entity.id,
                     slots_used: self.carrier_slots_used(entity.id),
