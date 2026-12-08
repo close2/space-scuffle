@@ -3083,3 +3083,49 @@ was not played. No arm was added, `D-H14` was not changed, no bar was read and n
 - **Classification for the orchestrator:** 560 (O); 27 seed 19 (O); 38b seed 15 (O); `corner` 750 (R); `lanes` 333
   (R). Under S-H100 and the orchestrator's standing decision, any (R) stops trial P: `WP84` does not run, B-311 stays
   open with these traces, and a further amendment revises `D-H14`'s admission clause (item 6 with items 4–5).
+
+### 10.49 Amendment 32 (planning: B-311's residual traced to `D-H14`'s admission; rule `D-H14′`; B-319 re-traced to `restore_bands`, rule `D-H15`; plan §36)
+
+Planning agent, 2026-12-08, base `main` `efcb0728`. The scratch tree is detached at `143cf481`, whose crates equal
+`efcb0728`'s. Development seeds only: `corner` 750, `lanes` 333, `enemy-press` 907 and 794, one run each.
+**No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016).
+XD was not played, and no family row or matrix was run. Nothing was tuned: the rules were written in `PREBARS.md`
+before anything was built, and every planning run was listed there before it ran.
+
+- **Scratch** `~/scratch/a32-plan/` (never committed):
+  - `wt/`, the detached tree;
+  - `scripts/`:
+    - `build.sh`, the scratch builder;
+    - `mkruleK.py` `13cb322e7196f515…` (`D-H14′`, derived from `mkruleJ.py` `9b501355…`);
+    - `mkruleV.py` `56100add4bb7d437…` (`D-H15`);
+    - the print parts `mkdbgK.py` `70419ce5…` and `mkdbgV.py` `649871f7…` (its first version's anchor matched twice
+      and failed before any build, recorded in `logs/hashes.txt`);
+    - `mkprobe.py` `409c2bbd…` and trial N's `HBN.patch` `26eaa65b…`, copied unchanged;
+  - `py/`: §10.48's tools plus `guardcheck.py`, which lists every friend pair the rollback leaves below min(its prior
+    distance, 0.95 × radius sum);
+  - `PREBARS.md`, final sha256 `8f496a2782d7e932…` (rule `D-H14′` and the planning runs; dated addenda for B-319's
+    trace and `D-H15`, each before the build it registers, and for each check's result);
+  - `amendment32.md`, `tr/`, `bin/` and `logs/`.
+- **Builds:** HBK and HBV (compile checks); HBKd (HBK + `mkprobe` part `d` + `mkdbgK`); HBNd319 (base + `HBN.patch` +
+  part `d` + `mkdbgV`); HBNVd (HBNd319 + `mkruleV`).
+- **`D-H14′`'s mechanism check** (HBKd; `tr/{corner750,lanes333,enemy-press907}-HBKd.{csv,err}`):
+  - `corner` 750: tick 70 is the scene's only tick with rollback motion. `JOIN 6 7` as on HBP, then `FREEZE6 7 slid`
+    (and 11) and `HOLDJ 6 by 7`; the rest of the island rolls back by f = 0.23915. `fo_move_max` 0.06469 (HB 0.07099,
+    HBP 0.11341).
+  - `lanes` 333: tick 182, `FREEZE6 21 slid`, `HOLDJ 13 by 21`, `HOLDJ 24 by 13`. `fo_move_max` 0.05302 (HB 0.05302,
+    HBP 0.11929).
+  - `enemy-press` 907: 32 ticks with rollback motion. `fo_move_max` 0.04000 (HB 0.98887, HBP 0.04550).
+  - `guardcheck.py`: no pair deepened by the rollback in any of the three scenes.
+- **B-319's trace** (HBNd319; `tr/ep794-HBNd319.err`):
+  - At tick 376, #16 leaves Sub-Pass B 1.56313 from #3 (edge 1.5625). #3's own Sub-Pass B correction moved it 0.0009
+    after #16's band guard.
+  - `restore_round` plans (0.00991, 0.00277) towards #16's committed point. `bound_enemy_steps` projects it to
+    (0.00430, −0.00371). The terrain probe returns it exactly, and the round takes it with no band test.
+  - Over the four rounds, #16 goes 1.56719 → 1.56953 → 1.56998 → 1.57005.
+- **`D-H15`'s mechanism check** (HBNVd; `tr/ep794-HBNVd.{csv,err}`):
+  - Every round refuses the projected point (band), and #16 ends `restore_bands` at 1.56313.
+  - The scene's `attack_left_band_ticks` stays at 1 (the target's own 0.0006). `fo_move_max` 0.41995 → 0.27141; the
+    scene diverges after tick 376.
+- **Not run:** any family row, the matrix, the showcase, `--permute`, C-0, the bench and XD (plan §36.14, `WP86` and
+  `WP87`). The scratch tree `wt/` and `/home/spacescuffle/cargo-target/a32-plan` are removed at hand-back; the binaries
+  stay in `bin/` for `WP86`.

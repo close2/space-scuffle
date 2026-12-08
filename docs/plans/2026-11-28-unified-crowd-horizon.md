@@ -10160,3 +10160,434 @@ rollback; no bar was read and nothing was added or tuned.
   `WP84` and `WP85` do not run; B-311 stays open with these traces; a further amendment (Amendment 32, §36) revises
   `D-H14` where a member refused at the island's fraction leaves a partner rolled back into it (items 4–6).
   HB's and HBn's full re-measurement on this base was cancelled by the orchestrator: trial P has stopped, and Amendment 32 re-measures on its own base.
+
+## 36. Amendment 32 (planning agent, 2026-12-08) — B-311's Residual Traced to `D-H14`'s Admission: a Member Refused at Its Island's Fraction Stays While Its Partner Rolls Back Into It; Rule `D-H14′`, a Refused Member Freezes and a Non-Deepening Guard Closes the Fixed Point; B-319 Traced to `restore_bands` and Fixed Apart by Rule `D-H15`; Trials P′ and V (`WP86`–`WP87`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: both rules move harness rows, and `D-H14′`
+  moves matrix battles and goldens. **Planning base:** `main` `efcb0728`, whose crates equal `143cf481`'s and
+  `91da0237`'s (`WP83`'s base). `D-H11′` (trial K′) is reverted and awaits Q0200. `D-H13` (trial N) is stopped
+  (§33.12, `WP81` as run). `D-H14` (trial P) is stopped under S-H100 (§35.12, `WP83` as run). **Branch:**
+  `a32-plan`.
+- **Inputs:** §35 (Amendment 31: B-311, `D-H14`, trial P) with its `WP83` note; §33.12's `WP81` note (B-318, B-319);
+  evidence §10.46 and §10.48; `DESIGN.md` B-311, B-318 and B-319; `~/scratch/b311-plan/` (`PREBARS.md`, the arm
+  scripts) and `~/scratch/hz-wp83/` (`STATE.md`, `tr/`); the trial N trace `~/scratch/hz-wp81/tr/ep794-HBN-16.err.gz`;
+  `movement/solver/horizon_primitives.rs` (`restore_bands`, `restore_round`, `restore_step`, `bound_enemy_steps`,
+  `band_admits`, `closes_too_far`), `movement/collision.rs` (`horizon_terrain_step`). The owner's rules apply:
+  2026-11-20 (survey first), Q0162 (no fitting), 2026-11-24 (movement over matchup claims) and Q0190 (a) (a genuine fix
+  restates the battles it moves, with a trace). Under the 2026-11-29 rule, allies may nudge attackers only within
+  their band, Hold Position never moves and enemies never push.
+- **Overfitting guard (Q0162; the orchestrator's brief).** Amendment 31's planner defined five of its seven arms after
+  reading earlier arms' rows. Here the rules were written from the `WP83` and `WP81` traces and general geometry
+  before any build or run. They are in `~/scratch/a32-plan/PREBARS.md`, written before anything was built and
+  extended only by dated addenda, each written before the run it records (final sha256 `8f496a2782d7e932…`;
+  scripts' hashes in `logs/hashes.txt`). Planning ran only the mechanism checks registered there, each once, on
+  single traced scenes. No family row and no matrix was run in planning. No arm was defined from rows, and no rule
+  was changed after a run.
+- **Evidence** (scratch, never committed; evidence §10.49): `~/scratch/a32-plan/`.
+
+### 36.1 B-311's residual, traced (development seeds only)
+
+`WP83` (§35.12's note, evidence §10.48) traced trial P's predicted misses on arm HBP (= §35.5's `D-H14`, planning arm
+HBJ, `mkruleJ.py`):
+
+1. **`corner` 750, tick 70.** Pair (#6, #7) ends Sub-Pass A at 1.2375, against a tick-start distance of 1.2276, so it
+   is not deepened. The closure (§35.5 item 5) joins it to the island of (#5, #6), which takes f = 0.84554. #6 rolls
+   back. #7 was judged free, because its tick start is admitted from where it stands (item 2). Its point at the
+   island's fraction is slid by terrain and refused (item 6). So #7 stays, and #6 lands 1.1083 from it, an overlap of
+   0.11339 and the scene's maximum.
+2. **`lanes` 333, tick 182.** This has the same shape. Pair (#13, #21) joins through the closure. #21's fractional
+   point is refused (`slid`), #13 rolls back into it, and the pair ends at 0.8807 against 0.9737 before the rollback.
+   No enemy is present.
+3. **The defect.** `D-H14` decides freedom once, at the tick start (item 2), and admission later, at the island's
+   fraction (item 6). A refused body stays where it is, but nothing tells its partners: they still roll back by a
+   fraction computed on the premise that it moves. Item 4's guarantee (the island's fraction satisfies every pair)
+   holds only for the bodies that actually move. So the rule itself moves a body into a deeper pair. Two further
+   gaps follow from the same structure:
+   - item 5's closure skips pairs with a fixed or holding friend, and nothing stops the rollback from closing on one;
+   - a pair joined by the closure starts at or above its bound at f = 0, and the distance along the rollback is
+     convex in f, so it can dip below the bound between f = 0 and f = 1. Item 3's test at f = 1 does not see that.
+4. **Why the terrain refuses a point between two admitted ones.** `horizon_terrain_step` (`collision.rs`) admits a
+   point exactly in one of two cases:
+   - the disk round it, of the terrain radius plus the step's length, is clear;
+   - the disk of the terrain radius is clear at that point and the centre lines from the body's position and from
+     its tick start are pathable (`permits_segment`).
+
+   Neither test checks the swept capsule. Between two admitted end points, a point whose disk clips a convex corner
+   fails the disk test and is slid. So freedom at f = 1 does not imply admission at f < 1, and the rule must not
+   assume it. Changing the probe is out of scope (§36.12): `D-H14′` judges each body at the point it actually takes.
+5. **The other residuals stay as `WP83` classified them.**
+   - **`enemy-press` 560 (O).** `D-H14` restores pair (#1, #2) to its tick-start distance (f = 1). Sub-Pass B's enemy
+     clamp re-closes it on 109 of 122 deepening ticks. This is filed as **B-328**, a stage `D-H14′` does not reach by
+     design (§36.12).
+   - **Battle 27 seed 19 (O):** units are still fighting at the clock.
+   - **Battle 38b seed 15 (O):** the fixture's idle caster outlives the clock.
+
+### 36.2 B-319, traced (development seed; the world in which it was observed)
+
+B-319 was filed from `WP81`'s reading: the band guard "passes the sum" of two allies' pushes 0.008 past the band
+edge. The existing stage dumps already contradicted that. In `ep794-HBN-16.err.gz`, #16 leaves Sub-Pass B at 1.5624
+from #3's position at the band check (the edge is 1.5625), and only `restore_bands` moves it out. Planning traced
+that stage once. The print build HBNd319 is the base with trial N's patch and the print part `mkdbgV.py`, which dumps
+`restore_round`'s planned step before and after `bound_enemy_steps`, the terrain result and the band test. It ran
+`enemy-press` 794 once (`tr/ep794-HBNd319.err`).
+
+1. **Tick 376.** Sub-Pass B ends with #16 1.56313 from #3's solved position. #3's own Sub-Pass B correction moved #3
+   0.0009 after #16's band guard had run round #3's earlier positions. That 0.0006 excursion is the case
+   `restore_bands` exists for (H-1b).
+2. `restore_round` plans #16's step to its committed point, (0.00991, 0.00277), which leads back into the band.
+   `bound_enemy_steps` removes that step's excess towards an enemy in contact (E-2), leaving (0.00430, −0.00371),
+   which points out of the band. The terrain probe returns it exactly. The round then takes the point with no band
+   test: `restore_round` re-checks E-2 only for a slid point and never re-checks the band.
+3. The four rounds (`RESTORE_ROUNDS`) repeat it: 1.56313 → 1.56719 → 1.56953 → 1.56998 → 1.57005. That 0.0069 is
+   almost all of what B-319 reported.
+4. **The defect.** Two guards are applied in sequence: E-2 by projection, then the band by the step's construction.
+   Projecting onto one constraint can leave the other. This is the known failure of sequential projection onto
+   several constraint sets (§36.4 item 3). Every other stage that moves a ringed body (`move_body` in Sub-Pass A and
+   B) tests the band on the point it actually takes; `restore_round` does not.
+
+**B-318 does not share either mechanism.** It is a frontier that offers a corner point a ring walker cannot enter
+(§33.12). It involves no contact-pass rollback and no band restore, so it stays out of scope (§36.12).
+
+### 36.3 One rule or two: B-319 is fixed apart, by `D-H15`
+
+B-319 gets its own rule and its own trial, V, measured in the same probe as `D-H14′` (trial P′) and kept or reverted
+independently. The reasons:
+
+1. **Different stage.** `D-H14′` acts at the end of Sub-Pass A. B-319 arises in `restore_bands`, after Sub-Pass B. No
+   wording of the rollback can reach a step that `restore_bands` takes later.
+2. **Different invariant and trigger.** B-311 is friend non-penetration, broken by a terrain refusal. B-319 is the
+   weapon band (H-1b, the owner's 2026-11-29 rule), broken by an E-2 projection.
+3. **Independent fate.** Trial P stopped whole on one clause. Bundling a one-line band test with the island rollback
+   would let either sink the other.
+4. **One principle, two places.** Both defects are an admission judged on a point other than the one taken. Both
+   rules apply the same principle: every stage tests the point it actually moves a body to against the guards that
+   protect it (terrain, E-2, band, and here non-deepening). §36.6's rustdoc states it once and cites both.
+
+### 36.4 Survey (owner, 2026-11-20: survey first; no fitting)
+
+§35.3 stands; its item 6 (conservative advancement in time-of-impact islands) remains the chosen method. The
+references added here bear on the two defects:
+
+1. **Active-set methods for inequality constraints** (Nocedal and Wright, *Numerical Optimization*, 2nd ed., Springer
+   2006, §16.5; Goldfarb and Idnani, *Math. Programming* 27, 1983). A trial step that would violate an inactive
+   constraint adds that constraint to the working set, and the step is recomputed with it held. `D-H14′`'s freezing is
+   that working-set update: a body whose point is refused, or that would deepen a pair, becomes a fixed constraint
+   for its partners, and the island's fraction is recomputed. Because the set only grows, the loop terminates.
+   **Adopted** as the form of items 6′ and 7.
+2. **Box2D's time-of-impact solver** (Catto, "Continuous Collision", GDC 2013; Box2D v2.3 `b2World::SolveTOI`). A body
+   whose sub-step is blocked is frozen at its time of impact, and its contacts treat it as static for the rest of the
+   step. `D-H14` froze only bodies that could not reach their tick start (item 3), not bodies refused at the island's
+   fraction. **Adopted:** the freeze applies wherever a body cannot take its point.
+3. **Sequential projection onto several constraint sets** (Bauschke and Borwein, "On Projection Algorithms for Solving
+   Convex Feasibility Problems", *SIAM Review* 38, 1996). One projection does not preserve the previous constraints.
+   The remedies are cyclic projection to convergence, which needs an iteration count and a tolerance, or a feasibility
+   re-test of the point taken. **Adopted for `D-H15`:** the re-test, which adds no constant and is the test `move_body`
+   already applies. Cyclic projection is rejected: it would need a new constant (S-H7's spirit).
+4. **All-or-nothing islands** (Amendment 31's HBL): **rejected on its recorded rows** (§35.4 (ii)). Freezing is the
+   opposite move. A refused member holds still and its partners adapt, where HBL sent the whole island to its tick
+   start.
+
+### 36.5 Planning measurement (the registered mechanism checks only; information)
+
+Arms were built on the base and run in `~/scratch/a32-plan/wt` (detached `143cf481`, crates equal to `efcb0728`'s):
+
+- **HBK** = base + `mkruleK.py` (`13cb322e7196f515…`, `D-H14′`), a compile check;
+- **HBKd** = HBK + `mkprobe.py` part `d` + `mkdbgK.py` (dumps before and after the rollback);
+- **HBNd319** = base + trial N's `HBN.patch` (`26eaa65b…`) + part `d` + `mkdbgV.py`;
+- **HBV** = base + `mkruleV.py` (`56100add4bb7d437…`, `D-H15`), a compile check;
+- **HBNVd** = HBNd319 + `mkruleV.py`.
+
+`py/guardcheck.py` reads the dumps and reports every friend pair that the rollback leaves below min(its prior
+distance, 0.95 × radius sum).
+
+| Single scene (registered check) | HB | HBP (`D-H14`) | **HBK (`D-H14′`)** | What the dumps show on HBK |
+|---|---|---|---|---|
+| `corner` 750 `fo_move_max` | 0.07099 | 0.11341 | **0.06469** | tick 70: `FREEZE6 7 slid`, `HOLDJ 6 by 7`, the rest of the island rolls back by f = 0.23915; no pair deepened |
+| `lanes` 333 | 0.05302 | 0.11929 | **0.05302** | tick 182: `FREEZE6 21 slid`, `HOLDJ 13 by 21`, `HOLDJ 24 by 13`; no pair deepened |
+| `enemy-press` 907 (the premise crush) | 0.98887 | 0.04550 | **0.04000** | 32 ticks with rollback motion; no pair deepened |
+
+| `enemy-press` 794, tick 376 (trial N's world) | HBNd319 | **HBNVd (`D-H15`)** |
+|---|---|---|
+| #16's distance from #3 at the end of `restore_bands` (edge 1.5625) | 1.57005 | **1.56313**: every round refuses the projected point (band) |
+| the scene's `attack_left_band_ticks` | 1 | **1**: the 0.0006 that #3's own correction leaves |
+
+- **The planning patches are scratch.** `WP86` re-applies them unchanged, with hashes equal to those above. `WP87`
+  writes the production form from §36.6–§36.7, not from the patches.
+- **Both (R) residuals are removed by the traced mechanism, and the premise crush stays repaired.** No other scene
+  was run, so the family effect is not measured here. It is predicted in §36.9 and measured once in `WP86`.
+- **`D-H15` removes restore's own excursion (0.0069) and leaves the target's (0.0006).** The fixed point refuses every
+  restore step that E-2 has turned outward, so #16 stays where Sub-Pass B left it. It is not restored, because every
+  inward step closes on the enemy E-2 guards. This remainder is not an ally's push. It is the limit H-1b's restore
+  has always had under E-2 ("subject to E-2", `restore_bands`'s rustdoc). It is recorded in B-319's row, not fixed
+  here (§36.12).
+
+### 36.6 Rule `D-H14′` (Horizon only): a contact island the pass leaves deeper than its tick start rolls back together, and no body takes a point that is refused or deepens a pair
+
+At the end of the `Horizon` contact pass's Sub-Pass A, after its final pair-list refresh and before Sub-Pass B and
+`restore_bands`:
+
+1. **Deepened pairs**, 2. **free bodies**, 3. **frozen partners**, 4. **islands and one fraction each** and
+   5. **closure** are §35.5 items 1–5, word for word.
+6. **Admission at the fraction (revised).** Each free body's point P = position + f·(start − position), with f its
+   island's fraction, is admitted as §35.5 item 6 words it:
+   - the terrain probe returns P exactly;
+   - E-2 admits P as a step from the body's tick start (`closes_too_far(limits, slot, start, P)`);
+   - its weapon band admits P (`band_admits` round `move_body`'s three centres).
+
+   A body whose point is refused is **frozen**. It stops being free and counts as a body that moved but cannot return,
+   and items 3–5 are recomputed with it frozen.
+7. **Non-deepening guard (new).** Place every free body at its admitted point. A friend pair of the pass's pair list
+   (ghosts excluded; fixed and holding bodies included, as bodies that never move) has at least one rolled-back body.
+   If its distance falls below min(its distance before the rollback, min_d − m), every rolled-back body of that pair
+   is frozen, and items 3–5 are recomputed.
+8. **Fixed point.** Items 3–7 repeat until no pair joins and no body freezes. Each repeat either joins a pair (item 5)
+   or freezes a body (items 6–7), so there are at most n + |pairs| rounds. Only then do the free bodies take their
+   points. If the bound is ever reached without a fixed point, no body moves; this is unreachable by the counting
+   argument, and a unit test pins it.
+
+**What it guarantees.** Every body the rollback moves has a point admitted by terrain, E-2 and its band (item 6′).
+No friend pair ends the rollback closer than min(its distance before the rollback, min_d − m) (item 7). Every
+deepened pair whose bodies all stay free reaches its want (§35.5 item 4). The rule can therefore leave a pair as
+Sub-Pass A left it, but never deeper.
+
+- **No constant, no identity.** want, m and `BAND_BISECTIONS` are §35.5's. The round bound is a count of the scene's
+  own bodies and pairs. Nothing tunable is added.
+- **Owner's rules.** As §35.5: Hold Position, fixed and ghost bodies never move; enemies' pushes are untouched; no
+  rolled-back body leaves its band (item 6′); a rolled-back body never closes on a holder beyond its bound (item 7).
+- **Determinism.** Every test reads the end-of-Sub-Pass-A snapshot, the canonical pair list and the frozen E-2 limits.
+  Each round evaluates all refusals and guard failures from one snapshot and freezes them together. Islands are a
+  union-find over slot indices that keeps the smaller root. Arithmetic is integer only.
+- **Where it lives (for `WP87`).** §35.5's placement carries:
+  - a new module `crates/sim_core/src/movement/solver/horizon_rollback.rs`, called from `solve_horizon` after the
+    final `rebuild_horizon_pairs` and before `run_horizon_subpass_b`;
+  - buffers retained in `HorizonSolverScratch`: the deepened pairs, union-find parents, per-body fraction, freedom
+    and point;
+  - the band admission shared with `move_body` through one helper in `horizon_primitives.rs`.
+
+  Rustdoc cites §35.1, §36.1, §35.3 item 6, §36.4 items 1–2 and B-311. The fixed-point loop carries a
+  `PERFORMANCE RATIONALE` block wherever it diverges from the plain form.
+
+### 36.7 Rule `D-H15` (Horizon only): a band restore never takes a point its band refuses
+
+In `restore_bands`' round (`restore_round`), a ringed attacker takes the point that its restore step (after
+`bound_enemy_steps`' E-2 projection) and the terrain probe give only when its band admits that point from where it
+stands. "Admits" means `band_admits(position, next, centre, ring)`, round the target's position at the round's
+start, which is the centre the round's own step was planned against. Otherwise it stays where it is for that round.
+Everything else in `restore_bands` is unchanged.
+
+- **What it guarantees.** No round of `restore_bands` moves an attacker further out of its band than it stood, or
+  into the band's near side. This is the test `move_body` applies in Sub-Pass A and B, now applied by every stage that
+  moves a ringed body.
+- **No constant, no identity.** `RESTORE_ROUNDS` and `restore_step` are untouched.
+- **Owner's rules.** It enforces the 2026-11-29 band rule at the last stage that could break it. It moves no holder
+  and changes no enemy push: a refused step is not taken.
+- **Where it lives (for `WP87`).** `horizon_primitives.rs`, `restore_round`: one snapshot of each ringed body's
+  (centre, ring) taken before the loop and retained in the solver's scratch, plus one test in the closure. The
+  rustdoc of `restore_bands` cites §36.2, §36.4 item 3 and B-319.
+
+### 36.8 Tests (written in `WP86` red where marked, kept in `WP87`; scenes chosen by properties, no identity, C5)
+
+`crates/sim_core/tests/horizon_contact_rollback_tests.rs` (new) and `crates/sim_core/tests/horizon_band_restore_tests.rs`
+(new) run `Horizon` with shipped settings and scratch archetypes from `sim_fixtures`.
+
+1. **Tests 1–3 of §35.6**, carried: a head-on pocket, a walker into a pinned idle friend, a cascade. Each is red on HB.
+2. **Red on `D-H14` as worded (HBP), green on `D-H14′`: a member refused at its island's fraction.** A unit test in
+   `horizon_rollback.rs` drives the rollback on hand-placed bodies. The terrain closure admits each body's tick start
+   and refuses every point strictly between its position and its start, which reproduces §36.1 item 4's
+   non-monotone probe. The scene has three friends in a line, the outer pair deepened and the third joined by the
+   closure. Assert that no pair ends deeper than min(its prior distance, min_d − m), and that the refused body and
+   every partner frozen by item 3 stay where they stand.
+3. **Property: the rollback never deepens a pair and never takes a refused point.** A unit test runs 2,000 seeded
+   configurations (`ChaCha8Rng` with a fixed seed). Each has 2 to 12 friends of mixed radii in overlapping clusters,
+   random tick starts within one step, random holders, and a terrain closure that refuses a seeded subset of points.
+   Assert both halves of §36.6's guarantee and the round bound.
+4. **Green before and after: the owner's rules.** As §35.6 test 4, plus: a holder beside a rolled-back body is never
+   closed on beyond its bound.
+5. **Green before and after: crowds still flow.** As §35.6 test 5.
+6. **Unit (`horizon_rollback.rs`):** §35.6 test 6's cases; freezing on a refusal; the guard on a closure-joined pair
+   whose distance dips below its bound between f = 0 and f = 1; termination at the bound with no body moved;
+   bit-identical results under body permutation (H-3).
+7. **Red: the harness's traced scenes** (`sim_fixtures` corpus, development seeds).
+   - `enemy-press` 907, 484, 968 and 64 each end with `fo_move_max` at most HBn's family maximum, 0.3632 on the
+     planning base and re-read on `WP86`'s base.
+   - `corner` 750 and `lanes` 333 end no higher than HB's single-scene values (0.07099, 0.05302), restated if
+     `WP86`'s base moves them.
+   - The first four are red on HB, and the last two are red on HBP.
+8. **Red on HB, green on `D-H15`: a restore step turned outward by E-2** (`horizon_band_restore_tests.rs` and a unit
+   test in `horizon_primitives.rs`). An engaged attacker stands at its band edge. Its target's late correction leaves
+   it just outside, and an enemy in contact has an E-2 limit that projects the step back to its committed point
+   outward. Assert that it ends `restore_bands` no farther from its target than it entered. Red on HB, because HB's
+   rounds walk it out. A second case: a restore step that E-2 leaves inward is still taken.
+9. **Restated, not weakened:** as §35.6 test 8. The checksum pins and the golden replay are restated once if they
+   move, each reproduced by the tree with the rule disabled.
+
+### 36.9 Worlds predicted to move
+
+- **`D-H14′` (HBK).** It acts on exactly the ticks on which `D-H14` acts: the trigger, a deepened friend pair, is
+  unchanged. It gives the same result as `D-H14` on every tick without a refusal at the fraction or a guard failure.
+  On such a tick it freezes the refused body and the guard's bodies, and it may move the others by a different
+  fraction.
+  - **Harness:** the families HBJ moved (§35.7): `enemy-press`, `lanes`, `corner`, `surround-moving`, `gap`, `arc`,
+    `hold-line`, `deep-queue`, `cross`. `corridor`, `wedge`, `hallway`, `stutter` and the mirror stay byte-identical
+    to HB.
+  - **Matrix:** a subset of HBJ's seven battles (26, 27, 28, 29, 35, 38a, 38b); every other battle byte-identical.
+  - **Showcase and goldens:** as §35.7.
+- **`D-H15` (HBV).** It acts only on a `restore_bands` round whose E-2-projected or terrain-slid point the band
+  refuses. On HB no family counts an attacker out of its band (`attack_left_band_ticks` 0), so such rounds are rare.
+  The predicted harness rows are byte-identical to HB, or moved in a few scenes. The matrix is byte-identical or moved
+  in a few seeds. Every moved scene or seed is traced to a `D-H15` refusal (S-H89).
+- **HBKV** (both): the union.
+- **Unchanged by construction:** `Solver`, `Legacy`, enemy pairs, Hold Position bodies, and any world in which no
+  friend pair ends Sub-Pass A deeper than its start and the bound and no restore step leaves the band.
+
+### 36.10 Bars (registered before any rule arm's family rows; development seeds and XD only)
+
+Arms on `WP86`'s base, one run each:
+
+- **HB** = `main` as it then stands, re-measured (S-H105).
+- **HBn** = HB with `nudge_radial` off.
+- **HBK** = HB + `mkruleK.py` (trial P′).
+- **HBV** = HB + `mkruleV.py` (trial V).
+- **HBKV** = HB + both, the form `WP87` builds if both trials pass.
+
+Tools: §35.8's (`rows.py`, the classifier, `matchup_trace --all-battles --seeds 20` with 1,464 runs on the tree's
+fixture), plus `guardcheck.py` and `crush.py`. Held-out sets are forbidden (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016). XD 7,000,001–7,010,000 is played only on the built arm (`WP87`), with the same harness bars.
+
+**Trial P′ (HBK against HB):**
+
+- **P′1 (the defect).** `enemy-press`: scenes over 0.3 not above HBn's count, and no scene over HBn's family maximum
+  except one traced to B-328, where a later stage (Sub-Pass B or `restore_bands`) re-closes a pair the rollback left
+  at or above its want. Every scene over 0.3 is traced. **Predicted:** pass. Over 0.3: 560 and perhaps 428 (HBJ:
+  0.4916 and 0.303). 560 is B-328, as `WP83` traced it. The family's raw `fo_move_max` is reported beside it
+  (predicted 0.4916, above HBn's 0.3632).
+- **P′2 (no cost to the family).** `enemy-press`: give-ups, done and answers not worse than HB (point, or inside HB's
+  95 % interval). **Predicted:** pass.
+- **P′3 (the rule's invariant).** `guardcheck.py` shows no pair deepened by the rollback on every traced scene of
+  `WP86` (the first moved scene of each family, each scene over 0.3, and §36.8 test 7's scenes). **Predicted:** pass.
+- **P′4 (reach).** Every other family is not worse than HB by `rows.py`, and each moved family's first moved scene is
+  traced to a rollback. **Predicted:** pass, including `corner` and `lanes` `fo_move_max` (the two misses §35.8 P4
+  predicted, removed by the mechanism of §36.5). Uncertain, because no family row was run in planning.
+- **P′5 (matrix).**
+  - Expectation misses not above HB's, except a Q0190 restatement traced to a rollback.
+  - No classifier flag.
+  - Battle 26's floor (0.3372, 28.70; §34) and battle 27's floors hold.
+  - Each moved battle's first moved seed is traced to a rollback.
+  - Every new clock end is traced to units still fighting at the clock, or to the fixture's idle caster (§22.15
+    item 2).
+
+  **Predicted:** battle 27 seed 19's clock end is restated under Q0190 with `WP83`'s trace, or is gone. Battle 26's
+  floor was not measured in planning: HBJ moved one of its seeds, and trial K′ missed the same floor by 0.0027. This
+  is a recorded risk, not a prediction.
+
+**Trial V (HBV against HB):**
+
+- **V1 (the defect).** §36.8 test 8 is red on HB and green on HBV, and `attack_left_band_ticks` stays at HB's 0 in
+  every family. **Predicted:** pass.
+- **V2 (reach).** The harness and matrix are byte-identical to HB, or every moved scene or seed is traced to a
+  `D-H15` refusal, and moved families are not worse than HB by `rows.py`. **Predicted:** pass.
+- **V3 (matrix).** As P′5. **Predicted:** pass.
+
+**Both, and the built arm:**
+
+- **C1 (owner's rules, every family, every arm).** `attack_left_band_ticks`, `hold_moved_clean_ticks` and
+  `shove_e_pair` stay at 0, as on HB.
+- **C2 (permutation).** HBKV `--permute 7`: H-3 0 of 14,000.
+- **C3 (cost, `WP87`).** C-0 projects at least 54 ticks per second on every row; the release bench runs every
+  scenario at 25 or more; the sync and allocation tests are unchanged (retained buffers).
+- **C4 (HBKV).** It passes P′1–P′5 and V1–V3 together. If only one trial passes, `WP87` builds that rule alone, and its
+  arm's rows are the ones reproduced.
+
+### 36.11 Stop rules (fixed in advance)
+
+- **S-H105 (premise, `WP86`).** `WP86` starts from `main` as it then stands and re-measures HB and HBn. It confirms
+  907's crush on HB (a pair over 0.9 whose corrections the pass refuses) and re-applies `mkruleK.py` and
+  `mkruleV.py` unchanged, with hashes equal to §36.5's.
+  - If the crush no longer reproduces, it stops and reports.
+  - If a patch no longer applies, it stops and reports. Nothing is re-worded: the patch is re-anchored only with an
+    identical diff of its added lines, recorded with both hashes.
+- **S-H106 (probe, `WP86`).** `D-H14′` and `D-H15` are pre-registered in `WP86`'s `PREREG.md` exactly as §36.6–§36.7
+  word them. Each arm runs once, and a failed bar is traced. Then, under the guard of the orchestrator's brief:
+  - **A miss of `D-H14′` is recorded, and trial P′ stops.** That means a pair the rollback deepens, any
+    (R)-class residual, or any failed bar other than P′1's reported raw maximum. There are no further arms, no new
+    clause and no other want, tolerance or constant. B-311 stays open with the traces, and `WP87` does not build
+    `D-H14′`.
+  - **A miss of trial V stops trial V the same way**, and B-319 stays open.
+  - Neither stop affects the other trial.
+- **S-H107 (build, `WP87`).** Each built rule reproduces its arm's harness and matrix rows byte for byte on the same
+  base; a difference stops the WP and is traced. A built rule that fails any bar, XD included, is reverted on its
+  own; B-311 or B-319 stays open.
+- **S-H108 (owner's rules).** A Hold Position unit moved, an enemy's push changed, an attacker out of its band beyond
+  HB's count, or §36.8 test 4 red stops the WP, which goes to the orchestrator.
+- **S-H109 (order).** §36.13.
+- **S-H51, S-H57, S-H89, S-H90** carry. S-H89 reads "a family or battle predicted byte-identical that moves, or a
+  moved scene or battle whose trace shows no rollback (P′) or no `D-H15` refusal (V)".
+
+### 36.12 Records, decisions and out of scope
+
+- **Decided (agent's call, charter §8).**
+  1. `D-H14′` revises `D-H14` at the traced defect, items 6–8, and keeps items 1–5 word for word. The planning
+     patch differs from `mkruleJ.py` only in the fixed point (`PREBARS.md`). A body that cannot take its point
+     freezes, as in the surveyed methods.
+  2. B-319 is fixed apart, by `D-H15` (§36.3). B-318 does not share either mechanism (§36.2), so it stays with a
+     successor of trial N (§33.12).
+  3. **B-319 is re-attributed.** `WP81`'s reading ("the band guard passes the sum of two pushes") is corrected by the
+     trace. The allies' pushes stop at the edge; `restore_bands` takes a step that E-2 turned outward. The remainder
+     `D-H15` leaves is the target's own late correction (0.0006 in 794), which no restore step admitted by E-2 can
+     undo. It is recorded in B-319's row and not fixed here: it is not an ally's push, and fixing it means letting
+     restore close on an enemy, which is E-2's and the owner's domain.
+  4. **B-328 is filed** for `enemy-press` 560, where Sub-Pass B's enemy clamp re-closes a friend pair `D-H14` had
+     restored (`WP83`'s trace). It is a separate stage, so P′1 judges `D-H14′` by its own effect, and the family's
+     raw maximum is reported beside it. **Why this is not a weakened bar:** §35.8 P1 predicted the same value as a
+     miss, `WP83` traced it to Sub-Pass B, and the bar here was written from that trace before any row. A scene over
+     HBn's maximum whose trace is not B-328 still fails.
+  5. **One planning run per check, registered first.** There are five scratch builds and four single-scene runs,
+     every one listed in `PREBARS.md` before it ran, and no family row. The family effect is measured once, in
+     `WP86`, against bars written here.
+- **Out of scope:**
+  - B-328 (Sub-Pass B's enemy clamp; a later amendment).
+  - `horizon_terrain_step`'s end-point disk test, which does not check the swept capsule (§36.1 item 4). Making it monotone would move every world with a
+    sliding step.
+  - The unarmed flee (5.0.14's own behaviour).
+  - ORCA-style steering; `Solver`'s contact pass; B-318; B-313.
+  - Trial K′ (Q0200).
+
+### 36.13 Ordering with trials K′, N and P
+
+- **Trial P is stopped** (S-H100). `WP84` and `WP85` do not run. `WP86` and `WP87` replace them, and their red tests
+  supersede `WP84`'s, which were never written.
+- **Trial N is stopped** (S-H98, §33.12). `D-H13` is not on `main`. Its successor must handle B-318 first, and is
+  ordered after `WP87`: `WP87` re-records the goldens, and a successor's arms re-measure on that `main`.
+- **Trial K′ is reverted and awaits Q0200** (default: it stays reverted). `WP86` runs on `main` as it stands; the
+  harness is K′-invariant (§33.11), but the matrix and battle 26's floor are not.
+  - If Q0200 re-lands K′ before `WP87` starts, K′ merges first. `WP87` then re-measures HB on that `main`
+    (S-H105 again) and re-runs its arms there before reproducing them, and P′5's floor is read on that base.
+  - If K′ re-lands after `WP87` merged, the re-land re-records the goldens itself.
+- One building agent per rule set, never two merging at once; one `cargo gate` at a time (charter §4, §7).
+
+### 36.14 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP86` | Trials P′ and V probe. `PREREG.md` with §36.6–§36.7 verbatim and the patches hashed (equal to §36.5's). S-H105's premise. Arms HB, HBn, HBK, HBV, HBKV over harness development 1–1,000 (13 families and the mirror), the matrix for HB, HBK, HBV and HBKV, and HBKV `--permute 7`. Every bar of §36.10 except XD, C-0 and goldens. Traces of each family's first moved scene and each battle's first moved seed per arm, of every `enemy-press` scene over 0.3, and `guardcheck.py` on each. Tests 1–3, 7 (red on HB), 2 (red on HBP) and 8 (red on HB) of §36.8 written. Evidence §10.49 (the probe's block). The runs exceed 40 minutes, so the agent writes `RUN.sh` and `STATE.md` (charter §7; the brief's cost rule) | M | this amendment on `main` | per-arm table recorded; each trial passed, or S-H106 reported |
+| `WP87` | Only for a trial that passed `WP86`, and only after the ordering of §36.13. Build `D-H14′` in `horizon_rollback.rs` and/or `D-H15` in `restore_round`, as separate commits, with rustdoc as §36.6–§36.7 say. Tests 1–9 of §36.8 for the rules built. HBK, HBV or HBKV reproduced byte for byte (S-H107). Every bar with XD, C-0 and the bench. Goldens and pins restated once. Matrix restatements under Q0190 with traces. `DESIGN.md` B-311 and B-319 marked fixed, or left open with S-H107's traces | L | `WP86` passed for that trial; §36.13 | each rule kept or reverted; records; a verifier's package gate green |
+
+**File ownership.**
+
+- `WP86`: scratch, plus two new test files, red tests on a branch merged only with `WP87`:
+  `crates/sim_core/tests/horizon_contact_rollback_tests.rs` and `crates/sim_core/tests/horizon_band_restore_tests.rs`.
+  Also evidence §10.49.
+- `WP87`:
+  - `crates/sim_core/src/movement/solver/horizon_rollback.rs` (new);
+  - `crates/sim_core/src/movement/solver/horizon_pass.rs` (`solve_horizon`'s call; `HorizonSolverScratch`'s buffers);
+  - `crates/sim_core/src/movement/solver.rs` (the module declaration);
+  - `crates/sim_core/src/movement/solver/horizon_primitives.rs` (the shared band-admission helper; `restore_round`'s
+    `D-H15` test and its retained snapshot);
+  - the tests of §36.8, the pins and goldens, and `crates/sim_core/tests/fixtures/matchup_matrix.ron` (restatements
+    only);
+  - `DESIGN.md` (B-311, B-319), this plan's "as built" note and evidence §10.49.
+- **Untouched by both WPs:** `locomotion.rs`, `frontier.rs`, `flee.rs`, `target_acquisition.rs`,
+  `accumulate_horizon_pair`, `collision.rs` (`horizon_terrain_step` stays as it is) and the catalog.
+
+New bugs take numbers from **B-329**; the next `Horizon` amendment is **Amendment 33** (§37), stop rules from **S-H110**,
+work packages from **`WP88`**.
