@@ -2124,7 +2124,9 @@ fn a_weapon_that_fires_while_moving_tracks_through_a_move_without_a_lost_cycle()
     let probe = shipped_world()?;
     let unit_type = find(&probe, MoverType::Air, free)?;
     let enemy_type = find(&probe, MoverType::Air, |weapon| !free(weapon))?;
-    let mut worlds = [shipped_world()?, shipped_world()?];
+    // On the heap: two worlds exceed the stack-array lint once the upgrade catalog indexes mode
+    // re-timings (plan `2026-11-05-sc2-deviation-fixes` Amendment 31).
+    let mut worlds = vec![shipped_world()?, shipped_world()?];
     let mut ids = Vec::new();
     for world in &mut worlds {
         let flier = spawn_facing_south(world, unit_type)?;
@@ -2143,7 +2145,8 @@ fn a_weapon_that_fires_while_moving_tracks_through_a_move_without_a_lost_cycle()
         );
         ids.push((flier, enemy));
     }
-    let [moved, reference] = &mut worlds;
+    let (first, second) = worlds.split_at_mut(1);
+    let (moved, reference) = (&mut first[0], &mut second[0]);
     let (flier, enemy) = ids[0];
     let mut tick = 1;
     while !matches!(
