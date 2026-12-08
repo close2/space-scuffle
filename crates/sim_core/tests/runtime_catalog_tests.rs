@@ -5406,6 +5406,91 @@ fn an_edited_autocast_default_changes_the_dash() -> TestResult {
     Ok(())
 }
 
+/// A-10 (plan `2026-12-07-autocast-toggle` Amendment 1, charter §3.3, C6): an edited
+/// `units.ron` whose Building Attack switch (the `AcquireExcluded` autocast) is on at creation
+/// loads in the same binary, and in a world built from it the switch's unit acquires an enemy
+/// structure beside it without a command; with the shipped file (off) it never does.
+#[test]
+fn an_edited_building_attack_default_acquires_structures() -> TestResult {
+    use sim_types::{AutocastSource, Tick, TickBundle, UnitOrder};
+    let bundle = Bundle::new("building-attack-default")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let source = units
+        .find("source: AcquireExcluded")
+        .ok_or("the shipped AcquireExcluded autocast")?;
+    let flag = "on_at_creation: false";
+    let at = source + units[source..].find(flag).ok_or("its default")?;
+    let edited = format!(
+        "{}on_at_creation: true{}",
+        &units[..at],
+        &units[at + flag.len()..]
+    );
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    for (catalogs, edited) in [
+        (
+            RuntimeCatalogs::load_from_directory(catalog_directory())?,
+            false,
+        ),
+        (bundle.load()?, true),
+    ] {
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, catalogs.upgrades)?;
+        let (kind, on) = world
+            .catalog
+            .archetypes()
+            .find_map(|archetype| {
+                let spec = archetype
+                    .capabilities
+                    .autocasts
+                    .iter()
+                    .find(|spec| spec.source == AutocastSource::AcquireExcluded)?;
+                Some((archetype.unit_type_id, spec.on_at_creation))
+            })
+            .ok_or("a shipped Building Attack switch")?;
+        assert_eq!(on, edited, "the edited file's default is read");
+        let wall_kind = world
+            .catalog
+            .archetypes()
+            .find(|archetype| {
+                matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+                    && archetype.capabilities.power_user.is_none()
+                    && archetype.ground_weapon.is_none()
+                    && archetype.air_weapon.is_none()
+                    && archetype.weapon.is_none()
+            })
+            .ok_or("an unarmed structure needing no power")?
+            .unit_type_id;
+        let wall = world.spawn_structure(wall_kind, PlayerId(1), 24, 22)?;
+        let wall_at = world.entities[&wall].position;
+        let wall_radius = world.catalog.get(wall_kind)?.collision_radius;
+        let unit = world.spawn_unit(
+            kind,
+            PlayerId(0),
+            SimVec2::new(wall_at.x - wall_radius - SimScalar::from_num(2), wall_at.y),
+        )?;
+        let mut acquired = false;
+        for _ in 0..50 {
+            world.step(&TickBundle {
+                tick: Tick(world.current_tick + 1),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+            acquired |= world.entities.get(&unit).is_some_and(|entity| {
+                matches!(
+                    entity.order_queue.front(),
+                    Some(UnitOrder::AttackTarget { target, .. }) if *target == wall
+                )
+            });
+        }
+        assert_eq!(
+            acquired, edited,
+            "edited {edited}: the structure is acquired only when on"
+        );
+    }
+    bundle.finish()?;
+    Ok(())
+}
+
 /// The steps, from an `UnloadAll` at step 0, on which a carrier of `catalogs` (the first air
 /// carrier) sets down each of its three passengers on an open map.
 fn unload_steps(catalogs: RuntimeCatalogs) -> Result<Vec<u32>, Box<dyn std::error::Error>> {

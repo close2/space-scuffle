@@ -8,8 +8,10 @@
 //! [`CatalogError::InvalidAutocast`] naming the row and the entry, every list the simulation
 //! cannot run:
 //! - more than [`MAX_AUTOCASTS`] entries (the switch word is a `u8`), two entries with the same
-//!   source, or an empty name;
+//!   source, an empty name, or a toggle with an empty caption;
 //! - an `AttackDash` entry on an archetype without the `attack_dash` capability;
+//! - an `AcquireExcluded` entry on an archetype none of whose weapons (its own or a mode's)
+//!   excludes anything from acquisition (plan Amendment 1, D-A2);
 //! - a `Morph` entry that names no morph of the archetype, or a morph that is not a structure's
 //!   queue job, is a declared reverse (a reverse switches the autocast off; it never starts by
 //!   itself), or belongs to an archetype that is not a structure.
@@ -64,6 +66,13 @@ pub enum AutocastRefusal {
     /// The archetype is not a structure.
     #[error("only a structure's morph starts by itself")]
     MorphNotOnStructure,
+    /// An `AcquireExcluded` entry on an archetype none of whose weapons excludes anything from
+    /// acquisition (plan Amendment 1, D-A2).
+    #[error("an AcquireExcluded autocast needs a weapon with acquire_excludes")]
+    NoAcquireExclusion,
+    /// A toggle caption is empty (plan Amendment 1, D-A3).
+    #[error("a toggle's enable and disable captions must not be empty")]
+    EmptyToggleName,
 }
 
 impl UnitCatalog {
@@ -73,6 +82,7 @@ impl UnitCatalog {
     pub fn autocast_key(&self, spec: &AutocastSpec) -> Option<AutocastKey> {
         match &spec.source {
             AutocastSource::AttackDash => Some(AutocastKey::AttackDash),
+            AutocastSource::AcquireExcluded => Some(AutocastKey::AcquireExcluded),
             AutocastSource::Morph(slug) => self
                 .id_by_slug(slug)
                 .map(|into| AutocastKey::Morph { into }),
@@ -117,6 +127,11 @@ impl UnitCatalog {
                 if spec.name.trim().is_empty() {
                     return Err(fail(entry, AutocastRefusal::EmptyName).into());
                 }
+                if spec.toggle.as_ref().is_some_and(|toggle| {
+                    toggle.enable.trim().is_empty() || toggle.disable.trim().is_empty()
+                }) {
+                    return Err(fail(entry, AutocastRefusal::EmptyToggleName).into());
+                }
                 Self::autocast_source_refusal(archetype, &spec.source)
                     .map_or(Ok(()), |refusal| Err(fail(entry, refusal)))?;
             }
@@ -135,6 +150,24 @@ impl UnitCatalog {
                 .attack_dash
                 .is_none()
                 .then_some(AutocastRefusal::AttackDashWithoutCapability),
+            AutocastSource::AcquireExcluded => {
+                let mode_weapons = archetype.modes.iter().flat_map(|mode| {
+                    [&mode.ground_weapon_override, &mode.air_weapon_override]
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                });
+                let excludes = [
+                    &archetype.weapon,
+                    &archetype.ground_weapon,
+                    &archetype.air_weapon,
+                ]
+                .into_iter()
+                .flatten()
+                .chain(mode_weapons)
+                .any(|weapon| !weapon.acquire_excludes.is_empty());
+                (!excludes).then_some(AutocastRefusal::NoAcquireExclusion)
+            }
             AutocastSource::Morph(_) => {
                 let Some(morph) = archetype
                     .capabilities
@@ -180,6 +213,7 @@ mod tests {
             source,
             name: "Switch".to_owned(),
             on_at_creation: true,
+            toggle: None,
         }
     }
 
@@ -303,6 +337,64 @@ mod tests {
         assert_eq!(refused(&mobile), "0: MorphNotOnStructure");
         let forward = morph_source(&base, queued, queued_index);
         assert_eq!(refused(&set(queued, vec![entry(forward)])?), "loaded");
+        Ok(())
+    }
+
+    /// Plan Amendment 1, A-7 (D-A2, D-A3): an `AcquireExcluded` entry needs a weapon that
+    /// excludes something from acquisition, and a toggle needs both captions; an archetype whose
+    /// weapon excludes loads with the entry and a named toggle. Archetypes are chosen by
+    /// capability, never by identity.
+    #[test]
+    fn the_acquisition_switch_and_the_toggle_are_validated() -> TestResult {
+        let base = shipped()?;
+        let armed_plain = first(&base, |a| {
+            a.capabilities.autocasts.is_empty()
+                && a.weapon.is_some()
+                && [&a.weapon, &a.ground_weapon, &a.air_weapon]
+                    .into_iter()
+                    .flatten()
+                    .all(|w| w.acquire_excludes.is_empty())
+                && a.modes.is_empty()
+        })?;
+        let lifted = entry(AutocastSource::AcquireExcluded);
+        let mut catalog = base.clone();
+        catalog.get_mut(armed_plain)?.capabilities.autocasts = vec![lifted.clone()];
+        assert_eq!(refused(&catalog), "0: NoAcquireExclusion");
+
+        let weapon = catalog
+            .get_mut(armed_plain)?
+            .weapon
+            .as_mut()
+            .ok_or("the weapon")?;
+        weapon.acquire_excludes = weapon.target_flags;
+        assert_eq!(refused(&catalog), "loaded");
+        assert_eq!(
+            catalog.autocast_key(&lifted),
+            Some(AutocastKey::AcquireExcluded)
+        );
+
+        for (enable, disable) in [("", "Off"), ("On", " ")] {
+            catalog.get_mut(armed_plain)?.capabilities.autocasts = vec![AutocastSpec {
+                toggle: Some(sim_types::ToggleNames {
+                    enable: enable.to_owned(),
+                    disable: disable.to_owned(),
+                }),
+                ..lifted.clone()
+            }];
+            assert_eq!(
+                refused(&catalog),
+                "0: EmptyToggleName",
+                "{enable:?} {disable:?}"
+            );
+        }
+        catalog.get_mut(armed_plain)?.capabilities.autocasts = vec![AutocastSpec {
+            toggle: Some(sim_types::ToggleNames {
+                enable: "On".to_owned(),
+                disable: "Off".to_owned(),
+            }),
+            ..lifted
+        }];
+        assert_eq!(refused(&catalog), "loaded");
         Ok(())
     }
 

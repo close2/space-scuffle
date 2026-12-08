@@ -39,6 +39,7 @@ fn blades() -> WeaponSpec {
         name: "DashTestBlades".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
+        acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(0.1),
         firing_arc: SimAngle::from_degrees(360),
@@ -144,6 +145,7 @@ fn register_dasher(world: &mut SimWorld, spec: Option<AttackDashSpec>) -> UnitTy
                 source: AutocastSource::AttackDash,
                 name: "Charge".to_owned(),
                 on_at_creation: true,
+                toggle: None,
             })
             .into_iter()
             .collect();

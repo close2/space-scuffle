@@ -685,8 +685,12 @@
 // countdown (a `u16`) and the `UnitOrder` tag 29 (`UnloadAt`) are hashed and the schema number is hashed. Behaviour:
 // none. The trace-identity probe (the countdown and the tag unencoded, at schema 79) reproduces the previous list at
 // every checkpoint, on native release.
+// Re-recorded for checksum schema 81 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5, 80 -> 81): each weapon's
+// acquisition exclusions (a `u16`, after `target_flags`) and the `AutocastKey` tag 2 (`AcquireExcluded`) are hashed and
+// the schema number is hashed. Behaviour: none. The trace-identity probe (the exclusions unencoded, at schema 80)
+// reproduces the previous list at every checkpoint, on native debug and release.
 (
-    checksum_schema: 80,
+    checksum_schema: 81,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -712,25 +716,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x126ba98a2ab321f7,
-        0xee2a76a6a21f8d99,
-        0x47b8db40cdfca4a3,
-        0xb9cb74f0bae48ac7,
-        0x225b63d79ab831ff,
-        0x463d87b5ebfe487b,
-        0x63e1875558df36c1,
-        0x4f9962268a805e9d,
-        0x797cc357529f982c,
-        0x356208503c07747e,
-        0x6c4de3a5d3ec10d4,
-        0x19876606eb6a2abc,
-        0x1532d4529e3acd95,
-        0x762971d9a2ed7d15,
-        0x756736004b0fa233,
-        0x08b11b604b4fbf59,
-        0x4f8fa281d779e7c8,
-        0x1da08798e66ac860,
-        0xa056039cbb20abf3,
-        0x61a8f9caee264f27,
+        0xebb253b72599dde4,
+        0x7490e01cb09f250a,
+        0x59005ffc09a3837f,
+        0xa61f1627138c3393,
+        0x9b01e0e49a9dfb6b,
+        0xfcc3ed1bd22794c5,
+        0x7d9727ddabe998a3,
+        0xf680ae0fc48de10f,
+        0xc861d0ee53bd9165,
+        0x7bc6d2cdfda794f5,
+        0x50eb167e76c0cb96,
+        0xb2cde66e42d0d5a3,
+        0x70ab843b1df3f6ce,
+        0x1a38ec1462c9ccce,
+        0x54df995931b5d68f,
+        0x8fb781c5bb129376,
+        0xc579c0a21c0539ba,
+        0xfa6f30b1a6a53784,
+        0x36bc47a4dc106ec1,
+        0xa4e7040c058a45e0,
     ],
 )

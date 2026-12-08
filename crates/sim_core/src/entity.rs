@@ -3179,6 +3179,7 @@ mod rebind_tests {
             source,
             name: "Switch".to_owned(),
             on_at_creation,
+            toggle: None,
         };
         let catalogs = shipped_catalogs();
         let (mut from, mut to) = pair(&catalogs.units)?;

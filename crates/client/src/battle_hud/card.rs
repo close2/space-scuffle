@@ -3696,14 +3696,25 @@ mod tests {
 
     // --- Autocast switches (plan `2026-12-07-autocast-toggle` D-8, D-9) -------------------------
 
-    /// The first archetype with an autocast of `wanted` kind, by capability.
-    fn autocaster(world: &SimWorld, dash: bool) -> Outcome<UnitTypeId> {
+    /// The first archetype with an autocast whose source `wanted` accepts, by capability.
+    fn autocaster(
+        world: &SimWorld,
+        wanted: fn(&sim_types::AutocastSource) -> bool,
+    ) -> Outcome<UnitTypeId> {
         type_where(world, |a| {
             a.capabilities
                 .autocasts
                 .iter()
-                .any(|spec| matches!(spec.source, sim_types::AutocastSource::AttackDash) == dash)
+                .any(|spec| wanted(&spec.source))
         })
+    }
+
+    fn dash_source(source: &sim_types::AutocastSource) -> bool {
+        matches!(source, sim_types::AutocastSource::AttackDash)
+    }
+
+    fn morph_autocast(source: &sim_types::AutocastSource) -> bool {
+        matches!(source, sim_types::AutocastSource::Morph(_))
     }
 
     /// Researches every upgrade that unlocks an ability of `unit_type` for `ME`.
@@ -3731,7 +3742,7 @@ mod tests {
     #[test]
     fn c1_a_dasher_shows_its_autocast_entry() -> TestResult {
         let mut world = flat_world()?;
-        let dasher = autocaster(&world, true)?;
+        let dasher = autocaster(&world, dash_source)?;
         let at = SimVec2::new(SimScalar::from_i32(30), SimScalar::from_i32(30));
         let unit = world.spawn_unit(dasher, ME, at)?;
         let key = AutocastKey::AttackDash;
@@ -3770,7 +3781,7 @@ mod tests {
     #[test]
     fn c2_a_mixed_selection_shows_off_and_switches_all_on() -> TestResult {
         let mut world = flat_world()?;
-        let dasher = autocaster(&world, true)?;
+        let dasher = autocaster(&world, dash_source)?;
         research_unlocks(&mut world, dasher)?;
         let a = world.spawn_unit(dasher, ME, SimVec2::from_i32(30, 30))?;
         let b = world.spawn_unit(dasher, ME, SimVec2::from_i32(34, 30))?;
@@ -3806,7 +3817,7 @@ mod tests {
     #[test]
     fn c3_a_morph_entry_carries_its_switch() -> TestResult {
         let mut world = flat_world()?;
-        let gate = autocaster(&world, false)?;
+        let gate = autocaster(&world, morph_autocast)?;
         let structure = world.spawn_structure(gate, ME, 20, 20)?;
         order(&mut world, Vec::new());
         let into = world
@@ -3814,7 +3825,7 @@ mod tests {
             .autocast_key(&world.catalog.get(gate)?.capabilities.autocasts[0])
             .and_then(|key| match key {
                 AutocastKey::Morph { into } => Some(into),
-                AutocastKey::AttackDash => None,
+                AutocastKey::AttackDash | AutocastKey::AcquireExcluded => None,
             })
             .ok_or("a morph autocast")?;
         let card = card_for(&world, &[structure]);
@@ -3895,7 +3906,7 @@ mod tests {
     #[test]
     fn c6_a_warm_card_with_autocast_entries_allocates_no_new_text() -> TestResult {
         let mut world = flat_world()?;
-        let dasher = autocaster(&world, true)?;
+        let dasher = autocaster(&world, dash_source)?;
         research_unlocks(&mut world, dasher)?;
         let unit = world.spawn_unit(dasher, ME, SimVec2::from_i32(30, 30))?;
         let model = model_of(&world, &[]);

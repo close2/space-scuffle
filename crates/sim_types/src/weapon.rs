@@ -498,6 +498,17 @@ pub struct WeaponSpec {
     pub visual_kind: WeaponVisualKind,
     /// Target classification mask (Ground, Air, or Both).
     pub target_flags: AttributeFlags,
+    /// Attributes of a target this weapon strikes when ordered but never acquires by itself:
+    /// 5.0.14's `AcquireFilters` exclusions beyond its `TargetFilters` (the Baneling's
+    /// `VolatileBurst` excludes `Structure`, `liberty` WeaponData:466, :474). Always a subset of
+    /// [`Self::target_flags`]; empty, the default, for every weapon whose acquisition admits all it
+    /// can strike. An archetype's `AcquireExcluded` autocast lifts it while the unit's switch is on
+    /// (plan `2026-12-07-autocast-toggle` A1, D-A1, D-A2).
+    #[serde(
+        default = "AttributeFlags::empty",
+        skip_serializing_if = "AttributeFlags::is_empty"
+    )]
+    pub acquire_excludes: AttributeFlags,
     /// Minimum firing range (e.g. Siege Tank siege mode min range).
     pub min_range: SimScalar,
     /// Maximum engagement range in world units.
@@ -1367,6 +1378,7 @@ mod tests {
             name: "scratch missile".to_owned(),
             visual_kind: WeaponVisualKind::Projectile,
             target_flags: AttributeFlags::all(),
+            acquire_excludes: AttributeFlags::STRUCTURE,
             min_range: SimScalar::ZERO,
             max_range: SimScalar::from_i32(6),
             firing_arc: SimAngle::PI,
