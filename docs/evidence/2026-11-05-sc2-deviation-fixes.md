@@ -2407,5 +2407,5 @@ scenario of every run stays above the floor of 25 ticks per second (lowest: the 
 
 `DESIGN.md`: B-68 narrowed to Drilling Claws, Smart Servos, Tunneling Claws and Neural Parasite; B-69 narrowed;
 B-315 (Blink's `TestCliff`), B-316 (`CloakToggle`'s unread drain), B-317 (no teleport flash, no Lunge mark) filed as
-the plan wrote them, and B-318 filed from WP1's clip check (the burrow clip is timed by the authored `cast_ticks`,
+the plan wrote them, and B-320 filed (B-318 and B-319 were taken on `main` meanwhile) from WP1's clip check (the burrow clip is timed by the authored `cast_ticks`,
 not the researched channel). Doc 08's rows of the seven researches state the built values.

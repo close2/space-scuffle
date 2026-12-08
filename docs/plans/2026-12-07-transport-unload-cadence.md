@@ -635,3 +635,481 @@ Built on branch `transport-build` from `main` `67c248e2` (after the autocast bui
   targeting rule); the minimap takes the point.
 - **WP4**: `DESIGN.md` B-65 and B-308 fixed, the Transport row and B-67's clause; pointers from the deviation-fixes
   plan (B-65 row, U-19) and round 9; this section; the evidence file.
+
+---
+
+## Amendment 1 (planning, 2026-12-08): B-314 (load order, self-targeted unload in motion) and B-309's Command Center, Planetary Fortress and Overlord transports
+
+Written against `main` `d618564b` (checksum schema 80, `UnitOrder` tag 29 the last taken). It is planned, not
+built; an `## As built (Amendment 1)` section follows its merge. Line numbers drift: search for the quoted symbol.
+
+### A1.1 Why an amendment, and what it settles
+
+- **B-314** (registered by the orchestrator on closing Q0193, 2026-12-08; on `main` once the docs branch merges):
+  the owner's 5.0.14 notes say (1) a self-targeted Unload All drops passengers continuously while the transport
+  keeps flying, and a later `Move` does not cancel it; (2) passengers leave in load order (cargo slot). This plan
+  built the opposite defaults (D-4 "a non-queued order replaces the unload"; D-5 "ascending `EntityId`"; U-1,
+  U-3). The fix changes D-4 and D-5 of this plan and nothing outside its subsystem.
+- **B-309** (registered by this plan's WP0): five 5.0.14 transports have no capability. This amendment decides
+  each (A1.3). The three it builds (Command Center, Planetary Fortress, the Overlord's transport form) need no new
+  subsystem: they are rows of the `TransportSpec` this plan introduced, plus four fields, one carrier command
+  (`LoadAll`), one release rule (a carrier that does not kill its cargo) and one upgrade effect. The two it defers
+  (Bunker, Nydus) each need a subsystem of their own (fire from inside; a hold shared across a network) and get
+  their own plans, as §14 F-1 said.
+
+So this is an amendment, not a new plan: every change extends `TransportSpec`, `transport/orders.rs` or
+`transport/lifecycle.rs`, which this plan owns. A full plan's level is kept (charter §6: it moves hashed state and
+the checksum format).
+
+**Brief correction.** The brief describes the Overlord's transport as depending on an upgrade. That was true before
+Legacy of the Void (`liberty` AbilData:2929, `Load` requires `UseOverlordTransport`, the Ventral Sacs research).
+In the project's 5.0.14 chain it is a **per-unit morph** into a separate unit type (`voidmulti` AbilData:822–823,
+:1192–1218; A1.2 S17–S19), and A1.3 plans it as one. The Command Center's capacity, on the other hand, does depend
+on an upgrade (Neosteel Armor, S16).
+
+**Owner rules applied.** Charter §3.3 / C5: no rule names a unit; every carrier is a `TransportSpec` row, the
+Overlord's form is a morph row, the Command Center's passenger rule is a list of slugs in data (the 5.0.14
+`CValidatorUnitType`). Q0190 (a): a genuine 5.0.14 fix may restate a matrix battle with a trace; none is predicted
+to move (A1.8). Q0002: each deferral is recorded in A1.13. Movement code is not touched (stop rule S-A3).
+
+### A1.2 Sources (5.0.14.94342, chain `core → liberty → swarm → void → voidmulti`, as §2.1)
+
+| # | Source | What it says |
+|---|---|---|
+| S13 | `core` AbilData:1192–1212 (`CAbilTransport default="1"`) | `Range 1`, `MaxUnloadRange 3`, `AllowPassengerSmartCmd 1`, `AllowSmartCmd 1`; `TargetSorts` `TSInterruptible` then `TSDistance` (the order `LoadAll` picks targets in); no `UnloadPeriod`, no `CargoDeath`, no `SearchRadius` (each 0 unless a row sets it) |
+| S14 | `liberty` AbilData:1478–1505 (`CommandCenterTransport`) | `MaxCargoCount 5`, `MaxCargoSize 1`, `TotalCargoSpace 5`, `SearchRadius 8`; `Load` hidden, `LoadAll` face `CommandCenterLoad`, `UnloadAll` face `CommandCenterUnloadAll` (`ToSelection`), `UnloadAt` and `UnloadUnit` hidden; `AllowPassengerSmartCmd 0`, `AllowSmartCmd 0`; `LoadValidatorArray CommandCenterTransportCombine`; no `UnloadPeriod`; no `CargoDeath`; `DeathUnloadEffect RemoveCommandCenterCargo` |
+| S15 | `liberty` ValidatorData:1267–1272; EffectData:1593–1598; UnitData:10415, :10426–10427 (CommandCenter), :10490 (CommandCenterFlying), :10701 (PlanetaryFortress); `swarm` AbilData:82–84 | The validator is `CValidatorUnitType SCV`. `RemoveCommandCenterCargo` kills the cargo only when `IsCommandCenterFlying`: a landed Command Center that dies sets its SCVs down alive. The Command Center and the Planetary Fortress carry the ability (the Orbital Command does not: no `AbilArray` names it). `swarm` adds `NotWidowMineTarget` only |
+| S16 | `voidmulti` UpgradeData:254–271 (`TerranBuildingArmor`, Neosteel Armor) | Besides +2 structure armour: `Abil,BunkerTransport,MaxCargoCount` and `TotalCargoSpace` +2; `Abil,CommandCenterTransport,MaxCargoCount` and `TotalCargoSpace` **+5** |
+| S17 | `liberty` AbilData:2922–2943 (`OverlordTransport`); `swarm` :185–187; `void` :290–292; `voidmulti` :822–826 | 8/8/8 slots, `UnloadPeriod 1`, `CargoDeath 1`, `UnloadAt` the card's unload button; `voidmulti` sets the `Load` button's requirement to `UseSingleOverlordTransport` (the `IsTransportOverlord` behaviour, `liberty` UnitData:945, which only the `OverlordTransport` unit has) |
+| S18 | `voidmulti` AbilData:1192–1218 (`MorphToTransportOverlord`); UnitData:1186–1200 (Overlord card) | A `CAbilMorph` on the Overlord: cost 25 minerals and 25 gas, `Requirements HaveLair`, via `TransportOverlordCocoon` into `OverlordTransport`, `Abils`/`Stats` delay 21 Normal s (375 ticks exactly), `Interruptible`, `SuppressMovement` with `AbilClassEnableArray CAbilMove 1` and `CAbilStop 1` (the cocoon moves) |
+| S19 | `liberty` UnitData:906–972 (`OverlordTransport`), :1695–1742 (`TransportOverlordCocoon`); `voidmulti` UnitData:2767–2777; UpgradeData:564–568 (`overlordspeed`) | Transport form: 200 life, `Radius 1`, `SeparationRadius 0.75`, `Speed` 0.914 and `Deceleration` 1.625 (`voidmulti`), Pneumatized Carapace sets its speed to 2.1445. Cocoon: 200 life, `LifeArmor 2`, `Speed 1.875`, `Sight 5`, `Radius 0.625` |
+| S20 | `liberty` AbilData:1454–1477 (`BunkerTransport`); BehaviorData:1087–1095 (`BunkerWeaponRangeBonus`) | Bunker: `Range 0`, 4/2/4, `RequiresTerran`, `Biological` filter, `LoadCargoBehavior BunkerWeaponRangeBonus` (+1 weapon range to cargo, which fires out); no `CargoDeath` |
+| S21 | `liberty` AbilData:3022–3049; `void` :707–742; `voidmulti` :798–811 | Nydus Network and Worm: `PlayerHold 1` (one hold per player across every network and worm), 255/8/1020, `LoadPeriod 0.25`, `InitialUnloadDelay 0.5`, `UnloadPeriod 0.5`, `MaxUnloadRange 4` |
+| S22 | SC2Mapster mirror `Data__Abilities__Transport` (`~/scratch/sc2-wiki/sc2mapster/pages/`, secondary) | `LoadAll` "seeks and loads every target inside the radius" (`SearchRadius`, used by the Command Center); `Death Unload Effect` applies when the transport dies "and the Cargo Death flag is not enabled": all cargo is unloaded |
+| S23 | starcraft-fandom mirror `Overlord__StarCraft_II_`, `Command_center`, `Bunker` (secondary) | LotV: "each overlord is upgraded individually … requires a lair"; Command Center holds 5 SCVs (10 with the upgrade); a destroyed Bunker's occupants "emerge unharmed" |
+| S24 | Owner, Q0193 answer (2026-12-08) | Self-targeted Unload All drops continuously while flying and is not cancelled by a later `Move`; ground-targeted `UnloadAt` stops and unloads and a `Move` cancels it (as built); passengers leave by cargo slot / load order; the 50-tick give-up is fine |
+
+The census of §2.3 is re-run by `~/scratch/transport2-plan/probe.sh` (A1.14).
+
+### A1.3 B-309's scope, transport by transport
+
+| 5.0.14 transport | Analogue | Decision | Why |
+|---|---|---|---|
+| `CommandCenterTransport` on the Command Center | `foundry_core_dome` | **Build** (A1.6) | Rows of `TransportSpec` plus `LoadAll`, a passenger list, the smart-command flags and the release on death; no new subsystem |
+| the same on the Planetary Fortress | `planetary_bulwark_dome` | **Build** (A1.6) | Same ability (S15); its morph from the Command Center keeps the cargo |
+| Neosteel Armor's +5 Command Center slots | `neosteel_armor` (`upgrades.ron`) | **Build** (A1.6 D-A9) | One upgrade effect read by the spec query; the Bunker's +2 waits for the Bunker |
+| `OverlordTransport` via `MorphToTransportOverlord` | `amber_pollen_dome` → new transport form via a new cocoon | **Build** (A1.7) | Two archetype rows and one morph row on the existing morph system (plan `2026-12-02-morphs-larva-warpin-power`); no media, as for every Swarm-only row (that plan's Q-C: no client match fields the Swarm; the cocoon rows of `units.ron` carry none) |
+| `BunkerTransport` | `fortress_bunker_dome` | **Defer** (F-A1) | Without passengers firing out with +1 range (S20) a Bunker that only holds units would misrepresent it (charter §1.2). Firing from inside is a combat subsystem: target acquisition and weapon origin at the carrier, a range behaviour on cargo, cargo that cannot be hit |
+| `NydusCanalTransport`, `NydusWormTransport` | `subterranean_network_dome` (no worm analogue) | **Defer** (F-A2) | `PlayerHold` (S21) is a per-player hold shared by every network and worm, plus the worm's summon and emergence, `LoadPeriod` and `InitialUnloadDelay`: a subsystem of its own |
+
+B-309 stays open for the Bunker and the Nydus after this amendment; its row is restated (WP-A0).
+
+### A1.4 Diagnosis on `main` `d618564b` (read from the code)
+
+- `step_unload_toward` (`transport/orders.rs`) collects passengers by scanning `entities` in ascending id, and
+  `set_one_passenger_down` takes the first with ground: **id order** (B-314 (2)). Nothing records when a passenger
+  boarded; `load_transport_prevalidated` (`transport/mod.rs`) only sets `transport_carrier`.
+- `UnitOrder::UnloadAll` is a task order at the front of the queue; a non-queued `Move` replaces the queue, so the
+  unload ends (B-314 (1)). A queued `Move` waits until the carrier is empty.
+- `transport_spec` returns the archetype's spec unchanged; no upgrade can change a carrier's slots.
+- Structures' capabilities are built in `catalog.rs` with `transport: None` (the `StructureDef` conversion); no
+  structure can be a carrier.
+- `reap_transport_groups` (`transport/lifecycle.rs`) kills every passenger of a dead carrier: `CargoDeath` is
+  assumed for all.
+- `unload_spot` bounds a landing by `max_unload_range` from the carrier's **centre**. For a 5×5 structure of radius
+  2.75 that leaves only the four cell centres 3 away on the axes: everything else within 3 lies under its own
+  footprint. A structure carrier needs the bound from its edge (D-A7).
+- The client's `context_order.rs` orders `Load { carrier }` when a selected walker right-clicks a friendly carrier
+  with room. With the Command Center a carrier, a worker right-clicking its own town hall would board instead of
+  returning cargo; 5.0.14 forbids that with `AllowSmartCmd 0` / `AllowPassengerSmartCmd 0` (S14).
+
+### A1.5 B-314: the design
+
+#### D-A1. Load order: a hashed boarding sequence
+
+- `SimWorld::next_boarding_seq: u64` (hashed, world header) and `Entity::boarding_seq: u64` (hashed; 0 when not
+  aboard). `load_transport_prevalidated`, the one commit point of every boarding (`Load`, `LoadUnit`, `LoadAll`),
+  stamps the passenger with the counter and increments it (checked; overflow is a `TransportInvariant`, unreachable
+  in practice). `unload_transport_prevalidated` sets it back to 0.
+- **D-5 is replaced:** passengers leave in **ascending `boarding_seq`** (first aboard, first out). The collected
+  buffer in `step_unload_toward` is sorted by `boarding_seq` before `unload_step` (at most `max_cargo_count`
+  entries, on the retained buffer; no allocation). D-6's skip rule (a passenger without ground is passed over for
+  the next) is unchanged.
+- The sequence is world-wide rather than per carrier so that one counter orders every boarding exactly as it was
+  committed, including two boardings of one carrier on one tick.
+- "Cargo slot" and load order agree as long as no passenger leaves from the middle of the hold. Ours never do (no
+  `UnloadUnit`, §14 F-3); when a passenger is passed over for want of ground the later one leaves first, as D-6
+  already says. Q-A U-6 asks about slot reuse.
+
+#### D-A2. Self-targeted Unload All is carrier state, not an order
+
+D-9's third alternative is taken, in the form S24 states.
+
+- `Entity::unload_here: Option<UnloadHere>` (hashed): `UnloadHere { idle_ticks: u16 }`. While it is `Some`, the
+  carrier sets passengers down **at its own current position**, one per `unload_period_ticks` (D-3's
+  `unload_cooldown`, shared), **whatever its order queue holds**.
+- `UnitOrder::UnloadAll` stays the order a player issues (the card's click on a selected carrier, a structure's
+  Unload All button, a queued `UnloadAll`). When it reaches the front of the queue it **sets `unload_here` and
+  finishes at once** through `finish_task_gliding` (no stop, no event). Consequences:
+  - a non-queued `Move` (or `AttackMove`, `Patrol`, `HoldPosition`, `Follow`, `ScanMove`) issued afterwards does
+    not end the drop: the carrier flies the new order and drops as it goes (S24);
+  - a Shift-queued `Move` behind `UnloadAll` starts on the next tick, and the drops continue along its path (Q-A
+    U-5 asks; the default follows from the state model);
+  - `UnloadAll` with nothing behind it leaves the carrier idle, gliding to rest by its deceleration (B-39), dropping
+    as before: P-3 holds unchanged.
+- **The stream step.** A new pass `step_unload_here` runs in the task phase, right after `update_unit_tasks` and
+  before movement (`world.rs` `step_into`), over carriers in ascending id with `unload_here` set, through the
+  shared `unload_step` with `target = None` (one drop at most per tick for a period ≥ 1; D-A8 for period 0). It
+  allocates nothing (the passenger buffer is the retained one).
+- **What ends it** (each clears `unload_here`):
+  1. the hold is empty (cleared on the tick of the last drop; no event);
+  2. a non-queued `Stop` (5.0.14's `stop` ability is the one that cancels a unit's commands; default, Q-A U-4);
+  3. a ground-targeted `UnloadAt` reaching the front of the queue (it owns the drops from then on; the shared
+     countdown keeps the period);
+  4. a load order involving the carrier being admitted (`Load` targeting it, `LoadUnit` or `LoadAll` issued to
+     it), so a carrier never drops a unit it is picking up (default, Q-A U-4);
+  5. the carrier's death (it has no state left), or a morph of the carrier (A1.6 D-A10);
+  6. no ground for anyone on `UNLOAD_PATIENCE_TICKS` (50) consecutive ticks **while the carrier is at rest**
+     (zero velocity and no goal): it ends with the existing `NoUnloadSpace` event, passengers aboard. `idle_ticks`
+     counts those ticks and resets on any drop or any tick the carrier moves. A moving carrier never gives up, since
+     it may yet pass over ground (S24 keeps the 50-tick guard; this keeps it for the resting case, P-7).
+- **Ground-targeted `UnloadAt` is unchanged** (S24: it flies to the point, stops and unloads, a later `Move`
+  cancels it).
+- **Client.** No input change: the unload mode's click on a selected carrier already issues `UnloadAll` (D-8).
+  `CarrierView` gains `unloading: bool` (`unload_here.is_some()` or an `UnloadAt` at the front), so the HUD can show
+  a carrier still dropping after its order changed. It is presentation only.
+
+#### D-A3. What does not change
+
+D-3 (the countdown belongs to the carrier), D-4's `UnloadAt` rules, D-6's skip and the 50-tick patience of
+`UnloadAt`, `finish_task_gliding`, the placement search (except its bound, D-A7) and every movement file.
+
+### A1.6 B-309: the Command Center and the Planetary Fortress
+
+#### D-A4. `TransportSpec` gains five fields
+
+```rust
+/// Whether passengers die with the carrier (`CargoDeath`); otherwise they are set down when it dies.
+pub cargo_death: bool,
+/// Whether a right click boards (`AllowSmartCmd` and `AllowPassengerSmartCmd`; both are set or cleared
+/// together by every 5.0.14 transport).
+pub smart_load: bool,
+/// Radius of `LoadAll`'s search, world units, gap between the carrier's and the passenger's edges
+/// (`SearchRadius`); `None` when the carrier has no Load All.
+pub load_all_radius: Option<SimScalar>,
+/// The only archetypes that may board (a `CValidatorUnitType` load validator); empty means any.
+pub passenger_types: Vec<UnitTypeId>,
+/// Whether the card's unload button is the targeted Unload All At (`UnloadAt` shown) rather than an
+/// untargeted Unload All (`UnloadAll` shown); D-A11.
+pub targeted_unload: bool,
+```
+
+- `passenger_types` is authored as slugs and resolved at load (an unknown slug is a typed `CatalogError`), as the
+  catalog resolves other slug lists. It makes the spec `Clone` rather than `Copy`: `transport_spec` returns the
+  effective spec by value (D-A9), built from a borrowed archetype spec.
+- `unload_period_ticks` may now be **0** (S13: the Command Center and the Bunker set no `UnloadPeriod`); D-1's
+  validation drops its `≥ 1` bound and D-A8 gives 0 its meaning.
+- Existing rows gain the fields explicitly (`cargo_death: true`, `smart_load: true`, `load_all_radius: None`,
+  `passenger_types: []`, `targeted_unload: true`), each with its S-citation (S2, S3, S13).
+- Structures may carry a spec: the structure row (`StructureDef` in `catalog.rs`) gains `transport:
+  Option<TransportSpecDef>`, carried into its `ArchetypeCapabilities`; validation is D-1's plus the new fields'
+  (`load_all_radius > 0` when set).
+- **Data** (`structures.ron`, each value cited):
+  - `foundry_core_dome` and `planetary_bulwark_dome`: `cargo_space 5`, `max_cargo_count 5`, `max_cargo_size 1`,
+    `load_range 1.0`, `max_unload_range 3.0`, `unload_period_ticks 0`, `cargo_death false`, `smart_load false`,
+    `load_all_radius Some(8.0)`, `passenger_types ["welder_drone"]` (the SCV analogue), `targeted_unload false`
+    (S13–S15).
+
+#### D-A5. Admission reads the new fields
+
+- A passenger whose archetype is not in a non-empty `passenger_types` is refused at admission and at the door with
+  a new `GameCommandError::PassengerNotAccepted { carrier, passenger }` (with its feed sentence), as
+  `PassengerTooLarge` is (WP1 of this plan). In a multi-unit `Load` it is left out like a too-large passenger.
+- `smart_load` is a client rule only: `context_order.rs` offers no right-click `Load` or `LoadUnit` involving a
+  carrier whose spec has `smart_load: false`, so a worker right-clicking its town hall keeps its current meaning
+  (return cargo, gather). The simulation still admits explicit `Load` commands to such a carrier (5.0.14 keeps
+  `Load` as a command, hidden on the card).
+
+#### D-A6. `UnitOrder::LoadAll`: the carrier calls passengers in
+
+- New order (`UnitOrder` tag: the next free at build, **30 provisional**), admitted for carriers whose spec has
+  `load_all_radius`; otherwise `NotCapable`. It is an instant order: when it reaches the front of the queue the
+  carrier picks passengers and gives each a non-queued `Load { carrier }`, then finishes (no event).
+- **Who** (S13 `TargetSorts`, S14, S22): the carrier owner's live, completed units within `load_all_radius` (gap
+  between edges) that pass `passenger_types`, `max_cargo_size` and `can_board`, ordered by `TSInterruptible` then
+  `TSDistance`. Every order of ours a boarding unit could hold is interruptible (`can_board` already excludes
+  units that are morphing, constructing or carried), so the order is **centre distance, ties by ascending id**.
+  Picked while their slots fit in the free `cargo_space` and the free count; a unit already holding `Load` to this
+  carrier counts as picked and keeps its order.
+- Admission ends an `unload_here` stream (D-A2 rule 4).
+- The candidate scan is one pass over the owner's entities with a bounded retained buffer (at most `cargo_space`
+  candidates kept, nearest first); no allocation once warm.
+
+#### D-A7. Landing bound measured from the carrier's edge
+
+- A passenger lands at most `max_unload_range` **from the carrier's edge** (its collision radius for a unit, its
+  `radius` for a structure), as `UnloadAt`'s reach already is (D-4 step 1). The ring search covers rings 0 to
+  ⌈`max_unload_range` + radius⌉: 7 rings and at most 13² = 169 cell centres for a 2.75-radius structure, 5 rings
+  and 121 for the 1.0-radius Overlord form. The PERFORMANCE RATIONALE block of `unload_spot` is restated with these
+  bounds (one search per drop, or per passenger in a period-0 drop of at most `max_cargo_count`).
+- For the shipped Medivac and Warp Prism analogues (radii 0.75 and 0.875) the bound grows from 3 to 3.75 and
+  3.875 from the centre.
+  This changes only which far cell a crowded drop may use; nearest-first is unchanged, and no shipped world unloads
+  (A1.8). It is 5.0.14's edge convention, applied to both reaches alike.
+
+#### D-A8. Period 0: everyone down in one tick
+
+A spec with `unload_period_ticks == 0` sets down, in one step, every passenger that has ground, in D-A1's order,
+each placed after the previous one is committed (so they do not overlap). The countdown is not touched. Those
+without ground stay aboard and the step counts as a no-ground tick only when nobody landed. (`UnloadPeriod` unset
+on both structure transports, S13–S15; the engine's default of 0 is the plan's reading, Q-A U-9.)
+
+#### D-A9. Neosteel Armor adds slots: an upgrade effect read by the spec query
+
+- New `UpgradeEffect::ModifyTransport { target_slug, cargo_space_delta: u32, max_cargo_count_delta: u32 }`
+  (validated: the target has a transport; `max_cargo_size ≤ cargo_space` stays true).
+- `transport_spec(carrier)` returns the archetype's spec plus the deltas of every `ModifyTransport` among the
+  owner's completed upgrades that targets the carrier's archetype. It reads the completed-upgrade state, which is
+  already hashed, so no new state. Every reader (admission, door, `CarrierView::capacity`, the client) goes through
+  it.
+- **Data** (`upgrades.ron`, `neosteel_armor`, S16): `ModifyTransport` +5/+5 for `foundry_core_dome` and
+  `planetary_bulwark_dome`. The Bunker's +2/+2 waits for the Bunker (F-A1).
+
+#### D-A10. Death and morph of a carrier that keeps its cargo
+
+- **Death.** Before `reap_transport_groups` forms death groups, a release pass sets down every passenger of each
+  dead carrier whose spec has `cargo_death: false`, all in that tick, in D-A1's order, by D-A7's search around the
+  carrier. Placement ignores the dead carrier's own footprint (**verify** how occupancy holds a dead structure
+  until the reap; the pass must see its cells as free). A passenger with no ground dies with the carrier, as today
+  (Q-A U-8). The landed Command Center's SCVs survive (S15: `RemoveCommandCenterCargo` acts only on the flying
+  one, which we do not model, B-69 family).
+- **Morph.** A carrier with passengers aboard may morph only into an archetype whose effective spec holds them
+  (Command Center → Planetary Fortress keeps its five). A morph into an archetype without a transport, or with too
+  few slots (Command Center → Orbital Command, S15), is refused at admission with a new
+  `GameCommandError::MorphWithCargo { entity }` while anyone is aboard (default, Q-A U-7). A morph clears
+  `unload_here`.
+
+#### D-A11. The card (client)
+
+- 5.0.14's structure cards show `LoadAll` and an untargeted `UnloadAll` (S14, S15); the Medivac, Warp Prism and
+  Overlord cards show the targeted `UnloadAt` (S8, S17). The fifth field `targeted_unload: bool` says which. The
+  card's Unload entry is `CardAction::Mode(CommandMode::UnloadAt)` when it is true (as built) and a direct
+  `UnitOrder::UnloadAll` to the selection's carriers when it is false.
+- A carrier with `load_all_radius` shows a Load entry issuing `UnitOrder::LoadAll` (5.0.14 position: row 2,
+  column 0 on the Command Center, S15; the Unload All entry at row 2, column 1). The entries keep the card's
+  existing slot rules; the Command Center's train, rally and morph entries do not move (**verify** against
+  `card.rs`'s slot table; stop rule S-A8 if the skirmish's input path changes).
+
+### A1.7 B-309: the Overlord's transport form
+
+- **Two archetype rows** in `units.ron` (slugs provisional; the build may rename them within the Swarm theme):
+  - `amber_ferry_dome` ("Amber Ferry Balloon"; `sc2_analogue` "Overlord (transport)"), `amber_pollen_dome`'s row
+    with S19's differences: `max_speed` 0.914 × 0.056 = **0.05118**, `deceleration` 1.625 × 0.003136 (as the
+    Overlord row), `separation_radius` 0.75, its `creep_generation` kept (S19: `GenerateCreep` on its card), and
+    `transport: Some((8, 8, 8, load 1.0, unload reach 3.0, 18 ticks, cargo_death true, smart_load true,
+    load_all_radius None, passenger_types [], targeted_unload true))` (S17).
+  - `amber_ferry_cocoon` (the `TransportOverlordCocoon` analogue): S19's values (200 life, armour 2, sight 5,
+    radius 0.625, speed 1.875 × 0.056 = 0.105), no weapon, no transport, never built, as the other cocoon rows.
+  - `unit_type_id` the next free at build (55 and 56 on `main` `d618564b`). No `veo_prompts` and no media, as every
+    Swarm-only row (A1.3).
+- **One morph row** on `amber_pollen_dome`: `into "amber_ferry_dome"`, `via Some("amber_ferry_cocoon")`, `ticks
+  375.0` (21 Normal s), the cost increment 25/25 (S18; the morph pays the target's totals less the source's, so the
+  transport row's costs are the Overlord's plus 25/25), `requires_structures ["canopy_grove_dome"]` (HaveLair; a
+  Hive analogue meets it through `meets_requirement`'s forward morphs), `mobile_while_morphing: true` (S18), the
+  refund and cancel values of the Brood Lord cocoon row, which is the same `CAbilMorph` shape (**verify** S18's
+  `Cancelable` default against it).
+- **Pneumatized Carapace** gains `ModifyUnitStat` for `amber_ferry_dome` with `move_speed_delta` (2.1445 − 0.914)
+  × 0.056 = **0.0689** (S19).
+- No sim code: the morph, the cocoon, the transport and the upgrade exist. The plain Overlord analogue stays a
+  non-carrier, as 5.0.14's `UseSingleOverlordTransport` makes the plain Overlord's `Load` unusable (S17).
+- `meets_requirement` will count the transport form as meeting a requirement on the Overlord analogue; no row
+  requires it (WP-A3 checks with a grep).
+
+### A1.8 Worlds predicted to move (restated with traces under Q0190 (a) if any does)
+
+- **Probe** (`~/scratch/transport2-plan/probe.sh`, output `probe.out`, run on `d618564b`): no golden, matrix,
+  scenario, benchmark or sandbox file issues `Load`, `LoadUnit`, `UnloadAll` or `UnloadAt`, spawns a Medivac or Warp
+  Prism analogue, an Overlord analogue, researches `neosteel_armor` or scripts a morph. `golden_replay.ron` spawns
+  a `foundry_core_dome` per player (lines 701–702); with no load order a carrier town hall behaves exactly as now
+  (it carries nobody, and an empty carrier's death or morph takes the old path).
+- **Traces: none predicted.** No battle's winner, survivors or end tick and no golden position, life or event moves.
+  WP-A1 runs §6's trace-identity probe (new state left unencoded, old schema number) before re-recording; WP-A4
+  compares the matchup matrix at its seeds of record byte for byte against WP-A0's records.
+- **If anything moves** (stop rule S-A1): stop, find the tick and entity where the first difference appears, and
+  report it with a trace. A difference that comes from one of these 5.0.14 fixes may then be restated with that
+  trace (Q0190 (a)); anything else is a bug in the build.
+- **Goldens and pins** are re-recorded for the schema only, on native debug and release and `wasm32-wasip1` debug
+  and release.
+- **Tests that change by design:** `unload_cadence_tests::passengers_leave_in_id_order` (→ load order),
+  `…::a_new_order_ends_the_unload` (split: still true for `UnloadAt`, false for `UnloadAll`),
+  `…::a_queued_move_follows_the_unload` (for `UnloadAll` the move starts at once), P-5's distance assertion (edge
+  bound), card tests of the Command Center's entries, `context_order` tests where a worker right-clicks its town
+  hall (must keep returning cargo), and catalog census tests that count carriers or unit rows.
+- **Skirmish play:** a player can drop while flying (Unload, click the carrier, then Move), pull SCVs into the
+  Command Center (Load) and pop them out at once (Unload All); a Command Center's death no longer kills SCVs inside.
+
+### A1.9 Determinism and checksum
+
+- **New hashed state:** `Entity::boarding_seq` (`u64`), `Entity::unload_here` (`Option<UnloadHere>`: a presence
+  byte, then `idle_ticks` `u16`), both encoded after `unload_cooldown`; `SimWorld::next_boarding_seq` (`u64`) in
+  the world header; `UnitOrder::LoadAll` (its tag, no payload). Catalog values (the new spec fields, the rows, the
+  upgrade effect) are not hashed.
+- **Schema: the next free number at merge, 81 provisional.** Trial K′ of the Horizon plan is building now and also
+  names 81 provisionally; whichever merges second takes the next free number and re-records goldens once more for
+  the schema only. The `UnitOrder` tag likewise (30 provisional). The `CHECKSUM_SCHEMA_VERSION` doc comment gains
+  the paragraph.
+- **Order independence:** boardings are stamped at their commit, in the existing deterministic step order;
+  `step_unload_here` runs carriers in ascending id; `LoadAll` sorts by (distance, id); the death release runs dead
+  carriers in ascending id, before the reap. Movement-order rotations 0, 1 and 7 give identical checksums on the
+  worlds of P-A1 to P-A9.
+- **Throughput:** `step_unload_here` touches only flagged carriers (none in any benchmark scenario); the spec query
+  adds a scan of the owner's completed upgrades, read only by transport code. WP-A1 reports the `64x64, 400` row.
+- **wasm / dependencies:** none new; no float enters state (`load_all_radius` is a `SimScalar` from the loader's
+  checked conversion).
+
+### A1.10 Acceptance: principled properties (fixed before implementation)
+
+Worlds use the shipped catalog, or scratch archetypes made by editing a loaded catalog in the test (the `grant`
+pattern), with values read back from the spec. File `crates/sim_core/tests/unload_cadence_tests.rs` unless stated;
+new file `crates/sim_core/tests/structure_transport_tests.rs` for P-A10 to P-A17.
+
+| # | Property | Test |
+|---|---|---|
+| P-A1 | Load order: passengers boarded in the order C, A, B (ids A < B < C) leave C, A, B; with a period of P, at T, T + P, T + 2P | `passengers_leave_in_load_order` (replaces `passengers_leave_in_id_order`) |
+| P-A2 | Same-tick boardings leave in the order they were committed; `boarding_seq` is 0 again after landing | `same_tick_boardings_keep_their_commit_order` |
+| P-A3 | Moving drop: a carrier given `UnloadAll` then, after its first drop, a non-queued `Move` 20 away keeps dropping one per P along its path; each passenger lands within the edge bound of where the carrier was on its drop tick; the carrier never slows for a drop | `a_move_does_not_cancel_unloading_here` |
+| P-A4 | Queued: `UnloadAll` then Shift-`Move`: the move starts on the next tick and the drops continue along it | `a_queued_move_starts_at_once_and_the_drops_continue` |
+| P-A5 | `UnloadAt` unchanged: a non-queued `Move` after its first drop ends it, the rest stay aboard (S24) | `a_move_still_cancels_unload_at` (the old `a_new_order_ends_the_unload`, narrowed) |
+| P-A6 | Ends: `Stop`; an `UnloadAt` (which then drops at its point, the period unbroken); a `Load` targeting the carrier; emptying. After each, nobody else is dropped | `what_ends_unloading_here` |
+| P-A7 | No ground at rest: a resting carrier over nowhere ends with `NoUnloadSpace` after `UNLOAD_PATIENCE_TICKS`; one flying over nowhere toward ground never gives up and drops once over ground | `load_orders_tests::a_carrier_over_nowhere_keeps_its_passengers_and_reports_it` (kept), `a_flying_carrier_unloading_here_never_gives_up` |
+| P-A8 | Period outlives the stream: `UnloadAll`, a drop, `Stop`, `UnloadAll` → the next drop is not before T + P (P-8 for the stream) | `re_issuing_does_not_beat_the_period` (extended) |
+| P-A9 | Edge bound: no passenger lands farther than `max_unload_range` + the carrier's radius from its centre, nor on illegal ground; on open ground the first lands at the carrier's position | `passengers_land_nearest_the_carrier` (bound restated) and `unload_spot` unit tests |
+| P-A10 | Structure carrier: a `foundry_core_dome` given 5 workers by `LoadAll` holds them; `UnloadAll` sets all five down on the same tick on legal ground around it, within its edge bound | `a_command_center_loads_and_unloads_its_workers` |
+| P-A11 | `LoadAll` picks the nearest eligible units within the radius, ties by id, up to free slots and count; units out of radius, of another type, too large or of another owner are not picked; a unit already on its way counts | `load_all_calls_the_nearest_eligible_units` |
+| P-A12 | `passenger_types`: another archetype is refused with `PassengerNotAccepted` at admission and at the door; empty list accepts any | `only_listed_passengers_board` |
+| P-A13 | Death without `CargoDeath`: the carrier dies with 5 aboard; all 5 stand on legal ground that tick, alive; with `CargoDeath` (the Medivac analogue) they die | `a_command_centers_workers_survive_its_death`; `transport_ownership_tests::carrier_death_mid_unload_kills_only_those_aboard` (kept) |
+| P-A14 | Morph: Command Center → Planetary Fortress with 5 aboard keeps them; → Orbital Command is refused with `MorphWithCargo` while anyone is aboard and admitted once empty | `a_loaded_command_center_morphs_only_into_a_carrier` |
+| P-A15 | Neosteel Armor: after its research the owner's Command Centers hold 10 (admission, door and `CarrierView::capacity`); the other player's still 5 | `neosteel_armor_adds_five_slots` |
+| P-A16 | Period 0: one tick sets down everyone with ground; those without stay aboard; only a tick where nobody lands counts toward patience | `a_zero_period_sets_everyone_down_at_once` |
+| P-A17 | Overlord form: an `amber_pollen_dome` without a Lair analogue is refused the morph; with one it pays 25/25, becomes the cocoon, may move, and after 375 updates is the transport form with an 8-slot spec; the plain Overlord analogue cannot be loaded (`NotCapable`) | `the_overlord_morphs_into_a_transport` (in `morph_tests` or this file) |
+| P-A18 | Shipped data: the specs of the five carriers and the morph row equal A1.2's values with their citations; no other row has a spec; `neosteel_armor` carries the two `ModifyTransport` effects | `catalog_reference_values_tests::transports_follow_starcraft` (extended) |
+| P-A19 | Runtime data (C6): an edited `structures.ron` with `max_cargo_count: 3` on the Command Center analogue loads in the same binary and refuses a fourth worker | `runtime_catalog_tests::an_edited_command_center_capacity_applies` |
+| P-A20 | Validation: each new bound refused with its typed error (unknown passenger slug, `load_all_radius ≤ 0`, a `ModifyTransport` on a non-carrier) | `catalog/transport_validation.rs` unit tests |
+| P-A21 | Checksum: worlds differing only in one `boarding_seq`, one `unload_here`, or `next_boarding_seq` differ; `LoadAll`'s digest differs from every other order's; the schema constant is the new one | `checksum/encoding.rs` unit tests, `checksum_state_tests` |
+| P-A22 | Determinism: identical checksums for movement-order rotations 0, 1 and 7 on the worlds of P-A1 to P-A16 | each test |
+| P-A23 (measured) | Every shipped world is trace-identical: the trace-identity probe reproduces every golden checkpoint and pin at schema 80 (or the base's number); the matrix at its seeds of record gives the same winner, survivors and end tick in every battle | WP-A1 and WP-A4 evidence |
+
+**Client (WP-A4):**
+
+| # | Property |
+|---|---|
+| C-A1 | A selected loaded Command Center analogue shows Unload All as a direct order (`UnloadAll`, no mode) and Load as `LoadAll`; a Medivac analogue keeps the targeted mode |
+| C-A2 | A worker right-clicking its own Command Center with room returns cargo or gathers as before; it never boards (`smart_load: false`). A Marine analogue right-clicking a Medivac analogue still boards |
+| C-A3 | `CarrierView::unloading` is true while a carrier drops after a `Move` replaced its order, and false once empty |
+| C-A4 | `battle_card_path_tests`: load workers into the town hall by card, unload by card, see all land on one tick; a Medivac analogue unloads here, is ordered to move, and keeps dropping |
+| C-A5 | Card derivation and battle sync stay allocation-free once warm with a carrier unloading here (`sync_steady_state_tests`, `sync_allocation_count_tests` subjects unchanged) |
+| C-A6 | `PassengerNotAccepted` and `MorphWithCargo` have feed sentences (the exhaustive status test) |
+
+### A1.11 Stop rules (fixed in advance)
+
+| # | Condition | Action |
+|---|---|---|
+| S-A1 | The trace-identity probe differs from any golden checkpoint or pin at the old schema, or any matrix battle differs from WP-A0's record | Stop; report the first differing tick and entity with a trace. Restatement under Q0190 (a) only once the orchestrator has the trace |
+| S-A2 | A carrier with a period ≥ 1 sets down two passengers in one tick, or drops are not exactly the period apart (P-A1, P-A3) | Stop |
+| S-A3 | Any change is needed in a movement file (`movement/**`, locomotion, steering): the stream must ride the carrier's existing motion | Stop; amend D-A2 |
+| S-A4 | Any rule names a unit or structure identity in production code (C5): the Command Center rule must read `passenger_types`, the Overlord must be a morph row | Stop |
+| S-A5 | The new Swarm rows are required by a media, prompt or showcase check (charter §1.2) | Stop and escalate; author no stand-in media |
+| S-A6 | A determinism difference between the four builds or between movement-order rotations | Stop |
+| S-A7 | Throughput below the release benchmark's bar on any row | Stop; report the row |
+| S-A8 | The Command Center's new card entries move an existing entry or change the input path of `skirmish_match_tests` | Stop; amend D-A11 |
+| S-A9 | WP-A0's research finds a 5.0.14 source contradicting a default of Q-A (U-4 to U-9) | Stop before WP-A1; amend the decision it names |
+
+### A1.12 Work packages (commit order) and file ownership
+
+Base: `main` at or after `d618564b`, with the docs branch that registers B-314 merged. Each implementation package
+hands back after `cargo gate quick` and its tests; a verifier runs `cargo gate package` on the final tree (Q0061).
+`CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree>`; workspace-scale cargo runs under
+`flock ~/scratch/gate.lock`. Trial K′ touches `checksum.rs` and the goldens: the orchestrator merges the two one
+after the other and the second takes the next free schema number.
+
+- **WP-A0: records and base (XS; docs and scratch).** `DESIGN.md` §4: B-314 points here; B-309 restated (Command
+  Center, Planetary Fortress and Overlord planned here; Bunker and Nydus open, their own plans). Research step for
+  Q-A's items (the mirrors' transport, Command Center, Bunker and order pages; record findings in the evidence
+  file); the orchestrator files Q-A as **Q0195** (next free) unless research settles every item. Base records in
+  `~/scratch/transport2/`: matrix results at seeds of record, golden checkpoints and pins.
+- **WP-A1: hashed state and B-314 (M; `sim_core`).** Two commits. (1) `boarding_seq`, `next_boarding_seq`,
+  `unload_here`, `UnitOrder::LoadAll` (encoding and every exhaustive match; admission answers `NotCapable` until
+  WP-A2), schema bump; trace-identity probe and S-A1 comparison; goldens and pins for the schema. Tests P-A21.
+  (2) D-A1, D-A2: stamping, load order, `step_unload_here`, the end rules, `CarrierView::unloading`. Tests P-A1 to
+  P-A8, P-A22 for those worlds; the rewritten D-5/P-9 tests.
+- **WP-A2: structure carriers (M; `sim_types`, `sim_core`, data).** D-A4 to D-A10: the spec fields and their
+  validation, structure specs, `passenger_types` and `PassengerNotAccepted`, `LoadAll`'s rules, D-A7's edge bound,
+  period 0, `ModifyTransport` and the spec query, the death release, `MorphWithCargo`; data in `structures.ron` and
+  `upgrades.ron`. Tests P-A9 to P-A16, P-A18 to P-A20.
+- **WP-A3: the Overlord's transport form (S; data).** A1.7's rows and morph, Pneumatized Carapace's effect.
+  Tests P-A17, P-A18's Overlord rows; grep that no row requires `amber_pollen_dome`.
+- **WP-A4: client and measurement (S–M; `client`).** D-A5's `smart_load` rule, D-A11's card, `CarrierView` use;
+  C-A1 to C-A6. Then the final tree's matrix comparison (P-A23) and the `64x64, 400` throughput row.
+- **WP-A5: bookkeeping (XS; docs).** `DESIGN.md`: B-314 fixed; B-309 narrowed to the Bunker and the Nydus; the
+  Transport row gains a clause (load order, unloading while flying, structure carriers, the Overlord's form). This
+  amendment's `## As built (Amendment 1)`; `docs/plans/README.md` row; evidence file sections (probe, research,
+  trace-identity probe, P-A1 and P-A3 tick tables, P-A23).
+
+| File | WP | Change |
+|---|---|---|
+| `crates/sim_types/src/transport.rs`, `commands.rs` (`UnitOrder::LoadAll`, `GameCommandError` variants), `upgrades.rs` (`ModifyTransport`) | A1, A2 | D-A2, D-A4, D-A5, D-A9, D-A10 |
+| `crates/sim_core/src/entity.rs`, `world.rs` (`next_boarding_seq`, the `step_unload_here` call), `world/commands.rs`, `hangar/commands.rs`, `economy/mod.rs` | A1 | D-A1, D-A2 |
+| `crates/sim_core/src/transport/mod.rs`, `transport/orders.rs`, `transport/lifecycle.rs` (release pass), `transport/tests.rs` | A1, A2 | D-A1, D-A2, D-A5 to D-A8, D-A10 |
+| `crates/sim_core/src/checksum.rs`, `checksum/encoding.rs`, golden fixtures, pinned checksums, `sim_fixtures` sandbox constant | A1 | A1.9 |
+| `crates/sim_core/src/catalog.rs`, `catalog/transport_validation.rs`, `catalog/spells.rs` (error enum), `upgrades.rs`, `world/upgrade_stats.rs` (the effect's validation and query), `production/morph.rs` (`MorphWithCargo`) | A2 | D-A4, D-A9, D-A10 |
+| `crates/sim_core/src/player_view.rs` | A1, A2 | `CarrierView::unloading`, effective capacity |
+| `assets/catalog/structures.ron`, `upgrades.ron` | A2, A3 | data |
+| `assets/catalog/units.ron` | A2 (existing rows' new fields), A3 | data |
+| `crates/sim_core/tests/unload_cadence_tests.rs`, `structure_transport_tests.rs` (new), `load_orders_tests.rs`, `transport_ownership_tests.rs`, `runtime_catalog_tests.rs`, `catalog_reference_values_tests.rs`, `checksum_state_tests.rs`, the morph tests, census tests | A1–A3 | A1.10 |
+| `crates/gate/suites.ron` | A2 | the "transport" path rule gains `structure_transport_tests` |
+| `crates/client/src/battle_hud/card.rs`, `battle_hud/catalog.rs`, `battle_input/context_order.rs`, `battle_pipeline/commands.rs`, `battle_pipeline/status.rs`; `crates/client/tests/battle_card_path_tests.rs` | A1 (arm), A4 | D-A5, D-A11 |
+| `DESIGN.md`, this plan, `docs/plans/README.md`, evidence | A0, A5 | records |
+
+No movement file and no shader, asset or media file is in the list.
+
+### A1.13 Out of scope and decisions recorded (Q0002)
+
+| # | Item | Why | Brought back by |
+|---|---|---|---|
+| F-A1 | The Bunker's transport (S20) and Neosteel Armor's +2 Bunker slots | Its passengers fire out with +1 range and cannot be hit: a combat subsystem; a hold without it would misrepresent the Bunker | Its own plan ("garrison fire"); its spec is then one row of `TransportSpec` (`load_range 0`, 4/2/4, `cargo_death false`, `passenger_types` from a biological-and-faction rule, which that plan defines as data) |
+| F-A2 | The Nydus Network and Worm (S21) | `PlayerHold` (one hold per player across structures), the worm's summon and emergence, `LoadPeriod`, `InitialUnloadDelay`: a subsystem | Its own plan; `TransportSpec` then gains a hold scope and the two delays |
+| F-A3 | The flying Command Center (lift-off, `RemoveCommandCenterCargo`'s kill while flying) | Lift-off is not modelled | A lift-off plan |
+| F-A4 | The Overseer morph of the transport form and `OverseerSiegeMode` | No Overseer analogue exists | An Overseer plan |
+| F-A5 | `MedivacRapidDeployment` (`voidmulti` UpgradeData, `UnloadPeriod −0.5`) | A co-op talent (`UpgradeType:Talents`); no multiplayer structure researches it | Never in 5.0.14 multiplayer |
+| F-A6 | `LoadTransportBehavior OverlordTransport`, `CCTransportDummy`, `CCLoadDummy`/`CCUnloadDummy` | Presentation or empty dummies (S14, S17) | — |
+| D-A-r1 | A world-wide boarding counter rather than a per-carrier one | One counter orders every commit exactly, including same-tick boardings | Q-A U-6 |
+| D-A-r2 | Death release: a passenger with no ground dies | No source; keeps the reap's single path | Q-A U-8 |
+| D-A-r3 | `LoadAll` reads `TSInterruptible` as no-op (every order a boarding unit can hold is interruptible) | `can_board` already excludes the uninterruptible states | Q-A U-7 |
+
+### A1.14 Owner question (draft Q-A; filed by the orchestrator as Q0195 unless WP-A0's research settles it)
+
+**Q: Five engine details of 5.0.14 transports that no data field states.** Blocking: no. Each default is a
+one-rule change with its test.
+
+- **U-4.** What ends a self-targeted Unload All besides emptying? *Default: `Stop`, a ground-targeted Unload All
+  At, and any load order involving the carrier end it; `Move`, Attack-Move, Patrol and Hold Position do not.*
+- **U-5.** After a self-targeted Unload All, does a Shift-queued Move start at once (the drops continuing on the
+  way) or wait until the transport is empty? *Default: it starts at once.*
+- **U-6.** When a passenger boards after another has left, does it leave after everyone loaded before it (load
+  order) or take the freed slot? *Default: load order.*
+- **U-7.** The Command Center: does Load SCVs pick the nearest SCVs within 8 of its edge, mining ones included,
+  up to free room? Is a Command Center with SCVs inside allowed to upgrade to an Orbital Command (and if so, do they
+  pop out)? *Default: nearest first, all SCVs that can board; the upgrade is refused until it is empty.*
+- **U-8.** When a Command Center (or Bunker) dies with units inside and there is no room around it, do they still
+  come out? *Default: those with no ground die with it.*
+- **U-9.** The Command Center and Bunker set no unload period: does everyone come out on the same game step?
+  *Default: yes.*
+
+Proposed check in the editor's unit tester: load a Medivac with 4 Marines in a known order, Unload All on itself,
+then Move, Stop and Shift-Move in turn; load 5 SCVs into a Command Center, Unload All, then kill it with SCVs inside
+against a wall.
+
+### A1.15 Material (scratch, not committed)
+
+- `~/scratch/transport2-plan/probe.sh` and `probe.out`: A1.8's static probe on `d618564b`.
+- `~/scratch/transport2/` (WP-A0, WP-A1): base records and the trace-identity probe.

@@ -1972,7 +1972,7 @@ were built by one agent in one branch, in the plan's order; WP2 to WP5 share one
   unresearched channel is bit-identical to `main`'s. The validation lives in `catalog.rs`
   (`validate_mode_timings`), beside the other upgrade-effect checks, rather than in `catalog/validation.rs`. The
   burrow-clip check of D-31-7: the clip follows the catalog's `cast_ticks` (`ModeTransitionView::nominal_ticks`), not
-  the researched channel; filed as **B-318** (presentation), not fixed.
+  the researched channel; filed as **B-320** (presentation), not fixed.
 - **WP4**: D-31-5 as written. `AbilitySpec::is_targeted_cast` (new, in `sim_types`) reads the target kind, so an
   `InstantSelf` effect tree is cast at once on its caster; every reader of the old effect-only test now reads it.
   A factor above 1 needed no movement change (S-5 did not fire). The client had no entry for an instant effect
@@ -1992,7 +1992,7 @@ were built by one agent in one branch, in the plan's order; WP2 to WP5 share one
   swing already winding up goes on. The client offers a teleport as a point cast (`cast_of_ability`), since a
   shipped ability the card could not command would be a button that does nothing.
 - **WP6**: P-15 in `runtime_catalog_tests.rs`. DESIGN.md: B-68 narrowed to Drilling Claws, Smart Servos, Tunneling
-  Claws and Neural Parasite; B-69 narrowed; B-315 to B-318 filed. Doc 08's rows of the seven researches.
+  Claws and Neural Parasite; B-69 narrowed; B-315 to B-317 and B-320 filed (B-318 and B-319 were taken on `main` meanwhile). Doc 08's rows of the seven researches.
 - **Tests adjusted** (shipped data changed, not their rules): the shipped status count (8 → 10) and the effect
   ability test's stripped abilities (`catalog/spells/tests.rs`), the hangar test's choice of air units
   (`hangar_validation.rs`: a mode that keeps the default stance is allowed), `stance_orders_tests.rs` (units whose
