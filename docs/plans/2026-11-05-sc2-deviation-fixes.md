@@ -1646,3 +1646,24 @@ shipped slug is named.
 - The sweeps' timing (Q0064, closed) and drawing the two sweeps separately (D-30-4).
 - `ColossusAttackDamageMaxRange` (≤ 2 from the attack's target point, `voidmulti` EffectData:969) is already
   recorded in evidence §5; it is not reopened here.
+
+### A30.10 As built (2026-12-08)
+
+Evidence: [`2026-11-05-sc2-deviation-fixes.md`](../evidence/2026-11-05-sc2-deviation-fixes.md) §21. Branch `b18-build`
+on `main` `5acd3df4` (schema 79, unchanged).
+
+- **WP1** (`12f8408e`): D-30-1 to D-30-4 as written, in `combat_resolution.rs` and `catalog/validation.rs`. P-1 to
+  P-11 pass; the red run failed P-1 to P-6, P-8, P-9 and P-10's refusal, while P-7, P-11 and P-10's shipped-catalog
+  check are guards that hold before and after. No hashed field (S-4 did not fire).
+- **WP2.** Only 12a, 12b and 26 moved (P-12 holds for every other world; S-1 did not fire). P-13 holds: on seed
+  3203386110 tick 2 the two marauders beside the target lose 18 each (9 on `main`), the target 18 on both. P-14
+  holds: only the Colossus analogue reaches an area with 2 strikes, none with 0. Every moved battle's first
+  difference is the Colossus' first shot, with the same units struck, and every non-lethal loss is exactly two
+  strikes (S-2, S-3, S-6 did not fire).
+  - 12a keeps its expectation and ends sooner; not restated.
+  - 12b is restated (Q0190 (a)): the colossus wins 6 of 20 seeds, both sides die on 3, the marauders win 11. The plan
+    predicted the colossus would win most seeds; the claim now says the trade is even. Expectation
+    `blue (0, 1), red (0, 3)`.
+  - 26 is restated under the owner's standing rule (Q0190 (a)): the colossi win 16 of 20 (3 of the 4 seeds of
+    record), more than the plan's "may flip on some seeds". Expectation `blue (0, 17), red (0, 5)`.
+- **WP3.** DESIGN.md's B-18 row is fixed; Q0190 has its resolution.
