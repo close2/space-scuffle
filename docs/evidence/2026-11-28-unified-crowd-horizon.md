@@ -3018,3 +3018,68 @@ under S-H93). Nothing was tuned.
   (`18d8c1f9`); cause 2 stays in B-294's row; trial G stays blocked (S-H88). Proposed to the owner through the
   orchestrator (Q0200, default: stays reverted): may a 5.0.14-sourced rule restate guard 1's battle-26 floor under Q0190
   (a), as B-18 did?
+
+### 10.48 Amendment 31 (`WP83`, trial P: S-H100's premise and residual traces; plan §35.9, §35.12)
+
+Measurement agent, 2026-12-08, branch `hz-wp83` from `origin/main` `143cf481` (its crates equal `91da0237`'s, the
+amendment's merge; B-18 is on this base, not on the planning base `0fc96ef8`). Development seeds only: `enemy-press`
+560 and 907, `corner` 750, `lanes` 333, and the matrix's battles 27 seed 19 and 38b seed 15 on the tree's fixture.
+**No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD
+was not played. No arm was added, `D-H14` was not changed, no bar was read and nothing was tuned.
+
+- **Scratch** `~/scratch/hz-wp83/` (never committed): `wt/` (detached `143cf481`), `scripts/` (`build.sh`,
+  `measure.sh` and the probe parts `mkprobe.py`, `mkdbgR.py`, `mkconn.py` copied from `~/scratch/b311-plan/`;
+  `mkruleJ.py` `9b501355f890f1c1…`, the registered form, unchanged; new print part `mkdbg83.py` `ee5ee08e6bd28591…`,
+  which dumps the watched bodies immediately before (`RA`) and after (`RL`) the rollback and prints each rolled-back
+  body's island fraction (`FRAC`)), `py/` (§10.46's tools; new `stages.py`, `attrib.py`, `maxpair.py`, `ruledeep.py`,
+  which follow a friend pair's distance through tick start, end of Sub-Pass A (`RA`), `D-H14` (`RL`), Sub-Pass B (`SB`)
+  and `restore_bands` (`RB`)), `bin/` (arms HB, HBn = HB with `nudge_radial` off, HBP = HB + `mkruleJ.py`; print
+  builds HBd, HBPd, HBPe = HBP + `mkdbgR`, `mkconn`, `mkdbg83` and `mkprobe` part `d`), `tr/` (traces), `o/` (rows).
+- **Premise (S-H100).** `enemy-press` 907 on HB: `fo_move_max` 0.98887, as planned; pair (#6, #7) 0.022 apart at tick
+  437, both separation steps slid by the north edge and refused by `closes_too_far` (`MB … too_far true adm
+  Some(false)`, 23 to 25 times each in ticks 430–437; `tr/ep907HBd.err`). The crush reproduces; trial P's premise holds.
+  The print builds reproduce their arms' rows on every traced scene.
+- **Single scenes on this base, HB → HBP (`fo_move_max`):** `enemy-press` 560 0.63062 → 0.49159, 907 0.98887 →
+  0.04550; `corner` 750 0.07099 → 0.11341; `lanes` 333 0.05302 → 0.11929 (`tr/*-{HB,HBP}.csv`). Battle 27 seed 19
+  HB ends at tick 355 (0 zerglings, 8 ultralisks), HBP at the clock, tick 500 (2, 7); battle 38b seed 15 HB ends at tick
+  298 (0, 5 marines), HBP at the clock, tick 400 (1, 7). These equal the planning figures of §35.4.
+- **`enemy-press` 560 (P1's maximum): (O), Sub-Pass B.** Pair (#1, #2) on the south edge: #1 `held` and
+  `held_by_terrain` at y ≈ 0.80, #2 `held_by_enemy` above it, both walking into each other every tick. `D-H14` rolls
+  both back by the full fraction (`FRAC 1 1.00000`, `FRAC 2 1.00000`), so the pair leaves the rollback at exactly its
+  tick-start distance on every deepened tick (tick 658: start 1.0141, `RA` 0.9081, `RL` 1.0141); Sub-Pass B's
+  enemy clamp then moves #2 back down (and #1 slightly) and the pair ends at 0.9731 (`SB` = `RB`). Of the 122 ticks on
+  which the pair ends deeper than it began, 109 are re-closed by Sub-Pass B after the rollback restored them; on the
+  other 13 the pair is inside the moving tolerance (within 0.015 of the radius sum 1.5, overlap under 1 %), which the
+  rule does not reach by definition; `restore_bands` moves it on none (`py/attrib.py`, `tr/ep560Pe.err`). The 0.4916
+  maximum (tick 674) is the sum of those Sub-Pass B re-closings.
+- **`corner` 750 (P4): (R), the rule moves a body into a deeper pair.** Tick 70: pair (#6, #7) ends Sub-Pass A at
+  1.2375 (tick start 1.2276, not deepened); the closure (§35.5 item 5) joins it to the island of (#5, #6) (`JOIN 6
+  7`), the island takes f = 0.84554, #6 rolls back, and #7's fractional point is slid by terrain and refused (`REFUSE 7
+  slid`), so #7 stays and #6 lands at 1.1083 from it: overlap 0.11339, the scene's maximum. Sub-Pass B and
+  `restore_bands` leave it unchanged (`RL` = `SB` = `RB`). The rollback deepens 3 pair-ticks in the scene, all on tick
+  70 (`py/ruledeep.py`, `tr/corner750Pe.err`).
+- **`lanes` 333 (P4): (R), the same clause.** Tick 182: pair (#13, #21) ends Sub-Pass A at 0.9737 (start 0.9797);
+  the closure joins it (`JOIN 13 21`, `JOIN 21 28`), the island takes f = 0.87340, #13 rolls back and #21's
+  fractional point is refused (`REFUSE 21 slid`): `RL` 0.8807, overlap 0.11935, unchanged by Sub-Pass B and
+  `restore_bands`; on tick 183 the pair is held at that tick-start distance. The rollback deepens 11 pair-ticks, on
+  ticks 182–183 (`tr/lanes333Pe.err`). Both scenes are §35.1 item 5 (f), the limit §35.5 item 6 names: freedom is
+  judged at the tick start, admission at the island's fraction, and a refused member stays while its partner moves.
+- **Battle 27 seed 19 (P5): (O), units still fight at the clock.** The first moved tick is 146, a rollback: pair
+  (#101, #102) of ultralisks, f = 0.37628 (`tr/m27s19Pe.err`). At tick 500 zerglings #51 and #52 are engaged on
+  ultralisk #105, and #105 and #108 are attacking #52 (12.3 hit points left); from tick 300 the two zerglings chase
+  moving, engaged ultralisks at the same top speed (steps 0.12–0.18 per tick) and close in on ticks 470–488. No
+  rollback touches #51 or #52 from tick 300 to the end (no `FRAC`, `REFUSE`, `HOLDJ` or `JOIN` line, and neither
+  body moves between `RA` and `RB`; `tr/m27s19Pe-b.err`). The five other ultralisks have finished their attack-move to
+  (20, 48) and stand idle there, 12 or more from the last two zerglings. Over the battle HBP's zerglings are blocked 13.32
+  unit-seconds against HB's 14.60. Nothing is stalled by the rule.
+- **Battle 38b seed 15 (P5): (O), the fixture's idle caster at the clock.** The first moved tick is 81, a rollback of
+  one island of nine zerglings and the caster analogue (#1), f = 0.92104 (`tr/m38b15Pe.err`). From there the fight
+  differs: on HB the caster stands among the marines ((52.81, 44.33) on tick 144) and dies (end tick 298); on HBP it takes an unarmed flee `Move`
+  to (44.46, 46.15) on tick 133, stands idle there from tick 173 about 5.7 from the nearest marine, outside their
+  range, while the seven marines hold position. The expectation is met (blue 0–1, red 1–10: 1 and 7). No rollback touches #1 after
+  tick 120. The battle has no unit with a reachable target at the clock: the caster has no weapon (`weapon: None`) and no order, and
+  the marines never move (Hold Position). The fixture's own comment for 38b records that "the idle caster outlives the
+  400-tick limit" in this control; this is that ending, not a stall.
+- **Classification for the orchestrator:** 560 (O); 27 seed 19 (O); 38b seed 15 (O); `corner` 750 (R); `lanes` 333
+  (R). Under S-H100 and the orchestrator's standing decision, any (R) stops trial P: `WP84` does not run, B-311 stays
+  open with these traces, and a further amendment revises `D-H14`'s admission clause (item 6 with items 4–5).
