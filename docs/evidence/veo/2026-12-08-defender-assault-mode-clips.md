@@ -114,7 +114,7 @@ Rejections are free; one costs nothing to withdraw (`mode-withdraw-rejection`).
 6. `runtime_media_tests::shipped_mode_atlases_are_admitted_with_their_identity` and the media audit then cover
    them. No client code changes: `client::media::register_modes` admits any catalog mode's atlas.
 
-## Proposed owner question (filed by the orchestrator)
+## Owner question (filed as Q0196)
 
 **The matte refuses the Liberator and Viking mode clips (R-4 at their glowing parts). How should they ship?**
 
