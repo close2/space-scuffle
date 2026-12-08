@@ -452,6 +452,8 @@ fn author_blink(world: &mut SimWorld, kind: UnitTypeId) -> TestResult {
         effect: AbilityEffectSpec::BlinkTeleport {
             max_range: range,
             cooldown_ticks: 0,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -461,6 +463,7 @@ fn author_blink(world: &mut SimWorld, kind: UnitTypeId) -> TestResult {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }];
     Ok(())
 }
