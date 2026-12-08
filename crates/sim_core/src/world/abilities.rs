@@ -18,11 +18,13 @@ use crate::economy::Footprint;
 use crate::entity::{Entity, PreparedOverclock};
 use crate::movement::{DisplacementAdmissionError, MovementInvariant, MovementMathError};
 use crate::production::construction::Knowledge;
+use crate::upgrades::ModeTimingUnlock;
 use crate::SimWorld;
 use rand::Rng;
 use sim_types::{
     AbilityEffectSpec, AbilitySource, EntityId, SimScalar, SimVec2, UnitModeSpec, UnitTypeId,
 };
+use std::collections::BTreeSet;
 
 /// Everything an admitted cast will write, computed without mutation.
 struct PreparedCast {
@@ -75,28 +77,115 @@ pub(crate) enum Caster {
     Itself,
 }
 
-/// The channel, in ticks, of entering `spec` (or of leaving it when `leaving`): the direction's
-/// fixed time plus a random extra drawn uniformly from `0..=max` ticks with `rng`, which must be
-/// the world's seeded generator, and rounded half up to whole ticks.
-///
-/// `StarCraft` II's morphs add a random delay "just before the morph starts" (`SC2Mapster`
-/// `CAbilMorph` reference, `InfoArray` `RandomDelayMax`; Siege Mode and Unsiege 0.5 Normal s,
-/// `liberty` AbilData:1308, :1334), and each direction has its own sections (plan
-/// `2026-11-05-sc2-deviation-fixes` WP11, B-4). A maximum of 0 draws nothing, so a mode
-/// without an extra leaves the generator untouched. Saturates at `u16::MAX` ticks.
-fn mode_channel_ticks(spec: &UnitModeSpec, leaving: bool, rng: &mut impl Rng) -> u16 {
-    let (base, max) = if leaving {
+/// One direction of a mode channel, in ticks: the fixed time, the greatest random extra the
+/// mode authors, and the greatest random extra after research.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ChannelTiming {
+    /// The fixed time, ticks.
+    base: u16,
+    /// The authored greatest random extra (`UnitModeSpec`), ticks: the range drawn from.
+    authored_max: SimScalar,
+    /// The greatest random extra after research, ticks: the range the draw is scaled to.
+    max: SimScalar,
+}
+
+/// The timing of entering `spec` (or of leaving it when `leaving`) for an owner who has
+/// completed `completed`: the mode's authored values plus the deltas of every re-timing in
+/// `unlocks` (the archetype's
+/// [`UpgradeCatalog::mode_timings`](crate::upgrades::UpgradeCatalog::mode_timings)) that names
+/// this mode and whose upgrade is completed (plan `2026-11-05-sc2-deviation-fixes` Amendment 31,
+/// D-31-1). Catalog validation keeps both non-negative with every re-timing applied; the clamps
+/// only keep a malformed catalog representable.
+fn mode_channel_timing(
+    spec: &UnitModeSpec,
+    leaving: bool,
+    unlocks: &[ModeTimingUnlock],
+    completed: &BTreeSet<String>,
+) -> ChannelTiming {
+    let (base, authored_max) = if leaving {
         (spec.leave_cast_ticks, spec.leave_random_delay_max_ticks)
     } else {
         (spec.cast_ticks, spec.cast_random_delay_max_ticks)
     };
-    if max <= SimScalar::ZERO {
+    let applied = unlocks
+        .iter()
+        .filter(|unlock| unlock.mode_name == spec.mode_name)
+        .filter(|unlock| completed.contains(&unlock.upgrade_slug));
+    let (ticks, max) = applied.fold((i64::from(base), authored_max), |(ticks, max), unlock| {
+        let (ticks_delta, max_delta) = if leaving {
+            (
+                unlock.leave_cast_ticks_delta,
+                unlock.leave_random_delay_max_delta,
+            )
+        } else {
+            (unlock.cast_ticks_delta, unlock.cast_random_delay_max_delta)
+        };
+        (
+            ticks.saturating_add(i64::from(ticks_delta)),
+            max.saturating_add(max_delta),
+        )
+    });
+    ChannelTiming {
+        base: u16::try_from(ticks.max(0)).unwrap_or(u16::MAX),
+        authored_max,
+        max: max.max(SimScalar::ZERO),
+    }
+}
+
+/// The channel, in ticks, of a mode switch of `timing` ([`mode_channel_timing`]): the fixed time
+/// plus a random extra uniform over `0..=timing.max` ticks, drawn with `rng`, which must be the
+/// world's seeded generator, and rounded half up to whole ticks.
+///
+/// `StarCraft` II's morphs add a random delay "just before the morph starts" (`SC2Mapster`
+/// `CAbilMorph` reference, `InfoArray` `RandomDelayMax`; Siege Mode and Unsiege 0.5 Normal s,
+/// `liberty` AbilData:1308, :1334), and each direction has its own sections (plan
+/// `2026-11-05-sc2-deviation-fixes` WP11, B-4). The number is drawn over the authored range
+/// `0..=timing.authored_max` and scaled to `timing.max`, so a research that changes the maximum
+/// leaves the generator's stream exactly as it was: `gen_range` rejects a range-dependent number
+/// of words, so drawing over the adjusted range would not (Amendment 31, P-3). Without research
+/// the scale is 1 and the extra is the draw itself. A mode without an authored extra draws over
+/// the researched range, and with neither draws nothing. Saturates at `u16::MAX` ticks.
+fn mode_channel_ticks(timing: ChannelTiming, rng: &mut impl Rng) -> u16 {
+    let ChannelTiming {
+        base,
+        authored_max,
+        max,
+    } = timing;
+    let range = if authored_max > SimScalar::ZERO {
+        authored_max
+    } else {
+        max
+    };
+    if range <= SimScalar::ZERO {
         return base;
     }
-    let extra = SimScalar::from_raw(rng.gen_range::<i64, _>(0..=max.raw()));
+    let drawn = rng.gen_range::<i64, _>(0..=range.raw());
+    // The scale `max ÷ range` in exact integer arithmetic; both are positive raws, and the
+    // quotient lies in 0..=max.
+    let scaled = i128::from(drawn) * i128::from(max.raw()) / i128::from(range.raw());
+    let extra = SimScalar::from_raw(i64::try_from(scaled).unwrap_or(i64::MAX));
     // Q32.32: adding one half and shifting down by 32 rounds half up to whole ticks.
     let whole = extra.saturating_add(SimScalar::HALF).raw() >> 32;
     u16::try_from(i64::from(base).saturating_add(whole)).unwrap_or(u16::MAX)
+}
+
+/// Starts `entity`'s switch of the `SwitchMode` `effect` of its archetype `arch`: a channel of
+/// `channel_ticks` that resolves the ability `pending` names (index and targets), or the
+/// transition at once when the channel is 0 ticks. The unit stops: a morph is not transient.
+fn start_mode_switch(
+    entity: &mut Entity,
+    arch: &UnitArchetype,
+    effect: &AbilityEffectSpec,
+    channel_ticks: u16,
+    (ability_index, target_pos, target_entity): (u8, Option<SimVec2>, Option<EntityId>),
+) {
+    if channel_ticks > 0 {
+        entity.begin_mode_channel(channel_ticks, ability_index, target_pos, target_entity);
+    } else {
+        entity.apply_mode_transition(arch, effect);
+    }
+    entity.velocity = SimVec2::ZERO;
+    entity.current_funnel_waypoints.clear();
 }
 
 /// Toggles `entity`'s cloak; a burrowing cloak also anchors it while hidden and stops it.
@@ -543,19 +632,15 @@ impl SimWorld {
             AbilityEffectSpec::SwitchMode { ref mode_name } => {
                 if let Some(spec) = arch.get_mode(mode_name) {
                     let leaving = entity.active_mode.as_deref() == Some(mode_name.as_str());
-                    let channel_ticks = mode_channel_ticks(spec, leaving, &mut self.rng);
-                    if channel_ticks > 0 {
-                        entity.begin_mode_channel(
-                            channel_ticks,
-                            ability_index,
-                            target_pos,
-                            target_entity,
-                        );
-                    } else {
-                        entity.apply_mode_transition(arch, &effect);
-                    }
-                    entity.velocity = SimVec2::ZERO;
-                    entity.current_funnel_waypoints.clear();
+                    let timing = mode_channel_timing(
+                        spec,
+                        leaving,
+                        self.upgrade_catalog.mode_timings(&arch.slug),
+                        &Self::upgrades_of(&self.player_upgrades, owner).completed_upgrade_slugs,
+                    );
+                    let channel_ticks = mode_channel_ticks(timing, &mut self.rng);
+                    let pending = (ability_index, target_pos, target_entity);
+                    start_mode_switch(entity, arch, &effect, channel_ticks, pending);
                 }
             }
             AbilityEffectSpec::BlinkTeleport { .. } => {
@@ -629,5 +714,62 @@ impl SimWorld {
             target,
         };
         self.run_effect_walk(root, context);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mode_channel_ticks, ChannelTiming};
+    use rand::SeedableRng;
+    use rand_chacha::ChaCha8Rng;
+    use sim_types::SimScalar;
+
+    fn timing(base: u16, authored: i32, max: i32) -> ChannelTiming {
+        ChannelTiming {
+            base,
+            authored_max: SimScalar::from_i32(authored),
+            max: SimScalar::from_i32(max),
+        }
+    }
+
+    /// The channels of `timing` over 200 draws of one seeded generator, and the words drawn.
+    fn draws(timing: ChannelTiming) -> (Vec<u16>, u128) {
+        let mut rng = ChaCha8Rng::seed_from_u64(3);
+        let channels = (0..200)
+            .map(|_| mode_channel_ticks(timing, &mut rng))
+            .collect();
+        (channels, rng.get_word_pos())
+    }
+
+    #[test]
+    fn a_scaled_maximum_keeps_the_stream_and_bounds_the_extra() {
+        let (authored, words) = draws(timing(10, 4, 4));
+        let (scaled, scaled_words) = draws(timing(6, 4, 2));
+        let (none, none_words) = draws(timing(6, 4, 0));
+        assert_eq!(words, scaled_words, "the same words are drawn");
+        assert_eq!(words, none_words, "even when the maximum falls to 0");
+        assert!(authored.iter().all(|ticks| (10..=14).contains(ticks)));
+        assert!(scaled.iter().all(|ticks| (6..=8).contains(ticks)));
+        assert!(
+            scaled.contains(&6) && scaled.contains(&8),
+            "the whole range occurs"
+        );
+        assert!(none.iter().all(|&ticks| ticks == 6));
+        // Each scaled channel is the authored draw halved, rounded half up, on the same words.
+        let mut rng = ChaCha8Rng::seed_from_u64(3);
+        let first = mode_channel_ticks(timing(0, 4, 4), &mut rng);
+        let mut rng = ChaCha8Rng::seed_from_u64(3);
+        let halved = mode_channel_ticks(timing(0, 4, 2), &mut rng);
+        assert!(i32::from(halved) * 2 - i32::from(first) <= 2);
+    }
+
+    #[test]
+    fn without_any_maximum_nothing_is_drawn_and_a_new_one_draws_its_own_range() {
+        let (plain, words) = draws(timing(5, 0, 0));
+        assert!(plain.iter().all(|&ticks| ticks == 5));
+        assert_eq!(words, 0);
+        let (added, added_words) = draws(timing(5, 0, 2));
+        assert!(added.iter().all(|ticks| (5..=7).contains(ticks)));
+        assert!(added_words > 0);
     }
 }
