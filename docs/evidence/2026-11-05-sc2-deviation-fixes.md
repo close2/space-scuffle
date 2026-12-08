@@ -2319,7 +2319,7 @@ red 2; 6 blue 33 → red 3; 7 blue 30 → red 3; 8 blue 32 → red 4; 9 blue 31 
   difference, every loss is two strikes, and the zerglings engage as before (over the 20 seeds, engaged zergling-ticks
   117,801 → 100,359 and blocked 6,675 → 1,382 for 18 % fewer living zergling-ticks; no seed ends on the clock).
 
-### 21.5 Open: the Horizon guard on battle 26
+### 21.5 The Horizon guard on battle 26
 
 `horizon_guard_tests::battle_26_zerglings_engage_at_least_as_solver_does` (guard 1 of plan
 `2026-11-28-unified-crowd-horizon`) fails on the branch: it requires `Horizon`'s mean zergling engaged share and strikes
@@ -2333,3 +2333,8 @@ rise with the fix; `Solver`'s rise more (`scripts/guard.sh` with the scratch pri
 
 The zerglings under `Horizon` engage and strike more than on `main`, not less, so this is no stall (S-3 does not
 fire on it), but the guard's bar belongs to the Horizon plan and is not restated here; the orchestrator decides.
+
+**Restated per Horizon §34.** The orchestrator restated the bar in plan `2026-11-28-unified-crowd-horizon`
+Amendment 30 (§34): the test is renamed `battle_26_zerglings_keep_the_restated_floor` and asserts the fixed floors
+`BATTLE_26_ENGAGED_FLOOR = 0.3372` and `BATTLE_26_STRIKES_FLOOR = 28.70` (the branch figures above), still playing
+`Solver` and printing its means and lower bounds; the shortfall against `Solver` is B-313.
