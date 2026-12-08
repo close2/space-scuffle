@@ -10137,3 +10137,26 @@ and the schema bump), or the catalog; `WP85` shares with them only `HorizonSolve
 `D-H13`'s, merged after `WP82`), the goldens and the matrix fixture.
 
 New bugs take numbers from **B-314**; the next `Horizon` amendment is **Amendment 32** (§36).
+
+**`WP83` as run** (measurement agent, 2026-12-08; branch `hz-wp83` on `main` `143cf481`, crates equal to `91da0237`;
+evidence §10.48; records `~/scratch/hz-wp83/`). S-H100's premise holds: `enemy-press` 907 on HB is 0.98887, pair (#6,
+#7) 0.022 apart with both corrections refused by `closes_too_far`. Arm HBP was built from `mkruleJ.py` (`9b501355…`)
+unchanged, and its single scenes reproduce §35.4 (560 0.4916, `corner` 750 0.1134, `lanes` 333 0.1193, battles 27
+seed 19 and 38b seed 15 at the clock). Each predicted miss was traced with dumps immediately before and after the
+rollback; no bar was read and nothing was added or tuned.
+- **`enemy-press` 560: (O).** `D-H14` restores pair (#1, #2) to its tick-start distance on every deepened tick (f =
+  1); Sub-Pass B's enemy clamp re-closes it (109 of 122 deepening ticks; the other 13 lie inside the moving
+  tolerance).
+- **`corner` 750 and `lanes` 333: (R).** On the maximum tick (70; 182) the closure joins a pair that Sub-Pass A had
+  not deepened, one member rolls back by the island's fraction and its partner's fractional point is slid by terrain
+  and refused, so the rule itself moves a body into a deeper pair (1.2375 → 1.1083; 0.9737 → 0.8807); no later stage
+  changes it. This is §35.1 item 5 (f), the limit §35.5 item 6 names.
+- **Battle 27 seed 19: (O).** The two surviving zerglings are engaged with ultralisks at the clock; no rollback touches
+  them from tick 300.
+- **Battle 38b seed 15: (O).** The battle's only blue survivor is the unarmed caster analogue, which flees to a point
+  outside the holding marines' range on tick 133 and stands there; the fixture records this control's idle caster
+  outliving the clock. Its first moved tick (81) is a rollback; none touches the caster after tick 120.
+- **Decision (the orchestrator's standing default, §35.10 item 4):** two residuals are (R), so S-H100 stops trial P.
+  `WP84` and `WP85` do not run; B-311 stays open with these traces; a further amendment (Amendment 32, §36) revises
+  `D-H14` where a member refused at the island's fraction leaves a partner rolled back into it (items 4–6).
+  HB's and HBn's full re-measurement on this base is recorded in §10.48 when it completes.
