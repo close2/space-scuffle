@@ -9255,6 +9255,32 @@ one kept chase that rocks is #10's, 57 ticks (under the 100-tick bar); (v) `Solv
 #7's rocking (ticks 972–1,227, no target, no keep) is filed as **B-312** against the attack-move (the next free
 number on `main`; B-311 is Amendment 29's). S-H92 not fired; `WP80` waits for the orchestrator.
 
+**`WP80` as built, and reverted under S-H93** (branch `hz-wp80`, from `main` `0fc96ef8`, with `main` `b2cb9a40` (B-18)
+and `6842c55f` merged; evidence §10.47). `D-H11′` was built as `WP75` would have been: `MovementMemory::chase_in_reach`
+latent and unhashed (`3b6162fc`; both goldens, the Horizon and Solver pins and the sandbox constant reproduce `main`),
+then hashed at checksum schema 81 (`30395cdf`; both goldens, the 14 pins and the sandbox constant re-recorded for the schema bytes only), then the
+rule in `decide_acquisition` (`0fc1224e`, `keeps_non_melee_chase`, rustdoc citing §31.5 and §32.2; WP79's arm word for
+word) with tests 1–3 of §32.7 (`target_selection_tests`, the new `horizon_pursuit_detour_tests`, and
+`target_acquisition` `melee_scope_tests`; the three keep tests red on the tree before the rule, the rest green before
+and after, test 3's battle-27 checksum pinned before the rule and unchanged by it); `golden_replay` re-recorded once
+(`ba7f0657`; first difference checkpoint 4, world tick 166, `blue_infantry` #13 keeping `red_siege` #34 out of reach
+and out of scan where the tree before switched it to `red_psi` #21; green on native and `wasm32-wasip1`, debug and
+release). **The built arm reproduces `WP79`'s HBK′ byte for byte** (showcase, matrix classifier and pursuit probe,
+`Horizon` matrix, clashes, battle 41) and its base `WP79`'s HB; after B-18 merged, K1′ 2,020 / 41 / 36 → 0 / 0 / 0,
+showcase 21 → 0, K2′ and K3′ as in `WP79`, (i) no flag, verdicts and misses as in `WP79`, the same 13 moved battles
+each attributed to a kept non-melee chase (`KEEP` at the first difference), (ii) the 13 families byte-identical and the
+mirror moving 452 scenes, no family worse, (v) CS = S and `Legacy` byte-identical. **It fails Amendment 30's battle-26
+floor** (§34 item 4, a bar of this trial): `horizon_guard_tests` gives `Horizon`'s zerglings an engaged share of
+0.33446 and 28.3964 strikes per 1,000 live unit-ticks with the rule, against the floor's 0.3372 and 28.70 and `main`'s
+0.33723 and 28.7006 (both trees built cleanly; battle 26's first moved seed, 3,203,386,110, first differs at tick 20,
+where colossus analogue #104 keeps zergling #69, out of reach, against #59). Guard 3
+(`no_battle_times_out_under_horizon_where_solver_resolves_it`) also fails on battle 33's three clock ends that §32.9
+(i) predicted and §31.14 traced to units still fighting; that guard's list would have been restated with the trace,
+as `WP50` restated it, had the build been kept. **S-H93 fired:** the five commits are reverted (`18d8c1f9`; the crates
+equal `main`'s), nothing was tuned, XD, C-0 and the bench were not run, and cause 2 stays in B-294's row. Trial G stays
+blocked (S-H88). Whether a 5.0.14-sourced rule may restate guard 1's battle-26 floor under Q0190 (a), as B-18 itself
+restated it, is the orchestrator's and owner's (the hand-back proposes Q0200, default: reverted).
+
 ### 32.12 If the owner later accepts `D-H9` (Q0187)
 
 `D-H9` acts in the contact pass on friend pairs beside a straight wall; `D-H11′` in `decide_acquisition`. Neither
