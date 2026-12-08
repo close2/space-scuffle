@@ -2338,3 +2338,74 @@ fire on it), but the guard's bar belongs to the Horizon plan and is not restated
 Amendment 30 (§34): the test is renamed `battle_26_zerglings_keep_the_restated_floor` and asserts the fixed floors
 `BATTLE_26_ENGAGED_FLOOR = 0.3372` and `BATTLE_26_STRIKES_FLOOR = 28.70` (the branch figures above), still playing
 `Solver` and printing its means and lower bounds; the shortfall against `Solver` is B-313.
+
+## 22. Amendment 31: B-68, the researches that change nothing
+
+Branch `b68-build`, on `main` at `b2cb9a40` (checksum schema 80, unchanged). Logs, scripts, patches and outputs:
+`~/scratch/b68-build/`. WP1 is `780394d4`; WP2 to WP5 are `a82bc17d`.
+
+### 22.1 Sources (WP0)
+
+The 5.0.14 data of A31.2 was re-read for R1 (`voidmulti` UpgradeData:773–787, DiggingClaws), R5 (`voidmulti`
+BehaviorData:40–48, AbilData:1301–1315), R6 (`voidmulti` AbilData:560–568, BehaviorData:1070–1076), R2 (`liberty`
+AbilData:1241–1256: `Toggle`, `Transient`, 25 energy, `UsePersonalCloaking`) and R4 (`liberty` AbilData:3050–3063:
+Range 500, cooldown 10, `UseBlink`); every value matched A31.2 (S-6 did not fire). Liquipedia's Infestor and
+Hydralisk pages refused the fetch (HTTP 429), so the secondary check used the local wiki mirror: Microbial Shroud
+lost its research in patch 4.12 (`Infestor__Development`), and the Hydralisk page lists Nanomuscular Swell and Lunge.
+Neither disagrees with the data.
+
+### 22.2 The rules and their red runs
+
+Every property test is in `crates/sim_core/tests/research_unlocks_tests.rs` on scratch archetypes, except P-15
+(`runtime_catalog_tests.rs`). Each red run applied a scratch patch that removes the rule (`patches/wp*-red.patch`,
+never committed) and ran the package's tests:
+
+| Package | Removed for the red run | Red | Green |
+|---|---|---|---|
+| WP1 (M1) | the completed-upgrade filter, the load checks | P-1 (2), P-2 (2), P-3: all 5 fail (`wp1-red.log`) | 5 pass |
+| WP4 (M5) | the factor's bound back to `0..=1`, `InstantSelf` refused, no self target | P-11, P-12 fail: the shipped catalog (Lunge) no longer loads (`wp4-red.log`) | pass |
+| WP2 (M2) | `transient` ignored (stop, order replacement, cost both ways, no check) | P-4 (2) and P-7 fail; P-5 and P-6 pass, guards of the mode drain and of detection (`wp2-red.log`) | 5 pass |
+| WP3 (M3, M4) | no placement, no `after_effect`, no suppression | P-8 (in range and beyond), P-9, P-10 (cadence) fail; the refused hop and "still moves, acquires, casts" pass as guards (`wp3-red.log`) | 5 pass |
+
+P-3 also failed with the plan's first mechanism (drawing over the researched range): seed 2 drew 16 words with the
+research against 4 without, since `gen_range` rejects a range-dependent number of words. The built rule draws over
+the authored range and scales (plan A31.11), and P-3 holds on seeds 0 to 19. P-13 and P-14 ran red until WP3's
+data was in (Phase Blink and Shadow Stride still inert; four of the six unlocks), and pass after. P-11 measured
+the Lunge-like status exactly: ten strides of 0.4 world units, then 0.2 again, with the orders unchanged. P-10
+measured the attack delay exactly: a daze ten ticks before a shot leaves it on time (the cooldown runs), a daze on
+the firing tick delays it ten ticks.
+
+### 22.3 Worlds that did not move (P-16)
+
+`scripts/measure.sh` ran `main`'s release binaries on `main`'s assets (`world-base/`) and the branch's on the
+branch's assets (`world-branch/`), each under one hold of the gate lock; `scripts/compare.sh` compares every output
+file byte for byte.
+
+| World | Result |
+|---|---|
+| Matrix, every battle, the four seeds of record and 1 to 16 | identical rows (`matrix.csv`) |
+| Battle 31 (100 seeds), battle 33 (64 seeds) | identical |
+| Showcase and showcase effects, default seed and 1 to 8, 6,000 ticks | identical (every output file) |
+| Skirmish scenario, 6,000 ticks | identical |
+| Movement harness, all 14 families, seeds 1 to 1,000 | identical (every CSV) |
+| Both golden replays and the sandbox (`DEFAULT_SANDBOX_CHECKSUM`), fixtures and constant unchanged | pass on native debug and release and `wasm32-wasip1` release and debug (8 of 8) |
+
+Of 608 files, three Markdown summaries differ, each only in the line that prints the catalog directory
+(`tree-base` against `tree-branch`). S-1 did not fire; nothing is restated (A31.6).
+
+### 22.4 Throughput (P-17)
+
+`scripts/bench.sh` ran the release throughput bench of `main` and of the branch alternately, twice each, in one
+hold of the gate lock. The host's load average moved between 15 and 172 during the runs (other agents' jobs), and
+the spread between two runs of the same binary exceeds every difference between the two binaries (for example
+128 × 128 with 400 units: `main` 151 and 142, branch 160 and 92 ticks per second; 64 × 64 with 0 units: `main`
+2,872 and 1,910, branch 2,971 and 2,243). No scenario researches anything, so no new rule runs in them. Every
+scenario of every run stays above the floor of 25 ticks per second (lowest: the creep scenario, 46 on the branch,
+47 on `main`). Tables: `bench/{base,branch}-{1,2}.md`.
+
+### 22.5 Records
+
+`DESIGN.md`: B-68 narrowed to Drilling Claws, Smart Servos, Tunneling Claws and Neural Parasite; B-69 narrowed;
+B-315 (Blink's `TestCliff`), B-316 (`CloakToggle`'s unread drain), B-317 (no teleport flash, no Lunge mark) filed as
+the plan wrote them, and B-318 filed from WP1's clip check (the burrow clip is timed by the authored `cast_ticks`,
+not the researched channel). Doc 08's rows of the seven researches state the built values.
