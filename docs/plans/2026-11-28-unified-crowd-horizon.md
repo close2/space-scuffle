@@ -9252,8 +9252,8 @@ byte-identical; K3′ nothing left to trace; (i) no flag, verdicts 1,277 / 150 /
 ends, misses 2, 13 moved battles each attributed to a kept non-melee switch; (ii) the 13 families byte-identical to HB,
 the mirror 916 / 39 / 45, `--permute 7` H-3 0 of 14,000; (iii-a) no run, lane fight t296–620 P0 with 4 left; (iii-b) the
 one kept chase that rocks is #10's, 57 ticks (under the 100-tick bar); (v) `Solver` and `Legacy` byte-identical. P0
-#7's rocking (ticks 972–1,227, no target, no keep) is filed as **B-312** against the attack-move (B-311 is Amendment
-29's). S-H92 not fired; `WP80` waits for the orchestrator.
+#7's rocking (ticks 972–1,227, no target, no keep) is filed as **B-312** against the attack-move (the next free
+number on `main`; B-311 is Amendment 29's). S-H92 not fired; `WP80` waits for the orchestrator.
 
 ### 32.12 If the owner later accepts `D-H9` (Q0187)
 
