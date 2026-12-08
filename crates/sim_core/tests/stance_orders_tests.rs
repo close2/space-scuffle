@@ -293,9 +293,13 @@ fn switches_of(arch: &UnitArchetype) -> Vec<(usize, u8)> {
         .enumerate()
         .filter_map(|(mode, spec)| {
             // An automatic switch (the Creep Tumor analogue's burrow, plan `2026-12-02-creep`
-            // D-10) is the unit's own and no player's command, so its mode is not reached here.
+            // D-10) is the unit's own and no player's command, so its mode is not reached here;
+            // nor is a transient one (a cloak, which keeps the default stance; plan
+            // `2026-11-05-sc2-deviation-fixes` Amendment 31), which `research_unlocks_tests`
+            // covers.
             let ability = arch.abilities.iter().position(|ability| {
                 !ability.usage.automatic
+                    && !ability.transient
                     && matches!(&ability.effect,
                         AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == spec.mode_name)
             })?;
