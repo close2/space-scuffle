@@ -9279,7 +9279,7 @@ where colossus analogue #104 keeps zergling #69, out of reach, against #59). Gua
 as `WP50` restated it, had the build been kept. **S-H93 fired:** the five commits are reverted (`18d8c1f9`; the crates
 equal `main`'s), nothing was tuned, XD, C-0 and the bench were not run, and cause 2 stays in B-294's row. Trial G stays
 blocked (S-H88). Whether a 5.0.14-sourced rule may restate guard 1's battle-26 floor under Q0190 (a), as B-18 itself
-restated it, is the orchestrator's and owner's (the hand-back proposes Q0199, default: reverted).
+restated it, is the orchestrator's and owner's (the hand-back proposes Q0200, default: reverted).
 
 ### 32.12 If the owner later accepts `D-H9` (Q0187)
 

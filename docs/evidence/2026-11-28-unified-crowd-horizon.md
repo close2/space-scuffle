@@ -2976,5 +2976,5 @@ under S-H93). Nothing was tuned.
 - **Verdict:** `D-H11′` passes every bar of §32.9 except Amendment 30's battle-26 floor, which it misses by 0.0027 in
   engaged share and 0.30 strikes per 1,000. **S-H93 fired:** the rule, its state and schema 81 are reverted
   (`18d8c1f9`); cause 2 stays in B-294's row; trial G stays blocked (S-H88). Proposed to the owner through the
-  orchestrator (Q0199, default: stays reverted): may a 5.0.14-sourced rule restate guard 1's battle-26 floor under Q0190
+  orchestrator (Q0200, default: stays reverted): may a 5.0.14-sourced rule restate guard 1's battle-26 floor under Q0190
   (a), as B-18 did?
