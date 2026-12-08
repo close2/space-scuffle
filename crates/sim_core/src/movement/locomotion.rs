@@ -1809,10 +1809,7 @@ impl SimWorld {
                 *target_id = chosen_target;
                 *pursuit = next_pursuit;
                 let (target_at, _) = self.pursued_motion(chosen_target, next_target);
-                let in_reach =
-                    pursuit.aim_if_in_range(&self.map, entry, actor, target_at, proposal)?;
-                self.note_chase_in_reach(proposal, in_reach);
-                if in_reach {
+                if pursuit.aim_if_in_range(&self.map, entry, actor, target_at, proposal)? {
                     proposal.memory.slot = Some(SlotClaim {
                         target: chosen_target,
                         point: target_at,
@@ -1853,23 +1850,6 @@ impl SimWorld {
                 pursuit.gap = Some(aim_point);
                 Ok(false)
             }
-        }
-    }
-
-    /// Records in `proposal`'s memory whether the pursuit stands in its weapon's band of its
-    /// target this tick (`in_reach`, [`Pursuit::aim_if_in_range`]), under the horizon pipeline
-    /// only: automatic targeting reads it next tick to tell a target that left reach from a chase
-    /// never in reach (`MovementMemory::chase_in_reach`; plan `2026-11-28-unified-crowd-horizon`
-    /// Amendment 28, `D-H11′`). Other pipelines leave it cleared.
-    fn note_chase_in_reach(&self, proposal: &mut MotionProposal, in_reach: bool) {
-        if self
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_horizon()
-        {
-            proposal.memory.chase_in_reach = in_reach;
         }
     }
 
@@ -1931,13 +1911,9 @@ impl SimWorld {
                 gap: Some(goal),
                 ..pursuit
             };
-            self.note_chase_in_reach(&mut proposal, false);
             return Ok(PursuitStart::Chase(proposal, pass));
         }
-        let in_reach =
-            pursuit.aim_if_in_range(&self.map, entry, actor, target_at, &mut proposal)?;
-        self.note_chase_in_reach(&mut proposal, in_reach);
-        if in_reach {
+        if pursuit.aim_if_in_range(&self.map, entry, actor, target_at, &mut proposal)? {
             return Ok(PursuitStart::Settled(proposal));
         }
         Ok(PursuitStart::Chase(proposal, pursuit))
