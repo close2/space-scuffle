@@ -19,7 +19,7 @@
 //! - A zoned unit shoots only while its mode has settled (no channel), its point is set, and
 //!   the target passes the zone's filter and has its centre within the radius of the point.
 //! - The 5.0.14 search every 0.25 s and its 0.3125 s mark are a containment test at each read
-//!   (minor deviation B-330); nothing here keeps per-target state.
+//!   (minor deviation B-332); nothing here keeps per-target state.
 
 use crate::catalog::UnitArchetype;
 use crate::effects::filter::passes_filter;
@@ -107,7 +107,7 @@ impl SimWorld {
     /// the unit is carried or hidden, or it is in its zoned mode (settled) and more than the
     /// zone's leash from the point or under a displacement (Abduct). The point is cleared and
     /// the unit starts its leaving channel on the same tick (5.0.14 waits 0.125 s: minor
-    /// deviation B-330). Visits units in id order.
+    /// deviation B-332). Visits units in id order.
     pub(crate) fn hold_mode_zones(&mut self) {
         // Empty in every tick no zone breaks, so it allocates only when one does.
         let mut broken = Vec::new();
