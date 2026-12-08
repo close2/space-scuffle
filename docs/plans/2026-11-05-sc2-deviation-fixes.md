@@ -1996,7 +1996,10 @@ were built by one agent in one branch, in the plan's order; WP2 to WP5 share one
 - **Tests adjusted** (shipped data changed, not their rules): the shipped status count (8 → 10) and the effect
   ability test's stripped abilities (`catalog/spells/tests.rs`), the hangar test's choice of air units
   (`hangar_validation.rs`: a mode that keeps the default stance is allowed), `stance_orders_tests.rs` (units whose
-  modes are transient switches are left to `research_unlocks_tests.rs`), and two runtime-catalog tests (the count of
-  speed factors; the edited stance-orders copy drops `transient` and researches a locked switch).
+  modes are transient switches are left to `research_unlocks_tests.rs`), `hangar_tests.rs` (a unit whose only modes are
+  transient cloaks is still a plain unit), the matchup fixture's mode picker (`sim_fixtures`, transient switches left
+  aside), `turret_tracking_tests.rs` (its two worlds move to the heap: the larger upgrade catalog pushed a stack array
+  past clippy's `large_stack_arrays`), and two runtime-catalog tests (the count of speed factors; the edited
+  stance-orders copy drops `transient` and researches a locked switch).
 - **Observation, out of scope:** a scenario's `EnterModes` gives every unit its first `ToggleMode` ability, so a
   future scenario with a Ghost or Banshee analogue would queue a (locked) cloak. No shipped scenario has one.
