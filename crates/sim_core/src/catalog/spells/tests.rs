@@ -71,9 +71,10 @@ fn the_shipped_files_load_with_the_four_spells() {
     assert!(!cloud.needs_origin);
     assert_eq!(
         spells.status_count(),
-        8,
+        10,
         "psionic_storm, abducted, abduct_mark, fungal_growth, fungal_growth_slow, \
-         blinding_cloud, blinding_cloud_structure and concussive_shells_slow"
+         blinding_cloud, blinding_cloud_structure, concussive_shells_slow, \
+         shadow_stride_attack_delay and lunge"
     );
 }
 
@@ -362,7 +363,7 @@ fn value_bounds_are_typed() {
     }
     for status in [
         r#"(name: "s", duration_ticks: 0.0)"#,
-        r#"(name: "s", duration_ticks: 1.0, move_speed_factor: 1.5)"#,
+        r#"(name: "s", duration_ticks: 1.0, move_speed_factor: -0.5)"#,
         r#"(name: "s", duration_ticks: 1.0, range_floor: -1.0)"#,
     ] {
         assert!(matches!(
@@ -444,9 +445,16 @@ fn an_effect_ability_must_target_a_point_or_a_unit() {
     let ids: Vec<_> = units.archetypes().map(|a| a.unit_type_id).collect();
     for id in ids {
         let archetype = units.get_mut(id).expect("invariant: listed");
-        archetype
-            .abilities
-            .retain(|ability| !matches!(ability.effect, AbilityEffectSpec::Effect(_)));
+        archetype.abilities.retain(|ability| {
+            !matches!(
+                ability.effect,
+                AbilityEffectSpec::Effect(_)
+                    | AbilityEffectSpec::BlinkTeleport {
+                        after_effect: Some(_),
+                        ..
+                    }
+            )
+        });
     }
     let spells = load("", HIT).expect("invariant: valid");
     let id = units

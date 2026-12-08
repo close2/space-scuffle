@@ -242,5 +242,19 @@
                 require: Some((alliance: Friendly, structures: Only, spawns_larva: true)),
             )),
         ),
+        // ---- Shadow Stride (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R5) ----
+        (
+            // DarkTemplarBlinkAB, voidmulti EffectData:231-235: the attack delay on the caster,
+            // run by the teleport's TeleportEffect (:1474-1485) where it lands.
+            name: "shadow_stride_attack_delay",
+            node: ApplyStatus((status: "shadow_stride_attack_delay")),
+        ),
+        // ---- Lunge (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R6) ----
+        (
+            // HydraliskFrenzyApplyBehavior, voidmulti EffectData:2484-2488: the lunge status on the
+            // caster, the Lunge ability's target.
+            name: "lunge",
+            node: ApplyStatus((status: "lunge")),
+        ),
     ],
 )

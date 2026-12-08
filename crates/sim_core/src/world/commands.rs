@@ -533,15 +533,18 @@ impl SimWorld {
     }
 
     /// Whether the ability at `ability_index` of `entity`'s archetype toggles a mode
-    /// (`AbilityTargetKind::ToggleMode`). An admitted non-queued cast of one replaces the
-    /// unit's orders, because `StarCraft` II's morphs are not transient (plan
-    /// `2026-11-09-client-mode-commands` D-6a); every other ability leaves them.
+    /// (`AbilityTargetKind::ToggleMode`) and is not transient. An admitted non-queued cast of
+    /// one replaces the unit's orders, because `StarCraft` II's morphs are not transient (plan
+    /// `2026-11-09-client-mode-commands` D-6a); every other ability, a transient cloak toggle
+    /// included (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-2), leaves them.
     fn is_mode_toggle(&self, entity: EntityId, ability_index: u8) -> bool {
         self.entities
             .get(&entity)
             .and_then(|ent| self.catalog.get(ent.unit_type_id).ok())
             .and_then(|arch| arch.abilities.get(usize::from(ability_index)))
-            .is_some_and(|ability| matches!(ability.target_kind, AbilityTargetKind::ToggleMode))
+            .is_some_and(|ability| {
+                matches!(ability.target_kind, AbilityTargetKind::ToggleMode) && !ability.transient
+            })
     }
 
     /// Issues any other order to every commanded unit the player owns.
