@@ -247,7 +247,11 @@ use std::collections::BTreeMap;
 /// Schema 80 adds each entity's unload countdown, `Entity::unload_cooldown` (a `u16`), after
 /// `attack_dash_cooldown`; and the `UnitOrder` tag 29, `UnloadAt`, with its target point (plan
 /// `2026-12-07-transport-unload-cadence` §6).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 80;
+/// Schema 81 adds whether each unit's pursuit stood in its weapon's band of its target last tick,
+/// `MovementMemory::chase_in_reach` (a `bool`), after `strafe_exit` (plan
+/// `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`, `WP80`). The number is provisional,
+/// the next free at merge (80 is the transport unload schema, on `main`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 81;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

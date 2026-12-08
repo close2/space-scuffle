@@ -109,7 +109,10 @@ fn solver_is_unaffected_by_wp23() {
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_GAP_A_CHECKSUM: u64 = 1_868_784_668_889_320_575;
+/// Re-pinned for checksum schema 81 (plan `2026-11-28-unified-crowd-horizon` Amendment 28, `WP80`,
+/// 80 -> 81): each unit's `MovementMemory::chase_in_reach` and the schema number are hashed;
+/// behaviour unchanged (the flag written but unhashed at schema 80 reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 7_036_347_952_119_731_583;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -127,7 +130,10 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 1_868_784_668_889_320_575;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_GAP_B_CHECKSUM: u64 = 5_974_292_172_256_812_015;
+/// Re-pinned for checksum schema 81 (plan `2026-11-28-unified-crowd-horizon` Amendment 28, `WP80`,
+/// 80 -> 81): each unit's `MovementMemory::chase_in_reach` and the schema number are hashed;
+/// behaviour unchanged (the flag written but unhashed at schema 80 reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 6_035_037_329_946_441_254;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -145,7 +151,10 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 5_974_292_172_256_812_015;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 547_605_152_826_268_731;
+/// Re-pinned for checksum schema 81 (plan `2026-11-28-unified-crowd-horizon` Amendment 28, `WP80`,
+/// 80 -> 81): each unit's `MovementMemory::chase_in_reach` and the schema number are hashed;
+/// behaviour unchanged (the flag written but unhashed at schema 80 reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 17_400_611_319_963_742_504;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -163,7 +172,10 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 547_605_152_826_268_731;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_CROSS_CHECKSUM: u64 = 16_339_320_269_640_491_062;
+/// Re-pinned for checksum schema 81 (plan `2026-11-28-unified-crowd-horizon` Amendment 28, `WP80`,
+/// 80 -> 81): each unit's `MovementMemory::chase_in_reach` and the schema number are hashed;
+/// behaviour unchanged (the flag written but unhashed at schema 80 reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 2_252_443_120_427_443_259;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -187,4 +199,7 @@ const SOLVER_CROSS_CHECKSUM: u64 = 16_339_320_269_640_491_062;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 16_921_018_755_190_251_071;
+/// Re-pinned for checksum schema 81 (plan `2026-11-28-unified-crowd-horizon` Amendment 28, `WP80`,
+/// 80 -> 81): each unit's `MovementMemory::chase_in_reach` and the schema number are hashed;
+/// behaviour unchanged (the flag written but unhashed at schema 80 reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 15_974_669_371_935_194_915;
