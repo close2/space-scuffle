@@ -17,7 +17,7 @@
 //!                      apply_battle_fog, refresh_hud_focus, collect_battle_feed,
 //!                      refresh_command_card, refresh_queue_panel, refresh_result_screen;
 //!                      sync_attack_snapshots after refresh_battle_fog
-//! Present              update_placement_preview, update_power_rings
+//! Present              update_placement_preview, update_power_rings, update_zone_rings
 //! ```
 //! The bars are egui panels drawn before [`lab_ui_system`](crate::lab_ui_system) measures what is
 //! left, so that rectangle is both the camera viewport and the hit test
@@ -46,6 +46,7 @@ pub mod placement;
 pub mod power_rings;
 pub mod queue;
 pub mod result;
+pub mod zone_rings;
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -162,6 +163,7 @@ impl Plugin for BattleHudPlugin {
             .init_resource::<actions::HudIntent>()
             .init_resource::<placement::PlacementPreview>()
             .init_resource::<power_rings::PowerRingPool>()
+            .init_resource::<zone_rings::ZoneRingPool>()
             .add_systems(
                 Startup,
                 placement::setup_placement_ghost.run_if(resource_equals(BattleProfile::Player)),
@@ -198,6 +200,7 @@ impl Plugin for BattleHudPlugin {
                         .in_set(BattleSet::PreparePresentation),
                     placement::update_placement_preview.in_set(BattleSet::Present),
                     power_rings::update_power_rings.in_set(BattleSet::Present),
+                    zone_rings::update_zone_rings.in_set(BattleSet::Present),
                 )
                     .run_if(resource_equals(BattleProfile::Player)),
             )

@@ -168,6 +168,31 @@ impl CastKey {
     }
 }
 
+/// Names the switch into one zoned mode by the first archetype that declares it (plan
+/// `2026-12-08-liberator-defender-viking-landing` D-3, C-2): the mode its `ToggleMode` ability at
+/// `ability_index` of `holder` switches. The key holds no string, so a command mode that carries
+/// it stays `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ZoneKey {
+    /// The archetype the card found the switch on.
+    pub holder: UnitTypeId,
+    /// Index of the switch in `holder`'s `abilities`.
+    pub ability_index: u8,
+}
+
+impl ZoneKey {
+    /// The zoned mode this key names in `world`'s catalog: its name and its zone, if the
+    /// holder's ability there switches a mode with a zone.
+    #[must_use]
+    pub fn mode(self, world: &SimWorld) -> Option<(&str, &sim_types::ModeZoneSpec)> {
+        let archetype = world.catalog.get(self.holder).ok()?;
+        let ability = archetype.abilities.get(usize::from(self.ability_index))?;
+        let name = mode_of_ability(archetype, ability)?;
+        let zone = archetype.get_mode(name)?.zone.as_ref()?;
+        Some((name, zone))
+    }
+}
+
 /// One cast as the player aimed it, for [`BattleCommandQueue::submit_cast`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CastOrder {
@@ -324,7 +349,10 @@ impl BattleCommandQueue {
     }
 
     /// Sends the switch of `mode_name` in `direction` to every member of `selection` that can
-    /// make it now, one command per distinct ability index, in ascending index order.
+    /// make it now, one command per distinct ability index, in ascending index order. With the
+    /// direction comes `target`, the point, world units, a zoned mode is entered on, and `None`
+    /// for every other switch
+    /// (plan `2026-12-08-liberator-defender-viking-landing` D-1, D-3).
     ///
     /// A member is a recipient when the player may still give orders, it is owned, alive,
     /// finished and not carried, its archetype has a mode ability for `mode_name` (the first,
@@ -344,7 +372,7 @@ impl BattleCommandQueue {
         player: PlayerId,
         selection: &[EntityId],
         mode_name: &str,
-        direction: ModeDirection,
+        (direction, target): (ModeDirection, Option<SimVec2>),
         queued: bool,
     ) -> Result<SubmissionSequence, SubmissionError> {
         let generation = self.generation.ok_or(SubmissionError::NotReady)?;
@@ -367,7 +395,7 @@ impl BattleCommandQueue {
             let Some(index) = mode_ability_index(archetype, mode_name) else {
                 continue;
             };
-            if !can_switch(world, entity, index, direction, queued) {
+            if !can_switch(world, entity, index, (direction, target), queued) {
                 continue;
             }
             match groups.binary_search_by_key(&index, |(group, _)| *group) {
@@ -383,7 +411,7 @@ impl BattleCommandQueue {
                 order: UnitOrder::SwitchMode {
                     ability_index,
                     direction,
-                    target: None,
+                    target,
                 },
                 queue: queued,
             };
@@ -1190,6 +1218,35 @@ pub fn any_caster(
     })
 }
 
+/// Whether a member of `selection` owned by `owner` would enter the zoned mode `key` names on a
+/// point (its own position stands in for the point: any point on the map is taken, and the unit
+/// walks into reach), as [`BattleCommandQueue::submit_mode_switch`] would send it (plan
+/// `2026-12-08-liberator-defender-viking-landing` C-2).
+#[must_use]
+pub fn any_zoner(world: &SimWorld, owner: PlayerId, selection: &[EntityId], key: ZoneKey) -> bool {
+    let Some((mode_name, _)) = key.mode(world) else {
+        return false;
+    };
+    selection.iter().any(|id| {
+        world
+            .entities
+            .get(id)
+            .filter(|entity| entity.owner == owner && can_receive_order(entity, &UnitOrder::Idle))
+            .and_then(|entity| {
+                let archetype = world.catalog.get(entity.unit_type_id).ok()?;
+                let index = mode_ability_index(archetype, mode_name)?;
+                Some(can_switch(
+                    world,
+                    entity,
+                    index,
+                    (ModeDirection::Enter, Some(entity.position)),
+                    false,
+                ))
+            })
+            .unwrap_or(false)
+    })
+}
+
 /// Leaves out of a pending targeted cast the recipients that would no longer take it.
 ///
 /// An earlier cast of the group may have spent a member's energy or started its cooldown
@@ -1221,10 +1278,10 @@ fn can_switch(
     world: &SimWorld,
     entity: &Entity,
     ability_index: u8,
-    direction: ModeDirection,
+    (direction, target): (ModeDirection, Option<SimVec2>),
     queued: bool,
 ) -> bool {
-    world.switch_order_admission(entity.id, ability_index, direction, None, queued) == Ok(true)
+    world.switch_order_admission(entity.id, ability_index, direction, target, queued) == Ok(true)
 }
 
 /// Revalidates a pending command against the world of the tick that will execute it.
@@ -1245,7 +1302,12 @@ fn validate_mode_switch(
     direction: ModeDirection,
 ) -> Result<(), SubmissionError> {
     accepts_orders(world, command.player_id)?;
-    let UnitOrder::SwitchMode { ability_index, .. } = command.order else {
+    let UnitOrder::SwitchMode {
+        ability_index,
+        target,
+        ..
+    } = command.order
+    else {
         return Err(SubmissionError::UnsupportedOrder);
     };
     if command.player_id.slot().is_none() {
@@ -1275,7 +1337,13 @@ fn validate_mode_switch(
             .and_then(|ability| mode_of_ability(archetype, ability))
             .is_some_and(|mode_name| {
                 mode_ability_index(archetype, mode_name) == Some(ability_index)
-                    && can_switch(world, entity, ability_index, direction, command.queue)
+                    && can_switch(
+                        world,
+                        entity,
+                        ability_index,
+                        (direction, target),
+                        command.queue,
+                    )
             });
         if !qualifies {
             return Err(SubmissionError::Capability(*id));

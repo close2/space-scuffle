@@ -1171,11 +1171,25 @@ fn a_mode_switch_goes_each_way_by_the_settled_mode() -> TestResult {
     .ok_or("mode ability")?;
     let selection = [tank];
     assert_eq!(
-        queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Leave, false),
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &selection,
+            &mode,
+            (ModeDirection::Leave, None),
+            false
+        ),
         Err(SubmissionError::EmptySelection),
         "a unit in its default stance cannot leave the mode"
     );
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, true)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Enter, None),
+        true,
+    )?;
     assert_eq!(
         pending_casts(&queue),
         [(index, vec![tank], true)],
@@ -1184,17 +1198,38 @@ fn a_mode_switch_goes_each_way_by_the_settled_mode() -> TestResult {
     run_tick(&mut world, &mut queue)?;
     assert!(world.entities[&tank].channeling_remaining_ticks > 0);
     assert_eq!(
-        queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, false),
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &selection,
+            &mode,
+            (ModeDirection::Enter, None),
+            false
+        ),
         Err(SubmissionError::EmptySelection),
         "a channelling unit is no recipient"
     );
     settle(&mut world)?;
     assert_eq!(
-        queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, false),
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &selection,
+            &mode,
+            (ModeDirection::Enter, None),
+            false
+        ),
         Err(SubmissionError::EmptySelection),
         "a unit in the mode cannot enter it"
     );
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Leave, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Leave, None),
+        false,
+    )?;
     run_tick(&mut world, &mut queue)?;
     settle(&mut world)?;
     assert_eq!(world.entities[&tank].active_mode, None, "left the mode");
@@ -1215,8 +1250,22 @@ fn a_mixed_selection_sends_each_direction_only_to_its_units() -> TestResult {
     assert!(world.switch_mode(sieged, index, ModeDirection::Enter, None));
     settle(&mut world)?;
     let selection = [sieged, fresh, soldier];
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, false)?;
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Leave, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Enter, None),
+        false,
+    )?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Leave, None),
+        false,
+    )?;
     assert_eq!(
         pending_casts(&queue),
         [(index, vec![fresh], false), (index, vec![sieged], false)]
@@ -1246,7 +1295,14 @@ fn recipients_are_grouped_by_their_own_ability_index() -> TestResult {
         other_arch.modes.clone_from(&tank_arch.modes);
     }
     let selection = [other, tank];
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Enter, None),
+        false,
+    )?;
     assert_eq!(
         pending_casts(&queue),
         [(index, vec![tank], false), (index + 1, vec![other], false)],
@@ -1290,11 +1346,25 @@ fn a_locked_mode_ability_has_no_recipient() -> TestResult {
     world.upgrade_catalog =
         sim_core::UpgradeCatalog::from_ron_str(&sim_fixtures::shipped_factions(), &upgrades)?;
     assert_eq!(
-        queue.submit_mode_switch(&world, ME, &[tank], &mode, ModeDirection::Enter, false),
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &[tank],
+            &mode,
+            (ModeDirection::Enter, None),
+            false
+        ),
         Err(SubmissionError::EmptySelection)
     );
     world.research_upgrade(ME, "learn_mode")?;
-    queue.submit_mode_switch(&world, ME, &[tank], &mode, ModeDirection::Enter, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &[tank],
+        &mode,
+        (ModeDirection::Enter, None),
+        false,
+    )?;
     assert_eq!(queue.pending_len(), 1);
     Ok(())
 }
@@ -1308,7 +1378,14 @@ fn a_unit_that_switched_meanwhile_is_rejected_at_its_tick() -> TestResult {
         &mode,
     )
     .ok_or("mode ability")?;
-    queue.submit_mode_switch(&world, ME, &[tank], &mode, ModeDirection::Enter, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &[tank],
+        &mode,
+        (ModeDirection::Enter, None),
+        false,
+    )?;
     // The unit enters the mode before the tick takes the press.
     assert!(world.switch_mode(tank, index, ModeDirection::Enter, None));
     settle(&mut world)?;
@@ -2165,5 +2242,70 @@ fn a_larva_takes_only_its_morphs() -> TestResult {
             .unit_type_id,
         egg
     );
+    Ok(())
+}
+
+/// C-2 and C-3 of plan `2026-12-08-liberator-defender-viking-landing`: a zone switch carries its
+/// direction and its point to every selected holder (none is a single caster), a switch into a
+/// zoned mode without a point is sent to nobody, and Shift queues it.
+#[test]
+fn a_zone_switch_sends_its_point_to_every_holder() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let zoned = world
+        .catalog
+        .archetypes()
+        .find(|a| a.modes.iter().any(|mode| mode.zone.is_some()))
+        .map(|a| {
+            (
+                a.unit_type_id,
+                a.modes
+                    .iter()
+                    .find(|m| m.zone.is_some())
+                    .map(|m| m.mode_name.clone()),
+            )
+        })
+        .ok_or("a zoned archetype")?;
+    let (kind, mode) = (zoned.0, zoned.1.ok_or("its mode")?);
+    let group: Vec<EntityId> = (0..3)
+        .map(|i| world.spawn_unit(kind, ME, SimVec2::from_i32(6, 6 + 2 * i)))
+        .collect::<Result<_, _>>()?;
+    let point = SimVec2::from_i32(30, 30);
+    assert_eq!(
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &group,
+            &mode,
+            (ModeDirection::Enter, None),
+            false
+        ),
+        Err(SubmissionError::EmptySelection),
+        "no point, no switch"
+    );
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &group,
+        &mode,
+        (ModeDirection::Enter, Some(point)),
+        true,
+    )?;
+    let sent: Vec<_> = queue
+        .pending_commands()
+        .map(|(_, command)| command.clone())
+        .collect();
+    let [command] = sent.as_slice() else {
+        return Err("one command".into());
+    };
+    assert_eq!(command.entities, group, "every selected holder");
+    assert!(command.queue, "Shift queues");
+    assert!(matches!(
+        command.order,
+        UnitOrder::SwitchMode {
+            direction: ModeDirection::Enter,
+            target: Some(at),
+            ..
+        } if at == point
+    ));
     Ok(())
 }

@@ -896,12 +896,15 @@ fn mode_entry(
     } else {
         None
     };
+    // Entering a zoned mode aims at a point first (plan
+    // `2026-12-08-liberator-defender-viking-landing` C-2); every other switch is sent at once.
+    let action = match (direction, first.zone) {
+        (ModeDirection::Enter, Some(key)) => CardAction::Mode(CommandMode::ZoneAtPoint(key)),
+        _ => CardAction::SwitchMode { mode, direction },
+    };
     Some(CardEntry {
         lock,
-        ..CardEntry::free(
-            CardAction::SwitchMode { mode, direction },
-            CardLabel::Mode { mode, direction },
-        )
+        ..CardEntry::free(action, CardLabel::Mode { mode, direction })
     })
 }
 
@@ -2426,6 +2429,54 @@ mod tests {
     /// Whether the card shows Stop and whether it shows Hold.
     fn fixed_shown(card: &CommandCard) -> (bool, bool) {
         (card.fixed[0].is_some(), card.fixed[1].is_some())
+    }
+
+    /// C-2 of plan `2026-12-08-liberator-defender-viking-landing`: a unit holding a zoned mode
+    /// shows its enter entry as a targeted entry (the zone command mode, which aims a point);
+    /// defending, it shows the leave entry, sent at once, with Stop, Attack and no Hold Position.
+    #[test]
+    fn a_zoned_mode_is_entered_by_aiming_and_left_at_once() -> TestResult {
+        let mut world = flat_world()?;
+        let defender = unit_where(&mut world, |a| a.modes.iter().any(|m| m.zone.is_some()))?;
+        let model = model_of(&world, &[]);
+        let command = command_of(&model, &world, defender)?;
+        let key = command.zone.ok_or("a zone key")?;
+        let card = card_for(&world, &[defender]);
+        let enter =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).ok_or("enter")?;
+        assert_eq!(
+            enter.action,
+            CardAction::Mode(CommandMode::ZoneAtPoint(key))
+        );
+        let point = world.entities[&defender].position;
+        assert!(world.switch_mode(
+            defender,
+            command.ability_index,
+            sim_types::ModeDirection::Enter,
+            Some(point)
+        ));
+        while world.entities[&defender].channeling_remaining_ticks > 0 {
+            let tick = world.current_tick;
+            world.step(&sim_types::TickBundle {
+                tick: Tick(tick),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+        }
+        let card = card_for(&world, &[defender]);
+        let leave =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Leave)).ok_or("leave")?;
+        assert_eq!(
+            leave.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Leave
+            }
+        );
+        assert!(slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).is_none());
+        assert!(slot_with(&card, CardLabel::Attack).is_some(), "Attack");
+        assert_eq!(fixed_shown(&card), (true, false), "Stop and no Hold");
+        Ok(())
     }
 
     #[test]

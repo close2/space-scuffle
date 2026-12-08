@@ -1230,7 +1230,7 @@ fn switch_mode(session: &mut BattleSession, id: EntityId, mode: &str, direction:
             VIEWER,
             &[id],
             mode,
-            direction,
+            (direction, None),
             false,
         )
         .expect("the unit can switch now");
