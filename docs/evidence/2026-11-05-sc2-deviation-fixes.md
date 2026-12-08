@@ -2208,3 +2208,128 @@ new on their path; both changes are within code-layout noise.
 ### 20.5 What WP8d leaves open
 
 - D-8d-1 to D-8d-3 (the search order, the edge reach, the marker across chains) are decisions, not sources.
+
+## 21. Amendment 30: B-18, one area search per strike
+
+Branch `b18-build`, on `main` at `5acd3df4` (checksum schema 79, unchanged). Logs, scripts and outputs:
+`~/scratch/b18-build/`. The plan's sources (A30.1) were not re-read; this section records the build and the measurement.
+
+### 21.1 The rule (`12f8408e`)
+
+- `apply_splash` lays out its search points once and runs `strike_area` once per strike the hit carries, with no
+  marker carried between strikes (D-30-1); the attacker-centred area's other-level strike strikes once per strike.
+  A unit killed by an earlier strike fails `is_damageable` and is left out of the later searches. No loop shortcut
+  (D-30-2): each strike re-scans the entities. One `SplashVisual` per search point per shot (D-30-4).
+- Catalog validation refuses a spaced line (`period_ticks > 0`) on a weapon of two or more strikes, at
+  `splash.shape.period_ticks`, "a spaced line belongs to a single-strike weapon" (D-30-3). The shipped catalog loads.
+- No hashed field, no schema change, no catalog data change (D-30-5, D-30-6; S-4 did not fire).
+- **Tests.** `splash_strike_count_tests.rs` P-1 (a line of three searches across the attack, armour 1: a unit on the
+  line takes 2 × 9, not 9 and not 19), P-2 (circle and half disc), P-3 (k = 1, 2, 3), P-4 (five searches reach the
+  unit, it takes k strikes), P-7 (orders and weapon targets after a two-strike shot equal those after a one-strike
+  shot), P-8 (attacker-centred, and the other-level strike below a cliff), P-9 (a missile on its target and on a lost
+  target's point), P-10 (the shipped catalog has a line of several strikes and no spaced one), P-11 (three visuals
+  for a line of three, one for a circle, at k = 1 and 2); unit tests P-5 and P-6 in `combat_resolution.rs` (the second
+  search's hit list leaves out a unit the first killed; two strikes of one hit equal two one-strike hits landed in
+  sequence, with a shielded unit whose shields break and a barrier unit whose barrier rises) and P-10's refusal in
+  `catalog/validation.rs`.
+- **Red run** (the tests before the rule, `red-int.log`, `red-unit.log`): P-1, P-2, P-3, P-4, both P-8 tests, P-9, P-5,
+  P-6 and P-10's refusal failed (one strike where two were expected; the refusal accepted). P-7, P-11 and P-10's
+  shipped-catalog check pass before and after: they guard what the rule must not change.
+
+### 21.2 The probe (P-14)
+
+A scratch patch (`patches/probe.patch`, never committed) prints the attacker's slug and the hit's strike count at the
+entry of `apply_splash` and of `strike_target_on_other_level`; built on `12f8408e` it changes no state. Over every
+world of P-12 (matrix, battles 31 and 33, showcase and showcase effects, skirmish, the 14 harness families on seeds 1
+to 1,000; the 26, 12a and 12b traces):
+
+| Attacker | Path | Strikes | Hits |
+|---|---|---:|---:|
+| `tripod_annihilator` | area | 2 | 3,062 |
+| `stag_behemoth` | area | 1 | 1,610 |
+| `railgun_crawler` | area | 1 | 970 |
+| `napalm_wheeler` | area | 1 | 4,007 |
+| `burrow_scorpion` | area | 1 | 243 |
+| `volatile_tick` | area | 1 | 1,685 |
+| `volatile_tick` | other level | 1 | 1,685 |
+
+Only the Colossus analogue reaches an area with two strikes, and no hit reaches one with none: S-6 did not fire.
+
+### 21.3 Worlds that did not move (P-12)
+
+`scripts/measure.sh` (base, `main` binaries) and `scripts/measure_v2.sh` (branch with the probe), each in one hold of
+the gate lock, on a frozen copy of `main`'s assets and matrix fixture; `scripts/compare.sh` compares every output file
+byte for byte (logs without the probe's lines).
+
+| World | Result |
+|---|---|
+| Matrix, every battle but 12a, 12b and 26, seeds of record and 1 to 16 (1,220 runs) | identical rows |
+| Battle 31 (100 seeds), battle 33 (64 seeds) | identical |
+| Showcase and showcase effects, default seed and 1 to 8, 6,000 ticks | identical (every output file) |
+| Skirmish scenario, 6,000 ticks | identical |
+| Movement harness, all 14 families (`gap` to `lanes` and `mirror`), seeds 1 to 1,000 | identical (every CSV) |
+| Both golden replays and the sandbox (`DEFAULT_SANDBOX_CHECKSUM`), `main`'s fixtures and constant unchanged | pass on native debug and release and `wasm32-wasip1` release and debug (8 of 8) |
+
+S-1 did not fire.
+
+### 21.4 The battles that moved
+
+Only 12a, 12b and 26 moved, the three the plan predicted. `scripts/strikecheck.py` compares the unit traces
+(`matchup_trace --battle`, seeds of record and 1 to 16) of `main` and the branch: on each seed, the first tick whose
+rows differ and the losses on it, and over the whole branch battle every non-lethal per-tick loss as a count of
+strikes.
+
+- **First difference.** On every seed of all three battles it is the Colossus' first shot (12a and 12b tick 2, 26
+  tick 4 or 5), and the units struck on that tick are the same units on both trees: no unit off every search is
+  struck. Each unit on a line beside a target loses two strikes where it lost one; each target loses its two direct
+  strikes, as before; a zergling on two colossi's lines (30 before) dies.
+- **Whole battle.** Every non-lethal loss of a struck unit on a tick is exactly two strikes (12a: 6 per seed of
+  marines, 15 each; 12b: 12 or 18 per seed of marauders, 9 each; 26: 78 to 97 per seed of zerglings, 15 each), never
+  one or three. No dead unit is struck (a unit leaves the trace when it dies).
+- **P-13** (seed 3203386110, tick 2, the first shot, all three marauders on the line): marauders 2 and 4 beside the
+  target lose 18 each where `main` shows 9; the target 3 loses 18 on both. Every later shot (ticks 28, 55, 84, 112,
+  140, 167) strikes all three for 18; the seventh kills all three at tick 167, the colossus left with 3 life. S-2 did
+  not fire.
+
+| Battle | `main` (seeds of record and 1–16) | Branch |
+|---|---|---|
+| 12a `colossus_vs_6_marines` | colossus wins 20 of 20, ends ticks 136–145, hull 174–189 | wins 20 of 20, ends ticks 108–136, hull 219–244 |
+| 12b `colossus_vs_3_marauders` | marauders win 20 of 20 with 2 or 3 | colossus wins 6 (3 life), both die on 3, marauders win 11 (1 or 3) |
+| 26 `100_lings_vs_6_colossi` | zerglings win 20 of 20 with 17 to 41 | colossi win 16 (1 to 5 left), zerglings 4 (9 to 17 left) |
+
+Per seed, 12b (`main` → branch; blue is the colossus): 3203386110 red 2 → blue 1; 11 red 2 → none; 22 red 2 → red 1;
+33 red 2 → blue 1; 1 red 3 → red 3; 2 red 2 → red 1; 3 red 2 → blue 1; 4 red 2 → none; 5 red 2 → blue 1; 6 red 3 →
+red 3; 7 red 3 → red 3; 8 red 2 → blue 1; 9 red 3 → red 3; 10 red 3 → red 3; 12 red 2 → blue 1; 13 red 3 → red 3; 14
+red 2 → none; 15 red 3 → red 3; 16 red 3 → red 3; 17 red 3 → red 3.
+
+Per seed, 26 (`main` → branch; blue is the zerglings): 3203386110 blue 23 → blue 9; 11 blue 32 → red 4; 22 blue 26 →
+red 4; 33 blue 28 → red 2; 1 blue 38 → blue 16; 2 blue 27 → red 4; 3 blue 34 → red 4; 4 blue 41 → red 1; 5 blue 39 →
+red 2; 6 blue 33 → red 3; 7 blue 30 → red 3; 8 blue 32 → red 4; 9 blue 31 → blue 13; 10 blue 34 → red 4; 12 blue 21
+→ red 4; 13 blue 25 → red 4; 14 blue 33 → red 4; 15 blue 28 → red 4; 16 blue 17 → blue 17; 17 blue 32 → red 5.
+
+- **12a** keeps its expectation (colossus wins, no marine left) on every seed; it ends sooner, as predicted (a marine
+  on the line takes 30 a shot: two shots instead of three). Not restated.
+- **12b** is restated under the owner's answer to Q0190 (a): expectation `blue (0, 1), red (0, 3)`, the claim "A
+  colossus's two sweeps strike every marauder on its line each shot; three marauders and a colossus trade evenly". The
+  plan predicted the colossus to win most seeds; it wins 6 and draws 3 of 20, so the claim says the trade is even.
+- **26** is restated under the owner's standing rule of Q0190 (a): expectation `blue (0, 17), red (0, 5)`, the claim
+  "Six colossi's two sweeps a shot mostly burn down a hundred zerglings walking beneath them; the zerglings win some
+  runs". The plan predicted fewer zergling survivors and a flip on some seeds; the colossi now win 16 of 20 (3 of the
+  4 seeds of record). The traces show no broken behaviour (S-3): the struck sets are unchanged at the first
+  difference, every loss is two strikes, and the zerglings engage as before (over the 20 seeds, engaged zergling-ticks
+  117,801 → 100,359 and blocked 6,675 → 1,382 for 18 % fewer living zergling-ticks; no seed ends on the clock).
+
+### 21.5 Open: the Horizon guard on battle 26
+
+`horizon_guard_tests::battle_26_zerglings_engage_at_least_as_solver_does` (guard 1 of plan
+`2026-11-28-unified-crowd-horizon`) fails on the branch: it requires `Horizon`'s mean zergling engaged share and strikes
+per 1,000 unit-ticks over the 24 development seeds to reach `Solver`'s bootstrap lower bound. Both pipelines' figures
+rise with the fix; `Solver`'s rise more (`scripts/guard.sh` with the scratch print `patches/guard-print.patch`):
+
+| Tree | `Horizon` engaged share | `Solver` mean (lower bound) | `Horizon` strikes / 1,000 | `Solver` mean (lower bound) |
+|---|---:|---:|---:|---:|
+| `main` `5acd3df4` | 0.3272 | 0.3147 (0.3078) | 27.74 | 26.69 (26.10) |
+| branch `12f8408e` | 0.3372 | 0.3540 (0.3458) | 28.70 | 30.21 (29.59) |
+
+The zerglings under `Horizon` engage and strike more than on `main`, not less, so this is no stall (S-3 does not
+fire on it), but the guard's bar belongs to the Horizon plan and is not restated here; the orchestrator decides.
