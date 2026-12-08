@@ -1505,6 +1505,18 @@ impl WeaponSpecDef {
         if let Some(splash) = &self.splash {
             let field = format!("{prefix}.splash");
             splash.validate(definition, &field)?;
+            // Plan `2026-11-05-sc2-deviation-fixes` Amendment 30 D-30-3: a spaced line keeps one
+            // pending line per attacker, so several strikes would replace each other's searches;
+            // no 5.0.14 weapon this catalog models combines the two.
+            if self.attacks_count >= 2
+                && matches!(splash.shape, SplashShapeDef::Line { period_ticks, .. } if period_ticks > 0)
+            {
+                return Err(invalid(
+                    definition,
+                    &format!("{field}.shape.period_ticks"),
+                    "a spaced line belongs to a single-strike weapon",
+                ));
+            }
             if splash.impact == SplashImpact::Attacker && self.projectile_speed.is_some() {
                 return Err(invalid(
                     definition,
@@ -4956,6 +4968,96 @@ mod splash_cliff_tests {
         assert!(
             field.ends_with("splash.strike_target_on_other_level"),
             "{field}"
+        );
+        Ok(())
+    }
+}
+
+/// Plan `2026-11-05-sc2-deviation-fixes` Amendment 30 D-30-3 (B-18, P-10): a line whose
+/// searches are spaced in time keeps one pending line per attacker, so it belongs to a
+/// single-strike weapon; a weapon of two or more strikes with one is refused at
+/// `splash.shape.period_ticks`, and either alone is accepted.
+#[cfg(test)]
+mod spaced_line_strike_tests {
+    use crate::catalog::{CatalogFile, SplashShapeDef, UnitArchetypeDef};
+    use crate::error::SimCoreError;
+    use sim_types::{SplashImpact, SplashLineAxis, SplashLineOrigin};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// What validation says of the first shipped unit row with an instant splash weapon that
+    /// does not remove its attacker, once that weapon strikes `attacks` times on one tick and
+    /// its area is a target-centred line of three searches `period_ticks` apart: `accepted`, or
+    /// the refused field and its reason.
+    fn verdict(attacks: u8, period_ticks: u16) -> Result<String, Box<dyn std::error::Error>> {
+        let file: CatalogFile =
+            ron::from_str(include_str!("../../../../assets/catalog/units.ron"))?;
+        let instant_splash = |unit: &UnitArchetypeDef| {
+            [&unit.weapon, &unit.ground_weapon]
+                .into_iter()
+                .flatten()
+                .any(|weapon| {
+                    weapon.projectile_speed.is_none()
+                        && weapon.splash.is_some()
+                        && !weapon.suicide_on_attack
+                })
+        };
+        let mut unit = file
+            .units
+            .into_iter()
+            .find(instant_splash)
+            .ok_or("the shipped catalog has an instant splash weapon")?;
+        unit.validate()?;
+        let weapon = [&mut unit.weapon, &mut unit.ground_weapon]
+            .into_iter()
+            .flatten()
+            .find(|weapon| {
+                weapon.projectile_speed.is_none()
+                    && weapon.splash.is_some()
+                    && !weapon.suicide_on_attack
+            })
+            .ok_or("chosen for it")?;
+        weapon.attacks_count = attacks;
+        weapon.strike_interval_ticks = 0;
+        let splash = weapon.splash.as_mut().ok_or("chosen for its splash")?;
+        splash.impact = SplashImpact::Target;
+        splash.strike_target_on_other_level = false;
+        splash.shape = SplashShapeDef::Line {
+            origin: SplashLineOrigin::Target,
+            axis: SplashLineAxis::Across,
+            offsets: vec![-1.0, 0.0, 1.0],
+            period_ticks,
+        };
+        Ok(match unit.validate() {
+            Ok(()) => "accepted".to_owned(),
+            Err(SimCoreError::CatalogInvalidValue { field, reason, .. }) => {
+                format!("{field}: {reason}")
+            }
+            Err(other) => format!("not a field refusal: {other:?}"),
+        })
+    }
+
+    #[test]
+    fn a_spaced_line_on_a_weapon_of_several_strikes_is_refused() -> TestResult {
+        for attacks in [2, 3] {
+            let verdict = verdict(attacks, 1)?;
+            assert!(
+                verdict.ends_with(
+                    "splash.shape.period_ticks: a spaced line belongs to a single-strike weapon"
+                ),
+                "{attacks} strikes: {verdict}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_spaced_line_of_one_strike_and_an_unspaced_line_of_several_are_accepted() -> TestResult {
+        assert_eq!(verdict(1, 1)?, "accepted", "a spaced line of one strike");
+        assert_eq!(
+            verdict(2, 0)?,
+            "accepted",
+            "an unspaced line of two strikes"
         );
         Ok(())
     }
