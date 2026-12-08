@@ -33,7 +33,7 @@
 //!    Under `MovementPipeline::Horizon` an automatic chase that is not in reach, with a weapon
 //!    against its target that is not a melee weapon, keeps its target until a candidate enters
 //!    weapon reach, the target is lost, or the target leaves the reach it was in (rule `D-H11′`,
-//!    plan `2026-11-28-unified-crowd-horizon` Amendment 28; [`SimWorld::keeps_non_melee_chase`]):
+//!    plan `2026-11-28-unified-crowd-horizon` Amendment 28; `SimWorld::keeps_non_melee_chase`):
 //!    `StarCraft` II 5.0.14's scan range bounds acquisition, not the chase.
 //! 4. Damage from a unit's own side never causes retaliation, flight or alerts.
 //! 5. Scan range, like weapon reach, is measured between the two units' edges: the centre
