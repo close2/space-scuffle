@@ -1372,8 +1372,7 @@ fn only_seen_strikeable_enemies_are_tracked() -> TestResult {
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.capabilities.transport.is_some()
-                && archetype.mover_type == sim_types::MoverType::Air
+            archetype.capabilities.transport.is_some() && archetype.mover_type == MoverType::Air
         })
         .min_by_key(|archetype| archetype.unit_type_id)
         .ok_or("a shipped transport")?

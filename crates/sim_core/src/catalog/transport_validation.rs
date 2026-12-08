@@ -281,12 +281,12 @@ mod tests {
             max_cargo_count_delta: 5,
         };
         assert!(units
-            .validate_upgrade_effect("u", &effect(&carrier))
+            .validate_transport_delta("u", &effect(&carrier))
             .is_ok());
         for target in [plain.as_str(), "no_such_archetype"] {
             assert!(
                 matches!(
-                    units.validate_upgrade_effect("u", &effect(target)),
+                    units.validate_transport_delta("u", &effect(target)),
                     Err(SimCoreError::CatalogInvalidValue { .. })
                 ),
                 "{target} refused"

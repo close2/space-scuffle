@@ -271,7 +271,10 @@ fn one_shipped_unit_generates_creep() -> TestResult {
     };
     assert_eq!(holder.mover_type, sim_types::MoverType::Air);
     assert_eq!(form.mover_type, sim_types::MoverType::Air);
-    assert_eq!(generation, form_generation, "one switch for the Overlord and its form");
+    assert_eq!(
+        generation, form_generation,
+        "one switch for the Overlord and its form"
+    );
     let rule = units
         .creep_rules()
         .source_id(&generation.source)

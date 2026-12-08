@@ -1260,10 +1260,59 @@ impl UnitCatalog {
             }
             for effect in &upgrade.effects {
                 self.validate_upgrade_effect(&upgrade.slug, effect)?;
+                self.validate_transport_delta(&upgrade.slug, effect)?;
             }
         }
         self.validate_mode_timings(upgrades)?;
         self.validate_upgraded_sight(upgrades)
+    }
+
+    /// Checks `effect` of `upgrade` if it is a [`UpgradeEffect::ModifyTransport`] (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A9): its target names an archetype
+    /// with a transport, and the target's counts plus the deltas stay within `u32`. Any other
+    /// effect passes.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] naming `upgrade` and the broken field.
+    fn validate_transport_delta(&self, upgrade: &str, effect: &UpgradeEffect) -> SimResult<()> {
+        let UpgradeEffect::ModifyTransport {
+            target_slug,
+            cargo_space_delta,
+            max_cargo_count_delta,
+        } = effect
+        else {
+            return Ok(());
+        };
+        let invalid = |field: &str, reason| SimCoreError::CatalogInvalidValue {
+            definition: upgrade.to_owned(),
+            field: field.to_owned(),
+            reason,
+        };
+        let target = self.get_by_slug(target_slug).ok_or_else(|| {
+            invalid(
+                "ModifyTransport.target_slug",
+                "must reference an archetype in the unit catalog",
+            )
+        })?;
+        let spec = target.capabilities.transport.as_ref().ok_or_else(|| {
+            invalid(
+                "ModifyTransport.target_slug",
+                "must reference an archetype with a transport",
+            )
+        })?;
+        let fits = spec.cargo_space.checked_add(*cargo_space_delta).is_some()
+            && spec
+                .max_cargo_count
+                .checked_add(*max_cargo_count_delta)
+                .is_some();
+        if fits {
+            Ok(())
+        } else {
+            Err(invalid(
+                "ModifyTransport",
+                "the deltas must keep the carrier's counts within u32",
+            ))
+        }
     }
 
     /// Rejects an effect the simulation would have nothing to apply to.
@@ -1302,37 +1351,6 @@ impl UnitCatalog {
                     Err(unresolved(
                         "UnlockAbility.ability_slug",
                         "must name an ability the target archetype has",
-                    ))
-                }
-            }
-            UpgradeEffect::ModifyTransport {
-                target_slug,
-                cargo_space_delta,
-                max_cargo_count_delta,
-            } => {
-                let target = self.get_by_slug(target_slug).ok_or_else(|| {
-                    unresolved(
-                        "ModifyTransport.target_slug",
-                        "must reference an archetype in the unit catalog",
-                    )
-                })?;
-                let spec = target.capabilities.transport.as_ref().ok_or_else(|| {
-                    unresolved(
-                        "ModifyTransport.target_slug",
-                        "must reference an archetype with a transport",
-                    )
-                })?;
-                let fits = spec.cargo_space.checked_add(*cargo_space_delta).is_some()
-                    && spec
-                        .max_cargo_count
-                        .checked_add(*max_cargo_count_delta)
-                        .is_some();
-                if fits {
-                    Ok(())
-                } else {
-                    Err(unresolved(
-                        "ModifyTransport",
-                        "the deltas must keep the carrier's counts within u32",
                     ))
                 }
             }
