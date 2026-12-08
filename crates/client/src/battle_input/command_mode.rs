@@ -746,7 +746,7 @@ mod tests {
         let carrier_type = world
             .catalog
             .archetypes()
-            .find(|a| a.capabilities.transport.is_some())
+            .find(|a| a.capabilities.transport.is_some() && a.mover_type == sim_types::MoverType::Air)
             .ok_or("a carrier")?
             .unit_type_id;
         let carrier = world.spawn_unit(

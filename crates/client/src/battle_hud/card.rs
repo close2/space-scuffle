@@ -211,6 +211,9 @@ pub enum CardLabel {
     Overclock,
     /// Empty a carrier.
     Unload,
+    /// Call units into a carrier with Load All (plan `2026-12-07-transport-unload-cadence`
+    /// Amendment 1, D-A11).
+    LoadAll,
     /// Cancel a foundation.
     CancelBuild,
     /// Cancel the morph of every selected structure whose queue ends in one (plan
@@ -1092,8 +1095,11 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
     if let Some(entry) = overclock_entry(model, facts) {
         emit(entry);
     }
-    if facts.iter().any(|fact| carries_passengers(view, fact.id)) {
-        // 5.0.14's carriers have one unload button, the targeted Unload All At (plan
+    if facts
+        .iter()
+        .any(|fact| carries_passengers(view, fact.id) && unloads_targeted(model, fact, true))
+    {
+        // 5.0.14's unit carriers have one unload button, the targeted Unload All At (plan
         // `2026-12-07-transport-unload-cadence` D-8).
         emit(CardEntry::free(
             CardAction::Mode(CommandMode::UnloadAt),
@@ -1117,7 +1123,46 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
         emit(entry);
     }
     production_entries(model, facts, &mut emit);
-    rally_entries(model, facts, emit);
+    rally_entries(model, facts, &mut emit);
+    structure_carrier_entries(model, facts, emit);
+}
+
+/// Whether the selected `fact`'s card unload is the targeted Unload All At (`targeted`) or the
+/// untargeted Unload All (`!targeted`), by its archetype's transport.
+fn unloads_targeted(model: &HudModel, fact: &SelectedFact, targeted: bool) -> bool {
+    model
+        .catalog
+        .archetype(fact.unit_type)
+        .is_some_and(|archetype| archetype.carrier && archetype.targeted_unload == targeted)
+}
+
+/// Calls `emit` with the entries of a carrier whose card shows Load All and an untargeted
+/// Unload All (5.0.14's `CommandCenterTransport`, `LoadAll` and `UnloadAll` with `ToSelection`;
+/// plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A11): Load All for every selection
+/// holding such a carrier, and Unload All, a direct order, while one holds passengers. They come
+/// last, after the rally entries, so the train, morph and rally entries keep their positions
+/// (stop rule S-A8); 5.0.14's row 2 has no counterpart in a card filled in order.
+fn structure_carrier_entries(
+    model: &HudModel,
+    facts: &[SelectedFact],
+    mut emit: impl FnMut(CardEntry),
+) {
+    if producing(model, facts).any(|archetype| archetype.load_all) {
+        emit(CardEntry::free(
+            CardAction::Order(UnitOrder::LoadAll),
+            CardLabel::LoadAll,
+        ));
+    }
+    if facts.iter().any(|fact| {
+        !fact.foundation
+            && carries_passengers(&model.view, fact.id)
+            && unloads_targeted(model, fact, false)
+    }) {
+        emit(CardEntry::free(
+            CardAction::Order(UnitOrder::UnloadAll),
+            CardLabel::Unload,
+        ));
+    }
 }
 
 /// Calls `emit` with the train, research and morph entries of the selection's producing
@@ -1280,6 +1325,7 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
         CardLabel::ReturnCargo => "Return cargo",
         CardLabel::Overclock => "Overclock",
         CardLabel::Unload => "Unload",
+        CardLabel::LoadAll => "Load",
         CardLabel::CancelBuild => "Cancel build",
         CardLabel::CancelMorph => "Cancel morph",
         CardLabel::Mode { mode, direction } => {
@@ -1724,6 +1770,16 @@ mod tests {
         card.slots.iter().flatten().map(|slot| slot.label).collect()
     }
 
+    /// `labels` without a trailing Load All: the command hall analogue's last entry (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A11), after its rally.
+    fn labels_before_load_all(card: &CommandCard) -> Vec<CardLabel> {
+        let mut shown = labels(card);
+        if shown.last() == Some(&CardLabel::LoadAll) {
+            shown.pop();
+        }
+        shown
+    }
+
     fn slot_with(card: &CommandCard, label: CardLabel) -> Option<&CardSlot> {
         card.slots.iter().flatten().find(|slot| slot.label == label)
     }
@@ -1827,7 +1883,7 @@ mod tests {
         let other = worker(&mut world)?;
         let structure = factory(&mut world, 30)?;
         let card = card_for(&world, &[unit, other, structure]);
-        let shown = labels(&card);
+        let shown = labels_before_load_all(&card);
         assert_eq!(shown[..2], [CardLabel::Attack, CardLabel::Build]);
         // The structure's trains, then its one rally entry last (plan `2026-11-25-rallies` D-8).
         let (rally, trains) = shown[2..].split_last().ok_or("entries")?;
@@ -1917,6 +1973,43 @@ mod tests {
         derive_card(&model, &[fact(&world, carrier)], &mut card);
         let slot = slot_with(&card, CardLabel::Unload).ok_or("no entry")?;
         assert_eq!(slot.action, CardAction::Mode(CommandMode::UnloadAt));
+        Ok(())
+    }
+
+    /// Plan `2026-12-07-transport-unload-cadence` Amendment 1, C-A1, S-A8: a command hall shows
+    /// Load as a direct `LoadAll`, and, while it holds passengers, Unload as a direct
+    /// `UnloadAll` (no mode), both after its rally, so its train entries keep their positions; a
+    /// unit carrier keeps the targeted mode (above).
+    #[test]
+    fn a_command_hall_offers_load_all_and_a_direct_unload_all() -> TestResult {
+        let mut world = flat_world()?;
+        let hall = factory(&mut world, 30)?;
+        let card = card_for(&world, &[hall]);
+        let empty = labels(&card);
+        assert_eq!(empty.last(), Some(&CardLabel::LoadAll), "{empty:?}");
+        let load = slot_with(&card, CardLabel::LoadAll).ok_or("a Load entry")?;
+        assert_eq!(load.action, CardAction::Order(UnitOrder::LoadAll));
+        assert_eq!(slot_with(&card, CardLabel::Unload), None, "nobody aboard");
+
+        let mut model = model_of(&world, &[]);
+        model
+            .view
+            .carriers
+            .iter_mut()
+            .find(|carrier| carrier.entity == hall)
+            .ok_or("the hall is a carrier")?
+            .slots_used = 2;
+        let mut loaded = CommandCard::default();
+        derive_card(&model, &[fact(&world, hall)], &mut loaded);
+        let shown = labels(&loaded);
+        assert_eq!(
+            shown[..empty.len()],
+            empty[..],
+            "the earlier entries keep their positions"
+        );
+        assert_eq!(shown.last(), Some(&CardLabel::Unload));
+        let unload = slot_with(&loaded, CardLabel::Unload).ok_or("an Unload entry")?;
+        assert_eq!(unload.action, CardAction::Order(UnitOrder::UnloadAll));
         Ok(())
     }
 
@@ -3183,7 +3276,7 @@ mod tests {
         let morphs = morphs_of(&world, source)?;
         assert_ne!(morphs.len(), 0);
         let card = card_for(&world, &[source]);
-        let shown = labels(&card);
+        let shown = labels_before_load_all(&card);
         let first = shown
             .iter()
             .position(|label| matches!(label, CardLabel::Morph(_)))
